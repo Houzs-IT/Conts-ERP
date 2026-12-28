@@ -1,115 +1,46 @@
-// ----------------------------------------------------------------------------
-// pdf-item-photos — line and document photos on printed documents (SO, PO, DO
-// and GR PDFs; pdf-doc-photos.ts loads the photos kept as attachments).
-//
-// Owner-approved mockup (2026-08) + his live-print QA (2026-08-28): a table
-// row carries NO image — a line that has photos appends " (photo)" to its
-// first description line, and ONE "ITEM PHOTOS" block per document maps
-// printed row numbers to their reference shots. Each group = a row-number
-// chip ("Item 1", or a range "Item 2-4" when consecutive rows share the exact
-// same photo set — the sofa-set build photo prints ONCE per set), a small
-// item/supplier code, and uniform ~52mm square thumbnails (max 3 per row,
-// then wrap). Groups flow left-to-right and wrap; a group NEVER splits across
-// pages — when it does not fit, the whole group moves to the next page under
-// a continued heading. Only a group too tall for ANY page (13 or more photos on
-// one line) is broken, at a row of photos, into "Item 3" and "Item 3 (cont.)",
-// because it could not fit anywhere whole.
-//
-// EVERY generated string here is deliberately WinAnsi-only. The v1 heading
-// carried 「照片对照」 and the marker 「(图)」, and ensurePdfCjkFont's
-// whole-document family redirect then swapped EVERY photo-carrying PDF —
-// including pure-English ones — off helvetica onto the CJK face. The owner
-// caught it on his first live print ("为什么是这样中文字的"). English-only
-// generated text keeps documents without Chinese CONTENT on their normal
-// face; documents whose own data carries Chinese still switch, as they
-// always did.
-//
-// This module holds the pure logic (grouping, packing, page-fit math) plus the
-// fetch/transcode/draw plumbing, so sales-order-pdf.ts and
-// purchase-order-pdf.ts share ONE implementation. Everything network- or
-// canvas-shaped is injectable or fail-soft: a photo that cannot be fetched,
-// decoded, or re-encoded is skipped silently — the PDF never fails because of
-// a photo.
-//
-// FORMAT REALITY (why the canvas transcode exists): jsPDF embeds only
-// JPEG/PNG, but the `.thumb` siblings the client pipeline uploads are WebP
-// whenever the browser can encode it (imagePipeline.renderScaled prefers
-// image/webp). So the bytes are normalised here — decoded via
-// createImageBitmap and re-encoded to a small square JPEG — which also gives
-// the uniform square tiles the mockup shows without distorting aspect ratio
-// (centre-crop). The `.thumb` sibling is fetched FIRST, but a line whose thumb
-// 404s falls back to its original (fetchLinePhotoForPdf) — every AutoCount
-// cutover photo (ac-<DtlKey>-<n>) predates the thumbnail pipeline and has no
-// sibling, and a thumb-only fetch dropped exactly those from the print while
-// the row still read " (photo)" (docs/bugs/0815). The fallback is size-safe:
-// blobToSquarePdfImage downscales to PDF_THUMB_PX and never upscales, so the
-// EMBEDDED bytes are the same whichever object was fetched — only the bytes
-// pulled over the wire at print time differ.
-// ----------------------------------------------------------------------------
-
 import { THUMB_KEY_SUFFIX } from '../../../lib/imagePipeline';
 
-/** Appended to a photo-carrying line's first description line. WinAnsi only —
- *  see the header: one CJK char here re-fonts every photo-carrying PDF. */
 export const PHOTO_MARKER = ' (photo)';
 
 export const ITEM_PHOTOS_HEADING = 'ITEM PHOTOS';
 export const ITEM_PHOTOS_HEADING_CONT = 'ITEM PHOTOS (cont.)';
-/* When every photo is on the whole document, not on an item. */
 export const DOC_PHOTOS_HEADING = 'PHOTOS';
 export const DOC_PHOTOS_HEADING_CONT = 'PHOTOS (cont.)';
 
-// Layout constants (mm). Owner live-print QA 2026-08-28: v1's 26mm tiles were
-// "太小了 我要大一倍" — 52mm squares now, so a row of THREE fills the 182mm
-// A4 measure (3 x 52 + 2 x 2 = 160) the way six 26mm tiles used to.
 export const THUMB_MM = 52;
 export const THUMB_GAP_MM = 2;
 export const MAX_THUMBS_PER_ROW = 3;
-/** Chip + code line above a group's thumbnails. */
 export const GROUP_HEADER_MM = 5;
-/** Block heading line ("ITEM PHOTOS"). */
 export const HEADING_MM = 7;
 export const GROUP_GAP_X_MM = 6;
 export const GROUP_GAP_Y_MM = 4;
-/** Narrowest beside-zone worth using: the heading + a one-thumb group. */
 export const MIN_SIDE_W_MM = THUMB_MM + 2;
 
-/** Normalise a photo_urls-ish value to the list of non-empty R2 keys. */
 export function photoKeysOf(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
   return v.filter((k): k is string => typeof k === 'string' && k.trim() !== '');
 }
 
-/** Return `lines` with the photo marker appended to the FIRST line. */
 export function appendPhotoMarker(lines: readonly string[]): string[] {
   if (lines.length === 0) return [PHOTO_MARKER.trim()];
   return [`${lines[0]}${PHOTO_MARKER}`, ...lines.slice(1)];
 }
 
 export type PhotoGroupInput = {
-  /** The small code printed beside the chip (item code / supplier code). */
   code: string;
-  /** The line's photo keys, printed order preserved. */
   photoKeys: string[];
 };
 
 export type PhotoGroup = {
-  /** Printed row-number chip: "Item 3", or "Item 2-4" for a merged run —
-   *  the owner's wording ("不要放#1 放item 1"), matching the table's own
-   *  row numbers. */
   chip: string;
   code: string;
   photoKeys: string[];
-  /** On the whole document, not on a printed row. */
   document?: boolean;
 };
 
 const sameKeys = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((k, i) => k === b[i]);
 
-/* Label for a merged range: the codes' common prefix when it is meaningful
-   (a sofa set's module lines read "XAMMAR-L(LHF)", "XAMMAR-2A"… → "XAMMAR"),
-   else the first line's code. */
 export function rangeLabel(codes: readonly string[]): string {
   const first = codes[0] ?? '';
   if (codes.length <= 1) return first;
@@ -124,12 +55,6 @@ export function rangeLabel(codes: readonly string[]): string {
   return trimmed.length >= 3 ? trimmed : first;
 }
 
-/**
- * Build the photo groups for one document. `rows` is EVERY printed line in
- * printed order (row number = index + 1); photo-less rows produce no group.
- * Consecutive rows whose photo lists are deep-equal merge into one range
- * group, so a sofa set's shared build photo prints once per set.
- */
 export function buildPhotoGroups(rows: readonly PhotoGroupInput[]): PhotoGroup[] {
   const groups: PhotoGroup[] = [];
   let i = 0;
@@ -148,8 +73,6 @@ export function buildPhotoGroups(rows: readonly PhotoGroupInput[]): PhotoGroup[]
   return groups;
 }
 
-/** First line that lists each key owns its fetch (the proxy authorises a key
- *  against ONE line's photo_urls; shared sofa-set keys appear on several). */
 export function photoKeyOwners(
   rows: ReadonlyArray<{ id: string | null | undefined; photoKeys: readonly string[] }>,
 ): Map<string, string> {
@@ -164,14 +87,12 @@ export function photoKeyOwners(
   return owners;
 }
 
-/** Thumb grid for `count` photos: up to 6 columns, then wrap. */
 export function groupGridSize(count: number): { cols: number; rows: number } {
   const n = Math.max(0, Math.floor(count));
   if (n === 0) return { cols: 0, rows: 0 };
   return { cols: Math.min(n, MAX_THUMBS_PER_ROW), rows: Math.ceil(n / MAX_THUMBS_PER_ROW) };
 }
 
-/** Outer box (mm) one group occupies: header line + its thumb grid. */
 export function groupBoxSize(count: number): { w: number; h: number } {
   const { cols, rows } = groupGridSize(count);
   if (cols === 0) return { w: 0, h: 0 };
@@ -181,10 +102,6 @@ export function groupBoxSize(count: number): { w: number; h: number } {
   };
 }
 
-/**
- * Break any group with more photos than `maxPhotos` (what a fresh page holds)
- * into groups that fit, at a row of photos, later parts chipped "(cont.)".
- */
 export function splitOversizeGroups(groups: readonly PhotoGroup[], maxPhotos: number): PhotoGroup[] {
   const cap = Math.max(MAX_THUMBS_PER_ROW, maxPhotos - (maxPhotos % MAX_THUMBS_PER_ROW));
   return groups.flatMap((g) => {
@@ -200,14 +117,6 @@ export function splitOversizeGroups(groups: readonly PhotoGroup[], maxPhotos: nu
 export type PhotoRegion = { x: number; y: number; w: number; bottom: number };
 export type PhotoPlacement = { x: number; y: number; page: number };
 
-/**
- * Pure page-fit math. Flows group boxes left-to-right through `regions` (in
- * order — e.g. the PO's beside-the-sofa zone, then the full-width zone below
- * it), wrapping rows within a region; a box that does not fit moves WHOLE to
- * the next region, and past the last region onto added pages shaped like
- * `pageRegion`. `page` in a placement is 0 for the current page, 1.. for each
- * page the caller must add.
- */
 export function layoutPhotoGroups(
   sizes: ReadonlyArray<{ w: number; h: number }>,
   regions: readonly PhotoRegion[],
@@ -230,9 +139,6 @@ export function layoutPhotoGroups(
         rowH = 0;
       }
       const fits = curX + s.w <= region.w && rowTop + s.h <= region.bottom;
-      /* A group bigger than a whole fresh page can never fit anywhere: place
-         it at the top of a fresh page rather than loop forever.
-         drawItemPhotosBlock breaks such groups first; this is the guard. */
       const lastResort = hops > regions.length && curX === 0 && rowTop === region.y;
       if (fits || lastResort) {
         placements.push({ x: region.x + curX, y: rowTop, page });
@@ -256,16 +162,8 @@ export function layoutPhotoGroups(
   return { placements, pagesAdded: page, endY: rowTop + rowH };
 }
 
-/* ── Image bytes → something jsPDF can embed ─────────────────────────────── */
-
-/** `w`/`h` are the ENCODED pixel dimensions, carried so the tile can letterbox
- *  the image instead of stretching it. Present since the centre-crop was
- *  dropped (2026-08-28) — without them a portrait photo drawn into a square tile
- *  would come out squashed, which is a worse lie than the crop was. */
 export type PdfPhotoImage = { dataUrl: string; format: 'JPEG' | 'PNG'; w: number; h: number };
 
-/** Magic-byte sniff — R2 serves pre-pipeline objects as octet-stream, so the
- *  declared type cannot be trusted. Returns null for anything unrecognised. */
 export function sniffImageMime(
   bytes: Uint8Array,
 ): 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif' | null {
@@ -288,41 +186,10 @@ export function sniffImageMime(
   return null;
 }
 
-/** Rendered pixel size of an embedded thumb (longest edge).
- *
- * RAISED 512 → 1536 (owner, 2026-08-28: 「确保一下，当我就算 zoom 大这个照片，它
- * 也不会变模糊」). 512px across a 52mm tile is ~250dpi — fine on paper, and that
- * is all it was ever chosen for. On a SCREEN it is a different sum: a reader who
- * zooms a 52mm tile to 400% is asking for ~786 device pixels, which 512 cannot
- * supply, so the photo softens exactly when somebody leans in to check a detail —
- * which is the whole reason a purchaser attaches a photo of a measurement.
- *
- * 1536 is ~750dpi at 52mm and stays sharp past 600% zoom. The cost is file size:
- * roughly 9× the pixels, so a tile lands around 200-500 kB instead of 30-70 kB.
- * Worth it — these PDFs are read on a phone at a workbench far more often than
- * they are printed. */
 export const PDF_THUMB_PX = 1536;
 
-/** The longest edge in a PO emailed to the supplier: the email refuses an attachment over 5 MB
- *  (PO_ATTACHMENT_CAP_BYTES), and at PDF_THUMB_PX about ten photos reach that. Still sharp on paper at 52mm. */
 export const PDF_EMAIL_THUMB_PX = 800;
 
-/**
- * Decode any browser-displayable image blob and re-encode it as a JPEG data URL
- * for jsPDF. Returns null on ANY failure — undecodable bytes, no canvas in this
- * environment — and never throws; the caller skips the photo.
- *
- * THE WHOLE PHOTO, NOT A CENTRE CROP (owner, 2026-08-28). It used to force a
- * square by cropping to the shorter side, which silently threw away the top and
- * bottom of every portrait photo — and a purchaser's photo is very often
- * portrait BECAUSE it is a tape measure held against a panel. Cropping cut off
- * the two ends of the measurement, which is the one thing the photo was taken to
- * show.
- *
- * The tile stays square; the image is letterboxed inside it on white, so the
- * grid layout is untouched and nothing below has to move. The returned aspect
- * ratio lets the caller size it — see drawPhotoTile.
- */
 export async function blobToSquarePdfImage(blob: Blob, maxPx: number = PDF_THUMB_PX): Promise<PdfPhotoImage | null> {
   try {
     if (typeof document === 'undefined' || typeof createImageBitmap !== 'function') return null;
@@ -335,8 +202,6 @@ export async function blobToSquarePdfImage(blob: Blob, maxPx: number = PDF_THUMB
     try {
       const longest = Math.max(bitmap.width, bitmap.height);
       if (!(longest > 0)) return null;
-      /* NEVER UPSCALE. A 300px source re-encoded at 1536 is the same 300px of
-         detail in nine times the bytes — bigger file, not a better photo. */
       const scale = Math.min(1, maxPx / longest);
       const cw = Math.max(1, Math.round(bitmap.width * scale));
       const ch = Math.max(1, Math.round(bitmap.height * scale));
@@ -345,15 +210,11 @@ export async function blobToSquarePdfImage(blob: Blob, maxPx: number = PDF_THUMB
       canvas.height = ch;
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
-      // Flatten any alpha onto white — JPEG has no transparency and black
-      // squares read as broken photos on paper.
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, cw, ch);
       ctx.drawImage(bitmap, 0, 0, bitmap.width, bitmap.height, 0, 0, cw, ch);
       const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
       if (dataUrl.startsWith('data:image/jpeg')) return { dataUrl, format: 'JPEG', w: cw, h: ch };
-      // canvas.toBlob/toDataURL silently fall back to PNG when JPEG encoding
-      // is unavailable — jsPDF takes PNG too, so keep it.
       if (dataUrl.startsWith('data:image/png')) return { dataUrl, format: 'PNG', w: cw, h: ch };
       return null;
     } finally {
@@ -364,21 +225,6 @@ export async function blobToSquarePdfImage(blob: Blob, maxPx: number = PDF_THUMB
   }
 }
 
-/**
- * Thumb-first, base-on-404 — the single sanctioned way a document PDF fetches
- * one line photo, shared by the SO / PO / DO generators. Mirrors the on-screen
- * strip's loader (so-line-photo.ts `loadPhotoBlob`): the `.thumb` sibling is
- * ABSENT for every photo that predates thumbnails or was imported outside the
- * client compress pipeline — the AutoCount cutover keys, `ac-<DtlKey>-<n>` — so
- * a thumb-only fetch silently dropped exactly those lines from the print while
- * their description still read " (photo)" (docs/bugs/0815). Falling back to the
- * original is size-safe: blobToSquarePdfImage downscales to PDF_THUMB_PX and
- * never upscales, so the EMBEDDED bytes are the same either way — only the bytes
- * pulled over the wire at print time differ.
- *
- * `fetchExact` is the caller's authed, endpoint-specific reader; it is handed
- * the FULL key to fetch (the `.thumb` sibling first, then the base key).
- */
 export async function fetchLinePhotoForPdf(
   fetchExact: (fullKey: string) => Promise<Blob>,
   baseKey: string,
@@ -390,13 +236,6 @@ export async function fetchLinePhotoForPdf(
   }
 }
 
-/**
- * Fetch + transcode the groups' `.thumb` bytes BEFORE any drawing starts.
- * `fetchThumbBlob` receives the BASE photo key (the caller appends the
- * `.thumb` suffix and owns auth/endpoint); `toImage` is injected so tests
- * need no canvas. Concurrency-capped; per-photo best-effort — a key whose
- * fetch or transcode fails is simply absent from the result.
- */
 export async function collectPhotoImages(
   groups: readonly PhotoGroup[],
   fetchThumbBlob: (photoKey: string) => Promise<Blob>,
@@ -424,10 +263,6 @@ export async function collectPhotoImages(
   return out;
 }
 
-/* ── Drawing ─────────────────────────────────────────────────────────────── */
-
-/** The narrow slice of jsPDF the block draws through — structural, so tests
- *  can drive the real layout/paging behaviour with a recording stub. */
 export type PdfDocLike = {
   addPage(): unknown;
   setFont(family: string, style?: string): unknown;
@@ -477,8 +312,6 @@ function drawGroup(
     doc.text(fitText(doc, group.code, codeMax), x + chipW + 2, y + 3.2);
     doc.setTextColor(0);
   }
-  // Thin ink border only — printed documents carry no decorative fills
-  // (pdf-common DOC_TABLE_STYLES rule, owner 2026-08-07).
   doc.setDrawColor(120);
   doc.setLineWidth(0.2);
   group.photoKeys.forEach((key, i) => {
@@ -489,11 +322,6 @@ function drawGroup(
     const tx = x + col * (THUMB_MM + THUMB_GAP_MM);
     const ty = y + GROUP_HEADER_MM + row * (THUMB_MM + THUMB_GAP_MM);
     try {
-      /* LETTERBOXED INSIDE THE SQUARE, not stretched to fill it. The tile stays
-         52mm so the grid and every height calculation below are untouched; the
-         image keeps its own proportions and sits centred in it. Stretching would
-         make a tape measure held against a panel read as a different length,
-         which is the one thing these photos exist to settle. */
       const ar = img.w > 0 && img.h > 0 ? img.w / img.h : 1;
       const dw = ar >= 1 ? THUMB_MM : THUMB_MM * ar;
       const dh = ar >= 1 ? THUMB_MM / ar : THUMB_MM;
@@ -508,26 +336,13 @@ function drawGroup(
 export type DrawPhotoBlockOpts = {
   margin: number;
   contentW: number;
-  /** Top of the full-width zone (below whatever the document drew last). */
   startY: number;
-  /** Last usable y on a page before the footer zone. */
   pageBottom: number;
-  /** Where a continued page's heading starts. */
   pageTop: number;
-  /** Optional beside-zone (the PO lays groups beside the sofa layout);
-      null = full-width only. */
   side: PhotoRegion | null;
-  /** Called right after each addPage (the PO repaints its page header);
-      null = nothing beyond the continued heading. */
   onNewPage: (() => void) | null;
 };
 
-/**
- * Draw the ITEM PHOTOS block. Groups are filtered to photos that actually
- * fetched; when nothing is drawable the document is untouched and
- * `drew: false` comes back. `endY` is the block's bottom on the page the doc
- * is left on (the last added page when `pagesAdded > 0`).
- */
 export function drawItemPhotosBlock(
   doc: PdfDocLike,
   groups: readonly PhotoGroup[],
@@ -543,8 +358,6 @@ export function drawItemPhotosBlock(
     rowsOnAPage * MAX_THUMBS_PER_ROW,
   );
   if (drawable.length === 0) return { drew: false, endY: opts.startY, pagesAdded: 0 };
-  /* Say so when a photo could not be read: the row still says (photo), and a supplier should not take what printed
-     for the whole set. Each photo counts once, however many groups list it. */
   const printed = new Set(drawable.flatMap((g) => g.photoKeys));
   const missing = new Set(groups.flatMap((g) => g.photoKeys).filter((k) => !printed.has(k))).size;
   const documentOnly = drawable.every((g) => g.document);
@@ -573,7 +386,6 @@ export function drawItemPhotosBlock(
   const sizes = drawable.map((g) => groupBoxSize(g.photoKeys.length));
   const { placements, pagesAdded, endY } = layoutPhotoGroups(sizes, regions, pageRegion);
 
-  /* No heading left alone at the foot of a page: when nothing fits under it here, it opens the next page. */
   const startsLater = placements[0]!.page > 0;
   if (!startsLater) {
     drawHeadingText(

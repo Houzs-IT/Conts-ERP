@@ -22,7 +22,7 @@ import {
 // middleware resolves the token to an `assr_id` which scopes every
 // subsequent portal API query.
 
-export const CUSTOMER_TTL_SECONDS = 60 * 30;            // 30 minutes
+export const CUSTOMER_TTL_SECONDS = 60 * 30;
 // Staff/sales links never expire. Stored as a far-future ISO stamp so
 // the existing `expires_at > now` reads keep working without a schema
 // change (expires_at is NOT NULL).
@@ -45,8 +45,6 @@ export interface TrackedCase {
   verified_phone: string | null;
 }
 
-// ── Token issuance ──────────────────────────────────────────
-
 async function issueToken(
   env: Env,
   assrId: number,
@@ -64,34 +62,6 @@ async function issueToken(
   return token;
 }
 
-/**
- * Compare two phone strings as the SAME NUMBER regardless of how either side
- * was written.
- *
- * This used to be `cleanPhone(a) !== cleanPhone(b)`, and cleanPhone only
- * strips `+ & - space`. That reconciles punctuation and nothing else, so it
- * could not see across the country-code boundary:
- *
- *     customer types  "012-345 6789"  -> cleanPhone -> "0123456789"
- *     case stores     "+60123456789"  -> cleanPhone -> "60123456789"
- *                                                       ^^ never equal
- *
- * A Malaysian writing their own number writes the leading `0`; the API stores
- * E.164. So the public tracking form rejected the customer's own number and
- * answered "No matching case", which reads as "we have no record of you"
- * rather than "you typed it in the wrong format" — and there is no format
- * hint on the form, because there was not supposed to be a wrong one.
- *
- * normalizePhone() is the module that already knows this mapping (drop the
- * `0`, prepend `60`, keep an explicit `+xx` country code untouched). Running
- * BOTH sides through it makes the comparison format-blind in both directions,
- * which matters because rows written before the normalising write paths
- * existed still hold the local `0…` form.
- *
- * Falls back to cleanPhone equality when normalizePhone declines a value
- * (too short, non-numeric): a legacy row we cannot normalise must still match
- * itself, so this can only ever ADD matches, never remove one that worked.
- */
 export function phonesMatch(a: string | null | undefined, b: string | null | undefined): boolean {
   if (a == null || b == null) return false;
   const na = normalizePhone(a);
@@ -101,13 +71,6 @@ export function phonesMatch(a: string | null | undefined, b: string | null | und
   return ca !== "" && ca === cleanPhone(b);
 }
 
-/**
- * Public /track entry. Returns { token, assr_id } on success or null
- * if the case number / phone pair doesn't match any case. The phone is
- * compared with phonesMatch(), which is blind to BOTH punctuation and the
- * local-`0` / `+60` split — see that function for why cleanPhone alone was
- * not enough.
- */
 export async function verifyAndIssueCustomerToken(
   env: Env,
   assrNo: string,
@@ -126,21 +89,11 @@ export async function verifyAndIssueCustomerToken(
   if (!row.phone) return null;
   if (!phonesMatch(row.phone, phone)) return null;
 
-  // The token records the phone in its canonical form when we have one, so a
-  // later audit of who opened a case reads consistently no matter how the
-  // customer typed it. Falls back to the punctuation-stripped form.
   const stamped = normalizePhone(phone) ?? cleaned;
   const token = await issueToken(env, row.id, "customer", stamped, isoIn(CUSTOMER_TTL_SECONDS));
   return { token, assr_id: row.id, assr_no: asNum };
 }
 
-/**
- * Staff-generated token for sharing with a customer directly.
- * Idempotent: if an unexpired staff token already exists for this
- * case, returns it instead of minting a new one. Prevents the staff
- * UI from generating a fresh URL every time the dispatcher reopens
- * the case panel.
- */
 export async function issueStaffToken(env: Env, assrId: number): Promise<string> {
   // `revoked_at IS NULL` is what makes revocation a rotation rather
   // than a permanent lockout: without it the reuse branch would hand
@@ -160,13 +113,7 @@ export async function issueStaffToken(env: Env, assrId: number): Promise<string>
   return issueToken(env, assrId, "staff", null, PERMANENT_EXPIRES_AT);
 }
 
-/**
- * Sales-portal token — same shape as the staff token but the portal
- * renders the salesperson variant for it. Idempotent per case for
- * the same reason issueStaffToken is.
- */
 export async function issueSalesToken(env: Env, assrId: number): Promise<string> {
-  // Excludes revoked rows for the same reason issueStaffToken does.
   const existing = await env.DB.prepare(
     `SELECT token FROM case_track_tokens
       WHERE assr_id = ? AND source = 'sales'
@@ -181,11 +128,6 @@ export async function issueSalesToken(env: Env, assrId: number): Promise<string>
   return issueToken(env, assrId, "sales", null, PERMANENT_EXPIRES_AT);
 }
 
-/**
- * Read-only lookup — returns the current staff token for this case
- * (or null). Used by the staff UI on panel-open so the existing
- * portal link displays without requiring the user to click anything.
- */
 export async function getActiveStaffToken(env: Env, assrId: number): Promise<string | null> {
   // A revoked link must stop displaying in the staff panel too -- the
   // panel is where someone copies it from, so showing a dead token
@@ -202,8 +144,6 @@ export async function getActiveStaffToken(env: Env, assrId: number): Promise<str
     .first<{ token: string }>();
   return row?.token ?? null;
 }
-
-// ── Resolution ──────────────────────────────────────────────
 
 export async function resolveTrackToken(
   env: Env,
@@ -226,12 +166,8 @@ export async function resolveTrackToken(
       revoked_at: string | null;
     }>();
   if (!row) return null;
-  // Revoked is checked before expiry and the row is kept, not deleted:
-  // staff need to see that the link existed and when it was killed,
-  // and the expiry branch below would delete the evidence.
   if (row.revoked_at) return null;
   if (row.expires_at < new Date().toISOString()) {
-    // Expired — opportunistic cleanup.
     await env.DB.prepare(`DELETE FROM case_track_tokens WHERE token = ?`)
       .bind(token)
       .run();
@@ -243,8 +179,6 @@ export async function resolveTrackToken(
     verified_phone: row.verified_phone,
   };
 }
-
-// ── Revocation ──────────────────────────────────────────────
 
 /**
  * Kill every live portal link for a case. The answer to "that
@@ -276,22 +210,6 @@ export async function revokeCaseTokens(env: Env, assrId: number): Promise<void> 
     .run();
 }
 
-// ── Status mapping (customer-facing, server-authoritative) ──
-
-/**
- * What the customer's portal calls this stage.
- *
- * THE WORDS ARE NOT HERE ANY MORE. This used to be a hand-written switch, and
- * being hand-written in a layer the print route and the frontend could not
- * reach is exactly why four more copies grew and why this one — the only
- * CUSTOMER-facing copy — was the one that never learned `voided` and rendered
- * the raw database slug. The table now lives in scm/shared/assr-stage-labels.ts,
- * mirrored to frontend/src/vendor/scm/lib, where every surface can reach it and
- * where check-shared-mirrors.mjs --strict referees the two copies.
- *
- * Kept as a named export because portal.ts calls it three times and the name
- * says what it is for: the answer for a CUSTOMER, not the app's wording.
- */
 export function customerStatusFor(stage: string | null | undefined): {
   label: string;
   color: AssrStageColor;

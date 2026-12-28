@@ -5,18 +5,12 @@ import { inForce } from './datedRows';
 import { bedSizes } from './bedSizes';
 import { NO_BEDS, bedCountRows, bedKey, isBedGridKey, parseBeds, priceByBeds, type BedCount, type BedPricing, type DatedFigures } from './bedPricing';
 
-/** Which way an item priced by beds reads them (bedPricing.ts): settings 'cleaning.bedPricing' = 'count' prices by how
- *  many beds a unit has (chew, 10 Nov 2026, YJ's pay); anything else by bed size. One switch for every item, since the
- *  price grid's rows follow it. */
 export const BED_PRICING_SETTING = 'cleaning.bedPricing';
 export async function bedPricingMode(env: Env): Promise<BedPricing> {
   const row = await one<{ value: string | null }>(env, 'SELECT value FROM settings WHERE key = ?', BED_PRICING_SETTING).catch(() => null);
   return row?.value === 'count' ? 'count' : 'size';
 }
 
-/** Service prices (owner, 17 Oct 2026; migration 0127): one item list for cleaning and maintenance, each item with an
- *  owner price (what the owner is charged) and an internal cost (what it costs us), effective-dated. A job takes the
- *  prices in force on its own day, so a change applies from its date and earlier jobs keep theirs. */
 export const DOMAINS = ['cleaning', 'maintenance'] as const;
 export const CATEGORIES: Record<(typeof DOMAINS)[number], readonly string[]> = {
   cleaning: ['turnover', 'deep_clean', 'light_clean', 'laundry', 'other'],
@@ -24,10 +18,8 @@ export const CATEGORIES: Record<(typeof DOMAINS)[number], readonly string[]> = {
 };
 export const UOMS = ['job', 'unit', 'hour', 'visit', 'set'] as const;
 export const CLEAN_TYPES = ['turnover', 'deep_clean', 'light_clean'] as const;
-/** The price grid's rows for an item priced by layout. Every unit falls in one (cleaningPrices.layoutKey). */
 export const GRID_LAYOUTS = ['studio', '1_bedroom', '2_bedroom', '3_bedroom', '4_plus_bedroom', 'duplex', 'dual_key', 'penthouse', 'other'] as const;
 export const isDayStr = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
-/** The Malaysian day of an instant (or a day already). */
 export const mytDay = (at: string | null | undefined) => {
   if (!at) return mytToday();
   if (/^\d{4}-\d{2}-\d{2}$/.test(at)) return at;
@@ -39,14 +31,11 @@ export const hasServicePrices = (env: Env) => hasColumn(env, 'service_items', 'd
 
 export interface ServiceItem { id: string; code: string; name: string; domain: string; category: string; unit_label: string; clean_kind: string | null; by_layout: number; by_bed?: number; active: number }
 export interface PriceRow { id: string; item_id: string; layout: string; effective_from: string; owner_price: number | null; internal_cost: number | null; guest_price?: number | null }
-/** owner = charged to the owner, internal = the cleaner's pay (or the item's cost), guest = charged to a guest (0257). */
 export interface Amounts { owner: number | null; internal: number | null; guest: number | null; source: 'unit' | 'table' | null; itemId: string | null; effectiveFrom: string | null }
 const NONE: Amounts = { owner: null, internal: null, guest: null, source: null, itemId: null, effectiveFrom: null };
 
-/** Migration 0257: the guest's cleaning fee, on the price list and on a unit's own prices (chew, 10 Nov 2026). */
 export const hasGuestPrices = (env: Env): Promise<boolean> => hasColumn(env, 'service_item_prices', 'guest_price');
 
-/** Migration 0186: a unit's own prices take a date. A row from before it applies "from the start". */
 export const hasDatedUnitPrices = (env: Env) => hasColumn(env, 'unit_service_prices', 'effective_from');
 export const FROM_THE_START = '2000-01-01';
 
@@ -61,13 +50,10 @@ async function loadUnitBeds(env: Env, unitIds: string[]): Promise<Map<string, Be
 
 export interface Book {
   items: ServiceItem[];
-  /** The active cleaning item a clean of this type is priced from. */
   itemForKind(kind: string): ServiceItem | null;
-  /** The owner price and internal cost of an item for a unit (its own figures win, field by field), on a day. */
   amounts(itemId: string | null, unitId: string | null, layout: string, day: string): Amounts;
 }
 
-/** Everything needed to price jobs on these units: the list and every dated price is small, so it is read once. */
 export async function serviceBook(env: Env, unitIds: string[]): Promise<Book> {
   const [byBedReady, guestReady] = await Promise.all([hasPriceByBed(env), hasGuestPrices(env)]);
   const guestCol = guestReady ? 'guest_price' : 'NULL::int AS guest_price';
@@ -117,7 +103,6 @@ export async function serviceBook(env: Env, unitIds: string[]): Promise<Book> {
   };
 }
 
-/** The catalog's preset price is the item's owner price from today in Service prices (0127). */
 export async function setPriceToday(env: Env, itemId: string, ownerPrice: number, userId: string) {
   await run(env, `INSERT INTO service_item_prices (id, item_id, layout, effective_from, owner_price, internal_cost, note, created_at, created_by)
     VALUES (?, ?, 'all', ?, ?, (SELECT p.internal_cost FROM service_item_prices p WHERE p.item_id = ? AND p.layout = 'all' AND p.effective_from <= ? ORDER BY p.effective_from DESC LIMIT 1), 'Set from the maintenance catalog', ?, ?)
@@ -126,9 +111,8 @@ export async function setPriceToday(env: Env, itemId: string, ownerPrice: number
 }
 
 /** Who adds and edits items (not prices): the same set that kept the maintenance catalog. Prices are management's. */
-export const ITEM_WRITERS = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
+export const ITEM_WRITERS = ['management'];
 
-/** Every dated price row by item, newest first. */
 export async function loadPrices(env: Env): Promise<Map<string, (PriceRow & { note: string | null; created_at: string; created_by_name: string | null })[]>> {
   const rows = await all<any>(env, `SELECT p.*, u.full_name AS created_by_name FROM service_item_prices p LEFT JOIN users u ON u.id = p.created_by
     ORDER BY p.effective_from DESC, p.layout`);
@@ -137,7 +121,6 @@ export async function loadPrices(env: Env): Promise<Map<string, (PriceRow & { no
   return out;
 }
 
-/** The grid's layout rows and their names: the active unit Types (0161), else the fixed list. */
 export interface Grid { keys: readonly string[]; labels: Record<string, string> }
 export const DEFAULT_GRID = (): Grid => ({ keys: GRID_LAYOUTS, labels: LABEL.layout });
 export async function layoutGrid(env: Env): Promise<Grid> {
@@ -164,7 +147,6 @@ type Cell = { ownerPrice: number | null; internalCost: number | null; guestPrice
 const cellOf = (r: PriceRow | null | undefined): Cell =>
   ({ ownerPrice: r?.owner_price ?? null, internalCost: r?.internal_cost ?? null, guestPrice: r?.guest_price ?? null, effectiveFrom: r?.effective_from ?? null });
 
-/** An item as the screen shows it: its prices in force today per layout, and the next scheduled change. */
 export function itemView(i: any, rows: PriceRow[], today: string, grids: Grids) {
   const layouts = layoutsOf(i.by_layout, gridOf(i, grids));
   const bedPricesStarted = !!i.by_bed && rows.some(r => isBedGridKey(r.layout, grids.bedPricing) && r.effective_from <= today);
@@ -182,7 +164,6 @@ export function itemView(i: any, rows: PriceRow[], today: string, grids: Grids) 
 
 const fieldFail = (message: string, field: string, hint: string) => fail('VALIDATION', message, 422, { [field]: hint });
 
-/** Checks an item's fields (all of them on create, the ones sent on edit). Returns the failure, or null. */
 export function checkItem(b: any, create: boolean): Response | null {
   if (!b || typeof b !== 'object') return fieldFail('Send the item.', 'name', 'Enter the item.');
   if (create || b.code !== undefined) if (typeof b.code !== 'string' || !b.code.trim()) return fieldFail('Give the item a short code.', 'code', 'Enter a code.');
@@ -203,7 +184,6 @@ export function checkItem(b: any, create: boolean): Response | null {
 export type PriceSet = { effectiveFrom: string; note: string | null; rows: { layout: string; ownerPrice: number | null; internalCost: number | null; guestPrice?: number | null }[] };
 export const amountOk = (v: unknown) => v === null || (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000_000);
 
-/** A dated price change: { effectiveFrom, note?, rows: [{ layout, ownerPrice, internalCost }] }, sen or null. */
 export function checkPriceRows(p: any, byLayout: boolean, grid: Grid = DEFAULT_GRID()): PriceSet | { error: Response } {
   if (!isDayStr(p?.effectiveFrom)) return { error: fieldFail('Pick the date the prices apply from.', 'effectiveFrom', 'Pick a date.') };
   if (!Array.isArray(p.rows) || !p.rows.length || p.rows.length > 60) return { error: fieldFail('Enter the prices.', 'rows', 'Enter the prices.') };
@@ -220,12 +200,10 @@ export function checkPriceRows(p: any, byLayout: boolean, grid: Grid = DEFAULT_G
       ...(r.guestPrice !== undefined ? { guestPrice: r.guestPrice ?? null } : {}) })) };
 }
 
-/** Writes a dated price change (same date again replaces it). Also keeps the old preset price column in step. */
 export async function writePrices(env: Env, itemId: string, set: PriceSet, userId: string) {
   await writePriceSets(env, [{ itemId, set }], userId);
 }
 
-/* The spreadsheet (CSV / Excel) the owner fills in: one row per item, or per item and layout for an item priced by layout. */
 export const LABEL = {
   domain: { cleaning: 'Cleaning', maintenance: 'Maintenance' } as Record<string, string>,
   category: {
@@ -242,15 +220,12 @@ export const LABEL = {
 export const SHEET_COLUMNS = ['Code', 'Name', 'Type', 'Sub-category', 'Unit of measure', 'Priced by layout', 'Reservation clean type', 'Layout',
   'Owner price (RM)', 'Internal cost (RM)', 'Margin (RM)', 'Price since', 'Active', 'Notes'] as const;
 
-/** A label or a key back to the key ("Deep clean", "deep_clean", "DEEP CLEAN" -> deep_clean). Blank -> null, unknown -> undefined. */
 export function fromLabel(map: Record<string, string>, v: unknown): string | null | undefined {
   const t = String(v ?? '').trim().replace(/^'/, '').toLowerCase();
   if (!t) return null;
   for (const [k, l] of Object.entries(map)) if (k.toLowerCase() === t || l.toLowerCase() === t) return k;
-  // "Standard clean" was renamed "Basic clean" (23 Oct 2026); sheets filled in before that still import.
   return t === 'standard clean' && 'turnover' in map ? 'turnover' : undefined;
 }
-/** "RM 1,200.50", "1200.5", "80" -> sen. Blank -> null. Anything else -> NaN. */
 export function senOf(v: unknown): number | null {
   const t = String(v ?? '').trim().replace(/^'/, '').replace(/^RM\s*/i, '').replace(/,/g, '');
   if (!t) return null;
@@ -264,7 +239,6 @@ const yesNo = (v: unknown) => {
 };
 const blank = (v: unknown) => v == null || String(v).trim() === '';
 
-/** Export rows for the item list as it stands today. */
 export function sheetRows(items: any[], prices: Map<string, PriceRow[]>, today: string, grids: Grids): string[][] {
   const out: string[][] = [];
   for (const i of items) {
@@ -289,8 +263,6 @@ export interface ImportPlan {
   unchanged: number;
 }
 
-/** Works out what an imported sheet changes. Blank cells leave things as they are; a changed price becomes a price
- *  change from `effectiveFrom`. "Margin" and "Price since" are for reading and are ignored. Nothing is written here. */
 export function planImport(raw: Record<string, unknown>[], items: any[], prices: Map<string, PriceRow[]>, effectiveFrom: string, grids: Grids): ImportPlan {
   const plan: ImportPlan = { errors: [], creates: [], updates: [], prices: [], unchanged: 0 };
   const groups = new Map<string, { line: number; get: (c: string) => unknown }[]>();
@@ -338,7 +310,6 @@ export function planImport(raw: Record<string, unknown>[], items: any[], prices:
     if (!name) { err(first.line, 'The Name is empty.'); continue; }
     const notes = first.get('Notes') === undefined ? cur?.notes ?? null : String(first.get('Notes') ?? '').trim().slice(0, 500) || null;
 
-    // Prices, one row per layout.
     const allowed = layoutsOf(byLayout, grid), seen = new Set<string>();
     const rowsOut: PriceSet['rows'] = [];
     let bad = false;
@@ -372,12 +343,10 @@ export function planImport(raw: Record<string, unknown>[], items: any[], prices:
   return plan;
 }
 
-/** Several dated price changes in one statement (an import). Same rules as writePrices. */
 export async function writePriceSets(env: Env, sets: { itemId: string; set: PriceSet }[], userId: string) {
   const rows = sets.flatMap(({ itemId, set }) => set.rows.map(r => ({ item_id: itemId, layout: r.layout, effective_from: set.effectiveFrom, owner_price: r.ownerPrice, internal_cost: r.internalCost,
     guest_price: r.guestPrice ?? null, guest_set: r.guestPrice !== undefined, note: set.note })));
   if (!rows.length) return;
-  // A row that does not name the guest's fee (the item drawer, an import) keeps the one in force on its date (0257).
   const guest = await hasGuestPrices(env);
   const guestValue = `CASE WHEN x.guest_set THEN x.guest_price ELSE (SELECT p.guest_price FROM service_item_prices p
     WHERE p.item_id = x.item_id AND p.layout = x.layout AND p.effective_from <= x.effective_from ORDER BY p.effective_from DESC LIMIT 1) END`;

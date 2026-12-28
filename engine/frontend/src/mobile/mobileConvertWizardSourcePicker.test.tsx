@@ -1,17 +1,3 @@
-/* WHICH SOURCE DOCUMENTS THE PHONE'S CONVERT WIZARD OFFERS. docs/bugs/0888.
- *
- * Step 1 of the wizard lists the documents a new one may be raised from. The
- * Sales Order arm (targets "do" and "po") filtered Sales Orders with the
- * DELIVERY ORDER status set — LOADED / DISPATCHED / IN_TRANSIT / SIGNED /
- * DELIVERED — and a Sales Order only ever shares one of those words, so a
- * CONFIRMED order waiting for its delivery was never offered. The other wizard
- * tests pass `initialSourceId`, which skips this step entirely, so none of them
- * could see it.
- *
- * The expected sets below are the CREATE gates' own rules, not a copy chosen to
- * make this pass: `soCanRaiseDo` (DO gate `firstUndeliverableSo`; the PO gate's
- * set is pinned equal) and `SI_TRANSFERABLE_DO_STATES` (SI gate).
- */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

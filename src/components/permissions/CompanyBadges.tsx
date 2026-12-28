@@ -12,7 +12,6 @@ export function CompanyBadges({ side }: CompanyBadgesProps) {
   return (
     <span className="flex items-center gap-1.5 flex-wrap min-w-0">
       {companiesOf(side).map(company => (
-        // A tint and border of the company's own colour, so the two companies stay apart at a glance.
         <span key={company}
           className="inline-flex items-center gap-1.5 px-2 py-px rounded-pill border border-solid text-caption font-semibold text-ink whitespace-nowrap"
           style={{ background: `color-mix(in srgb, ${COMPANY_DOT_COLOR[company]} 16%, var(--color-card))`, borderColor: `color-mix(in srgb, ${COMPANY_DOT_COLOR[company]} 60%, var(--color-card))` }}>
@@ -24,7 +23,6 @@ export function CompanyBadges({ side }: CompanyBadgesProps) {
   );
 }
 
-/** One pill for a department heading: a dot per company it works for, then the side's name. */
 export function SideBadge({ side }: CompanyBadgesProps) {
   return (
     <span className="inline-flex items-center gap-1.5 px-2 py-px rounded-pill border border-solid border-line bg-card text-caption font-medium text-ink whitespace-nowrap">

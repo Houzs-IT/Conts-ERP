@@ -1,11 +1,3 @@
-// CONTS-0138 (Hub, 22 Dec 2026): the buyer does not always know the delivery
-// date, so Expected Delivery can be ASAP instead of a date. A dated PO must
-// keep saving exactly as before.
-//
-// Drives the REAL create and PATCH handlers through the fake PostgREST client
-// (same seam as mfgPoBlankExpectedAt.test.ts) and asserts on the row that reached
-// the database. Against the pre-change handlers the ASAP tests fail: there is
-// no expected_asap column to write, and a blank date stamps today.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';

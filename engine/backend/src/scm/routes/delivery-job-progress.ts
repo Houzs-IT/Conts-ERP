@@ -51,7 +51,6 @@ function parseJob(c: Ctx): { sourceType: SourceType; sourceId: string; leg: stri
   return { sourceType, sourceId, leg };
 }
 
-/* The id the /slips upload sessions are keyed on (slips.ts: c.get('user').id). */
 const staffIdOf = (c: Ctx): string | null => {
   const id = (c.get('user') as { id?: unknown } | undefined)?.id;
   return id == null ? null : String(id);
@@ -62,8 +61,6 @@ const tripCrew = (t: Record<string, unknown> | null | undefined): CrewAssignment
   helperIds: [(t?.helper_1_id as string | null) ?? null, (t?.helper_2_id as string | null) ?? null],
 });
 
-/* The job's own row (for the context read and the write-backs) plus whether the
-   caller may act on it, and the trip it rides when there is one. */
 async function loadJob(c: Ctx, sourceType: SourceType, sourceId: string, leg: string): Promise<
   { ok: true; row: Record<string, unknown>; tripId: string | null; companyId: number | null }
   | { ok: false; status: 403 | 404 | 500; error: string; reason: string }
@@ -116,11 +113,8 @@ async function loadJob(c: Ctx, sourceType: SourceType, sourceId: string, leg: st
        FROM assr_cases WHERE id = ?${allowedCompaniesSql(c)}`,
   ).bind(Number(sourceId)).first<Record<string, unknown>>();
   if (!row) return { ok: false, status: 404, error: 'not_found', reason: 'This service case could not be found.' };
-  // The case's leg rides the trip its stop was put on by Time Arrangement.
   const { data: stops, error: sErr } = await sb.from('trip_stops').select('trip_id, stop_type, created_at').eq('assr_case_id', Number(sourceId));
   if (sErr) return { ok: false, status: 500, error: 'load_failed', reason: sErr.message };
-  // Only THIS leg's stops: a helper on the pickup run must not be able to close the delivery-back leg. And only the
-  // leg's run now: a COMPLETED run's stop can still be there after a redelivery (review of #1768).
   const legTrip = await preferredTripOfStops(sb, ((stops ?? []) as Array<{ trip_id: string | null; stop_type: string; created_at?: string | null }>)
     .filter((s) => ASSR_LEG_BY_STOP[s.stop_type] === leg));
   const tripIds = legTrip ? [legTrip] : [];
@@ -133,7 +127,6 @@ async function loadJob(c: Ctx, sourceType: SourceType, sourceId: string, leg: st
   return { ok: true, row, tripId: tripIds[0] ?? null, companyId: (row.company_id as number | null) ?? null };
 }
 
-/* What the crew sees for one job, by type. Only what the run needs. */
 async function contextFor(c: Ctx, sourceType: SourceType, leg: string, row: Record<string, unknown>) {
   const sb = c.get('supabase');
   if (sourceType === 'project') {
@@ -167,7 +160,6 @@ async function contextFor(c: Ctx, sourceType: SourceType, leg: string, row: Reco
     contact_name: row.contact_name, contact_phone: row.contact_phone,
     address: [row.address1, row.address2, row.address3, row.address4, row.postcode, row.city].filter(Boolean).join(', '),
     state: row.state, date: row.requested_date, remark: row.remark,
-    // Where "Open document" goes on the desktop panel.
     stock_transfer_id: row.stock_transfer_id, lorry_id: row.lorry_id, work_order_id: row.work_order_id,
   };
   if (leg === 'TRANSFER' && row.stock_transfer_id) {
@@ -200,8 +192,6 @@ async function readProgress(c: Ctx, sourceType: SourceType, sourceId: string, le
   return (data ?? null) as Record<string, unknown> | null;
 }
 
-/* A trip moves PLANNED -> IN_PROGRESS on its first "On the way", so the phone's
-   live location (trip_locations, accepted only while IN_PROGRESS) starts. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the scm PostgREST client, untyped like every other route helper
 export async function startTripIfPlanned(sb: any, tripId: string | null): Promise<void> {
   if (!tripId) return;
@@ -211,10 +201,6 @@ export async function startTripIfPlanned(sb: any, tripId: string | null): Promis
   if (error) throw new Error(error.message);
 }
 
-/* GET /progress?since=YYYY-MM-DD — every job's progress touched since that day,
-   so the run-sheet and the board can show On the way / Arrived / Done on
-   non-DO rows without one read per row. Times and photo keys only, no party
-   data; the window is capped at 62 days. */
 deliveryJobProgress.get('/progress', async (c) => {
   const since = c.req.query('since') ?? '';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) return c.json({ error: 'invalid_since', reason: 'since must be YYYY-MM-DD.' }, 400);
@@ -222,7 +208,6 @@ deliveryJobProgress.get('/progress', async (c) => {
   let q = c.get('supabase').from('job_progress')
       .select('source_type, source_id, leg, departed_at, arrived_at, completed_at, pod_photo_keys')
       .gte('updated_at', since < floor ? floor : since);
-  // The allowed companies, plus legs whose project / case carries no company (still the caller's run-sheet).
   const ids = allowedCompanyIds(c);
   if (ids !== undefined) q = ids.length ? q.or(`company_id.in.(${ids.join(',')}),company_id.is.null`) : q.is('company_id', null);
   const { data, error } = await q.limit(5000);
@@ -276,14 +261,6 @@ async function stamp(c: Ctx, step: 'depart' | 'arrive') {
 deliveryJobProgress.post('/:sourceType/:sourceId/:leg/depart', (c) => stamp(c, 'depart'));
 deliveryJobProgress.post('/:sourceType/:sourceId/:leg/arrive', (c) => stamp(c, 'arrive'));
 
-/* Complete — the POD. The photos go where the job's own document keeps photos,
-   so the office sees them there without a second upload:
-     project SETUP/DISMANTLE -> project_phase_photos (phase setup / dismantle)
-     assr leg                -> assr_attachments (category 'completion') + timeline
-     dp LORRY_SERVICE        -> lorry_work_orders.photo_refs (when linked)
-     dp (every type)         -> dp_orders.status = 'COMPLETED'
-   and then makes the ONE move a person would otherwise make right after that
-   job (owner, 2026-10-08) — see advanceServiceCase / tickProjectImageRow. */
 deliveryJobProgress.post('/:sourceType/:sourceId/:leg/complete', async (c) => {
   const job = parseJob(c);
   if ('error' in job) return c.json({ error: 'invalid_job', reason: job.error }, 400);
@@ -308,7 +285,6 @@ deliveryJobProgress.post('/:sourceType/:sourceId/:leg/complete', async (c) => {
   try {
     const cur = await readProgress(c, job.sourceType, job.sourceId, job.leg);
     if (cur?.completed_at) return c.json({ error: 'already_completed', reason: 'This job is already completed.' }, 409);
-    // The photos must be this caller's uploads; claiming them also stops the slip reaper deleting them.
     const claim = await claimPodPhotos(sb, c, staffIdOf(c), rawKeys);
     if (!claim.ok) return c.json({ error: 'photo_not_accepted', reason: claim.reason }, 400);
     const photoKeys = claim.keys;
@@ -319,10 +295,7 @@ deliveryJobProgress.post('/:sourceType/:sourceId/:leg/complete', async (c) => {
         .upsert({ ...key, company_id: loaded.companyId, trip_id: loaded.tripId, updated_at: now }, { onConflict: 'source_type,source_id,leg', ignoreDuplicates: true });
       if (insErr) return c.json({ error: 'update_failed', reason: insErr.message }, 500);
     }
-    // ONE request wins: the flip from completed_at IS NULL. A double tap or the
-    // helper completing at the same moment gets 409 and runs no side effect.
     const { data: won, error } = await sb.from('job_progress').update({
-      // Completing implies the crew got there; keep any earlier taps.
       departed_at: cur?.departed_at ?? now, departed_by: cur?.departed_by ?? me,
       arrived_at: cur?.arrived_at ?? now, arrived_by: cur?.arrived_by ?? me,
       completed_at: now, completed_by: me, pod_photo_keys: photoKeys,
@@ -345,8 +318,6 @@ deliveryJobProgress.post('/:sourceType/:sourceId/:leg/complete', async (c) => {
         if (dpErr) throw new Error(dpErr.message);
       }
     } catch (e) {
-      // A follow-up failed: un-complete so the crew can simply retry (photo filing
-      // is idempotent and the moves only act from their own step).
       await sb.from('job_progress').update({ completed_at: null, completed_by: null, updated_at: new Date().toISOString() })
         .eq('source_type', key.source_type).eq('source_id', key.source_id).eq('leg', key.leg);
       return c.json({ error: 'update_failed', reason: `The job was not completed: ${(e as Error).message}. Try again.` }, 500);
@@ -357,12 +328,6 @@ deliveryJobProgress.post('/:sourceType/:sourceId/:leg/complete', async (c) => {
   }
 });
 
-/* Service case: the step staff take by hand once the crew has done the leg —
-   and ONLY when the case is still sitting on that step, so a case moved on in
-   the meantime is never pushed somewhere else.
-     customer_pickup  Pickup/Return: pending_customer_pickup -> pending_supplier_pickup
-     inspection       Verify:        pending_inspection     -> qc_issue_result (staff record the result)
-     delivery         Delivery stage -> completed (closing sends the CSAT survey, as a manual close does) */
 async function advanceServiceCase(c: Ctx, caseId: number, leg: string, me: number | null) {
   // Read NOW, not the row loadJob read before the photos were filed.
   // company-scope: the case loadJob already admitted under the caller's company predicate
@@ -381,10 +346,6 @@ async function advanceServiceCase(c: Ctx, caseId: number, leg: string, me: numbe
   }
 }
 
-/* Project: the crew's setup / dismantle photos already show under the
-   "Setup Image" / "Dismantle Image" checklist rows, which nobody ticked; the
-   POD ticks the open one. The project stage is left alone — nothing maintains
-   it and the P&L "completed" view reads it. */
 async function tickProjectImageRow(c: Ctx, projectId: number, leg: string, me: number | null) {
   const like = leg === 'SETUP' ? 'Setup Image%' : 'Dismantle Image%';
   // company-scope: rows of the one project the crew-checked job just completed (loadJob)
@@ -394,9 +355,6 @@ async function tickProjectImageRow(c: Ctx, projectId: number, leg: string, me: n
   for (const r of rows.results ?? []) await setChecklistStatus(c.env, r.id, 'done', me ?? 0);
 }
 
-/* Files POD photos where the job's own document keeps photos (the complete
-   step and a later add both come through here; neither the stage move nor the
-   checklist tick does). Throws on a failed write. */
 async function fileJobPhotos(c: Ctx, job: { sourceType: SourceType; sourceId: string; leg: string },
   row: Record<string, unknown>, photoKeys: string[], me: number | null, what: string) {
   if (job.sourceType === 'project') {
@@ -434,9 +392,6 @@ async function fileJobPhotos(c: Ctx, job: { sourceType: SourceType; sourceId: st
   }
 }
 
-/* POST …/add-photos — more POD photos on a completed job (the office backing up
-   a crew whose phone died, or a photo taken late). Appends; files them on the
-   document like the original POD; moves nothing. */
 deliveryJobProgress.post('/:sourceType/:sourceId/:leg/add-photos', async (c) => {
   const job = parseJob(c);
   if ('error' in job) return c.json({ error: 'invalid_job', reason: job.error }, 400);
@@ -467,7 +422,6 @@ deliveryJobProgress.post('/:sourceType/:sourceId/:leg/add-photos', async (c) => 
   }
 });
 
-/* GET …/photo/:n — the n-th POD photo of a job the caller may see. */
 deliveryJobProgress.get('/:sourceType/:sourceId/:leg/photo/:n', async (c) => {
   const job = parseJob(c);
   if ('error' in job) return c.json({ error: 'invalid_job', reason: job.error }, 400);
@@ -490,9 +444,6 @@ export async function streamPhoto(c: Ctx, key: string | undefined): Promise<Resp
   });
 }
 
-/* The delivery-run POD of a stock transfer, for the Stock Transfer page (it sits
-   behind scm.warehouse.transfers, not transportation): the Transfer job(s) that
-   carry this transfer and their progress. Record only — moves nothing. */
 export const stockTransferDeliveryPodHandler = async (c: Ctx) => {
   const sb = c.get('supabase');
   const { data: dps, error } = await scopeToAllowedCompanies(
@@ -521,7 +472,6 @@ export const stockTransferDeliveryPhotoHandler = async (c: Ctx) => {
   }
 };
 
-/* Names of the people who tapped each step, keyed by public user id. */
 async function namesFor(c: Ctx, rows: Array<Record<string, unknown>>): Promise<Record<string, string>> {
   const ids = [...new Set(rows.flatMap((r) => [r.departed_by, r.arrived_by, r.completed_by]).filter((v) => v != null).map(Number))];
   if (!ids.length) return {};

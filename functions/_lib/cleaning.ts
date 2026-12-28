@@ -16,7 +16,6 @@ import { isUniqueViolation } from './accessRules';
 export const CLEAN_KINDS = ['turnover', 'deep_clean', 'light_clean'] as const;
 export const CLEAN_KINDS_SQL = `('turnover','deep_clean','light_clean')`;
 
-/** Whether a cleaning job keeps who pays for it (tasks.charge_to, migration 0455): until then every clean is the owner's. */
 export const hasTaskPayer = (env: Env) => hasColumn(env, 'tasks', 'charge_to');
 
 /** The cleaning costs on unit `unit` with no job, dated on any of `days` (SQL expressions). One stands in for a finished
@@ -31,10 +30,8 @@ export const chargedWithoutJobSql = (unit: string, days: string[], invoices: boo
 export const CLEANING_CANCELLED = 'cleaning.cancel';
 export const cleaningNotCancelledSql = (reservationIdSql: string): string =>
   `NOT EXISTS (SELECT 1 FROM audit_log l WHERE l.entity_table = 'reservations' AND l.entity_id = ${reservationIdSql} AND l.action = '${CLEANING_CANCELLED}')`;
-/** Real guest stays, past or present: not cancelled, no-show or an enquiry, and not a repair block (a block holds no guest and leaves no mess). */
 export const LIVE_STAY_SQL = (r: string) => `${r}.state NOT IN ('cancelled','no_show','inquiry') AND ${r}.channel != 'maintenance_block'`;
 
-/** The standard checklist. Deep cleans add the last items. Labels are what the cleaner reads on the phone. */
 const STANDARD = [
   'Change bed sheets and pillowcases',
   'Clean bathroom and toilet',
@@ -51,7 +48,6 @@ export function standardItems(kind: string): { key: string; label: string; sort:
 
 export interface ChecklistItem { key: string; label: string; done: boolean; doneAt: string | null; doneBy: string | null; custom: boolean }
 
-/** The checklist of one clean: the standard items with their ticks, then any added by hand. */
 export async function checklistOf(env: Env, taskId: string, kind: string): Promise<ChecklistItem[]> {
   const rows = await all<{ item_key: string; label: string; sort_order: number; done_at: string | null; done_by: string | null }>(env, `
     SELECT c.item_key, c.label, c.sort_order, c.done_at, u.full_name AS done_by
@@ -69,9 +65,6 @@ export async function checklistOf(env: Env, taskId: string, kind: string): Promi
 
 const setting = async (env: Env, key: string) => (await one<{ value: string }>(env, 'SELECT value FROM settings WHERE key = ?', key))?.value;
 
-/** What one clean of this kind costs on this unit, in sen, and where the figure came from.
- *  Standard: the unit's own cleaning price (unit costs), else the last clean of the same kind charged on the unit,
- *  else the organisation default. Deep: the last deep clean charged on the unit, else the default. */
 export async function cleanPrice(env: Env, unitId: string, kind: string): Promise<{ amount: number; source: 'unit' | 'history' | 'default' }> {
   const deep = kind === 'deep_clean';
   const unit = await one<{ amount: number }>(env, `SELECT amount FROM unit_expenses WHERE unit_id = ? AND category = ? AND amount > 0 ORDER BY sort_order LIMIT 1`, unitId, deep ? 'cleaning_deep' : 'cleaning');
@@ -95,7 +88,6 @@ export async function cleanPrice(env: Env, unitId: string, kind: string): Promis
 export async function chargeClean(env: Env, session: Session, task: { id: string; unit_id: string; kind: string; title: string }, day = mytToday()):
   Promise<{ amount: number; created: boolean; reason: string | null; rolledTo?: string | null }> {
   try {
-    // The clean's own amount (typed on the job) or the price table's, kept on the job as charged; none set: the old pricing.
     let set: { amount: number; source: 'job' | 'unit' | 'table' } | null = null;
     if (await hasCleanPrices(env)) {
       // Priced on the clean's own day, so a price change dated later never reaches it.
@@ -132,7 +124,6 @@ export async function chargeClean(env: Env, session: Session, task: { id: string
         VALUES (?, ?, ?, 'cleaning', ?, ?, 'MYR', ?, ?, ?, ?) RETURNING deduct_month`,
         id, task.unit_id, task.id, chargeLabel(task.kind), price.amount, day, chargeTo, session.userId, nowIso());
     } catch (e) {
-      // Another caller charged this job between the look-up above and this insert (one cleaning charge per job, 0468).
       if (!isUniqueViolation(e)) throw e;
       const won = await one<{ amount: number }>(env, `SELECT amount FROM expenses WHERE task_id = ? AND category = 'cleaning' LIMIT 1`, task.id);
       return { amount: Number(won?.amount ?? price.amount), created: false, reason: 'already charged' };
@@ -145,19 +136,14 @@ export async function chargeClean(env: Env, session: Session, task: { id: string
   }
 }
 
-/** How a clean's charge to its unit reads: a light clean is charged as a basic one. */
 export const chargeLabel = (kind: string): string => (kind === 'deep_clean' ? 'Deep clean' : 'Basic clean');
 const CHARGE_LABELS = new Set(['Basic clean', 'Deep clean']);
 
-/** A clean's figures once it is another type, and the charge that follows them (priceForKind). */
 export interface KindPrice {
-  /** What the job keeps: the owner charge and the cleaner's pay (sen), both null for a clean priced when it is finished. */
   amount: number | null;
   cleanerPay: number | null;
-  /** The price-list item of the new type, when prices come from the service list (0127). */
   itemId?: string | null;
   was: { amount: number | null; cleanerPay: number | null };
-  /** The clean's charge to its unit, when its amount or wording changes. */
   charge: { id: string; unitId: string; deductMonth: string; category: string; chargeTo: string;
     was: { amount: number; description: string | null }; now: { amount: number; description: string | null } } | null;
 }
@@ -183,8 +169,6 @@ export async function priceForKind(env: Env, taskId: string, kind: string): Prom
   if (!c && t.state !== 'resolved') return { amount: null, cleanerPay: null, ...item, was, charge: null };
   const out: KindPrice = { amount: p.external, cleanerPay: p.internal, ...item, was, charge: null };
   if (!c) return out;
-  // As chargeClean: the price list's figure, else the old pricing. Read before the type is written, so this clean's own
-  // charge is not taken as the unit's last clean of the new type.
   const amount = p.external ?? (await cleanPrice(env, t.unit_id, kind)).amount;
   const description = c.description != null && CHARGE_LABELS.has(c.description) ? chargeLabel(kind) : c.description;
   if (Number(c.amount) === amount && description === c.description) return out;
@@ -196,8 +180,6 @@ export async function priceForKind(env: Env, taskId: string, kind: string): Prom
   return out;
 }
 
-/** The job's columns that priceForKind's answer sets, with what its history records. `typedAmount`: an amount sent in the
- *  same request, which wins over the new type's. */
 export function kindPriceColumns(kp: KindPrice, typedAmount: boolean) {
   const sets: string[] = [], args: unknown[] = [], before: Record<string, unknown> = {}, after: Record<string, unknown> = {};
   if (!typedAmount) {
@@ -210,7 +192,6 @@ export function kindPriceColumns(kp: KindPrice, typedAmount: boolean) {
   return { sets, args, before, after };
 }
 
-/** Writes the charge that follows a clean's new type (priceForKind), with its line in the charge's history. */
 export async function writeKindCharge(env: Env, actor: { userId: string; fullName: string }, taskId: string,
   charge: NonNullable<KindPrice['charge']>, source?: string): Promise<void> {
   await run(env, 'UPDATE expenses SET amount = ?, description = ? WHERE id = ?', charge.now.amount, charge.now.description, charge.id);
@@ -221,12 +202,10 @@ export async function writeKindCharge(env: Env, actor: { userId: string; fullNam
   });
 }
 
-/** A stay's start or end as an instant: day + HH:MM in Malaysia. */
 export const stayInstant = (day: string, hm: string | null, fallback: string) => `${day}T${hm && /^\d{2}:\d{2}$/.test(hm) ? hm : fallback}:00+08:00`;
 
 export interface Overlap { reservationId: string; guestName: string; checkIn: string; checkOut: string; checkInTime: string; checkOutTime: string; state: string }
 
-/** Guest stays on the unit that overlap [from, to). A guest who has checked out no longer counts. */
 export async function staysOverlapping(env: Env, unitId: string, from: string, to: string): Promise<Overlap[]> {
   const rows = await all<any>(env, `
     SELECT r.id, r.state, r.check_in, r.check_out, COALESCE(NULLIF(r.check_in_time, ''), '15:00') AS cin, COALESCE(NULLIF(r.check_out_time, ''), '11:00') AS cout,
@@ -239,8 +218,6 @@ export async function staysOverlapping(env: Env, unitId: string, from: string, t
   return rows.map(r => ({ reservationId: r.id, guestName: r.guest_name, checkIn: r.check_in, checkOut: r.check_out, checkInTime: r.cin, checkOutTime: r.cout, state: r.state }));
 }
 
-/** staysOverlapping for many windows in one statement (performance, 12 Nov 2026: the Maintenance list and the Cleaning
- *  board asked once per repair window, one after another). Same stays, same order, keyed by `key`. */
 export async function staysOverlappingMany(env: Env, asks: { key: string; unitId: string; from: string; to: string }[]): Promise<Map<string, Overlap[]>> {
   const out = new Map<string, Overlap[]>();
   if (!asks.length) return out;
@@ -262,13 +239,11 @@ export async function staysOverlappingMany(env: Env, asks: { key: string; unitId
   return out;
 }
 
-/** Windows still to come on a unit (not a booking's own) are checked against its stays; finished ones are not. */
 const checksStays = (r: { unit_id: string | null; source: string | null; ends_at: string }, now: number) =>
   !!r.unit_id && r.source !== 'booking' && Date.parse(r.ends_at) > now;
 
 export interface RepairWindow { id: string; issueId: string; startsAt: string; endsAt: string; note: string | null; overlaps: Overlap[] }
 
-/** Repair windows of these jobs, each with the stays it overlaps (only for windows not yet over). */
 export async function windowsFor(env: Env, issueIds: string[]): Promise<Map<string, RepairWindow[]>> {
   const out = new Map<string, RepairWindow[]>();
   if (!issueIds.length) return out;
@@ -287,7 +262,6 @@ export async function windowsFor(env: Env, issueIds: string[]): Promise<Map<stri
   return out;
 }
 
-/** Repair windows that touch one Malaysian day, with their job and unit, for Cleaning and Today. */
 export async function windowsOnDay(env: Env, day: string) {
   const from = `${day}T00:00:00+08:00`, to = `${day}T23:59:59+08:00`;
   const placeJoin = await jobPlaceJoin(env);
@@ -312,18 +286,9 @@ export async function windowsOnDay(env: Env, day: string) {
   return out;
 }
 
-/** Malaysian calendar day today. */
 export const mytToday = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 export const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
-/**
- * Every live checkout of a rental unit gets its turnover cleaning job without anyone pressing Plan (lead, 18 Oct 2026):
- * imported and channel reservations never passed through a screen that made one, so the board showed dozens of
- * "checkouts with no cleaning job". Same job as POST /housekeeping/plan makes. Idempotent: a stay that already has a
- * clean, or a unit with a clean on that day, is skipped. Never for a checkout before today. Owner stays and blocks
- * get none (the board does not list them either). At most `limit` jobs per call, soonest checkout first, so a backlog
- * clears over a few calls without one request doing it all. Returns how many jobs it made; failures never reach the caller.
- */
 export async function ensureTurnovers(env: Env, scope: { from: string; to: string } | { reservationIds: string[] }, limit = 200): Promise<number> {
   try {
     await syncPassKeyJobs(env, scope, limit);
@@ -370,11 +335,6 @@ export async function ensureTurnovers(env: Env, scope: { from: string; to: strin
   }
 }
 
-/**
- * A stay whose dates moved or that was cancelled no longer leaves on the day its automatic turnover job was made for:
- * that job is removed when nobody has touched it (still open, no cleaner, not started, no photo), and a moved stay gets
- * one on its new checkout day. A job someone is already on is kept for the office to sort out. Never throws.
- */
 export async function replanTurnover(env: Env, reservationId: string, live: boolean): Promise<void> {
   try {
     const gone = await all<{ id: string }>(env, `

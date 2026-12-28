@@ -1,5 +1,3 @@
-/** Product models, ported from 2990's SCM. A model groups SKUs of one design.
- *  Category shares the 9-value app set with products (2990's MFG_PRODUCT_CATEGORIES). */
 import { PRODUCT_CATEGORIES, isCategory } from './products';
 
 export { PRODUCT_CATEGORIES, isCategory };
@@ -30,7 +28,6 @@ export const strOrNull = (v: unknown): string | null => {
   return s || null;
 };
 
-/** A 0/1 flag from a JS boolean/number, or null when absent. */
 export const flag = (v: unknown): 0 | 1 | null => {
   if (v === undefined) return null;
   return v === true || v === 1 || v === '1' ? 1 : 0;

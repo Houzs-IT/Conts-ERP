@@ -1,6 +1,3 @@
-/* Purchase Orders > Transfer from Production Order (owner, 23 Nov 2026): the raw materials open production orders still
-   need bought. Pure, so the "to order" rule is tested without a database. */
-
 export type PickerMaterial = {
   id: string; production_order_id: string; item_code: string; description: string | null; uom: string | null;
   qty_needed: number | string; processing_date: string | null; delivery_date: string | null; warehouse_id?: string | null;
@@ -16,11 +13,9 @@ export type MaterialToOrder = {
   qtyNeeded: number; qtyOrdered: number; qtyToOrder: number;
   processingDate: string | null; deliveryDate: string | null;
   mainSupplierId: string | null; mainSupplierCode: string | null; mainSupplierName: string | null;
-  /** The warehouse code the PO would deliver to. */
   warehouseCode: string | null;
 };
 
-/** Qty already on a PO that still stands, per material. A cancelled PO buys nothing, so its lines free the qty again. */
 export function orderedByMaterial(lines: readonly PickerPoLine[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const l of lines) {

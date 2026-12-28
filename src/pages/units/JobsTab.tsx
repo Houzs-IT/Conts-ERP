@@ -22,8 +22,6 @@ const CHARGE_LABEL: Record<string, string> = { owner: 'Owner (sharing)', guest_d
 const CLEAN_ORDER: CleanStatus[] = ['unassigned', 'waiting', 'cleaning', 'done'];
 const REPAIR_ORDER: RepairStatus[] = ['new', 'assigned', 'awaiting_owner', 'in_progress', 'repair_finished', 'done'];
 
-/** The unit's cleaning jobs and maintenance jobs, each with its own date range and status chips, every job (not only
- *  the latest few). Filters live in the address: ?jfrom=&jto= for both lists, ?clean= and ?repair= for the chips. */
 export default function JobsTab({ unitId, stem }: { unitId: string; stem: string }) {
   const [params, setParams] = useSearchParams();
   const from = params.get('jfrom') ?? '', to = params.get('jto') ?? '';
@@ -47,7 +45,6 @@ export default function JobsTab({ unitId, stem }: { unitId: string; stem: string
     { key: 'title', label: 'Cleaning job', value: t => t.title, width: 180 },
     { key: 'kind', label: 'Type', value: t => humanize(t.kind), width: 100 },
     { key: 'assignee', label: 'Cleaner', type: 'person', value: t => t.assigneeName ?? 'Unassigned', width: 180,
-      // Several cleaners on one job: their names, not one avatar for the lot.
       render: t => (t.cleaners?.length ?? 0) > 1 ? <span className="text-copy block truncate" title={t.assigneeName ?? undefined}>{t.assigneeName}</span> : <PersonCell name={t.assigneeName ?? 'Unassigned'} /> },
     { key: 'when', label: 'Due or done', type: 'datetime', value: t => t.completedAt ?? t.dueAt, width: 140, sub: t => (t.completedAt ? 'Done' : t.dueAt ? 'Due' : null) },
     { key: 'status', label: 'Status', type: 'status', value: t => STATUS_VOCAB.cleaning[t.status].label, filter: false, width: 150,

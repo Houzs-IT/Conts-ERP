@@ -1,19 +1,3 @@
-// Photos and documents on every document of the transaction flow, on the whole document and on each line (owner,
-// 16 Oct 2026; migration 0119), through a local engine's HTTP API: several files on a sales order, PO, DO and goods
-// receipt -> the same file twice is recognised -> a file on an SO line shows, read-only and named, on its PO, DO and
-// goods-received lines (nothing copied) -> a line of another document is refused -> caption, ranged read (video
-// playback), remove (hidden, with who removed it) -> the renovation project's Documents roll-up groups it all by
-// document and line and streams it -> the import check finds documents and lines by number or item code and knows
-// what is already attached.
-//
-// Runs against a local engine (wrangler dev in engine/backend, ENGINE, default http://localhost:8790) with its
-// CONTS_SSO_SECRET from engine/backend/.dev.vars, like reno-service-project.mjs. It WRITES one renovation project, a
-// sales order, a PO, a DO, a draft goods receipt and their files into whatever database that engine points at, and
-// the files into the engine's local R2. Never point it at production; refuses any ENGINE that is not localhost.
-// Needs migrations 0116 and 0119, renovation mode, three ACTIVE products, one supplier and a warehouse mapped to
-// Selangor (scm.state_warehouse_mappings). Every run uses new file contents, so it can be run again.
-//
-// Run: ENGINE=http://localhost:8797 node scripts/api-checks/doc-attachments.mjs
 import { createHash, createHmac, randomInt } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
@@ -38,7 +22,6 @@ let fails = 0;
 const ok = (name, cond, detail = '') => { if (!cond) fails++; console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${detail ? ` -- ${detail}` : ''}`); };
 const stop = (why) => { console.log(`stopped: ${why}`); process.exit(1); };
 
-/* A 4x4 PNG of one colour; the run's own colours make every file new to the database. */
 const salt = randomInt(1, 200);
 function png(r, g, b) {
   [r, g, b] = [(r + salt) % 256, (g + salt * 3) % 256, (b + salt * 7) % 256];
@@ -53,7 +36,6 @@ function png(r, g, b) {
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const put = (prefix, id, bytes, q, mime = 'image/png') => call('PUT', `/api/scm${prefix}/${encodeURIComponent(id)}/attachments?${new URLSearchParams({ sha256: sha(bytes), ...q })}`, bytes, { 'content-type': mime });
 
-// 0. the documents: a renovation project, its SO, a PO and a DO from the SO's lines, a draft GR from the PO
 const types = (await call('GET', '/api/renovation/types')).j.data ?? [];
 if (!types.length) stop('no renovation project types (renovation mode?)');
 const proj = await call('POST', '/api/renovation', { name: `TEST FILES ${salt}`, projectTypeId: types[0].id, customerKind: 'customer', customerName: 'Tan Mei Ling' });
@@ -88,7 +70,6 @@ const grId = grRes.j.id ?? grRes.j.grn?.id;
 if (!grId) stop(`GR ${grRes.s} ${JSON.stringify(grRes.j).slice(0, 300)}`);
 const seed = { pid: proj.j.id, soDocNo, poId, doId, grId };
 
-// 1. document level, several files, on SO / PO / DO / GR
 const red = png(200, 30, 30), green = png(30, 160, 60), blue = png(30, 60, 200);
 const pdf = new Uint8Array(Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF'));
 const so = await put('/mfg-sales-orders', seed.soDocNo, red, { name: 'site-before.png', caption: 'Site before works' });
@@ -102,7 +83,6 @@ for (const [label, prefix, id] of [['PO', '/mfg-purchase-orders', seed.poId], ['
   const b = await put(prefix, id, blue, { name: `${label}-photo-2.png` });
   ok(`${label} two photos`, a.s === 201 && b.s === 201);
 }
-// 2. line level + carry forward SO line -> PO line -> GR line, and SO line -> DO line
 const soList = await call('GET', `/api/scm/mfg-sales-orders/${seed.soDocNo}/attachments`);
 ok('SO list has 2 doc files and 3 lines', soList.j.files?.length === 2 && soList.j.lines?.length === 3, `files=${soList.j.files?.length} lines=${soList.j.lines?.length}`);
 const soLine = soList.j.lines[0];
@@ -125,7 +105,6 @@ const stream = await fetch(`${E}/api/scm/grns/${seed.grId}/attachments/${carried
 ok('carried file streams from the GR', stream.status === 200 && (stream.headers.get('content-type') ?? '').startsWith('image/'));
 const delCarried = await call('DELETE', `/api/scm/grns/${seed.grId}/attachments/${carried.id}`);
 ok('carried file cannot be removed from the GR', delCarried.s === 404);
-// 3. caption, remove (soft), range request
 const f0 = (await call('GET', `/api/scm/grns/${seed.grId}/attachments`)).j.files[0];
 ok('caption saved', (await call('PATCH', `/api/scm/grns/${seed.grId}/attachments/${f0.id}`, { caption: 'Box dented on arrival' })).s === 200);
 const r = await fetch(`${E}/api/scm/grns/${seed.grId}/attachments/${f0.id}`, { headers: { ...H, range: 'bytes=0-9' } });
@@ -133,7 +112,6 @@ ok('range request answers 206', r.status === 206, r.headers.get('content-range')
 ok('remove', (await call('DELETE', `/api/scm/grns/${seed.grId}/attachments/${f0.id}`)).s === 200);
 const after = (await call('GET', `/api/scm/grns/${seed.grId}/attachments`)).j.files;
 ok('removed file hidden', !after.some((f) => f.id === f0.id) && after.length === 1);
-// 4. the project roll-up
 const roll = await call('GET', `/api/renovation/${seed.pid}/document-files`);
 const g = (t) => roll.j.documents?.find((d) => d.type === t);
 ok('roll-up ready with SO, PO, DO, GR', roll.j.ready && ['sales_order', 'purchase_order', 'delivery_order', 'goods_received'].every((t) => g(t)), JSON.stringify(roll.j.documents?.map((d) => [d.type, d.files.length, d.lines.length])));
@@ -141,7 +119,6 @@ ok('roll-up SO: 2 doc files and its line', g('sales_order')?.files.length === 2 
 const rf = g('purchase_order').files[0];
 const rs = await fetch(`${E}/api/renovation/${seed.pid}/document-files/purchase_order/${seed.poId}/${rf.id}`, { headers: H });
 ok('roll-up file streams', rs.status === 200);
-// 5. import resolve: doc, line by number, line by SKU, unknown, already attached
 const res = await call('POST', '/api/scm/doc-attachments/resolve', { items: [
   { docType: 'purchase_order', docNo: poList.j.doc.no, sha256: sha(png(5, 5, 5)) },
   { docType: 'purchase_order', docNo: poList.j.doc.no, line: '2', sha256: sha(png(6, 6, 6)) },

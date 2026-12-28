@@ -1,7 +1,3 @@
-// amendment-lane — the two-lane split IS the permission boundary (which desk
-// may approve which change), so its classification is pinned by test: a change
-// that silently swaps lanes is a change in WHO can approve it.
-
 import { describe, it, expect } from 'vitest';
 import {
   classifyHeaderKey,
@@ -35,8 +31,6 @@ describe('classifyHeaderKey', () => {
   });
 
   it('routes the customer-info block to DELIVERY (owner 2026-08-21)', () => {
-    // The lane whose label has always read "delivery / customer info" finally
-    // carries customer info: name / phone / email sign with Logistics.
     expect(classifyHeaderKey('debtorName')).toBe('DELIVERY');
     expect(classifyHeaderKey('phone')).toBe('DELIVERY');
     expect(classifyHeaderKey('email')).toBe('DELIVERY');
@@ -70,19 +64,12 @@ describe('classifyLineItemCode', () => {
   });
 
   it('routes a BARE-code service line to DELIVERY by item_group (go-live / AutoCount codes lack the SVC- prefix)', () => {
-    // owner 2026-09-11: DISPOSE / STORAGE / TRANSPORTATION CHARGES carry
-    // item_group='service' but no SVC- prefix — the code-only test used to
-    // mis-route them to LINES (Purchasing).
     expect(classifyLine({ itemCode: 'DISPOSE', itemGroup: 'service' })).toBe('DELIVERY');
     expect(classifyLine({ itemCode: 'TRANSPORTATION CHARGES', itemGroup: 'service' })).toBe('DELIVERY');
     expect(classifyLine({ itemCode: 'STORAGE', itemGroup: 'service' })).toBe('DELIVERY');
   });
 
   it('routes an ADDED bare-code service line to DELIVERY by its catalogue category (HC-SO-012757/A1)', () => {
-    // Owner 2026-09-14: 「为什么Service line item还是purchaser approve?」 An ADD
-    // has no SO line yet, so no item_group — the requested code and what the
-    // catalogue says about it are all there is. TRANSPORTATION CHARGES is
-    // category SERVICE in mfg_products; with the code alone it read as goods.
     expect(classifyLine({ itemCode: 'TRANSPORTATION CHARGES', itemGroup: null, category: 'SERVICE' })).toBe('DELIVERY');
     expect(classifyLine({ itemCode: 'PC151-01', itemGroup: null, category: 'BEDFRAME' })).toBe('LINES');
     expect(classifyLine({ itemCode: 'TRANSPORTATION CHARGES', itemGroup: null, category: null })).toBe('LINES');
@@ -98,8 +85,6 @@ describe('classifyLineItemCode', () => {
 describe('splitAmendmentByLane', () => {
   type L = { id: string; code: string | null };
   const byCode = (l: L) => ({ itemCode: l.code });
-  // No price lane: the two-lane behaviour the split has always had (HOUZS, and
-  // every caller before the 2026-09-21 PRICE lane).
   const noPrice = () => false;
 
   it('splits a mixed submission into both lanes (proc date rides LINES)', () => {
@@ -145,9 +130,6 @@ describe('splitAmendmentByLane', () => {
   });
 
   it('splits a bare-code service line into DELIVERY via item_group', () => {
-    // The go-live shape that mis-routed to Purchasing: a real product line plus a
-    // DISPOSE service line whose code has no SVC- prefix. The item_group in the
-    // identity lands the DISPOSE line in its own DELIVERY (Logistics) document.
     type LG = { id: string; code: string | null; group: string | null };
     const split = splitAmendmentByLane<LG>(
       {},
@@ -159,11 +141,6 @@ describe('splitAmendmentByLane', () => {
     expect(split.perLane.DELIVERY.lines.map((l) => l.id)).toEqual(['b']);
   });
 
-  // ── PRICE lane (owner 2026-09-21) ──────────────────────────────────────────
-  // A price-only product line on 2990 carves off to Finance instead of the
-  // Purchaser. The split takes the price-only verdict + the company toggle as
-  // inputs; the diff itself and the 2990 gate are proven in
-  // amendment-noop-lines.test.ts / amendment-lane-resolve.test.ts.
   it('carves a price-only product line into PRICE when the price lane is enabled', () => {
     const priceOnly = (l: L) => l.id === 'p';
     const split = splitAmendmentByLane<L>(
@@ -215,7 +192,6 @@ describe('lane state machine', () => {
       expect(canLaneTransition('REQUESTED', action)).toBe(true);
       expect(canLaneTransition('SO_APPROVED', action)).toBe(false);
       expect(canLaneTransition('REJECTED', action)).toBe(false);
-      // Legacy-only states can never host a lane action.
       expect(canLaneTransition('SUPPLIER_PENDING', action)).toBe(false);
       expect(canLaneTransition('PO_APPROVED', action)).toBe(false);
       expect(canLaneTransition('SENT', action)).toBe(false);

@@ -1,7 +1,3 @@
-// Delete project on the workspace header (chew, 10 Nov 2026: "我要我能删除，刚刚不小心开错了"). What is pinned:
-//   • it asks first, naming the project; saying no changes nothing;
-//   • a deleted project leaves for the project list, is no longer the "last project", and a notice says so;
-//   • a refusal (the project already has documents) shows the server's words and stays on the page.
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

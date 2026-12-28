@@ -4,19 +4,12 @@ import { cx } from '../lib/design-tokens';
 
 export interface SelectOption {
   value: string; label: string; group?: string; hint?: string; disabled?: boolean;
-  /** The native list's text colour for this row, e.g. a status colour (browsers that do not colour options ignore it). */
   color?: string;
-  /** Extra words the search matches but the row never shows, e.g. a country's letter code (MY). */
   keywords?: string;
 }
 
 export const CONTROL = 'h-9 rounded-control border border-solid border-line bg-card text-ink font-sans text-copy cursor-pointer';
 
-/**
- * The styled dropdown every filter bar uses. It stays a native <select> underneath, so phones get their
- * own picker and keyboards work, but it looks the same everywhere: 36px, 13px text, one chevron.
- * `label` is always given; `showLabel` prints it above, otherwise it is for screen readers only.
- */
 export function Select({ value, onChange, options, label, showLabel, placeholder, className, disabled, size = 'sm' }: {
   value: string; onChange: (v: string) => void; options: SelectOption[]; label: string;
   showLabel?: boolean; placeholder?: string; className?: string; disabled?: boolean; size?: 'sm' | 'md' | 'lg';

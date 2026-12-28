@@ -1,5 +1,3 @@
-/* Click sweep F10 (21 Nov 2026): a cold load of an SO's ?edit=1 met the saved layout only after the rooms mounted,
-   read it as a new choice and added an empty "Living hall" the order does not have. */
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 

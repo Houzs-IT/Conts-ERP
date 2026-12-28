@@ -2,22 +2,6 @@ import type { Env } from "../types";
 import { sendEmail, publicUrl } from "./email";
 import { todayMyt } from "../scm/lib/my-time";
 
-/**
- * Daily job that emails project owners when their checklist items are
- * due soon or overdue.
- *
- * Rules:
- *   • Consider items with status='pending' and a due_date set
- *   • "Overdue"     = due_date < today
- *   • "Due soon"    = today ≤ due_date ≤ today + 3 days
- *   • Skip items on archived projects
- *   • Each owner gets ONE grouped email listing all their items across
- *     projects, so nobody receives a dozen separate reminders
- *   • Items with no owner go to everyone holding `projects.manage`
- *
- * Runs in fire-and-forget mode — individual email failures don't stop
- * the batch. sendEmail() handles the "email disabled" case silently.
- */
 export async function runProjectDueReminders(env: Env): Promise<{
   items: number;
   recipients: number;
@@ -51,7 +35,6 @@ export async function runProjectDueReminders(env: Env): Promise<{
   const items = rows.results ?? [];
   if (!items.length) return { items: 0, recipients: 0, sent: 0 };
 
-  // Bucket by owner email (fall back to the "unassigned" bucket).
   const UNASSIGNED = "__unassigned__";
   const byRecipient = new Map<string, typeof items>();
   for (const it of items) {
@@ -61,7 +44,6 @@ export async function runProjectDueReminders(env: Env): Promise<{
     byRecipient.set(key, arr);
   }
 
-  // Managers — used for the unassigned bucket. Computed lazily.
   let managerEmails: string[] | null = null;
   async function managers(): Promise<string[]> {
     if (managerEmails != null) return managerEmails;
@@ -77,9 +59,6 @@ export async function runProjectDueReminders(env: Env): Promise<{
     return managerEmails;
   }
 
-  // Overdue/upcoming boundary is a Malaysia calendar day, not UTC. Workers run
-  // in UTC, so before 08:00 MYT `toISOString()` is still yesterday and an item
-  // due "today" would be mislabelled overdue an entire morning.
   const today = todayMyt();
   let sent = 0;
   let recipients = 0;
@@ -89,7 +68,6 @@ export async function runProjectDueReminders(env: Env): Promise<{
       key === UNASSIGNED ? await managers() : [key];
     if (!recipientList.length) continue;
 
-    // Partition into overdue vs upcoming for the email copy.
     const overdue = bucket.filter((b) => b.due_date.slice(0, 10) < today);
     const upcoming = bucket.filter((b) => b.due_date.slice(0, 10) >= today);
 

@@ -1,24 +1,3 @@
-// ---------------------------------------------------------------------------
-// si-agent.ts — Sales & Commercial Intelligence Agent (HZS-SI-006).
-//
-// Owner 2026-07-18: "基本上就是 PMS 的看 PMS，然后还有看我们的 Sales Order."
-// So it reads the Sales Orders — including their `venue` dimension, which IS the
-// roadshow / PMS view — and turns them into a management scorecard plus an
-// anomaly list.
-//
-// Spec §8.2: sales / margin / conversion analysis; detect unusual cancellation and
-// low-margin work. §8.6 EXPLICITLY forbids it setting price, discount, commission
-// or credit — so it is READ-ONLY over the business and writes ONLY its own two
-// public tables (si_agent_findings / _briefs, mig 0133). A bug here is a wrong
-// advisory number, never a wrong order.
-//
-// It reports REVENUE QUALITY, not just revenue (§8.3: "revenue growth mistaken for
-// profit growth"): every rollup carries margin and cancellation next to sales, so
-// a big month with thin margin cannot read as a good month.
-//
-// DB handle = env.DB (the d1-compat shim over postgres.js), schema-qualified SQL.
-// ---------------------------------------------------------------------------
-
 import { registerAgent } from '../agent-scheduler';
 import type { Env } from '../../types';
 import { activeInstructions } from '../agent-console';
@@ -27,12 +6,8 @@ import { fmtSen } from '../../scm/shared/format';
 
 export const SI_AGENT_SETTING_KEY = 'agents.si';
 
-/** Look-back for the scorecard. */
 const WINDOW_DAYS = 30;
-/** A salesperson/venue needs at least this many orders before a cancellation rate
- *  is worth flagging — 1 cancelled out of 2 is noise, not a pattern. */
 const MIN_ORDERS_FOR_RATE = 5;
-/** Cancellation rate above this is flagged. */
 const CANCEL_RATE_WARN = 0.2;
 
 interface SoRow {
@@ -101,7 +76,7 @@ export async function patrolSalesIntelligence(env: Env): Promise<SiPatrolResult>
   };
 
   interface Desired { kind: string; severity: 'CRIT' | 'WARN'; subjectType: string; metric: string; summary: string; payload: unknown }
-  const desired = new Map<string, Desired>(); // key = `${kind}\0${subject}`
+  const desired = new Map<string, Desired>();
 
   for (const r of rows) {
     const cancelled = String(r.status ?? '').toUpperCase() === 'CANCELLED';
@@ -116,10 +91,6 @@ export async function patrolSalesIntelligence(env: Env): Promise<SiPatrolResult>
     bump(byVenue, key(r.venue), r, cancelled);
     bump(byState, key(r.customer_state), r, cancelled);
 
-    /* NEGATIVE MARGIN — an order whose cost exceeds its revenue. Only when BOTH
-       numbers are present and revenue > 0: a zero-revenue row is un-costed data,
-       not a loss, and calling it one would be the confident lie this codebase
-       keeps recording. */
     if (!cancelled) {
       const rev = n(r.total_revenue_sen);
       const cost = n(r.total_cost_sen);
@@ -135,8 +106,6 @@ export async function patrolSalesIntelligence(env: Env): Promise<SiPatrolResult>
     }
   }
 
-  /* HIGH CANCELLATION — by salesperson, only with enough orders to mean anything
-     (§8.3: comparing people without sample size is the unfair-ranking trap). */
   for (const [agent, roll] of byAgent) {
     if (agent === '(unassigned)' || roll.orders < MIN_ORDERS_FOR_RATE) continue;
     const rate = roll.cancelled / roll.orders;
@@ -150,7 +119,6 @@ export async function patrolSalesIntelligence(env: Env): Promise<SiPatrolResult>
     }
   }
 
-  // ── upsert + auto-resolve (the Document/OF patrol shape) ───────────────────
   const openRes = await db
     .prepare(`SELECT id, kind, subject FROM si_agent_findings WHERE status = 'OPEN'`)
     .all<{ id: string; kind: string; subject: string }>();
@@ -191,7 +159,6 @@ export async function patrolSalesIntelligence(env: Env): Promise<SiPatrolResult>
     resolved++;
   }
 
-  // ── the scorecard brief ────────────────────────────────────────────────────
   const top = (m: Map<string, Roll>, limit = 5) =>
     [...m.entries()]
       .filter(([k2]) => k2 !== '(unassigned)')
@@ -212,11 +179,9 @@ export async function patrolSalesIntelligence(env: Env): Promise<SiPatrolResult>
     cancelled: all.cancelled,
     cancellationRate: all.orders ? all.cancelled / all.orders : 0,
     salesSen: all.sales,
-    // Margin sits NEXT TO sales everywhere — revenue growth must never read as
-    // profit growth (§8.3).
     marginSen: all.revenue - all.cost,
     topSalespeople: top(byAgent),
-    topVenues: top(byVenue),   // the roadshow / PMS view
+    topVenues: top(byVenue),
     topStates: top(byState),
     openAnomalies: desired.size,
   };

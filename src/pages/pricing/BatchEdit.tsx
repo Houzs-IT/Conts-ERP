@@ -17,12 +17,6 @@ import { SearchBox } from '../finance/listKit';
 import { LEVEL_LABEL, type Level, type PricedUnit, type SaleChannel } from './types';
 import type { LevelPrices } from '../../lib/pricing';
 
-/* ------------------------------------------------------------------ *
- * Pricing > Batch edit: pick units (filter by building), say what to
- * change, see old -> new for every unit (a dry run on the server), then
- * save once. Date ranges stay on the Calendar's Change prices.
- * ------------------------------------------------------------------ */
-
 type Action = 'set' | 'pct' | 'clear' | 'percent' | 'amount' | 'default';
 interface Op { channel: SaleChannel; level?: Level; action: Action; value?: number | null }
 interface Row { channel: SaleChannel; what: string; value: number | null }
@@ -40,7 +34,6 @@ const CHANNEL_OPTIONS: { value: SaleChannel; label: string }[] = [
 const label = (c: SaleChannel) => (c === 'web' ? 'Direct' : CH[c].label);
 const lc = (l: Level) => LEVEL_LABEL[l].toLowerCase();
 
-/** What each channel can be told to do, encoded "action:level". */
 function whatOptions(c: SaleChannel): { value: string; label: string }[] {
   const per = (l: Level, prefix: string) => [
     { value: `set:${l}`, label: `${prefix}${lc(l)}: set to` },

@@ -1,9 +1,3 @@
-/* The status chips above every amendment list (SO + PO, desktop + phone) come
-   from ONE list. Owner 2026-09-17: a refused or withdrawn amendment could only
-   be found by scanning "All" — 7 of 77 rows on the day — so Rejected gets its
-   own chip. Pinned: the chip exists, and every chip but "all" is a real bucket,
-   so a chip can never filter to a status the rows do not carry. */
-
 import { describe, expect, test } from 'vitest';
 import { AMENDMENT_LIST_CHIPS, amendmentBucketOf, amendmentBucketLabel } from './status-pill';
 

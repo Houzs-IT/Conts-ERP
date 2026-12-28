@@ -22,7 +22,6 @@ import {
   cleanLinkSet, cleanSheetName, cleanSheetRename, cleanSheetSet, linkVersionName, sheetKeyPrefix, sheetKindOf, sheetVersionName,
 } from "../services/renovation/betaSheets";
 
-/** The rows of one kind (2D sheets or 3D links) of a project; binds (projectId, kind). */
 const OF_KIND = `file_id IN (SELECT f.id FROM project_design_files f WHERE f.project_id = ? AND f.kind = ?)`;
 
 type Ctx = Context<{ Bindings: Env }>;
@@ -110,8 +109,6 @@ app.post("/projects/:id/design-2d-sets", requirePermission("projects.write"), as
        SELECT ?::bigint, ?::bigint, x.name, x."fileName", x."contentType", x.size, x.key, ?::bigint
          FROM jsonb_to_recordset(?::text::jsonb) AS x(name text, "fileName" text, "contentType" text, size bigint, key text)`,
     ).bind(row.id, id, userId(c), JSON.stringify(d.sheets)),
-    // A new 2D version answers every 2D amendment request still open, as an upload on the project page does
-    // (afterDesignFile in renovationProject.ts); V1 never answers one.
     db(c).prepare(
       `UPDATE project_design_notes SET closed_by_file_id = ?, closed_at = now()
         WHERE project_id = ? AND kind = '2d' AND closed_by_file_id IS NULL AND ?::int > 1`,
@@ -127,7 +124,6 @@ app.post("/projects/:id/design-2d-sets", requirePermission("projects.write"), as
   try {
     await db(c).batch!(stmts);
   } catch (e) {
-    // The version row went in alone; take it back so no 2D version is left without its sheets.
     await db(c).prepare(`DELETE FROM project_design_files WHERE id = ?`).bind(row.id).run();
     throw e;
   }
@@ -145,7 +141,6 @@ app.get("/projects/:id/design-sheets", requirePageAccess("projects.list"), async
     let canRemove = true;
     let canLink = true;
     let canStartSet = true;
-    // Newest database first; before 0155 there are no 3D links, before 0153 no sheet can be removed.
     for (const [extra, remove, link, startSet] of [
       [`removed_at::text AS "removedAt", external_url AS url, (SELECT f.starts_set FROM project_design_files f WHERE f.id = project_design_sheets.file_id) AS "startsSet"`, true, true, true],
       [`removed_at::text AS "removedAt", external_url AS url`, true, true, false],
@@ -169,7 +164,6 @@ app.get("/projects/:id/design-sheets", requirePageAccess("projects.list"), async
   }
 });
 
-/** The project's sheets, one per name (spelled as its newest file has it), and whether each is removed. */
 async function sheetNames(c: Ctx, id: number, kind: "2d" | "3d"): Promise<Array<{ name: string; removed: boolean }>> {
   const r = await db(c).prepare(
     `SELECT DISTINCT ON (lower(name)) name, (removed_at IS NOT NULL) AS removed FROM project_design_sheets WHERE ${OF_KIND} ORDER BY lower(name), id DESC`,
@@ -195,7 +189,6 @@ for (const action of ["remove", "restore"] as const) {
       const sheet = (await sheetNames(c, id, kind)).find((x) => x.name.toLowerCase() === n.value.toLowerCase());
       if (!sheet) return c.json({ error: "sheet_not_found", message: `That ${kind === "3d" ? "link is not in this project's 3D" : "sheet is not in this project's 2D"} set.` }, 404);
       if (sheet.removed === (action === "remove")) return c.json({ ok: true, name: sheet.name, changed: false });
-      // Every file the sheet had, in every version, so it leaves (or comes back to) every set and the PDF at once.
       const upd = action === "remove"
         ? db(c).prepare(`UPDATE project_design_sheets SET removed_at = now(), removed_by = ? WHERE ${OF_KIND} AND lower(name) = lower(?) AND removed_at IS NULL`)
           .bind(userId(c), id, kind, sheet.name)
@@ -246,7 +239,6 @@ app.post("/projects/:id/design-3d-links", requirePermission("projects.write"), a
   }
   let prior: { n: number } | null;
   try {
-    // Reads the new column first: before 0155 nothing is written, so no version is left without its links.
     prior = await db(c).prepare(`SELECT count(*)::int AS n FROM project_design_sheets WHERE ${OF_KIND} AND external_url IS NOT NULL`)
       .bind(id, "3d").first<{ n: number }>();
   } catch (e) {
@@ -277,7 +269,6 @@ app.post("/projects/:id/design-3d-links", requirePermission("projects.write"), a
   try {
     await db(c).batch!(stmts);
   } catch (e) {
-    // The version row went in alone; take it back so no 3D version is left without its links.
     await db(c).prepare(`DELETE FROM project_design_files WHERE id = ?`).bind(row.id).run();
     throw e;
   }

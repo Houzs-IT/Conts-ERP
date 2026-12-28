@@ -3,9 +3,6 @@ import { type Env, json, fail, audit } from '../../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../../_lib/auth';
 import { knownInvoice, outsideJobsByIds, reviseInvoice } from '../../../../_lib/cleaningBilling';
 
-/** POST /api/housekeeping/cleaning-invoices/:id/jobs { taskId }
- *  An outside job added to an invoice already made (Add cleaning job: "Add to this month's invoice"; chew, 27 Nov 2026),
- *  paid or not: a line of its own at its amount, or, on a lump sum, its day under the same total. The books follow. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

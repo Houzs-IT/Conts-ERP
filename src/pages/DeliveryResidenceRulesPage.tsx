@@ -15,9 +15,6 @@ import { useToast } from '../components/Toast';
 import { useSession } from '../lib/session';
 import { CloseButton } from '../components/CloseButton';
 
-/** Delivery Residence Rules — ported from 2990's SCM, drawn in Conts. Per-building-type
- *  delivery config the TMS scheduler reads (service duration, time window, lift/registration). */
-
 interface Rule {
   id: string; buildingType: string; serviceDurationMinutes: number; earliestDeliveryTime: string; latestDeliveryTime: string;
   requiresLiftBooking: boolean; requiresRegistration: boolean; notes: string; isActive: boolean;

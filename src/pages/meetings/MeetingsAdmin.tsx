@@ -234,7 +234,6 @@ export function LinksPage({ links, error, hasMore, isLoadingMore, onRetry, onLoa
 
 export type LinkForm = { name: string; until: string | null; hosts: string[]; audience: "anyone" | "staff" };
 
-// A booking link presets nothing: the guest picks room, day and time within each room's hours and longest booking.
 export function LinkDialog({ people, saving, error, onClose, onSave }: {
   people: Person[]; saving: boolean; error: string | null; onClose: () => void; onSave: (l: LinkForm) => void;
 }) {
@@ -242,7 +241,6 @@ export function LinkDialog({ people, saving, error, onClose, onSave }: {
   const [searchText, setSearchText] = useState("");
   const byKey = new Map(people.map((person) => [person.key, person]));
   const needle = searchText.trim().toLowerCase();
-  // Names appear only while searching, so the dialog is never a wall of names.
   const pool = needle ? people.filter((person) => `${person.name} ${person.company} ${person.department}`.toLowerCase().includes(needle)).slice(0, 30) : [];
   const toggle = (hostKey: string) => setLinkDraft({ ...linkDraft, hosts: linkDraft.hosts.includes(hostKey) ? linkDraft.hosts.filter((existingKey) => existingKey !== hostKey) : [...linkDraft.hosts, hostKey] });
   return (

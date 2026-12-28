@@ -1,5 +1,3 @@
-/* Issuing a purchase order from a petty cash receipt (finance, 11 Dec 2026): a setting per float that only Full turns on,
- * and the receipt naming the PO finance issued from it. */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';

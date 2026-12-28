@@ -17,33 +17,25 @@ import type { IncomeKind } from './airbnbRecon';
 import type { PayoutBreakdown, PayoutPart } from './airbnbPayouts';
 
 export type Slot = 'bank' | 'stay' | 'host_fee' | 'other';
-/** Slot or income type id → account code. */
 export type JournalAccounts = Readonly<Record<string, string | undefined>>;
 
-/** The finance-given codes, 18 Dec 2026. */
 export const DEFAULT_JOURNAL_ACCOUNTS: JournalAccounts = {
   bank: '310-0010', stay: '550-0010', host_fee: '660-0020', other: '810-0030',
   'ait-aircover': '800-0020', 'ait-additional': '810-0030', 'ait-early-late': '800-0010', 'ait-pickup': '550-0080',
   'ait-others': '810-0030', 'ait-compensation': '810-0030', 'ait-recovered': '810-0030', 'ait-cancelled-paid': '810-0020',
 };
 
-/** The income type each kind of company income is when finance has not chosen one (migration 0259's system keys). */
 const KIND_TYPE: Record<IncomeKind, string> = {
   aircover: 'ait-aircover', additional_charge: 'ait-additional', recovered: 'ait-recovered', cancelled_paid: 'ait-cancelled-paid',
 };
 
 export interface JournalLine {
   accountCode: string; debitSen: number; creditSen: number;
-  /** What the line is: the part, then the booking (code · guest). */
   notes: string;
-  /** For grouping on screen: the slot or income type id. */
   key: string;
-  /** The unit the line's booking was spent in (units.id), and its code for the screen; null for the bank line, a line
-   *  with no booking, and a booking the system does not hold. */
   unitId: string | null;
   unit: string | null;
 }
-/** A unit a booking was spent in, and its nights there: one for most bookings, two for a guest who moved. */
 export interface UnitShare { unitId: string; unit: string; nights: number }
 
 /** `amount` shared over `nights` as the owner statement shares a moved stay (unitMoves.ts byNights): each part but the
@@ -60,7 +52,6 @@ export type JournalResult =
   | { ok: true; lines: JournalLine[]; debitSen: number; creditSen: number }
   | { ok: false; reason: string };
 
-/** The account key of a part: its slot, or its income type. */
 export function keyOf(p: Pick<PayoutPart, 'kind' | 'typeId' | 'subTypeId' | 'incomeKind'>): string {
   if (p.kind !== 'company') return p.kind;
   return p.subTypeId ?? p.typeId ?? (p.incomeKind ? KIND_TYPE[p.incomeKind] : 'ait-others');
@@ -73,7 +64,6 @@ export function journalFor(
   b: PayoutBreakdown,
   accounts: JournalAccounts,
   typeNames: Readonly<Record<string, string>> = {},
-  /** Each booking's units, by confirmation code (journal.ts unitSharesOf). */
   unitsOf: Readonly<Record<string, readonly UnitShare[]>> = {},
 ): JournalResult {
   if (!b.linked) return { ok: false, reason: 'This payout’s lines are not known yet: upload its Airbnb file again.' };
@@ -82,7 +72,6 @@ export function journalFor(
 
   const codeOf = (key: string) => accounts[key] ?? (key.startsWith('ait-') ? accounts['ait-others'] : undefined);
   const missing = new Set<string>();
-  // One line per account key and booking (a line with no booking, e.g. a rebate, stays on its own).
   const groups = new Map<string, { key: string; parts: PayoutPart[] }>();
   for (const p of b.parts) {
     const key = keyOf(p);
@@ -104,8 +93,6 @@ export function journalFor(
     const p = parts[0]!;
     const what = key in LABEL ? LABEL[key as Slot] : typeNames[key] ?? key;
     const who = p.code ? [p.code, p.guest].filter(Boolean).join(' · ') : p.details ?? p.type;
-    // One line per unit the booking was spent in (none known: one line with no unit). Money in is a credit; money out
-    // (negative) a debit.
     const shares = p.code ? unitsOf[p.code] ?? [] : [];
     const amounts = shares.length > 1 ? shareByNights(value, shares.map(s => s.nights)) : [value];
     amounts.forEach((v, i) => {

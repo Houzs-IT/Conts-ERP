@@ -1,12 +1,3 @@
-// The orders an entry names, one click away from the bank reconciliation (owner
-// 2026-11-10, 2990 October, Not on the bank yet: 我希望这里也可以点开so, 点开后也可以返回
-// 这里). The entry's document reads as the server names it — "OR · SO" for a customer's
-// payment, "SO ← SO" for money moved off a cancelled order — and each order number in
-// it opens the whole order in its own tab, the way Merchant Recon's do; the receipt,
-// the voucher and a payment key stay text. A plain click notes where the page was, so
-// the order's Back lands on the same spot; a Ctrl-click is a browser window and leaves
-// this page as it is.
-
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -31,7 +22,6 @@ describe("the orders in an entry's document", () => {
       { text: '2990-DraftOR-2610-019', order: false }, { text: ' · ', order: false }, { text: '2990-SO-2609-016', order: true },
     ]);
     expect(orderLinkParts('HC-SO-013512')).toEqual([{ text: 'HC-SO-013512', order: true }]);
-    /* Money moved off a cancelled order names both orders. */
     expect(orderLinkParts('2990-SO-2611-019 ← 2990-SO-2609-003').filter((p) => p.order).map((p) => p.text))
       .toEqual(['2990-SO-2611-019', '2990-SO-2609-003']);
     expect(orderLinkParts('2990-HPV-2610-026').some((p) => p.order)).toBe(false);
@@ -61,7 +51,6 @@ describe('opening the order', () => {
 
   test('a Ctrl-click opens a browser window and leaves this page as it is', () => {
     render(<MemoryRouter><EntryDocument text="2990-SO-2609-016" /></MemoryRouter>);
-    /* The browser would open the window; jsdom cannot, so its default stops here. */
     document.addEventListener('click', (e) => e.preventDefault(), { once: true, capture: true });
     fireEvent.click(screen.getByRole('link', { name: '2990-SO-2609-016' }), { ctrlKey: true });
     expect(opened.intents).toEqual([]);

@@ -54,16 +54,12 @@ export const PiBackfillCard = () => {
     setBusy('write'); setError(null);
     const all: Outcome[] = [];
     try {
-      /* Loop the batch until nothing is left — but bail when a pass gets
-         NOTHING done, so a wall of unbound-group failures shows itself once
-         instead of spinning. */
       for (;;) {
         const pass = await authedFetch<WritePass>('/accounting/backfill/pi-periodic?limit=25', { method: 'POST', body: '{}' });
         all.push(...pass.processed);
         setOutcomes([...all]);
         if (pass.remaining === 0 || pass.summary.done === 0) break;
       }
-      /* Re-classify so the card's counts tell the after-state truth. */
       setPreview(await authedFetch<DryRun>('/accounting/backfill/pi-periodic?dryRun=1', { method: 'POST', body: '{}' }));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'The write pass stopped.');

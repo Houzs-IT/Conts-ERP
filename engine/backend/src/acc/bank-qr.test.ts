@@ -1,14 +1,3 @@
-// What this file pins — the bank's DuitNow QR credit (owner 2026-11-09:
-// 这个hlbb merchant 的0000PP 是qr direct 去bank 的，不算卡机的). Hong Leong pays a
-// day's QR money as one credit, "00005992284 MERCHAN T <day>", and that money is
-// ALREADY in the books: each QR sale was keyed Online and booked straight to the
-// bank. So the credit is matched to those sales' entries — the QR report says
-// which — and never booked again as a card payout:
-//   • the one QR report of the trading day whose lines make the credit is the answer;
-//   • ready only when every line of it is linked to its sale, each sale has its
-//     entry on THIS bank account, and no other bank line holds that entry;
-//   • otherwise it says what is missing, and offers no button.
-
 import { describe, it, expect } from 'vitest';
 import { qrSalesFor, type BankRecognitionRule, type QrReportForMatch } from './bank-match';
 
@@ -16,7 +5,6 @@ const RULES: BankRecognitionRule[] = [
   { acquirerCode: 'HLB', pattern: 'CA Credit Advice', tradingDatePattern: 'MERCHAN\\s*T\\s+(\\d{8})', merchantPattern: '(\\d{9,})\\s+MERCHAN' },
 ];
 
-/* 2990, 02/11: the 31/10 QR report paid as one credit of RM 5,500. */
 const credit = (amountSen = 550000, day = '20261031') => ({
   amountSen, description: 'CA Credit Advice', reference: `00005992284 MERCHAN T ${day}`,
 });

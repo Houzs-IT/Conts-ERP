@@ -1,6 +1,3 @@
-// Owner decision C6 (Conts, 11 Oct 2026): item codes on documents must exist in
-// Products. unknownProductCodeRefusal is the one gate the purchase side (PO,
-// GRN, purchase return) and the line-copying conversions call.
 import { describe, expect, it } from 'vitest';
 import { fakeSb } from './fake-postgrest';
 import { unknownProductCodeRefusal } from './validate-item-codes';

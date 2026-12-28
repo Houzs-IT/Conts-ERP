@@ -1,7 +1,6 @@
 import { type Env, one, run, fail, audit } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 
-/** DELETE /api/driver-leave/:id — remove a leave period. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

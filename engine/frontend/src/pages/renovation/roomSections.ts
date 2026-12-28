@@ -1,9 +1,3 @@
-/* "Generate rooms from layout" (owner, 14 Oct 2026): one section per room of the
-   document's layout, in order: Living hall, Bedroom 1..N, Bathroom 1..M, Common
-   area. Sections already there (same name, any case or spacing) stay where they
-   are and are not added again; a missing room goes right after the room before it
-   in that order, or before the first room after it, or at the end. Pure. */
-
 import { roomSectionHeadings } from '../../vendor/shared/renovation-property';
 
 const key = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -37,16 +31,11 @@ export function insertRoomSections<T extends { heading: string }>(
   return { sections: out, added };
 }
 
-/* ── Rooms on a renovation-mode sales order (a list of names; each line names its room) ── */
-
-/** Rooms after "Generate rooms from layout": the missing ones inserted where they belong. On a sales order
-    Common area comes first, then the layout's rooms (owner, 20 Oct 2026); quotations keep it last. */
 export function generateRooms(rooms: readonly string[], bedrooms: number, bathrooms: number): { rooms: string[]; added: string[] } {
   const r = insertRoomSections(rooms.map((heading) => ({ heading })), bedrooms, bathrooms, (heading) => ({ heading }), true);
   return { rooms: r.sections.map((s) => s.heading), added: r.added };
 }
 
-/** Rename one room; refused (null) when the new name is blank or another room already has it. */
 export function renameRoom(rooms: readonly string[], from: string, to: string): string[] | null {
   const name = to.trim().replace(/\s+/g, ' ');
   if (!name) return null;
@@ -62,7 +51,6 @@ export function moveRoom(rooms: readonly string[], index: number, dir: -1 | 1): 
   return out;
 }
 
-/** A new room's default name: "Room N" that is not taken yet. */
 export function nextRoomName(rooms: readonly string[]): string {
   for (let n = rooms.length + 1; ; n++) {
     const name = `Room ${n}`;
@@ -70,7 +58,6 @@ export function nextRoomName(rooms: readonly string[]): string {
   }
 }
 
-/** Rows grouped under their rooms in room order; rows whose room is blank or unknown go to `unplaced`. */
 export function groupByRoom<T extends { room: string }>(rooms: readonly string[], rows: readonly T[]): { groups: Array<{ room: string; rows: T[] }>; unplaced: T[] } {
   const groups = rooms.map((room) => ({ room, rows: [] as T[] }));
   const unplaced: T[] = [];
@@ -82,15 +69,11 @@ export function groupByRoom<T extends { room: string }>(rooms: readonly string[]
   return { groups, unplaced };
 }
 
-/** Rooms made as soon as a layout is chosen (owner, 14 Oct 2026): only while the order has no rooms and no line
-    with a product yet. The empty lines move into the first room, so nothing is left outside a room. null = leave
-    the order as it is (the "Generate rooms from layout" button is for that case). */
 export function autoRoomsPlan(
   rooms: readonly string[],
   lines: ReadonlyArray<{ key: string; filled: boolean }>,
   layout: { bedrooms: number; bathrooms: number } | null,
 ): { rooms: string[]; assign: Record<string, string> } | null {
-  /* Until a line has a product the rooms simply follow the layout, however often it changes (owner, 5 Nov 2026). */
   if (!layout || lines.some((l) => l.filled)) return null;
   const made = generateRooms([], layout.bedrooms, layout.bathrooms).rooms;
   return { rooms: made, assign: Object.fromEntries(lines.map((l) => [l.key, made[0]!])) };
@@ -98,9 +81,6 @@ export function autoRoomsPlan(
 
 export const DEFAULT_ROOM = 'Common area';
 
-/** Every line belongs to a room (owner, 14 Oct 2026): with no rooms yet the order has one, Common area; a line
-    whose room is blank or no longer listed shows (and is saved) under Common area, added first when the
-    order has no room of that name. The saved data changes only when the order is saved. */
 export function placeRows<T extends { key: string; room: string }>(rooms: readonly string[], rows: readonly T[]): { rooms: string[]; roomOf: Record<string, string> } {
   const list = rooms.length > 0 ? [...rooms] : [DEFAULT_ROOM];
   const find = (r: string) => list.find((x) => key(x) === key(r));

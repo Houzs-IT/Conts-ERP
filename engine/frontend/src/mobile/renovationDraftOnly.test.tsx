@@ -1,6 +1,3 @@
-/* Conts: a renovation order is its project's contract once it is confirmed, and there is no way back (owner, 21 Dec 2026).
-   The phone's form asks neither the project nor the payment terms, so a new order is saved as a draft here; a draft
-   confirmed on the phone is asked about first. An install that is not in renovation mode keeps both as they were. */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

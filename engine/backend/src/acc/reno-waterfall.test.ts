@@ -1,16 +1,6 @@
-// The renovation revenue waterfall (spec 2.3, plan Task 2). What is pinned:
-//   • tiers fill in order SERVICE → (WORKS, LIGHTING) → BUILTIN → (FURNITURE, APPLIANCE, SOFT) → AIRBNB, each full
-//     before the next starts; within a tier, in proportion to the lines' contract amounts, largest remainder;
-//   • the spec's own example, to the sen;
-//   • cumulative: the next invoice's delta continues where the last stopped; a lower cumulative gives back from the
-//     last tier filled (SERVICE untouched);
-//   • every target sums exactly to the cumulative (the invoice total is the law), including over-billing;
-//   • a negative cumulative is refused.
-
 import { describe, expect, test } from 'vitest';
 import { TIERS, allocationDelta, waterfallTarget, type RevenueLine } from './reno-waterfall';
 
-/* Spec 2.3: Service 2,000 / Fixture 9,000 (electrical 4,000, ceiling 5,000) / Carpentry 6,000 / Furniture 13,000. */
 const LINES: RevenueLine[] = [
   { key: 'FURN', group: 'FURNITURE', subCategory: 'SOFA', amountSen: 1_300_000 },
   { key: 'ELEC', group: 'WORKS', subCategory: 'ELECTRICAL', amountSen: 400_000 },
@@ -30,7 +20,6 @@ describe('waterfallTarget', () => {
   test('invoice 1 of RM 10,000: Service full, Fixture 8,000 split 4:5 by largest remainder', () => {
     const t = waterfallTarget(LINES, 1_000_000);
     expect(asObj(t)).toEqual({ SERVICE: 200_000, ELEC: 355_556, CEIL: 444_444 });
-    /* Every line has a figure, zero included. */
     expect(t.get('BUILTIN')).toBe(0);
     expect(t.get('FURN')).toBe(0);
     expect(sum(t)).toBe(1_000_000);
@@ -102,9 +91,6 @@ describe('allocationDelta', () => {
   });
 });
 
-/* Review of PR 1: largest remainder is worked out afresh at each cumulative, so a line can sit 1 sen lower at a bigger
-   total. Kept on purpose — the journal groups by account and the invoice is one line — but the deltas must still sum to
-   exactly the invoice amount. */
 describe('rounding between invoices', () => {
   const tiny: RevenueLine[] = [
     { key: 'a', group: 'WORKS', subCategory: null, amountSen: 1 },

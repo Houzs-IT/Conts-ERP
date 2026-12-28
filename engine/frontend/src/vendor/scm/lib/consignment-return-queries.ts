@@ -1,28 +1,3 @@
-// ----------------------------------------------------------------------------
-// Consignment Return query hooks — a faithful clone of the Delivery Return
-// hooks in flow-queries.ts, repointed at the parallel backend route mounted at
-// `/consignment-returns` (which mirrors `/delivery-returns` 1:1: same create
-// body, same detail shape, same line endpoints).
-//
-// Numbering on the backend is `CRN-YYMM-NNN`. The request/response types are
-// intentionally kept identical to the DR hooks so the cloned ConsignmentReturnNew
-// / ConsignmentReturnDetail / ConsignmentReturns pages can render exactly like
-// the DR ones with only the endpoint + query key swapped.
-//
-// A consignment-note detail hook is re-exported here for the New page's
-// ?fromNote prefill convenience (mirrors DeliveryReturnNew's ?fromDo). It points
-// at the consignment-note detail route.
-//
-// Query key namespace: ['consignment-return'] (+ '-detail') so cache
-// invalidation never collides with the DR cache.
-//
-// ── HOUZS VENDOR NOTES ──────────────────────────────────────────────────────
-//   - All reads/writes route through the vendored authedFetch (→ /api/scm/...),
-//     NOT 2990's supabase REST. The supabase import is dropped.
-//   - serviceNotify maps to the vendored dialog-service serviceNotify (already
-//     registered by <Scm2990Shell>).
-// ----------------------------------------------------------------------------
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { serviceNotify } from './dialog-service';
 import { authedFetch } from './authed-fetch';
@@ -31,7 +6,6 @@ import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
-/* ── Consignment Note detail (for ?fromNote prefill on the New page) ───── */
 export const useConsignmentNoteDetailForReturn = (id: string | null) => useQuery({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   queryKey: ['consignment-note-detail', id],
@@ -39,7 +13,6 @@ export const useConsignmentNoteDetailForReturn = (id: string | null) => useQuery
   enabled: Boolean(id), staleTime: 30_000, retry: retryUnlessClientError, retryDelay: 800,
 });
 
-/* ── List ────────────────────────────────────────────────────────────── */
 export const useConsignmentReturns = (status?: string) => useQuery({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   queryKey: ['consignment-return', 'list', status ?? 'all'],
@@ -50,15 +23,6 @@ export const useConsignmentReturns = (status?: string) => useQuery({
   retry: retryUnlessClientError,
 });
 
-/* ── List (opt-in server-side pagination) ────────────────────────────────
-   Sending `page` switches /consignment-returns into its paginated contract
-   ({ deliveryReturns, total, page, pageSize }); the legacy useConsignmentReturns
-   above (no page) still returns the historical unpaginated array. `q` searches
-   return_number + debtor_name (columns the CRN list already searches + in the
-   header select). `sort` is 'col:dir' over
-   { return_date, return_number, debtor_name, status, local_total_sen }
-   (default return_date:desc). placeholderData keepPrevious so paging doesn't
-   flash empty. */
 /* Full-set money KPIs returned by the paginated CRN list (mirrors the SO list
    `aggregates` contract) — summed over the SAME filters as the page.
    costSen / marginSen are FINANCE-ONLY: the server omits them for a
@@ -90,7 +54,6 @@ export const useConsignmentReturnsPaged = (params: {
   });
 };
 
-/* ── Returnable Consignment Note lines (From-Note multi-picker) ────────── */
 export type ReturnableNoteLine = {
   noteItemId: string;
   consignmentDoId: string;
@@ -120,7 +83,6 @@ export const useReturnableNoteLines = () => useQuery({
   retry: retryUnlessClientError,
 });
 
-/* ── Detail ──────────────────────────────────────────────────────────── */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ConsignmentReturnDetail = { deliveryReturn: any; items: any[] };
 export const CONSIGNMENT_RETURN_REF: DocRefSpec<ConsignmentReturnDetail> = {
@@ -133,7 +95,6 @@ export const CONSIGNMENT_RETURN_REF: DocRefSpec<ConsignmentReturnDetail> = {
 };
 export const useConsignmentReturnDetail = (ref: string | null) => useDocByRef(CONSIGNMENT_RETURN_REF, ref);
 
-/* ── Create ──────────────────────────────────────────────────────────── */
 /* `idempotencyKey` is OPTIONAL and must be destructured OUT of the body — the
    rest-spread would otherwise post it as a return field. Pass one per return
    intent (see lib/idempotency.ts): the middleware replays the first response —
@@ -152,7 +113,6 @@ export const useCreateConsignmentReturn = () => {
   });
 };
 
-/* ── Header update ───────────────────────────────────────────────────── */
 export const useUpdateConsignmentReturnHeader = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -167,7 +127,6 @@ export const useUpdateConsignmentReturnHeader = () => {
   });
 };
 
-/* ── Status update ───────────────────────────────────────────────────── */
 export const useUpdateConsignmentReturnStatus = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -185,7 +144,6 @@ export const useUpdateConsignmentReturnStatus = () => {
   });
 };
 
-/* ── Line items ──────────────────────────────────────────────────────── */
 export const useAddConsignmentReturnItem = () => {
   const qc = useQueryClient();
   return useMutation({

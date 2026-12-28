@@ -9,9 +9,6 @@ const LABEL: Record<HotelOta, string> = { booking_com: 'Booking.com', agoda: 'Ag
 interface Room { id: string; title: string; rates: { id: string; title: string; maxPersons: number | null; pricing: string; readonly: boolean }[] }
 export interface BuildingChannelUnit { id: string; unitNumber: string; title: string; setUp: boolean; ownListing: boolean; connections: { ota: string; hotelId: string; room: string | null }[] }
 
-/** Booking.com / Agoda sell a building as one hotel whose rooms are the units. Enter the Hotel ID, say which unit each
- *  room is, connect: every paired unit is connected in one go (functions/api/properties/[id]/channels). Running it
- *  again for the same hotel adds rooms left out the first time. */
 export default function BuildingHotelConnect({ buildingId, buildingName, ota, units, currentUnitId, onDone, onCancel }: {
   buildingId: string; buildingName: string; ota: HotelOta; units: BuildingChannelUnit[]; currentUnitId: string; onDone: (connected: number) => void; onCancel: () => void;
 }) {
@@ -37,7 +34,6 @@ export default function BuildingHotelConnect({ buildingId, buildingName, ota, un
     if (!rooms) return;
     setBusy(true);
     try {
-      // A unit is the whole room: every price option the site lets a channel manager set goes to it.
       const picked = chosen.map(([roomId, unitId]) => {
         const room = rooms.find(r => r.id === roomId)!, rates = sellable(room);
         return { unitId, roomId, roomTitle: room.title, rates: rates.map(x => ({ id: x.id, title: x.title })), occupancy: Math.max(0, ...rates.map(x => x.maxPersons ?? 0)) || undefined };
@@ -47,7 +43,6 @@ export default function BuildingHotelConnect({ buildingId, buildingName, ota, un
     } catch (e) { notifyFailure(e); } finally { setBusy(false); }
   }
 
-  // A read-only price option is worked out by the site from another one, so nothing is sent to it.
   const sellable = (room: Room) => room.rates.filter(r => !r.readonly);
   const rows = (rooms ?? []).filter(room => sellable(room).length > 0);
   return (

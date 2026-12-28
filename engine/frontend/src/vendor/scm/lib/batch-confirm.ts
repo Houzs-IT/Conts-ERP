@@ -1,9 +1,3 @@
-// ----------------------------------------------------------------------------
-// Confirm the ticked drafts of a list in one press (Houzs 5191c5f7c + d1a3794d4,
-// TODO port item 15). Each goes through the same `/:id/post` the row's own
-// Confirm uses, one after another, and one refusal does not stop the rest: the
-// summary names what stayed a draft, and what was confirmed with a problem.
-// ----------------------------------------------------------------------------
 import { useState } from 'react';
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
@@ -13,16 +7,10 @@ import { useNotify } from '../components/NotifyDialog';
 
 export type ConfirmOutcome = {
   done: string[];
-  /* Confirmed, but the post answered with a part that failed (e.g. stock not received). */
   warned: Array<{ doc: string; reason: string }>;
-  /* Refused: still a draft. */
   failed: Array<{ doc: string; reason: string }>;
 };
 
-/** In turn, not at once: a post moves stock and payables, and drafts in a list
- *  often bill the same receipt line, so the second must see the first's result.
- *  `post` resolves to a problem text when the document was confirmed but part of
- *  it failed, and throws when the document was not confirmed. */
 export async function confirmInTurn<R>(
   rows: readonly R[],
   docOf: (r: R) => string,
@@ -57,10 +45,7 @@ type Spec<R> = {
   body: string;
   pathOf: (r: R) => string;
   docOf: (r: R) => string;
-  /** A post can answer 200 and still report a part that failed. */
   problemOf: (res: unknown) => string | null;
-  /** The row's own Confirm's follow-up step, run after each confirmed row
-   *  (Conts: an on-site goods receipt raises its delivery order). */
   afterEach?: (r: R) => void;
   refresh: QueryKey[];
   onDone: () => void;
@@ -94,6 +79,5 @@ export function useBatchConfirm<R>(spec: Spec<R>) {
     const many = rows.length === 1 ? spec.noun : `${spec.noun}s`;
     if (await askConfirm({ title: `Confirm ${rows.length} ${many}?`, body: spec.body, confirmLabel: `Confirm ${rows.length}` })) run.mutate(rows);
   };
-  /* Twelve GRNs take about a minute in turn: say how far it has got. */
   return { confirm, confirming: run.isPending, progressLabel: `Confirming ${progress.at} of ${progress.of}…` };
 }

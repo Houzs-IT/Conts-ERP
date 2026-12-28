@@ -6,7 +6,6 @@ import { checkPhone, checkEmail, invalid, type Fields } from '../../_lib/validat
 
 const COLS = 'id, code, name, registration_no, contact_name, contact_phone, office_phone, email, address, is_active, notes';
 
-/** GET /api/threepl-companies?active=&search= */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -20,7 +19,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ generatedAt: nowIso(), data: rows.map(toThreePlPayload) });
 };
 
-/** POST /api/threepl-companies — create. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

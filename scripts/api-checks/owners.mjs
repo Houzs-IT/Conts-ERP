@@ -9,7 +9,6 @@ r = await call('POST', '/api/owners', { displayName: 'No Email' }); const noEmai
 r = await call('POST', `/api/owners/${oid}/invite`, {}); check('invite', r.status === 201 && r.json.userId, r.text);
 r = await call('POST', `/api/owners/${oid}/invite`, {}); check('invite again 409', r.status === 409, r.text);
 r = await call('POST', `/api/owners/${oid}/invite`, {}, 'finance_admin'); check('invite as finance 403', r.status === 403, r.text);
-// link a unit and set terms
 const units = (await call('GET', '/api/units')).json.data; const u = units.find(x => x.unitNumber === '#B-08-11');
 r = await call('PATCH', `/api/units/${u.id}`, { ownerId: oid }); check('relink unit to new owner', r.status === 200, r.text);
 r = await call('PATCH', `/api/units/${u.id}`, { ownerId: 'nope' }); check('relink to unknown owner 404', r.status === 404, r.text);
@@ -22,12 +21,10 @@ r = await call('PATCH', `/api/contracts/${cid}`, { renewsOn: '2028-09-01' }); ch
 r = await call('PATCH', `/api/contracts/${cid}`, { renewsOn: '2020-01-01' }); check('renew before start 422', r.status === 422, r.text);
 r = await call('GET', '/api/owners'); const mine = r.json.data.find(o => o.id === oid); check('owner shows unit under GRR + portal invited', mine.portalInvited && mine.units.length === 1 && mine.units[0].model === 'grr' && mine.units[0].grrAmount === 350000 && mine.contract, JSON.stringify(mine));
 r = await call('POST', `/api/owners/${WONG}/notify`, { unitLabel: 'Arcoris #B-08-11', reason: 'Plumbing', datesBlocked: '14 - 22 Sep', revenueAtRisk: 500000, expectedReturn: '22 Sep' }); check('notify owner', r.status === 200 && r.json.delivery, r.text);
-// statements + owner portal
 r = await call('POST', '/api/statements/generate', { period: '2026-09' }); r = await call('GET', '/api/statements?period=all&pageSize=500'); const ids = r.json.data.filter(s => s.period === '2026-09').map(s => s.id);
 await call('POST', '/api/statements/finalise', { statementIds: ids }); await call('POST', '/api/statements/send', { statementIds: ids });
 r = await call('POST', `/api/owners/${LIM}/invite`, {}); const limUser = r.json?.userId; check('invite Lim', !!limUser, r.text);
 const lim = { userId: limUser, email: 'limck@example.com', role: 'owner', fullName: 'Lim Chee Keong' };
-// An invited owner is on a temporary password: the portal opens only once it is replaced (temp-password-gate.mjs).
 r = await callAsUser(lim, 'POST', '/api/auth/change-password', { password: 'OwnerPortal1' }); check('invited owner sets a password', r.status === 200, r.text);
 r = await callAsUser(lim, 'GET', '/api/owner/summary'); check('owner summary', r.status === 200 && r.json.isFinal && r.json.grossToNet.at(-1).type === 'net' && r.json.grossToNet[0].type === 'gross' && r.json.units.length >= 1 && r.json.payout.state, r.text.slice(0, 400));
 const g = r.json.grossToNet; const sum = g.filter(x => x.type !== 'net').reduce((n, x) => n + x.amount, 0); check('gross-to-net ties out', sum === g.at(-1).amount, `${sum} vs ${g.at(-1).amount}`);

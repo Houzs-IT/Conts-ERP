@@ -1,10 +1,3 @@
-/* How the engine's Projects area switches to renovation (app_settings
-   projects_mode = renovation, mig 0082): a renovation project opens the renovation
-   detail and the list's New project opens the renovation form. Since 14 Oct 2026
-   (owner) the list and calendar are the original screens in both modes; the board
-   and task calendar views below are kept but not routed. An exhibition project (or
-   an install still in exhibition mode) keeps the original screens. */
-
 import { useEffect, useState, type ReactNode } from "react";
 import { Navigate } from "react-router-dom";
 import { useQuery } from "../../../hooks/useQuery";
@@ -21,7 +14,6 @@ export function useProjectsMode(): "renovation" | "exhibition" | null {
   return q.data?.mode === "renovation" ? "renovation" : "exhibition";
 }
 
-/** Renders `renovation` in renovation mode, `exhibition` otherwise, nothing while unknown. */
 export function ByProjectsMode({ renovation, exhibition }: { renovation: () => ReactNode; exhibition: () => ReactNode }) {
   const mode = useProjectsMode();
   if (mode === null) return <p className="py-10 text-center text-sm text-ink-secondary">Loading...</p>;
@@ -43,8 +35,6 @@ export function RenovationCalendarView() {
   return <RenovationCalendar canWrite={can("projects.write")} />;
 }
 
-/** The renovation detail when this id is a renovation project; `fallback` (the
-    exhibition detail) when the renovation API answers 404 for it. */
 export function RenovationProjectRoute({ id, fallback }: { id: number; fallback: () => ReactNode }) {
   const { can } = useAuth();
   const [kind, setKind] = useState<"checking" | "renovation" | "other">("checking");
@@ -59,7 +49,5 @@ export function RenovationProjectRoute({ id, fallback }: { id: number; fallback:
   useScrollToRenovationSection(kind === "renovation");
   if (kind === "checking") return <p className="py-10 text-center text-sm text-ink-secondary">Loading project...</p>;
   if (kind === "other") return <>{fallback()}</>;
-  /* One project page (owner, 11 Nov 2026): every link to a renovation project, from the SO, PO, MRP or search, opens the
-     project workspace staff use, not the older detail page. */
   return <Navigate to={`/renovation/projects/${id}${window.location.hash}`} replace />;
 }

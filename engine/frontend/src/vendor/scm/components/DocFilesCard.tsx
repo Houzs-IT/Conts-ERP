@@ -22,28 +22,20 @@ import styles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
 export type DocFilesCardProps = {
   files: PvFile[];
   canWrite: boolean;
-  /** Evidence stays: remove hidden (the server refuses too). */
   locked: boolean;
-  /** Takes no more evidence: attach hidden as well. */
   closed: boolean;
-  /** Shown after the count while locked, e.g. " · locked with the approved voucher". */
   lockedNote: string;
   emptyNote: string;
-  /** The confirm dialog's body before a remove. */
   removeBody: string;
   attachAriaLabel: string;
   uploading: boolean;
   removing: boolean;
   onUpload: (file: PvFilePayload) => Promise<unknown>;
   onRemove: (fileId: string) => Promise<unknown>;
-  /** Puts the files in a new print order (finance, 7 Dec 2026: the print follows this list). Absent: no arrows. */
   onReorder?: (fileIds: string[]) => Promise<unknown>;
   reordering?: boolean;
   openUrl: (fileId: string) => Promise<{ url: string }>;
-  /** Files kept on another document and shown here after this one's own, view only: a voucher's AP invoices' (finance,
-      23 Dec 2026). `from` says where each is kept. */
   linked?: LinkedDocFile[];
-  /** Said under the list, e.g. when a linked document's files could not be read. */
   problem?: string | null;
 };
 
@@ -64,9 +56,7 @@ export const DocFilesCard = ({
   const notify = useNotify();
   const askConfirm = useConfirm();
   const [viewingId, setViewingId] = useState<string | null>(null);
-  /* The order shown: moved at once on a click, then the server's once it answers (a refusal puts it back). */
   const [shown, setShown] = useState(files);
-  /* Keyed on the ids in order: the callers hand a fresh [] on every render while loading. */
   const filesKey = files.map((f) => `${f.id}:${f.sort_no}`).join('|');
   // eslint-disable-next-line react-hooks/exhaustive-deps -- filesKey stands for files
   useEffect(() => { setShown(files); }, [filesKey]);
@@ -91,8 +81,6 @@ export const DocFilesCard = ({
     try {
       const { url } = await open();
       window.open(url, '_blank', 'noopener');
-      /* Revoke AFTER the new tab has loaded the blob — immediate revocation
-         races the open and shows a blank tab. */
       setTimeout(() => { URL.revokeObjectURL(url); }, 60_000);
     } catch (e) {
       void notify({ title: `Couldn't open ${fileName}`, body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });

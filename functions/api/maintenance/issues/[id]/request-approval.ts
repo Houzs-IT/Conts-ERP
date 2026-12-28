@@ -2,7 +2,6 @@ import { type Env, one, run, json, fail, audit, nowIso } from '../../../../_lib/
 import { requireSession, isFieldRole } from '../../../../_lib/auth';
 import { repairNotice } from '../../../../_lib/notices';
 
-/** POST /api/maintenance/issues/:id/request-approval — puts the quote in front of the owner; work waits until they decide. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

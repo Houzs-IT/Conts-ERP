@@ -1,7 +1,3 @@
-// A carried-over order's AutoCount payment text is the office's, and the ERP no
-// longer rewrites it (docs/bugs/0934). Between 2026-09-07 and 09-15, ERP sales
-// order edits dropped a real payment reference from 69 such orders' text, and 415
-// more would have lost one on their next edit.
 import { beforeEach, describe, expect, test } from 'vitest';
 import { erpOwnsPaymentText } from './ac-payement-owner';
 import { enqueueSoPaymentEdit } from './ac-so-payment-edit';
@@ -11,7 +7,6 @@ import { fakeSb, type Row } from './fake-postgrest';
 
 beforeEach(() => resetWritebackFlagCache());
 
-/* A real cutover code: the composer refuses an item it cannot map. */
 const ERP_ITEM = 'AKEMI APEX MATT (SP)';
 
 const order = (linkedAcDocNo: string): Row => ({
@@ -23,8 +18,6 @@ const order = (linkedAcDocNo: string): Row => ({
   linked_ac_docno: linkedAcDocNo,
 });
 
-/* Two ERP payment rows with references: on a carried-over order the book's text
-   holds more than these, which is exactly what a rewrite would lose. */
 const seed = (linkedAcDocNo: string) => fakeSb({
   app_config: [{ key: 'scm.autocount_writeback', value: '1' }],
   autocount_outbox: [],

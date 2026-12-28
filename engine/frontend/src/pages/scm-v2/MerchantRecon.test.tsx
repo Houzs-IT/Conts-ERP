@@ -1,13 +1,3 @@
-// The settlement screen's render contract. The rules themselves are pinned on
-// the server (backend/src/acc/settlement-*.test.ts and tests/settlementRoutes);
-// what is proved here is that the screen SAYS them:
-//   • an acquirer with no unique reference is called out before an upload;
-//   • a statement the server refused shows the server's sentence, verbatim;
-//   • the four piles carry their counts and a line shows its clue;
-//   • a selection that does not add up cannot be confirmed;
-//   • the money side is NOT here — it is BankRecon.test.tsx, and the setup is
-//     SettlementSetup.test.tsx: three jobs, three screens, as the owner asked.
-
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
@@ -27,7 +17,6 @@ const ROW: SettlementRow = {
   bucket: 'NEEDS_CONFIRM', match_reason: 'amount+date', confirmed_at: null,
   posted_je_no: null, notes: null, linked: [],
   candidates: [
-    /* p1 is a migration-era payment: no merchant tag. p2 was tagged at the till. */
     { source: 'SOPAY', id: 'p1', docNo: 'SO-2608-001', paidOn: '2026-08-01', amountSen: 60000, approvalCode: 'A1', merchantProvider: null },
     { source: 'SOPAY', id: 'p2', docNo: 'SO-2608-002', paidOn: '2026-08-02', amountSen: 40000, approvalCode: null, merchantProvider: 'MBB' },
   ],
@@ -35,15 +24,12 @@ const ROW: SettlementRow = {
   clue: 'No single payment matches; 1 pair(s) of payments add up to this amount',
 };
 
-/* A line already dealt with: off the screen unless he asks for it. */
 const DONE_ROW: SettlementRow = {
   ...ROW, id: 8, line_no: 1, ref: 'A1', bucket: 'MATCHED', match_reason: 'ref',
   confirmed_at: '2026-08-17T02:00:00Z', posted_je_no: 'JE-2608-0011',
   candidates: [], comboHints: [], clue: null,
 };
 
-/* The state the owner was looking at: matched by its reference, not yet
-   confirmed. One button away, and the screen must say so once. */
 const MATCHED_ROW: SettlementRow = {
   ...ROW, id: 9, line_no: 3, ref: '969745', bucket: 'MATCHED', match_reason: 'ref',
   confirmed_at: null, posted_je_no: null,
@@ -51,8 +37,6 @@ const MATCHED_ROW: SettlementRow = {
   candidates: [], comboHints: [], clue: 'Reference 969745 matches SO-2608-043',
 };
 
-/* A line whose approval code matched nothing, with exactly one payment of its
-   amount in range — the system offers that one, pre-ticked. */
 const SUGGESTED_ROW: SettlementRow = {
   ...ROW, id: 10, line_no: 4, ref: 'TYPO9', bucket: 'NEEDS_CONFIRM', match_reason: 'amount+date',
   gross_sen: 60000, fee_sen: 900, net_sen: 59100, linked: [], comboHints: [],
@@ -67,9 +51,6 @@ const confirmMatchedMutate = vi.fn();
 const uploadMutateAsync = vi.fn();
 const saveMutate = vi.fn();
 
-/* The batch list, swappable: the screen draws a different conclusion from
-   "3 lines still open" than from "every line decided", and both have to be
-   provable. Reset by each test that changes it. */
 const BATCH = {
   id: 1, acquirer_code: 'MBB', file_name: 'aug.csv', period_from: '2026-08-01', period_to: '2026-08-03',
   row_count: 2, gross_sen: 177700, fee_sen: 2600, net_sen: 175100, stated_net_sen: null,
@@ -80,7 +61,6 @@ const BATCH = {
 };
 let batchList: Array<Record<string, unknown>> = [BATCH];
 
-/* A line the window could offer nothing for (docs/bugs/0792). */
 const LONELY_ROW: SettlementRow = {
   id: 11, line_no: 9, txn_date: '2026-06-02', ref: '615318040666',
   gross_sen: 286500, fee_sen: 11460, net_sen: 275040,
@@ -108,7 +88,6 @@ vi.mock('./settlement-queries', () => ({
       acquirer: { code: 'MBB', hasUniqueRef: true, dateToleranceDays: 3 },
       buckets: { MATCHED: 1, NEEDS_CONFIRM: 1, UNMATCHED: 0, IGNORED: 0 },
       rows: [ROW, MATCHED_ROW, SUGGESTED_ROW, DONE_ROW, LONELY_ROW],
-      /* The owner's 3,053 → 3,052, read back as the report opened (docs/bugs/0833). */
       refreshedLinks: [{ settlementRowId: 2, paymentSource: 'SOPAY', paymentId: 'p7', docNo: 'SO-2608-777', fromSen: 305300, toSen: 305200 }],
     },
     isLoading: false,
@@ -118,22 +97,16 @@ vi.mock('./settlement-queries', () => ({
   useUnconfirmSettlementRow: () => ({ mutate: unconfirmMutate, isPending: false }),
   useConfirmMatched: () => ({ mutate: confirmMatchedMutate, isPending: false, data: null }),
   useIgnoreSettlementRow: () => ({ mutate: vi.fn(), isPending: false }),
-  /* "Find the sale" (docs/bugs/0792): what the server would answer for the
-     lonely line — the sale keyed twelve days late, at the exact gross. */
   useFindPayments: (rowId: number | null, q: string) => ({
     data: rowId == null ? undefined : { q, payments: findResults.filter((p) => q === '' || p.docNo.includes(q) || p.customerName.toLowerCase().includes(q.toLowerCase())) },
     isLoading: false, isError: false, error: null,
   }),
   useSettlementWatchlist: () => ({ data: { from: '2026-05-18', to: '2026-08-16', clean: false, arrivedNotRecorded: [], recordedNotArrived: [
     { source: 'SOPAY', id: 'w1', acquirerCode: 'MBB', docNo: 'SO-2607-088', paidOn: '2026-07-18', amountSen: 35000, approvalCode: 'A0900', ageDays: 29, salespersonName: 'Kah Wai' },
-    /* Keyed in without a bank — the server lists it once, under no acquirer (docs/bugs/0688). */
     { source: 'SOPAY', id: 'w2', acquirerCode: null, docNo: 'SO-2606-013', paidOn: '2026-06-14', amountSen: 336500, approvalCode: '009577', ageDays: 63 },
   ] }, isLoading: false }),
 }));
 
-/* The advice tab is the acquirer's own paperwork, so it has a door on this
-   screen too (owner, 2026-08-24: 毕竟它属于card merchant 那边). Its contract is
-   PayoutAdviceTab.test.tsx; here it is stubbed and only its door is proved. */
 vi.mock('./PayoutAdviceTab', () => ({ PayoutAdviceTab: () => <div>payment advice tab</div> }));
 
 import { MerchantRecon } from './MerchantRecon';
@@ -141,10 +114,6 @@ import { refusalText } from './settlement-ui';
 
 const draw = () => render(<MemoryRouter><MerchantRecon /></MemoryRouter>);
 
-/* The bug the owner hit on the local rig: the page showed "Some of the details
-   weren't accepted" instead of the statement's actual problem, because the
-   shared humanApiError treats any message containing "column" as a database
-   internal and replaces it. The server's own sentence is on err.body. */
 describe("refusalText — the server's sentence must reach the operator", () => {
   test('prefers the raw body over the humanised message', () => {
     const err = Object.assign(new Error("Some of the details weren't accepted."), {
@@ -164,7 +133,6 @@ describe("refusalText — the server's sentence must reach the operator", () => 
 describe('the tab strip', () => {
   test('carries the payment advice beside the reports, and opens on the reports', () => {
     draw();
-    /* The work queue is the default — the advice is a door, not a detour. */
     expect(screen.queryByText('payment advice tab')).toBeNull();
     fireEvent.click(screen.getByText('Payment advice'));
     expect(screen.getByText('payment advice tab')).toBeTruthy();
@@ -183,17 +151,12 @@ describe('the reconcile tab', () => {
     expect(screen.getByLabelText('Statement files').hasAttribute('multiple')).toBe(true);
   });
 
-  /* After uploading, he wants ONE answer for the lot — not to be dropped into
-     the last file (2026-08-18: 让我知道我 upload 的文件有哪里几笔是 match 的，有
-     哪里几笔是我要 manual check 或 verify 的，有哪里几笔会是 merchant 收到但完全
-     match 不上的). Three numbers, three different jobs. */
   test('uploading lands on what the upload found, across every file', async () => {
     uploadMutateAsync.mockResolvedValue({
       batchId: 1, rows: 2, skippedLines: 0, statedNetSen: null, adjustmentSen: 0,
       grossSen: 177700, feeSen: 2600, netSen: 175100,
       periodFrom: '2026-08-01', periodTo: '2026-08-03',
       buckets: { MATCHED: 1, NEEDS_CONFIRM: 1, UNMATCHED: 1, IGNORED: 0 },
-      /* One line the bank pays once, already on another report (docs/bugs/0823). */
       alreadyOnReport: 1,
       alreadyOnReportDetail: [{ lineNo: 1, txnDate: '2026-08-01', ref: 'A1', grossSen: 100000, batchId: 7, fileName: '027012896718_EP41_713_20260801.CSV', lineNoThere: 1 }],
     });
@@ -201,50 +164,34 @@ describe('the reconcile tab', () => {
     fireEvent.change(screen.getByLabelText('Acquirer'), { target: { value: 'MBB' } });
     const picker = screen.getByLabelText('Statement files');
     const file = new File(['Txn Date,Gross'], 'aug.csv', { type: 'text/csv' });
-    /* jsdom's File carries no .text() — the page reads the file with it. */
     Object.defineProperty(file, 'text', { value: () => Promise.resolve('Txn Date,Gross') });
     fireEvent.change(picker, { target: { files: [file] } });
     await waitFor(() => expect((screen.getByText(/^Upload merchant report/) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByText(/^Upload merchant report/));
 
     await waitFor(() => expect(screen.getByText(/report read/)).toBeTruthy());
-    /* What was left out, and where it already is (docs/bugs/0823). */
     expect(screen.getByText(/1 line\(s\) already on 027012896718_EP41_713_20260801\.CSV left out/)).toBeTruthy();
     expect(screen.getByText(/the bank pays a card transaction once/)).toBeTruthy();
-    /* The three counts come from the batch list, which the fixture answers. */
-    /* The three tallies… */
     expect(screen.getAllByText('matched by reference').length).toBeGreaterThan(0);
     expect(screen.getByText('to check by hand')).toBeTruthy();
     expect(screen.getAllByText('no sale in the ERP').length).toBeGreaterThan(0);
-    /* …and every LINE the upload read, with the sale it matched — not a count
-       per file (owner: 显示 transaction detail 和 sales order detail). */
     expect(screen.getByText('What the merchant reported')).toBeTruthy();
     expect(screen.getByText('The sale it paid for')).toBeTruthy();
-    expect(screen.getByText('SO-2608-043')).toBeTruthy();       // the matched sale, by name
-    /* And one button finishes the easy half of the whole upload. */
+    expect(screen.getByText('SO-2608-043')).toBeTruthy();
     expect(screen.getByText(/Confirm all 1 matched/)).toBeTruthy();
   });
 
-  /* His answer to "what should this screen open on": 应该就只会显示还没对上的
-     transaction 吧. Both kinds of not-matched, named, on the landing view. */
   test('the landing shows only what is not matched yet, from both sides', () => {
     draw();
-    /* The report's OWN LINES, with the sale each matched — the same two columns
-       as the upload summary. A file name is not a transaction. */
     expect(screen.getAllByText('What the merchant reported').length).toBeGreaterThan(0);
-    expect(screen.getByText('SO-2608-043')).toBeTruthy();          // the matched sale
+    expect(screen.getByText('SO-2608-043')).toBeTruthy();
     expect(screen.getByText('Reconcile')).toBeTruthy();
-    /* Lines already decided are not work, so they are not on the work list. */
     expect(screen.queryByText('JE-2608-0011')).toBeNull();
-    // and the payments the sales team keyed in that no report has reported
     expect(screen.getByText('Card payments no merchant report has reported yet (2)')).toBeTruthy();
     expect(screen.getByText('SO-2607-088')).toBeTruthy();
     expect(screen.getByText('A0900')).toBeTruthy();
   });
 
-  /* docs/bugs/0688 — the owner, the morning per-bank clearing went live: the
-     same instalment under GHL, HLB, MBB and PBB, and the header counting it
-     four times. It is one payment: one row, marked 未标, counted once. */
   test('a payment keyed in without a bank is one row, marked 未标, and counted once', () => {
     draw();
     expect(screen.getByText('Untagged')).toBeTruthy();
@@ -253,8 +200,6 @@ describe('the reconcile tab', () => {
     expect(screen.getByText(/1 keyed in without a bank/)).toBeTruthy();
   });
 
-  /* Only Hong Leong writes its dates without a year. Showing everyone else a
-     field they cannot answer is how a screen teaches people to ignore it. */
   test('the statement month is asked only of the acquirer whose file has no year', () => {
     draw();
     expect(screen.queryByLabelText('Statement month')).toBeNull();
@@ -267,31 +212,20 @@ describe('the reconcile tab', () => {
     expect(screen.queryByLabelText('Statement month')).toBeNull();
   });
 
-  /* The field this screen used to carry at upload was wrong, and the owner
-     caught it: on the day he uploads the card-machine report he cannot know
-     when the money will land — 全部卡机都是隔几天收到的。 */
   test('the upload form does not ask when the money arrived', () => {
     draw();
     expect(screen.queryByLabelText('Money reached the bank on')).toBeNull();
   });
 
-  /* Opening a report shows the lines still to decide and NOTHING else — the
-     upload row, the other reports and the finished lines are all gone. */
-  /* A matched line says it ONCE, in the words of the work it needs — the owner
-     looked at two lines saying the same thing and said 好像还是一样. */
   test('a matched line says it once, and is not called a decision', () => {
     draw();
     fireEvent.click(screen.getByText('Reconcile'));
     fireEvent.click(screen.getByLabelText('Show lines already decided'));
-    /* The counts are stated ONCE, at the top. */
     expect(screen.getAllByText(/still to decide/)).toHaveLength(1);
     expect(screen.getByText(/1 matched, waiting for you to confirm/)).toBeTruthy();
     expect(screen.getByText(/opens for this report once every line is done/)).toBeTruthy();
-    /* The line that needs a person still carries its clue… */
     expect(screen.getByText('No single payment matches; 1 pair(s) of payments add up to this amount')).toBeTruthy();
-    /* …and the matched one names its match once, in the words of the work. */
     expect(screen.getByText(/Matched to/)).toBeTruthy();
-    /* …and does NOT also repeat that as a grey clue above it. */
     expect(screen.queryByText('Reference 969745 matches SO-2608-043')).toBeNull();
   });
 
@@ -307,34 +241,18 @@ describe('the reconcile tab', () => {
   test('a report opens on the lines still to decide, with its clue and candidates', () => {
     draw();
     fireEvent.click(screen.getByText('Reconcile'));
-    /* Two kinds of not-done on this report, and the screen names both: one
-       matched by reference (a button) and the ones that need a person — ROW,
-       SUGGESTED_ROW, and the LONELY_ROW the window had nothing for. */
     expect(screen.getByText('1 matched, waiting for you to confirm · 3 still to decide')).toBeTruthy();
     expect(screen.getByText(/pair\(s\) of payments add up/)).toBeTruthy();
     expect(screen.getByText('SO-2608-001')).toBeTruthy();
-    // the list it came from is off the screen
     expect(screen.queryByLabelText('Statement files')).toBeNull();
-    // and the counts are still stated, so nothing is hidden
     expect(screen.getByText('1 done · 0 set aside')).toBeTruthy();
-    // the finished line is not on screen until he asks for it
     expect(screen.queryByText(/JE-2608-0011/)).toBeNull();
     fireEvent.click(screen.getByLabelText('Show lines already decided'));
-    /* It comes back as a TABLE row now, not a card: a line already decided
-       asks nothing of anybody, so it is information, and the journal number
-       reads inside its status cell. */
     expect(screen.getByText(/done · JE-2608-0011/)).toBeTruthy();
-    /* And beside it, the way back out of the ledger — the door the ignore
-       refusal has always named. One press per row, straight to the server;
-       the server's own refusals (money already received) come back verbatim. */
     fireEvent.click(screen.getByTitle(/Take this line back out of the ledger/));
     expect(unconfirmMutate).toHaveBeenCalledWith(8, expect.anything());
   });
 
-  /* A migration-era payment carries no merchant tag; the operator claiming it
-     should see that where he ticks it. Strictly null-only: SUGGESTED_ROW's
-     candidate omits the field entirely (an older response shape) and must NOT
-     be called untagged. */
   test('an untagged payment says so where it is claimed', () => {
     draw();
     fireEvent.click(screen.getByText('Reconcile'));
@@ -345,14 +263,9 @@ describe('the reconcile tab', () => {
     expect(tagged.textContent).not.toContain('Untagged merchant');
   });
 
-  /* The approval code may be mistyped, so the system falls back to amount+date
-     and offers its answer PRE-TICKED — he confirms rather than re-does the
-     search (2026-08-18: 尽量根据日期金额去尝试自动匹配后让我知道，我 final
-     confirm). Still a suggestion: nothing posts until the button is pressed. */
   test('the system best guess arrives already ticked, ready to confirm', () => {
     draw();
     fireEvent.click(screen.getByText('Reconcile'));
-    /* SUGGESTED_ROW carries one payment that makes its amount exactly. */
     expect((screen.getByLabelText('Select SO-2608-050') as HTMLInputElement).checked).toBe(true);
     const confirms = screen.getAllByText('Confirm and post') as HTMLButtonElement[];
     expect(confirms.some((b) => !b.disabled)).toBe(true);
@@ -361,7 +274,6 @@ describe('the reconcile tab', () => {
   test('a part-selection cannot be confirmed; the pair that adds up can', () => {
     draw();
     fireEvent.click(screen.getByText('Reconcile'));
-    /* Scoped to THIS line: other lines on the report have their own button. */
     const line = screen.getByLabelText('Select SO-2608-001').closest('section') as HTMLElement;
     const button = () => within(line).getByText('Confirm and post') as HTMLButtonElement;
     expect(button().disabled).toBe(true);
@@ -383,15 +295,11 @@ describe('the reconcile tab', () => {
   });
 });
 
-/* 但是当我upload 很多时我要一个一个按confirm? — no. The reports waiting on the
-   work list take ONE press for every line that matched by its approval code,
-   and that press must not touch the lines that need a person. */
 describe('confirming a pile of reports', () => {
   test('the work list offers one press for every matched line, and says what it leaves alone', () => {
     confirmMatchedMutate.mockClear();
     draw();
 
-    /* The mocked batch: 1 matched by reference, 1 to choose, 1 with no sale. */
     const button = screen.getByText(/Confirm all 1 matched, across 1 report/);
     expect(screen.getByText(/the 2 line\(s\) needing you are left alone/)).toBeTruthy();
 
@@ -413,10 +321,6 @@ describe('confirming a pile of reports', () => {
   });
 });
 
-/* posted all 了就应该核对完了，剩下要核对bank statement 罢了 — so a screen with
-   nothing left to decide must stop offering the decision. The bug it fixes was
-   visible: four lines stamped done · JE-2608-0013 under a live "Confirm all 4
-   matched" and a tally still reading "4 ready to confirm". */
 describe('when every line is decided', () => {
   const uploadOneFile = async () => {
     uploadMutateAsync.mockResolvedValue({
@@ -441,19 +345,13 @@ describe('when every line is decided', () => {
 
     expect(screen.getByText(/Merchant reconciliation done/)).toBeTruthy();
     expect(screen.getByText(/4 lines across 1 report, every one matched and booked/)).toBeTruthy();
-    /* The offer of work is GONE — button and tallies both. */
     expect(screen.queryByText(/Confirm all/)).toBeNull();
     expect(screen.queryByText('ready to confirm')).toBeNull();
-    /* And so are the lines: 他confirm 了下面就不应该显示了，就应该显示在 bank
-       statement reconciliation 那个区域. */
     expect(screen.queryByText('The sale it paid for')).toBeNull();
     expect(screen.queryByText('SO-2608-043')).toBeNull();
-    /* Hidden, not lost — the journal numbers are one press away. */
     fireEvent.click(screen.getByText('Show what was posted'));
     expect(screen.getByText('SO-2608-043')).toBeTruthy();
     expect(screen.getByText(/JE-2608-0011/)).toBeTruthy();
-    /* And it points at the money, naming what is still owed. Scoped to the
-       panel — the page header carries its own link to the same screen. */
     const panel = screen.getByText(/Merchant reconciliation done/).parentElement as HTMLElement;
     expect(within(panel).getByText(/Still to come: RM 1,751\.00 from MBB/)).toBeTruthy();
     expect(within(panel).getByText(/Bank statement reconciliation/).closest('a')?.getAttribute('href'))
@@ -473,10 +371,6 @@ describe('when every line is decided', () => {
   });
 });
 
-/* 可以分成多个 column 吗？不然有一点点难看，太多信息 — 我理想中应该左手边都是
-   merchant report 的资料，然后紧挨着就是订单的资料 (owner, 2026-08-20).
-   Each fact in a column of its own is what makes a reconciliation readable
-   DOWN as well as across: the same gross under the same gross. */
 describe('the two bands', () => {
   test('every fact has its own column, on the side it came from', () => {
     draw();
@@ -491,15 +385,10 @@ describe('the two bands', () => {
     draw();
     const row = screen.getByText('969745').closest('tr') as HTMLElement;
     const cells = [...row.querySelectorAll('td')].map((td) => td.textContent);
-    /* The reference stands alone rather than being glued to the date. */
     expect(cells).toContain('969745');
-    /* And the document stands alone rather than being glued to the customer. */
     expect(cells).toContain('SO-2608-043');
   });
 
-  /* A suggestion reads under the SAME headings as a claimed payment — it is
-     the same kind of fact, and two layouts for one thing is how a reader stops
-     trusting either. */
   test('a suggested sale fills the same columns as a confirmed one', () => {
     draw();
     const row = screen.getByText('TYPO9').closest('tr') as HTMLElement;
@@ -510,43 +399,31 @@ describe('the two bands', () => {
   });
 });
 
-/* 这个是什么? (owner, 2026-08-20) — asked of 27 identical cards sitting under a
-   button that would have cleared all 27 at once, each repeating the same
-   paragraph about "Set aside". A card is a DECISION; a line already matched by
-   its reference asks nothing of anybody. */
 describe('inside one report', () => {
   const open = () => { draw(); fireEvent.click(screen.getByText('Reconcile')); };
 
   test('a matched line is a table row, not a card', () => {
     open();
-    /* MATCHED_ROW claimed SO-2608-043 by its reference — no choice to make. */
     const row = screen.getByText('969745').closest('tr') as HTMLElement;
     expect(row).toBeTruthy();
     expect(within(row).getByText('SO-2608-043')).toBeTruthy();
     expect(within(row).getByText(/the button above books it/)).toBeTruthy();
-    /* And it has no confirm button of its own — the one at the top does it. */
     expect(within(row).queryByText('Confirm and post')).toBeNull();
   });
 
   test('a line that needs choosing keeps its card', () => {
     open();
-    /* ROW has candidates and no link: a person has to pick. */
     const card = screen.getByLabelText('Select SO-2608-001').closest('section') as HTMLElement;
     expect(card).toBeTruthy();
     expect(within(card).getByText('Confirm and post')).toBeTruthy();
   });
 
-  /* It used to sit under EVERY line — 27 copies on his Public Bank report. */
   test('the "set aside" explanation is said once', () => {
     open();
     expect(screen.getAllByText(/just moves a line out of the working list/)).toHaveLength(1);
   });
 });
 
-/* ── "Find the sale" — docs/bugs/0792 ────────────────────────────────────────
-   GHL line RM 2,865.00 of 2026-06-02: the screen said "no sale in the ERP"
-   over 2990-SO-2606-011, the same amount, keyed twelve days later with no bank.
-   The person knows which sale it is; the screen must let him say so. */
 describe('finding the sale the window could not offer', () => {
   const open = () => { draw(); fireEvent.click(screen.getByText('Reconcile')); };
   const lonely = () => screen.getByText('615318040666').closest('section') as HTMLElement;
@@ -604,7 +481,6 @@ describe('finding the sale the window could not offer', () => {
   });
 });
 
-/* Owner 2026-09-10, on the "not yet reported" table: 我想要看到 salesman 的名字. */
 describe('the watchlist names the salesperson', () => {
   test('a payment shows who sold it, and a dash when nobody is named', () => {
     draw();

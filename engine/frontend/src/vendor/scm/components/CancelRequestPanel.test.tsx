@@ -1,6 +1,3 @@
-/* The card an open cancellation request shows on the document (owner
- * 2026-09-08): what it says, who sees which button, and that the second
- * signature runs the page's OWN cancel rather than one of its own. */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

@@ -1,23 +1,3 @@
-// ----------------------------------------------------------------------------
-// DeliveryReturnNew — full-page Create Delivery Return at /delivery-returns/new.
-//
-// DO-style editable Create form (clone of DeliveryOrderNew): the same Customer /
-// Return Info / Emergency / Delivery Address cards + SoLineCard list. There is
-// no payments ledger on a return (unlike the DO), so PaymentsTable is omitted.
-//
-// Prefill: when navigated with ?fromDo=<DO id>, it fetches the DO header +
-// items and seeds every field (debtor, salesperson, address, phone, line items
-// with variants + prices/costs) so the operator can review/edit before Saving.
-// Without ?fromDo it is a blank Create-Return form (free-entry lines).
-//
-// On Save: POST /delivery-returns (header + items). The server INCREASES stock
-// on create (idempotent) and lands us on the new return's Detail page.
-//
-// NOTE: the primary "from a DO" path is the dedicated picker
-// (/delivery-returns/from-do). This page is the blank form + the ?fromDo
-// prefill convenience (mirrors DeliveryOrderNew's ?fromSo).
-// ----------------------------------------------------------------------------
-
 import { transferFromLabel } from '../../lib/convertScope';
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -72,12 +52,7 @@ export const DeliveryReturnNew = () => {
   const idemKeys = useContentBoundIdempotencyKey();
   const loc = useLocalities();
 
-  // Prefill source — the DO this return is being issued from (if any).
   const doDetail = useMfgDeliveryOrderDetail(fromDo);
-  /* `include` carries the salesperson already on the SOURCE document this one is
-     being raised from, so someone the onlySales narrowing hides is still named.
-     "(former staff)" below is then only reachable for a row that genuinely is
-     gone. Declared after the source query so the id is in scope. */
   const staffQ = usePickableStaff({
     onlySales: true,
     include: [(doDetail.data?.deliveryOrder as Record<string, unknown> | undefined)?.salesperson_id as string | undefined],
@@ -90,7 +65,6 @@ export const DeliveryReturnNew = () => {
   const buildingTypeOpts = optionsOrFallback('building_type', buildingTypeOptsQ.data);
   const relationshipOpts = optionsOrFallback('relationship', relationshipOptsQ.data);
 
-  // ── Customer ──
   const [debtorCode, setDebtorCode] = useState('');
   const [debtorName, setDebtorName] = useState('');
   const [phone, setPhone] = useState('');
@@ -99,7 +73,6 @@ export const DeliveryReturnNew = () => {
   const [customerType, setCustomerType] = useState('');
   const [customerSoNo, setCustomerSoNo] = useState('');
 
-  // ── Return info ──
   const [buildingType, setBuildingType] = useState('');
   const [venue, setVenue] = useState('');
   const [venueId, setVenueId] = useState('');
@@ -107,7 +80,6 @@ export const DeliveryReturnNew = () => {
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
 
-  // ── Address ──
   const [address1, setAddress1] = useState('');
   const [address2, setAddress2] = useState('');
   const [state, setState] = useState('');
@@ -116,26 +88,15 @@ export const DeliveryReturnNew = () => {
   const [salesLocation, setSalesLocation] = useState('');
   const [branding, setBranding] = useState('');
 
-  // ── Emergency ──
   const [emergencyName, setEmergencyName] = useState('');
   const [emergencyRel, setEmergencyRel] = useState('');
   const [emergencyPhone, setEmergencyPhone] = useState('');
 
-  // ── Source DO snapshot (carried through to the API) ──
   const [doDocNo, setDoDocNo] = useState('');
 
-  // ── Items ──
-  // A Delivery Return line MUST come from a delivered Delivery Order line (the
-  // server rejects free-entry lines with 409 do_link_required). So there is no
-  // blank starter line and no free "Add Line Item" affordance — lines are only
-  // ever seeded from a DO (via ?fromDo prefill or the From-DO picker).
   const [lines, setLines] = useState<DraftLine[]>(() => []);
 
-  /* Prefill from the DO once its detail loads. Guarded so we only seed once
-     (when the form is still pristine) — re-fetches don't clobber edits. */
   const [prefilled, setPrefilled] = useState(false);
-  /* The picked lines are read once and kept: the hand-off is cleared on first read, and an effect that runs twice
-     (React dev mode) would otherwise fall back to every line of the DO. */
   const pickedRef = useRef<unknown[] | null | undefined>(undefined);
   useEffect(() => {
     if (!fromDo || prefilled) return;
@@ -167,11 +128,6 @@ export const DeliveryReturnNew = () => {
     setDoDocNo((dval.do_number as string) ?? '');
     setReason(`Return from DO ${(dval.do_number as string) ?? ''}`);
 
-    // When we arrived from the DO→Return picker (fromPicks) the operator already
-    // chose specific lines, quantities and conditions — build from that stash,
-    // carrying each line's doItemId (the server's remaining-to-return tracking
-    // depends on it) and its condition. Otherwise (plain ?fromDo) seed every DO
-    // line at full quantity, condition NEW.
     type Stash = {
       doItemId: string; itemCode: string; itemGroup: string | null;
       description: string | null; uom: string | null; qty: number; condition: string;
@@ -223,9 +179,6 @@ export const DeliveryReturnNew = () => {
   const staffList = useMemo(() => (staffQ.data ?? []).filter((s) => s.active), [staffQ.data]);
 
   const locRows = useMemo(() => loc.data ?? [], [loc.data]);
-  /* Shared address cascade, BOTH directions (address-cascade.ts). Three atoms,
-     so each pick writes all three back — the raw setters keep the value just
-     chosen, which routing through the State picker's handler would clear. */
   const { cities, postcodes } = useAddressCascade(locRows, state, city);
   const applyTriple = (next: { state: string; city: string; postcode: string }) => {
     setState(next.state); setCity(next.city); setPostcode(next.postcode);
@@ -252,9 +205,6 @@ export const DeliveryReturnNew = () => {
       notify({ title: 'Pick the returned items from a delivered Delivery Order.', tone: 'error' });
       return;
     }
-    // Server rule (delivery-returns.ts → 409 do_link_required): every return line
-    // MUST reference a delivered DO line. Block here so free/edited lines that
-    // lost their doItemId can never reach the server as an unsaveable request.
     if (validLines.some((l) => !l.doItemId)) {
       notify({ title: 'Every return line must be picked from a delivered Delivery Order — start from a DO.', tone: 'error' });
       return;
@@ -308,7 +258,6 @@ export const DeliveryReturnNew = () => {
       { ...payload, idempotencyKey: key },
       settleOutcome(idemKeys, {
         onSuccess: (res: { id: string; returnNumber: string }) => {
-          /* Click sweep G18: Transfer from Delivery Order on the returns list opens the new return, not the DO. */
           navigate(afterCreatePath(`/scm/delivery-returns/${res.id}`, fromList ? null : sourceDocPath.deliveryOrder(fromDo)));
         },
         onError: (err) => notify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
@@ -327,7 +276,6 @@ export const DeliveryReturnNew = () => {
         actions={
           <>
             <div className={styles.actions}>
-              {/* Pull lines from a Delivery Order — mirrors New GRN's "From Purchase Order". */}
               <Button variant="ghost" size="md" onClick={() => navigate('/scm/delivery-returns/from-do')}>
                 <ArrowRightLeft {...ICON} /> {transferFromLabel('do')}
               </Button>
@@ -349,7 +297,6 @@ export const DeliveryReturnNew = () => {
         </div>
       )}
 
-      {/* ── CUSTOMER ── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}><h2 className={styles.cardTitle}>Customer</h2></header>
         <div className={styles.cardBody}>
@@ -399,7 +346,6 @@ export const DeliveryReturnNew = () => {
         </div>
       </section>
 
-      {/* ── RETURN INFO ── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}><h2 className={styles.cardTitle}>Return info</h2></header>
         <div className={styles.cardBody}>
@@ -437,7 +383,6 @@ export const DeliveryReturnNew = () => {
         </div>
       </section>
 
-      {/* ── EMERGENCY CONTACT ── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Emergency contact</h2>
@@ -470,7 +415,6 @@ export const DeliveryReturnNew = () => {
         </div>
       </section>
 
-      {/* ── DELIVERY ADDRESS ── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}><h2 className={styles.cardTitle}>Delivery address</h2></header>
         <div className={styles.cardBody}>
@@ -483,7 +427,6 @@ export const DeliveryReturnNew = () => {
               <span className={styles.fieldLabel}>{ADDRESS_LINE_2_LABEL}</span>
               <input className={styles.fieldInput} value={address2} onChange={(e) => setAddress2(e.target.value)} placeholder={ADDRESS_LINE_2_PLACEHOLDER} />
             </label>
-            {/* Owner spec 2026-07-23 — StatePicker (MY-default, click Others for CN/SG, Search). Same shared component as Warehouse / Supplier / Venue / MobileNewSO / SalesOrderNew. No `(legacy)` sneak-through, no free-text fallback. */}
             <label className={styles.field}>
               <span className={styles.fieldLabel}>State</span>
               <StatePicker
@@ -517,7 +460,6 @@ export const DeliveryReturnNew = () => {
         </div>
       </section>
 
-      {/* ── RETURNED ITEMS ── */}
       <section className={styles.card}>
         <header className={styles.cardHeader}><h2 className={styles.cardTitle}>Returned items ({lines.length})</h2></header>
         <div className={styles.cardBody} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
@@ -529,20 +471,10 @@ export const DeliveryReturnNew = () => {
               onChange={(patch) => updateLine(line.rid, patch)}
               onRemove={() => dropLine(line.rid)}
               canRemove={lines.length > 1}
-              /* Downstream document: the items were already specified on the
-              originating order and their variants ride in with them, so they
-              are NOT re-required here. Same rule DeliveryOrderNewV2 states
-              for the DO. Verified 2026-08-13: this document's server does no
-              variant enforcement at all (findIncompleteVariantLines appears
-              0 times in its route), so the default `= true` was pure
-              client-side invention - a red ring and a ` *` for a field the
-              backend never asked for. */
               variantsRequired={false}
               seedSofaLegDefault={false}
             />
           ))}
-          {/* No free "Add Line Item": a return line must come from a delivered DO
-              (server 409 do_link_required). When empty, steer to the From-DO picker. */}
           {lines.length === 0 && (
             <div style={{
               display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--space-3)',

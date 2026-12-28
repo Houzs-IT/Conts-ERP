@@ -4,7 +4,6 @@ import { cx } from '../../lib/design-tokens';
 
 const Bar = ({ className, style }: { className: string; style?: CSSProperties }) => <div className={cx('skeleton', className)} style={style} />;
 
-/** The unit tree before the units arrive: its search box, a building heading and unit rows. */
 export function TreeSkeleton({ fill }: { fill?: boolean }) {
   return (
     <Card style={fill ? { height: '100%' } : undefined}>
@@ -29,7 +28,6 @@ export function TreeSkeleton({ fill }: { fill?: boolean }) {
   );
 }
 
-/** One unit's record before it arrives: photo strip, title block with the owner beside it, the figures row and the tabs. */
 export function RecordSkeleton() {
   return (
     <Card>

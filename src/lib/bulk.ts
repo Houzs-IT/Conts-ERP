@@ -19,7 +19,6 @@ export async function runEach<T>(items: T[], fn: (item: T) => Promise<unknown>, 
   return { ok, failed };
 }
 
-/** "3 left alone: A-12 (already finished), B-3 (…) …" for a toast body. */
 export function skippedNote(failed: { label: string; reason: string }[]) {
   if (!failed.length) return '';
   const shown = failed.slice(0, 3).map(f => `${f.label} (${f.reason.replace(/\.$/, '').toLowerCase()})`).join(', ');

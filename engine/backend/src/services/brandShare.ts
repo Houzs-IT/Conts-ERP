@@ -20,7 +20,6 @@ export async function getActiveBrandShareToken(env: Env, brand: string): Promise
   return row?.token ?? null;
 }
 
-/** Get-or-create: repeated "copy link" clicks reuse the live token. */
 export async function issueBrandShareToken(env: Env, brand: string, userId: number | null): Promise<string> {
   const name = brand.trim();
   const existing = await getActiveBrandShareToken(env, name);
@@ -35,7 +34,6 @@ export async function issueBrandShareToken(env: Env, brand: string, userId: numb
   return token;
 }
 
-/** Kill every live link for a brand. "Regenerate" = revoke, then copy again. */
 export async function revokeBrandShareTokens(env: Env, brand: string): Promise<void> {
   await env.DB.prepare(
     `UPDATE brand_share_tokens SET revoked_at = datetime('now')

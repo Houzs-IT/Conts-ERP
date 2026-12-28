@@ -1,10 +1,3 @@
-// HC-0153 (Sim 2026-10-23): AKEMI SOLITUDE MATT (Q) was deactivated in SKU
-// Master and still landed on HC-PO-2610-357, because the PO dropdown lists the
-// supplier's bindings and no PO write path asked whether the SKU was active.
-// Drives the REAL handlers through the fake PostgREST client (same seam as
-// mfgPoBlankExpectedAt.test.ts): a new pick of an INACTIVE SKU is refused on
-// create / add-line / code-change edit, while the lines that must keep working
-// (SO-linked, one-off codes, unchanged-code edits) still save.
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
@@ -67,8 +60,6 @@ describe('HC-0153 — a deactivated SKU cannot be newly picked on a PO', () => {
     expect(await res.json()).toMatchObject({ error: 'unknown_item_code', inactive: ['AK-SOLITUDE-Q'] });
   });
 
-  /* Houzs also refuses a SKU whose Model was deactivated; the Conts catalogue judges the SKU's own status only. */
-  /* Conts refuses a code the catalogue does not hold on create (unknownProductCodeRefusal), so no one-off code here. */
   it('create still accepts an ACTIVE SKU', async () => {
     const res = await send('POST', '/', { ...header, items: [line('HS-SOLITUDE-Q')] });
     expect(res.status).toBe(201);

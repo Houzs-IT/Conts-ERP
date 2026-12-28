@@ -2,10 +2,6 @@ import { type Env, all, run, json, fail, nowIso } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { MYT_DATE } from '../../_lib/ops';
 
-/** POST /api/housekeeping/plan { reservationIds } — one turnover clean per departing stay.
- *  The window opens at the stay's check-out and closes at the next guest's check-in that day,
- *  if there is one. A stay that already has a clean on its unit that day is skipped, so a
- *  double click or two people planning at once never makes a second task. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -37,7 +33,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     RETURNING id, reservation_id`, now, now, JSON.stringify(ids));
 
   if (created.length) {
-    // One entry per job, so each cleaning job's own History says who planned it; one statement for the batch.
     await run(env, `
       INSERT INTO audit_log (actor_id, actor_label, action, entity_table, entity_id, after_state, source, occurred_at)
       SELECT ?, ?, 'housekeeping.plan', 'tasks', x->>'taskId', jsonb_build_object('reservationId', x->>'reservationId')::text, ?, ?

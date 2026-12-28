@@ -4,9 +4,6 @@ import { levelsFor } from '../../_lib/access';
 
 const MAX_BYTES = 8 * 1024 * 1024;
 
-/** POST /api/documents (multipart: file, kind, unitId? or ownerId?) — a unit's contract file or
- *  its listing photo (PropertiesPage's Contract tab, UnitRecordPage's photo drop). Stored in R2
- *  (binding MEDIA); without that binding the request is refused, not faked. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

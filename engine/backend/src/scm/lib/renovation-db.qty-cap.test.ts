@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { qtyCapRefusalOf } from './renovation-db';
 
-/* The renovation routes answer a database quantity cap (migrations 0270-0275) with a 409, not "Something went wrong". */
 describe('qtyCapRefusalOf', () => {
   it('names the SO and PO floors a VO can meet', () => {
     expect(qtyCapRefusalOf({ code: 'P0409', message: 'so_line_over_delivered: ...' })?.error).toBe('below_delivered');

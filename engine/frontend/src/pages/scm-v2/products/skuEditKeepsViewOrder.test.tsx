@@ -1,7 +1,3 @@
-/* SKU Master: pressing Edit Prices keeps the rows exactly where the operator
- * was looking at them (owner 2026-09-15: "我看到的 front end UI 明明顺着排，结果点
- * edit 了，顺序直接不一样"). The grid sorts and funnels client-side; the edit
- * table used to render the server array instead, so a sorted row jumped. */
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -13,12 +9,9 @@ const row = (id: string, code: string, name: string): MfgProductRow => ({
   status: 'ACTIVE', unit_m3_milli: 0,
 });
 
-// Server order is by code; sorting by Description reverses it.
 const SERVER_ROWS = [row('a', 'A-001', 'ZEBRA PILLOW'), row('b', 'B-002', 'MANGO CUSHION'), row('c', 'C-003', 'APPLE BOLSTER')];
 
 const idle = { mutate: () => {}, mutateAsync: async () => ({}), isPending: false };
-/* These pin the Houzs SKU Master grid, which the Conts renovation switch replaces
-   (conts/catalog.ts). Run them with the switch off: the grid is kept, not deleted. */
 vi.mock('../../../conts/catalog', () => ({
   CONTS_RENOVATION_CATALOG: false,
   CONTS_HIDDEN_PRODUCT_TABS: new Set<string>(),
@@ -85,8 +78,6 @@ describe('SKU Master Edit Prices keeps the order and set on screen', () => {
     expect(codesInOrder()).toEqual(['B-002']);
   });
 
-  /* 0917 still holds: a funnel is a list of VALUES, so a description renamed
-     under it would vanish once saved. A successful Save opens the grid unfiltered. */
   test('a successful Save opens the grid with no funnel, so a renamed row cannot vanish', async () => {
     renderPage();
     fireEvent.click(screen.getByTitle('Filter & sort Description'));

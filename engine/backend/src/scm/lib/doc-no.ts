@@ -29,9 +29,6 @@ import { todayMyt } from './my-time';
    raised to. `nextMonthlyDocNo` is the exact PRE-counter answer, kept because
    it is what the tests measure the new behaviour against and because it is the
    degradation path while the RPC is not there yet (see mintMonthlyDocNo). */
-/* Conts (owner, 11 Oct 2026): a consignment note numbers under CSN-, so it
-   never shares a series with a credit note (acc/credit-notes.ts mints
-   `<prefix>CN-`). Notes already numbered `<prefix>CN-...` keep their numbers. */
 export const CONSIGNMENT_NOTE_SERIES = 'CSN';
 
 export function maxMonthlySuffix(monthPrefix: string, existing: string[]): number {
@@ -48,10 +45,6 @@ export function maxMonthlySuffix(monthPrefix: string, existing: string[]): numbe
 }
 
 export function nextMonthlyDocNo(monthPrefix: string, existing: string[], digits = 3): string {
-  /* `digits` is the SUFFIX WIDTH the owner can set per company (GL redesign
-     item 8: 如果到时我要 2990-MPV-2609-0001 呢). Width is display only —
-     maxMonthlySuffix parses any length, so widening later renumbers nothing
-     and collides with nothing. */
   return `${monthPrefix}-${String(maxMonthlySuffix(monthPrefix, existing) + 1).padStart(digits, '0')}`;
 }
 
@@ -95,23 +88,9 @@ export async function fetchMonthlyDocNos(
   col: string,
   monthPrefix: string,
 ): Promise<string[]> {
-  // `.order(col)` is what makes the paging stable: with no sort key PostgREST
-  // may hand the same row back in two `.range()` windows and silently drop
-  // another. `col` carries the UNIQUE doc-no index, so the order is total.
   const { data } = await paginateAll<Record<string, unknown>>((from, to) =>
     sb.from(table).select(col).like(col, `${monthPrefix}-%`).order(col).range(from, to),
   );
-  // Exactly one column is selected, so the row's single string value IS the doc
-  // number whichever key the driver named it (trips read `trip_no`/`tripNo`).
-  // A fetch error still yields [] — identical to the old `data ?? []`: the
-  // insert collides and insertWithDocNoRetry handles it exactly as it does
-  // today. The ONLY behaviour change here is that the set is no longer cut off.
-  // THE NAMED COLUMN FIRST. A driver that returns the whole row instead of the
-  // one column asked for (the test fake does; a view could) would otherwise
-  // hand back its FIRST string — an id — and the floor would read 0 for a
-  // series with numbers on file, minting -001 twice (docs/bugs/0827 found it
-  // raising the second credit note of a month). The single-value fallback
-  // stays for the drivers that rename the key (trips: trip_no / tripNo).
   return ((data ?? []) as Array<Record<string, unknown>>)
     .map((row) => (typeof row[col] === 'string' ? row[col] : Object.values(row).find((v) => typeof v === 'string')))
     .filter((v): v is string => typeof v === 'string');
@@ -155,47 +134,14 @@ export async function fetchMonthlyDocNos(
    is what the migration's seed is for, and it is the only part of this that
    had to be hardcoded from evidence. */
 
-/** The RPC name, in one place: the migration, the transaction-client whitelist
-    and this caller must agree, and three string literals do not. */
 export const DOC_NO_COUNTER_RPC = 'next_doc_no_n';
 
-/**
- * Claim the next suffix for `series`, never below `floor + 1`. Returns the
- * number to use — the counter has already moved past it when this resolves.
- *
- * Returns NULL when the counter is NOT AVAILABLE, which is a narrower thing
- * than "the call failed": the function is not in the schema yet (between a
- * merge and pg-migrate — deploy.yml runs migrations BEFORE the Worker, so this
- * is a staging/local window rather than a production one), or the client is
- * the atomic-transaction proxy refusing an RPC outside its whitelist. Anything
- * else THROWS. That distinction is the whole safety of the fallback: a
- * fallback taken on a real error would silently mint from the live max against
- * a database that just rejected the atomic path — which is the bug this file
- * exists to remove. isMissingRpc / isUnsupportedTransactionRpc are the shared
- * predicates for exactly this (lib/rpc-missing.ts).
- */
 export async function claimDocNoSuffix(
   sb: any,
   series: string,
   floor: number,
 ): Promise<number | null> {
   const f = Number.isFinite(floor) && floor > 0 ? Math.floor(floor) : 0;
-  /* THE CLIENT HAS NO `.rpc` AT ALL — a THIRD shape of "not available", beside
-     isMissingRpc's PostgREST error and isUnsupportedTransactionRpc's throw. It
-     is a property of the CLIENT, checked before the call, and is therefore not
-     an error being swallowed: nothing has failed yet.
-
-     Unreachable in production. @supabase/supabase-js's SupabaseClient always
-     has rpc(), and so does pgTransactionSupabase (it throws for names outside
-     its whitelist, which is the second shape above). What DOES reach here is a
-     hand-built test stub — 17 suites across payments, journals and the
-     AutoCount queue build `{ from() {…} }` objects with no rpc, and none of
-     them is a test about numbering. Widening them all to answer a counter RPC
-     would have made 66 unrelated tests assert doc numbers they do not care
-     about.
-
-     Pinned by tests/docNoCounterFallback.test.ts, which also proves the shape
-     NEXT to it: an rpc that EXISTS and FAILS must throw, never fall back. */
   if (typeof sb?.rpc !== 'function') return null;
   let data: unknown;
   try {
@@ -224,10 +170,6 @@ export async function claimDocNoSuffix(
   return n;
 }
 
-/** The whole mint for a single-create minter. `monthPrefix` is the doc number
-    WITHOUT the trailing `-NNN`, e.g. `${companyDocPrefix(c)}SI-${yymm}`, and it
-    is BOTH the LIKE pattern for the floor read and the counter's series key —
-    so the two cannot drift apart. */
 export async function mintMonthlyDocNo(
   sb: any,
   table: string,
@@ -247,22 +189,6 @@ export async function mintMonthlyDocNo(
   return `${monthPrefix}-${String(n).padStart(digits, '0')}`;
 }
 
-/* ─────────────────────── Mint + insert with collision retry ─────────────────
-   `max+1` self-heals a deleted-gap re-mint, but two concurrent creates in the
-   same YYMM still both read the same live max and mint the same suffix — the
-   loser hits the UNIQUE doc-no index (Postgres 23505) and, without a retry,
-   the whole create hard-fails (500). A `SELECT MAX` on the Supabase pooler can
-   also miss a just-committed sibling (read-after-write lag), which surfaces the
-   same way. The GRN batch path (scm/routes/grns.ts) already loops on 23505 and
-   re-derives the next free suffix; this factors that exact loop out so every
-   single-create minter (DO/CN/CS/CRN/DR/SI/PI/TRIP) self-heals identically.
-
-   `mint()` re-reads the live max and returns the next free doc number (the
-   existing per-route `nextNum` helper). `attempt(docNo)` runs the insert with
-   that number and returns `{ data, error }` (Supabase's shape). On a 23505 the
-   loop re-mints from a fresh read and retries, up to `tries` times. Any other
-   error (or exhausting the retries) returns the last `{ data, error }` so the
-   caller keeps its existing error handling. */
 type DocNoInsertResult<T> = { data: T | null; error: { code?: string; message?: string } | null };
 
 export async function insertWithDocNoRetry<T>(
@@ -279,21 +205,6 @@ export async function insertWithDocNoRetry<T>(
   }
   return last;
 }
-
-/* ──────────────────────── Journal-entry numbers (JE) ────────────────────────
-   ONE minter for every JE number in the system. It lived in THREE copies —
-   routes/accounting.ts, lib/post-si-revenue.ts, routes/payment-vouchers.ts —
-   and the copies drifted: only accounting.ts's ever learned the company prefix,
-   so a 2990 Sales Invoice's and Payment Voucher's JE minted into HOUZS's
-   sequence while a 2990 Purchase Invoice's correctly got `2990-JE-…`.
-   payment-vouchers.ts said so in writing ("copied verbatim from accounting.ts
-   nextJeNo") while no longer being verbatim — a copy's comment describes the
-   day it was pasted, not today. Same lesson as fetchMonthlyDocNos above: the
-   month prefix feeds BOTH the LIKE and the mint, so they cannot drift apart —
-   here the whole minter is the shared thing, for the same reason.
-
-   Deliberately NOT folded into the nextMonthlyDocNo family above: 4-pad vs
-   3-pad, and a single-row read instead of a paged one. See the note there. */
 
 const padMmDd = (d: Date): string => {
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -314,7 +225,6 @@ const padMmDd = (d: Date): string => {
 export const jePrefixForCode = (code: string | null | undefined): string => {
   if (typeof code !== 'string' || !code) return '';
   const upper = code.trim().toUpperCase();
-  // HOUZS JEs are historically bare — see above. NOT docPrefixForCode('HOUZS').
   if (upper === BASE_COMPANY_CODE) return '';
   return docPrefixForCode(upper);
 };
@@ -332,27 +242,12 @@ export const jePrefixForCode = (code: string | null | undefined): string => {
  * id; an unresolved company degrades to the base company's bare '' — the same
  * base-fallback companyDocPrefix uses for an unresolved code.
  */
-/**
- * The company CODE for an id, read from the master. Extracted from
- * jePrefixForCompany so the doc-number minters can resolve a code they were
- * never handed instead of GUESSING one — the headless scan job knows the
- * company id and not the code, and companyDocPrefix's missing-code branch
- * degrades to the BASE company, which since 2026-08-07 means a 2990 document
- * minted `HC-…`. A document number cannot be renamed once it exists
- * (companyScope.ts:535), so guessing here is permanent.
- *
- * Fails closed for the same reason jePrefixForCompany does: minting under the
- * wrong prefix is the collision this whole mechanism exists to prevent.
- */
 export const companyCodeById = async (
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- PostgREST client; `sb` is `any` throughout this file, no exported client type
   sb: any,
   companyId: number | null | undefined,
 ): Promise<string | null> => {
   if (companyId == null) return null;
-  /* `.schema('public')` — the companies MASTER is `public.companies`; the SCM
-     client is pinned to the `scm` schema. See jePrefixForCompany below, which
-     paid five days of an unwritten general ledger for this line. */
   const { data, error } = await sb
     .schema('public')
     .from('companies')
@@ -370,24 +265,6 @@ export const jePrefixForCompany = async (
   companyId: number | null | undefined,
 ): Promise<string> => {
   if (companyId == null) return '';
-  /* `.schema('public')` IS THE FIX, and it is not decoration.
-   *
-   * The SCM client is pinned to the `scm` schema (db/supabase.ts:77) so that the
-   * ported route code's `sb.from('x')` resolves to `scm.x` unchanged. The
-   * companies MASTER is `public.companies` — there is no `scm.companies`, in any
-   * migration. So the bare `.from('companies')` this line used to carry resolved
-   * to a table that does not exist, the read errored, and the fail-closed throw
-   * below fired on EVERY call, for every company.
-   *
-   * It is the only `from('companies')` in the backend; everything else reads the
-   * master through raw SQL (middleware/companyContext.ts:120). That is why the
-   * mistake was invisible: there was no sibling call to disagree with.
-   *
-   * Measured cost, on production 2026-08-23: the newest journal entry in EITHER
-   * company was dated 15/08. This landed on 18/08. Five days in which no sales
-   * invoice, purchase invoice, payment voucher or reversal wrote a single line
-   * to the general ledger — each one throwing here, uncaught, so the operator
-   * got "Something went wrong" over a document that had already posted. */
   const { data, error } = await sb
     .schema('public')
     .from('companies')
@@ -415,20 +292,6 @@ export const nextJeNo = async (sb: any, date: Date, coPrefix = ''): Promise<stri
     .limit(1);
   const last = data?.[0]?.je_no ?? null;
   const lastN = last ? parseInt(String(last).split('-').pop() ?? '0', 10) : 0;
-  /* SAME counter, SAME series key, DIFFERENT pad. `prefix` is already the
-     series (`JE-2608` / `2990-JE-2608`), so a JE takes its number from
-     scm.doc_number_counters exactly like every other document type and stops
-     handing a number back when the top JE of a month is deleted. Only the
-     formatting differs: 4-pad, which is why this was never folded into the
-     nextMonthlyDocNo family (see the note there — minting a JE through the
-     3-pad path would break a live sequence's continuity).
-
-     The lexical `.order().limit(1)` read above stays exactly as it was and is
-     now only the FLOOR. Its documented break at 10,000 JEs/month (a lexical
-     sort ranks `JE-2607-9999` above `JE-2607-10000`) can only under-report the
-     floor, and an under-reported floor is harmless the moment the counter
-     row exists — the counter wins. The migration seeds this series from a
-     NUMERIC max for the same reason. */
   const n = await claimDocNoSuffix(sb, prefix, lastN);
   if (n === null) {
     // eslint-disable-next-line no-console

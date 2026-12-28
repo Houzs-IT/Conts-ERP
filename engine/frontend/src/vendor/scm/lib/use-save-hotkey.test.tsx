@@ -1,7 +1,3 @@
-/* F3 / Ctrl+S save (owner 2026-09-08: 像 autocount 按 f3): the window listener
-   fires the latest handler, swallows the browser's own key, and does nothing
-   while the form says a save makes no sense. */
-
 import { renderHook } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import { isSaveHotkey, useSaveHotkey } from './use-save-hotkey';

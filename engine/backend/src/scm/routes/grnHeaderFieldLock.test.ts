@@ -1,11 +1,3 @@
-// Owner 2026-08-20 (§8 GAP-1): the GRN header PATCH had NO downstream lock — a
-// GRN that already has a Purchase Invoice / Purchase Return could have its
-// supplier or costing basis (currency / exchange rate / allocation method)
-// changed, silently diverging from the PI that was billed against it. Now those
-// four columns freeze once a live PI/PR exists; received date / notes / warehouse
-// stay editable. This drives the REAL header PATCH through the fake PostgREST
-// client with a downstream PI present (a grn_items line with invoiced_qty > 0,
-// which is what grnHasDownstream keys on) and asserts both halves.
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
@@ -21,7 +13,6 @@ const sb = Object.assign(
       warehouse_id: 'wh-1', notes: 'original', currency: 'MYR', exchange_rate: 1,
       allocation_method: 'value',
     }],
-    // A line already invoiced downstream → grnHasDownstream() is true.
     grn_items: [{ id: 'li-1', company_id: 1, grn_id: 'grn-1', invoiced_qty: 3, returned_qty: 0 }],
     entity_audit_log: [],
     app_config: [],

@@ -1,10 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 
-/* The shape of a table's column filters in the address: a JSON object of
-   column key to the allowed values. Only non-empty funnels are written; a
-   hand-edited or truncated link reads as no filter rather than breaking the
-   page. */
 export type ColFilters = Record<string, string[]>;
 
 export function serializeUrlColFilters(filters: ColFilters): string | null {
@@ -28,11 +24,6 @@ export function parseUrlColFilters(raw: string | null): ColFilters | null {
   return Object.keys(out).length > 0 ? out : null;
 }
 
-/* A page that moves its own address through the router (a tab click, a drawer
-   opening) rebuilds the query from the router's copy, which never saw the
-   `cf.` parameter, so the funnels fell out of the link. On every address change
-   after the first, put them back (owner 2026-09-27). Rendered only inside a
-   router; outside one the address never changes under the table. */
 export function UrlFilterResync({ param, value }: { param: string; value: string | null }) {
   const { search } = useLocation();
   const first = useRef(true);

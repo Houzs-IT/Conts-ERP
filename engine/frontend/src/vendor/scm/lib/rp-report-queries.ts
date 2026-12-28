@@ -1,10 +1,3 @@
-/* The Receipts & Payments report (owner 2026-09-06/07) — one read, the
-   AutoCount shape: a column per cash/bank account plus Total, receipts above
-   payments, opening and closing per column, rows in the owner's own accounts
-   (a supplier payment read through what it settled — rule A — unless the
-   report is asked by party). The numbers come from
-   GET /accounting/reports/receipts-payments; see accounting.md. */
-
 import { useQuery } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
@@ -27,16 +20,7 @@ export type RpReport = {
     openingTotalSen: number; receiptsTotalSen: number; paymentsTotalSen: number; closingTotalSen: number;
   };
   entries: RpEntry[];
-  /** The rows on the Cash Flow tree (docs/bugs/0912; directed since
-      2026-09-18): the top level is In/Out categories with their own subtotal
-      names, running subtotals, and the unassigned groups last; a figure per
-      column on every row and category, % of the side's total. inSen − outSen
-      is always receipts − payments. */
   layout: { stored: boolean; tree: LaidNode[]; inSen: number; outSen: number };
-  /** The card money the bank has not received (owner 2026-09-28): what was swiped on
-      the card-machine clearing accounts in the period (the settlement module's own
-      movements aside) and what those accounts still hold at the period's end. A
-      swipe reaches the columns only once the acquirer pays it out. */
   card: { takingsSen: number; transitSen: number; codes: string[] };
 };
 

@@ -1,35 +1,3 @@
-// ----------------------------------------------------------------------------
-// /venture-portal-feed — the whole ERP -> Venture Portal live feed, from the
-// front end. Queue and snapshot builder are migration 20260912T1800; the sender
-// is scm/lib/venture-portal-outbox.ts.
-//
-// WHY THIS EXISTS AT ALL, and it is the point of the endpoint rather than a
-// convenience on top of it. The portal's hand-off contract asks for the receiver
-// URL, the shared secret, the company scope and the start date to be INSERTed
-// by hand, and for the backfill to be a SQL statement somebody pastes into the
-// Supabase console. CLAUDE.md forbids exactly that shape: 「一个功能如果上线后
-// 的日常操作还需要开 Terminal、跑 SQL、或找 IT 帮忙，就等于没做完」, and the
-// owner is not a database console. Rotating a secret, widening the scope,
-// reading why a delivery failed and re-sending it are ALL ordinary operations
-// that will happen for years after this ships, so every one of them is a button.
-//
-// THE KEY IS MINTED HERE AND SHOWN ONCE. POST /secret/generate makes one and
-// returns it in that one response; PUT /secret remains for pasting your own.
-// Nothing reads it back afterwards — GET /status answers with its LENGTH, its
-// last four characters and WHEN it was set, which is enough to tell "the right
-// one is in there" from "the field is empty" without putting a credential on a
-// screen, in a log, or in a browser's network tab. The value itself only ever
-// leaves the database as a request header the sender builds.
-//
-// DELIBERATELY CROSS-COMPANY, and naming that per CLAUDE.md's rule. Every other
-// SCM route carries a company predicate because the service-role client bypasses
-// RLS and the predicate is the whole tenant boundary. This page's SUBJECT is
-// which companies are in scope, so a company predicate here would make the
-// setting unreadable to the person setting it. The boundary is the permission
-// gate instead: scm.venture_portal.read to look, scm.venture_portal.manage to
-// change anything, settings.manage for both.
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
@@ -64,19 +32,12 @@ import { resolveCallerStaffId } from '../lib/salesScope';
 export const venturePortalFeed = new Hono<{ Bindings: Env; Variables: Variables }>();
 venturePortalFeed.use('*', supabaseAuth);
 
-/** Looking at the feed. */
 const READ_KEYS = ['scm.venture_portal.read', 'settings.manage'] as const;
-/** Changing the feed — strictly narrower, because everything behind it either
- *  sends sales orders outward or changes who they are sent for. */
 const MANAGE_KEYS = ['scm.venture_portal.manage', 'settings.manage'] as const;
 
 /** The contract's floor. A short shared secret on a public receiver is the one
  *  configuration mistake here that cannot be undone by fixing it later. */
 const MIN_SECRET_LEN = 32;
-
-/* The status list and the config-key list both live in lib/venture-portal-outbox
-   — imported, never re-spelled. They were hand-typed here (twice, for the
-   statuses) until check-duplicated-decisions caught it. */
 
 type Ctx = Context<{ Bindings: Env; Variables: Variables }>;
 
@@ -107,24 +68,8 @@ function maskSecret(
   return { set: true, length: v.length, tail: v.slice(-4), setAt };
 }
 
-/** One config row: its value and when it was last written. */
 type VpConfigRow = { v: string; updatedAt: string | null };
 
-/**
- * Null means the read FAILED, which is not the same as "nothing is configured"
- * — and the page must not render the second when the first happened.
- *
- * A MAP, NOT A Record, and that is a correctness choice rather than a style one.
- * `Record<string, T>` indexes as `T` unless `noUncheckedIndexedAccess` is on, so
- * TypeScript promises a value for `cfg['vp.url']` that PostgREST does not — the
- * row is simply absent before anybody fills the page in, which is the normal
- * state. The guards below are the only thing standing between that and
- * `undefined` reaching the page, and with a Record the linter called all of them
- * redundant and would have had them deleted. `Map.get` returns `T | undefined`,
- * so the type now says what the database says and every guard is load-bearing to
- * the compiler too. This is the trap CLAUDE.md names in the `lint:` job comment,
- * met at its source instead of suppressed at the call site.
- */
 async function readConfigRows(
   sb: ReturnType<typeof getSupabaseService>,
 ): Promise<Map<string, VpConfigRow> | null> {
@@ -152,28 +97,16 @@ async function writeConfig(
   return error ? error.message : null;
 }
 
-/**
- * Everything the page needs in one read: is it on, is it wired up, what is in
- * the queue, and what went wrong last.
- */
 venturePortalFeed.get('/status', async (c) => {
   const denied = denyRead(c);
   if (denied) return denied;
   const sb = getSupabaseService(c.env);
 
   const [scope, cfg] = await Promise.all([readFeedScope(sb), readConfigRows(sb)]);
-  /* EVERY READ BELOW IS BOUND AND A FAILURE ANSWERS 500, because a status board
-     that cannot read is not a healthy status board. Swallowed, an unreadable
-     queue renders as `failed: 0` and `pending: 0`, and vpVerdict turns that into
-     "Working — nothing waiting" on the owner's screen while orders sit
-     undelivered. A wrong green is worse than an error: one gets investigated.
-     audit:swallowed-reads caught all four of these. */
   if (cfg === null) {
     return c.json({ error: 'config_read_failed', message: 'could not read the feed connection' }, 500);
   }
 
-  /* One grouped read would need an aggregate PostgREST cannot express, so this
-     is four counts with head:true — no rows travel, only the counts. */
   const counts: Record<string, number> = {};
   const countErrors: string[] = [];
   await Promise.all(
@@ -210,10 +143,6 @@ venturePortalFeed.get('/status', async (c) => {
     return c.json({ error: 'queue_read_failed', message: lastErrorErr.message }, 500);
   }
 
-  /* The oldest thing still waiting IS the health signal. A pending count that
-     is merely large means a busy queue; a pending row from two days ago means
-     nothing is draining, and those two look identical in a count — which is
-     also why this read in particular must never be swallowed. */
   const { data: oldestPending, error: oldestErr } = await sb
     .from('venture_portal_outbox')
     .select('doc_no, created_at, attempts, last_error')
@@ -224,9 +153,6 @@ venturePortalFeed.get('/status', async (c) => {
     return c.json({ error: 'queue_read_failed', message: oldestErr.message }, 500);
   }
 
-  /* The catalogue push (items only): per company, what the portal last
-     accepted and how the latest attempt went. Bound like every read above —
-     an unreadable state must not render as "nothing to report". */
   const { data: catalogueRows, error: catalogueErr } = await sb
     .from('venture_portal_catalogue_state')
     .select('company_id, delivered_digest, delivered_at, portal_result, last_digest, last_outcome, last_attempt_at, last_http_status, last_error, last_bytes, last_parts')
@@ -246,7 +172,6 @@ venturePortalFeed.get('/status', async (c) => {
       url: cfg.get('vp.url')?.v ?? '',
       since: cfg.get('vp.since')?.v ?? '',
       secret: maskSecret(cfg.get('vp.secret')?.v ?? null, cfg.get('vp.secret')?.updatedAt ?? null),
-      /* The three switches, answered as one question: can a delivery happen? */
       ready: Boolean(cfg.get('vp.url')?.v && cfg.get('vp.secret')?.v) && scope !== 'off',
     },
     queue: {
@@ -258,8 +183,6 @@ venturePortalFeed.get('/status', async (c) => {
       oldestPending: oldestPending?.[0] ?? null,
     },
     catalogue: {
-      /* Null with a vp.url set means the catalogue is NOT being sent — see
-         venture-portal-catalogue.ts. */
       url: catalogueUrl,
       urlProblem: cfg.get('vp.url')?.v && !catalogueUrl ? VP_CATALOGUE_URL_PROBLEM : null,
       maxPostBytes: VP_CATALOGUE_MAX_POST_BYTES,
@@ -269,7 +192,6 @@ venturePortalFeed.get('/status', async (c) => {
   });
 });
 
-/** The queue itself, newest first. */
 venturePortalFeed.get('/rows', async (c) => {
   const denied = denyRead(c);
   if (denied) return denied;
@@ -289,12 +211,9 @@ venturePortalFeed.get('/rows', async (c) => {
 
   const { data, error } = await q;
   if (error) return c.json({ error: 'query_failed', message: error.message }, 500);
-  /* `| null` for readVpConfig's reason: supabase-js over-promises non-null and
-     the linter would otherwise have the `?? []` deleted. */
   return c.json({ rows: (data as unknown[] | null) ?? [] });
 });
 
-/** The receiver URL and the date floor. */
 venturePortalFeed.put('/connection', async (c) => {
   const denied = denyManage(c);
   if (denied) return denied;
@@ -372,8 +291,6 @@ venturePortalFeed.post('/secret/generate', async (c) => {
 
   const secret = mintVpSecret();
   const sb = getSupabaseService(c.env);
-  /* Written through the SAME helper PUT /secret uses, so the two roads cannot
-     store it differently — one row, one key, one upsert. */
   const err = await writeConfig(sb, 'vp.secret', secret);
   if (err) return c.json({ error: 'write_failed', message: err }, 500);
 
@@ -398,8 +315,6 @@ venturePortalFeed.post('/secret/generate', async (c) => {
     actorEmail: c.get('houzsUser')?.email ?? null,
   });
 
-  /* `mask` travels beside it so the page can render "key ....9f2a, generated
-     just now" without waiting for the next poll of GET /status. */
   return c.json({
     ok: true,
     secret,
@@ -408,14 +323,6 @@ venturePortalFeed.post('/secret/generate', async (c) => {
   });
 });
 
-/**
- * Turn the feed on or off, and choose which companies it covers.
- *
- * `companies` is required when enabling and may be the string 'all'. There is
- * no default: which companies' sales orders leave this system is precisely the
- * decision this endpoint exists to record, and CLAUDE.md's rule for a deciding
- * parameter is that it must never be inherited silently.
- */
 venturePortalFeed.put('/scope', async (c) => {
   const denied = denyManage(c);
   if (denied) return denied;
@@ -441,15 +348,6 @@ venturePortalFeed.put('/scope', async (c) => {
 
   const sb = getSupabaseService(c.env);
 
-  /* scm.app_config.updated_by IS A uuid (migration 0272), and houzsUser.id is an
-     INTEGER — the public.users id. Writing it straight in made Postgres refuse
-     the whole upsert with `invalid input syntax for type uuid: "90"`, so the
-     switch could not be turned on by anybody from the day the page shipped. The
-     page reported it honestly ("Not saved: ...") and the feed stayed off, which
-     is why nothing else caught it: every gate here reads code, and this was a
-     disagreement between a column type and a value that only the database sees.
-     resolveCallerStaffId returns Promise<string | null>, so the compiler now
-     refuses a number at this call site — the fix is a type, not a reminder. */
   const actorStaffId = await resolveCallerStaffId(sb, c.get('houzsUser')?.id ?? null);
 
   const { error } = await sb.from('app_config').upsert(
@@ -483,20 +381,10 @@ venturePortalFeed.put('/scope', async (c) => {
     actorEmail: c.get('houzsUser')?.email ?? null,
   });
 
-  /* The flag has a 30s cache. Without this drop, the page would show the old
-     state for half a minute after somebody pressed the switch, which reads as
-     "the button did nothing" — the exact failure mode CLAUDE.md records as
-     worse than a crash. */
   resetFeedFlagCache();
   return c.json({ ok: true, value });
 });
 
-/**
- * Prove the route to the portal before anything is delivered.
- *
- * This is the contract's rollout step 2 as a button. It GETs the receiver's
- * health endpoint with the configured secret and sends no sales-order data.
- */
 venturePortalFeed.post('/probe', async (c) => {
   const denied = denyManage(c);
   if (denied) return denied;
@@ -504,15 +392,6 @@ venturePortalFeed.post('/probe', async (c) => {
   return c.json(result);
 });
 
-/**
- * Queue every in-scope order that has not been delivered.
- *
- * The initial backfill and the "did we miss anything" sweep are one operation
- * (see the migration's note on scm.vp_requeue_undelivered). `includeFailed`
- * releases rows parked after exhausting their attempts, which is what you press
- * AFTER fixing the cause — so it is explicit and defaults to leaving them
- * parked.
- */
 venturePortalFeed.post('/queue-undelivered', async (c) => {
   const denied = denyManage(c);
   if (denied) return denied;
@@ -523,12 +402,6 @@ venturePortalFeed.post('/queue-undelivered', async (c) => {
   return c.json(result);
 });
 
-/**
- * Send now, rather than waiting for the next five-minute sweep.
- *
- * Bounded by the same batch the cron uses unless a larger one is asked for, so
- * the backfill can be walked down in visible steps by somebody watching it.
- */
 venturePortalFeed.post('/drain', async (c) => {
   const denied = denyManage(c);
   if (denied) return denied;
@@ -539,15 +412,6 @@ venturePortalFeed.post('/drain', async (c) => {
   return c.json(result);
 });
 
-/**
- * Send the catalogue now, whether or not it changed.
- *
- * The five-minute sweep only sends a catalogue whose digest moved; this is the
- * button for "the portal lost its copy" and for a catalogue the portal refused
- * (400/422), which the sweep does not retry until the catalogue changes. It is
- * the same gates as the sweep: switch, company scope, vp.url and vp.secret.
- * Items only, like every catalogue delivery — there is no price to send.
- */
 venturePortalFeed.post('/catalogue/send', async (c) => {
   const denied = denyManage(c);
   if (denied) return denied;
@@ -602,9 +466,6 @@ venturePortalFeed.post('/rows/:id/requeue', async (c) => {
       updated_at: new Date().toISOString(),
     })
     .eq('id', id)
-    /* Re-read the status in the predicate: between the SELECT above and this
-       UPDATE the sweep may have delivered it, and re-opening a delivered row
-       would queue a second delivery nobody asked for. */
     .eq('status', status);
   if (updErr) return c.json({ error: 'write_failed', message: updErr.message }, 500);
   return c.json({ ok: true, doc_no: (row as { doc_no: string }).doc_no });

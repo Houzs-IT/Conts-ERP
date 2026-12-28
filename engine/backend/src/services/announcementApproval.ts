@@ -1,32 +1,3 @@
-// ---------------------------------------------------------------------------
-// Announcement approval workflow (owner 2026-09-06, "通告审批流").
-//
-//   DRAFT ──submit──▶ PENDING_APPROVAL ──approve──▶ APPROVED (published)
-//                          │                          (ref_no minted here)
-//                          └───reject (reason)───▶ REJECTED ──submit──▶ PENDING_APPROVAL
-//
-// The three transitions live here so the route file stays a thin gate and
-// the desktop, the phone and the tests all run the same rule:
-//   · who may approve is a PERMISSION (announcements.approve) held by a role —
-//     the owner re-points it whenever the approver changes; the wildcard
-//     ("*") passes requirePermission like everywhere else, so the owner can
-//     always act;
-//   · the submitter's own approval right does NOT short-circuit the flow —
-//     every notice, the MD's included, is approved by a click (owner's call);
-//   · the reference number [DEPT]-ANN-[YYMM]-[NNNN] is minted ON APPROVAL,
-//     from the SUBMITTER's department code (Team → Departments); a department
-//     without a code blocks the approval with a message that says what to
-//     set, rather than publishing an un-numbered notice;
-//   · every transition writes audit_events (best-effort) and posts a system
-//     notice (the bell) to the people whose desk it lands on — approvers on
-//     submit, the submitter on approve / reject. No e-mail (owner's call).
-//
-// Visibility is enforced in ONE place: deliverableNow() in
-// lib/announcementAudience.ts requires APPROVED, and the reader feed, both
-// banner slices, the ack endpoint and the escalation cron all go through it.
-//
-// Prepared SQL only (d1-compat): no `--` comments inside a statement.
-// ---------------------------------------------------------------------------
 import type { Env } from "../types";
 import {
   isVoided,
@@ -42,14 +13,10 @@ import { usersHoldingPermission } from "./permissionHolders";
 import { postPersonalNotice } from "./personalNotice";
 
 export const APPROVE_PERMISSION = "announcements.approve";
-/** document_refs.entity_type for a notice; the type code is the seeded ANN. */
 export const ANNOUNCEMENT_ENTITY = "announcement";
-/** The default type; a row's own doc_type (mig 20260908T0300) wins. */
 export const ANNOUNCEMENT_TYPE_CODE = "ANN";
-/** `source` on the system notices this flow posts (bell slice only). */
 export const APPROVAL_NOTICE_SOURCE = "announcement_approval";
 
-/** A refused transition: the HTTP status the route should answer with. */
 export class ApprovalError extends Error {
   constructor(
     message: string,
@@ -68,7 +35,6 @@ function titleOf(row: AnnouncementRow): string {
 function actorLabel(actor: Actor): string {
   return String(actor.name ?? "").trim() || String(actor.email ?? "").trim() || "A manager";
 }
-/** The person whose notice this is: whoever submitted it, else the author. */
 export function submitterOf(row: AnnouncementRow): number | null {
   const v = row.submittedBy ?? row.submitted_by ?? row.createdBy ?? row.created_by ?? null;
   const n = Number(v);
@@ -91,13 +57,6 @@ async function setStatus(
     .run();
 }
 
-/**
- * Tell the approvers a notice is waiting. The audience is "whose desk is this
- * on" — roles that carry announcements.approve (the wildcard is deliberately
- * not on the list, see permissionHolders.ts) — minus the submitter. Returns
- * the user ids notified; a lookup failure notifies nobody rather than failing
- * the submission (the queue in Manage still shows the notice).
- */
 export async function notifyApprovers(env: Env, row: AnnouncementRow, actor: Actor): Promise<number[]> {
   let ids: number[] = [];
   try {
@@ -120,8 +79,6 @@ export async function notifyApprovers(env: Env, row: AnnouncementRow, actor: Act
   return targets;
 }
 
-/** The audit line + approver notices for a notice that just entered the
- *  queue — shared by POST (created straight into the queue) and /submit. */
 export async function recordSubmission(env: Env, row: AnnouncementRow, actor: Actor): Promise<number[]> {
   await writeAudit(env, {
     action: "announcement.submit",
@@ -134,11 +91,6 @@ export async function recordSubmission(env: Env, row: AnnouncementRow, actor: Ac
   return notifyApprovers(env, row, actor);
 }
 
-/**
- * DRAFT / REJECTED → PENDING_APPROVAL. Already pending = no-op (a double
- * click must not re-notify every approver); APPROVED refuses — an approved
- * notice is live and is edited, hidden or deleted, not re-queued.
- */
 export async function submitForApproval(
   env: Env,
   row: AnnouncementRow,
@@ -170,7 +122,6 @@ export async function submitForApproval(
 
 type DeptRow = { department_id?: number | null; departmentId?: number | null; dept_name?: string | null; deptName?: string | null; code?: string | null };
 
-/** The submitter's department code — the [DEPT] segment of the number. */
 async function submitterDeptCode(env: Env, userId: number | null): Promise<{ code: string | null; deptName: string | null; hasDept: boolean }> {
   if (userId == null) return { code: null, deptName: null, hasDept: false };
   // company-scope: one user row by primary key (the submitter), joined to the global departments table.
@@ -186,8 +137,6 @@ async function submitterDeptCode(env: Env, userId: number | null): Promise<{ cod
   return { code, deptName: row?.deptName ?? row?.dept_name ?? null, hasDept: deptId != null };
 }
 
-/** The department a notice is numbered under: the one the composer chose
- *  (mig 20260909T0900, owner "需要可以选部门"), else the submitter's own. */
 async function numberingDeptCode(env: Env, row: AnnouncementRow, submitter: number | null): Promise<{ code: string | null; deptName: string | null; hasDept: boolean }> {
   const chosen = readNumberDept(row);
   if (chosen == null) return submitterDeptCode(env, submitter);
@@ -197,9 +146,6 @@ async function numberingDeptCode(env: Env, row: AnnouncementRow, submitter: numb
   return { code: String(d.code ?? "").trim().toUpperCase() || null, deptName: d.name ?? null, hasDept: true };
 }
 
-/** Validate a composer's "Numbered under" pick: absent / empty → null (the
- *  submitter's own department); otherwise a department that exists and has a
- *  code, since the number preview and the approval both need it. */
 export async function resolveNumberDept(env: Env, raw: unknown): Promise<{ id: number | null } | { error: string }> {
   if (raw == null || raw === "") return { id: null };
   const id = Number(raw);
@@ -213,12 +159,6 @@ export async function resolveNumberDept(env: Env, raw: unknown): Promise<{ id: n
   return { id };
 }
 
-/**
- * PENDING_APPROVAL → APPROVED. Mints the reference number from the
- * numbering department (the composer's pick, else the submitter's own),
- * flips the status (the audience sees it from the next banner build),
- * audits, and tells the submitter.
- */
 export async function approveAnnouncement(
   env: Env,
   row: AnnouncementRow,
@@ -260,8 +200,6 @@ export async function approveAnnouncement(
     { reviewed_by: actor.id, reviewed_at: nowIso, reject_reason: null, ref_no: ref.refNo },
     nowIso,
   );
-  // The notice just became visible to its audience — orphan every cached
-  // banner snapshot, exactly as a create does.
   await bumpConfigVersion(env, "banner");
   const title = titleOf(row);
   await writeAudit(env, {
@@ -286,14 +224,6 @@ export async function approveAnnouncement(
   return { refNo: ref.refNo };
 }
 
-/**
- * Void (mig 20260907T1030, owner: 不可以删只可以 cancel): any submitted notice
- * — pending, approved, rejected — leaves every reader surface for good and
- * keeps its row, its receipts and its reference number (the registry marks
- * the number VOID; it is never re-issued). The reason is mandatory. A draft
- * is not voided but discarded (DELETE, drafts only). Idempotent: voiding a
- * voided notice changes nothing and answers the same row.
- */
 export async function voidAnnouncement(
   env: Env,
   row: AnnouncementRow,
@@ -317,7 +247,6 @@ export async function voidAnnouncement(
   )
     .bind(actor.id, nowIso, text, nowIso, String(row.id))
     .run();
-  // It leaves every reader's banner — orphan the cached snapshots.
   await bumpConfigVersion(env, "banner");
   const title = titleOf(row);
   await writeAudit(env, {
@@ -343,11 +272,6 @@ export async function voidAnnouncement(
   return { reason: text, already: false };
 }
 
-/**
- * PENDING_APPROVAL → REJECTED. The reason is mandatory — it is what the
- * submitter reads on the bell and in the Manage drawer before editing and
- * submitting again.
- */
 export async function rejectAnnouncement(
   env: Env,
   row: AnnouncementRow,

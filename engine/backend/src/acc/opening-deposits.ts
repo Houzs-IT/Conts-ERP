@@ -29,7 +29,6 @@ const DOC = 'OPENING-DEPOSITS';
 
 export type OpeningDepositRow = {
   accountCode: string;
-  /** A project's code (RN-2607-003), or a unit by building and number: exactly one of the two. */
   projectCode?: string | null; building?: string | null; unitNumber?: string | null;
   amountSen: number; paidTo?: string | null;
 };
@@ -54,7 +53,6 @@ export async function importOpeningDeposits(
   if (!ls.settings.ledgerStartDate) return { ok: false, error: 'Set the day the books start first.' };
   const day = dayBefore(ls.settings.ledgerStartDate);
 
-  /* The opening balances per account, from the OPENING journal now in the books. */
   const { data: ops, error: opErr } = await sb.from('journal_entries').select('id, reversed').eq('company_id', companyId).eq('source_type', 'OPENING');
   if (opErr) return { ok: false, error: opErr.message };
   const opening = ((ops ?? []) as Row[]).find((j) => !j.reversed);
@@ -111,10 +109,7 @@ export async function importOpeningDeposits(
   const totalSen = lines.reduce((s, l) => s + l.sen, 0);
   if (opts.dryRun) return { ok: true, dryRun: true, rows: lines.length, totalSen };
 
-  /* A project's deposit is Renovation's, a unit's is Rental's; each account comes off untagged in the same department. */
   const dept = (l: { projectId: number | null }): Department => (l.projectId != null ? 'supply' : 'rental');
-  /* The opening balances sit in the default department (supply): the untagged side comes off there, so a unit's deposit
-     moves to Rental where it is returned. */
   const offs = new Map<string, number>();
   for (const l of lines) offs.set(`${l.accountCode}|supply`, (offs.get(`${l.accountCode}|supply`) ?? 0) + l.sen);
   const r = await postJournal(sb, {
@@ -130,7 +125,6 @@ export async function importOpeningDeposits(
   return { ok: true, jeNo: r.jeNo, rows: lines.length, totalSen };
 }
 
-/** Reverse the opening deposits on their own day, so they can be imported again. */
 export async function reverseOpeningDeposits(sb: Db, companyId: number): Promise<{ ok: true; jeNo: string } | { ok: false; error: string }> {
   const existing = await activeDeposits(sb, companyId);
   if (!existing.ok) return { ok: false, error: existing.error };
@@ -138,7 +132,6 @@ export async function reverseOpeningDeposits(sb: Db, companyId: number): Promise
   const { data: je } = await sb.from('journal_entries').select('entry_date').eq('id', existing.je.id).maybeSingle();
   const r = await reverseJournal(sb, {
     sourceType: OPENING_DEPOSITS, jeId: existing.je.id, companyId, entryDate: String((je as Row | null)?.entry_date ?? '').slice(0, 10),
-    /* One contra source number per cycle (acc/opening.ts reverseOpeningJournal): a shared one trips the one-active-source index. */
     sourceDocNo: `OPENING-DEPOSITS-REV-${existing.je.je_no}`,
     narration: (orig) => `Reversal of ${orig.je_no} — opening deposits to be imported again`,
   });

@@ -57,38 +57,24 @@ export type AmendmentLane = 'LINES' | 'DELIVERY' | 'PRICE';
  *  the same reason). */
 export const PRICE_LANE_COMPANY_CODES: ReadonlySet<string> = new Set(['2990', 'HOUZS']);
 
-/** Flat permission key that approves a given lane (services/permissions.ts). */
 export const LANE_APPROVE_KEY: Record<AmendmentLane, string> = {
   LINES: 'scm.amendment.approve_lines',
   DELIVERY: 'scm.amendment.approve_delivery',
   PRICE: 'scm.amendment.approve_price',
 };
 
-/** Human label used in audit rows + API refusal messages. */
 export const LANE_LABEL: Record<AmendmentLane, string> = {
   LINES: 'product lines',
   DELIVERY: 'delivery / customer info',
   PRICE: 'price',
 };
 
-/* Header payloadKey → lane. Every CONTROLLED key in so-field-policy MUST have a
-   row here — classifyHeaderKey throws on an unknown key rather than guessing a
-   lane, and the create route validates keys against soAmendableHeaderFields()
-   BEFORE classifying, so a throw here means the two tables drifted. */
 const HEADER_KEY_LANE: Record<string, AmendmentLane> = {
-  /* Owner 2026-07-27 (follow-up ruling): the Processing Date is PURCHASING's —
-     it re-times the supplier's production, so it signs on the LINES lane. The
-     Delivery Date stays with Logistics. A submission that moves BOTH dates
-     therefore splits into two documents, one per signer; the pair validation
-     (set together, proc ≤ delivery) runs at SUBMIT on the combined values, and
-     the lanes apply independently after that. */
   processingDate:       'LINES',
   customerDeliveryDate: 'DELIVERY',
   customerState:        'DELIVERY',
   postcode:             'DELIVERY',
   city:                 'DELIVERY',
-  // Phase 2 (owner 2026-07-27): the delivery-address block + disposal note —
-  // category-2 fields by the owner's own list, all Logistics-approved.
   address1:             'DELIVERY',
   address2:             'DELIVERY',
   address3:             'DELIVERY',
@@ -97,9 +83,6 @@ const HEADER_KEY_LANE: Record<string, AmendmentLane> = {
   billToAddress:        'DELIVERY',
   installToAddress:     'DELIVERY',
   replacementDisposal:  'DELIVERY',
-  // Customer info (owner 2026-08-21): the contact block joins the CONTROLLED
-  // set (so-field-policy) and signs with Logistics — the lane whose label has
-  // always read "delivery / customer info". Never touches a PO.
   debtorName:           'DELIVERY',
   phone:                'DELIVERY',
   email:                'DELIVERY',
@@ -122,11 +105,6 @@ export function classifyHeaderKey(payloadKey: string): AmendmentLane {
  *  from the client. */
 export type LineLaneIdentity = { itemCode?: string | null; itemGroup?: string | null; category?: string | null };
 
-/** Lane of one line change, by whether it is a SERVICE line — the FULL
- *  isServiceLine signal (item_group / category / SVC- code), NOT the prefix
- *  alone. A missing/unknown identity defaults to LINES: a product change
- *  mis-routed to purchasing is reviewable noise, a product change mis-routed
- *  AWAY from purchasing is an unreviewed spec change. */
 export function classifyLine(identity: LineLaneIdentity): AmendmentLane {
   return isServiceLine({
     itemCode: identity.itemCode ?? null,
@@ -135,8 +113,6 @@ export function classifyLine(identity: LineLaneIdentity): AmendmentLane {
   }) ? 'DELIVERY' : 'LINES';
 }
 
-/** Code-only convenience, for a caller with no catalogue read. The submit route
- *  does not use it for an ADD: it passes the code's catalogue category. */
 export function classifyLineItemCode(itemCode: string | null | undefined): AmendmentLane {
   return classifyLine({ itemCode });
 }
@@ -144,7 +120,6 @@ export function classifyLineItemCode(itemCode: string | null | undefined): Amend
 export type LaneSplitLine<L> = { line: L; lane: AmendmentLane };
 
 export type LaneSplit<L> = {
-  /** Lanes actually present, in stable order (LINES first). */
   lanes: AmendmentLane[];
   perLane: Record<AmendmentLane, {
     headerChanges: Record<string, string | null>;
@@ -153,21 +128,6 @@ export type LaneSplit<L> = {
   }>;
 };
 
-/**
- * Split one validated submission into its lane halves. `lineIdentity` resolves
- * the identity of the line a change targets (ADD → the requested new_item_code
- * and its catalogue category; SPEC/QTY/REMOVE → the SO line's current item_code
- * + item_group, looked up by the caller). item_group or category is what routes
- * a bare-code service line to DELIVERY.
- *
- * `linePriceOnly` answers, for a line the caller resolved as a product line,
- * whether the ONLY thing it moves is the sell price / discount (SKU / colour /
- * qty / remark unchanged); `priceLaneEnabled` is true only on a
- * PRICE_LANE_COMPANY_CODES company. When both hold, that product line carves off into
- * the PRICE lane instead of LINES. Both are REQUIRED so the price carve-out is
- * never a silent default — a caller with no price lane passes `() => false` and
- * `false`, and the split is exactly the two-lane behaviour it always had.
- */
 export function splitAmendmentByLane<L>(
   headerChanges: Record<string, string | null>,
   lines: L[],
@@ -179,8 +139,6 @@ export function splitAmendmentByLane<L>(
   const perLane: LaneSplit<L>['perLane'] = { LINES: mk(), DELIVERY: mk(), PRICE: mk() };
 
   for (const [k, v] of Object.entries(headerChanges)) {
-    // Header keys only ever answer LINES or DELIVERY — a price is a line-level
-    // value, so classifyHeaderKey never routes to PRICE.
     const lane = classifyHeaderKey(k);
     perLane[lane].headerChanges[k] = v;
     perLane[lane].headerKeys.push(k);
@@ -200,19 +158,6 @@ export function splitAmendmentByLane<L>(
   return { lanes, perLane };
 }
 
-/* ── Lane state machine ──────────────────────────────────────────────────────
-   A lane amendment lives entirely inside the EXISTING status enum so no enum
-   migration / historical remap is needed:
-
-     REQUESTED ──approve-so──▶ SO_APPROVED   (terminal: applied)
-         │
-         ├─────reject────────▶ REJECTED      (terminal: refused, reason required)
-         └─────withdraw──────▶ REJECTED      (terminal: resolution WITHDRAWN)
-
-   SUPPLIER_PENDING / PO_APPROVED / SENT are LEGACY-ONLY states — a lane row can
-   never enter them (there is no supplier-confirm gate and the PO leg lives in
-   the PO Amendments module). Legacy rows (lane IS NULL) keep the original FLOW
-   in so-amendment.ts untouched. */
 export type LaneAction = 'approve-so' | 'reject' | 'withdraw';
 
 export function canLaneTransition(status: string, action: LaneAction | string): boolean {
@@ -220,10 +165,8 @@ export function canLaneTransition(status: string, action: LaneAction | string): 
   return action === 'approve-so' || action === 'reject' || action === 'withdraw';
 }
 
-/** Terminal status a lane action lands on (mirror of actionTargetStatus). */
 export function laneActionTarget(action: LaneAction): 'SO_APPROVED' | 'REJECTED' {
   return action === 'approve-so' ? 'SO_APPROVED' : 'REJECTED';
 }
 
-/** True when a lane row's status means "still awaiting its approver". */
 export const laneIsOpen = (status: string): boolean => status === 'REQUESTED';

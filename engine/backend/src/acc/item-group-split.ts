@@ -1,39 +1,7 @@
-// ----------------------------------------------------------------------------
-// One ringgit, one product group, one account — the split a document's lines
-// make before they reach the ledger (GL redesign item 2, owner 2026-09-05:
-// ledger 只根据 invoice 认; docs/bugs/0829 for the sales side).
-//
-// The purchase invoice has posted this way since 2026-09-05: one debit per
-// PRODUCT GROUP to that group's own purchase account. The sales invoice now
-// posts the mirror: one credit per group to that group's own sales account —
-// 2990's chart keeps SALES OF SOFA / BEDDING / DINING / … as separate leaves
-// and its 500-0000 (RENTAL REVENUE) is INACTIVE, so a sale could not be
-// booked at all on the old two-line rule.
-//
-// One home for the rule both sides share: the registry stores upper-case
-// group codes and the sales panels write lower-case (one case-fold, never
-// two vocabularies); a line with no group REFUSES by name and so does a
-// group with no binding — the owner's own rule (挡下来提醒我去绑), because a
-// figure silently landed on the wrong account is exactly the
-// mis-classification the registry exists to end; and the header total is
-// the LAW: per-group rounding must sum to exactly what the document posts,
-// so any remainder lands on the largest group.
-//
-// Purchases by sub-category (renovation revenue plan Task 9, chew 30 Oct 2026):
-// a RENOVATION purchase line (item_group RENOVATION, from a renovation PO) that
-// carries a product (item_code → scm.mfg_products, the
-// ACTIVE row first) books to its product's sub-category purchase account, else
-// its product's category group's (acc/reno-accounts resolveLineAccounts — the
-// rule the renovation revenue side reads). A line with no product keeps its
-// own item_group as before, and so does every other purchase line. The sales
-// side is unchanged.
-// ----------------------------------------------------------------------------
-
 import { resolveLineAccounts, type LineAccountKey } from './reno-accounts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer */
 
-/** A renovation purchase line (from a renovation PO): the only kind that books by its product's sub-category. */
 const isRenovation = (it: GroupSplitLine): boolean => String(it.item_group ?? '').trim().toUpperCase() === 'RENOVATION';
 type Db = any;
 
@@ -49,14 +17,10 @@ export async function splitByItemGroup(
   sb: Db,
   p: {
     companyId: number | null;
-    /** The document's number, for the refusal sentences. */
     docNo: string;
     items: GroupSplitLine[];
-    /** Which binding of scm.acc_item_group_accounts to read. */
     account: 'purchase_account' | 'sales_account';
-    /** The document's own currency → MYR sen, once per group (identity for MYR). */
     myrSen: (sen: number) => number;
-    /** The header total in MYR sen — the figure the groups must sum to. */
     totalSen: number;
   },
 ): Promise<GroupSplitResult> {
@@ -64,7 +28,6 @@ export async function splitByItemGroup(
   if (p.items.length === 0) {
     return { ok: false, status: 'no_lines', reason: `${p.docNo} has no lines — a ${noun} cannot be classified without them.` };
   }
-  /* Purchases: each line's product, when it has one, decides its key (group / sub-category). */
   const productOf = new Map<string, LineAccountKey>();
   if (p.account === 'purchase_account') {
     const codes = [...new Set(p.items.filter(isRenovation).map((it) => String(it.item_code ?? '').trim()).filter(Boolean))];
@@ -82,7 +45,6 @@ export async function splitByItemGroup(
       }
     }
   }
-  /* A line's key: "GROUP" (its own group, or its product's with no sub-category) or "GROUP / SUB". */
   const keyOf = new Map<string, LineAccountKey>();
   const foreignByGroup = new Map<string, number>();
   const ownAccount = new Map<string, string>();

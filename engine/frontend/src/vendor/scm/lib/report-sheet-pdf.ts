@@ -1,18 +1,3 @@
-// ----------------------------------------------------------------------------
-// report-sheet-pdf — a Finance report's sheet on paper, the way the screen
-// draws it (owner 2026-09-19: export 出来 … pdf 不好看，就应该和原本的一样): the
-// shared letterhead, the title and period, the same columns and rows — a
-// block title bold, a category bold, an account row indented by its depth,
-// an unassigned row italic, a total row shaded with a rule above, a
-// subtotal (net) row shaded darker with a heavier rule — the screen's own
-// shades. On By month a % that rides beside its amount prints BESIDE it in
-// the same cell, small and grey, exactly as the screen has it (owner
-// 2026-09-20: 百分比应该在数字旁边而不是下面). The paper grows with the table
-// rather than the type shrinking: portrait A4 for a narrow statement,
-// landscape A4 past four figure columns, landscape A3 past eight — so 累计
-// and twelve months read at the same size as six.
-// ----------------------------------------------------------------------------
-
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
@@ -21,10 +6,8 @@ import {
 import { fmtSenPlain } from '../../shared/format';
 import { sheetText, type ReportSheet, type SheetRow, type SheetRowKind, type SheetTable } from './report-sheet';
 
-/** A printed column: which sheet columns it carries (an amount and the % beside it), and whether a rule follows it. */
 export type PrintedColumn = { label: string; cols: number[]; edge: boolean };
 
-/** The columns as printed: a % that rides beside an amount merges into its cell. */
 export const printedColumns = (t: SheetTable): PrintedColumn[] => {
   const out: PrintedColumn[] = [];
   t.columns.forEach((c, i) => {
@@ -39,9 +22,6 @@ export const printedColumns = (t: SheetTable): PrintedColumn[] => {
   return out;
 };
 
-/** The table exactly as printed — pure, so a test reads it without a PDF.
-    `body` is each cell's text (an amount alone where a % rides beside it);
-    `beside` is that %, drawn small and grey to the amount's right, or null. */
 export function printedTable(t: SheetTable, fmt: (sen: number) => string = fmtSenPlain): { head: string[]; body: string[][]; beside: Array<Array<string | null>>; printed: PrintedColumn[] } {
   const printed = printedColumns(t);
   const head = [t.title ?? '', ...printed.map((p) => p.label)];
@@ -53,7 +33,6 @@ export function printedTable(t: SheetTable, fmt: (sen: number) => string = fmtSe
 
 export type PrintedStyle = { bold: boolean; italic: boolean; soft: boolean; fill: [number, number, number] | null; rule: number };
 
-/** A row's dress on paper — the screen's own: bold, a fill, a rule above. */
 export const printedStyle = (kind: SheetRowKind): PrintedStyle => {
   switch (kind) {
     case 'block': return { bold: true, italic: false, soft: false, fill: null, rule: 0 };
@@ -65,11 +44,6 @@ export const printedStyle = (kind: SheetRowKind): PrintedStyle => {
   }
 };
 
-/** The page a sheet prints on: portrait A4 for a narrow statement, landscape
-    A4 once a table prints more than four figure columns, landscape A3 past
-    eight — the paper grows, the type stays readable. Conts: past seven where a
-    % rides beside the amounts (a fiscal year to its seventh month prints
-    eight): the two do not fit an eighth of A4. */
 export type PrintedPage = { format: 'a4' | 'a3'; orientation: 'portrait' | 'landscape'; fontSize: number; labelW: number };
 export const pageFor = (sheet: ReportSheet): PrintedPage => {
   const own = sheet.tables.filter((t) => !t.side);
@@ -81,17 +55,12 @@ export const pageFor = (sheet: ReportSheet): PrintedPage => {
 };
 export const isLandscape = (sheet: ReportSheet): boolean => pageFor(sheet).orientation === 'landscape';
 
-/** Conts: how a side table prints on the page its report chose: its figures at the right edge, 38 mm each at most, the
-    name in the rest; smaller type past four figure columns, so that they fit upright. */
 export const sideFit = (t: SheetTable, page: PrintedPage, avail: number): { fontSize: number; labelW: number; figureW: number } => {
   const n = Math.max(1, printedColumns(t).length);
   const figureW = Math.min(38, (avail - 42) / n);
   return { fontSize: n > 4 ? Math.min(7, page.fontSize) : page.fontSize, labelW: avail - n * figureW, figureW };
 };
 
-/** Conts: the name column's width, and each figure column's sideways (every one gets an equal share; upright the content
-    decides). `need` is what each figure column's widest amount, the % beside it and the padding take, in mm: where the
-    page's own share is less, an amount would break onto a second line, so the names give way, to 45 mm at the least. */
 export const columnRoom = (page: PrintedPage, avail: number, need: number[]): { labelW: number; figureW?: number } => {
   const n = need.length;
   const sideways = page.orientation === 'landscape' && n > 0;
@@ -103,9 +72,7 @@ export const columnRoom = (page: PrintedPage, avail: number, need: number[]): { 
 type Lines = { top: number; right: number; bottom: number; left: number };
 const lines = (over: Partial<Lines>): Lines => ({ top: 0, right: 0, bottom: 0, left: 0, ...over });
 
-/* Points per millimetre — jsPDF's own k for unit 'mm'. */
 const K = 72 / 25.4;
-/* autoTable sets a top-aligned line's baseline this far below the padding, in font-size units. */
 const BASELINE = 2 - 1.15;
 
 export async function generateReportPdf(sheet: ReportSheet, opts: { fileName: string; action?: PdfAction }): Promise<void> {
@@ -116,8 +83,6 @@ export async function generateReportPdf(sheet: ReportSheet, opts: { fileName: st
   const pageW = doc.internal.pageSize.getWidth();
   const margin = 14;
   const avail = pageW - margin * 2;
-  /* A % beside its amount: a size and a half smaller, in the room `slots` keeps free at the cell's right: a size's
-     worth, or what the column's widest % takes (Conts: a loss many times the income runs to five figures). */
   const pctFont = page.fontSize - 1.5;
   const widest = (texts: Array<string | null | undefined>, size: number): number => {
     doc.setFont('helvetica', 'bold'); doc.setFontSize(size);
@@ -169,7 +134,6 @@ export async function generateReportPdf(sheet: ReportSheet, opts: { fileName: st
         if (data.column.index === 0) {
           data.cell.styles.cellPadding = { top: row.kind === 'block' ? 3.5 : 1.2, bottom: 1.2, left: 1.5 + 3 * row.depth, right: 1.5 };
         } else if (pc && pc.cols.length > 1) {
-          /* The amount keeps to the left of the slot the % is drawn in. */
           data.cell.styles.cellPadding = { top: 1.2, bottom: 1.2, left: 1.5, right: 1.5 + slots[data.column.index - 1]! };
         }
       },
@@ -179,7 +143,6 @@ export async function generateReportPdf(sheet: ReportSheet, opts: { fileName: st
         const row = t.rows.at(data.row.index);
         if (!text || !row) return;
         const s = printedStyle(row.kind);
-        /* On the amount's own baseline, small and grey, flush with the cell's right edge. */
         const baseline = data.cell.y + data.cell.padding('top') + (page.fontSize / K) * BASELINE;
         doc.setFont('helvetica', s.bold ? 'bold' : 'normal');
         doc.setFontSize(pctFont);

@@ -3,9 +3,6 @@ import { requireSession } from '../../_lib/auth';
 
 const KINDS = ['electricity', 'water', 'internet', 'sewerage'];
 
-/** POST /api/expenses/utility-accounts { unitId, kind, accountNo, provider? }
- *  Puts a utility account number on file for a unit, so the monthly utility bills screen lists it. Until now only the
- *  owner workbook import wrote these, so a unit missing from the workbook could not be entered there at all. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

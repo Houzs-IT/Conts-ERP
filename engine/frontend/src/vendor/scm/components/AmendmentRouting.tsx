@@ -1,15 +1,3 @@
-// ----------------------------------------------------------------------------
-// AmendmentRouting — presentational chips for the amendment TYPE badges and the
-// per-row / grouped DEPARTMENT routing. Tailwind-styled, shared by the three
-// desktop + shared-surface amendment views (AmendmentDetailV2, PoAmendmentDetailV2,
-// the SalesOrderDetail diff modal). The two mobile surfaces render the same data
-// with their own inline-style idiom — the SHARED part is the classification
-// (amendment-routing.ts), not the pixels.
-//
-// Advisory only: this shows WHO is responsible for WHAT. It never changes the
-// single-signature apply gate. No emoji (owner rule).
-// ----------------------------------------------------------------------------
-
 import {
   routeField,
   summariseRouting,
@@ -20,15 +8,11 @@ import {
   type AmendmentType,
 } from '../lib/amendment-routing';
 
-/* Muted, theme-token tints per type so the badge reads as a quiet label, not a
-   status alarm. Processing = brand accent; Delivery/Commercial = a warm/info tone. */
 const TYPE_CHIP: Record<AmendmentType, string> = {
   PROCESSING: 'border-primary/30 bg-primary/10 text-primary-ink',
   DELIVERY_COMMERCIAL: 'border-accent-bright/30 bg-accent-bright/10 text-ink',
 };
 
-/** The type badge(s) for a set of changed atoms. A MIXED amendment shows both,
-    with a leading "Mixed" marker so the reader knows it spans responsibilities. */
 export function AmendmentTypeBadges({
   kinds,
   className,
@@ -58,8 +42,6 @@ export function AmendmentTypeBadges({
   );
 }
 
-/** Per-row department chips: for ONE changed diff row, the responsible department
-    against each atom it moves. Renders nothing for a row with no routable change. */
 export function RowRoutingChips({ kinds }: { kinds: AmendmentFieldKind[] }) {
   if (kinds.length === 0) return null;
   return (
@@ -81,9 +63,6 @@ export function RowRoutingChips({ kinds }: { kinds: AmendmentFieldKind[] }) {
   );
 }
 
-/** The grouped routing block: each responsible department against the fields it
-    owns across the WHOLE amendment. Mirrors the PDF routing block; used in the
-    detail aside so an approver sees the accountability map at a glance. */
 export function AmendmentRoutingBlock({ kinds }: { kinds: AmendmentFieldKind[] }) {
   const { departments } = summariseRouting(kinds);
   if (departments.length === 0) return null;

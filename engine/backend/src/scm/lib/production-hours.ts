@@ -1,11 +1,3 @@
-/* Worker actual hours on a production order (TODO item 16; Hookka's working-hour entries, reimplemented for Conts).
-   A worker presses Start time when they begin on the order and Stop when they leave it; a supervisor can add or correct
-   an entry by hand. Actual hours are the sum of the entries; the budget is the order's Production time
-   (production_orders.production_time_hours), typed by management and never worked out from the plan dates. The plan
-   dates, the budget and the actual hours stay three separate things (production-hours rule).
-
-   Pure: the routes (routes/production-hours.ts) read and write, this file decides. */
-
 export type TimeEntry = {
   id: string;
   person_key: string;
@@ -16,12 +8,10 @@ export type TimeEntry = {
   how?: string | null;
 };
 
-/** One entry may not run longer than this: a timer left on overnight is corrected, not counted as 30 hours. */
 export const MAX_ENTRY_MINUTES = 16 * 60;
 
 const ms = (iso: string): number => Date.parse(iso);
 
-/** Whole minutes of one entry; a running one counts up to `now`, never past the limit (Stop would cap it there too). */
 export function entryMinutes(e: Pick<TimeEntry, 'started_at' | 'stopped_at'>, now: Date): number {
   const start = ms(e.started_at);
   const end = e.stopped_at ? ms(e.stopped_at) : Math.min(now.getTime(), start + MAX_ENTRY_MINUTES * 60_000);
@@ -32,9 +22,7 @@ export function entryMinutes(e: Pick<TimeEntry, 'started_at' | 'stopped_at'>, no
 export type PersonHours = { personKey: string; name: string; minutes: number; running: boolean; entries: number };
 export type HoursSummary = {
   actualMinutes: number;
-  /** null when management has not set a Production time. */
   budgetMinutes: number | null;
-  /** actual - budget; positive is over budget. null without a budget. */
   varianceMinutes: number | null;
   overBudget: boolean;
   running: number;
@@ -63,10 +51,8 @@ export function summarizeHours(entries: readonly TimeEntry[], budgetHours: numbe
   };
 }
 
-/** Minutes as hours with one decimal, the way the budget is typed (7.5). */
 export const hoursOf = (minutes: number): number => Math.round(minutes / 6) / 10;
 
-/** A typed or edited entry: both ends real times, the stop after the start, nothing in the future, not overlong. */
 export function checkEntryTimes(startedAt: unknown, stoppedAt: unknown, now: Date): { ok: true; startedAt: string; stoppedAt: string } | { ok: false; message: string } {
   const s = typeof startedAt === 'string' ? ms(startedAt) : NaN;
   const e = typeof stoppedAt === 'string' ? ms(stoppedAt) : NaN;
@@ -77,18 +63,14 @@ export function checkEntryTimes(startedAt: unknown, stoppedAt: unknown, now: Dat
   return { ok: true, startedAt: new Date(s).toISOString(), stoppedAt: new Date(e).toISOString() };
 }
 
-/** Stopping a running timer: past MAX_ENTRY_MINUTES it stops at the limit, and says so, rather than count a forgotten night. */
 export function stopTimeFor(startedAt: string, now: Date): { stoppedAt: string; capped: boolean } {
   const cap = ms(startedAt) + MAX_ENTRY_MINUTES * 60_000;
   if (now.getTime() > cap) return { stoppedAt: new Date(cap).toISOString(), capped: true };
-  /* Stop in the same instant as Start (a double tap) still ends after it: the row's check wants stop > start. It counts 0. */
   return { stoppedAt: new Date(Math.max(now.getTime(), ms(startedAt) + 1000)).toISOString(), capped: false };
 }
 
-/** A running timer older than the limit: it is closed at the limit before anything new starts. */
 export const isStale = (startedAt: string, now: Date): boolean => now.getTime() > ms(startedAt) + MAX_ENTRY_MINUTES * 60_000;
 
-/** Two entries of one person may not overlap: the same hour is not worked twice on one order. */
 export function overlaps(entries: readonly TimeEntry[], personKey: string, startedAt: string, stoppedAt: string | null, exceptId: string | null, now: Date): TimeEntry | null {
   const s = ms(startedAt);
   const e = stoppedAt ? ms(stoppedAt) : now.getTime();

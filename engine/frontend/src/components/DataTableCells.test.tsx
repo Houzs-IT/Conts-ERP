@@ -2,9 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { DataTable, type Column } from "./DataTable";
 
-/* Owner 2026-09-25: an empty cell reads as a dash everywhere; a header can
-   say what its column means. */
-
 type Row = { id: string; party: string; ref: string | null };
 const rows: Row[] = [
   { id: "a", party: "Alpha", ref: "PO-1" },

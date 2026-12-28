@@ -1,14 +1,3 @@
-// ----------------------------------------------------------------------------
-// /helpers — CRUD for the helpers table (TMS fleet master, migration 0053).
-// Cloned from drivers.ts. A helper is a delivery crew member (not a driver);
-// in_house flags in-house staff vs an outsourced/3rd-party helper.
-//
-// Houzs adaptation of 2990's apps/api/src/routes/helpers.ts — the only change
-// is the normalizePhone import: @2990s/shared/phone → ../shared (the vendored
-// shared barrel). scm.helpers already exists (migration 0053). Mounted at
-// '/helpers' in scm/index.ts.
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import { normalizePhone } from '../shared';
 import { supabaseAuth } from '../middleware/auth';
@@ -18,8 +7,6 @@ import { carrierLinkForInsert, resolveCarrierLink } from '../lib/threepl-link';
 import { nextCode, CODE_PREFIX } from '../lib/fleet-code-mint';
 import { normalizeIc, INVALID_IC, NAME_MAX } from '../lib/fleet-crew-fields';
 
-/** The next HLP- code. Global read, same reason as drivers: helper_code carries
- *  a bare UNIQUE(helper_code) and the roster is shared across companies. */
 async function mintHelperCode(sb: { from: (t: string) => any }): Promise<string> {
   const { data } = await sb.from('helpers').select('helper_code');
   return nextCode(CODE_PREFIX.HELPER, ((data ?? []) as Array<{ helper_code?: string | null }>).map((r) => r.helper_code));
@@ -30,7 +17,6 @@ helpers.use('*', supabaseAuth);
 
 const COLS = 'id, helper_code, name, contact, ic_number, in_house, threepl_company_id, active, created_at';
 
-/* The caller's in_house as a tri-state: absent stays absent (see threepl-link). */
 const ownFlagOf = (body: Record<string, unknown>): boolean | undefined =>
   body.inHouse === undefined ? undefined : body.inHouse !== false;
 const carrierOf = (body: Record<string, unknown>): string | null | undefined =>
@@ -38,11 +24,9 @@ const carrierOf = (body: Record<string, unknown>): string | null | undefined =>
 
 helpers.get('/', async (c) => {
   const sb = c.get('supabase');
-  const onlyActive = c.req.query('active') !== 'false';   // default: active only
+  const onlyActive = c.req.query('active') !== 'false';
   let q = sb.from('helpers').select(COLS).order('helper_code');
   if (onlyActive) q = q.eq('active', true);
-  // UNIFIED FLEET: one shared helper roster across ALL companies (see drivers.ts).
-  // Not scoped by company — every company's TMS page shows the same helpers.
   const { data, error } = await q;
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   return c.json({ helpers: data ?? [] });
@@ -57,8 +41,6 @@ helpers.post('/', async (c) => {
   if (!name) return c.json({ error: 'name_required' }, 400);
   if (name.length > NAME_MAX) return c.json({ error: 'name_too_long', reason: `Keep the name under ${NAME_MAX} characters.` }, 400);
 
-  /* Contact is OPTIONAL, but a non-empty one that will not normalise is not a
-     phone number — it used to be stored raw (`?? contact`). Blank stays blank. */
   let normalizedContact: string | null = null;
   if (contact) {
     normalizedContact = normalizePhone(contact);
@@ -68,7 +50,6 @@ helpers.post('/', async (c) => {
   const icNumber = normalizeIc(body.icNumber);
   if (icNumber === INVALID_IC) return c.json({ error: 'invalid_ic', reason: 'An IC / passport number is at most 20 characters.' }, 400);
 
-  /* A helper registered under a 3PL carrier is outsource, whatever was ticked. */
   const link = carrierLinkForInsert({ threeplCompanyId: carrierOf(body), ownFlag: ownFlagOf(body) });
 
   const sb = c.get('supabase');
@@ -82,9 +63,6 @@ helpers.post('/', async (c) => {
     active: body.active === false ? false : true,
   };
 
-  /* Codes are minted (owner 2026-08-02); an explicit one is still honoured so
-     an import can carry real codes. Retry the MINT only — a 23505 on a supplied
-     code is the caller's problem and retrying would spin. */
   for (let attempt = 0; attempt < 4; attempt++) {
     const helperCode = suppliedCode || await mintHelperCode(sb);
     const { data, error } = await sb.from('helpers')
@@ -120,8 +98,6 @@ helpers.patch('/:id', async (c) => {
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
 
   const updates: Record<string, unknown> = {};
-  /* The SAME rules the create path applies — a field validated on create and
-     not on edit is validated nowhere. */
   const map: Array<[string, string]> = [
     ['helperCode', 'helper_code'], ['name', 'name'],
   ];
@@ -136,8 +112,6 @@ helpers.patch('/:id', async (c) => {
     updates.name = n;
   }
   if (body.contact !== undefined) {
-    /* Blank CLEARS the optional field; a non-blank value that will not
-       normalise is not a phone number and is refused, not stored raw. */
     const raw = String(body.contact ?? '').trim();
     if (!raw) {
       updates.contact = null;
@@ -152,9 +126,6 @@ helpers.patch('/:id', async (c) => {
     if (ic === INVALID_IC) return c.json({ error: 'invalid_ic', reason: 'An IC / passport number is at most 20 characters.' }, 400);
     updates.ic_number = ic;
   }
-  /* The Fleet grid's Outsource tick-box posts only the flag, so the current
-     link has to come from the row — resolveCarrierLink cannot see it otherwise
-     and the two fields silently disagree (owner, 2026-08-02). */
   const sbCur = c.get('supabase');
   const { data: curRow, error: curErr } = await sbCur
     .from('helpers').select('threepl_company_id').eq('id', id).maybeSingle();

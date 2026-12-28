@@ -1,9 +1,3 @@
-/**
- * Stale-while-revalidate read hook — the ERPs' `useCachedJson` pattern (Hookka),
- * a hand-rolled SWR (the `swr` package is a dead dep in both ERPs, so we match the
- * real hand-rolled layer). Returns the last-known localStorage value instantly,
- * background-refetches, and swaps in fresh data. Mutations must invalidate.
- */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorMessage } from './api';
 

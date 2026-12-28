@@ -1,19 +1,3 @@
-// ----------------------------------------------------------------------------
-// acc/bank — the database side of bank reconciliation (layer 4, phase 4).
-//
-// The readers and the one writer that the routes need. Everything that decides
-// anything lives next door in bank-parse / bank-match / bank-reconcile, which
-// are pure and therefore testable without a database; this file only fetches,
-// and posts through the one gate.
-//
-// The one writer, postBankLine, is deliberately thin: a movement that settles a
-// merchant statement is posted by LAYER 3's postBatchReceipt, not by a second
-// path of this module's own. There is one notion of "the acquirer paid us" in
-// this system and one place that books it — 0335's header says so — and a bank
-// screen that wrote its own receipts would be a second, parallel truth about
-// the same money.
-// ----------------------------------------------------------------------------
-
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer (as in Houzs, where this code comes from) */
 import type { BankColumnMap, BankParseConfig } from './bank-parse';
 import type { BankRecognitionRule, PayableBatch, PayoutAdviceForMatch, QrReportForMatch } from './bank-match';
@@ -38,7 +22,6 @@ export type BankStatementConfig = {
 
 type Fail = { ok: false; reason: string };
 
-/** Every bank account of this company that can have a statement uploaded. */
 export async function loadBankConfigs(
   sb: any, companyId: number,
 ): Promise<{ ok: true; configs: BankStatementConfig[] } | Fail> {
@@ -57,8 +40,6 @@ export async function loadBankConfig(
   if (!all.ok) return all;
   const found = all.configs.find((c) => c.account_code === accountCode);
   if (!found) {
-    /* Name what IS set up. "Not configured" alone leaves the operator guessing
-       whether he picked the wrong account or nobody has done the setup. */
     const known = all.configs.map((c) => `${c.account_code} (${c.bank_code})`).join(', ');
     return {
       ok: false,
@@ -69,8 +50,6 @@ export async function loadBankConfig(
   return { ok: true, config: found };
 }
 
-/** Turn a stored config into what the reader wants. One place, so the column
-    names in the table and the field names in the parser cannot drift apart. */
 export const parseConfigFrom = (
   cfg: BankStatementConfig, statementMonth?: string | null,
 ): BankParseConfig => ({
@@ -123,11 +102,6 @@ export async function loadPayableBatches(
       .select('batch_id, confirmed_at, bucket').eq('company_id', companyId),
     sb.from('acc_settlement_receipts')
       .select('batch_id, amount_sen, charge_sen').eq('company_id', companyId),
-    /* What the bank KEPT off a payout and Finance booked as a charge
-       (docs/bugs/0787) is settled the same way a credit is — the report is
-       owed its net less it. Read here too (docs/bugs/0812): the bank side was
-       still asking for the full net, so an advice that rightly said less was
-       distrusted and the credit matched nothing. */
     sb.from('acc_settlement_payout_batches')
       .select('batch_id, charge_sen').eq('company_id', companyId),
   ]);
@@ -147,7 +121,6 @@ export async function loadPayableBatches(
   for (const r of (recRes.data ?? []) as Array<Record<string, any>>) {
     const id = Number(r.batch_id);
     receivedByBatch.set(id, (receivedByBatch.get(id) ?? 0) + Number(r.amount_sen ?? 0));
-    /* A charge kept off a credit (owner 2026-09-30, GHL) settles like one booked on an advice day. */
     chargedByBatch.set(id, (chargedByBatch.get(id) ?? 0) + Number(r.charge_sen ?? 0));
   }
   for (const r of (chargeRes.data ?? []) as Array<{ batch_id: number | null; charge_sen: number | null }>) {
@@ -159,10 +132,10 @@ export async function loadPayableBatches(
   const batches: PayableBatch[] = [];
   for (const b of (batchRes.data ?? []) as Array<Record<string, any>>) {
     const id = Number(b.id);
-    if ((openByBatch.get(id) ?? 0) > 0) continue;             // not reconciled yet
+    if ((openByBatch.get(id) ?? 0) > 0) continue;
     const payableSen = Number(b.stated_net_sen ?? b.net_sen ?? 0);
     const outstandingSen = payableSen - (receivedByBatch.get(id) ?? 0) - (chargedByBatch.get(id) ?? 0);
-    if (outstandingSen === 0) continue;                        // already in the bank, or kept by it
+    if (outstandingSen === 0) continue;
     batches.push({
       id,
       acquirerCode: String(b.acquirer_code),
@@ -176,17 +149,6 @@ export async function loadPayableBatches(
   return { ok: true, batches };
 }
 
-/**
- * Every merchant report that carries DuitNow QR lines, as the bank side needs
- * it (owner 2026-11-09: QR 是 direct 去 bank 的，不算卡机的): each QR line,
- * whether a person has linked it to its sale, and the sales it is linked to —
- * each with its live journal entry and the accounts that entry debits — so the
- * bank's QR credit can be matched to those entries (acc/bank-match qrSalesFor).
- *
- * A QR line matched together with others (option B) is linked through its lead,
- * which holds the payments; the lead's report is the line's report. Reads fail
- * closed, as every read here does.
- */
 export async function loadQrReports(
   sb: any, companyId: number,
 ): Promise<{ ok: true; reports: QrReportForMatch[] } | Fail> {
@@ -250,16 +212,6 @@ export async function loadQrReports(
   return { ok: true, reports };
 }
 
-/**
- * Every payment advice uploaded for this company — the acquirer's own written
- * answer to "which days does one credit pay" (acc/payout-advice).
- *
- * Handed to the matcher RAW, all of them: whether an advice still answers for
- * today's books is decided there, against the same payable statements it would
- * offer — one already paid, or re-opened, simply fails to resolve and the
- * ordinary search takes over. Filtering here would be a second copy of that
- * rule, one refactor away from disagreeing with it.
- */
 export async function loadPayoutAdvices(
   sb: any, companyId: number,
 ): Promise<{ ok: true; payouts: PayoutAdviceForMatch[] } | Fail> {
@@ -321,15 +273,8 @@ export async function loadAccountLedger(
     .range(lo, hi));
   if (error) return { ok: false, reason: error.message };
 
-  /* One ENTRY per row, not one line: an entry can touch the bank account twice
-     (a transfer in and out on the same journal), and the reconciliation matches
-     entries. Summed rather than deduplicated, so nothing is lost either way. */
   const byJe = new Map<string, LedgerMovement>();
   for (const r of (data ?? []) as Array<Record<string, any>>) {
-    /* A REVERSED entry and the contra that undid it are one correction, not
-       two bank movements: they net to nothing and no statement will ever show
-       either. Both sides carry reversed_by_je; neither is the bank's business
-       (docs/bugs/0802 — they were being listed, and offered, as two entries). */
     if (isReversalPair(r)) continue;
     const jeNo = String(r.je_no ?? '');
     const at = byJe.get(jeNo);
@@ -352,13 +297,6 @@ export async function loadAccountLedger(
   return { ok: true, movements: [...byJe.values()].sort((a, b) => a.entryDate.localeCompare(b.entryDate)) };
 }
 
-/**
- * What each entry was FOR: the note on its first line that is NOT the bank
- * account's own — "SKYLINE A-18-11 WIFI NOV 26", "Internet 2026-11
- * 7038429614". The bank leg only says who was paid ("TM UNIFI"), and twenty
- * bills of one amount to one payee are told apart by this (owner 2026-12-15).
- * Entries with no such note are simply absent from the map.
- */
 export async function loadEntryDetails(
   sb: any, companyId: number, accountCode: string, jeNos: readonly string[],
 ): Promise<{ ok: true; detailOf: Map<string, string> } | Fail> {
@@ -378,28 +316,9 @@ export async function loadEntryDetails(
   return { ok: true, detailOf };
 }
 
-/**
- * The entry numbers a line's posted_je_no names. A split payout writes one
- * receipt per report and stores them as "A, B" (docs/bugs/0809) — read as one
- * number, neither was found, and a split's receipts sat in "in the books, not
- * on the bank" while the bank counted the movement as posted.
- */
 export const jeNosOf = (value: unknown): string[] =>
   String(value ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
-/**
- * What the account's OTHER statements have claimed, for the carried list
- * (docs/bugs/0802): every je_no a POSTED line of any statement of this account
- * points at (its own posted_je_no, or a match row on a POSTED line), except the
- * statement being looked at — plus the day the first statement ever filed for
- * the account begins, before which nothing was reconciled here and so nothing
- * is "still waiting". Fails closed: a read that fails is a refusal.
- *
- * `upTo`: for a statement's carried list, only lines dated on or before its
- * last day — what the bank paid after the statement ended was still waiting at
- * its end (see claimedOutside, accounting-bank-months.ts). Null for the matcher,
- * which must never offer an entry any line has taken, whenever.
- */
 export async function loadClaimedElsewhere(
   sb: Parameters<typeof loadAccountLedger>[0], companyId: number, accountCode: string, exceptStatementId: number | null,
   upTo: string | null = null,
@@ -431,9 +350,6 @@ export async function loadClaimedElsewhere(
   return { ok: true, claimed, firstPeriodFrom };
 }
 
-/** Everything the reconciliation should treat as already claimed: what other
-    statements claimed, and every ledger entry older than the first statement
-    ever filed for the account. */
 export const claimedSetFor = (
   elsewhere: { claimed: Set<string>; firstPeriodFrom: string | null },
   ledger: Array<{ jeNo: string; entryDate: string }>,
@@ -487,22 +403,6 @@ export async function loadLiveMonthLock(
   };
 }
 
-/**
- * Which bank account a statement line belongs to, and the month its own date
- * puts it in — the two things a guard needs before it can ask about a lock.
- *
- * TWO PLAIN READS, not one read with an embed. `select('…, acc_bank_statements
- * !inner(account_code)')` would do it in one trip and was the first shape here;
- * it is wrong twice over. PostgREST returns an embedded row as an object or a
- * one-element array depending on how it read the relationship, so the caller
- * has to guess — and a guard that guesses wrong does not fail loudly, it
- * silently decides the line has no account and lets a locked month through or
- * refuses an open one. The fake client the route tests run on models no embeds
- * at all, which means the guard would have been exercised by nothing.
- *
- * Two reads that both work everywhere beat one that is only tested in
- * production.
- */
 export async function loadLineMonth(
   sb: any, companyId: number, lineId: number,
 ): Promise<{ ok: true; found: false } | { ok: true; found: true; accountCode: string; month: string } | Fail> {
@@ -527,13 +427,6 @@ export async function loadLineMonth(
   return { ok: true, found: true, accountCode, month: lockMonthOf(String(line.booked_on).slice(0, 10)) };
 }
 
-/**
- * Every movement this account's statements carry, as acc/bank-repeats reads
- * them (owner 2026-10-14) — each with the words that say where it is recorded:
- * its entry when it has one, else its file and whether it waits or was left out
- * there. Paged: an account's lines outgrow PostgREST's 1,000-row reply within a
- * year.
- */
 export async function loadLinesForRepeats(
   sb: any, companyId: number, accountCode: string,
 ): Promise<{ ok: true; lines: LineForRepeats[] } | Fail> {
@@ -557,16 +450,8 @@ export async function loadLinesForRepeats(
   };
 }
 
-/** Rows or the read's error, the shape a single PostgREST call answers with,
-    so a call site swaps its query for one of these and keeps its handling. */
 type Rows = { data: Array<Record<string, any>>; error: { message: string } | null };
 
-/**
- * Every statement line of these statements, paged and chunked (Conts #334):
- * an account's lines pass PostgREST's 1,000-row reply within a year, and the
- * unpaged read dropped the rest without an error. Sorted by day, then where the
- * line sat in its file — the order the month screens read downwards.
- */
 export async function loadStatementLines(
   sb: any, companyId: number, statementIds: readonly number[], fields: string,
 ): Promise<Rows> {
@@ -581,8 +466,6 @@ export async function loadStatementLines(
   return { data, error: null };
 }
 
-/** The match rows of the given bank lines only — what one statement's screen
-    shows against its own lines. Chunked and paged like every read here. */
 export async function loadLineMatches(sb: any, companyId: number, lineIds: readonly number[], fields: string): Promise<Rows> {
   if (lineIds.length === 0) return { data: [], error: null };
   const res = await chunkIn<Record<string, any>, number>([...lineIds], (batch, lo, hi) => sb.from('acc_bank_statement_matches')

@@ -8,8 +8,6 @@ import { alertOnChanges } from '../../../_lib/healthAlerts';
  *  itself with Conts's IT Hub key, which both hold. Measured here rather than in the worker because the
  *  website is the one holding the mail key and the Channex secret the checks look for, and the address the
  *  Channex callback is registered against. Answers what happened; never throws. */
-/** When the running version was published: the build time vite writes to /version.json (vite.config.ts), the same
- *  date the System health page shows as "this version published". Null when it cannot be read. */
 async function publishedAt(env: Env, request: Request): Promise<string | null> {
   try {
     const res = await env.ASSETS?.fetch(new URL('/version.json', request.url));
@@ -21,7 +19,6 @@ async function publishedAt(env: Env, request: Request): Promise<string | null> {
 }
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  // The key is checked before anything about this site is said, so a caller without it learns nothing.
   const key = (env.IT_HUB_API_KEY ?? '').trim();
   const given = (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
   if (!key || !given || !timingSafeEqualStr(given, key)) return fail('UNAUTHENTICATED', 'Not allowed.', 401);
@@ -30,8 +27,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   try {
     const origin = new URL(request.url).origin;
     const report = { ...await measureHealth(env, origin), published_at: await publishedAt(env, request) };
-    // Management hears about a card turning red from the same measurement the hub is sent (healthAlerts.ts),
-    // so they are told even when the hub itself cannot be reached.
     const alerts = await alertOnChanges(env, report.checks, origin);
     if (!base) return json({ sent: false, ok: report.ok, alerts, error: 'IT Support is not connected on this system.' }, 501);
     const res = await fetch(`${base}/api/v1/sys/health`, {

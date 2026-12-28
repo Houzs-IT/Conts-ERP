@@ -1,8 +1,3 @@
-/* Owner 2026-09-24: 「如果是 Logistic admin 修改客户信息, Delivery Date - 无需
-   approver」. The shortcut is narrow, and each limit here is the owner's or a
-   consequence of one — a test per limit, because the cost of the rule being one
-   notch wider is a change applied to a live order with nobody's signature. */
-
 import { describe, expect, it } from 'vitest';
 import { laneSelfApproves, selfApproveRefusal, SELF_APPROVE_KEY, SELF_APPROVE_LANE } from './amendment-self-approve';
 
@@ -17,7 +12,6 @@ describe('laneSelfApproves', () => {
   it('never shortcuts the other lanes, whatever the caller holds', () => {
     expect(laneSelfApproves('LINES', logistic)).toBe(false);
     expect(laneSelfApproves('PRICE', logistic)).toBe(false);
-    // A legacy (lane NULL) row keeps the old two-gate chain.
     expect(laneSelfApproves(null, logistic)).toBe(false);
     expect(selfApproveRefusal('LINES', logistic)).toMatch(/always needs its approver/);
   });

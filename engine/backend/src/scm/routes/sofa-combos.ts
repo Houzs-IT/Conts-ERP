@@ -1,28 +1,3 @@
-// ----------------------------------------------------------------------------
-// /sofa-combos — Sofa Combo Pricing maintenance.
-//
-// Commander 2026-05-28 ("去查看 hookka 的 combo module 把整个 copy 过来").
-// Module-set combo deals — when a SO/POS line composes the modules array
-// on this base model with the matching tier + customer scope, the combo
-// price OVERRIDES per-Model compartment pricing.
-//
-//   GET    /sofa-combos                        — list (filterable)
-//   GET    /sofa-combos/history                — append-only history rows
-//   POST   /sofa-combos                        — create (or insert new effective row)
-//   PUT    /sofa-combos/:id                    — convenience alias for POST
-//                                                (creates a new effective row,
-//                                                preserves identity of the
-//                                                "logical" combo via tuple match)
-//   DELETE /sofa-combos/:id                    — soft-delete (deleted_at = now)
-//   POST   /sofa-combos/copy-to-customer       — duplicate rules between
-//                                                customer scopes
-//
-// Append-only history: editing INSERTS a new row with a fresher
-// effective_from. The latest row in scope wins at lookup time. See the
-// migration header (0090_sofa_combo_pricing.sql) and the pure picker in
-// packages/shared/src/sofa-combo-pricing.ts for full spec.
-// ----------------------------------------------------------------------------
-
 import { Hono, type Context } from 'hono';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { supabaseAuth } from '../middleware/auth';
@@ -64,7 +39,7 @@ type Tier = 'PRICE_1' | 'PRICE_2' | 'PRICE_3' | null;
 type Row = {
   id: string;
   base_model: string;
-  modules: ComboSlots;   // jsonb string[][] — OR-set per slot
+  modules: ComboSlots;
   tier: Tier;
   customer_id: string | null;
   supplier_id: string | null;
@@ -104,21 +79,8 @@ function rowToWire(r: Row) {
 }
 
 
-/**
- * Validate + CANONICALIZE incoming combo `modules` into the OR-set slot shape
- * (string[][]). Mirrors HOOKKA's `canonicalSizes` (src/api/routes/sofa-combos.ts)
- * so equivalent combos persist byte-identical JSON and hash to the same scope:
- *   · string[][] — slots, each an OR-set of codes (the new shape).
- *   · string[]   — legacy flat list; each code becomes a singleton slot.
- *   · trims + de-dupes within each slot, drops empty slots,
- *   · sorts codes within each slot, then sorts the slots by their first code.
- * Returns null on a malformed payload (non-array, empty after trim, or a
- * slot with no codes).
- */
 export function validateComboModules(v: unknown): ComboSlots | null {
   if (!Array.isArray(v) || v.length === 0) return null;
-  // Reject mixed/garbage entries up front; the canonicalizer handles the
-  // string vs string[] coercion + trimming + intra-slot/slot sort.
   for (const entry of v) {
     if (Array.isArray(entry)) {
       if (entry.some((c) => typeof c !== 'string')) return null;
@@ -133,10 +95,6 @@ export function validatePricesByHeight(v: unknown): Record<string, number | null
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const out: Record<string, number | null> = {};
   for (const [k, raw] of Object.entries(v as Record<string, unknown>)) {
-    // Height keys come from the Maintenance Sizes pool: numeric seat heights
-    // ("24", "37") or named ones like "Flat". Accept alphanumeric labels (with
-    // an optional space/dash); reject empty or symbol-only keys. The old
-    // /^\d+$/ rejected the entire payload the moment "Flat" entered the pool.
     if (!/^[A-Za-z0-9][A-Za-z0-9 _-]*$/.test(k)) return null;
     if (raw === null || raw === undefined || raw === '') {
       out[k] = null;
@@ -149,19 +107,6 @@ export function validatePricesByHeight(v: unknown): Record<string, number | null
   return out;
 }
 
-// ── GET / ──────────────────────────────────────────────────────────────
-// List currently-active combos (one row per scope tuple — the row with the
-// latest effective_from ≤ today, deleted_at IS NULL).
-//
-// Query params:
-//   baseModel?  — filter to one base model
-//   customerId? — filter to one customer ('' or '__all__' = NULL scope only)
-//   supplierId? — filter to one supplier's purchasing-scope combos. When
-//                 omitted the list returns the sales-side / master combos
-//                 (supplier_id IS NULL) so the Products page is unaffected by
-//                 supplier rows.
-//   includeAll? — '1' to skip the "active only" reducer (returns every row;
-//                 used by the History drawer).
 sofaCombos.get('/', async (c) => {
   const supabase = c.get('supabase');
   const baseModel = (c.req.query('baseModel') ?? '').trim();
@@ -193,9 +138,6 @@ sofaCombos.get('/', async (c) => {
     }
   }
 
-  // Supplier scope. Provided = that supplier's combos. Omitted (or explicitly
-  // the NULL sentinels) = sales-side / master combos so the Products page
-  // never sees supplier rows.
   if (supplierIdRaw !== undefined && supplierIdRaw !== '' && supplierIdRaw !== 'null') {
     q = q.eq('supplier_id', supplierIdRaw);
   } else {
@@ -211,9 +153,6 @@ sofaCombos.get('/', async (c) => {
     return c.json({ rules: rows.map(rowToWire) });
   }
 
-  // Reduce to "currently active per scope tuple". Scope = (base_model,
-  // sorted-modules, tier, customer_id). The first row encountered per
-  // tuple (already sorted DESC by effective_from then created_at) wins.
   const today = todayIso();
   const seen = new Set<string>();
   const out: Row[] = [];
@@ -231,12 +170,6 @@ sofaCombos.get('/', async (c) => {
     out.push(r);
   }
 
-  // ── Combo Pricing derive-status (A1) ──────────────────────────────────────
-  // For the MASTER view (supplier_id IS NULL), tell each combo whether its COST
-  // auto-derives from a supplier (and WHICH — the dearest whole set, same rule
-  // as recomputeMasterComboCostFromSuppliers), or is a GAP (no supplier combo,
-  // owner fills it in the binding), or is MANUAL (has cost, no supplier combo).
-  // Gated on the auto-derive flag so a flag-OFF read is byte-identical to before.
   const scopeKeyOf = (r: Row) => JSON.stringify([r.base_model, comboSlotsKey(r.modules ?? []), r.tier, r.customer_id]);
   const isMasterView = !(supplierIdRaw !== undefined && supplierIdRaw !== '' && supplierIdRaw !== 'null');
   let winnerByScope: Map<string, { supplierId: string; supplierName: string | null }> | null = null;
@@ -254,11 +187,8 @@ sofaCombos.get('/', async (c) => {
       else sq = sq.eq('customer_id', customerIdRaw);
     }
     const { data: supData, error: supErr } = await sq;
-    // Best-effort enrichment: a failed supplier-combo read just omits the
-    // derive-status — it never 500s the combo list.
     if (supErr) return c.json({ rules: out.map(rowToWire) });
 
-    // Latest supplier row per (scope, supplier), then group by scope.
     const supSeen = new Set<string>();
     const byScope = new Map<string, Array<{ supplier_id: string; prices_by_height: Record<string, number | null> | null }>>();
     for (const r of ((supData ?? []) as unknown as Row[])) {
@@ -281,7 +211,6 @@ sofaCombos.get('/', async (c) => {
     const nameById = new Map<string, string>();
     if (wantedIds.size > 0) {
       const { data: sup, error: nameErr } = await scopeToCompany(supabase.from('suppliers').select('id, name'), c).in('id', [...wantedIds]);
-      // Best-effort: on a name-lookup failure the anchor still shows by id.
       if (!nameErr) for (const s of ((sup ?? []) as Array<{ id: string; name: string | null }>)) nameById.set(s.id, s.name ?? '');
     }
     winnerByScope = new Map();
@@ -312,10 +241,6 @@ sofaCombos.get('/', async (c) => {
   return c.json({ rules: out.map(withDeriveStatus) });
 });
 
-// ── GET /history ───────────────────────────────────────────────────────
-// All effective-dated rows for one scope tuple. Caller passes the same
-// (baseModel, modules, tier, customerId) used to build a logical combo
-// and gets every row's effectiveFrom + prices history.
 sofaCombos.get('/history', async (c) => {
   const supabase = c.get('supabase');
   const baseModel = (c.req.query('baseModel') ?? '').trim();
@@ -327,9 +252,6 @@ sofaCombos.get('/history', async (c) => {
   if (!baseModel) return c.json({ error: 'base_model_required' }, 400);
   if (!modulesRaw) return c.json({ error: 'modules_required' }, 400);
 
-  // `modules` arrives as a JSON-encoded slot-set (string[][]). Fall back to
-  // the legacy CSV flat form (`a,b,c`) so older callers keep working — each
-  // code becomes a singleton slot via normalizeComboModules.
   let parsedModules: unknown;
   try {
     parsedModules = JSON.parse(modulesRaw);
@@ -363,8 +285,6 @@ sofaCombos.get('/history', async (c) => {
     q = q.eq('customer_id', customerIdRaw);
   }
 
-  // Supplier scope — same convention as GET /: provided = that supplier;
-  // omitted / NULL sentinels = sales-side history (supplier_id IS NULL).
   if (supplierIdRaw !== undefined && supplierIdRaw !== '' && supplierIdRaw !== 'null') {
     q = q.eq('supplier_id', supplierIdRaw);
   } else {
@@ -382,12 +302,6 @@ sofaCombos.get('/history', async (c) => {
 });
 
 
-/* Auto-derive stage 5b (owner Option 1, COST-ONLY): after a SUPPLIER-scoped
-   combo write, derive the MASTER combo's COST grid (prices_by_height) from the
-   most-expensive supplier combo for the same scope tuple and append a master row
-   — preserving the master's SELLING grid (selling_prices_by_height, POS). No
-   supplier combo -> nothing derived (a gap the owner fills). This replaces the
-   sofa_combo_anchor mirror. Best-effort; flag-gated by the caller. */
 async function recomputeMasterComboCostFromSuppliers(
   supabase: SupabaseClient,
   savedRow: Row,
@@ -442,16 +356,6 @@ async function recomputeMasterComboCostFromSuppliers(
   }
 }
 
-// ── POST / ─────────────────────────────────────────────────────────────
-// Create a new combo row. body: {
-//   baseModel, modules: string[][], tier?: SofaPriceTier | null,
-//   customerId?: uuid | null, pricesByHeight: { '<inch>': centi | null },
-//   label?: string, effectiveFrom: 'YYYY-MM-DD', notes?: string
-// }
-// `modules` is the OR-set slot-set (string[][]); a flat string[] is also
-// accepted for back-compat (each code → a singleton slot).
-// Always INSERTs (append-only). To "edit" an existing combo, POST a new
-// row with the same scope tuple + a fresher effectiveFrom.
 sofaCombos.post('/', async (c) => {
   const gate = await requireWriteRole(c);
   if (!gate.ok) return gate.res;
@@ -496,7 +400,6 @@ sofaCombos.post('/', async (c) => {
       ? null
       : body.customerId;
 
-  // Supplier scope — null when absent = sales-side / master combo.
   const supplierId =
     body.supplierId === null || body.supplierId === '' || body.supplierId === undefined
       ? null
@@ -505,32 +408,21 @@ sofaCombos.post('/', async (c) => {
   const supabase = c.get('supabase');
   const user = c.get('user');
 
-  // SELLING prices (Master Admin) — what the customer pays.
   const sellingProvided = body.sellingPricesByHeight !== undefined;
   const selling = sellingProvided ? validatePricesByHeight(body.sellingPricesByHeight) : null;
   if (sellingProvided && !selling) return c.json({ error: 'selling_prices_by_height_invalid' }, 400);
 
-  // PWP (换购) SELLING price per height (Phase 2). POS-only; {} when unset → the
-  // engine never overrides the normal selling price. Validated like selling.
   const pwpProvided = body.pwpPricesByHeight !== undefined;
   const pwpPrices = pwpProvided ? validatePricesByHeight(body.pwpPricesByHeight) : null;
   if (pwpProvided && !pwpPrices) return c.json({ error: 'pwp_prices_by_height_invalid' }, 400);
 
-  // COST prices (Backend / PO benchmark). Three cases (Chairman 2026-05-31):
-  //   1. client sends pricesByHeight        → use it (Backend keys / overrides).
-  //   2. client omits it but sends selling  → AUTO-DETECT = Σ module SKU costs
-  //      (base_price_sen) for every height the selling covers. A combo is just
-  //      existing module SKUs assembled, so its cost = the sum of those SKUs'
-  //      cost (auto key-in; Backend can override later via PUT). A height the
-  //      module costs can't price stays null (no phantom cost).
-  //   3. client omits both                  → reject (nothing to price).
   let prices: Record<string, number | null> | null;
   if (body.pricesByHeight !== undefined) {
     prices = validatePricesByHeight(body.pricesByHeight);
     if (!prices) return c.json({ error: 'prices_by_height_invalid' }, 400);
   } else if (selling) {
     const moduleCosts = await loadModelSofaModuleCosts(supabase, baseModel, activeCompanyId(c));
-    const costSen = sofaComboCostSen(modules, moduleCosts); // sen == combo centi scale
+    const costSen = sofaComboCostSen(modules, moduleCosts);
     prices = {};
     for (const h of Object.keys(selling)) prices[h] = costSen > 0 ? costSen : null;
   } else {
@@ -587,28 +479,14 @@ sofaCombos.post('/', async (c) => {
     return c.json({ error: 'insert_failed', reason: error.message }, 500);
   }
 
-  // R8 — if this base model is anchored to a supplier, mirror the just-saved
-  // combo to the other side (master ⇄ that supplier). Best-effort: a mirror
-  // failure leaves the primary row intact and just reports mirrored:false.
   const savedRow = data as unknown as Row;
   let mirrored = false;
-  // Auto-derive (flag-gated): a supplier-scope write derives the MASTER combo
-  // COST from the most-expensive supplier (cost-only). The old sofa_combo_anchor
-  // mirror is removed — 0 models were ever anchored, so it never fired, and the
-  // derivation replaces it (owner 2026-09-16). `mirrored` stays for response
-  // shape and is always false now.
   if (savedRow.supplier_id != null && (await autoDeriveEnabled(supabase, activeCompanyId(c)))) {
     await recomputeMasterComboCostFromSuppliers(supabase, savedRow, activeCompanyId(c), user.id);
   }
   return c.json({ ...rowToWire(savedRow), mirrored }, 201);
 });
 
-// ── PUT /:id ───────────────────────────────────────────────────────────
-// Convenience alias: edit by id = read the row's tuple + insert a NEW row
-// with the supplied effectiveFrom / prices / etc. The caller can also use
-// POST directly with the tuple — this just saves the round-trip when the
-// UI already has a row id.
-// Exported so a cross-tenant test can drive it without the supabaseAuth bridge.
 export const sofaComboPutHandler = async (c: any) => {
   const gate = await requireWriteRole(c);
   if (!gate.ok) return gate.res;
@@ -683,9 +561,6 @@ export const sofaComboPutHandler = async (c: any) => {
     return c.json({ error: 'effective_from_required', message: 'YYYY-MM-DD' }, 400);
   }
 
-  // Supplier scope is part of the combo's identity, so the new effective row
-  // stays in the SAME supplier scope as the original (same as customer_id).
-  // An explicit supplierId in the body may override it (null = sales-side).
   const supplierId =
     body.supplierId === undefined
       ? (orig as { supplier_id: string | null }).supplier_id
@@ -722,8 +597,6 @@ export const sofaComboPutHandler = async (c: any) => {
 
   if (error) return c.json({ error: 'insert_failed', reason: error.message }, 500);
 
-  // Auto-derive (flag-gated): a supplier-scope write derives the master combo
-  // COST from the most-expensive supplier. Anchor mirror removed (see POST).
   const savedRow = data as unknown as Row;
   const mirrored = false;
   if (savedRow.supplier_id != null && (await autoDeriveEnabled(supabase, activeCompanyId(c)))) {
@@ -733,9 +606,6 @@ export const sofaComboPutHandler = async (c: any) => {
 };
 sofaCombos.put('/:id', sofaComboPutHandler);
 
-// ── DELETE /:id ────────────────────────────────────────────────────────
-// Soft-delete. The History drawer still shows the row; pricing lookup
-// skips it (the picker filters deleted_at IS NULL).
 sofaCombos.delete('/:id', async (c) => {
   /* Company scope. sofa_combo_pricing carries company_id NOT NULL + FK since
      migration 0083, and requireWriteRole above checks the scm_config_write
@@ -762,7 +632,3 @@ sofaCombos.delete('/:id', async (c) => {
   return c.body(null, 204);
 });
 
-// ── Copy-to-customer endpoint removed 2026-05-28 ───────────────────────
-// Commander dropped customer scoping for 2990's B2C model
-// ("2990 是不需要的。因为是 B2C 直接 apply 给全顾客的"). The endpoint
-// has no callers; deletion keeps the API surface honest.

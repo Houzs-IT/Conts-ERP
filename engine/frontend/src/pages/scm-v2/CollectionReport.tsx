@@ -1,18 +1,3 @@
-// ----------------------------------------------------------------------------
-// CollectionReport — the Collection tab (owner 2026-09-12: collection report …
-// salesman 开了多少单，deposit 收了多少%，overall 的，filter date，below 50% 的我
-// 也需要知道; then: 分主要看两个，deposit / sales order amount，一个是看 balance
-// paid). Two views over the orders opened in a period (by SO date):
-//   DEPOSIT — per salesman: orders, order value, deposit collected, deposit %,
-//             and how many orders sit under the threshold (default 50%);
-//   BALANCE — of the delivered (or invoiced) orders: balance due after
-//             deposit, balance collected, balance %, outstanding — measured
-//             against the FINAL INVOICE's total when one exists (docs/bugs/
-//             0831), the order's otherwise.
-// A salesman opens to the orders behind the figures; "only below" narrows to
-// the orders under the line; Export writes the open view as CSV.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import { Button } from '@2990s/design-system';
@@ -39,7 +24,6 @@ const fmtPct = (pct: number): string => `${pct.toFixed(1)}%`;
 
 type View = 'deposit' | 'balance';
 
-/* The CSV of the open view — one line per salesman, then one per order. */
 export const collectionCsv = (r: CollectionReport, view: View, onlyBelow: boolean): string => {
   const esc = (v: string | number | null) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const lines: string[] = [];
@@ -85,8 +69,6 @@ export const CollectionTab = () => {
   const q = useCollectionReport(from, to, threshold, salesperson);
   const r = q.data;
 
-  /* The salesmen the period had, for the filter — read off an unfiltered
-     answer so picking one does not empty the list. */
   const [sellers, setSellers] = useState<Array<{ id: string; name: string }>>([]);
   useMemo(() => {
     if (r && salesperson == null) setSellers(r.rows.filter((x) => x.salespersonId).map((x) => ({ id: x.salespersonId as string, name: x.salesperson })));

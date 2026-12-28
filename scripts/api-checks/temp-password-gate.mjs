@@ -18,8 +18,6 @@ async function invited(role) {
   return { userId: r.json?.id, email, role, fullName: `Gate ${role} ${tag}` };
 }
 
-// strict: each blocked GET must answer 200 afterwards. A new owner has no units or statements, so for them it is
-// enough that the gate has lifted (no PASSWORD_CHANGE_REQUIRED, no server error).
 async function walk(u, label, blocked, strict = true) {
   let r = await callAsUser(u, 'GET', '/api/auth/session');
   check(`${label}: session answers and says a new password is due`, r.status === 200 && r.json?.user?.mustChangePassword === true, r.text);
@@ -29,7 +27,6 @@ async function walk(u, label, blocked, strict = true) {
   }
   r = await callAsUser(u, 'GET', '/api/account');
   check(`${label}: My account refused too`, gated(r), r.text.slice(0, 200));
-  // Harness cookies carry no browser id (sid), so signing out here leaves the same cookie usable for the rest.
   r = await callAsUser(u, 'POST', '/api/auth/logout');
   check(`${label}: can still sign out`, r.status === 204, `${r.status} ${r.text}`);
   r = await callAsUser(u, 'POST', '/api/auth/change-password', { password: 'short' });
@@ -44,11 +41,9 @@ async function walk(u, label, blocked, strict = true) {
   }
 }
 
-// The reported case: an invited technician could list open repair jobs with unit addresses.
 await walk(await invited('technician'), 'technician', [['GET', '/api/field/repairs'], ['GET', '/api/field/tasks'], ['POST', '/api/maintenance/issues']]);
 await walk(await invited('operations_staff'), 'operations staff', [['GET', '/api/reservations'], ['GET', '/api/units'], ['POST', '/api/reservations']]);
 
-// An owner invited from their record on Owners.
 let r = await call('POST', '/api/owners', { displayName: `Gate Owner ${tag}`, email: `gate.owner.${tag}@example.com` });
 check('owner: record created', r.status === 201 && r.json?.id, r.text);
 r = await call('POST', `/api/owners/${r.json?.id}/invite`, {});
@@ -56,7 +51,6 @@ check('owner: portal invite (201)', r.status === 201 && r.json?.userId, r.text);
 await walk({ userId: r.json?.userId, email: `gate.owner.${tag}@example.com`, role: 'owner', fullName: `Gate Owner ${tag}` }, 'owner',
   [['GET', '/api/owner/summary'], ['GET', '/api/owner/documents'], ['GET', '/api/notifications']], false);
 
-// Everyone else (must_change_password = 0) is untouched.
 r = await call('GET', '/api/field/repairs', undefined, 'technician');
 check('seeded technician still reads repairs', r.status === 200, `${r.status} ${r.text.slice(0, 200)}`);
 

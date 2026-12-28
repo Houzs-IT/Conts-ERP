@@ -10,14 +10,11 @@ export const RENOVATION_WORKER_POSITION = 'renovation worker';
 export const isRenovationWorkerPosition = (positionName: string | null | undefined): boolean =>
   positionName?.trim().toLowerCase() === RENOVATION_WORKER_POSITION;
 
-/** A field account still needs a unique email; this one can never receive mail (.invalid is reserved). */
 export const NO_EMAIL_DOMAIN = '@no-email.invalid';
 export const hasRealEmail = (email: string | null | undefined): boolean => !!email && !email.toLowerCase().endsWith(NO_EMAIL_DOMAIN);
 
-/** EMP-001 for 1: three digits up to 999, then as many as it takes. */
 export const employeeIdFor = (n: number): string => `EMP-${String(n).padStart(3, '0')}`;
 
-/** A typed employee ID as stored: "1", "001", "emp001" and "EMP-001" are all EMP-001. */
 export function employeeIdOf(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const digits = raw.replace(/\D/g, '');
@@ -29,7 +26,6 @@ export const isPin = (v: unknown): v is string => typeof v === 'string' && /^\d{
 
 export const hasEmployeeIds = (env: Env): Promise<boolean> => hasColumn(env, 'users', 'employee_id');
 
-/** The account's employee ID when it signs in with one (and a PIN), so a new secret for it must be a PIN. */
 export async function employeeIdOfUser(env: Env, userId: string): Promise<string | null> {
   if (!(await hasEmployeeIds(env))) return null;
   const row = await one<{ employee_id: string | null }>(env, 'SELECT employee_id FROM users WHERE id = ?', userId);
@@ -37,7 +33,6 @@ export async function employeeIdOfUser(env: Env, userId: string): Promise<string
 }
 export const signsInWithPin = async (env: Env, userId: string): Promise<boolean> => !!(await employeeIdOfUser(env, userId));
 
-/** What is wrong with a new password (or PIN, for a phone account); null when it is fine. */
 export function secretProblem(secret: string, pin: boolean): string | null {
   if (pin) {
     if (!isPin(secret)) return 'Exactly 6 digits';

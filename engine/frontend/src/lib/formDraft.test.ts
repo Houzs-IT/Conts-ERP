@@ -5,9 +5,6 @@ import { FORM_DRAFT_PREFIX, formDraftKey, readFormDraft, useFormDraft } from './
 import { createContentBoundKey } from './idempotency';
 import { bindBrowserStorageIdentity, clearBrowserStorageIdentity } from './storageIdentity';
 
-/* Long create/edit forms keep their unsaved fields in this browser (audit 20 Nov 2026, items 25-26): keyed by login,
-   company, form and record; never restored by itself; cleared on save and on Discard. */
-
 const keyOf = (form: string, id: string) => formDraftKey({ userId: 7, companyId: 0 }, form, id)!;
 
 beforeEach(() => {
@@ -114,7 +111,6 @@ describe('useFormDraft', () => {
     act(() => { vi.advanceTimersByTime(600); });
     expect(readFormDraft(keyOf('si-new', 'new'))?.k).toEqual({ key: 'k1', sig: JSON.stringify({ debtorName: 'Lim' }) });
 
-    /* The page reloads: a fresh form, a fresh key holder. */
     const fresh = createContentBoundKey(() => `fresh${++n}`);
     const second = renderHook(() => useFormDraft('si-new', null, { name: '' }, { keys: fresh }));
     const apply = vi.fn();

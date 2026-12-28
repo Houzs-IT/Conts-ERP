@@ -1,6 +1,3 @@
-// node --test src/lib/cleanCancel.test.mjs. Which cleaning jobs Delete takes (functions/_lib/cleanCancel.ts whyKept).
-// chew, 8 Dec 2026: a finished job must be deletable too, as staff mark the wrong one done. Only management deletes one,
-// and its charge to the unit, the cleaner's pay and its photos and videos go with it. An open job keeps the old rules.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -11,7 +8,6 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 const { whyKept } = await import('../../functions/_lib/cleanCancel.ts');
 
 const open = (o = {}) => ({ state: 'assigned', started_at: null, files: 0, damage: 0, money: 0, charge_id: null, ...o });
-// A finished clean as chargeClean leaves it: one cost on it, its charge to the unit.
 const done = (o = {}) => ({ state: 'resolved', started_at: '2026-11-16T03:00:00.000Z', files: 0, damage: 0, money: 1, charge_id: 'e-1', ...o });
 
 test('an open job no cleaner started goes, whoever deletes it', () => {
@@ -33,7 +29,6 @@ test('a finished job stays when closing overdue jobs, and for anyone but managem
 
 test('management deletes a finished job with its charge to the unit, though a cleaner started it', () => {
   assert.equal(whyKept(done(), 'delete'), null);
-  // A job closed in bulk was never charged (the unit was charged for that day already): nothing else on it either.
   assert.equal(whyKept(done({ money: 0, charge_id: null }), 'delete'), null);
 });
 
@@ -44,7 +39,6 @@ test('a finished job\'s photos and videos go with it', () => {
 test('a finished job is kept when damage was reported from it or other money is on it', () => {
   assert.equal(whyKept(done({ damage: 1 }), 'delete'), 'damage was reported from it');
   assert.equal(whyKept(done({ money: 2 }), 'delete'), 'money other than its charge to the unit is recorded on it');
-  // A cost on the job that is not its charge (on a payment request, or with line items) is not deleted with it.
   assert.equal(whyKept(done({ charge_id: null }), 'delete'), 'money other than its charge to the unit is recorded on it');
 });
 

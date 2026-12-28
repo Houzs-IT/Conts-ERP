@@ -1,24 +1,12 @@
-// ----------------------------------------------------------------------------
-// stockMovementFilter — pure, client-side filter for the Stock Card MOVEMENTS
-// ledger (owner 2026-09-18). Kept out of the component so the predicate is unit
-// -testable on its own. Filters the already-loaded, per-SKU movement list; the
-// caller precomputes the running balance over the FULL (unfiltered) history, so
-// each surviving row keeps its true running balance.
-// ----------------------------------------------------------------------------
 import type { InventoryMovement } from '../../vendor/scm/lib/inventory-queries';
 
 export type MovementType = InventoryMovement['movement_type'];
 
 export interface MovementFilter {
-  /** Allowed movement types; empty = every type. */
   types: readonly MovementType[];
-  /** Restrict to one warehouse by id; null = every warehouse. */
   warehouseId: string | null;
-  /** Inclusive lower bound on the movement date (YYYY-MM-DD); '' = no bound. */
   dateFrom: string;
-  /** Inclusive upper bound on the movement date (YYYY-MM-DD); '' = no bound. */
   dateTo: string;
-  /** Case-insensitive substring match on source_doc_no; '' = no filter. */
   sourceDoc: string;
 }
 
@@ -37,9 +25,6 @@ export const isMovementFilterActive = (f: MovementFilter): boolean =>
   f.dateTo !== '' ||
   f.sourceDoc.trim() !== '';
 
-/** The movement's LOCAL calendar date as YYYY-MM-DD, matching what the WHEN
- *  column shows (which formats created_at in local time). '' for an unparseable
- *  timestamp — such a row then falls outside any date bound. */
 export const movementDateKey = (iso: string | null | undefined): string => {
   if (!iso) return '';
   const d = new Date(iso);
@@ -50,7 +35,6 @@ export const movementDateKey = (iso: string | null | undefined): string => {
   return `${y}-${mo}-${da}`;
 };
 
-/** Fields the filter reads; a superset row (with runningBalance etc.) is fine. */
 type FilterableMovement = Pick<
   InventoryMovement,
   'movement_type' | 'warehouse_id' | 'source_doc_no' | 'created_at'

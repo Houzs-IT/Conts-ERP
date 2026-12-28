@@ -1,6 +1,3 @@
-/* readSoLineFreeze — the per-line verdict read (owner 2026-09-15). The route
-   tests (tests/soLineFreezeRoutes.test.ts) cover the refusals; these pin the
-   two shapes a route test does not reach. */
 import { describe, expect, test } from 'vitest';
 import { readSoLineFreeze, soBuildLineIds, soLineWriteRefusal } from './downstream-lock';
 

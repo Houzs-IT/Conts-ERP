@@ -8,18 +8,13 @@ import { hasPayroll, NOT_MIGRATED, isPeriod, throughDay, periodEnded, onPayroll,
 
 export interface PayrollLine {
   employee: Pick<Employee, 'id' | 'name' | 'employeeId' | 'cleanerId' | 'technicianId' | 'renovatorId' | 'payBasis' | 'paymentMethod' | 'bankName'>
-    /** Last working day, for someone who resigned: the slip docks every working day after it. */
     & { resignedAt: string | null };
-  /** The stored slip, once the month has been run. */
   payslip: PayslipView | null;
-  /** What the month comes to now, before a slip is made (or since the draft was made). */
   estimate: PayFigures | null;
 }
 export interface AdvanceView { id: string; employeeId: string; name: string; date: string; amountSen: number; note: string | null; status: 'unsettled' | 'settled' }
 export interface PayrollPayload { period: string; today: string; ended: boolean; rules: PayRules; company: Company; lines: PayrollLine[]; advances: AdvanceView[] }
 
-/** GET /api/payroll?period=YYYY-MM — HR > Workers > Payroll: each person on the month's payroll with their slip (or what
- *  it would come to now), the month's advances and the pay rules. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

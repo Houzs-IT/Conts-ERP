@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEPARTMENT_OPTIONS, departmentLabel, nextLineDepartment } from "./department";
 
-// The department on each ledger line (finance phase 1, spec 3.5): Rental, Renovation (stored as supply) or Shared.
 describe("departments", () => {
   it("offers the three, in the menu's words", () => {
     expect(DEPARTMENT_OPTIONS.map((o) => o.label)).toEqual(["Rental", "Renovation", "Shared"]);

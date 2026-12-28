@@ -1,5 +1,3 @@
-// node --test src/lib/cleanPayer.test.mjs. Who pays for a clean (src/lib/cleanPayer.ts; tasks.charge_to, migration 0455):
-// the owner as before, or The Conts, whose clean bills nothing on the job's profit (chew, 8 Dec 2026: "我要有记录，只是不算owner").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -23,7 +21,6 @@ test('a clean charged to the owner bills its charge, as before', () => {
 });
 
 test('a clean The Conts pays bills nothing: its charge is the_conts, or the job says so before it is charged', () => {
-  // Was: no owner charge, so the job's amount (RM 100.00) showed as billed.
   assert.deepEqual(cleanBilled(job({ companyCharge: true, jobAmount: 10000 })), { billed: 0, billedSource: 'none' });
   assert.deepEqual(cleanBilled(job({ jobPayer: 'the_conts', jobAmount: 10000, listPrice: 10000 })), { billed: 0, billedSource: 'none' });
 });
@@ -43,7 +40,6 @@ test('what choosing who pays does, before and after the clean is charged, as the
   assert.equal(payerEffect('the_conts', false), "When complete, it is recorded on the unit's costs, off the owner statement.");
   assert.equal(payerEffect('owner', true), 'The owner statement deducts the charge before the share.');
   assert.equal(payerEffect('owner', false), 'When complete, it is charged to the unit for the owner statement.');
-  // A finished clean not charged yet is charged later, from the unit's costs.
   assert.equal(payerEffect('the_conts', false, true), "Once charged, it is recorded on the unit's costs, off the owner statement.");
   assert.equal(payerEffect('owner', false, true), 'Once charged, the owner statement deducts the charge before the share.');
   assert.equal(payerEffect('the_conts', true, true), "The charge stays on the unit's costs as a record, off the owner statement.");

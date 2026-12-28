@@ -58,10 +58,10 @@ describe("the checklist editor", () => {
 
 describe("the defect queue", () => {
   const list = [
-    defect(1, { dueDate: "2026-11-05" }), // 5 days late
+    defect(1, { dueDate: "2026-11-05" }),
     defect(2, { dueDate: "2026-11-20", assigneeId: 4, assigneeName: "Ali" }),
-    defect(3, { fixedAt: "2026-11-09T02:00:00Z", dueDate: "2026-11-01" }), // fixed: never overdue
-    defect(4, { projectId: 2, projectCode: "RN-2", projectName: "Oak", dueDate: "2026-11-09" }), // 1 day late
+    defect(3, { fixedAt: "2026-11-09T02:00:00Z", dueDate: "2026-11-01" }),
+    defect(4, { projectId: 2, projectCode: "RN-2", projectName: "Oak", dueDate: "2026-11-09" }),
   ];
 
   it("counts each tab", () => {

@@ -3,13 +3,10 @@ import { requireSession } from '../../../_lib/auth';
 import { hubFor, relay, askHub, readForm, filesRefusal, reporterFields, auditSent } from '../../../_lib/itHub';
 
 const STATUSES = new Set(['open', 'in_progress', 'on_hold', 'testing', 'waiting_reporter', 'resolved', 'closed', 'rejected']);
-/** What the browser may set. Who is reporting is filled in from the session (reporterFields). */
-/** `module`: the workspace and menu group it is about (src/lib/itSupportModule.ts); the hub's Reports group by it. */
 const FIELDS = ['title', 'description', 'type', 'priority', 'page_url', 'module', 'occurred_at'] as const;
 const TYPES = ['bug', 'development'];
 const PRIORITIES = ['urgent', 'high', 'medium', 'low'];
 
-/** GET /api/it-support/tickets[?status=a,b] — the signed-in person's own IT requests, newest activity first. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -19,8 +16,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return relay(hub, `/tickets${statuses.length ? `?status=${statuses.join(',')}` : ''}`);
 };
 
-/** POST /api/it-support/tickets (multipart or JSON: title, description, type, priority, page_url, files) —
- *  reports a problem to IT as the signed-in person (session.userId). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

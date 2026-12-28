@@ -10,8 +10,6 @@ import { parsePhone } from '../../../src/lib/phone';
 
 const OPS = CONTACT_ROLES;
 
-/** GET /api/guests?q=&filter=&country=&sort=<key>[:asc|desc]&page=&size= — one page of the guest directory with lifetime
- *  figures, plus the count behind each filter. The full profile is GET /api/guests/:id. Merged duplicates are hidden. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -24,7 +22,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const filter: GuestFilter = (FILTERS as readonly string[]).includes(rawFilter) ? rawFilter as GuestFilter : 'all';
   const sort = guestSort(sp.get('sort'));
   const size = Number(sp.get('size'));
-  // export=1: the table's Export reads every matching guest in pages of up to 1,000.
   const pageSize = sp.get('export') === '1' && Number.isInteger(size) && size >= 1 && size <= 1000 ? size : [25, 50, 100].includes(size) ? size : 50;
   const q = (sp.get('q') ?? '').trim().slice(0, 80);
   const except = (sp.get('except') ?? '').slice(0, 80);
@@ -38,7 +35,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     conds.push(gs.sql);
     args.push(...gs.args);
   }
-  // Where the guest is from: the stored nationality, else the country of their phone (functions/_lib/guestCountry.ts).
   const countries = parseCountries(sp.get('country'));
   const baseWhere = conds.length ? conds.join(' AND ') : 'TRUE';
   const baseArgs = [...args];
@@ -53,7 +49,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     one<Record<GuestFilter, number>>(env, `${cte}
     SELECT ${FILTERS.map(f => `COUNT(*) FILTER (WHERE ${filterWhere(f, cols)}) AS "${f}"`).join(', ')}
     FROM guests g LEFT JOIN s ON s.guest_id = g.id ${GC} WHERE ${where}`, ...args),
-    // The Country filter's choices with their counts, under the search and chip on screen (not the country picked).
     all<{ v: string | null; n: number }>(env, `${cte}
     SELECT gc.iso AS v, COUNT(*) AS n FROM guests g LEFT JOIN s ON s.guest_id = g.id ${GC}
     WHERE ${baseWhere} AND ${filterWhere(filter, cols)} GROUP BY 1 ORDER BY 2 DESC LIMIT 300`, ...baseArgs),
@@ -86,9 +81,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/guests { fullName, phone?, email?, countryCode?, language? } — the guest's record only. A stay is booked
- *  separately (Book a stay), with its own unit and dates: this never creates a booking. A guest with the same email
- *  or phone already on file is not duplicated; the answer says which happened. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -119,11 +111,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   return json({ id, created: true }, 201);
 };
 
-/** Digits with the country code, the way a phone is compared: "00" dropped, a leading 0 read as Malaysian. */
 const PHONE_KEY_SQL = `(CASE WHEN d LIKE '00%' THEN substr(d, 3) WHEN d LIKE '0%' THEN '60' || substr(d, 2) ELSE d END)`;
 
-/** The first guest whose phone is the same number, however either was written: stored phones came from booking
- *  sites and imports as bare digits, with + and spaces, or as a local 0... number. */
 async function samePhone(env: Env, phone: string) {
   const raw = phone.replace(/\D/g, '');
   const keys = new Set([raw.startsWith('00') ? raw.slice(2) : raw.startsWith('0') ? `60${raw.slice(1)}` : raw]);

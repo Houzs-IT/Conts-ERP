@@ -18,32 +18,21 @@ import { normalizeCompartmentCode } from './sofa-build';
 
 export type RuleTargetScope = 'model' | 'variant' | 'combo' | 'compartment';
 
-/** The scope + its refinement lists, WITHOUT the modelId. */
 export interface TargetRefinement {
   scope: RuleTargetScope;
-  /** scope='variant': mfg_products.size_code list (UPPERCASE). OR within. */
   sizeCodes?: string[];
-  /** scope='combo': sofa_combo_pricing.id list. OR within. */
   comboIds?: string[];
-  /** scope='compartment': normalized compartment module codes. OR within. */
   compartments?: string[];
 }
 
 export interface RuleTarget extends TargetRefinement {
-  /** product_models.id. For a sofa combo/compartment entry, the parent sofa
-   *  Model id (combo matching does NOT require it — see lineMatchesTarget). */
   modelId: string;
 }
 
-/** One cart/order line flattened to what the matcher needs. */
 export interface RuleLineInput {
-  /** SOFA / MATTRESS / BEDFRAME / ACCESSORY (case-insensitive). */
   category: string;
-  /** product_models.id of the line's Model (null = no model match possible). */
   modelId: string | null;
-  /** mfg_products.size_code for mattress/bedframe (UPPERCASE); null otherwise. */
   sizeCode: string | null;
-  /** sofa build module codes (normalized inside); [] for non-sofa. */
   builtCompartments: string[];
 }
 
@@ -54,8 +43,6 @@ const cleanStrArr = (v: unknown): string[] =>
     ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => x.trim())
     : [];
 
-/** Coerce one raw refinement (no modelId). Returns null if unusable (e.g. a
- *  'variant' entry with no sizes), so callers can drop malformed data. */
 export function parseTargetRefinement(raw: unknown): TargetRefinement | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -70,14 +57,12 @@ export function parseTargetRefinement(raw: unknown): TargetRefinement | null {
     const compartments = cleanStrArr(r.compartments);
     return compartments.length ? { scope, compartments } : null;
   }
-  // combo — accept comboIds[] (new) or a legacy single comboId.
   const comboIds = cleanStrArr(r.comboIds);
   const legacy = typeof r.comboId === 'string' && r.comboId.trim() ? [r.comboId.trim()] : [];
   const all = comboIds.length ? comboIds : legacy;
   return all.length ? { scope, comboIds: all } : null;
 }
 
-/** Coerce raw jsonb into clean RuleTarget[] (drops malformed entries). */
 export function parseRuleTargets(raw: unknown): RuleTarget[] {
   if (!Array.isArray(raw)) return [];
   const out: RuleTarget[] = [];
@@ -87,16 +72,12 @@ export function parseRuleTargets(raw: unknown): RuleTarget[] {
     const modelId = typeof mid === 'string' ? mid.trim() : '';
     const ref = parseTargetRefinement(e);
     if (!ref) continue;
-    // combo entries may carry an empty modelId (model-agnostic); every other
-    // scope needs a real modelId to match.
     if (ref.scope !== 'combo' && !modelId) continue;
     out.push({ modelId, ...ref });
   }
   return out;
 }
 
-/** Does a refinement (whose Model is taken as already matched / fixed) cover
- *  this line? */
 export function refinementMatchesLine(
   line: RuleLineInput,
   ref: TargetRefinement,
@@ -107,7 +88,7 @@ export function refinementMatchesLine(
     case 'model':
       return true;
     case 'variant': {
-      if (sofa) return false; // size is meaningless for a sofa line
+      if (sofa) return false;
       const sc = (line.sizeCode ?? '').toUpperCase();
       return sc !== '' && (ref.sizeCodes ?? []).map((s) => s.toUpperCase()).includes(sc);
     }
@@ -129,19 +110,15 @@ export function refinementMatchesLine(
   }
 }
 
-/** Does one target cover this line? */
 export function lineMatchesTarget(
   line: RuleLineInput,
   target: RuleTarget,
   comboModulesById: Map<string, string[][]>,
 ): boolean {
-  // combo matches by built modules ⊂ combo slots, regardless of modelId; every
-  // other scope requires the same Model.
   if (target.scope !== 'combo' && target.modelId !== line.modelId) return false;
   return refinementMatchesLine(line, target, comboModulesById);
 }
 
-/** Empty targets = "match all of the line's category" (caller scopes category). */
 export function lineMatchesTargets(
   line: RuleLineInput,
   targets: RuleTarget[],
@@ -153,22 +130,6 @@ export function lineMatchesTargets(
 
 const NO_COMBOS: Map<string, string[][]> = new Map();
 
-/**
- * PWP additive refinement gate (port of 2990 migration 0182). PWP rules/codes
- * keep their model/combo arrays as the primary targeting and store an OPTIONAL
- * flat refinement: `sizeCodes` (narrows a mattress/bedframe trigger/reward to
- * specific sizes) and `compartments` (narrows an any-build sofa trigger to
- * builds that contain a module). This gate is ANDed on top of the existing
- * model/combo match.
- *
- *   - both empty  → no refinement → pass (legacy behavior).
- *   - sizeCodes set → a non-sofa line passes iff its size_code is listed.
- *   - compartments set → a sofa line passes iff its build contains one.
- *   - both set (unusual; a rule is one category) → pass if EITHER matches.
- *
- * Reuses refinementMatchesLine so POS preview and the server mint/claim gates
- * run identical logic (honest-pricing: no drift).
- */
 export function passesRefinementColumns(
   line: RuleLineInput,
   sizeCodes: string[] | null | undefined,

@@ -1,18 +1,3 @@
-// ----------------------------------------------------------------------------
-// SupplierLeadTimes — the owner's MANUAL per-(supplier, category) lead time,
-// edited on the supplier page (owner 2026-09-11: 「我会在每一个 Supplier 去 set
-// 它的 Category lead time 多久」).
-//
-// A value here OVERRIDES the category default (the MRP "Lead Times" table) when
-// a PO is raised for THIS supplier — highest priority. It is "days BEFORE the
-// customer's delivery date to order", exactly like the base. Leave a box BLANK
-// to use the default; typing a number (0 allowed = order same-day) sets an
-// override; clearing it removes the override so the default applies again.
-//
-// Self-contained (its own query hooks) so the 4,000-line SupplierDetail grows by
-// one import + one panel, not by this whole section — the file-size ceiling.
-// ----------------------------------------------------------------------------
-
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
@@ -20,12 +5,8 @@ import { writeFailed } from '../../vendor/scm/lib/mutation-error';
 import { useCategoryLeadTimes, GLOBAL_LEAD_KEY, LEAD_CATEGORIES, type LeadCategory } from '../../vendor/scm/lib/mrp-queries';
 import { Button } from '../../components/Button';
 
-/* The orderable categories — every lead category except service (a service line
-   creates no purchase), mirroring the base "Lead Times" dialog. Derived from the
-   shared LEAD_CATEGORIES rather than re-listed, so the vocabulary has one home. */
 const CATEGORIES: LeadCategory[] = LEAD_CATEGORIES.filter((c) => c !== 'service');
 
-/* null = not overridden (the default applies); a number = the override. */
 type SupplierLeadTimes = Record<LeadCategory, number | null>;
 
 function useSupplierLeadTimes(supplierId: string) {
@@ -42,7 +23,6 @@ function useSupplierLeadTimes(supplierId: string) {
 function useSaveSupplierLeadTime(supplierId: string) {
   const qc = useQueryClient();
   return useMutation({
-    // leadDays null = clear the override (DELETE); a number = set it (PUT).
     mutationFn: (body: { category: LeadCategory; leadDays: number | null }) =>
       authedFetch(`/mrp-supplier-lead-times`, {
         method: body.leadDays === null ? 'DELETE' : 'PUT',
@@ -54,7 +34,7 @@ function useSaveSupplierLeadTime(supplierId: string) {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['mrp-supplier-lead-times', supplierId] });
-      void qc.invalidateQueries({ queryKey: ['mrp'] }); // order-by dates recompute
+      void qc.invalidateQueries({ queryKey: ['mrp'] });
     },
     onError: writeFailed,
   });

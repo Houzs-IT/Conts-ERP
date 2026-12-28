@@ -6,9 +6,6 @@ const mytDay = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10
 
 export interface ReleasedBlock { reservationId: string; unitId: string; issueId: string; from: string; to: string; action: 'cancelled' | 'shortened' }
 
-/** The calendar blocks a repair job still holds from today on: the ones linked to it (migration 0095), and,
- *  for blocks made before that link existed, the one "Block unit until fixed" wrote for it — same unit, the
- *  note it writes ("Maintenance: <title>"), made after the job was reported. */
 export async function repairBlocksHeld(env: Env, issueIds?: string[]): Promise<{ id: string; unit_id: string; check_in: string; check_out: string; issue_id: string }[]> {
   const today = mytDay();
   const scope = issueIds ? 'm.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))' : "m.state = 'resolved'";
@@ -27,9 +24,6 @@ export async function repairBlocksHeld(env: Env, issueIds?: string[]): Promise<{
   return [...linked, ...legacy].filter(r => !seen.has(r.id) && seen.add(r.id));
 }
 
-/** Gives back the nights a finished repair job no longer needs: a block that has not started is cancelled, one
- *  under way ends today. Past nights stay as they were. The booking sites are told the nights are free unless
- *  another stay holds them. Never throws: a failure is audited and the job's own close stands. */
 export async function releaseRepairBlocks(env: Env, issueIds: string[] | undefined, actor: { id: string | null; label: string }, dryRun = false): Promise<ReleasedBlock[]> {
   const out: ReleasedBlock[] = [];
   try {

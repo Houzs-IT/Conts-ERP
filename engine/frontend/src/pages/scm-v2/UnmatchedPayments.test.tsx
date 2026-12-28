@@ -1,8 +1,3 @@
-/* Unmatched payments (ported from Houzs, cut to Conts: two lists). Pinned: the two lists under one date range, each
-   card with its count and money; the chips narrow a list by where each row is stuck; every payment row links the screen
-   that unsticks it; a From after the To asks nothing and says so; PDF prints what the table shows. The rules are the
-   server's (backend/tests/unmatchedPayments.test.ts, unmatchedBankLines.test.ts). */
-
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';

@@ -1,68 +1,14 @@
-// ----------------------------------------------------------------------------
-// si-order-deposit — the deposit taken on a SALES ORDER, seen from the SALES
-// INVOICES raised off that order.
-//
-// THE PROBLEM THIS EXISTS FOR. Money arrives on two ledgers that never met:
-// `scm.mfg_sales_order_payments` (keyed by `so_doc_no`) and
-// `scm.sales_invoice_payments` (keyed by `sales_invoice_id`). An order could be
-// carrying a MYR 2,000 deposit while the invoice raised from it showed
-// "No payments recorded yet" and an outstanding of the FULL invoice total, so
-// the office chased money the customer had already handed over.
-//
-// WHY IT READS THROUGH INSTEAD OF COPYING ROWS. Copying the order's payment
-// rows into `sales_invoice_payments` would post the same cash TWICE. Both
-// ledgers are booked to the general ledger through the same rule —
-// `acc/payments.ts` posts SOPAY for an order payment and SIPAY for an invoice
-// payment, and both call `customerPaymentLines`, which is Dr cash/bank/transit
-// and Cr AR (`acc/rules.ts`). A copied row would therefore debit cash a second
-// time and relieve the same receivable twice, and `acc/daily-close.ts`'s
-// `systemTakings` sums BOTH tables for one day's cash-up, so the drawer count
-// would come up short by the whole deposit. Nothing is copied and nothing is
-// posted here: this module only READS, and the invoice keeps carrying its own
-// receipts in its own column.
-//
-// THE SPLIT RULE, when one order produced several invoices (owner, 2026-08-23):
-// 「先扣第一张，扣完再溢到下一张」 — the earliest invoice absorbs what it can,
-// then the remainder spills to the next. His worked example, an order holding
-// 2,000 against invoices of 3,000 and 1,400: the first is left owing 1,000 and
-// the second still owes its full 1,400. The property that makes it checkable is
-// that the slices sum to the order's own collected total (or to what the
-// invoices could absorb, whichever is smaller) — never more than either side.
-//
-// A CUSTOMER'S CREDIT NOTE knocked off an invoice (ported from Houzs ERP;
-// si-credit-notes.ts) lowers what that invoice still owes, so it absorbs that
-// much less of the order's money and the rest spills to the next invoice. The
-// knock-off is Finance's own act; the spill is worked out again every time it
-// is read.
-//
-// MONEY PAID IN AUTOCOUNT (chew, 21 Dec 2026). A renovation contract AutoCount had
-// may have been paid there for more than AutoCount had billed. The rest pays the
-// instalments billed here since (acc/reno-paid-before-golive, goLiveMoneyOf), so it
-// joins the order's money: an instalment paid before go-live printed "Outstanding"
-// in full. It has no payment row here, for AutoCount's opening balances hold it.
-// Where the customer still owed part of what AutoCount had billed, the order's money
-// pays that first, as the order page lays it out, and only the rest comes here: the
-// last instalment read PAID with that part still owed.
-// ----------------------------------------------------------------------------
 import { goLiveMoneyOf } from '../../acc/reno-paid-before-golive';
 import { soOrderPaidSen, soPaidInputsOf } from '../shared/so-outstanding';
 import { creditNotesBySi } from './si-credit-notes';
 
-/** One invoice competing for the order's money. All sen. */
 export interface AllocatableInvoice {
   id: string;
-  /** `sales_invoices.invoice_number` — the tie-break, and unique per company. */
   invoiceNumber: string;
-  /** `sales_invoices.invoice_date`, ISO date or null. Null sorts LAST. */
   invoiceDate: string | null;
-  /** Raw `sales_invoices.status`. */
   status: string;
   totalSen: number;
-  /** `sales_invoices.paid_sen` — receipts taken on THIS invoice, not the order. */
   ownPaidSen: number;
-  /** What customers' credit notes knocked off it (si-credit-notes.ts) — it owes
-      that much less, so it absorbs that much less of the order's money.
-      Optional: an invoice no note knocked off reads 0. */
   creditedSen?: number;
 }
 
@@ -152,7 +98,6 @@ export function allocateOrderDeposit(
   return out;
 }
 
-/** One order payment, as the invoice screen shows it. */
 export interface OrderDepositTransaction {
   id: string;
   paid_at: string | null;
@@ -164,15 +109,9 @@ export interface OrderDepositTransaction {
 
 export interface OrderDepositForInvoice {
   so_doc_no: string;
-  /** Everything the ORDER has collected for its invoices here, by the SO's own rule (so-outstanding), with
-      `autocount_sen`. Never below 0. */
   order_collected_sen: number;
-  /** On a renovation contract AutoCount had: paid there beyond what AutoCount had billed, or (below 0) billed there and
-      not paid, which the order's money pays first. It has no row in `transactions`. */
   autocount_sen: number;
-  /** The slice of that allocated to the invoice this was read for. */
   applied_sen: number;
-  /** The order's payment rows, so the screen can say WHICH document took it. */
   transactions: OrderDepositTransaction[];
 }
 
@@ -187,7 +126,6 @@ type ReadResult =
   | { ok: true; deposit: OrderDepositForInvoice | null }
   | { ok: false; reason: string };
 
-/* The columns the allocation needs off a sibling invoice. */
 const SIBLING_COLS = 'id, invoice_number, invoice_date, status, total_sen, paid_sen';
 
 /**
@@ -281,13 +219,6 @@ export async function readOrderDeposit(
   };
 }
 
-/**
- * What ONE invoice gets out of its order's deposit, ready for the screen.
- *
- * `null` (with `ok: true`) is the ordinary answer for a manual invoice with no
- * order behind it, or for an order that has collected nothing — there is no
- * panel to draw, not an error to report.
- */
 export async function readOrderDepositForInvoice(
   sb: any,
   invoice: { id: string; so_doc_no?: string | null; company_id?: number | null },
@@ -296,7 +227,6 @@ export async function readOrderDepositForInvoice(
   if (!soDocNo) return { ok: true, deposit: null };
   const r = await readOrderDeposit(sb, soDocNo, invoice.company_id ?? null);
   if (!r.ok) return r;
-  /* Money taken on the order that all went to what AutoCount had billed is shown, or it would look lost. */
   const wentToAutocount = r.autocountSen < 0 && r.transactions.length > 0;
   if (r.collectedSen <= 0 && !wentToAutocount) return { ok: true, deposit: null };
   return {
@@ -311,7 +241,6 @@ export async function readOrderDepositForInvoice(
   };
 }
 
-/** The persisted status an invoice should carry, given everything settling it. */
 export function siStatusFor(current: string, totalSen: number, settledSen: number): string | null {
   /* LEAK GUARD (DRAFT) — never auto-advance a DRAFT invoice's status off the
      payments rollup. A DRAFT stays DRAFT until it is explicitly confirmed; the
@@ -323,26 +252,8 @@ export function siStatusFor(current: string, totalSen: number, settledSen: numbe
   return 'SENT';
 }
 
-/**
- * Roll the SI `paid_sen` + status from the persisted ledgers.
- *
- * Lifted out of `routes/sales-invoices.ts` (which is over its size ceiling and
- * may only shrink) so the ORDER-side writer can call it too — see
- * `recomputeSiPaidForOrder` below. Behaviour is unchanged apart from the status
- * ladder now counting the order's deposit.
- *
- * TWO NUMBERS, DELIBERATELY NOT ONE. `paid_sen` keeps meaning exactly what it
- * has always meant — receipts banked against THIS invoice — because the GL
- * posting, the AR-aging view (`scm.v_si_outstanding`) and the AutoCount
- * write-back all read it. The order's deposit is added only to the STATUS
- * decision, which is the thing the office reads to know whether to chase.
- *
- * Fails CLOSED and never throws — same contract as `recomputeTotals`.
- */
 export async function recomputeSiPaid(sb: any, salesInvoiceId: string): Promise<void> {
   const so = await rollSiPaid(sb, salesInvoiceId);
-  /* A receipt on one invoice moves how the order's deposit spreads over its
-     siblings, so their statuses are re-rolled too. */
   if (so) {
     const { data, error } = await sb.from('sales_invoices').select('id').eq('so_doc_no', so.doc).eq('company_id', so.companyId);
     if (error) {
@@ -391,8 +302,6 @@ async function rollSiPaid(sb: any, salesInvoiceId: string): Promise<{ doc: strin
      exactly as it was for the next successful roll to fix. */
   let deposit = 0;
   let depositUnknown = false;
-  /* What customers' credit notes knocked off it settles it too (si-credit-notes.ts)
-     — never folded into paid_sen. Unread, the status waits like the deposit's. */
   let credited: number | null = null;
   if (c0.so_doc_no) {
     const d = await readOrderDeposit(sb, c0.so_doc_no, c0.company_id ?? null);
@@ -405,7 +314,6 @@ async function rollSiPaid(sb: any, salesInvoiceId: string): Promise<{ doc: strin
       console.error('[si-recompute-paid] order deposit read failed — status left unchanged:', salesInvoiceId, d.reason);
     }
   } else {
-    /* No company stamped means no allocation could name it. */
     const read = c0.company_id == null ? null : await creditNotesBySi(sb, c0.company_id, [salesInvoiceId]);
     credited = read === null ? 0 : read.ok ? (read.bySi.get(salesInvoiceId) ?? 0) : null;
   }
@@ -455,39 +363,6 @@ export async function recomputeSiPaidForOrder(sb: any, soDocNo: string, companyI
   }
 }
 
-/**
- * Stamp `so_deposit_applied_sen` onto a PAGE of Sales Invoice list rows.
- *
- * WHY THE LIST NEEDS THIS AT ALL. The detail screen reading the deposit while
- * the LIST did not is worse than neither reading it: the two screens then
- * disagree about the same invoice, and the list is the one the office actually
- * scans to decide who to chase. Measured on production 2026-08-23 after the
- * detail-only fix shipped — detail 2,400, list 4,400, on `HC-SI-2608-004`.
- *
- * THE ROWS ON THE PAGE ARE NOT THE POPULATION. The split depends on the
- * SIBLING invoices of each order, and a sibling can sit on another page or be
- * filtered out of this one. So the sibling read is keyed by `so_doc_no`, not by
- * the page's ids, and the allocation is computed over the order's WHOLE set
- * before the page's rows take their slice out of it. A page-local allocation
- * would hand the same money to two different pages.
- *
- * THREE batched reads per page regardless of page size, in the style of
- * `stampSoDates` / `stampDoNumber` (routes/sales-invoices.ts) — the rule itself
- * is not reimplemented here, it is `allocateOrderDeposit` above, so the list and
- * the detail cannot drift apart. A page with renovation contracts on it takes a
- * few more, for what they were paid in AutoCount (`autocountAheadOf`).
- *
- * DEGRADATION IS DELIBERATE AND ONE-DIRECTIONAL. On a read failure the field is
- * stamped `null`, which every consumer reads as "no deposit known" and renders
- * the UN-adjusted, LARGER outstanding — today's behaviour, and the direction
- * that can only over-state what is owed. It is logged rather than swallowed,
- * which is more than the two stamps beside it do.
- *
- * It also stamps `credit_notes_sen` — what customers' credit notes knocked off
- * each row (si-credit-notes.ts), read once for the page and the siblings the
- * split runs over. Every reader subtracts it beside the deposit; `null` is the
- * same "could not read", rendering the larger outstanding.
- */
 export async function stampOrderDeposit(
   sb: any,
   rows: unknown,
@@ -519,13 +394,11 @@ export async function stampOrderDeposit(
   }
   const sibRows = reads && !failed ? (reads[2].data ?? []) as Array<Record<string, unknown>> : [];
 
-  /* The credit notes knocked off the page's invoices and every sibling the split runs over. */
   const credited = await creditNotesBySi(sb, companyId, [...list, ...sibRows].map((r) => String(r.id ?? '')));
   if (!credited.ok) {
     /* eslint-disable-next-line no-console */
     console.error('[si-order-deposit] credit-note stamp failed — rows keep the un-adjusted outstanding:', credited.reason);
   } else {
-    /* A draft or cancelled invoice is owed nothing, so nothing is knocked off it. */
     for (const r of list) r.credit_notes_sen = absorbsOrderDeposit(r.status as string | null) ? (credited.bySi.get(String(r.id)) ?? 0) : 0;
   }
   const creditOf = (id: string): number => (credited.ok ? (credited.bySi.get(id) ?? 0) : 0);
@@ -538,7 +411,6 @@ export async function stampOrderDeposit(
   const [sos, pays] = reads;
   const orders = (sos.data ?? []) as Array<Record<string, unknown>>;
 
-  /* Unread, a renovation order's invoices keep the larger outstanding, as every failed read here leaves them. */
   let autocountAhead: Map<string, number> | null = null;
   try {
     autocountAhead = await autocountAheadOf(sb, companyId, orders);
@@ -587,10 +459,6 @@ export async function stampOrderDeposit(
 
   for (const r of list) {
     if (unread.has(String(r.so_doc_no ?? ''))) continue;
-    /* A row whose order is not in `sos` (no so_doc_no, or an order this company
-       cannot see) resolves to 0 — it has no deposit to apply, which is a real
-       answer, not a failed read. The failed-read case returned above with the
-       field still null. */
     r.so_deposit_applied_sen = applied.get(String(r.id)) ?? 0;
   }
 }

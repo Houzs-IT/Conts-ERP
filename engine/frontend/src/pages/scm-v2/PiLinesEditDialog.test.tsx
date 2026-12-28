@@ -1,5 +1,3 @@
-/* Edit lines on a purchase invoice (chew, 2 Dec 2026: 我要什么阶段都可以改): only the lines that changed are saved,
-   each with only what changed — never an amount. */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 

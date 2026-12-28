@@ -1,8 +1,3 @@
-/* The Reno review of a Direct pay request. Pinned:
-     · a request with a line on a Reno-review sub-department waits as RENO_REVIEW; any other is SUBMITTED;
-     · a Claim to Me is never reviewed;
-     · the reviewer sends the request on to finance or sends it back with a reason;
-     · only the forwarded mount carries the review routes. */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';

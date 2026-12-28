@@ -56,16 +56,8 @@
 // registry key is the contract between the two files and is written in both.
 // ----------------------------------------------------------------------------
 
-/** The mark. Also spelled, as a string, in scripts/lib/pgrest-shim.mjs. */
 export const REPAIR_CLIENT = Symbol.for('houzs.ac.repairClient');
 
-/**
- * Mark a database client as belonging to a cutover repair.
- *
- * Non-enumerable and non-writable: once a client is a repair client it cannot
- * be talked out of it, which matters because the code between here and the
- * enqueue is long and passes the client through several layers.
- */
 export function markRepairClient<T extends object>(sb: T): T {
   Object.defineProperty(sb, REPAIR_CLIENT, {
     value: true,
@@ -76,10 +68,6 @@ export function markRepairClient<T extends object>(sb: T): T {
   return sb;
 }
 
-/**
- * Is this a repair client? NEVER THROWS — it is called on the enqueue path,
- * which may not fail a user's save, and it is handed whatever the caller had.
- */
 export function isRepairClient(sb: unknown): boolean {
   if (sb == null) return false;
   const t = typeof sb;
@@ -87,9 +75,6 @@ export function isRepairClient(sb: unknown): boolean {
   try {
     return (sb as Record<symbol, unknown>)[REPAIR_CLIENT] === true;
   } catch {
-    /* A proxy that throws on symbol access is not something to guess about. It
-       is not a repair client — the shim's own clients are plain objects — and
-       the write-back's ordinary gates still apply. */
     return false;
   }
 }

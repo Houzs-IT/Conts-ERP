@@ -2,8 +2,6 @@ import { type Env, fail } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
 import { hubFor, hubFetch } from '../../../_lib/itHub';
 
-/** GET /api/it-support/attachments/:id — a file on one of the signed-in person's own IT requests (session.userId),
- *  passed through from the hub so Conts's key stays on the server. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

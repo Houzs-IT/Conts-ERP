@@ -1,10 +1,5 @@
-/* The unit key log (owner, 14 Oct 2026): every move newest first, with how many
-   days the receiver held the key (until the next move, or until today for the
-   current holder). Pure. */
-
 const DAY_MS = 86_400_000;
 
-/** Whole calendar days from `from` to `to` (YYYY-MM-DD), never negative. */
 export function daysBetween(from: string, to: string): number {
   const a = Date.parse(`${from.slice(0, 10)}T00:00:00Z`);
   const b = Date.parse(`${to.slice(0, 10)}T00:00:00Z`);
@@ -23,7 +18,6 @@ export function keyLogRows<T extends { id: number; moved_on: string }>(moves: re
 
 export interface KeyDraft { on: string; from: number | null; to: number | null }
 
-/** Why a key pass cannot be saved yet, in words; null when it can. */
 export function keyDraftRefusal(d: KeyDraft, today: string): string | null {
   if (!d.on) return "Give the date of the key pass.";
   if (d.on > today) return "A key pass cannot be in the future.";

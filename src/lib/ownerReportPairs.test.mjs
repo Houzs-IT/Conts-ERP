@@ -1,7 +1,3 @@
-// node --test src/lib/ownerReportPairs.test.mjs (npm test). The Owner Income Report prints a pair of units as one
-// (functions/_lib/ownerReport.ts mergePairs). Rooms let apart, (A) and (B), add their days. One apartment under two
-// listings, SKYLINE A-47-12 and A-47-12 (2), has the month's days once (chew, 10 Dec 2026). Its November 2026 report
-// printed 43.33%, 26 nights of 60, where the apartment had 26 nights of 30 (86.67%).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -15,7 +11,6 @@ const A4712 = 'hp-unit-69e602e5d1f1ac31ef841ded', A4712_2 = 'hp-unit-6a9e6a2bbc3
 const apartment = new Map([[`same:${A4712}`, [A4712, A4712_2]]]);
 const names = new Map([[A4712, { code: 'SKYLINE-A4712', unitNumber: 'A-47-12' }], [A4712_2, { code: 'SKYLINE-A4712', unitNumber: 'A-47-12' }]]);
 
-/** One unit as the statement has it for the month (statement_units), with only what the merge reads. */
 const unit = (unitId, code, nights, days, more = {}) => ({
   unitId, code, refNo: `2611-${code}`, address: null, propertyName: 'Skyline KL', unitNumber: code,
   basis: 'share', model: 'management_guarantee', incomeKind: 'stays', nights, days, occupancy: days ? nights / days : 0,
@@ -36,7 +31,6 @@ test('November 2026: A-47-12 and its second listing are one apartment, 26 nights
   assert.equal(out[0].nights, 26);
   assert.equal(out[0].days, 30);
   assert.equal(printed(out[0]), '86.67');
-  // The money is the two listings added up, as before.
   assert.equal(out[0].operatorShare, 85158);
   assert.equal(out[0].payoutBeforeAdjustments, 340634);
 });

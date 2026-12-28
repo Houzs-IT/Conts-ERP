@@ -1,7 +1,3 @@
-/* The production order list's filter: the Purchase Order list's (lib/po-list-read.ts), plus the tabs a status alone cannot
-   say. Pending and In Progress turn on Start, Overdue on the plan finish. The list, its counts, its funnels and its export
-   all read through here, so a tab means the same in each. */
-
 import type { Variables } from '../env';
 import { scopeToCompany, type CompanyScopeCtx } from './companyScope';
 import { todayMyt } from './my-time';
@@ -18,7 +14,6 @@ export function filterProductionList<Q>(q: Q, f: PoListFilters, c: CompanyScopeC
   return filterProductionTab(filterPoList(q, { ...f, status: null }, c, validStatuses), f.status, todayMyt());
 }
 
-// A production order holds no customer of its own: its lines point at SO lines, and the SO holds the customer and ref.
 async function orderIdsByCustomerOrRef(sb: Sb, c: CompanyScopeCtx, s: string): Promise<string[]> {
   const sos = await scopeToCompany(
     sb.from('mfg_sales_orders').select('doc_no').or(`debtor_name.ilike.%${s}%,ref.ilike.%${s}%,customer_so_no.ilike.%${s}%`),

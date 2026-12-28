@@ -1,8 +1,3 @@
-/* The Beta Home and Calendar forms as dialogs, copied from the mockup's workForm, assignForm, bookForm and
-   amendForm (app.js). They save through the board routes (renovationBetaBoardApi.ts); a failed save stays on the
-   screen with its message. "Edit project dates" is the data-backed part of the mockup's projForm: the 3D and 2D
-   start dates. Sent and approved come from Drawings, the handover date from the project page. */
-
 import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { errorText } from "../projects/renovation/renovationModel";
 import { peopleOptions, personLabel, usePeople } from "../projects/renovation/PersonSelect";
@@ -29,14 +24,12 @@ export type BetaDialog =
   | { t: "amend"; projectId: number; k: Kind }
   | { t: "dates"; projectId: number };
 
-/** The header card the Assign dialog was opened from: that part opens ready to change. */
 export type AssignRole = "lead" | "3" | "2" | "site";
 
 export interface FormEnv {
   m: BoardModel;
   who: Viewing;
   onClose: () => void;
-  /** Called after a save: the screen reloads the board and says what happened. `jumpTo` moves the calendar to a date. */
   onSaved: (text: string, jumpTo?: string) => void;
 }
 
@@ -60,26 +53,19 @@ interface ModalProps {
   error: string | null;
   busy: boolean;
   children: ReactNode;
-  /** The left-hand destructive button, e.g. Delete. */
   danger?: { label: string; onClick: () => void };
-  /** A wider box for a picture grid (880px, not 520px). */
   wide?: boolean;
-  /** The words on the submit button; Save when absent. */
   saveLabel?: string;
 }
 
 const FOCUSABLE = "input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href]";
 
-/** The mockup's modal: dim page, a white 520px form with the title, fields and Cancel / Save. */
 export function BetaModal({ title, sub, onClose, onSubmit, error, busy, children, danger, wide = false, saveLabel = "Save" }: ModalProps): ReactElement {
   const titleId = useId();
   const box = useRef<HTMLFormElement>(null);
-  /* Something was typed or picked in this dialog. A click outside then keeps it open: closing threw away the note
-     being typed (click sweep F19, 21 Nov 2026). Cancel and Escape still close, on purpose. */
   const touched = useRef(false);
   useEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    // Focus the dialog, not its first field: a field focused on open draws a box the owner read as a fault.
     box.current?.focus();
     return () => before?.focus();
   }, []);
@@ -138,7 +124,6 @@ export function BetaModal({ title, sub, onClose, onSubmit, error, busy, children
   );
 }
 
-/** Runs one save: busy while it runs, its error text kept on the form, closing only when it worked. */
 function useSave(env: FormEnv): { busy: boolean; error: string | null; setError: (t: string | null) => void; run: (fn: () => Promise<{ text: string; jumpTo?: string }>) => Promise<void> } {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -156,9 +141,6 @@ function useSave(env: FormEnv): { busy: boolean; error: string | null; setError:
   return { busy, error, setError, run };
 }
 
-/* Every person picker here uses the project page's people rule (projects/renovation/PersonSelect.tsx): people linked to
-   an active user account, labelled "Name · Position · Department", and the current pick kept even when it is no longer
-   offered. Until that list arrives the board's own copy of it stands in. */
 function useFormPeople(m: BoardModel): Person[] {
   const q = usePeople();
   if (q.data?.data) return q.data.data;
@@ -188,7 +170,6 @@ const AVATAR = (size: number): CSSProperties => ({
 const LIST: CSSProperties = { listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 };
 const ROLE: CSSProperties = { fontSize: 11, color: BETA.muted, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".05em" };
 
-/** One picked person: initials circle, name, and "Position · Department" from the account. */
 function PersonCard({ person, name, role, tint, onRemove }: {
   person: Pick<Person, "position" | "department" | "offered" | "active"> | undefined; name: string; role?: string; tint?: boolean; onRemove?: () => void;
 }): ReactElement {
@@ -211,7 +192,6 @@ function PersonCard({ person, name, role, tint, onRemove }: {
   );
 }
 
-/** One person: a select of the offered people, and the pick shown as a card under it. */
 function PersonPick({ label, name, all, value, onChange, blank, required, reveal }: {
   label: string; name: string; all: readonly Person[]; value: number | null; onChange: (id: number | null) => void; blank: string; required?: boolean; reveal?: boolean;
 }): ReactElement {
@@ -230,8 +210,6 @@ function PersonPick({ label, name, all, value, onChange, blank, required, reveal
   );
 }
 
-/** Several people: the picks as cards with a remove button, in the order picked, and a "Choose people" list with a
-    search box and a tick box per person, so several can be ticked at once. Done keeps the ticks, Cancel drops them. */
 function PeoplePick({ label, name, all, value, onChange, known, startOpen = false }: {
   label: string; name: string; all: readonly Person[]; value: number[]; onChange: (ids: number[]) => void; known: ReadonlyMap<number, string>; startOpen?: boolean;
 }): ReactElement {
@@ -260,7 +238,6 @@ function PeoplePick({ label, name, all, value, onChange, known, startOpen = fals
     setOpen(false);
   }
   function keys(e: KeyboardEvent<HTMLDivElement>): void {
-    // Escape closes this list, not the whole dialog; Enter in the search box must not save the form.
     if (e.key === "Escape") { e.stopPropagation(); setOpen(false); }
     if (e.key === "Enter" && e.target instanceof HTMLInputElement && e.target.type === "search") e.preventDefault();
   }
@@ -310,7 +287,6 @@ function PeoplePick({ label, name, all, value, onChange, known, startOpen = fals
         </div>
       )}
       {value.length > 0 ? (
-        /* Compact chips that wrap, so ten people take two lines, not ten rows (owner, 24 Oct 2026). */
         <ul aria-label={`${label} picked`} style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexWrap: "wrap", gap: 6 }}>
           {value.map((id) => {
             const who = byId.get(id)?.name ?? known.get(id) ?? `Person ${id}`;
@@ -330,8 +306,6 @@ function PeoplePick({ label, name, all, value, onChange, known, startOpen = fals
   );
 }
 
-/** The tick-box people picker of the Assign dialog, with its own people list, for any form that picks several people
-    (the Drawings uploads' "drawn by", the site measure's "measured by"). */
 export function BetaPeoplePicker({ label, value, onChange, name = "people" }: { label: string; value: number[]; onChange: (ids: number[]) => void; name?: string }): ReactElement {
   const q = usePeople();
   const all = q.data?.data ?? [];
@@ -339,14 +313,10 @@ export function BetaPeoplePicker({ label, value, onChange, name = "people" }: { 
   return <PeoplePick label={label} name={name} all={all} value={value} onChange={onChange} known={known} />;
 }
 
-/** Two columns that fall to one on a phone. */
 const PICK_GRID: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12, alignItems: "start" };
 
 const num = (v: string): number | null => (v === "" ? null : Number(v));
 
-/** Who goes (owner, 20 Nov 2026): pick one of the company's people, type any name, or leave it empty. A typed text that
-    matches a person's name or label is that person, so their own calendar shows the booking; anything else is kept as
-    typed. */
 export function whoFromText(all: readonly Person[], text: string): { personId: number | null; whoText: string | null } {
   const t = text.trim();
   if (!t) return { personId: null, whoText: null };
@@ -355,16 +325,12 @@ export function whoFromText(all: readonly Person[], text: string): { personId: n
   return hit ? { personId: hit.id, whoText: null } : { personId: null, whoText: t };
 }
 
-/** Who goes as saved: the picked people, and the typed name unless it names one of the company's people, who is then
-    picked too. */
 export function whoParts(all: readonly Person[], ids: readonly number[], text: string): { personIds: number[]; whoText: string | null } {
   const typed = whoFromText(all, text);
   const personIds = typed.personId != null && !ids.includes(typed.personId) ? [...ids, typed.personId] : [...ids];
   return { personIds, whoText: typed.whoText };
 }
 
-/** Who goes (owner, 22 Nov 2026): several of the company's people, each with it on their own calendar, and a typed name
-    for someone without an account, shown as text and on nobody's calendar. Both may stay empty. */
 function WhoPick({ all, known, ids, onIds, text, onText }: {
   all: readonly Person[]; known: ReadonlyMap<number, string>; ids: number[]; onIds: (ids: number[]) => void; text: string; onText: (v: string) => void;
 }): ReactElement {
@@ -407,7 +373,6 @@ function ProjectPick({ projects, value, onChange }: { projects: readonly DesignP
     }
     if (event.key === "ArrowDown") { event.preventDefault(); setActiveIndex(Math.min(activeChoice + 1, choices.length - 1)); }
     if (event.key === "ArrowUp") { event.preventDefault(); setActiveIndex(Math.max(activeChoice - 1, 0)); }
-    // Enter picks, and must not save the dialog; Escape closes this list, not the dialog.
     if (event.key === "Enter") { event.preventDefault(); if (activeChoice >= 0) pick(choices[activeChoice]); }
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setIsOpen(false); }
   }
@@ -436,7 +401,6 @@ function ProjectPick({ projects, value, onChange }: { projects: readonly DesignP
             const isActive = index === activeChoice;
             const isPicked = choice ? String(choice.id) === value : !value;
             return (
-              // mousedown, not click: the input's blur closes the list before a click lands.
               <li key={choice?.id ?? "none"} id={`${listId}-${index}`} role="option" aria-selected={isPicked}
                 onMouseDown={(event) => { event.preventDefault(); pick(choice); }} onMouseEnter={() => setActiveIndex(index)}
                 style={{ ...PICK_ROW, background: isActive ? TONES.accent.soft : undefined }}>
@@ -455,8 +419,6 @@ function ProjectPick({ projects, value, onChange }: { projects: readonly DesignP
   );
 }
 
-/* ---------- Add work / Edit work ---------- */
-
 function WorkForm({ env, ev, day, preset }: { env: FormEnv; ev: CalEvent | null; day: string; preset?: { projectId: number; type: string } }): ReactElement {
   const { m, who } = env;
   const all = useFormPeople(m);
@@ -474,15 +436,9 @@ function WorkForm({ env, ev, day, preset }: { env: FormEnv; ev: CalEvent | null;
   const [done, setDone] = useState(ev?.done ?? false);
   const save = useSave(env);
 
-  /* Site measure, Carpentry measure and Site briefing for a project are that project's appointment, the one Book time
-     on the Design progress row saves. Saved as a plain calendar entry they showed on the calendar only: the row still said
-     Not booked and the to-do list still asked to book it. Once one is booked, a new booking is another visit (owner, 20
-     Nov 2026: site, carpentry and meetings are booked several times): a calendar entry of that kind, the first kept. */
   const apptKey = WORK_APPT[type];
   const apptProject = apptKey && project ? m.byId.get(Number(project)) : undefined;
   const replaces = apptKey && apptProject ? apptProject.appts[apptKey] : undefined;
-  /* Booking it again is always one more visit (owner, 20 Nov 2026: "这次去多一趟"); moving the first booking is done
-     with its own Edit. An extra visit already stored as a calendar entry stays one when edited. */
   const asAppt = !!(apptKey && apptProject) && !(replaces?.d && (isNew || ev?.eventId != null));
 
   async function submit(): Promise<void> {
@@ -550,8 +506,6 @@ function WorkForm({ env, ev, day, preset }: { env: FormEnv; ev: CalEvent | null;
   );
 }
 
-/* ---------- Assign ---------- */
-
 function AssignForm({ env, p, role }: { env: FormEnv; p: DesignProject; role?: AssignRole }): ReactElement {
   const { m } = env;
   const all = useFormPeople(m);
@@ -560,7 +514,6 @@ function AssignForm({ env, p, role }: { env: FormEnv; p: DesignProject; role?: A
   const [w2, setW2] = useState<number[]>(p.team["2"].map((x) => x.id));
   const [site, setSite] = useState<number | null>(p.site?.id ?? null);
   const save = useSave(env);
-  // Names already on the project, so a person no longer listed keeps theirs.
   const known = new Map([...m.everyone, ...p.team["3"], ...p.team["2"]].map((x) => [x.id, x.name] as const));
 
   async function submit(): Promise<void> {
@@ -591,8 +544,6 @@ function AssignForm({ env, p, role }: { env: FormEnv; p: DesignProject; role?: A
   );
 }
 
-/* ---------- Book time / appointment ---------- */
-
 function BookForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: ApptKey }): ReactElement {
   const { m } = env;
   const all = useFormPeople(m);
@@ -600,7 +551,6 @@ function BookForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: ApptKey })
   const isNew = !a?.d;
   const [d, setD] = useState(a?.d ?? "");
   const [t, setT] = useState(a?.t ?? "");
-  // With no design lead yet, the person booking is the one going, so the booking is on someone's own calendar.
   const firstId = p.lead?.id ?? m.mePersonId;
   const [people, setPeople] = useState<number[]>(a ? idsOf(apptPeople(p, a)) : firstId != null ? [firstId] : []);
   const [whoText, setWhoText] = useState<string>(a?.whoText ?? "");
@@ -609,7 +559,6 @@ function BookForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: ApptKey })
   const [done, setDone] = useState(a?.done ?? false);
   const save = useSave(env);
   const cm = p.appts.cm?.d;
-  // Ticking Done on a site measure records the measure: who measured is required, notes and photos are asked for.
   const recordsMeasure = k === "msr" && done && !p.measuredOn;
   const measure = useMeasureFields(all, people.length ? people : p.lead ? [p.lead.id] : []);
 
@@ -667,9 +616,6 @@ function BookForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: ApptKey })
   );
 }
 
-/* ---------- Site measure done ---------- */
-
-/** Who measured (required), notes and photos (optional, asked for), as the site measure's Done asks them. */
 function useMeasureFields(all: readonly Person[], firstPeople: number[]): {
   check: (on: string) => void; save: (projectId: number, on: string) => Promise<number>; fields: (m: BoardModel) => ReactElement;
 } {
@@ -727,8 +673,6 @@ function MeasureForm({ env, p }: { env: FormEnv; p: DesignProject }): ReactEleme
   );
 }
 
-/* ---------- + Amendment ---------- */
-
 function AmendForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: Kind }): ReactElement {
   const { m } = env;
   const n = p.design[k].am.length + 1;
@@ -766,8 +710,6 @@ function AmendForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: Kind }): 
   );
 }
 
-/* ---------- Edit project dates ---------- */
-
 function DatesForm({ env, p }: { env: FormEnv; p: DesignProject }): ReactElement {
   const { m } = env;
   const first = { s3: p.design["3"].s ?? "", s2: p.design["2"].s ?? "" };
@@ -799,10 +741,7 @@ function DatesForm({ env, p }: { env: FormEnv; p: DesignProject }): ReactElement
   );
 }
 
-/* ---------- the one that picks the dialog ---------- */
-
 export function BetaDialogs({ dialog, env }: { dialog: BetaDialog | null; env: FormEnv }): ReactElement {
-  // AnimatePresence keeps the last dialog on screen while it fades out.
   return <AnimatePresence>{dialog && <div key={dialog.t} style={{ display: "contents" }}>{dialogOf(dialog, env)}</div>}</AnimatePresence>;
 }
 

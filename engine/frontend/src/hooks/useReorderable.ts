@@ -1,19 +1,5 @@
 import { useEffect, useState } from "react";
 
-/**
- * Drag-and-drop + arrow-button row ordering helper. Mirrors the
- * pattern used by the checklist-template editor (Project Maintenance):
- * grip handle on each row, ChevronUp/ChevronDown arrows, optimistic
- * local state, and a bulk-id endpoint to persist the new order.
- *
- * Usage:
- *   const r = useReorderable(items, (ids) => api.put('.../reorder', { ids }));
- *   // In each row: r.handlers(item.id), r.moveBy(idx, -1), r.isDragging(id)
- *
- * The hook re-syncs `localOrder` whenever the upstream `items` array
- * changes (e.g. after a refetch), so the caller doesn't need to
- * micromanage state when adds / deletes land.
- */
 export function useReorderable<T extends { id: number }>(
   items: T[],
   persist: (orderedIds: number[]) => Promise<void>,
@@ -22,9 +8,6 @@ export function useReorderable<T extends { id: number }>(
   const [dragId, setDragId] = useState<number | null>(null);
   const [dragOverId, setDragOverId] = useState<number | null>(null);
 
-  // Keep localOrder in lockstep with `items` whenever the upstream
-  // refetches. Using JSON.stringify of ids as the dep is cheap and
-  // avoids the array-identity churn that would otherwise loop.
   const sig = items.map((i) => i.id).join(",");
   useEffect(() => {
     setLocalOrder(items);

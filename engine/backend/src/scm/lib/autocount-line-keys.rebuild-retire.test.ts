@@ -1,12 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { newLineTargetOf } from './autocount-line-keys';
 
-/* HC-SO-001463's rebuild, sent 2026-09-11 11:31:21Z, as its outbox payload holds
-   it (identity fields only): three lines laid down, and TRANSPORTATION CHARGES,
-   deleted in the ERP, carried as a retirement. The host skips a Retire line on a
-   rebuild (AcSyncService.cs, `if (rebuild && Bool(it, "Retire")) continue;`), so
-   the book came back with three lines — and the ERP kept the three dead keys,
-   because this function returned null for the whole batch. docs/bugs/0904. */
 const rebuildWithRetire = {
   body: {
     Rebuild: true,

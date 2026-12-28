@@ -4,17 +4,6 @@ import { MYT_DATE } from './ops';
 import { CLEAN_KINDS_SQL } from './cleaning';
 import { forwardClaims } from './claimsForward';
 
-/** Outside cleaning jobs billed to their client and the client's payments (chew, 26 Nov 2026: "add cleaning job 选外面
- *  地址填的时候就可以开单了，然后 collection 他们记录，这些都会自动连接我这边记账"). The invoices and payments are kept by
- *  the engine (conts/cleaning-billing.ts), which books them: the invoice Dr 300-C002 CLEANING CUSTOMER / Cr 570-0000
- *  CLEANING SERVICES INCOME at once, a payment Dr the bank / Cr 300-C002 once finance confirms it.
- *
- *  27 Nov 2026 (chew): the office combines any jobs it picks on one invoice (the bill-to is theirs to type) or bills each
- *  job on its own; a combined invoice whose total is typed over is one lump-sum line (a package: the jobs carry RM 0).
- *  The invoice follows its jobs: a job added, re-priced or deleted rewrites it (reviseInvoice) and the engine books the
- *  new total. Each job keeps the invoice it is on and what it is billed at (tasks.cleaning_invoice_id / _no /
- *  cleaning_billed_sen, migrations 0393 / 0395); a lump sum is shared evenly for Profit by job. */
-
 export const KIND_NAME: Record<string, string> = { turnover: 'Basic clean', deep_clean: 'Deep clean', light_clean: 'Light clean' };
 export const LUMP_LABEL = 'Cleaning services';
 
@@ -31,7 +20,6 @@ const COLS = `t.id, ${DAY} AS day, t.kind, t.title, t.state, t.external_address 
 const OUTSIDE = `t.unit_id IS NULL AND t.external_address IS NOT NULL AND t.kind IN ${CLEAN_KINDS_SQL}`;
 const shape = (rows: OutsideJob[]) => rows.map(r => ({ ...r, amount: r.amount == null ? null : Number(r.amount), billedSen: r.billedSen == null ? null : Number(r.billedSen) }));
 
-/** Every outside job not billed yet, and the billed ones of the month (YYYY-MM), newest first. */
 export async function outsideJobs(env: Env, month: string): Promise<OutsideJob[]> {
   return shape(await all<OutsideJob>(env, `
     SELECT ${COLS} FROM tasks t WHERE ${OUTSIDE} AND (t.cleaning_invoice_id IS NULL OR substr(${DAY}, 1, 7) = ?)
@@ -50,12 +38,10 @@ async function jobsOnInvoice(env: Env, invoiceId: string): Promise<OutsideJob[]>
 const dm = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
 const byDay = (jobs: OutsideJob[]) => [...jobs].sort((a, b) => a.day.localeCompare(b.day) || a.id.localeCompare(b.id));
 
-/** One line per job, at its amount. */
 export const jobLines = (jobs: OutsideJob[]): Line[] => byDay(jobs).map(j => ({
   taskIds: [j.id], day: j.day, amountSen: Number(j.amount ?? 0), description: `${KIND_NAME[j.kind] ?? 'Cleaning'}, ${j.address} (${dm(j.day)})`.slice(0, 200),
 }));
 
-/** One lump-sum line for all the jobs: their days and places, one figure. */
 export function lumpLine(jobs: OutsideJob[], totalSen: number, label = LUMP_LABEL): Line {
   const sorted = byDay(jobs);
   const places = [...new Set(sorted.map(j => j.address))];
@@ -65,10 +51,8 @@ export function lumpLine(jobs: OutsideJob[], totalSen: number, label = LUMP_LABE
     description: `${label}, ${n} ${n === 1 ? 'job' : 'jobs'}: ${sorted.map(j => dm(j.day)).join(', ')}; ${places.join('; ')}`.slice(0, 1000),
   };
 }
-/** The label a lump-sum line was made with ("Cleaning services, 4 jobs: …" -> "Cleaning services"). */
 export const lumpLabelOf = (description: string): string => /^(.*), \d+ jobs?: /.exec(description)?.[1]?.trim() || LUMP_LABEL;
 
-/** What each job is billed at: its own line, or an even share of the lump sum with the odd sen on the first. */
 export function shares(lines: Line[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const l of lines) {
@@ -78,10 +62,8 @@ export function shares(lines: Line[]): Map<string, number> {
   return out;
 }
 
-/** The client a job is billed to. */
 export const clientKey = (j: Pick<OutsideJob, 'client'>): string => String(j.client ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 
-/** Why these jobs cannot be billed, or null. `each`: every job on an invoice of its own, so each needs its client and an amount. */
 export function billRefusal(picked: string[], jobs: OutsideJob[], each: boolean): string | null {
   if (!picked.length) return 'Pick the cleaning jobs to bill.';
   if (picked.length > 200) return 'At most 200 jobs at a time.';
@@ -105,13 +87,11 @@ export async function billKey(taskIds: string[]): Promise<string> {
 
 export const invoiceIdsOf = (jobs: OutsideJob[]): string[] => [...new Set(jobs.map(j => j.invoiceId).filter((x): x is string => !!x))];
 
-/** Whether a job is billed on that invoice (a print or a payment asks for an invoice its jobs know). */
 export async function knownInvoice(env: Env, invoiceId: string): Promise<{ invoiceNo: string } | null> {
   const r = await one<{ no: string }>(env, 'SELECT cleaning_invoice_no AS no FROM tasks WHERE cleaning_invoice_id = ? LIMIT 1', invoiceId);
   return r ? { invoiceNo: r.no } : null;
 }
 
-/** Each job on the invoice keeps it and what it is billed at; jobs taken off it are cleared. */
 export async function linkJobs(env: Env, invoice: { id: string; invoiceNo: string }, lines: Line[], removed: string[] = []): Promise<void> {
   const billed = shares(lines);
   if (billed.size) {
@@ -160,7 +140,6 @@ export async function reviseInvoice(env: Env, session: Session, invoiceId: strin
   return null;
 }
 
-/** Takes billed jobs off their invoices before they are deleted. Answers, per job, why it stays when its invoice refused. */
 export async function detachJobs(env: Env, session: Session, jobs: { id: string; invoiceId: string }[]): Promise<Map<string, string>> {
   const kept = new Map<string, string>();
   const byInvoice = new Map<string, string[]>();

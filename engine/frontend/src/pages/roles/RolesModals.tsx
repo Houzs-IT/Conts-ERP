@@ -6,7 +6,6 @@ import { Badge } from "../../components/Badge";
 import { cn } from "../../lib/utils";
 import type { Role } from "../../types";
 
-/** Lightweight centered modal shell (portal + scrim + Esc), matching the mock. */
 function Modal({
   open,
   onClose,
@@ -53,7 +52,6 @@ const FIELD_CLS =
 export interface NewRoleDraft {
   name: string;
   description: string;
-  /** "blank" | "readonly" | `role:{id}` */
   startFrom: string;
 }
 
@@ -218,7 +216,7 @@ export function RolePickerModal({
         ) : (
           roles.map((r) => {
             const locked = r.is_system || r.permissions.includes("*");
-            const disabled = multiple && locked; // can't write into a system role
+            const disabled = multiple && locked;
             const on = sel.includes(r.id);
             return (
               <button

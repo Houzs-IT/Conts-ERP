@@ -9,7 +9,6 @@ export const PRODUCTION_DOC = 'PRODUCTION_ORDER';
 type MaterialRow = { id: string; item_code: string; description: string | null; qty_needed: number | string; qty_issued: number; qty_returned: number; qty_issued_short: number };
 const MATERIAL_COLS = 'id, item_code, description, qty_needed, qty_issued, qty_returned, qty_issued_short';
 
-/** Pooled stock per SKU, by warehouse. On-site holds no countable stock (migration 0225's rule), so nothing is issued from it. */
 export async function pooledStock(sb: any, companyId: number, codes: string[]): Promise<{ byCode: Map<string, WarehouseStock[]>; fallback: string | null; error: string | null }> {
   const { data: wh, error: whErr } = await sb.from('warehouses').select('id, code, is_default').eq('company_id', companyId);
   if (whErr) return { byCode: new Map(), fallback: null, error: whErr.message };
@@ -30,8 +29,6 @@ export async function pooledStock(sb: any, companyId: number, codes: string[]): 
   return { byCode, fallback, error: null };
 }
 
-/* Out minus in, so a Start after a reversal issues again. Return stock's INs are added back by the caller: a return lowers
-   what is out, not what was issued. */
 async function netOutFromLedger(sb: any, ids: string[]): Promise<{ netOut: Map<string, number>; error: string | null }> {
   const netOut = new Map<string, number>();
   if (ids.length === 0) return { netOut, error: null };
@@ -46,7 +43,6 @@ async function netOutFromLedger(sb: any, ids: string[]): Promise<{ netOut: Map<s
 
 export type IssueContext = { orderId: string; poNumber: string; companyId: number; performedBy: string | null; only?: string[] };
 
-/** Brings every material up to its whole need. A failed write is returned as words and the order does not move on. */
 export async function issueMaterials(sb: any, x: IssueContext): Promise<{ ok: true; issuedLines: number; shortLines: number } | { ok: false; reason: string }> {
   let q = sb.from('production_order_materials').select(MATERIAL_COLS).eq('production_order_id', x.orderId);
   if (x.only) q = q.in('id', x.only);
@@ -88,7 +84,6 @@ export async function issueMaterials(sb: any, x: IssueContext): Promise<{ ok: tr
   return { ok: true, issuedLines: stamps.length, shortLines: stamps.filter((s) => s.short > s.m.qty_issued_short).length };
 }
 
-/** Sends back part of what left, into the warehouse picked. The count is claimed first, so two presses cannot both return. */
 export async function returnMaterial(sb: any, x: { m: MaterialRow; qty: number; warehouseId: string; poNumber: string; companyId: number; performedBy: string | null }): Promise<string | null> {
   const nextReturned = x.m.qty_returned + x.qty;
   const { data: claimed, error } = await sb.from('production_order_materials').update({ qty_returned: nextReturned, updated_at: new Date().toISOString() })
@@ -108,14 +103,9 @@ export async function returnMaterial(sb: any, x: { m: MaterialRow; qty: number; 
   return `The stock did not go back: ${wrote.reason ?? 'unknown'}`;
 }
 
-/* The free Workers plan allows 50 outside calls a request, and every sb call is one (Hookka #1152). Stamping and
-   reversing therefore go in a fixed number of calls whatever the material count, never one per material. */
-
-/** Ids per `.in()` filter, so the request URL stays short. */
 const IDS_PER_CALL = 100;
 const chunks = <T>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
-/** Every material's issued count in one call (migration 0250). Before 0250 is applied, one call per distinct count. */
 async function stampIssued(sb: any, orderId: string, rows: Array<{ id: string; issued: number; short: number }>): Promise<string | null> {
   if (rows.length === 0) return null;
   const { error } = await sb.rpc('production_stamp_issued', { p_order: orderId, p_rows: rows });
@@ -138,8 +128,6 @@ type LedgerRow = {
   product_name: string | null; qty: number; unit_cost_sen: number | null; source_doc_no: string | null; company_id: number | null;
 };
 
-/** Cancel and reopen after Start put everything still out back in stock, where it left from. Safe to repeat: a bucket whose
- *  net is already zero is left alone, as reverseMovements does, but every material is read, reversed and reset together. */
 export async function reverseIssues(sb: any, orderId: string, performedBy: string | null): Promise<{ ok: true } | { ok: false; reason: string }> {
   const { data, error } = await sb.from('production_order_materials').select('id, item_code').eq('production_order_id', orderId);
   if (error) return { ok: false, reason: error.message };
@@ -156,7 +144,6 @@ export async function reverseIssues(sb: any, orderId: string, performedBy: strin
     ledger.push(...((rows ?? []) as LedgerRow[]));
   }
 
-  // reverseMovements' walk, per material: each IN/OUT row is undone by its opposite until its bucket nets to zero.
   const key = (r: LedgerRow) => `${r.source_doc_id}::${r.warehouse_id}::${r.item_code}::${r.variant_key ?? ''}::${r.batch_no ?? ''}`;
   const remaining = new Map<string, number>();
   for (const r of ledger) {
@@ -178,7 +165,6 @@ export async function reverseIssues(sb: any, orderId: string, performedBy: strin
     remaining.set(key(r), net + (opposite === 'IN' ? Number(r.qty) : -Number(r.qty)));
   }
   if (reversal.length > 0) {
-    // One insert: all of it goes back, or none of it does and the order stays as it was.
     const wrote = await writeMovements(sb, reversal, undefined);
     if (!wrote.ok) return { ok: false, reason: `The stock did not go back: ${wrote.reason ?? 'unknown'}` };
     const opened = reversal.filter((r) => (r as { movement_type: string }).movement_type === 'IN');

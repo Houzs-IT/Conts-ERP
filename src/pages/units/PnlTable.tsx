@@ -4,12 +4,8 @@ import { cx } from '../../lib/design-tokens';
 
 export interface PnlRow { label: string; amount: number; type: string; items?: { label: string; amount: number }[] }
 
-/** A P&L as the owner's report and an Airbnb earnings page read it: each row in the report's words, and under it what
- *  makes it up (every reservation, every bill). Long lists fold after a few lines. */
 export function PnlTable({ rows, hideZero = false }: { rows: PnlRow[]; hideZero?: boolean }) {
   const [all, setAll] = useState(false);
-  // hideZero: a cost line at RM 0.00 says nothing, so a short card lists only lines with money on them. Income, subtotals
-  // and the net always show, and the totals are the same either way.
   const zero = (l: PnlRow) => l.amount === 0 && !(l.items?.length) && l.type !== 'gross' && l.type !== 'net' && l.type !== 'subtotal';
   const hidden = hideZero ? rows.filter(zero).length : 0;
   const shown = hidden && !all ? rows.filter(l => !zero(l)) : rows;
@@ -45,7 +41,6 @@ function Row({ l }: { l: PnlRow }) {
         <div className="mt-1.5 pl-3 flex flex-col gap-1">
           {shown.map((it, j) => (
             <div key={j} className="flex items-baseline justify-between gap-4 text-meta text-muted-ink">
-              {/* "Guest · 2 Oct – 5 Oct · 3 nights · Airbnb": the guest on the first line, the rest small underneath. */}
               {(() => { const [head, ...rest] = it.label.split(' · '); return (
                 <span className="min-w-0 flex flex-col leading-tight">
                   <span className="text-ink-2 truncate">{head}</span>

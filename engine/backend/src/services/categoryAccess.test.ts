@@ -1,4 +1,3 @@
-/* Person access by product category: who sees which line (PLAN-category-rbac.md v2, phase 1). Pure pieces only, no database. */
 import { describe, expect, it } from "vitest";
 import { keepVisiblePos, lineVisible, scopeOfRows, type CategoryScope } from "./categoryAccess";
 import { scopeVos, type VoLine, type VoRow } from "./renovation/betaVoPo";
@@ -29,7 +28,6 @@ describe("lineVisible", () => {
     expect(lineVisible(scope, "SOFT", "CURTAIN_BLINDS")).toBe(true);
     expect(lineVisible(scope, "SOFT", "BEDDING")).toBe(false);
     expect(lineVisible(scope, "SOFT", null)).toBe(false);
-    // The same sub code under another group is another sub-category.
     expect(lineVisible(scope, "WORKS", "CURTAIN_BLINDS")).toBe(false);
   });
 

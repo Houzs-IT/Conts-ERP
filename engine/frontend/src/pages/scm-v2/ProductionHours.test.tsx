@@ -1,4 +1,3 @@
-/* Worker hours on a production order (TODO item 16): actual against budget, Start / Stop time per worker, entries. */
 import { afterEach, describe, expect, test, vi, beforeEach } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ProductionHours } from "../../vendor/scm/lib/production-order-queries";
@@ -126,7 +125,6 @@ describe("the panel", () => {
     fireEvent.click(screen.getByText("Add time"));
     fireEvent.change(screen.getByLabelText("Worker"), { target: { value: "tech-1" } });
     fireEvent.change(screen.getByLabelText("Start"), { target: { value: "13:00" } });
-    /* The hours come back with new figures (a timer counting up): a fresh object, new people list. */
     data = base({ canTime: false, summary: { ...base().summary, actualMinutes: 760 } });
     view.rerender(<ProductionHoursPanel orderId="o1" workers={[...workers]} canAct />);
     expect((screen.getByLabelText("Worker") as HTMLSelectElement).value).toBe("tech-1");

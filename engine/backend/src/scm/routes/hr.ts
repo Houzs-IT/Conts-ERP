@@ -1,88 +1,3 @@
-// ----------------------------------------------------------------------------
-// /hr — HR / Commission module. Port of 2990 apps/api/src/routes/hr.ts.
-//
-// This is the module that decides whether 2990's apps/api can be switched off:
-// it is the only place anyone's commission is calculated. The MATH is not here —
-// it lives in ../shared/hr-commission (byte-identical to 2990's) and
-// ../lib/kpi-units. This file is I/O, authorization and company scope only.
-//
-// Endpoints (20 — 12 ported 1:1 from 2990, 8 added by the 2026-07-17 rulings):
-//   GET    /config                 PATCH  /config
-//   GET    /profiles               POST   /profiles
-//   PATCH  /profiles/:id           DELETE /profiles/:id
-//   GET    /item-kpi               POST   /item-kpi
-//   PATCH  /item-kpi/:id           DELETE /item-kpi/:id
-//   GET    /pickers                GET    /commission
-//   GET    /override-levels        POST   /override-levels          (new)
-//   PATCH  /override-levels/:id    DELETE /override-levels/:id      (new)
-//   GET    /payout/periods         POST   /payout/close             (new)
-//   POST   /payout/reopen                                           (new)
-//
-// ── THE 2026-07-17 OWNER RULINGS (what changed and why) ─────────────────────
-// 1. DRAFT EARNS NOTHING ("draft肯定不算"). 2990 excluded only CANCELLED +
-//    ON_HOLD of 10 statuses, so DRAFT — the state every SO is BORN in, and the
-//    state scan-so lands every OCR'd slip in — paid full commission. See
-//    COMMISSION_EXCLUDED_STATUSES for what else that filter reaches.
-//
-// 2. PERIOD CLOSE / PAYOUT SNAPSHOT (raised by IT, NOT ruled on by the owner —
-//    he has not seen this yet). The report recomputed from CURRENT config on
-//    every load, so editing one rate silently rewrote every PAST period's
-//    payout: no figure he has ever approved was reproducible. A closed period
-//    now freezes its rows and is SERVED from them; an open period still
-//    recomputes live. See migration 0125 for the full argument.
-//
-// 3. RECURSIVE OVERRIDE ("無限 讓我們自己add 按SO算"). 2990's override is flat
-//    per showroom and has no chain to walk — no manager_id exists anywhere in
-//    the HR schema. Houzs has users.manager_id, so commission finally obeys the
-//    house rule "reporting-to = FULL recursive downline, every module".
-//    Selected by config.override_mode: 'showroom' (2990 parity, the DEFAULT —
-//    nobody's pay moves on deploy) or 'chain'. NEVER BOTH: running them
-//    together pays a manager twice on overlapping goods. See migration 0124 and
-//    rollUpChainGoods for the double-pay guard.
-//
-// ── AUTHORIZATION (why these keys) ──────────────────────────────────────────
-// 2990 gates on scm.staff.role: mutations = admin|super_admin, reads = those
-// plus sales_director. Those gates are DEAD under the Houzs bridge — it pins
-// every /api/scm/* caller to ONE system scm.staff super_admin row, so a
-// role check here would pass for literally everyone. So we gate the REAL caller
-// (houzsUser) on two NEW flat keys:
-//
-//   scm.hr.read   — GET config / profiles / item-kpi / pickers / commission
-//   scm.hr.manage — every write (rates, profiles, item-KPI flags)
-//
-// The read/write SPLIT is 2990's own (sales_director may see the numbers but not
-// change the rates); the keys are new because no existing Houzs key means this.
-// Deliberately NOT reused:
-//   · scm.access — the coarse SCM umbrella. index.ts's own header warns
-//     "READ-ONLY IS NOT THE SAME AS SAFE" about exactly this mistake: reports
-//     rode the umbrella and shipped every salesperson's cost + margin to any
-//     Sales Executive. /commission returns every colleague's SALARY. It is the
-//     most sensitive read in the SCM surface and needs its own key.
-//   · canViewScmFinance — that gate answers "may this caller see cost/margin on
-//     a DOCUMENT". Payroll is a different question about different data, and
-//     silently borrowing it would mean any future change to the finance tier
-//     quietly re-permissions salaries.
-//   · scm.so.view_all — orthogonal (whose ORDERS you may see, not whose PAY).
-// Owner + IT Admin hold both new keys via the `*` wildcard, so the module is
-// reachable on day one; every other position is granted explicitly via
-// Team > Positions. That means it fails CLOSED for everyone else by default,
-// which for payroll is the right default.
-//
-// ── COMPANY SCOPE ───────────────────────────────────────────────────────────
-// Houzs runs both companies' books in ONE database. Every read and every write
-// here is company-scoped, and the active company must RESOLVE: a commission
-// figure computed against an unknown company is a guess, and this is payroll.
-// So unlike the rest of SCM (which degrades to "no predicate" when the company
-// context is unresolved — see lib/companyScope.ts), HR REFUSES. Migration 0123
-// seeds one config row per company, so a resolved company always has an answer.
-//
-// ── MISSING DATA IS AN ERROR, NOT A ZERO ────────────────────────────────────
-// There is no `?? 0` on any money or rate path here. A missing config row, an
-// unresolved company or a failed read returns an explicit error. RM 0 is a
-// legitimate commission (sold nothing); it must never also be how the module
-// says "I don't know".
-// ----------------------------------------------------------------------------
-
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import {
@@ -140,7 +55,6 @@ function requireCompany(c: HrContext): { ok: true; companyId: number } | { ok: f
 
 const issues = (e: z.ZodError) => e.issues.map((i) => ({ path: i.path, message: i.message }));
 
-// ── config ───────────────────────────────────────────────────────────────
 const CONFIG_SELECT =
   'base_bps, personal_kpi_threshold_sen, personal_kpi_bonus_bps, showroom_kpi_threshold_sen, showroom_kpi_bonus_bps, override_base_bps, override_kpi_bonus_bps, override_mode, updated_at';
 
@@ -291,7 +205,6 @@ hr.patch('/config', async (c) => {
   return c.json({ config: toConfigApi(data as ConfigRow) });
 });
 
-// ── salesperson profiles ───────────────────────────────────────────────────
 const PROFILE_SELECT = 'id, staff_id, tier, showroom_id, active, created_at, updated_at';
 
 type ProfileRow = {
@@ -301,19 +214,6 @@ type ProfileRow = {
 
 type StaffLite = { name: string; staffCode: string };
 
-/* Staff labels for a set of profiles.
- *
- * 2990 pulls these with a PostgREST embed (`staff:staff(name, staff_code)`).
- * Not ported, for two reasons:
- *   · an embed needs PostgREST to KNOW the hr_salesperson_profiles.staff_id ->
- *     staff.id FK from its schema cache. These tables were applied out-of-band
- *     and migration 0123 may be the thing that creates them, in which case the
- *     cache is stale until a reload — the embed would 400 while a plain read
- *     works fine. Payroll should not depend on the cache being warm.
- *   · supabase-js types a to-one embed as an ARRAY without generated DB types;
- *     2990 hides that with `data as ProfileRow[]`, which is a cast over a shape
- *     the compiler actively disagrees with.
- * A keyed lookup is one extra query on a table with a handful of rows. */
 async function loadStaffLite(sb: any, staffIds: string[]): Promise<{ data: Map<string, StaffLite>; error: { message: string } | null }> {
   const ids = [...new Set(staffIds.filter(Boolean))];
   if (ids.length === 0) return { data: new Map(), error: null };
@@ -417,9 +317,6 @@ hr.patch('/profiles/:id', async (c) => {
   if (parsed.data.showroomId !== undefined) patch.showroom_id = parsed.data.showroomId;
   if (parsed.data.active !== undefined) patch.active = parsed.data.active;
   const sb = c.get('supabase');
-  // company_id on the WHERE, not just the read: an id alone would let one
-  // company edit the other's profile (404 is also what a wrong-company id
-  // should look like).
   const { data, error } = await sb
     .from('hr_salesperson_profiles')
     .update(patch)
@@ -450,7 +347,6 @@ hr.delete('/profiles/:id', async (c) => {
   return c.json({ ok: true });
 });
 
-// ── item KPIs ───────────────────────────────────────────────────────────────
 const ITEM_KPI_SELECT = 'id, flag_type, ref, label, bonus_sen, active, created_at, updated_at';
 
 type ItemKpiRow = {
@@ -563,12 +459,6 @@ hr.delete('/item-kpi/:id', async (c) => {
   return c.json({ ok: true });
 });
 
-// ── override levels (chain mode) ────────────────────────────────────────────
-// The config surface for the owner's "讓我們自己add": one editable rate per
-// level of the reporting chain. level 1 = a person's DIRECT reports, level 2 =
-// their reports' reports, and so on — "無限", bounded only by the rows he adds.
-// Seeded EMPTY (migration 0124): inventing a level rate would be inventing a
-// payout.
 const LEVEL_SELECT = 'id, level, rate_bps, label, active, created_at, updated_at';
 
 type LevelRow = { id: string; level: number; rate_bps: number; label: string; active: boolean };
@@ -609,8 +499,6 @@ hr.get('/override-levels', async (c) => {
   const co = requireCompany(c);
   if (!co.ok) return co.res;
   const sb = c.get('supabase');
-  // Unlike loadOverrideLevels this lists INACTIVE rows too — the settings screen
-  // must show a switched-off level, not pretend it was never configured.
   const { data, error } = await paginateAll<LevelRow>((f, t) => sb
     .from('hr_override_levels')
     .select(LEVEL_SELECT)
@@ -669,8 +557,6 @@ const levelPatchSchema = z.object({
   active: z.boolean().optional(),
 });
 
-/* `level` itself is NOT patchable — renumbering a level in place silently
-   repoints an existing rate at a different set of people. Delete and re-add. */
 hr.patch('/override-levels/:id', async (c) => {
   if (!hasHouzsPerm(c, HR_MANAGE)) return forbidden(c, HR_MANAGE);
   const co = requireCompany(c);
@@ -715,7 +601,6 @@ hr.delete('/override-levels/:id', async (c) => {
   return c.json({ ok: true });
 });
 
-// ── pickers: assignable staff + showrooms + products/fabrics/specials to flag ──
 hr.get('/pickers', async (c) => {
   if (!hasHouzsPerm(c, HR_READ)) return forbidden(c, HR_READ);
   const co = requireCompany(c);
@@ -771,18 +656,12 @@ hr.get('/pickers', async (c) => {
     staff: (scopedStaff as unknown as typeof staffRes.data ?? []).map((s) => ({ id: s.id, name: s.name, staffCode: s.staff_code, role: s.role })),
     showrooms: (showroomRes.data ?? []).map((s) => ({ id: s.id, name: s.name })),
     products: (productRes.data ?? []).map((p) => ({ ref: p.code, label: `${p.code} — ${p.name}` })),
-    /* Categories are the mfg_product_category ENUM, not a table — there is no
-       row to read and no company scoping to apply. Imported from mfg-products so
-       the picker cannot offer a value mfg_products.category could not hold; a
-       category rule is matched against exactly that column (kpi-units.ts). A group
-       staff added at run time extended the enum too, so it comes from the master list. */
     categories: [...new Set<string>([...MFG_PRODUCT_CATEGORIES, ...((categoryGroupRes.data ?? []) as Array<{ code: string }>).map((g) => g.code)])].map((code) => ({ ref: code, label: code })),
     fabrics: (fabricRes.data ?? []).map((f) => ({ ref: f.id, label: f.label })),
     specials: (specialRes.data ?? []).map((s) => ({ ref: s.code, label: s.label })),
   });
 });
 
-// ── commission computation ──────────────────────────────────────────────────
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /* The PostgREST rendering of the shared COMMISSION_EXCLUDED_STATUSES rule. The
@@ -834,49 +713,10 @@ type OrderRow = {
 const goodsOf = (o: OrderRow): number =>
   (o.mattress_sofa_sen ?? 0) + (o.bedframe_sen ?? 0) + (o.accessories_sen ?? 0) + (o.others_sen ?? 0);
 
-// display order within a showroom: managers (tier 2) first, then sales (tier 1).
 const TIER_RANK: Record<string, number> = { manager: 0, sales: 1 };
 
 type ProfileLite = { staff_id: string; tier: string; showroom_id: string };
 
-/**
- * Roll each profiled seller's commissionable goods UP their reporting line, so
- * every earner ends up with "Σ goods of my downline, per level".
- *
- * ── THE ID BRIDGE (the only link between the two id spaces) ─────────────────
- *   SO.salesperson_id → scm.staff.id → staff.user_id → public.users.id → walk
- *   up users.manager_id. Migration 0066 gives every non-disabled user a
- *   deterministic staff row and is what makes this join exist at all
- *   (scm/lib/salesScope.ts resolves the same bridge in the other direction).
- *
- * ── THE DOUBLE-PAY GUARD ────────────────────────────────────────────────────
- * 2990's flat model pays the FULL showroom override to EVERY manager in a
- * showroom, so two managers in one room bill the company twice for one room —
- * a live 2990 bug. Nothing here can reproduce it:
- *   · d=0 (the seller) is never emitted by uplineChainSteps, so nobody earns an
- *     override on their own sale on top of their personal commission.
- *   · the walk's visited-set means each ancestor is reached at most ONCE per
- *     seller, at exactly one distance — so one seller's goods enter one
- *     earner's base exactly once, at one level.
- *   · two managers stacked in one line (A → M1 → M2) both earn on A's goods,
- *     but at DIFFERENT levels with DIFFERENT rates, once each. That is the
- *     pyramid the owner asked for, not the bug.
- *
- * ── WHO IS DELIBERATELY LEFT OUT (each one under-pays, never over-pays) ─────
- *   · a seller with no active HR profile — their goods roll up to nobody. They
- *     are already invisible to the report and to every showroom total, so the
- *     scheme does not know them.
- *   · an ancestor with no active HR profile — a real manager in the org tree who
- *     is not on the commission scheme earns nothing. The profile IS the scheme.
- *   · a seller or ancestor whose staff row has no user_id link — unbridgeable,
- *     so unwalkable. This is the one that most deserves a staging check: it is
- *     silent, and it looks exactly like "has no downline".
- *
- * Cost: one walk per profiled seller, each up to maxLevel single-row lookups.
- * A payroll screen opened a few times a month over tens of profiles — reusing
- * orgScope's cycle-guarded walk is worth more here than a bespoke bulk query
- * with a second copy of the guard.
- */
 async function rollUpChainGoods(
   c: HrContext,
   companyId: number,
@@ -903,28 +743,22 @@ async function rollUpChainGoods(
   const staffIdOfUser = new Map<number, string>();
   for (const r of linkRes.data) {
     const uid = Number(r.user_id);
-    if (!r.user_id || !Number.isFinite(uid)) continue; // unbridgeable — see above
+    if (!r.user_id || !Number.isFinite(uid)) continue;
     userIdOfStaff.set(r.id, uid);
     staffIdOfUser.set(uid, r.id);
   }
 
-  /* "無限" in practice: walk exactly as deep as the owner has CONFIGURED, not to
-     some constant in this file. Walking past the deepest configured level would
-     only find ancestors with no rate. If he adds a level 12, this passes 12 —
-     orgScope's MAX_CHAIN_DEPTH default of 10 is a cycle bound, and passing this
-     explicitly is what stops that default from silently capping a ruling that
-     said unlimited. */
   const maxLevel = Math.max(...levels.map((l) => l.level));
 
   for (const p of profiles) {
     const sellerGoods = commissionableGoods.get(p.staff_id) ?? 0;
-    if (sellerGoods <= 0) continue; // nothing to roll up
+    if (sellerGoods <= 0) continue;
     const sellerUserId = userIdOfStaff.get(p.staff_id);
-    if (sellerUserId === undefined) continue; // unbridgeable seller
+    if (sellerUserId === undefined) continue;
     const steps = await uplineChainSteps(c.env, sellerUserId, maxLevel);
     for (const step of steps) {
       const earnerStaffId = staffIdOfUser.get(step.userId);
-      if (earnerStaffId === undefined) continue; // ancestor not on the scheme
+      if (earnerStaffId === undefined) continue;
       const byLevel = goods.get(earnerStaffId) ?? new Map<number, number>();
       byLevel.set(step.level, (byLevel.get(step.level) ?? 0) + sellerGoods);
       goods.set(earnerStaffId, byLevel);
@@ -969,7 +803,6 @@ async function buildCommissionLive(
   const co = { companyId };
   const sb = c.get('supabase');
 
-  // config
   const cfgRes = await loadConfigRow(c, companyId);
   if (!cfgRes.ok) return { ok: false, res: cfgRes.res };
   const config = toConfig(cfgRes.row);
@@ -992,11 +825,6 @@ async function buildCommissionLive(
   if (!lvRes.ok) return { ok: false, res: lvRes.res };
   const levels = lvRes.levels;
 
-  /* Chain mode with zero configured levels would hand every manager in the
-     company a RM 0 override and look exactly like a correct answer. PATCH
-     /config refuses the switch, so reaching here means the levels were deleted
-     AFTER the switch — still refuse. This is the module's "missing data is an
-     error, not a zero" rule applied to the one input that has no safe default. */
   if (mode === 'chain' && levels.length === 0) {
     return {
       ok: false,
@@ -1007,10 +835,6 @@ async function buildCommissionLive(
     };
   }
 
-  // active profiles (tier + HR-assigned showroom + staff name for labels).
-  // The HR-assigned showroom is the SINGLE source of truth for the showroom
-  // dimension: a salesperson's goods, their grouping, and the whole-showroom
-  // total all key off the profile, so they can never diverge.
   type ProfRow = { staff_id: string; tier: string; showroom_id: string };
   const profRes = await paginateAll<ProfRow>((f, t) => sb
     .from('hr_salesperson_profiles')
@@ -1022,7 +846,6 @@ async function buildCommissionLive(
   );
   if (profRes.error) return { ok: false, res: c.json({ error: 'profiles_failed', reason: profRes.error.message }, 500) };
   const profiles = profRes.data ?? [];
-  // Labels via a keyed lookup rather than 2990's embed — see loadStaffLite.
   const staffLite = await loadStaffLite(sb, profiles.map((p) => p.staff_id));
   if (staffLite.error) return { ok: false, res: c.json({ error: 'profiles_failed', reason: staffLite.error.message }, 500) };
   const staffName = new Map<string, string>(profiles.map((p) => [p.staff_id, staffLite.data.get(p.staff_id)?.name ?? '']));
@@ -1032,7 +855,6 @@ async function buildCommissionLive(
   if (showroomRes.error) return { ok: false, res: c.json({ error: 'showrooms_failed', reason: showroomRes.error.message }, 500) };
   const showroomName = new Map<string, string>((showroomRes.data ?? []).map((s) => [s.id, s.name]));
 
-  // orders in range, excluding cancelled/on-hold/draft. Header columns only.
   const ordRes = await paginateAll<OrderRow>((f, t) => sb
     .from('mfg_sales_orders')
     .select('doc_no, salesperson_id, mattress_sofa_sen, bedframe_sen, accessories_sen, others_sen')
@@ -1051,7 +873,7 @@ async function buildCommissionLive(
   if (ordRes.error) return { ok: false, res: c.json({ error: 'orders_failed', reason: ordRes.error.message }, 500) };
   const orders = ordRes.data ?? [];
 
-  const personalGoods = new Map<string, number>(); // salesperson_id → goods centi
+  const personalGoods = new Map<string, number>();
   const docToSalesperson = new Map<string, string>();
   for (const o of orders) {
     if (!o.salesperson_id) continue;
@@ -1062,8 +884,8 @@ async function buildCommissionLive(
   // item-KPI — a flagged purchase earns the FIXED bonus INSTEAD of % commission
   // on the flagged add-on, so that amount leaves goods (kpi-units.ts is the
   // single source).
-  const itemKpiSen = new Map<string, number>();       // salesperson_id → fixed bonus centi
-  const kpiExcludedGoods = new Map<string, number>();   // salesperson_id → goods to remove
+  const itemKpiSen = new Map<string, number>();
+  const kpiExcludedGoods = new Map<string, number>();
   const kpiDetail = new Map<string, Map<string, { label: string; qty: number; bonusSen: number; lineSen: number }>>();
   if (docToSalesperson.size > 0) {
     let kpi;
@@ -1116,17 +938,13 @@ async function buildCommissionLive(
     );
   }
 
-  /* CHAIN MODE: roll each seller's goods UP their reporting line.
-     Skipped entirely in showroom mode — no chain walk, no staff/user lookups,
-     so the 2990-parity path costs exactly what it costs today. */
-  const chainGoods = new Map<string, Map<number, number>>(); // earner staffId → level → goods
+  const chainGoods = new Map<string, Map<number, number>>();
   if (mode === 'chain') {
     const rolled = await rollUpChainGoods(c, companyId, profiles, commissionableGoods, levels);
     if (!rolled.ok) return { ok: false, res: rolled.res };
     for (const [k, v] of rolled.goods) chainGoods.set(k, v);
   }
 
-  // group profiles by their HR-assigned showroom, then compute.
   const byShowroom = new Map<string, SalespersonInput[]>();
   for (const p of profiles) {
     const sid = p.showroom_id;
@@ -1162,7 +980,6 @@ async function buildCommissionLive(
       staffName: staffName.get(r.staffId) ?? '',
       kpiDetail: [...(kpiDetail.get(r.staffId)?.values() ?? [])],
     }));
-    // managers first, then sales; stable within tier (preserves existing order).
     rows.sort((a, b) => (TIER_RANK[a.tier] ?? 9) - (TIER_RANK[b.tier] ?? 9));
     return {
       showroomId: sid,
@@ -1205,10 +1022,6 @@ type PayoutRowRec = {
 const PAYOUT_ROW_SELECT =
   'staff_id, staff_name, showroom_id, showroom_name, showroom_goods_sen, showroom_kpi_hit, tier, personal_goods_sen, personal_rate_bps, personal_commission_sen, override_rate_bps, override_commission_sen, override_detail, item_kpi_sen, kpi_detail, total_sen, sort_index';
 
-/* The LIVE closed snapshot for this exact period, or null. status='CLOSED' only:
-   a PENDING row is a half-written close (see 0125) and a REOPENED one has been
-   deliberately un-frozen — serving either as authoritative would be a payout
-   claim we cannot stand behind. */
 async function loadClosedPeriod(
   c: HrContext,
   companyId: number,
@@ -1251,7 +1064,6 @@ const toPeriodApi = (p: PeriodRow) => ({
    The showroom grouping is reconstructed from each row's stored showroom fields
    and sort_index, so the shape matches the live response exactly and callers
    never branch on closed-vs-open to read it. */
-/* Shared range parse for every period-scoped endpoint. */
 function parseRange(from: string, to: string, c: HrContext): { ok: true } | { ok: false; res: Response } {
   if (!ISO_DATE.test(from) || !ISO_DATE.test(to)) return { ok: false, res: c.json({ error: 'invalid_range', reason: 'from and to must be YYYY-MM-DD' }, 400) };
   if (from > to) return { ok: false, res: c.json({ error: 'invalid_range', reason: 'from must be <= to' }, 400) };
@@ -1303,9 +1115,6 @@ hr.get('/commission', async (c) => {
   const range = parseRange(from, to, c);
   if (!range.ok) return range.res;
 
-  /* A CLOSED period is served from its frozen rows — no recompute, so a rate
-     edit (or an engine change) after the close cannot move it. An OPEN period
-     recomputes live, exactly as before. */
   const closed = await loadClosedPeriod(c, co.companyId, from, to);
   if (!closed.ok) return closed.res;
   if (closed.period) {
@@ -1318,10 +1127,6 @@ hr.get('/commission', async (c) => {
       .range(f, t),
     );
     if (rowsRes.error) return c.json({ error: 'payout_read_failed', reason: rowsRes.error.message }, 500);
-    /* The SNAPSHOT config, never the live one. Returning the live config
-       alongside frozen rows would print rates that do not explain the figures
-       underneath them — the report would contradict itself and look like a
-       rounding bug. */
     return c.json({
       from,
       to,
@@ -1346,8 +1151,6 @@ hr.get('/commission', async (c) => {
   });
 });
 
-/* List the closed/reopened periods (audit view). Every revision is kept, so this
-   answers "what did we approve, when, who moved it, and what did it become". */
 hr.get('/payout/periods', async (c) => {
   if (!hasHouzsPerm(c, HR_READ)) return forbidden(c, HR_READ);
   const co = requireCompany(c);
@@ -1357,7 +1160,7 @@ hr.get('/payout/periods', async (c) => {
     .from('hr_payout_periods')
     .select(PERIOD_SELECT)
     .eq('company_id', co.companyId)
-    .neq('status', 'PENDING') // half-written closes are garbage, not history
+    .neq('status', 'PENDING')
     .order('period_from', { ascending: false })
     .order('revision', { ascending: false })
     .range(f, t),
@@ -1405,13 +1208,10 @@ hr.post('/payout/close', async (c) => {
     );
   }
 
-  // Freeze EXACTLY what the report shows — same builder, same inputs.
   const built = await buildCommissionLive(c, co.companyId, from, to);
   if (!built.ok) return built.res;
   const { configRow, mode, levels, showrooms } = built.built;
 
-  /* revision = one past the highest this period has ever had, INCLUDING
-     reopened ones. History is append-only: a re-close never reuses a number. */
   const revRes = await sb
     .from('hr_payout_periods')
     .select('revision')
@@ -1440,8 +1240,6 @@ hr.post('/payout/close', async (c) => {
     override_levels_snapshot: levels,
     total_sen: totalSen,
     row_count: flat.length,
-    // Attribute to the REAL caller. `user.id` is the bridge's pinned system
-    // staff row — stamping it on a payroll approval is an audit lie.
     closed_by_staff_id: await resolveCallerStaffId(sb, hu?.id),
     closed_by_user_id: hu?.id ?? null,
     closed_by_name: hu?.name ?? '',
@@ -1452,9 +1250,6 @@ hr.post('/payout/close', async (c) => {
   if (insRes.error) return c.json({ error: 'close_failed', reason: insRes.error.message }, 500);
   const periodId = (insRes.data as { id: string }).id;
 
-  /* Abandon a half-written close rather than leave it lying around. Best-effort:
-     correctness does not depend on it (a PENDING row is never served), so a
-     failure to clean up is logged, not surfaced over the real error. */
   const abandon = async () => {
     const del = await sb.from('hr_payout_periods').delete().eq('id', periodId);
     if (del.error) console.log(`[hr] abandoned close ${periodId} left behind: ${del.error.message}`);
@@ -1473,17 +1268,15 @@ hr.post('/payout/close', async (c) => {
     personal_goods_sen: row.personalGoodsSen,
     personal_rate_bps: row.personalRateBps,
     personal_commission_sen: row.personalCommissionSen,
-    override_rate_bps: row.overrideRateBps, // null in chain mode — deliberate
+    override_rate_bps: row.overrideRateBps,
     override_commission_sen: row.overrideCommissionSen,
     override_detail: row.overrideDetail ?? null,
     item_kpi_sen: row.itemKpiSen,
     kpi_detail: row.kpiDetail,
     total_sen: row.totalSen,
-    sort_index: i, // global order — frozenToShowrooms rebuilds the exact shape
+    sort_index: i,
   }));
 
-  // Chunked: one PostgREST insert of every row in a big company-period could
-  // outgrow the request body limit, and a rejected close is a blocked payroll.
   for (let i = 0; i < payloads.length; i += 200) {
     const { error } = await sb.from('hr_payout_rows').insert(payloads.slice(i, i + 200));
     if (error) {
@@ -1492,7 +1285,6 @@ hr.post('/payout/close', async (c) => {
     }
   }
 
-  // The commit. Until this lands, no read serves this period.
   const commit = await sb
     .from('hr_payout_periods')
     .update({ status: 'CLOSED' })
@@ -1501,8 +1293,6 @@ hr.post('/payout/close', async (c) => {
     .maybeSingle();
   if (commit.error) {
     await abandon();
-    // 23505 on the partial unique index = someone else closed this period while
-    // we were writing. Theirs won, ours is abandoned — say so plainly.
     if (commit.error.code === '23505') {
       return c.json({ error: 'already_closed', reason: 'This period was closed by someone else while this close was running. Reload to see the figures that were saved.' }, 409);
     }
@@ -1518,8 +1308,6 @@ hr.post('/payout/close', async (c) => {
 const reopenSchema = z.object({
   from: z.string().regex(ISO_DATE),
   to: z.string().regex(ISO_DATE),
-  // A reopen reverses a figure the owner already approved. Requiring a reason is
-  // the cheapest possible check on that, and the DB enforces it too (0125).
   reason: z.string().trim().min(1),
 });
 
@@ -1566,8 +1354,8 @@ hr.post('/payout/reopen', async (c) => {
       reopen_reason: reason,
     })
     .eq('id', existing.period.id)
-    .eq('company_id', co.companyId) // the predicate IS the isolation — service-role bypasses RLS
-    .eq('status', 'CLOSED') // lost race → 0 rows, never a double-reopen
+    .eq('company_id', co.companyId)
+    .eq('status', 'CLOSED')
     .select(PERIOD_SELECT)
     .maybeSingle();
   if (error) return c.json({ error: 'reopen_failed', reason: error.message }, 500);

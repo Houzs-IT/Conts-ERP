@@ -11,11 +11,9 @@
 export interface CascadeColumn {
   table: string;
   col: string;
-  /** The table also stores fabrics and raw materials: rename only material_kind = 'mfg_product'. */
   kind?: true;
 }
 
-/* All in schema scm (the route's client), every one carrying company_id. */
 export const PRODUCT_CODE_CASCADE: readonly CascadeColumn[] = [
   { table: 'supplier_material_bindings', col: 'item_code', kind: true },
   { table: 'purchase_order_items',       col: 'item_code', kind: true },
@@ -33,21 +31,15 @@ export const PRODUCT_CODE_CASCADE: readonly CascadeColumn[] = [
   { table: 'consignment_sales_order_items',     col: 'item_code' },
   { table: 'consignment_delivery_order_items',  col: 'item_code' },
   { table: 'consignment_delivery_return_items', col: 'item_code' },
-  /* An amendment's proposed code is applied onto the line later; a pending one
-     left on the old code would write a code that no longer exists. */
   { table: 'so_amendment_lines',         col: 'new_item_code' },
   { table: 'po_amendment_lines',         col: 'new_item_code' },
   { table: 'pwp_codes',                  col: 'trigger_item_code' },
   { table: 'pwp_codes',                  col: 'redeemed_item_code' },
-  /* A service add-on names the SVC-* SKU the order line is booked under. */
   { table: 'addons',                     col: 'service_sku' },
   { table: 'hr_item_kpi',                col: 'ref' },
   { table: 'product_dept_configs',       col: 'item_code' },
   { table: 'master_price_history',       col: 'item_code' },
-  /* Effective-dated selling price (0187): the as-of resolver reads it by code. */
   { table: 'mfg_product_price_history',  col: 'item_code' },
-  /* Effective-dated COST history (auto-derive stage 3a): supplier cost history
-     (per material_kind) and the derived product-cost history, both read by code. */
   { table: 'supplier_binding_price_history', col: 'item_code', kind: true },
   { table: 'mfg_product_cost_history',   col: 'item_code' },
   { table: 'inventory_movements',        col: 'item_code' },
@@ -61,7 +53,6 @@ export const PRODUCT_CODE_CASCADE: readonly CascadeColumn[] = [
 ];
 
 export interface KeptColumn {
-  /** schema.table.column */
   column: string;
   why: string;
 }

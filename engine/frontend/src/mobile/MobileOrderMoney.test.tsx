@@ -1,8 +1,3 @@
-// The phone's pieces of money moved from a cancelled order (docs/bugs/0933):
-// the method option joins the picker only while there is a cancelled order to
-// draw on, the pick hands back what is left there, a converted row posts only
-// its source and amount, and the sources come by order number for a saved
-// order and by phone for the New SO screen — which has no order yet.
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -54,8 +49,6 @@ describe('ConvertSourceField', () => {
     expect(kept.options).toHaveLength(4);
   });
 
-  /* Any customer's order, by number (owner 2026-09-16: 可能多张、不同顾客): the
-     server's own money answer decides; the order joins the list and is picked. */
   it('another order by number joins the list and is picked for what it may give; a refused one says why', async () => {
     fetchMock.mockImplementation(async (path: string) => {
       if (path === '/mfg-sales-orders/2990-SO-2609-060/money') return { money: { docNo: '2990-SO-2609-060', status: 'CONFIRMED', cancelled: false, customer: { name: 'Lim Ah Lian' }, bookedSen: 100_000, remainingSen: 100_000, totalSen: 150_000, keepFraction: 0.5, keepSen: 75_000, movableSen: 25_000, reason: null }, others: [] };

@@ -3,8 +3,6 @@ import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db'
 import { requireSession, isFieldRole } from '../../../_lib/auth';
 import { findClash, clashResponseBody, nextBookingRef, holdOnChannels, withUnitLock } from '../../../_lib/reservations';
 
-/** POST /api/reservations/:id/duplicate — a pending copy placed straight after the original. The copy is ours, so
- *  it gets our own reference, and its nights are closed on the booking sites like any booking made here. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -17,9 +15,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const checkIn = src.check_out;
   const checkOut = new Date(Date.parse(checkIn) + nights * 864e5).toISOString().slice(0, 10);
   const id = crypto.randomUUID(), now = nowIso();
-  // A copy made here is not on the booking site the original came from, so it is a direct booking.
   const channel = ['direct', 'owner_stay'].includes(src.channel) ? src.channel : 'direct';
-  // A direct copy keeps the price breakdown (cleaning fee, other fees, room charges), so the money panel still adds up.
   const extra = channel === src.channel ? ['guest_cleaning_fee', 'extra_fees', 'room_revenue'].filter(c => c in src && src[c] != null) : [];
   const saved = await withUnitLock(env, src.unit_id, async tx => {
     const clash = await findClash(tx, src.unit_id, checkIn, checkOut, null);

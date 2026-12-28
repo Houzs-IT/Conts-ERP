@@ -32,7 +32,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       ...plan.prices.map(p => ({ code: p.code, action: 'price', detail: `${p.set.rows.length} ${p.set.rows.length === 1 ? 'price' : 'prices'} from ${effectiveFrom}` })),
     ].slice(0, 200),
   };
-  // A sheet with mistakes is an answer to show row by row, not a failed request.
   if (plan.errors.length) return json({ ok: false, dryRun: !!b.dryRun, ...summary });
   if (b.dryRun) return json({ ok: true, dryRun: true, ...summary });
 

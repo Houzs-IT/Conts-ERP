@@ -1,8 +1,3 @@
-/* A Finance report month by month (owner 2026-09-14, docs/bugs/0916: 能看每个月的;
-   his sample: 累计 leftmost, newest month on the left, older to the right, a %
-   toggle). Pinned: the months and their columns; the merge of columns whose
-   trees differ; each report as lines in the order its screen prints; the CSV. */
-
 import { describe, expect, test } from 'vitest';
 import type { LaidNode } from './report-layout';
 import {
@@ -38,8 +33,6 @@ describe('months', () => {
     expect(monthLabel('2026-01')).toBe('01/2026');
   });
 
-  /* Conts: the day before the books start holds the opening entry, last year's whole P&L on one date, which must never
-     read as the month it is dated in. */
   test('no month before the day the books start, and the month they start in is read from that day', () => {
     expect(monthsBack('2026-11', 6, '2026-09-01')).toEqual(['2026-11', '2026-10', '2026-09']);
     expect(monthsBack('2026-11', 3, '2026-09-01')).toEqual(['2026-11', '2026-10', '2026-09']);
@@ -67,8 +60,6 @@ describe('mergeColumns', () => {
   });
 
   test('a line only a later column has lands right after the line before it in that column', () => {
-    /* 900-A014 booked in August only, reversed in September: the cumulative
-       range nets it to nothing, so the spine lacks it. */
     const merged = mergeColumns([
       { key: 'cumulative', lines: [line('blk', 0, 0, 'block'), line('a', 30), line('c', 5), line('tot', 35, 0, 'total')] },
       { key: '2026-09', lines: [line('blk', 0, 0, 'block'), line('a', 10), line('x', -15), line('c', 5), line('tot', 0, 0, 'total')] },
@@ -129,7 +120,6 @@ describe('each report as lines', () => {
       totals: { assetsSen: 101_000, liabilitiesSen: 60_000, equitySen: 0, earningsSen: 41_000, retainedEarningsSen: 30_000, currentYearEarningsSen: 11_000, checkSen: 0 },
     };
     const lines = balanceSheetLines(r);
-    /* Earnings split at the fiscal year (spec 3.7): retained, then this year's. */
     expect(lines.map((l) => l.id)).toEqual(['blk:assets', 'sec:CURRENT ASSETS', 'acc:310-0010', 'acc:330-0000', 'tot:assets', 'blk:liabilities', 'acc:400-0000', 'tot:liabilities', 'blk:equity', 'tot:equity', 'row:retained', 'row:earnings', 'net:check']);
     expect(lines.find((l) => l.id === 'row:retained')).toMatchObject({ label: 'Retained earnings', amountSen: 30_000, pct: 29.7 });
     expect(lines.find((l) => l.id === 'tot:liabilities')).toMatchObject({ amountSen: 60_000, pct: 59.4 });
@@ -179,7 +169,6 @@ describe('each report as lines', () => {
       'blk:unassigned:out', 'out:acc:ADV', 'tot:unassigned:out', 'net:surplus', 'bal:opening', 'bal:closing',
       'memo:card-takings', 'memo:card-transit',
     ]);
-    /* The card money the bank has not received (owner 2026-09-28): two memo lines after the foot. */
     expect(lines.find((l) => l.id === 'memo:card-takings')).toMatchObject({ label: 'Card takings this period (swiped, not yet in the bank)', kind: 'memo', amountSen: 12_300, pct: null });
     expect(lines.find((l) => l.id === 'memo:card-transit')).toMatchObject({ label: 'Card money in transit at period end', kind: 'memo', amountSen: 45_600, pct: null });
     expect(lines.find((l) => l.id === 'tot:side:in')).toMatchObject({ label: 'Total receipts', kind: 'total', amountSen: 50_000, pct: 100 });

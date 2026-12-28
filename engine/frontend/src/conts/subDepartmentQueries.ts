@@ -1,5 +1,3 @@
-// Conts only (not part of Houzs's code): the sub-department list (SOP 1.1; chew 4 Nov 2026; backend
-// conts/sub-department-routes.ts under /accounting).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import type { Department } from "./department";

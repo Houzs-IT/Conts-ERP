@@ -8,7 +8,6 @@ const OPTIONS: { value: ThemePref; label: string }[] = [
   { value: 'dark', label: 'Dark' },
 ];
 
-/** Light / Dark. Saved per browser. Light is the default. */
 export function ThemeToggle({ onDark = false }: { onDark?: boolean }) {
   const [pref, setPref] = useState<ThemePref>(getThemePref());
   const pick = (v: ThemePref) => { setPref(v); setThemePref(v); };
@@ -30,7 +29,6 @@ export function ThemeToggle({ onDark = false }: { onDark?: boolean }) {
   );
 }
 
-/** The top bar's one-tap switch beside the bell: a moon in light mode, a sun in dark. */
 export function ThemeButton({ size }: { size: number }) {
   const [pref, setPref] = useState<ThemePref>(getThemePref());
   const next: ThemePref = pref === 'dark' ? 'light' : 'dark';

@@ -1,8 +1,3 @@
-/* The Financial Dashboard (owner 2026-09-21): one read of the periods the
-   cards draw — the statements' actuals beside the forecast, per month or
-   quarter. The server half is backend/src/scm/routes/accounting-dashboard.ts;
-   every actual figure there is the report's own builder, so a card can never
-   disagree with its report. */
 import { useQuery } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
@@ -10,7 +5,6 @@ import type { LaidNode } from './report-layout';
 
 export type Granularity = 'month' | 'quarter';
 
-/** The P&L's totals as the Income Statement card reads them; staff cost = the layout's Salary & related group. */
 export type DashboardFigures = {
   salesSen: number; costOfSalesSen: number; grossProfitSen: number; otherIncomeSen: number;
   expensesSen: number; staffCostSen: number; otherExpensesSen: number;
@@ -21,7 +15,6 @@ export type DashboardPerformance = {
   salesSen: number; cogsSen: number; gpSen: number; totalGpPct: number | null;
 };
 export type CostStructureGroup = { key: string; label: string; spendSen: number; purchaseSen: number; closingStockSen: number };
-/** Performance vs forecast per product group (owner 2026-09-22): the ledger's actual through the group's sales accounts, the Performance P&L's sales and cost by SO date, the forecast through the same accounts — a side the period lacks is null, never 0. */
 export type CompareTotals = {
   actualSalesSen: number | null;
   performanceSalesSen: number | null; performanceCostSen: number | null; performanceGpSen: number | null; performanceGpPct: number | null;
@@ -42,7 +35,6 @@ export type Ratios = {
 };
 export type DashboardPeriod = {
   key: string; label: string; from: string; to: string; months: string[];
-  /** Not finished as of today — the running month, a quarter not yet ended, or a future period. */
   partial: boolean;
   actual: DashboardFigures | null;
   forecast: DashboardFigures | null;

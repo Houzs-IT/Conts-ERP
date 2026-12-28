@@ -13,16 +13,8 @@ import type { LaborCostPayload } from '../../../functions/_lib/laborCost';
 import { DEPARTMENT_LABEL } from '../../../functions/_lib/hrFields';
 import { monthName, shiftMonth } from './PayrollTab';
 
-/* ------------------------------------------------------------------ *
- * HR > Employees > Labor Cost: Hookka's "Labor Cost vs Revenue". The
- * labour cost of the logged hours per department against what the
- * cleaning and repair jobs were billed, and for one finished month the
- * payroll reconciliation.
- * ------------------------------------------------------------------ */
-
 const lastDay = (m: string): string => `${m}-${String(new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0')}`;
 
-/** From / To and a month preset (Hookka's buildPeriodOptions), kept in the address. Shared with Department Labor. */
 export function useRange(): { from: string; to: string; department: string; set: (patch: Record<string, string>) => void } {
   const [params, setParams] = useSearchParams();
   const today = todayMyt();
@@ -39,10 +31,8 @@ export function useRange(): { from: string; to: string; department: string; set:
 export function RangeControls({ from, to, set, department }: { from: string; to: string; set: (patch: Record<string, string>) => void; department?: string }) {
   const today = todayMyt();
   const now = today.slice(0, 7);
-  // Hookka's month list as the date presets: this month to today, then the eleven before it, whole months.
   const presets: DatePreset[] = Array.from({ length: 12 }, (_, i) => shiftMonth(now, -i))
     .map(m => ({ key: m, label: m === now ? `${monthName(m)} to today` : monthName(m), from: `${m}-01`, to: m === now ? today : lastDay(m) }));
-  // The Department filter of the labour tabs, behind the toolbar's Filters button with a removable chip.
   const filters: ToolbarFilter[] = department === undefined ? [] : [{
     key: 'department', label: 'Department', allLabel: 'All departments', value: department, onChange: v => set({ department: v }),
     options: [{ value: 'cleaning', label: 'Cleaning' }, { value: 'maintenance', label: 'Maintenance' }],

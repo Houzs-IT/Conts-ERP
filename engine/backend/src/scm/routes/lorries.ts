@@ -1,14 +1,3 @@
-// ----------------------------------------------------------------------------
-// /lorries — CRUD for the lorries table (TMS fleet master, migration 0053).
-// Cloned from drivers.ts. is_internal is the In-house / Outsource marker
-// (Houzs parity); the list accepts a ?fleet=internal|outsourced filter.
-//
-// Houzs adaptation of 2990's apps/api/src/routes/lorries.ts — same plumbing as
-// the sibling SCM routes (supabaseAuth bridge + scm-scoped client via
-// c.get('supabase')). scm.lorries already exists (migration 0053). Mounted at
-// '/lorries' in scm/index.ts.
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
@@ -19,52 +8,26 @@ import { carrierLinkForInsert, resolveCarrierLink } from '../lib/threepl-link';
 export const lorries = new Hono<{ Bindings: Env; Variables: Variables }>();
 lorries.use('*', supabaseAuth);
 
-// Migration 0121 added the purchase record + the three compliance expiries.
-// They are NOT a revival of the old public.lorries columns (mig 0015): that
-// table was DROPPED by mig 0055, which explicitly discarded model /
-// road_tax_expiry / insurance_expiry / puspakom_expiry on the way out. These
-// are new columns on the table this route actually reads.
-//
-// No extra finance gate on purchase_price_sen, deliberately and by precedent:
-// this router is already behind scmAreaGuard('scm.transportation.drivers'), and
-// the sibling lorry-capacity route serves delivery revenue (revenue_sen) to
-// that same audience. Fleet money is visible to the fleet audience. If that
-// ruling ever changes it changes for both routes together, not just this one.
 const COLS = [
   'id', 'plate', 'type', 'is_internal', 'warehouse_id', 'capacity_m3', 'capacity_kg',
   'active', 'notes', 'created_at', 'updated_at',
   'model', 'purchase_date', 'purchase_price_sen',
   'purchase_invoice_key', 'purchase_invoice_name', 'purchase_invoice_mime', 'purchase_invoice_size',
   'road_tax_expiry', 'insurance_expiry', 'puspakom_expiry',
-  // Fleet A1 (mig 0205) — per-lorry delivery capacity ceilings the auto-propose
-  // packer reads. NULL max_* => the packer uses its config default (10 sets /
-  // RM30k). capacity_layer picks which ceiling(s) bind: SETS | REVENUE | BOTH.
   'max_sets', 'max_revenue_sen', 'capacity_layer',
-  // WS3 (mig 0209) — cargo-box dimensions (ft); capacity_m3 is derived from them.
   'length_ft', 'width_ft', 'height_ft',
-  // WS4a (mig 0210) — the 3PL carrier company this lorry belongs to (NULL = own
-  // fleet / not attached).
   'threepl_company_id',
-  /* Mig 0245 — the three dates a lorry's life is measured from, none of which
-     is purchase_date: when it was BUILT, when it was REGISTERED with JPJ (what
-     the road-tax / insurance / PUSPAKOM cycles anchor to), and the first day it
-     worked FOR US (the denominator for cost-per-day). */
   'manufacture_date', 'registration_date', 'in_service_date',
 ].join(', ');
 
 const CAPACITY_LAYERS = new Set(['SETS', 'REVENUE', 'BOTH']);
 
-// WS3: derive the box capacity in m3 from L x W x H (ft). ft3 -> m3 = 0.0283168.
-// Returns null unless all three dimensions are present, so a partial box never
-// fabricates a capacity. Rounded to 2 dp to match the NUMERIC display.
 const FT3_TO_M3 = 0.0283168;
 export function boxCapacityM3(len: number | null, wid: number | null, hei: number | null): number | null {
   if (len == null || wid == null || hei == null) return null;
   return Math.round(len * wid * hei * FT3_TO_M3 * 100) / 100;
 }
 
-/** An integer >= 0 or null (a capacity ceiling). Rejects a negative for a clean
- *  field-named 400 rather than a raw constraint 500. */
 function toCapacityOrNull(v: unknown): { ok: true; value: number | null } | { ok: false } {
   if (v === null || v === undefined || v === '') return { ok: true, value: null };
   const n = Number(v);
@@ -72,23 +35,16 @@ function toCapacityOrNull(v: unknown): { ok: true; value: number | null } | { ok
   return { ok: true, value: n };
 }
 
-// Mirrors the lorry_type enum in migration 0053. Reject anything else so a bad
-// client can't write a value Postgres would 22P02 on.
 const LORRY_TYPES = new Set([
   'LORRY_10FT', 'LORRY_14FT', 'LORRY_17FT', 'LORRY_21FT', 'VAN', 'OUTSOURCE', 'OTHER',
 ]);
 
-/** numeric(.,.) capacity — accept a number/string, store null when blank/invalid. */
 function toNumericOrNull(v: unknown): number | null {
   if (v === undefined || v === null || v === '') return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 }
 
-/* A `date` column — accept YYYY-MM-DD, store null when blank. Anything that is
-   not that exact shape is REJECTED rather than coerced: these are compliance
-   dates, and a silently-mangled road-tax expiry is worse than a 400. Postgres
-   would 22007 on garbage anyway; this turns that 500 into an honest 400. */
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 function toDateOrNull(v: unknown): { ok: true; value: string | null } | { ok: false } {
   if (v === null || v === undefined || v === '') return { ok: true, value: null };
@@ -96,9 +52,6 @@ function toDateOrNull(v: unknown): { ok: true; value: string | null } | { ok: fa
   return ISO_DATE.test(s) ? { ok: true, value: s } : { ok: false };
 }
 
-/* An integer cents / km field. Rejects a negative (the table CHECKs cost_sen
-   >= 0 and odometer_km >= 0 — reject here so the operator gets a field-named
-   400 instead of a raw constraint-violation 500). */
 function toIntOrNull(v: unknown): { ok: true; value: number | null } | { ok: false } {
   if (v === null || v === undefined || v === '') return { ok: true, value: null };
   const n = Number(v);
@@ -106,11 +59,6 @@ function toIntOrNull(v: unknown): { ok: true; value: number | null } | { ok: fal
   return { ok: true, value: n };
 }
 
-/* The date columns a client may set on a lorry, and the wire name each maps
-   from. Kept as an explicit list rather than a generic loop-over-body: this
-   repo's BUG-HISTORY logs a generic client-field map as the exact mechanism
-   that made a server-owned column client-writable (the paid_sen back-door,
-   2026-07-16). Every entry here is genuine operator-entered data. */
 const LORRY_DATE_FIELDS: [wire: string, col: string][] = [
   ['purchaseDate', 'purchase_date'],
   ['manufactureDate', 'manufacture_date'],
@@ -123,14 +71,12 @@ const LORRY_DATE_FIELDS: [wire: string, col: string][] = [
 
 lorries.get('/', async (c) => {
   const sb = c.get('supabase');
-  const onlyActive = c.req.query('active') !== 'false';   // default: active only
-  const fleet = c.req.query('fleet');                     // 'internal' | 'outsourced' | undefined (=all)
+  const onlyActive = c.req.query('active') !== 'false';
+  const fleet = c.req.query('fleet');
   let q = sb.from('lorries').select(COLS).order('plate');
   if (onlyActive) q = q.eq('active', true);
   if (fleet === 'internal') q = q.eq('is_internal', true);
   if (fleet === 'outsourced') q = q.eq('is_internal', false);
-  // UNIFIED FLEET: one shared lorry fleet across ALL companies (see drivers.ts).
-  // Not scoped by company — every company's TMS page shows the same lorries.
   const { data, error } = await q;
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   return c.json({ lorries: data ?? [] });
@@ -139,10 +85,6 @@ lorries.get('/', async (c) => {
 lorries.post('/', async (c) => {
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
-  /* Plates are stored CANONICAL (letters+digits, uppercase). `AKF 8100` and
-     `AKF8100` were two rows for one lorry in production because the UNIQUE index
-     is over the raw string - normalising on the way in is what stops the next
-     one. See scm/lib/plate-normalize.ts. */
   const plate = normalizePlate(body.plate as string | null | undefined);
   if (!plate) return c.json({ error: 'plate_required' }, 400);
   const type = String(body.type ?? 'OTHER').trim();
@@ -165,13 +107,10 @@ lorries.post('/', async (c) => {
     ? 'SETS' : String(body.capacityLayer).toUpperCase();
   if (!CAPACITY_LAYERS.has(layerRaw)) return c.json({ error: 'invalid_layer', reason: 'capacityLayer must be SETS, REVENUE or BOTH' }, 400);
 
-  // WS3: box dimensions -> derived capacity_m3. When all three dims are given the
-  // derived value wins; otherwise fall back to an explicit capacityM3.
   const lengthFt = toNumericOrNull(body.lengthFt);
   const widthFt = toNumericOrNull(body.widthFt);
   const heightFt = toNumericOrNull(body.heightFt);
   const derivedM3 = boxCapacityM3(lengthFt, widthFt, heightFt);
-  /* A lorry registered under a 3PL carrier is outsource, whatever was ticked. */
   const link = carrierLinkForInsert({
     threeplCompanyId: body.threeplCompanyId as string | null | undefined,
     ownFlag: body.isInternal === undefined ? undefined : body.isInternal !== false,
@@ -234,7 +173,7 @@ lorries.patch('/:id', async (c) => {
 
   const updates: Record<string, unknown> = {};
   if (body.plate !== undefined) {
-    const plate = normalizePlate(body.plate as string | null | undefined);   // canonical on the way in - see POST
+    const plate = normalizePlate(body.plate as string | null | undefined);
     if (!plate) return c.json({ error: 'plate_required' }, 400);
     updates.plate = plate;
   }
@@ -246,9 +185,6 @@ lorries.patch('/:id', async (c) => {
   if (body.warehouseId !== undefined) updates.warehouse_id = (body.warehouseId as string) || null;
   if (body.capacityM3 !== undefined) updates.capacity_m3 = toNumericOrNull(body.capacityM3);
   if (body.capacityKg !== undefined) updates.capacity_kg = toNumericOrNull(body.capacityKg);
-  // WS3: box dimensions (ft). When the edit carries all three, capacity_m3 is
-  // re-derived from them (the edit form always sends the trio together), so the
-  // stored capacity stays in sync with the box the user typed.
   if (body.lengthFt !== undefined) updates.length_ft = toNumericOrNull(body.lengthFt);
   if (body.widthFt !== undefined) updates.width_ft = toNumericOrNull(body.widthFt);
   if (body.heightFt !== undefined) updates.height_ft = toNumericOrNull(body.heightFt);
@@ -258,9 +194,6 @@ lorries.patch('/:id', async (c) => {
     );
   }
   if (body.notes !== undefined) updates.notes = (body.notes as string) || null;
-  /* The Fleet grid's Outsource tick-box posts only the flag, so the current
-     link has to come from the row — resolveCarrierLink cannot see it otherwise
-     and the two fields silently disagree (owner, 2026-08-02). */
   const sbCur = c.get('supabase');
   const { data: curRow, error: curErr } = await sbCur
     .from('lorries').select('threepl_company_id').eq('id', id).maybeSingle();

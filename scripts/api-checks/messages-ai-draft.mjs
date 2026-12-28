@@ -1,13 +1,3 @@
-// AI drafts for guest Messages against a pretend AI service served by this script (no real key, no network): what the
-// draft is told, that automatic messages (they carry door codes) are never passed on, that nothing is sent to the
-// guest, the same Reviews switch, and who may ask. A second run on a server with no key shows "not set up".
-//
-// Needs, on this machine only:
-//   1. a local Postgres or PGlite with the migrations and demo data
-//   2. a local server on it. For the AI-on run:
-//        wrangler pages dev dist --port 8814 --binding ANTHROPIC_API_KEY=mock --binding ANTHROPIC_BASE_URL=http://127.0.0.1:8798/v1/messages
-//   3. API_BASE=http://localhost:8814 DB_URL=postgres://postgres@127.0.0.1:5432/ci node scripts/api-checks/messages-ai-draft.mjs
-//      NO_KEY=1 runs the "not set up" half instead, on a server started without those two bindings.
 import { createServer } from 'node:http';
 import postgres from 'postgres';
 import { call, check, done } from './harness.mjs';

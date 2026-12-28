@@ -1,4 +1,3 @@
-/* The Client PO PDF wears the letterhead every document prints, not a teal band of its own, and names the supplier code. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ header: [] as unknown[], tables: [] as Array<{ head: string[][]; body: unknown[][] }>, rects: 0, loaded: 0 }));

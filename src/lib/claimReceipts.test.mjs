@@ -1,4 +1,3 @@
-// The receipts on one claim (CONTS-0139): a second photo is added to the first, and each one can be taken off again.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

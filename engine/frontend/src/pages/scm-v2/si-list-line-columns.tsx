@@ -1,12 +1,3 @@
-/* The Sales Invoices grid's LINE columns (owner 2026-09-15: "exactly like
- * AutoCount — one row per line, the columns I choose").
- *
- * On screen each is compact per invoice (components/dataTableLineCells.tsx, the
- * one renderer every line-exporting list shares); in the export each line gets
- * its own row and cell. Labels are AutoCount's Sales Invoice Detail Listing
- * captions (SI_LABELS). Values arrive spelled the AutoCount way from the server
- * (lib/si-export-rows.ts). Money is sen on screen, ringgit in the file. */
-
 import { fmtDate, fmtSen } from "@2990s/shared";
 import type { Column } from "../../components/DataTable";
 import { lineSumColumn, lineTextColumn } from "../../components/dataTableLineCells";
@@ -31,7 +22,6 @@ export function siLineColumns<T extends SiGridRow>(): Record<string, Column<T, S
     lineValue: (_r, l) => senToRinggit(pick(l), 4),
     exportFormat: "rate",
   });
-  /* AutoCount's columns that hold no value in this ERP: blank cells, AutoCount's shape. */
   const blank = (key: string, label: string) => text(key, label, () => null, { width: "90px" });
 
   return {
@@ -47,8 +37,6 @@ export function siLineColumns<T extends SiGridRow>(): Record<string, Column<T, S
     line_total: money("line_total", L.lineTotal, (l) => l.line_total_sen),
     tax_code: blank("tax_code", L.taxCode),
     line_tax: blank("line_tax", L.lineTax),
-    /* The ERP keeps no line tax on a sales invoice: Total (Ex) and Total (Inc) are
-       the line total. */
     total_ex: money("total_ex", L.totalEx, (l) => l.line_total_sen),
     total_inc: money("total_inc", L.totalInc, (l) => l.line_total_sen),
     desc2: blank("desc2", L.desc2),

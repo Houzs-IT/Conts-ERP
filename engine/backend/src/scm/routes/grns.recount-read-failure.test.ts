@@ -1,13 +1,3 @@
-/* READY audit F2 (2026-10-16): recomputePoReceived did not check its reads.
- * A failed grn_items read looked like "no receipts" and wrote received_qty 0
- * over a real receipt (PO back to SUBMITTED, bound SO lines PENDING); a failed
- * grns read counted a CANCELLED GRN as received (the HC-0106 shape). Both
- * returned { ok: true }, so no RECOUNT_FAILED row was left. A failed read now
- * stops the recount before any write and returns the failure.
- *
- * The first three tests fail pre-fix: received_qty went 1 -> 0 and 0 -> 1,
- * and a failed header read re-stamped received_at.
- */
 import { describe, expect, test } from 'vitest';
 import { recomputePoReceived } from './grns';
 
@@ -20,7 +10,6 @@ type Query = {
   then<T>(resolve: (v: Result) => T): Promise<T>;
 };
 
-/** A PostgREST stand-in; reads of `failRead` answer with an error. */
 function fakeSb(tables: Record<string, Row[]>, failRead?: string) {
   const from = (table: string): Query => {
     const filters: Array<(r: Row) => boolean> = [];

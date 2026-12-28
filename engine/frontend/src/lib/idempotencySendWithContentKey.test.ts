@@ -1,10 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createContentBoundKey, sendWithContentKey } from "./idempotency";
 
-/* The phone VO submit (MobileNewSO) sends through sendWithContentKey. A VO the server refused, corrected and sent
-   again must go out under a NEW key; with one key for the form's life the server answered the corrected VO with the
-   refused one's claim until the page was reloaded (audit 20 Nov 2026, item 18). */
-
 const minter = () => {
   let n = 0;
   return () => `k${++n}`;

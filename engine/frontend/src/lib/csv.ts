@@ -3,9 +3,6 @@
 // - CRLF line endings
 // - Field quoting per RFC 4180
 
-/* Re-exported at the CSV boundary so a caller has one import for "how a cell
-   leaves". The rule itself lives beside fmtDate — export is the INVERSE of
-   display, and both belong next to each other. */
 export { isoForExport } from "../vendor/shared/format";
 import { csvSafe } from "../vendor/shared/format";
 
@@ -18,7 +15,6 @@ export interface CSVColumn<T> {
 function escapeField(value: unknown): string {
   if (value === null || value === undefined) return "";
   let s = csvSafe(String(value));
-  // Normalise newlines
   s = s.replace(/\r\n/g, "\n");
   if (/[",\n]/.test(s)) {
     s = `"${s.replace(/"/g, '""')}"`;
@@ -35,7 +31,6 @@ export function toCSV<T>(rows: T[], columns: CSVColumn<T>[]): string {
 }
 
 export function downloadCSV(filename: string, content: string) {
-  // BOM so Excel/Sheets detect UTF-8
   const blob = new Blob(["\ufeff" + content], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -49,7 +44,6 @@ export function downloadCSV(filename: string, content: string) {
 
 // Parses RFC4180-style CSV. Supports quoted fields, doubled quotes, CRLF/LF.
 export function parseCSV(text: string): string[][] {
-  // Strip BOM
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const rows: string[][] = [];
   let row: string[] = [];
@@ -88,7 +82,6 @@ export function parseCSV(text: string): string[][] {
       continue;
     }
     if (ch === "\r") {
-      // handle CRLF
       if (text[i + 1] === "\n") i++;
       row.push(field);
       rows.push(row);
@@ -109,13 +102,11 @@ export function parseCSV(text: string): string[][] {
     i++;
   }
 
-  // Flush trailing field/row (if any non-empty content)
   if (field.length > 0 || row.length > 0) {
     row.push(field);
     rows.push(row);
   }
 
-  // Drop trailing empty rows (e.g. from trailing newline)
   while (rows.length > 0) {
     const last = rows[rows.length - 1];
     if (last.length === 1 && last[0] === "") rows.pop();
@@ -125,7 +116,6 @@ export function parseCSV(text: string): string[][] {
   return rows;
 }
 
-// Convenience: parse a CSV File into an array of objects keyed by header row.
 export async function parseCSVFile(file: File): Promise<Array<Record<string, string>>> {
   const text = await file.text();
   const grid = parseCSV(text);

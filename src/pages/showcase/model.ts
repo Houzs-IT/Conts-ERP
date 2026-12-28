@@ -1,7 +1,5 @@
 import { count } from '../../lib/format';
 
-/** The figures Showcase control can replace (functions/_lib/showcase.ts SHOWCASE_KEYS), grouped as the control
- *  panel lists them. `decimals` is how the showcase prints the figure. */
 export const SECTIONS = [
   { title: 'Today', where: '01 Today page', rows: [
     { key: 'today_in', label: 'Check-ins today', decimals: 0 }, { key: 'today_out', label: 'Checkouts today', decimals: 0 },
@@ -36,14 +34,12 @@ export type Live = Record<FigureKey, number | null>;
 export interface Override { value: number; active: boolean }
 export type Overrides = Partial<Record<FigureKey, Override>>;
 
-/** How the showcase prints a figure: counts with separators, rates with their fixed decimals. */
 export const fmtFigure = (key: FigureKey, v: number | null | undefined) => {
   if (v === null || v === undefined || Number.isNaN(v)) return '-';
   const d = META[key].decimals;
   return d ? v.toFixed(d) : count(Math.round(v));
 };
 
-/** The figure the showcase shows: the override when it is switched on, else the live one. */
 export const resolve = (key: FigureKey, live: Live, ov: Overrides): number | null => {
   const o = ov[key];
   return o && o.active ? o.value : live[key];
@@ -74,5 +70,4 @@ export const initials = (name: string) => name.split(/\s+/).filter(Boolean).map(
 export const tint = (i: number) => `var(--sc-tint-${((i % 6) + 6) % 6})`;
 export const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 export const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
-/** BroadcastChannel name: an override saved in one tab (or in the visual editor's frame) shows at once in the others. */
 export const OVERRIDES_CHANNEL = 'conts-showcase-overrides';

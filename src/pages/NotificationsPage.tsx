@@ -12,7 +12,6 @@ import { plural } from '../lib/format';
 
 const PAGE_SIZE = 25;
 
-/** Every notice the signed-in person has had, newest first: the bell's full history. */
 export default function NotificationsPage() {
   const navigate = useNavigate();
   const [show, setShow] = useState<'all' | 'unread'>('all');

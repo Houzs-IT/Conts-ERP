@@ -10,8 +10,6 @@ import { ReviewFeed } from './ReviewFeed';
 
 interface Row { cleanerId: string; name: string; reviews: number; average: number; low: number; lastReviewAt: string }
 
-/** Cleanliness by cleaner: each cleaner's average cleanliness score over the stays they readied (the clean jobs
- *  between the previous checkout and the guest's check-in), lowest first. A row opens that cleaner's reviews. */
 export function CleanersView({ canReply }: { canReply: boolean }) {
   const url = useUrlState();
   const months = ['3', '6', '12'].includes(url.get('months')) ? url.get('months') : '6';

@@ -1,11 +1,3 @@
-/* Every transaction document of a renovation project (owner, 14 Oct 2026, "batch 4"): quotations, sales orders,
-   purchase orders (one category each, migration 0116), goods receipts, delivery orders, sales invoices, delivery
-   returns and purchase returns. A document belongs to the project when it names the project (project_id) or comes
-   from one of the project's sales orders (directly, or through its DO lines); a purchase order, when one of its lines is
-   for the project, and it shows what it buys for this project (scm.v_po_line_projects). Read by the project's
-   "Procurement details" card (POs and GRs under their category rows) and its "Project documents" card.
-   Needs migration 0116 (the routes check docFlowColumnsReady first). */
-
 import type { Db } from "./load";
 
 export interface ProjectPo {
@@ -15,7 +7,6 @@ export interface ProjectPo {
 }
 export interface ProjectGr { id: string; grnNumber: string; receivedAt: string | null; status: string; totalSen: number; poIds: string[]; atSite: boolean }
 export interface ProjectDocRow { id: string; no: string; date: string | null; status: string; amountSen: number | null }
-/* Where a document hangs in the project's Procurement details: its SO, DO or PO. */
 export interface ProjectDo extends ProjectDocRow { soDocNo: string | null; deliveredAt: string | null; podR2Key: string | null; signed: boolean }
 export interface ProjectSi extends ProjectDocRow { soDocNo: string | null; deliveryOrderId: string | null }
 export interface ProjectReturn extends ProjectDocRow { parentId: string | null }
@@ -30,7 +21,6 @@ export interface ProjectDocuments {
   purchaseReturns: ProjectReturn[];
 }
 
-/* The project's sales orders, POs, DOs and GRs as SQL sets; `?` 1 = project id, 2 = company id. */
 export const SOS = `SELECT doc_no FROM scm.mfg_sales_orders WHERE project_id = ?1 AND company_id = ?2`;
 export const POS = `SELECT v.purchase_order_id FROM scm.v_po_line_projects v WHERE v.project_id = ?1 AND v.company_id = ?2
              UNION SELECT e.id FROM scm.purchase_orders e WHERE e.project_id = ?1 AND e.company_id = ?2
@@ -41,14 +31,12 @@ export const GRS = `SELECT id FROM scm.grns WHERE company_id = ?2 AND (project_i
                     WHERE x.purchase_order_id IN (${POS})`;
 const SIS = `SELECT id FROM scm.sales_invoices WHERE company_id = ?2 AND (project_id = ?1 OR so_doc_no IN (${SOS}) OR delivery_order_id IN (${DOS}))`;
 
-/* The Db shim binds positional `?`; numbered placeholders above are expanded here into the repeated binds. */
 export function expand(sql: string, projectId: number, companyId: number): { text: string; args: number[] } {
   const args: number[] = [];
   const text = sql.replace(/\?([12])/g, (_m, n: string) => { args.push(n === "1" ? projectId : companyId); return "?"; });
   return { text, args };
 }
 
-/** A query over the project's documents: __POS__, __GRS__, __DOS__ and __SIS__ stand for the sets above (used by the Timeline). */
 export function projectDocSql(sql: string, projectId: number, companyId: number): { text: string; args: number[] } {
   return expand(sql.replace(/__POS__/g, POS).replace(/__GRS__/g, GRS).replace(/__DOS__/g, DOS).replace(/__SIS__/g, SIS), projectId, companyId);
 }
@@ -122,7 +110,6 @@ export async function readProjectDocuments(db: Db, projectId: number, companyId:
     }),
     goodsReceipts: grs.map((r) => ({
       id: String(r.id), grnNumber: String(r.grn_number), receivedAt: s(r.received_at), status: String(r.status), totalSen: num(r.total_sen),
-      /* A comma list, not an array: the DB shim hands Postgres arrays back as text. */
       poIds: [...new Set(String(r.po_ids ?? "").split(",").filter(Boolean))], atSite: r.received_at_site === true,
     })),
     deliveryOrders: dos.map((r) => ({

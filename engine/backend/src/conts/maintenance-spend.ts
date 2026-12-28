@@ -44,13 +44,11 @@ import { allRows, filesOf, inChunks, linesOf, monthRange, staffNames, type Recei
 type Ctx = any;
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
-/** Receipts that never stood: one finance rejected, or one its person replaced with another. */
 const LEFT_OUT = new Set(['REJECTED', 'REPLACED']);
 /** Only what the list shows: never the bank details a claim may carry. */
 const COLS = 'id, receipt_no, submitter_user_id, spend_date, vendor_name, note, status';
 type Receipt = Pick<ReceiptRow, 'id' | 'receipt_no' | 'submitter_user_id' | 'spend_date' | 'vendor_name' | 'note' | 'status'>;
 
-/** A job as public.conts_maintenance_jobs gives it; the billing columns arrive with 0437. Money in sen. */
 type JobRow = {
   id: string; title: string; unit_id: string | null; state: string;
   job_type?: string | null; reported_at?: string | null; ended_at?: string | null; resolved_at?: string | null;
@@ -59,27 +57,19 @@ type JobRow = {
 };
 const JOB_COLS = 'id, title, unit_id, state';
 const BILLING_COLS = `${JOB_COLS}, job_type, reported_at, ended_at, resolved_at, quoted_amount, final_amount, charge_to, billing_date, owner_charged`;
-/** The most of a unit's jobs offered to choose from, newest first. */
 export const CHOICES_PER_UNIT = 40;
 
-/** Where a job stands, as Property OS shows it: Done (Mark done pressed; the charge is written), Repair finished, or open. */
 export type JobStage = 'done' | 'repaired' | 'open';
 export const stageOf = (j: Pick<JobRow, 'state' | 'ended_at'>): JobStage => (j.state === 'resolved' ? 'done' : j.ended_at ? 'repaired' : 'open');
 
-/** What a job charges, as the job keeps it (0437). */
 export type JobCharge = {
   stage: JobStage;
-  /** Who pays: owner | the_conts | guest_deposit | warranty; null when the job does not say yet. */
   chargeTo: string | null;
   quoteSen: number | null;
-  /** The amount Done was pressed with; null until Done. */
   finalSen: number | null;
-  /** What the job put on the owner's statement; null when nothing (until Done, or another payer). */
   ownerChargedSen: number | null;
-  /** The day the charge is dated on the owner's statement. */
   billingDate: string | null;
 };
-/** One of a unit's jobs a no-job line may be put on. */
 export type JobChoice = { id: string; title: string; reportedOn: string | null; stage: JobStage };
 
 export type SpendRow = {
@@ -87,26 +77,19 @@ export type SpendRow = {
   unitId: string | null; unitLabel: string | null; jobId: string | null; jobTitle: string | null;
   what: string | null; shop: string | null; amountSen: number; status: string; handedInBy: string;
   files: Array<{ id: string; fileName: string; mime: string }>;
-  /** A job's row: what the job charges; null with no job, or before 0437. */
   jobCharge: JobCharge | null;
-  /** A no-job row naming a unit: what that unit's owner pays back on the claim (Petty cash), and whether it is charged. */
   recovery: { amountSen: number; charged: boolean } | null;
-  /** Whether the line can be put on a job here: no job, a unit, on Maintenance, and no owner recovery for the unit. */
   canChooseJob: boolean;
 };
 export type MaintenanceSpend = {
   month: string; from: string; to: string;
-  /** The Maintenance sub-department's name; null when none is mapped, so only lines on a job are found. */
   maintenance: string | null;
   rows: SpendRow[];
   totals: { lines: number; amountSen: number; onJob: { lines: number; amountSen: number }; noJob: { lines: number; amountSen: number } };
-  /** False before 0437: the jobs view has no billing yet, so no charge is shown and no job can be chosen. */
   jobBilling: boolean;
-  /** For each unit of a row that can be put on a job, the unit's jobs, newest first (at most CHOICES_PER_UNIT). */
   choices: Record<string, JobChoice[]>;
 };
 
-/** The Maintenance sub-department: the one mapped to a staff department of kind maintenance. */
 async function maintenanceSub(sb: any, companyId: number): Promise<{ id: string; name: string } | null> {
   const loaded = await loadSubDepartments(sb, companyId);
   if (!loaded.ok) throw new Error(`maintenance spend: ${loaded.error}`);
@@ -117,7 +100,6 @@ async function maintenanceSub(sb: any, companyId: number): Promise<{ id: string;
   return s ? { id: s.id, name: s.name } : null;
 }
 
-/** Does the jobs view carry the job's billing (0437)? Before it, no charge is shown and no job can be chosen. */
 async function jobBillingReady(sb: any): Promise<boolean> {
   const { error } = await sb.schema('public').from('conts_maintenance_jobs').select('owner_charged').limit(1);
   if (!error) return true;
@@ -126,7 +108,6 @@ async function jobBillingReady(sb: any): Promise<boolean> {
 }
 
 const senOrNull = (v: unknown): number | null => (v == null || v === '' ? null : Number(v));
-/** The day in Malaysia a job was reported (reported_at is an ISO time). */
 const dayOf = (v: string | null | undefined): string | null => {
   if (!v) return null;
   const t = Date.parse(String(v));
@@ -140,7 +121,6 @@ const chargeOf = (j: JobRow): JobCharge => {
   };
 };
 
-/** A line is maintenance spend when it is for a job, or on the Maintenance sub-department. */
 export const isMaintenanceLine = (l: Pick<ReceiptLineRow, 'maintenance_issue_id' | 'sub_department_id'>, subId: string | null): boolean =>
   !!l.maintenance_issue_id || (subId != null && l.sub_department_id === subId);
 
@@ -168,12 +148,10 @@ export async function maintenanceSpend(sb: any, companyId: number, month: string
     recoveriesOf(sb, receiptIds, 'receipt'),
   ]);
   const jobOf = new Map(jobs.map((j) => [String(j.id), j]));
-  /* A job's line names its unit; one handed in before that, or a job moved since, takes the job's own unit. */
   const unitOfLine = (l: ReceiptLineRow): string | null => l.unit_id ?? (l.maintenance_issue_id ? jobOf.get(l.maintenance_issue_id)?.unit_id ?? null : null);
   const unitIds = [...new Set(picked.map(({ l }) => unitOfLine(l)).filter((x): x is string => !!x))];
   const units = await inChunks<{ id: string; building: string; unit_number: string; unit_code: string | null }>(unitIds, (part, f, t) =>
     sb.schema('public').from('conts_units').select('id, building, unit_number, unit_code').in('id', part).order('id').range(f, t));
-  /* The code the unit is shown by in Property OS ("A-12-01"), else the number it was imported with (0350). */
   const unitLabel = new Map(units.map((u) => [String(u.id), `${u.building} ${u.unit_code || u.unit_number}`]));
   const recoveryOf = (receiptId: string, unitId: string | null) =>
     unitId ? (recoveries.get(receiptId) ?? []).find((x) => x.unitId === unitId) ?? null : null;
@@ -197,7 +175,6 @@ export async function maintenanceSpend(sb: any, companyId: number, month: string
       };
     });
 
-  /* The jobs of each unit a line can be put on: never a pass key job (a card handover, with no repair to cost). */
   const chooseUnits = [...new Set(rows.filter((x) => x.canChooseJob).map((x) => x.unitId as string))];
   const choiceRows = await inChunks<JobRow>(chooseUnits, (part, f, t) =>
     sb.schema('public').from('conts_maintenance_jobs').select(BILLING_COLS).in('unit_id', part).neq('job_type', 'pass_key')
@@ -217,8 +194,6 @@ export async function maintenanceSpend(sb: any, companyId: number, month: string
   };
 }
 
-/** Behind the Ledger guard, as finance's petty cash receipts are (scm/index.ts: /accounting/*). Choosing a job, and
- *  Charge owner on finance's payments, are Petty cash's edit (EDIT_KEY), as setting what an owner pays back on a claim is. */
 export const maintenanceSpendHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -226,7 +201,6 @@ export const maintenanceSpendHandler = async (c: Ctx): Promise<Response> => {
   if (!MONTH.test(month)) return c.json({ error: 'bad_month', message: 'month must be YYYY-MM.' }, 400);
   try {
     const sb = c.get('supabase');
-    /* The second kind, what finance paid itself on 650-0120, with Charge owner (finance-payments.ts). */
     const [spend, finance] = await Promise.all([maintenanceSpend(sb, co.companyId, month), financePayments(sb, co.companyId, month)]);
     const mayEdit = hasHouzsPerm(c, EDIT_KEY);
     return c.json({ ...spend, finance, mayChooseJob: mayEdit, mayChargeOwner: mayEdit });
@@ -236,7 +210,6 @@ export const maintenanceSpendHandler = async (c: Ctx): Promise<Response> => {
 type ChooseResult = { ok: true; lineId: string; jobId: string; jobTitle: string } | { ok: false; status: 404 | 409 | 422; error: string; message: string };
 const refuse = (status: 404 | 409 | 422, error: string, message: string): ChooseResult => ({ ok: false, status, error, message });
 
-/** Put a no-job Maintenance line on one of its unit's jobs. Only the line's job changes; see the header. */
 export async function chooseJob(sb: any, companyId: number, lineId: string, jobId: string, actor?: AuditActor): Promise<ChooseResult> {
   const { data: line, error: le } = await sb.from('staff_receipt_lines')
     .select('id, receipt_id, unit_id, maintenance_issue_id, sub_department_id, description').eq('id', lineId).maybeSingle();
@@ -262,12 +235,10 @@ export async function chooseJob(sb: any, companyId: number, lineId: string, jobI
   if (!job) return refuse(404, 'job_not_found', 'That job is no longer there. Reload the list.');
   if (job.unit_id !== line.unit_id) return refuse(422, 'other_unit', 'Choose one of this unit\'s jobs.');
   if (job.job_type === 'pass_key') return refuse(422, 'pass_key', 'A pass key job is a card handover, not a repair: choose the repair job.');
-  /* Only while the line still has no job: two people choosing at once, the second is told, not overwritten. */
   const { data: done, error: ue } = await sb.from('staff_receipt_lines').update({ maintenance_issue_id: String(job.id) })
     .eq('id', line.id).is('maintenance_issue_id', null).select('id');
   if (ue) throw new Error(`choose job: save: ${(ue as { message?: string }).message ?? 'failed'}`);
   if (!done || (done as unknown[]).length === 0) return refuse(409, 'has_job', `This line of ${receipt.receipt_no} is already on a job. Reload the list.`);
-  /* Who put the line on which job (best effort: the line has changed either way). */
   await recordEntityAudit(sb, {
     entityType: 'STAFF_RECEIPT', entityId: String(receipt.id), entityDocNo: receipt.receipt_no, action: 'UPDATE', companyId, actor,
     fieldChanges: compactChanges([fieldChange('line_job', null, job.title)]),

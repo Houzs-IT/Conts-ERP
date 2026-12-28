@@ -17,7 +17,6 @@ export const REQUEST_CODE = /^[A-Z0-9]{2,6}-\d{1,8}$/;
 export const MAX_FILES = 5;
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const FILE_KINDS = /^(image\/|video\/mp4$|video\/quicktime$|application\/pdf$)/;
-/* A .zip goes by its name: browsers label it application/zip, application/x-zip-compressed or nothing. */
 const isZip = (f: File) => f.name.toLowerCase().endsWith('.zip');
 
 const ROLE_NAME: Record<string, string> = {
@@ -26,7 +25,6 @@ const ROLE_NAME: Record<string, string> = {
 
 export interface Hub { base: string; key: string; reporterId: string }
 
-/** The hub settings for this person, or the refusal to send when IT Support is not connected here. */
 export function hubFor(env: Env, session: Session): { hub: Hub; refusal: null } | { hub: null; refusal: Response } {
   const base = (env.IT_HUB_URL ?? '').trim().replace(/\/+$/, '');
   const key = (env.IT_HUB_API_KEY ?? '').trim();
@@ -47,11 +45,6 @@ const unreachable = () => fail('UPSTREAM', 'IT Support could not be reached. Try
 
 export type HubAnswer<T> = { data: T; status: number; refusal: null } | { data: null; status: number; refusal: Response };
 
-/**
- * One call to the hub. `conflict` is the sentence for the hub's 409 (it refuses an action the request's state does
- * not allow). A 401 from the hub means Conts's key is wrong: nothing the person can act on, and it must not read
- * as their own sign-in having ended, so it is answered as unreachable and logged.
- */
 export async function askHub<T>(hub: Hub, path: string, init?: RequestInit, conflict?: string): Promise<HubAnswer<T>> {
   let res: Response;
   try {
@@ -69,13 +62,11 @@ export async function askHub<T>(hub: Hub, path: string, init?: RequestInit, conf
   return { data: null, status: 502, refusal: unreachable() };
 }
 
-/** The same call, answered straight to the browser. */
 export async function relay(hub: Hub, path: string, init?: RequestInit, conflict?: string): Promise<Response> {
   const a = await askHub<unknown>(hub, path, init, conflict);
   return a.refusal ?? json(a.data, a.status === 201 ? 201 : 200);
 }
 
-/** Text and files off the browser's form. Null when the body cannot be read. */
 export async function readForm(request: Request): Promise<{ fields: Record<string, string>; files: File[] } | null> {
   const fields: Record<string, string> = {};
   const files: File[] = [];
@@ -96,7 +87,6 @@ export async function readForm(request: Request): Promise<{ fields: Record<strin
   return { fields, files };
 }
 
-/** What is wrong with the attached files, in a sentence, or null. Checked here so the wording is ours. */
 export function filesRefusal(files: File[]): string | null {
   if (files.length > MAX_FILES) return `Attach at most ${MAX_FILES} files.`;
   const big = files.find(f => f.size > MAX_FILE_BYTES);
@@ -105,7 +95,6 @@ export function filesRefusal(files: File[]): string | null {
   return odd ? `${odd.name} is not a picture, an MP4 or MOV video, a PDF or a ZIP.` : null;
 }
 
-/** Who the hub is told is reporting: the signed-in person, from the session. */
 export function reporterFields(session: Session, request: Request, out: FormData) {
   out.set('reporter_name', session.fullName || session.email);
   out.set('reporter_email', session.email);
@@ -114,8 +103,6 @@ export function reporterFields(session: Session, request: Request, out: FormData
   if (agent) out.set('user_agent', agent.slice(0, 500));
 }
 
-/** The audit row for something sent to the hub. The request is already with IT when this runs, so a failed audit
- *  write is logged and not turned into an error: the person would send it again and IT would get it twice. */
 export async function auditSent(env: Env, session: Session, action: string, code: string, after?: unknown) {
   try {
     await audit(env, { actorId: session.userId, actorLabel: session.fullName, action, entityTable: 'it_requests', entityId: code, after });

@@ -18,12 +18,9 @@ export { Stars } from './reviewUi';
 
 export interface CleanJob { taskId: string; kind: string; state: string; day: string; cleaners: { id: string; name: string }[] }
 
-/** A guest review as /api/reviews and the reservation detail send it (functions/_lib/reviews.ts reviewOut). */
 export interface Review {
-  /** Demo mode: a sample review, or a real one changed in Demo mode. */
   sample?: 'demo' | 'shadow';
   id: string; channel: BookingChannel; rating: number; comment: string | null; reviewedAt: string;
-  /** The score on the channel's own scale: Airbnb 1-5 stars, Booking.com out of 10. */
   native: Scale;
   guestName: string; unitId: string | null; unitNumber: string | null; propertyId: string | null; propertyName: string | null;
   reservationId: string | null; checkIn: string | null; checkOut: string | null; bookingRef: string | null;
@@ -40,9 +37,6 @@ export interface Review {
 
 const KIND: Record<string, string> = { turnover: 'Cleaning job', deep_clean: 'Deep clean', light_clean: 'Light clean' };
 
-/** One review laid out like Airbnb's: the guest's initials, name and stay, the stars (Booking.com: its score out of
- *  10, and Liked / Disliked), the text with Show more, category scores, tags, then the host's response. Low cleanliness
- *  shows the clean before the stay and who did it. Replying happens on the card, with an AI draft when set up. */
 export function ReviewCard({ review, canReply, onChanged, compact }: {
   review: Review; canReply: boolean; onChanged?: () => void; compact?: boolean;
 }) {
@@ -107,7 +101,6 @@ export function ReviewCard({ review, canReply, onChanged, compact }: {
 
   return (
     <div className={cx('flex flex-col gap-3.5', compact ? '' : 'px-4 sm:px-6 py-5')}>
-      {/* Who and when: Airbnb's avatar, name and stay line. */}
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <Avatar name={r.guestName} size={compact ? 36 : 44} />
@@ -178,7 +171,6 @@ export function ReviewCard({ review, canReply, onChanged, compact }: {
         </div>
       )}
 
-      {/* The host's response, under the review as on Airbnb. */}
       {replied && r.reply && (
         <div className="flex gap-3 pl-3 sm:pl-4 [border-left:2px_solid_var(--color-line)]">
           <div className="flex flex-col gap-1 min-w-0">
@@ -200,7 +192,6 @@ export function ReviewCard({ review, canReply, onChanged, compact }: {
         </Notice>
       )}
 
-      {/* Demo mode: changed as sample data only, never answered on the channel. */}
       {demoOn && <DemoReviewActions review={r} onChanged={() => onChanged?.()} />}
       {canReply && !replied && !composing && (
         <div className="flex gap-2 flex-wrap">

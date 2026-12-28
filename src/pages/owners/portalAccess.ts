@@ -7,10 +7,8 @@ import type { ConfirmSpec } from '../../components/ConfirmDialog';
 import type { Tone } from '../../lib/types';
 import type { Owner, PortalLogin } from './shared';
 
-/** Where the owner's portal login stands. Older API responses carry only portalInvited. */
 export const portalOf = (o: Owner): PortalLogin => o.portal ?? { state: o.portalInvited ? 'active' : 'none', invitedAt: null, lastLoginAt: null };
 
-/** Badge for the profile header (long) and the list column (short). */
 export function portalBadge(o: Owner, short = false): { label: string; tone: Tone; hint?: string } {
   const p = portalOf(o);
   const invited = p.invitedAt ? `Invited ${date(p.invitedAt)}` : undefined;
@@ -20,7 +18,6 @@ export function portalBadge(o: Owner, short = false): { label: string; tone: Ton
   return { label: 'Not invited', tone: 'neutral' };
 }
 
-/** Who the invite endpoints accept (owners/[id]/invite.ts, resend-invite.ts, reset-email.ts): Full on Owners. */
 export const mayInviteOwners = (user: SessionUser | null | undefined): boolean => mayRun(user, 'owners');
 
 const NO_MAIL_INVITE = 'To get them in now, open Users and roles, find their portal login and use Reset password to get a temporary password to pass on yourself.';
@@ -28,10 +25,6 @@ const NO_MAIL_RESET = 'To get them in now, open Users and roles, find their port
 
 export interface PortalAction { key: string; label: string; icon: string; run: () => void }
 
-/**
- * The one portal action that fits the owner's state: invite (no login yet), resend the invitation (invited, never
- * signed in), or email a reset link (already signed in). Each asks first, then says whether the email went out.
- */
 export function portalAction(o: Owner, ctx: {
   toast: (t: { tone: Tone; title: string; body?: string }) => void;
   confirm: (spec: ConfirmSpec | null) => void;

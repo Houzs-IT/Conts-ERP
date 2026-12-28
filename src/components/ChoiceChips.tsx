@@ -4,11 +4,6 @@ import type { BookingChannel } from '../lib/types';
 
 export interface Choice<V extends string> { value: V; label: string; channel?: BookingChannel; disabled?: boolean }
 
-/**
- * One-tap choice chips (Conts DS v2, the prototype's ui.f.choice): for channel, reason, type, priority or who pays,
- * in place of a dropdown when there are six options or fewer. A chip can carry its channel's logo. The chosen chip
- * is filled with ink. Exactly one value; `value` '' means none chosen yet. 44px tall on a touch screen.
- */
 export function ChoiceChips<V extends string>({ label, options, value, onChange, required, help, disabled }: {
   label?: string; options: readonly Choice<V>[]; value: V | ''; onChange: (v: V) => void;
   required?: boolean; help?: string; disabled?: boolean;

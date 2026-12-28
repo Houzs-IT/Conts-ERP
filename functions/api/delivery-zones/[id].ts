@@ -3,7 +3,6 @@ import { requireSession } from '../../_lib/auth';
 import { invalidZone } from '../../_lib/delivery-zones';
 import { strOrNull, flag } from '../../_lib/scm-util';
 
-/** PATCH /api/delivery-zones/:id — edit a prefix rule (zone, range, label, active). */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -11,7 +10,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const id = String(params.id);
   if (!await one(env, 'SELECT 1 AS x FROM delivery_zone_postcodes WHERE id = ?', id)) return fail('NOT_FOUND', 'That zone rule does not exist.', 404);
   const b = await request.json<Record<string, unknown>>().catch(() => null) ?? {};
-  // When zone/prefixes are present, validate the full trio together.
   if (b.zone !== undefined || b.prefixStart !== undefined || b.prefixEnd !== undefined) {
     const bad = invalidZone({ zone: b.zone, prefixStart: b.prefixStart, prefixEnd: b.prefixEnd });
     if (bad) return fail('VALIDATION', bad.message, 422, { [bad.field]: bad.message });
@@ -29,7 +27,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   return json({ id });
 };
 
-/** DELETE /api/delivery-zones/:id — remove a prefix rule. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

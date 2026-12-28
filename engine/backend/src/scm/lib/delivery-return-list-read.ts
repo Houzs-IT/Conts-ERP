@@ -40,8 +40,6 @@ import { companyHasAutoCountBook, readReturnBookContext, returnLineBookFacts } f
    it, the same line #625 drew and #632 kept. The per-LINE keys ARE shared: they
    are byte-identical across all seven sales documents, so they live in
    lib/finance-keys (SO_ITEM_FINANCE_KEYS). */
-/* A per-document subset (see above): the four DR categories and their costs,
-   no service_* and no deposit_*, which SO_FINANCE_KEYS carries. */
 /* eslint-disable no-restricted-syntax -- the delivery return's own header columns, a subset of the shared SO list */
 export const DR_FINANCE_KEYS = [
   'mattress_sofa_sen', 'bedframe_sen', 'accessories_sen', 'others_sen',
@@ -50,11 +48,6 @@ export const DR_FINANCE_KEYS = [
 ] as const;
 /* eslint-enable no-restricted-syntax */
 
-/* Full DR header — mirrors the editable DO header shape. The pre-rebuild
-   columns (delivery_order_id / sales_invoice_id / reason / received-inspected-
-   refunded timestamps / inspection_notes) stay; the DO-clone fields added in
-   migration 0102 (debtor metadata / salesperson / address / per-category
-   totals + costs / branding / venue / ref / warehouse) extend it. */
 export const DR_HEADER_COLS =
   'id, return_number, do_doc_no, delivery_order_id, sales_invoice_id, ' +
   'debtor_code, debtor_name, return_date, reason, status, ' +
@@ -68,8 +61,6 @@ export const DR_HEADER_COLS =
   'local_total_sen, total_cost_sen, total_margin_sen, margin_pct_basis, line_count, ' +
   'currency, warehouse_id, notes, created_at, created_by, updated_at';
 
-/* No cost / margin columns: the line read never carries them, so no gate is
-   needed on what it returns. */
 export const DR_LINE_READ_COLS =
   'id, delivery_return_id, do_item_id, created_at, item_code, item_group, description, description2, ' +
   'uom, qty_returned, condition, unit_price_sen, discount_sen, line_total_sen, notes, variants';
@@ -87,8 +78,6 @@ type Filterable = {
   in(col: string, vals: string[]): Filterable;
 };
 
-/** Newest return first; return_number is the unique tiebreaker so range paging
- *  can neither skip nor repeat returns dated the same day. */
 export function orderDeliveryReturnList<Q>(q: Q): Q {
   return (q as unknown as Filterable)
     .order('return_date', { ascending: false })
@@ -110,7 +99,6 @@ export function filterDeliveryReturnList<Q>(
   return scopeToCompany(out, c) as unknown as Q;
 }
 
-/** Strip the finance header keys in place for a non-finance caller. */
 export function gateDrListFinance(rows: unknown[], canViewFinance: boolean): void {
   if (canViewFinance) return;
   for (const r of rows) {
@@ -131,12 +119,6 @@ type Q = {
 };
 type Sb = { from(table: string): Q };
 
-/* Convert-from column (display-only, audit R8): the DR list already shows its
-   source DO (do_doc_no); resolve the Sales Order behind that DO so the list can
-   also show "From SO", matching the SO/DO/SI lists. Keyed by delivery_order_id
-   -> delivery_orders.so_doc_no, company-scoped. Stamps `so_doc_no` in place and
-   returns the read error: the list shows the rows anyway (the SO number is
-   ancillary), the export refuses. */
 export async function stampDrListSoDocNo(
   sbIn: unknown,
   c: CompanyScopeCtx,
@@ -153,13 +135,6 @@ export async function stampDrListSoDocNo(
   return { error: dos.error ? `delivery orders: ${dos.error}` : null };
 }
 
-/* The book's spellings, stamped on each row for the grid and the file:
-   `ac_agent` — AutoCount's "Agent", by the write-back's own rule (resolveAcAgent:
-   the typed agent through AGENT_MAP, else the salesperson's name through it,
-   else the name); `ac_branding` / `ac_venue` — through BRANDING_MAP / VENUE_MAP
-   as the write-back sends them. For the company whose book it is only; elsewhere
-   the salesperson's name (else the typed agent) and the ERP's own words. Staff
-   names are read by the ids of rows already read under the company scope. */
 export async function stampDrListBookSpellings(
   sbIn: unknown,
   c: CompanyScopeCtx,

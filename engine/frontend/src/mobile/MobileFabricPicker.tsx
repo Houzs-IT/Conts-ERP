@@ -4,20 +4,6 @@ import { useFabricColoursSearch, type FabricColourRow } from "../vendor/scm/lib/
 import { useModelAllowedOptionsByCode } from "../vendor/scm/lib/mfg-products-queries";
 import { fabricAllowedByPool } from "../vendor/shared/fabric-pool";
 
-/* MobileFabricPicker — the phone's server-typeahead fabric sheet (owner #1
-   scaling pain 2026-07-14), moved out of MobileNewSO. The search box drives
-   useFabricColoursSearch (GET /fabric-colours?q=…, capped 50 server-side) and
-   fires only at >= 2 typed chars, debounced — the same logic layer as the
-   desktop FabricColourCombobox.
-
-   THE MODEL'S FABRIC POOL IS APPLIED HERE, as it is on the desktop. The sheet
-   used to list every search hit, so a colour the Model does not enable could be
-   picked and was refused on save as variant_not_allowed (docs/bugs/0889). The
-   question is asked through vendor/shared/fabric-pool.ts, the module the save
-   gate itself reads, so offered and accepted are one answer. The pool comes
-   from the SAME by-code query the line card already made, so opening the sheet
-   costs no request. The picked value lives on the SO line (FabricField shows
-   it), so a saved line still renders its fabric whatever this sheet lists. */
 export function MobileFabricPicker({ itemCode, fabricSeries, current, onPick, onClose }: {
   itemCode: string;
   fabricSeries: Map<string, string>;

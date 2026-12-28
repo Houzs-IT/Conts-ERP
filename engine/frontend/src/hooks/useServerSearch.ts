@@ -21,11 +21,6 @@ type SearchResultTransitionInput = {
   hasError?: boolean;
 };
 
-/**
- * Separates search transitions from ordinary background refreshes and paging.
- * A placeholder page for the same settled term is safe to keep visible; rows
- * from a previous term are not.
- */
 export function useSearchResultTransition({
   inputTerm,
   requestTerm,

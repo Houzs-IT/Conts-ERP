@@ -1,12 +1,3 @@
-/* The same bank movement on a second file (owner 2026-10-14: B，做). Pinned on
-   the prints 2990's Hong Leong September actually carried: the month-end CSV
-   adds "at KLM" / "at DIO" / "at PNT" to the description and a DuitNow id to a
-   transfer's reference, and reorders the reference's words; the any-day export
-   says less. Plus the guards: the day and the amount must agree, the words must
-   agree one way or the other, a one-word print pairs only on equal words, one
-   earlier print answers one movement, an exact pair beats a containment one,
-   and a line already filed as a repeat is a copy, never an earlier print. */
-
 import { describe, expect, test } from 'vitest';
 import { pairRepeats, printMarks, repeatsAmong, samePrint, type EarlierPrint, type LineForRepeats, type PrintedMovement } from './bank-repeats';
 import { movementWords } from './bank-parse';
@@ -33,7 +24,6 @@ describe('the month-end statement repeats the any-day export', () => {
     expect(pairRepeats(earlier, incoming)).toEqual([
       '2990-JE-2609-0336', '2990-HPV-2609-001', 'Transaction_Statement_20260901_20260928.csv (still open there)', '2990-JE-2609-0050',
     ]);
-    /* And the other way round: the any-day export after the month-end file. */
     const back = pairRepeats(incoming.map((m) => ({ ...m, where: 'monthly' })), earlier);
     expect(back).toEqual(['monthly', 'monthly', 'monthly', 'monthly']);
   });
@@ -55,12 +45,9 @@ describe('the month-end statement repeats the any-day export', () => {
   });
 
   test('one earlier print answers one movement; an exact pair is taken before a containment one', () => {
-    /* Two deposits of RM 100 on the month-end file, one on the export: one repeat, one new. */
     expect(pairRepeats([anyDay('2026-09-04', 10000, 'CDM Deposit', null)], [
       monthEnd('2026-09-04', 10000, 'CDM Deposit at PNT', null), monthEnd('2026-09-04', 10000, 'CDM Deposit at PNT', null),
     ])).toEqual(['JE-1', null]);
-    /* The export holds "Fund transfer" and "Fund transfer RACHEL NG"; the month-end
-       print of the second pairs with the second, leaving the first for its own twin. */
     const earlier = [anyDay('2026-08-03', 143300, 'Fund transfer', null, 'A'), anyDay('2026-08-03', 143300, 'Fund transfer', 'RACHEL NG', 'B')];
     expect(pairRepeats(earlier, [monthEnd('2026-08-03', 143300, 'Fund transfer', 'RACHEL NG')])).toEqual(['B']);
   });
@@ -99,20 +86,10 @@ describe('repeatsAmong — the rule over files already in', () => {
       line(3, 15, { ...KLM, state: 'POSTED', where: 'JE-B' }),
       line(4, 16, { ...KLM }),
     ]);
-    /* Line 3, decided, is not asked; line 4 pairs with it — the same words beat
-       line 1's containment — and line 2, a copy, is never offered. */
     expect([...found.entries()]).toEqual([[4, 'JE-B']]);
   });
 });
 
-/* 2990's Hong Leong October (owner 2026-11-10: 「已经match 的就不需要去理会」). The
-   month-end CSV cut a description short ("…via Intern"), reordered the reference,
-   and the reader's joining of a lone letter onto the word before it ("Internet (B)"
-   → "internetb", "BHD. I-2608" → "bhdi") left neither print's words inside the
-   other's. Three movements already matched on the any-day export came in again as
-   still to decide and broke the month's tally by RM 9,095.10. Each pair carries
-   the same transaction number, document number or biller account — a mark only
-   that movement prints. These are the prints as stored. */
 describe('the month-end print words a movement differently — a mark both prints carry makes it one', () => {
   const earlier = [
     anyDay('2026-10-02', -7210, 'JomPAY Bill Payment', 'U MOBILE SDN BHD 30515721824 DA203JNP22610021822Y', '2990-JE-2609-0379'),
@@ -152,8 +129,6 @@ describe('the month-end print words a movement differently — a mark both print
   });
 
   test('words still come first: an exact pair is never taken by a mark', () => {
-    /* Two prints of the same day and amount sharing the biller account; the
-       month-end copy of the second says exactly what the second said. */
     const a = anyDay('2026-10-02', -7210, 'JomPAY Bill Payment', 'U MOBILE SDN BHD 30515721824 DA203JNP22610021822Y', 'A');
     const b = anyDay('2026-10-02', -7210, 'JomPAY Bill Payment', 'U MOBILE SDN BHD 30515721824 DA111AAA22610021111Y', 'B');
     expect(pairRepeats([a, b], [

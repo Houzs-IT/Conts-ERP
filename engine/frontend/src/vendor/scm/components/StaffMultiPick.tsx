@@ -4,11 +4,6 @@ import styles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
 
 type StaffOption = { id: string; name?: string | null; staffCode?: string | null };
 
-/* Several people from the staff list, as removable chips plus an "add" select
-   (owner 2026-10-06: two or three people count a stock take together). The
-   order is the order picked. A picked id the list does not carry (left the
-   company) still shows, named by `nameOf`. Native select on purpose: it types
-   to jump and works with the arrow keys like every other field. */
 export function StaffMultiPick({
   options, value, onChange, nameOf, label, disabled,
 }: {

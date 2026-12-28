@@ -1,7 +1,3 @@
-/* Worker actual hours on a production order (TODO item 16), shared by the desktop page and the phone screen.
-   Each worker presses Start time when they begin and Stop time when they leave; a supervisor adds or corrects an entry
-   by hand. Actual hours are set against the Production time budget; the plan dates are not touched. */
-
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fmtDate } from "@2990s/shared";
 import { Button } from "../../components/Button";
@@ -19,14 +15,10 @@ import { mytDate, mytTime } from "./renovationProductionDays";
 const FIELD = "mt-1 block h-10 w-full rounded-md border border-border bg-surface px-2.5 text-[14px] text-ink";
 const message = (e: unknown): string => (e instanceof Error ? e.message : "Something went wrong.");
 
-/** A Malaysia date and HH:MM as an instant. */
 export const isoFromMyt = (date: string, time: string): string => new Date(`${date}T${time.length === 5 ? `${time}:00` : time}+08:00`).toISOString();
-/** An instant as the Malaysia HH:MM a time box holds. */
 export const timeBoxOf = (iso: string): string => new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString().slice(11, 16);
 export const fmtHours = (minutes: number): string => `${hoursOf(minutes)} h`;
 
-/** A new entry's Start and Stop: Stop is now (Malaysia time), Start 8 am, or an hour before now in the early
-    morning. The old fixed 5 pm Stop was refused as "in the future" for every save before 5 pm (click sweep F32). */
 export function newEntryTimes(now: Date = new Date()): { start: string; stop: string } {
   const stop = timeBoxOf(now.toISOString());
   if (stop > "08:00") return { start: "08:00", stop };
@@ -34,7 +26,6 @@ export function newEntryTimes(now: Date = new Date()): { start: string; stop: st
   return { start: `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`, stop };
 }
 
-/** The line under the totals: how far from the budget, in words. */
 export function budgetWords(h: Pick<ProductionHours, "budgetHours" | "summary">): { text: string; over: boolean } {
   const v = h.summary.varianceMinutes;
   if (h.budgetHours == null || v == null) return { text: "No production time set", over: false };
@@ -43,7 +34,6 @@ export function budgetWords(h: Pick<ProductionHours, "budgetHours" | "summary">)
   return { text: `${fmtHours(-v)} left`, over: false };
 }
 
-/** The people who can be put on the clock: you first, then the order's workers, each once. */
 export function clockPeople(h: Pick<ProductionHours, "me" | "summary" | "entries">, workers: readonly ProductionWorker[], myName: string): Array<{ key: string; name: string; you: boolean }> {
   const out = new Map<string, { key: string; name: string; you: boolean }>();
   out.set(h.me, { key: h.me, name: myName, you: true });
@@ -54,7 +44,6 @@ export function clockPeople(h: Pick<ProductionHours, "me" | "summary" | "entries
 
 export function ProductionHoursPanel({ orderId, workers, canAct, phone, myName = "You", finished = false }: {
   orderId: string; workers: readonly ProductionWorker[]; canAct: boolean; phone?: boolean; myName?: string;
-  /** A completed order: corrections still allowed, but nobody starts the clock on it. */
   finished?: boolean;
 }) {
   const q = useProductionHours(orderId);
@@ -107,7 +96,6 @@ export function ProductionHoursPanel({ orderId, workers, canAct, phone, myName =
                 {total > 0 ? ` · ${fmtHours(total)} on this order` : ""}
               </div>
             </div>
-            {/* Stop goes with the running timer, also after the order closed or the worker left it. */}
             {live && mayClock(p.you) && <Button variant="secondary" disabled={act.isPending} onClick={() => run({ kind: "stop", personKey: p.key }, "Not stopped")}>Stop time</Button>}
             {!live && !finished && mayTime && mayClock(p.you) && <Button disabled={act.isPending} onClick={() => run({ kind: "start", personKey: p.key }, "Not started")}>Start time</Button>}
           </div>
@@ -174,7 +162,6 @@ function EntryDialog({ open, entry, people, onClose, onSave, saving }: {
   const [start, setStart] = useState(() => newEntryTimes().start);
   const [stop, setStop] = useState(() => newEntryTimes().stop);
   const [notes, setNotes] = useState("");
-  /* One save per opening: `saving` reaches the button only on the next render, so a double-click sent two entries. */
   const sent = useRef(false);
   useEffect(() => { if (!saving) sent.current = false; }, [saving]);
   useEffect(() => {
@@ -185,12 +172,9 @@ function EntryDialog({ open, entry, people, onClose, onSave, saving }: {
     setStart(entry ? timeBoxOf(entry.started_at) : fresh.start);
     setStop(entry?.stopped_at ? timeBoxOf(entry.stopped_at) : entry ? "" : fresh.stop);
     setNotes(entry?.notes ?? "");
-    /* Filled once per opening: the hours re-read every minute while a timer runs, and a refill would undo what was
-       typed (and save against the first person). */
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, entry?.id]);
   const runningEdit = entry != null && !entry.stopped_at;
-  /* A stop earlier than the start is the next morning (a night shift). */
   const stopDate = stop && stop <= start ? new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10) : date;
   const save = () => {
     if (sent.current) return;

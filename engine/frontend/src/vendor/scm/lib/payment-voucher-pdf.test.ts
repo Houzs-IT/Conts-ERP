@@ -1,20 +1,3 @@
-/* The Payment Voucher sheet — what it DRAWS (owner 2026-09-03: 我发现没有办法
- * print pv). Assertions ride `doc.text` captures, the packing-list technique.
- *
- * What is worth pinning here and the rest is layout:
- *   1. THE FOUR-LAYER STRIP IS THE SIGNATURE BLOCK. Prepared/Checked/Approved
- *      print the RECORDED name and date; Received by prints its placeholder
- *      and nothing else — that box is for the payee's pen.
- *   2. THE STATUS WORD COMES FROM THE ONE HOME. POSTED must print whatever
- *      statusLabel('pv', 'POSTED') says (the owner's "Approved"), never a
- *      hand-typed casing of the raw status.
- *   3. MONEY WORDS ARE MYR-ONLY. A MYR voucher spells its total (RINGGIT
- *      MALAYSIA …); a CNY voucher must NOT — spelling yuan as ringgit is a
- *      false sentence — and shows the ≈ posted-to-GL line instead.
- *   4. ACCOUNTS PRINT THROUGH THE CALLER'S NAMER — the table gives code and
- *      name their own columns (owner 2026-09-04), Paid From stays one joined
- *      string, and the GL address on paper matches the screen. */
-
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
   DEFAULT_BRANDING,
@@ -41,7 +24,6 @@ function captureTextDraws(doc: JsPdf): TextDraw[] {
   return draws;
 }
 
-/* Ordinary ASCII in the fixture: no CJK font fetch, no logo fetch, no network. */
 const setUpBranding = () => setBrandingCache({ ...DEFAULT_BRANDING, logoR2Key: '' }, 'HOUZS');
 
 afterEach(() => {
@@ -96,22 +78,16 @@ describe('the payment voucher sheet', () => {
     expect(has(draws, 'Ah Hua')).toBe(true);
     expect(has(draws, 'Mei Ling')).toBe(true);
     expect(has(draws, 'The Boss')).toBe(true);
-    /* The empty box keeps its placeholder — one 'Name / Date' for the one
-       unsigned cell (the other three carry real dates instead). */
     expect(draws.filter((d) => d.text === 'Name / Date')).toHaveLength(1);
   });
 
   test('the status word comes from the one home — POSTED prints as statusLabel says, not as the raw status', async () => {
     const draws = await render();
     expect(has(draws, statusLabel('pv', 'POSTED'))).toBe(true);
-    /* And the essentials around it. */
     expect(has(draws, 'PAYMENT VOUCHER')).toBe(true);
     expect(has(draws, 'HC-PV-2609-012')).toBe(true);
     expect(has(draws, 'ABC Freight Forwarding')).toBe(true);
-    /* Paid From stays ONE joined string… */
     expect(has(draws, '310-0010 · Bank — Maybank')).toBe(true);
-    /* …but the TABLE gives code and name their OWN columns (owner
-       2026-09-04): both drawn, never as the joined pair. */
     expect(has(draws, 'Account Code')).toBe(true);
     expect(has(draws, 'Account Name')).toBe(true);
     expect(has(draws, '900-A002')).toBe(true);
@@ -157,8 +133,6 @@ describe('the Customer Refund sheet (§14)', () => {
     expect(has(draws, 'REFUND TO')).toBe(true);
     expect(has(draws, 'SO 2990-SO-2607-001')).toBe(true);
     expect(has(draws, 'Ah Meng')).toBe(true);
-    /* The AR line names the customer beside the account (owner 2026-09-08:
-       看不到是谁 → 可以); an ordinary voucher's lines do not. */
     expect(has(draws, 'Advertisement · Ah Meng')).toBe(true);
     const plain = await render({}, []);
     expect(has(plain, 'Advertisement · ')).toBe(false);

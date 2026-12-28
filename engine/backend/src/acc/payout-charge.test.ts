@@ -1,21 +1,3 @@
-/* A bank charge deducted from a payout — booked to the account Finance picks.
- *
- * Owner, 2026-09-10, on a PBB advice whose 2026-06-06 day said RM 3,024.18
- * against a merchant report netting RM 3,348.18: 「我检查了好像是银行的卡机
- * application fees 来的，我该如何做」, then 「可以让我点了后选这笔 324 进什么
- * 户口吗」. Until this, the advice screen reported the RM 324.00 difference and
- * stopped — nothing could book it, so the acquirer's transit account would
- * have stayed short by it for ever.
- *
- * What is pinned: the charge is refused unless the account is an ACTIVE
- * EXPENSE LEAF of THIS company (the four refusals the merchant fee account
- * already answers with); the amount defaults to the whole difference and may
- * not exceed it; the journal is Dr the chosen account / Cr the acquirer's
- * transit, DATED THE SETTLEMENT DAY (the deduction happened then, not when the
- * button was pressed); a second charge on the same day is refused rather than
- * stacked; undo reverses through the engine and clears the row; and a read
- * that fails is a refusal, never "no charge yet".
- */
 import { describe, expect, it } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { postPayoutCharge, undoPayoutCharge } from './payout-charge';
@@ -27,7 +9,6 @@ const CHART: Row[] = [
   { account_code: '905-0000', account_name: 'Stationery', account_type: 'EXPENSE', parent_code: null, is_active: true, company_id: 2 },
   { account_code: '906-0000', account_name: 'Old fees (off)', account_type: 'EXPENSE', parent_code: null, is_active: false, company_id: 2 },
   { account_code: '310-0010', account_name: 'HLB', account_type: 'ASSET', parent_code: null, is_active: true, company_id: 2 },
-  /* The same code in the OTHER company — must never be reachable from here. */
   { account_code: '907-0000', account_name: 'Theirs', account_type: 'EXPENSE', parent_code: null, is_active: true, company_id: 1 },
 ];
 
@@ -96,8 +77,6 @@ describe('postPayoutCharge', () => {
     expect((await ask(world(), { note: '   ' })).status).toBe('note_required');
   });
 
-  /* THE FOUR REFUSALS the merchant fee account already answers with — the
-     same words, because it is the same question: can the gate post here. */
   it('refuses an account that is not in this company\'s chart, including the other company\'s', async () => {
     expect((await ask(world(), { accountCode: '999-9999' })).status).toBe('bad_account');
     expect((await ask(world(), { accountCode: '907-0000' })).status).toBe('bad_account');

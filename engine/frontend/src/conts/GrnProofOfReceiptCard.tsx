@@ -7,10 +7,6 @@ import {
   docFilesKey, filesBaseUrl, formatWhen, listDocFiles, refusal, uploadDocFile,
 } from "../components/doc-attachments/docAttachmentsApi";
 
-/* The receiving side's twin of the DO's Proof of delivery card (CONTS-0008, Lim Wei Siang 31 Oct 2026: DO and GR
-   both carry a POD). Photos taken when the goods arrive (their condition, the supplier's signed delivery order) are
-   the GR's attachments with source 'pod'; they also list in Photos & documents, labelled Proof of receipt. */
-
 export type GrnPodFields = { id: string; received_at: string | null; delivery_note_ref: string | null };
 
 export function GrnProofOfReceiptCard({ grn, canEdit }: { grn: GrnPodFields; canEdit: boolean }) {

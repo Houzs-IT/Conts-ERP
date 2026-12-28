@@ -2,12 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { findColourKivLines } from './so-variant-check';
 import { isColourKiv } from '../shared';
 
-/* Colour-KIV detection (owner rule 2026-07-24, after SO-2607-016): a line that
-   committed to a fabric SERIES (fabricId/fabricLabel) without a confirmed
-   colour (no fabricCode or any colour-carrying alias) must block the
-   Processing Date. The predicate is variants-only on purpose — it must catch
-   the line whatever its item_group spelling is. */
-
 describe('isColourKiv', () => {
   it('true for the incident shape: fabricId + fabricLabel, no fabricCode', () => {
     expect(isColourKiv({ fabricId: 'lib-uuid-1', fabricLabel: 'EZ' })).toBe(true);

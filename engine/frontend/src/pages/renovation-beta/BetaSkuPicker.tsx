@@ -1,8 +1,3 @@
-/* Swap SKU on the PO tab (owner, 24 Oct 2026: "like the sales order's item picker"). The same catalog list and the
-   same match rule as the sales order's SKU picker (SoLineCard: loaded once, filtered locally by code, name,
-   description or barcode), shown as a browsable list: photo, code, name, group, price. It opens on the line's own
-   group so there is something to pick before typing; arrow keys move, Enter picks, Escape closes. */
-
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { ImageOff, Search } from "lucide-react";
 import { resolveApiAssetUrl } from "../../components/scm-v2/PhotoGallery";
@@ -35,7 +30,6 @@ export function BetaSkuPicker({ current, onPick, onClose }: { current: string; o
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // Open on the line's own group once the catalog arrives (undefined = not chosen yet).
   const own = useMemo(() => { const r = all.find((x) => x.code === current); return r ? groupOfRow(r) : null; }, [all, current]);
   const chosen: CatalogGroup | null = group === undefined ? (own && groups.some((g) => g.code === own) ? own : null) : group;
   const rows = useMemo(() => pickRows(all, { current, group: chosen, query: search }), [all, current, chosen, search]);

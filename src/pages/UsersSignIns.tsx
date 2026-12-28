@@ -17,13 +17,11 @@ interface Page { data: SignIn[]; total: number; page: number; pageSize: number; 
 const RESULT_OPTIONS = Object.entries(SIGN_IN_RESULT).map(([value, r]) => ({ value, label: r.label }));
 const SIZES = [25, 50, 100];
 
-/** Users and roles > Sign-ins: every sign-in attempt, newest first, for management (functions/api/users/sign-ins.ts). */
 export default function UsersSignIns({ people }: { people: { id: string; fullName: string }[] }) {
   const [user, setUser] = useState('');
   const [result, setResult] = useState('');
   const [from, setFrom] = useState(todayMyt(-29));
   const [to, setTo] = useState(todayMyt());
-  // The table keeps its page and size in the address under its own prefix (the page also has ?tab=).
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number(params.get('si.page')) || 1);
   const pageSize = SIZES.includes(Number(params.get('si.size'))) ? Number(params.get('si.size')) : 25;

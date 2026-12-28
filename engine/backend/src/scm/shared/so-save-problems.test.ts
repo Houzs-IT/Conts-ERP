@@ -22,19 +22,15 @@ describe('collectProcessingGateProblems', () => {
   });
 
   it('collects EVERY failing gate in one pass (variants + past + after-delivery)', () => {
-    /* proc in the past AND after the (also-past) delivery date, two lines each
-       missing a required axis. There is no deposit term any more — the owner
-       removed that condition on 2026-08-20 (「以电脑为准 —— 两边都不查」). */
     const ps = collectProcessingGateProblems({
       procDate: '2020-05-10',
-      delivDate: '2020-05-01', // proc > deliv → after-delivery; both < today → past
+      delivDate: '2020-05-01',
       todayMY: '2026-07-18',
       variantOffenders: [
         { itemCode: 'FENRIR-5FT', group: 'bedframe', missing: ['legHeight'] },
         { itemCode: 'TELLUC-2S', group: 'sofa', missing: ['fabricCode'] },
       ],
     });
-    // 2 variant + proc-past + deliv-past + after-delivery = 5 problems.
     expect(ps).toHaveLength(5);
     expect(codes(ps)).toEqual([
       'variants_incomplete',
@@ -55,7 +51,6 @@ describe('collectProcessingGateProblems', () => {
       ],
     });
     expect(ps).toHaveLength(2);
-    // canonical axis key -> human label, and the line is named.
     expect(ps[0]).toMatchObject({ code: 'variants_incomplete', line: 'FENRIR-5FT', field: 'Leg Height' });
     expect(ps[0]!.message).toBe('FENRIR-5FT — Leg Height is required');
     expect(ps[1]).toMatchObject({ line: 'FENRIR-5FT', field: 'Gap' });
@@ -67,16 +62,15 @@ describe('collectProcessingGateProblems', () => {
       procDate: '2020-01-01',
       delivDate: '2020-02-01',
       todayMY: '2026-07-18',
-      origProcDate: '2020-01-01',  // unchanged → not a fresh past entry
+      origProcDate: '2020-01-01',
       origDelivDate: '2020-02-01',
     });
-    // past-date suppressed for both; proc <= deliv so no after-delivery either.
     expect(ps).toEqual([]);
   });
 
   it('still rejects a MOVED past date even if the old value was also past', () => {
     const ps = collectProcessingGateProblems({
-      procDate: '2020-03-01', // moved
+      procDate: '2020-03-01',
       delivDate: '2020-04-01',
       todayMY: '2026-07-18',
       origProcDate: '2020-01-01',
@@ -85,10 +79,6 @@ describe('collectProcessingGateProblems', () => {
     expect(codes(ps)).toContain('processing_date_past');
   });
 
-  /* Colour-KIV gate (owner rule 2026-07-24, after an SO was released for
-     ordering with two KIV sofa lines and purchasing had nothing to buy against):
-     a Processing Date may not be set or changed while any non-cancelled line's
-     fabric colour is still KIV. */
   describe('fabric_colour_kiv', () => {
     it('KIV line + a Processing Date being set -> rejected, naming the line + series', () => {
       const ps = collectProcessingGateProblems({
@@ -105,9 +95,6 @@ describe('collectProcessingGateProblems', () => {
     });
 
     it('KIV line + a save that does NOT touch the Processing Date -> allowed', () => {
-      // Routes only pass kivOffenders when the date genuinely changes, but even
-      // if one slips through, no procDate on this save means no block — editing
-      // remarks on an old KIV order must still work.
       const ps = collectProcessingGateProblems({
         procDate: null,
         delivDate: null,
@@ -139,7 +126,7 @@ describe('collectProcessingGateProblems', () => {
         kivOffenders: [{ itemCode: 'SOFA-XAMMAR-L', fabricLabel: 'EZ' }],
       });
       expect(codes(ps)).toEqual(['variants_incomplete', 'fabric_colour_kiv']);
-      expect(ps[0]!.field).toBe('Seat Size'); // the bare fabricCode axis is suppressed, not the others
+      expect(ps[0]!.field).toBe('Seat Size');
     });
 
     it('a series-less KIV offender still reads as a sentence', () => {
@@ -155,10 +142,6 @@ describe('collectProcessingGateProblems', () => {
     });
   });
 
-  /* Both dates or neither (owner, restated 2026-08-13). The client refuses both
-     directions (so-form-validate.ts:94); the server only ever asked for the
-     delivery half, inside the completeness block, so a Delivery Date alone got
-     through anything that skipped the form. */
   describe('processing_delivery_must_pair', () => {
     it('a delivery date with NO processing date is refused', () => {
       const ps = collectProcessingGateProblems({
@@ -171,8 +154,6 @@ describe('collectProcessingGateProblems', () => {
     });
 
     it('grandfathers a stored unpaired delivery date when the save touches neither date', () => {
-      // The 19 live orders AutoCount could not pair must stay editable for an
-      // unrelated change — the same carve-out the past-date rules use.
       const ps = collectProcessingGateProblems({
         procDate: null,
         delivDate: '2099-02-10',
@@ -237,24 +218,6 @@ describe('validationFailedBody', () => {
   });
 });
 
-/* THE PER-COMPANY DEPOSIT THRESHOLD IS NO LONGER A CONDITION OF THIS GATE.
-   A `describe('deposit threshold is per company')` block stood here — Houzs
-   30%, 2990 50%, the fallback to the looser 30% for an unknown company, and a
-   sweep asserting this report agreed with meetsDepositGate on every input. The
-   owner removed the condition on 2026-08-20 (「以电脑为准 —— 两边都不查」), so
-   those tests described a rule the collector no longer has; they were deleted
-   rather than adjusted, because there is nothing left for them to be about.
-
-   `meetsDepositGate` and `processingDateThresholdFor` still exist and are still
-   correct — the PROCEED refusal below renders them, and that path is an orphan
-   today. The behaviour this gate has now is pinned in
-   deposit-not-a-save-gate.test.ts. */
-
-/* ONE gate (owner 2026-07-31: "不要又 Processing Date,又 Proceed... Processing
-   Date 就是当天 Proceed 的意思"). Completeness now gates the Processing Date the
-   way it always gated Proceed — MINUS email, which the owner dropped and which
-   was the only field production was actually missing (12 of 63; zero lacked
-   name/address/postcode/delivery date). */
 describe('unified Processing-Date gate: completeness', () => {
   const base = {
     procDate: '2026-12-01',
@@ -280,7 +243,6 @@ describe('unified Processing-Date gate: completeness', () => {
   });
 
   it('an email is NOT required — the owner dropped it', () => {
-    /* There is no email input at all; a complete order with no email clears. */
     expect(codes({ ...base, completeness: complete })).toHaveLength(0);
   });
 
@@ -297,10 +259,6 @@ describe('unified Processing-Date gate: completeness', () => {
     expect(codes({ ...base })).toHaveLength(0);
   });
 
-  /* Was 'completeness and the deposit shortfall are reported TOGETHER'. The
-     deposit half is gone (owner 2026-08-20), so what this pins now is that a
-     completeness failure is still reported as its own fixable problem and is
-     the ONLY thing reported — no money sentence rides along. */
   it('a completeness failure is reported alone — no deposit sentence rides along', () => {
     const all = collectProcessingGateProblems({
       ...base,
@@ -310,14 +268,6 @@ describe('unified Processing-Date gate: completeness', () => {
   });
 });
 
-/* ── THE PROCEED REFUSAL ────────────────────────────────────────────────────
-   A refusal must name the condition that failed. The proceed gate returned ONE
-   sentence naming ALL FIVE conditions whenever ANY ONE of them failed, and on
-   2026-08-17 that cost the owner a day: a ZERO-TOTAL order missing its postcode
-   was refused with a sentence containing the word "deposit", and he read it as
-   the system demanding 50% of nothing. It was not — meetsDepositGate is
-   vacuously true at total <= 0, so the deposit term PASSED. The refusal simply
-   could not tell him which of the five had failed. */
 describe('collectProceedGateProblems', () => {
   const complete = {
     hasCustomerName: true,
@@ -336,8 +286,6 @@ describe('collectProceedGateProblems', () => {
     expect(ps).toHaveLength(1);
     expect(ps[0]!.field).toBe('Postcode');
     expect(ps[0]!.message).toContain('postcode');
-    /* The word that sent him down the wrong path for a day. It must not be in
-       the response AT ALL — not in a message, not in a field, not in a code. */
     expect(JSON.stringify(ps).toLowerCase()).not.toContain('deposit');
   });
 
@@ -377,9 +325,9 @@ describe('collectProceedGateProblems', () => {
     const [p] = collectProceedGateProblems({ ...complete, paidSen: 0, totalSen: 1000_00, companyCode: '2990' });
     expect(p).toBeDefined();
     expect(p!.field).toBe('Deposit');
-    expect(p!.message).toContain('50%');     // 2990's rule, not the Houzs 30%
-    expect(p!.message).toContain('RM 500');  // half of RM 1,000
-    expect(p!.message).toContain('RM 0');    // what is actually paid
+    expect(p!.message).toContain('50%');
+    expect(p!.message).toContain('RM 500');
+    expect(p!.message).toContain('RM 0');
   });
 
   it('returns [] when the gate is met', () => {
@@ -387,9 +335,6 @@ describe('collectProceedGateProblems', () => {
   });
 });
 
-/* THE OUTCOMES MAY NOT MOVE. Only the words change: an order that could proceed
-   before must still proceed, and one that could not must still not. The list
-   being empty IS the gate — same predicate, one expression. */
 describe('collectProceedGateProblems agrees with meetsProceedGate on every input', () => {
   it('empty list <=> gate met, across the full matrix', () => {
     let checked = 0;
@@ -406,8 +351,6 @@ describe('collectProceedGateProblems agrees with meetsProceedGate on every input
                   hasCustomerName, hasAddress, hasPostcode, hasDeliveryDate,
                   paidSen, totalSen, companyCode,
                 };
-                /* The pre-change predicate, written out literally so this
-                   compares against the RULE and not against a refactor of it. */
                 const legacy =
                   hasCustomerName && hasAddress && hasPostcode && hasDeliveryDate &&
                   meetsDepositGate(paidSen, totalSen, companyCode);
@@ -429,9 +372,6 @@ describe('proceedGateUnmetBody', () => {
     ]);
     expect(body.error).toBe('proceed_gate_unmet');
     expect(body.problems).toHaveLength(1);
-    /* One problem -> `reason` IS that problem, so a surface that only reads
-       `reason` (mobile line, PDF, an un-migrated client) still learns which
-       condition failed instead of hearing about all five. */
     expect(body.reason).toBe('Delivery postcode is required before this order can be proceeded');
   });
 

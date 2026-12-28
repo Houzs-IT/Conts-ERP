@@ -1,9 +1,3 @@
-/* Project Maintenance (renovation mode): the two pick lists the sales order form
-   and the project share (owner, 14 Oct 2026; migration 0112). Property types
-   (Condo, Landed, ...) and layouts (a label with its bedroom and bathroom
-   counts). Rename, reorder, set Not in use; nothing is deleted, so saved orders and
-   projects keep the label they were written with. */
-
 import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, Plus } from "lucide-react";
 import { Button } from "../../../components/Button";

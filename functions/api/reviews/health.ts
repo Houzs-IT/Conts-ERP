@@ -3,10 +3,6 @@ import { requireSession, isFieldRole } from '../../_lib/auth';
 import { categoryAverages, categoryTrend, tagCounts } from '../../_lib/reviewStats';
 import { AIRBNB_CATEGORIES, CATEGORY_FLAG_BELOW, categoryFlagged } from '../../../src/lib/reviewRules';
 
-/** GET /api/reviews/health?unitId=|propertyId=&months=12 — how guests rate one unit, one building, or everything:
- *  each category's average (out of 5, Airbnb and Booking.com together) with the categories under CATEGORY_FLAG_BELOW,
- *  the same by month for the trend, the tags guests picked most (top compliments and top complaints), and, for a
- *  building or everything, the most common complaint of each unit or building. Real reviews only. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -46,7 +42,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     flagged: Object.entries(cats).filter(([k, v]) => categoryFlagged(k, v.average)).map(([k]) => k),
     trend,
     tags: tags.get('all') ?? { positive: [], negative: [] },
-    // Per building (everything) or per unit (a building): its categories, flags and top complaints.
     places: [...placeIds].map(id => {
       const c = perPlace.get(id) ?? {};
       return {

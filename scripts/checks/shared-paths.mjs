@@ -1,13 +1,8 @@
-// Property OS (src/, functions/, worker/) imports a few engine modules so one rule has one copy. A push that only touches
-// such a module must still typecheck and redeploy Property OS, or the two builds drift apart without anyone noticing:
-// the deploy and CI workflows watch fixed path lists, and CI skips engine/ altogether. So every engine file imported from
-// outside the engine must be named in each of those workflows.
 import { runCheck, runIfMain, walk, read, stripComments } from './_lib.mjs';
 
 const WORKFLOWS = ['ci', 'deploy-property-os', 'deploy-staging-preview', 'deploy-cron'].map(n => `.github/workflows/${n}.yml`);
 const ENGINE_IMPORT = /from\s+['"](?:\.\.\/)+(engine\/[^'"]+)['"]/g;
 
-/** The engine files a piece of source imports, as repo paths. */
 const engineImports = (text) => [...stripComments(text).matchAll(ENGINE_IMPORT)].map(m => (/\.tsx?$/.test(m[1]) ? m[1] : `${m[1]}.ts`));
 
 export const def = {

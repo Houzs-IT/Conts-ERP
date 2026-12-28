@@ -39,7 +39,6 @@ test('aDamageReportAndAContractorOnlyJobWithNobodyWaitForTheOfficeNotUnderOpen',
   const pest = job({ contractorOnly: true, vendorName: null });
   assert.equal(waitingFor(pest), 'contractor');
   assert.equal(onOpenTab(pest, TOMORROW), false);
-  // A contractor named: it is his, under Open.
   const named = job({ contractorOnly: true, vendorName: 'Klang Valley Pest Co' });
   assert.equal(waitingFor(named), null);
   assert.equal(onOpenTab(named, TOMORROW), true);
@@ -56,14 +55,11 @@ test('aClosedReportNoLongerWaitsAndSupportShowsUnderBothTabs', () => {
 });
 
 test('aContractorJobIsOneWithAContractorNamedOrWaitingForOne', () => {
-  // Named: the kind of the person decides.
   assert.equal(isContractorJob(job({ vendorName: 'Klang Valley Pest Co', assigneeKind: 'contractor' })), true);
   assert.equal(isContractorJob(job({ vendorName: 'Hafiz', assigneeKind: 'in_house' })), false);
-  // Nobody named: a kind only a contractor does, or a technician's Need outsource.
   assert.equal(isContractorJob(job({ contractorOnly: true, vendorName: null })), true);
   assert.equal(isContractorJob(job({ officeReason: 'need_outsource' })), true);
   assert.equal(isContractorJob(job({ officeReason: 'damage_report' })), false);
   assert.equal(isContractorJob(job({})), false);
-  // A contractor-only kind with a technician named cannot happen; the name still decides.
   assert.equal(isContractorJob(job({ contractorOnly: true, vendorName: 'Hafiz', assigneeKind: 'in_house' })), false);
 });

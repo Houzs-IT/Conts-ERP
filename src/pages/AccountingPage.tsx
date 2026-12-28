@@ -7,10 +7,6 @@ import { rm } from '../lib/format';
 import { cx } from '../lib/design-tokens';
 import { StatRow, StatTile, Segmented } from '../components/Metric';
 
-/** Accounting — AP (owed to suppliers, from purchase invoices) + AR (owed by customers,
- *  from sales invoices), ported from 2990's SCM. Read-only, finance-gated. Ties the two
- *  ledgers together. Aging buckets are a follow-up. */
-
 interface Payable { code: string; name: string; outstandingSen: number; invoices: number; overdue: number }
 interface Receivable { name: string; outstandingSen: number; invoices: number; overdue: number }
 interface Payload { payables: Payable[]; receivables: Receivable[]; apTotalSen: number; arTotalSen: number; restricted?: boolean; generatedAt: string }
@@ -30,10 +26,8 @@ const FALLBACK: Payload = {
 export default function AccountingPage() {
   const { data, loading, error, reload } = useApi<Payload>('/accounting', FALLBACK);
   const [tab, setTab] = useState<'ap' | 'ar'>('ap');
-  // Never the sample figures: until the real ones arrive (or if they are refused) the cards show a dash.
   const d: Payload = data ?? { generatedAt: '', payables: [], receivables: [], apTotalSen: 0, arTotalSen: 0 };
   const net = d.arTotalSen - d.apTotalSen;
-  // A skeleton while loading, a dash if the figures never came.
   const fig = (v: string) => (data ? v : loading ? undefined : '—');
 
   const overdueCell = (n: number): ReactNode => <span className={cx('tabular-nums', n ? 'text-danger font-semibold' : 'text-muted-ink')}>{n || '—'}</span>;

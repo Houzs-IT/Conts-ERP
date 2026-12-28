@@ -1,6 +1,3 @@
-// HC-SO-2609-071: a save that reported success left the order's lease behind,
-// and the owner's next Save met their own lock for a minute.
-// docs/bugs/0936-a-save-that-reported-success-left-the-order-s-lock-behind-so.md
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { soSaveEndFields, soVersionAfter } from './so-save-lease';
@@ -31,10 +28,6 @@ describe('soVersionAfter — never adopts a version the server did not name', ()
   });
 });
 
-/* Both screens end a save through this module. The bug was the SAME conditional
-   written twice — `completeLineWrites` only when the diff is empty, and
-   `version` adopted as-is — so a copy creeping back into either file is the
-   regression. */
 describe('the desktop editor and the phone both end a save here', () => {
   const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
   const surfaces = {

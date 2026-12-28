@@ -1,17 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 
-/** Live updates for the field app (cleaners and technicians). The bell asks for new notices every 15 seconds; when one
- *  arrives it announces it here, and the job lists reload at once instead of waiting for their own minute or a refresh. */
-
 export const FIELD_CHANGED = 'conts:field-changed';
 export const announceFieldChanged = (): void => { window.dispatchEvent(new Event(FIELD_CHANGED)); };
 
-/** Runs `reload` when a new notice arrives and when the phone comes back to the app (focus, page shown, back online). */
 export function useFieldRefresh(reload: () => void): void {
   const latest = useRef(reload);
   latest.current = reload;
   useEffect(() => {
-    // Coming back to the app fires focus, pageshow and more at once; one reload is enough.
     let last = 0;
     const go = (): void => {
       if (document.visibilityState !== 'visible' || Date.now() - last < 2000) return;
@@ -24,12 +19,8 @@ export function useFieldRefresh(reload: () => void): void {
   }, []);
 }
 
-/** How long a job that just arrived keeps its "New" mark. */
 const FRESH_MS = 120_000;
 
-/** The ids that were not in the list before: the first full load only sets the baseline, so nothing is "new" on opening
- *  the app. `scope` names which list this is (a day, a tab): changing it starts a new baseline. `ready` is false while the
- *  list for that scope has not loaded. */
 export function useFreshIds(ids: readonly string[], scope: string, ready: boolean): ReadonlySet<string> {
   const seen = useRef<{ scope: string; ids: Set<string> } | null>(null);
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());

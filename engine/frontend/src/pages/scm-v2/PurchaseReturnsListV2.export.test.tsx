@@ -1,12 +1,3 @@
-/* The Purchase Returns list's ONE Export is AutoCount's Purchase Return Detail
- * Listing (owner 2026-09-15): one sheet row per LINE, every return the list's
- * tab and search match (not the 300 the screen read holds), the grid's visible
- * columns in on-screen order, AutoCount's default columns by default, and money
- * in RINGGIT — never the stored sen.
- *
- * Mounts the real page with its list hook faked; the network and the xlsx writer
- * are the seams asserted. Harness shape: PurchaseInvoicesListV2.export.test.tsx.
- */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -91,7 +82,6 @@ const pr = (id: string, returnNumber: string, over: Record<string, unknown> = {}
   ...over,
 });
 
-/* The screen read holds one return; the server holds three. */
 const all = [
   pr("p-1", "HC-PRT-2610-0001"),
   pr("p-2", "HC-PRT-2610-0002", { status: "CANCELLED" }),

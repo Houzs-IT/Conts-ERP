@@ -10,14 +10,10 @@ import crypto from "node:crypto";
 
 const DQ = "$notion_json$";
 
-/* Payloads of the chunk being written. Each JSON literal is stored once in a temp table and its md5 checked
-   against the value computed here before anything is written, so a chunk that was cut or altered on its way
-   to the database (copied into a SQL console, for instance) fails as a whole instead of writing wrong rows. */
 let payloads = null;
 
 const SPACE_LIKE = new RegExp(`[${[0xa0, 0x2007, 0x202f, 0x2009, 0x200a, 0x3000].map((c) => String.fromCharCode(c)).join("")}]`, "g");
 
-/** null / undefined / "" fields are dropped from the JSON (they read back as null). */
 function compact(o) {
   const out = {};
   for (const [k, v] of Object.entries(o)) if (v !== null && v !== undefined && v !== "") out[k] = v;
@@ -25,11 +21,6 @@ function compact(o) {
 }
 
 function jsonLiteral(rows) {
-  // one row per line, so a chunk can be read and pasted in pieces;
-  // non-ASCII characters stay as they are (UTF-8): a \u escape can be turned into the character on its way to a
-  // SQL console, which would change the checksum without changing the data
-  // invisible look-alikes of a space (Notion writes "MYR 1.00" with a no-break space) become plain spaces, so what
-  // is typed or pasted is what gets checksummed
   const s = `[\n${rows.map((r) => JSON.stringify(compact(r))).join(",\n")}\n]`.replace(SPACE_LIKE, " ");
   if (s.includes(DQ)) throw new Error("data contains the dollar-quote tag");
   payloads.push(s);
@@ -74,10 +65,8 @@ update _payload set j = t::jsonb;`;
 const short = (ref) => (ref == null ? null : String(ref).replace(/^notion:(person:)?/, ""));
 const pgArray = (xs) => `{${xs.map((x) => `"${String(x).replace(/(["\\])/g, "\\$1")}"`).join(",")}}`;
 const sqlText = (s) => `'${String(s).replace(/'/g, "''")}'`;
-/** SQL for a full ref from a payload ref: page ids and "h:" / "title:" refs get the "notion:" prefix back. */
 const fullRef = (col) => `('notion:' || ${col})`;
 
-/** Temp map person key -> project_people.id (by source_ref, else an existing person of the same name). */
 function peopleMap(people, co) {
   const rows = people.map((p) => ({ k: short(p.ref), n: p.name }));
   return `drop table if exists _np;
@@ -362,7 +351,6 @@ ${statsTail(label)}
 function chunkDesignFiles(m, co, files, label) {
   const rows = files.map((f) => ({
     r: short(f.ref), p: short(f.project.ref), k: f.kind, v: f.version, fn: f.fileName, sz: f.sizeBytes,
-    // a PDF still to upload links to the Notion page holding it (its id only); a recorded link travels whole
     pg: f.notionPageId, u: f.notionPageId ? null : f.externalUrl, w: short(f.personRef), ts: f.uploadedAt, n: f.brief,
   }));
   return `-- Notion import ${label}: design files and links (company ${co})
@@ -390,8 +378,6 @@ ${statsTail(label)}
 `;
 }
 
-/* Dated key passes from the Notion "Unit Key Record" list. A pass someone already logged in the app (same project,
-   day and receiver) is not added again. The import's own "holder at export" move stays: it is the latest line. */
 function chunkKeyHistory(m, co, label) {
   const rows = m.keyHistory.map((k) => ({ r: short(k.ref), p: short(k.project.ref), d: k.movedOn, f: short(k.fromRef), t: short(k.toRef), n: k.note }));
   return `-- Notion import ${label}: unit key passes (company ${co})
@@ -421,7 +407,6 @@ ${statsTail(label)}
 }
 
 function chunkActivity(m, co, activity, label) {
-  // lines as a JSON array, joined in SQL: a note carries no \n escapes
   const rows = activity.map((a) => ({ p: short(a.project.ref), l: a.note.split(String.fromCharCode(10)) }));
   return `-- Notion import ${label}: "Imported from Notion" activity notes (company ${co}). A note is added only when it differs
 -- from the project's latest import note, so a re-run with the same export adds nothing.
@@ -445,10 +430,6 @@ ${statsTail(label)}
 `;
 }
 
-/* An imported project starts on the earliest date the import brought with it (owner, 16 Oct 2026), not on the day of
-   the import: the Notion SO date in its import note, its first design record or file, its first site task, its
-   handover. A start date only moves earlier, so running this after every activity chunk is safe. Same statement as
-   migrations-pg/0120_reno_import_start_dates.sql. */
 function startDatesSql(co) {
   return `with first_seen as (
   select p.id,
@@ -477,7 +458,6 @@ insert into _stats select 'start_dates_moved_earlier', count(*) from upd;`;
 const groupsOf = (xs, n) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 const letter = (i) => String.fromCharCode(97 + i);
 
-/** -> [{ name, sql }] in apply order. Chunks stay small (about 30-50 KB) so each can be pasted into a SQL console. */
 export function buildSql(m, { companyId = 1, maxTasks = 200, maxFiles = 100, maxNotes = 35 } = {}) {
   const co = Number(companyId);
   if (!Number.isInteger(co) || co <= 0) throw new Error("companyId must be a positive integer");

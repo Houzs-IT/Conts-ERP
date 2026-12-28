@@ -1,8 +1,3 @@
-/* The renovation Project List (owner, 15 Oct 2026): step tiles in place of the event KPI tiles, a card per project
-   (name, customer, PIC, the 6-step track, planned handover, late / at-risk flags) and the matching table columns.
-   The list rows still come from GET /api/projects (filters, paging, export); the renovation facts per project
-   come from GET /api/renovation/board-rows and are joined here by id. */
-
 import type { KeyboardEvent, ReactNode } from "react";
 import { AlertTriangle, CalendarClock, Clock, Timer } from "lucide-react";
 import type { Column } from "../../../components/DataTable";
@@ -13,7 +8,6 @@ import type { ProjectRow } from "../types";
 import { simpleApi, type BoardRowV2 } from "./simpleApi";
 import { activeSteps, listFlags, projectHref, stepCounts, type StepDef } from "./renovationListModel";
 
-/** Board rows (renovation facts per project) and the company's steps; fetches nothing when `enabled` is false. */
 export function useRenovationBoard(includeArchived: boolean, enabled: boolean) {
   const board = useQuery(["renovation", "board-rows", includeArchived ? "archived" : "live"], () => simpleApi.boardRows(includeArchived), [includeArchived], { keepPreviousData: true, enabled });
   const flow = useQuery(["renovation", "flow-steps"], () => simpleApi.flowSteps(), [], { staleTime: 5 * 60_000, enabled });
@@ -22,7 +16,6 @@ export function useRenovationBoard(includeArchived: boolean, enabled: boolean) {
   return { rows, byId, steps: activeSteps(flow.data?.data), counts: stepCounts(rows), loading: board.loading && !board.data, error: board.error, reload: board.reload };
 }
 
-/** One tile per step with how many projects are in it; a tile filters the list to that step (several can be on). */
 export function RenovationStepTiles({ steps, counts, selected, onToggle, loading }: {
   steps: StepDef[];
   counts: Record<FlowStepKey, number>;
@@ -55,7 +48,6 @@ export function RenovationStepTiles({ steps, counts, selected, onToggle, loading
   );
 }
 
-/** The six steps in a row, the current one filled; a step opens the project at that step's section. */
 export function RenovationStepTrack({ steps, current, onPick, size = "card" }: {
   steps: StepDef[];
   current: string | null;
@@ -64,7 +56,6 @@ export function RenovationStepTrack({ steps, current, onPick, size = "card" }: {
 }) {
   const idx = steps.findIndex((s) => s.key === current);
   return (
-    // On a phone the card's track wraps to two rows of three so every label is readable and easy to tap.
     <ol className={cn("w-full gap-0.5", size === "table" ? "flex min-w-[300px]" : "grid grid-cols-3 sm:flex")} aria-label="Project steps">
       {steps.map((s, i) => {
         const state = idx < 0 ? "todo" : i < idx ? "done" : i === idx ? "current" : "todo";
@@ -113,7 +104,6 @@ export function RenovationFlagPills({ board, today }: { board: BoardRowV2 | unde
 
 function handoverText(board: BoardRowV2 | undefined): { label: string; value: string } {
   if (board?.handoverDate) return { label: "Handed over", value: formatDate(board.handoverDate) };
-  /* A Closed project without a recorded handover: "Planned handover: Not set" says nothing useful there. */
   if (board?.step.key === "closed") return { label: "Closed", value: board.endDate ? formatDate(board.endDate) : "Closed" };
   if (board?.plannedHandoverDate) return { label: "Planned handover", value: formatDate(board.plannedHandoverDate) };
   return { label: "Planned handover", value: "Not set" };
@@ -180,8 +170,6 @@ export function RenovationProjectCard({ row, board, steps, today, onOpen }: {
   );
 }
 
-/** The Table view in renovation mode: the same facts as the cards, one column each. Only Code and Project sort on
-    the server; the rest sort the loaded page. */
 export function renovationColumns({ byId, steps, today, onOpen }: {
   byId: Map<number, BoardRowV2>;
   steps: StepDef[];
@@ -212,8 +200,6 @@ export function renovationColumns({ byId, steps, today, onOpen }: {
       disableSort: true,
       render: (r) => {
         const row = b(r);
-        /* Dense table (owner, 16 Oct 2026): the current step as a pill with its place, not the six-step track, which
-           was squeezed to "Design Si" in a table column. */
         if (!row) return <span className="text-ink-muted">—</span>;
         const i = steps.findIndex((s) => s.key === row.step.key);
         return (
@@ -227,7 +213,6 @@ export function renovationColumns({ byId, steps, today, onOpen }: {
       getValue: (r) => b(r)?.step.label ?? "",
       sortCompare: (x, y) => stepIndex(x) - stepIndex(y),
     },
-    /* Filled by the system (migration 0117): the created day, and the day the project reached Closed. */
     {
       key: "reno_start",
       label: "Start date",
@@ -270,7 +255,6 @@ export function renovationColumns({ byId, steps, today, onOpen }: {
   ];
 }
 
-/** Right rail of the card view: the filtered total and the next planned handovers (not yet handed over). */
 export function RenovationListAside({ total, board, today, onOpen }: { total: number | null; board: readonly BoardRowV2[]; today: string; onOpen: (href: string) => void }) {
   const next = board
     .filter((r) => !r.handoverDate && r.plannedHandoverDate && r.step.key !== "closed" && !r.archived)

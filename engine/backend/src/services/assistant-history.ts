@@ -46,11 +46,6 @@ function safeAgents(raw: unknown): AgentRef[] | undefined {
   }
 }
 
-/**
- * Resolve an existing owned+live conversation, or create a fresh one when no id
- * is given. Returns null when an id IS given but does not resolve to the user's
- * live conversation (the route turns that into a 404).
- */
 export async function resolveOrCreateConversation(
   env: Env,
   userId: string,
@@ -76,11 +71,6 @@ export async function resolveOrCreateConversation(
   return { id, created: true };
 }
 
-/**
- * Append one turn — the user message then the assistant answer — and bump the
- * conversation's recency + count. The two rows are stamped 1ms apart so the user
- * message always sorts before its answer.
- */
 export async function appendExchange(
   env: Env,
   p: {
@@ -121,7 +111,6 @@ export async function appendExchange(
     .run();
 }
 
-/** The caller's live threads, newest first. */
 export async function listConversations(
   env: Env,
   userId: string,
@@ -180,7 +169,6 @@ export async function getConversationMessages(
   return { conversation: { id: conv.id, title: conv.title ?? null }, messages };
 }
 
-/** Soft-delete (reversible — never a hard delete). Scoped to the owner. */
 export async function softDeleteConversation(
   env: Env,
   userId: string,

@@ -12,7 +12,6 @@ const DEFAULTS: Record<string, string> = {
   'housekeeping.assign_prefer': 'any',
 };
 
-/** GET /api/housekeeping/rules — the current auto-assign rules for the editor. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -27,8 +26,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** PUT /api/housekeeping/rules { rule?, strategy?, prefer? } — how cleaning is
- *  sequenced and how auto-assign spreads it across the roster. Any subset. */
 export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

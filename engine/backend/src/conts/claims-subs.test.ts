@@ -1,8 +1,3 @@
-/* Staff receipts and payment requests start on a sub-department (SOP 1.1; chew 4 Nov 2026). Pinned:
-     · a receipt paid from a float takes the float's department's — with no unit, still that one, never Rental (general);
-     · a receipt on a maintenance job takes Maintenance; a request takes the person's own department's;
-     · a staff department nobody mapped falls back to the department's built-in row, and the receipt still goes in;
-     · finance's corrected lines may name a sub-department, which sets the line's department. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
 import { defaultLineSubs, type LineRow } from './claims-lines';
@@ -70,7 +65,6 @@ describe('finance’s corrected lines', () => {
   });
 });
 
-/* Final review: a line naming a project starts on the project's side and brand, whatever the person's department. */
 describe('a staff line on a project', () => {
   const withProjects = () => {
     const sb = world();
@@ -96,8 +90,6 @@ describe('a staff line on a project', () => {
   });
 });
 
-/* SOP 1.1 自动带出部门（可以改） (chew, 16 Nov 2026): the person may put a line on another sub-department; it is kept, checked
-   against the list and against the line's project; a maintenance job's line stays the job's. */
 describe('a sub-department the person chose on the line', () => {
   const staff: Staff = { userId: 'u1', name: 'A', email: 'a@x', departmentId: 'dept-cln', side: 'conts', role: 'operations_staff', field: false };
   const withProjects = () => {

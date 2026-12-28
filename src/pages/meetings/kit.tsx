@@ -1,9 +1,3 @@
-// The few pieces the Meetings page needs from the app, kept in one file so the other page files stay copies of the
-// Houzs IT Hub's (frontend/src/pages/meetings), which it shares with Houzs ERP and Hookka ERP:
-//   TabStrip  - The Conts' own sub-tabs (TabBar, gold underline).
-//   DialogFrame - The Conts' dialog behaviour (focus trap, Escape, backdrop), used for the phone filter sheet.
-//   DateField, TimeField, NumberInput - The Conts' inputs (src/components/inputs), never a raw <input type="date|time|number">.
-//   api, openLoadedTab - kit-api.ts, calls to the /api/meetings relay.
 import { useCallback, useSyncExternalStore, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { TabBar } from "../../components/TabBar";
@@ -19,7 +13,6 @@ export const cn = cx;
 
 export const errorText = (error: unknown, fallback?: string): string => (error instanceof Error ? error.message : fallback ?? String(error));
 
-// Tailwind's sm and lg breakpoints, for code that has to know the layout in JS.
 export const PHONE_QUERY = "(max-width: 639px)"; // ds-allow-hardcode
 const DESKTOP_QUERY = "(min-width: 1024px)"; // ds-allow-hardcode
 

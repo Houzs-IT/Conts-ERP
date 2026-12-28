@@ -1,7 +1,3 @@
-/* The phone's Draft delivery (owner, 7 Nov 2026): draft DOs as job cards for production workers. The stored status stays
-   DRAFT. Behind the production area, not the delivery one, because these workers receive goods but do not run DOs. A DO
-   leaves the list when it is confirmed. The PO a job shows comes from the real link, the line's SO line to its PO line. */
-
 import { Hono } from 'hono';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';
@@ -63,7 +59,6 @@ draftDeliveries.get('/', async (c) => {
   return c.json({ jobs: (results ?? []).map(jobOf) });
 });
 
-/** What Mark complete sends, or why it may not go. */
 export function completeProblem(b: { podKeys?: unknown; receivedBy?: unknown }): string | null {
   if (!Array.isArray(b.podKeys) || b.podKeys.length === 0) return 'Add at least one photo.';
   if (typeof b.receivedBy !== 'string' || !b.receivedBy.trim()) return 'Say who received the goods.';

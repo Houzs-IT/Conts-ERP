@@ -43,7 +43,6 @@ export const AUDIT_TRAIL_TOOLS = [
   },
 ];
 
-/** The audit_log entity_table of each record kind get_document opens. */
 export const TRAIL_TABLE: Record<string, string> = {
   reservation: 'reservations', guest: 'guests', unit: 'units', owner: 'owners', cleaning: 'tasks', expense: 'expenses',
   bill: 'expenses', maintenance: 'maintenance_issues', building: 'properties', statement: 'owner_statements',
@@ -56,7 +55,6 @@ export type TrailEntry = {
   action: string; source: string | null; changes: { field: string; before: unknown; after: unknown }[];
 };
 
-/** An ISO time as Malaysia time, labelled (live test, 14 Dec 2026: the trail read in UTC). Anything else unchanged. */
 export function mytTime(iso: string): string {
   const t = Date.parse(iso);
   if (!iso || !Number.isFinite(t)) return iso;

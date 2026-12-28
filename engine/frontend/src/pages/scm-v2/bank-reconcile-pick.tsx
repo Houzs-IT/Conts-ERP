@@ -1,15 +1,3 @@
-// ----------------------------------------------------------------------------
-// bank-reconcile-pick — ticking movements and entries to match them, on one
-// screen without a second list (owner 2026-09-15, docs/bugs/0918: 我要 manual
-// 用打勾 match 时为什么还要跳出来？下面不是有 list 了吗 … these are that entry 要做到
-// 容易点，不需要一张划上划下). The movements still to decide are ticked in
-// their own table, the entries in the outstanding list below it — the list
-// the screen already had — and a bar FIXED to the foot of the window carries
-// the two totals and the button, so nothing is scrolled to. The state lives
-// here, in a provider both tables read, so the two tables stay two tables.
-// Shared by the statement view and the month view.
-// ----------------------------------------------------------------------------
-
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { Link2 } from 'lucide-react';
 import { useMatchBankGroup, type BankLine, type LedgerEntry } from './bank-queries';
@@ -22,40 +10,25 @@ export type ReconcilePick = {
   toggleLine: (id: number) => void;
   toggleEntry: (jeNo: string) => void;
   clear: () => void;
-  /** Note the ticks as a document opens from this page, for the way back. */
   keepForReturn: () => void;
 };
 
 const Ctx = createContext<ReconcilePick | null>(null);
-/** The pick state where there may be none — a link that notes the ticks when there are any. */
 export const ReconcilePickContext = Ctx;
 
-/** The pick state, for a table inside the provider. */
 export const useReconcilePick = (): ReconcilePick => {
   const v = useContext(Ctx);
   if (!v) throw new Error('useReconcilePick must be used within <ReconcilePickProvider>');
   return v;
 };
 
-/** Movements by the day the bank booked them, oldest first, then by line —
-    the order a statement reads in (owner: 不是根据日期往下排的). */
 export const byDateThenLine = <T extends { booked_on: string; line_no: number }>(lines: T[]): T[] =>
   [...lines].sort((a, b) => String(a.booked_on).localeCompare(String(b.booked_on)) || a.line_no - b.line_no);
 
-/** `ready`: the lists have arrived (a screen that mounts this while it loads says
-    when), so a tick they do not hold may be let go. */
 export const ReconcilePickProvider = ({ lines, entries, ready = true, children }: { lines: BankLine[]; entries: LedgerEntry[]; ready?: boolean; children: React.ReactNode }) => {
-  /* What was ticked when an order was opened from here comes back with the page
-     (owner 2026-11-10: 点开后也可以返回这里), once. */
   const [ticked, setTicked] = useState<number[]>(() => peekReturnPicks()?.lines ?? []);
   const [tickedEntries, setTickedEntries] = useState<string[]>(() => peekReturnPicks()?.entries ?? []);
   useEffect(() => { dropReturnPicks(); }, []);
-  /* Only what is still on the screen is ticked (owner 2026-11-10: 这个情况不应该出现啊).
-     A movement ticked, then matched another way, left the list but kept its tick —
-     unseen, not in the bar's totals, and still sent, so the next match was refused
-     over a line nobody could see ("Movement 1197 is already posted"). A tick whose
-     row has gone is dropped, and forgotten, so a row that comes back (an undo) comes
-     back unticked. */
   const listedLines = useMemo(() => new Set(lines.map((l) => l.id)), [lines]);
   const listedEntries = useMemo(() => new Set(entries.map((e) => e.jeNo)), [entries]);
   const pickedLines = useMemo(() => ticked.filter((id) => listedLines.has(id)), [ticked, listedLines]);
@@ -81,13 +54,9 @@ export const ReconcilePickProvider = ({ lines, entries, ready = true, children }
   );
 };
 
-/* ── The bar at the foot of the window ────────────────────────────────────── */
-
 const MatchBar = ({ lines, entries }: { lines: BankLine[]; entries: LedgerEntry[] }) => {
   const pick = useReconcilePick();
   const group = useMatchBankGroup();
-  /* A refusal answers the ticks it was sent with; once they change it is old news
-     (the owner's next pair still carried the first one's red line, 2026-11-10). */
   const ticks = `${pick.pickedLines.join(',')}|${pick.pickedEntries.join(',')}`;
   const [sentWith, setSentWith] = useState<string | null>(null);
   if (pick.pickedLines.length === 0 && pick.pickedEntries.length === 0) return null;
@@ -101,12 +70,6 @@ const MatchBar = ({ lines, entries }: { lines: BankLine[]; entries: LedgerEntry[
   const n = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : (word === 'entry' ? 'ies' : 's')}`.replace('entryies', 'entries');
 
   return (
-    /* In the page column, stuck to the foot of the scrolling pane (the provider
-       renders it after the tab's content, so it stays in flow); the right padding
-       keeps the bottom-right + / Assistant / Back-to-top cluster (~144px) off the
-       buttons — the New PI page's own rule. It was `position: fixed` across the
-       window: the sidebar covered its left, the cluster its buttons (owner
-       2026-09-22 screenshot: 被挡着，超出了格子). */
     <div role="region" aria-label="Match the ticked movements and entries" className="pr-4 lg:pr-36"
       style={{
         position: 'sticky', bottom: 0, zIndex: 20, marginTop: 'var(--space-3)',

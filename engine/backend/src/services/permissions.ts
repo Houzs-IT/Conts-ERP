@@ -26,33 +26,16 @@ export interface PermissionDef {
 }
 
 export const PERMISSIONS: PermissionDef[] = [
-  // Operational tabs
   { key: "service_cases.read",   resource: "Service Cases", verb: "read",   label: "View service cases",   description: "See the ASSR / Service Cases tab" },
   { key: "service_cases.create", resource: "Service Cases", verb: "create", label: "Log service cases",     description: "Create a case (but not edit it afterward — for sales who only log complaints)" },
   { key: "service_cases.write",  resource: "Service Cases", verb: "write",  label: "Edit service cases",   description: "Create and update ASSR cases" },
   { key: "service_cases.manage", resource: "Service Cases", verb: "manage", label: "Manage service cases", description: "Triage, assign, schedule logistics for ASSR cases" },
-  /* DECLARED 2026-08-13. `routes/assr.ts:2773` has gated POST /:id/approve on
-     this key all along, and it was absent from this array — so PERMISSION_KEYS
-     never contained it, it could not appear in the roles matrix, and
-     requirePermission admitted only holders of the literal string or `*`. In
-     practice: cost approval was accidentally Owner/IT-only, and no amount of
-     clicking in Team > Positions could change that.
-
-     Declaring it is a ZERO behaviour change today — everyone who could approve
-     still can — but the gate becomes grantable instead of silently absolute.
-     Its only other declaration was in the dead D1 tree
-     (db/migrations/014_qms_roles.sql:40). */
   { key: "service_cases.approve", resource: "Service Cases", verb: "manage", label: "Approve service cost", description: "Approve the quoted cost on an ASSR case (POST /api/assr/:id/approve)" },
   { key: "logs.read",     resource: "Activity Log", verb: "read", label: "View activity log", description: "See the system execution log" },
 
-  // Fleet Maintenance & Compliance (Phase 1) — the lorry master, compliance
-  // vault and Fleet Health dashboard (/api/fleet-maintenance). Read is the
-  // dashboard + reminders; write covers adding/editing vehicles and appending
-  // compliance-document renewals. Owner + IT Admin cover both via "*".
   { key: "fleet.read",  resource: "Fleet Maintenance", verb: "read",  label: "View Fleet Health",   description: "See the Fleet Health dashboard, lorry compliance vault and expiry reminders" },
   { key: "fleet.write", resource: "Fleet Maintenance", verb: "write", label: "Manage fleet vehicles", description: "Add and edit lorries, set out-of-service, and append compliance-document renewals" },
 
-  // Projects (exhibitions, solo events)
   { key: "projects.read",    resource: "Projects", verb: "read",   label: "View projects",     description: "See the Projects tab and open project detail pages" },
   { key: "projects.chat",    resource: "Projects", verb: "write",  label: "Post project chat", description: "Post messages and mark notifications read on projects you can see, without editing project config" },
   { key: "projects.checklist.tick", resource: "Projects", verb: "write", label: "Tick checklist items", description: "Flip the status of (non-gated) checklist items, without editing project config" },
@@ -71,14 +54,10 @@ export const PERMISSIONS: PermissionDef[] = [
   // full DIRECTOR tier. Read by pmsAccess.isFinanceViewer. Given to the BD role.
   { key: "projects.finance.view", resource: "Projects", verb: "read", label: "View project finances", description: "See project money figures (rental / sales / profit) and the Finances page without being a director" },
 
-  // Sales entries — rep-facing sales log that later pushes to AutoCount
   { key: "sales.read",   resource: "Sales Entries", verb: "read",   label: "View sales entries",   description: "See the Sales tab; scoped users see only their own entries" },
   { key: "sales.write",  resource: "Sales Entries", verb: "write",  label: "Edit sales entries",   description: "Create and edit own draft sales entries, submit for review" },
   { key: "sales.manage", resource: "Sales Entries", verb: "manage", label: "Manage sales entries", description: "Edit any entry, configure fields, void entries, push to AutoCount" },
 
-  // Supply Chain — ported 2990's furniture SCM (/api/scm). Single coarse
-  // gate: holding scm.access (or "*") unlocks every SCM module. Owner +
-  // IT Admin already cover it via "*"; this lets non-admin roles in too.
   { key: "scm.access", resource: "Supply Chain", verb: "read", label: "Access Supply Chain", description: "See and use the Supply Chain (furniture SCM) modules" },
   // Granular SCM write gates — replace the inherited 2990 staff_role checks
   // (which trivially pass in Houzs because the SCM bridge pins every caller
@@ -97,8 +76,6 @@ export const PERMISSIONS: PermissionDef[] = [
   // to one super_admin row), so gate on this admin-level key instead. Owner + IT
   // Admin cover it via "*"; grant the ROLE it belongs to under Team > Roles & Permissions.
   { key: "scm.so.remove_processing_date", resource: "Supply Chain", verb: "manage", label: "Remove SO Processing Date", description: "Clear an already-set Processing Date on a SCM Sales Order (admin-level; pulls the order back out of the Proceed lane)" },
-  // Renovation sales documents (Conts, 2026-10-09; scm/routes/renovation.ts). Reading them needs only
-  // Sales Orders view; these gate the writes.
   { key: "scm.renovation.quote",    resource: "Supply Chain", verb: "write",  label: "Edit renovation quotations",   description: "Create, revise, send and accept renovation quotations and package templates, convert an accepted quotation to the contract, edit the contract's print header, raise variation orders" },
   { key: "scm.renovation.vo.apply", resource: "Supply Chain", verb: "approve", label: "Approve variation orders",    description: "Approve a signed variation order: its lines change the renovation contract and flag the purchase-order lines it omits" },
   { key: "scm.renovation.bill",     resource: "Supply Chain", verb: "manage", label: "Bill renovation instalments",  description: "Issue the progress invoice (or credit note) for a renovation contract instalment, release and record payments on a renovation PO's payment schedule" },
@@ -178,12 +155,9 @@ export const PERMISSIONS: PermissionDef[] = [
   // Phase 3 (2026-08-28): money leaves only after a yes. Nobody holds this by
   // default except '*' — the owner grants it per position when he delegates.
   { key: "scm.payment_voucher.check", resource: "Supply Chain", verb: "manage", label: "Check payment voucher", description: "The first of the two yeses (owner 2026-09-02): check a prepared Payment Voucher — checking locks it and reserves it against Daily Bank's available money; a checker may also reject back to draft" },
-  // Conts (finance phase 1): the Ledger area. Every ledger route asks for it literally (conts/ledger-access.ts).
   { key: "scm.ledger.use", resource: "Supply Chain", verb: "manage", label: "Use the ledger", description: "Accounts, payment vouchers, receipts and bank reconciliation. Never implied by *." },
   { key: "scm.ledger.reports", resource: "Supply Chain", verb: "read", label: "Read the books", description: "Read the financial statements, ledgers and reconciliations without posting or approving anything." },
-  // Conts (finance phase 1.5; SOP 3.4): extra limit for a project, approved by someone other than who asked.
   { key: "scm.project_limit.approve", resource: "Supply Chain", verb: "manage", label: "Approve extra project limit", description: "Approve or reject a request for more limit (an amount, a higher percentage) or more budget on a project; never one's own request" },
-  // Conts (SOP 4.2.1, chew 2 Nov 2026): finance, and HOD when given it, set a new expected total cost on a renovation contract.
   { key: "scm.reno_estimate.change", resource: "Supply Chain", verb: "manage", label: "Change a renovation project's expected cost", description: "Set a new expected total cost on a renovation contract, or keep it, when a cost alert comes up; every decision is logged with its reason" },
   { key: "scm.payment_voucher.approve", resource: "Supply Chain", verb: "manage", label: "Approve payment voucher", description: "The second yes: approve a checked Payment Voucher — approval posts the GL entry in the same breath; an approver may also reject back to draft" },
 
@@ -219,11 +193,6 @@ export const PERMISSIONS: PermissionDef[] = [
   // Admin pass via "*"; grant warehouse leads via Team > Positions.
   { key: "scm.stock_take.supervise", resource: "Supply Chain", verb: "manage", label: "Supervise stock takes", description: "Post any stock take (not only ones assigned to you), post counts whose variance exceeds the threshold, and reveal system quantities on blind counts" },
 
-  // Currency master — the owner-maintained list of currencies + each one's
-  // rate_to_myr (multi-currency FX, migration 0082). Reading the list is open to
-  // any authed SCM caller (the GRN/PI/PV currency dropdowns need it); this flat
-  // key gates create/edit of a currency + its rate. Owner + IT Admin cover it via
-  // "*"; grant the finance / purchasing ROLE under Team > Roles & Permissions.
   { key: "scm.currency.manage",        resource: "Supply Chain", verb: "manage", label: "Manage currencies",        description: "Add or edit a currency in the master and set its exchange rate to MYR (used by GRN / PI / Payment Voucher foreign-currency posting)" },
 
   // HR / Commission (port of 2990 0171 + apps/api/src/routes/hr.ts). Computes
@@ -312,28 +281,15 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: "mail_center.read",   resource: "Mail Center", verb: "read",   label: "View Mail Center", description: "See the Mail Center inbox and work the mailboxes in your scope" },
   { key: "mail_center.manage", resource: "Mail Center", verb: "manage", label: "Manage Mail Center", description: "Create/assign email aliases, the shared-mailbox access matrix, and per-user visibility levels" },
 
-  // Announcements — office posts every logged-in user sees as a top-of-screen
-  // banner. announcements.read gates the list page + read-receipt visibility;
-  // announcements.write gates create / edit / hide / remind / delete. The
-  // banner GET + per-user ack POST live OUTSIDE the permission gate (every
-  // authed user can see + ack their own banner). Owner + IT Admin bypass via "*".
   { key: "announcements.read",  resource: "Announcements", verb: "read",  label: "View announcements",  description: "Open the Announcements list page and see read-receipts" },
   { key: "announcements.write", resource: "Announcements", verb: "write", label: "Manage announcements", description: "Post, edit, hide, remind, and delete announcements" },
-  // The approval desk (mig 20260906T1509): every notice — the MD's own
-  // included — is published by an approve click. Give this to the role that
-  // signs off; re-point it whenever the approver changes.
   { key: "announcements.approve", resource: "Announcements", verb: "approve", label: "Approve announcements", description: "Approve or reject submitted announcements before they go live; receives the approval-needed notice" },
 
-  // Memos — the department memo register (mig 20260909T0500). Any signed-in
-  // user registers for their own department; this key registers for any
-  // department and voids anyone's memo.
   { key: "memos.manage", resource: "Memos", verb: "manage", label: "Manage memos", description: "Register a memo for any department and void any memo (the register is otherwise own-department only)" },
 
-  // System
   { key: "udf.manage", resource: "Custom Fields", verb: "manage", label: "Manage custom fields", description: "Add or remove user-defined fields on tables" },
   { key: "settings.manage", resource: "Settings", verb: "manage", label: "Manage settings", description: "Edit connection and sync configuration" },
 
-  // Team & roles
   { key: "users.read",   resource: "Team",  verb: "read",   label: "View team",   description: "See team members and pending invitations" },
   { key: "users.manage", resource: "Team",  verb: "manage", label: "Manage team", description: "Invite, change role, disable, or remove users" },
   { key: "roles.read",   resource: "Roles", verb: "read",   label: "View roles",  description: "See the list of roles and their permissions" },
@@ -346,12 +302,6 @@ export function isValidPermission(key: string): boolean {
   return key === "*" || PERMISSION_KEYS.has(key);
 }
 
-/**
- * Decide if a granted permission set covers a required permission.
- * "*" wildcards grant everything. Accepts either a string array
- * (legacy / test fixtures) or a Set (the fast path used by every
- * authed request — populated by `services/auth.ts::hydrateAuthUser`).
- */
 /**
  * Owner approval matrix (2026-07-21): the checklist APPROVAL keys are granted
  * EXPLICITLY only — the `*` wildcard does NOT confer them. Admins / the
@@ -384,8 +334,6 @@ export function hasPermission(
   if (Array.isArray(granted)) {
     return granted.includes("*") || granted.includes(required);
   }
-  // Narrowed to ReadonlySet<string> in the else branch — assert to
-  // satisfy TS's union-narrowing limitation here.
   const set = granted as ReadonlySet<string>;
   return set.has("*") || set.has(required);
 }
@@ -420,20 +368,6 @@ export function parsePermissions(json: string | null | undefined): string[] {
   }
 }
 
-/**
- * The keys `parsePermissions` THREW AWAY — the other half of the same answer.
- *
- * A stored key that is not in `PERMISSIONS` is silently discarded at session
- * hydration: no log, no error, nothing in the UI. That silence is the whole
- * defect class. `service_cases.approve` gated `assr.ts` for weeks while missing
- * from the catalogue, so cost approval was accidentally Owner/IT-only and no
- * amount of clicking in Team > Positions could change it — the drop was the
- * only symptom, and it made no sound.
- *
- * `GET /api/roles` returns this beside `permissions`, so a role row carrying
- * keys this build does not understand SAYS SO instead of looking clean.
- * `backend/tests/permissionCatalogueDrift.test.ts` is the build-time half.
- */
 export function droppedPermissions(json: string | null | undefined): string[] {
   if (!json) return [];
   try {
@@ -445,50 +379,6 @@ export function droppedPermissions(json: string | null | undefined): string[] {
   }
 }
 
-/**
- * Every key granted by a role row in this repository that is NOT in
- * `PERMISSIONS`, with the reason it is absent. Twenty-two of them, audited
- * one by one on 2026-08-20.
- *
- * **This is a LEDGER, not an allow-list.** Nothing reads it to decide access —
- * a key listed here is still dropped, exactly as before. It exists so the drop
- * is a WRITTEN DECISION instead of silence, and so
- * `backend/tests/permissionCatalogueDrift.test.ts` can fail the build when a
- * key appears that nobody has classified.
- *
- * **Adding a key here is not the fix for a key that has a live gate.** If a
- * `requirePermission("x")` exists anywhere, `x` belongs in `PERMISSIONS` above
- * — that is what happened to `service_cases.approve` on 2026-08-13. This ledger
- * is only for keys that gate NOTHING.
- *
- * How each verdict was reached, and how to redo it for a new key:
- *
- *   grep -rF '"<key>"' backend/src frontend/src --include=*.ts --include=*.tsx
- *
- * All 17 `retired` keys below carry ZERO GATES — no `requirePermission`, no
- * `requireAnyPermission`, no `can()`, no `.includes()` check, and no frontend
- * use of any kind.
- *
- * **They are not entirely unread, and that matters.** Two scripts under
- * `backend/scripts/` parse a role's stored `permissions` array with their OWN
- * parser instead of `parsePermissions`, so they SEE what the running system
- * drops:
- *   - `backfill-role-page-access.mjs` (`parsePerms`, no isValidPermission
- *     filter) derived mig 073's `role_page_access` rows FROM these keys —
- *     `trips.manage` / `planner.run` gave a role FULL logistics,
- *     `sales_orders.write` FULL orders, `delivery_orders.write` FULL delivery
- *     orders. It is one-shot and has already run, so that grant is now a stored
- *     `role_page_access` row standing on a key nothing else honours.
- *   - `census-service-case-visibility.mjs` deliberately keeps every stored
- *     string, so its model of a user's permissions is WIDER than the running
- *     system's.
- * Neither is a runtime gate. Both are reasons not to assume "dropped" means
- * "never had an effect". The modules they were
- * written for are gone: there is no `/api/trips`, no `/api/planner` and no
- * top-level `/api/reports` mount in `src/index.ts`, and the customer/supplier
- * portals that DO exist are gated by CAPABILITY TOKENS
- * (`middleware/supplierTrack.ts`), never by a session permission.
- */
 export type UndeclaredRoleKey = {
   /**
    * `legacy-closed` — a REAL gate exists, and the key is left ungrantable ON
@@ -513,11 +403,6 @@ export const UNDECLARED_ROLE_KEYS: Readonly<Record<string, UndeclaredRoleKey>> =
   "balance.read":         { status: "legacy-closed", why: "gates GET /api/udf/balance (udf.ts:30); closed on purpose" },
   "overdue.read":         { status: "legacy-closed", why: "gates GET /api/udf/overdue (udf.ts:31); closed on purpose" },
 
-  // ── Retired Fleet / Trips module (mig 009, schema.sql Dispatcher+Driver+
-  // Helper). `public.trips` was DROPped by mig 0055; nothing mounts /api/trips
-  // or /api/planner. The Fleet keys that ARE live are `fleet.read` /
-  // `fleet.write`, which gate `scm/routes/fleet-maintenance.ts` — a different,
-  // later module. `routes/fleet.ts` has one gate and it is `users.read`.
   "trips.read.own":  { status: "retired", why: "retired Trips module; no /api/trips mount, public.trips dropped by mig 0055" },
   "trips.read.all":  { status: "retired", why: "retired Trips module; the only mention left is a comment at routes/inbox.ts:253" },
   "trips.write":     { status: "retired", why: "retired Trips module; mig 009 Dispatcher + Driver, mig 014 Logistic Admin" },
@@ -535,10 +420,6 @@ export const UNDECLARED_ROLE_KEYS: Readonly<Record<string, UndeclaredRoleKey>> =
   "sales_orders.write":    { status: "retired", why: "mig 009 Dispatcher; no writer — and its .read twin is legacy-closed, so declaring this would open write above read" },
   "delivery_orders.write": { status: "retired", why: "mig 009 Dispatcher; no writer — same read/write inversion as above" },
 
-  // ── Mig 014's Customer / Supplier portal roles. Superseded by CAPABILITY
-  // TOKENS: /api/portal and /api/supplier-portal resolve a bearer token to
-  // exactly one case (middleware/supplierTrack.ts), and no handler there
-  // consults a session permission at all.
   "portal.customer":               { status: "retired", why: "mig 014 Customer role; /api/portal is capability-token gated, not permission gated" },
   "portal.supplier":               { status: "retired", why: "mig 014 Supplier role; /api/supplier-portal is capability-token gated" },
   "service_cases.read.own":        { status: "retired", why: "mig 014 Customer role; superseded by the portal token" },

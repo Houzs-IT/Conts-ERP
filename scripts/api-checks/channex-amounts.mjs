@@ -1,5 +1,3 @@
-// Booking value and fee from a Channex revision (functions/_lib/channexAmounts.ts). Pure: needs no server.
-// Run: node scripts/api-checks/channex-amounts.mjs
 import { bookingAmounts } from '../../functions/_lib/channexAmounts.ts';
 let fails = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fails++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ` :: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`}`); };

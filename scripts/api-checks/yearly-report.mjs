@@ -1,6 +1,3 @@
-// The yearly unit report (PLAN-yearly-report.md): the statement engine's figures per unit and month, plus what The Conts
-// paid cleaners. Needs a fresh local database (see harness.mjs) and DB_URL pointing at it, e.g.
-//   DB_URL=postgres://postgres@127.0.0.1:55441/postgres API_BASE=http://localhost:8891 node scripts/api-checks/yearly-report.mjs
 import postgres from 'postgres';
 import { randomUUID } from 'node:crypto';
 import { call, check, done } from './harness.mjs';
@@ -16,8 +13,6 @@ const db = async (text, ...values) => {
 const year = String(new Date(Date.now() + 8 * 3600e3).getUTCFullYear());
 const month = `${year}-01`, next = `${year}-02`;
 
-// A long-term unit let to tenants: its revenue is the rent the books received (chew, 22 Dec 2026: "A 实际收到的钱"),
-// read through pos.ledger_unit_rent (0525) on Monthly and on Yearly alike. Its own owner, unit and ledger entries.
 const LT = { owner: 'yr-lt-owner', prop: 'yr-lt-prop', unit: 'yr-lt-unit', contract: 'yr-lt-contract' };
 const CO = 1, RENT = '550-0060', BANK = '310-0010';
 const clearLt = async () => {
@@ -52,7 +47,7 @@ const clean = (id, cleaner, pay) => db(`INSERT INTO tasks (id, unit_id, kind, st
   VALUES ($1, $2, 'turnover', 'resolved', 'Yearly check', $3, $3, $4, $5, 0, now(), now())`, id, unit.id, `${month}-13T12:00:00+08:00`, cleaner, pay);
 await clean('yr-a', 'yr-cleaner', 6_000);
 await clean('yr-b', 'yr-cleaner', 4_000);
-await clean('yr-nobody', null, 9_999);   // no cleaner did it: the pay screen skips it, so does the report
+await clean('yr-nobody', null, 9_999);
 
 let r = await call('GET', `/api/finance/yearly-report?year=${year}`, undefined, 'housekeeper');
 check('only finance and management may see it', r.status === 403, r.status);
@@ -77,9 +72,6 @@ if (row) {
   check('cleaner cost across the grid ties to the cleaner pay screen', total === unitPay, `${total} vs ${unitPay}`);
 }
 
-// The long-term unit: RM 2,500.00 a month to its owner, no stays. The books' Long Term Income for it in the month: two
-// receipts count (RM 1,200.00 on the 5th, RM 300.50 on the 20th); a draft does not, nor a receipt that was reversed with
-// its reversal, nor rent booked to another department. Next month has its own receipt.
 const now = new Date().toISOString();
 await db(`INSERT INTO owners (id, display_name, email, created_at, updated_at) VALUES ($1, 'Tenant Let Owner', 'tenant-let-owner@example.invalid', $2, $2)`, LT.owner, now);
 await db(`INSERT INTO properties (id, name, address_line, city, state, created_at, updated_at) VALUES ($1, 'Tenant Court', 'Check', 'Check', 'Check', $2, $2)`, LT.prop, now);

@@ -2,13 +2,6 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { DataTableConditionSection } from "./DataTableConditionSection";
 
-/* The 236px-wide filter popover used to lay From and To side by side, which
-   pushed the To field (and its calendar button) off the right edge where
-   overflow-hidden clipped it — the end date could not be entered at all
-   (owner 2026-11-05: "to 后面的日期选不到"). The fields now stack vertically.
-   jsdom has no layout, so the clip itself is verified in-browser; this pins the
-   behavioural half: a date range must be buildable from BOTH fields, so the To
-   field stays present and wired. */
 describe("DataTableConditionSection — date range", () => {
   it("emits a dateRange built from BOTH the From and the To field", () => {
     const onChange = vi.fn();
@@ -32,7 +25,6 @@ describe("DataTableConditionSection — date range", () => {
   });
 });
 
-/* finance, 8 Dec 2026: a date range once applied had no way off but Reset, which clears every column. */
 describe("DataTableConditionSection — Clear", () => {
   it("takes an applied date range off, and is not there while none is applied", () => {
     const onChange = vi.fn();

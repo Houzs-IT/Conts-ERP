@@ -1,9 +1,3 @@
-// ----------------------------------------------------------------------------
-// unmatched-payments-pdf — one list of Unmatched payments on paper (ported from
-// Houzs): landscape A4 on the shared letterhead, under the list's title, the
-// dates and the filter it was cut to, the amount totalled in RM.
-// ----------------------------------------------------------------------------
-
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
@@ -13,11 +7,9 @@ import { fmtSenPlain, todayMY } from '../../shared/format';
 
 export type UnmatchedPdfTable = {
   title: string;
-  /** The dates and the filter, in words. */
   subtitle: string;
   head: string[];
   body: string[][];
-  /** Which column holds the amount, right-aligned and totalled. */
   amountColumn: number;
   totalSen: number;
   fileName: string;

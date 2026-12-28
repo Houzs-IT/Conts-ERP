@@ -1,13 +1,7 @@
-/**
- * howto/screensFull.ts: the busiest screens documented button by button (detail "full"), read from their page code
- * (the files named beside each entry) and the handlers' permission checks. Every other router page gets a "basic"
- * entry from screensBasic.ts. Permissions use the guides' form (howto/types.ts HowToPermission).
- */
 import type { ScreenEntry } from './screenTypes';
 
 export const FULL_SCREENS: ScreenEntry[] = [
   {
-    // src/pages/BookingsPage.tsx, src/components/booking/BookingDrawer.tsx
     path: '/reservations/bookings', title: 'Reservations', company: 'conts', detail: 'full',
     purpose: 'Every reservation with its money: to-do tiles (arriving, departing, unpaid...), views, search, totals (guest total, service fee, host payout), and the reservation drawer to take payments, issue receipts, change dates or cancel.',
     sidebar: 'RESERVATIONS > Reservations',
@@ -28,7 +22,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // src/pages/CalendarPage.tsx, src/components/calendar/CalendarModals.tsx
     path: '/reservations/calendar', title: 'Calendar', company: 'conts', detail: 'full',
     purpose: 'Every unit by night: reservations, owner stays and blocks; drag over nights to book, block or change the price.',
     sidebar: 'RESERVATIONS > Calendar',
@@ -41,7 +34,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // src/pages/OperationsTodayPage.tsx
     path: '/operations/today', title: 'Today', company: 'conts', detail: 'full',
     purpose: "Today's (or tomorrow's) check-ins and checkouts with their units, cleaning progress, maintenance due and units free tonight.",
     sidebar: 'OPERATIONS > Today',
@@ -56,7 +48,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // src/pages/CleaningPage.tsx
     path: '/operations/cleaning', title: 'Cleaning', company: 'conts', detail: 'full',
     purpose: 'Cleaning jobs by day on the Board (assign cleaners, mark done), their History, cleaners\' pay, prices and outside billing.',
     sidebar: 'OPERATIONS > Cleaning',
@@ -72,7 +63,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // src/pages/MaintenancePage.tsx, src/components/ops/OpsUi.tsx
     path: '/operations/maintenance', title: 'Maintenance', company: 'conts', detail: 'full',
     purpose: 'Maintenance jobs from report to done: quote, owner approval, technician, repair window, final cost; approval rules and profit by job.',
     sidebar: 'OPERATIONS > Maintenance',
@@ -91,7 +81,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // src/pages/OwnersPage.tsx
     path: '/owners', title: 'Owners', company: 'conts', detail: 'full',
     purpose: 'Every owner with their units, fee model and what is owed to them; open one for their details, contract, statements and payouts.',
     sidebar: 'UNITS > Owners',
@@ -104,7 +93,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // src/pages/StatementsPage.tsx
     path: '/owners/statements', title: 'Owner statements', company: 'conts', detail: 'full',
     purpose: "Each owner's monthly statement (Draft, Final, Sent): gross income, To Operator, deductions and Net Payout to Owner; generate a month.",
     sidebar: 'UNITS > Owners > Owner statements',
@@ -117,7 +105,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // src/pages/PayoutsPage.tsx
     path: '/owners/payouts', title: 'Owner payouts', company: 'conts', detail: 'full',
     purpose: 'Payouts created when statements are sent: start a payout run, download the bank transfer file, mark paid or failed.',
     sidebar: 'UNITS > Owners > Owner payouts',
@@ -131,7 +118,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // src/pages/UnitsPage.tsx, src/pages/units/AddUnitPage.tsx
     path: '/properties/units', title: 'Units', company: 'conts', detail: 'full',
     purpose: 'Every unit by building with its owner, contract and status; open one for its tabs (details, contract, financials, reservations, cleaning, letting).',
     sidebar: 'UNITS > Units',
@@ -140,7 +126,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     actions: [{ label: 'Add unit', kind: 'button', does: 'Opens Add unit (Listing, Type and size, Contract).', permission: 'POST /api/units' }],
   },
   {
-    // src/pages/LettingsPage.tsx
     path: '/properties/agent-to-let', title: 'Agent to let', company: 'conts', detail: 'full',
     purpose: "Units The Conts lets long-term for their owners: tenant, agreement dates, rent, agent fee, reminders before they end.",
     sidebar: 'UNITS > Units > Agent to let',
@@ -149,7 +134,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     actions: [{ label: 'Record a unit to let', kind: 'button', does: 'Records a letting (unit, status, tenant, dates, rent, agent fee).', permission: 'POST /api/lettings' }],
   },
   {
-    // src/pages/ExpensesPage.tsx
     path: '/finance/payables', title: 'Accounts payable', company: 'conts', detail: 'full',
     purpose: "The units' bills and expenses for the month (utilities, repairs, other costs), who pays them, and the report.",
     sidebar: 'FINANCE > Rental bills > Accounts payable',
@@ -163,7 +147,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // src/pages/PricingPage.tsx, src/pages/pricing/*
     path: '/performance/pricing', title: 'Pricing', company: 'conts', detail: 'full',
     purpose: 'Nightly, weekend and holiday prices per unit and channel; batch edits; the public holiday list.',
     sidebar: 'GROWTH > Pricing',
@@ -176,7 +159,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // src/pages/ReviewsPage.tsx, src/pages/reviews/GuestReviews.tsx
     path: '/performance/reviews', title: 'Reviews', company: 'conts', detail: 'full',
     purpose: 'Guest reviews by unit and cleaner, bad reviews, and The Conts\' own reviews of Airbnb guests (with templates and auto rules).',
     sidebar: 'GROWTH > Reviews',
@@ -191,7 +173,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // src/pages/MyClaimsPage.tsx
     path: '/my-claims', title: 'My claims', company: 'both', detail: 'full',
     purpose: 'Hand in a receipt to claim money back or ask finance to pay a supplier; follow your claims; petty cash you keep.',
     sidebar: 'HOME > My claims',
@@ -204,7 +185,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // engine/frontend/src/pages/MailCenter/{Inbox,Thread}.tsx
     path: '/mail', title: 'Mail center', company: 'both', detail: 'full',
     purpose: "The company's shared mailboxes: read, reply, forward, archive; compose new emails.",
     sidebar: 'MAIL > Mail center',
@@ -217,7 +197,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // engine/frontend/src/pages/renovation-beta/RenovationBetaHome.tsx
     path: '/projects/list', title: 'Projects', company: 'dream_crafter', detail: 'full',
     purpose: 'All renovation projects with their stage, brand, sales order and payments; open one for its workspace (Overview, Drawings, VO, SO, Site & photos, Defects, Timeline).',
     sidebar: 'PROJECTS > Projects',
@@ -230,7 +209,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // engine/frontend/src/pages/renovation/QuotationsList.tsx, scm-v2/renovationQuotationChrome.tsx
     path: '/sales/quotations', title: 'Quotations', company: 'dream_crafter', detail: 'full',
     purpose: 'Renovation quotations and their revisions: draft, sent, accepted, converted to the sales order.',
     sidebar: 'SUPPLY CHAIN > Sales order > Quotations',
@@ -246,7 +224,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // engine/frontend/src/pages/scm-v2/SalesOrderDetail.tsx + renovation/RenovationSalesOrder.tsx
     path: '/sales/orders', title: 'Sales orders', company: 'dream_crafter', detail: 'full',
     purpose: 'Sales orders, including renovation contracts with their progress billing, variation orders and payments.',
     sidebar: 'SUPPLY CHAIN > Sales order > Sales orders',
@@ -260,7 +237,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // engine/frontend/src/pages/scm-v2/Suppliers.tsx
     path: '/procurement/suppliers', title: 'Suppliers', company: 'dream_crafter', detail: 'full',
     purpose: 'Suppliers and contractors with their contacts, tax numbers and bound items.',
     sidebar: 'SUPPLY CHAIN > Procurement > Suppliers',
@@ -269,7 +245,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     actions: [{ label: 'New Supplier', kind: 'button', does: 'Opens the New supplier panel.', permission: 'area:scProcurement:edit' }],
   },
   {
-    // engine/frontend/src/pages/scm-v2/PurchaseOrdersListV2.tsx
     path: '/procurement/purchase-orders', title: 'Purchase orders', company: 'dream_crafter', detail: 'full',
     purpose: 'Purchase orders to suppliers and contractors, their delivery and receipt status.',
     sidebar: 'SUPPLY CHAIN > Procurement > Purchase orders',
@@ -278,7 +253,6 @@ export const FULL_SCREENS: ScreenEntry[] = [
     actions: [{ label: 'New Purchase Order', kind: 'button', does: 'Opens New purchase order.', permission: 'area:scProcurement:edit' }],
   },
   {
-    // engine/frontend/src/conts/Commission.tsx
     path: '/supply/my-commission', title: 'My commission', company: 'dream_crafter', detail: 'full', // vocab-ok: renovation sales commission, not the channel fee
     purpose: "A salesperson's commission on their renovation contracts: can claim now, earned, paid, and how each order adds up.", // vocab-ok: renovation sales commission, not the channel fee
     sidebar: 'HOME > My commission', // vocab-ok: renovation sales commission, not the channel fee

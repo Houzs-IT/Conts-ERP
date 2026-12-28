@@ -33,8 +33,6 @@ import { DateField, isCoarsePointer } from './DateField';
 
 type Pointer = 'coarse' | 'fine';
 
-/** jsdom ships no matchMedia at all, so the component reads a FINE pointer by
- *  default and every other test in the suite keeps the desktop behaviour. */
 function setPointer(kind: Pointer) {
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
@@ -52,8 +50,6 @@ function setPointer(kind: Pointer) {
   });
 }
 
-/** jsdom implements no showPicker either; the component falls back to
- *  focus()+click() when it is absent, which is not what we are asserting. */
 function stubShowPicker() {
   const spy = vi.fn();
   (HTMLInputElement.prototype as unknown as { showPicker: () => void }).showPicker = spy;
@@ -65,8 +61,6 @@ afterEach(() => {
   delete (HTMLInputElement.prototype as unknown as { showPicker?: unknown }).showPicker;
 });
 
-/** The native date input, which is never labelled (it is aria-hidden — the
- *  visible masked text box is what a screen reader reads). */
 function nativeDateInput(container: HTMLElement): HTMLInputElement {
   const el = container.querySelector('input[type="date"]');
   if (!el) throw new Error('no native date input rendered');
@@ -79,9 +73,6 @@ describe('reaching the picker by finger', () => {
     const { container } = render(<DateField value="" onChange={() => {}} aria-label="Delivery date" />);
     const native = nativeDateInput(container);
 
-    // The tap target is a genuine <input type="date">, marked as such in the
-    // DOM, and it is NOT the 20px pointer-events:none strip #3300 aimed
-    // showPicker() at.
     expect(native.dataset.touchTarget).toBe('true');
     expect(native.disabled).toBe(false);
     expect(native.className).toContain('nativeIconTarget');
@@ -89,10 +80,6 @@ describe('reaching the picker by finger', () => {
   });
 
   test('and leaves the text box on a coarse pointer — hand-typing survives', () => {
-    // The regression #3311 shipped: `.nativeOverlay` was `inset: 0`, so the
-    // date input covered the text box and a phone could not type at all. The
-    // class that replaces it is confined to the icon by width/height, which is
-    // why the name is the assertion here — jsdom computes no layout.
     setPointer('coarse');
     const onChange = vi.fn();
     const { container } = render(
@@ -105,7 +92,6 @@ describe('reaching the picker by finger', () => {
     expect(box.disabled).toBe(false);
     expect(box.getAttribute('readonly')).toBeNull();
 
-    // And it accepts a date typed into it, on a phone, per keystroke.
     fireEvent.focus(box);
     for (const chunk of ['7', '7/', '7/9', '7/9/', '7/9/2', '7/9/20', '7/9/202', '7/9/2026']) {
       fireEvent.change(box, { target: { value: chunk } });
@@ -132,10 +118,6 @@ describe('reaching the picker by finger', () => {
   });
 
   test('a tap on the field runs NO script — showPicker is never called on touch', () => {
-    // This is the regression #3300 shipped. Every touch route to the picker
-    // now goes through the overlay above, so a coarse-pointer render must not
-    // reach showPicker() from any handler: on iOS it is either absent or
-    // throws, and either way nothing opens.
     setPointer('coarse');
     const showPicker = stubShowPicker();
     render(<DateField value="" onChange={() => {}} aria-label="Delivery date" />);
@@ -174,8 +156,6 @@ describe('reaching the picker by finger', () => {
     const { container } = render(
       <DateField value="" onChange={() => {}} disabled aria-label="Locked date" />,
     );
-    // The overlay is still the tap target, but a disabled native input takes
-    // no interaction from the OS either.
     expect(nativeDateInput(container).disabled).toBe(true);
     fireEvent.click(screen.getByLabelText('Open calendar'));
     expect(showPicker).not.toHaveBeenCalled();

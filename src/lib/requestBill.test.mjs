@@ -1,5 +1,3 @@
-// node --test src/lib/requestBill.test.mjs (npm test). A Direct pay request's bill fills only what is still empty
-// (TODO item 19, Houzs payment-request-bill.ts): nothing typed or picked is overwritten.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { requestBillFill } from './requestBill.ts';

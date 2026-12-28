@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-// The project's Type (Conts, finance phase 1.5; chew, 24 Oct 2026): renovation (301) or inhouse renovation (302), blank
-// following the quotation's brand. Chosen in place before there is a contract; read-only after.
 const setFinanceKind = vi.fn(async () => ({ ok: true as const }));
 vi.mock("./simpleApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./simpleApi")>()),

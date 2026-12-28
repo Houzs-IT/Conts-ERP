@@ -1,6 +1,3 @@
-/* Draft delivery on the phone (owner, 7 Nov 2026): draft DOs as small job cards for production workers, by day. Tap one for
-   the job; photos and who received it, then Mark complete confirms the DO. Boards PhoneDeliveries and PhoneDeliveryJob. */
-
 import { useState, type ReactElement, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";

@@ -4,13 +4,6 @@ import { fakeSb } from './fake-postgrest';
 import { persistLineKeys, type LineKeyTarget } from './autocount-line-keys';
 import { parseCreatedLines } from '../../services/autocount-created-lines';
 
-/* docs/bugs/0898. A conversion's created lines now carry the source line
- * AutoCount's DocTransfer names, and the drain pairs our rows by THAT link.
- * The case that motivated it is HC-DO-2609-096 as the book holds it: one sofa
- * line (930287, from SO line 758395) and a pillow (930289, from 758396), while
- * the ERP holds the sofa as two pieces and spells the codes its own way — the
- * count and the codes both disagree, and the pairing is still exact. */
-
 const target = (over: Partial<LineKeyTarget> = {}): LineKeyTarget => ({
   table: 'delivery_order_items' as LineKeyTarget['table'],
   ids: ['piece-1', 'piece-2', 'pillow'],
@@ -79,8 +72,6 @@ describe('a conversion the book linked is paired by the link', () => {
     expect(reason).toContain('ambiguous_in_book');
   });
 
-  /* A host built before the link was added reports no FromDocDtlKey, and one
-     unlinked line is enough: the old checks decide, exactly as before. */
   test('without the link on every line, the count and code checks still run', async () => {
     const sb = doSeed();
     const reason = await persistLineKeys(sb, { op: 'so_to_do', doc_no: 'HC-DO-2609-096' }, target(), [

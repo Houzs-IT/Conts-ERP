@@ -8,12 +8,10 @@ import {
   scopeToCompany,
   type CompanyScopeCtx,
 } from "../scm/lib/companyScope";
-// The ONE definition of ASSR's company scope — see the note above its use below.
 import { assrCompanySql } from "./assr";
 import { SO_REF_MATCH_CAP, inArm, poIdsForSoDocNos, soDocNosByRef } from "../scm/lib/so-ref-search";
 import { initialsLikes } from "../services/projects";
 
-/** Each word on its own, in any field, as the project list searches ("mle sccc"). */
 function projectWordSearch(q: string): { sql: string; binds: string[] } {
   const binds: string[] = [];
   const arm = (like: string, cols: string[]) => cols.map((col) => { binds.push(like); return `${col} LIKE ?${binds.length}`; });
@@ -88,11 +86,6 @@ type HitType =
   | "sales_invoice"
   | "purchase_invoice";
 
-/**
- * What the search could not read. Empty on a healthy search; a source lands
- * here when PostgREST rejected or the promise rejected outright. The client
- * uses it to distinguish "nothing matched" from "we could not look".
- */
 export interface GlobalSearchResult {
   hits: Hit[];
   degraded: HitType[];
@@ -100,22 +93,17 @@ export interface GlobalSearchResult {
 
 interface Hit {
   type: HitType;
-  id: string | number;       // primary key for deep-link
-  title: string;             // headline
-  subtitle?: string | null;  // contextual line
-  date?: string | null;      // optional anchor date (DD/MM/YYYY on the client)
-  link: string;              // SPA destination (with focus= when relevant)
+  id: string | number;
+  title: string;
+  subtitle?: string | null;
+  date?: string | null;
+  link: string;
 }
 
 export function searchPattern(raw: string, postgrest = false): string | null {
-  // `%` and `_` are SQL LIKE wildcards; PostgREST also accepts `*` as an
-  // alias for `%`. Neutralise all three before either query grammar sees them.
   const grammarSafe = postgrest ? escapeForOr(raw) : raw;
   const term = grammarSafe.replace(/[%_*]/g, "").trim();
   if (!term) return null;
-  // A one-character contains scan cannot use pg_trgm at ERP scale. Make the
-  // first key a real whole-database prefix search; from the second key onward
-  // the existing trigram-backed contains search takes over.
   return [...term].length === 1 ? `${term}%` : `%${term}%`;
 }
 
@@ -172,9 +160,6 @@ export async function runGlobalSearch(
   const projectCoSql = activeCompanySql(c);
   const assrCoSql = assrCompanySql(c);
 
-  // ── Public-schema sources (env.DB) ─────────────────────────
-  // Fire all source queries in parallel — they share a Postgres client
-  // anyway, so this just avoids serial round-trip latency.
   const projectWords = projectWordSearch(raw);
   const [projectRows, assrRows, userRows] = await Promise.all([
     env.DB.prepare(
@@ -213,8 +198,6 @@ export async function runGlobalSearch(
         complained_date: string | null;
       }>(),
 
-    // role_id joins to roles table for the human-readable name; left
-    // join is fine because the user list is short.
     env.DB.prepare(
       `SELECT u.id, u.name, u.email, u.user_type, r.name AS role_name
          FROM users u
@@ -234,7 +217,6 @@ export async function runGlobalSearch(
       }>(),
   ]);
 
-  // Projects — start_date anchors the hit's date and drives the calendar jump.
   for (const r of projectRows.results ?? []) {
     const code = pick(r, "code");
     const name = pick(r, "name");
@@ -271,18 +253,12 @@ export async function runGlobalSearch(
     });
   }
 
-  // ── SCM sources (Supabase, scm schema) ─────────────────────
-  // Guarded: any failure here degrades to the public hits above, and names the
-  // source it could not read in `degraded`.
   const projectIds = await projectIdsByName(env, raw, projectCoSql);
   await appendScmHits(c, env, raw, hits, degraded, projectIds);
 
   return { hits, degraded };
 }
 
-/* Projects whose name or code holds every word typed, so an SO (and its DO / SI / PO) is found by its project's name.
-   Projects live in the public schema and SOs behind PostgREST, so the ids are resolved here and passed on as an `in`
-   arm. One-character terms are prefix searches and skip it; a failed lookup only drops this arm. */
 async function projectIdsByName(env: Env, raw: string, projectCoSql: string): Promise<string[]> {
   const words = raw.trim().split(/\s+/).filter(Boolean);
   if (raw.trim().length < 2 || words.length === 0) return [];
@@ -316,26 +292,6 @@ app.get("/", async (c) => {
   return c.json({ q: raw, hits, degraded });
 });
 
-/**
- * Append the scm-schema hits: Sales Order, Product, and the five
- * procurement/fulfilment DOCUMENTS a real ERP expects Cmd+K to reach directly —
- * Purchase Order, GRN, Delivery Order, Sales Invoice, Purchase Invoice.
- *
- * Never throws — a missing Supabase config or a PostgREST error just yields zero
- * SCM hits so the public-schema search still returns. A source that FAILED is
- * pushed onto `degraded` so the caller can say so; a source that merely matched
- * nothing is not. An unconfigured Supabase (tests / local) is not degradation —
- * that deployment has no SCM half to read. Each `.or(...)` free-text is passed
- * through escapeForOr() (via searchPattern) so a term with PostgREST grammar
- * chars (`,(){}`) can't corrupt the filter.
- *
- * Every doc source matches ONLY its base-table text columns — supplier name and
- * the PO/GRN source refs are embedded FK resources (not base columns) and so are
- * ilike-safe to SELECT for display but not to filter, exactly as each list route
- * documents. All five are per-company documents, scoped through the SAME
- * scopeToCompany helper as Sales Orders / Products, and deep-link to their detail
- * route by primary-key id (the routes are /scm/<doc>/:id).
- */
 async function appendScmHits(
   c: CompanyScopeCtx,
   env: Env,
@@ -352,16 +308,11 @@ async function appendScmHits(
   try {
     sb = getSupabaseService(env);
   } catch (e) {
-    // Configured but unbuildable: every SCM source is unreadable, not empty.
     console.warn("[search] SCM client unavailable:", (e as Error)?.message ?? e);
     degraded.push(...SCM_SOURCE_TYPES);
     return;
   }
 
-  // Documents are found by their SO's reference too: the DO / SI copy of it is
-  // often empty and a PO has none (lib/so-ref-search.ts). A failed lookup only
-  // drops that extra arm; the direct matches still run. One-character terms
-  // are prefix searches and skip it.
   let soRefDocNos: string[] = [];
   let soRefPoIds: string[] = [];
   if (wildcard.startsWith("%")) {
@@ -395,10 +346,6 @@ async function appendScmHits(
     .eq("status", "ACTIVE")
     .or(`code.ilike.${wildcard},name.ilike.${wildcard},description.ilike.${wildcard}`);
 
-  // ── Procurement / fulfilment documents ──────────────────────
-  // Each matches the SAME base-table text columns its own list route searches
-  // (supplier name / PO / GRN refs are embedded FK resources — SELECTed for
-  // display, not filtered). supplier(name) rides the SELECT for the subtitle.
   const poQuery = sb
     .from("purchase_orders")
     .select("id, po_number, po_date, notes, supplier:suppliers(name)")
@@ -470,9 +417,6 @@ async function appendScmHits(
         [str(r.debtor_name), str(r.branding), str(r.ref)].filter(Boolean).join(" · ") ||
         str(r.phone),
       date: str(r.so_date),
-      // Deep-link the SPA straight to the SO detail route
-      // (/scm/sales-orders/:docNo); the mobile palette maps the same doc_no
-      // onto its own so-detail screen.
       link: `/scm/sales-orders/${encodeURIComponent(docNo)}`,
     });
   }
@@ -490,7 +434,6 @@ async function appendScmHits(
     });
   }
 
-  // Purchase Orders — supplier(name) embed drives the subtitle.
   for (const r of sourceRows(poRes, "purchase_order", degraded)) {
     const id = str(r.id);
     const docNo = str(r.po_number);
@@ -505,7 +448,6 @@ async function appendScmHits(
     });
   }
 
-  // GRNs — supplier + source PO number make the subtitle.
   for (const r of sourceRows(grnRes, "grn", degraded)) {
     const id = str(r.id);
     const docNo = str(r.grn_number);
@@ -524,7 +466,6 @@ async function appendScmHits(
     });
   }
 
-  // Delivery Orders — customer + source SO ref.
   for (const r of sourceRows(doRes, "delivery_order", degraded)) {
     const id = str(r.id);
     const docNo = str(r.do_number);
@@ -541,7 +482,6 @@ async function appendScmHits(
     });
   }
 
-  // Sales Invoices — customer + source SO ref.
   for (const r of sourceRows(siRes, "sales_invoice", degraded)) {
     const id = str(r.id);
     const docNo = str(r.invoice_number);
@@ -558,7 +498,6 @@ async function appendScmHits(
     });
   }
 
-  // Purchase Invoices — supplier + the supplier's own invoice ref.
   for (const r of sourceRows(piRes, "purchase_invoice", degraded)) {
     const id = str(r.id);
     const docNo = str(r.invoice_number);
@@ -592,8 +531,6 @@ async function soDocNosByProject(
   return projectOrders.map((order) => order.doc_no).filter((docNo): docNo is string => Boolean(docNo));
 }
 
-// Every SCM source, in the order appendScmHits queries them. Used to mark the
-// whole SCM half degraded when the client itself cannot be built.
 const SCM_SOURCE_TYPES = [
   "sales_order",
   "product",
@@ -604,14 +541,6 @@ const SCM_SOURCE_TYPES = [
   "purchase_invoice",
 ] as const satisfies readonly HitType[];
 
-/**
- * Rows from one settled source, or [] with the source recorded as degraded.
- *
- * This exists because the previous shape — `if (res.status === "fulfilled" &&
- * !res.value.error)` repeated per source — made "this source errored" and "this
- * source matched nothing" the same observable outcome. Routing both through one
- * function makes the failure branch impossible to forget when a source is added.
- */
 function sourceRows(
   res: PromiseSettledResult<{ data: unknown; error: unknown }>,
   type: HitType,
@@ -630,8 +559,6 @@ function sourceRows(
   return (res.value.data ?? []) as Array<Record<string, unknown>>;
 }
 
-// A to-one FK embed arrives as an object OR (Supabase typegen) a single-element
-// array; pull one string field out of whichever shape, null-safe throughout.
 function embedField(v: unknown, field: string): string | null {
   if (v == null) return null;
   const row = Array.isArray(v) ? v[0] : v;
@@ -639,12 +566,6 @@ function embedField(v: unknown, field: string): string | null {
   return str((row as Record<string, unknown>)[field]);
 }
 
-// Dual-read camelCase ?? snake_case. NOTE: this repo's postgres.js client sets
-// NO column transform (db/pg.ts says so explicitly, and deliberately — Houzs
-// reads snake_case everywhere, unlike Hookka whose adapter camelCases every
-// column and who pay for it with a recurring bug class). So the camelCase arm
-// never fires today; it is harmless belt-and-braces, not a requirement. Do not
-// copy this pattern outward believing snake_case reads are unsafe here.
 function pick<T extends Record<string, unknown>>(row: T, snake: string): string | null {
   const camel = snake.replace(/_([a-z])/g, (_, ch) => ch.toUpperCase());
   const v = (row as Record<string, unknown>)[camel] ?? (row as Record<string, unknown>)[snake];

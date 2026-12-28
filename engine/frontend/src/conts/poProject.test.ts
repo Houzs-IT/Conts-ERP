@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { lineProjectOf, projectFromLines, projectShares, projectsOfReceipt, withPoProject } from "./poProject";
 
-// The project a New PO takes from its lines (chew, 16 Dec 2026). Pinned: the form says what the server will save
-// (backend scm/routes/mfg-purchase-orders.ts), so nobody chooses a project that the lines then overrule.
 const blossom = { id: 7, label: "BLOSSOM A-12-3 · RN-2612-007" };
 const cedar = { id: 8, label: "CEDAR B-8-2 · RN-2612-008" };
 

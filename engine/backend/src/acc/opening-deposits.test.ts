@@ -1,6 +1,3 @@
-/* Opening deposits by project or unit (chew 2 Nov 2026; plan 2026-11-02-renovation-close-out Task 2). Pinned: the
-   journal tags each row on its account and takes the same total off the account untagged, so no account's total
-   moves; only 330 deposit accounts; never more than the account's opening balance; one at a time, reversible. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { importOpeningJournal } from './opening';

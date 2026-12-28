@@ -8,8 +8,6 @@ import { checkSen } from '../../../../_lib/validate';
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-/** GET /api/reservations/:id/late-checkout — what the late checkout block on the cleaning job and the reservation shows:
- *  the booking's checkout, its open request, and what this user may do. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response;
@@ -49,7 +47,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   checkSen(errs, 'amount', b?.amount, { label: 'Amount', required: true, min: 1, max: 100_000_000 });
   if (Object.keys(errs).length) return fail('VALIDATION', Object.values(errs)[0], 422, errs);
 
-  // The next guest arriving that same day must still find the unit empty and cleaned.
   const next = await one<{ check_in_time: string | null }>(env, `SELECT x.check_in_time FROM reservations x
     WHERE x.unit_id = ? AND x.check_in = ? AND x.id != ? AND ${LIVE_STAY_SQL('x')} ORDER BY x.check_in_time LIMIT 1`, r.unit_id, r.check_out, id);
   const arrive = next ? next.check_in_time || '15:00' : null;
@@ -73,8 +70,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   return json(await openLateCheckout(env, id), 201);
 };
 
-/** DELETE /api/reservations/:id/late-checkout — cancels the open request. Nothing was charged and the checkout time never
- *  moved, so there is nothing to undo. The row stays (status cancelled) and the cancellation is audited. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response;

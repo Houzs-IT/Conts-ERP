@@ -7,14 +7,6 @@ import { LOCKED_SQL } from '../../_lib/expenses';
 import { classifyCost } from '../../_lib/ownerStatement';
 import { mayChangeAdjustments } from '../../_lib/ownerScope';
 
-/** GET /api/finance/deductions?month=YYYY-MM — Units > Deductions (PLAN-deduction-panel.md): the workbook's misc deductions
- *  sheet for one month, read from where the statement takes it.
- *    additional  owner-paid expenses the statement puts under "Additional Deduction" (before the split), by the
- *                month whose statement deducts them
- *    o2          owner credits and charges (owner_adjustments) dated in the month, taken after the split
- *  `amount` is what the line does to the owner's payout, sen: negative takes money off, positive gives it back.
- *  New lines are added through POST /api/expenses and POST /api/owners/:id/adjustments. Read only. */
-
 export type DeductionType = 'additional' | 'o2';
 export type DeductionStatus = 'open' | 'held' | 'settled' | 'final';
 export interface DeductionLine {
@@ -33,7 +25,6 @@ interface AdjustmentRow {
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const FINAL = ['finalised', 'sent', 'paid'];
-// Imported workbook lines carry the sheet's type in front ("O2: MAINTENANCE FEE SEPT 26").
 const stripType = (d: string | null) => (d ?? '').replace(/^(o2|additional deduction):\s*/i, '');
 const adjustmentStatus = (state: string, statementState: string | null): DeductionStatus =>
   statementState && FINAL.includes(statementState) ? 'final' : state === 'held' || state === 'settled' ? state : 'open';

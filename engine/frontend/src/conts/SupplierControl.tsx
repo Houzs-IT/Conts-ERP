@@ -9,7 +9,6 @@ import { useUpdateSupplier, type SupplierRow } from "../vendor/scm/lib/suppliers
 import { refusalOf } from "./debtorQueries";
 import { canUseLedger } from "./ledger";
 
-/** What a supplier with no control of its own books to: its code's rule (405- other creditors, else trade creditors). */
 const byCode = (code: string): string => (code.startsWith("405-") ? "405-0000" : "400-0000");
 
 export function SupplierControl({ supplier, cellClass, labelClass, valueClass }: {

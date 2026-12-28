@@ -1,14 +1,3 @@
-/* Procurement details of a renovation project (owner, 14 Oct 2026): a PO date and a
-   delivery date per product category (scm.product_category_groups) and per
-   sub-category (scm.product_sub_categories). A sub-category FOLLOWS its category
-   unless it is set to its own dates ('own') or to no dates ('none').
-   Stored in public.project_procurement_dates (migration 0111); sub_code '' is the
-   category row. Pure: input rules and the view; the route reads and writes.
-
-   No automatic purchase orders from these dates (owner ruling, 3 Nov 2026): POs
-   stay manual; the dates drive planning and the LATE flags only. Read
-   `effective` of each sub, never `stored`. */
-
 import type { Refusal } from "./records";
 
 export type ProcMode = "follow" | "own" | "none";
@@ -50,7 +39,6 @@ const NONE: ProcDates = { poDate: null, deliveryDate: null };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const no = (error: string, message: string) => ({ ok: false as const, error, message });
 
-/** The dates a sub-category actually uses. No stored row = follow. */
 export function effectiveSubDates(category: ProcDates, sub: SubSetting | undefined): ProcDates {
   if (!sub || sub.mode === "follow") return { poDate: category.poDate, deliveryDate: category.deliveryDate };
   if (sub.mode === "none") return { ...NONE };

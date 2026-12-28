@@ -1,8 +1,3 @@
-/* Printable delivery / completion note for a renovation project: every site
-   receipt (or one, by grnId) with its lines, who signed, where and when, and
-   the warehouse deliveries that carry a POD. Plain HTML, A4, print from the
-   browser. Every value is escaped. */
-
 import type { EvidenceGroup } from "./pod";
 import type { ProjectRow } from "./load";
 

@@ -26,9 +26,6 @@ export function misfitOptions(model: RevenueModel, options: ContractTypeOptions)
     .map(key => [key, `This does not fit ${MODEL_LABEL[model]}.`]));
 }
 
-/** The contract types (PS, PS GRR, RTR, ...) kept by staff on Units > Unit settings (owner, 4 Nov 2026; migration 0206).
- *  A type is a code, a label and package, and the revenue model the owner statement works it out by. Before 0206 it is the
- *  fixed list below, the one owner_contracts.contract_code was checked against. */
 export interface ContractTypeRow extends ContractTypeOptions {
   code: string; label: string; package: string | null; revenueModel: RevenueModel; blurb: string | null;
   isDefaultForModel: boolean; sortOrder: number; isActive: boolean;
@@ -84,7 +81,6 @@ export const OPTIONS_NOT_READY = 'The contract type options cannot be changed on
 export const optionsOfType =(types: readonly ContractTypeRow[], code: string, model: RevenueModel): ContractTypeOptions =>
   types.find(type => type.code === code) ?? legacyOptions(code, model);
 
-/** Every type, hidden ones too (a contract may still have one), in the order staff set. */
 export async function contractTypes(env: Env): Promise<ContractTypeRow[]> {
   if (!(await contractTypesReady(env))) return [...BUILT_IN_CONTRACT_TYPES];
   const hasOptionColumns = await contractTypeOptionsReady(env);
@@ -99,7 +95,6 @@ export async function contractTypes(env: Env): Promise<ContractTypeRow[]> {
 
 export interface ContractTypeFields extends Partial<ContractTypeOptions> { label?: string; package?: string | null; revenueModel?: RevenueModel; blurb?: string | null; sortOrder?: number; isActive?: boolean; isDefaultForModel?: boolean }
 
-/** The fields of a POST or PATCH body that are present, checked; `fields` names each one that is not valid. */
 export function parseTypeFields(b: Record<string, unknown>): { set: ContractTypeFields; fields: Record<string, string> } {
   const set: ContractTypeFields = {}, fields: Record<string, string> = {};
   if (b.label !== undefined) {

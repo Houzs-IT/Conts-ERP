@@ -26,8 +26,6 @@ import { BETA, TONES } from "./renovationBetaTheme";
 import { byArea, byCategory, clientLinkUrl, voPoApi, type ClientItem } from "./renovationBetaVoPo";
 import { BetaLoading } from "./BetaLoading";
 
-/** The line's photos (uploaded on the order line, carried to its PO) and the SKU's catalog photos, as the client link
-    shows them: up to three, then "+N" (BetaLinePhotos.tsx, shared with the PO tab). */
 function LinePhotos({ i }: { i: ClientItem }): ReactElement {
   const set = {
     so: i.soItemId && i.soDocNo && (i.photoKeys?.length ?? 0) > 0 ? { docNo: i.soDocNo, itemId: i.soItemId, keys: i.photoKeys ?? [] } : null,
@@ -40,7 +38,6 @@ function LinePhotos({ i }: { i: ClientItem }): ReactElement {
 
 type View = "category" | "area";
 
-/** One client item with what the PO tab knows of the same SO line. */
 interface Row {
   i: ClientItem;
   orderOn: string | null;
@@ -210,10 +207,6 @@ function ItemRow({ r, view, openDoc }: { r: Row; view: View; openDoc: ReturnType
   );
 }
 
-/* ---------- sharing with the client ---------- */
-
-/** The client's copy of the list: a PDF to download, or a read-only link to preview, copy or send on WhatsApp. The
-    link is made once per visit and lasts 120 days (routes/renovationBeta.ts client-link). */
 function SharePanel({ p, rows }: { p: BetaTabProps; rows: readonly Row[] }): ReactElement {
   const [link, setLink] = useState<{ url: string; until: string } | null>(null);
   const [busy, setBusy] = useState<"link" | "pdf" | null>(null);

@@ -1,12 +1,3 @@
-/* The Delivery Returns list's ONE Export is AutoCount's Delivery Return Detail
- * Listing (owner 2026-09-15): one sheet row per LINE, every return the list's
- * tab and search match (not the 500 the screen read holds), the grid's visible
- * columns in on-screen order, AutoCount's default columns by default, money in
- * RINGGIT — never the stored sen — including the ERP-only money columns a
- * finance viewer can show.
- *
- * Harness shape: PurchaseReturnsListV2.export.test.tsx.
- */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

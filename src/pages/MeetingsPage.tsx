@@ -3,9 +3,6 @@ import PageHeader from '../components/PageHeader';
 import { EmptyState } from '../components/States';
 import { Meetings } from './meetings';
 
-/** System > Meetings (and the same screen under the supply chain's System, so that sidebar stays put): the meeting
- *  rooms The Conts shares with Houzs and Hookka, kept in the Houzs IT Hub (functions/_lib/meetingsHub.ts). The page
- *  fills the screen below its header, so the calendar scrolls inside itself like Google Calendar. */
 export default function MeetingsPage() {
   // Not connected on this system: the same calm card as IT Support, not a red error in a tall empty calendar (walk W8-32).
   const [off, setOff] = useState<string | null>(null);

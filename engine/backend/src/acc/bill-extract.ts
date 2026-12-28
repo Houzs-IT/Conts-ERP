@@ -1,38 +1,11 @@
-// ----------------------------------------------------------------------------
-// bill-extract — read an incoming BILL (utility, rent, supplier invoice…) with
-// Claude vision and hand back the fields a Payment Voucher wants pre-filled.
-//
-// The owner's ask (2026-09-02): 我想要把ocr 功能放去payment 那边，还有coming 的
-// bill 我也想要用ocr. Three upload shapes, HIS taxonomy: one bill of several
-// pages (the caller sends those files as ONE bill), one supplier's several
-// bills, many suppliers' many bills — this module reads ONE BILL PER CALL
-// ENTRY and never guesses whether two files are one document; that grouping
-// is decided by a human at upload time.
-//
-// Discipline copied from scan-so (the production OCR this repo already runs):
-//   • the model returns STRICT JSON, unreadable fields are null — never
-//     invented;
-//   • amounts come back in RM and are converted to integer sen HERE, once;
-//   • matching free text to SYSTEM entities (the supplier) happens SERVER-side
-//     in plain code, not in the prompt — the model reads what is printed, the
-//     code decides what it maps to.
-//
-// NOTHING here writes. The voucher is still typed, checked and saved by a
-// person; the approval cycle is untouched. This module only reads paper.
-// ----------------------------------------------------------------------------
-
-/* The image allowlist lives in vision-blocks.ts — ONE home for "what images
-   can Claude read here", shared with the assistant and the scan routes. */
 import { ASSISTANT_IMAGE_MIMES as BILL_IMAGE_MIMES } from '../services/vision-blocks';
 import { recordAiError, recordAiResponse, type AiUsageTag } from '../services/aiUsage';
 
 export { BILL_IMAGE_MIMES };
 
-/* Houzs pins claude-sonnet-4-6 here; Conts reads bills with the current
-   Sonnet (5.5), the tier Houzs chose, as utility-bill-read.ts already does. */
 export const BILL_MODEL = 'claude-sonnet-5-5';
 
-export const MAX_BILL_FILE_BYTES = 20 * 1024 * 1024; // scan-so's cap
+export const MAX_BILL_FILE_BYTES = 20 * 1024 * 1024;
 export const MAX_BILLS_PER_CALL = 12;
 export const MAX_FILES_PER_BILL = 8;
 
@@ -46,20 +19,14 @@ export type BillExtraction = {
   /** proforma / quotation: not yet the real invoice — a payment on it owes the
       official one (owner 2026-10-01, payment-request item 3). */
   documentKind: 'invoice' | 'bill' | 'receipt' | 'statement' | 'proforma' | 'quotation' | 'payment_proof' | 'summary' | 'unknown';
-  /** One page that shows SEVERAL separate purchases (a screenshot of online
-      orders): each line is one purchase at its own total, so a voucher made
-      from it carries one line per purchase (owner 2026-11-03, a staff claim
-      whose Shopee screenshots held two orders a page). */
   severalReceipts: boolean;
   invoiceNumber: string | null;
-  invoiceDate: string | null;   // ISO yyyy-mm-dd, null when unreadable
+  invoiceDate: string | null;
   dueDate: string | null;
-  currency: string;             // 'MYR' unless the paper clearly says otherwise
+  currency: string;
   totalSen: number | null;
   sstSen: number | null;
   lines: BillLine[];
-  /** What the bill is FOR, one line in its own words — a payment request's
-      "What is it for" (owner 2026-10-02: upload 后很多资料都没有填). */
   summary: string | null;
   /** The bank account PRINTED for paying this bill (a Payment / Bank details
       block) — a payment request's payee bank. Read as printed, never looked
@@ -156,15 +123,11 @@ export function isFooterLine(description: string | null, amountSen: number | nul
 export const stripFooterLines = (lines: BillLine[]): BillLine[] =>
   lines.filter((l) => !isFooterLine(l.description, l.amountSen));
 
-/** A printed word or number as trimmed text, or null. */
 const printedText = (v: unknown, max: number): string | null => {
   const s = typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '';
   return s ? s.slice(0, max) : null;
 };
 
-/** Coerce whatever the model said into the strict shape — every field
-    defensively, because a vision model under a bad photo says strange things
-    and NONE of them may crash a finance screen. */
 export function coerceBillJson(raw: unknown): BillExtraction {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const kindRaw = String(o.documentKind ?? '').toLowerCase();
@@ -181,9 +144,6 @@ export function coerceBillJson(raw: unknown): BillExtraction {
     currency: /^[A-Za-z]{3}$/.test(String(o.currency ?? '')) ? String(o.currency).toUpperCase() : 'MYR',
     totalSen: rmToSen(o.totalRm),
     sstSen: rmToSen(o.sstRm),
-    /* 300 is a runaway guard against a confused model, not a reading limit —
-       the owner's rule is EVERY printed line (别限制最多只能读8行), and no real
-       bill approaches it; max_tokens below is sized to carry it. */
     lines: stripFooterLines(linesRaw.slice(0, 300).map((l) => {
       const li = (l && typeof l === 'object' ? l : {}) as Record<string, unknown>;
       return {
@@ -208,8 +168,6 @@ export function coercePayTo(raw: unknown): BillPayTo | null {
 }
 
 
-/* The model sometimes wraps JSON in prose or a fence — take the outermost
-   object, the same tolerance scan-so ships. */
 export function parseModelJson(text: string): unknown {
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
@@ -217,11 +175,6 @@ export function parseModelJson(text: string): unknown {
   try { return JSON.parse(text.slice(start, end + 1)); } catch { return null; }
 }
 
-/** ONE paper → one vision call, its answer as parsed JSON (null when the
-    model answered with something else). Shared by the bill reader below and
-    the credit-note reader (acc/cn-extract.ts). fetchImpl is injectable so
-    tests never touch the network; API trouble comes back as { ok: false,
-    reason } for the route to say out loud. */
 export async function readPaperJson(
   apiKey: string,
   files: BillFile[],
@@ -245,9 +198,6 @@ export async function readPaperJson(
       },
       body: JSON.stringify({
         model: BILL_MODEL,
-        /* Sized for a long itemised bill — at ~25 tokens per line entry, 1500
-           choked past ~50 lines and the cut JSON failed the parse, reading the
-           WHOLE bill as a failure. 8000 carries ~300 lines. */
         max_tokens: 8000,
         messages: [{ role: 'user', content: [...blocks, { type: 'text', text: prompt }] }],
       }),
@@ -261,8 +211,6 @@ export async function readPaperJson(
     const body = await res.text().catch(() => '');
     return { ok: false, reason: `The reader refused (${res.status}): ${body.slice(0, 200)}` };
   }
-  /* A 200 whose body is not JSON is still a refusal worth naming, not an
-     empty extraction. */
   let data: { content?: Array<{ type: string; text?: string }> };
   try {
     data = await res.json() as { content?: Array<{ type: string; text?: string }> };
@@ -273,7 +221,6 @@ export async function readPaperJson(
   return { ok: true, json: parseModelJson(text) };
 }
 
-/** ONE bill → one vision call. Throws only on programmer error. */
 export async function extractOneBill(
   apiKey: string,
   files: BillFile[],

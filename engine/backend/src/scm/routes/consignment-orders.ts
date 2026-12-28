@@ -1,20 +1,3 @@
-// /consignment-orders — B2B consignment orders. Cloned from /mfg-sales-orders
-// (HOUZS pattern) onto the consignment_sales_* tables (migration 0153). Same
-// request/response shape as the SO route's create/detail so the New Consignment
-// Order form can mirror SalesOrderNew's payload near-verbatim.
-//
-// A Consignment Order writes NO inventory movements (order only — same as SO).
-//
-// Dropped vs the SO source (consignment doesn't use them):
-//   · PWP voucher claim / redemption
-//   · cross-category delivery-fee logic (cross_category_source_doc_no)
-//   · MRP / stock-allocation feeds + POST /recompute-allocation
-//   · SO→PO conversion feeds
-//   · POS drift-rejection path (Backend authors the selling price)
-//   · po_qty_picked / stock_status writes
-// The customer auto-resolve (upsert_customer_by_name_phone) is retained — it's
-// a simple, isolated stamp on the header.
-
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { normalizePhone } from '../shared/phone';
@@ -64,8 +47,6 @@ import {
   variantCheckUnavailableResponse,
 } from '../lib/allowed-options-check';
 import { findIncompleteVariantLines } from '../lib/so-variant-check';
-/* Aggregate ALL Processing-Date gate failures into one response (owner
-   2026-07-18) — mirrors the SO path. Pure — no I/O. */
 import { collectProcessingGateProblems, validationFailedBody } from '../shared/so-save-problems';
 import { soDatePairCascadeColumns, soDatePairRefusal } from '../shared/so-processing-date';
 import { validateItemCodes, unknownItemCodeResponse } from '../lib/validate-item-codes';
@@ -83,14 +64,7 @@ consignmentOrders.use('*', supabaseAuth);
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-/* ── CO child-lock guard (Tier 2 — downstream lock) ─────────────────────────
-   A CO locks (read-only — no line edit / no CANCELLED transition) once it has
-   ANY non-cancelled Delivery Order OR Sales Invoice referencing it. Mirrors the
-   SO route's soHasDownstream. Returns the blocking JSON, or null if free. */
 async function coHasDownstream(sb: any, coDocNo: string): Promise<{ error: string; message: string } | null> {
-  // A Consignment Order's downstream is a Consignment Note (consignment_delivery_orders
-  // keyed on consignment_so_doc_no) — NOT the real delivery_orders/sales_invoices
-  // tables (those never reference a CS- doc number, so the lock silently never fired).
   const { count: noteCount, error: noteErr } = await sb.from('consignment_delivery_orders')
     .select('id', { head: true, count: 'exact' })
     .eq('consignment_so_doc_no', coDocNo)
@@ -130,18 +104,16 @@ async function coHasDownstream(sb: any, coDocNo: string): Promise<{ error: strin
 export async function selfScopedConsignmentBlocked(c: any, docNo: string): Promise<boolean> {
   const sb = c.get('supabase');
 
-  // 1. Tenancy — every tier, view-all included. Degrading, per the note above.
   const { data: owned, error: ownedErr } = await scopeToCompany(sb.from('consignment_sales_orders').select('doc_no').eq('doc_no', docNo), c).maybeSingle();
   if (ownedErr || !owned) return true;
 
-  // 2. Salesperson — only for the self-scoped tier.
-  if (canViewAllSales(c)) return false; // view-all tier (director / office / *)
+  if (canViewAllSales(c)) return false;
   const { data, error } = await sb
     .from('consignment_sales_orders')
     .select('salesperson_id')
     .eq('doc_no', docNo)
     .maybeSingle();
-  if (error || !data) return true; // fail closed — unknown/unreadable doc is out of scope
+  if (error || !data) return true;
   const sp = (data as { salesperson_id?: number | string | null }).salesperson_id;
   return salesDocOutOfScope(sb, c.env, c.get('houzsUser')?.id, false, sp);
 }
@@ -150,8 +122,6 @@ export async function selfScopedConsignmentBlocked(c: any, docNo: string): Promi
    header once a non-cancelled child exists; payment / remark / scheduling
    columns are intentionally NOT in this set. Keyed by DB column name. */
 
-/* Server-side combo recompute source. Fetches active master sofa_combo_pricing
-   rows once for the cost-side spread in recomputeTotals + the line recompute. */
 async function loadActiveSofaCombos(sb: any): Promise<SofaComboRow[]> {
   const { data } = await sb
     .from('sofa_combo_pricing')
@@ -174,26 +144,8 @@ async function loadActiveSofaCombos(sb: any): Promise<SofaComboRow[]> {
   }));
 }
 
-/* See "WHY A CONSTANT" in shared/so-processing-date.ts. */
-
-
-/* ── Country auto-derive — look up my_localities for the state's country.
-   Falls back to 'Malaysia' for any non-empty-but-unmatched state (2990 is
-   Malaysia-only today). Returns null only for an empty state. ──────────── */
-
-/* Sales/shipping Location (warehouse) follows the customer's State. Returns the
-   warehouse code for the state, or null when unmapped.
-
-   COMPANY-SCOPED, like the mfg-SO twin. `state` stopped being a global key at
-   mig 0092, which made scm.state_warehouse_mappings UNIQUE on
-   `(company_id, state)`. Unscoped, this either stamps the OTHER company's
-   warehouse onto Sales Location, or — once both companies map the same state —
-   matches two rows, so `.maybeSingle()` errors (PGRST116) into the discarded
-   `error` and the field silently stops deriving at all. */
 
 const nextDocNo = async (sb: any, c: any): Promise<string> => {
-  // Format: CS-YYMM-NNN. max(suffix)+1 (NEVER count+1) so a deleted mid-month
-  // row can't make the counter re-mint a surviving number forever — see doc-no.ts.
   const yymm = (() => {
     const d = new Date();
     return `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -201,12 +153,6 @@ const nextDocNo = async (sb: any, c: any): Promise<string> => {
   const p = companyDocPrefix(c);
   return mintMonthlyDocNo(sb, 'consignment_sales_orders', 'doc_no', `${p}CS-${yymm}`);
 };
-
-/* ── Cost snapshot ──────────────────────────────────────────────────────
-   Pull cost_price_sen off mfg_products on line create so the header's
-   total_cost_sen / category cost columns get populated even when the
-   client doesn't snapshot the cost. Explicit client value (>0) →
-   mfg_products.cost_price_sen → 0. Returns sen (integer). ─────────────── */
 
 consignmentOrders.get('/', async (c) => {
   const sb = c.get('supabase');
@@ -216,12 +162,6 @@ consignmentOrders.get('/', async (c) => {
   const status = c.req.query('status');
   const debtor = c.req.query('debtor');
 
-  /* Opt-in server-side pagination + search + sort (mirrors useSuppliersPaged in
-     suppliers.ts). The PRESENCE of `page` switches paging on; when it is
-     absent/empty the query below is BYTE-IDENTICAL to the historical behavior
-     (so_date desc, limit 500, scopeIds + status + debtor + company scope,
-     `{ salesOrders }` shape after the same per-doc rollups) — so every existing
-     full-list caller is UNAFFECTED. */
   const pageRaw = c.req.query('page');
   const paginate = pageRaw !== undefined && pageRaw !== '';
   const page = Math.max(0, Math.trunc(Number(pageRaw)) || 0);
@@ -230,58 +170,37 @@ consignmentOrders.get('/', async (c) => {
 
   let data: unknown[] | null;
   let count: number | null = null;
-  /* Full-set money KPIs (Revenue / Outstanding / Paid). Pre-pagination the FE
-     summed these columns over the whole filtered array; paging broke that (the
-     client could only sum the current page). Recomputed server-side here over
-     the identical filters. Only present on the paginated path. */
   let aggregates: { revenueSen: number; outstandingSen: number; paidSen: number } | undefined;
   if (!paginate) {
-    /* --- LEGACY PATH (unchanged) --- */
     let q = sb.from('consignment_sales_orders').select(HEADER).order('so_date', { ascending: false }).limit(500);
     if (scopeIds) q = q.in('salesperson_id', scopeIds);
     if (status) q = q.eq('status', status);
     if (debtor) q = q.ilike('debtor_name', `%${debtor}%`);
-    q = scopeToCompany(q, c); // multi-company: isolate to the active company
+    q = scopeToCompany(q, c);
     const res = await q;
     if (res.error) return c.json({ error: 'load_failed', reason: res.error.message }, 500);
     data = res.data ?? [];
   } else {
-    /* --- PAGINATED PATH (opt-in via `page`) --- */
-    /* Deterministic order + a unique tiebreaker (doc_no — the CO number is
-       unique per company) so range paging can't skip/repeat rows that share the
-       sort key. Sort over columns already in HEADER (schema-drift safe). */
     const SORT_COLS = new Set(['so_date', 'doc_no', 'debtor_name', 'status', 'local_total_sen']);
     const [rawCol, rawDir] = (c.req.query('sort') ?? 'so_date:desc').split(':');
     const sortCol = SORT_COLS.has(rawCol) ? rawCol : 'so_date';
     const sortAsc = rawDir === 'asc';
     let q = sb.from('consignment_sales_orders').select(HEADER, { count: 'exact' }).order(sortCol, { ascending: sortAsc });
-    if (sortCol !== 'doc_no') q = q.order('doc_no', { ascending: false }); // unique tiebreaker
+    if (sortCol !== 'doc_no') q = q.order('doc_no', { ascending: false });
     if (scopeIds) q = q.in('salesperson_id', scopeIds);
     if (status) q = q.eq('status', status);
     if (debtor) q = q.ilike('debtor_name', `%${debtor}%`);
-    /* Free-text search over the SAME columns the FE list currently searches +
-       that already live in the HEADER select: doc_no + debtor_name. */
     const qText = c.req.query('q');
     if (qText) { const s = escapeForOr(qText); if (s) q = q.or(`doc_no.ilike.%${s}%,debtor_name.ilike.%${s}%`); }
-    /* Outstanding-only overlay (?outstanding=1) — the FE's "Outstanding only"
-       view (live balance > 0). Applied SERVER-SIDE here so it stays correct
-       across pages + so the total/aggregate agree. balance_sen is in HEADER
-       (schema-drift safe). Legacy path is untouched (it filtered client-side). */
     const outstanding = c.req.query('outstanding') === '1';
     if (outstanding) q = q.gt('balance_sen', 0);
-    q = scopeToCompany(q, c); // multi-company: isolate to the active company
+    q = scopeToCompany(q, c);
     q = q.range(page * pageSize, page * pageSize + pageSize - 1);
     const res = await q;
     if (res.error) return c.json({ error: 'load_failed', reason: res.error.message }, 500);
     data = res.data ?? [];
     count = res.count ?? (res.data?.length ?? 0);
 
-    /* Full-set money KPIs — sum local_total_sen (Revenue) / balance_sen
-       (Outstanding, only when > 0) / paid_sen (Paid) over the SAME scope +
-       status + debtor + search + outstanding filters as the page query, WITHOUT
-       .range(). Mirrors the pre-pagination client KPI (liveBalance = balance_sen
-       fallback local_total − paid). paginateAll pages past the 1000-row cap.
-       All three columns are already in HEADER (schema-drift safe). */
     const moneyRes = await paginateAll<{ local_total_sen: number | null; balance_sen: number | null; paid_sen: number | null }>((mfrom, mto) => {
       let mq = sb.from('consignment_sales_orders').select('local_total_sen, balance_sen, paid_sen');
       if (scopeIds) mq = mq.in('salesperson_id', scopeIds);
@@ -306,11 +225,6 @@ consignmentOrders.get('/', async (c) => {
   const rows = (data ?? []) as unknown as Array<{ doc_no?: string } & Record<string, unknown>>;
   const docNos = rows.map((r) => r.doc_no).filter((x): x is string => !!x);
   if (docNos.length > 0) {
-    /* Per-CO category set + first-item branding source, mirroring the SO list.
-       Ordered (doc_no, created_at ASC) so the FIRST line per doc_no is its
-       earliest. */
-    // chunkIn — lines across the listed docs can exceed PostgREST's 1000-row
-    // cap; page so per-doc category/branding rollups aren't dropped.
     const { data: itemRows } = await chunkIn<Record<string, unknown>>(docNos, (batch, from, to) => sb
       .from('consignment_sales_order_items')
       .select('doc_no, item_group, cancelled, branding, item_code, created_at')
@@ -342,8 +256,6 @@ consignmentOrders.get('/', async (c) => {
       }
     }
 
-    /* Mattress brand fallback from mfg_products.branding when the first line is a
-       MATTRESS with blank own branding. */
     const mattressCodesToLookup = new Set<string>();
     for (const [docNo, cat] of firstCat) {
       if (cat !== 'MATTRESS') continue;
@@ -365,7 +277,6 @@ consignmentOrders.get('/', async (c) => {
       }
     }
 
-    /* Payment Method summary from the payments LEDGER. */
     const paymentMethods = new Map<string, Set<string>>();
     {
       const { data: payRows } = await sb
@@ -385,10 +296,6 @@ consignmentOrders.get('/', async (c) => {
       }
     }
 
-    /* Tier 2 downstream-lock — mark has_children on any CO that has a
-       non-cancelled Consignment Note (consignment_delivery_orders) referencing
-       it. (Was wrongly querying the real delivery_orders/sales_invoices tables,
-       which a CS- doc number never matches, so the flag was always false.) */
     const downstreamDocNos = new Set<string>();
     const noteRowsRes = await sb.from('consignment_delivery_orders')
       .select('consignment_so_doc_no').in('consignment_so_doc_no', docNos).neq('status', 'CANCELLED');
@@ -413,17 +320,12 @@ consignmentOrders.get('/', async (c) => {
     }
   }
 
-  /* Strip the header finance keys for a non-finance caller (list half). The
-     `aggregates` block is Revenue / Outstanding / Paid only — no cost or margin
-     — so it needs no gate (unlike the Consignment Note / Return lists, whose
-     aggregates DO carry cost + margin). */
   gateCoFinance(c, rows, null);
 
   if (paginate) return c.json({ salesOrders: rows, total: count ?? rows.length, page, pageSize, aggregates });
   return c.json({ salesOrders: rows });
 });
 
-/* "My consignment orders" board — the salesperson's OWN COs (lightweight). */
 consignmentOrders.get('/mine', async (c) => {
   const sb = c.get('supabase'); const user = c.get('user');
   /* Attribution fix (mirror mfg-sales-orders.ts:1073): the SCM auth bridge
@@ -442,8 +344,6 @@ consignmentOrders.get('/mine', async (c) => {
         'total_revenue_sen, line_count, deposit_sen',
       )
       .eq('salesperson_id', myStaffId)
-      /* `on_hold` since mig 0324 — the hold is a MARKER beside the status now,
-         so the status arm below can no longer see one on its own. */
       .eq('on_hold', false)
       .not('status', 'in', '("CANCELLED","ON_HOLD")'),
     c,
@@ -493,9 +393,6 @@ consignmentOrders.get('/mine', async (c) => {
   return c.json({ salesOrders });
 });
 
-/* Per-CO-line delivery breakdown — which Consignment Note (=DO) shipped how
-   much against each order line. Mirrors the SO detail's per-line `deliveries`.
-   Cancelled notes are excluded. Read-only; powers the "Delivered" column. */
 type CoLineDelivery = { noNumber: string; qty: number; status: string };
 async function coLineDeliveries(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -551,8 +448,6 @@ consignmentOrders.get('/:docNo', async (c) => {
       return c.json({ error: 'not_found' }, 404);
     }
   }
-  /* Tier 2 downstream-lock — stamp has_children from the Consignment Note table
-     (consignment_delivery_orders), the CO's real downstream. */
   const { count: noteCount } = await sb.from('consignment_delivery_orders')
     .select('id', { head: true, count: 'exact' })
     .eq('consignment_so_doc_no', docNo)
@@ -565,9 +460,6 @@ consignmentOrders.get('/:docNo', async (c) => {
   const deliveriesMap = await coLineDeliveries(sb, itemRows.map((it) => it.id));
   const items = itemRows.map((it) => ({ ...it, deliveries: deliveriesMap.get(it.id) ?? [] }));
   gateCoFinance(c, salesOrder, items);
-  // Stamp each line's supplier fabric code so the on-screen line reads
-  // "BF-01 (PC151-01)" — same READ enrichment as the SO/PO/DO/SI details
-  // (owner 2026-07-24). ONE batched query; fail-soft.
   await enrichLinesWithFabricSupplierCode(sb, c, items);
   return c.json({ salesOrder, items });
 });
@@ -586,8 +478,6 @@ consignmentOrders.post('/', async (c) => {
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
   const customerName = (body.debtorName ?? body.customerName) as string | undefined;
   if (!customerName) return c.json({ error: 'customer_name_required' }, 400);
-  /* Phone is COMPULSORY (mirrors the SO route). Normalise once for both the
-     header snapshot and the customer identity key. */
   const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
   if (!rawPhone) {
     return c.json({ error: 'phone_required', reason: 'A phone number is required on every consignment order.' }, 400);
@@ -598,26 +488,18 @@ consignmentOrders.post('/', async (c) => {
   const sb = c.get('supabase'); const user = c.get('user');
   const coGroupOf = await skuCategoryResolver(sb, items.map((it) => ({ materialKind: 'mfg_product', itemCode: it.itemCode })), activeCompanyId(c) ?? null);
 
-  // itemCode catalog guard.
   if (items.length > 0) {
     const codeCheck = await validateItemCodes(sb, items.map((it) => it.itemCode as string | null | undefined), activeCompanyId(c));
     if (!codeCheck.ok) return c.json(unknownItemCodeResponse(codeCheck.unknown), 409);
   }
 
-  /* See "THE PAIR RULE" in shared/so-processing-date.ts. */
   {
     const procDate  = (body.processingDate as string | null | undefined) || null;
     const delivDate = (body.customerDeliveryDate as string | null | undefined) || null;
-    /* must-pair stays a short-circuit (structurally-incomplete date pair), and
-       the predicate is shared/so-processing-date's so the CO paths cannot drift
-       from the SO paths. Every date on a create is new — no originals. */
     const coCreatePairRefusal = soDatePairRefusal({
       nextProc: procDate, nextDeliv: delivDate, origProc: null, origDeliv: null,
     });
     if (coCreatePairRefusal) return c.json(coCreatePairRefusal, 400);
-    /* Aggregate the rest (variants / past-date / processing-≤-delivery) into ONE
-       response — mirrors the SO create path. No deposit gate on the consignment
-       mirror, so `deposit` is omitted. All dates are new on create. */
     const todayMY = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
     const coProblems = collectProcessingGateProblems({
       procDate,
@@ -634,22 +516,12 @@ consignmentOrders.post('/', async (c) => {
         : [],
     });
     if (coProblems.length > 0) return c.json(validationFailedBody(coProblems), 422);
-    /* Sofa is exclusive among MAIN products — one rule, one home
-       (lib/main-mix.ts), shared with the SO paths and with this router's own
-       add-line / edit-line handlers below. Loo 2026-06-07 — mattress BRAND
-       mixing is allowed (old Rule 3 `so_mattress_one_brand` removed). */
     const mainMix = await createMixRefusal(sb, items, activeCompanyId(c));
     if (mainMix) return c.json(mainMix.body, mainMix.status);
   }
 
-  // Minted inside insertWithDocNoRetry below so a concurrent-create collision
-  // (23505 on doc_no) re-derives the next free number; the winning value is
-  // captured here for the items insert / audit / response.
   let docNo = '';
 
-  /* Auto-stamp venue_id from the caller's staff.venue_id when they're a
-     POS-side role. Backend-only roles leave it NULL; an explicit body.venueId
-     overrides. */
   let venueIdToStamp: string | null = (body.venueId as string | null | undefined) ?? null;
   if (!venueIdToStamp) {
     const { data: callerStaff } = await sb
@@ -663,22 +535,18 @@ consignmentOrders.post('/', async (c) => {
     }
   }
 
-  // Compute totals + category breakdown
   let mattressSofa = 0, bedframe = 0, accessories = 0, others = 0, total = 0, totalCost = 0;
   let mattressSofaCost = 0, bedframeCost = 0, accessoriesCost = 0, othersCost = 0;
   const headerDeliveryDate = dateOrNull(body.customerDeliveryDate);
 
   const cachedConfig = await loadMaintenanceConfig(sb);
   const cachedSpecialAddons = await loadSpecialAddons(sb);
-  /* allowed_options pre-flight — run BEFORE the pricing recompute so a
-     disallowed variant returns the precise field/value/allowed payload. */
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
     if (!it) continue;
     const code = String(it.itemCode ?? '');
     if (!code) continue;
     const { product, model, lookupError } = await loadProductAndModel(sb, code, activeCompanyId(c));
-    // A failed catalog read is ignorance, not permission — refuse, don't skip the gate.
     if (lookupError) return c.json(variantCheckUnavailableResponse(lookupError), 409);
     const err = checkAllowedOptions(
       product,
@@ -691,22 +559,20 @@ consignmentOrders.post('/', async (c) => {
   }
   const cachedCombos = await loadActiveSofaCombos(sb);
   const cachedFabricAddonConfig = await loadFabricTierAddonConfig(sb, activeCompanyId(c));
-  const cachedModelOverrides = await loadModelFabricTierOverrides(sb);  // migration 0172 — per-Model Δ
-  const cachedCompartmentOverrides = await loadCompartmentFabricTierOverrides(sb);  // migration 0025 — per-compartment Δ
+  const cachedModelOverrides = await loadModelFabricTierOverrides(sb);
+  const cachedCompartmentOverrides = await loadCompartmentFabricTierOverrides(sb);
 
   const lineProducts = await Promise.all(
     items.map((it) => loadProductByCode(sb, String(it.itemCode ?? ''), activeCompanyId(c))),
   );
 
-  /* Resolve the REAL customer identity (find-or-create by name + phone) and
-     stamp it on the CO. Best-effort — an RPC error must not block the order. */
   let orderCustomerId: string | null = null;
   {
     const { data: resolvedCustomerId, error: customerErr } = await sb.rpc('upsert_customer_by_name_phone', {
       p_name:  customerName,
       p_phone: normPhone,
       p_email: typeof body.email === 'string' && body.email.trim() ? body.email.trim() : null,
-      p_company_id: activeCompanyId(c) ?? null,  // mig 0164 — scope resolve to active company
+      p_company_id: activeCompanyId(c) ?? null,
     });
     if (customerErr) {
       console.error('[consignment-order] customer resolve failed:', customerErr.message ?? customerErr);
@@ -723,7 +589,6 @@ consignmentOrders.post('/', async (c) => {
       loadFabricByCode(sb, (it.variants as { fabricCode?: string } | null)?.fabricCode ?? null),
       loadFabricSellingTiers(sb, (it.variants as { fabricId?: string } | null)?.fabricId ?? null),
     ]);
-    // Audit 2026-06-11 C2 — module COST rows so a build's cost = Σ module costs.
     const [sofaModulePrices, sofaModuleCostRows] = product?.category === 'SOFA'
       ? await Promise.all([
           loadModelSofaModulePrices(
@@ -745,7 +610,6 @@ consignmentOrders.post('/', async (c) => {
     return recomputeFromSnapshot(draft, product, fabric, cachedConfig, cachedCombos, sofaModulePrices, sellingTiers, cachedFabricAddonConfig, null, null, cachedSpecialAddons, sofaModuleCostRows, cachedModelOverrides, cachedCompartmentOverrides);
   }));
 
-  /* Task #114 — snapshot unit cost from mfg_products when client didn't. */
   const itemRows = await Promise.all(items.map(async (it, idx) => {
     const qty = Number(it.qty ?? 1);
     const recomputed = recomputes[idx] ?? null;
@@ -754,7 +618,6 @@ consignmentOrders.post('/', async (c) => {
        drift rejection (consignment has no POS path). */
     const unit = recomputed ? recomputed.unit_price_sen : Number(it.unitPriceSen ?? 0);
     const discount = Number(it.discountSen ?? 0);
-    // Audit 2026-06-20 — clamp like the PO create path (negative-money guard).
     const lineTotal = Math.max(0, (qty * unit) - discount);
     const itemCode = String(it.itemCode ?? '');
     const unitCost = recomputed && recomputed.unit_cost_sen > 0
@@ -832,7 +695,7 @@ consignmentOrders.post('/', async (c) => {
   const { error: hErr } = await insertWithDocNoRetry<{ doc_no: string }>(
     () => nextDocNo(sb, c),
     (n) => { docNo = n; return sb.from('consignment_sales_orders').insert({
-    company_id: activeCompanyId(c), // multi-company: stamp the active company
+    company_id: activeCompanyId(c),
     doc_no: docNo,
     transfer_to: (body.transferTo as string) ?? null,
     so_date: dateOrNull(body.soDate) ?? todayMyt(),
@@ -904,7 +767,6 @@ consignmentOrders.post('/', async (c) => {
        body.paidSen here let a create book a CO as already-paid with zero
        payment rows. Always 0 at birth. */
     paid_sen:         0,
-    /* Every new CO is CONFIRMED on insert (2990 has no DRAFT step). */
     status: 'CONFIRMED',
     created_by: user.id,
   }); },
@@ -915,12 +777,9 @@ consignmentOrders.post('/', async (c) => {
     const rowsWithDoc = itemRows.map((r) => ({ ...r, doc_no: docNo }));
     const { error: iErr } = await sb.from('consignment_sales_order_items').insert(stampCompany(rowsWithDoc, c));
     if (iErr) { await sb.from('consignment_sales_orders').delete().eq('doc_no', docNo); return c.json({ error: 'items_insert_failed', reason: iErr.message }, 500); }
-    /* Re-roll the header through recomputeTotals so a matched sofa SET picks up
-       its MASTER combo cost (spread across the lines). No-op otherwise. */
     await recomputeTotals(sb, docNo);
   }
 
-  // Audit row — one CREATE entry.
   const createFields: FieldChange[] = [];
   const captureIfSet = (k: string, v: unknown) => {
     if (v !== undefined && v !== null && v !== '') createFields.push({ field: k, to: v });
@@ -950,7 +809,6 @@ consignmentOrders.post('/', async (c) => {
   return c.json({ docNo }, 201);
 });
 
-// Status transition with audit row.
 export const patchConsignmentOrderStatusHandler = async (c: any) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo'); const user = c.get('user');
   const co = requireActiveCompanyId(c);
@@ -961,12 +819,9 @@ export const patchConsignmentOrderStatusHandler = async (c: any) => {
   if (await selfScopedConsignmentBlocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
   let body: { status?: string; notes?: string }; try { body = (await c.req.json()) as typeof body; } catch { return c.json({ error: 'invalid_json' }, 400); }
   if (!body.status) return c.json({ error: 'status_required' }, 400);
-  /* NORMALISE FIRST, as the SO handler this clones does. Read RAW, a lowercase 'cancelled'
-     never entered coHasDownstream below — SI_STATUS_CANON's class; tests/lifecycleStatusCasing. */
   const toStatus = String(body.status).trim().toUpperCase();
   const { data: prev } = await scopeToCompanyId(sb.from('consignment_sales_orders').select('status').eq('doc_no', docNo), co.companyId).maybeSingle();
   const fromStatus = (prev as { status: string } | null)?.status ?? null;
-  /* Tier 2 downstream-lock — only the CANCELLED transition is gated. */
   if (toStatus === 'CANCELLED' && fromStatus !== 'CANCELLED') {
     const childLock = await coHasDownstream(sb, docNo);
     if (childLock) return c.json(childLock, 409);
@@ -976,7 +831,6 @@ export const patchConsignmentOrderStatusHandler = async (c: any) => {
   const { data, error } = await scopeToCompanyId(sb.from('consignment_sales_orders').update(patch)
     .eq('doc_no', docNo), co.companyId).select('doc_no, status').maybeSingle();
   if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
-  // Stale/missing docNo (or another company's) matches 0 rows → clean 404.
   if (!data) return c.json(NOT_THIS_COMPANY, 404);
 
   await recordSoAudit(sb, {
@@ -993,7 +847,6 @@ export const patchConsignmentOrderStatusHandler = async (c: any) => {
 };
 consignmentOrders.patch('/:docNo/status', patchConsignmentOrderStatusHandler);
 
-// ── GET /:docNo/audit-log — unified history feed (newest first). ──────
 consignmentOrders.get('/:docNo/audit-log', async (c) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo');
   /* Own/downline sales scope (lib/salesScope.ts) — resolve the CO's
@@ -1027,8 +880,6 @@ consignmentOrders.get('/:docNo/audit-log', async (c) => {
   return c.json({ entries });
 });
 
-// POST — override the price on a single line item.
-// Exported so a cross-tenant test can drive it without the supabaseAuth bridge.
 export const consignmentOverridePriceHandler = async (c: any) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo'); const itemId = c.req.param('itemId');
   const user = c.get('user');
@@ -1053,7 +904,6 @@ export const consignmentOverridePriceHandler = async (c: any) => {
   const originalPriceSen = i.unit_price_sen;
   const overridePriceSen = newPrice;
 
-  // Audit 2026-06-20 — clamp like the PO create path (negative-money guard).
   const newLineTotal = Math.max(0, (i.qty * newPrice) - i.discount_sen);
   const { data: costRow } = await scopeToCompanyId(sb.from('consignment_sales_order_items')
     .select('line_cost_sen')
@@ -1085,7 +935,6 @@ export const consignmentOverridePriceHandler = async (c: any) => {
 };
 consignmentOrders.post('/:docNo/items/:itemId/override', consignmentOverridePriceHandler);
 
-// ── PATCH header — edit debtor info, addresses, note, etc. ───────────
 consignmentOrders.patch('/:docNo', async (c) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo'); const user = c.get('user');
   const co = requireActiveCompanyId(c);
@@ -1097,7 +946,6 @@ consignmentOrders.patch('/:docNo', async (c) => {
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
 
-  /* Phone is COMPULSORY — guard only when phone is present in the body. */
   if (body.phone !== undefined) {
     const patchPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
     if (!patchPhone) {
@@ -1165,7 +1013,6 @@ consignmentOrders.patch('/:docNo', async (c) => {
       updates[to] = body[from];
     }
   }
-  /* When customerState changes, re-derive customer_country + sales_location. */
   if (body['customerState'] !== undefined) {
     updates['customer_country'] = await deriveCountryFromState(
       sb,
@@ -1183,13 +1030,8 @@ consignmentOrders.patch('/:docNo', async (c) => {
 
   if (Object.keys(updates).length === 1) return c.json({ ok: true, changed: 0 });
 
-  /* Collect every Processing-Date gate and report them together (owner
-     2026-07-18) — mirrors the SO header PATCH path. */
   let coVariantOffenders: ReturnType<typeof findIncompleteVariantLines> = [];
 
-  /* Processing Date set → every non-cancelled line must carry its category-
-     required variants. Collected (not returned) — aggregated with the date rules
-     below. */
   if (body['processingDate'] !== undefined && body['processingDate'] !== null && body['processingDate'] !== '') {
     const { data: liveItems } = await scopeToCompanyId(sb
       .from('consignment_sales_order_items')
@@ -1202,13 +1044,9 @@ consignmentOrders.patch('/:docNo', async (c) => {
     );
   }
 
-  // Snapshot the row before update for the audit diff + the date / lock guards.
   const beforeCols = map.map(([, snake]) => snake).concat(['status']).join(', ');
   const { data: before } = await scopeToCompanyId(sb.from('consignment_sales_orders').select(beforeCols).eq('doc_no', docNo), co.companyId).maybeSingle();
 
-  /* See "THE PAIR RULE" in shared/so-processing-date.ts. */
-  /* Set when clearing the Processing Date also clears a Delivery Date the
-     request never named — read by the line-level cascade after the write. */
   let coCascadedDeliveryClear = false;
   {
     const beforeRow = (before as unknown as Record<string, unknown> | null);
@@ -1219,8 +1057,6 @@ consignmentOrders.patch('/:docNo', async (c) => {
     const origDeliv = (beforeRow?.['customer_delivery_date'] as string | null) ?? null;
     const effProc  = effectiveDateAfterPatch(proc,  origProc);
     const effDeliv = effectiveDateAfterPatch(deliv, origDeliv);
-    /* The pair rule — see "THE CO HEADER PATCH" in shared/so-processing-date.ts.
-       Absent vs cleared is `=== undefined`: this page clears a date as JSON null. */
     const coCascadeCols = soDatePairCascadeColumns({
       procCleared: proc !== undefined && dateOrNull(proc) === null && !!origProc,
       delivInPatch: deliv !== undefined,
@@ -1244,9 +1080,6 @@ consignmentOrders.patch('/:docNo', async (c) => {
     if (coProblems.length > 0) return c.json(validationFailedBody(coProblems), 422);
   }
 
-  /* Partial header lock. Once a non-cancelled DO / SI exists, the IDENTITY +
-     VALUE fields downstream documents snapshot are frozen. Payment / remark /
-     scheduling fields stay editable. */
   if (before) {
     const beforeRow = before as unknown as Record<string, unknown>;
     const changedLocked = [...CO_IDENTITY_LOCK_COLS].filter(
@@ -1268,20 +1101,14 @@ consignmentOrders.patch('/:docNo', async (c) => {
   if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
   if (!data) return c.json(NOT_THIS_COMPANY, 404);
 
-  /* Master-follower cascade. When the header's customer_delivery_date changes,
-     every non-overridden line picks up the new date. Best-effort. */
   if (body['customerDeliveryDate'] !== undefined || coCascadedDeliveryClear) {
-    /* A cascaded clear has no body value to read — the header column was set to
-       null above, so the lines must follow it, or MRP keeps ordering by a line
-       date the header no longer holds. */
-    const newDate = coCascadedDeliveryClear ? null : dateOrNull(body['customerDeliveryDate']); // header coerced, lines did not: the cascade 500'd after the header committed
+    const newDate = coCascadedDeliveryClear ? null : dateOrNull(body['customerDeliveryDate']);
     await scopeToCompanyId(sb.from('consignment_sales_order_items')
       .update({ line_delivery_date: newDate })
       .eq('doc_no', docNo), co.companyId)
       .eq('line_delivery_date_overridden', false);
   }
 
-  /* Audit log row capturing field-level from→to diff. */
   if (before) {
     const beforeRow = before as unknown as Record<string, unknown>;
     const fieldChanges = diffFields(beforeRow, body, map);
@@ -1300,20 +1127,6 @@ consignmentOrders.patch('/:docNo', async (c) => {
   return c.json({ ok: true, docNo });
 });
 
-// ── Item CRUD ─────────────────────────────────────────────────────────
-//
-// Each mutation recomputes the header totals + category breakdown so the list
-// view stays accurate without a separate refresh step.
-//
-// Fails CLOSED and never throws (2026-07-17) — this is the SO's recomputeTotals
-// twin (mfg-sales-orders.ts), which carries the full rationale. Every read below
-// aborts the whole recompute on error, because a header written from a read we
-// cannot vouch for is a lie that looks like a fact, while a stale header is
-// merely old and self-heals on the next successful edit. It aborts by LOGGING,
-// not throwing, because this roll-up only ever runs AFTER its triggering
-// mutation has already committed — a throw cannot undo that write, it can only
-// turn it into a 500 the client retries into a DUPLICATE. See BUG-HISTORY
-// 2026-07-17 (fix/zeroing-twins).
 async function recomputeTotals(sb: any, docNo: string) {
   const { data: items, error: itemsErr } = await sb.from('consignment_sales_order_items')
     .select('id, item_code, item_group, variants, qty, total_sen, line_cost_sen')
@@ -1333,13 +1146,9 @@ async function recomputeTotals(sb: any, docNo: string) {
   type Row = { id: string; item_code: string; item_group: string; variants: Record<string, unknown> | null; qty: number; total_sen: number; line_cost_sen: number };
   const rows = (items ?? []) as Row[];
 
-  /* ── Master sofa-combo COST spread ─────────────────────────────────────────
-     A sofa is a set of per-module lines. When those lines (same base model)
-     match a MASTER combo, the set's COST = the combo price, spread across the
-     matched lines off the stored per-line line_cost_sen. Idempotent. */
   const sofaRows = rows.filter((r) => (r.item_group ?? '').toLowerCase() === 'sofa');
   if (sofaRows.length > 0) {
-    const combos = await loadActiveSofaCombos(sb); // master scope only
+    const combos = await loadActiveSofaCombos(sb);
     if (combos.length > 0) {
       const fabricCodes = [...new Set(sofaRows.map((r) => String((r.variants ?? {} as Record<string, unknown>).fabricCode ?? '')).filter(Boolean))];
       const tierByFabric = new Map<string, SofaPriceTier>();
@@ -1362,12 +1171,7 @@ async function recomputeTotals(sb: any, docNo: string) {
       const groups = new Map<string, Row[]>();
       for (const r of sofaRows) {
         const { baseModel, sizeCode } = splitSofaCode(r.item_code);
-        /* Audit 2026-06-11 I-1 — the old `sizeCode.includes('-')` gate was a
-           legacy dash-vocabulary sniff that skipped EVERY canonical parens
-           module (`1A(LHF)`) AND whole-unit codes (1S/2S/3S) — dead code since
-           the 2026-06-04 vocabulary unification. pickComboMatch itself rejects
-           non-matching module sets; we only skip codes with no module token. */
-        if (!sizeCode) continue; // bare model code → nothing to match
+        if (!sizeCode) continue;
         const key = baseModel.toUpperCase();
         const arr = groups.get(key) ?? [];
         arr.push(r); groups.set(key, arr);
@@ -1386,7 +1190,7 @@ async function recomputeTotals(sb: any, docNo: string) {
            old `named.length > 0 ? named : combos` fallback let another Model's
            combo price leak in as this set's cost). */
         const pool = combos.filter((cmb) => (cmb.baseModel ?? '').toUpperCase() === bm);
-        if (pool.length === 0) continue; // no combo named for this Model → no combo
+        if (pool.length === 0) continue;
         const match = pickComboMatch(
           { baseModel: '', modules: members.map((m) => splitSofaCode(m.item_code).sizeCode), customerId: null, tier, height },
           pool,
@@ -1405,7 +1209,7 @@ async function recomputeTotals(sb: any, docNo: string) {
         const spread = spreadComboTotal(matched.map((m) => m.line_cost_sen || 0), comboTotal);
         for (let i = 0; i < matched.length; i++) {
           const m = matched[i]!; const newLineCost = spread[i] ?? 0; const q = Math.max(1, m.qty || 1);
-          m.line_cost_sen = newLineCost; // mutate in place so the rollup below sees it
+          m.line_cost_sen = newLineCost;
           const { error: spreadErr } = await sb.from('consignment_sales_order_items').update({
             line_cost_sen:   newLineCost,
             unit_cost_sen:   Math.round(newLineCost / q),
@@ -1468,9 +1272,6 @@ async function recomputeTotals(sb: any, docNo: string) {
     line_count: (items ?? []).length,
     updated_at: new Date().toISOString(),
   }).eq('doc_no', docNo);
-  /* The write's own result was discarded until 2026-07-17: a rejected UPDATE left
-     the header STALE with nothing logged and every caller reporting success.
-     Logged, not thrown: see the contract note on this function. */
   if (updErr) {
     /* eslint-disable-next-line no-console */
     console.error('[co-recompute] header update failed — totals left STALE:', docNo, updErr.message);
@@ -1487,24 +1288,15 @@ consignmentOrders.post('/:docNo/items', async (c) => {
   try { it = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
   if (!it.itemCode) return c.json({ error: 'item_code_required' }, 400);
 
-  /* itemCode catalog guard. */
   {
     const codeCheck = await validateItemCodes(sb, [it.itemCode as string], activeCompanyId(c));
     if (!codeCheck.ok) return c.json(unknownItemCodeResponse(codeCheck.unknown), 409);
   }
-  const addGroup = (await skuCategoryResolver(sb, [{ materialKind: 'mfg_product', itemCode: it.itemCode }], activeCompanyId(c) ?? null))(it) ?? 'others'; // SKU wins — docs/bugs/0514
+  const addGroup = (await skuCategoryResolver(sb, [{ materialKind: 'mfg_product', itemCode: it.itemCode }], activeCompanyId(c) ?? null))(it) ?? 'others';
 
-  /* Tier 2 downstream-lock — line-add is blocked once a DO / SI exists. */
   const childLock = await coHasDownstream(sb, docNo);
   if (childLock) return c.json(childLock, 409);
 
-  /* Composition guard. The create path above refuses a sofa that shares a
-     document with a bedframe / mattress; this path had NO copy of that rule, so
-     a CO created bedframe-only (which create legitimately permits — no sofa
-     present) accepted a sofa line and built a document the business rule says
-     cannot exist. coHasDownstream is not a substitute: it only blocks once a
-     DO / SI exists, and a fresh CO has neither. INTRODUCED, not flat — an order
-     that already mixes stays editable. */
   const mainMix = await lineMixRefusal(sb, 'consignment_sales_order_items', docNo, null, String(it.itemCode), activeCompanyId(c));
   if (mainMix) return c.json(mainMix.body, mainMix.status);
 
@@ -1515,10 +1307,8 @@ consignmentOrders.post('/:docNo/items', async (c) => {
   const discount = Number(it.discountSen ?? 0);
   const itemCodeStr = String(it.itemCode ?? '');
   const variantsObj = (it.variants as MfgItemForRecompute['variants']) ?? null;
-  /* allowed_options check on add-item. */
   {
     const { product, model, lookupError } = await loadProductAndModel(sb, itemCodeStr, activeCompanyId(c));
-    // A failed catalog read is ignorance, not permission — refuse, don't skip the gate.
     if (lookupError) return c.json(variantCheckUnavailableResponse(lookupError), 409);
     const aoErr = checkAllowedOptions(
       product,
@@ -1538,7 +1328,6 @@ consignmentOrders.post('/:docNo/items', async (c) => {
     loadModelFabricTierOverrides(sb),
     loadCompartmentFabricTierOverrides(sb),
   ]);
-  // Audit 2026-06-11 C2 — module COST rows so a build's cost = Σ module costs.
   const [sofaModulePricesLite, sofaModuleCostRowsLite] = productLite?.category === 'SOFA'
     ? await Promise.all([
         loadModelSofaModulePrices(
@@ -1565,16 +1354,14 @@ consignmentOrders.post('/:docNo/items', async (c) => {
     sofaModulePricesLite,
     sellingTiersLite,
     fabricAddonConfigLite,
-    null,                // pwpBaseSen
-    null,                // pwpSofaComboIds
+    null,
+    null,
     specialAddonsLite,
     sofaModuleCostRowsLite,
-    modelOverridesLite,  // migration 0172 — per-Model Δ
-    compartmentOverridesLite,  // migration 0025 — per-compartment Δ
+    modelOverridesLite,
+    compartmentOverridesLite,
   );
-  /* Backend authors the selling price; no drift rejection (no POS path). */
   const unit = recomputed.unit_price_sen;
-  // Audit 2026-06-20 — clamp like the PO create path (negative-money guard).
   const lineTotal = Math.max(0, (qty * unit) - discount);
   const unitCost = recomputed.unit_cost_sen > 0
     ? recomputed.unit_cost_sen
@@ -1650,13 +1437,11 @@ consignmentOrders.patch('/:docNo/items/:itemId', async (c) => {
   let it: Record<string, unknown>;
   try { it = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
 
-  /* itemCode catalog guard (only when caller is changing it). */
   if (it.itemCode !== undefined) {
     const codeCheck = await validateItemCodes(sb, [it.itemCode as string], activeCompanyId(c));
     if (!codeCheck.ok) return c.json(unknownItemCodeResponse(codeCheck.unknown), 409);
   }
 
-  /* Tier 2 downstream-lock — line-edit is blocked once a DO / SI exists. */
   const childLock = await coHasDownstream(sb, docNo);
   if (childLock) return c.json(childLock, 409);
 
@@ -1664,10 +1449,6 @@ consignmentOrders.patch('/:docNo/items/:itemId', async (c) => {
     .select('qty, unit_price_sen, discount_sen, unit_cost_sen, item_code, item_group, description, description2, uom, variants, remark, cancelled')
     .eq('id', itemId), co.companyId).maybeSingle();
   if (!prev) return c.json(NOT_THIS_COMPANY, 404);
-  /* Composition guard — a product SWAP must not INTRODUCE a sofa x
-     (bedframe | mattress) mix. Same rule, same home as the create + add paths;
-     this path had no copy of it either. Only when the caller actually changes
-     the code: an untouched line cannot introduce anything. */
   if (it.itemCode !== undefined) {
     const mainMix = await lineMixRefusal(sb, 'consignment_sales_order_items', docNo, itemId, String(it.itemCode), activeCompanyId(c));
     if (mainMix) return c.json(mainMix.body, mainMix.status);
@@ -1677,8 +1458,6 @@ consignmentOrders.patch('/:docNo/items/:itemId', async (c) => {
   const clientUnit = it.unitPriceSen !== undefined ? Number(it.unitPriceSen) : prev.unit_price_sen;
   const discount = it.discountSen !== undefined ? Number(it.discountSen) : prev.discount_sen;
 
-  /* Server-side recompute on PATCH when the caller touches variants OR
-     unitPriceSen OR itemCode. */
   let recomputedPatch: RecomputedLine | null = null;
   const variantsAfter = it.variants !== undefined
     ? (it.variants as MfgItemForRecompute['variants'])
@@ -1689,7 +1468,6 @@ consignmentOrders.patch('/:docNo/items/:itemId', async (c) => {
 
   if (it.variants !== undefined || it.itemCode !== undefined) {
     const { product, model, lookupError } = await loadProductAndModel(sb, itemCodeAfter, activeCompanyId(c));
-    // A failed catalog read is ignorance, not permission — refuse, don't skip the gate.
     if (lookupError) return c.json(variantCheckUnavailableResponse(lookupError), 409);
     const aoErr = checkAllowedOptions(
       product,
@@ -1710,7 +1488,6 @@ consignmentOrders.patch('/:docNo/items/:itemId', async (c) => {
       loadModelFabricTierOverrides(sb),
       loadCompartmentFabricTierOverrides(sb),
     ]);
-    // Audit 2026-06-11 C2 — module COST rows so a build's cost = Σ module costs.
     const [sofaModulePricesPatch, sofaModuleCostRowsPatch] = prodLite?.category === 'SOFA'
       ? await Promise.all([
           loadModelSofaModulePrices(
@@ -1737,16 +1514,14 @@ consignmentOrders.patch('/:docNo/items/:itemId', async (c) => {
       sofaModulePricesPatch,
       sellingTiersPatch,
       fabricAddonConfigPatch,
-      null,                // pwpBaseSen
-      null,                // pwpSofaComboIds
+      null,
+      null,
       specialAddonsPatch,
       sofaModuleCostRowsPatch,
-      modelOverridesPatch, // migration 0172 — per-Model Δ
-      compartmentOverridesPatch, // migration 0025 — per-compartment Δ
+      modelOverridesPatch,
+      compartmentOverridesPatch,
     );
   }
-  /* Carry the bound price-list figure out when a recompute ran. Backend drift
-     saves silently (no POS path). */
   const unit = recomputedPatch ? recomputedPatch.unit_price_sen : clientUnit;
   let unitCost: number;
   /* DO NOT relax this to `it.unitCostSen !== undefined ? … : prev` — the
@@ -1769,7 +1544,6 @@ consignmentOrders.patch('/:docNo/items/:itemId', async (c) => {
   } else {
     unitCost = prev.unit_cost_sen;
   }
-  // Audit 2026-06-20 — clamp like the PO create path (negative-money guard).
   const lineTotal = Math.max(0, (qty * unit) - discount);
   const lineCost = unitCost * qty;
 
@@ -1791,7 +1565,6 @@ consignmentOrders.patch('/:docNo/items/:itemId', async (c) => {
   ] as const) {
     if (it[from] !== undefined) updates[to] = it[from];
   }
-  /* "Description 2" is ALWAYS the server-generated variant summary. */
   {
     const effGroup = (it.itemGroup ?? prev.item_group) as string | null | undefined;
     const effVariants = (it.variants ?? prev.variants) as Record<string, unknown> | null | undefined;
@@ -1847,7 +1620,6 @@ consignmentOrders.delete('/:docNo/items/:itemId', async (c) => {
   // Self-scoped sales may only delete a line from their OWN CO.
   if (await selfScopedConsignmentBlocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
 
-  /* Tier 2 downstream-lock — line-delete is blocked once a DO / SI exists. */
   const childLock = await coHasDownstream(sb, docNo);
   if (childLock) return c.json(childLock, 409);
 
@@ -1863,7 +1635,6 @@ consignmentOrders.delete('/:docNo/items/:itemId', async (c) => {
   if (error) return c.json({ error: 'delete_failed', reason: error.message }, 500);
   await recomputeTotals(sb, docNo);
 
-  // Orphan photo cleanup — best-effort.
   let photosCleaned = 0;
   const photoKeys = prevTyped?.photo_urls ?? [];
   if (photoKeys.length > 0 && c.env.SO_ITEM_PHOTOS) {
@@ -1875,7 +1646,6 @@ consignmentOrders.delete('/:docNo/items/:itemId', async (c) => {
         // eslint-disable-next-line no-console
         console.warn('[co-item-photo] orphan cleanup failed for', key, e);
       }
-      // WO-7: sweep the thumb sibling alongside its main object.
       await deleteThumbFor(c.env.SO_ITEM_PHOTOS, key);
     }
   }
@@ -1900,8 +1670,6 @@ consignmentOrders.delete('/:docNo/items/:itemId', async (c) => {
 
   return c.body(null, 204);
 });
-
-// ── Per-line photos (R2-backed photo array on every CO item) ──────────
 
 consignmentOrders.post('/:docNo/items/:itemId/photos', async (c) => {
   const sb = c.get('supabase');
@@ -1961,8 +1729,6 @@ consignmentOrders.post('/:docNo/items/:itemId/photos', async (c) => {
     return c.json({ error: 'r2_put_failed', reason: e instanceof Error ? e.message : String(e) }, 500);
   }
 
-  // WO-7: optional client-generated thumbnail in the same multipart body,
-  // stored at `<photoKey>.thumb`. Best-effort; absent for old clients.
   await putOptionalThumb(c.env.SO_ITEM_PHOTOS, form.thumb, photoKey, {
     docNo,
     itemId,
@@ -1994,14 +1760,9 @@ consignmentOrders.post('/:docNo/items/:itemId/photos', async (c) => {
   try {
     const bindings = soItemPhotoBindings(c.env);
     const { signedUrl, expiresAt } = await signSoItemPhotoUrl(bindings, photoKey);
-    // WO-7: thumbUrl is signed for the `.thumb` sibling. When no thumb was
-    // uploaded the URL 404s on fetch and the frontend falls back to photoUrl.
     const { signedUrl: thumbUrl } = await signSoItemPhotoUrl(bindings, thumbKeyFor(photoKey));
     return c.json({ photoKey, photoUrl: signedUrl, thumbUrl, expiresAt }, 201);
   } catch (e) {
-    /* Upload succeeded and the row is inserted — never lose it. Hand back the
-       proxy path. Same inert-fallback fix as the SO upload route: `mode` lets
-       the client branch on the contract instead of sniffing the string. */
     const basePath = `/consignment-orders/${docNo}/items/${itemId}`;
     const reason = e instanceof Error ? e.message : String(e);
     warnSigningFailedOnce('co-item-photo', reason);
@@ -2047,16 +1808,10 @@ export const consignmentItemPhotoSignedHandler = async (c: any) => {
   try {
     const bindings = soItemPhotoBindings(c.env);
     const { signedUrl, expiresAt } = await signSoItemPhotoUrl(bindings, photoKey);
-    // WO-7: signed thumb sibling. Pre-existing photos have no thumb object —
-    // the frontend's <img> onError falls back to signedUrl on the 404.
     const { signedUrl: thumbUrl } = await signSoItemPhotoUrl(bindings, thumbKeyFor(photoKey));
     const payload: PhotoUrlPayload = { mode: 'signed', signedUrl, thumbUrl, expiresAt };
     return c.json(payload);
   } catch (e) {
-    /* 2026-08-10: R2 S3 creds unset in prod => signing throws for every photo.
-       Fall back to the proxy route below rather than 500. See
-       scm/lib/photoProxyFallback.ts for why this is not returned as
-       `signedUrl`. */
     return c.json(
       proxyFallbackPayload(
         'co-item-photo',
@@ -2070,9 +1825,6 @@ export const consignmentItemPhotoSignedHandler = async (c: any) => {
 
 consignmentOrders.get('/:docNo/items/:itemId/photos/:photoKey/signed', consignmentItemPhotoSignedHandler);
 
-/* Proxy GET (fallback for clients holding proxy URLs).
-   NO selfScopedConsignmentBlocked HERE — see the note on the /signed handler
-   above, which this route backs up and whose authorization it must match. */
 consignmentOrders.get('/:docNo/items/:itemId/photos/:photoKey', async (c) => {
   const sb = c.get('supabase');
   const docNo = c.req.param('docNo');
@@ -2105,8 +1857,6 @@ consignmentOrders.get('/:docNo/items/:itemId/photos/:photoKey', async (c) => {
   return new Response(obj.body, {
     headers: {
       'content-type': contentType,
-      // Key is minted per upload with crypto.randomUUID() (:1964), so this url
-      // names one fixed object for its lifetime. Stays `private`.
       'cache-control': 'private, max-age=31536000, immutable',
     },
   });
@@ -2164,7 +1914,6 @@ consignmentOrders.delete('/:docNo/items/:itemId/photos/:photoKey', async (c) => 
   return c.json({ ok: true });
 });
 
-// ── Payments — transaction ledger per CO ──────────────────────────────
 const PAYMENT_COLS =
   'id, so_doc_no, paid_at, method, merchant_provider, installment_months, ' +
   'online_type, approval_code, amount_sen, account_sheet, collected_by, note, ' +
@@ -2201,11 +1950,6 @@ consignmentOrders.get('/:docNo/payments', async (c) => {
 
 const paymentCreateSchema = z.object({
   paidAt:             z.string().min(1),
-  /* 2026-06-06 payment-method unify — 'installment' is first-class L1. The
-     accepted set IS shared/payment-methods.ts's PAYMENT_METHOD_CODES, not a
-     re-typed literal: this enum stood in seven route files, so "don't add a
-     5th code without wiring its branch logic" (that module's header) was
-     advice no reader of this line could act on. */
   method:             z.enum(PAYMENT_METHOD_CODES),
   merchantProvider:   z.string().trim().min(1).optional().nullable(),
   installmentMonths:  z.number().int().min(0).max(60).optional().nullable(),
@@ -2242,7 +1986,7 @@ consignmentOrders.post('/:docNo/payments', async (c) => {
   const onlineType        = p.method === 'transfer' ? (p.onlineType ?? null) : null;
 
   const { data, error } = await sb.from('consignment_sales_order_payments').insert({
-    company_id:         activeCompanyId(c), // multi-company: stamp the active company
+    company_id:         activeCompanyId(c),
     so_doc_no:          docNo,
     paid_at:            p.paidAt,
     method:             p.method,
@@ -2310,7 +2054,6 @@ consignmentOrders.delete('/:docNo/payments/:id', async (c) => {
   return c.json({ ok: true });
 });
 
-// ── Debtor lookup — autocomplete from prior consignment orders ────────
 consignmentOrders.get('/debtors/search', async (c) => {
   const sb = c.get('supabase'); const q = c.req.query('q') ?? '';
   let query = scopeToCompany(sb.from('consignment_sales_orders').select('debtor_code, debtor_name, phone, address1, address2, address3, address4'), c).order('updated_at', { ascending: false }).limit(200);
@@ -2318,7 +2061,6 @@ consignmentOrders.get('/debtors/search', async (c) => {
   const { data, error } = await query;
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
-  // Dedupe by (debtor_code || debtor_name) — keep most recent only.
   const seen = new Set<string>();
   const out = [];
   for (const r of (data ?? []) as Array<Record<string, string | null>>) {

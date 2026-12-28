@@ -6,11 +6,6 @@ import { unconfirmedRevenue } from '../../_lib/lockReadiness';
 import { LOCK_POWER } from '../../_lib/lockPowers';
 import { lockMonthProblem, STAGES, stageName, type Stage } from '../../_lib/stageLocks';
 
-/** POST /api/owner-close/lock { month: '2026-10', stage, unitIds: string[] | 'all' } — locks one category of the month
- *  (income = Revenue, cleaning, utilities, additional = Add. ded., misc, o2) for these units, or for every unit the
- *  category lists ('all': Lock all, chew 13 Nov 2026). A unit already locked is left alone and listed as already; Revenue
- *  is held back while the unit's Airbnb reservations are still to confirm (notReady). Each category's power is its own
- *  (lockPowers.ts). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -33,8 +28,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (unknown.length) return fail('VALIDATION', `${unknown.length === 1 ? 'A unit no longer exists' : `${unknown.length} units no longer exist`}. Reload the page.`, 422);
   }
 
-  // Not locked, and listed: already locked; not in this category (a fixed rent or master lease has only O2); a final
-  // statement; Revenue with Airbnb reservations still to confirm.
   const unconfirmed = stage === 'income' ? (await unconfirmedRevenue(env, month)).byUnit : new Map<string, number>();
   const r = await lockStage(env, { userId: session.userId, fullName: session.fullName }, month, stage, which, unconfirmed);
   return json({ locked: r.locked, already: r.already, notLockable: r.notLockable, final: r.final, notReady: r.notReady }, r.locked.length ? 201 : 200);

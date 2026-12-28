@@ -1,8 +1,4 @@
 import { needsJpeg } from './scanPage';
-/** A PDF's pages as JPEGs, in the browser, for "Scan bills" (plan docs/superpowers/plans/2026-11-02-utility-bill-scan.md
- *  Task 5): each page is read on its own, so a 40-page TNB PDF becomes 40 images of about 2,000 px on the long edge.
- *  Pages are handed out one by one as they are drawn. pdf.js loads only when a PDF is picked, so it never weighs on the
- *  rest of the app. */
 export async function* pdfToJpegs(file: File, longEdge = 2000, quality = 0.85): AsyncGenerator<Blob> {
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
@@ -27,8 +23,6 @@ export async function* pdfToJpegs(file: File, longEdge = 2000, quality = 0.85): 
 }
 
 
-/** A photo the reader cannot take as it is (HEIC, an unknown type, or over its size limit: needsJpeg), redrawn as a
- *  JPEG of about 2,000 px on the long edge. Anything else, or a photo the browser cannot draw, is returned unchanged. */
 export async function photoForReader(file: Blob, longEdge = 2000, quality = 0.85): Promise<Blob> {
   if (!needsJpeg(file.type, file.size)) return file;
   try {

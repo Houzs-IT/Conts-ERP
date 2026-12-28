@@ -17,7 +17,6 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
     if (m.managerId && !line.has(m.managerId)) return fail('VALIDATION', 'One of those managers no longer exists.', 422);
     line.set(m.id, m.managerId ?? null);
   }
-  // A reporting line must never loop back on itself.
   for (const [start] of line) {
     const seen = new Set<string>([start]);
     for (let cur = line.get(start); cur; cur = line.get(cur) ?? null) {

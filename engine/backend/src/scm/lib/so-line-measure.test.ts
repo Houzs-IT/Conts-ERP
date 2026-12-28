@@ -2,7 +2,6 @@ import { describe, expect, test } from 'vitest';
 import { isMeasureError, measureLabel, measuredLineFields, measuredSen, requestedMeasure } from './so-line-measure';
 import { poConvertLineRow, type PoConvertLine } from './po-convert-line';
 
-/* Owner, 2 Dec 2026 (option A): a 20.5 FT curtain is one piece priced 20.5 x the rate; its PO buys that size. */
 describe('measured sales order lines', () => {
   test('a size on a measured SKU is accepted, rounded like the quotation', () => {
     expect(requestedMeasure(20.5, 'ft')).toEqual({ milli: 20500, uom: 'FT' });

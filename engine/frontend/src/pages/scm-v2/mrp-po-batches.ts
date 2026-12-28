@@ -1,9 +1,3 @@
-/* Proceed PO, split into requests the free Workers plan can answer: a request may make 50 outside calls, the shared
-   reads of a convert cost about 20 and each PO about 8, so three POs is what one request safely carries. A large Per SO
-   run would otherwise stop half way through, leaving some POs created and the rest not.
-
-   Picks that land on one PO stay in one request, so splitting never splits a PO. The key mirrors the server's
-   (lib/po-grouping.ts) less the warehouse, which at worst keeps one request a little fuller. */
 export const MAX_POS_PER_REQUEST = 3;
 
 export type PoPick = { soItemId: string; qty: number; supplierId: string | null };

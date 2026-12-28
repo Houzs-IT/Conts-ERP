@@ -10,16 +10,6 @@ import { cn } from "../../lib/utils";
 import { fmtDate } from "../../vendor/shared/format";
 import { DateField } from "../../vendor/scm/components/DateField";
 
-/** Generic multi-select filter (owner 2026-08-07: "add multiple choice for all
- *  dropdown also"). A native <select multiple> is unusable in a filter bar
- *  (ctrl-click, fixed height), so every project-list filter uses this button +
- *  checkbox popover instead. Closes on outside click / Escape. Options may be
- *  grouped (the task filter groups by checklist section); pass one group with a
- *  null name for a flat list. Selection is a string[] the caller comma-joins
- *  into the URL. */
-// Date-range filter (owner 2026-08-11) — a From/To picker chip that replaces the
-// old year + month dropdowns. Two native date inputs; the list scopes to events
-// overlapping the window (start <= to AND end >= from).
 export function DateRangeFilter({
   from,
   to,
@@ -44,8 +34,6 @@ export function DateRangeFilter({
       document.removeEventListener("keydown", onKey);
     };
   }, [open]);
-  /* Was a month-NAME array — the exact thing utils.ts says the owner ruled
-     out ("no 'Jun'/'Jul' month names anywhere on the desktop app"). */
   const fmt = (d: string) => (d ? fmtDate(d) : "…");
   const active = !!(from || to);
   return (
@@ -112,7 +100,6 @@ export function MultiSelectFilter({
   selected: string[];
   onChange: (next: string[]) => void;
   title?: string;
-  /** Label when >1 is ticked, e.g. "3 brands". Defaults to "n selected". */
   summary?: (n: number) => string;
   panelWidth?: string;
 }) {
@@ -173,10 +160,6 @@ export function MultiSelectFilter({
             <span className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
               {placeholder}
             </span>
-            {/* Untick-all is ALWAYS shown (owner 2026-08-11) so the affordance is
-                visible even before anything is ticked — it just greys out and is
-                disabled while the list is empty, then activates (with a count)
-                once you tick something. */}
             <button
               type="button"
               onClick={() => onChange([])}
@@ -225,12 +208,6 @@ export function MultiSelectFilter({
   );
 }
 
-// Per-project task badges for the Status (section) filter (owner 2026-08-14).
-// Reads the backend section_tasks_map ("title=status=due" joined by "|") and
-// renders one pill per task in the chosen section: DONE (green), OVERDUE (red,
-// with days late) or PENDING (amber). Overdue first, then pending, then done.
-// Renders nothing unless a real section is picked (the map is absent otherwise),
-// so the default project list is unchanged.
 export function SectionTaskBadges({ map }: { map?: string | null }) {
   if (!map) return null;
   const now = new Date();
@@ -279,8 +256,6 @@ export function SectionTaskBadges({ map }: { map?: string | null }) {
     </div>
   );
 }
-
-// ── Import CSV panel ─────────────────────────────────────────
 
 export function ImportCsvPanel({
   onClose,

@@ -16,7 +16,6 @@ const db = async (text, ...values) => {
   try { return await c.unsafe(text, values); } finally { await c.end({ timeout: 5 }); }
 };
 
-// A unit with no utility account on file, whose owner has no statement for the month yet.
 const month = '2026-03';
 const [unit] = await db(`SELECT u.id, u.owner_id, p.name || ' ' || u.unit_number AS label FROM units u JOIN properties p ON p.id = u.property_id
   WHERE u.parent_unit_id IS NULL AND NOT EXISTS (SELECT 1 FROM unit_utility_accounts a WHERE a.unit_id = u.id)
@@ -24,7 +23,6 @@ const [unit] = await db(`SELECT u.id, u.owner_id, p.name || ' ' || u.unit_number
 check('a unit with no account on file and an open month', !!unit);
 const day = `${month}-20`;
 
-/* ---------- one bill ---------- */
 let r = await call('POST', '/api/expenses', { unitId: unit.id, category: 'water', amount: 4200, incurredOn: day, chargeTo: 'owner', description: 'Water, no receipt' });
 check('owner-paid water bill without a receipt is refused (422 RECEIPT_REQUIRED)', r.status === 422 && r.json?.error?.code === 'RECEIPT_REQUIRED' && !!r.json.error.fields?.receipt, r.text);
 r = await call('POST', '/api/expenses', { unitId: unit.id, category: 'other', amount: 4200, incurredOn: day, description: 'Deduction, no payer given' });
@@ -43,13 +41,11 @@ check('an owner-paid deduction with its receipt is recorded', r.status === 201, 
 r = await call('PATCH', `/api/expenses/${companyBill}`, { chargeTo: 'owner' });
 check('turning a company bill into one the owner pays needs its receipt', r.status === 422 && r.json?.error?.code === 'RECEIPT_REQUIRED', r.text);
 
-// A bill recorded before the rule (no receipt): still valid, gets one attached later.
 const [old] = await db(`INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, charge_to, created_by, created_at)
   VALUES (gen_random_uuid()::text, $1, 'water', 'Water, recorded before receipts were required', 3100, 'MYR', $2, 'owner', '11111111-1111-4111-8111-000000000002', $3) RETURNING id`, unit.id, day, new Date().toISOString());
 r = await call('PATCH', `/api/expenses/${old.id}`, { description: 'Water, older bill (edited)' });
 check('an older owner bill without a receipt can still be edited', r.status === 200, r.text);
 
-/* ---------- the monthly screen ---------- */
 r = await call('GET', `/api/expenses/utilities?month=${month}&unitId=${encodeURIComponent(unit.id)}`);
 check('a unit with no account is listed as such', r.status === 200 && r.json.data.length === 0 && r.json.unitsWithoutAccount?.some(u => u.unitId === unit.id), r.text);
 r = await call('GET', `/api/expenses/utilities?month=${month}`);
@@ -82,7 +78,6 @@ check('re-entering the month keeps the receipt already on that bill', r.status =
 [bill] = await db(`SELECT id, amount, receipt_document_id FROM expenses WHERE unit_id = $1 AND reference = 'IWK-CHK-1' AND incurred_on LIKE $2`, unit.id, `${month}%`);
 check('...same receipt, new amount', bill?.receipt_document_id === r2 && Number(bill.amount) === 6300, JSON.stringify(bill));
 
-/* ---------- final month: a receipt can still be attached ---------- */
 r = await call('POST', '/api/statements/generate', { period: month, ownerIds: [unit.owner_id] });
 check('statement generated', r.status < 300, r.text);
 const [st] = await db(`SELECT id FROM owner_statements WHERE owner_id = $1 AND period_start LIKE $2`, unit.owner_id, `${month}%`);

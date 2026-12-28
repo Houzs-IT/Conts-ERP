@@ -2,11 +2,6 @@ import { type Env, one, fail } from '../../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../../_lib/auth';
 import { assignTask, assignCleaner, assignCleaners, rosterByIds, pickedCleanerIds, type RosterCleaner } from '../../../../_lib/ops';
 
-/** POST /api/housekeeping/tasks/:id/assign { cleanerIds | cleanerId | assigneeId, force?, mode? }
- *  cleanerIds: every cleaner on the job, in order (the first is the main one); [] takes everyone off. mode 'add'
- *  keeps whoever is already on it. cleanerId puts one roster cleaner on the job in place of whoever was there.
- *  assigneeId is the legacy users-based path, kept so nothing that still sends it breaks. Either way a time clash
- *  is a 409 ASSIGNEE_BUSY unless force. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

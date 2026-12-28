@@ -6,9 +6,6 @@ import { firstOpenMonth } from '../../../src/lib/deductMonth';
 import { receiptRequired, RECEIPT_REQUIRED } from '../../../src/lib/receipts';
 import { billsToRequest, ownerPaidCredit, RETURNED } from '../../_lib/utilityRequests';
 
-/** Monthly utility bills by account number: one row per unit utility account (unit_utility_accounts), with what is
- *  already recorded for the month, so a month's TNB, water, Wi-Fi and Indah Water bills go in from one screen.
- *  Account kind -> expense category: electricity, water, internet, sewerage (Indah Water). Gas is not a statement row. */
 const KINDS = ['electricity', 'water', 'internet', 'sewerage'];
 const KIND_LABEL: Record<string, string> = { electricity: 'Electricity', water: 'Water', internet: 'Internet', sewerage: 'Indah Water' };
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -16,10 +13,6 @@ const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
 const monthName = (ym: string) => `${MONTH_NAMES[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
 const nextMonth = (ym: string) => { const [y, m] = ym.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; };
 
-/** GET /api/expenses/utilities?month=YYYY-MM[&ownerId=|&unitId=]
- *  Also lists the units in scope with no account number on file at all, so the screen can offer to add one, and
- *  `rollsTo`: for each unit whose owner statement for the month is already final, or whose deductions for it are locked
- *  (owner statement close), the month a new bill will be deducted in instead; `rollsWhy` says which. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -48,7 +41,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       AND NOT EXISTS (SELECT 1 FROM unit_utility_accounts a WHERE a.unit_id = u.id AND a.kind IN ('electricity','water','internet','sewerage'))
     ORDER BY p.name, u.unit_number`,
     ...(ownerId ? [ownerId] : []), ...(unitId ? [unitId] : []));
-  // What those units already have for the month, so a bill is not entered twice.
   const bareBills = bare.length ? await all<{ unit_id: string; category: string; amount: number; deduct_month: string; rolled: boolean; record_only: boolean }>(env, `
     SELECT unit_id, category, amount, deduct_month, rolled, record_only FROM expenses WHERE unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))
       AND category IN ('electricity','water','internet','sewerage') AND incurred_on >= ? AND incurred_on < ?
@@ -67,13 +59,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       accountId: r.id, unitId: r.unit_id, unitLabel: `${r.property_name} ${r.unit_number}`, kind: r.kind, kindLabel: KIND_LABEL[r.kind],
       accountNo: r.account_no, provider: r.provider, expenseId: r.expense_id, amount: r.amount == null ? null : Number(r.amount), chargeTo: r.charge_to ?? null,
       receiptDocumentId: r.receipt_document_id ?? null,
-      // The statement that deducts it: a later month when the bill came after its own month was final.
       deductMonth: r.deduct_month ?? null, rolled: !!r.rolled, recordOnly: !!r.record_only,
       // "Owner paid this bill", and the payment request the bill went out on (then it is not replaced here, unless the
       // request came back: withdrawn, or rejected with its reason; chew, 13 Nov 2026).
       ownerPaid: !!r.owner_paid, paymentRequestNo: r.payment_request_no ?? null,
       paymentRequestStatus: r.request_status ?? null, paymentRequestReason: r.request_reason ?? null,
-      // Scanned and split at the contract (or record only): shown as it is, never changed here (review, 13 Nov 2026).
       splitScan: !!r.split_scan,
       // A bill recorded some other way (the owner workbook import, Accounts payable) is shown but not replaced here.
       recordedElsewhere: !!r.expense_id && r.e_ref !== r.account_no,
@@ -116,7 +106,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const byId = new Map(accounts.map(a => [a.id, a]));
   const from = `${month}-01`, to = `${nextMonth(month)}-01`;
   const picked = wanted.map(r => ({ r, a: byId.get(r.accountId!) })).filter(x => x.a && KINDS.includes(x.a.kind));
-  // A unit-only bill is for a unit that exists and has no account of that kind (one with an account uses its line).
   const looseUnits = loose.length ? await all<{ id: string; has: boolean; kind: string }>(env, `
     SELECT u.id, x.kind, EXISTS (SELECT 1 FROM unit_utility_accounts a WHERE a.unit_id = u.id AND a.kind = x.kind) AS has
     FROM jsonb_to_recordset(?::text::jsonb) AS x(unit_id text, kind text) JOIN units u ON u.id = x.unit_id`,
@@ -125,14 +114,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const unitBills = loose.filter(r => looseOk.has(`${r.unitId}:${r.kind}`));
   const unitIds = [...new Set([...picked.map(x => x.a.unit_id as string), ...unitBills.map(r => r.unitId)])];
   const given = [...new Set([...picked.map(x => x.r.receiptDocumentId), ...unitBills.map(r => r.receiptDocumentId)].filter((x): x is string => typeof x === 'string' && !!x))];
-  // Read once what each row is checked against: final months, bills recorded without an account number, receipts,
-  // and for unit-only bills any bill of that kind already in the month.
   const [finals, blankRows, onFile, known, anyRows, current] = await Promise.all([
     closedMonthsFor(env, unitIds, month, 'utilities'),
     unitIds.length ? all<{ unit_id: string; category: string }>(env, `
       SELECT DISTINCT unit_id, category FROM expenses WHERE unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))
         AND (reference IS NULL OR reference = '') AND incurred_on >= ? AND incurred_on < ?`, JSON.stringify(unitIds), from, to) : Promise.resolve([]),
-    // The receipt already on a bill this save replaces is kept unless a new one is given.
     unitIds.length ? all<{ unit_id: string; category: string; reference: string; receipt_document_id: string }>(env, `
       SELECT unit_id, category, reference, receipt_document_id FROM expenses WHERE unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))
         AND receipt_document_id IS NOT NULL AND incurred_on >= ? AND incurred_on < ?`, JSON.stringify(unitIds), from, to) : Promise.resolve([]),
@@ -140,7 +126,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     unitBills.length ? all<{ unit_id: string; category: string }>(env, `
       SELECT DISTINCT unit_id, category FROM expenses WHERE unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))
         AND incurred_on >= ? AND incurred_on < ?`, JSON.stringify(unitBills.map(r => r.unitId)), from, to) : Promise.resolve([]),
-    // The bills this save would replace, and the statement each is deducted on.
     picked.length ? all<{ id: string; unit_id: string; category: string; reference: string; deduct_month: string; payment_request_id: string | null; payment_request_no: string | null;
       requested: boolean; request_status: string | null; amount: number; charge_to: string; owner_paid: boolean; record_only: boolean; scan_id: string | null; bill_sen: number | null; split: boolean; paid_at: string | null }>(env, `
       SELECT e.id, e.unit_id, e.category, e.reference, e.deduct_month, e.payment_request_id, e.payment_request_no, e.payment_request_id IS NOT NULL AS requested, r.status AS request_status, e.paid_at,
@@ -159,7 +144,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       AND EXISTS (SELECT 1 FROM owner_report_locks k WHERE k.stage = 'o2' AND k.frozen->'adjustments' @> jsonb_build_array(jsonb_build_object('id', a.id)))`,
     JSON.stringify(current.map(x => x.id)))).map(r => r.expense_id)) : new Set<string>();
   const onKept = new Set(current.filter(x => keptLines.has(x.id)).map(x => `${x.unit_id}|${x.category}|${x.reference}`));
-  // A bill split across units (chew, 25 Nov 2026) is not replaced from the month grid: it changes with Undo split.
   const onSplit = new Set(current.filter(x => x.split).map(x => `${x.unit_id}|${x.category}|${x.reference}`));
   // A bill already sent for payment is not replaced here: a new entry would pay it twice (chew, 5 Nov 2026; SOP 3.10).
   // Unless its request came back, withdrawn or rejected: the bill is fixed here and keeps the request, which goes to
@@ -187,7 +171,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const blank = new Set(blankRows.map(x => `${x.unit_id}|${x.category}`));
   const saved: string[] = [], locked: string[] = [], elsewhere: string[] = [], requested: string[] = [], rolled: { key: string; deductMonth: string }[] = [], now = nowIso();
   const scanned: string[] = [], unchanged: string[] = [], followScans: { scanId: string; expenseId: string; amount: number }[] = [];
-  // One bill per unit, kind and account number: a later row for the same account replaces an earlier one, as before.
   const bills = new Map<string, { id: string; unit_id: string; kind: string; description: string; amount: number; account_no: string; charge_to: string; receipt: string | null; accountId: string; deduct_month: string; rolled: boolean; owner_paid: boolean; payment_request_id: string | null; payment_request_no: string | null; paid_at: string | null }>();
   for (const { r, a } of picked) {
     if (onFinal.has(`${a.unit_id}|${a.kind}|${a.account_no}`) || onKept.has(`${a.unit_id}|${a.kind}|${a.account_no}`)) { locked.push(a.account_no); continue; }
@@ -208,7 +191,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       payment_request_no: keptRequest.get(`${a.unit_id}|${a.kind}|${a.account_no}`)?.no ?? null,
       paid_at: r.ownerPaid === true ? null : keptPaid.get(`${a.unit_id}|${a.kind}|${a.account_no}`) ?? null,
     });
-    if (a.account_no === '') blank.add(`${a.unit_id}|${a.kind}`); // an empty account number reads as recorded elsewhere next time
+    if (a.account_no === '') blank.add(`${a.unit_id}|${a.kind}`);
     saved.push(id);
   }
   const already = new Set(anyRows.map(x => `${x.unit_id}:${x.category}`));
@@ -226,7 +209,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const missing = Object.fromEntries([...rowsOut, ...looseOut].filter(x => receiptRequired(x.kind, x.charge_to) && !x.receipt).map(x => [x.accountId, RECEIPT_REQUIRED]));
   const nMissing = Object.keys(missing).length;
   if (nMissing) return fail('RECEIPT_REQUIRED', `${nMissing === 1 ? 'A bill the owner pays has' : `${nMissing} bills the owner pays have`} no receipt. Attach each one and save again.`, 422, missing);
-  // "Owner paid this bill" gives the full bill back to the unit's owner as an O2 credit, as on Scan bills.
   const paidByOwner = [...rowsOut, ...looseOut].filter(x => x.owner_paid);
   const ownerOf = new Map<string, string | null>(paidByOwner.length ? (await all<{ id: string; owner_id: string | null }>(env, `SELECT id, owner_id FROM units WHERE id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`,
     JSON.stringify([...new Set(paidByOwner.map(x => x.unit_id))]))).map(u => [u.id, u.owner_id]) : []);
@@ -252,7 +234,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         FROM jsonb_to_recordset(?::text::jsonb) AS x(id text, unit_id text, kind text, description text, amount bigint, account_no text, charge_to text, receipt text, deduct_month text, rolled boolean, owner_paid boolean, payment_request_id text, payment_request_no text, paid_at text)`,
         date, session.userId, now, JSON.stringify(rowsOut));
     }
-    // A scanned whole bill fixed here keeps its scan, at the new amount (the delete above let go of it).
     if (followScans.length) {
       await run(tx, `UPDATE utility_bill_scans s SET expense_id = x.expense_id, bill_sen = x.amount
         FROM jsonb_to_recordset(?::text::jsonb) AS x(scan_id text, expense_id text, amount integer) WHERE s.id = x.scan_id`,
@@ -271,7 +252,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
     await audit(tx, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.utilities', entityTable: 'expenses', entityId: month, after: { month, saved: saved.length, locked: locked.length, recordedElsewhere: elsewhere.length, requested: requested.length, ownerPaid: paidByOwner.length, rolled, scanned: scanned.length, unchanged: unchanged.length } });
   });
-  // What the company pays goes to finance next, one payment request per provider (POST .../utilities/payment-requests).
   const toPay = (await billsToRequest(env, [...rowsOut, ...looseOut].map(x => x.id)))
     .map(g => ({ provider: g.provider, count: g.bills.length, amountSen: g.bills.reduce((n, x) => n + x.amountSen, 0), expenseIds: g.bills.map(x => x.expenseId) }));
   return json({ saved: saved.length, locked, recordedElsewhere: elsewhere, requested, rolled, toPay, scanned, unchanged }, 201);

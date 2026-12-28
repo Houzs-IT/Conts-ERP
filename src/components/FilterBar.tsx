@@ -4,22 +4,13 @@ import { Segmented, type SegmentOption } from './Metric';
 import { cx } from '../lib/design-tokens';
 import { count } from '../lib/format';
 
-/**
- * The filter row above a list, the same on every screen. The main views (mutually exclusive: All, Arriving
- * today, Paid ...) sit in one Segmented track that never wraps; on a phone it scrolls sideways. Flags that
- * describe a record rather than a view of the list (Missing ID, VIP, Asked by me ...) go behind one Filter
- * button, so a long row of chips never spills onto a second and third line.
- */
-
 export interface FilterTag { key: string; label: string; count?: number; tone?: 'danger' | 'warning' }
 
 export interface FilterTags {
   items: FilterTag[];
-  /** Keys currently on. */
   active: string[];
   onToggle: (key: string) => void;
   onClear: () => void;
-  /** The tags share one setting with the views (picking one replaces the view), so they read as radio choices. */
   single?: boolean;
 }
 
@@ -34,8 +25,6 @@ export function FilterBar<K extends string>({ label, views, value, onChange, tag
   );
 }
 
-/** The Filter button and its menu. Each option carries its count; an option with nothing in it stays listed,
- *  greyed, so the menu does not change shape as the counts move. */
 export function FilterMenu({ items, active, onToggle, onClear, single, label = 'Filters' }: FilterTags & { label?: string }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);

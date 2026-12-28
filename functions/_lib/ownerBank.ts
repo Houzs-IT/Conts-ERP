@@ -2,12 +2,9 @@ import { type Env, all } from './db';
 import { hasColumn } from './auth';
 import { MASK } from './properties';
 
-/** Migration 0180 (several bank accounts per owner) is applied by hand per environment. Until it is, nothing reads or
- *  writes the new table or `units.bank_account_id`, and every payout goes to the owner's main account as before. */
 export const bankAccountsReady = (env: Env): Promise<boolean> =>
   Promise.all([hasColumn(env, 'owner_bank_accounts', 'id'), hasColumn(env, 'units', 'bank_account_id')]).then(([a, b]) => a && b).catch(() => false);
 
-/** The same shape the main account uses on the owner page. */
 export const ACCOUNT_NUMBER = /^[0-9][0-9 -]{4,28}[0-9]$/;
 export const last4Of = (account: string): string => account.replace(/[\s-]/g, '').slice(-4);
 
@@ -44,8 +41,6 @@ export function parseAccountInput(b: Record<string, unknown>, create: boolean): 
   return { fields, set };
 }
 
-/** SQL for the last four of the account a statement's payout goes to when the owner has no main account: the
- *  statement has lines and every line's unit has its own account (the first one's tail). null otherwise. */
 export const extraLast4Sql = (statement: string): string => `(
   SELECT CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(a.account_last4) THEN (array_agg(a.account_last4 ORDER BY a.created_at, a.id))[1] END
   FROM statement_lines l LEFT JOIN units u ON u.id = l.unit_id

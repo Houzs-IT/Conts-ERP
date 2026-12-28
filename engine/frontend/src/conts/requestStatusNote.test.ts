@@ -1,6 +1,3 @@
-/* The line under a payment request's status on finance's list (chew, 13 Nov 2026: a withdrawn or rejected request is
-   changed and sent again under its own number): why it was rejected or closed, and for one sent again after a rejection,
-   that it was rejected before and why, so finance checks what changed. */
 import { describe, expect, test } from 'vitest';
 import { requestStatusNote } from './claimsQueries';
 

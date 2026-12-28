@@ -1,4 +1,3 @@
-/* A VO's waiting PO change stops a receipt; an ordinary amendment's follow-up does not. */
 import { describe, expect, it } from 'vitest';
 import { voChangeWaiting } from './renovation-po-change-guard';
 

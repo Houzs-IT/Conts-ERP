@@ -5,10 +5,6 @@ import { VIEW_SQL, APPROVAL_KINDS, KIND_LABEL, decideContext, toView, pendingFor
 
 const STATUSES = ['pending', 'approved', 'rejected', 'cancelled'];
 
-/** GET /api/approvals?view=pending|decided&status=&kind=&q=&mine=1&page=&pageSize=
- *  Money requests waiting for a second person, or already decided. Counts per status and kind come back with every
- *  page, so the tabs and chips never depend on the page shown.
- *  GET /api/approvals?entity=reservations&entityId=... returns only the pending ones on that record (the banner). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

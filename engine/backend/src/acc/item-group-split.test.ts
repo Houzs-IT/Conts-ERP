@@ -1,6 +1,3 @@
-/* Purchases by sub-category (spec 2026-10-30-renovation-revenue-einvoice-design.md 2.4; plan
-   2026-10-30-renovation-revenue-ledger.md Task 9). A purchase line carrying a product books to its product's
-   sub-category purchase account, else its product's group's; a line without a product keeps its own item_group. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb } from '../scm/lib/fake-postgrest';
 import { splitByItemGroup } from './item-group-split';

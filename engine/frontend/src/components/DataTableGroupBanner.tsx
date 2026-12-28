@@ -2,11 +2,6 @@ import { useState } from "react";
 import { X } from "lucide-react";
 import { cn } from "../lib/utils";
 
-/**
- * "Drag a column header here to group" (SCM DataGrid parity, owner chose full
- * parity 2026-09-25). Headers are already HTML5-draggable for reordering; the
- * banner accepts the same drag, so the page's `dragKey` is the column in flight.
- */
 export function DataTableGroupBanner({
   groups,
   labelOf,

@@ -8,13 +8,7 @@ import { hasIncomeTypes, loadIncomeTypes, type IncomeType } from './income-types
 import { incomeLockedMonths } from '../../_lib/ownerLocks';
 import { breakdownPayouts, type PayoutTxn } from '../../_lib/airbnbPayouts';
 
-/* Finance > Airbnb reconciliation (chew, 10 Nov 2026; docs/superpowers/plans/2026-11-10-airbnb-reconciliation.md).
-   Airbnb's transaction lines for a month, from the uploaded CSVs, matched to the reservations by confirmation code and
-   sorted by rule. Step 1 shows; step 2 (decisions.ts, undo.ts) confirms. Closed to every department until management
-   opens the Airbnb reconciliation area (chew: "到时我才给权限"). */
-
 export const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
-/** Migration 0258 made the tables; until it runs the page says so instead of failing. */
 export const hasAirbnbRecon = (env: Env) => hasColumn(env, 'airbnb_transactions', 'dedupe_key');
 export const nextMonth = (m: string) => {
   const [y, mo] = m.split('-').map(Number);
@@ -36,9 +30,6 @@ const txnOf = (r: TxnRow): ReconTxn => ({
   amount: Number(r.amount), paidOut: Number(r.paid_out),
 });
 
-/** The month's reconciliation, read fresh: every reservation with an Airbnb line dated in the month, compared whole with
- *  its lines of other months; the month's Airbnb check-ins with no payment yet; the files and months uploaded. Each
- *  stay carries its guest total and Airbnb's fee, which confirming changes. */
 export async function loadMonth(env: Env, month: string, today: string) {
   const [monthRows, files, months] = await Promise.all([
     all<TxnRow>(env, `SELECT ${TXN_COLS} FROM airbnb_transactions WHERE month = ?`, month),
@@ -50,7 +41,6 @@ export async function loadMonth(env: Env, month: string, today: string) {
     all<{ month: string; n: number }>(env, `SELECT month, count(*)::int AS n FROM airbnb_transactions GROUP BY month ORDER BY month DESC LIMIT 24`),
   ]);
 
-  // The system's stays for the month's codes, and the month's Airbnb check-ins (R12: not paid yet).
   const monthCodes = [...new Set(monthRows.map(r => r.code).filter((c): c is string => !!c))];
   const stayRows = await all<{ id: string; code: string; unit_id: string; unit: string | null; guest: string | null; check_in: string; check_out: string; state: string; gross: number; fee: number }>(env, `
     SELECT r.id, UPPER(TRIM(r.external_ref)) AS code, r.unit_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit, g.full_name AS guest,
@@ -65,7 +55,6 @@ export async function loadMonth(env: Env, month: string, today: string) {
     return { id: s.id, code: s.code, unitId: s.unit_id, unit: s.unit ?? s.unit_id, guest: s.guest, checkIn: s.check_in, checkOut: s.check_out, state: s.state, net: Math.max(0, gross - fee), gross, fee };
   });
 
-  // Every uploaded line of those codes, in any month: a reservation is compared whole.
   const codes = [...new Set([...monthCodes, ...stays.map(s => s.code)])];
   const codeRows = codes.length
     ? await all<TxnRow>(env, `SELECT ${TXN_COLS} FROM airbnb_transactions WHERE code IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND month <> ?`, JSON.stringify(codes), month)
@@ -89,13 +78,11 @@ export interface PayoutRow {
 }
 export interface DecisionRow { id: string; code: string; action: string; note: string | null; applied: string | null; confirmed_at: string; confirmed_by: string | null }
 export interface RecordedRow { code: string | null; transaction_ids: string | null; type_id: string | null; sub_type_id: string | null; amount: number }
-/** A recorded income line's key, as incomeKey gives it for the line it came from. */
 export const recordedKey = (r: RecordedRow) => {
   try { return (JSON.parse(r.transaction_ids ?? '[]') as string[]).join(','); } catch { return ''; }
 };
 
 export const PAYOUT_COLS = 'id, dedupe_key, payout_key, txn_date, type, code, guest, listing, details, currency, amount, paid_out';
-/** Each payout's breakdown (airbnbPayouts.ts), with what finance has decided and the company income it recorded. */
 export function payoutBreakdowns(payoutRows: PayoutRow[], lines: Line[], decisions: Pick<DecisionRow, 'code'>[], recorded: RecordedRow[]) {
   return breakdownPayouts(payoutRows.map((r): PayoutTxn => ({
     id: r.id, dedupeKey: r.dedupe_key, payoutKey: r.payout_key, txnDate: r.txn_date, type: r.type, code: r.code, guest: r.guest, listing: r.listing,
@@ -106,9 +93,6 @@ export function payoutBreakdowns(payoutRows: PayoutRow[], lines: Line[], decisio
   });
 }
 
-/** GET /api/airbnb-recon?month=YYYY-MM (default last month) — the month's reconciliation, and for step 2: each line's
- *  decision, the type each company income line starts with, what confirming would change (`preview`; for a line to
- *  check whose reservation can take Airbnb's figure, `previewSet` too), and the company income recorded. Amounts in sen. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -118,10 +102,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const month = MONTH.test(asked) ? asked : lastMonth(today.slice(0, 7));
   const mayUpload = can(session, 'airbnbRecon', 'edit');
   if (!(await hasAirbnbRecon(env))) return json({ ready: false, month, today, mayUpload });
-  // Migration 0259: income types, and company income by type. Until it runs the page only shows, as in step 1.
   const confirmReady = await hasIncomeTypes(env);
 
-  // Migration 0502: each line's payout, for the payouts' breakdown. Until it runs the Bank transfers tab lists them only.
   const linked = await hasColumn(env, 'airbnb_transactions', 'payout_key');
   const [{ recon, files, months }, decisions, types, recorded, payoutRows] = await Promise.all([
     loadMonth(env, month, today),
@@ -138,8 +120,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const decided = new Map(decisions.map(d => [d.code, d]));
   const open = recon.lines.filter(l => l.needsConfirm && !decided.has(l.code));
   const ctx = confirmReady && open.length ? await confirmContext(env, open) : null;
-  // The months each line's stays fall in that are locked for their unit (a confirmed change there reaches the owner on
-  // the next open month). How much of the month's Revenue is locked is the page's lock bar's (GET /api/owner-close/summary).
   const lockedByUnit = await incomeLockedMonths(env, [...new Set(recon.lines.flatMap(l => l.stays.map(s => s.unitId)))]);
   const monthsOfStay = (s: Stay) => {
     const out: string[] = [];
@@ -168,7 +148,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 
   const breakdown = payoutBreakdowns(payoutRows, recon.lines, decisions, recorded);
-  // Migration 0503: the journal entry made for each payout (journal.ts).
   const journals = linked && (await hasColumn(env, 'airbnb_payout_journals', 'payout_key'))
     ? new Map((await all<{ payout_key: string; je_no: string; total_sen: number; posted_at: string }>(env,
       `SELECT payout_key, je_no, total_sen, posted_at FROM airbnb_payout_journals WHERE month = ?`, month)).map(j => [j.payout_key, j]))

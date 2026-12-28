@@ -1,30 +1,6 @@
-// ----------------------------------------------------------------------------
-// allowed-options-check.test.ts — the gate had NO test at all until this file.
-//
-// Grepping `variant_not_allowed` across every *.test.ts in backend/src and
-// frontend/src returned zero hits before this PR, so nothing pinned the
-// behaviour of the ten refusal sites that produce the SO add-line 400.
-//
-// Two things are pinned here:
-//   1. THE GLYPH TRAP (measured on prod 2026-08-17, run 32048732641). The one
-//      `total_heights` pool shared by all 10 restricted BEDFRAME Models stores
-//      its EVEN values with an ASCII inch mark (U+0022) and its ODD values
-//      17/19/23/27 with U+201C and 21/25 with U+201D. The line editor can only
-//      ever emit U+0022 (SoLineCard.tsx:436, `${d + l + g}"`), so every odd
-//      total was refused by a pool that visibly lists that number. Restricting
-//      to the gaps the picker can actually offer, 94 of the 280 pickable
-//      divan x leg x gap combinations refused ON THE QUOTE CHARACTER ALONE.
-//      The pricing engine already folds these (mfg-pricing.ts:165-192); this
-//      gate never did.
-//   2. THE DERIVED-FIELD CONTEXT. `total_height` is arithmetic with no input on
-//      the form, so a refusal naming only `total_height` names nothing the
-//      salesperson can touch. The refusal now carries `derivedFrom` — the three
-//      inputs he CAN change — so the client can say which boxes to move.
-// ----------------------------------------------------------------------------
 import { describe, expect, it } from 'vitest';
 import { checkAllowedOptions, loadProductAndModel } from './allowed-options-check';
 
-/** The live prod pool, verbatim, including the mixed inch glyphs. */
 const PROD_TOTAL_HEIGHTS = [
   '10"', '12"', '14"', '16"', '17“', '18"', '19“', '20"',
   '21”', '22"', '23“', '24"', '25”', '26"', '27“', '28"',
@@ -151,20 +127,6 @@ describe('checkAllowedOptions — unchanged behaviour', () => {
   });
 });
 
-/* ── The fabric pool holds SERIES, and the line sends a COLOUR ──────────────
-   The owner opened every sofa Model's fabric allow-list and his staff still
-   could not pick a fabric. Cause: the screen that FILLS the pool
-   (ProductModelDetail's Modular drawer) offers `fabric_library.id` - a fabric
-   SERIES - while this gate compared the line's `fabricCode`/`colourId`, a
-   COLOUR. One field, two vocabularies.
-
-   MEASURED on production 2026-09-11, company 1: all 79 sofa Models carry the
-   SAME 101-entry pool; 91 entries are library ids, 3 are colour ids, 10 are
-   library LABELS ("GD2034 (HIVE)"); 851 colours are active. Three of 851 could
-   be picked. The pool values and the line shape below are copied from that
-   measurement, not invented - `BO315` is in the real pool and
-   `{"colourId":"BO315-23","fabricId":"BO315"}` is a real saved line.
-   docs/bugs/0814. */
 const REAL_POOL_HEAD = ['311', 'A201', 'AH', 'ALPINE-5311', 'AM275', 'AMBER', 'AVANI', 'BN125', 'BO315', 'BYD'];
 const sofa = product({ code: '8030-1A(LHF)', category: 'SOFA' });
 
@@ -194,9 +156,6 @@ describe('checkAllowedOptions — the fabric pool speaks SERIES', () => {
   });
 
   it('refuses when the line carries NO series and the colour is not in the pool', () => {
-    // A line written before pickFabricColour sent fabricId. Nothing to resolve
-    // by, so the old answer stands - the gate must not guess a series from the
-    // colour's spelling.
     expect(checkAllowedOptions(sofa, pool, { fabricCode: 'BO315-23' })).not.toBeNull();
   });
 
@@ -213,8 +172,6 @@ describe('checkAllowedOptions — the fabric pool speaks SERIES', () => {
   });
 
   it('a pool entry stored as a LABEL matches neither colour nor series — the 10 rows a repair must fix', () => {
-    // "GD2034 (HIVE)" is fabric_library.label, not .id. Accepting labels here
-    // would make the gate guess at display text; the data is repaired instead.
     const err = checkAllowedOptions(sofa, model({ fabrics: ['GD2034 (HIVE)'] }), {
       fabricCode: 'GD2034-01', colourId: 'GD2034-01', fabricId: 'GD2034',
     });
@@ -223,9 +180,6 @@ describe('checkAllowedOptions — the fabric pool speaks SERIES', () => {
 });
 
 describe('checkAllowedOptions — the pool is typed by a person, so it trims too', () => {
-  /* `"TARONI "` is verbatim from production: a trailing space, in all 79 of
-     company 1's sofa fabric pools. The pickers trim; without the gate trimming,
-     the screen offers TARONI and the save refuses it. docs/bugs/0814. */
   it('accepts a fabric whose pool entry carries a trailing space', () => {
     expect(checkAllowedOptions(sofa, model({ fabrics: ['TARONI '] }), {
       fabricCode: 'TARONI-05', colourId: 'TARONI-05', fabricId: 'TARONI',
@@ -242,11 +196,6 @@ describe('checkAllowedOptions — the pool is typed by a person, so it trims too
 });
 
 describe('checkAllowedOptions — a DIVAN ONLY line has no gap, so no total-height pool', () => {
-  /* The one DIVAN ONLY Model on prod (model_code 'DIVAN ONLY', read 2026-09-15),
-     its pools verbatim. HC-SO-011153 added DIVAN ONLY-(SS) with an 8" divan,
-     No Leg and no gap: the editor summed that to 8", this pool starts at 10",
-     and the line was refused — the owner's "divan only 不需要 gap" (2026-08-09)
-     undone by arithmetic. */
   const divanOnlyModel = model({
     divan_heights: ['4"', '5"', '6"', '8"', '10"', '11"', '12"', '13"', '14"', '16"'],
     leg_heights: ['No Leg', '1"', '2"', '4"', '6"', '7"', '5"'],
@@ -282,13 +231,6 @@ describe('checkAllowedOptions — a DIVAN ONLY line has no gap, so no total-heig
 });
 
 describe('checkAllowedOptions — leg height: the zero-inch glyph is "No Leg"', () => {
-  // 1,149 imported bedframe lines / 765 orders store legHeight 0" while the
-  // Modular pools spell zero "No Leg" (prod, 2026-09-22). Picking a fabric
-  // PATCHes the line, which re-validated the UNTOUCHED 0" leg and 400'd — so the
-  // fabric never landed AND the order could never take a Processing Date, a
-  // catch-22 the operator could not escape (HC-SO-012831). Same fold-safety
-  // shape as the glyph fold above: only a value that already 400s can start
-  // matching, and only against a pool that offers the equivalent zero.
   it('accepts a line\'s 0" against a pool that offers "No Leg"', () => {
     expect(checkAllowedOptions(product(), prodModel, { legHeight: '0"' })).toBeNull();
   });
@@ -336,9 +278,6 @@ describe('checkAllowedOptions — sofa compartment of a supplier-prefixed code (
   });
 });
 
-/* The single-line loader (SO line spec save, consignment, fabric colours) must read base_model too: without it a
-   supplier-prefixed sofa fell back to the first-dash rule and every save of a package-added SOF-HKA line was refused
-   with compartment "HKA-5547-2A(LHF)" (click sweep, 21 Nov 2026). */
 describe('loadProductAndModel — reads base_model', () => {
   it('selects base_model so the compartment check sees the supplier-prefixed model', async () => {
     const selected: string[] = [];

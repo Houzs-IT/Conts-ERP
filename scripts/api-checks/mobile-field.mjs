@@ -1,8 +1,3 @@
-// The field app on the phone (11 Oct 2026): a technician sees open repair jobs, picks up only one nobody has, works only
-// on their own (start, Before/After photos, claim files, a note, done with at least one After photo), reports a new
-// problem, never sees or sets an amount; and a cleaner finishes a clean with proof. Every phone action is in History
-// as 'field_app'. Needs a fresh local database with the demo technician (scripts/local-demo-setup.mjs) and a server:
-//   API_BASE=http://localhost:8811 node scripts/api-checks/mobile-field.mjs
 import { call, check, done, cookieFor } from './harness.mjs';
 
 const BASE = process.env.API_BASE ?? 'http://localhost:8788';
@@ -22,7 +17,6 @@ check('the phone lists units by name for reporting', units.status === 200 && uni
 check('the phone unit list carries no owner or rate', !('baseRate' in units.json.data[0]) && !('ownerName' in units.json.data[0]), JSON.stringify(units.json.data[0]));
 const unitId = units.json.data[0].id;
 
-// An open job nobody has, and one a contractor has.
 let r = await call('POST', '/api/maintenance/issues', { unitId, title: 'Kitchen tap dripping', category: 'plumbing', urgency: 'urgent', quotedAmount: 25000 });
 check('office reports an open job with a quote', r.status === 201 && r.json.state === 'open', r.text);
 const openId = r.json.id;
@@ -65,7 +59,6 @@ let h = await history(openId);
 const pick = h.find(e => e.action === 'maintenance.assign');
 check('the pick-up is in History, from the phone', pick?.source === 'field_app' && pick?.actorLabel === 'Hafiz Rahman', JSON.stringify(pick));
 
-// Someone else's job: every phone action refused.
 r = await call('GET', `/api/field/repairs/${otherId}`, undefined, 'technician');
 check('technician cannot open someone else\'s job', r.status === 403, r.text);
 r = await call('POST', `/api/maintenance/issues/${otherId}/start`, {}, 'technician');
@@ -77,7 +70,6 @@ check('technician cannot add files to someone else\'s job', r.status === 403, r.
 r = await call('POST', `/api/field/repairs/${otherId}/note`, { note: 'hello' }, 'technician');
 check('technician cannot note someone else\'s job', r.status === 403, r.text);
 
-// Their own job.
 r = await call('GET', `/api/field/repairs/${openId}`, undefined, 'technician');
 check('their job opens with no amount in it', r.status === 200 && r.json.mine === true && !/quotedAmount|25000/.test(r.text), r.text.slice(0, 300));
 r = await call('POST', `/api/maintenance/issues/${openId}/start`, {}, 'technician');
@@ -92,8 +84,6 @@ r = await upload(`/api/maintenance/issues/${openId}/photos`, 'technician', { kin
 check('technician adds an After photo', r.status === 201, r.text);
 r = await upload(`/api/maintenance/issues/${openId}/documents`, 'technician', { kind: 'claim' }, 'claim.pdf', 'application/pdf');
 check('technician uploads their claim', r.status === 201, r.text);
-// The Claim box (chew, 12 Nov 2026): Direct Claim to Me needs the whole bank, checked before anything is saved; the
-// second box keeps receipts and proof of work and product on the job only.
 const filesNow = async () => ((await call('GET', `/api/field/repairs/${openId}`, undefined, 'technician')).json?.files ?? []).length;
 const filesBefore = await filesNow();
 r = await upload(`/api/maintenance/issues/${openId}/documents`, 'technician', { kind: 'purchase', amountSen: '4500', payBack: 'finance', bankName: 'Maybank', accountNo: '12AB', accountName: 'HAFIZ RAHMAN' }, 'bill.png');
@@ -107,7 +97,6 @@ r = await upload(`/api/maintenance/issues/${openId}/documents`, 'technician', { 
 check('the second box keeps a receipt or proof of work and product on the job', r.status === 201 && (await filesNow()) === filesBefore + 2, r.text);
 r = await call('POST', `/api/field/repairs/${openId}/note`, { note: 'Washer replaced.' }, 'technician');
 check('technician leaves a note', r.status === 201, r.text);
-// Since migration 0465 a job with no kind (the office added it without one) is named one from the job list at Done.
 const options = (await call('GET', '/api/field/repair-options', undefined, 'technician')).json;
 const kindAtDone = options?.ready ? options.kinds.find(k => !k.withHelper)?.id : undefined;
 if (kindAtDone) {
@@ -121,7 +110,6 @@ check('the job shows Before, After, the claim and both notes',
   r.json.media.filter(m => m.stage === 'before').length === 1 && r.json.media.filter(m => m.stage === 'after').length === 1
   && r.json.files.some(f => f.kind === 'claim') && r.json.notes.length === 2 && !!r.json.job.endedAt, r.text.slice(0, 600));
 
-// Money and closing stay in the office.
 r = await call('PATCH', `/api/maintenance/issues/${openId}`, { contractorAmount: 5000 }, 'technician');
 check('technician cannot enter an amount', r.status === 403, r.text);
 r = await call('POST', `/api/maintenance/issues/${openId}/complete`, { finalAmount: 0 }, 'technician');
@@ -135,13 +123,11 @@ for (const a of ['maintenance.start', 'maintenance.photo', 'maintenance.document
   check(`History has ${a} from the phone`, e?.source === 'field_app', JSON.stringify(e));
 }
 
-// The office can still give it to someone else, and then it is no longer the technician's.
 r = await call('PATCH', `/api/maintenance/issues/${openId}`, { assigneeName: 'Nurul Huda' });
 check('office reassigns the picked job', r.status === 200, r.text);
 r = await upload(`/api/maintenance/issues/${openId}/photos`, 'technician', { kind: 'after' });
 check('after reassignment the technician is refused', r.status === 403, r.text);
 
-// Report a new problem from the phone, with a photo.
 r = await call('POST', '/api/maintenance/issues', { unitId, title: 'Bathroom light flickers', category: 'electrical', urgency: 'normal', quotedAmount: 100 }, 'technician');
 check('the phone cannot put an amount on a report', r.status === 403, r.text);
 r = await call('POST', '/api/maintenance/issues', { unitId, title: 'Bathroom light flickers', category: 'electrical', urgency: 'normal' }, 'technician');
@@ -154,7 +140,6 @@ check('reported by staff, not "cleaner"', rep?.source === 'staff' && rep?.report
 h = await history(reported);
 check('the report is in History from the phone', h.find(e => e.action === 'maintenance.create')?.source === 'field_app', JSON.stringify(h[0]));
 
-// A cleaner finishes a clean with proof.
 const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 const HOUSEKEEPER = '11111111-1111-4111-8111-000000000005';
 let roster = await call('GET', '/api/housekeeping/cleaners');
@@ -179,15 +164,10 @@ check('the cleaner marks the clean complete', r.status === 200, r.text);
 r = await call('POST', `/api/tasks/${taskId}/complete`, { photoIds: [] }, 'technician');
 check('someone else cannot complete the cleaner\'s job', r.status === 403 || r.status === 409, r.text);
 
-// Direct Pay to Supplier (final review): a field worker sees their own requests to pay suppliers on the phone, as they
-// see their receipts. The forward lets the read through (the finance system answers with the person's own only: 501
-// here when it is not set up); the supplier list and purchase orders stay the office's.
 r = await call('GET', '/api/claims/requests', undefined, 'technician');
 check('a field worker reads their own requests to pay suppliers (forwarded, not refused)', r.status !== 404 && r.status !== 403, `${r.status} ${r.text.slice(0, 200)}`);
 r = await call('GET', '/api/claims/suppliers', undefined, 'technician');
 check('the supplier list stays the office\'s', r.status === 404, `${r.status} ${r.text.slice(0, 200)}`);
-// A withdrawn or rejected request is changed and sent again from My claims on the desk (chew, 13 Nov 2026): the office's
-// way through the forward, as withdrawing is; the phone has no such screen.
 r = await call('POST', '/api/claims/requests/00000000-0000-4000-8000-000000000000/resubmit', {});
 check('the office sends a changed request again through the forward', r.status !== 404 && r.status !== 403, `${r.status} ${r.text.slice(0, 200)}`);
 r = await call('POST', '/api/claims/requests/00000000-0000-4000-8000-000000000000/resubmit', {}, 'technician');

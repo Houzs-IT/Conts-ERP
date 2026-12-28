@@ -30,23 +30,12 @@ import { cancelAfterReversal, prepareAfterPosting } from '../../acc/einvoice-out
 export type PostSiResult =
   | { ok: true; status: 'posted'; jeNo: string; jeId: string; totalSen: number }
   | { ok: true; status: 'already_posted'; jeNo: string; jeId: string }
-  /* Deliberately not posted, and that is a SUCCESS — see the migrated guard in
-     postSiRevenue. `ok: true` so no caller records a failure for a thing that
-     was never meant to post. */
   | { ok: true; status: 'migrated_source' }
-  /* An opening balance (Conts, migration 0136): its money is in the OPENING journal already. */
   | { ok: true; status: 'opening_document' }
   /* Dated before the ledger start (Conts): already in the opening balances. */
   | { ok: true; status: 'before_ledger_start'; ledgerStartDate: string }
-  /* The lines could not be classified (docs/bugs/0829): a line with no
-     product group, or a group with no sales account bound for this company.
-     The invoice stays unposted, by name; bind the group (Accounting → Item
-     Groups) or fix the line, and the next create/confirm/resync posts it. */
   | { ok: false; status: 'invoice_not_found' | 'zero_total' | 'no_lines' | 'line_ungrouped' | 'group_unbound' | 'je_insert_failed' | 'lines_insert_failed' | 'post_failed' | 'customer_no_account'; reason?: string };
 
-/** The department and sub-department each group's income belongs to. Conts (owner, 19 Dec 2026): cleaning billed to an
-    outside client is Rental's Cleaning team's. The entry named neither, so it read as the renovation side's and showed on
-    that P&L. With no Cleaning team it reads as Rental (general); every other group names none, as before. */
 async function inTheirTeam(sb: Parameters<typeof loadSubDepartments>[0], companyId: number | null, groups: GroupAmount[]): Promise<
   { ok: true; groups: Array<GroupAmount & { department: Department | null; subDepartmentId: string | null }> } | { ok: false; reason: string }
 > {
@@ -59,10 +48,6 @@ async function inTheirTeam(sb: Parameters<typeof loadSubDepartments>[0], company
   return { ok: true, groups: groups.map((g) => ({ ...g, department: salesDepartment(g.groupCode), subDepartmentId: g.groupCode === CLEANING_GROUP ? cleaning : null })) };
 }
 
-/**
- * Post (or no-op if already posted) the GL entry for a Sales Invoice.
- * Returns a structured result; never throws on the expected failure paths.
- */
 export async function postSiRevenue(sb: any, invoiceNumber: string): Promise<PostSiResult> {
   const { data: si, error } = await sb
     .from('sales_invoices')
@@ -86,11 +71,8 @@ export async function postSiRevenue(sb: any, invoiceNumber: string): Promise<Pos
   if ((si as { opening_balance?: boolean | null }).opening_balance === true) {
     return { ok: true, status: 'opening_document' };
   }
-  // Multi-company (mig 0061): the JE + lines belong to the SI's company.
   const companyId = (si as { company_id?: number | null }).company_id ?? null;
 
-  /* Checked here, ahead of the lines, so a pre-start invoice whose group is
-     unbound is a quiet skip and not a logged failure. postJournal checks again. */
   const ls = await loadLedgerSettings(sb, companyId);
   if (!ls.ok) return { ok: false, status: 'post_failed', reason: 'The ledger settings could not be read.' };
   if (isBeforeLedgerStart(si.invoice_date, ls.settings)) {
@@ -111,7 +93,6 @@ export async function postSiRevenue(sb: any, invoiceNumber: string): Promise<Pos
       const r = await postRenovationInvoice(sb, {
         companyId, soDocNo: siSo, invoiceNumber: si.invoice_number, invoiceDate: si.invoice_date, totalSen, debtorName: si.debtor_name ?? null,
       });
-      /* Its e-invoice record waits in the outbox (acc/einvoice-outbox); never blocks the posting. */
       if (r.ok) await prepareAfterPosting(sb, companyId, 'INVOICE', (si as { id: string }).id);
       if (r.ok) return r.status === 'posted' ? { ok: true, status: 'posted', jeNo: r.jeNo, jeId: r.jeId, totalSen } : { ok: true, status: 'already_posted', jeNo: r.jeNo, jeId: r.jeId };
       if (r.status === 'group_unbound' || r.status === 'line_ungrouped') return { ok: false, status: r.status, reason: r.reason };
@@ -157,8 +138,6 @@ export async function postSiRevenue(sb: any, invoiceNumber: string): Promise<Pos
     partyCode = customerPartyCode(order?.debtor_code, order?.customer_id);
   }
 
-  /* Conts: the customer's own control (scm.debtors). A customer with none stays unposted, by name, until finance sets
-     it (chew, 29 Oct 2026); the next create/confirm/resync posts it. */
   const dr = await resolveDebtorRoles(sb, companyId, partyCode);
   if (!dr.ok) return { ok: false, status: dr.noAccount ? 'customer_no_account' : 'post_failed', reason: dr.error };
   const roles = dr.roles;
@@ -194,15 +173,9 @@ export async function postSiRevenue(sb: any, invoiceNumber: string): Promise<Pos
   if (r.status === 'je_insert_failed' || r.status === 'lines_insert_failed' || r.status === 'post_failed') {
     return { ok: false, status: r.status, reason: r.reason };
   }
-  // Shape/chart refusals (unbalanced, bad account, …) cannot happen for the
-  // rule's lines unless the chart itself is wrong (an inactive sales account
-  // bound to a group) — surface them loudly under the historical catch-all
-  // status.
   return { ok: false, status: 'post_failed', reason: `${r.status}: ${r.reason ?? ''}` };
 }
 
-/* 'reversal_read_failed' is the honest third state this type was missing: a read
-   that did not answer is neither "reversed" nor "nothing to reverse". */
 export type ReverseSiResult =
   | { ok: true; status: 'reversed'; jeNo: string; jeId: string }
   | { ok: true; status: 'already_reversed' | 'nothing_to_reverse' | 'before_ledger_start' }
@@ -275,7 +248,6 @@ export type ResyncSiResult =
  * Best-effort caller pattern — never blocks the line edit on a GL hiccup.
  */
 export async function resyncSiRevenue(sb: any, invoiceNumber: string): Promise<ResyncSiResult> {
-  // Current live SI JE (non-reversed) + its booked total.
   const { data: jeRows, error: jeErr } = await sb
     .from('journal_entries')
     .select('id, total_debit_sen, reversed')
@@ -320,8 +292,6 @@ export async function resyncSiRevenue(sb: any, invoiceNumber: string): Promise<R
   }
 
   if (!active) {
-    // Never posted (or fully reversed). Post fresh only when there's value —
-    // SI posts revenue on issue, so a positive total with no live JE should post.
     if (newTotal > 0) {
       const post = await postSiRevenue(sb, invoiceNumber);
       return post.ok ? { ok: true, status: 'posted' } : { ok: false, status: post.status, reason: (post as { reason?: string }).reason };
@@ -331,12 +301,9 @@ export async function resyncSiRevenue(sb: any, invoiceNumber: string): Promise<R
 
   if (Number(active.total_debit_sen) === newTotal) return { ok: true, status: 'unchanged' };
 
-  // Total changed → void the stale JE.
   const rev = await reverseSiRevenue(sb, invoiceNumber);
   if (!rev.ok) return { ok: false, status: rev.status, reason: (rev as { reason?: string }).reason };
 
-  // Re-post at the new total. A new total of 0 (all lines removed) means there is
-  // nothing left to record — the void alone leaves the GL flat.
   if (newTotal <= 0) return { ok: true, status: 'reversed_to_zero' };
   const post = await postSiRevenue(sb, invoiceNumber);
   return post.ok ? { ok: true, status: 'resynced' } : { ok: false, status: post.status, reason: (post as { reason?: string }).reason };

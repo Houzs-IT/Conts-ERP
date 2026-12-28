@@ -68,11 +68,8 @@ const chunk = <T>(arr: T[], size: number): T[][] => {
 };
 
 export interface KpiUnitsResult {
-  /** Active item-KPI flags (empty when none configured). */
   flags: ItemKpiFlag[];
-  /** `${flag_type}:${ref}` → display label, for the commission detail rollup. */
   flagLabel: Map<string, string>;
-  /** doc_no → its KPI units (split-sofa modules already collapsed per build). */
   unitsByDoc: Map<string, KpiUnit[]>;
 }
 
@@ -85,15 +82,6 @@ type LineRow = {
 type ProductLite = { category?: string | null; model_id?: string | null };
 type TierLite = { sofaTier: FabricTier | null; bedframeTier: FabricTier | null };
 
-/**
- * Resolve every SO's item-KPI units for ONE company. Returns the active flags +
- * a per-doc unit map; callers roll the units up however they need (bonus,
- * exclusion, detail).
- *
- * Caveat (inherited from 2990, unchanged): the fabric-tier Δ is reproduced with
- * the CURRENT fabric-tier config — exact unless a tier price changes between
- * sale and payout (stable in practice).
- */
 export async function loadKpiUnitsByDoc(
   sb: any,
   docNos: string[],
@@ -111,7 +99,6 @@ export async function loadKpiUnitsByDoc(
       .order('id')
       .range(from, to),
   );
-  // A failed flag read is NOT "no flags" — see PORT NOTE 4.
   if (flagsRes.error) throw new Error(`kpi_flags_failed: ${flagsRes.error.message}`);
   const flagRows = flagsRes.data ?? [];
   const flags: ItemKpiFlag[] = flagRows.map((f: any) => ({ flagType: f.flag_type, ref: f.ref, bonusSen: f.bonus_sen }));
@@ -122,7 +109,6 @@ export async function loadKpiUnitsByDoc(
   const hasFabricFlag = flags.some((f) => f.flagType === 'fabric');
   const hasCategoryFlag = flags.some((f) => f.flagType === 'category');
 
-  // 1. gather every non-cancelled line for these docs (paged — PORT NOTE 3).
   const lineRes = await chunkIn<LineRow>(
     docs,
     (batch, from, to) => sb
@@ -144,8 +130,6 @@ export async function loadKpiUnitsByDoc(
     return Array.isArray(arr) ? arr.map((s) => norm((s as { code?: unknown })?.code)).filter(Boolean) : [];
   };
 
-  // 2. fabric-tier add-on inputs — only for lines whose fabric is actually
-  //    flagged, so the work stays O(flagged lines).
   const fabricFlagRefs = new Set(flags.filter((f) => f.flagType === 'fabric').map((f) => f.ref));
   const fabricFlaggedLines = lines.filter((l) => {
     const fid = fabricIdOf(l.variants);
@@ -154,12 +138,8 @@ export async function loadKpiUnitsByDoc(
   const uniqNonEmpty = (xs: string[]) => [...new Set(xs.map((x) => (x ?? '').trim()).filter(Boolean))];
   const productByCode = new Map<string, ProductLite>();
   const tiersByFabricId = new Map<string, TierLite>();
-  // PORT NOTE 2 — companyId is what makes the reported Δ equal the billed Δ.
   const addonConfig = hasFabricFlag ? await loadFabricTierAddonConfig(sb, companyId) : null;
   const modelOverrides = hasFabricFlag ? await loadModelFabricTierOverrides(sb) : new Map<string, FabricTierModelOverride>();
-  // migration 0184 — per-compartment Δ map. A sofa billed a compartment-driven Δ
-  // would under-report on model-only resolution, so the reported Δ matches what
-  // was billed (keeps the "never drift" promise true).
   const compartmentOverrides = hasFabricFlag ? await loadCompartmentFabricTierOverrides(sb) : new Map<string, FabricTierModelOverride>();
   /* A category flag is matched on mfg_products.category, so EVERY line needs its
      product row — not just the fabric-flagged ones. Loading the whole set is
@@ -182,9 +162,6 @@ export async function loadKpiUnitsByDoc(
     for (const b of chunk(uniqNonEmpty(fabricFlaggedLines.map((l) => fabricIdOf(l.variants) ?? '')), 200))
       for (const [k, v] of await loadFabricSellingTiersByIds(sb, b)) tiersByFabricId.set(k, v);
   }
-  // Reconstruct each split sofa build's compartment codes from its module lines'
-  // item_code suffix (a persisted split build STRIPS variants.cells). Keyed by
-  // `${doc}::${buildKey}` so a build's per-compartment Δ resolves across modules.
   const compartmentsByBuild = new Map<string, string[]>();
   if (hasFabricFlag) {
     const buildGroups = new Map<string, LineRow[]>();
@@ -210,7 +187,7 @@ export async function loadKpiUnitsByDoc(
   const fabricAddonUnitSenOf = (l: LineRow): number => {
     if (!hasFabricFlag || !addonConfig) return 0;
     const fid = fabricIdOf(l.variants);
-    if (!fid || !fabricFlagRefs.has(fid)) return 0; // unflagged fabric → its Δ stays goods
+    if (!fid || !fabricFlagRefs.has(fid)) return 0;
     const product = productByCode.get(norm(l.item_code));
     let cat = norm(product?.category).toUpperCase();
     if (cat !== 'SOFA' && cat !== 'BEDFRAME') {
@@ -222,9 +199,6 @@ export async function loadKpiUnitsByDoc(
     const tiers = tiersByFabricId.get(fid);
     const tier = category === 'SOFA' ? tiers?.sofaTier : tiers?.bedframeTier;
     const baseOverride = product?.model_id ? (modelOverrides.get(product.model_id) ?? null) : null;
-    // Fold the per-Model Δ with any per-compartment Δ matching this build's
-    // cells (MAX per tier), exactly as the SO recompute billed — SOFA only
-    // (a bedframe has no per-module compartments). Reconstructed from the build.
     const bk = norm((l.variants ?? {}).buildKey);
     const buildCompartments = category === 'SOFA' && bk
       ? (compartmentsByBuild.get(`${l.doc_no}::${bk}`) ?? [])
@@ -249,10 +223,8 @@ export async function loadKpiUnitsByDoc(
     return cat || null;
   };
 
-  // 3. collapse split-sofa module lines (shared variants.buildKey, same doc)
-  //    into ONE unit; every other line is its own unit.
   const unitsByDoc = new Map<string, KpiUnit[]>();
-  const buildIndex = new Map<string, KpiUnit>(); // `${doc}::${buildKey}` → the build's unit
+  const buildIndex = new Map<string, KpiUnit>();
   for (const l of lines) {
     const unit: KpiUnit = {
       itemCodes: [norm(l.item_code)],
@@ -272,16 +244,9 @@ export async function loadKpiUnitsByDoc(
     const key = `${l.doc_no}::${buildKey}`;
     const existing = buildIndex.get(key);
     if (!existing) { buildIndex.set(key, unit); arr.push(unit); continue; }
-    // merge a module line into its build's unit.
     existing.itemCodes.push(...unit.itemCodes);
-    /* One build is ONE item, so it has ONE category. Keep the first non-null the
-       modules resolve to: a split sofa's modules are all SOFA, but an individual
-       module's product row can be missing, and letting that null overwrite a
-       resolved category would silently stop the build's rule firing. */
     existing.category = existing.category ?? unit.category;
-    existing.lineTotalSen += unit.lineTotalSen;            // Σ → whole build's goods
-    // fabric Δ + special surcharge are per-BUILD figures on the lead module line;
-    // keep the lead's value (max picks it over the 0s), never sum. qty is uniform.
+    existing.lineTotalSen += unit.lineTotalSen;
     existing.fabricAddonUnitSen = Math.max(existing.fabricAddonUnitSen, unit.fabricAddonUnitSen);
     existing.specialSurchargeUnitSen = Math.max(existing.specialSurchargeUnitSen, unit.specialSurchargeUnitSen);
   }

@@ -5,8 +5,6 @@ import { Button } from '../components/Button';
 import AirbnbListingPicker from '../components/AirbnbListingPicker';
 import { useToast } from '../components/Toast';
 
-/** Where Airbnb's sign-in (through Channex) sends the browser back: ?success=true&channel_id=…&token=<unit id>.
- *  Picks up by listing the account's listings for that unit. */
 export default function AirbnbReturnPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();

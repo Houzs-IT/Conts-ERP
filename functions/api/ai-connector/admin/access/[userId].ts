@@ -2,8 +2,6 @@ import { type Env, audit, json, run } from '../../../../_lib/db';
 import { actorOf, connectorGate } from '../../../../_lib/aiConnector';
 import { revokeUserTokens } from '../../../../_lib/mcpStore';
 
-/** DELETE /api/ai-connector/admin/access/:userId: management takes the AI Connector away from someone. Every AI app
- *  they connected stops working at once (their tokens are revoked). */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const gate = await connectorGate(request, env, true);
   if (gate.response) return gate.response;

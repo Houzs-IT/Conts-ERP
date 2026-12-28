@@ -1,16 +1,3 @@
-// Conts only (Dream Crafter AI Connector), PDF option (c): the engine's door to the printed-PDF copies (./pdf-copies.ts).
-//
-//   POST /api/doc-pdfs?number=<doc number>&version=<updated_at drawn from>   body: the PDF the screen just printed /
-//        saved / previewed. Kept as that document's latest copy when the signed-in person may open the document
-//        through its own route AND edit it (the gate its Print button sits behind), the version is not newer than
-//        the server's, and the PDF carries the number (./pdf-copies.ts). The screen sends it in the background and
-//        ignores the answer (frontend src/lib/printedPdfArchive.ts). Each kept copy is audited.
-//   GET  /api/doc-pdfs/file?number=<doc number>         the latest copy, for a person who may open the document now,
-//        in a company they hold, and (when the copy may show cost) who sees cost. Meta in x-doc-pdf-meta.
-//
-// Storage: the row in public.mcp_doc_pdf_copies (migrations-pg/0476) and the bytes in the POD_BUCKET R2 bucket under
-// doc-pdfs/<kind>/<number>/<printed at>-<random>.pdf. A new copy is written first, the row then points at it, and only
-// then are older objects deleted: a failed upload leaves the previous copy whole (putCopy). Only the latest is kept.
 import { Hono, type Context } from "hono";
 import type { Env } from "../../types";
 import type { AuthUser } from "../../services/auth";
@@ -27,10 +14,6 @@ import { MCP_TOKEN_PREFIX } from "./store";
 type HonoEnv = { Bindings: Env; Variables: { user: AuthUser; companyId?: number; allowedCompanyIds?: number[] } };
 const app = new Hono<HonoEnv>();
 
-/** `doc-pdfs/<kind>/<number>/<printed at, 17 digits>-<8 hex>.pdf`. The key itself is the order of copies: time
- *  first, then the random part, so two uploads in the same millisecond still have a strict order (re-review of
- *  a76a41b1). After the shared prefix the keys differ only in digits and lowercase hex, which sort the same in
- *  JavaScript and under any database collation. */
 const stampOf = (printedAt: string): string => printedAt.replace(/[^0-9]/g, "").padEnd(17, "0").slice(0, 17);
 const prefixOf = (m: Pick<PdfCopyMeta, "docKind" | "docNumber">): string => `doc-pdfs/${m.docKind}/${m.docNumber}/`;
 const newKey = (m: Pick<PdfCopyMeta, "docKind" | "docNumber" | "printedAt">): string =>
@@ -43,14 +26,6 @@ export type CopyBucket = {
 };
 export type CopyDb = { prepare(sql: string): { bind(...v: unknown[]): { run(): Promise<unknown>; first<T>(): Promise<T | null> } } };
 
-/**
- * Keeps one copy, safe against a failed write and against two uploads at once (re-review of c86e7181): the object is
- * written under its own key first; the row moves to it only if its key is strictly later than the kept one (time, then
- * the random part: never a tie); a failed row write deletes the object just written; then whoever's key the row holds
- * is the latest, so a copy that lost deletes its own object, and the winner deletes every object with an EARLIER key
- * (never a later one, which may belong to an upload whose row write is still on its way and would win it). So the row
- * never points at a deleted object. Deletes are best effort.
- */
 export async function putCopy(bucket: CopyBucket, db: CopyDb, meta: PdfCopyMeta, bytes: Uint8Array): Promise<string> {
   const key = newKey(meta);
   await bucket.put(key, bytes, { httpMetadata: { contentType: "application/pdf" } });
@@ -72,7 +47,6 @@ export async function putCopy(bucket: CopyBucket, db: CopyDb, meta: PdfCopyMeta,
   }
   const row = await db.prepare(`SELECT r2_key FROM mcp_doc_pdf_copies WHERE doc_kind = ? AND doc_number = ?`).bind(meta.docKind, meta.docNumber).first<{ r2_key: string }>().catch(() => null);
   if (row?.r2_key !== key) {
-    // A newer copy is kept (or the row cannot be read): this object would be an orphan.
     if (row) await bucket.delete(key).catch(() => undefined);
     return row?.r2_key ?? key;
   }
@@ -117,7 +91,6 @@ export function engineStore(env: Env): PdfCopyStore {
   };
 }
 
-/** The document by number, opened through its own route as this same person (their headers carried over). */
 function opener(c: Context<HonoEnv>): (number: string) => ReturnType<typeof openForPdf> {
   const call = sameCaller(c as unknown as Context<{ Bindings: Env }>);
   const user = c.get("user");
@@ -134,7 +107,6 @@ function opener(c: Context<HonoEnv>): (number: string) => ReturnType<typeof open
   return (number) => openForPdf(deps, number);
 }
 
-/** The body, read up to `max` bytes; null when it is larger (a missing or false content-length cannot get past). */
 export async function readCapped(req: Request, max: number): Promise<Uint8Array | null> {
   const len = Number(req.headers.get("content-length") ?? "0");
   if (len > max) return null;
@@ -161,7 +133,6 @@ export async function readCapped(req: Request, max: number): Promise<Uint8Array 
   return out;
 }
 
-/** The edit route of each kept document type: its gates are the ones the Print button sits behind on the screen. */
 const EDIT_ROUTE: Readonly<Record<string, string>> = {
   sales_order: "PATCH /api/scm/mfg-sales-orders/:docNo",
   purchase_order: "PATCH /api/scm/mfg-purchase-orders/:id",

@@ -25,30 +25,22 @@
 // twin, read by the caller — a rule about dates has no business reading a user.
 // ----------------------------------------------------------------------------
 
-/** How many days before today a slip may still be dated. */
 export const PAYMENT_SLIP_WINDOW_DAYS = 14;
 
 export type PaymentSlipDateVerdict =
   | { ok: true }
   | { ok: false; code: 'unreadable' | 'too_old' | 'future'; reason: string };
 
-/** `YYYY-MM-DD` → the same calendar date shifted by `days`. Returns '' when the
- *  input is not a real calendar date (so a caller can never shift garbage into
- *  a plausible-looking bound). */
 export function shiftIsoDay(iso: string, days: number): string {
   if (!isIsoDate(iso)) return '';
   const [y, m, d] = iso.split('-').map(Number) as [number, number, number];
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 
-/** The inclusive `{ min, max }` a slip date must fall in, given today's MY date.
- *  Feeds the native date picker's own bounds as well as the verdict below, so
- *  the calendar cannot offer a day the save would bounce. */
 export function paymentSlipDateWindow(today: string): { min: string; max: string } {
   return { min: shiftIsoDay(today, -PAYMENT_SLIP_WINDOW_DAYS), max: today };
 }
 
-/** The verdict for one keyed-in slip date. `today` is the MY calendar date. */
 export function checkPaymentSlipDate(
   paidAt: string | null | undefined,
   today: string,
@@ -56,8 +48,6 @@ export function checkPaymentSlipDate(
   const iso = String(paidAt ?? '').slice(0, 10);
   if (!isIsoDate(iso)) return { ok: false, code: 'unreadable', reason: 'Enter the slip date as a real calendar date.' };
   const { min, max } = paymentSlipDateWindow(today);
-  /* An unreadable `today` would make both bounds '' and every date "out of
-     window" — refuse to judge instead of refusing the operator. */
   if (!min || !max) return { ok: true };
   if (iso > max) {
     return { ok: false, code: 'future', reason: `Slip date cannot be in the future. The latest you can key in is ${dmy(max)}.` };
@@ -72,7 +62,6 @@ export function checkPaymentSlipDate(
   return { ok: true };
 }
 
-/** True for a `YYYY-MM-DD` that is a real calendar date (rejects 2026-02-31). */
 function isIsoDate(iso: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
   const [y, m, d] = iso.split('-').map(Number) as [number, number, number];
@@ -80,9 +69,6 @@ function isIsoDate(iso: string): boolean {
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
-/** `2026-09-09` → `09/09/2026` — the day-first spelling every date in this app
- *  shows (YH 2026-11-11), so the refusal names the bound the way the operator
- *  reads it. */
 function dmy(iso: string): string {
   const [y, m, d] = iso.split('-');
   return `${d}/${m}/${y}`;

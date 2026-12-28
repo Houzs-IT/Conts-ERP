@@ -1,17 +1,3 @@
-// Service cases raised against a renovation PROJECT, not an SO (owner, 15 Oct 2026: "It shouldn't look up the SO,
-// it should look up the PROJECT"), through a local engine's HTTP API: renovation mode is seen by the service-case
-// screens with the item categories -> the project picker finds a project by code, name, building, unit, customer and
-// phone -> a case created with only a project takes the project's customer, phone, email and address and is linked
-// to it -> a project with a sales order carries that SO on the case without anyone picking it -> the list and the
-// detail show the project, the project page lists the case and the picker counts it -> bad project ids are refused
-// -> a case raised the Houzs way (an SO doc no, no project) still works.
-//
-// Runs against a local engine (wrangler dev on :8790 in engine/backend) with its CONTS_SSO_SECRET from
-// engine/backend/.dev.vars, like reno-customer-property.mjs. It WRITES two projects, one sales order and three
-// service cases named "TEST SC <run>" into whatever database that engine points at. Never point it at production;
-// refuses any ENGINE that is not localhost. Needs migrations 0081 and 0115 and one ACTIVE product.
-//
-// Run: node scripts/api-checks/reno-service-project.mjs
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
@@ -48,13 +34,11 @@ const R = '/api/renovation';
 const A = '/api/assr';
 const caseOf = async (id) => (await call('GET', `${A}/${id}`)).json?.case ?? {};
 
-/* ---------- renovation mode, as the service-case screens see it ---------- */
 let r = await call('GET', `${A}/renovation/context`);
 if (!check('the service-case screens see renovation mode', r.status === 200 && r.json?.renovation === true, show(r))) stop('not renovation mode');
 const builtin = r.json.categories.find((g) => g.code === 'BUILTIN');
 check('with the renovation item categories and their sub-categories (Built-in / Wardrobe)', !!builtin && builtin.subs.some((s) => s.code === 'WARDROBE'), show(r));
 
-/* ---------- two projects: one without an SO, one with ---------- */
 const staffR = await call('GET', '/api/scm/staff/pickable');
 const sales = (staffR.json?.staff ?? []).find((x) => x.active && x.staffCode !== 'SYSTEM')?.id;
 if (!check('an employee to use as salesperson', !!sales, show(staffR))) stop('no staff');
@@ -86,7 +70,6 @@ r = await call('POST', '/api/scm/mfg-sales-orders', {
 const soB = r.json?.docNo ?? r.json?.doc_no ?? r.json?.data?.docNo ?? r.json?.salesOrder?.docNo;
 if (!check('project B gets a sales order', (r.status === 200 || r.status === 201) && !!soB, show(r))) stop('no SO for B');
 
-/* ---------- the project picker ---------- */
 const pick = async (q) => (await call('GET', `${A}/renovation/projects?q=${encodeURIComponent(q)}`)).json?.data ?? [];
 let hits = await pick(`TEST SC Harmoni ${run}`);
 const hitA = hits.find((x) => x.id === pA);
@@ -101,7 +84,6 @@ check('found by phone typed with spaces and dashes', (await pick('017-700 1234')
 check('found by unit no', (await pick('A-8-2')).some((x) => x.id === pA));
 check('a search that matches nothing finds nothing', (await pick(`NOPE ${run} XYZ`)).length === 0);
 
-/* ---------- a case from project A (no SO) ---------- */
 const base = { complaint_issue: `TEST SC ${run} wardrobe door hinge loose`, issue_category: 'Defect', items: [] };
 r = await call('POST', A, { ...base, project_id: pA, doc_no: '', customer_email: null, service_category: ['Built-in / Wardrobe'] });
 if (!check('a case with only a project is created (201), no SO needed', r.status === 201 && !!r.json?.id, show(r))) stop('no case A');
@@ -113,7 +95,6 @@ check('and the site address as four lines', c.addr1 === `A-8-2 TEST Harmoni ${ru
 check('no SO and no Ref No are made up', c.doc_no === '' && c.ref_no == null, JSON.stringify({ doc_no: c.doc_no, ref_no: c.ref_no }));
 check('the item category is the renovation one', c.service_category === 'Built-in / Wardrobe', c.service_category);
 
-/* ---------- a case from project B (has an SO) ---------- */
 r = await call('POST', A, { ...base, project_id: pB, doc_no: '', customer_email: 'typed@example.test' });
 if (!check('a case for project B is created (201)', r.status === 201, show(r))) stop('no case B');
 const cB = r.json.id;
@@ -121,7 +102,6 @@ c = await caseOf(cB);
 check('the project\'s SO rides along on the case without being picked', c.doc_no === soB && Number(c.project_id) === pB, JSON.stringify({ doc_no: c.doc_no, project_id: c.project_id }));
 check('an email typed on the form wins over the project\'s', c.customer_email === 'typed@example.test', c.customer_email);
 
-/* ---------- where the project shows ---------- */
 r = await call('GET', `${A}?search=${encodeURIComponent(`TEST SC ${run}`)}&per_page=50`);
 const rowA = (r.json?.data ?? []).find((x) => Number(x.id) === cA);
 check('the service case list carries the project code and name', rowA?.project_code === hitA.code && rowA?.project_name === hitA.name, show(r));
@@ -129,7 +109,6 @@ r = await call('GET', `${R}/${pA}`);
 check('the project page lists the case', r.status === 200 && (r.json?.serviceCases ?? []).some((x) => Number(x.id) === cA), show(r));
 check('the picker now counts 1 open case on project A', (await pick(hitA.code)).find((x) => x.id === pA)?.openCaseCount === 1);
 
-/* ---------- refusals ---------- */
 r = await call('POST', A, { ...base, project_id: 99999999, doc_no: '' });
 check('a project that does not exist is refused (404)', r.status === 404 && r.json?.error === 'project_not_found', show(r));
 r = await call('POST', A, { ...base, project_id: 'abc', doc_no: '' });
@@ -139,7 +118,6 @@ check('no project and no SO is still refused (400)', r.status === 400, show(r));
 r = await call('POST', A, { ...base, project_id: pA, doc_no: '', issue_category: '' });
 check('the issue category is still required (400)', r.status === 400, show(r));
 
-/* ---------- the Houzs way still works ---------- */
 r = await call('POST', A, { ...base, doc_no: soB });
 const cH = r.json?.id;
 check('a case raised with an SO doc no and no project is created (201)', r.status === 201 && !!cH, show(r));

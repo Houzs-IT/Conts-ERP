@@ -1,11 +1,3 @@
-/* Stock Take round 1 (owner 2026-10-06), as the detail page shows it:
-   - RM gain / loss: a variance valued at the server's per-line cost estimate,
-     in the summary and per line;
-   - several assignees, named on the header and editable while OPEN;
-   - Post is not gated on being an assignee (assignee is a record);
-   - Add line for stock the sheet does not list;
-   - the counted box is a digits-only text box (no spinner / wheel nudges). */
-
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -24,8 +16,6 @@ const line = (over: Record<string, unknown>) => ({
   counted_by: null, counted_at: null, added_on_count: false, est_unit_cost_sen: 50_000, ...over,
 });
 
-/* ONE object for every render — a fresh one per call would re-fire the page's
-   [detail.data] effect forever. */
 const DETAIL = {
   isPending: false, error: null, refetch: () => Promise.resolve(),
   data: {

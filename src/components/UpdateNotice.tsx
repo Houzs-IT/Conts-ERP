@@ -5,14 +5,9 @@ import { hasUnsavedWork, NEW_VERSION_EVENT } from '../lib/unsavedWork';
 const CHECK_EVERY_MS = 5 * 60_000;
 const REMIND_AFTER_MS = 30 * 60_000;
 
-/** Tells someone with Conts open that a newer version has been deployed. Compares this bundle's build id
- *  with dist/version.json every few minutes and whenever the tab comes back into view. It never reloads
- *  by itself, so a half-filled form is not lost; the user reloads when ready. */
 export default function UpdateNotice() {
   const [stale, setStale] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  // A deploy took away a file this tab needed while a form held unsaved typing (main.tsx): no reload by itself, and
-  // the notice asks for the work to be saved first.
   const [saveFirst, setSaveFirst] = useState(false);
 
   useEffect(() => {
@@ -25,7 +20,6 @@ export default function UpdateNotice() {
     let live = true;
     let last = 0;
     async function check() {
-      // Coming back to the tab fires both focus and visibilitychange: one request is enough.
       if (Date.now() - last < 10_000) return;
       last = Date.now();
       try {
@@ -33,7 +27,6 @@ export default function UpdateNotice() {
         if (!r.ok) return;
         const { version } = (await r.json()) as { version?: string };
         if (!(live && version && BUILD_ID && version !== BUILD_ID)) return;
-        // Nothing can be lost on the sign-in screen, so take the new version straight away.
         if (window.location.pathname.endsWith('/login')) { window.location.reload(); return; }
         setStale(true);
       } catch { /* offline or mid-deploy: try again at the next check */ }
@@ -45,7 +38,6 @@ export default function UpdateNotice() {
     return () => { live = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('focus', onVisible); };
   }, []);
 
-  // "Later" hides it for a while, not for good: an old tab would otherwise stay old all day.
   useEffect(() => {
     if (!dismissed) return;
     const t = window.setTimeout(() => setDismissed(false), REMIND_AFTER_MS);

@@ -1,5 +1,3 @@
-// The "Renovation contracts at go-live" block of the Ledger setup page (plan 2026-10-30-renovation-revenue-ledger.md
-// Task 8): upload → the server's preview with each row's problems → Apply, only when no row has one.
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 

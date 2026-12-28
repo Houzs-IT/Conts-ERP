@@ -10,21 +10,16 @@
 import { isMissingRelation, type Db } from "./renovation/load";
 import type { AuthUser } from "./auth";
 
-/** The group code stored for "uncategorised" lines. */
 export const OTHER_GROUP = "OTHER";
 
 export interface CategoryScope {
-  /** Group codes ticked whole. */
   groups: ReadonlySet<string>;
-  /** "GROUP/SUB" for each sub-category ticked on its own. */
   subs: ReadonlySet<string>;
-  /** Lines with no category are visible. */
   other: boolean;
 }
 
 export interface CategoryAccessRow { group_code: string; sub_code: string | null }
 
-/** The scope the stored rows describe; null when there are none (everything visible). */
 export function scopeOfRows(rows: readonly CategoryAccessRow[]): CategoryScope | null {
   if (rows.length === 0) return null;
   const groups = new Set<string>();
@@ -46,8 +41,6 @@ export function lineVisible(scope: CategoryScope | null, groupCode: string | nul
   return subCode !== null && scope.subs.has(`${groupCode}/${subCode}`);
 }
 
-/** The rule for anything keyed by PO (a pending PO change, the PO list for photos): a PO is visible when at least one of
-    its lines is. `visibleLinePoIds` are the PO ids of the lines the caller can see; a null scope keeps everything. */
 export function keepVisiblePos<T>(items: readonly T[], poIdOf: (x: T) => string, visibleLinePoIds: Iterable<string>, scope: CategoryScope | null): T[] {
   if (scope === null) return [...items];
   const seen = new Set(visibleLinePoIds);
@@ -60,7 +53,6 @@ export async function loadCategoryScope(db: Db, user: Pick<AuthUser, "email">): 
     const res = await db.prepare(`SELECT group_code, sub_code FROM public.conts_category_access WHERE email = lower(?)`).bind(user.email).all<CategoryAccessRow>();
     return scopeOfRows(res.results ?? []);
   } catch (e) {
-    // Migration 0176 not applied yet: no view means no restriction (the plan's rollback: a missing view is today's behaviour).
     if (isMissingRelation(e)) {
       console.warn("[category-access] view public.conts_category_access missing, no restriction applied");
       return null;

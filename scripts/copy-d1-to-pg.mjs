@@ -19,7 +19,6 @@ const persist = process.argv.includes('--persist-to') ? process.argv[process.arg
 const vars = (() => { try { return readFileSync('.dev.vars', 'utf8'); } catch { return ''; } })();
 const read = (k) => process.env[k] ?? vars.match(new RegExp(`^${k}="([^"]+)"`, 'm'))?.[1];
 let url = read('DATABASE_URL');
-// .dev.vars holds the admin (postgres) URL; the copy runs as pos_app so rows are owned by it.
 if (url && /\/\/postgres[.:]/.test(url) && read('POS_APP_PASSWORD')) {
   const u = new URL(url); u.username = u.username.replace(/^postgres/, 'pos_app'); u.password = encodeURIComponent(read('POS_APP_PASSWORD')); url = u.toString();
 }
@@ -29,7 +28,6 @@ console.log(`Target: ${url.match(/pos_app\.([a-z0-9]{20})/)?.[1] ?? url.replace(
 
 const sql = postgres(url, { max: 1, prepare: false, ssl: /127\.0\.0\.1|localhost/.test(url) ? false : 'require' });
 
-// Tables in the order Postgres can accept them: a table comes after everything it references.
 const tables = (await sql`select tablename from pg_tables where schemaname = 'pos' order by tablename`).map((r) => r.tablename);
 const deps = await sql`
   select c.conrelid::regclass::text as child, c.confrelid::regclass::text as parent
@@ -44,9 +42,6 @@ while (order.length < tables.length) {
   order.push(...next);
 }
 
-// The wrangler CLI prints a SQL NULL as the string "null" in --json output, which Postgres
-// rejects for number columns. No column in this schema holds the literal text "null", so
-// the string is turned back into NULL (the count per table is printed).
 const fromCli = (v) => (v === 'null' || v === undefined ? null : v);
 
 const d1 = (query) => {
@@ -64,7 +59,6 @@ for (const t of order) {
     select a.attname from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey)
     where i.indrelid = ${'pos.' + t}::regclass and i.indisprimary order by array_position(i.indkey, a.attnum)`).map((r) => r.attname);
   const rows = d1Tables.has(t) ? d1(`select * from "${t}"`) : [];
-  // Only columns D1 has are copied; a column added to Postgres later keeps its default.
   const cols = rows.length ? allCols.filter((c) => c in rows[0]) : allCols;
   const nulls = rows.reduce((n, r) => n + cols.filter((c) => r[c] === 'null').length, 0);
   console.log(`${t.padEnd(24)} D1 rows: ${String(rows.length).padStart(5)}${nulls ? `   (${nulls} "null" text values read as NULL)` : ''}`);
@@ -77,14 +71,12 @@ for (const t of order) {
   try { await sql.begin(async (tx) => { for (const r of rows) await tx.unsafe(stmt, cols.map((c) => fromCli(r[c]))); }); }
   catch (e) { console.error(`  FAILED on table ${t}: ${e.message}`); throw e; }
 
-  // Shape check, not just a count: the same primary keys must be on both sides.
   const key = (r) => pk.map((c) => r[c]).join('|');
   const have = new Set((await sql.unsafe(`select ${pk.map((c) => `"${c}"`).join(', ')} from "${t}"`)).map(key));
   const missing = rows.filter((r) => !have.has(key(r)));
   if (missing.length) { mismatches += missing.length; console.error(`  MISSING in Postgres: ${missing.length} row(s) of ${t}`); }
 }
 if (APPLY) {
-  // audit_log has an identity id; continue numbering after the highest copied id.
   await sql.unsafe(`select setval(pg_get_serial_sequence('audit_log', 'id'), greatest(coalesce((select max(id) from audit_log), 0), 1))`);
   console.log(mismatches ? `\nVERIFY FAILED: ${mismatches} row(s) missing.` : '\nVerified: every D1 row is in Postgres.');
 }

@@ -2,8 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { DataTable, type Column } from "./DataTable";
 
-/* Owner 2026-09-27: freeze the first 5-6 columns in one step. */
-
 type Row = { id: string };
 const keys = ["a", "b", "c", "d", "e", "f", "g", "h"];
 const columns: Column<Row>[] = keys.map((k) => ({
@@ -39,7 +37,6 @@ describe("DataTable freeze up to a column", () => {
     fireEvent.click(screen.getByRole("button", { name: "Freeze up to here" }));
     expect(frozen()).toEqual(["a", "b", "c", "d", "e", "f"]);
 
-    // Choosing an earlier column narrows the frozen run.
     fireEvent.contextMenu(screen.getByRole("columnheader", { name: /Col C/ }));
     fireEvent.click(screen.getByRole("button", { name: "Freeze up to here" }));
     expect(frozen()).toEqual(["a", "b", "c"]);

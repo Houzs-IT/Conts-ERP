@@ -19,11 +19,8 @@ import type { RuleLine } from '../acc/rules';
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the modules it sits beside */
 type Db = any;
 
-/** Each accrual's expense: 420-0010 electrical, 420-0020 water, 420-0030 internet, 420-0040 Indah Water. Indah Water's
- *  expense is 650-0130, not 650-0040, which is ABNB CLEANING EXPENSE in the chart (chew, 17 Nov 2026). */
 export const ACCRUAL_EXPENSE: Record<string, string> = { '420-0010': '650-0020', '420-0020': '650-0010', '420-0030': '650-0030', '420-0040': '650-0130' };
 export const ACCRUAL_SOURCE = 'UTA';
-/** A request whose bills the company owes: its cost stands. Rejected or withdrawn, it does not. */
 export const COST_STANDS = new Set(['SUBMITTED', 'PART_PAID', 'PAID', 'CLOSED']);
 
 export type UtilityLine = { account_code: string | null; amount_sen: number; bill_date: string | null; description: string | null; unit_id: string | null; sort: number };
@@ -32,12 +29,9 @@ type Booked = { id: string; je_no: string; entry_date: string; source_doc_no: st
 export type PlannedEntry = { docNo: string; entryDate: string; lines: RuleLine[] };
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-/** The month a bill is for, as its line names it ("Water 2026-11 9…"). */
 const BILL_MONTH = /\b(20\d{2})-(0[1-9]|1[0-2])\b/;
 const monthEnd = (y: number, m: number): string => new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 
-/** The day a line's cost is booked on: its bill date when that falls in the month the bill is for, else that month's
- *  last day; a line that names no month, its bill date. */
 export function lineDate(l: Pick<UtilityLine, 'bill_date' | 'description'>): string | null {
   const raw = l.bill_date ? String(l.bill_date).slice(0, 10) : null;
   const d = raw && DAY.test(raw) ? raw : null;
@@ -74,7 +68,6 @@ export function planUtilityCost(req: Pick<Req, 'request_no' | 'status'>, lines: 
   }));
 }
 
-/** What an entry says, to compare one booked with one planned: its day and its lines, order aside. */
 const shapeOf = (day: string, lines: Array<{ account: string; debit: number; credit: number; unit: string | null }>): string =>
   `${day.slice(0, 10)}|${lines.map((l) => `${l.account}:${l.debit}:${l.credit}:${l.unit ?? ''}`).sort().join(',')}`;
 
@@ -146,7 +139,6 @@ export async function syncUtilityCost(sb: Db, requestId: string): Promise<{ post
   return { posted, reversed };
 }
 
-/** After a request is sent, changed, paid or turned back: its cost brought in line. Logged, never thrown. */
 export async function syncUtilityCostBestEffort(sb: Db, requestId: string): Promise<void> {
   try {
     await syncUtilityCost(sb, requestId);

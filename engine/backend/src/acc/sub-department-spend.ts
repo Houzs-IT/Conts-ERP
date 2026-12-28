@@ -1,18 +1,3 @@
-// ----------------------------------------------------------------------------
-// Spending by sub-department (SOP 1.1; chew 4 Nov 2026; plan docs/superpowers/plans/2026-11-04-sub-departments.md
-// Task 8).
-//
-//   GET /accounting/reports/sub-departments?from=YYYY-MM-DD&to=YYYY-MM-DD
-//   GET /accounting/no-unit-costs?from=YYYY-MM-DD&to=YYYY-MM-DD
-//
-// What each sub-department earned and spent over the range, as the books count them (acc/reversal-pairs: posted,
-// neither side of a reversal): INCOME accounts credit, EXPENSE accounts debit. A line with no sub-department counts
-// under its department's built-in row (Rental (general), Renovation (Dream Crafter), Company), so each department's
-// rows add up to it. The previous period of the same length comes beside it. And the lines of a team's
-// sub-department (a Rental one other than Rental (general): Maintenance, Cleaning…) that name no unit, for finance to
-// check (SOP 1.1: units where possible).
-// ----------------------------------------------------------------------------
-
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { canReadBooks } from '../scm/lib/houzs-perms';
 import { paginateAll } from '../scm/lib/paginate-all';
@@ -36,13 +21,11 @@ export type SubDepartmentSpend = {
 };
 
 const day = (d: string, n: number): string => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
-/** The period of the same length just before [from, to]. */
 export function previousPeriod(from: string, to: string): { from: string; to: string } {
   const days = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
   return { from: day(from, -days), to: day(from, -1) };
 }
 
-/** The lines the books count in [from, to], with their entry. */
 async function countedLines(sb: any, companyId: number, from: string, to: string): Promise<Array<Row & { je: Row }>> {
   const jes = await paginateAll((f: number, t: number) => sb.from('journal_entries').select('id, je_no, entry_date, source_type, source_doc_no, posted, reversed, reversed_by_je')
     .eq('company_id', companyId).gte('entry_date', from).lte('entry_date', to).order('id').range(f, t));
@@ -54,7 +37,6 @@ async function countedLines(sb: any, companyId: number, from: string, to: string
   return lines.map((l) => ({ ...l, je: byId.get(String(l.journal_entry_id))! }));
 }
 
-/** Each income and expense account's type and name. Also read by acc/cleaning-checks.ts. */
 export async function pnlTypes(sb: any, companyId: number): Promise<Map<string, { type: 'INCOME' | 'EXPENSE'; name: string }>> {
   const r = await paginateAll((f: number, t: number) => sb.from('accounts').select('account_code, account_name, account_type').eq('company_id', companyId)
     .in('account_type', ['INCOME', 'EXPENSE']).order('account_code').range(f, t));
@@ -62,7 +44,6 @@ export async function pnlTypes(sb: any, companyId: number): Promise<Map<string, 
   return new Map(((r.data ?? []) as Row[]).map((a) => [String(a.account_code), { type: a.account_type as 'INCOME' | 'EXPENSE', name: String(a.account_name ?? '') }]));
 }
 
-/** The sub-department a line counts under: its own, else its department's built-in row. */
 const subOfLine = (list: readonly SubDepartment[], l: Row): SubDepartment | null => {
   const own = l.sub_department_id ? list.find((s) => s.id === String(l.sub_department_id)) : undefined;
   if (own) return own;
@@ -109,7 +90,6 @@ export type NoUnitCosts = {
   rows: Array<{ jeNo: string; date: string; source: string; subDepartment: string; accountCode: string; accountName: string; amountSen: number; notes: string | null }>;
 };
 
-/** A team's (Maintenance, Cleaning…) cost lines that name no unit. */
 export async function noUnitCosts(sb: any, companyId: number, from: string, to: string): Promise<NoUnitCosts> {
   const loaded = await loadSubDepartments(sb, companyId);
   if (!loaded.ok) throw new Error(`no-unit costs: ${loaded.error}`);
@@ -133,7 +113,6 @@ const range = (c: Ctx): { from: string; to: string } | null => {
 };
 
 export const subDepartmentSpendHandler = async (c: Ctx): Promise<Response> => {
-  /* What each part of the business earned and spent is statement data: the statements' own key. */
   if (!canReadBooks(c)) return c.json({ error: "You don't have permission to read the financial statements." }, 403);
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);

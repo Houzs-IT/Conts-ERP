@@ -1,7 +1,3 @@
-/* What the voucher's project and unit pickers read (chew 2 Nov 2026; plan 2026-11-02-voucher-purpose Task 3). Pinned:
-     · each project carries its customer, its contract's status (from the sales order) and handover, and whether it is done;
-     · the units are Property OS's, building and number;
-     · both are the active company's only (units are shared masters). */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
@@ -40,7 +36,6 @@ describe('picker lists', () => {
     expect(body.projects.find((p) => p.id === 9)).toMatchObject({ contract_status: null, done: false, funding: 'internal', internal_department: 'rental' });
   });
 
-  /* SOP 1.1 (chew 4 Nov 2026): the picker lists a renovation sub-department's own brand's projects. */
   test('each project carries its brand: its own kind, else its brand’s, else Dream Crafter', async () => {
     const body = await (await app().request('/projects')).json() as { projects: Array<Record<string, unknown>> };
     expect(Object.fromEntries(body.projects.map((p) => [p.id, p.reno_kind]))).toEqual({ 7: 'INHOUSE_RENOVATION', 8: 'RENOVATION', 9: 'RENOVATION' });

@@ -1,11 +1,3 @@
-/* Beta workspace > Site & photos (owner, 24 Oct 2026): one vertical timeline of every photo and video of the project,
-   newest first to the minute, drawn like the Overview's Site progress card: the day and time on the left, a dot on a
-   line, and on the right the event (one DO's POD, one GR's receipt photos, one defect's before / after, one upload of
-   progress photos, one production order's photos of one day) with its category chip and its media as one strip of equal
-   tiles. Production Order photos, DO PODs and GR photos come in by themselves from those documents (GET /photos), nothing
-   is uploaded twice. Category chips with counts filter it, and an area filter narrows it further. A document with no
-   photo yet is named by source under the list. "Add photos" opens on Progress. */
-
 import { useMemo, useState, type ReactElement } from "react";
 import { Camera } from "lucide-react";
 import { useQuery } from "../../hooks/useQuery";
@@ -20,7 +12,6 @@ import {
 import { BETA, TONES, type BetaTone } from "./renovationBetaTheme";
 import { BetaLoading } from "./BetaLoading";
 
-/* One accent per category, from the Beta palette: teal for the site team, blue for deliveries, amber for defects. */
 export const CATEGORY_TONE: Readonly<Record<PhotoCategory, BetaTone>> = {
   progress: [BETA.accent, TONES.accent.soft],
   production: [WS.amber, TONES.amber.soft],
@@ -36,7 +27,6 @@ function CategoryChip({ c }: { c: PhotoCategory }): ReactElement {
   return <span style={{ flex: "none", padding: "2px 8px", borderRadius: 6, background: bg, color: ink, fontSize: 12, fontWeight: 700 }}>{CATEGORY_CHIP[c]}</span>;
 }
 
-/** The left column: the day on the first event of each day, then the time of every event. */
 function EventRow({ c, day, today, last }: { c: PhotoCard; day: string | null | undefined; today: string; last: boolean }): ReactElement {
   const area = [...new Set(c.items.map((i) => i.area).filter(Boolean))].join(", ");
   const note = c.items.find((i) => i.note)?.note ?? null;
@@ -63,7 +53,6 @@ function EventRow({ c, day, today, last }: { c: PhotoCard; day: string | null | 
   );
 }
 
-/** The documents still without a photo, one short line per source. */
 function NoPhotoNote({ lines }: { lines: readonly string[] }): ReactElement | null {
   if (lines.length === 0) return null;
   return (
@@ -86,7 +75,6 @@ export function BetaSiteTab({ projectId, today, canWrite, onDone }: BetaTabProps
   const areas = photoAreas(q.data?.areas ?? [], photos);
   const shown = filterPhotos(photos, filter, area);
   const days = photoTimeline(shown);
-  // undefined day = same day as the event above, so the left column names each day once.
   const events = days.flatMap((d) => d.cards.map((c, i) => ({ c, day: i === 0 ? d.day : undefined })));
   const empty = q.data?.empty ?? NO_EMPTY;
   const noPhoto = emptySourceLines(empty, filter);

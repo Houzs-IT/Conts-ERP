@@ -1,8 +1,3 @@
-/* Beta workspace > Drawings: the upload dialogs. They save through the same routes as the current project page's
-   Design card (DesignTask.tsx): a site measure with its photos and files, a 3D or 2D file, a 3D link, and more files
-   on a site measure already recorded. Files are checked before anything is saved, so a wrong file never leaves a
-   site measure behind without its files. */
-
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { prepareImageForUpload } from "../../lib/imagePipeline";
 import { errorText } from "../projects/renovation/renovationModel";
@@ -22,15 +17,10 @@ export type UploadDialog =
   | { t: "measure" }
   | { t: "measure-files"; measure: SiteMeasure }
   | { t: "file"; kind: DesignKind }
-  /** 2D sheets: the full set (first time, or redrawn), only the changed pages, or a new version of one sheet. */
-  | { t: "sheets"; mode?: "full" | "replace"; sheet?: string; /** Files already picked, so the dialog opens on them. */ files?: File[] }
-  /** One 3D link the old way (before database update 0155). */
+  | { t: "sheets"; mode?: "full" | "replace"; sheet?: string; files?: File[] }
   | { t: "link" }
-  /** Several named 3D links in one version (0155). */
   | { t: "links" };
 
-/* The server's list (DESIGN_FILE_TYPES in engine/backend/src/services/renovation/records.ts). A file the browser
-   cannot name (a DWG, usually) goes up as application/octet-stream, which the server takes. */
 const ALLOWED = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp", "application/zip", "application/octet-stream", "image/vnd.dwg", "application/acad"]);
 const MAX_BYTES = 25 * 1024 * 1024;
 const ACCEPT = "image/*,.pdf,.dwg,.zip";
@@ -38,7 +28,6 @@ const typeOf = (f: File): string => (f.type || "application/octet-stream").toLow
 const isLink = (s: string): boolean => /^https?:\/\/\S+$/i.test(s.trim());
 const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-/** Shrinks photos (and turns an iPhone HEIC into JPEG where the browser can), then checks type and size. */
 async function readyFiles(files: File[]): Promise<{ ok: File[] } | { error: string }> {
   const out: File[] = [];
   for (const f of files) {
@@ -60,7 +49,6 @@ async function savedAndSent(p: BetaTabProps, fileId: number, text: string, onSav
   }
 }
 
-/** Uploads one after another; a failure does not stop the rest, and is reported by file name. */
 async function uploadEach(files: File[], send: (f: File) => Promise<unknown>): Promise<string[]> {
   const failed: string[] = [];
   for (const f of files) {
@@ -95,8 +83,6 @@ function useForm(): { busy: boolean; error: string | null; setError: (t: string 
   }
   return { busy, error, setError, run };
 }
-
-/* ---------- Site measure ---------- */
 
 function MeasureForm({ p, onClose, onSaved }: FormProps): ReactElement {
   const last = [...p.records.measures].sort((a, b) => (b.done_on ?? "").localeCompare(a.done_on ?? "") || b.id - a.id).at(0);
@@ -150,8 +136,6 @@ function MeasureFilesForm({ p, measure, onClose, onSaved }: FormProps & { measur
     </BetaModal>
   );
 }
-
-/* ---------- 3D / 2D version ---------- */
 
 function DesignForm({ p, kind, link, onClose, onSaved }: FormProps & { kind: DesignKind; link: boolean }): ReactElement {
   const K = kind.toUpperCase();
@@ -208,25 +192,13 @@ function DesignForm({ p, kind, link, onClose, onSaved }: FormProps & { kind: Des
   );
 }
 
-/* ---------- 2D sheets ---------- */
-
-/** A file going up: a new sheet (named after the file, renamable here), or a new version of one sheet of the set. */
 interface SheetRow {
   id: number; file: File; name: string; replaces: boolean;
-  /** The name this file takes as a new sheet, kept when it is switched away from replacing one. */
   own: string;
-  /** "Replace changed pages": the sheet it replaces, NEW_SHEET, or "" while still to be picked. */
   choice: string;
 }
 const NEW_SHEET = "+new";
 
-/** The 2D set as sheets (owner, 24 Oct 2026). "full": the first set, or new sheets added to it; each file (or each page
- *  of a multi-page PDF) is one new sheet, named after the file without its extension, and a name already in the set
- *  gets a number so nothing is replaced by accident. "replace": the files are picked first (owner, 27 Oct 2026), then
- *  each one gets a select listing the set to say which sheet it replaces, or that it is a new sheet; a file named like a
- *  sheet is only suggested for it. The Replace on one sheet of the grid opens the same dialog for that sheet alone.
- *  Only the sheets picked change, the rest are kept. Files already uploaded are not sent again when Save is pressed
- *  again after a failure. */
 function SheetsForm({ p, sheets, canStartSet, mode, forSheet, initial, onClose, onSaved }: FormProps & { sheets: readonly BetaSheet[]; canStartSet: boolean; mode: "full" | "replace"; forSheet?: string; initial?: File[] }): ReactElement {
   const twoD = p.records.files.filter((x) => x.kind === "2d").sort((a, b) => b.version - a.version);
   const last = twoD.at(0);
@@ -235,7 +207,6 @@ function SheetsForm({ p, sheets, canStartSet, mode, forSheet, initial, onClose, 
   const first = current.length === 0;
   const replacing = !first && (mode === "replace" || forSheet != null);
   const listed = forSheet ? current.filter((s) => s.name === forSheet) : current;
-  // Replace changed pages: the files are picked first, then each one is matched to the sheet it replaces.
   const pickMode = replacing && !forSheet;
   const [isNewSetPicked, setIsNewSetPicked] = useState(true);
   const canPickSetMode = canStartSet && !first && !replacing;
@@ -249,7 +220,6 @@ function SheetsForm({ p, sheets, canStartSet, mode, forSheet, initial, onClose, 
   const done = useRef(new Map<File, UploadedSheet>());
   const f = useForm();
 
-  /** A name not used by the set or by another file going up: "Plan", else "Plan (2)", "Plan (3)" ... */
   const freeName = (base: string, taken: Set<string>): string => {
     let n = base;
     for (let i = 2; taken.has(n.toLowerCase()); i += 1) n = `${base} (${i})`;
@@ -274,7 +244,6 @@ function SheetsForm({ p, sheets, canStartSet, mode, forSheet, initial, onClose, 
       }
       out.push({ file, name: freeName(base, taken), base });
     }
-    // Replace changed pages: a file named like a sheet of the set is suggested for it; the rest wait for the person's pick.
     const claimed = new Set(rows.map((r) => r.choice));
     setRows((r) => [...r, ...out.map((x, i): SheetRow => {
       const hit = pickMode ? current.find((s) => s.name.toLowerCase() === x.base.toLowerCase() && !claimed.has(s.name)) : undefined;
@@ -287,7 +256,6 @@ function SheetsForm({ p, sheets, canStartSet, mode, forSheet, initial, onClose, 
     setRows((r) => [...r.filter((x) => !(x.replaces && x.name === name)), { id: seq, file, name, own: name, replaces: true, choice: name }]);
     setSeq((n) => n + 1);
   };
-  /** The select on a file in "Replace changed pages": the sheet it replaces, or a new sheet. */
   const choose = (id: number, choice: string): void => setRows((r) => r.map((x) => (x.id !== id ? x
     : choice === "" || choice === NEW_SHEET ? { ...x, choice, replaces: false, name: x.own }
     : { ...x, choice, replaces: true, name: choice })));
@@ -301,14 +269,12 @@ function SheetsForm({ p, sheets, canStartSet, mode, forSheet, initial, onClose, 
       return { ...row, name, own: name };
     }));
   };
-  /** Ticking a sheet gives it to the first file still without one; unticking frees it. */
   const tick = (name: string): void => setRows((r) => {
     const owner = r.find((x) => x.choice === name);
     if (owner) return r.map((x) => (x === owner ? { ...x, choice: "", replaces: false, name: x.own } : x));
     const free = r.find((x) => x.choice === "");
     return free ? r.map((x) => (x === free ? { ...x, choice: name, replaces: true, name } : x)) : r;
   });
-  // The files picked before the dialog opened go through the same path as files chosen inside it.
   const started = useRef(false);
   useEffect(() => {
     if (started.current || !initial?.length) return;
@@ -467,12 +433,8 @@ function SheetsForm({ p, sheets, canStartSet, mode, forSheet, initial, onClose, 
   );
 }
 
-/* ---------- 3D links ---------- */
-
 interface LinkRow { id: number; name: string; url: string }
 
-/** A 3D version of several named links (migration 0155). A link named like one in the current 3D set replaces it; the
- *  others are added; the rest of the set stays. Approving the version approves every link in its set. */
 function LinksForm({ p, sheets, onClose, onSaved }: FormProps & { sheets: readonly BetaSheet[] }): ReactElement {
   const last = p.records.files.filter((x) => x.kind === "3d").sort((a, b) => b.version - a.version).at(0);
   const nextVersion = (last?.version ?? 0) + 1;
@@ -534,8 +496,6 @@ function LinksForm({ p, sheets, onClose, onSaved }: FormProps & { sheets: readon
   );
 }
 
-/* ---------- Fields ---------- */
-
 function FilePicker({ label, files, onChange, multiple = false }: { label: string; files: File[]; onChange: (f: File[]) => void; multiple?: boolean }): ReactElement {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -562,7 +522,6 @@ function FilePicker({ label, files, onChange, multiple = false }: { label: strin
   );
 }
 
-/** One person, from the same list and labels as the current project page (PersonSelect.tsx). */
 function PersonPick({ label, value, onChange }: { label: string; value: number | null; onChange: (id: number | null) => void }): ReactElement {
   const q = usePeople();
   const opts = peopleOptions(q.data?.data ?? [], undefined, value ? [value] : []);
@@ -576,7 +535,6 @@ function PersonPick({ label, value, onChange }: { label: string; value: number |
   );
 }
 
-/** Several people: the same tick-box picker with avatar chips as the Assign dialog (owner, 24 Oct 2026). */
 function PeoplePicker({ label, value, onChange }: { label: string; value: number[]; onChange: (ids: number[]) => void }): ReactElement {
   return <BetaPeoplePicker label={label} value={value} onChange={onChange} />;
 }

@@ -1,8 +1,6 @@
 import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
 
-/** POST /api/reservations/:id/prepare — makes sure a clean is queued for the unit before the arrival. It sends
- *  nothing to the guest; the answer says whether a clean was queued now or one was already open. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

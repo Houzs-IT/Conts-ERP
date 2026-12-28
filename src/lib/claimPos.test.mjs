@@ -1,4 +1,3 @@
-// One Claim to me for several POs (chew, 16 Dec 2026): what the form starts with, what it sends, and what it says.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

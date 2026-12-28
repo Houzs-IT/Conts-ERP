@@ -44,31 +44,22 @@
  * in SQL (migration 20260915T1200_scm_so_header_cas_skip_frozen_lines.sql); a
  * change here is a change there. Edit all or none. */
 
-/** A downstream line as the server read it. `status` is its PARENT document's. */
 export type SoFreezeDownstreamLine = {
   kind: 'DO' | 'SI';
   so_item_id: string | null;
-  /** Sales invoice lines only: the delivery-order line it billed, if any. */
   do_item_id?: string | null;
   status: string | null;
 };
 
 export type SoLineFreeze = {
-  /** Sales-order line ids a live delivery order or invoice line names. */
   frozenLineIds: ReadonlySet<string>;
-  /** Rule 3: a live downstream line names no line, so every line is frozen. */
   unlinked: boolean;
-  /** Any live delivery order / invoice on this order (by header or by line). */
   hasLiveDownstream: boolean;
 };
 
 const live = (status: string | null | undefined): boolean =>
   String(status ?? '').trim().toUpperCase() !== 'CANCELLED';
 
-/** Fold the downstream lines (every line naming one of this order's lines, plus
- *  every line of a document raised against this order) into the verdict.
- *  `liveDocumentCount` is the number of live delivery orders + invoices whose
- *  header points at this order — a document with no lines yet still counts. */
 export function soLineFreezeFrom(
   lines: ReadonlyArray<SoFreezeDownstreamLine>,
   liveDocumentCount: number,
@@ -83,44 +74,29 @@ export function soLineFreezeFrom(
   return { frozenLineIds: frozen, unlinked, hasLiveDownstream: liveDocumentCount > 0 || frozen.size > 0 || unlinked };
 }
 
-/** Rules 1-3 for one line. */
 export function soLineFrozen(freeze: SoLineFreeze, lineId: string): boolean {
   return freeze.unlinked || freeze.frozenLineIds.has(lineId);
 }
 
-/** Rule 4: nothing left to convert. `liveLineIds` are the order's non-cancelled
- *  lines. An order with no live downstream document is never fully frozen. */
 export function soOrderFullyFrozen(freeze: SoLineFreeze, liveLineIds: ReadonlyArray<string>): boolean {
   if (!freeze.hasLiveDownstream) return false;
   return liveLineIds.every((id) => soLineFrozen(freeze, id));
 }
 
-/** The line-write refusal. 409, like every other SO lock. */
 export const SO_LINE_FROZEN_REFUSAL = {
   error: 'so_line_frozen',
   message: 'This line is already on a Delivery Order or Sales Invoice, so it is locked. Cancel that document first to change it.',
 } as const;
 
-/** A fully frozen order refuses a NEW line with the code the old order-wide
- *  lock used, so a client that already handles it keeps working. */
 export const SO_FULLY_FROZEN_REFUSAL = {
   error: 'so_has_downstream',
   message: 'Everything on this Sales Order is already on a Delivery Order or Sales Invoice — cancel one of them first to change it.',
 } as const;
 
-/* ── What the SCREENS read ──────────────────────────────────────────────────
-   The browser cannot see delivery order lines, so the server stamps the verdict
-   on the detail payload: `downstream_frozen` on each line and
-   `downstream_fully_frozen` on the header. */
-
-/** A line the editor must render greyed and read-only. */
 export function soItemFrozen(item: { downstream_frozen?: unknown } | null | undefined): boolean {
   return item?.downstream_frozen === true;
 }
 
-/** The order-level hard lock the screens apply. A payload without the new flag
- *  (a cached pre-2026-09-15 response) falls back to `has_children`, which is the
- *  STRICTER answer — the old order-wide lock. */
 export function soDownstreamHardLocked(
   header: { has_children?: unknown; downstream_fully_frozen?: unknown } | null | undefined,
 ): boolean {

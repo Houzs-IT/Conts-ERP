@@ -12,14 +12,11 @@ const DAY = 864e5;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const t = (d: string) => Date.parse(`${d}T00:00:00Z`);
 
-/** Days from `from` to `to`, both included. */
 export const daysBetween = (from: string, to: string): number => Math.round((t(to) - t(from)) / DAY) + 1;
 
 export function contractSplit(period: { from: string | null; to: string | null }, amountSen: number, contracts: SplitContract[]): ContractSplit {
   const { from, to } = period;
   if (!from || !to || !ISO.test(from) || !ISO.test(to) || t(to) < t(from)) return { kind: 'none' };
-  /* The contract that touches the period; else the next one to start (a bill wholly before it), else the last one to
-     have ended (a bill wholly after it): either way every day is outside a contract and the owner's alone. */
   const touching = contracts.filter(c => t(c.startsOn) <= t(to) && (!c.endsOn || t(c.endsOn) >= t(from)));
   if (touching.length > 1) return { kind: 'two-contracts' };
   const c = touching[0]

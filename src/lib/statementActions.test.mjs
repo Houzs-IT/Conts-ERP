@@ -1,5 +1,3 @@
-// node --test src/lib/statementActions.test.mjs (npm test). Review I5: Mark final and Send on one statement report a refusal
-// (finalised or sent 0, the server's reason) instead of a green toast.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { statementActionToast } from './statementActions.ts';

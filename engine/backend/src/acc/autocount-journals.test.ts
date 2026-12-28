@@ -1,4 +1,3 @@
-/* The books kept in AutoCount after the ledger start, as journals (chew, 17 Nov 2026). */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { importAutocountJournals, reverseAutocountJournals } from './autocount-journals';

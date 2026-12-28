@@ -1,19 +1,5 @@
-/* DataTable's merged header (owner, 21 Dec 2026: "我要分大 header，invoice 的一块，cost 一块，margin 一块").
- *
- * A column joins a block with `Column.headerGroup`; the table draws a row above the column names with one merged cell
- * per block. The page decides which block a column is in and which block comes first. The person keeps everything
- * else: the order inside a block, what is hidden, the widths, what is frozen. So a block is always ONE merged cell,
- * also over a layout saved before the blocks existed.
- *
- * A table without `headerGroup` gets back from every function here exactly what it had before. */
-
 type Grouped = { key: string; headerGroup?: string };
 
-/** The columns in the order saved for this table, with every block in one piece.
- *
- *  A column the saved order has never seen goes last, or, in a block, beside its neighbour of the page's own order
- *  ("Cost left" lands after "Cost spent", not after the last column). The blocks stand side by side in the page's
- *  order; a column outside them keeps its side: in front, unless most of the blocks' columns were saved before it. */
 export function orderColumns<C extends Grouped>(columns: readonly C[], saved: readonly string[]): C[] {
   const left = new Map(columns.map((c) => [c.key, c]));
   const ordered: C[] = [];
@@ -29,8 +15,6 @@ export function orderColumns<C extends Grouped>(columns: readonly C[], saved: re
   return keepBlocks(columns, ordered);
 }
 
-/** Where a column missing from the saved order goes: after the nearest column before it in its own block, else before
- *  the nearest one after it. The first of a new block goes after the other blocks, and all else at the end. */
 function placeOfNew<C extends Grouped>(columns: readonly C[], ordered: readonly C[], c: C): number {
   if (!c.headerGroup) return ordered.length;
   const block = columns.filter((x) => x.headerGroup === c.headerGroup);
@@ -58,11 +42,8 @@ function keepBlocks<C extends Grouped>(columns: readonly C[], ordered: C[]): C[]
   return [...front, ...labels.flatMap((g) => ordered.filter((c) => c.headerGroup === g)), ...back];
 }
 
-/** One cell of the row above the names: a block's merged cell, or the blank over columns outside the blocks. */
 export type HeaderRun = { label: string | null; from: number; to: number };
 
-/** The cells of the row above the names, left to right; none when no block has a column on screen. A merged cell cannot
- *  be half frozen and half scrolling, so a run also ends where the frozen columns do. */
 export function headerRuns(columns: readonly Grouped[], frozenLeft: number, frozenRight: number): HeaderRun[] {
   if (!columns.some((c) => c.headerGroup)) return [];
   const runs: HeaderRun[] = [];
@@ -76,17 +57,11 @@ export function headerRuns(columns: readonly Grouped[], frozenLeft: number, froz
   return runs;
 }
 
-/** Where a block begins or ends on screen, for the line drawn down the table there: the positions of the columns with
- *  that line on their left, and whether the blank column that takes the slack (before the right-frozen ones) has it. */
 export type BlockEdges = { at: ReadonlySet<number>; blank: boolean };
 
-/** The line itself. It colours the left side only, so the cell's own bottom border keeps its colour. */
 export const BLOCK_LINE = "border-l border-l-border";
-/** The same line in the blank column, drawn as an inner shadow: that column can be 0 wide, and a border would then push
- *  the table 1px past its frame, which brings up a scroll bar. */
 export const BLANK_LINE = "shadow-[inset_1px_0_0_theme(colors.border.DEFAULT)]";
 
-/** Beside a freeze line there is no edge: that line is drawn already. */
 export function blockEdges(columns: readonly Grouped[], frozenLeft: number, frozenRight: number): BlockEdges {
   const at = new Set<number>();
   const blankAt = columns.length - frozenRight;
@@ -96,9 +71,6 @@ export function blockEdges(columns: readonly Grouped[], frozenLeft: number, froz
   return { at, blank: blankAt > 0 && blankAt !== frozenLeft && !!columns[blankAt - 1].headerGroup };
 }
 
-/** Where a column carried onto `target` lands: that column's place, in its own block or outside the blocks. A column
- *  outside the blocks cannot go into one, so over a block it goes past them all, to the far side. Null = it stays:
- *  which block a column belongs to is the page's to say. */
 export function dropPlace(columns: readonly Grouped[], key: string, target: string): string | null {
   const from = columns.findIndex((c) => c.key === key);
   const to = columns.findIndex((c) => c.key === target);

@@ -1,4 +1,3 @@
-/** Whole minutes from one stamp to another, or null when either is missing, unreadable, or the end is before the start. */
 export function minutesBetween(startedAt: string | null, endedAt: string | null): number | null {
   if (!startedAt || !endedAt) return null;
   const elapsedMilliseconds = Date.parse(endedAt) - Date.parse(startedAt);
@@ -7,8 +6,6 @@ export function minutesBetween(startedAt: string | null, endedAt: string | null)
 
 export interface TimedJob { cardMinutes: number; actualMinutes: number | null }
 
-/** One person's jobs added up. Only jobs with both a start and a finish and a card above 0 count towards efficiency
- *  and early/late, so a missing stamp or an undecided card never drags the figure. */
 export interface JobTotals {
   jobs: number;
   cardMinutes: number;

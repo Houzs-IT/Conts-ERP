@@ -7,7 +7,6 @@ import { cx } from '../lib/design-tokens';
 
 interface Listing { id: string; title: string; type: string; city: string; maxGuests: number; linkedTo: string | null }
 
-/** Lists the listings of the connected Airbnb account and links the chosen one to the unit. */
 export default function AirbnbListingPicker({ unitId, channelId, onDone, onCancel }: { unitId: string; channelId: string; onDone: () => void; onCancel: () => void }) {
   const { data, loading, error, reload } = useApi<{ listings: Listing[] }>(`/units/${unitId}/channels/airbnb-listings?channelId=${encodeURIComponent(channelId)}`);
   const [pick, setPick] = useState('');

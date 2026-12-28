@@ -1,6 +1,3 @@
-// Two-step sign-in, the sign-in record and session revocation (migration 0098; functions/api/auth/login*.ts,
-// functions/api/account/[[path]].ts, functions/api/users/sign-ins.ts).
-// Needs a server with TOTP_ENC_KEY set in .dev.vars. Run: API_BASE=http://localhost:8795 SESSION_SECRET=... node scripts/api-checks/security-2fa.mjs
 import { createHmac } from 'node:crypto';
 import { call, callAsUser, check, done } from './harness.mjs';
 
@@ -14,7 +11,6 @@ const totp = (secret, step) => {
   return String((mac.readUInt32BE(off) & 0x7fffffff) % 1_000_000).padStart(6, '0');
 };
 const stepNow = () => Math.floor(Date.now() / 30000);
-/** A raw call with no cookie (sign-in) or a given one; returns the session cookie it was handed, if any. */
 async function raw(method, path, body, cookie) {
   const r = await fetch(BASE + path, { method, headers: { 'content-type': 'application/json', 'user-agent': 'security-2fa-check', ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch {}
@@ -40,7 +36,6 @@ check('change password from My account 200', r.status === 200, r.text);
 r = await raw('POST', '/api/auth/login', { email, password });
 check('password-only sign-in still works before two-step is on', r.status === 200 && !!r.cookie && !r.json.twoStep, r.text);
 
-/* ---------------- enrol ---------------- */
 r = await callAsUser(me(), 'GET', '/api/account');
 check('My account says two-step is off and available', r.status === 200 && r.json.twoStep.enabled === false && r.json.twoStep.available === true, r.text);
 r = await callAsUser(me(), 'POST', '/api/account/2fa/setup');
@@ -57,7 +52,6 @@ check('My account says on, 10 backup codes left', r.json?.twoStep?.enabled === t
 r = await call('GET', '/api/users');
 check('Users list marks the account as two-step on', r.json.data.find(u => u.id === uid)?.twoStep === true);
 
-/* ---------------- sign in with a code ---------------- */
 r = await raw('POST', '/api/auth/login', { email, password });
 const challenge = r.json?.challenge;
 check('password step answers with a challenge and no session cookie', r.status === 200 && r.json.twoStep === true && !!challenge && !r.cookie, r.text);
@@ -82,7 +76,6 @@ check('the same backup code cannot be used twice 401', r.status === 401, r.text)
 r = await callAsUser(me(), 'GET', '/api/account');
 check('9 backup codes left', r.json?.twoStep?.backupCodesLeft === 9, r.text);
 
-/* ---------------- wrong codes lock the account ---------------- */
 r = await raw('POST', '/api/auth/login', { email, password });
 const ch2 = r.json.challenge;
 let last;
@@ -95,7 +88,6 @@ check('Users list shows Locked', r.json.data.find(u => u.id === uid)?.isLocked =
 r = await call('POST', `/api/users/${uid}/security`, { action: 'unlock' });
 check('management unlocks 200', r.status === 200, r.text);
 
-/* ---------------- sign-in record ---------------- */
 r = await call('GET', `/api/users/sign-ins?user=${uid}&pageSize=100`);
 const results = (r.json?.data ?? []).map(e => `${e.result}/${e.method}`);
 const has = (x) => results.includes(x);
@@ -116,7 +108,6 @@ check('unknown result filter 422', r.status === 422, r.text);
 r = await callAsUser(me(), 'GET', '/api/account');
 check('My account lists their recent sign-ins', r.json.recentSignIns.length > 0 && r.json.recentSignIns.length <= 10, r.text);
 
-/* ---------------- required per role ---------------- */
 const email2 = `norequired${tag}@example.com`;
 r = await call('POST', '/api/users', { fullName: 'Not Enrolled', email: email2, role: 'operations_staff' });
 const uid2 = r.json?.id;
@@ -140,7 +131,6 @@ check('requirement lifted', r.status === 200, r.text);
 r = await callAsUser(them, 'GET', '/api/settings');
 check('then the other screens open again', r.status === 200, r.text);
 
-/* ---------------- management resets it ---------------- */
 r = await call('POST', `/api/users/${uid}/security`, { action: 'reset_2fa' }, 'operations_manager');
 check('operations manager cannot reset two-step 403', r.status === 403, r.text);
 r = await call('POST', `/api/users/${uid}/security`, { action: 'reset_2fa' });
@@ -151,7 +141,6 @@ r = await raw('POST', '/api/auth/login', { email, password });
 check('and they sign in with the password alone again', r.status === 200 && !!r.cookie && !r.json.twoStep, r.text);
 const realCookie = r.cookie;
 
-/* ---------------- sign out other devices / everywhere ---------------- */
 const old = me(Date.now() - 400);
 r = await callAsUser(me(Date.now() - 500), 'POST', '/api/account/sign-out-others');
 check('sign out other devices 200', r.status === 200, r.text);

@@ -14,9 +14,6 @@ import { api, errorMessage } from '../../lib/api';
 import { date as fmtDate, count, todayMyt, buildingName, personName } from '../../lib/format';
 import { useUrlState, SearchBox } from './listKit';
 
-/** Accounts payable > Contractor claims: what each maintenance job owes its technician or contractor (entered on the
- *  job) and the day accounts paid it. Finance marks it paid here (POST /api/finance/payables). */
-
 interface Claim {
   id: string; title: string; state: string; payee: string | null; payeeKind: string | null; chargeTo: string | null;
   billingDate: string | null; finishedAt: string | null; amount: number; paidOn: string | null;

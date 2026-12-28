@@ -50,20 +50,8 @@
  * Guides: `docs/modules/grn.md` 5b, `docs/modules/delivery-order.md`.
  */
 
-/** The header columns this rule reads. Optional because a database that has not
- *  applied migration 0276 has no such column, and absence must read as "not
- *  migrated" (the pre-cutover world), never as a crash. */
 export type MigratedFlagRow = { migrated_no_stock?: boolean | null };
 
-/**
- * TRUE when this document is AutoCount paperwork whose stock effect already
- * happened elsewhere — so no caller may post, un-post, relocate or correct
- * inventory on its behalf.
- *
- * Strict `=== true`, not truthiness: PostgREST can hand back the string
- * `'true'`/`'false'` for a boolean column through some shims, and `'false'` is
- * truthy. A wrong TRUE here silently disables a real reversal.
- */
 export function isMigratedNoStock(row: MigratedFlagRow | null | undefined): boolean {
   return row?.migrated_no_stock === true;
 }

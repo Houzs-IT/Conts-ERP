@@ -15,7 +15,6 @@ import { OpsModal, FormRow, INPUT, mytDay } from './OpsUi';
 import { StatRow, StatTile } from '../Metric';
 import { ListToolbar, type ToolbarFilter } from '../ListToolbar';
 
-/* Billing, actual cost and profit of a job (functions/_lib/jobProfit.ts, owner 17 Oct 2026). Amounts in sen. */
 type Kind = 'maintenance' | 'cleaning';
 interface Invoice { id: string; supplier: string | null; invoiceNo: string | null; date: string; amount: number; documentId: string | null; enteredBy: string | null }
 interface Line { id: string; itemId: string | null; code: string | null; name: string; qty: number; ownerPrice: number; internalCost: number | null }
@@ -28,11 +27,8 @@ export interface CatalogEntry { id: string; code: string; name: string; category
 const COST_SOURCE: Record<string, string> = { invoice: 'From invoices', estimate: 'Estimated', cleaner_pay: 'Internal cost (cleaner)' };
 const BILLED_SOURCE: Record<string, string> = { statement: 'On the owner statement', charged: 'Charged to the payer', quote: 'Quote, not billed yet', price: 'List price, not billed yet', none: 'Paid by The Conts: nothing billed' };
 
-/* ---- lines (the items a maintenance job is made of) ---- */
-
 export interface DraftLine { key: string; itemId: string; qty: number | null; name: string; ownerPrice: number | null; internalCost: number | null }
 export const newLine = (): DraftLine => ({ key: Math.random().toString(36).slice(2), itemId: '', qty: 1, name: '', ownerPrice: null, internalCost: null });
-/** What the server takes: an item and a quantity, or an Other line with typed figures. Empty rows are dropped. */
 export const linesPayload = (lines: DraftLine[]) => lines.filter(l => l.itemId).map(l => l.itemId === 'other'
   ? { itemId: null, name: l.name.trim(), qty: l.qty ?? 0, ownerPrice: l.ownerPrice ?? -1, internalCost: l.internalCost }
   : { itemId: l.itemId, qty: l.qty ?? 0 });
@@ -41,7 +37,6 @@ export const draftTotal = (lines: DraftLine[], catalog: CatalogEntry[]) => lines
   return n + Math.round((unit ?? 0) * (l.qty ?? 0));
 }, 0);
 
-/** Pick items with a quantity; Other (not on the list) takes typed figures. The total is the job's owner price. */
 export function LinesEditor({ lines, catalog, onChange, money }: { lines: DraftLine[]; catalog: CatalogEntry[]; onChange: (l: DraftLine[]) => void; money: boolean }) {
   const set = (key: string, p: Partial<DraftLine>) => onChange(lines.map(l => (l.key === key ? { ...l, ...p } : l)));
   const options = useMemo(() => [{ value: '', label: 'Pick an item' }, ...catalog.filter(c => c.active).map(c => ({ value: c.id, label: `${c.name} (${c.code})`, hint: c.defaultPrice != null ? rm(c.defaultPrice) : 'No price' })), { value: 'other', label: 'Other (not on the list)' }], [catalog]);
@@ -79,13 +74,10 @@ export function LinesEditor({ lines, catalog, onChange, money }: { lines: DraftL
   );
 }
 
-/* ---- a job's money panel ---- */
-
 /** On a job: (maintenance) its items, then what is billed, the actual cost (invoices, else an estimate) and the profit,
  *  the invoices submitted and "Submit invoice". The actual cost and profit are The Conts' figures, never the owner's. */
 export function JobMoneyPanel({ kind, jobId, unitId, catalog, itemsLocked, onChanged, fallback }: {
   kind: Kind; jobId: string; unitId: string | null; catalog?: CatalogEntry[]; itemsLocked?: string | null; onChanged?: () => void;
-  /** Shown instead before the database update (0127) that brings job items and invoices. */
   fallback?: ReactNode;
 }) {
   const q = useApi<JobMoneyData>(`/operations/job-money?kind=${kind}&id=${encodeURIComponent(jobId)}`);
@@ -228,8 +220,6 @@ export function SubmitInvoiceModal({ kind, jobId, unitId, onClose, onDone }: { k
   );
 }
 
-/* ---- Profit by job ---- */
-
 const NO_UNIT = 'Building (no unit)';
 interface ProfitRow {
   id: string; title: string; category: string; chargeTo: string; who: string | null; day: string; unitId: string | null; unitNumber: string | null; buildingId: string; building: string;
@@ -239,8 +229,6 @@ interface ProfitPayload { kind: Kind; month: string; rows: ProfitRow[]; totals: 
 const lastMonths = (n: number) => Array.from({ length: n }, (_, k) => { const d = new Date(`${mytDay(0).slice(0, 7)}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() - k); return d.toISOString().slice(0, 7); });
 const CATEGORY_WORD: Record<string, string> = { turnover: 'Basic clean', deep_clean: 'Deep clean', light_clean: 'Light clean', aircon: 'Aircon', plumbing: 'Plumbing', electrical: 'Electrical', furniture: 'Furniture', appliance: 'Appliance', cleaning: 'Cleaning', general: 'General', other: 'Other' };
 
-/** Profit by job for a month: billed, actual cost and profit of every job finished in it, filterable, with totals and the
- *  table's own CSV export. */
 export function JobProfitView({ kind, onOpen }: { kind: Kind; onOpen?: (id: string) => void }) {
   const [month, setMonth] = useState(mytDay(0).slice(0, 7));
   const [building, setBuilding] = useState('');
@@ -251,7 +239,6 @@ export function JobProfitView({ kind, onOpen }: { kind: Kind; onOpen?: (id: stri
   const t = { billed: rows.reduce((n, r) => n + r.billed, 0), actual: rows.reduce((n, r) => n + (r.actual ?? 0), 0), profit: rows.reduce((n, r) => n + (r.profit ?? 0), 0) };
   const buildings = [...new Map(all.map(r => [r.buildingId, r.building])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const people = [...new Set(all.map(r => r.who ?? ''))].filter(Boolean).sort();
-  // Building and Cleaner (or Contractor) behind one Filters button, each option with its count for the month.
   const groups: ToolbarFilter[] = [
     { key: 'building', label: 'Building', allLabel: 'All buildings', value: building, onChange: setBuilding,
       options: buildings.map(([id, name]) => ({ value: id, label: buildingName(name), count: all.filter(r => r.buildingId === id).length })) },

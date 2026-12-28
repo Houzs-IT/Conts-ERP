@@ -1,7 +1,3 @@
-/* The Performance P&L's exports carry the sheet the screen shows (docs/bugs/0835;
-   owner 2026-09-19: 显示什么就 export 什么) — pure here: the sheet's title, period,
-   letterhead lines, the two tables and the notes; the tables' cells are
-   report-sheet.test.ts. */
 import { describe, expect, it } from 'vitest';
 import { performanceSheet } from './performance-pnl-pdf';
 import { fmtPerf, performanceNotes, type PerformanceReport } from './performance-report-queries';
@@ -47,7 +43,6 @@ describe('performanceSheet', () => {
     expect(s.tables[0]!.rows.map((x) => x.label)).toEqual(['Bedframe', 'Sofa', 'Accessory', 'Service / transport income', 'Total']);
     expect(s.tables[0]!.rows[2]!.cells).toEqual([0, 12000, -12000, null]);
     expect(s.tables[0]!.rows[4]).toMatchObject({ kind: 'total', cells: [373000, 212000, 161000, 43.2] });
-    /* The account part is the report's tree (docs/bugs/0912): a category with its subtotal, its rows a level deeper. */
     expect(s.tables[1]!.rows.map((x) => [x.kind, x.depth, x.label])).toEqual([
       ['total', 0, 'Gross profit'],
       ['category', 1, 'OTHER INCOMES'],
@@ -58,12 +53,10 @@ describe('performanceSheet', () => {
       ['total', 0, 'Total expenses (operating expense at 16.00% + as booked)'],
       ['net', 0, 'NET PERFORMANCE'],
     ]);
-    /* SIGNS (docs/bugs/0910): an expense is the positive figure it is. */
     expect(s.tables[1]!.rows[4]!.cells).toEqual([56000, 15]);
     expect(s.tables[1]!.rows[7]!.cells).toEqual([-4345000, -1164.9]);
     expect(s.notes).toEqual(performanceNotes(r));
     expect(s.fmt).toBe(fmtPerf);
-    /* L1 folds the category's rows away, as on the screen. */
     expect(performanceSheet(r, { level: 1 }).tables[1]!.rows.map((x) => x.label)).not.toContain('590-0000 · RENT RECEIVED');
   });
 

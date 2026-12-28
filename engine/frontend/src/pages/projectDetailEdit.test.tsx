@@ -1,20 +1,3 @@
-/**
- * /projects/:id — Project Detail regression cover.
- *
- * ISSUE 1 (owner 2026-07-19, "点选 edit 也不能 edit"): the "Edit project
- * details" button was reported to need TWO clicks. This test pins the
- * contract — ONE click enters edit mode — so that whatever the production
- * trigger turns out to be, a regression in the component itself is caught
- * here. It drives the REAL page (ProjectDetail -> ProjectDetailContent ->
- * ProjectSpecStrip) through a mocked api layer rather than unit-testing the
- * toggle, because the suspected mechanism is a remount of the component that
- * owns the flag, which a unit test of the toggle cannot see.
- *
- * NOTE ON SCOPE: this reproduces neither the two-click symptom nor the
- * horizontal layout shift — see BUG-HISTORY. Ruled out here: the handler
- * itself, a double-flip of the state, and a remount caused by the sibling
- * lookup queries resolving after the detail query (the second case below).
- */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, waitFor, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -67,8 +50,6 @@ const DETAIL = {
   _access: { level: "full", pms: { canEdit: true, canFinancial: true } },
 };
 
-// Lets a test push the lookup queries BEHIND the detail query, which is the
-// real-world ordering and the window the owner's first click lands in.
 let lookupDelayMs = 0;
 
 vi.mock("../api/client", async () => {
@@ -174,26 +155,16 @@ describe("ProjectDetail — Edit project details", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /done/i })).toBeTruthy();
     });
-    // The edit-only cells are what the owner could not reach: Brand is absent
-    // in view mode and appears only in edit mode.
     expect(screen.getByText("Brand")).toBeTruthy();
   });
 
-  /* Owner 2026-09-03: "frontend only should have start date / end date /
-     rental / size — other details keep hidden behind edit". The resting strip
-     had grown to Start, End, Booth, Venue, State, Organizer and Contractor,
-     which pushed the two NUMBERS the owner reads at a glance off the row.
-     Owner 2026-09-09: Booth comes back to the resting strip — it is read at a
-     glance too, so the set is Start, End, Size, Booth, Rental. */
   it("shows only Start, End, Size, Booth and Rental until Edit is clicked", async () => {
     await renderDetail();
-    // Wait for the strip itself, not just the page shell.
     await screen.findByText("Start");
 
     for (const shown of ["Start", "End", "Size · sqm", "Booth", "Rental · RM"]) {
       expect(screen.getByText(shown), `${shown} must be on the resting strip`).toBeTruthy();
     }
-    // Booth reads its value without opening Edit.
     expect(screen.getByText("A12"), "the booth number must render at rest").toBeTruthy();
     for (const hidden of ["Venue *", "State", "Organizer", "Contractor", "Brand"]) {
       expect(screen.queryByText(hidden), `${hidden} must be behind Edit`).toBeNull();
@@ -201,12 +172,10 @@ describe("ProjectDetail — Edit project details", () => {
 
     await clickEditOnce();
 
-    // …and Edit still reveals every one of them.
     await waitFor(() => expect(screen.getByText("Venue *")).toBeTruthy());
     for (const revealed of ["State", "Organizer", "Contractor", "Brand"]) {
       expect(screen.getByText(revealed), `${revealed} must appear in edit mode`).toBeTruthy();
     }
-    // The five never leave.
     for (const kept of ["Start", "End", "Size · sqm", "Booth", "Rental · RM"]) {
       expect(screen.getByText(kept), `${kept} must stay in edit mode`).toBeTruthy();
     }
@@ -217,9 +186,6 @@ describe("ProjectDetail — Edit project details", () => {
     await renderDetail();
     await clickEditOnce();
 
-    // The lookups (brands / event types / venues / users) land here. If any of
-    // them remounted the spec strip, the edit flag would be thrown away and
-    // the button would fall back to "Edit" — the reported symptom.
     await new Promise((r) => setTimeout(r, 400));
     expect(screen.queryByRole("button", { name: /^edit$/i })).toBeNull();
     expect(screen.getByRole("button", { name: /done/i })).toBeTruthy();

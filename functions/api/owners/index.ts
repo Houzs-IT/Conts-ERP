@@ -11,8 +11,7 @@ import { addressOf, altContactOf, ownerDetailsReady } from '../../_lib/ownerDeta
 import { purposeReady, codeOf } from '../../_lib/unitPurpose';
 import { contractTypes } from '../../_lib/contractTypes';
 
-const READ_ROLES = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
-/** Last four characters, ignoring spaces and dashes ("680606-08-5101" -> "5101"). */
+const READ_ROLES = ['management'];
 const tail = (v: unknown) => String(v).replace(/[\s-]/g, '').slice(-4);
 
 /** GET /api/owners?month=YYYY-MM&id= — every owner (or one, with `id`) with their units, each unit's revenue model and
@@ -26,9 +25,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const banking = session.manage || can(session, 'finance', 'view');
 
   const url = new URL(request.url);
-  // ?view=pick: the owner pickers (Units > Details, Add unit) need each owner's name, unit count and the last four of
-  // their IC and bank, not the month's statement for every owner the full list works out (performance, 12 Nov 2026: 1.8 s).
-  // The same people may read it and the same masking applies.
   if (url.searchParams.get('view') === 'pick') {
     const rows = await all<any>(env, `
       SELECT o.id, o.display_name, o.ic_number, o.bank_name, o.bank_account_number, o.bank_account_last4, o.bank_account_holder,
@@ -57,7 +53,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     ownersRead, settingsRead, inputsRead,
     Promise.all([inputsRead, settingsRead]).then(([i, st]) => withYearToDate(q, i, month, st)),
     all<any>(env, `SELECT * FROM owner_contracts ${id ? 'WHERE owner_id = ?' : ''} ORDER BY starts_on DESC`, ...(id ? [id] : [])),
-    // hasUnits: built by the workbook rules, so it has an Owner Income Report; months paid before Property OS carry only the payout.
     all<any>(env, `SELECT s.id, s.owner_id, s.state, EXISTS (SELECT 1 FROM statement_units su WHERE su.statement_id = s.id) AS has_units
       FROM owner_statements s WHERE s.period_start = ? ${id ? 'AND s.owner_id = ?' : ''}`, `${month}-01`, ...(id ? [id] : [])),
     ownerDetailsReady(env),
@@ -70,17 +65,14 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const statementOf = new Map(statements.map(s => [s.owner_id, s]));
   const unitsOf = new Map<string, UnitRow[]>();
   for (const u of inputs.units) { const l = unitsOf.get(u.owner_id); if (l) l.push(u); else unitsOf.set(u.owner_id, [u]); }
-  // The staff's contract codes (0125); MANAGE and PS share a model, so the stored code is read when there is one.
   const codeById = new Map(contractCodes.map(r => [r.id, r.contract_code]));
   const propertyOf = new Map(unitProperties.map(r => [r.id, r.property_id]));
 
   return json({
     generatedAt: nowIso(), month,
-    // false until migration 0110 is applied: the owner page then hides the address and alternate contact.
     detailsReady,
     data: owners.map(o => {
       const mine = contracts.find(c => c.owner_id === o.id) ?? null;
-      // Owner-level default management fee (migration 0009). Absent until applied → null.
       const ownerDefault = o.default_management_fee_pct != null ? Number(o.default_management_fee_pct) : null;
       const st = statementOf.get(o.id);
       return {
@@ -91,7 +83,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         ic: null, bankAccount: null,
         icLast4: banking && o.ic_number ? tail(o.ic_number) : null,
         bankAccountLast4: banking ? (o.bank_account_last4 ?? (o.bank_account_number ? tail(o.bank_account_number) : null)) : null,
-        // For the list's filter: whether payout details are on file (never the numbers themselves).
         hasBankDetails: !!(o.bank_name && (o.bank_account_number || o.bank_account_last4)),
         bankName: banking ? o.bank_name : null, accountHolder: banking ? (o.bank_account_holder ?? o.display_name) : null,
         portalInvited: !!o.user_id,
@@ -106,7 +97,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
           const unitPct = u.management_fee_pct != null ? Number(u.management_fee_pct) : null;
           return {
             unitId: u.id, unitLabel: `${u.property_name} ${u.unit_number}`, buildingId: propertyOf.get(u.id),
-            // model: the two-way split older screens filter on; revenueModel: the five models.
             model: m.terms.model === 'grr' ? 'grr' : 'management', revenueModel: m.terms.model, termsLabel: view.termsLabel,
             contractCode: u.contract_id ? codeOf(types, m.terms.model, codeById.get(u.contract_id)) : null,
             ...(fixed ? { grrAmount: m.terms.fixedRent } : { feePct: m.terms.rentFeePct ?? 100 - (m.ownerPct ?? 0) }),
@@ -128,8 +118,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** Where each owner's portal login stands: none yet, invited and never signed in (on its temporary password),
- *  in use, or switched off; and when the newest invitation went out (owner.invite / owner.resend_invite). */
 async function portalStates(env: Env, owners: any[]) {
   const ids = owners.filter(o => o.user_id).map(o => o.id);
   const out = new Map<string, { state: 'none' | 'invited' | 'active' | 'off'; invitedAt: string | null; lastLoginAt: string | null }>();
@@ -147,7 +135,6 @@ async function portalStates(env: Env, owners: any[]) {
   return out;
 }
 
-/** POST /api/owners { displayName, email, phone, ic, bankName, bankAccount, accountHolder } */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

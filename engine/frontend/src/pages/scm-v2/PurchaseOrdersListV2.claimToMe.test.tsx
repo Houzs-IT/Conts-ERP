@@ -1,5 +1,3 @@
-/* "Claim to me" on the ticked purchase orders (chew, 16 Dec 2026: 「我要可以勾选多张po proceed claim to me」): one claim
- * for what the person paid on all of them, on Property OS's My claims. Mounts the real page with its data hooks faked. */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

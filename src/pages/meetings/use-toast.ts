@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import { errorText } from "./kit";
 
 const TOAST_MS = 8000;
-// Two problems joined in one toast need more reading time.
 const LONG_TOAST_CHARS = 120;
 const LONG_TOAST_MS = 14000;
 

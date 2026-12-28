@@ -1,7 +1,3 @@
-/* What a Procurement details row shows (owner, 15 Oct 2026): the three steps Ordered -> Received -> Delivered as
-   counts of the row's item lines, Ready / LATE, and the goods receipts and delivery orders behind them (each opens
-   its document; a DO links its proof of delivery). No item, PO or SO rows. */
-
 import { Link } from "react-router-dom";
 import { cn } from "../../../lib/utils";
 import { shortDate } from "./renovationModel";
@@ -18,8 +14,6 @@ function Step({ label, n, of, done }: { label: string; n: number; of: number; do
   );
 }
 
-/** "Ordered 3/5 > Received 2/3 > Delivered 1/5", then Ready or LATE. Received counts only the lines that went through
-    a PO, and is left out when none did; Ordered and Delivered count every item line, stock lines included. */
 export function StagePills({ s, late }: { s: Stage; late: boolean }) {
   if (s.items === 0) return null;
   return (
@@ -40,7 +34,6 @@ export function StagePills({ s, late }: { s: Stage; late: boolean }) {
   );
 }
 
-/** The purchase orders, goods receipts and delivery orders of a row, one line each kind, each number opening its document. */
 export function DocLinks({ s, indent }: { s: Stage; indent?: boolean }) {
   const pos = s.pos;
   if (s.grs.length === 0 && s.dos.length === 0 && pos.length === 0) return null;

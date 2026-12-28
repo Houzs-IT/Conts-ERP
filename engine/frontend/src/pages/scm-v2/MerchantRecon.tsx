@@ -48,8 +48,6 @@ import grid from './MerchantRecon.module.css';
 import { PageHeader } from '../../components/Layout';
 import { fmtDate } from '../../vendor/shared/format';
 
-/* The server sends the four piles as a plain tally; a bucket with nothing in it
-   is simply absent, so read it as a lookup rather than a guaranteed key. */
 const bucketCount = (buckets: Record<string, number>, key: SettlementBucket): number =>
   Number(buckets[key] ?? 0);
 
@@ -61,17 +59,9 @@ export const MerchantRecon = () => {
       <PageHeader eyebrow="Finance · step 1 of 2" title="Merchant reconciliation" />
       <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
         <button type="button" style={btn(tab === 'reports')} onClick={() => setTab('reports')}>Merchant reports</button>
-        {/* The advice is the ACQUIRER'S paperwork, so it lives here too — the
-            owner, 2026-08-24: 毕竟它属于card merchant 那边. Everything a person
-            DOES about an advice is on this side (upload it, see which report is
-            missing or differs, fix that report); the bank screen carries the
-            same tab because the credit lands there, and the matcher consumes
-            the advice without being asked. One component, two doors. */}
         <button type="button" style={btn(tab === 'advice')} onClick={() => setTab('advice')}>Payment advice</button>
         <span style={{ flex: 1 }} />
         <Link to="/scm/settlement-setup" style={{ ...btn(), textDecoration: 'none' }}>Setup</Link>
-        {/* Step two is its own screen; the link is here so the next job is one
-            click away, not a hunt through the menu. */}
         <Link to="/scm/bank-recon" style={{ ...btn(), textDecoration: 'none' }}>
           Bank statement reconciliation <ArrowRight {...ICON} />
         </Link>
@@ -82,19 +72,6 @@ export const MerchantRecon = () => {
   );
 };
 
-/* ── The work queue: ONLY what is not matched yet ─────────────────────────────
-   The owner, asked what this screen should open on: "应该就只会显示还没对上的
-   transaction 吧". So it shows exactly that, from both sides at once:
-
-     • statements with lines still to decide — the merchant says it, and either
-       nobody in the ERP recorded it or a human has to choose which payment;
-     • card money the sales team DID record that no statement has reported yet.
-
-   A statement whose lines are all decided leaves this screen entirely. Where it
-   goes is the bank statement reconciliation, and it can only go there once it
-   is clean — his rule: 核对完了没有问题才会显示去 bank statement 的
-   reconciliation. */
-
 const ReconcileTab = () => {
   const setup = useAcquirerSetup();
   const batches = useSettlementBatches();
@@ -102,7 +79,6 @@ const ReconcileTab = () => {
   const upload = useUploadStatement();
   const bulk = useConfirmAcross();
   const [batchId, setBatchId] = useState<number | null>(null);
-  /* The batches the last upload created — the summary screen it lands on. */
   const [justUploaded, setJustUploaded] = useState<number[] | null>(null);
   const [showDone, setShowDone] = useState(false);
 
@@ -110,24 +86,11 @@ const ReconcileTab = () => {
   const [code, setCode] = useState('');
   const [files, setFiles] = useState<Array<{ name: string; content: string }>>([]);
   const [summaryFee, setSummaryFee] = useState('');
-  /* Some terminal statements date a line "05-Jun" with no year anywhere in the
-     file. The operator answers that; the system never guesses which year money
-     belongs to. */
   const [statementMonth, setStatementMonth] = useState('');
-  /* One result line per file — a month's statements go up in one go and each
-     one answers for itself, so a single bad file never hides four good ones. */
   const [results, setResults] = useState<Array<{ name: string; ok: boolean; text: string; leftOut?: string }>>([]);
   const [busy, setBusy] = useState(false);
   const chosen = acquirers.find((a) => a.code === code) ?? null;
 
-  /**
-   * Read each file to CSV text.
-   *
-   * AEON sends .xlsx and the reader on the server speaks CSV, so the sheet is
-   * flattened HERE — the app already ships SheetJS for its other exports, so
-   * this costs no new dependency and no new parser. Loaded on demand so the
-   * library stays out of the page's initial bundle.
-   */
   const readFiles = (picked: FileList | null) => {
     setResults([]);
     if (!picked || picked.length === 0) { setFiles([]); return; }
@@ -135,9 +98,6 @@ const ReconcileTab = () => {
       if (!/\.xlsx?$/i.test(f.name)) return { name: f.name, content: await f.text() };
       const XLSX = await import('xlsx');
       const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
-      /* First sheet only — every acquirer export seen so far is one sheet, and
-         a workbook with none reaches the server as an empty file, which it
-         already refuses by name rather than accepting as an empty batch. */
       const first: string | undefined = wb.SheetNames[0];
       return { name: f.name, content: first ? XLSX.utils.sheet_to_csv(wb.Sheets[first]) : '' };
     })).then(setFiles);
@@ -148,15 +108,7 @@ const ReconcileTab = () => {
     setBusy(true);
     setResults([]);
     const done: Array<{ name: string; ok: boolean; text: string }> = [];
-    /* A file that was REFUSED stays selected. Half of these refusals end with
-       "…and upload it again" — and clearing the picker made that impossible:
-       the operator answered the question the message asked, pressed Upload, and
-       found the button dead because the file it was talking about had been
-       thrown away. Only the ones that got through are cleared. */
     const rejected: Array<{ name: string; content: string }> = [];
-    /* EVERY batch this upload created, not just the last: the owner uploads a
-       month of reports in one go and wants one answer for the lot — 当我上传完全
-       部文件后…让我知道我 upload 的文件有哪里几笔是 match 的… */
     const made: number[] = [];
     /* Sequential, not parallel: each upload's matching must see the payments
        the previous one already claimed, or two statements could both take the
@@ -183,7 +135,6 @@ const ReconcileTab = () => {
           ...(leftOut ? { leftOut } : {}),
           text: `${r.rows} line${r.rows === 1 ? '' : 's'} (${r.periodFrom} → ${r.periodTo}), gross ${fmt(r.grossSen)}, fee ${fmt(r.feeSen)}`
             + (r.skippedLines > 0 ? ` · ${r.skippedLines} summary line(s) left out` : '')
-            /* A line the bank pays once, already on another report (docs/bugs/0823). */
             + (r.alreadyOnReport > 0
               ? ` · ${r.alreadyOnReport} line(s) already on ${[...new Set(r.alreadyOnReportDetail.map((d) => d.fileName ?? `batch ${d.batchId}`))].join(', ')} left out`
               : '')
@@ -200,7 +151,6 @@ const ReconcileTab = () => {
     if (made.length > 0) setJustUploaded(made);
   };
 
-  /* ONE THING AT A TIME. Working a statement replaces everything else. */
   if (batchId != null) return <BatchView batchId={batchId} onBack={() => setBatchId(null)} />;
   if (justUploaded != null) {
     return (
@@ -213,18 +163,10 @@ const ReconcileTab = () => {
   const all = batches.data?.batches ?? [];
   const open = all.filter((b) => (b.open_count ?? 0) > 0);
   const cleared = all.filter((b) => (b.open_count ?? 0) === 0);
-  /* Two different jobs, and the button may only claim the first: a line that
-     matched by reference is a press, a line without one is a decision. */
   const readyToConfirm = open.reduce((s, b) => s + (b.to_confirm_count ?? 0), 0);
   const stillToDecide = open.reduce((s, b) => s + (b.to_choose_count ?? 0) + (b.no_record_count ?? 0), 0);
-  /* Card money the sales team recorded that no statement has reported. Held
-     back until the watchlist has answered, so an empty list never reads as
-     "nothing outstanding" when it means "not loaded". */
   const waiting = watchlist.data?.recordedNotArrived ?? [];
   const waitingSen = waiting.reduce((s, p) => s + p.amountSen, 0);
-  /* Keyed in without a bank: the server lists such a payment ONCE here
-     (docs/bugs/0688 — it used to sit under every merchant), and the confirm
-     that stamps its bank is what moves it onto that merchant's list. */
   const untagged = waiting.filter((p) => p.acquirerCode == null).length;
 
   return (
@@ -279,14 +221,8 @@ const ReconcileTab = () => {
         ))}
       </section>
 
-      {/* 1. The reports that still need decisions. */}
       <section className="space-y-2">
         <b>Merchant reports still to reconcile</b>
-        {/* Two different empty states, and only one of them may claim anything:
-            "every report is done" is spoken over reports that were READ and
-            counted; zero reports read gets a sentence about what was looked
-            for, because an absence is never evidence (owner 2026-08-17). A
-            failed read renders neither. */}
         {batches.data && open.length === 0 && (
           all.length === 0 ? (
             <div style={softText}>
@@ -299,17 +235,10 @@ const ReconcileTab = () => {
             </div>
           )
         )}
-        {/* The same one press as the upload summary, because the list outlives
-            that screen: reload the page, come back tomorrow, and the reports
-            are still here wanting the identical decision. Only the lines that
-            matched by reference — the ones needing a person are untouched and
-            still counted below. */}
         {readyToConfirm > 0 && (
           <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
             <button type="button" style={btn(true, bulk.busy)} disabled={bulk.busy}
               onClick={() => bulk.run(open)}>
-              {/* Says its scope too: one press here covers every open report,
-                  and the button inside a report covers only that one. */}
               <CheckCheck {...ICON} /> {bulk.busy ? 'Posting…'
                 : `Confirm all ${readyToConfirm} matched, across ${open.length} report${open.length === 1 ? '' : 's'}`}
             </button>
@@ -320,13 +249,7 @@ const ReconcileTab = () => {
           </div>
         )}
         {bulk.posted && <PostedNote posted={bulk.posted} />}
-        {/* Every line still to do, with the sale it matched — the same two
-            columns as the upload summary, for the same reason: a file name is
-            not a transaction (owner: 显示 transaction detail 和 sales order
-            detail, 而不是 document 罢了). */}
         {open.length > 0 && <LinesTable batches={open} openOnly onOpen={setBatchId} />}
-        {/* Done, and therefore not on this screen's list — but say so, and say
-            where they went, so "it disappeared" never has to be a question. */}
         {cleared.length > 0 && (
           <div style={softText}>
             {cleared.length} report{cleared.length === 1 ? '' : 's'} fully reconciled —{' '}
@@ -356,8 +279,6 @@ const ReconcileTab = () => {
         )}
       </section>
 
-      {/* 2. The other side of "not matched yet": the ERP has it, no report does.
-             His words: 我还没收到钱的是那几笔. */}
       <section className="space-y-2">
         <b>{`Card payments no merchant report has reported yet (${waiting.length})`}</b>
         <div style={softText}>
@@ -398,17 +319,6 @@ const WAITING_COLUMNS: Column<WaitingCard>[] = [
   { key: 'approval', label: 'Approval', render: (p) => p.approvalCode ?? '—', getValue: (p) => p.approvalCode ?? '' },
 ];
 
-/* ── What the upload found ────────────────────────────────────────────────────
-   The owner uploads a month of reports in one go, and asked for one answer for
-   the lot rather than being dropped into the last file (2026-08-18): 当我上传完
-   全部文件后…让我知道我 upload 的文件有哪里几笔是 match 的，有哪里几笔是我要
-   manual check 或 verify 的，有哪里几笔会是 merchant 收到但完全 match 不上的.
-
-   Those are exactly three numbers, and they are three different jobs:
-     matched by reference — a button;
-     to check by hand     — candidates found, a person must choose;
-     no sale in the ERP   — the merchant reported money nobody recorded. */
-
 /* ── Confirm a whole pile of reports with one press ───────────────────────────
    The owner, on a list of four reports each carrying its own Reconcile button:
    "但是当我upload 很多时我要一个一个按confirm?". No — a line matched by its
@@ -444,12 +354,6 @@ const useConfirmAcross = () => {
   return { run, busy, posted };
 };
 
-/* ── The merchant side is finished ────────────────────────────────────────────
-   Every line of every report decided, so step 1 of 2 is over and the only
-   thing left is the money — 剩下要核对bank statement 罢了. It says what the
-   merchants still owe, because that is the number the next screen is about,
-   and it names the ones already paid rather than counting them silently. */
-
 const UploadDone = ({ batches }: { batches: SettlementBatch[] }) => {
   const lines = batches.reduce((s, b) => s + (b.confirmed_count ?? 0), 0);
   const owed = batches.reduce((s, b) => s + (b.outstanding_sen ?? payableOf(b) - (b.received_sen ?? 0)), 0);
@@ -465,8 +369,6 @@ const UploadDone = ({ batches }: { batches: SettlementBatch[] }) => {
         <span style={softText}>The payouts are in the bank too. Nothing is outstanding.</span>
       ) : (
         <>
-          {/* Says the amount and who owes it, once. The screen it goes to is
-              named by the button below and nowhere else. */}
           <span style={softText}>
             {`Still to come: ${fmt(owed)} from `}
             {[...new Set(waitingOn.map((b) => b.acquirer_code))].join(', ')}
@@ -493,7 +395,6 @@ const PostedNote = ({ posted }: { posted: { confirmed: number; failed: number } 
 const UploadSummary = ({ batchIds, refusals, leftOut, onOpen, onDone }: {
   batchIds: number[];
   refusals: Array<{ name: string; text: string }>;
-  /** Files read whole but one or more lines short — already on another report (docs/bugs/0823). */
   leftOut: Array<{ name: string; text: string }>;
   onOpen: (id: number) => void;
   onDone: () => void;
@@ -510,9 +411,6 @@ const UploadSummary = ({ batchIds, refusals, leftOut, onOpen, onDone }: {
   const noRecord = sum((b) => b.no_record_count ?? 0);
   const done = sum((b) => b.confirmed_count ?? 0);
   const { busy, posted } = bulk;
-  /* Read off the batches themselves, not off what this screen just posted:
-     the same conclusion has to hold when he comes back to it tomorrow. Held
-     back until the list has answered, so "loading" never reads as "done". */
   const allDone = mine.length > 0 && sum((b) => b.open_count ?? 0) === 0;
 
   return (
@@ -522,15 +420,8 @@ const UploadSummary = ({ batchIds, refusals, leftOut, onOpen, onDone }: {
         <b>{`${mine.length} report${mine.length === 1 ? '' : 's'} read · ${lines} line${lines === 1 ? '' : 's'}`}</b>
       </div>
 
-      {/* Nothing left to decide = this job is OVER, and the screen has to say
-          so instead of going on offering work. The owner, looking at four
-          lines stamped done · JE-2608-0013 under a live "Confirm all 4
-          matched": posted all 了就应该核对完了，剩下要核对bank statement 罢了.
-          So the three piles and the button are what is STILL to do, and they
-          leave when there is nothing. */}
       {!allDone && (
         <>
-          {/* The three numbers, largest first — each one a different job. */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 'var(--space-3)' }}>
             <Tally n={toConfirm} label="matched by reference" note="ready to confirm" tone="good" />
             <Tally n={toCheck} label="to check by hand" note="candidates found — you choose" tone="plain" />
@@ -550,9 +441,6 @@ const UploadSummary = ({ batchIds, refusals, leftOut, onOpen, onDone }: {
         </>
       )}
       {allDone && <UploadDone batches={mine} />}
-      {/* Hidden, not thrown away: the lines are off the screen because they are
-          off this job, but the journal numbers they posted are the first thing
-          anybody asks for afterwards. */}
       {allDone && (
         <div>
           <button type="button" style={{ ...btn(), padding: '2px 8px' }} onClick={() => setShowPosted(!showPosted)}>
@@ -562,17 +450,12 @@ const UploadSummary = ({ batchIds, refusals, leftOut, onOpen, onDone }: {
       )}
       {allDone && showPosted && <LinesTable batches={mine} onOpen={onOpen} />}
 
-      {/* A file the server refused never became a report — it has no row below,
-          so it says its own reason here or it says nothing anywhere. */}
       {refusals.map((r) => (
         <div key={r.name} style={{ fontSize: 'var(--fs-13)', color: danger, display: 'flex', gap: 6 }}>
           <AlertTriangle {...ICON} />
           <span><b>{r.name}</b> — {r.text}</span>
         </div>
       ))}
-      {/* A file read whole but a line short: the line is on another report
-          already, and the bank pays it once (docs/bugs/0823). Said here, or
-          the operator sees a report missing a line and no reason. */}
       {leftOut.map((r) => (
         <div key={`left-${r.name}`} style={{ fontSize: 'var(--fs-13)', display: 'flex', gap: 6 }}>
           <AlertTriangle {...ICON} />
@@ -580,43 +463,14 @@ const UploadSummary = ({ batchIds, refusals, leftOut, onOpen, onDone }: {
         </div>
       ))}
 
-      {/* Every line STILL TO DO, not a count per file — the operator is
-          reconciling transactions, and a file name is not one (owner: 我希望他是
-          显示 transaction detail 和 sales order detail, 而不是 document 罢了).
-          Each row is the merchant's line beside the sale it matched.
-
-          Still to do, because a confirmed line has left this job: 他confirm 了
-          下面就不应该显示了，就应该显示在 bank statement reconciliation 那个区域.
-          Straight after an upload nothing is confirmed yet, so this is still
-          every line the files contained; confirm them and they empty out of
-          here and into the panel's next screen. */}
       {!allDone && <LinesTable batches={mine} onOpen={onOpen} openOnly />}
     </div>
   );
 };
 
-/* ── Every line, in ONE table ──────────────────────────────────────────────────
-   The owner, looking at four reports each with its own repeated header: "这个可
-   以做成一个table吗？就是有header的". One header, one table; each report is a
-   tbody, and its name spans its own lines instead of being restated on each.
-
-   `openOnly` is the difference between the two places this appears: the work
-   list shows what is still to do, the upload summary shows everything that
-   upload read. */
-
 const LinesTable = ({ batches, onOpen, openOnly }: {
   batches: SettlementBatch[]; onOpen: (id: number) => void; openOnly?: boolean;
 }) => (
-  /* TWO BANDS, not one column of stacked text. The owner, on a Report cell
-     holding a chip, a file name, a period, a total and a button: 可以分成多个
-     column 吗？不然有一点点难看，太多信息 — 我理想中应该左手边都是 merchant
-     report 的资料，然后紧挨着就是订单的资料.
-
-     So the header says it in two tiers: everything the MERCHANT said on the
-     left, everything the ERP said immediately beside it, and a rule down the
-     seam. Each fact gets a column of its own, which is what makes a
-     reconciliation readable down as well as across — the same gross under the
-     same gross, the same fee under the same fee. */
   <table className={grid.grid}>
     <thead>
       <tr>
@@ -647,19 +501,14 @@ const BatchRows = ({ batch, onOpen, openOnly }: {
 }) => {
   const q = useSettlementBatch(batch.id);
   const all = q.data?.rows ?? [];
-  /* On the work list, only what is still to do — a line already decided is not
-     work. On the upload summary, everything the file contained. */
   const rows = openOnly ? all.filter((r) => !r.confirmed_at && r.bucket !== 'IGNORED') : all;
 
-  /* The report names itself once, down the side of its own lines. */
   const reportCell = (span: number) => (
     <td className={grid.report} rowSpan={span}>
       <div style={{ display: 'flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' }}>
         <span className={styles.codeChip}>{batch.acquirer_code}</span>
         <b style={{ wordBreak: 'break-all' }}>{batch.file_name}</b>
       </div>
-      {/* The period is on every line below as its own date; only the report's
-          TOTAL is worth repeating here, because no single line carries it. */}
       <div className={grid.sub}>net {fmt(batch.net_sen)}</div>
       <button type="button" style={{ ...btn(openOnly === true), marginTop: 6 }} onClick={() => onOpen(batch.id)}>
         {openOnly ? 'Reconcile' : 'Open'}
@@ -683,13 +532,8 @@ const BatchRows = ({ batch, onOpen, openOnly }: {
   return (
     <tbody>
       {rows.map((r, i) => {
-        /* Linked = it claimed a payment. Suggested = the system's answer,
-           pre-ticked but not taken. Neither = a human's job. */
         const sale = r.linked.length > 0 ? r.linked : null;
         const guess = r.suggested ?? [];
-        /* Whichever side is showing, the ORDER columns read from one shape, so
-           a claimed payment and a suggested one line up under the same
-           headings instead of each inventing its own layout. */
         const orders = sale
           ? sale.map((l) => ({
             key: l.payment_id,
@@ -703,8 +547,6 @@ const BatchRows = ({ batch, onOpen, openOnly }: {
             key: p.id, docNo: p.docNo, customer: p.customerName ?? null,
             paidOn: p.paidOn, code: p.approvalCode ?? null, amountSen: p.amountSen,
           }));
-        /* One line settling several orders stacks INSIDE its cell — the rare
-           case, and the only place stacking is still the honest shape. */
         const stack = (pick: (o: typeof orders[number]) => React.ReactNode) => (
           orders.length === 0
             ? <span className={grid.sub}>—</span>
@@ -790,11 +632,6 @@ const Tally = ({ n, label, note, tone }: {
   </div>
 );
 
-/* ── One statement: the lines still to decide ─────────────────────────────────
-   Lines already decided are OFF this screen by default — "只会显示还没对上的".
-   The counts stay in view so nothing is hidden, and one checkbox brings the
-   finished lines back for a look. */
-
 const BatchView = ({ batchId, onBack }: { batchId: number; onBack: () => void }) => {
   const q = useSettlementBatch(batchId);
   const confirmAll = useConfirmMatched();
@@ -802,22 +639,13 @@ const BatchView = ({ batchId, onBack }: { batchId: number; onBack: () => void })
 
   const rows = useMemo(() => q.data?.rows ?? [], [q.data]);
   const batch = q.data?.batch ?? null;
-  /* A payment Finance corrected after the upload: the server read it back as
-     this report opened and says which links moved (docs/bugs/0833). */
   const refreshed = q.data?.refreshedLinks ?? [];
   const openRows = rows.filter((r) => !r.confirmed_at && r.bucket !== 'IGNORED');
   const doneRows = rows.filter((r) => r.confirmed_at || r.bucket === 'IGNORED');
   const unconfirmedMatched = rows.filter((r) => r.bucket === 'MATCHED' && !r.confirmed_at).length;
-  /* A line that already claimed its payment needs a button; one that has not
-     needs a person. The screen must not call them the same thing. */
   const toConfirm = openRows.filter((r) => r.linked.length > 0).length;
   const toDecide = openRows.length - toConfirm;
   const shown = showDone ? [...openRows, ...doneRows] : openRows;
-  /* A CARD IS A DECISION, a table row is information. A line that already
-     claimed its payment asks nothing of a person — the button at the top books
-     every one of them — so it belongs in the table, and only the lines that
-     genuinely need choosing get a card. Anything already decided is
-     information too. */
   const needChoice = shown.filter((r) => !r.confirmed_at && r.bucket !== 'IGNORED' && r.linked.length === 0);
   const noChoice = shown.filter((r) => !needChoice.includes(r));
 
@@ -846,9 +674,6 @@ const BatchView = ({ batchId, onBack }: { batchId: number; onBack: () => void })
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
         <b style={{ fontSize: 'var(--fs-13)' }}>
           {openRows.length === 0 ? 'Every line is decided.' : [
-            /* Matched by reference is NOT a decision — it is one button. Saying
-               "still to decide" about it is what made an auto-matched line read
-               as a problem (owner: 出现的这个是什么？). */
             toConfirm > 0 ? `${toConfirm} matched, waiting for you to confirm` : null,
             toDecide > 0 ? `${toDecide} still to decide` : null,
           ].filter(Boolean).join(' · ')}
@@ -860,11 +685,6 @@ const BatchView = ({ batchId, onBack }: { batchId: number; onBack: () => void })
         {unconfirmedMatched > 0 && (
           <button type="button" style={btn(true, confirmAll.isPending)} disabled={confirmAll.isPending}
             onClick={() => confirmAll.mutate(batchId)}>
-            {/* SAY THE SCOPE. The list screen has a button of its own that
-                clears every report at once, and seeing two identically-worded
-                buttons on two screens reads as two steps — the owner: 我不是很
-                明白为什么会要按两个 confirm? Either one is enough; they differ
-                only in how much they cover, so each says how much. */}
             <CheckCheck {...ICON} /> Confirm the {unconfirmedMatched} matched on this report
           </button>
         )}
@@ -912,14 +732,6 @@ const BatchView = ({ batchId, onBack }: { batchId: number; onBack: () => void })
 
       {q.isLoading && <div style={{ fontSize: 'var(--fs-13)' }}>Loading the report…</div>}
 
-      {/* A CARD IS A DECISION. A line already matched by its reference asks
-          nothing — the button at the top books all of them at once — so giving
-          it the same fat card as a line needing a choice buried the choices
-          among them. The owner, on 27 identical cards under one button that
-          would have cleared all 27: 这个是什么?
-
-          So the ones that only need the button are a table, and the ones that
-          need a person are cards. */}
       {noChoice.length > 0 && (
         <table className={grid.grid}>
           <thead>
@@ -963,8 +775,6 @@ const BatchView = ({ batchId, onBack }: { batchId: number; onBack: () => void })
         </table>
       )}
 
-      {/* Said ONCE. It used to sit under every line — 27 copies of the same
-          paragraph on this report alone. */}
       {needChoice.length > 0 && (
         <div style={softText}>
           &ldquo;Set aside&rdquo; just moves a line out of the working list — it books nothing and the
@@ -977,18 +787,10 @@ const BatchView = ({ batchId, onBack }: { batchId: number; onBack: () => void })
   );
 };
 
-/* ── Where this report goes next ──────────────────────────────────────────────
-   The hand-off, and the owner's rule about it: 核对完了没有问题才会显示去 bank
-   statement 的 reconciliation. Until every line is decided, this says what is
-   left; after that, it says what the merchant owes and offers the next step. */
-
 const HandOff = ({ batch, toConfirm, toDecide }: { batch: SettlementBatch; toConfirm: number; toDecide: number }) => {
   const payable = payableOf(batch);
   const outstanding = batch.outstanding_sen ?? payable - (batch.received_sen ?? 0);
 
-  /* The counts are stated once, at the top. This line says only what happens
-     next — repeating "1 to confirm" two inches below "1 to confirm" is the
-     duplication the owner was looking at. */
   if (toConfirm > 0 || toDecide > 0) {
     return (
       <div style={softText}>
@@ -1012,8 +814,6 @@ const HandOff = ({ batch, toConfirm, toDecide }: { batch: SettlementBatch; toCon
   );
 };
 
-/* ── One statement line, with its candidates ──────────────────────────────── */
-
 const key = (p: { source: string; id: string }) => `${p.source}:${p.id}`;
 
 /* ── "Find the sale" ──────────────────────────────────────────────────────────
@@ -1026,7 +826,6 @@ const key = (p: { source: string; id: string }) => `${p.source}:${p.id}`;
    payments back, so the amount still has to add up before anything posts. */
 const FindTheSale = ({ rowId, grossSen, picked, shown, onToggle }: {
   rowId: number; grossSen: number; picked: Set<string>;
-  /** Already offered above — not listed twice. */
   shown: Set<string>;
   onToggle: (p: SettlementCandidate) => void;
 }) => {
@@ -1086,13 +885,8 @@ const FindTheSale = ({ rowId, grossSen, picked, shown, onToggle }: {
 const SettlementLine = ({ row }: { row: SettlementRow }) => {
   const confirm = useConfirmSettlementRow();
   const ignore = useIgnoreSettlementRow();
-  /* Start on the system's own answer when it has one — the operator confirms
-     instead of repeating the search (owner: 尽量根据日期金额去尝试自动匹配后让我
-     知道，我 final confirm). Seeded once, so a refetch never undoes his ticks. */
   const [picked, setPicked] = useState<Set<string>>(() => new Set((row.suggested ?? []).map(key)));
 
-  /* Payments a person found beyond the window, kept by key so a new search
-     never drops a tick. */
   const [extra, setExtra] = useState<Map<string, SettlementCandidate>>(() => new Map());
   const [finding, setFinding] = useState(false);
   const offered = [...row.candidates, ...[...extra.values()].filter((p) => !row.candidates.some((c) => key(c) === key(p)))];
@@ -1124,9 +918,6 @@ const SettlementLine = ({ row }: { row: SettlementRow }) => {
   );
 
   return (
-    /* A section, not a div: each line is its own piece of the report, and the
-       element says so — to a screen reader and to a test scoping one line's
-       buttons away from the next line's. */
     <section style={{
       padding: 'var(--space-3)', border: '1px solid var(--c-line, rgba(34,31,32,0.15))',
       borderRadius: 'var(--radius-md)', marginBottom: 'var(--space-2)',
@@ -1140,10 +931,6 @@ const SettlementLine = ({ row }: { row: SettlementRow }) => {
         <span style={softText}>− {fmt(row.fee_sen)} fee = {fmt(row.net_sen)} net</span>
       </div>
 
-      {/* A matched line says it ONCE. The clue ("Reference 969745 matches
-          SO-2608-043") and the line below it ("Matched to SO-2608-043") were
-          the same sentence twice — which is what still looked wrong after the
-          contradiction was fixed. */}
       {row.clue && row.linked.length === 0 && <div style={softText}>{row.clue}</div>}
 
       {row.posted_je_no && (
@@ -1179,10 +966,6 @@ const SettlementLine = ({ row }: { row: SettlementRow }) => {
                   </td>
                   <td style={cell}>
                     {p.docNo}
-                    {/* A migration-era payment carries no merchant tag; say so
-                        where it is being claimed. Confirming writes the tag.
-                        Strictly null: a candidate WITHOUT the field (an older
-                        cached response) is unknown, not untagged. */}
                     {p.merchantProvider === null && (
                       <span style={{ marginLeft: 6, fontSize: 'var(--fs-12)', color: 'var(--text-soft, #8a8578)' }}>Untagged merchant</span>
                     )}
@@ -1202,8 +985,6 @@ const SettlementLine = ({ row }: { row: SettlementRow }) => {
           shown={new Set(row.candidates.map(key))} onToggle={toggleFound} />
       )}
 
-      {/* The choice is confirmed here whether it came from the window or the
-          search — a found sale alone is a full selection. */}
       {!row.confirmed_at && (row.candidates.length > 0 || extra.size > 0) && (
         <div className="space-y-1">
           <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center', flexWrap: 'wrap' }}>

@@ -1,6 +1,3 @@
-/* MRP Proceed PO can save the POs as drafts (owner 2026-11-27: "我的PO 要可以开draft").
- * The confirm dialog offers "Save as Draft" beside Confirm; only the draft path
- * sends asDraft, so Confirm keeps creating sent POs. */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, test, vi } from 'vitest';

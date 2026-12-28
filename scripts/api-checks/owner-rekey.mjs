@@ -1,15 +1,3 @@
-// Migration 0052's owner re-key, end to end on PGlite, with the real export files. Prints counts only.
-//
-// 1. Applies migrations up to 0051 and runs the import as it was on main before 0052 (git show <ref>), which keyed
-//    owners by IC number ('wb-owner-<ic>') — what production holds today. Adds a statement, payout, line, thread,
-//    document, audit and notification row and a portal login on such owners, so every kind of reference is moved.
-// 2. Applies 0052. Checks: no owner id holds an IC-like number or a name, no reference is orphaned, the logins and
-//    audit rows followed, the SQL hash equals the importer's, and the re-key block run again changes nothing.
-// 3. Runs today's import twice on top: it finds the re-keyed owners (no duplicates), and run 2 creates nothing.
-// 4. Stand-in production: an empty database with 0001-0051 recorded in public.pos_migrations, then
-//    `node scripts/migrate-pg.mjs --prompt --dry-run` (connection string piped in) must list 0052 and later migrations only.
-//
-// Run: node scripts/api-checks/owner-rekey.mjs <data folder> [--old-ref=origin/main~N]
 import { readFileSync, readdirSync, writeFileSync, mkdtempSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -21,7 +9,6 @@ import { build } from 'esbuild';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const dir = process.argv[2];
 if (!dir) { console.error('Usage: node scripts/api-checks/owner-rekey.mjs <data folder> [--old-ref=<git ref>]'); process.exit(2); }
-// The import code as production ran it on 8 Oct: main before this branch's first commit.
 const oldRef = process.argv.find(a => a.startsWith('--old-ref='))?.slice(10)
   ?? execFileSync('git', ['merge-base', 'origin/main', 'd670c71'], { cwd: root }).toString().trim();
 const LIB = ['functions/_lib/hostplatformImport.ts', 'functions/_lib/hostplatformImportDb.ts', 'src/lib/sheets.ts'];
@@ -46,7 +33,6 @@ console.log(`old import code: ${oldRef.slice(0, 10)}`);
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ` :: ${detail}` : ''}`); };
 
-/* ---------- files ---------- */
 const files = readdirSync(dir);
 const xlsx = files.find(f => /\.xlsx$/i.test(f));
 const csv = (M, f, cols) => M.pick(M.csvObjects(readFileSync(join(dir, f), 'utf8')).rows, cols);
@@ -57,7 +43,6 @@ const sheetsFor = async M => {
   return Object.fromEntries(Object.entries(S).map(([k, n]) => [k, read(n)]));
 };
 
-/* ---------- database ---------- */
 const { PGlite } = await import('@electric-sql/pglite');
 const { PGLiteSocketServer } = await import('@electric-sql/pglite-socket');
 const { default: postgres } = await import('postgres');
@@ -85,15 +70,12 @@ const db = { all: async (sql, ...a) => wire.unsafe(numbered(sql), a), run: async
 const q = async sql => (await pg.query(sql)).rows;
 const one = async sql => (await q(sql))[0];
 
-/* ---------- 1. the old import ---------- */
 const today = NEW.todayInKL(), now = new Date().toISOString();
 {
   const W = await sheetsFor(OLD);
   await OLD.importListing(db, OLD.mapListing(csv(OLD, 'listing.csv', OLD.LISTING_COLUMNS)), now);
   await OLD.importWorkbookUnits(db, OLD.mapWorkbookUnits(W.units, W.splits, W.pool).units, now);
 }
-// IC-like: the IC pattern anywhere in the id, unless the id is an opaque hash (16 hex characters hold 12 digits in a
-// row by chance in about 1 id in 100; that is a hash, not an IC, and is counted separately).
 const OPAQUE = `id ~ '^(wb|hp)-owner-[0-9a-f]{16}$'`;
 const IC_LIKE = `((id ~ '\\d{6}-\\d{2}-\\d{4}' or id ~ '\\d{12}') and not ${OPAQUE})`;
 const before = await one(`select count(*)::int n, count(*) filter (where ${IC_LIKE})::int ic_like,
@@ -101,7 +83,6 @@ const before = await one(`select count(*)::int n, count(*) filter (where ${IC_LI
 console.log(`\nafter the old import: ${before.n} owners, ${before.imported} with an imported id, ${before.ic_like} of them with an IC-like id`);
 check('the old import made IC-like owner ids (what production has)', before.ic_like > 0, `${before.ic_like}`);
 
-// One of every kind of reference, on the first three IC-keyed owners.
 const victims = (await q(`select id from owners where ${IC_LIKE} order by id limit 3`)).map(r => r.id);
 await pg.query(`insert into users (id, email, full_name, password_hash, role, must_change_password, created_at, updated_at) values ('portal-1', 'portal@local.test', 'Portal owner', 'x', 'owner', 0, $1, $1)`, [now]);
 await pg.query(`update owners set user_id = 'portal-1' where id = $1`, [victims[0]]);
@@ -124,7 +105,6 @@ const refCount = async ids => {
 const refsBefore = await refCount(victims);
 const unitsBefore = await one(`select count(*)::int n from units`);
 
-/* ---------- 2. migration 0052 ---------- */
 const m52 = migrations.find(f => f.startsWith('0052'));
 await pg.exec(`begin;\n${body(m52)}\ncommit;`);
 await pg.exec('set search_path = pos');
@@ -153,7 +133,6 @@ console.log(`   moved: ${JSON.stringify(moved)}; references to the 3 test owners
 check('statements, payouts, threads, audit and notification rows followed the owner', moved.st === 3 && moved.po === 3 && moved.th === 3 && moved.au === 3 && moved.nl === 3, JSON.stringify(moved));
 check('the portal login followed the owner', moved.login === 1);
 check('units unchanged in number', moved.units === unitsBefore.n);
-// The SQL hash and the importer's must agree for every owner.
 let agree = 0, differ = 0;
 for (const o of await q(`select id, ic_number, display_name from owners where (id like 'wb-owner-%' or id like 'hp-owner-%') and id <> 'hp-owner-to-be-confirmed'`)) {
   const js = o.id.startsWith('hp-') ? await NEW.listingOwnerId(o.display_name) : await NEW.opaqueOwnerId('wb-owner-', NEW.ownerKeyFromIc(o.ic_number) || NEW.ownerKeyFromName(o.display_name));
@@ -165,8 +144,6 @@ const ids1 = (await q(`select id from owners order by id`)).map(r => r.id).join(
 await pg.exec(`begin;\n${block}\ncommit;`);
 check('the re-key block run again changes nothing', (await q(`select id from owners order by id`)).map(r => r.id).join() === ids1);
 
-/* ---------- 3. today's import, twice ---------- */
-// Later migrations on this branch first (0054 adds units.misc_charges, which today's importer writes).
 for (const f of migrations.filter(f => f > m52)) { await pg.exec(`begin;
 ${body(f)}
 commit;`); await pg.exec('set search_path = pos'); console.log(`applied ${f} before today's import`); }
@@ -205,7 +182,6 @@ check('no statement or payout id carries an IC number', stmtIds.n === 0 && (awai
 await wire.end();
 await server.stop();
 
-/* ---------- 4. stand-in production: 0052 (and any later migration) pending ---------- */
 const prod = new PGlite();
 await prod.exec(`create table public.pos_migrations (filename text primary key, checksum text not null, applied_at timestamptz not null default now())`);
 for (const f of migrations.filter(f => f < '0052')) {
@@ -224,7 +200,6 @@ const out = await new Promise(resolve => {
 await prodServer.stop();
 console.log(`\nstand-in production, migrate-pg --prompt --dry-run (exit ${out.code}):\n${out.text.trim().split('\n').map(l => `   ${l}`).join('\n')}`);
 const pending = [...out.text.matchAll(/^pending: (\S+)/gm)].map(m => m[1]);
-// Exactly 0052 and whatever later migration this branch adds (0054 on feat/owner-statements): nothing before 0052.
 const expected = migrations.filter(f => f >= m52);
 check(`pending is exactly ${expected.join(', ')}`, out.code === 0 && JSON.stringify(pending) === JSON.stringify(expected), JSON.stringify(pending));
 check('the connection string is not printed', !out.text.includes('standin'));

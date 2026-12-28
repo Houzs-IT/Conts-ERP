@@ -1,10 +1,3 @@
-// ----------------------------------------------------------------------------
-// so-settings — SO Maintenance feature toggles (migration 0158, spec D5).
-//   GET   /        — all rows: { settings: [{ key, enabled, label }] }
-//   PATCH /:key    — { enabled: boolean } — config editors only.
-// The SO create path reads the same rows server-side (extra-amount gate;
-// mfg-sales-orders.ts reads so_settings.pos_remark_extra_auto_sku).
-// ----------------------------------------------------------------------------
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
@@ -15,12 +8,6 @@ import type { Env, Variables } from '../env';
 export const soSettings = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 soSettings.use('*', supabaseAuth);
-
-// Houzs-flavoured: gate via canWriteScmConfig (flat `scm.config.write` OR the position policy canWriteConfig flag, see houzs-perms.ts) against
-// the REAL caller (the 2990 staff_role lookup is dead in Houzs — the SCM
-// bridge pins every caller to one super_admin row). Owner + IT Admin pass via
-// `*`; grant the flat key to a ROLE, or set the Title's canWriteConfig flag,
-// under Team > Roles & Permissions (the Roles and Titles tabs).
 
 soSettings.get('/', async (c) => {
   const sb = c.get('supabase');

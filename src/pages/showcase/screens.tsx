@@ -8,7 +8,6 @@ import { MonthGrid, monthStats, monthStart, monthDays, monthRange } from './Cale
 
 type G = (k: FigureKey) => number | null;
 
-/** "in Kuala Lumpur" when every listing is in one city, else nothing. */
 export const cityPhrase = (listings: Listing[]) => {
   const cities = [...new Set(listings.map(l => l.city).filter(Boolean))];
   return cities.length === 1 ? ` in ${cities[0]}` : '';
@@ -16,8 +15,6 @@ export const cityPhrase = (listings: Listing[]) => {
 
 const listingSpecs = (l: Listing) => [plural(l.maxGuests, 'guest'), plural(l.bedrooms, 'bedroom'), plural(l.bathrooms, 'bath')].join(' · ');
 const ratingLine = (l: Listing): ReactNode => (l.rating === null ? 'New · no reviews yet' : <><Star /> {l.rating.toFixed(2)} · {plural(l.reviews, 'review')}</>);
-
-/* 01 Today */
 
 type Mode = 'in' | 'out' | 'up' | 'tn';
 const MODE_KEY: Record<Mode, FigureKey> = { in: 'today_in', out: 'today_out', up: 'today_up', tn: 'tn_pct' };
@@ -86,9 +83,6 @@ export function TodayScreen({ data, g, mode, setMode }: { data: ShowcaseData; g:
   );
 }
 
-/* 02 Listings */
-
-/** A still row of listings that scrolls sideways by hand (nothing loops on these pages). */
 function ListingStrip({ listings, width, pill }: { listings: Listing[]; width: number; pill?: boolean }) {
   return (
     <div className="sc-strip"><div className="sc-strip-track">
@@ -141,7 +135,6 @@ export function ListingsScreen({ data, g }: { data: ShowcaseData; g: G }) {
   );
 }
 
-/** A listing as guests see it on Airbnb, desktop or phone. `hostLine` is the line under "Hosted by The Conts". */
 export function ListingPreview({ l, hostLine, onClose }: { l: Listing; hostLine: string; onClose: () => void }) {
   const [mode, setMode] = useState<'desktop' | 'mobile'>('desktop');
   useEscape(onClose);
@@ -213,8 +206,6 @@ export function ListingPreview({ l, hostLine, onClose }: { l: Listing; hostLine:
   );
 }
 
-/* 04 Reviews */
-
 function ReviewBox({ r, i }: { r: ReviewCard; i: number }) {
   const [a, b] = r.stay ? r.stay.split('|') : [];
   return (
@@ -263,8 +254,6 @@ export function ReviewsScreen({ data, ins, g, one }: { data: ShowcaseData; ins: 
     </section>
   );
 }
-
-/* 05 Occupancy */
 
 export function OccupancyScreen({ ins, g, one, unit, showPrice, setShowPrice, month, setMonth, today }: {
   ins: Insights | null; g: G; one: boolean; unit: Listing | null; showPrice: boolean; setShowPrice: (v: boolean) => void; month: string; setMonth: (m: string) => void; today: string;
@@ -323,8 +312,6 @@ export function OccupancyScreen({ ins, g, one, unit, showPrice, setShowPrice, mo
   );
 }
 
-/* 06 Lead Time */
-
 const BUCKETS = [['0–2 days', 'var(--sc-lead-0)'], ['3–7 days', 'var(--sc-lead-1)'], ['8–14 days', 'var(--sc-lead-2)'], ['15–30 days', 'var(--sc-lead-3)'], ['30+ days', 'var(--sc-lead-4)']] as const;
 
 export function LeadScreen({ ins, g, one }: { ins: Insights | null; g: G; one: boolean }) {
@@ -378,8 +365,6 @@ export function LeadScreen({ ins, g, one }: { ins: Insights | null; g: G; one: b
     </>
   );
 }
-
-/* 07 Page Views */
 
 export function ViewsScreen({ g }: { g: G }) {
   const pv = g('views_pv'), imp = g('views_imp');

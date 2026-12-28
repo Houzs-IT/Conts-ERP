@@ -1,15 +1,3 @@
-// ----------------------------------------------------------------------------
-// state-warehouse-mappings — PR #158.
-//
-// Commander 2026-05-27: "什么 State 对应哪个 Warehouse 也需要设置清楚".
-// CRUD for the state_warehouse_mappings table (migration 0071).
-//
-// Endpoints:
-//   GET    /          — list all mappings (joined with warehouse name/code)
-//   PUT    /:state    — upsert mapping for a state. Body: { warehouseId, notes }
-//   DELETE /:state    — clear mapping for a state
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
@@ -26,7 +14,6 @@ const upsertSchema = z.object({
   notes:       z.string().nullable().optional(),
 });
 
-// GET — every authenticated staff can read.
 stateWarehouseMappings.get('/', async (c) => {
   const sb = c.get('supabase');
   const { data, error } = await scopeToCompany(
@@ -51,7 +38,6 @@ stateWarehouseMappings.get('/', async (c) => {
   });
 });
 
-// PUT /:state — upsert. Body: { warehouseId, notes }.
 stateWarehouseMappings.put('/:state', async (c) => {
   /* GATED. Both writes had NO permission check - only supabaseAuth - and the
      router is mounted bare, so no area guard runs. Any caller who passes
@@ -78,7 +64,6 @@ stateWarehouseMappings.put('/:state', async (c) => {
         warehouse_id: parsed.data.warehouseId ?? null,
         notes:        parsed.data.notes ?? null,
         updated_at:   new Date().toISOString(),
-        // 0092: state is unique PER COMPANY now
         company_id:   activeCompanyId(c),
       },
       { onConflict: 'company_id,state' },
@@ -89,7 +74,6 @@ stateWarehouseMappings.put('/:state', async (c) => {
   return c.json({ mapping: data });
 });
 
-// DELETE /:state — clear mapping.
 stateWarehouseMappings.delete('/:state', async (c) => {
   if (!canWriteScmConfig(c)) {
     return c.json({ error: "You don't have permission to change state routing." }, 403);

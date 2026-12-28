@@ -17,8 +17,6 @@ describe('doNosBySalesOrder', () => {
       row({ so_doc_no: 'SO-1', do_number: '2990-DO-2608-004', do_date: '2026-08-11' }),
       row({ so_doc_no: 'SO-2', do_number: '2990-DO-2607-013', do_date: '2026-07-20' }),
     ]);
-    // A part-delivered order keeps BOTH — showing one of two shipments is the
-    // failure this column exists to avoid.
     expect(out.get('SO-1')).toEqual(['2990-DO-2608-004', '2990-DO-2607-001']);
     expect(out.get('SO-2')).toEqual(['2990-DO-2607-013']);
   });
@@ -58,26 +56,12 @@ describe('doNosBySalesOrder', () => {
   });
 
   it('returns no entry for an order with no delivery at all, rather than a stand-in', () => {
-    // The caller renders a dash. It must never borrow the SO's own number the
-    // way current_doc_no does — that is what made the old column lie.
     const out = doNosBySalesOrder([]);
     expect(out.size).toBe(0);
     expect(out.get('SO-1')).toBeUndefined();
   });
 });
 
-/* ── The ADDRESS, beside the number (owner 2026-08-22) ──────────────────────
-   The Sales Order list's right-click gained "Print Delivery Order <no>", and a
-   PDF is fetched by ADDRESS: `/delivery-orders-mfg/:id` is `.eq('id', id)`, so
-   the numbers this file is named for can NAME a delivery order and cannot fetch
-   one. `doRefsBySalesOrder` is the same grouping with the id kept.
-
-   The two views must not diverge in ORDER — a menu that lists the deliveries in
-   a different order from the column above it reads as a different set — and
-   they diverge in exactly ONE way, deliberately: a row with no id is dropped
-   from the refs and kept in the numbers. A number with no address can still be
-   DISPLAYED; it cannot be FETCHED, and a menu entry that 404s is worse than one
-   that is not offered. */
 describe('doRefsBySalesOrder', () => {
   it('keeps every delivery order, in the SAME order as the numbers view', () => {
     const rows = [
@@ -100,7 +84,6 @@ describe('doRefsBySalesOrder', () => {
       row({ id: 'has-id', do_number: 'DO-ADDRESSABLE', do_date: '2026-08-11' }),
     ];
     expect(doRefsBySalesOrder(rows).get('SO-1')).toEqual([{ id: 'has-id', docNo: 'DO-ADDRESSABLE' }]);
-    // The delivery still happened, so the column must still show it.
     expect(doNosBySalesOrder(rows).get('SO-1')).toEqual(['DO-NO-ADDRESS', 'DO-ADDRESSABLE']);
   });
 

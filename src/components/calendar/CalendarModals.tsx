@@ -61,13 +61,8 @@ export function BlockWizard({ units, initial, onClose, onSave }: {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Rate update: three steps in one dialog                              */
-/* ------------------------------------------------------------------ */
-
 const PRICE_CHANNELS: ('web' | 'airbnb' | 'booking_com' | 'agoda')[] = ['web', 'airbnb', 'booking_com', 'agoda'];
 const CH_LABEL: Record<string, string> = { web: 'Direct', airbnb: 'Airbnb', booking_com: 'Booking.com', agoda: 'Agoda' };
-/** Monday first, as the operators read a week. Values are JavaScript weekdays (0 = Sunday). */
 const WEEK: { d: number; label: string }[] = [
   { d: 1, label: 'Mon' }, { d: 2, label: 'Tue' }, { d: 3, label: 'Wed' }, { d: 4, label: 'Thu' },
   { d: 5, label: 'Fri' }, { d: 6, label: 'Sat' }, { d: 0, label: 'Sun' },
@@ -82,7 +77,6 @@ export interface RatePricing {
   savedUplifts?: Record<string, number>;
   upliftShares?: Record<string, number>;
   channelRules?: Record<string, ChannelRule>;
-  /** Each site's fee in percent from Settings (owner, 24 Nov 2026); COMMISSION until the server sends it. */
   commission?: Record<string, number>;
 }
 export type RateUpdateValue = BulkBody;
@@ -98,25 +92,20 @@ const span = (xs: number[], f: (n: number) => string) => {
   return lo === hi ? f(lo) : `${f(lo)}–${amount(hi)}`;
 };
 
-/** Up to this many units on the board, Rate update starts with all of them ticked. */
 const PRESELECT_MAX = 12;
 
 export function RateUpdate({ units, pricing, initial, onClose, onDone, building, preselect, loadingAll }: {
   units: CalendarUnit[]; pricing: RatePricing; initial: { unitIds?: string[]; from?: string; to?: string; step?: 2 | 3 };
   onClose: () => void;
-  /** Every unit saved. The dialog does the saving itself, a few units per request, after showing old and new. */
   onDone: (v: RateUpdateValue, r: BulkResult) => void;
-  /** The building the board is showing: the picker starts on it, but every unit can be picked. */
   building?: string; preselect?: string[]; loadingAll?: boolean;
 }) {
   const feeOf = (ch: string): number => pricing.commission?.[ch] ?? COMMISSION[ch as 'airbnb'];
   const [step, setStepRaw] = useState<1 | 2 | 3 | 4>(initial.step ?? (initial.unitIds?.length && initial.from ? 3 : initial.unitIds?.length ? 2 : 1));
   const [review, setReview] = useState<Review | null>(null);
-  // Units already saved by an attempt that then failed part-way: a retry leaves them alone.
   const [saved, setSaved] = useState<Set<string>>(new Set());
   const [batch] = useState(() => crypto.randomUUID());
   const busy = review?.state === 'saving' || review?.state === 'checking';
-  // Going back to change anything starts the check over; the check then shows already-saved units at their new price.
   const setStep = (n: 1 | 2 | 3 | 4) => { if (busy) return; if (n < 4) { setReview(null); setSaved(new Set()); } setStepRaw(n); };
   const [weekendSen, setWeekendSen] = useState<number | null>(null);
   const [sel, setSel] = useState<Set<string>>(() => new Set(initial.unitIds ?? preselect ?? (units.length <= PRESELECT_MAX ? units.map(u => u.id) : [])));
@@ -144,7 +133,6 @@ export function RateUpdate({ units, pricing, initial, onClose, onDone, building,
   const chosen = units.filter(u => sel.has(u.id));
   const toggle = (ids: string[], on: boolean) => setSel(s => { const n = new Set(s); for (const id of ids) { if (on) n.add(id); else n.delete(id); } return n; });
 
-  // Nights: every chosen weekday of every range, counted once even where ranges overlap.
   const rangeOk = (r: Range) => r.from !== '' && r.to !== '' && r.to >= r.from;
   const nightSet = useMemo(() => {
     const s = new Set<string>();
@@ -154,7 +142,6 @@ export function RateUpdate({ units, pricing, initial, onClose, onDone, building,
   const nights = nightSet.size;
   const allWeek = days.size === 7;
 
-  // Channel rows: the web rate always; a booking site only for units connected to it.
   const linkedCount = (ch: string) => (ch === 'web' ? chosen.length : chosen.filter(u => u.linked?.includes(ch as BookingChannel)).length);
   const pricing_ = mode !== 'keep';
   const channels = PRICE_CHANNELS.filter(ch => linkedCount(ch) > 0 && !chanOff[ch]);
@@ -163,7 +150,6 @@ export function RateUpdate({ units, pricing, initial, onClose, onDone, building,
   const num = pct ?? 0;
   const changesSomething = pricing_ || minStay !== '' || stop !== 'same';
 
-  // The example the table prices: a weekday night of each chosen unit at its standard web rate, moved as asked.
   const exampleWeb = (u: CalendarUnit) => {
     const base = pricing.baseRate[u.id] ?? 0;
     if (mode === 'set') return priceSen ?? 0;
@@ -194,7 +180,6 @@ export function RateUpdate({ units, pricing, initial, onClose, onDone, building,
     }));
     return { unitIds: chosen.map(u => u.id), channels: pricing_ ? channels : [], weekdays: allWeek ? null : [...days], lines };
   }
-  /** Step 4: ask the server what each unit's prices are now and would become, without saving anything. */
   async function check() {
     setStepRaw(4);
     setReview({ state: 'checking', progress: [0, chosen.length] });
@@ -445,7 +430,6 @@ export function RateUpdate({ units, pricing, initial, onClose, onDone, building,
   );
 }
 
-/** What the save will do, from the server's own dry run: per unit and channel, the price now and after. */
 function ReviewPanel({ review, units, unitCount, nights, restrictions }: { review: Review | null; units: CalendarUnit[]; unitCount: number; nights: number; restrictions: string[] }) {
   const SHOW = 200;
   if (!review || review.state === 'checking') {

@@ -1,12 +1,3 @@
-// Owner 2026-08-20 (§8 GAP-1): field-level header locks for the consignment
-// siblings. PCO (mirrors PO) and CN (mirrors DO) had a WHOLE-doc lock that is now
-// field-level; PC Receive (like GRN) had NO header guard at all and gains one.
-// Each drives the REAL header PATCH through the fake PostgREST client with a live
-// child present and asserts: own-stage fields save; an inherited field 409s.
-//
-// One shared fake for all three routers: their supabaseAuth middleware overrides
-// c.supabase with getSupabaseService(), so the mock (not c.set) is the seam, and a
-// module-level vi.mock can only return one client.
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
@@ -18,12 +9,12 @@ const sb = Object.assign(
   fakeSb({
     purchase_consignment_orders: [{ id: 'pco-1', pc_number: 'PCO-1', status: 'SUBMITTED', company_id: 1, supplier_id: 'sup-1', currency: 'MYR', purchase_location_id: 'loc-1', notes: 'orig' }],
     purchase_consignment_receives: [
-      { id: 'pcr-x', purchase_consignment_order_id: 'pco-1', status: 'POSTED', company_id: 1 }, // PCO's child
+      { id: 'pcr-x', purchase_consignment_order_id: 'pco-1', status: 'POSTED', company_id: 1 },
       { id: 'pcr-1', receive_number: 'PCR-1', status: 'POSTED', company_id: 1, supplier_id: 'sup-1', currency: 'MYR', received_at: '2026-08-10', delivery_note_ref: 'DN', notes: 'orig' },
     ],
-    purchase_consignment_receive_items: [{ id: 'li', pc_receive_id: 'pcr-1', returned_qty: 2 }], // PCR's child
+    purchase_consignment_receive_items: [{ id: 'li', pc_receive_id: 'pcr-1', returned_qty: 2 }],
     consignment_delivery_orders: [{ id: 'cn-1', do_number: 'CN-1', status: 'DISPATCHED', company_id: 1, debtor_code: 'C-1', debtor_name: 'Alice', currency: 'MYR', sales_location: 'PJ', branding: 'Houzs', notes: 'orig' }],
-    consignment_delivery_returns: [{ id: 'cr-x', consignment_do_id: 'cn-1', status: 'RECEIVED', company_id: 1 }], // CN's child
+    consignment_delivery_returns: [{ id: 'cr-x', consignment_do_id: 'cn-1', status: 'RECEIVED', company_id: 1 }],
     entity_audit_log: [],
     app_config: [],
   }),

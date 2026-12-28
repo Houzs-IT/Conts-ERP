@@ -1,7 +1,3 @@
-// Conts only (not part of Houzs's code): Rental costs by unit — /scm/rental-unit-costs (finance, chew 2 Nov 2026:
-// answer A, the unit stays on the finance side; SOP 3.2; plan 2026-11-02-voucher-purpose Task 4; backend
-// acc/rental-unit-costs.ts). What the company paid for each unit through vouchers, by account. Owner charges are on
-// the owner statement in Property OS, not here.
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageHeader } from "../components/Layout";
@@ -27,7 +23,6 @@ const rm = (sen: number): string => {
   return sen < 0 ? `(${s})` : s;
 };
 
-/** The table's rows: one per unit, then Rental's cost that names no unit. Exported for the test. */
 export function costRows(r: Result): Row[] {
   const rows: Row[] = r.rows.map((u) => ({ key: u.unitId, building: u.building, unitNumber: u.unitNumber, byAccount: u.byAccount, totalSen: u.totalSen, subDepartments: u.subDepartments ?? [] }));
   if (r.noUnitSen !== 0) rows.push({ key: "no-unit", building: "No unit", unitNumber: "Rental's general cost", byAccount: r.noUnitByAccount, totalSen: r.noUnitSen, noUnit: true, subDepartments: [] });
@@ -48,7 +43,6 @@ export function RentalUnitCosts() {
   const columns = useMemo<Column<Row>[]>(() => [
     { key: "building", label: "Building", render: (r) => <span style={{ color: r.noUnit ? MUTED : undefined }}>{r.building}</span>, getValue: (r) => r.building },
     { key: "unit", label: "Unit", render: (r) => <span style={{ fontWeight: r.noUnit ? 400 : 600, color: r.noUnit ? MUTED : undefined }}>{r.unitNumber}</span>, getValue: (r) => r.unitNumber },
-    /* SOP 1.1: which sub-departments spent on the unit — the same money as Spending by department, seen by unit. */
     { key: "subs", label: "Departments", render: (r) => (r.subDepartments.length ? r.subDepartments.join(", ") : <span style={{ color: MUTED }}>–</span>), getValue: (r) => r.subDepartments.join(", ") },
     ...(q.data?.accounts ?? []).map((a): Column<Row> => ({
       key: `acc-${a.code}`, label: `${a.name || a.code} (RM)`, align: "right",

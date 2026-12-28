@@ -49,19 +49,13 @@
 // cast has no behavioural effect to mirror.
 // ----------------------------------------------------------------------------
 
-/** One prior OUT movement in a single (warehouse, product, variant) + company
- *  bucket, with the ledger facts the reconcile decision depends on. */
 import { pgrestIn } from './pgrest-in-list';
 
 export type RetroOutMovement = {
   movementId: string;
-  /** Source DO id (source_doc_id). Collected for the COGS re-stamp. */
   doId: string;
-  /** Requested OUT qty (inventory_movements.qty; stored as a positive count). */
   qty: number;
-  /** inventory_movements.created_at (ISO). The temporal anti-theft key. */
   createdAt: string;
-  /** delivery_orders.is_dropship — drop-ship coverage is owned by 0088. */
   isDropship: boolean;
   /** Migration 0230 — a line of this OUT's DO commits this movement's batch in
    *  this variant AND is STRICT-BATCH (a sofa dye lot). Those belong to
@@ -76,20 +70,13 @@ export type RetroOutMovement = {
    *  a worse version of the very bug 0230 was written to end. Optional so every
    *  pre-0230 caller and fixture keeps its meaning (undefined = not strict). */
   strictBatchCommitted?: boolean;
-  /** delivery_orders.status — a CANCELLED DO's OUT was already reversed. */
   doStatus: string;
-  /** Σ inventory_lot_consumptions.qty_consumed already booked for this movement
-   *  (ship-time partial + any prior reconcile). Drives idempotent shortfall. */
   alreadyConsumedQty: number;
-  /** Σ inventory_lot_consumptions.total_cost_sen already booked for this movement
-   *  — the OUT's current total_cost_sen, the base the restamp adds onto. */
   alreadyCostedSen: number;
 };
 
-/** One open FIFO lot in the bucket (inventory_lots, qty_remaining > 0). */
 export type RetroLot = {
   lotId: string;
-  /** inventory_lots.received_at (ISO). FIFO consumption order. */
   receivedAt: string;
   qtyRemaining: number;
   unitCostSen: number;
@@ -98,23 +85,17 @@ export type RetroLot = {
 export type RetroPlanLine = {
   movementId: string;
   doId: string;
-  /** Units retro-costed now (0 excluded from the plan). */
   retroQty: number;
   /** Cost booked now (sen), from the lots' real unit costs — never a fallback. */
   retroCostSen: number;
-  /** The OUT movement's total_cost_sen after the restamp (base + retro). */
   newTotalCostSen: number;
-  /** Residual shortfall left uncosted because no lot was available — retro-costed
-   *  by a LATER receipt (still idempotent). */
   stillShortQty: number;
 };
 
 export type RetroPlan = {
   lines: RetroPlanLine[];
-  /** Lots with qty_remaining decremented by what the plan consumed. */
   lotsAfter: RetroLot[];
   totalRetroQty: number;
-  /** Distinct DOs whose OUT COGS changed — the ones to re-stamp. */
   affectedDoIds: string[];
 };
 
@@ -142,7 +123,6 @@ export function planUncostedRetrocost(
   lots: RetroLot[],
   cutoffTs: string,
 ): RetroPlan {
-  // Work on a copy of the lots, FIFO-ordered, so the caller's array is untouched.
   const lotsAfter: RetroLot[] = lots
     .map((l) => ({ ...l }))
     .sort((a, b) =>
@@ -166,8 +146,6 @@ export function planUncostedRetrocost(
   let totalRetroQty = 0;
 
   for (const m of eligible) {
-    // Idempotent shortfall — abs() mirrors the SQL (qty is a positive count, but
-    // guard the sign so a defensively-signed OUT can't invert the shortfall).
     let short = Math.abs(m.qty) - m.alreadyConsumedQty;
     if (short <= 0) continue;
 
@@ -182,7 +160,7 @@ export function planUncostedRetrocost(
       retroCostSen += take * lot.unitCostSen;
       short -= take;
     }
-    if (retroQty === 0) continue; // no lot available — leave for a later receipt
+    if (retroQty === 0) continue;
 
     lines.push({
       movementId: m.movementId,
@@ -199,10 +177,6 @@ export function planUncostedRetrocost(
   return { lines, lotsAfter, totalRetroQty, affectedDoIds: [...affected] };
 }
 
-/** A (warehouse, product, variant) bucket the reconcile should scan. batch_no is
- *  intentionally NOT part of the key: a normal oversell ships unbatched while the
- *  arriving lot is batched, so the reconcile matches on the SKU and consumes lots
- *  plain-FIFO regardless of batch (see 0154). */
 export type UncostedBucket = {
   warehouse_id: string;
   item_code: string;
@@ -233,7 +207,6 @@ export async function reconcileUncostedOuts(
   cutoffTs: string,
   performedBy: string | null,
 ): Promise<{ ok: boolean; reconciled: number; affectedDoIds: string[]; reason?: string }> {
-  // One call per distinct (warehouse, product, variant) bucket.
   const seen = new Set<string>();
   const distinct = buckets.filter((b) => {
     const k = `${b.warehouse_id}::${b.item_code}::${b.variant_key ?? ''}`;
@@ -244,8 +217,6 @@ export async function reconcileUncostedOuts(
   if (distinct.length === 0) return { ok: true, reconciled: 0, affectedDoIds: [] };
 
   let reconciled = 0;
-  /* Conts: the free Workers plan allows 50 outside calls a request, so many buckets go in one call (migration 0250's
-     fn_reconcile_uncosted_outs runs the same per-bucket function for each). Before 0250 is applied, one call each. */
   let batched = false;
   if (distinct.length > 1) {
     const { data, error } = await sb.rpc('fn_reconcile_uncosted_outs', {
@@ -265,7 +236,6 @@ export async function reconcileUncostedOuts(
         p_created_by: performedBy,
       });
       if (error) {
-        // Pre-0154 (function not created) — silently no-op; nothing to reconcile.
         if (!(error.message ?? '').includes('fn_reconcile_uncosted_out')) {
           // eslint-disable-next-line no-console
           console.error('[oversell] retro-cost reconcile failed:', error.message);
@@ -303,9 +273,6 @@ export async function reconcileUncostedOuts(
       const bucketKeys = new Set(distinct.map((b) => `${b.warehouse_id}::${b.item_code}::${b.variant_key ?? ''}`));
       for (const m of (outs ?? []) as Array<{ source_doc_type: string | null; source_doc_id: string | null; item_code: string; warehouse_id: string; variant_key: string | null; created_at?: string | null }>) {
         if ((m.source_doc_type ?? '').toUpperCase() !== 'DO' || !m.source_doc_id) continue;
-        // Belt-and-suspenders on the temporal window: never re-stamp a DO that
-        // shipped at/after the receipt (the query already bounds this — re-check
-        // in JS so a dropped filter can't widen a money re-stamp to a later order).
         if (m.created_at != null && m.created_at >= cutoffTs) continue;
         const k = `${m.warehouse_id}::${m.item_code}::${m.variant_key ?? ''}`;
         if (!bucketKeys.has(k)) continue;
@@ -347,9 +314,6 @@ export async function reconcileUncostedOuts(
 // before that call, so the ordering is load-bearing and is left untouched.
 // ----------------------------------------------------------------------------
 
-/** A movement row as any stock-IN path writes it. Typed loose on purpose so both
- *  the strongly-typed writeMovements payloads and the raw
- *  `Record<string, unknown>` inserts (stock take, adjustment) fit without a cast. */
 export type PostedMovementRow = {
   movement_type?: unknown;
   warehouse_id?: unknown;
@@ -358,20 +322,6 @@ export type PostedMovementRow = {
   qty?: unknown;
 };
 
-/**
- * Retro-cost prior oversold OUTs from the lots a just-committed stock IN opened.
- * Call AFTER the movement rows are written (the FIFO trigger opens the lots on
- * insert, so they exist by the time this runs).
- *
- * Lot-opening test mirrors the FIFO trigger (`inventory-fifo-trigger.sql`):
- * `IN` always opens a lot; `ADJUSTMENT` opens one only when qty > 0 — a negative
- * ADJUSTMENT consumes lots exactly like an OUT and must NOT trigger a reconcile.
- * Rows that open nothing are ignored, so a mixed OUT/IN batch (a GRN warehouse
- * relocate, a resync delta) is safe to pass wholesale.
- *
- * @param rows the movement rows just committed (any mix; filtered here)
- * @param performedBy actor id stamped on the retro-cost consumptions
- */
 export async function reconcileUncostedAfterIn(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sb: any,

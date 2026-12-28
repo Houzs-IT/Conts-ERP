@@ -1,12 +1,3 @@
-/**
- * Executable URL contract for the SPA.
- *
- * This deliberately records addresses and surface ownership only. Permission
- * policy remains in the existing route guards and, ultimately, on the server.
- * Keeping those concerns separate lets the drift tests answer "does this URL
- * still exist?" without accidentally creating a second permission system.
- */
-
 export const STAFF_ROUTE_PATTERNS = [
   "/",
   "/assr",
@@ -65,7 +56,6 @@ export const STAFF_ROUTE_PATTERNS = [
   "/scm/currencies",
   "/scm/fabric-tracking",
   "/scm/fair-pending",
-  // Warehouse loading queue (no-price "what to load" list, scm.warehouse.inventory).
   "/scm/loading-list",
   "/scm/warehouses",
   "/scm/warehouses/racks",
@@ -189,7 +179,6 @@ export const STAFF_ROUTE_PATTERNS = [
   "/scm/delivery-orders/new",
   "/scm/delivery-orders/from-so",
   "/scm/delivery-orders/:id",
-  // The DO print's "SCAN . MARK LOADED" QR lands here (warehouse loading confirmation).
   "/scm/do-load",
   "/scm/sales-invoices",
   "/scm/sales-invoices/new",
@@ -226,7 +215,6 @@ export const STAFF_ROUTE_PATTERNS = [
   "/profile",
 ] as const;
 
-/** Live compatibility route, not a page of its own. */
 export const STAFF_LEGACY_REDIRECT_PATTERNS = [
   "/roles",
   "/scm/cleaning-pnl",
@@ -267,7 +255,6 @@ function locationPath(location: string): string {
   return raw.length > 1 && raw.endsWith("/") ? raw.slice(0, -1) : raw;
 }
 
-/** Small exact segment matcher for the manifest's `:param` patterns. */
 export function routePatternMatches(pattern: string, location: string): boolean {
   const path = locationPath(location);
   const expected = pattern.split("/").filter(Boolean);

@@ -36,7 +36,6 @@ type MatrixPayload = {
   grants: Array<{ position_id: number; capability: string }>;
 };
 
-/** Department display order: Management first, then Sales, then Operation. */
 function deptRank(name: string | null): number {
   const n = (name ?? "").toLowerCase();
   if (n.includes("management")) return 0;
@@ -59,9 +58,6 @@ export function TeamRolesV2() {
   const matrixQ = useQuery<MatrixPayload>("/api/position-capabilities", () =>
     api.get("/api/position-capabilities"),
   );
-  // The per-Title policy rows (Titles tab). Also the one source for "this Title
-  // is owner tier" — the matrix locks those rows on, read from the server's
-  // answer rather than a slug list kept here.
   const policyQ = useQuery<TitlePolicyPayload>("/api/position-policy", () =>
     api.get("/api/position-policy"),
   );
@@ -89,19 +85,12 @@ export function TeamRolesV2() {
   );
   const capabilities = matrixQ.data?.capabilities ?? [];
 
-  // "roles" is the ROLE editor (Roles.tsx: role list + permission checkboxes
-  // + New Role) embedded as the first section — owner 2026-09-07 ("Roles &
-  // Permissions 里加个 Roles 分区"): the strip lost its Roles tab in the
-  // redesign and the only way to a role's permission checkboxes was the
-  // URL ?tab=roles, which nobody finds.
   type Tab = "roles" | "titles" | "actions";
   const [tab, setTab] = useState<Tab>("roles");
   const [creatingRole, setCreatingRole] = useState(false);
   const isRoles = tab === "roles";
   const isTitles = tab === "titles";
 
-  // Drafts — seeded from the server, edited optimistically; a failed PUT
-  // rolls the row back to the last server truth.
   const [capDraft, setCapDraft] = useState<Map<number, Set<string>>>(new Map());
   const [savingId, setSavingId] = useState<number | null>(null);
   useEffect(() => {
@@ -134,8 +123,6 @@ export function TeamRolesV2() {
     }
   }
 
-  // The Roles section has its own loading state (RolesTab); only the matrix
-  // sections wait for the position + capability queries.
   if (!isRoles && (positionsQ.loading || matrixQ.loading || policyQ.loading)) return <ListSkeleton rows={5} />;
   if (isTitles && policyQ.error)
     return (
@@ -194,7 +181,6 @@ export function TeamRolesV2() {
         <>
       <div className="overflow-x-auto">
         <div className="min-w-[760px] overflow-hidden rounded-lg border border-border bg-surface shadow-stone">
-          {/* Header row */}
           <div
             className="grid items-end gap-2 border-b border-border bg-surface-2 px-5 py-2"
             style={{ gridTemplateColumns: gridTemplate }}

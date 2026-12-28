@@ -17,8 +17,6 @@ const btn: React.CSSProperties = {
   background: 'var(--c-paper, rgb(var(--eng-surface)))', cursor: 'pointer', fontSize: 'var(--fs-12)', fontWeight: 600,
 };
 
-/** The ticked orders as sources, in the order they were ticked, and the
-    ticked orders the money list does not carry (nothing left on them). */
 export const sourcesOf = (ticked: TickedOrder[], withMoney: ConvertSource[]): { rows: ConvertSource[]; without: string[] } => {
   const rows: ConvertSource[] = [];
   const without: string[] = [];
@@ -34,8 +32,6 @@ export const CancelledMoneyActions = ({ ticked, onDone }: { ticked: TickedOrder[
   const q = useOrdersWithMoney(null, ticked.length > 0);
   const [mode, setMode] = useState<'idle' | 'refund' | 'convert'>('idle');
   const { rows, without } = useMemo(() => sourcesOf(ticked, q.data?.orders ?? []), [ticked, q.data]);
-  /* Only when every ticked order holds money: a tick made to print is not a
-     money question. A read still in flight or failed shows nothing either. */
   if (ticked.length === 0 || !q.data || without.length > 0) return null;
   const total = rows.reduce((s, r) => s + r.remainingSen, 0);
   const movable = rows.reduce((s, r) => s + r.movableSen, 0);

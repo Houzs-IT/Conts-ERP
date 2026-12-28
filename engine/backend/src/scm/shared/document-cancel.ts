@@ -43,8 +43,6 @@ export const isCancelDocType = (v: unknown): v is CancelDocType =>
 
 const NOUN: Record<CancelDocType, string> = { SO: 'sales order', PO: 'purchase order', DO: 'delivery order' };
 
-/** What a person calls the document, lower case; "document" for a doc_type that
- *  is not one of ours, so an unknown row still reads as a sentence. */
 export const cancelDocNoun = (docType: string): string => (isCancelDocType(docType) ? NOUN[docType] : 'document');
 
 /** Does a STATUS-route body ask for the cancel? Read exactly the way both status
@@ -60,14 +58,13 @@ export const asksToCancel = (status: unknown): boolean =>
   String(status ?? '').trim().toUpperCase() === 'CANCELLED';
 
 export type CancelRequestStatus =
-  | 'REQUESTED'    // raised, waiting for the first signature
-  | 'L1_APPROVED'  // level 1 signed, waiting for level 2 (Sales Order only)
-  | 'APPROVED'     // every signature is on it — the cancel may now run
-  | 'EXECUTED'     // the document was cancelled (stamped by the cancel guard)
-  | 'REJECTED'     // an approver refused it
-  | 'WITHDRAWN';   // the requester pulled it back
+  | 'REQUESTED'
+  | 'L1_APPROVED'
+  | 'APPROVED'
+  | 'EXECUTED'
+  | 'REJECTED'
+  | 'WITHDRAWN';
 
-/** A request that still blocks a second one and still shows on the document. */
 export const OPEN_CANCEL_STATUSES: readonly CancelRequestStatus[] = ['REQUESTED', 'L1_APPROVED', 'APPROVED'];
 
 export const isOpenCancelStatus = (s: string | null | undefined): boolean =>
@@ -85,9 +82,6 @@ export const APPROVAL_LEVELS: Record<CancelDocType, RequiredSignatures> = { SO: 
 
 export const levelsFor = (docType: CancelDocType): RequiredSignatures => APPROVAL_LEVELS[docType];
 
-/** True when cancelling this document needs no signature — only its reason. The
- *  caller that matters is the cancel guard: a reason-only document takes its
- *  reason on the cancel call instead of waiting for a request to be signed. */
 export const isReasonOnly = (docType: CancelDocType): boolean => levelsFor(docType) === 0;
 
 /** The permission key that signs each level, per document. Declared in
@@ -102,52 +96,38 @@ export const CANCEL_APPROVE_KEY: Record<CancelDocType, Partial<Record<ApprovalLe
   DO: {},
 };
 
-/** The key for a level, or null when that document has no such level (or
- *  `docType` is not one of ours) — a row with an unknown doc_type must fail
- *  closed, not index past the table. */
 export function approveKeyFor(docType: string, level: ApprovalLevel): string | null {
   if (!isCancelDocType(docType)) return null;
   return CANCEL_APPROVE_KEY[docType][level] ?? null;
 }
 
-/** Every key that may sign or refuse a request on this document type. */
 export function approveKeysFor(docType: string): string[] {
   return [approveKeyFor(docType, 1), approveKeyFor(docType, 2)].filter((k): k is string => k != null);
 }
 
-/** Which signature a request is waiting for; null when it is not waiting. */
 export function pendingLevel(status: string | null | undefined): ApprovalLevel | null {
   if (status === 'REQUESTED') return 1;
   if (status === 'L1_APPROVED') return 2;
   return null;
 }
 
-/** The status a signature at `level` produces: APPROVED when it was the last
- *  one this document needs, L1_APPROVED when a second is still to come. */
 export function statusAfterApproval(docType: CancelDocType, level: ApprovalLevel): CancelRequestStatus {
   return level >= levelsFor(docType) ? 'APPROVED' : 'L1_APPROVED';
 }
 
-/** True when a signature at `level` is the document's final one. */
 export const isFinalLevel = (docType: CancelDocType, level: ApprovalLevel): boolean => level >= levelsFor(docType);
 
-/** What the document shows while the request is open: "1 of 2" style. */
 export function signaturesGiven(docType: CancelDocType, status: string | null | undefined): number {
   if (status === 'L1_APPROVED') return 1;
   if (status === 'APPROVED' || status === 'EXECUTED') return levelsFor(docType);
   return 0;
 }
 
-/* ── The reason ──────────────────────────────────────────────────────────── */
-
 export const MIN_REASON_CHARS = 5;
 export const MAX_REASON_CHARS = 1000;
 
 export type Refusal = { error: string; message: string };
 
-/** The requester's (or the rejecting approver's) words. Mandatory and bounded:
- *  a cancel with no reason is what this whole flow exists to refuse, and a
- *  2000-character paste would make the notice card unreadable. */
 export function readReason(v: unknown): { ok: true; reason: string } | { ok: false; refusal: Refusal } {
   const text = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
   if (text.length < MIN_REASON_CHARS) {
@@ -159,12 +139,6 @@ export function readReason(v: unknown): { ok: true; reason: string } | { ok: fal
   return { ok: true, reason: text };
 }
 
-/* ── Can this document be asked about at all? ────────────────────────────── */
-
-/** A DRAFT is discarded, not cancelled (the SO deletes it; the PO's draft cancel
- *  commits nothing to anyone) — so a draft needs no approval and no request. A
- *  reason-only document needs none at any status. Everything else that is not
- *  already terminal needs its signatures. */
 export function cancelNeedsApproval(docType: CancelDocType, docStatus: string | null | undefined): boolean {
   if (isReasonOnly(docType)) return false;
   const s = String(docStatus ?? '').toUpperCase();
@@ -172,9 +146,6 @@ export function cancelNeedsApproval(docType: CancelDocType, docStatus: string | 
   return true;
 }
 
-/** Why a request cannot be raised against this document right now. A reason-only
- *  document has no request to raise at all — its cancel carries the reason — so
- *  it refuses first, whatever the status. */
 export function cancelRequestRefusal(docType: CancelDocType, docStatus: string | null | undefined): Refusal | null {
   const noun = NOUN[docType];
   if (isReasonOnly(docType)) {
@@ -190,12 +161,8 @@ export function cancelRequestRefusal(docType: CancelDocType, docStatus: string |
   return null;
 }
 
-/* ── Who may do what to an open request ──────────────────────────────────── */
-
 export type Signer = {
-  /** public.users.id of the REAL caller. */
   userId: number | null | undefined;
-  /** `hasHouzsPerm(c, key)` — true for the `*` wildcard too. */
   holds: (perm: string) => boolean;
 };
 
@@ -239,7 +206,6 @@ export function approvalRefusal(req: CancelRequestLike, signer: Signer): { level
   return { level };
 }
 
-/** Any approver desk may refuse, while a signature is still pending. */
 export function rejectRefusal(req: CancelRequestLike, signer: Signer): GateRefusal | null {
   if (pendingLevel(req.status) == null) {
     return { httpStatus: 409, error: 'not_pending', message: 'This request is no longer waiting for approval.' };
@@ -250,9 +216,6 @@ export function rejectRefusal(req: CancelRequestLike, signer: Signer): GateRefus
   return null;
 }
 
-/** The requester may pull an open request back at any point before the cancel
- *  runs — including after every signature, if they changed their mind. An
- *  approver may also close it on their behalf. */
 export function withdrawRefusal(req: CancelRequestLike, signer: Signer): GateRefusal | null {
   if (!isOpenCancelStatus(req.status)) {
     return { httpStatus: 409, error: 'not_open', message: 'This request is already closed.' };
@@ -267,12 +230,6 @@ export function holdsAnyApproveKey(docType: string, signer: Pick<Signer, 'holds'
   return approveKeysFor(docType).some((k) => signer.holds(k));
 }
 
-/* ── The gate in front of the cancel itself ──────────────────────────────── */
-
-/** Why the existing cancel route may not run yet. `open` is the document's open
- *  request, or null when there is none. Null answer = the cancel may proceed.
- *  Only for a document that takes signatures — a reason-only one is gated on
- *  `readReason` at the cancel call and never reaches here. */
 export function executionRefusal(docType: CancelDocType, open: { status: string } | null | undefined): Refusal | null {
   if (isReasonOnly(docType)) return null;
   const total = levelsFor(docType);

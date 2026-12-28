@@ -1,9 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { fabricAllowedByPool, inFabricPool } from './fabric-pool';
 
-/* The pool values below are shapes measured on production (docs/bugs/0814):
-   fabric_library ids (series), the odd colour id, and "TARONI " with the
-   trailing space every company-1 sofa Model carried. */
 const POOL = ['BO315', 'GD2034', 'CG-002-11', 'TARONI '];
 
 describe('fabricAllowedByPool', () => {

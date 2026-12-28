@@ -1,11 +1,3 @@
-// Owner portal per-unit net on a month whose net income is negative (TODO from PR #284). The operator's share is a
-// percentage of the net income, so on a loss month it is negative too; the portal used to take its absolute value and
-// subtract it, showing a lower per-unit net than the staff statement and the hero (RM -122.76 vs RM -73.66 on demo data).
-// A bill larger than the month's income makes one unit's month negative; then every unit's net on the owner portal must
-// equal the staff statement's net payout for that unit, the units must add up to the statement, and the hero's
-// gross-to-net lines must add up to its Net Payout to Owner.
-// Needs a fresh local database (see harness.mjs) and DB_URL pointing at it, e.g.
-//   DB_URL=postgres://pos_app:local@127.0.0.1:55632/postgres API_BASE=http://localhost:8931 node scripts/api-checks/portal-negative-net.mjs
 import postgres from 'postgres';
 import { call, callAsUser, cookieFor, check, done } from './harness.mjs';
 
@@ -32,7 +24,6 @@ const up = await fetch(`${BASE}/api/documents`, { method: 'POST', headers: { coo
 const receipt = (await up.json().catch(() => null))?.id;
 check('receipt uploaded', up.status === 201 && !!receipt);
 
-// RM 50,000: more than any demo unit earns in a month.
 let r = await call('POST', '/api/expenses', { unitId: unit.id, category: 'maintenance', amount: 5000000, incurredOn: `${month}-20`, chargeTo: 'owner', description: 'Water damage repair', receiptDocumentId: receipt });
 check('large owner-paid bill recorded', r.status === 201, r.text);
 

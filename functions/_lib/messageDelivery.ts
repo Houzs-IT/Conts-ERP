@@ -5,10 +5,6 @@ import { pushMessageIfLinked } from './channexMessageSync';
 
 export interface Delivery { state: 'sent' | 'failed' | 'queued' | 'not_linked'; reason?: string }
 
-/** Sends a reply that is already saved to the guest: direct-booking guests on WhatsApp, Airbnb and Booking.com through
- *  Channex into the guest's inbox there. Agoda, and a conversation that did not come through Channex, have nowhere to
- *  push to: saved here only. Keeps the outcome on the message (migration 0104) so Messages still shows it after a
- *  reload. Never throws: the reply is already saved, and a failed send is shown with a Retry instead. */
 export async function deliverMessage(env: Env, o: {
   thread: { id: string; channel: string | null; guest_id: string | null };
   messageId: string; body: string; kind?: string | null; reservationId?: string | null; attempt?: number;

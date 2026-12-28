@@ -15,7 +15,6 @@ export function useSavedReplies() {
   return useApi<{ data: SavedReply[] }>('/messages/saved-replies');
 }
 
-/** The "Saved replies" button beside the reply box: pick one to put its text in the box, or manage the list. */
 export function SavedRepliesMenu({ replies, onInsert, onManage, canEdit }: {
   replies: SavedReply[]; onInsert: (body: string) => void; onManage: () => void; canEdit: boolean;
 }) {
@@ -30,7 +29,6 @@ export function SavedRepliesMenu({ replies, onInsert, onManage, canEdit }: {
   );
 }
 
-/** Create, change and delete saved replies. Shared by everyone who works in Messages. */
 export function SavedRepliesManager({ replies, onClose, onChanged }: { replies: SavedReply[]; onClose: () => void; onChanged: () => void }) {
   const toast = useToast();
   const [confirmEl, ask] = useConfirm();

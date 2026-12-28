@@ -1,68 +1,21 @@
-// ----------------------------------------------------------------------------
-// pv-rate-adoption — "the payment defines the FX rate".
-//
-// THE BUSINESS RULE (owner, 2026-07-30). Houzs buys from China and PAYS FIRST:
-// money leaves the bank, then the goods arrive (GRN), then the supplier's invoice
-// is entered (PI). The exchange rate is therefore NOT a figure anybody should be
-// maintaining by hand — it is a FACT about the payment that already happened.
-// Owner's words: "我把给钱的 knock off 掉这个 PI 就会计算到 costing" — when the
-// payment knocks off the invoice, costing should be computed from it.
-//
-// So when a SUPPLIER_PAYMENT voucher settles a purchase invoice (pv_allocations →
-// paid_sen, migration 0202), the voucher's own exchange_rate becomes the
-// invoice's rate, and the GRN behind that invoice is re-costed at it
-// (recostFromGrn cascades lot → consumption → DO line → SI line).
-//
-// WHY THIS IS THE FIX FOR AUDIT FINDING R2. safeRate degrades a missing /
-// non-positive rate to 1 and a currency master that nobody has filled in also
-// reads 1 (fx.ts:35-84), so a foreign GRN/PI posted before the rate was entered
-// capitalises its raw RMB figure into the FIFO lot as if it were ringgit —
-// toMyrSen(x, 1) === x. recostFromGrn re-reads the PI's OWN stored rate, so the
-// error is STICKY and never self-heals (docs/inventory-costing-integrity-audit.md,
-// R2). The payment is the one piece of evidence that can heal it, because it is
-// the only place the true MYR-per-foreign-unit figure is known for certain.
-//
-// WHY THIS IS DELIBERATELY NARROW — it only ever fills a HOLE, never overwrites a
-// judgement. If the invoice already carries a rate somebody entered on purpose,
-// this does NOT replace it: it reports the disagreement and leaves the invoice
-// alone. Two reasons. (1) A partial payment at a different rate is legitimate and
-// common — paying half an invoice in January and half in March genuinely happens
-// at two rates, and neither one is "the" rate for the whole invoice. (2) Silently
-// overwriting a rate a human typed is a POLICY decision (which of the two wins?)
-// that the owner has not made, and this module must not make it for him.
-//
-// PURE ON PURPOSE. The decision below touches no database, mirroring how
-// oversell-retrocost.ts keeps its plan separate from its writes, so the whole
-// decision table is exercised by unit tests without a Postgres.
-// ----------------------------------------------------------------------------
-
 import { normalizeCurrency, safeRate } from './fx';
 
 const MYR = 'MYR';
 
-/** numeric(14,6) — the stored precision of every exchange_rate column. A rate is
- *  compared and written at exactly that precision so a round-trip through the
- *  database can never look like a "change". */
 export function roundRate6(raw: unknown): number {
   return Math.round(safeRate(raw) * 1e6) / 1e6;
 }
 
-/** The purchase-invoice facts the decision needs. */
 export type PiRateFacts = {
   piId: string;
-  /** invoice_number, for the audit row and the caller's report. */
   docNo: string | null;
   currency: string | null;
-  /** The stored numeric(14,6); PostgREST hands numerics back as strings. */
   exchangeRate: string | number | null;
-  /** The GRN this invoice bills, i.e. what recostFromGrn is keyed to. */
   grnId: string | null;
 };
 
 export type RateAdoptionSkipReason =
-  /** The settle applied nothing (clamped to 0, DRAFT/CANCELLED PI, failed). */
   | 'nothing_applied'
-  /** An MYR invoice is rate 1 by definition — there is no rate to adopt. */
   | 'myr_invoice'
   /** The voucher carries no usable rate of its own: an MYR voucher, or a foreign
    *  rate of 1 / anything safeRate would fold to 1 — which is the SAME un-rated
@@ -72,11 +25,9 @@ export type RateAdoptionSkipReason =
    *  nothing about a USD invoice's rate, and pv_allocations settles paid_sen at
    *  FACE value, so the two are only comparable in one currency. */
   | 'currency_mismatch'
-  /** The invoice already carries this very rate — the write would be a no-op. */
   | 'already_at_this_rate';
 
 export type RateAdoptionPlan =
-  /** Write `rate` onto the invoice, then re-cost `grnId` if there is one. */
   | { action: 'adopt'; rate: number; oldRate: number; grnId: string | null }
   /** The invoice carries a DELIBERATE rate that disagrees. Report, do not write. */
   | { action: 'report_mismatch'; piRate: number; pvRate: number }
@@ -169,6 +120,6 @@ export function isRateRetainedFromPv(input: {
   if (pvCurrency === MYR) return false;
   if (normalizeCurrency(input.piCurrency) !== pvCurrency) return false;
   const pvRate = roundRate6(input.pvExchangeRate);
-  if (pvRate === 1) return false; // a rate of 1 is the hole, never something we set
+  if (pvRate === 1) return false;
   return roundRate6(input.piExchangeRate) === pvRate;
 }

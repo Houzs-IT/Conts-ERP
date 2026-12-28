@@ -1,35 +1,3 @@
-// ----------------------------------------------------------------------------
-// entity-audit-fields.ts — the per-document LINE vocabularies for the audit
-// trail, plus the PostgREST select string that reads each one back.
-//
-// WHY THESE LIVE IN lib/ AND NOT IN THEIR ROUTE FILES, unlike the HEADER lists
-// (SI_AUDIT_FIELDS, DO_AUDIT_FIELDS, PO_AUDIT_FIELDS, PI_AUDIT_FIELDS):
-//
-//   1. The camelCase half of each tuple is LOAD-BEARING and needs a test to say
-//      so. AUDIT_FINANCE_FIELDS (lib/finance-keys) is keyed on those exact
-//      spellings — 'unitCostSen', 'lineCostSen', 'lineMarginSen' — and
-//      stripAuditFinance matches them literally. A line recorded as
-//      'unit_cost_sen' or 'unitCost' sails straight past the strip and hands
-//      the cost basis to every reader who can see the document, which is the
-//      #600/#625/#632 shape one endpoint over. Importing a ROUTE file into a
-//      test drags in Hono, the auth middleware and the whole scm env; importing
-//      this does not, so the spellings can actually be guarded.
-//
-//   2. The SELECT and the field list must not drift. Every audited column has to
-//      be in the select, or the BEFORE half of its from->to pair reads back
-//      undefined and diffFields silently records nothing — a field that looks
-//      covered and is not. auditSelectCovers() below is the check, and the test
-//      runs it over all four documents.
-//
-// WHY THE SELECTS ARE HAND-WRITTEN LITERALS rather than derived from the tuples:
-// supabase-js parses the select STRING at the type level. A string built with
-// .map().join() widens to `string`, and every `.select(...)` built that way
-// returns ParserError, which turns every downstream property read into a type
-// error. Concatenated literals keep the literal type. So the two are written out
-// separately and reconciled by the test instead of by construction.
-// ----------------------------------------------------------------------------
-
-/** camel (API / audit key) -> snake (column). */
 export type AuditFieldMap = Array<[camel: string, snake: string]>;
 
 /* ── GRN line ──────────────────────────────────────────────────────────────
@@ -87,9 +55,6 @@ export const SI_LINE_AUDIT_SELECT =
   'line_total_sen, line_cost_sen, line_margin_sen, item_code, item_group, ' +
   'description, uom, notes';
 
-/* ── Purchase Order line ───────────────────────────────────────────────────
-   A PO line's unit_price_sen is what we agree to PAY, and unit_cost_sen is
-   the cost snapshot — the latter keeps the gated spelling. */
 export const PO_LINE_AUDIT_FIELDS: AuditFieldMap = [
   ['qty', 'qty'],
   ['unitPriceSen', 'unit_price_sen'],
@@ -116,9 +81,6 @@ export const PO_LINE_AUDIT_SELECT =
   'delivery_date, warehouse_id, supplier_delivery_date_2, supplier_delivery_date_3, ' +
   'supplier_delivery_date_4';
 
-/* ── Purchase Invoice line ─────────────────────────────────────────────────
-   The PI is what the supplier bills, so unit_price_sen is the billed price.
-   unit_cost_sen keeps the gated spelling for the same reason as the PO. */
 export const PI_LINE_AUDIT_FIELDS: AuditFieldMap = [
   ['qty', 'qty'],
   ['unitPriceSen', 'unit_price_sen'],
@@ -131,7 +93,6 @@ export const PI_LINE_AUDIT_FIELDS: AuditFieldMap = [
   ['description', 'description'],
   ['uom', 'uom'],
   ['notes', 'notes'],
-  /* The account a line books to (a line keyed by account, chew 18 Nov 2026; changed at any stage, chew 2 Dec 2026). */
   ['accountCode', 'account_code'],
 ];
 
@@ -139,14 +100,6 @@ export const PI_LINE_AUDIT_SELECT =
   'qty, unit_price_sen, discount_sen, unit_cost_sen, line_total_sen, ' +
   'item_code, material_name, item_group, description, uom, notes, account_code';
 
-/**
- * Which audited columns are MISSING from a select string — empty means covered.
- *
- * Returns the gap rather than a boolean so a failure names the column instead of
- * just saying no. Splits on commas and trims, which is exactly how PostgREST
- * reads the string; embedded-resource syntax (`po:purchase_orders(...)`) is not
- * used by any of the selects here, so the naive split is the right one.
- */
 export function auditSelectGaps(fields: AuditFieldMap, select: string): string[] {
   const present = new Set(select.split(',').map((s) => s.trim()));
   return fields.map(([, snake]) => snake).filter((snake) => !present.has(snake));

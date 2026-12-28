@@ -1,53 +1,11 @@
-// ----------------------------------------------------------------------------
-// SearchCombo — a type-to-filter replacement for a long native <select>.
-//
-// Born 2026-09-02 from the owner typing into a 40-account dropdown: 我无法快速
-// 打关键字眼搜索account. A native select cannot filter; this is an input that
-// shows the chosen option's label, opens a listbox on focus, and narrows it as
-// you type — every space-separated token must match somewhere in the label,
-// case-insensitively, so "hong current" finds "331-0000 · Bank — Hong Leong
-// Current".
-//
-// Contract with callers: value in / value out (never the label), '' = nothing
-// chosen. Closing without picking RESTORES the chosen label — typing is how
-// you search, never how you set a value, so a half-typed word can't leave the
-// field lying about what is selected. Keyboard: ↑/↓ move, Enter picks, Esc
-// closes.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 export type ComboOption = { value: string; label: string; group?: string };
 
-/* Where the list lives, opens, and how tall it may be.
-
-   Round 1 (owner 2026-09-04: 为什么我能选的这么少 / 选account 时会无法看到
-   下面的): the panel opened DOWN unconditionally at 280px — viewport math
-   was added so it could flip up. Round 2, same day, 还是一样 — because the
-   REAL clipper was never the viewport: the panel rendered absolute INSIDE
-   the form card, and .card carries overflow:hidden for its rounded corners
-   (SalesOrderDetail.module.css), so anything past the card's edge was cut,
-   scrollbar included, whatever the viewport said. Eight "adver" matches
-   existed; the card showed four.
-
-   So the panel now PORTALS to document.body and positions FIXED off the
-   input's live rect: no ancestor overflow, transform or stacking context
-   can clip it. While open it re-measures on scroll (capture phase, so any
-   scroller counts) and on resize; it flips UP when the space below can't
-   fit the panel and above offers more, and caps its height to the side
-   actually available — the whole list, its own scrollbar included, always
-   on screen. */
 const PANEL_MAX = 280;
 const PANEL_MIN = 120;
 const EDGE_GAP = 8;
-/* Round 3 (owner 2026-09-05: 选择时要优化,你看现在挤在一起这样): the panel
-   used to inherit the INPUT's width, so inside a tight table column (~180px)
-   every account label wrapped to three lines. The panel now takes at least
-   PANEL_MIN_W, shifting left when that would run off the viewport's right
-   edge — the input anchors it, it no longer straitjackets it. */
-/* 25 Nov 2026 (chew: 调窄 account，list 不会变小): 440, so a column dragged narrow still opens a list that shows an
-   account's code and name on one line. */
 const PANEL_MIN_W = 440;
 
 type PanelPos = { up: boolean; maxH: number; left: number; width: number; top: number; bottom: number };
@@ -83,8 +41,6 @@ export function SearchCombo({
   value: string;
   onChange: (value: string) => void;
   className?: string;
-  /** Fill the column it sits in — an account's code and name need the room
-      (the journal form, owner 2026-09-18: JE 显示 hide 掉名字了). */
   fill?: boolean;
   placeholder?: string;
   disabled?: boolean;
@@ -93,15 +49,11 @@ export function SearchCombo({
 }) {
   const chosen = useMemo(() => options.find((o) => o.value === value) ?? null, [options, value]);
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState<string | null>(null); // null = showing the chosen label
+  const [query, setQuery] = useState<string | null>(null);
   const [highlight, setHighlight] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  /* Measured at open (layout effect: before paint, so the panel never
-     flashes on the wrong side) and KEPT true while open — a scroll in any
-     ancestor (capture phase) or a resize moves the input, and a fixed
-     panel must follow it. */
   const [pos, setPos] = useState<PanelPos | null>(null);
   useLayoutEffect(() => {
     if (!open) { setPos(null); return; }
@@ -129,18 +81,12 @@ export function SearchCombo({
     });
   }, [options, query]);
 
-  /* Reset the highlight whenever the list changes shape. */
   useEffect(() => { setHighlight(0); }, [query, open]);
 
-  /* Round 4 (owner 2026-09-06: SUPPLIER 选的时候我希望可以按往下选): ↓ moved
-     the highlight fine, but the panel never scrolled with it — past the
-     seventh row the highlighted option was below the fold, so to the eye the
-     key did nothing. The highlighted row now follows the key into view. */
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
     const el = listRef.current?.querySelector<HTMLElement>(`[data-hit="${highlight}"]`);
-    /* jsdom has no scrollIntoView; the typing says every element does. */
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
   }, [highlight, open]);
 
@@ -154,7 +100,6 @@ export function SearchCombo({
     setOpen(false);
   };
 
-  /* Group headers interleaved into the flat hit list for rendering. */
   const rows = useMemo(() => {
     const out: Array<{ t: 'head'; label: string } | { t: 'opt'; o: ComboOption; i: number }> = [];
     let lastGroup: string | undefined;
@@ -170,7 +115,6 @@ export function SearchCombo({
       ref={wrapRef}
       style={{ position: 'relative', ...(fill ? { display: 'block', width: '100%' } : {}) }}
       onBlur={(e) => {
-        /* Focus leaving the whole widget (not moving into the list). */
         if (!wrapRef.current?.contains(e.relatedTarget as Node | null)) close(true);
       }}
     >
@@ -193,7 +137,6 @@ export function SearchCombo({
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') {
             e.preventDefault();
-            /* A closed panel opens ON the first option; an open one steps down. */
             if (!open) { setOpen(true); setHighlight(0); }
             else setHighlight((h) => Math.min(h + 1, hits.length - 1));
           }
@@ -206,9 +149,6 @@ export function SearchCombo({
         <div
           ref={listRef}
           role="listbox"
-          /* preventDefault on the CONTAINER too: grabbing the panel's own
-             scrollbar must not steal focus from the input — a blur here
-             closes the panel mid-scroll. */
           onMouseDown={(e) => { e.preventDefault(); }}
           style={{
             position: 'fixed', zIndex: 1000, left: pos.left, width: pos.width,
@@ -234,15 +174,11 @@ export function SearchCombo({
               role="option"
               data-hit={r.i}
               aria-selected={r.o.value === value}
-              /* mousedown, not click: click fires after blur has already
-                 closed the list and restored the label. */
               onMouseDown={(e) => { e.preventDefault(); pick(r.o.value); }}
               onMouseEnter={() => setHighlight(r.i)}
               title={r.o.label}
               style={{
                 padding: '6px 12px', cursor: 'pointer',
-                /* One option, one line — a wrapped label reads as two rows
-                   and the panel is wide enough now (Round 3, see PANEL_MIN_W). */
                 whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
                 background: r.i === highlight ? 'var(--c-cream, #f5f1ea)' : 'transparent',
                 fontWeight: r.o.value === value ? 600 : 400,

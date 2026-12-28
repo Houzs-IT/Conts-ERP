@@ -1,8 +1,3 @@
-// Project workspace > Overview > Client & team — the brand and its finance type (chew, 10 Nov 2026: "去那里选品牌？"
-// — the brand could only be set on the older project page). What is pinned:
-//   • the card shows the project's brand and finance type, and the brand is chosen in place (its SO follows);
-//   • the finance type is read-only once there is a contract, and hidden from those who do not see the money;
-//   • without the write right both read as text.
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { BetaTabProps } from "./betaShared";

@@ -1,6 +1,3 @@
-/* The department on payment voucher and receipt lines (Conts, finance phase 1, spec 3.5). Each expense or income line
-   names Rental, Supply chain or Shared; the money side (the bank) is split the same way, so each department's books
-   balance on their own and a trial balance per department adds up. One department, one bank line, as before. */
 import { describe, expect, test } from 'vitest';
 import { pvLines, settlementDepartments, splitByDepartment } from './rules';
 import { buildLines } from '../scm/routes/payment-vouchers';
@@ -58,9 +55,6 @@ describe('buildLines keeps the department', () => {
   });
 });
 
-/* Settling a bill keeps the bill's departments (Conts, spec 3.5): a supplier payment or a debtor receipt books its
-   control and money side in the departments of the bills it settles, in proportion and in whole sen; what it pays
-   beyond its bills (an advance, a stock purchase invoice) is Supply chain. */
 describe('settlementDepartments', () => {
   test('a settled bill keeps its departments; the rest is Supply chain', () => {
     expect(settlementDepartments(500_000, [

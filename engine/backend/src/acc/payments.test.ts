@@ -1,9 +1,3 @@
-// Customer payments into the ledger — the newest auto-posting document type,
-// so it gets its mandatory behaviour locks (brief §2.1). The decisions pinned:
-// which account each method debits, that AR is always the credit, that
-// imported/migrated money never books, that a payment posts ONCE, and that the
-// backfill converges instead of double-posting.
-
 import { describe, it, expect } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { postSoPayment, postSiPayment, reverseSoPayment, backfillSoPayments, unbookedPayments, type SiPaymentRow } from './payments';
@@ -13,17 +7,10 @@ const CHART: Row[] = ['300-0000', '500-0000', '320-0000', '310-0010', '310-0020'
   account_code: code, account_name: code, account_type: 'ASSET', parent_code: null, is_active: true, company_id: 1,
 }));
 
-/* The order table's real columns (docs/bugs/0655): debtor_name and phone —
-   and, for the party code, customer_id (every order has one) beside a debtor
-   code the business may or may not keep. */
 const SO: Row = { doc_no: 'SO-2608-001', company_id: 1, debtor_name: 'Ah Meng', phone: '0123', customer_id: 'cust-1', debtor_code: null };
 
-/* Every customer here has an account of its own (scm.debtors): one with none is
-   never guessed onto the AR rule (chew, 29 Oct 2026), so the posting is refused. */
 const DEBTOR = (code: string): Row => ({ company_id: 1, code, control_account: DEFAULT_ROLE_CODES.AR });
 
-/* Finance has confirmed every payment here — its official receipt is FORMAL (Conts, SOP 4.2): an unconfirmed payment
-   waits and posts nothing (tests/confirmCustomerReceipts.test.ts). `bank`: the bank it was confirmed onto. */
 const CONFIRMED = (ids: string[], source: 'SOPAY' | 'SIPAY' = 'SOPAY', bank: string | null = null): Row[] =>
   ids.map((id) => ({ id: `or-${source}-${id}`, company_id: 1, payment_source: source, payment_id: id, status: 'FORMAL', channel_account_code: bank }));
 
@@ -60,8 +47,6 @@ describe('postSoPayment — the money finally reaches the books', () => {
     expect(out).toMatchObject({ ok: true, status: 'posted' });
     const lines = sb.tables.journal_entry_lines;
     expect(lines[0]).toMatchObject({ account_code: '888-0000', debit_sen: 50000 });
-    /* The AR leg carries the customer's CODE beside the name — the order's
-       customer_id when the business keeps no debtor code (owner 2026-09-08). */
     expect(lines[1]).toMatchObject({ account_code: DEFAULT_ROLE_CODES.AR, credit_sen: 50000, party_type: 'CUSTOMER', party_code: 'cust-1', party_name: 'Ah Meng' });
     const je = sb.tables.journal_entries[0];
     expect(je).toMatchObject({ source_type: 'SOPAY', source_doc_no: 'pay-1', entry_date: '2026-08-10', posted: true });
@@ -92,7 +77,6 @@ describe('postSoPayment — the money finally reaches the books', () => {
     expect(sb.tables.journal_entry_lines[0]).toMatchObject({ account_code: DEFAULT_ROLE_CODES.TRANSIT_EDC });
   });
 
-  /* Conts (SOP 4.2): the company banks all its cash, so cash is confirmed onto a bank like a transfer — never CASH. */
   it('cash and transfer debit the bank finance confirmed them onto; none named, the default bank', async () => {
     const sb = world();
     sb.tables.acc_official_receipts.push(...CONFIRMED(['pay-c'], 'SOPAY', '310-0020'));
@@ -233,32 +217,18 @@ describe('backfillSoPayments — converges, never double-posts', () => {
         PAY({ id: 'pay-3', method: 'imported' }),
       ],
     });
-    // pay-1 already posted once.
     await postSoPayment(sb, PAY() as never);
     const out = await backfillSoPayments(sb, 100);
     expect(out.ok).toBe(true);
-    // pay-1 excluded by the pre-scan; imported rows excluded by the query.
     expect(out.scanned).toBe(1);
     expect(out.posted).toBe(1);
     expect(out.failed).toHaveLength(0);
     expect(out.remaining).toBe(0);
-    // The ledger holds exactly two SOPAY entries — one per real payment.
     expect(sb.tables.journal_entries.filter((j) => j.source_type === 'SOPAY')).toHaveLength(2);
-    // Second run: nothing left to do.
     const again = await backfillSoPayments(sb, 100);
     expect(again).toMatchObject({ ok: true, scanned: 0, posted: 0, remaining: 0 });
   });
 });
-
-/* ── The unbooked-payments panel ───────────────────────────────────────────
-   Owner, asked whether the accounting page should say when a payment never
-   reached the ledger: 要.
-
-   What is pinned here is the CUTOFF, because it is the whole difference
-   between a useful alarm and a silenced one. About 2,700 historical payments
-   are deliberately unbooked (the owner's trial-period decision), and a panel
-   that opened on 2,700 rows would be scrolled past on day one and every real
-   failure with it. */
 
 describe('payments that never reached the ledger', () => {
   const payRow = (id: string, docNo: string, paidAt: string, sen: number, method = 'merchant') => ({
@@ -269,7 +239,6 @@ describe('payments that never reached the ledger', () => {
     source_doc_no: docNo, entry_date: entryDate, posted: true, reversed: false, ...over,
   });
 
-  /* Every payment here is confirmed by finance unless a test says otherwise: an unconfirmed one is waiting, not unbooked. */
   const world = (tables: Record<string, unknown[]>, unconfirmed: string[] = []) => {
     const ids = (t: string) => ((tables[t] ?? []) as Array<{ id: string }>).map((r) => r.id).filter((id) => !unconfirmed.includes(id));
     return fakeSb({
@@ -281,8 +250,6 @@ describe('payments that never reached the ledger', () => {
   };
 
   it('says nothing at all until this company has booked its FIRST payment', async () => {
-    /* No entry anywhere: the module is not running here, so unbooked is the
-       expected state for every row and listing them would be the noise. */
     const r = await unbookedPayments(world({
       mfg_sales_order_payments: [payRow('p1', 'SO-1', '2026-01-05', 50000)],
     }), 1);
@@ -290,8 +257,6 @@ describe('payments that never reached the ledger', () => {
     if (!r.ok) return;
     expect(r.since).toBeNull();
     expect(r.rows).toHaveLength(0);
-    /* …but it SAYS how much is sitting there (docs/bugs/0652): the card used to
-       read "all of them" for a company whose hook had refused every payment. */
     expect(r.neverBooked).toEqual({ count: 1, totalSen: 50000, firstPaidOn: '2026-01-05', lastPaidOn: '2026-01-05' });
   });
 
@@ -299,9 +264,9 @@ describe('payments that never reached the ledger', () => {
     const r = await unbookedPayments(world({
       journal_entries: [je('p2', '2026-08-01')],
       mfg_sales_order_payments: [
-        payRow('old', 'SO-OLD', '2026-01-05', 900000),   // historical, deliberately unbooked
-        payRow('p2', 'SO-2', '2026-08-01', 50000),       // booked
-        payRow('p3', 'SO-3', '2026-08-05', 12345),       // NOT booked, and after the boundary
+        payRow('old', 'SO-OLD', '2026-01-05', 900000),
+        payRow('p2', 'SO-2', '2026-08-01', 50000),
+        payRow('p3', 'SO-3', '2026-08-05', 12345),
       ],
     }), 1);
     expect(r.ok).toBe(true);
@@ -311,8 +276,6 @@ describe('payments that never reached the ledger', () => {
     expect(r.totalSen).toBe(12345);
   });
 
-  /* The three the poster itself skips. Reporting them would be reporting as
-     failures the rows it was told to leave alone. */
   it('does not report what the poster deliberately skips', async () => {
     const r = await unbookedPayments(world({
       journal_entries: [je('p2', '2026-08-01')],
@@ -338,8 +301,6 @@ describe('payments that never reached the ledger', () => {
     expect(fresh.ok && fresh.neverBooked).toEqual({ count: 0, totalSen: 0, firstPaidOn: null, lastPaidOn: null });
   });
 
-  /* A reversed entry is not a booking: the money is on the document and NOT in
-     the books, which is exactly what this panel exists to find. */
   it('counts a payment whose only entry was reversed', async () => {
     const r = await unbookedPayments(world({
       journal_entries: [je('p2', '2026-08-01'), je('p3', '2026-08-05', { reversed: true })],
@@ -372,11 +333,6 @@ describe('payments that never reached the ledger', () => {
   });
 });
 
-/* ── The dry run (docs/bugs/0652) ──────────────────────────────────────────────
-   The hook only ever logged its refusals to the console; 2990's 15 panel-path
-   payments and 64 SO-create deposits never reached the books and nothing on a
-   screen said why. The dry run answers with the gate's own checks, writing
-   nothing. */
 describe('dry run — would this post, and if not, why?', () => {
   it("answers would_post with the gate's own lines and writes nothing", async () => {
     const sb = world();
@@ -405,7 +361,6 @@ describe('dry run — would this post, and if not, why?', () => {
     expect(out).toMatchObject({ ok: true, dryRun: true, scanned: 2, posted: 0, wouldPost: 2, skipped: 0 });
     expect(out.rows.map((r) => [r.id, r.status, r.amountSen])).toEqual([['pay-1', 'would_post', 50000], ['pay-2', 'would_post', 50000]]);
     expect(sb.tables.journal_entries).toHaveLength(0);
-    /* The real run afterwards posts exactly those two. */
     const real = await backfillSoPayments(sb, 100);
     expect(real).toMatchObject({ ok: true, dryRun: false, posted: 2, wouldPost: 0 });
     expect(sb.tables.journal_entries.filter((j) => j.source_type === 'SOPAY')).toHaveLength(2);

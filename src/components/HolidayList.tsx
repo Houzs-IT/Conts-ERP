@@ -15,13 +15,6 @@ import { api, notifyFailure, errorMessage } from '../lib/api';
 import { date, plural, todayMyt, weekdayShort } from '../lib/format';
 import { TONE, cx } from '../lib/design-tokens';
 
-/* ------------------------------------------------------------------ *
- * The company's one public holiday list (migration 0202). Pricing sells
- * these nights at each unit's holiday price; leave and payroll count the
- * ones marked as a staff day off. Shown on Pricing > Public holidays and
- * on HR > Workers (Leave, Working hours): the same list in both places.
- * ------------------------------------------------------------------ */
-
 export interface Holiday { id: string; date: string; name: string; state: string | null; staffDayOff: boolean; updatedAt: string }
 interface Payload {
   data: Holiday[]; states: string[]; unitsByState: Record<string, number>; unmatchedUnits: number; totalUnits: number;
@@ -36,7 +29,6 @@ const weekday = (d: string) => weekdayShort(`${d}T12:00:00+08:00`);
 const queuedNote = (q: number | null | undefined) =>
   q == null ? 'The channels could not be updated; it is in History. Prices here are saved.' : q > 0 ? `${plural(q, 'connected unit')} sent their new prices to the channels.` : 'No connected unit needed new prices.';
 
-/** The list for one year, with add, edit, remove and the Malaysia starting list. `compact` drops the explainer, for HR. */
 export function HolidayList({ compact = false, onChanged }: { compact?: boolean; onChanged?: () => void }) {
   const toast = useToast();
   const thisYear = Number(todayMyt().slice(0, 4));

@@ -1,8 +1,3 @@
-// Read hardening (14 Dec 2026): 1 no sign-in-capable link (invitation, password reset, portal, survey, signed URL)
-// reaches an AI app through any read or write reply; 2 the per-call rate limit is claimed in one statement before the
-// call runs; 3 /register checks its throttle and inserts in one statement. Synthetic data only (ZZTEST).
-// 2 is tests/mcpRateLimit.test.ts, 3 tests/mcpOauthRoutes.test.ts; the real-Postgres race for both is
-// tests-pg/mcpAtomicLimits.pg.test.ts (skipped without TEST_DATABASE_URL).
 import { describe, expect, it } from "vitest";
 import { classifyPath, LINK_WITHHELD, redactSecrets, withholdSigninLinks } from "./access";
 import { filePart } from "./file-parts";
@@ -13,7 +8,7 @@ import { portalLink } from "./shape";
 import { writeReplyForModel } from "./write-conts/adapter";
 import { WRITE_CATALOG } from "./write-conts/catalog.generated";
 
-const TOKEN = "ZZTESTzztest0123456789abcdefghijklmnopqrstu"; // 43 characters, like the engine's generateToken()
+const TOKEN = "ZZTESTzztest0123456789abcdefghijklmnopqrstu";
 const SITE = "https://erp.zztest.invalid";
 
 describe("1: sign-in-capable links never reach the AI app", () => {
@@ -76,7 +71,6 @@ describe("1: sign-in-capable links never reach the AI app", () => {
       "/api/portal/case/comments",
     ];
     for (const s of keep) expect(withholdSigninLinks(s), s).toBe(s);
-    // Every engine route path in the write catalog (and its read route) is a route, not a link: kept.
     const catalog = JSON.stringify(WRITE_CATALOG);
     expect(withholdSigninLinks(catalog) === catalog).toBe(true);
     expect(withholdSigninLinks("/api/users/:id/reset-password")).toBe("/api/users/:id/reset-password");
@@ -131,7 +125,7 @@ describe("1: sign-in-capable links never reach the AI app", () => {
 });
 
 describe("review of #1712, must-fix 2: every public token link the engine serves, in every form", () => {
-  const short = "a1B2c3D4e5"; // a 10-character delivery-order token: no minimum length
+  const short = "a1B2c3D4e5";
   const links = [
     `${SITE}/invite/${short}`, `${SITE}/reset/${short}`, `${SITE}/survey/${short}`, `${SITE}/cpo/${short}`,
     `${SITE}/portal/case/${short}`, `${SITE}/portal/case/ZZTEST-ASSR-0001/${short}`, `${SITE}/portal/supplier/${short}`,
@@ -179,7 +173,6 @@ describe("review of #1712, must-fix 1: a path is checked as the router will see 
     expect(classifyPath("/api/scm/mfg-sales-orders/TC-SO-2612-006_R1").ok).toBe(true);
   });
   it("the fence refuses a connector call that lands on a blocked path, and outside calls anywhere but the front door", () => {
-    // What the router sees after new Request() resolved "/api/./mail-center/threads":
     const landed = new URL("https://erp.zztest.invalid/api/./mail-center/threads").pathname;
     expect(landed).toBe("/api/mail-center/threads");
     expect(fenceRefusal(landed, "dcmcp_zztest", "x")).not.toBeNull();

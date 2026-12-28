@@ -36,9 +36,6 @@
 //     fully contain.
 // ----------------------------------------------------------------------------
 
-/** Version prefix. Signed as part of the payload, and the discriminator that
- *  tells a signed token from a legacy opaque one. Bump to `hst2.` only with a
- *  verify() that still accepts the old prefix during a migration. */
 export const SESSION_TOKEN_PREFIX = 'hst1.';
 
 const enc = new TextEncoder();
@@ -50,9 +47,7 @@ const dec = new TextDecoder();
  *  sign() so the revocation list can say "everything for this user issued
  *  before T is void" without needing per-token ids. */
 export interface SessionClaims {
-  /** Expiry, epoch milliseconds. REQUIRED. */
   exp: number;
-  /** Issued-at, epoch milliseconds. Stamped by sign(). */
   iat?: number;
   [k: string]: unknown;
 }
@@ -92,11 +87,6 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
   );
 }
 
-/**
- * Sign a claim set into a staff pass. `exp` must be present and in the future;
- * `iat` is stamped from `nowMs`. `nowMs` is a parameter (not a `Date.now()`
- * call) so the same function is deterministic in tests.
- */
 export async function signSessionToken(
   claims: SessionClaims,
   secret: string,
@@ -116,12 +106,6 @@ export async function signSessionToken(
   return `${signingInput}.${b64urlEncode(sig)}`;
 }
 
-/**
- * Verify a token. NEVER throws — every failure is a typed `reason` so the
- * middleware can branch cleanly. `not-signed` specifically means "hand this to
- * the legacy DB path", which is how a legacy opaque token flows through
- * unchanged while this is being rolled out.
- */
 export async function verifySessionToken(
   token: string,
   secret: string,
@@ -149,8 +133,6 @@ export async function verifySessionToken(
   }
   if (!valid) return { ok: false, reason: 'bad-signature' };
 
-  // JSON.parse can yield null (a signed "null" payload), so the type says so
-  // and the `?.` below is a real guard, not decoration.
   let claims: SessionClaims | null;
   try {
     claims = JSON.parse(dec.decode(payloadBytes)) as SessionClaims | null;

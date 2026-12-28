@@ -1,6 +1,3 @@
-/* Customers and suppliers imported from AutoCount's chart (Conts, finance phase 1.5; spec section 3): every SDR
-   sub-account becomes a debtor under its control, every SCR one a supplier; the suppliers the ERP already holds are
-   matched by name and take AutoCount's code. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb } from '../scm/lib/fake-postgrest';
 import { importParties, suggestSupplierMatches, type ParsedParty } from './parties';
@@ -104,11 +101,9 @@ describe('suggesting supplier matches, best pair first', () => {
 describe('importing parties, a batch already saved', () => {
   test('a row that is already there counts as kept, not as an error', async () => {
     const sb = fakeSb({ debtors: [], suppliers: [] }, {}, [{ table: 'debtors', column: 'code' }]);
-    // Another import wrote this code between the read and the insert.
     const orig = sb.from.bind(sb);
     let calls = 0;
     (sb as { from: typeof sb.from }).from = ((t: string) => {
-      // The second call is the batch insert: the row lands just after the read saw nothing.
       if (t === 'debtors' && ++calls === 2) sb.tables.debtors.push({ company_id: CO, code: '301-M001', name: 'X', control_account: '301-0000' });
       return orig(t);
     }) as typeof sb.from;
@@ -125,7 +120,6 @@ describe('suggesting supplier matches, codes', () => {
   });
 });
 
-/* PR B: every customer and supplier posts to its own control (spec 2.4). */
 describe('the control a party posts to', () => {
   test('a debtor posts to its own control', async () => {
     const { debtorControl } = await import('./parties');
@@ -134,7 +128,6 @@ describe('the control a party posts to', () => {
   });
 
   test('an unknown or empty debtor code has no control, and its posting is refused — never guessed onto the AR rule', async () => {
-    /* chew, 29 Oct 2026: 不知道就别乱记账，等 finance 处理. */
     const { debtorControl, resolveDebtorRoles } = await import('./parties');
     const sb = fakeSb({ debtors: [], acc_account_roles: [] });
     expect(await debtorControl(sb, CO, '301-M999')).toEqual({ ok: true, control: null });
@@ -169,13 +162,12 @@ describe('the control a party posts to', () => {
   });
 });
 
-/* PR B: a new customer gets a debtor, coded like AutoCount (SOP 2.1). */
 describe('debtor codes', () => {
   test('the letter: MR / MS and their kin are M, anyone else their first letter, a digit 0', async () => {
     const { debtorLetter } = await import('./parties');
     expect(debtorLetter('MS LEE')).toBe('M');
     expect(debtorLetter('MR. / MS. LEE SOH TENG')).toBe('M');
-    expect(debtorLetter('Dr. Kris See')).toBe('D'); // as AutoCount coded him (301-D001): only the MR / MS family is M
+    expect(debtorLetter('Dr. Kris See')).toBe('D');
     expect(debtorLetter('HOOKKA MANUFACTURING')).toBe('H');
     expect(debtorLetter('  the 2990 home')).toBe('T');
     expect(debtorLetter('2RIO SDN BHD')).toBe('0');
@@ -264,10 +256,8 @@ describe('opening a debtor for a new order', () => {
 });
 
 describe('opening a debtor inside a renovation transaction', () => {
-  /* The SQL the function sends, answered from memory: enough to pin its order of questions and its retry. */
   const fakeDb = (debtors: Array<{ code: string; name: string; phone: string | null; customer_id: string | null; control_account?: string }>, map: Record<string, string>) => {
     const sent: string[] = [];
-    /* A debtor's control: its own, else the one its code sits under. */
     const ctl = (d: { code: string; control_account?: string }) => d.control_account ?? `${d.code.slice(0, 3)}-0000`;
     return {
       sent, debtors,
@@ -306,7 +296,6 @@ describe('opening a debtor inside a renovation transaction', () => {
     const q = db.q.bind(db);
     let first = true;
     db.q = async <T,>(text: string, params?: readonly unknown[]) => {
-      // Another transaction takes 301-M001 between this one's look and its insert.
       if (first && /insert into scm.debtors/.test(text)) { first = false; db.debtors.push({ code: '301-M001', name: 'MR TAN', phone: null, customer_id: 'c-8' }); }
       return q<T>(text, params);
     };
@@ -327,14 +316,11 @@ describe('opening a debtor inside a renovation transaction', () => {
   });
 
   test('a per-project debtor is never reused', async () => {
-    /* One customer account per project (spec 2.5; chew 30 Oct 2026): MS LEE's second project is a new debtor, named with
-       its unit as AutoCount names them. */
     const { ensureDebtorSql } = await import('./parties');
     const db = fakeDb([{ code: '301-M001', name: 'MS LEE', phone: '012', customer_id: 'c-9', control_account: '301-0000' }], { RENOVATION: '301-0000' });
     const input = { name: 'MS LEE', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' as const, perProject: true, unitLabel: 'SKYLINE D-25-13' };
     expect(await ensureDebtorSql(db, CO, input)).toBe('301-M002');
     expect(db.debtors.find((d) => d.code === '301-M002')).toMatchObject({ name: 'MS LEE (SKYLINE D-25-13)', customer_id: 'c-9', control_account: '301-0000' });
-    /* Never looked up by customer or by name: a third project opens a third account. */
     expect(await ensureDebtorSql(db, CO, { ...input, unitLabel: 'TROFI A-3-1' })).toBe('301-M003');
     expect(db.debtors.find((d) => d.code === '301-M003')?.name).toBe('MS LEE (TROFI A-3-1)');
   });
@@ -356,7 +342,6 @@ describe('opening a debtor inside a renovation transaction', () => {
 });
 
 describe('the kind of a renovation contract, for its customer control', () => {
-  /* The two questions it asks — the project's own kind, the brand's — answered from memory. */
   const db = (projectKind: string | null, brandKind: string | null) => ({
     async q<T>(text: string): Promise<T[]> {
       if (/from public\.projects/.test(text)) return [{ finance_kind: projectKind }] as T[];

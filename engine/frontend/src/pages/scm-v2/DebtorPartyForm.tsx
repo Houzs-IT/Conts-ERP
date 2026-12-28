@@ -1,11 +1,3 @@
-// ----------------------------------------------------------------------------
-// DebtorPartyForm — the one form behind New and Edit of an Other Debtor's own
-// data (owner 2026-09-21: other debtor 做，他要填的资料就和 supplier 的一样):
-// identity, contact and the structured address, in the supplier master's
-// order, so the INVOICE a debtor bill prints can carry an address in BILL TO.
-// A blank box on Edit clears the field. Only the name is required.
-// ----------------------------------------------------------------------------
-
 import { useState } from 'react';
 import { Button } from '@2990s/design-system';
 import { DEBTOR_PARTY_GROUPS, type DebtorPartyValues } from '../../vendor/scm/lib/debtor-party';

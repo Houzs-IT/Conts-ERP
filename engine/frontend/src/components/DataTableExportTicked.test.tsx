@@ -10,9 +10,6 @@ vi.mock("../lib/csv", async (importOriginal) => {
   return { ...actual, downloadCSV: vi.fn() };
 });
 
-/* Owner 2026-09-27: with rows ticked, Export writes only the ticked rows, the
-   same rows the footer total and Ctrl+C use. */
-
 type Row = { id: string; party: string };
 const rows: Row[] = [
   { id: "a", party: "Alpha" },

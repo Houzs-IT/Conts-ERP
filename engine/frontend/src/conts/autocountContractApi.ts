@@ -1,6 +1,3 @@
-// Conts only (not part of Houzs's code): talking to /accounting/renovation-opening/autocount-contract (backend
-// acc/reno-autocount-contract.ts): a renovation contract AutoCount booked before go-live and entered again after it,
-// handed back to AutoCount's figures. A dry run first; then the same request applies.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 
@@ -28,7 +25,6 @@ export const useAutocountContractCheck = () => useMutation({
     authedFetch<{ ok: true; preview: AutocountContractPreview }>(PATH, { method: "POST", body: JSON.stringify({ ...input, dryRun: true }) }),
 });
 
-/** Apply reverses the contract's journals and merges the customer: the contract screens read again. */
 export const useAutocountContractApply = () => {
   const qc = useQueryClient();
   return useMutation({

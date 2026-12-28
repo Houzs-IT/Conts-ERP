@@ -1,9 +1,3 @@
-/* A line's photos in one small strip for the PO and Client PO tabs (owner, 24 Oct 2026): up to three thumbnails, then
-   "+N", which opens every photo of the line. A thumbnail opens the full-size viewer. Three sources, in this order: the
-   photos uploaded on the sales order line, the photos uploaded on its PO line, and the SKU's catalog photos.
-   The order and PO line photos need the staff login, so they keep SoLinePhotoStrip (its MediaLightbox); the catalog
-   photos are plain links (PlainPhotoStrip). */
-
 import { useState, type ReactElement } from "react";
 import { SoLinePhotoStrip } from "../../components/scm-v2/SoLinePhotoStrip";
 import { resolveApiAssetUrl } from "../../components/scm-v2/PhotoGallery";
@@ -23,7 +17,6 @@ export function photoCount(s: LinePhotoSet): number {
   return (s.so?.keys.length ?? 0) + s.po.reduce((n, p) => n + p.keys.length, 0) + s.sku.length;
 }
 
-/** How many of each source the strip shows when it may show `max` in all: order line first, then PO, then SKU. */
 export function photoSlots(s: LinePhotoSet, max: number): { so: number; po: number[]; sku: number } {
   let left = max;
   const take = (n: number): number => { const t = Math.min(n, left); left -= t; return t; };

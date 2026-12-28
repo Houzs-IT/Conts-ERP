@@ -3,8 +3,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter } from "react-router-dom";
 import type { RenoProjectRow } from "./renoProjectsQueries";
 
-// Renovation projects on the real table (owner, 21 Dec 2026): the money under three merged headers, Invoice, Cost and
-// Margin, one cell each, also for a person whose columns were saved before the headers existed. Made-up projects.
 const row = (n: number, more: Partial<RenoProjectRow>): RenoProjectRow => ({
   soDocNo: `SO-${n}`, projectId: n, projectName: `PROJECT ${n}`, projectCode: null, customerCode: `300-X00${n}`, customerName: `CUSTOMER ${n}`,
   salesperson: null, brand: "Brand A", kind: "RENOVATION", status: "RENO_IN_PROGRESS", stage: "CARPENTRY", handoverDate: null, delayed: false, handedOver: false,
@@ -16,9 +14,7 @@ const row = (n: number, more: Partial<RenoProjectRow>): RenoProjectRow => ({
 });
 const ROWS = [
   row(1, {}),
-  // Spent more than expected, and more than was invoiced.
   row(2, { expectedCostSen: 2_000_000, costSpentSen: 2_450_050, invoicedSen: 1_000_000, remainingCostSen: 0, overBudget: true, gpToDateBp: -14501 }),
-  // Money is spent on it and nothing is invoiced yet.
   row(3, { costSpentSen: 1_200_000, invoicedSen: 0, remainingCostSen: 5_800_000, gpToDateBp: null }),
 ];
 
@@ -64,7 +60,6 @@ beforeEach(() => {
 afterEach(cleanup);
 const page = () => render(<MemoryRouter><RenoProjects /></MemoryRouter>);
 
-/** Each merged header on screen with the names under it; "" = the columns outside them. */
 const headers = () => {
   const [top, names] = [...document.querySelectorAll<HTMLTableRowElement>("thead tr")];
   const labels = [...names.cells].map((c) => c.textContent);
@@ -78,8 +73,6 @@ const headers = () => {
 const order = () => [...document.querySelectorAll<HTMLElement>("tr[data-rowkey]")].map((r) => r.dataset.rowkey);
 const cell = (so: string, key: string) => document.querySelector<HTMLElement>(`tr[data-rowkey="${so}"] [data-col-key="${key}"]`)!;
 
-/* A layout saved before the merged headers: the order the page had then, amounts and facts in between, "Still to
-   spend" (since replaced by Cost left) still named in it. */
 const ORDER_THEN = ["customer", "project", "so", "salesperson", "brand", "kind", "status", "handover", "contractSen", "voSen", "revisedContractSen", "receivedSen",
   "outstandingSen", "collectedBp", "next", "gapsByInvoiceDays0", "gapsByInvoiceDays1", "gapsByInvoiceDays2", "gapsByPaymentDays0", "gapsByPaymentDays1", "gapsByPaymentDays2",
   "invoicedSen", "differenceSen", "advanceLeftSen", "earnedSen", "expectedCostSen", "costSpentSen", "limit", "completionBp", "orderedNotBilledSen", "remainingCostSen",
@@ -134,7 +127,6 @@ describe("Renovation projects, the merged headers", () => {
     expect(cell("SO-1", "costLeftSen").querySelector("span")!.style.color).toBe("");
     expect(cell("SO-2", "costLeftSen").textContent).toBe("(4,500.50)");
     expect(cell("SO-2", "costLeftSen").querySelector("span")!.style.color).toContain("--c-error");
-    // The margins in RM: contract less expected cost, invoiced less spent.
     expect([cell("SO-1", "expectedGpSen").textContent, cell("SO-1", "gpToDateSen").textContent]).toEqual(["30,000.00", "15,000.00"]);
     expect(cell("SO-2", "gpToDateSen").textContent).toBe("(14,500.50)");
   });
@@ -151,7 +143,6 @@ describe("Renovation projects, the merged headers", () => {
     expect(cell("SO-3", "gpToDateSen").querySelector("span")!.style.color).toBe("");
     expect(cell("SO-3", "gpToDateBp").textContent).toBe("—");
     expect(cell("SO-3", "expectedGpSen").textContent).toBe("30,000.00");
-    // It sorts as the percentage beside it does: below the losses.
     const lowestFirst = ["SO-3", "SO-2", "SO-1"];
     for (const key of ["gpToDateSen", "gpToDateBp"]) {
       fireEvent.click(document.querySelector(`thead [data-col-key="${key}"]`)!);

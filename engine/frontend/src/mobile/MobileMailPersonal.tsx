@@ -1,12 +1,9 @@
-// Phone side of DEV-03 R12 "What may I see"; the desktop twin is
-// VisibilityPanel in pages/MailCenter/mail-sidebar.tsx.
 import { useMailVisibility } from "../pages/MailCenter/mail-sidebar";
 import { LEVEL_LABEL, REACH_LABEL } from "../pages/MailCenter/mail-personal";
 import { useMailClaim } from "../pages/MailCenter/mail-claim";
 
 const field = { width: "100%", boxSizing: "border-box", padding: "8px 10px", borderRadius: 10, border: "1px solid #d9ddd5", fontSize: 13, background: "var(--hz-c-surface)" } as const;
 
-/** HC-0157 A, phone side of ClaimMyAddress in pages/MailCenter/mail-sidebar.tsx. */
 function MobileClaimAddress() {
   const claim = useMailClaim();
   const offer = claim.offer;

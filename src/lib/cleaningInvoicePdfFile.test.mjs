@@ -1,5 +1,3 @@
-// node --test src/lib/cleaningInvoicePdfFile.test.mjs. An outside cleaning invoice comes out as a real PDF file
-// (owner, 15 Dec 2026: the Outside billing screen's "Download invoice"). Synthetic invoice only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';

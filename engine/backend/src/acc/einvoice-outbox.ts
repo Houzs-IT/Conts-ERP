@@ -25,7 +25,6 @@ export type OutboxStatus = 'NOT_READY' | 'READY' | 'SUBMITTED' | 'VALID' | 'REJE
 export type DocKind = 'INVOICE' | 'CREDIT_NOTE';
 type Prepared = { status: OutboxStatus; missing: string[] } | null;
 
-/** Rows this module may still rewrite or cancel. */
 const OPEN: OutboxStatus[] = ['NOT_READY', 'READY'];
 
 const fail = (what: string, error: { message?: string }): never => { throw new Error(`e-invoice outbox: ${what}: ${error.message ?? 'failed'}`); };
@@ -58,7 +57,6 @@ const buyerOf = (debtor: Row | null, fallbackName: string | null, addr: Row): EI
   };
 };
 
-/** Write the row unless a connector already holds it; returns the row's status after. */
 async function save(
   sb: Db, companyId: number, kind: DocKind, doc: EInvoiceDoc, buyer: EInvoiceBuyer, debtorCode: string | null,
   ids: { sales_invoice_id?: string; credit_note_id?: string }, s: EInvoiceSettings,
@@ -67,7 +65,6 @@ async function save(
     .eq('company_id', companyId).eq('doc_kind', kind).eq('doc_number', doc.number).maybeSingle();
   if (error) fail('read', error);
   const existing = cur as { id: string; status: OutboxStatus } | null;
-  /* A connector's rows stay as they are; a CANCELLED row comes back when its document is posted again (reopened). */
   if (existing && !OPEN.includes(existing.status) && existing.status !== 'CANCELLED') return { status: existing.status, missing: [] };
   const built = buildEInvoice(doc, buyer, s);
   const missing = built.ok ? [] : built.missing;
@@ -80,7 +77,6 @@ async function save(
   return { status, missing };
 }
 
-/** A renovation invoice's row; null when the invoice is not a renovation contract's. */
 export async function prepareInvoice(sb: Db, companyId: number, salesInvoiceId: string, settings?: EInvoiceSettings): Promise<Prepared> {
   const { data, error } = await sb.from('sales_invoices')
     .select('id, invoice_number, so_doc_no, invoice_date, total_sen, debtor_code, debtor_name, address1, address2, city, postcode, state, customer_country, phone, email')
@@ -101,8 +97,6 @@ export async function prepareInvoice(sb: Db, companyId: number, salesInvoiceId: 
 
 const capped = (s: string): string => { const t = s.trim(); return t.length > MAX_DESCRIPTION ? `${t.slice(0, MAX_DESCRIPTION - 1)}…` : t; };
 
-/** A renovation credit note's row; null when its order is not a renovation contract. It references the contract's
-    live invoices dated on or before it (a contract credit is not tied to one invoice). */
 export async function prepareCreditNote(sb: Db, companyId: number, creditNoteId: string, settings?: EInvoiceSettings): Promise<Prepared> {
   const { data, error } = await sb.from('acc_credit_notes')
     .select('id, note_number, kind, party_code, party_name, so_doc_no, note_date, total_sen, reason')
@@ -127,14 +121,12 @@ export async function prepareCreditNote(sb: Db, companyId: number, creditNoteId:
   const s = settings ?? await loadEInvoiceSettings(sb, companyId);
   const doc: EInvoiceDoc = {
     kind: 'CREDIT_NOTE', number: cn.note_number, date: noteDate,
-    /* The note's reason as it was raised: posting rewrites its lines with the ledger's own wording. */
     description: capped(String(cn.reason ?? ((lines ?? []) as Row[])[0]?.description ?? '')), amountSen: Number(cn.total_sen), references,
   };
   const debtor = await debtorOf(sb, companyId, cn.party_code ?? null);
   return save(sb, companyId, 'CREDIT_NOTE', doc, buyerOf(debtor, cn.party_name ?? null, (so as Row | null) ?? {}), cn.party_code ?? null, { credit_note_id: cn.id }, s);
 }
 
-/** The document is cancelled: its row leaves the queue (unless a connector already holds it). */
 export async function cancelOutbox(sb: Db, companyId: number, kind: DocKind, docNumber: string): Promise<void> {
   const { error } = await sb.from('acc_einvoice_outbox').update({ status: 'CANCELLED' })
     .eq('company_id', companyId).eq('doc_kind', kind).eq('doc_number', docNumber).in('status', OPEN);
@@ -156,7 +148,6 @@ async function reprepare(sb: Db, companyId: number, rows: Row[]): Promise<number
 
 const OPEN_COLS = 'id, doc_kind, sales_invoice_id, credit_note_id';
 
-/** A customer's details changed: prepare its open rows again. Returns how many were prepared. */
 export async function refreshForDebtor(sb: Db, companyId: number, debtorCode: string): Promise<number> {
   const { data, error } = await sb.from('acc_einvoice_outbox').select(OPEN_COLS)
     .eq('company_id', companyId).eq('debtor_code', debtorCode).in('status', OPEN);
@@ -164,16 +155,12 @@ export async function refreshForDebtor(sb: Db, companyId: number, debtorCode: st
   return reprepare(sb, companyId, (data ?? []) as Row[]);
 }
 
-/** The seller's details or the codes changed (or finance asked): prepare every open row again. */
 export async function refreshAll(sb: Db, companyId: number): Promise<number> {
   const { data, error } = await sb.from('acc_einvoice_outbox').select(OPEN_COLS).eq('company_id', companyId).in('status', OPEN);
   if (error) fail('read', error);
   return reprepare(sb, companyId, (data ?? []) as Row[]);
 }
 
-/** One request's worth of catching up after the settings changed: the open rows prepared before the settings were last
-    saved, oldest first, at most `limit` of them (each row is several reads and writes; a request has a ceiling). When
-    none is stale, the not-ready rows are tried once. `remaining` is what is still stale after this batch. */
 export async function refreshStale(sb: Db, companyId: number, limit: number): Promise<{ refreshed: number; remaining: number }> {
   const { data: set, error: sErr } = await sb.from('acc_company_settings').select('updated_at').eq('company_id', companyId).maybeSingle();
   if (sErr) fail('settings', sErr);
@@ -195,8 +182,6 @@ export async function refreshStale(sb: Db, companyId: number, limit: number): Pr
   return { refreshed: await reprepare(sb, companyId, batch), remaining: stale.length - batch.length };
 }
 
-/** What the billing screen says after a document posted: a warning only while e-invoice is on and the row lacks
-    something. Null otherwise. */
 export async function einvoiceWarning(sb: Db, companyId: number, kind: DocKind, docNumber: string): Promise<string | null> {
   const s = await loadEInvoiceSettings(sb, companyId);
   if (!s.active) return null;
@@ -209,7 +194,6 @@ export async function einvoiceWarning(sb: Db, companyId: number, kind: DocKind, 
   return `E-invoice not ready: ${row.missing.join(', ')}. The ${what} is saved; fill in the customer's details on the customer account.`;
 }
 
-/** Best-effort wrappers for the posting paths: logged, never thrown. */
 export async function prepareAfterPosting(sb: Db, companyId: number, kind: DocKind, id: string): Promise<void> {
   try {
     if (kind === 'INVOICE') await prepareInvoice(sb, companyId, id);

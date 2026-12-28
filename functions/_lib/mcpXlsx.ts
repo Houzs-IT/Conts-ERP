@@ -1,20 +1,8 @@
-/**
- * A minimal .xlsx writer for the AI Connector's export_excel (owner, 26 Nov 2026). No xlsx library is in the repo and
- * the heavy ones (SheetJS, ExcelJS) do not belong in a Worker, so this builds the few XML parts a workbook needs and
- * zips them by hand: one sheet, a bold frozen header row, column widths from the content, numbers as numbers, money
- * columns in RM with two decimals. Strings are inline (no shared-string table), which Excel, Numbers, LibreOffice and
- * Google Sheets all open.
- *
- * Entries are deflated with the platform's CompressionStream('deflate-raw') when it exists (Workers and Node 22 do),
- * else stored. Pure apart from that stream, so it is unit-tested (src/lib/mcpMore.test.mjs).
- */
-
 export type XlsxColumn = { header: string; money?: boolean };
 export type XlsxCell = string | number | null;
 
 const enc = new TextEncoder();
 
-/** Text safe inside XML: escaped, and without the control characters XML 1.0 forbids. */
 export function xmlText(s: string): string {
   return s
     // eslint-disable-next-line no-control-regex
@@ -22,14 +10,12 @@ export function xmlText(s: string): string {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-/** 0 -> A, 25 -> Z, 26 -> AA. */
 export function colName(i: number): string {
   let s = '';
   for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
   return s;
 }
 
-/** Width in characters: the longest of the header and the first 500 values, between 8 and 60. */
 export function columnWidths(cols: XlsxColumn[], rows: XlsxCell[][]): number[] {
   return cols.map((c, i) => {
     let w = c.header.length + 2;
@@ -42,7 +28,6 @@ export function columnWidths(cols: XlsxColumn[], rows: XlsxCell[][]): number[] {
   });
 }
 
-/** One cell. Text is an inline string, which Excel never evaluates, so a value starting with "=" stays text. */
 function cellXml(ref: string, v: XlsxCell, style: number): string {
   if (v === null || v === undefined || v === '') return '';
   if (typeof v === 'number' && Number.isFinite(v)) return `<c r="${ref}"${style ? ` s="${style}"` : ''}><v>${v}</v></c>`;
@@ -81,7 +66,6 @@ const STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
   + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
   + '</styleSheet>';
 
-/** Sheet names: at most 31 characters, none of []:*?/\ . */
 export const sheetName = (s: string) => (s.replace(/[[\]:*?/\\]/g, ' ').trim().slice(0, 31) || 'Sheet1');
 
 export function workbookParts(name: string, cols: XlsxColumn[], rows: XlsxCell[][]): [string, string][] {
@@ -104,8 +88,6 @@ export function workbookParts(name: string, cols: XlsxColumn[], rows: XlsxCell[]
     ['xl/worksheets/sheet1.xml', sheetXml(cols, rows)],
   ];
 }
-
-/* ---------- zip ---------- */
 
 let CRC_TABLE: Uint32Array | null = null;
 export function crc32(b: Uint8Array): number {
@@ -131,12 +113,10 @@ async function deflateRaw(data: Uint8Array): Promise<Uint8Array | null> {
   } catch { return null; }
 }
 
-/** A zip of the given files (deflated when the platform can, else stored). */
 export async function zip(files: [string, Uint8Array][], compress = true): Promise<Uint8Array> {
   const local: Uint8Array[] = [];
   const central: Uint8Array[] = [];
   let offset = 0;
-  // 1980-01-01 00:00, the zip epoch: the files carry no meaningful time.
   const time = 0, date = (0 << 9) | (1 << 5) | 1;
   for (const [name, data] of files) {
     const nameBytes = enc.encode(name);
@@ -169,7 +149,6 @@ export async function zip(files: [string, Uint8Array][], compress = true): Promi
   return out;
 }
 
-/** The .xlsx file. */
 export async function buildXlsx(name: string, cols: XlsxColumn[], rows: XlsxCell[][], compress = true): Promise<Uint8Array> {
   return zip(workbookParts(name, cols, rows).map(([n, x]) => [n, enc.encode(x)] as [string, Uint8Array]), compress);
 }

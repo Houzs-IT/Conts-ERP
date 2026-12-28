@@ -1,7 +1,6 @@
 import { DateField } from '../../components/inputs';
 import { cx } from '../../lib/design-tokens';
 
-/** Status chips with counts, in the owner's words: one is on at a time, "All" first. Wraps on a phone. */
 export function StatusChips<K extends string>({ label, value, onChange, options }: {
   label: string; value: K; onChange: (k: K) => void; options: { key: K; label: string; count?: number }[];
 }) {
@@ -22,7 +21,6 @@ export function StatusChips<K extends string>({ label, value, onChange, options 
   );
 }
 
-/** From and To days (YYYY-MM-DD, '' = open); Clear empties both. */
 export function DateRange({ from, to, onChange }: { from: string; to: string; onChange: (from: string, to: string) => void }) {
   return (
     <div className="flex items-center gap-2 max-sm:w-full min-w-0">

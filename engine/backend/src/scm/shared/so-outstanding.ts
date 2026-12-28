@@ -25,15 +25,10 @@
 // implementation of a money rule is how the two worlds disagree quietly.
 // ----------------------------------------------------------------------------
 
-/** The three reads the rule needs, in sen. */
 export interface SoPaidInputs {
-  /** `scm.mfg_sales_orders.total_revenue_sen`. */
   totalRevenueSen: number;
-  /** `scm.mfg_sales_orders.deposit_sen` — the LEGACY header deposit. */
   headerDepositSen: number;
-  /** SUM of `scm.mfg_sales_order_payments.amount_sen` for this document. */
   ledgerPaidSen: number;
-  /** Any of those payment rows carries `is_deposit`. */
   depositInLedger: boolean;
   /**
    * Receipts taken on this order's live invoices (soInvoiceReceiptsSen). Money
@@ -43,49 +38,14 @@ export interface SoPaidInputs {
   invoiceReceiptsSen: number;
 }
 
-/**
- * What the SCREEN needs on top of the paid rule: the SECOND total column.
- *
- * A separate interface rather than a field on `SoPaidInputs`. `soOutstandingSen`
- * clamps the total it is GIVEN and reads no column — the CALLER picks the total.
- * The SCREEN picks it via `soDisplayTotalSen` (this interface). The write-back's
- * reader (`readSoOutstandingSen`) answered off `total_revenue_sen` ALONE until
- * 2026-09-12 and now takes the same `local_total_sen` fallback (AutoCount went
- * push-only, so the book must learn a migrated order's balance from the ERP —
- * see that file's header). Keeping `localTotalSen` off `SoPaidInputs` keeps that
- * choice explicit at each call site rather than inherited.
- */
 export interface SoBalanceInputs extends SoPaidInputs {
-  /**
-   * `scm.mfg_sales_orders.local_total_sen` — the order total the ERP prints,
-   * and the ONLY total an AutoCount-imported order has (the cutover importer's
-   * header column list carries `local_total_sen` and not `total_revenue_sen`;
-   * `import-ac-outstanding-so.mjs`'s `HCOLS`).
-   */
   localTotalSen: number;
 }
 
-/**
- * The order total a HUMAN is shown, in sen.
- *
- * `total_revenue_sen` when `recomputeTotals` has run, `local_total_sen`
- * otherwise. Both are 0 only when the order has no total at all, and THAT is
- * the case the balance below refuses to answer.
- */
 export function soDisplayTotalSen(a: SoBalanceInputs): number {
   return a.totalRevenueSen > 0 ? a.totalRevenueSen : a.localTotalSen;
 }
 
-/**
- * Total minus paid, SIGNED — the one subtraction, shared with the Fair Report.
- *
- * `fairBalanceSen` (scm/lib/fair-report.ts) delegates here. Two names because
- * the two callers choose a different AMOUNT to subtract from — the report uses
- * the figure it prints in its own Amount column — but the arithmetic, and the
- * decision NOT to clamp it, is one rule in one place. A third hand-rolled
- * `total - paid` is what put a stale header column into the report's Balance
- * (docs/bugs/0496-*).
- */
 export function signedBalanceSen(
   totalSen: number | null | undefined,
   paidSen: number | null | undefined,
@@ -125,7 +85,6 @@ export function soPaidSen(a: SoPaidInputs): number {
   return soOrderPaidSen(a) + Math.max(0, a.invoiceReceiptsSen || 0);
 }
 
-/** One invoice of the order, as soInvoiceReceiptsSen needs it. */
 export interface SoInvoiceReceiptRow { status: string | null; total_sen: number | string | null; paid_sen: number | string | null }
 
 /**

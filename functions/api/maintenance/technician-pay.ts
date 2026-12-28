@@ -33,7 +33,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       LEFT JOIN (SELECT from_issue_id, COUNT(*)::int AS n FROM maintenance_issues WHERE from_issue_id IS NOT NULL GROUP BY from_issue_id) oc ON oc.from_issue_id = m.id
       WHERE m.ended_at IS NOT NULL AND ${finished} AND (m.technician_id IS NOT NULL OR m.helper_technician_id IS NOT NULL)
       ORDER BY m.ended_at`, month),
-    // Who handed a problem over is an account; the technician is the account's roster entry, the active one first.
     all<any>(env, `
       SELECT m.id, m.title, ${MYT_DATE('m.reported_at')} AS day, m.unit_id, p.id AS building_id,
              COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.name AS property_name, ht.id AS technician_id
@@ -51,7 +50,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const checkItem = kinds.find(k => k.code === CHECK_ITEM_CODE);
   const jobs: FinishedJob[] = jobRows.map(r => ({
     id: r.id, day: r.day, title: r.title, technicianId: r.technician_id, helperId: r.helper_technician_id,
-    // Every Pass key job is the Pass key kind (it keeps its own job type, never a kind).
     kindId: r.job_type === 'pass_key' ? passKey : r.task_type_id,
     unitId: r.unit_id, unitNumber: r.unit_number, propertyName: r.property_name, outsourced: Number(r.outsourced),
   }));

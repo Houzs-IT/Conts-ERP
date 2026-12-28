@@ -1,5 +1,3 @@
-/* The voucher list's Unit / Project column (chew, 4 Dec 2026): each voucher's units and projects, from its own lines and
- * from the lines of the AP invoices it pays, each once in line order; a failed read leaves the column empty. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb } from '../lib/fake-postgrest';
 import { pvIdsMatching, sortByComputed, voucherSources } from './payment-vouchers-listing';
@@ -67,7 +65,6 @@ describe('the units and projects each voucher is for', () => {
   });
 });
 
-/* Searching the voucher list by what it pays (finance, 7 Dec 2026): a claim or request number, a requester, a unit. */
 describe('search by what each voucher pays', () => {
   const searchWorld = () => {
     const w = world() as Record<string, Array<Record<string, unknown>>>;
@@ -90,7 +87,6 @@ describe('search by what each voucher pays', () => {
     expect(await find('ivy')).toEqual(['pv-1']);
     expect(await find('Fong')).toEqual(['pv-2']);
     expect(await find('Kim')).toEqual(['pv-3']);
-    /* Anson's request is behind the AP invoice pv-2 pays. */
     expect(await find('anson')).toEqual(['pv-2']);
   });
   test('a unit as the Unit / Project column names it, or a project', async () => {

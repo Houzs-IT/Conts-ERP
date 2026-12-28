@@ -21,11 +21,9 @@ import { confirmReceiptMoney } from './receipt-confirm-money';
 
 type Db = Parameters<typeof confirmReceiptMoney>[0];
 
-/** A DRAFT receipt still waiting for its money to be seen. */
 export type WaitingReceipt = {
   id: number;
   orNumber: string;
-  /** The order (SO) or invoice the money was recorded on. */
   docNo: string | null;
   customerName: string | null;
   amountSen: number;
@@ -33,10 +31,8 @@ export type WaitingReceipt = {
   method: string;
 };
 
-/** One waiting receipt a bank line could be, ranked. */
 export type ReceiptCandidate = WaitingReceipt & {
   daysApart: number;
-  /** The bank's words name the customer, or carry the order / invoice / receipt number. */
   named: boolean;
 };
 
@@ -44,10 +40,8 @@ const DAY_MS = 86_400_000;
 const daysBetween = (a: string, b: string): number =>
   Math.round(Math.abs(Date.parse(`${a.slice(0, 10)}T00:00:00Z`) - Date.parse(`${b.slice(0, 10)}T00:00:00Z`)) / DAY_MS);
 
-/** Letters and digits only, upper case: "SO-2612-031" and "so2612031" read the same. */
 const squash = (s: string): string => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-/** Does the bank's text name this receipt — its customer, or its document's number? */
 export function bankTextNames(bankText: string, r: Pick<WaitingReceipt, 'customerName' | 'docNo' | 'orNumber'>): boolean {
   if (namesAgree(bankText, r.customerName)) return true;
   const text = squash(bankText);
@@ -72,7 +66,6 @@ export function receiptCandidatesFor(
     .sort((a, b) => Number(b.named) - Number(a.named) || a.daysApart - b.daysApart || a.id - b.id);
 }
 
-/** The receipt a line OBVIOUSLY is — the only one of its amount in the week, and the bank names it — or null. */
 export function obviousReceiptFor(
   movement: { bookedOn: string; amountSen: number; text: string },
   receipts: WaitingReceipt[],
@@ -82,8 +75,6 @@ export function obviousReceiptFor(
   return fits.length === 1 && fits[0]!.named ? fits[0]! : null;
 }
 
-/** Every DRAFT receipt of cash or transfer money the company is waiting to see, recorded between `from` and `to`
-    (a week either side of the lines asked about is the caller's to add). Card money is merchant reconciliation's. */
 export async function loadWaitingReceipts(
   sb: Db, companyId: number, from: string, to: string,
 ): Promise<{ ok: true; receipts: WaitingReceipt[] } | { ok: false; reason: string }> {
@@ -111,7 +102,6 @@ export async function loadWaitingReceipts(
   return { ok: true, receipts: out };
 }
 
-/** A week before the first day and after the last: the window loadWaitingReceipts is asked for. */
 export function receiptWindow(days: string[]): { from: string; to: string } | null {
   const sorted = days.filter(Boolean).map((d) => d.slice(0, 10)).sort();
   if (sorted.length === 0) return null;

@@ -1,5 +1,3 @@
-/* The Files card puts the files in print order (finance, 7 Dec 2026): up and down arrows, saved at once; none on a
- * locked document or without a reorder action. */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 

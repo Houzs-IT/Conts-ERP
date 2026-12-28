@@ -1,17 +1,3 @@
-// ----------------------------------------------------------------------------
-// acc/receipt-draft-entry — the draft journal entry of money waiting for the bank.
-//
-// Finance, 21 Dec 2026: "for official receipts, can we draft the journal entries when record money in first, then when
-// we do bank reconciliation, the system auto confirm the payment if 100% matched, or to choose if not 100% matched,
-// just like Houzs Century ERP". A cash or transfer payment recorded is a DRAFT receipt until finance confirms the money
-// (acc/receipt-confirm). Now it also carries the entry it will post, as a DRAFT on the default bank (acc/payments
-// DRAFT_SOURCE): seen in Journal entries, booked nowhere. Bank reconciliation confirms the receipt
-// (acc/bank-receipt-match), the draft goes (acc/receipts discardDraftEntry) and the real entry posts on the bank the
-// money landed in. Card money is never drafted: merchant reconciliation confirms it.
-//
-// Best-effort throughout: recording money never fails over its draft; the receipts backfill makes any that are missing.
-// ----------------------------------------------------------------------------
-
 import { DRAFT_SOURCE, draftsWhileWaiting, postSiPayment, postSoPayment, type PostPaymentResult, type SiPaymentRow, type SoPaymentRow } from './payments';
 import { discardDraftEntry } from './receipts';
 
@@ -46,15 +32,11 @@ export async function draftEntryForPayment(sb: Db, source: 'SOPAY' | 'SIPAY', pa
   return postSoPayment(sb, data as SoPaymentRow, { draft: true });
 }
 
-/** The draft entry for a payment just recorded, or (`again`) just edited, so it says what the payment now says.
-    Never throws and never fails the write that called it. */
 export async function draftEntryBestEffort(
   sb: Db, source: 'SOPAY' | 'SIPAY', paymentId: string, companyId: number | null, opts: { again?: boolean } = {},
 ): Promise<void> {
   if (!paymentId || companyId == null) return;
   try {
-    /* An edit rewrites the draft in place (acc/engine rewriteDraftJournal); one that leaves nothing to draft — card
-       money now, or a receipt already confirmed — drops it. */
     const r = await draftEntryForPayment(sb, source, paymentId, companyId);
     if (opts.again && r.ok && r.status !== 'drafted') await discardDraftEntry(sb, source, paymentId);
     if (!r.ok) log(`${source} ${paymentId}: draft entry not made:`, r.status, r.reason);
@@ -63,15 +45,11 @@ export async function draftEntryBestEffort(
   }
 }
 
-/** A receipt waiting for the bank with no draft entry yet, as a person reads it (finance, 22 Dec 2026: the card named
-    only the payment's record id). */
 export type MissingDraft = {
   source: 'SOPAY' | 'SIPAY'; paymentId: string;
   orNumber: string | null; docNo: string | null; customerName: string | null; amountSen: number; paidAt: string | null;
 };
 
-/** The cash and transfer receipts still waiting for the bank that carry no draft entry yet: the ones recorded before
-    drafts existed, and any whose draft a hiccup missed. Oldest first. */
 export async function receiptsWithoutDraftEntry(
   sb: Db, companyId: number,
 ): Promise<{ ok: true; missing: MissingDraft[] } | { ok: false; reason: string }> {

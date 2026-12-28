@@ -1,15 +1,3 @@
-// Writes functions/_lib/mcpDeleteScanData.ts: every write route under functions/api whose handler, or a helper
-// it calls (the same file and relative imports, 3 levels deep), deletes rows: a DELETE FROM, or a soft delete (an
-// UPDATE that sets deleted_at / is_deleted / archived / archived_at / trashed / is_hidden). The AI Connector never
-// deletes anything (owner rule, 15 Dec 2026): functions/_lib/mcpCatalog.ts makes every route listed here never,
-// unless functions/_lib/mcpWriteOverrides.ts names the tables it may clear, with the reason (the record's own child
-// lines inside a whole-record edit, or an internal recompute). An HTTP DELETE, or a route whose address says delete,
-// remove, destroy, purge, trash, hide or archive, is never by the rule itself and is not listed here.
-//
-//   node scripts/gen-mcp-delete-scan.mjs           rewrite the file
-//   node scripts/gen-mcp-delete-scan.mjs --check   exit 1 when the file is stale (npm run check, CI)
-//
-// Same approach as Houzs-IT/hookka-erp-testing scripts/gen-mcp-write-catalog.mjs (deletesIn).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,24 +7,16 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FUNCTIONS = path.join(ROOT, 'functions');
 const OUT = path.join(FUNCTIONS, '_lib', 'mcpDeleteScanData.ts');
 
-/** A declaration that starts a named function: `function x`, `const x = (...) =>`, `const x: T = async (...) =>`. */
 const DECL = /^(?:export\s+)?(?:async\s+)?function\s+(\w+)|^(?:export\s+)?const\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*(?::[^=\n]+)?=>/gm;
-/** Where a top-level statement starts (the end of the one before it). */
 const TOP = /^(?:export |function |async |const |let |var |type |interface |class |enum )/gm;
 
-/** Comments are not code: a DELETE FROM in a comment deletes nothing. */
 export const stripComments = t => t.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:"'`\\])\/\/.*$/gm, '$1');
 const DEL_SQL = /\bDELETE\s+FROM\s+["`]?(\w+)/gi;
-/** DELETE FROM ${table}: the table is chosen at run time, so it counts as "(dynamic)". */
 const DEL_DYN = /\bDELETE\s+FROM\s+["`]?\$\{/i;
-/** A soft delete: an UPDATE ... SET that marks the row deleted, archived, trashed or hidden. */
 const SOFT_DEL = /\bSET\b[^;`]{0,300}?\b(deleted_?at|is_?deleted|archived|archived_?at|is_?archived|trashed|trashed_?at|is_?hidden|hidden_?at)\s*=/i;
-/** A status set to a removing word, in SQL (status = 'archived') or a JS object ({ status: 'deleted' }). */
 const SOFT_STATUS = /\b(?:status|state)["`]?\s*[=:]\s*['"`](archived|deleted|trashed|hidden|removed|purged)['"`]/i;
-/** A stored file or key removed from R2 or KV: env.MEDIA.delete(...), env.X?.delete(...), bucket.delete(...). */
 const STORE_DEL = /\benv\.[A-Z][A-Z0-9_]*\??\.delete\s*\(|\b\w*(?:bucket|Bucket|BUCKET|kv|KV|r2|R2)\w*\??\.delete\s*\(/;
 const INS_SQL = /\b(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO)\s+["`]?(\w+)/gi;
-/** Pure caches that mirror other data, not records anyone keeps: clearing them is never a delete. */
 const DERIVED_TABLE = /(_snapshot|_cache|_presence|_replying|_mirror_log)$/;
 
 const fnCache = new Map();
@@ -65,7 +45,6 @@ function functionsOf(file) {
   return out;
 }
 
-/** The text of one exported handler (export const onRequestX / export async function onRequestX). */
 function handlerText(file, name) {
   const { src } = functionsOf(file);
   const m = new RegExp(`^export\\s+(?:const|async\\s+function|function)\\s+${name}\\b`, 'm').exec(src);
@@ -75,8 +54,6 @@ function handlerText(file, name) {
   return src.slice(m.index, end);
 }
 
-/** Tables the handler (and what it calls) deletes from and inserts into; soft = it soft-deletes; via = the helpers
- *  where a delete was found. */
 export function deletesIn(text, file) {
   const del = new Set();
   const ins = new Set();
@@ -112,7 +89,6 @@ export function deletesIn(text, file) {
   return { tables: [...del].sort(), inserts: [...ins].filter(x => del.has(x)).sort(), soft, via: [...via].sort() };
 }
 
-/** Every write route (not an HTTP DELETE: that is never by the rule) whose handler deletes rows. */
 export function scan() {
   const out = {};
   for (const w of build().writes) {

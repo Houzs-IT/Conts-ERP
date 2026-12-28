@@ -15,9 +15,7 @@ import type { ContentBoundKey, ContentKeySnapshot } from './idempotency';
 export const FORM_DRAFT_PREFIX = 'conts:form-draft:';
 const BASELINE_DELAY_MS = 300;
 
-/** What is stored: the form's fields and the idempotency key of its last save, if any. */
 type Stored<T> = { f: T; k: ContentKeySnapshot | null };
-/* Read back from storage, so checked rather than trusted. */
 const isStored = <T>(v: unknown): v is Stored<T> => typeof v === 'object' && v !== null && 'f' in v;
 
 /** `u<user>:c<company>:<form>:<record id or "new">`, or null before the login is known (nothing is kept then). */
@@ -37,15 +35,10 @@ export function clearFormDraft(key: string): void {
 }
 
 export type FormDraft<T> = {
-  /** The earlier draft on offer (show the restore bar while this is set), or null. */
   offered: { v: T; ts: number } | null;
-  /** True when the record was saved again after the draft was written (edit forms only). */
   stale: boolean;
-  /** Restore: hands the stored fields to `apply` (and takes back the stored idempotency key), then stops offering. */
   restore: (apply: (value: T) => void) => void;
-  /** Discard: deletes the stored draft. */
   discard: () => void;
-  /** Call after a successful save. */
   clear: () => void;
 };
 
@@ -69,8 +62,6 @@ export function useFormDraft<T>(
   const sig = JSON.stringify(value);
   const latestSig = useRef(sig);
   latestSig.current = sig;
-  /* What the form held once ready, read a moment after `enabled` turns on so the form's own prefill effects
-     (source document, defaults) have landed first. */
   const [base, setBase] = useState<{ key: string; sig: string } | null>(null);
   useEffect(() => {
     if (!key) return;
@@ -89,14 +80,11 @@ export function useFormDraft<T>(
   }, [keys]);
   const keySig = keySnap ? `${keySnap.key}|${keySnap.sig}` : '';
 
-  /* Forms rebuild `value` on every render; held by its content so the 0.5 s save timer is not restarted by a
-     re-render that changed nothing. */
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const stored = useMemo<Stored<T>>(() => ({ f: value, k: keySnap }), [sig, keySig]);
   const d = useRenovationDraft<Stored<T>>(key, stored, dirty, opts.version ?? null, FORM_DRAFT_PREFIX);
   const { offered, answer } = d;
 
-  /* Typing instead of answering the bar drops the old draft: the bar goes, and from then on this typing is kept. */
   useEffect(() => {
     if (offered && changedByUser) answer(false);
   }, [offered, changedByUser, answer]);

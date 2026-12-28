@@ -1,7 +1,3 @@
-/* A board row riding a lorry run shows that run's crew. A DP job (setup,
-   dismantle, supplier pickup, transfer) carries no delivery_order_crew of its
-   own, so before this its Driver / Helper / Lorry cells stayed blank even when
-   Last Mile had a crew on the run. The run is the one store of who drives it. */
 import { chunkIn } from './paginate-all';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the scm PostgREST client, untyped like every route helper

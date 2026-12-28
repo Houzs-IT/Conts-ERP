@@ -1,12 +1,3 @@
-/* A bank charge counts toward what a statement has been paid.
- *
- * Public Bank's 2026-06-06 report nets RM 3,348.18; the bank credited
- * RM 3,024.18 and kept RM 324.00 as a terminal fee (docs/bugs/0787). Once that
- * charge is booked against the day, the credit of RM 3,024.18 is the WHOLE of
- * what is still owed on the statement — so the receipt for it must read as
- * "fully received", not leave RM 324.00 outstanding for ever, and a second
- * credit must be refused the way it is on any settled statement.
- */
 import { describe, expect, it } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { loadBatchReceipts, postBatchReceipt, undoBatchReceipt } from './settlement';
@@ -47,20 +38,12 @@ describe('a statement with a bank charge booked against its payout', () => {
     expect(out.status).toBe('over_receipt');
   });
 
-  /* Without the charge the old arithmetic holds: the whole net is outstanding
-     and the bank's short credit leaves RM 324.00 owing — the state this change
-     exists to end, still reported honestly when no charge has been booked. */
   it('with no charge booked, the short credit leaves the difference outstanding', async () => {
     const out = await postBatchReceipt(world(0), 2, 6, { receivedOn: '2026-06-08', amountSen: 302_418 });
     expect(out).toMatchObject({ ok: true, outstandingSen: 32_400 });
   });
 });
 
-/* A charge KEPT OFF A CREDIT (owner 2026-09-30: 这个RM54 是charges 来的，和之前
- * 的public bank一样 → 做). GHL paid 2990 RM 3,128.40 on 2026-09-02 for its
- * 2026-08-29 report netting RM 3,182.40, and sends no advice — so the RM 54.00
- * rides the credit: booked with it, to the account Finance picks, dated the
- * report's settlement day, and taken back with it. */
 const GHL_CHART: Row[] = [
   { account_code: '310-0020', account_name: 'HLB', account_type: 'ASSET', parent_code: null, is_active: true, company_id: 2 },
   { account_code: '326-0030', account_name: 'GHL IN TRANSIT', account_type: 'ASSET', parent_code: null, is_active: true, company_id: 2 },
@@ -87,7 +70,6 @@ describe('a charge kept off a credit, with no advice to book it on', () => {
     const receipt = sb.tables.acc_settlement_receipts[0]!;
     expect(receipt).toMatchObject({ amount_sen: 312_840, charge_sen: 5_400, charge_account_code: '900-T003', charge_note: 'GHL terminal rental' });
     const charge = sb.tables.journal_entries.find((j) => j.source_doc_no === `SETTLECHARGE-R${receipt.id}`)!;
-    /* Dated the report's settlement day, as an advice day's charge is. */
     expect(charge).toMatchObject({ source_type: 'SETTLECHARGE', entry_date: '2026-08-29' });
     expect(receipt.charge_je_no).toBe(charge.je_no);
     const lines = sb.tables.journal_entry_lines.filter((l) => l.journal_entry_id === charge.id);

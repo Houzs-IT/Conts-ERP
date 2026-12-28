@@ -1,7 +1,3 @@
-/* Cancelling a Purchase Order (owner 2026-09-09:「PO cancelled 不需要审批，只需要
- * remark 原因取消」). The words are the decision: this DOES cancel it, no
- * approval is involved, and the reason is mandatory — so the prompt must not be
- * skippable and the reason must reach the server. */
 import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -45,7 +41,6 @@ describe('usePoCancelAction', () => {
     expect(p.validate('x'.repeat(MIN_PO_CANCEL_REASON - 1))).not.toBeNull();
     expect(p.validate('x'.repeat(MIN_PO_CANCEL_REASON))).toBeNull();
     expect(p.body).toContain('no approval is needed');
-    /* The floor is the server's (readReason, 5 chars) — one rule, one number. */
     expect(MIN_PO_CANCEL_REASON).toBe(5);
   });
 });

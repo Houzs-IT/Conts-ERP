@@ -1,36 +1,10 @@
-// Conts only (not part of Houzs's code): what a renovation contract signed before go-live was PAID in AutoCount
-// (chew, 23 Nov 2026). Finance seeds what AutoCount invoiced on it (acc/reno-opening: billed_before_golive_sen, or the
-// whole contract AutoCount booked at its cut-over, golive_contract_sen — the greater; chew 23 Nov 2026); the
-// customer's opening invoices (Ledger setup > "2. Invoices customers still owe", acc/opening importOpeningReceivables:
-// scm.sales_invoices with opening_balance, by debtor code) say what was still owed at go-live, and a minus on that
-// list is a customer credit paid ahead (scm.customer_credits, source OPENING). So:
-//
-//   paid before go-live = invoiced before go-live - what its customer still owed at go-live (owed net of paid ahead)
-//
-// never below 0 nor above what was invoiced. The customer is the contract's own (mfg_sales_orders.debtor_code, set by
-// the reno-opening import; one per project). When one customer code has several contracts AutoCount invoiced, its
-// opening outstanding is laid on the OLDEST contract first (so_date, then doc no), up to what each was invoiced, the
-// rest on the next: the newer contracts read as paid first. No posting changes: AutoCount's opening balances carry
-// the money already. Readers: scm/lib/renovation-billing (billingViews), acc/receipt-confirm (the bill-next offer).
-//
-// What was paid there beyond what AutoCount had billed pays the instalments billed here since, and what AutoCount had
-// billed and was not paid comes before them (goLiveMoneyOf: the sales invoice's Outstanding, scm/lib/si-order-deposit,
-// and the invoice a receipt names, acc/receipt-invoice). An opening credit the contracts count this way is spent:
-// openingCreditOnContracts keeps scm/lib/customer-credits from paying a new invoice with it a second time (chew, 21
-// Dec 2026).
-
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as everywhere in acc/ */
 type Db = any;
 
 export interface PreGoLiveContract {
   soDocNo: string; debtorCode: string; soDate: string | null; billedBeforeGoLiveSen: number;
-  /** The contract's sum now (its lines). Money the customer paid ahead in AutoCount, beyond every invoice it had,
-      counts on the contract up to the part AutoCount never invoiced (chew, 25 Nov 2026: MS LEE's RM 712). */
   contractSen?: number | null;
-  /** What AutoCount actually collected on the contract up to go-live, from its AR collection list (chew, 25 Nov 2026:
-      "开多少单我不理，先把collection做好先"). When given it is the answer, whatever was invoiced or still owed. */
   autocountReceivedSen?: number | null;
-  /** What AutoCount had taken to income of it (billedBeforeGoLiveOf). */
   incomeSen?: number;
 }
 
@@ -57,8 +31,6 @@ export function allocatePaidBeforeGoLive(contracts: readonly PreGoLiveContract[]
   for (const [code, list] of byDebtor) {
     const net = Math.trunc(Number(owedByDebtor.get(code) ?? 0) || 0);
     let owed = Math.max(0, net);
-    /* Paid ahead beyond every invoice (an opening credit larger than the opening invoices): it paid for the part of a
-       contract AutoCount had not invoiced yet (a VO after go-live, a later instalment), oldest contract first. */
     let ahead = Math.max(0, -net);
     const oldestFirst = [...list].sort((a, b) => String(a.soDate ?? '9999').localeCompare(String(b.soDate ?? '9999')) || a.soDocNo.localeCompare(b.soDocNo));
     for (const c of oldestFirst) {
@@ -70,8 +42,6 @@ export function allocatePaidBeforeGoLive(contracts: readonly PreGoLiveContract[]
       out.set(c.soDocNo, c.billedBeforeGoLiveSen - owes + extra);
     }
   }
-  /* AutoCount's own collection, where finance gave it, is the figure; the customer's owed above is laid as before so the
-     customer's other contracts read the same. */
   for (const c of contracts) {
     const got = c.autocountReceivedSen;
     if (got != null && Number.isFinite(Number(got))) out.set(c.soDocNo, Math.max(0, Math.trunc(Number(got))));
@@ -79,9 +49,6 @@ export function allocatePaidBeforeGoLive(contracts: readonly PreGoLiveContract[]
   return out;
 }
 
-/** A contract's paid before go-live as its own page holds it (scm/lib/renovation-billing, assembleView): worked out from
-    the customer's account it stops at the contract, or at what AutoCount had taken to income of it when a VO since made
-    the contract less than that. AutoCount's own collection counts whole. */
 const heldToContract = (c: PreGoLiveContract, paidSen: number): number =>
   c.autocountReceivedSen != null || c.contractSen == null ? paidSen : Math.min(paidSen, Math.max(c.contractSen, c.incomeSen ?? 0));
 
@@ -105,9 +72,7 @@ const read = async (q: any, what: string): Promise<any[]> => {
 };
 
 type CustomersAtGoLive = {
-  /** Every live contract of these customers AutoCount had. */
   contracts: PreGoLiveContract[];
-  /** Per customer code: owed on its opening invoices, and paid ahead (its opening credits). */
   owedOf: Map<string, number>;
   aheadOf: Map<string, number>;
 };
@@ -124,8 +89,6 @@ async function readAtGoLive(sb: Db, companyId: number | null, codes: readonly st
   const liveOrders = orders.filter((o) => String(o.status ?? '') !== 'CANCELLED');
   const rows = liveOrders.length === 0 ? [] : await read(sb.from('reno_so_contracts').select('so_doc_no, billed_before_golive_sen, golive_contract_sen, autocount_received_sen')
     .in('so_doc_no', liveOrders.map((o) => String(o.doc_no))), 'contracts');
-  /* What AutoCount invoiced: the seeded figure, or the whole contract AutoCount booked at its cut-over (golive_contract_sen,
-     acc/reno-opening; 16 Nov 2026 it booked every contract whole), whichever is more. */
   const billedOf = new Map(rows.map((c) => [String(c.so_doc_no), Math.max(Number(c.billed_before_golive_sen ?? 0), Number(c.golive_contract_sen ?? 0))]));
   const owedOf = new Map<string, number>();
   for (const i of sis) if (LIVE_INVOICE(i.status)) owedOf.set(String(i.debtor_code), (owedOf.get(String(i.debtor_code)) ?? 0) + Number(i.total_sen ?? 0));
@@ -141,12 +104,8 @@ async function readAtGoLive(sb: Db, companyId: number | null, codes: readonly st
   return { contracts, owedOf, aheadOf };
 }
 
-/** What a contract AutoCount had brings along. `aheadSen`: paid there less what AutoCount had billed (billedSen, which is
-    never billed again here). Above 0 it pays the instalments billed since, the oldest first. Below 0 the customer still
-    owed that much of AutoCount's part, and the money taken since pays it before them. */
 export type GoLiveMoney = { paidSen: number; billedSen: number; aheadSen: number };
 
-/** GoLiveMoney for `soDocNos`. A contract AutoCount never had carries nothing. Throws on a read that fails. */
 export async function goLiveMoneyOf(sb: Db, companyId: number, soDocNos: readonly string[]): Promise<Map<string, GoLiveMoney>> {
   const out = new Map<string, GoLiveMoney>();
   const docs = [...new Set(soDocNos)];
@@ -166,8 +125,6 @@ export async function goLiveMoneyOf(sb: Db, companyId: number, soDocNos: readonl
   return out;
 }
 
-/** allocatePaidBeforeGoLive for `soDocNos`: their customers, every contract AutoCount invoiced of those customers, and
-    the customers' opening invoices and opening credits. Throws on a read that fails. */
 export async function paidBeforeGoLiveOf(sb: Db, companyId: number, soDocNos: readonly string[]): Promise<Map<string, number>> {
   return new Map([...await goLiveMoneyOf(sb, companyId, soDocNos)].map(([doc, m]) => [doc, m.paidSen]));
 }

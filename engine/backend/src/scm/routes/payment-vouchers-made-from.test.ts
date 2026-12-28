@@ -1,7 +1,3 @@
-/* A voucher made from a payment request, a claim or a petty cash top-up keeps its lines, but finance chooses each line's
- * account (chew, 7 Dec 2026: "the account code is decided by finance, not by the submitter"). Pinned: an edit that only
- * changes accounts names those changes; one that changes an amount, a description, a unit, a project, a sub-department
- * or the number of lines is refused. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb } from '../lib/fake-postgrest';
 import { buildLines, madeFromAccountsOnly } from './payment-vouchers';

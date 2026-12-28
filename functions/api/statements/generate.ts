@@ -7,15 +7,6 @@ import { auditMany } from '../../_lib/history';
 import { notifyUsers } from '../../_lib/notify';
 import { syncLate, LATE_INCOME_LOCK } from '../../_lib/ownerLocks';
 
-/** POST /api/statements/generate { period: "2026-09", ownerIds?: string[] }
- *  One provisional statement per owner, built by the owner workbook's rules (functions/_lib/ownerStatement.ts):
- *  income split by night into the month, cleaning / bills / additional deductions / miscellaneous charges, the
- *  contract split (share, management fee, Package D minimum, fixed rent), then open owner adjustments (O2).
- *  Every line is kept and points at its booking, expense or adjustment; statement_units keeps each unit's figures.
- *  Only provisional statements are rebuilt: a finalised one is left exactly as it is. A period already sent is refused.
- *  With ownerIds (the owner page's "Generate owner report"), only those owners' statements are built or rebuilt, and
- *  only one of theirs already sent refuses it; every other owner's statement is left untouched.
- *  The whole month is read in four queries and written in a handful, so all owners take well under two seconds. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -27,21 +18,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (b?.ownerIds !== undefined && (!Array.isArray(b.ownerIds) || b.ownerIds.length > 500 || b.ownerIds.some(x => typeof x !== 'string'))) {
     return fail('VALIDATION', 'Owners must be a list of owner ids.', 422);
   }
-  // An empty list (the statements screen sends one) means every owner.
   const ownerIds = Array.isArray(b?.ownerIds) && b.ownerIds.length ? b.ownerIds as string[] : null;
 
   const start = `${period}-01`, endEx = monthEndExclusive(period);
   const end = new Date(Date.parse(`${endEx}T00:00:00Z`) - 864e5).toISOString().slice(0, 10);
 
-  // Months whose income or deductions are locked: a reservation or cost changed since reaches the owner as an owner
-  // adjustment on the next open month (owner statement close). Brought up to date first, so the statements built below carry it.
   await syncLate(env, ownerIds ? { ownerIds } : {});
 
-  // One transaction, one period at a time: a second click while the first was still writing failed half-way through
-  // (11 Oct 2026), and a finalise landing between the reads and the writes would have had its lines rebuilt.
   const built = await transaction(env, async tx => {
     await one(tx, 'SELECT 1 AS x FROM (SELECT pg_advisory_xact_lock(hashtext(?::text))) l', `statements:${period}`);
-    // No late-income update or unlock in between: they change the owner adjustments this reads and attaches.
     await one(tx, 'SELECT 1 AS x FROM (SELECT pg_advisory_xact_lock(hashtext(?::text))) k', LATE_INCOME_LOCK);
     const existing = await all<{ id: string; owner_id: string; state: string }>(tx, 'SELECT id, owner_id, state FROM owner_statements WHERE period_start = ? AND period_end = ? FOR UPDATE', start, end);
     if (existing.some(s => (!ownerIds || ownerIds.includes(s.owner_id)) && (s.state === 'sent' || s.state === 'paid'))) return { locked: true as const };
@@ -50,7 +35,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const q: Query = (sql, ...args) => all(tx, sql, ...args);
     const [settings, loaded] = await Promise.all([statementSettings(q), loadInputs(q, start, endEx, ownerIds ? { ownerIds } : {})]);
     const inputs = await withYearToDate(q, loaded, period, settings);
-    // A unit still waiting for its owner's name has nobody to send a statement to.
     const units = inputs.units.filter(u => u.owner_name.toLowerCase() !== PLACEHOLDER_OWNER.toLowerCase());
     const ids = new Map<string, string>();
     const idOf = (ownerId: string) => {
@@ -73,14 +57,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       let deficit = -list.reduce((n, m) => n + m.netPayout, 0);
       if (deficit <= 0) continue;
       const attached = new Set(list.flatMap(m => m.adjustmentIds));
-      // A lock's late-change difference (ownerLocks.ts, id adj-lock-) belongs to its month by the close rules: never moved.
       const debits = inputs.adjustments.filter(a => attached.has(a.id) && Number(a.amount) < 0 && !a.id.startsWith('adj-lock-'))
         .sort((a, b) => b.occurred_on.localeCompare(a.occurred_on) || b.id.localeCompare(a.id));
       for (const a of debits) {
         if (deficit <= 0) break;
         const owed = -Number(a.amount), cut = Math.min(deficit, owed), now = nowIso();
         if (cut >= owed) {
-          // The whole charge waits for next month.
           await run(tx, 'UPDATE owner_adjustments SET occurred_on = ?, statement_id = NULL, updated_at = ? WHERE id = ?', nextMonthDay, now, a.id);
         } else {
           await run(tx, 'UPDATE owner_adjustments SET amount = ?, updated_at = ? WHERE id = ?', Number(a.amount) + cut, now, a.id);
@@ -97,7 +79,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       }
     }
     if (split) {
-      // Read the owner charges again so the statements below carry the split.
       const again = await withYearToDate(q, await loadInputs(q, start, endEx, ownerIds ? { ownerIds } : {}), period, settings);
       months = computeMonth(period, { ...again, units: again.units.filter(u => u.owner_name.toLowerCase() !== PLACEHOLDER_OWNER.toLowerCase()) }, settings, 'open', idOf).filter(hasActivity);
     }
@@ -124,7 +105,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         }
         for (const a of m.adjustmentIds) attach.push({ id: a, statement_id: id });
         unitRows.push({
-          // A master lease has nothing to split (basis 'none'); it reaches a statement only through owner credits or charges.
           id: crypto.randomUUID(), statement_id: id, unit_id: m.unitId, basis: m.terms.basis === 'none' ? 'fixed_rent' : m.terms.basis, revenue_model: m.terms.model,
           terms_source: m.terms.source, nights: m.nights, days: m.days,
           gross_income: m.gross, deductions: m.deductions, net_income: m.net, owner_pct: m.ownerPct, operator_share: m.operatorShare, guarantee: m.guarantee,
@@ -148,7 +128,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         WHERE owner_statements.state = 'provisional'`, JSON.stringify(statements));
       await run(tx, 'DELETE FROM statement_lines WHERE statement_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))', sids);
       await run(tx, 'DELETE FROM statement_units WHERE statement_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))', sids);
-      // Rebuilding releases what these statements carried before; whatever is still due is attached again.
       await run(tx, "UPDATE owner_adjustments SET statement_id = NULL, updated_at = ? WHERE statement_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND state = 'open'", now, sids);
       if (attach.length) await run(tx, `UPDATE owner_adjustments a SET statement_id = x.statement_id, updated_at = ?
         FROM jsonb_to_recordset(?::text::jsonb) AS x(id text, statement_id text) WHERE a.id = x.id AND a.state = 'open'
@@ -188,7 +167,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { statements, existingOf, skipped, months } = built;
   const count = statements.length;
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'statement.generate', entityTable: 'owner_statements', entityId: period, after: { period, count, skipped } });
-  // Each statement's own History shows when it was (re)built and its figures at that point.
   await auditMany(env, statements.map(s => ({
     actorId: session.userId, actorLabel: session.fullName, action: 'statement.generate', entityTable: 'owner_statements', entityId: String(s.id),
     before: existingOf.has(String(s.owner_id)) ? { state: 'provisional' } : undefined,

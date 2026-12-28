@@ -18,8 +18,6 @@ interface Page {
 const PAGE = 50;
 const CHANNELS = [{ value: 'airbnb', label: 'Airbnb' }, { value: 'booking_com', label: 'Booking.com' }, { value: 'agoda', label: 'Agoda' }, { value: 'direct', label: 'Direct' }];
 
-/** All reviews and Bad reviews: newest first, every filter in the address. Pages of 50 load as the list is scrolled
- *  to its end (or with Show more), so nothing is cut off: the count above always says how many match. */
 export function ReviewFeed({ bad, canReply, fixed }: { bad: boolean; canReply: boolean; fixed?: Record<string, string> }) {
   const url = useUrlState();
   const f = {
@@ -52,7 +50,6 @@ export function ReviewFeed({ bad, canReply, fixed }: { bad: boolean; canReply: b
   useEffect(() => { live.current = key; void load(1); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const more = (rows?.length ?? 0) < (meta?.total ?? 0);
-  // Loads the next page when the end of the list comes into view.
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = end.current;

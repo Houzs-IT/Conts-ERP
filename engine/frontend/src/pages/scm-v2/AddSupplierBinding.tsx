@@ -4,14 +4,6 @@ import { Button } from '../../components/Button';
 import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { useSuppliers, useCreateBinding } from '../../vendor/scm/lib/suppliers-queries';
 
-/* B2 — add a supplier binding for this SKU without leaving the product drawer.
-   Reuses the same create-binding mutation the Supplier side uses (POST
-   /suppliers/:id/bindings, company-scoped, server-validated). Editing an EXISTING
-   binding still happens on the Supplier side (owner ruling); this only ADDS one.
-   On success the drawer's supplier list + cost anchor refresh. Own file so
-   Products.tsx stays under its size ceiling. */
-/* hasBindings === false: this SKU has no supplier yet, so the one being added
-   becomes its main supplier (its default PO party; the server does the same). */
 export const AddSupplierBinding = ({ productCode, productName, hasBindings }: { productCode: string; productName: string; hasBindings?: boolean }) => {
   const qc = useQueryClient();
   const suppliers = useSuppliers();
@@ -43,7 +35,6 @@ export const AddSupplierBinding = ({ productCode, productName, hasBindings }: { 
       {
         onSuccess: () => {
           void qc.invalidateQueries({ queryKey: ['mfg-product-suppliers'] });
-          // The SKU list shows the main supplier.
           void qc.invalidateQueries({ queryKey: ['mfg-products'] });
           reset();
           setOpen(false);

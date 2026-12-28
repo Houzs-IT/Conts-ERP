@@ -20,19 +20,15 @@ import { MERGE_SOURCE } from './debtor-merge';
 import { reverseJournal } from './engine';
 import { postSoPayment, type SoPaymentRow } from './payments';
 
-/* The PostgREST client, as the payments' own poster types it. */
 type Db = Parameters<typeof postSoPayment>[0];
 
 export interface RebookedPayment {
   paymentId: string;
   amountSen: number;
   status: 'kept' | 'moved' | 'booked' | 'waiting' | 'not_booked' | 'failed';
-  /** Its entry now. */
   jeNo: string | null;
-  /** The entry that named the wrong customer, and the one that reversed it. */
   reversedJeNo: string | null;
   contraJeNo: string | null;
-  /** Bank statement lines that followed it to its new entry. */
   bankLines: number;
   reason?: string;
 }
@@ -43,8 +39,6 @@ interface Entry { id: string; je_no: string; entry_date: string | null; source_d
 interface Leg { journal_entry_id: string; account_code: string; debit_sen: number | null; party_type: string | null; party_code: string | null }
 type Moved = Pick<RebookedPayment, 'status' | 'jeNo' | 'reversedJeNo' | 'contraJeNo' | 'reason'>;
 
-/** The bank statement lines matched to a payment's reversed entries, moved to its live one: the same money, bank and day.
-    The line first, its match after: a run stopped between the two finds the match again. */
 async function followBankMatch(sb: Db, companyId: number, from: readonly string[], to: string): Promise<{ ok: true; lines: number } | { ok: false; reason: string }> {
   if (from.length === 0) return { ok: true, lines: 0 };
   const { data, error } = await sb.from('acc_bank_statement_matches').select('id, bank_line_id').eq('company_id', companyId).in('je_no', [...from]);
@@ -66,7 +60,6 @@ async function followBankMatch(sb: Db, companyId: number, from: readonly string[
   return mErr ? { ok: false, reason: `its bank match could not be moved: ${mErr.message}` } : { ok: true, lines: lineIds.length };
 }
 
-/** Where a customer's balance went when finance merged it into another (acc/debtor-merge); null when it was not. */
 async function mergedInto(sb: Db, companyId: number, code: string): Promise<{ ok: true; into: string | null } | { ok: false; reason: string }> {
   const { data, error } = await sb.from('journal_entries').select('source_doc_no, reversed').eq('company_id', companyId).eq('source_type', MERGE_SOURCE).like('source_doc_no', `${code}>%`);
   if (error) return { ok: false, reason: `the merges of ${code} could not be read: ${error.message}` };
@@ -74,8 +67,6 @@ async function mergedInto(sb: Db, companyId: number, code: string): Promise<{ ok
   return { ok: true, into: live ? live.source_doc_no.slice(code.length + 1) : null };
 }
 
-/** A payment booked on another customer: reversed on its own day and booked again on the order's customer, when nothing
-    but the customer changes. */
 async function moveToCustomer(sb: Db, companyId: number, pay: SoPaymentRow, entry: Entry, money: Leg | undefined): Promise<Moved> {
   const stays = (reason: string): Moved => ({ status: 'failed', jeNo: entry.je_no, reversedJeNo: null, contraJeNo: null, reason });
   const day = String(entry.entry_date ?? '').slice(0, 10);
@@ -148,14 +139,12 @@ export async function bookPaymentsOnCustomer(sb: Db, p: { companyId: number; soD
     } else if (entry) {
       now = await moveToCustomer(sb, companyId, pay, entry, lines.find((l) => Number(l.debit_sen ?? 0) > 0));
     } else {
-      /* Never booked, or a move that stopped halfway: one that was booked once keeps being booked. */
       const booked = await postSoPayment(sb, pay, { wasPosted: mine.length > 0 });
       now = { status: 'failed', jeNo: null, reversedJeNo: null, contraJeNo: null };
       if (!booked.ok) now.reason = booked.reason ?? booked.status;
       else if (booked.status === 'posted' || booked.status === 'already_posted') now = { ...now, status: 'booked', jeNo: booked.jeNo };
       else now = { ...now, status: booked.status === 'waiting_confirmation' ? 'waiting' : 'not_booked', reason: booked.status };
     }
-    /* A bank line still naming an entry of this payment that no longer counts moves to the one that does. */
     const old = [...mine.filter((e) => e.reversed).map((e) => e.je_no), ...(now.reversedJeNo ? [now.reversedJeNo] : [])];
     const followed = now.jeNo !== null && now.status !== 'failed' ? await followBankMatch(sb, companyId, old, now.jeNo) : { ok: true as const, lines: 0 };
     const row: RebookedPayment = { paymentId: String(pay.id), amountSen: Number(pay.amount_sen), bankLines: followed.ok ? followed.lines : 0, ...now };

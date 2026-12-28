@@ -1,12 +1,6 @@
-// Staff comment sheet (OPERATION, Sheet3; owner clarifications 17 Oct 2026). Maintenance: job types, the owner-approval
-// rules and the visibility rule (a job held for the owner, or for its parts, is not in the technician's app), the amount
-// required to close, who may assign. Cleaning: auto-assign gone, photo still required, the guest counted out at the
-// checkout time, the price table and per-unit prices, external jobs, cleaner pay. Needs a local server (harness.mjs) on
-// demo data with migration 0126.
 import { call, check, done, cookieFor } from './harness.mjs';
 
 const BASE = process.env.API_BASE ?? 'http://localhost:8788';
-// A 1x1 PNG: proof of work for a clean.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 async function photo(taskId) {
   const form = new FormData();
@@ -15,7 +9,7 @@ async function photo(taskId) {
   return r.status;
 }
 
-const HAFIZ = 'Hafiz Rahman'; // the seeded technician
+const HAFIZ = 'Hafiz Rahman';
 const units = (await call('GET', '/api/units')).json.data;
 const unit = units[0];
 const tag = Date.now().toString().slice(-6);
@@ -24,9 +18,6 @@ const listed = async id => {
   return r.status === 200 && [...r.json.mine, ...r.json.open].some(j => j.id === id);
 };
 
-/* ---------------- maintenance ---------------- */
-
-// Approval rules: management sets them, the office reads them, nobody else changes them.
 let r = await call('GET', '/api/maintenance/approval-rules', undefined, 'operations_staff');
 check('rules: the office reads them, every category starts at Not needed', r.status === 200 && r.json.rules.aircon.mode === 'never' && r.json.mayEdit === false, r.text.slice(0, 200));
 r = await call('PUT', '/api/maintenance/approval-rules', { rules: { aircon: { mode: 'always' } } }, 'operations_staff');
@@ -38,7 +29,6 @@ check('rules: management saves them', r.status === 200 && r.json.rules.aircon.mo
 r = await call('GET', '/api/maintenance/approval-rules', undefined, 'technician');
 check('rules: a technician cannot read them (403)', r.status === 403, r.text);
 
-// A job the rules do not hold goes straight to the technician.
 const mytToday = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 r = await call('POST', '/api/maintenance/issues', { unitId: unit.id, title: `Pass key no day ${tag}`, category: 'other', jobType: 'pass_key' }, 'operations_staff');
 check('pass key: a job with no check-in day is refused (422)', r.status === 422 && !!r.json?.error?.fields?.dueOn, r.text);
@@ -61,7 +51,6 @@ r = await call('POST', '/api/maintenance/issues', { unitId: unit.id, title: `Pas
 const byHand = (await call('GET', '/api/maintenance/issues')).json.data.find(i => i.id === r.json.id);
 check('urgency: a Pass key job marked Urgent by hand stays Urgent far from check-in', byHand?.urgency === 'urgent' && byHand?.urgentByHand === true, JSON.stringify(byHand && { urgency: byHand.urgency, urgentByHand: byHand.urgentByHand }));
 
-// A Pass key job is finished with Pass key done: a photo, no repair steps, no amount, no expense.
 r = await call('POST', '/api/maintenance/issues', { unitId: unit.id, title: `Pass key done ${tag}`, category: 'other', jobType: 'pass_key', dueOn: mytToday, assigneeName: HAFIZ }, 'operations_staff');
 const doneKey = r.json.id;
 r = await call('POST', `/api/maintenance/issues/${doneKey}/start`, {}, 'technician');
@@ -91,7 +80,6 @@ const normalDel = r.json.id;
 r = await call('DELETE', `/api/maintenance/issues/${normalDel}`, undefined, 'operations_staff');
 check('job delete: the office deletes an open normal job with no cost', r.status === 200, r.text);
 
-// The rules hold an aircon job (always) until the owner approves AND its parts arrive.
 r = await call('POST', '/api/maintenance/issues', { unitId: unit.id, title: `Aircon ${tag}`, category: 'aircon', jobType: 'normal', needsParts: true, dueOn: '2030-01-05', assigneeName: HAFIZ }, 'operations_manager');
 check('rule always: the job waits for the owner', r.status === 201 && r.json.ownerApprovalRequired === true && r.json.state === 'waiting', r.text);
 const held = r.json.id;
@@ -117,7 +105,6 @@ r = await call('PATCH', `/api/maintenance/issues/${held}`, { partsArrived: false
 check('visibility: untick Parts arrived and it is hidden again', r.status === 200 && !(await listed(held)), r.text);
 await call('PATCH', `/api/maintenance/issues/${held}`, { partsArrived: true }, 'operations_staff');
 
-// Major only, and an amount rule that trips when the quote comes in.
 r = await call('POST', '/api/maintenance/issues', { unitId: unit.id, title: `Leak minor ${tag}`, category: 'plumbing', severity: 'minor' });
 check('rule major only: a minor job is not held', r.status === 201 && r.json.ownerApprovalRequired === false, r.text);
 const minor = r.json.id;
@@ -130,7 +117,6 @@ check('rule over RM 500: a RM 600 quote holds it', r.status === 200 && r.json.st
 r = await call('POST', '/api/maintenance/issues', { unitId: unit.id, title: `Aircon company ${tag}`, category: 'aircon', chargeTo: 'the_conts' });
 check('rules hold only jobs the owner pays for', r.status === 201 && r.json.ownerApprovalRequired === false, r.text);
 
-// Job types and the field order: Urgent, Pass key, then Normal by due date.
 r = await call('POST', '/api/maintenance/issues', { unitId: unit.id, title: `Bad type ${tag}`, category: 'other', jobType: 'owner_confirm' });
 check('an unknown job type is refused (422)', r.status === 422, r.text);
 const n1 = (await call('POST', '/api/maintenance/issues', { unitId: unit.id, title: `Normal later ${tag}`, category: 'other', jobType: 'normal', dueOn: '2030-02-01', assigneeName: HAFIZ })).json.id;
@@ -143,7 +129,6 @@ const at = id => mine.indexOf(id);
 check('field order: Urgent before Pass key before Normal', at(u1) >= 0 && at(u1) < at(passKey) && at(passKey) < at(n2), `${at(u1)} ${at(passKey)} ${at(n2)}`);
 check('field order: Normal jobs by due date', at(n2) < at(n1), `${at(n2)} ${at(n1)}`);
 
-// Who assigns: supervisors and CS do; the technician does not.
 r = await call('PATCH', `/api/maintenance/issues/${n1}`, { assigneeName: HAFIZ }, 'operations_staff');
 check('CS can assign a job to the maintenance technician', r.status === 200, r.text);
 r = await call('PATCH', `/api/maintenance/issues/${n1}`, { assigneeName: 'Someone' }, 'technician');
@@ -151,21 +136,16 @@ check('a technician cannot assign (403)', r.status === 403, r.text);
 r = await call('GET', '/api/maintenance/technicians', undefined, 'operations_staff');
 check('the assign list puts the maintenance technicians first', r.status === 200 && r.json.data[0]?.role === 'technician', r.text.slice(0, 200));
 
-// The amount is required to close a job.
 r = await call('POST', `/api/maintenance/issues/${n2}/complete`, {});
 check('closing without an amount is refused (422)', r.status === 422 && !!r.json.error.fields?.finalAmount, r.text);
 r = await call('POST', `/api/maintenance/issues/${n2}/complete`, { finalAmount: 12000 });
 check('closing with an amount puts it on the unit costs', r.status === 200 && r.json.expensed === true, r.text);
 
-// Put the rules back so other checks see the default.
 await call('PUT', '/api/maintenance/approval-rules', { rules: { aircon: { mode: 'never' }, plumbing: { mode: 'never' }, electrical: { mode: 'never' } } });
-
-/* ---------------- cleaning ---------------- */
 
 r = await call('POST', '/api/housekeeping/auto-assign', {});
 check('auto-assign is switched off (gone)', r.status === 404 || r.status === 405, r.text.slice(0, 100));
 
-// Price table: management sets it; operations staff reads it.
 r = await call('PUT', '/api/housekeeping/prices', { rows: [{ kind: 'turnover', layout: 'studio', internalCost: 4000, externalCharge: 7000 }] }, 'operations_staff');
 check('prices: operations staff cannot change them (403)', r.status === 403, r.text);
 r = await call('GET', '/api/housekeeping/prices', undefined, 'operations_staff');
@@ -185,7 +165,6 @@ check("per unit: the unit's own figures win", r.status === 200 && up.externalCha
 r = await call('GET', '/api/housekeeping/pay', undefined, 'housekeeper');
 check('pay: a cleaner cannot read the pay list (403)', r.status === 403, r.text);
 
-// A reservation's clean: amount from the prices, guest counted out at the checkout time, photo still required.
 const day = '2025-03-02';
 let res = null;
 for (const u of units) {
@@ -209,7 +188,6 @@ for (const u of units) {
   r = await call('POST', '/api/reservations', { unitId: u.id, checkIn: malaysiaDay(-1), checkOut: malaysiaDay(1), checkOutTime: '23:59', guest: { fullName: `Leaver ${tag}` } });
   if (r.status === 201 || r.status === 200) { stayId = r.json.id; break; }
 }
-// Check-in is refused on the checkout day: check in first, then cut the stay to today.
 r = stayId ? await call('PATCH', `/api/reservations/${stayId}`, { state: 'checked_in' }) : r;
 if (r.status === 200) r = await call('PATCH', `/api/reservations/${stayId}/dates`, { checkIn: malaysiaDay(-1), checkOut: malaysiaDay(0), confirm: true });
 check('a checked-in stay leaving today', r.status === 200, r.text);
@@ -230,7 +208,6 @@ else check('a unit with no price shows Price not set (null)', row.amount === nul
 r = await call('POST', `/api/tasks/${row.id}/complete`, { photoIds: [] });
 check('photo required: a clean without a photo is refused (422)', r.status === 422 && r.json.error.code === 'PHOTO_REQUIRED', r.text);
 
-// External jobs.
 r = await call('POST', '/api/housekeeping/tasks', { external: { address: `12 Jalan ${tag}` }, date: day, kind: 'turnover' });
 check('external: an amount is required (422)', r.status === 422 && !!r.json.error.fields?.amount, r.text);
 r = await call('POST', '/api/housekeeping/tasks', { external: { address: '' }, amount: 5000, date: day });
@@ -250,7 +227,6 @@ check('external: its detail opens', r.status === 200 && r.json.external.address.
 r = await call('PATCH', `/api/housekeeping/tasks/${ext}`, { amount: null });
 check('external: the amount cannot be cleared (422)', r.status === 422, r.text);
 
-// Pay: a finished external job counts for its cleaners, split between the two; it never reaches a unit's costs.
 check('external: a photo is added', (await photo(ext)) === 201);
 r = await call('POST', `/api/tasks/${ext}/complete`, { photoIds: [] });
 check('external: completes without touching a unit (no cost on a unit)', r.status === 200 && r.json.cost === null, r.text);

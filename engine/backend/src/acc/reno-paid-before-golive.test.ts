@@ -1,11 +1,3 @@
-/* A renovation contract AutoCount had before go-live: how much of it counts as billed, and what was paid on it there.
-     • the income AutoCount had taken is the figure given, 0 included (booked whole, none of it taken yet);
-     • blank is a contract nobody gave a figure for: the whole contract AutoCount booked, so it is never billed again;
-     • with none of it billed, what the customer paid in AutoCount still counts;
-     • what was paid beyond what AutoCount had billed is left for the instalments billed here;
-     • worked out from the customer's account it stops at the contract, as the contract's own page counts it;
-     • the part of the customer's opening credit its contracts count is never more than the credit, nor more than they
-       count beyond what was paid on AutoCount's invoices. */
 import { describe, expect, it } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { nextInstalmentOffer } from './receipt-confirm';
@@ -15,8 +7,6 @@ const CO = 1;
 const SO = 'TC-SO-2608-900';
 const RM = (n: number): number => Math.round(n * 100);
 
-/** A contract of RM 20,000 on 30/30/35/5 that AutoCount booked whole. Its customer still owed RM 15,000 at go-live and has
-    paid `since` here, confirmed. */
 function world(billedBeforeSen: number | null, since: number) {
   const contract: Row = { so_doc_no: SO, company_id: CO, golive_contract_sen: RM(20_000), billed_before_golive_sen: billedBeforeSen, autocount_received_sen: null };
   return fakeSb({

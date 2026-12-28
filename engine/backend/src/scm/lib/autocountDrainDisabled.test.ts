@@ -1,6 +1,3 @@
-// Owner decision C7 (Conts, 11 Oct 2026): no AutoCount integration. With the
-// kill switch both Conts wrangler files set, the outbox drain sends nothing —
-// even with a host configured — and never opens the database.
 import { describe, expect, it } from 'vitest';
 import { drainAutoCountOutbox } from './autocount-outbox';
 

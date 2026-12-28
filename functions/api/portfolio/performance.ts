@@ -3,8 +3,6 @@ import { rentalOnly } from '../../_lib/unitPurpose';
 import { requireSession } from '../../_lib/auth';
 import { stayMonths, metrics, groupBy, toDate, monthEndExclusive } from '../../_lib/revenue';
 
-/** GET /api/portfolio/performance?period=2026-09 (a month) or ?period=2026-q3 (a quarter) — one row per listed
- *  unit. A month or quarter not yet over is counted to date (up to and including today); a finished one whole. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -20,9 +18,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   let dateFrom: string, dateToExclusive: string, days: number, period: string;
   if (quarter) {
     const y = Number(quarter[1]), q = Number(quarter[2]);
-    const startMonth = (q - 1) * 3 + 1; // 1, 4, 7 or 10
+    const startMonth = (q - 1) * 3 + 1;
     dateFrom = `${y}-${String(startMonth).padStart(2, '0')}-01`;
-    const quarterEndExclusive = new Date(Date.UTC(y, startMonth + 2, 1)).toISOString().slice(0, 10); // first day after the quarter
+    const quarterEndExclusive = new Date(Date.UTC(y, startMonth + 2, 1)).toISOString().slice(0, 10);
     ({ toExclusive: dateToExclusive, days } = toDate(dateFrom, quarterEndExclusive, today));
     period = `${y}-q${q}`;
   } else if (month) {
@@ -43,7 +41,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     JOIN owners o ON o.id = u.owner_id
     WHERE u.is_listed = 1${await rentalOnly(env)}
     ORDER BY p.name, u.unit_number`);
-  // functions/_lib/revenue.ts: gross value and nights split by night into the window (a period to date stops today).
   const byUnit = groupBy(await stayMonths(env, dateFrom, dateToExclusive, { listedOnly: true }), r => r.unit_id);
 
   const exception = (r: any) =>

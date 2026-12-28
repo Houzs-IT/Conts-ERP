@@ -1,6 +1,3 @@
-// The HostPlatform API pull's write rules (importReservations with source 'api'), on an in-memory Postgres (PGlite)
-// built from migrations-pg, with made-up bookings. Needs no HostPlatform access and no data files.
-// Run: node scripts/api-checks/hostplatform-api-pull.mjs
 import { readFileSync, readdirSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -55,7 +52,7 @@ const g = { number_of_pax: 3, first_name: 'New', last_name: 'Name', contact_no: 
 const row = (code, extra) => ({ code, status: 'Confirmed', source: 'airbnb', unit: 'C13-13A 2B1B', unit_id: 'i65p5u1', property: 'Agile The Conts', property_id: 'i65p5',
   guest_details: g, price_details: { currency: 'MYR', room: 100, platform_fee: 20 }, ...extra });
 const api = [
-  row('KEEP00001', { source: 'hostplatform', check_in_date: '2026-10-20', check_out_date: '2026-10-23' }), // checkout moved, guest count changed
+  row('KEEP00001', { source: 'hostplatform', check_in_date: '2026-10-20', check_out_date: '2026-10-23' }),
   row('CANC00001', { source_id: 'HMCANC', status: 'Cancelled by OTA', check_in_date: '2026-11-01', check_out_date: '2026-11-03' }),
   row('BACK00001', { source_id: 'HMBACK', check_in_date: '2026-11-05', check_out_date: '2026-11-06' }),
   row('NEW000001', { source_id: 'HMNEW1', check_in_date: '2026-11-10', check_out_date: '2026-11-12' }),
@@ -64,7 +61,6 @@ const api = [
   row('NOUNIT001', { unit: 'Z99-99 1B1B', check_in_date: '2026-11-10', check_out_date: '2026-11-11' }),
 ];
 const now = '2026-10-27T03:00:00.000Z';
-// Preview: the same import in a transaction that is rolled back (as functions/api/import/hostplatform-api.ts does).
 const snapshotRows = async () => JSON.stringify(await db.all(`SELECT * FROM reservations ORDER BY id`)) + JSON.stringify(await db.all(`SELECT * FROM guests ORDER BY id`));
 const before = await snapshotRows();
 let previewed = null;
@@ -97,7 +93,6 @@ const second = await M.importReservations(db, M.mapApiReservations(api, '2026-10
 check('repeat pull: nothing added, nothing rewritten', [second.created, second.updated, second.effects.checkoutMoved.length, second.effects.cancelled.length], [0, 0, 0, 0]);
 check('repeat pull: no new reservations', (await db.all(`SELECT count(*)::int AS n FROM reservations`))[0].n, 6);
 
-// Reservations HostPlatform no longer sends are listed, never touched: a live one, not a block, a cancelled or a workbook row.
 await db.run(`insert into reservations (id, unit_id, channel, external_ref, state, check_in, check_out, guests_count, gross_booking_value, channel_fee, collected_revenue, currency, notes, created_at, updated_at) values
   ('hp-res-GONE00001', 'u1', 'owner_stay', 'GONE00001', 'confirmed', '2026-10-23', '2026-10-26', 1, 0, 0, 0, 'MYR', 'x', '${t}', '${t}'),
   ('hp-res-BLKOLD001', 'u1', 'maintenance_block', 'BLKOLD001', 'confirmed', '2026-10-01', '2026-10-02', 1, 0, 0, 0, 'MYR', 'x', '${t}', '${t}'),
@@ -110,8 +105,6 @@ check('not on HostPlatform: only the live reservation in the window is listed', 
 check('not on HostPlatform: nothing removed', (await db.all(`SELECT state FROM reservations WHERE id = 'hp-res-GONE00001'`))[0].state, 'confirmed');
 check('not on HostPlatform: other units not checked', (await M.notOnSource(db, ['u2'], '2026-08-01', '2028-04-27', sent)).length, 0);
 
-// A unit the owner's workbook wrote without HostPlatform's dash (A3105 for A31-05) still takes its bookings (owner
-// report, 2 Nov 2026: every A31-05 booking was left out). Two units that read alike are never guessed between.
 await db.run(`insert into units (id, property_id, owner_id, unit_number, base_rate, is_listed, created_at, updated_at) values
   ('u-loose', 'p-agile', 'o1', 'A3105', 0, 1, '${t}', '${t}'), ('u-twin1', 'p-agile', 'o1', 'B1203', 0, 1, '${t}', '${t}'), ('u-twin2', 'p-agile', 'o1', 'B12 03', 0, 1, '${t}', '${t}')`);
 const loose = await M.importReservations(db, M.mapApiReservations([
@@ -121,8 +114,6 @@ const loose = await M.importReservations(db, M.mapApiReservations([
 check('loose unit code: A31-05 lands on A3105', (await get('hp-res-LOOSE0001'))?.unit_id, 'u-loose');
 check('loose unit code: two look-alike units are refused, not guessed', [await get('hp-res-TWIN00001'), loose.errors.length], [undefined, 1]);
 
-// A building renamed here keeps its listing-import id (hp-prop-<slug>); its bookings still land (Agile renamed to
-// AGILE BUKIT BINTANG refused every new C13-13A booking, 2 Nov 2026).
 await db.run(`insert into properties (id, name, address_line, city, state, created_at, updated_at) values ('hp-prop-renamed', 'RENAMED BUKIT BINTANG', 'x', 'Kuala Lumpur', 'WP', '${t}', '${t}');
   insert into units (id, property_id, owner_id, unit_number, base_rate, is_listed, created_at, updated_at) values ('u-ren', 'hp-prop-renamed', 'o1', 'R10-01', 0, 1, '${t}', '${t}')`);
 await M.importReservations(db, M.mapApiReservations([

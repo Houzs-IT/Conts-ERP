@@ -1,28 +1,3 @@
-// Conts only (not part of Houzs's code): the cleaning team bills an outside client for cleaning jobs and records what
-// the client pays (chew, 26 Nov 2026: "add cleaning job 选外面地址填的时候就可以开单了，然后 collection 他们记录，这些都会
-// 自动连接我这边记账"). Property OS keeps the jobs; it forwards here, on the person's behalf, through the claims router.
-//
-// The books follow AutoCount's way for these clients (its I-2609-044 / OR-004339): one customer for every outside
-// cleaning client, 300-C002 CLEANING CUSTOMER, the client's own name on each invoice; the income is the CLEANING item
-// group's sales account (570-0000 CLEANING SERVICES INCOME, migration 0393).
-//   • An invoice is a sales invoice issued at once: it posts Dr 300-C002 / Cr 570-0000 in Rental, the income in its
-//     Cleaning team (scm/lib/post-si-revenue). One invoice holds the jobs the office picks (chew, 27 Nov 2026: free to
-//     combine), one line per job, or one lump-sum line for them all (a package: the jobs carry RM 0 and the office types
-//     the total).
-//   • The invoice follows its jobs (chew, 27 Nov 2026: "开了单能改金额和删除"): a job added, re-priced or taken off
-//     rewrites its lines; the books are voided and posted again at the new total (resyncSiRevenue). It never goes
-//     below what the client has paid. With no job left it is cancelled and its entry reversed.
-//   • A payment is the invoice's payment with its draft receipt (scm/lib/si-payment-row); it posts nothing until finance
-//     confirms the money on Official receipts, which posts Dr the bank / Cr 300-C002, in Rental too, and makes the
-//     receipt formal (acc/receipt-confirm), exactly as a renovation payment.
-// Office staff only (Property OS lets in whoever may add cleaning jobs):
-//   POST /cleaning-invoices                  { key, customerName, phone?, address?, invoiceDate?, lump?, lines: [{ taskIds, day, description, amountSen }] }
-//                                            -> { invoice }; 201 new, 200 when this key's invoice exists
-//   POST /cleaning-invoices/:id/revise       { lump?, lines } the invoice's lines as they are now; no line cancels it
-//   GET  /cleaning-invoices?ids=a,b          -> { invoices } with their payments and receipts
-//   POST /cleaning-invoices/:id/payments     { paidAt, method: cash|transfer, amountSen, note?, slip? } -> { invoice }
-//   GET  /cleaning-invoices/:id/payments/:paymentId/slip   the slip
-
 import { companyDocPrefix, requireActiveCompanyId } from '../scm/lib/companyScope';
 import { SCM_SYSTEM_STAFF_ID } from '../scm/middleware/auth';
 import { insertWithDocNoRetry } from '../scm/lib/doc-no';
@@ -42,10 +17,8 @@ type Ctx = any;
 type Db = any;
 
 export const CLEANING_DEBTOR = '300-C002';
-/** sales_invoices.ref of an invoice made here: what tells a cleaning invoice from any other. */
 export const CLEANING_REF = 'CLEANING';
 const MAX_LINES = 200;
-/** item_code of a lump-sum line: one figure for several jobs. */
 export const LUMP_CODE = 'CLEANING-LUMP';
 const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const KEY = /^[A-Za-z0-9:_-]{8,80}$/;
@@ -59,7 +32,6 @@ const text = (v: unknown, max: number): string => String(v ?? '').trim().slice(0
 
 export type CleaningLine = { taskIds: string[]; day: string; description: string; amountSen: number };
 
-/** The lines as sent, or why they cannot be billed. A line names its job (taskId) or, a lump sum, its jobs (taskIds). */
 export function cleaningLines(raw: unknown, lump = false): { ok: true; lines: CleaningLine[] } | { ok: false; message: string } {
   if (!Array.isArray(raw) || raw.length === 0) return { ok: false, message: 'Pick the cleaning jobs to bill.' };
   if (raw.length > MAX_LINES) return { ok: false, message: `At most ${MAX_LINES} jobs on one invoice.` };
@@ -96,7 +68,6 @@ const taskIdsOf = (notes: string | null): string[] => {
   return [];
 };
 
-/** Finance's set-up a cleaning invoice needs: the customer 300-C002 and the CLEANING group's income account. */
 async function setUpRefusal(sb: Db, companyId: number): Promise<string | null> {
   const [d, g] = await Promise.all([
     sb.from('debtors').select('code, is_active').eq('company_id', companyId).eq('code', CLEANING_DEBTOR).maybeSingle(),
@@ -110,7 +81,6 @@ async function setUpRefusal(sb: Db, companyId: number): Promise<string | null> {
 
 type InvoiceRow = { id: string; invoice_number: string; invoice_date: string; debtor_name: string; phone: string | null; address1: string | null; total_sen: number; paid_sen: number; status: string; customer_so_no: string | null };
 
-/** The invoices with their lines, payments and receipts, as the cleaning page shows them. */
 export async function cleaningInvoices(sb: Db, companyId: number, ids: string[]): Promise<{ ok: true; invoices: unknown[] } | { ok: false; error: string }> {
   if (ids.length === 0) return { ok: true, invoices: [] };
   const inv = await sb.from('sales_invoices').select(INVOICE_COLS).eq('company_id', companyId).eq('ref', CLEANING_REF).in('id', ids);
@@ -180,7 +150,6 @@ export const createCleaningInvoiceHandler = async (c: Ctx): Promise<Response> =>
   const parsed = cleaningLines(b.lines, lump);
   if (!parsed.ok) return c.json({ error: 'validation', message: parsed.message }, 422);
 
-  /* The same jobs sent again (a retry, a double tap) answer with the invoice already made. */
   const existing = await sb.from('sales_invoices').select('id').eq('company_id', co.companyId).eq('ref', CLEANING_REF).eq('customer_so_no', key).neq('status', 'CANCELLED').maybeSingle();
   if (existing.error) return c.json({ error: 'load_failed', message: existing.error.message }, 500);
   if (existing.data) return oneInvoice(c, sb, co.companyId, String((existing.data as { id: string }).id));
@@ -194,7 +163,7 @@ export const createCleaningInvoiceHandler = async (c: Ctx): Promise<Response> =>
     no => sb.from('sales_invoices').insert({
       company_id: co.companyId, invoice_number: no, debtor_code: CLEANING_DEBTOR, debtor_name: customerName, invoice_date: invoiceDate,
       phone: text(b.phone, 40) || null, address1: text(b.address, 300) || null, ref: CLEANING_REF, customer_so_no: key,
-      currency: 'MYR', status: 'SENT', sent_at: now, confirmed_at: now, created_by: SCM_SYSTEM_STAFF_ID, // scm.staff FK: the engine's own identity for every caller (scm/middleware/auth); who billed is in notes
+      currency: 'MYR', status: 'SENT', sent_at: now, confirmed_at: now, created_by: SCM_SYSTEM_STAFF_ID,
       notes: `Cleaning jobs billed by ${staff.name || 'the cleaning team'}.`.slice(0, 500),
     }).select('id, invoice_number').single(),
   );
@@ -319,7 +288,6 @@ export const recordCleaningPaymentHandler = async (c: Ctx): Promise<Response> =>
   if (pErr || !pay) return c.json({ error: 'save_failed', message: pErr?.message ?? 'insert returned nothing' }, 500);
   if (slip) await sb.from('sales_invoice_payments').update(slip).eq('id', (pay as { id: string }).id);
   await recomputeSiPaid(sb, id);
-  /* Waits for finance (acc/payments confirmedMoney): nothing posts until the money is confirmed. */
   await postUnpostedSiPayments(sb, id);
   return oneInvoice(c, sb, co.companyId, id, 201);
 };

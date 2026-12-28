@@ -1,7 +1,3 @@
-/* DateField's typed entry. The display is always DD/MM/YYYY (YH, 11 Nov 2026);
-   what the owner TYPES may carry separators or none — 06092026 must land as
-   2026-09-06. */
-
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import { DateField, parseDmy } from './DateField';
@@ -29,7 +25,7 @@ describe('DateField typing', () => {
     const box = screen.getByLabelText('Voucher date') as HTMLInputElement;
     fireEvent.focus(box);
     fireEvent.change(box, { target: { value: '0609202' } });
-    expect(onChange).not.toHaveBeenCalled(); // still typing
+    expect(onChange).not.toHaveBeenCalled();
     fireEvent.change(box, { target: { value: '06092026' } });
     expect(onChange).toHaveBeenLastCalledWith('2026-09-06');
   });

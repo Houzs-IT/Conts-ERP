@@ -1,5 +1,3 @@
-/* The project PO tab's columns can be moved (owner, 1 Nov 2026). The order follows the account through the same stored
-   layouts as every DataTable (lib/tableLayouts.ts): localStorage is read first, the server is a sync channel. */
 import { useCallback, useState } from "react";
 import { getActiveCompanyId } from "../../lib/activeCompany";
 import { EMPTY_LAYOUT, layoutIdKey, saveMyLayout } from "../../lib/tableLayouts";
@@ -10,14 +8,12 @@ export const PO_COLUMNS: readonly PoColumn[] = ["sku", "desc", "variants", "qty"
 
 const TABLE_KEY = "reno-po-tab";
 
-/** Column widths (percent of the table), with and without the Amount column. */
 const WIDTHS: Record<PoColumn, readonly [number, number]> = {
   sku: [10, 12], desc: [15, 18], variants: [6, 7], qty: [4, 4.5], amount: [7, 0], orderOn: [7.5, 8], deliverOn: [7.5, 8], supplier: [10, 11], warehouse: [8, 9], stock: [6.5, 7], po: [11, 12], gr: [9, 10], do: [8, 8.5],
 };
 
 export const columnWidth = (c: PoColumn, finance: boolean): number => WIDTHS[c][finance ? 0 : 1];
 
-/** A saved order made fit to read: unknown names dropped, a missing column back at its usual place. */
 export function normalizeOrder(saved: readonly string[]): PoColumn[] {
   const out = saved.filter((c, i): c is PoColumn => (PO_COLUMNS as readonly string[]).includes(c) && saved.indexOf(c) === i);
   PO_COLUMNS.forEach((c, i) => { if (!out.includes(c)) out.splice(Math.min(i, out.length), 0, c); });
@@ -33,7 +29,6 @@ export function moveColumn(order: readonly PoColumn[], from: PoColumn, to: PoCol
 
 export type BandPart = { kind: "label" | "blank"; span: number } | { kind: "orderOn" | "deliverOn"; span: 1 };
 
-/** A category band's cells: its dates sit under their columns, and the label takes the first run of other columns. */
 export function bandParts(columns: readonly PoColumn[]): BandPart[] {
   const parts: BandPart[] = [];
   let labelled = false;
@@ -55,7 +50,6 @@ function readOrder(): PoColumn[] {
   }
 }
 
-/** The column order and its setter; `null` puts the usual order back. */
 export function usePoColumns(): { order: PoColumn[]; moved: boolean; setOrder: (next: PoColumn[] | null) => void } {
   const [order, set] = useState(readOrder);
   const setOrder = useCallback((next: PoColumn[] | null) => {
@@ -69,12 +63,8 @@ export function usePoColumns(): { order: PoColumn[]; moved: boolean; setOrder: (
   return { order, moved: order.some((c, i) => c !== PO_COLUMNS[i]), setOrder };
 }
 
-/* The categories can be dragged up and down too, so the one worked on first sits on top (owner, 17 Nov 2026). The
-   order follows the account the same way as the columns, and holds on every project. A category not in the saved
-   order keeps its usual place after the saved ones. */
 const CATEGORY_KEY = "reno-po-tab-categories";
 
-/** The blocks in the saved order; the rest after them in their usual order. */
 export function orderCategories<T extends { key: string }>(blocks: readonly T[], saved: readonly string[]): T[] {
   const rank = new Map(saved.map((k, i) => [k, i]));
   return blocks
@@ -83,7 +73,6 @@ export function orderCategories<T extends { key: string }>(blocks: readonly T[],
     .map((x) => x.b);
 }
 
-/** The shown order with `from` dropped where `to` was. */
 export function moveCategory(shown: readonly string[], from: string, to: string): string[] {
   if (from === to) return [...shown];
   const out = shown.filter((k) => k !== from);
@@ -101,7 +90,6 @@ function readCategoryOrder(): string[] {
   }
 }
 
-/** The saved category order and its setter; `null` puts the usual order back. */
 export function usePoCategoryOrder(): { saved: string[]; setSaved: (next: string[] | null) => void } {
   const [saved, set] = useState(readCategoryOrder);
   const setSaved = useCallback((next: string[] | null) => {
@@ -115,8 +103,6 @@ export function usePoCategoryOrder(): { saved: string[]; setSaved: (next: string
   return { saved, setSaved };
 }
 
-/* Column widths can be dragged too (owner, 17 Nov 2026: "我不能 adjust column?"): a column's own share of the table, in
-   percent, follows the account like the order. A column never set keeps its usual width. */
 const WIDTHS_KEY = "reno-po-tab-widths";
 export const MIN_COLUMN_PCT = 3;
 
@@ -131,7 +117,6 @@ function readWidths(): Record<string, number> {
   }
 }
 
-/** The saved widths, the width of a column (saved, else usual) and the setter; `null` puts the usual widths back. */
 export function usePoColumnWidths(): { widths: Record<string, number>; widthOf: (c: PoColumn, finance: boolean) => number; setWidths: (next: Record<string, number> | null) => void } {
   const [widths, set] = useState(readWidths);
   const setWidths = useCallback((next: Record<string, number> | null) => {
@@ -146,16 +131,11 @@ export function usePoColumnWidths(): { widths: Record<string, number>; widthOf: 
   return { widths, widthOf, setWidths };
 }
 
-/* Order by date, then by hand (owner, 17 Nov 2026): categories, subcategories and lines sort by their earliest
-   processing date (then delivery date; no date last), so the first to start is on top. A band or line someone dragged
-   keeps the place they gave it: the hand order wins, the rest follow the dates. Category and subcategory order follow
-   the account; line order is the project's own (its lines are), kept per account too. */
 type Dated = { plan: { orderOn: string | null; deliverOn: string | null } };
 const NO_DATE = "9999-99-99";
 export const dateKey = (l: Dated): string => `${l.plan.orderOn ?? NO_DATE}|${l.plan.deliverOn ?? NO_DATE}`;
 const earliest = (ls: readonly Dated[]): string => ls.reduce((m, l) => (dateKey(l) < m ? dateKey(l) : m), `${NO_DATE}|${NO_DATE}`);
 
-/** Blocks and their subs and lines in date order (a stable sort: same dates keep their usual order). */
 export function sortByDates<L extends Dated & { id: string }, B extends { key: string; subs: Array<{ key: string; items: L[] }> }>(blocks: readonly B[]): B[] {
   return blocks
     .map((b) => ({
@@ -169,7 +149,6 @@ export function sortByDates<L extends Dated & { id: string }, B extends { key: s
 
 export interface HandOrder { cats: string[]; subs: Record<string, string[]>; lines: Record<string, string[]> }
 
-/** The hand order on top of the date order. */
 export function applyHandOrder<L extends { id: string }, B extends { key: string; subs: Array<{ key: string; items: L[] }> }>(blocks: readonly B[], hand: HandOrder): B[] {
   return orderCategories(blocks, hand.cats).map((b) => ({
     ...b,
@@ -195,7 +174,6 @@ function readHand(projectId: number): HandOrder {
   }
 }
 
-/** The hand order for this project, and setters for each level; `reset()` goes back to the date order. */
 export function useHandOrder(projectId: number): {
   hand: HandOrder; moved: boolean;
   setCats: (keys: string[]) => void; setSubs: (cat: string, keys: string[]) => void; setLines: (sub: string, ids: string[]) => void; reset: () => void;

@@ -1,16 +1,3 @@
-// The deposit taken on a SALES ORDER, reaching the SALES INVOICES raised off it.
-//
-// THE BUG THIS PINS (owner, 2026-08-23 —「payment record怎么没带去invoice那边呢」):
-// order HC-SO-2608-006 held a MYR 2,000 cash deposit while the invoice raised
-// from it showed "No payments recorded yet" and an outstanding of the full
-// 4,400. Two ledgers with no link — `mfg_sales_order_payments` keyed by
-// `so_doc_no`, `sales_invoice_payments` keyed by `sales_invoice_id` — so the
-// office was told to chase money the customer had already handed over.
-//
-// scm rides Supabase Postgres, which the D1 harness does not rebuild, so the
-// DB-touching half drives a minimal fake PostgREST client. The allocation
-// itself is pure and is tested directly, including the invariant that decides
-// whether this is safe to put in front of money.
 import { describe, expect, test } from 'vitest';
 import {
   allocateOrderDeposit,
@@ -32,9 +19,6 @@ const inv = (o: Partial<AllocatableInvoice> & { id: string }): AllocatableInvoic
 });
 
 describe('allocateOrderDeposit — the owner\'s split rule', () => {
-  /* His worked example, verbatim (2026-08-23): 先扣第一张，扣完再溢到下一张.
-       第一张发票 3,000 → 扣 2,000，未收 1,000
-       第二张发票 1,400 → 扣   0，未收 1,400 */
   test('the earliest invoice absorbs first, the rest spills to the next', () => {
     const slices = allocateOrderDeposit(200_000, [
       inv({ id: '002', invoiceNumber: 'HC-SI-2608-002', invoiceDate: '2026-08-20', totalSen: 300_000 }),
@@ -76,32 +60,26 @@ describe('allocateOrderDeposit — the owner\'s split rule', () => {
       inv({ id: 'a', invoiceNumber: 'HC-SI-2608-001', totalSen: 300_000, ownPaidSen: 150_000 }),
       inv({ id: 'b', invoiceNumber: 'HC-SI-2608-002', totalSen: 300_000 }),
     ]);
-    // a owes 150,000 after its own receipt and takes it; the rest spills to b.
     expect(slices.get('a')).toBe(150_000);
     expect(slices.get('b')).toBe(250_000);
   });
 
-  /* 21 Nov 2026 (click sweep F28/F31): order money and invoice receipts are
-     different money and both count. Replaces decision C4's order-level max. */
   test('a receipt on a later invoice does not take the deposit off an earlier one', () => {
-    // SO-913: RM 240 taken on the order; instalment 1 RM 240, instalment 2 RM 240 with RM 100 paid on it.
     const slices = allocateOrderDeposit(24_000, [
       inv({ id: 'i1', invoiceNumber: 'TC-SI-2611-007', totalSen: 24_000 }),
       inv({ id: 'i2', invoiceNumber: 'TC-SI-2611-008', totalSen: 24_000, ownPaidSen: 10_000 }),
     ]);
-    expect(slices.get('i1')).toBe(24_000); // still settled by the deposit
-    expect(slices.get('i2')).toBe(0); // owes 140 after its own 100
+    expect(slices.get('i1')).toBe(24_000);
+    expect(slices.get('i2')).toBe(0);
   });
 
   test('paying the rest of a deposit-covered invoice on the invoice settles it', () => {
     const slices = allocateOrderDeposit(200_000, [
       inv({ id: 'a', invoiceNumber: 'TC-SI-2610-001', totalSen: 300_000, ownPaidSen: 100_000 }),
     ]);
-    expect(slices.get('a')).toBe(200_000); // 100,000 + 200,000 = paid in full
+    expect(slices.get('a')).toBe(200_000);
   });
 
-  /* A customer's credit note knocked off the first invoice: it owes that much
-     less, so the order's money spills to the next. */
   test("a credit note knocked off an invoice spills the order's money to the next one", () => {
     const slices = allocateOrderDeposit(390_000, [
       inv({ id: 'a', invoiceNumber: 'HC-SI-2608-001', invoiceDate: '2026-08-20', totalSen: 300_000, creditedSen: 50_000 }),
@@ -135,10 +113,6 @@ describe('allocateOrderDeposit — the owner\'s split rule', () => {
     expect(slices.get('live')).toBe(200_000);
   });
 
-  /* THE MONEY INVARIANT. Nothing here may make an invoice look more paid than
-     it is, and nothing may lose a customer's money between two invoices. Both
-     halves are asserted over generated cases rather than a handful of examples,
-     because the failure that matters is the combination nobody thought of. */
   test('the slices always sum to min(order collected, what the invoices could absorb)', () => {
     let seed = 20260823;
     const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
@@ -163,11 +137,8 @@ describe('allocateOrderDeposit — the owner\'s split rule', () => {
         .reduce((s, r) => s + Math.max(0, r.totalSen - r.ownPaidSen), 0);
       const allocated = [...slices.values()].reduce((s, v) => s + v, 0);
 
-      // Total-preserving: nothing invented, nothing lost.
       expect(allocated).toBe(Math.min(collected, absorbable));
-      // Never more than the order actually holds...
       expect(allocated).toBeLessThanOrEqual(collected);
-      // ...and never more than any single invoice still owes.
       for (const r of rows) {
         const take = slices.get(r.id) ?? 0;
         expect(take).toBeGreaterThanOrEqual(0);
@@ -178,8 +149,6 @@ describe('allocateOrderDeposit — the owner\'s split rule', () => {
   });
 });
 
-// ── The DB half: the order's money must actually reach the invoice ──────────
-
 type Store = {
   so: Record<string, unknown> | null;
   soErr: string | null;
@@ -187,7 +156,6 @@ type Store = {
   invoices: Array<Record<string, unknown>>;
   siPayments: Array<Record<string, unknown>>;
   updates: Array<Record<string, unknown>>;
-  /* The customers' credit notes knocked off the invoices (si-credit-notes.ts). */
   allocations: Array<Record<string, unknown>>;
   notes: Array<Record<string, unknown>>;
   creditErr: string | null;
@@ -206,7 +174,6 @@ const emptyStore = (o: Partial<Store> = {}): Store => ({
   ...o,
 });
 
-/** Chainable, awaitable PostgREST stand-in over the four tables this reads. */
 function fakeSb(store: Store) {
   class Q {
     table: string;
@@ -261,8 +228,6 @@ function fakeSb(store: Store) {
   return { from: (t: string) => new Q(t) };
 }
 
-/* The reported chain, rebuilt: one order carrying a 2,000 cash deposit, one
-   4,400 invoice raised off it with nothing in its own ledger. */
 const reportedChain = () => emptyStore({
   orderPayments: [{ id: 'pay-1', so_doc_no: 'HC-SO-2608-006', paid_at: '2026-08-23', method: 'cash', amount_sen: 200_000, account_sheet: 'Cash', note: null, is_deposit: true }],
   invoices: [{ id: 'si-1', so_doc_no: 'HC-SO-2608-006', company_id: 1, invoice_number: 'HC-SI-2608-004', invoice_date: '2026-08-23', status: 'SENT', total_sen: 440_000, paid_sen: 0 }],
@@ -277,7 +242,6 @@ describe('the invoice sees what the order collected', () => {
     expect(dep).not.toBeNull();
     expect(dep!.applied_sen).toBe(200_000);
     expect(dep!.order_collected_sen).toBe(200_000);
-    // "Which document took the money" is part of the answer, not a footnote.
     expect(dep!.so_doc_no).toBe('HC-SO-2608-006');
     expect(dep!.transactions).toHaveLength(1);
     expect(dep!.transactions[0]!.method).toBe('cash');
@@ -314,9 +278,7 @@ describe('recomputeSiPaid — the number and the status pill agree', () => {
     const store = reportedChain();
     await recomputeSiPaid(fakeSb(store), 'si-1');
     const u = store.updates.at(-1)!;
-    // paid_sen keeps its old meaning: receipts taken on THIS invoice.
     expect(u.paid_sen).toBe(0);
-    // ...but the status the office reads counts the order's money.
     expect(u.status).toBe('PARTIALLY_PAID');
   });
 
@@ -334,8 +296,6 @@ describe('recomputeSiPaid — the number and the status pill agree', () => {
     expect(store.updates.at(-1)!.status).toBe('SENT');
   });
 
-  /* A customer's credit note knocked off it settles it like the deposit does
-     (ported from Houzs) — and paid_sen keeps meaning receipts alone. */
   test('a credit note covering what the deposit left moves it to PAID, paid_sen untouched', async () => {
     const store = reportedChain();
     store.allocations = [{ id: 'al-1', note_id: 'cn-1', sales_invoice_id: 'si-1', applied_sen: 240_000 }];
@@ -395,7 +355,6 @@ describe('recomputeSiPaid — the number and the status pill agree', () => {
       { id: 'si-2', so_doc_no: 'HC-SO-2608-006', company_id: 1, invoice_number: 'HC-SI-2608-005', invoice_date: '2026-08-24', status: 'SENT', total_sen: 140_000, paid_sen: 0 },
     ];
     const sb = fakeSb(store);
-    // Re-rolling one invoice re-rolls its siblings too (their share of the deposit can move).
     await recomputeSiPaid(sb, 'si-1');
     expect(store.updates.filter((u) => u.id === 'si-1').at(-1)!.status).toBe('PARTIALLY_PAID');
     expect(store.updates.filter((u) => u.id === 'si-2').at(-1)!.status).toBe('SENT');

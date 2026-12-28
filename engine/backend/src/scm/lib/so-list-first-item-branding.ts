@@ -1,33 +1,3 @@
-// ----------------------------------------------------------------------------
-// so-list-first-item-branding — the SO LIST's `first_item_category` +
-// `first_item_branding`, as one pure function.
-//
-// The Sales Order list's Branding pill is
-//   header branding (unless isPlaceholderBrandText) || brandingLabel(first_item_category, first_item_branding, company)
-// (MfgSalesOrdersListV2.tsx / MobileSalesOrders.tsx `brandOf`). The two inputs
-// were computed INLINE in the GET /mfg-sales-orders list handler, interleaved
-// with its readiness aggregation, so nothing else could run the exact rule. The
-// header-branding backfill (backend/scripts/backfill-so-header-branding.mjs,
-// owner 2026-09-14) must write precisely what staff already see, so the rule
-// moved here and the handler calls it — one home, two callers.
-//
-// so-display-branding.ts is a DIFFERENT, older copy (the detail page and the
-// Sales report). It resolves the no-main-line fallback's category from the
-// catalog, where the list reads the line's item_group; that divergence is
-// recorded there and deliberately not changed here.
-//
-// THE RULE (unchanged from the handler, PR #266 + owner 2026-08-18):
-//   1. rep line = the first line (in the order given) whose CATALOG-resolved
-//      category is SOFA / BEDFRAME / MATTRESS;
-//   2. no rep line -> the first line, category from its OWN item_group;
-//   3. branding = that line's own `branding` text;
-//   4. MATTRESS -> the SKU's branding wins when the catalog has one;
-//   5. still blank and the order is bedframe-only (a BEDFRAME line, no
-//      MATTRESS / SOFA line) -> the literal 'BEDFRAME'.
-// A doc with no line is absent from the map — brandingLabel(null, ...) is then
-// "No Items".
-// ----------------------------------------------------------------------------
-
 import { MAIN_CATEGORIES, normCategory } from './so-readiness';
 
 export type ListBrandingLine = {
@@ -37,17 +7,6 @@ export type ListBrandingLine = {
   item_code: string | null;
 };
 
-/**
- * The list LABEL as a HEADER value — or null when the label is not a brand.
- *
- * brandingLabel can print a category noun ("Accessory", "Mattress", "Other",
- * "No Items"), and the header is audited against the company's project_brands
- * (check-branding-vocabulary.mjs) and sent to AutoCount as the BRANDING UDF. So
- * a label becomes a header only when it IS a maintained brand: an exact member,
- * or a case-insensitive one written in the list's own spelling ("Bedframe" ->
- * Houzs's "BEDFRAME"). Shared by the create stamp and the header backfill, so a
- * new order and a backfilled one cannot land on different values.
- */
 export function brandForHeader(label: string, brands: readonly string[]): string | null {
   const exact = brands.find((b) => b === label);
   if (exact) return exact;
@@ -55,13 +14,6 @@ export function brandForHeader(label: string, brands: readonly string[]): string
   return brands.find((b) => b.toLowerCase() === lower) ?? null;
 }
 
-/**
- * @param lines  the orders' LIVE (non-cancelled) lines, ordered by
- *               (doc_no, line_no ASC NULLS LAST, created_at ASC) — the order
- *               decides which line is "first", so the caller owns it.
- * @param productCategory  item code -> normCategory(mfg_products.category)
- * @param productBranding  item code -> mfg_products.branding, non-blank only
- */
 export function deriveListFirstItemBranding(
   lines: ReadonlyArray<ListBrandingLine>,
   productCategory: ReadonlyMap<string, string>,

@@ -7,11 +7,8 @@ import { hasPayroll, NOT_MIGRATED, isPeriod, throughDay, monthInputs, payslipsFo
 
 export interface FieldPayPayload {
   name: string; employeeId: string | null; month: string; today: string; company: Company;
-  /** Months with an approved or paid slip, newest first, plus this month. */
   months: string[];
-  /** The office's approved or paid slip for the month, when there is one. */
   payslip: PayslipView | null;
-  /** Otherwise what the month comes to so far: an estimate, not a payslip. */
   estimate: PayFigures | null;
 }
 

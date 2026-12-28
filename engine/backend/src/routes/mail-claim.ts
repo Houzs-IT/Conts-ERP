@@ -31,8 +31,6 @@ const app = new Hono<{ Bindings: Env }>();
 type Ctx = Context<{ Bindings: Env }>;
 
 const LOCAL_PART_RE = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
-/** Custom addresses one Cloudflare Email Routing zone takes (Conts; Houzs counts Google
- *  aliases, 50). app_settings.mail_alias_limit overrides it. */
 export const DEFAULT_ALIAS_LIMIT = 200;
 const ADMINS_ONLY = "Mail Center admins only.";
 
@@ -64,10 +62,6 @@ async function claimCaller(c: { env: Env }, userId: number): Promise<ClaimCaller
     .first<ClaimCaller>();
 }
 
-/** How many routing addresses the company's addresses take in Cloudflare Email
- *  Routing, and the ceiling: every active address, plus a turned-off one whose
- *  routing rule nobody has deleted yet. Conts: every address is its own rule (the
- *  catch-all stays off), so unlike Houzs's hello@ none is left out. */
 export async function aliasUsage(c: Ctx): Promise<{ used: number; limit: number }> {
   const domain = await companyMailboxDomain(c.env);
   // company-scope: the active-company predicate narrows the count to this company's addresses.
@@ -83,7 +77,6 @@ export async function aliasUsage(c: Ctx): Promise<{ used: number; limit: number 
   return { used: Number(row?.n ?? 0), limit: Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_ALIAS_LIMIT };
 }
 
-/** Someone else's open request for this address makes it taken too. */
 async function requestedByAnother(c: Ctx, address: string, userId: number): Promise<boolean> {
   // company-scope: the active-company predicate on the request rows.
   const row = await c.env.DB
@@ -171,7 +164,6 @@ app.post("/claim", async (c) => {
     `INSERT INTO mail_address_requests (id, company_id, user_id, address, requested_department_id, status, created_at)
      VALUES (?, COALESCE(?, 1), ?, ?, ?, 'requested', ?)`,
   )
-    // Same company the mailbox lands in on approval: provisioning leaves email_addresses.company_id at its default (1).
     .bind(crypto.randomUUID(), activeCompanyId(c) ?? null, userId, address, requestedDepartmentId, new Date().toISOString())
     .run();
   return c.json({ ok: true, address, status: "requested", requestedDepartmentId }, 201);

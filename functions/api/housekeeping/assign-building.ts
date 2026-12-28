@@ -6,10 +6,6 @@ import { CLEAN_KINDS_SQL, isDay } from '../../_lib/cleaning';
 import { notifyUsers } from '../../_lib/notify';
 import { day } from '../../_lib/notices';
 
-/** POST /api/housekeeping/assign-building { buildingId, date, cleanerIds | cleanerId, onlyUnassigned? }
- *  Every unfinished clean in one building on one day goes to the cleaners picked, all of them on every job (time
- *  clashes are accepted: the team works the building in one round). `onlyUnassigned` leaves cleans that already
- *  have someone. buildingId 'external' is the board's External group (cleans at outside addresses). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

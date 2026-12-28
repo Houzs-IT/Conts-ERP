@@ -34,30 +34,6 @@ import { PlanFileChips } from "./MobilePmsPlanFileChips";
 import { floorPlanTileVisible } from "./MobilePmsFloorPlanTiles";
 import { SoloSafeName, useCanSeeSoloOrganizer, isSoloMasked, shownProjectName } from "../pages/projects/SoloSafeName";
 
-/* ------------------------------------------------------------------ *
- * Mobile Project (PMS) — list + detail.
- *
- * Presentation ported VERBATIM from the owner's Houzs Mobile.html design
- * (`<section id="project">` + `renderProject`/`projRenderTasks`) onto the
- * .hz-m design classes now in mobile.css (.hdr .ey .pacc .psec-t .pbody
- * .pstage .pdot .docrow .rbadge .tinybtn .pgrid2 .pkv-l .pkv-v .so-row
- * .so-grid .so-k .so-v .spill .sochip). Only the presentation changed —
- * all data-fetching + behaviour is unchanged.
- *
- * Wired to the same /api/projects backend the desktop Projects page uses
- * (row-scoped + page-access-gated server side). The list hits GET
- * /api/projects (returns { data, page, per_page, total }); the detail hits
- * GET /api/projects/:id (returns { project, finance, checklist, sections,
- * section_progress, sales_attendees, _access, ... }).
- *
- * ROLE GATE: the Financial-snapshot section renders ONLY when the user has
- * finance page-access — pageAccess("projects.finances") !== "none". The
- * backend ALSO strips `finance` from the payload for a role whose PMS
- * position lacks FINANCIAL access (defense in depth), so we additionally
- * hide the panel when `finance` came back null.
- * ------------------------------------------------------------------ */
-
-// ── List row (subset of the desktop ProjectRow the list endpoint returns) ──
 type ProjectListRow = {
   id: number;
   code: string;
@@ -74,47 +50,35 @@ type ProjectListRow = {
   progress_pct?: number | null;
   pic_name: string | null;
   active_section_name?: string | null;
-  // Section-driven stage counters (mig 050). Already returned by the
-  // /api/projects list SELECT and consumed by the desktop Projects table; typed
-  // here so the mobile card can show the current section "done/total" instead of
-  // the retired coarse `stage` enum.
   sections_total?: number;
   sections_complete?: number;
-  // Sales-only progress (owner 2026-07-21): counts over role_label
-  // 'SALES PIC' tasks — done = status done/na OR carries a live attachment.
-  // Drives the sales cohort's list pill + % instead of the admin sections.
   sales_tasks_total?: number;
   sales_tasks_done?: number;
 };
 
 type ListResponse = {
   data?: ProjectListRow[];
-  // Tolerate alternate envelope keys just in case.
   projects?: ProjectListRow[];
   rows?: ProjectListRow[];
   total?: number;
 };
 
-// ── Detail (subset — never crash on missing fields) ──
 type ChecklistItem = {
   id: number;
   seq: number;
   title: string;
   role_label: string | null;
   due_date: string | null;
-  status: string | null; // pending | done | na | blocked | review | rejected | amended
+  status: string | null;
   section_id: number | null;
   owner_name?: string | null;
   required_perm?: string | null;
-  // mig 090 — payment / deposit rows render as multi-state pills instead of a
-  // done/pending tick. pill_value stored via the standard checklist PATCH.
-  pill_kind?: string | null; // "rental_payment" | "security_deposit" | null
-  pill_value?: string | null; // none | unpaid | fully_paid | refunded
-  review_status?: string | null; // drives the approve/reject gate
-  notes?: string | null; // item-level remark (Deco/Coffee Table, Weekend Activity)
+  pill_kind?: string | null;
+  pill_value?: string | null;
+  review_status?: string | null;
+  notes?: string | null;
 };
 
-// Per-task attachment (mig 050). Grouped by item_id.
 type TaskAttachment = {
   id: number;
   item_id: number;
@@ -150,9 +114,6 @@ type SalesAttendee = {
   user_name: string | null;
 };
 
-// Setup / dismantle crew + timing (mig 024/083). The detail endpoint
-// spreads `p.*` plus JOIN aliases, so these arrive at the top level of
-// `project`. setup_start_at / dismantle_start_at are ISO "date T time".
 type PhasePhoto = {
   id: number;
   phase: "setup" | "dismantle" | string;
@@ -184,7 +145,6 @@ type ProjectDetail = {
     pic_phone?: string | null;
     payment_status?: string | null;
     archived_at?: string | null;
-    // Setup / dismantle logistics (real columns + JOIN aliases).
     setup_start_at?: string | null;
     dismantle_start_at?: string | null;
     setup_driver_user_id?: number | null;
@@ -195,8 +155,6 @@ type ProjectDetail = {
     dismantle_driver_name?: string | null;
     setup_lorry_plate?: string | null;
     dismantle_lorry_plate?: string | null;
-    // Phase crew editor JSON (desktop parsePhaseCrew) — the desktop form
-    // writes crew here, NOT the FK columns above, so mobile must dual-read.
     setup_crew?: string | null;
     dismantle_crew?: string | null;
   };
@@ -222,7 +180,6 @@ type ProjectDetail = {
   };
 };
 
-// Full stock-transfer row (dual-read camelCase ?? snake_case).
 type StockTransfer = {
   id: number;
   direction?: string | null;
@@ -241,7 +198,6 @@ type StockTransfer = {
   fileName?: string | null;
 };
 
-// Finance ledger line (income/cost). Synthetic sales rows carry source='sales_entry'.
 type FinanceLine = {
   id: number;
   kind: string;
@@ -279,38 +235,26 @@ type ProjectAttachment = {
 
 type Lorry = { id: number; plate: string | null; type?: string | null; is_internal?: boolean | null };
 
-// ── Reference-data list rows (populate the write-form selects) ──
 type PicUser = { id: number; name: string | null; email: string };
 type SalesRepOption = { id: number; code: string | null; name: string | null };
 type FleetStaff = { id: number; name: string | null; role_name: string | null; phone?: string | null; company_phone?: string | null; companyPhone?: string | null };
 
-// ── Shared dialog-hook / setter fn types (props into the write blocks) ──
 type NotifyFn = (o: { title: string; body?: ReactNode; tone?: "info" | "error" }) => Promise<void>;
 type ConfirmFn = (o: { title: string; body?: ReactNode; confirmLabel?: string; cancelLabel?: string; danger?: boolean }) => Promise<boolean>;
 type PromptFn = (o: { title: string; body?: ReactNode; defaultValue?: string; placeholder?: string; confirmLabel?: string; validate?: (v: string) => string | null }) => Promise<string | null>;
 type SetBusy = Dispatch<SetStateAction<boolean>>;
 
-// Dual-read helper — the PG driver camelCases result columns, so a row may
-// carry either snake_case (D1 fallback / raw SQL) or camelCase. Always read
-// both (project_pg_camelcase_columns memory — #1 recurring bug).
 function pick<T>(...vals: (T | null | undefined)[]): T | null {
   for (const v of vals) if (v != null) return v;
   return null;
 }
 
-// ── Formatters ──
-// P&L figures here are plain ringgit numbers (NOT centi) — format via the shared
-// ringgit formatter. TZ-aware numeric DD/MM/YYYY date via the shared helper.
 const dm = (d: string | null | undefined) => formatDate(d);
-// Date-only portion of an ISO "date T time" string (setup_start_at etc).
 const dOnly = (d: string | null | undefined) => dm(d);
-// Time-only portion ("08:00"). Reads the literal HH:mm off the ISO string so
-// it doesn't shift with the device timezone; falls back to "—".
 const tOnly = (d: string | null | undefined) => {
   const m = d ? /T(\d{2}:\d{2})/.exec(d) : null;
   return m ? m[1] : fmtTime(d);
 };
-// Uploader credit line: "Uploaded by {name} · {date time}" or a placeholder.
 const uploaderCredit = (photo: PhasePhoto | undefined) => {
   if (!photo) return "Not uploaded yet";
   const who = photo.uploaded_by_name?.trim();
@@ -318,13 +262,6 @@ const uploaderCredit = (photo: PhasePhoto | undefined) => {
   return ["Uploaded by " + (who || "crew"), when].filter(Boolean).join(" · ");
 };
 
-// ── Stage / status vocab ──
-// The backend `stage` model (mig 053): draft → setup → live → dismantle →
-// completed. The owner's mobile design shows a richer 9-step logistics
-// pipeline (Floorplan → Done). We drive the pipeline off the project's
-// checklist SECTIONS when present (that is what the desktop tracker uses),
-// and fall back to a fixed 9-step reference pipeline keyed off `stage`.
-// Designer's 9-step reference pipeline (MobilePMS PIPELINE), VERBATIM.
 const FALLBACK_PIPELINE = [
   "Confirmed",
   "Setup",
@@ -337,8 +274,6 @@ const FALLBACK_PIPELINE = [
   "Done",
 ];
 
-// Map the coarse backend stage onto an approximate pipeline index so the
-// fallback pipeline highlights a plausible "current" step.
 const STAGE_TO_INDEX: Record<string, number> = {
   draft: 1,
   setup: 2,
@@ -347,11 +282,8 @@ const STAGE_TO_INDEX: Record<string, number> = {
   completed: 8,
 };
 
-// ── Component ──
 export function MobilePMS({ onBack, initialProjectId }: { onBack?: () => void; initialProjectId?: number }) {
   const [openId, setOpenId] = useState<number | null>(initialProjectId ?? null);
-  // When entered straight into a detail (e.g. tapped from the Calendar), Back
-  // leaves PMS entirely; once the user visits the list, Back returns to it.
   const [direct, setDirect] = useState<boolean>(initialProjectId != null);
 
   if (openId != null) {
@@ -360,23 +292,10 @@ export function MobilePMS({ onBack, initialProjectId }: { onBack?: () => void; i
   return <ProjectListView onOpen={(id) => { setDirect(false); setOpenId(id); }} onBack={onBack} />;
 }
 
-// ── List ──
-// FOLLOW THE BACKEND: the mobile PMS mirrors the desktop Projects page
-// (frontend/src/pages/Projects.tsx) verbatim — the real workflow `stage`
-// enum (mig 053) is draft → setup → live → dismantle → completed, with
-// `closed`/`cancelled` possible on rows. No invented Planning/Live/Settled
-// buckets: the filter chips, list-card badge and detail badge all key off
-// the real `stage` value directly.
-// Stage label + variant now come from the SHARED vendor/scm/lib/pms-status so
-// desktop + mobile can't drift on the stage vocabulary. Mobile keeps its own
-// variant→tint palette (STAGE_TINT) below.
 type StageVariant = PmsStageVariant;
 const stageLabel = pmsStageLabel;
 const stageVariant = pmsStageVariant;
 
-// Map the desktop variant onto the mobile badge palette already used across
-// the screen (amber = open, green/teal = in-progress, grey = neutral/closed,
-// clay-red = error). bg/fg pairs match the ListChip tints.
 const STAGE_TINT: Record<StageVariant, { bg: string; fg: string }> = {
   neutral: { bg: "#eef0ec", fg: "#767b6e" },
   open: { bg: "#f6efd9", fg: "#6e4d12" },
@@ -385,7 +304,6 @@ const STAGE_TINT: Record<StageVariant, { bg: string; fg: string }> = {
   error: { bg: "#f7e7e5", fg: "#a13a34" },
 };
 
-// Filter chips — the REAL stages, mirroring desktop STAGE_OPTIONS.
 const STAGE_FILTERS: [string, string][] = [
   ["all", "All"],
   ["draft", "Draft"],
@@ -399,33 +317,15 @@ const PMS_PAGE_SIZE = 30;
 
 function ProjectListView({ onOpen, onBack }: { onOpen: (id: number) => void; onBack?: () => void }) {
   const { can, user } = useAuth();
-  // Owner 2026-07-21: the sales cohort's list rows show progress over THEIR
-  // OWN deliverables (SALES PIC tasks) — the admin section chip ("CONTRACT
-  // 2/6") and all-task % meant nothing to a salesperson.
   const salesList = isSalesNonDirector(user);
   const [q, setQ] = useState("");
   const [stageFilter, setStageFilter] = useState<string>("all");
-  // "My events" — drivers/helpers (tick-only, no projects.write) land on the
-  // events they're crewed on (setup/dismantle assignment, FK or crew JSON;
-  // owner 2026-07-16) with "All" one tap away. Everyone else sees the normal
-  // full list with no extra chip.
   const tickOnly = can("projects.checklist.tick") && !can("projects.write");
   const [assignedOnly, setAssignedOnly] = useState<boolean | null>(null);
   const showAssigned = tickOnly && (assignedOnly ?? true);
-  // Owner 2026-07-23: every role gets My Pending on mobile too — the same
-  // server-side role lanes as the desktop checkbox (my_pending=1). Rows come
-  // back timeline-ordered (soonest event first) with my_pending_titles chips
-  // saying WHY each row is the caller's; a completed/submitted task drops the
-  // row server-side.
-  // Shares the DESKTOP checkbox's stored preference (owner 2026-09-09) so the
-  // daily reminder can arm the same filter on either shell.
   const [myPendingOn, setMyPendingOn] = useIdentityPreference("projects:myPending", false, booleanPreference);
-  // New-event sheet (owner 2026-07-31), gated by canCreateEvent below.
   const [creating, setCreating] = useState(false);
   const notify = useNotify();
-  // Owner 2026-07-21: field/sales roles (Sales Executive/Manager except Sales
-  // Director, plus Driver/Helper/Storekeeper) get a slimmed filter bar — only
-  // "My events", "Setup", "Dismantle" (no All / Draft / Live / Completed).
   const _pos = (user?.position_name ?? "").trim();
   const _dept = (user?.department_name ?? "").trim();
   const _isDirector = !!user?.permissions?.includes("*") || /\b(super admin|sales director|finance manager)\b/i.test(_pos);
@@ -435,38 +335,21 @@ function ProjectListView({ onOpen, onBack }: { onOpen: (id: number) => void; onB
   const visibleStageFilters = restrictedCohort
     ? STAGE_FILTERS.filter(([k]) => k === "setup" || k === "dismantle")
     : STAGE_FILTERS;
-  const myEventsOn = tickOnly ? showAssigned : true; // sales are already scoped to their events
-  /* Debounced search term — the value actually sent to the server (and keyed
-     into the infinite query) so a keystroke doesn't fire a request per
-     character. 300ms after the operator stops typing the list re-runs from
-     page 1. Mirrors the merged MobileSalesOrders pattern. */
+  const myEventsOn = tickOnly ? showAssigned : true;
   const [debouncedQ, setDebouncedQ] = useState("");
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedQ(q.trim()), 300);
     return () => window.clearTimeout(t);
   }, [q]);
 
-  /* Scroll container + sentinel for the IntersectionObserver infinite-scroll
-     trigger (the mobile screens scroll an inner overflow div, not the window). */
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
-  /* Server-side stage filter + search + infinite scroll. Both the stage chip
-     and the search box map to real /api/projects params (stage / search), so
-     the server finds matches across the WHOLE table — not just the rows already
-     loaded (the old per_page=200 silently truncated past 200). per_page 30;
-     default order (start_date DESC, id DESC) is stable → no skipped/dup rows.
-     NOTE: the server `search` matches code/name/venue/organizer; the old
-     client search also matched brand + PIC name — those two are no longer
-     searchable (organizer now is). Stage chips + search cross every page. */
   const buildParams = (page: number): string => {
     const p = new URLSearchParams();
     p.set("page", String(page));
     p.set("per_page", String(PMS_PAGE_SIZE));
     if (stageFilter !== "all") {
-      // Field/sales cohort's Setup/Dismantle filter on date-derived event PHASE
-      // (the `stage` enum is unmaintained — never reaches 'dismantle'). The full
-      // stage bar (mgt/admin) keeps the raw stage enum. Mirrors desktop f.phase.
       if (restrictedCohort && (stageFilter === "setup" || stageFilter === "dismantle")) {
         p.set("phase", stageFilter);
       } else {
@@ -482,9 +365,6 @@ function ProjectListView({ onOpen, onBack }: { onOpen: (id: number) => void; onB
     data, isLoading, isFetching, isPlaceholderData, error,
     fetchNextPage, hasNextPage, isFetchingNextPage,
   } = useInfiniteQuery({
-    // `showAssigned` is read by buildParams, so it MUST be in the key (main) —
-    // and the query's signal is forwarded so a superseded search is cancelled
-    // rather than left racing (this branch).
     queryKey: ["mobile-pms-list-paged", stageFilter, debouncedQ, showAssigned, myPendingOn],
     queryFn: ({ pageParam, signal }) => api.get<ListResponse>(`/api/projects?${buildParams(pageParam)}`, { signal }),
     initialPageParam: 1,
@@ -510,12 +390,6 @@ function ProjectListView({ onOpen, onBack }: { onOpen: (id: number) => void; onB
   });
   const visibleRows = searchTransition.resultsAreStale ? [] : rows;
 
-  /* Infinite-scroll trigger — an IntersectionObserver watches a 1px sentinel at
-     the list's bottom and fetches the next page as it nears the viewport
-     (rootMargin 600px pre-load). Guarded by hasNextPage && !isFetchingNextPage
-     so it can't double-fire; re-observing when those flip re-fires the
-     initial-state callback so a first page shorter than the viewport still
-     pulls the next until the sentinel scrolls out or the pages run out. */
   useEffect(() => {
     const target = sentinelRef.current;
     if (!target || !hasNextPage) return;
@@ -544,8 +418,6 @@ function ProjectListView({ onOpen, onBack }: { onOpen: (id: number) => void; onB
               <div className="scr-title">Projects</div>
             </div>
           </div>
-          {/* New event (owner 2026-07-31) — same gate as the desktop button:
-              BD / Owner position / weisiang, which the backend re-checks. */}
           {canCreateEvent(user) && (
             <button
               className="tinybtn"
@@ -617,8 +489,6 @@ function ProjectListView({ onOpen, onBack }: { onOpen: (id: number) => void; onB
               return (
                 <div key={r.id} onClick={() => onOpen(r.id)} className="card" style={{ cursor: "pointer", ...(dimmed ? { opacity: 0.55, filter: "grayscale(.5)" } : null) }}>
                   <div className="card-b" style={{ padding: "12px 13px" }}>
-                    {/* Build Spec §27: project_title wraps 2 lines (no ellipsis) +
-                        stage badge right; branding/venue chips; dates · PIC meta. */}
                     <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
                       <span style={{ fontSize: 13, fontWeight: 800, color: "var(--ink)", lineHeight: 1.3 }}><SoloSafeName p={r} /></span>
                       {salesList ? (
@@ -643,9 +513,6 @@ function ProjectListView({ onOpen, onBack }: { onOpen: (id: number) => void; onB
                         {where && <ListChip>{where}</ListChip>}
                       </div>
                     )}
-                    {/* Crew cards: the caller's own due pending tasks (owner
-                        2026-07-21) — my_pending_titles is attached server-side
-                        for driver/helper/storekeeper callers only. */}
                     {!!(r as any).my_pending_titles && (
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
                         {String((r as any).my_pending_titles).split("|").map((t: string) => (
@@ -671,14 +538,9 @@ function ProjectListView({ onOpen, onBack }: { onOpen: (id: number) => void; onB
                 }}
               />
             )}
-            {/* Infinite-scroll sentinel — the IntersectionObserver watches this
-                1px marker at the list's bottom; it enters view (+600px) near the
-                end and pulls the next page. Only present while more pages exist. */}
             {visibleRows.length > 0 && hasNextPage && (
               <div ref={sentinelRef} aria-hidden style={{ height: 1 }} />
             )}
-            {/* "Loading more…" while the next page is in flight; nothing once
-                every page is loaded (hasNextPage false). */}
             {visibleRows.length > 0 && isFetchingNextPage && (
               <div style={{ textAlign: "center", padding: "14px 0 2px", fontSize: 11.5, color: "#9aa093" }}>Loading more…</div>
             )}
@@ -702,17 +564,8 @@ function ProjectListView({ onOpen, onBack }: { onOpen: (id: number) => void; onB
   );
 }
 
-// ── Detail ──
 function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
   const { pageAccess, can, user } = useAuth();
-  // NOTE: the old `canSeeFinance = pageAccess("projects.finances") !== "none"`
-  // is gone. It was only ever the FALLBACK arm of the finance gate, and it
-  // answered a different question (page matrix) than the one being asked (the
-  // PMS FINANCIAL section). The gate now reads `access.canFinancial` — the
-  // server's own answer — with no second source to drift from. The desktop
-  // Projects.tsx finance gate does the same.
-  // Sales quick-log gate — ONE helper, shared with desktop, so the two surfaces
-  // cannot drift off requirePageAccess("sales") on POST /api/sales/entries.
   const salesAccess = pageAccess("sales");
   const canLogSale = canLogSalesEntry(salesAccess);
   const canWrite = can("projects.write");
@@ -724,8 +577,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
   const notify = useNotify();
   const prompt = usePrompt();
   const [busy, setBusy] = useState(false);
-  // Owner 2026-07-21: the system project code is unreadable at full length —
-  // the header meta collapses to one ellipsised line, tap toggles the full string.
   const [metaExpanded, setMetaExpanded] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
 
@@ -758,22 +609,14 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
   // fallback is gone: it made a MISSING permission payload mean full access.
   const canSetupDismantle = access.canSetupDismantle;
 
-  // Crew-uploaded setup/dismantle evidence photos (mig 084) live on a
-  // separate endpoint. Used only for the uploader credit on the Setup &
-  // dismantle block — a 403 (no phase access) just yields no credit.
   const { data: photoData } = useQuery({
     queryKey: ["mobile-pms-phase-photos", id],
     queryFn: () => api.get<{ photos: PhasePhoto[] }>(`/api/projects/${id}/phase-photos`),
     staleTime: 15_000,
-    // Owner 2026-07-28: the S&D card is view-for-all — every viewer loads the
-    // phase photos (the endpoint admits any projects.read holder).
     retry: false,
   });
   const photos = photoData?.photos ?? [];
 
-  // Reference-data for the write forms. All best-effort (retry:false): a rep
-  // whose token lacks the perm gets 403 → empty list → the select just shows
-  // the current value with no options, never crashes.
   const picUsersQ = useQuery({
     queryKey: ["mobile-pms-pic-users"],
     queryFn: () => api.get<{ users: PicUser[] }>(`/api/users?department=${encodeURIComponent("Sales")}`),
@@ -796,8 +639,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
     queryKey: ["mobile-pms-fleet"],
     queryFn: () => api.get<{ data: FleetStaff[] }>(`/api/fleet/staff`),
     staleTime: 5 * 60_000,
-    // Only feeds the Setup & Dismantle crew editor — skip the fetch when the
-    // section is hidden (off, not hide).
     enabled: canWrite && canSetupDismantle,
     retry: false,
   });
@@ -806,28 +647,21 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
     [fleetQ.data],
   );
 
-  // Lorry list (GET /api/scm/lorries → { lorries: [...] }). Best-effort; a
-  // reader without scm access gets [] and the picker shows only the current value.
   const lorriesQ = useQuery({
     queryKey: ["mobile-pms-lorries"],
     queryFn: () => api.get<{ lorries: Lorry[] }>(`/api/scm/lorries`),
     staleTime: 5 * 60_000,
-    // Only feeds the Setup & Dismantle crew editor — skip when it's hidden.
     enabled: canWrite && canSetupDismantle,
     retry: false,
   });
   const lorries = lorriesQ.data?.lorries ?? [];
 
-  // Mark the project read when the detail opens (drives the unread bell).
   useEffect(() => {
     api.post(`/api/projects/${id}/read`).catch(() => {});
   }, [id]);
 
   const reload = () => {
     void qc.invalidateQueries({ queryKey: ["mobile-pms-detail", id] });
-    // Prefix MUST match the list query (["mobile-pms-list-paged", …]);
-    // "mobile-pms-list" is not a prefix of it, so it never invalidated → the
-    // project list stayed stale after any detail mutation until staleTime.
     void qc.invalidateQueries({ queryKey: ["mobile-pms-list-paged"] });
   };
   const reloadPhotos = () => qc.invalidateQueries({ queryKey: ["mobile-pms-phase-photos", id] });
@@ -861,9 +695,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
     [data, user],
   );
 
-  // Central PATCH /:id helper (project-detail edits, PIC, status, stage,
-  // setup/dismantle logistics). Surfaces the "shifted N tasks" hint the
-  // backend returns when a date move re-dates the checklist.
   const patchProject = async (body: Record<string, unknown>): Promise<boolean> => {
     setBusy(true);
     try {
@@ -896,11 +727,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
   // matrix level, a different question from the PMS FINANCIAL section, so an
   // unresolved payload used to answer the finance question with the page answer.
   const financeVisible = access.canFinancial && !!data?.finance;
-  // ── Mobile role-based checklist visibility (owner 2026-07-16) ──────────────
-  // Gate specific items/sections by the viewer's org role. Keyed off stable org
-  // fields (position_name / department_name / role_name), mirroring
-  // salesAccess.ts. "mgt" = Management department or a director position; "BD" =
-  // the BD Exec role; owner = the `*` wildcard.
   const _pos = (user?.position_name ?? "").trim();
   const _dept = (user?.department_name ?? "").trim();
   const _roleName = (user?.role_name ?? "").trim();
@@ -925,8 +751,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
   const isMgt = isOwnerAdmin || isDirectorPos || /^management$/i.test(_dept);
   const isBD = /bd\s*exec|business\s*develop/i.test(_roleName);
   const isDriverCrew = /\b(Driver|Helper)\b/i.test(_pos);
-  // Owner 2026-08-28: the admin-created "Warehouse Crew KL" position (mixed
-  // Helper + Storekeeper roles) rides the storekeeper arm of every crew gate.
   const isStorekeeper = /storekeeper/i.test(_pos) || /^warehouse crew/i.test(_pos);
   const isLogistic = /logistic/i.test(_pos);
   // Purchasers are matched by POSITION OR ROLE — the live purchasers (Farra,
@@ -935,11 +759,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
   const isPurchaser = /purchas|procurement/i.test(_pos) || /purchas/i.test(_roleName);
   const isSalesStaff = /sales/i.test(_dept) || /^sales/i.test(_pos);
   const seeAllTasks = isOwnerAdmin || isMgt || isBD;
-  // Field/sales cohort (owner 2026-07-16): driver, helper, storekeeper, sales
-  // executive/manager get a SIMPLIFIED mobile view — Project + Team + OPERATION
-  // tasks + the Floor Plans & Setup/Dismantle cards; the pipeline bar, payment
-  // card, and the payment/closeout/booth/setup-dismantle-docs/expo tasklist
-  // sections are hidden.
   const isSalesExecMgr = isSalesStaff && !isMgt;
   const cohort5 = isDriverCrew || isStorekeeper || isSalesExecMgr;
   // Sales-section visibility — mirror the desktop split (Projects.tsx:9914-9918):
@@ -949,28 +768,13 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
   // (isSalesExecMgr) HOLDS the log-sale action but has canFinancial=false, so
   // nesting it under the finance gate lost the action for the person who owns it.
   const canViewSales = salesAccess !== "none" || isSalesStaff || isDirectorPos;
-  // ── Owner 2026-07-23 card respec — the remaining two cohorts go card-based ──
-  // cohortMgmt = management dept / directors / owner / BD; cohortOps = the
-  // office/ops staff left over (Nancy, Farra, Sim, Syu, Syasya, logistic
-  // admins, purchasers…). Field staff (cohort5: sales exec/mgr, driver,
-  // helper, storekeeper) keep their existing card views untouched.
   const cohortMgmt = isMgt || isBD;
-  // Purchasers (Sim, Farra) get their OWN minimal view (owner 2026-07-23):
-  // Team + a three-tile S&D documents card + the floorplan card (display,
-  // 3D/2D, stock records with edit). Everything else is removed for them,
-  // so they sit outside the generic ops cohort.
   const isPurchaserView = isPurchaser && !cohortMgmt && !cohort5;
   const cohortOps = !cohort5 && !cohortMgmt && !isSalesStaff && !isPurchaserView;
-  // Named editors (owner spec): "BD, weisiang, kingsley". Matched by stable
-  // user id — names are owner-editable free text (weisiang = id 4 "Lim",
-  // kingsley = id 44 "Kingsley"/Sales Director, the Agreement Approver).
   const isWeisiangDev = user?.id === 4;
   const isKingsley = user?.id === 44;
   const isFinanceRole = /finance/i.test(_roleName) || /^finance manager$/i.test(_pos);
   const isSalesDirectorPos = /^sales\s*director$/i.test(_pos);
-  // Doc-edit tiers: BD-domain documents (license, weekend, stamp duty, permit,
-  // decoration, payment, S&D docs) are editable by owner/BD/weisiang; the
-  // Agreement/Quotation contract additionally by Kingsley.
   const canBdEdit = isOwnerAdmin || isBD || isWeisiangDev;
   const canContractEdit = canBdEdit || isKingsley;
   // P&L: edit for owner/BD/weisiang/finance; VIEW-ONLY for sales directors;
@@ -981,35 +785,21 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
   const cohortHiddenSection = (name: string) =>
     /payment|closeout|booth layout|setup\s*&?\s*dismantle documents|expo map/i.test(name);
   const sectionNameById = new Map((data?.sections ?? []).map((s) => [s.id, s.name] as const));
-  // Section ids for "SETUP & DISMANTLE DOCUMENTS" (used for per-role part filtering).
   const sdSectionIds = new Set(
     (data?.sections ?? []).filter((s) => /setup\s*&?\s*dismantle/i.test(s.name)).map((s) => s.id)
   );
   const itemHidden = (it: ChecklistItem): boolean => {
     const title = (it.title ?? "").trim().toLowerCase();
     const label = (it.role_label ?? "").trim().toUpperCase();
-    // Filled Floorplan now lives on the Floor Plans & Layout card (view for all,
-    // upload for sales), so its tasklist row is redundant on mobile (owner
-    // 2026-07-17).
     if (/^filled\s*floor\s*plan/.test(title)) return true;
-    // Field/sales cohort: whole tasklist sections removed (kept: OPERATION etc.).
-    // Owner 2026-07-16 (2nd pass): sales executives/managers must still get
-    // their OWN deliverables — anything badged SALES PIC (Setup Image, Defect
-    // List, Event Complete Image, Filled Floorplan) stays visible for them in
-    // every section; the rest of the simplified view is unchanged.
     if (cohort5 && cohortHiddenSection(sectionNameById.get(it.section_id ?? -1) ?? "")) {
       if (!(isSalesExecMgr && label === "SALES PIC")) return true;
     }
-    // License / Stamp Duty → only BD, management, owner. (Titles carry suffixes
-    // like "License (from Majlis)", so match by prefix.)
     if (title.startsWith("license") || title.startsWith("stamp duty")) return !seeAllTasks;
-    // Weekend Activity → hidden from helper, driver, logistic, purchaser.
     if (title.startsWith("weekend")) return isDriverCrew || isLogistic || isPurchaser;
     // Setup & Dismantle documents → each role sees only its own part.
     if (it.section_id != null && sdSectionIds.has(it.section_id)) {
       if (seeAllTasks) return false;
-      // includes(): a combined badge ("SALES PIC & DRIVER" — the Defect List
-      // Setup/Dismantle pair, owner 2026-07-29) shows to every listed role.
       if (isDriverCrew || isStorekeeper) return !label.includes("DRIVER");
       if (isPurchaser) return label !== "PURCHASER";
       if (isLogistic) return !(label.includes("SALES PIC") || label.includes("DRIVER"));
@@ -1019,13 +809,7 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
     return false;
   };
   const visibleChecklist = (data?.checklist ?? []).filter((it) => !itemHidden(it));
-  // Owner 2026-09-15 ("nk ada display floorplan and stock out saja"): crew —
-  // driver/helper/storekeeper — keep ONLY the Display tile + stock records;
-  // 3D/2D/Unfilled/Filled all go (supersedes the 2026-07-21 Filled-only hide).
   const crewPlanView = isDriverCrew || isStorekeeper;
-  // Owner 2026-07-23: the Unfilled/Filled floorplan tiles are for sales,
-  // sales director, management and BD only — the ops/office cohort keeps the
-  // card (Display tile, 3D/2D design, stock records) without them.
   const hidePlanTiles = cohortOps || isPurchaserView;
 
   // ── Owner 2026-07-23 card respec — tile sets for the two new cohorts ──
@@ -1043,23 +827,17 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
     { label: "Event Complete Image", match: /^event complete image/i, readOnly: true },
     { label: "Dismantle Image", match: /^dismantle image/i, readOnly: true },
   ];
-  // Purchaser view (Sim, Farra): Defect tiles to consult + their two docs.
   const purchaserSdTiles: DocTile[] = [
     { label: "Defect Item Setup", match: /^defect (list|item) setup/i, readOnly: true },
     { label: "Defect Item Dismantle", match: /^defect (list|item) dismantle/i, readOnly: true },
     { label: "Exchange List", match: /^exchange list/i },
     { label: "Stock In Transfer Record", match: /^stock in transfer/i },
   ];
-  // Management cohort: everything view & download; the BD tier edits, Kingsley
-  // additionally edits the contract. License shows only to the BD tier.
   const mgmtContractTiles: DocTile[] = [
     { label: "Agreement / Quotation", match: /^agreement/i, readOnly: !canContractEdit, fullWidth: true },
   ];
-  // Arrangement per the owner's 2026-07-23 sketch.
   const mgmtOperationTiles: DocTile[] = [
     ...(canBdEdit ? [{ label: "License", match: /^license/i }] : []),
-    // Owner 2026-07-28: Stamp Duty is hidden from the Sales Director view
-    // (sales staff never had it); mgt/BD/owner keep the tile.
     ...(isSalesDirectorPos ? [] : [{ label: "Stamp Duty", match: /^stamp duty/i, readOnly: !canBdEdit }]),
     { label: "Permit", match: /permit/i, readOnly: !canBdEdit, fullWidth: true, mediaH: 108 },
     { label: "Weekend Activity", match: /^weekend/i, remarkTile: true, readOnly: !canBdEdit },
@@ -1077,7 +855,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
     { label: "Exchange List", match: /^exchange list/i, readOnly: !canBdEdit },
     { label: "Event Complete Image", match: /^event complete image/i, readOnly: !canBdEdit },
     { label: "Dismantle Image", match: /^dismantle image/i, readOnly: !canBdEdit },
-    // Owner 2026-07-31: HALF tile (8 tiles = even count), beside Dismantle Image.
     { label: "Stock In Transfer Record", match: /^stock in transfer/i, readOnly: !canBdEdit },
   ];
   // Owner 2026-07-18: PIC assignment AND Sales-Attending assignment are open to
@@ -1093,7 +870,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
   const canAssignPeople = canWrite;
   const canEditTeam = canAssignPeople;
   const canEditAttending = canAssignPeople;
-  // PIC's phone (backend pic_phone) — on the mobile Team card for everyone.
   const picPhone = formatPhone(p?.pic_phone);
 
   return (
@@ -1152,15 +928,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
                 ))}
               </select>
             )}
-            {/* Edit lived on the (removed) Project card's summary — the card
-                is gone (owner 2026-07-22: header carries all its info), so the
-                editor moved up here. Owner 2026-09-21: it opens a single sheet
-                with every field on screen (name, booth, venue, organizer, both
-                dates) — the old back-to-back prompts ended the moment any one was
-                dismissed, so the operator never reached the date fields. Same
-                gate, same fields, same PATCH. `soloMasked` still drops name +
-                organizer for a user who may not see a solo event's organizer
-                (owner 2026-09-18), exactly as the old prompt flow did. */}
             {p && canWrite && access.canEdit && (
               <button
                 className="tinybtn"
@@ -1174,13 +941,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
             )}
           </div>
         </div>
-        {/* Title block — owner's 2026-07-22 header mockup, all users: stage
-            badge on its own line under the back row (lowercase), then the
-            title-cased project name, then a dates | booth line, then the
-            system-code line (code only, single-line ellipsis, tap-to-expand).
-            This header is the ONLY place for project facts now — the Project
-            info card below was removed the same day (its brand/organizer/venue
-            rows repeated what the title already says). */}
         {p && (
           <div style={{ marginTop: 8 }}>
             <StageBadge stage={p.stage} lower />
@@ -1230,11 +990,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
 
         {!isLoading && !error && data && p && (
           <>
-            {/* The project loaded but carried NO permission payload, so every
-                section gate reads false and most of this screen is missing.
-                Safe, but say WHICH it is: a system failure sends the operator to
-                IT, "no permission" sends them to their manager. Same wording and
-                same trigger as the desktop Projects.tsx banner — one logic layer. */}
             {accessUnresolved && (
               <div
                 role="alert"
@@ -1250,19 +1005,8 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
               </div>
             )}
 
-            {/* stage pipeline (design "Pipeline" card) — owner 2026-07-23:
-                removed for the ops/office AND management cohorts too (was
-                already hidden from the field/sales cohort and the owner), so
-                no mobile cohort renders it any more. */}
             {!cohort5 && !isOwnerAdmin && !cohortMgmt && !cohortOps && !isPurchaserView && <StagePipeline stage={p.stage} sections={data.section_progress} />}
 
-            {/* The Project info card (Venue / Organizer / Branding rows) is
-                GONE — owner 2026-07-22: the header already carries all of it
-                (title = "State [Brand] Organizer @ Venue", plus the
-                dates | booth line), so the card was pure repetition. Its Edit
-                button moved into the header controls row. */}
-
-            {/* project team */}
             <details className="pacc" open>
               <summary>
                 <span className="psec-t">Team</span>
@@ -1320,12 +1064,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
               </div>
             </details>
 
-            {/* tasklist — REMOVED for the sales cohort (owner 2026-07-17), for
-                crew (owner 2026-07-21), and now for the ops/office AND
-                management cohorts too (owner 2026-07-23 card respec): every
-                mobile cohort's deliverables live in doc-tile cards. The row
-                list only renders for a user matching NO cohort (a safety
-                fallback that shouldn't occur in practice). */}
             {!isSalesExecMgr && !(isDriverCrew || isStorekeeper) && !cohortOps && !cohortMgmt && !isPurchaserView && <TasklistSectionView
               sections={data.sections}
               items={visibleChecklist}
@@ -1343,12 +1081,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
               reload={reload}
             />}
 
-            {/* setup & dismantle (logistic) — FIELD cohort position (sales/
-                crew keep it up here, above their doc cards). For the ops +
-                management cohorts it renders further down instead, between
-                Operation and S&D documents (owner 2026-07-23 order). Owner
-                2026-07-17: Sales may VIEW it (crew + dates) but stay
-                read-only, since PIC/SALES lack the PMS "EDIT" section. */}
             {cohort5 && !isPurchaserView && (
               <SetupDismantle
                 projectId={id}
@@ -1356,15 +1088,8 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
                 photos={photos}
                 drivers={drivers}
                 lorries={lorries}
-                /* `canEdit !== false` treated BOTH an absent pms block and an
-                   omitted flag as writable. Now the server's answer, fail-closed. */
                 canWrite={canWrite && access.canEdit}
-                /* Crew manage the setup/dismantle photos (owner 2026-07-21);
-                   the backend re-gates on being crewed on the phase. */
                 canPhoto={(isDriverCrew || isStorekeeper)}
-                /* Schedule reference (owner 2026-07-29): hidden from all —
-                   logistic views/downloads, the BD/owner tier (canBdEdit:
-                   owner/BD/weisiang) uploads/removes. */
                 canScheduleView={isLogistic || canBdEdit}
                 canScheduleEdit={canBdEdit}
                 busy={busy}
@@ -1377,9 +1102,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
               />
             )}
 
-            {/* Setup & Dismantle documents as TILES (owner 2026-07-17) — the
-                sales cohort's six deliverables in the Floor-Plans card style.
-                The tasklist rows stay; this is the visual hub on top. */}
             {isSalesStaff && !isMgt && (
               <SalesDocsCard
                 checklist={data.checklist}
@@ -1394,12 +1116,8 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
               />
             )}
 
-            {/* Crew doc tiles (owner 2026-07-21 v2) — replaces the crew's
-                tasklist rows; photo work lives in Setup & Dismantle. */}
             {(isDriverCrew || isStorekeeper) && (
               <SalesDocsCard
-                /* A crew reviewer (Shukor) has the dedicated Defect list card —
-                   drop the defect tiles here so they don't render twice. */
                 tiles={defectActionsValue.canReview
                   ? CREW_DOC_TILES.filter((t) => !/^defect/i.test(t.label))
                   : CREW_DOC_TILES}
@@ -1416,8 +1134,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
               />
             )}
 
-            {/* Defect list — the state reviewer's own card (owner 2026-09-15):
-                per-photo Done/Replace for Shukor / Nancy / admin. See the guide. */}
             {defectActionsValue.canReview && (
               <SalesDocsCard
                 tiles={DEFECT_REVIEW_TILES}
@@ -1429,8 +1145,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
               />
             )}
 
-            {/* Purchaser view (owner 2026-07-23, Sim & Farra): ONLY Team +
-                these three S&D tiles + the floorplan card below. */}
             {isPurchaserView && (
               <SalesDocsCard
                 tiles={purchaserSdTiles}
@@ -1442,9 +1156,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
               />
             )}
 
-            {/* Owner's 2026-07-23 section order for the office cohorts:
-                TEAM → CONTRACT → PAYMENT → OPERATION → S&D LOGISTIC →
-                S&D DOCUMENTS → FLOORPLANS → SALES → P&L. */}
             {cohortMgmt && (
               <>
                 {canContractEdit && (
@@ -1494,11 +1205,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
               />
             )}
 
-            {/* setup & dismantle (logistic) — office-cohort position, below
-                Operation (owner 2026-07-23). Owner 2026-07-28: view-for-ALL
-                users (incl. purchasers and PMS tiers lacking SETUP_DISMANTLE)
-                — the backend now sends the schedule/crew data to every
-                viewer; editing stays tiered as before. */}
             {!cohort5 && (
               <SetupDismantle
                 projectId={id}
@@ -1508,9 +1214,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
                 lorries={lorries}
                 canWrite={canWrite && access.canEdit}
                 canPhoto={(isDriverCrew || isStorekeeper)}
-                /* Schedule reference (owner 2026-07-29): hidden from all —
-                   logistic views/downloads, the BD/owner tier (canBdEdit:
-                   owner/BD/weisiang) uploads/removes. */
                 canScheduleView={isLogistic || canBdEdit}
                 canScheduleEdit={canBdEdit}
                 busy={busy}
@@ -1546,7 +1249,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
               />
             )}
 
-            {/* floor plans & layout + stock transfers (upload-only) */}
             <FloorPlans
               projectId={id}
               stockTransfers={data.stock_transfers}
@@ -1564,17 +1266,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
               reload={reload}
             />
 
-            {/* Rental & Payment STATUS card removed on mobile (owner 2026-07-20):
-                it duplicated the task list's PAYMENT section (Rental Payment +
-                Security Deposit), which owner/directors already see there — and it
-                wrote projects.payment_status while that pill writes pill_value
-                (desynced). Payment status now flows only through the pill; the
-                rental AMOUNT + Total Sales are editable in the snapshot below. */}
-
-            {/* Sales — SALES-gated, split out of the finance snapshot so a
-                non-financial salesperson (who HOLDS the log-sale action) can
-                reach it. Mirrors desktop ProjectSalesEntriesSection, gated on
-                canViewSales (NOT canFinancial). */}
             {canViewSales && !isPurchaserView && (
               <SalesPanel
                 projectId={id}
@@ -1588,10 +1279,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
               />
             )}
 
-            {/* financial snapshot (finance-gated) — P&L headline + editable
-                rental amount + Total Sales lump-sum + cost ledger. Owner
-                2026-07-23: view+edit only for owner/BD/weisiang/finance;
-                sales directors VIEW only; hidden from everyone else. */}
             {financeVisible && financeRoleAllowed && (
               <FinancialSnapshot
                 finance={data.finance!}
@@ -1612,7 +1299,6 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
   );
 }
 
-// ── Sales attending (add via picker + remove) ──
 function SalesAttending({
   projectId, attendees, options, canWrite, busy, setBusy, notify, confirm, reload,
 }: {
@@ -1627,8 +1313,6 @@ function SalesAttending({
   reload: () => void;
 }) {
   const [adding, setAdding] = useState(false);
-  // Multi-select (owner 2026-07-23): tick several reps, add them in one go —
-  // mirrors the desktop checkbox list instead of the old one-at-a-time picker.
   const [picks, setPicks] = useState<Set<number>>(new Set());
   const present = new Set(attendees.map((a) => a.sales_rep_id));
   const available = options.filter((o) => !present.has(o.id));
@@ -1728,15 +1412,6 @@ function SalesAttending({
   );
 }
 
-// ── Sales (SALES-gated — split from the finance snapshot) ──
-// The quick-log-a-sale action belongs to the salesperson working the project,
-// not to finance. Desktop renders ProjectSalesEntriesSection on canViewSales
-// (Projects.tsx:9885,9914-9918), NOT canFinancial — so a non-financial sales
-// exec keeps the action. POST /api/sales/entries is gated on sales page-access
-// (requirePageAccess("sales")), which canLogSale mirrors. The income lines come
-// from the finance ledger, which the backend strips for a finance-hidden user;
-// a sales-only user therefore sees the log action with an empty list and still
-// no P&L.
 function SalesPanel({
   projectId, incomeLines, canLogSale, busy, setBusy, prompt, notify, reload,
 }: {
@@ -1749,8 +1424,6 @@ function SalesPanel({
   notify: NotifyFn;
   reload: () => void;
 }) {
-  // Quick-log a sale at the project (POST /api/sales/entries { quick_log }).
-  // Lands as a draft sales entry; surfaces as a synthetic income line.
   const logSale = async () => {
     const amtStr = await prompt({
       title: "Sale amount (RM)",
@@ -1808,14 +1481,6 @@ function SalesPanel({
   );
 }
 
-// ── Pipeline (prototype #project VERBATIM — numbered-dot stage tracker) ──
-// The owner's richest design (prototype `#project`): a Done/Pending/Overdue
-// legend row, then a horizontal-scroll strip of numbered `.pstage`/`.pdot`
-// steps with a per-step done/total sub-label. Driven off the project's real
-// checklist SECTIONS (the desktop tracker's source of truth): each complete
-// section reads green, the first still-open section is the current step
-// (amber), and the rest are grey outlines. With no sections yet we fall back
-// to the 9-step reference pipeline keyed off the coarse backend `stage`.
 function StagePipeline({ stage, sections }: { stage: string | null; sections?: SectionProgress[] }) {
   type Step = { label: string; sub: string | null; state: "done" | "current" | "todo" };
   let steps: Step[];
@@ -1847,7 +1512,6 @@ function StagePipeline({ stage, sections }: { stage: string | null; sections?: S
   return (
     <div className="card"><div className="card-b">
       <div className="fld-l" style={{ marginBottom: 8 }}>Pipeline</div>
-      {/* legend — the colour vocabulary the dots use */}
       <div style={{ display: "flex", alignItems: "center", gap: 14, margin: "0 2px 8px" }}>
         {([["#2f8a5b", "Done"], ["#cf9a2e", "Pending"], ["#b23a3a", "Overdue"]] as const).map(([c, t]) => (
           <div key={t} style={{ display: "flex", alignItems: "center", gap: 5 }}>
@@ -1869,9 +1533,6 @@ function StagePipeline({ stage, sections }: { stage: string | null; sections?: S
   );
 }
 
-// ── Tasklist ──
-// Role-badge colours mirror the design's PROJ_TASKS palette, keyed by the
-// checklist item's `role_label` (BD / PURCHASER / DRIVER / SALES PIC …).
 const ROLE_COLOR: Record<string, string> = {
   BD: "#7a5c86",
   PURCHASER: "#a16a2e",
@@ -1879,13 +1540,9 @@ const ROLE_COLOR: Record<string, string> = {
   "SALES PIC": "#16695f",
   SALES: "#16695f",
   LOGISTIC: "#2f8a5b",
-  // Shared sales+driver deliverables (the Defect List pair, owner 2026-07-29).
   "SALES PIC & DRIVER": "#16695f",
 };
 const roleColor = (label: string) => ROLE_COLOR[label.toUpperCase()] ?? "#767b6e";
-// Owner 2026-07-15: badges should read sentence-case ("Purchaser", "Driver",
-// "Sales PIC") instead of shouting all-caps — but keep genuine acronyms
-// (BD, PIC) uppercase, matching how the app writes them elsewhere.
 const ROLE_ACRONYMS = new Set(["BD", "PIC", "PO", "DO", "PPE", "3D", "2D"]);
 const formatRoleLabel = (label: string): string =>
   label
@@ -1893,12 +1550,9 @@ const formatRoleLabel = (label: string): string =>
     .split(/\s+/)
     .map((w) => (ROLE_ACRONYMS.has(w.toUpperCase()) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()))
     .join(" ");
-// Owner 2026-07-29: a combined role_label ("SALES PIC & DRIVER") renders as
-// SEPARATE badges — one per role, each in its own colour — never one merged tag.
 const roleLabelParts = (label: string): string[] =>
   label.split("&").map((s) => s.trim()).filter(Boolean);
 
-// Checklist status cycle for the tick control: pending → done → na → pending.
 const NEXT_STATUS: Record<string, "pending" | "done" | "na"> = {
   pending: "done",
   done: "na",
@@ -1937,7 +1591,6 @@ function TasklistSectionView({
     }
     return m;
   }, [attachments]);
-  // Group items by section_id; keep an "Uncategorised" bucket for null.
   const bySection = useMemo(() => {
     const m = new Map<number, ChecklistItem[]>();
     for (const it of list) {
@@ -1953,8 +1606,6 @@ function TasklistSectionView({
   const orderedSecs = [...secs].sort((a, b) => a.sort_order - b.sort_order);
   const progressById = new Map((progress ?? []).map((p) => [p.id, p]));
 
-  // List | Gantt toggle. Tapping a Gantt diamond flips back to the list and
-  // scrolls the tapped task's row into view with a brief highlight.
   const [view, setView] = useState<"list" | "gantt">("list");
   const [flashId, setFlashId] = useState<number | null>(null);
   useEffect(() => {
@@ -2015,16 +1666,11 @@ function TasklistSectionView({
             {totalTasks === 0 && !orderedSecs.length && <div style={{ fontSize: 12, color: "#9aa093" }}>No tasks yet.</div>}
             {orderedSecs.map((sec) => {
               const rows = bySection.get(sec.id) ?? [];
-              // Owner 2026-07-17: a section with NO visible tasks for this
-              // viewer renders nothing at all — previously the bare title +
-              // "No tasks in this section" still showed (e.g. PAYMENT / BOOTH
-              // LAYOUT headers on the sales simplified view).
               if (rows.length === 0) return null;
               const prog = progressById.get(sec.id);
               return (
                 <div key={sec.id} style={{ marginTop: 10 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0 2px" }}>
-                    {/* Owner 2026-07-15: drop the trailing "DOCUMENTS" word — display only, section name in data stays intact (backend gating matches it). */}
                     <span style={{ fontSize: 11, fontWeight: 800, color: "#11140f" }}>{(sec.name || "").replace(/\s+documents$/i, "")}</span>
                     {prog && <span style={{ marginLeft: "auto", fontSize: 10, fontWeight: 700, color: "#9aa093" }}>{prog.done}/{prog.total}</span>}
                   </div>
@@ -2032,7 +1678,6 @@ function TasklistSectionView({
                 </div>
               );
             })}
-            {/* Uncategorised bucket */}
             {(() => {
               const rows = bySection.get(0) ?? [];
               if (!rows.length) return null;
@@ -2052,18 +1697,12 @@ function TasklistSectionView({
   );
 }
 
-// Per-photo remark (owner 2026-07-16): each attachment carries its own caption,
-// edited inline under its file chip and saved via PATCH /checklist/attachments/:id.
-// Owns its state so a parent re-render doesn't clobber an in-progress edit.
 const REMARK_UNSAVED = { fontSize: 11, color: "#B8331F", paddingLeft: 2, paddingTop: 2 } as const;
 
 export function AttachRemark({ att, canEdit }: { att: TaskAttachment; canEdit: boolean }) {
   const [cap, setCap] = useState(att.caption ?? "");
   const [saved, setSaved] = useState(att.caption ?? "");
   const [saving, setSaving] = useState(false);
-  /* The typed text stays on screen after a refused PATCH, so the box looks
-     exactly like a saved one. Blur has already happened — the person tapped
-     away — and leaving the page loses what they wrote. */
   const [failed, setFailed] = useState(false);
   const save = async () => {
     const v = cap.trim();
@@ -2102,16 +1741,11 @@ export function AttachRemark({ att, canEdit }: { att: TaskAttachment; canEdit: b
   );
 }
 
-// Item-level remark box (owner 2026-07-16, relocated same evening): the sales
-// PIC's photo tasks — Setup Image, Defect List, Event Complete Image — carry a
-// standalone remark fillable WITHOUT uploading a file. Saved to the item's
-// `notes` via PATCH /checklist/:id. (Was on Weekend Activity/Deco earlier that
-// day; owner moved it here.)
 export function ItemRemark({ it, canEdit }: { it: ChecklistItem; canEdit: boolean }) {
   const [val, setVal] = useState(it.notes ?? "");
   const [saved, setSaved] = useState(it.notes ?? "");
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false); // see AttachRemark
+  const [failed, setFailed] = useState(false);
   const save = async () => {
     const v = val.trim();
     if (v === saved.trim()) return;
@@ -2149,10 +1783,6 @@ export function ItemRemark({ it, canEdit }: { it: ChecklistItem; canEdit: boolea
   );
 }
 
-// One checklist row. Tick cycles status (POST /checklist/:id/status); the
-// paperclip uploads a per-task attachment (PUT /checklist/:id/attachments) and
-// the "…" opens remark / approval. Payment-pill rows (mig 090) render N/A /
-// PENDING / PAID buttons instead of the tick, saved via PATCH /checklist/:id.
 function TaskRow({
   item: it, attachments, canTick, can, busy, setBusy, notify, prompt, reload,
 }: {
@@ -2169,9 +1799,6 @@ function TaskRow({
   const fileRef = useRef<HTMLInputElement | null>(null);
   const { user } = useAuth();
   const confirm = useConfirm();
-  // Attachment viewer — every user (incl. read-only drivers) can open the
-  // task's files fullscreen; MediaLightbox fetches with the bearer token,
-  // so this also sidesteps mobile popup-blockers that ate window.open.
   const [viewIdx, setViewIdx] = useState<number | null>(null);
   const files = attachments.filter((a) => !a.archived_at);
   const status = (it.status ?? "").toLowerCase();
@@ -2190,8 +1817,6 @@ function TaskRow({
   // drivers, so they attach on DRIVER-badged rows too (owner 2026-07-13) —
   // no task is ever badged HELPER/STOREKEEPER.
   const tickOnly = canTick && !can("projects.write");
-  // Shared with the desktop and mirroring backend roleLabelAdmits: a combined
-  // badge admits every listed role, DRIVER also admitting helper/storekeeper.
   const roleMatchesUser = roleLabelAdmitsRole(it.role_label, user?.role_name);
   // Gated row, no approval key, but the row is badged for THIS user's function
   // (the purchaser on her own Exchange List / Stock In / Stock Out): since
@@ -2268,8 +1893,6 @@ function TaskRow({
     }
   };
 
-  // Approve / reject a task awaiting review (gated by required_perm).
-  // reject needs a reason.
   const review = async (action: "approve" | "reject") => {
     const body: Record<string, unknown> = { action };
     if (action === "reject") {
@@ -2301,7 +1924,6 @@ function TaskRow({
     }
   };
 
-  // Tappable file chips + fullscreen viewer, shared by both row variants.
   const fileChips = files.length > 0 && (
     <div style={{ display: "flex", flexDirection: "column", gap: 9, padding: "0 0 8px 24px" }}>
       {files.map((a, i) => (
@@ -2356,9 +1978,6 @@ function TaskRow({
     />
   ) : null;
 
-  // Defect List (owner 2026-07-16): a remark is COMPULSORY before each photo —
-  // tapping Attach prompts for it, then opens the picker. HOOKS ALL SIT ABOVE THE
-  // PILL-ROW RETURN: below it, a tick row called one hook more (React #310).
   const isDefectList = (it.title || "").trim().toLowerCase().startsWith("defect list");
   const pendingCaptionRef = useRef<string | undefined>(undefined);
   const startAttach = async () => {
@@ -2373,7 +1992,6 @@ function TaskRow({
     }
     fileRef.current?.click();
   };
-  // Payment / deposit pill rows: N/A / PENDING / PAID instead of the tick.
   if (it.pill_kind) {
     const opts = paymentPillOptions(it.pill_kind);
     const cur = it.pill_value || "unpaid";
@@ -2462,8 +2080,6 @@ function TaskRow({
       {canTick && !done && files.length > 0 &&
         (it.required_perm ? holdsChecklistApproval(user?.permissions, it.required_perm) : awaitingReview) && (
         <>
-          {/* Toggle (owner 2026-08-10): show only the reversing action — Approve
-              hidden once approved, Reject hidden once rejected. */}
           {reviewStatus !== "approved" && (
             <button className="tinybtn" style={{ background: "#e2f0e9", borderColor: "#bcdcd7", color: "#2f8a5b" }} disabled={busy} onClick={() => review("approve")}>Approve</button>
           )}
@@ -2474,9 +2090,6 @@ function TaskRow({
       )}
     </div>
     {fileChips}
-    {/* Sales PIC photo tasks: standalone remark box (no file needed). Only the
-        SALES PIC-badged variants — "Setup Image" also exists DRIVER-badged.
-        startsWith: the Defect List pair is badged "SALES PIC & DRIVER". */}
     {(it.role_label ?? "").trim().toUpperCase().startsWith("SALES PIC") &&
       /^(setup image|defect list|event complete image)/i.test((it.title || "").trim()) &&
       <ItemRemark it={it} canEdit={canTick} />}
@@ -2490,11 +2103,6 @@ function TaskRow({
   );
 }
 
-// The desktop Setup & Dismantle crew editor stores crew as JSON on
-// projects.setup_crew / dismantle_crew ({drivers:[{name,phone}], helpers,
-// lorries:["PLATE"], outsourced:{enabled,entries}}) and leaves the FK
-// columns (setup_driver_user_id / setup_lorry_id) untouched. Mobile shows
-// the FK-joined names when present and falls back to this JSON otherwise.
 type CrewPerson = { name: string; phone?: string | null };
 type LorryCrew = { plate: string; drivers: CrewPerson[]; helpers: CrewPerson[] };
 type PhaseCrew = { lorryCrew: LorryCrew[]; outsourced: CrewPerson[]; drivers: CrewPerson[]; helpers: CrewPerson[]; lorries: string[] };
@@ -2508,8 +2116,6 @@ const parseCrewJson = (raw: string | null | undefined): PhaseCrew => {
         .filter((p): p is { name?: unknown; phone?: unknown } => !!p && typeof p === "object")
         .filter((p) => typeof p.name === "string" && p.name.trim() !== "")
         .map((p) => ({ name: String(p.name), phone: typeof p.phone === "string" && p.phone ? p.phone : null }));
-    // Per-lorry structure (new, desktop writes it). Flat arrays are kept for
-    // legacy data + the FK-fallback display.
     if (Array.isArray(j.lorry_crew) && j.lorry_crew.length) {
       out.lorryCrew = (j.lorry_crew as any[]).map((l) => ({
         plate: typeof l?.plate === "string" ? l.plate : "",
@@ -2529,7 +2135,6 @@ const parseCrewJson = (raw: string | null | undefined): PhaseCrew => {
         }
       }
     }
-    // Legacy flat crew with no per-lorry array → synthesize one lorry per plate.
     if (out.lorryCrew.length === 0 && (out.drivers.length || out.helpers.length || out.lorries.length)) {
       out.lorryCrew = out.lorries.length
         ? out.lorries.map((plate, i) => (i === 0 ? { plate, drivers: out.drivers, helpers: out.helpers } : { plate, drivers: [], helpers: [] }))
@@ -2543,7 +2148,6 @@ const parseCrewJson = (raw: string | null | undefined): PhaseCrew => {
 const crewLabel = (p: CrewPerson): string => (p.phone ? `${p.name} (${formatPhone(p.phone)})` : p.name);
 const crewIsEmpty = (c: PhaseCrew): boolean =>
   c.lorryCrew.length === 0 && c.outsourced.length === 0 && c.drivers.length === 0 && c.helpers.length === 0 && c.lorries.length === 0;
-// One crew member on its own line: fixed-width role label + name · formatted phone.
 function CrewLine({ role, person }: { role: string; person: CrewPerson }) {
   return (
     <div style={{ display: "flex", gap: 7, fontSize: 10.5, lineHeight: 1.45, marginBottom: 3 }}>
@@ -2556,10 +2160,6 @@ function CrewLine({ role, person }: { role: string; person: CrewPerson }) {
   );
 }
 
-// Best-effort content type from an R2 key's extension — some payloads
-// (finance lines, phase photos) don't carry a stored mime type, and the
-// lightbox needs one to decide between inline <img>/<video> and a
-// download tile.
 const mimeFromKey = (key: string): string | null => {
   const m = /\.([a-z0-9]+)$/i.exec(key);
   if (!m) return null;
@@ -2571,7 +2171,6 @@ const mimeFromKey = (key: string): string | null => {
   return null;
 };
 
-// Split an ISO "date T time" into the parts an <input type=date/time> wants.
 const isoDatePart = (iso: string | null | undefined): string => {
   if (!iso) return "";
   const m = /^(\d{4}-\d{2}-\d{2})/.exec(iso);
@@ -2583,11 +2182,6 @@ const isoTimePart = (iso: string | null | undefined): string => {
   return m ? m[1] : "";
 };
 
-// ── Setup & dismantle (logistic) ──
-// Editable per-phase schedule (date + start time), driver picker + lorry
-// picker (GET /api/scm/lorries), plus a real photo upload (two-step:
-// PUT /:id/phase-photos/upload → POST /:id/phase-photos). Schedule/driver/
-// lorry all persist via PATCH /:id.
 function SetupDismantle({
   projectId, project, photos, drivers, lorries, canWrite, canPhoto, canScheduleView, canScheduleEdit, busy, setBusy, patchProject, notify, reloadPhotos, confirm,
 }: {
@@ -2601,10 +2195,6 @@ function SetupDismantle({
    *  photos (upload / replace / remove / view) without canWrite — the
    *  backend gates on being crewed on that phase. */
   canPhoto?: boolean;
-  /** Owner 2026-07-23: the mall-handbook Schedule reference block (desktop's
-   *  ScheduleRef, phase="schedule") now renders on mobile too. Owner
-   *  2026-07-29: HIDDEN unless canScheduleView — logistic views/downloads,
-   *  the BD/owner tier (canScheduleEdit) uploads/removes. */
   canScheduleView?: boolean;
   canScheduleEdit?: boolean;
   busy: boolean;
@@ -2617,13 +2207,9 @@ function SetupDismantle({
 }) {
   const setupPhoto = photos.find((ph) => ph.phase === "setup");
   const dismantlePhoto = photos.find((ph) => ph.phase === "dismantle");
-  // r2_key is nullable on PhasePhoto (legacy rows) — only keyed shots render.
   const scheduleShots = photos.filter((ph): ph is PhasePhoto & { r2_key: string } => ph.phase === "schedule" && !!ph.r2_key);
   const schedRef = useRef<HTMLInputElement | null>(null);
   const [schedView, setSchedView] = useState<{ items: MediaItem[]; idx: number } | null>(null);
-  // Owner 2026-08-03: NO remark step before upload — tapping Upload opens the
-  // file picker straight away (the earlier prompt, even optional, was an unwanted
-  // extra tap). Setup/dismantle times go in the standalone Remark box below.
   const startScheduleUpload = () => schedRef.current?.click();
   const uploadSchedule = async (file: File, caption?: string) => {
     if (file.size > 50 * 1024 * 1024) {
@@ -2724,10 +2310,6 @@ function SetupDismantle({
       <div className="pbody">
         {!anyData && !canWrite && <div style={{ fontSize: 12, color: "#9aa093", marginBottom: 12 }}>No setup or dismantle logistics assigned yet.</div>}
 
-        {/* Schedule reference (owner 2026-07-23, mobile port of the desktop
-            block): the mall handbook's official schedule screenshot. Owner
-            2026-07-29: hidden from everyone except logistic (view/download)
-            and the BD/owner edit tier. */}
         {canScheduleView && (
         <div style={{ border: "1px dashed #d6d9d2", borderRadius: 10, padding: "9px 11px", marginBottom: 14 }}>
           <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: ".1em", textTransform: "uppercase", color: "#767b6e", marginBottom: 6 }}>Schedule reference</div>
@@ -2790,8 +2372,6 @@ function SetupDismantle({
         </div>
         )}
 
-        {/* Service / Exchange photos (owner 2026-07-29): mobile-only capture of
-            the mid-fair service/exchange trip; desktop keeps a read-only gallery. */}
         <div style={{ border: "1px dashed #d6d9d2", borderRadius: 10, padding: "9px 11px", marginBottom: 14 }}>
           <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: ".1em", textTransform: "uppercase", color: "#767b6e", marginBottom: 6 }}>Service / Exchange photos</div>
           {serviceShots.length === 0 && <div style={{ fontSize: 12, color: "#9aa093", marginBottom: canScheduleEdit ? 8 : 0 }}>No service photo yet.</div>}
@@ -2881,17 +2461,12 @@ function SetupDismantle({
   );
 }
 
-// Staff name with phone in parens when available (mirrors the prototype's
-// "Faiz Rahman (012-880 5567)" driver option). Dual-reads phone / company_phone.
 function staffLabel(o: FleetStaff): string {
   const name = o.name || `#${o.id}`;
   const ph = o.phone ?? o.company_phone ?? o.companyPhone ?? null;
   return ph ? `${name} (${ph})` : name;
 }
 
-// A driver/helper picker that always renders the current out-of-scope value
-// (so a rep who can't list fleet still sees who's assigned). When
-// `withContact` is set, options show the staff phone alongside the name.
 function StaffSelect({
   label, value, currentName, options, disabled, onChange, withContact,
 }: {
@@ -2935,8 +2510,6 @@ function PhaseBlock({
   reloadPhotos: () => void;
   confirm: ConfirmFn;
 }) {
-  // Photo controls open to crew as well as writers (owner 2026-07-21); the
-  // schedule/crew fields stay canWrite-only.
   const canPhoto = canWrite || !!canPhotoProp;
   const fileRef = useRef<HTMLInputElement | null>(null);
   const accent = kind === "Setup" ? "#16695f" : "#a16a2e";
@@ -2953,17 +2526,12 @@ function PhaseBlock({
 
   const [date, setDate] = useState(isoDatePart(startAt));
   const [time, setTime] = useState(isoTimePart(startAt));
-  // Existing phase photo — thumbnail + tap-to-view for everyone (drivers
-  // included); upload/replace stays gated on canWrite.
   const photoKey = photo?.r2_key ?? null;
   const [photoOpen, setPhotoOpen] = useState(false);
-  // Crew fallback: FK-joined name wins, else the crew-editor JSON.
   const crew = parseCrewJson(isSetup ? project.setup_crew : project.dismantle_crew);
   const driverDisplay = driverName || crew.drivers.map(crewLabel).join(", ") || "—";
   const lorryDisplay = lorryPlate || crew.lorries.join(", ") || "—";
 
-  // Compose date + time → the ISO the backend stores. Only PATCHes when a date
-  // is present (time-only is meaningless without a day).
   const saveStart = async (d: string, t: string) => {
     if (!d) return;
     await patchProject({ [startCol]: `${d}T${t || "00:00"}:00` });
@@ -3018,8 +2586,6 @@ function PhaseBlock({
               <input className="fld-i" type="time" value={time} disabled={busy} onChange={(e) => { setTime(e.target.value); void saveStart(date, e.target.value); }} />
             </label>
           </div>
-          {/* Single driver/lorry quick-assign — only as a fallback when NO
-              per-lorry crew is set (owner: hide once crew details exist). */}
           {crewIsEmpty(crew) && (
             <>
               <StaffSelect label={`${kind} driver & contact`} value={driverId} currentName={driverName} options={drivers} disabled={busy} onChange={(v) => { void patchProject({ [driverCol]: v }); }} withContact />
@@ -3059,9 +2625,6 @@ function PhaseBlock({
           <div><div className="pkv-l">Start time</div><div className="pkv-v">{tOnly(startAt)}</div></div>
           {crewIsEmpty(crew) && <div><div className="pkv-l">{kind} driver</div><div className="pkv-v">{driverDisplay}</div></div>}
           {crewIsEmpty(crew) && <div><div className="pkv-l">Lorry / vehicle</div><div className="pkv-v">{lorryDisplay}</div></div>}
-          {/* Read-only crew: same structured "Planned crew" layout as the
-              editable view (owner 2026-07-16) — per-lorry plate header with
-              Driver / Helper rows, so the helper portal matches the owner's. */}
           {!crewIsEmpty(crew) && (
             <div style={{ gridColumn: "1 / -1", marginTop: 2 }}>
               <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: ".08em", textTransform: "uppercase", color: "#9aa093", marginBottom: 7 }}>Planned crew</div>
@@ -3081,9 +2644,6 @@ function PhaseBlock({
           )}
         </div>
       )}
-      {/* Owner 2026-07-23: the "Replace photo" text button is gone (remove the
-          photo, then tap-to-upload again) and Remove is the same floating ×
-          every other file row uses. */}
       <div style={{ position: "relative" }}>
         <button
           type="button"
@@ -3141,33 +2701,16 @@ function PhaseBlock({
   );
 }
 
-// ── Setup & Dismantle documents — sales tile card (owner 2026-07-17) ──
-// The sales cohort's six deliverables rendered as Floor-Plans-style tiles:
-// Weekend Activity is a REMARK tile (tap to edit the item's `notes`); the
-// other five are FILE tiles (thumbnail of the latest upload, tap to view,
-// "+ Add" to upload — Defect List keeps its compulsory per-photo remark).
-// Tiles map to checklist items by title prefix; "Setup Image" exists twice,
-// so that tile pins to the SALES PIC-badged variant.
-// Arrangement per the owner's Card-Editor screenshot (2026-07-17): Weekend
-// full-width on top, Permit+Deco side by side, Setup Image+Defect List side
-// by side, Event Complete Image full-width at the bottom.
 type DocTile = {
   label: string;
   match: RegExp;
   salesPicOnly?: boolean;
-  /** Pin to the DRIVER-badged variant when a title exists in two roles. */
   driverOnly?: boolean;
   remarkTile?: boolean;
-  /** Owner 2026-07-21 (crew Decoration): media area shows the item's remark
-   *  AND the files are listed below, view/download-only. */
   remarkWithFiles?: boolean;
   requirePhotoRemark?: boolean;
-  /** Full-width tile (spans both grid columns). */
   fullWidth?: boolean;
-  /** Media area height in px (default 80). */
   mediaH?: number;
-  /** Owner 2026-07-17: BD-owned items — sales VIEW + DOWNLOAD only, no
-   *  edit/upload/remove from this card. */
   readOnly?: boolean;
 };
 
@@ -3176,49 +2719,26 @@ const SALES_DOC_TILES: ReadonlyArray<DocTile> = [
   { label: "Permit", match: /permit/i, readOnly: true },
   { label: "Decoration", match: /^deco/i, readOnly: true },
   { label: "Setup Image", match: /^setup image/i, salesPicOnly: true },
-  // Defect List split (owner 2026-07-29): Setup + Dismantle variants, both
-  // shared with the driver crew ("SALES PIC & DRIVER") and both keeping the
-  // compulsory per-photo remark.
   { label: "Defect Item Setup", match: /^defect (list|item) setup/i, requirePhotoRemark: true },
   { label: "Defect Item Dismantle", match: /^defect (list|item) dismantle/i, requirePhotoRemark: true },
   { label: "Event Complete Image", match: /^event complete image/i, fullWidth: true, mediaH: 108 },
 ];
 
-// ── Crew (driver/helper/storekeeper) tile set (owner 2026-07-21 v2) ──
-// Same card style as sales; crew's own photo work lives in Setup & Dismantle's
-// phase photos. Defect tiles carry the per-file action timeline (owner
-// 2026-07-29). Match BOTH title families — live rows are "Defect Item …", not
-// "Defect List …" (BUG-HISTORY 2026-08-07: the narrow match hid the buttons).
 const isDefectTile = (t: { item?: ChecklistItem | null }): boolean =>
   /^defect (list|item)/i.test((t.item?.title ?? "").trim());
 
-// Reviewer's Defect-list card (owner 2026-09-15). readOnly — reviewers stamp,
-// never upload; isDefectTile still renders the file list + actions.
 const DEFECT_REVIEW_TILES: ReadonlyArray<DocTile> = [
   { label: "Defect Item Setup", match: /^defect (list|item) setup/i, readOnly: true },
   { label: "Defect Item Dismantle", match: /^defect (list|item) dismantle/i, readOnly: true },
 ];
 
 const CREW_DOC_TILES: ReadonlyArray<DocTile> = [
-  // Owner 2026-07-22: Stock Out + Blank Floorplan tiles removed (floorplan
-  // lives in the Floor plans & layout card below).
   { label: "Permit", match: /permit/i, readOnly: true },
   { label: "Decoration", match: /^deco/i, readOnly: true, remarkWithFiles: true },
-  // Defect pair (owner 2026-07-29): crew EDIT, compulsory remark per photo.
   { label: "Defect Item Setup", match: /^defect (list|item) setup/i, requirePhotoRemark: true },
   { label: "Defect Item Dismantle", match: /^defect (list|item) dismantle/i, requirePhotoRemark: true },
 ];
 
-// ── Document review (Approve / Reject) — shared by the doc cards ──
-// The rule now lives in pms-reviewable-titles.ts, shared with desktop, which
-// used to test a Set of EXACT titles — so a suffixed row got this workflow here
-// and no review controls at all on the PC.
-
-// After uploading to a reviewable doc, auto-submit it so the approver's
-// Approve/Reject (re)appear — desktop does exactly this (Projects.tsx upload →
-// onReview("submit")). Non-perm reviewables (3D/2D/Display/Exchange) depend on
-// this: their gate needs review_status=pending_review, which nothing else sets.
-// Non-fatal: a failed submit only delays the amber PENDING badge.
 async function autoSubmitReviewable(itemId: number, title: string | null | undefined): Promise<void> {
   if (!isReviewableTitle(title)) return;
   try {
@@ -3230,12 +2750,6 @@ async function autoSubmitReviewable(itemId: number, title: string | null | undef
   }
 }
 
-// Whether to show Approve/Reject on a document tile — desktop-parity gate
-// (pages/Projects.tsx DocRow): once a file exists, a holder of the item's
-// approval permission decides a still-open gated doc; an un-permed reviewable
-// keeps the submit-then-review flow (any viewer, while a review is pending).
-// canApprove = wildcard-free: an explicit approval key is required for the four
-// EXPLICIT_APPROVAL_KEYS, but a non-perm reviewable is open to any viewer.
 function checklistReviewVisible(
   permissions: readonly string[] | null | undefined,
   item: ChecklistItem | undefined,
@@ -3259,9 +2773,6 @@ function checklistReviewVisible(
   return reviewable && awaitingReview && canApprove;
 }
 
-// The Approve / Reject button pair + review handler, shared by the doc cards.
-// Reject requires a reason (prompt); both POST /checklist/:id/review (the
-// endpoint re-checks the approval permission server-side → 403s a non-holder).
 function ReviewButtons({
   item, busy, setBusy, prompt, notify, reload,
 }: {
@@ -3289,10 +2800,6 @@ function ReviewButtons({
       setBusy(false);
     }
   };
-  // Toggle (owner 2026-08-10): show only the button that REVERSES the current
-  // decision. Approve hidden once approved (Reject stays, to re-open); Reject
-  // hidden once rejected (Approve stays, to approve the fix). The status itself
-  // stays visible via the ReviewBadge next to these buttons.
   const rs = (item.review_status ?? "").toLowerCase();
   return (
     <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
@@ -3306,14 +2813,6 @@ function ReviewButtons({
   );
 }
 
-// Small review-decision badge (green approved / red rejected / amber pending),
-// shared by the doc cards. Renders nothing when there's no decision yet.
-// Owner 2026-07-31: "cant see which one not approve yet". A reviewable doc that
-// carries a file but has NO decision yet (review_status NULL — uploaded before
-// auto-submit existed, or never submitted) used to render NO badge at all, so
-// approved and un-approved documents looked identical on the tile. Pass
-// `item`+`hasFiles` and it now says NOT APPROVED instead of staying blank.
-// Nothing shows on an empty document — there is nothing to approve yet.
 function ReviewBadge({
   reviewStatus, item, hasFiles,
 }: {
@@ -3351,26 +2850,14 @@ function SalesDocsCard({
   prompt: PromptFn;
   confirm: ConfirmFn;
   reload: () => void;
-  /** Tile set — defaults to the sales six; crew pass CREW_DOC_TILES. */
   tiles?: ReadonlyArray<DocTile>;
   title?: string;
-  /** Owner 2026-07-23: show each task's role chip (DRIVER / SALES PIC / …) on
-   *  the tile — for oversight viewers (mgt, BD, owner, SD, logistic). */
   showRoleTags?: boolean;
 }) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const pendingRef = useRef<{ itemId: number; title: string | null; caption?: string } | null>(null);
   const [view, setView] = useState<{ items: MediaItem[]; idx: number } | null>(null);
-  // Approve/Reject on the doc tiles (owner 2026-07-29). The tasklist that used
-  // to carry these is gone on mobile, so a reviewable doc (Agreement/Quotation,
-  // Stock Out/In, 3D/2D Design, Display Floorplan, Exchange List) had no way to
-  // be approved on a phone. Gate + endpoint match the desktop DocRow exactly
-  // (shared checklistReviewVisible / ReviewButtons); user drives the perm check.
   const { user, can } = useAuth();
-  // Owner 2026-09-03: every user may remove a file from THEIR OWN task, so this
-  // follows the tile's own edit right instead of projects.manage. Each use site
-  // already ANDs `!t.readOnly`, which is what marks a tile as not this cohort's
-  // to work on.
   const canDeleteFiles = canTick;
 
   const tiles = tileDefs.map((t) => {
@@ -3437,7 +2924,6 @@ function SalesDocsCard({
         buf,
         file.type || "application/octet-stream",
       );
-      // Reviewable docs auto-submit so the approver's Approve/Reject appear (desktop parity).
       await autoSubmitReviewable(pending.itemId, pending.title);
       reload();
     } catch (e) {
@@ -3483,8 +2969,6 @@ function SalesDocsCard({
 
   const openTile = async (t: (typeof tiles)[number]) => {
     if (t.remarkWithFiles) {
-      // Files win the tap (they carry the download); the remark is already
-      // visible on the tile face, and surfaces in full when there's no file.
       if (t.files.length > 0) { setView({ items: t.files, idx: t.files.length - 1 }); return; }
       const txt = (t.item?.notes ?? "").trim();
       await notify(txt
@@ -3494,7 +2978,6 @@ function SalesDocsCard({
     }
     if (t.remarkTile) {
       if (t.readOnly) {
-        // View-only: surface the full remark (the tile truncates long text).
         const txt = (t.item?.notes ?? "").trim();
         await notify(txt
           ? { title: t.label, body: txt }
@@ -3519,9 +3002,6 @@ function SalesDocsCard({
       <div className="pbody">
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
           {tiles.map((t) => {
-            // Tile cover (owner 2026-08-28): prefer the newest IMAGE so a PDF
-            // uploaded after the photos doesn't blank the thumbnail — users
-            // read the hatched placeholder as "nothing here".
             const latest =
               [...t.files].reverse().find((f) => /^image\//.test(f.content_type ?? "")) ??
               t.files[t.files.length - 1];
@@ -3529,7 +3009,6 @@ function SalesDocsCard({
               : t.remarkWithFiles ? (t.files.length > 0 || !!(t.item?.notes ?? "").trim())
               : t.files.length > 0;
             const mediaH = t.mediaH ?? 80;
-            // Review state (desktop parity) — shared gate + badge + buttons.
             const rItem = t.item!;
             const canReview = checklistReviewVisible(user?.permissions, rItem, t.files.length > 0);
             return (
@@ -3558,25 +3037,15 @@ function SalesDocsCard({
                           ? (hasContent ? "DONE" : "NONE")
                           : (hasContent ? `${t.files.length} FILE${t.files.length === 1 ? "" : "S"}` : "NONE")}
                       </span>
-                      {/* Owner 2026-07-23: oversight viewers (mgt/BD/owner/SD/
-                          logistic) see WHO owns each deliverable — the task's
-                          role chip, same colours as the old tasklist rows. */}
                       {showRoleTags && (t.item?.role_label ?? "").trim() && roleLabelParts(t.item!.role_label!).map((part) => (
                         <span key={part} className="rbadge" style={{ background: `${roleColor(part)}1f`, color: roleColor(part), marginRight: 4 }}>
                           {formatRoleLabel(part)}
                         </span>
                       ))}
-                      {/* Review decision (owner 2026-07-29): green approved ·
-                          red rejected · amber pending — travels with the tile. */}
                       <ReviewBadge reviewStatus={rItem.review_status} item={rItem} hasFiles={t.files.length > 0} />
                     </div>
                   </div>
                 </div>
-                {/* Owner 2026-07-17: the editable photo tiles list every uploaded
-                    file by name — tap the name to VIEW it first; × removes it
-                    (confirm-guarded). Upload stays its own button below. */}
-                {/* remarkWithFiles (crew Decoration): the files listed by name,
-                    view/download-only — tap opens the lightbox. */}
                 {t.remarkWithFiles && t.atts.length > 0 && (
                   <div style={{ padding: "0 9px 8px", display: "flex", flexDirection: "column", gap: 5 }}>
                     {t.atts.map((a, i) => (
@@ -3593,9 +3062,6 @@ function SalesDocsCard({
                     ))}
                   </div>
                 )}
-                {/* Defect tiles ALSO list files when read-only (owner 2026-07-29):
-                    the purchaser's view tile carries the per-file Ongoing/Done
-                    timeline, so Sim can action defects from her card. */}
                 {!t.remarkTile && !t.remarkWithFiles && (!t.readOnly || isDefectTile(t)) && t.atts.length > 0 && (
                   <div style={{ padding: "0 9px 6px", display: "flex", flexDirection: "column", gap: 5 }}>
                     {t.atts.map((a, i) => (
@@ -3636,8 +3102,6 @@ function SalesDocsCard({
                     </button>
                   </div>
                 )}
-                {/* N/A — no defect (owner 2026-07-29): sales PIC + driver mark a
-                    defect list N/A when nothing is defective. Tap again undoes. */}
                 {isDefectTile(t) && t.item && canTick && !t.readOnly && (
                   <div style={{ padding: "0 9px 8px" }}>
                     <button
@@ -3661,9 +3125,6 @@ function SalesDocsCard({
                     </button>
                   </div>
                 )}
-                {/* Approve / Reject — shown to a holder of this doc's approval
-                    permission (server re-checks). Renders even on a read-only
-                    tile: the approver often isn't the uploader. */}
                 {canReview && (
                   <div style={{ padding: "0 9px 8px" }}>
                     <ReviewButtons item={rItem} busy={busy} setBusy={setBusy} prompt={prompt} notify={notify} reload={reload} />
@@ -3689,13 +3150,6 @@ function SalesDocsCard({
   );
 }
 
-// ── Floor plans & layout + stock transfers ──
-// The 3D viewer stays a design placeholder (no plan-image payload). The
-// Unfilled / Filled plan tiles are wired to the project's floorplan-category
-// attachments: tap opens the plan when one exists, or prompts an upload.
-// The Stock Transfer Record is upload-only (matches the design): a stock-out
-// record is uploaded via PUT /:id/stock-transfers/upload → POST
-// /:id/stock-transfers. Existing rows are listed read-only.
 function FloorPlans({
   projectId, stockTransfers, attachments, checklist, checklistAttachments, canWrite, crewPlanView, hidePlanTiles, canStockEdit, confirm, busy, setBusy, notify, reload,
 }: {
@@ -3705,13 +3159,8 @@ function FloorPlans({
   checklist?: ChecklistItem[];
   checklistAttachments?: TaskAttachment[];
   canWrite: boolean;
-  /** Owner 2026-09-15: crew see ONLY the Display tile (+ stock records). */
   crewPlanView?: boolean;
-  /** Owner 2026-07-23: hide the Unfilled+Filled plan tiles (ops/office cohort
-   *  — floorplans are for sales/SD/mgt/BD only); 3D/2D/banner/stock stay. */
   hidePlanTiles?: boolean;
-  /** Owner 2026-07-23 purchaser view: upload/remove on the Stock Out Transfer
-   *  Record straight from this card (attaches to the checklist task). */
   canStockEdit?: boolean;
   confirm?: ConfirmFn;
   busy: boolean;
@@ -3721,9 +3170,6 @@ function FloorPlans({
 }) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const transfers = stockTransfers ?? [];
-  // Approve/Reject on the reviewable Floor-Plans docs (owner 2026-07-29): Stock
-  // Out Transfer Record (stock_transfer.approve), 3D / 2D Design + Display Floor
-  // Plan (no perm → submit-then-review). Shared gate/buttons with the doc cards.
   const { user, can } = useAuth();
   const prompt = usePrompt();
   // Owner 2026-08-24: "display floorplan i cant remove existing file using
@@ -3741,16 +3187,7 @@ function FloorPlans({
   const displayItem = itemByPrefix(/^display\s*floor\s*plan/i);
   const stockOutItem = itemByPrefix(/^stock\s*out\s*transfer/i);
 
-  // The tiles mirror the "Blank Floorplan" / "Filled Floorplan" CHECKLIST
-  // task attachments (mig 050 moved uploads per-task — files attached in the
-  // tasklist must surface here). The legacy project-level floorplan-category
-  // attachments remain as a fallback for pre-050 projects.
-  // Viewing goes through MediaLightbox rather than window.open(blobUrl):
-  // mobile browsers popup-block window.open once an await has broken the
-  // user-gesture chain, which made these tiles dead on phones.
   const plans = (attachments ?? []).filter((a) => (a.category || "").toLowerCase() === "floorplan");
-  /** The tile's live attachment ROWS — the lightbox only needs r2_key, but
-   *  removing a file needs its id, so keep the rows and derive the media. */
   const taskPlanAtts = (prefix: RegExp): TaskAttachment[] => {
     const ids = new Set(
       (checklist ?? []).filter((it) => prefix.test((it.title || "").trim())).map((it) => it.id)
@@ -3773,24 +3210,15 @@ function FloorPlans({
   const filledAtts = taskPlanAtts(/^filled\s*floor\s*plan/i);
   const unfilledFiles = unfilledAtts.length ? unfilledAtts.map(asMedia) : legacyItem(plans[0]);
   const filledFiles = filledAtts.length ? filledAtts.map(asMedia) : legacyItem(plans[1]);
-  // Owner 2026-07-23: 3D + 2D design tiles join this card (view/download via
-  // the lightbox) — their booth-layout tasklist rows are gone on mobile.
   const threeDAtts = taskPlanAtts(/^3d\s*(design|render)/i);
   const twoDAtts = taskPlanAtts(/^2d\s*design/i);
   const threeDFiles = threeDAtts.map(asMedia);
   const twoDFiles = twoDAtts.map(asMedia);
-  // Black banner (owner 2026-07-17 v2): shows the "Display Floor Plan" task
-  // attachments in the lightbox (which carries a Download button). Was the 3D
-  // placeholder, then briefly wired to 3D Design; the owner wants the booth's
-  // display floorplan here instead.
   const displayPlanAtts = taskPlanAtts(/^display\s*floor\s*plan/i);
   const displayPlanFiles = displayPlanAtts.map(asMedia);
-  // Checklist task ids by title prefix — used to attach uploads to the right task.
   const taskIdByPrefix = (prefix: RegExp): number | null =>
     (checklist ?? []).find((it) => prefix.test((it.title || "").trim()))?.id ?? null;
   const filledPlanTaskId = taskIdByPrefix(/^filled\s*floor\s*plan/i);
-  // Purchaser stock-out edit (owner 2026-07-23) — uploads land on the Stock
-  // Out Transfer Record task.
   const stockOutUploadTaskId = taskIdByPrefix(/^stock\s*out\s*transfer/i);
   const stockRef = useRef<HTMLInputElement | null>(null);
   const uploadStockOut = async (file: File) => {
@@ -3812,7 +3240,6 @@ function FloorPlans({
         buf,
         file.type || "application/octet-stream",
       );
-      // Auto-submit so the approver's Approve/Reject appear (desktop parity).
       await autoSubmitReviewable(stockOutUploadTaskId, stockOutItem?.title ?? "Stock Out Transfer Record");
       reload();
     } catch (e) {
@@ -3822,18 +3249,12 @@ function FloorPlans({
       if (stockRef.current) stockRef.current.value = "";
     }
   };
-  // Stock out transfer — mirrors the "Stock Out Transfer Record" CHECKLIST task
-  // attachments. (The legacy project-level stock_transfers store is unused: every
-  // stock-out record is attached to the task, which is why this read empty.)
   const stockOutAtts = (() => {
     const ids = new Set(
       (checklist ?? []).filter((it) => /^stock\s*(out|in)\s*transfer/i.test((it.title || "").trim())).map((it) => it.id)
     );
     return (checklistAttachments ?? []).filter((a) => !a.archived_at && ids.has(a.item_id));
   })();
-  // Sales upload the Filled Floorplan straight from this card (owner 2026-07-17)
-  // — it attaches to the "Filled Floorplan" checklist task, so the tasklist row
-  // and this card stay one and the same file.
   const filledRef = useRef<HTMLInputElement | null>(null);
   const uploadFilledPlan = async (file: File) => {
     if (!filledPlanTaskId) {
@@ -3865,9 +3286,6 @@ function FloorPlans({
       if (filledRef.current) filledRef.current.value = "";
     }
   };
-  // Upload straight onto the Display floor plan task — the replace half of the
-  // same complaint: with no upload here, removing a wrong plan left the tile
-  // empty and the phone with no way to put the right one back.
   const displayRef = useRef<HTMLInputElement | null>(null);
   const displayPlanTaskId = displayItem?.id ?? null;
   const uploadDisplayPlan = async (file: File) => {
@@ -3892,8 +3310,6 @@ function FloorPlans({
         buf,
         file.type || "application/octet-stream",
       );
-      // Display Floor Plan is reviewable — mirror the doc tiles so the
-      // approver's Approve/Reject reappear after a re-upload.
       await autoSubmitReviewable(displayPlanTaskId, displayItem?.title ?? "Display Floor Plan");
       reload();
     } catch (e) {
@@ -3921,13 +3337,6 @@ function FloorPlans({
         <svg className="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 6 6 6-6 6" /></svg>
       </summary>
       <div className="pbody">
-        {/* Owner 2026-07-31: the Display floor plan is a NORMAL tile now — the
-            black banner is gone and it shows its own preview like every other
-            tile. Order is Display → 3D + 2D → Unfilled + Filled; Display spans
-            the full width so the two design tiles stay paired on their own row.
-            Which tiles a cohort sees is ONE rule in MobilePmsFloorPlanTiles.ts:
-            crew = Display only (owner 2026-09-15); ops/office lose the two
-            plan tiles (owner 2026-07-23: sales/SD/mgt/BD only). */}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
           {([
             { key: "Display", label: "Display floor plan", files: displayPlanFiles, atts: displayPlanAtts, badge: "PLAN", bg: "#f3ece0", col: "#a16a2e", item: displayItem, full: true, mediaH: 140 },
@@ -3937,13 +3346,9 @@ function FloorPlans({
             { key: "Filled", label: "Filled plan", files: filledFiles, atts: filledAtts, badge: "PLACED", bg: "#e2f0e9", col: "#2f8a5b", item: undefined, full: false, mediaH: 80 },
           ] as const).filter((t) => floorPlanTileVisible(t.key, { crewPlanView, hidePlanTiles })).map((t) => {
             const files = t.files;
-            // Cover = newest IMAGE (owner 2026-08-28): a PDF uploaded after the
-            // photos must not blank the thumbnail into the hatched placeholder.
             const latest =
               [...files].reverse().find((f) => /^image\//.test(f.content_type ?? "")) ??
               files[files.length - 1];
-            // Display / 3D / 2D are reviewable (owner 2026-07-29); the
-            // Unfilled / Filled plan tiles are not.
             const tileItem = t.item;
             const tileCanReview = checklistReviewVisible(user?.permissions, tileItem, files.length > 0);
             return (
@@ -4013,9 +3418,6 @@ function FloorPlans({
           <div style={{ border: "1px solid #e3e6e0", borderRadius: 10, overflow: "hidden", marginBottom: 8 }}>
             {stockOutAtts.map((a, i) => (
               <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 11px", borderTop: i === 0 ? "none" : "1px solid #eceee9", flexWrap: "wrap" }}>
-                {/* Owner 2026-07-31: show the record itself, not just its file
-                    name — a tappable thumbnail opens the same viewer as View.
-                    Non-images (PDFs) keep the hatched placeholder. */}
                 <span
                   role="button"
                   onClick={() => setDocView({ r2_key: a.r2_key, content_type: a.mime_type ?? mimeFromKey(a.r2_key), caption: a.file_name ?? "Stock transfer record" })}
@@ -4059,13 +3461,8 @@ function FloorPlans({
             ))}
           </div>
         )}
-        {/* Stock Out Transfer Record review (owner 2026-07-29) — approve/reject
-            for a stock_transfer.approve holder once a record is uploaded. */}
         {stockOutItem && (() => {
           const stockOutHasFiles = (checklistAttachments ?? []).some((a) => !a.archived_at && a.item_id === stockOutItem.id);
-          // Owner 2026-07-31: the STATE is shown to every viewer (approved /
-          // pending / not approved) — only the buttons stay approver-gated. An
-          // empty record still renders nothing.
           if (!stockOutHasFiles && !stockOutItem.review_status) return null;
           return (
             <div style={{ marginBottom: 8 }}>
@@ -4076,9 +3473,6 @@ function FloorPlans({
             </div>
           );
         })()}
-        {/* Purchaser stock-out upload (owner 2026-07-23) — attaches to the
-            Stock Out Transfer Record checklist task, same store the tasklist
-            row used, so desktop and mobile stay one file set. */}
         {canStockEdit && stockOutUploadTaskId != null && (
           <>
             <button className="tinybtn" style={{ width: "100%", marginBottom: 8 }} disabled={busy} onClick={() => stockRef.current?.click()}>
@@ -4141,13 +3535,13 @@ function QuickTotalSalesField({
 
   const save = async () => {
     const trimmed = val.trim();
-    if (trimmed === "") return; // leave unset rather than forcing 0
+    if (trimmed === "") return;
     const n = rmFromText(trimmed);
     if (!Number.isFinite(n) || n < 0) {
       await notify({ title: "Invalid amount", body: "Enter a valid total sales amount.", tone: "error" });
       return;
     }
-    if (current != null && Math.abs(n - current) < 0.005) return; // unchanged
+    if (current != null && Math.abs(n - current) < 0.005) return;
     setBusy(true);
     try {
       await api.patch(`/api/projects/${projectId}/finance`, { total_sales: n });
@@ -4178,12 +3572,6 @@ function QuickTotalSalesField({
   );
 }
 
-// Quick Rental (RM) — writes a single `rental` cost line to the finance ledger
-// (mirror desktop QuickRentalField, Projects.tsx:5323-5392): keying rental here
-// syncs the Rental row, Total Cost, Net Profit + the Project List column.
-// POST/PATCH/DELETE /projects/finance/lines require projects.write + finance
-// visibility (denyFinance); the caller only mounts this inside the finance-gated
-// snapshot for a writer. Saves on blur / Enter.
 function QuickRentalField({
   projectId, lines, busy, setBusy, notify, reload,
 }: {
@@ -4213,7 +3601,7 @@ function QuickRentalField({
       await notify({ title: "Invalid amount", body: "Enter a valid rental amount.", tone: "error" });
       return;
     }
-    if (Math.abs(n - current) < 0.005) return; // unchanged
+    if (Math.abs(n - current) < 0.005) return;
     setBusy(true);
     try {
       if (n <= 0) {
@@ -4221,7 +3609,6 @@ function QuickRentalField({
       } else if (existing.length === 1) {
         await api.patch(`/api/projects/finance/lines/${existing[0].id}`, { amount: n });
       } else {
-        // 0 existing → create; >1 → consolidate the duplicates into one.
         for (const l of existing) await api.del(`/api/projects/finance/lines/${l.id}`);
         await api.post(`/api/projects/${projectId}/finance/lines`, {
           kind: "cost", category: "rental", amount: n, description: "Rental",
@@ -4266,8 +3653,6 @@ function FinancialSnapshot({
   notify: NotifyFn;
   reload: () => void;
 }) {
-  // Receipts open in the lightbox — window.open(blobUrl) after an await is
-  // popup-blocked on mobile browsers.
   const [receipt, setReceipt] = useState<MediaItem | null>(null);
   const openReceipt = (line: FinanceLine) => {
     const key = pick(line.r2_key, line.r2Key);
@@ -4291,11 +3676,6 @@ function FinancialSnapshot({
   return (
     <details className="pacc fin-only" open>
       <summary>
-        {/* Title + the live net so the collapsed header still carries the
-            headline number. The old "Owner / Director only" badge is gone
-            (owner 2026-07-23): visibility is role-gated in code now
-            (owner/BD/weisiang/finance edit, sales directors view), so the
-            label was stale and read as noise to the people allowed in. */}
         <span className="psec-t" style={{ color: "#8a4b12" }}>P&amp;L (finance)</span>
         <span style={{ fontSize: 11, fontWeight: 700, color: netColor, marginLeft: "auto" }}>Net {formatCurrency(net)}</span>
         <svg className="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 6 6 6-6 6" /></svg>
@@ -4319,12 +3699,6 @@ function FinancialSnapshot({
             <div className="money" style={{ fontSize: 16, fontWeight: 800, color: netColor, marginTop: 3 }}>{marginPct == null ? "—" : `${marginPct.toFixed(1)}%`}</div>
           </div>
         </div>
-        {/* Quick edit (finance write) — Total Sales PATCHes
-            project_finance.total_sales (mirror desktop saveQuickTotal:9937-9954);
-            Rental writes a `rental` cost line (mirror desktop
-            QuickRentalField:5323-5392). Both endpoints require projects.write +
-            finance visibility, which financeVisible + canWrite already satisfy,
-            so the control never 403s. */}
         {canWrite && (
           <>
             <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: ".1em", textTransform: "uppercase", color: "#9aa093", margin: "12px 0 6px" }}>Quick edit</div>
@@ -4335,7 +3709,6 @@ function FinancialSnapshot({
           </>
         )}
 
-        {/* Cost ledger — read-only snapshot. A stored receipt opens in the lightbox. */}
         <div style={{ fontSize: 9, fontWeight: 700, letterSpacing: ".1em", textTransform: "uppercase", color: "#9aa093", margin: "12px 0 6px" }}>Cost lines</div>
         {costLines.length === 0 ? (
           <div style={{ fontSize: 12, color: "#9aa093" }}>No cost lines yet.</div>
@@ -4376,9 +3749,6 @@ function FinancialSnapshot({
   );
 }
 
-// R2-backed thumbnail. <img src> can't carry the bearer, so fetch as a blob
-// URL (api.fetchBlobUrl) and revoke on unmount. r2Key is streamed from the
-// project attachments endpoint (/api/projects/attachments/:key).
 function R2Thumb({ r2Key, style }: { r2Key: string; style?: React.CSSProperties }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
@@ -4393,8 +3763,6 @@ function R2Thumb({ r2Key, style }: { r2Key: string; style?: React.CSSProperties 
   return <img src={url} alt="" style={{ ...style, objectFit: "cover", display: "block" }} />;
 }
 
-// ── Small building blocks ──
-// List meta pill (spec project-list: branding / venue chips under the title).
 function ListChip({ children }: { children: ReactNode }) {
   return (
     <span style={{ fontSize: 10, fontWeight: 700, color: "#5c6156", background: "#f0f1ed", border: "1px solid var(--line)", padding: "3px 8px", borderRadius: 7 }}>
@@ -4403,15 +3771,6 @@ function ListChip({ children }: { children: ReactNode }) {
   );
 }
 
-// Stage badge — shows the REAL backend stage (STAGE_LABEL[stage]) with a
-// colour matching the desktop stageVariant, mapped onto the mobile badge
-// palette (STAGE_TINT). draft=neutral/grey · setup=open/amber ·
-// live+dismantle=in-progress/green · completed+closed=closed/grey ·
-// cancelled=error/clay-red. Owner 2026-07-21: ONE standard badge everywhere
-// (auto width, .spill padding, stage tint) — the detail header's bespoke gold
-// "dark" variant is gone; the solid tinted pill is legible on the dark header.
-// `lower` = the detail-header instance, which the owner's 2026-07-22 mockup
-// shows lowercase ("setup"); same tint + shape, only the casing differs.
 function StageBadge({ stage, lower }: { stage: string | null | undefined; lower?: boolean }) {
   const tint = STAGE_TINT[stageVariant(stage)];
   const label = stageLabel(stage);
@@ -4425,12 +3784,6 @@ function StageBadge({ stage, lower }: { stage: string | null | undefined; lower?
   );
 }
 
-// Owner's 2026-07-22 header mockup shows "Penang [Zanotti] MLE @ Pisa Spice
-// Arena Convention Centre", not the ALL-CAPS string the DB stores — a
-// display-only transform. Tokens whose letters run ≤3 chars stay verbatim
-// (MLE, SD, C&C — the acronyms the mockup keeps uppercase); longer tokens are
-// title-cased at their first letter so wrappers survive ([ZANOTTI] →
-// [Zanotti], PISA → Pisa).
 function titleCaseName(name: string): string {
   return name
     .split(" ")
@@ -4444,12 +3797,6 @@ function titleCaseName(name: string): string {
     .join(" ");
 }
 
-// Section-driven stage badge — the project's CURRENT active section
-// (active_section_name + done/total, mig 050), matching the desktop Projects
-// table's stage column, which retired the coarse legacy `stage` enum. Reuses the
-// StageBadge .spill shape; the active stage takes the "open" tint (in progress).
-// Falls back to the legacy StageBadge when the row has no open section (all done
-// or none defined) so the pill is never blank.
 function SectionStageBadge({ row }: { row: ProjectListRow }) {
   const active = row.active_section_name?.trim() || null;
   if (!active) return <StageBadge stage={row.stage} />;
@@ -4468,10 +3815,6 @@ function SectionStageBadge({ row }: { row: ProjectListRow }) {
   );
 }
 
-// Thin inline progress rail + % for the list card footer — mirrors the desktop
-// Projects ProgressBar (green at 100%, brand otherwise) using the mobile tokens
-// and the same 4px-radius rail treatment as the Delivery header bar. Sized to
-// sit inline on the meta row, never a tall block.
 function MiniProgress({ pct }: { pct: number }) {
   const c = Math.max(0, Math.min(100, Math.round(pct)));
   return (

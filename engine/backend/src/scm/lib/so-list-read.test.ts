@@ -1,15 +1,3 @@
-// lib/so-list-read — the Sales Order list's ONE predicate set.
-//
-// Two things are asserted:
-//   1. Behaviour, over the fake PostgREST: the tab, the search (phone included),
-//      the date window, the second-level `f` rows and the company all narrow the
-//      read.
-//   2. Wiring, read from the route source:
-//      the list handler builds its PAGE and its MONEY STRIP through the same
-//      `header` — the money strip used to carry its own copy of the search term
-//      without the phone arm, so a phone search counted the right orders and
-//      summed the wrong money (docs/bugs, the SO money strip ignored a phone
-//      search).
 import { describe, expect, it } from 'vitest';
 import { soRouterSource } from '../../../tests/lib/so-router-source';
 import { fakeSb } from './fake-postgrest';
@@ -95,8 +83,6 @@ describe('the Sales Order list predicate set', () => {
       so({ doc_no: 'B', debtor_name: 'BOB' }),
       so({ doc_no: 'C', debtor_name: 'ALICE' }),
     ];
-    // Only ALICE's orders, regardless of which page they sit on — the point of
-    // the server-side push (multi-value, so a second customer could be added).
     expect(await docNos(rows, params({ debtorNames: ['ALICE'], sort: 'doc_no:asc' }))).toEqual(['A', 'C']);
     expect(await docNos(rows, params({ debtorNames: ['ALICE', 'BOB'], sort: 'doc_no:asc' }))).toEqual(['A', 'B', 'C']);
   });

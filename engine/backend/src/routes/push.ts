@@ -24,8 +24,6 @@ const app = new Hono<{ Bindings: Env }>();
 
 const nowUtcText = () => new Date().toISOString().slice(0, 19).replace("T", " ");
 
-// APNs tokens are hex; length varies by OS era. Bound it rather than pinning an
-// exact width Apple has changed before.
 const TOKEN_RE = /^[0-9a-f]{16,512}$/i;
 
 app.post("/devices", async (c) => {

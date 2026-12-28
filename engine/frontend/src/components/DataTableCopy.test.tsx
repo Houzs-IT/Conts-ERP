@@ -4,8 +4,6 @@ import { useState } from "react";
 import { DataTable, type Column } from "./DataTable";
 import { rowsToTsv } from "./dataTableClipboard";
 
-/* Owner 2026-09-25: Ctrl+C on a table pastes into Excel as cells. */
-
 type Row = { id: string; party: string; amountSen: number; note: string };
 const rows: Row[] = [
   { id: "a", party: "Alpha", amountSen: 12345, note: "two\tparts" },

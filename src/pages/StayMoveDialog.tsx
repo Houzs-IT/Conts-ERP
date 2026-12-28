@@ -11,10 +11,6 @@ import { api, errorMessage } from '../lib/api';
 import { dateShort, plural, rm } from '../lib/format';
 import { moveSplit } from '../lib/ownerOverall';
 
-/** A guest who moved to another unit part way through a reservation (chew, 8 Dec 2026): opened from the Unit report's
- *  drawer by double-clicking a reservation under its income. The reservation stays as HostPlatform has it; each unit's
- *  owner is credited with that unit's nights (GET, POST and DELETE /api/reservations/:id/unit-move). */
-
 interface Move {
   movedOn: string; fromUnitId: string; toUnitId: string; fromCode: string; toCode: string; fromName: string; toName: string;
   note: string | null; by: string; at: string;
@@ -22,7 +18,6 @@ interface Move {
 interface Answer {
   stay: {
     id: string; unitId: string; unitCode: string; unitName: string; checkIn: string; checkOut: string; nights: number;
-    /** The channel's name (Airbnb, Booking.com). */
     guestName: string | null; channel: string; reference: string | null; amount: number;
   };
   move: Move | null;
@@ -52,7 +47,6 @@ export function StayMoveDialog({ stayId, onClose, onDone }: { stayId: string; on
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const s = data?.stay ?? null, move = data?.move ?? null;
-  // Only rental units take guests; the reservation's own unit is the one the guest left.
   const units = useMemo(() => roster.filter(u => u.id !== s?.unitId && (u.purpose ?? 'rental') === 'rental'), [roster, s?.unitId]);
   const target = units.find(u => u.id === toUnitId);
   const first = s ? addDays(s.checkIn, 1) : '', last = s ? addDays(s.checkOut, -1) : '';

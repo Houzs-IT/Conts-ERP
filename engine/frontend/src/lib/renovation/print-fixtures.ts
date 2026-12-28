@@ -1,13 +1,3 @@
-/* Print fixtures transcribed from the owner's sample PDFs (the print target of
-   the renovation documents). Used by print-layout.test.ts to pin page totals
-   and by the render check (scripts/api-checks/renovation-print.mjs) to draw the
-   same documents for a side-by-side look. Customer names are replaced; building,
-   unit, lines and amounts are as printed.
-     AVA Residence B31-09 (Dream Crafter, format 1, six pages, every line).
-     D'Clover A-3A-3A (Dream Crafter, format 3): page 1 line by line, pages 2-8 as
-       one line per page carrying that page's list and net totals.
-     Skyline Embassy Type A (The Conts, format 4) and KL 48 Type B (format 5). */
-
 import type { PrintFormat } from './print-formats';
 import type { PrintBrand, PrintDoc, PrintLineInput, PrintSectionInput } from './print-model';
 
@@ -99,7 +89,6 @@ export const DC_P1: PrintSectionInput[] = [
   ], { bandColor: '#bfe3f5' }),
 ];
 
-/* Pages 2-8 of the sample: [list total, net total] as printed (net rounded to the sen). */
 export const DC_REST: Array<[number, number]> = [[33825.36, 20295.22], [16028.68, 9617.21], [5972, 4777.6], [23243, 19694.4], [8370, 8370], [6707, 6707], [6505, 5204]];
 
 export const dclover = (): PrintDoc => doc('DISCOUNT', [

@@ -1,4 +1,3 @@
-// node --test src/lib/cleanOrder.test.mjs. The cleaner's job order on the board and the phone (src/lib/cleanOrder.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

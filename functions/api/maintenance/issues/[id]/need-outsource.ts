@@ -30,7 +30,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (!cur.started_at) return fail('CONFLICT', 'Start the job before ending it.', 409);
   const kind = await kindFlags(env, cur.task_type_id);
   if (kind && !kind.asksOutsource) return fail('CONFLICT', `${kind.name} has no Need outsource. Use Need support to tell the office.`, 409);
-  // A retired Check item leaves such a job without a kind, as it was.
   const checkItem = kind ? null : await one<{ id: string; name: string }>(env, 'SELECT id, name FROM maintenance_task_types WHERE code = ? AND active = 1', CHECK_ITEM_CODE);
 
   const categories: string[] = Array.isArray(b?.categories) ? [...new Set<string>(b.categories)] : [];
@@ -44,7 +43,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const urgency = b?.urgency ?? 'normal';
   if (!(URGENCIES as readonly string[]).includes(urgency)) return fail('VALIDATION', 'Normal or urgent.', 422, { urgency: 'Normal or urgent.' });
 
-  // His job ends first, once: a second tap finds it finished and makes no second set of jobs.
   const now = nowIso();
   const clearSupport = (await hasSupportRequest(env)) ? ', support_requested_at = NULL, support_note = NULL' : '';
   const ended = await one<{ id: string }>(env, `

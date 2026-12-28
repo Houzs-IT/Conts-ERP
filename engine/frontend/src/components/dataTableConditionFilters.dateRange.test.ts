@@ -3,7 +3,6 @@ import {
   conditionDateRange, conditionToken, dateMatchesPreset, looksLikeDateColumn, presetRange, rowMatchesCondition,
 } from "./dataTableConditionFilters";
 
-// 2026-11-06, a Friday, 10:00 in Malaysia.
 const NOW = Date.parse("2026-11-06T02:00:00Z");
 
 describe("a date column gets the date filter by itself", () => {

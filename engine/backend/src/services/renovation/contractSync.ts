@@ -1,16 +1,3 @@
-/* What a renovation project writes when its contract's lines change.
-
-   Stage views (auto-skip, re-open) are derived on every read (stages.ts), so a
-   variation order that adds or removes furniture needs no stage write. Two
-   things ARE stored and go stale without a write:
-     - projects.reno_stage / projects.stage: the cached current stage that the
-       board's sort and the old exhibition lists and calendar read;
-     - project_trade_tasks: one task per WORKS trade, auto-skipped when a VO
-       omits all its lines and re-opened when a VO brings them back.
-   syncTradeTasks and refreshCachedStage are the same code the
-   /api/renovation routes run; onContractLinesChanged runs both after phase 2
-   converts a quotation or applies a VO (scm/lib/renovation-hooks.ts). */
-
 import { RENO_STAGES, type StageKey } from "../../scm/shared/renovation-stages";
 import { todayMyt } from "../../scm/lib/my-time";
 import { loadProjectRows, loadRenovationFacts, type Db, type ProjectFacts } from "./load";
@@ -19,7 +6,6 @@ import { computeProjectView } from "./view";
 import { lineGroup } from "./stages";
 import { syncProjectDates } from "./projectDates";
 
-/** Legacy `projects.stage` kept meaningful for the exhibition calendar and lists. */
 export function legacyStageOf(stage: StageKey): "draft" | "setup" | "completed" {
   if (stage === "design" || stage === "key_permit" || stage === "defect_check" || stage === "shop_drawings") return "draft";
   if (stage === "warranty" || stage === "closed") return "completed";
@@ -38,7 +24,6 @@ export async function writeCachedStage(db: Db, projectId: number, facts: Project
 
 export interface SyncResult { created: number; refreshed: number; skipped: number; reopened: number }
 
-/** The contract lines that make trade tasks: WORKS lines and the site-trade services (aircon install, cleaning, project management). */
 export function contractWorksLines(f: Pick<ProjectFacts, "allLines" | "poLines">): WorksLine[] {
   const poBySoItem = new Map<string, (typeof f.poLines)[number]>();
   for (const pl of f.poLines) if (!poBySoItem.has(pl.so_item_id)) poBySoItem.set(pl.so_item_id, pl);
@@ -50,7 +35,6 @@ export function contractWorksLines(f: Pick<ProjectFacts, "allLines" | "poLines">
     });
 }
 
-/** Create / refresh / auto-skip / re-open trade tasks from the contract's WORKS lines (site-trade services included). Null when the lines cannot be read. */
 export async function syncTradeTasks(db: Db, projectId: number, f: ProjectFacts): Promise<SyncResult | null> {
   if (f.allLines === null) return null;
   const works = contractWorksLines(f);
@@ -74,7 +58,6 @@ export async function syncTradeTasks(db: Db, projectId: number, f: ProjectFacts)
   }
   for (const t of plan.refresh) {
     stmts.push(db.prepare(
-      /* an in-house task (switched to our own crew) never gets a PO or supplier back from the contract */
       `UPDATE project_trade_tasks
           SET supplier_id = CASE WHEN fulfilment_kind = 'po' THEN coalesce(supplier_id, ?::uuid) ELSE supplier_id END,
               purchase_order_id = CASE WHEN fulfilment_kind = 'po' THEN coalesce(?::uuid, purchase_order_id) ELSE purchase_order_id END,
@@ -104,7 +87,6 @@ export async function syncTradeTasks(db: Db, projectId: number, f: ProjectFacts)
   return { created: plan.create.length, refreshed: plan.refresh.length, skipped: plan.autoSkip.length, reopened: plan.reopen.length };
 }
 
-/** After phase 2 changed a renovation contract's lines: sync its project's trade tasks, then its cached stage. */
 export async function onContractLinesChanged(db: Db, soDocNo: string): Promise<void> {
   const so = await db.prepare(`SELECT project_id::int AS project_id FROM scm.mfg_sales_orders WHERE doc_no = ? AND so_kind = 'RENOVATION' AND project_id IS NOT NULL`)
     .bind(soDocNo).first<{ project_id: number }>();
@@ -114,5 +96,5 @@ export async function onContractLinesChanged(db: Db, soDocNo: string): Promise<v
   if (rows.length === 0) return;
   const facts = (await loadRenovationFacts(db, rows)).get(projectId)!;
   await syncTradeTasks(db, projectId, facts);
-  await writeCachedStage(db, projectId, facts); // the current stage reads stage views only, which tasks do not change
+  await writeCachedStage(db, projectId, facts);
 }

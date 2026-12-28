@@ -17,12 +17,6 @@ export interface SupplierPortalScope {
   token_id: number;
 }
 
-/**
- * Resolve a portal token to the case + supplier it grants access to.
- * Returns null if the token is unknown, expired, or revoked. Updates
- * `last_seen_at` as a side effect so admins can see whether the
- * supplier has actually opened the link.
- */
 export async function resolveSupplierToken(
   env: Env,
   token: string
@@ -44,7 +38,6 @@ export async function resolveSupplierToken(
   if (row.revoked_at) return null;
   if (row.expires_at && new Date(row.expires_at).getTime() < Date.now()) return null;
 
-  // Best-effort touch; failure shouldn't block the request.
   env.DB.prepare(
     `UPDATE assr_supplier_tokens SET last_seen_at = datetime('now') WHERE id = ?`
   )
@@ -55,23 +48,12 @@ export async function resolveSupplierToken(
   return { assr_id: row.assr_id, creditor_code: row.creditor_code, token_id: row.id };
 }
 
-/**
- * Mint (or reuse) a supplier portal token for a case. Idempotent on
- * (case, creditor_code) — re-runs return the same active token so the
- * "Copy supplier link" button always produces a stable URL.
- */
 export async function issueSupplierToken(
   env: Env,
   assrId: number,
   creditorCode: string | null,
   ttlDays: number = SUPPLIER_PORTAL_TTL_DAYS
 ): Promise<string> {
-  // Postgres rejects `column IS ?` — the RHS of IS must be a literal
-  // (NULL / TRUE / FALSE / DISTINCT FROM ...), not a bound param. Match
-  // both a real creditor_code AND the "no creditor resolved yet" NULL
-  // case by folding both sides through COALESCE with an empty-string
-  // sentinel (real codes never look like ''). Works on SQLite (dev
-  // fallback) and Postgres (prod) identically.
   const existing = await env.DB.prepare(
     `SELECT token FROM assr_supplier_tokens
       WHERE assr_id = ?

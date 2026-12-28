@@ -1,5 +1,3 @@
-/* The voucher list's search and sort through the handler (finance, 7 Dec 2026): a claim number finds the voucher paying
- * it, and a worked-out column (Wanted by) sorts the whole list before the page is cut, not the page shown. */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../lib/fake-postgrest';

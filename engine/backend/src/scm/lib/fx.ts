@@ -15,13 +15,6 @@
 // existing all-MYR Houzs flow is unchanged.
 // ----------------------------------------------------------------------------
 
-/**
- * Normalise an incoming currency code to the canonical stored form: trimmed +
- * upper-cased, falling back to MYR when blank / non-string. The currencies
- * MASTER table + its rows are the real validity gate — we don't hardcode an
- * allow-list, so ANY currency the owner adds in the Maintenance page is accepted.
- * Blank → MYR (the base).
- */
 export function normalizeCurrency(raw: unknown): string {
   const s = String(raw ?? '').trim().toUpperCase();
   return s || 'MYR';
@@ -49,24 +42,10 @@ export function safeRate(raw: unknown): number {
   return Number.isFinite(n) && n > 0 ? n : 1;
 }
 
-/**
- * Convert a foreign-currency sen amount to MYR sen at the given rate.
- * round(foreignSen * rate). rate === 1 ⇒ returns foreignSen unchanged (the
- * MYR no-op): Math.round(intSen * 1) === intSen.
- */
 export function toMyrSen(foreignSen: number, rate: unknown): number {
   return Math.round(Number(foreignSen ?? 0) * safeRate(rate));
 }
 
-/**
- * Resolve the auto-fill exchange rate for a document currency from the
- * currencies MASTER. MYR is always 1 (no lookup). For a foreign currency, read
- * currencies.rate_to_myr — a finite > 0 value, else 1 (the master defaults a new
- * currency to 1 until the owner sets a real rate). Used by GRN / PI / PV create
- * to DEFAULT the rate; an explicit rate on the request still wins (the caller
- * passes it through normalizeExchangeRate). `sb` is the request-scoped Supabase
- * client. The currency `code` is the master's PK (global), so no company scope.
- */
 export async function masterRateForCurrency(
   sb: { from: (t: string) => any },
   currency: string,

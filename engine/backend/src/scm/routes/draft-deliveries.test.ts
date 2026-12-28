@@ -1,4 +1,3 @@
-/* A job card from a draft DO: the PO is the one the row links, the place reads as the unit. Mark complete needs its proof. */
 import { describe, expect, it } from 'vitest';
 import { completeProblem, jobOf, type DraftJobRow } from './draft-deliveries';
 

@@ -1,6 +1,3 @@
-/* The bell's popover body, loaded the first time the bell opens (it was the
-   documented next candidate for the always-loaded shell's gzip ceiling:
-   frontend/scripts/check-bundle-size.mjs, INITIAL_JS_GZIP). */
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { cn, relativeTime } from "../lib/utils";
@@ -11,7 +8,6 @@ import { CATEGORY_META, categoryOf, requiresAcknowledgement } from "./announceme
 
 type Tab = "all" | "ann" | "sys";
 
-// The tag a system notice wears, from its source column.
 function systemTag(source: string | null | undefined): string {
   switch (source) {
     case "scan":
@@ -264,8 +260,6 @@ export default function BellPopover({
   );
 }
 
-/** One-line summary of an activity row. Mirrors the chat system-row
- *  copy, just flattened for the bell. */
 function renderActivityLine(a: NotificationItem): string {
   const who = a.user_name ? `${a.user_name}: ` : "";
   switch (a.action) {

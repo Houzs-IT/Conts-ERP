@@ -1,12 +1,3 @@
-// Factory-return (返厂) list — the shared presentation for BOTH the desktop
-// Supplier panel (pages/ServiceCases.tsx) and the mobile Stage tab
-// (mobile/MobileServiceCase.tsx). Every trip to the factory is a row; ops adds
-// as many as needed (a real case has been back 4 times). The latest row is the
-// CURRENT trip and the case's Supplier Pickup / Return columns mirror it for the
-// delivery board + HC sheet. The logic (labels, next number, count, which is
-// current) lives in vendor/scm/lib/assr/returns.ts and is shared with the
-// server. Self-contained: it owns its writes (caseId + api) so the host surface
-// only supplies the rows + a reload/error hook.
 import { useState } from "react";
 import {
   type SupplierReturn,
@@ -23,15 +14,10 @@ import { api } from "../../api/client";
 export interface SupplierReturnsListProps {
   returns: SupplierReturn[];
   canWrite: boolean;
-  /** The service-case id these trips belong to. */
   caseId: number;
-  /** Refetch the case after a successful write. */
   onChanged: () => void;
-  /** Surface a write failure to the user. */
   onError: (msg: string) => void;
-  /** DD/MM/YYYY formatter from the host surface; falls back to the raw string. */
   formatDate?: (s: string | null | undefined) => string;
-  /** Confirm gate for the two destructive-ish actions (add, remove). */
   confirm?: (msg: string) => boolean | Promise<boolean>;
 }
 
@@ -72,8 +58,6 @@ function TripCard({
   confirm?: (msg: string) => boolean | Promise<boolean>;
 }) {
   const fmt = formatDate ?? ((s) => s || "—");
-  // Uncontrolled inputs keyed by the persisted value: a save + parent reload
-  // resets them; text saves on blur so a reload never yanks focus mid-word.
   const save = (field: string, v: string) => {
     if ((r[field as keyof SupplierReturn] ?? "") === v) return;
     void onPatch(r.id, { [field]: v || null });

@@ -1,6 +1,5 @@
 import { api, errorMessage } from './api';
 
-/** What a utility bill save hands back for finance to pay: one group per provider (functions/_lib/utilityRequests.ts). */
 export interface ToPay { provider: string; count: number; amountSen: number; expenseIds: string[] }
 
 /** Sends each bill as its own payment request (POST /api/expenses/utilities/payment-requests; chew, 5 Nov 2026, SOP 3.10;
@@ -19,7 +18,6 @@ export async function sendUtilityRequests(toPay: ToPay[] | undefined): Promise<{
   return { sent, failed };
 }
 
-/** One line for a toast: "Payment requests sent: TNB (PRQ-2611-004), Air Selangor." */
 export function requestsNote(r: Awaited<ReturnType<typeof sendUtilityRequests>>): string {
   const parts: string[] = [];
   if (r.sent.length) parts.push(`Payment ${r.sent.length === 1 ? 'request' : 'requests'} sent: ${r.sent.map(s => (s.requestNo ? `${s.provider} (${s.requestNo})` : s.provider)).join(', ')}.`);

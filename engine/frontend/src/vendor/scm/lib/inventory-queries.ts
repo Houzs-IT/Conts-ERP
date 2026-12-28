@@ -1,35 +1,8 @@
-// Vendored SLICE of apps/backend/src/lib/inventory-queries.ts.
-//
-// Originally only the Warehouse type + useWarehouses() (the PO pages' Purchase
-// Location + per-line Ship-to dropdowns). The Inventory hub + Stock Card wave
-// extends this with the read hooks those two pages need: product-totals,
-// per-product breakdown, movements, FIFO lots, batches, COGS and the analytics
-// KPI board — all copied verbatim from the source module, through the same
-// authedFetch (→ /api/scm). The mutation surface beyond warehouse CRUD
-// (useStockAdjustment / useInventoryBuckets / useInventoryValue / useInventory-
-// Balances / useDeleteWarehouse) is still NOT pulled in — these two pages
-// don't call it.
-//
-// HOUZS VENDOR NOTE: the source `import { supabase } from './supabase'` was
-// imported but NEVER referenced in this module (all reads go through
-// authedFetch); it is DROPPED here exactly as in the vendored suppliers-queries
-// slice. Everything below is copied verbatim.
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { writeFailed } from './mutation-error';
-// Host retry policy — the vendor auth/transport boundary already reaches into
-// the host for readAuthToken (see authed-fetch.ts); retry semantics belong to
-// the host's QueryClient for the same reason.
 import { retryUnlessClientError } from '../../../lib/queryClient';
 
-/* TYPE (mig 0171) — 5-bucket classification. `warehouse` = pure stock; `showroom`
-   = a sales point that also feeds the venue list (mig 0148); `display` = display
-   stock held at a partner site (not sellable in the same net); `service` = a
-   repair / customer-service centre; `others` = HQ, C&C K.J, anything that does
-   not fit. `is_showroom` (mig 0148) is now derived: `is_showroom = (type =
-   'showroom')`. The old boolean stays in reads so the venue resolver and the
-   Members page keep working without a rewrite. */
 export type WarehouseType =
   | 'warehouse'
   | 'showroom'
@@ -42,44 +15,26 @@ export type Warehouse = {
   code: string;
   name: string;
   location: string | null;
-  /* Mig 0180 — structured address (country / state / postcode / city).
-     Optional so pre-mig payloads still parse. */
   country?: string | null;
   state?: string | null;
   postcode?: string | null;
   city?: string | null;
   is_active: boolean;
   is_default: boolean;
-  /* SHOWROOM (migration 0148) — flagging a warehouse as a Showroom makes it a
-     VENUE source: it feeds the Sales Maintenance venue list, and salespeople
-     parked under it on the Members page attribute their orders to venue_name.
-     venue_name is deliberately separate from `name` — a warehouse is named for
-     stock, a venue for the report — and a flagged showroom with no venue_name
-     resolves to no venue at all rather than to its own code. Optional on the
-     type so a pre-migration response still parses. */
   is_showroom?: boolean;
   venue_name?: string | null;
-  /* Optional on the type so a pre-mig-0171 response still parses (backend
-     defaults to 'warehouse' on POST when unspecified). */
   type?: WarehouseType;
-  /** The closing-stock bucket override (mig 20260921T2000): customer / display / service; null = by type. */
   stock_bucket?: 'customer' | 'display' | 'service' | null;
 };
 
 export type InventoryBalance = {
   warehouse_id: string;
   item_code: string;
-  /* Migration 0095 — attribute-composition bucket; '' = unclassified.
-     Present on the default (non-showAll) balances rows. */
   variant_key?: string;
-  /* Supplier's own code for the key's internal fabric, stamped READ-side by
-     /inventory/breakdown (batched, fail-soft — absent when the fabric has no
-     distinct supplier code). Feeds formatVariantKey's parens: "EZ-002 (KN390-2)". */
   fabric_supplier_code?: string | null;
   product_name: string | null;
   qty: number;
   last_movement_at: string | null;
-  /* showAll=true rows include these */
   warehouse_code?: string;
   warehouse_name?: string;
   /* R6 (owner 2026-07-24) — the balance's warehouse is a CONSIGNMENT location
@@ -94,7 +49,6 @@ export type InventoryBalance = {
   main_supplier_name?: string | null;
 };
 
-/* PR #38 — Product totals view (one row per SKU, summed qty across warehouses) */
 export type InventoryProductTotal = {
   item_code: string;
   product_name: string;
@@ -105,10 +59,7 @@ export type InventoryProductTotal = {
   branding: string | null;
   total_qty: number;
   total_value_sen: number;
-  /* OWNED qty (consignment excluded) — divisor for avg unit cost so the average
-     isn't diluted by consignment units counted in total_qty. */
   owned_qty?: number;
-  /** Consignment units standing in the warehouse — held, not owned. */
   held_qty?: number;
   /* Consignment value, reported separately — never inside total_value_sen. */
   held_value_sen?: number;
@@ -116,21 +67,6 @@ export type InventoryProductTotal = {
   main_supplier_code: string | null;
   main_supplier_name: string | null;
   main_supplier_price_sen: number | null;
-  /* Owner 2026-07-24 six-column planning model (computed server-side, GET
-     /inventory/products). committed_scheduled + unscheduled_qty == the whole
-     open net-of-delivered SO demand (reserved_total):
-       incoming_qty        = outstanding PO qty arriving within ~30 days
-       incoming_pos        = the covering PO(s) + ETA behind incoming_qty (drill)
-       committed_scheduled = open SO demand that HAS a delivery date
-       unscheduled_qty     = open SO demand with NO delivery date
-       available_qty       = stock + incoming_qty − committed_scheduled
-       surplus_qty         = available_qty − unscheduled_qty
-       non_selling_qty     = on-hand standing in a showroom / display / service
-                             warehouse — doing its job, not idle
-       sellable_surplus_qty= surplus_qty − non_selling_qty, floored at 0; the
-                             dead-stock signal, and the ONLY one the Dead/Spare
-                             badge may read
-       oldest_lot_at       = oldest open FIFO lot → age of the stock */
   incoming_qty: number;
   incoming_pos: InventoryIncomingPo[];
   committed_scheduled: number;
@@ -138,8 +74,6 @@ export type InventoryProductTotal = {
   reserved_total: number;
   available_qty: number;
   surplus_qty: number;
-  /* Optional so a cached payload from before this shipped still renders — the
-     call sites fall back to surplus_qty, i.e. the old behaviour. */
   non_selling_qty?: number;
   sellable_surplus_qty?: number;
   /* The MOVEMENT rollup (SUM of IN − OUT) and whether it disagrees with the lot
@@ -151,9 +85,6 @@ export type InventoryProductTotal = {
   oldest_lot_at: string | null;
 };
 
-/* One incoming purchase-order line feeding a SKU's Incoming (≤30-day) figure —
-   the PO number bringing the stock and its effective ETA (mig 0180 revised
-   date). Surfaced in the Balances row drill so "Incoming +6" names WHICH PO. */
 export type InventoryIncomingPo = {
   po_number: string;
   eta: string | null;
@@ -222,18 +153,10 @@ export function useWarehouses(opts?: { includeInactive?: boolean }) {
       return authedFetch<{ warehouses: Warehouse[] }>(`/inventory/warehouses${qs}`, { signal }).then((r) => r.warehouses);
     },
     staleTime: 5 * 60_000,
-    /* HOUZS VENDOR — was a bare `retry: 1`, which re-sent a 403 that could only
-       403 again (the owner saw this endpoint refused twice per page load). The
-       host predicate keeps the single retry for network / 5xx and drops it for
-       an authorization or validation failure. */
     retry: retryUnlessClientError,
   });
 }
 
-/* HOUZS VENDOR — ProductModels/Warehouses wave. The Warehouses CRUD page needs
-   the create + update mutations. Copied verbatim from the source
-   inventory-queries.ts (POST / PATCH /inventory/warehouses), through authedFetch
-   (→ /api/scm). */
 export function useCreateWarehouse() {
   const qc = useQueryClient();
   return useMutation({
@@ -254,14 +177,6 @@ export function useUpdateWarehouse() {
   });
 }
 
-/* ════════════════════════════════════════════════════════════════════════
-   HOUZS VENDOR — Inventory hub + Stock Card wave. Read hooks copied verbatim
-   from the source inventory-queries.ts.
-   ════════════════════════════════════════════════════════════════════════ */
-
-/* PR #38 — AutoCount-style: one row per SKU, totals across all warehouses.
-   ask A (2026-07-24): optional warehouseId narrows Stock / Value / demand /
-   incoming to one warehouse. */
 export function useInventoryProductTotals(opts?: { search?: string; category?: string; warehouseId?: string | null }) {
   return useQuery({
     queryKey: ['inventory', 'product-totals', opts ?? {}],
@@ -275,14 +190,11 @@ export function useInventoryProductTotals(opts?: { search?: string; category?: s
         { signal },
       ).then((r) => r.products);
     },
-    // Keep the current rows on screen while a search / category filter change
-    // loads, instead of flashing an empty table (keepPreviousData).
     placeholderData: (prev) => prev,
     staleTime: 30_000,
   });
 }
 
-/* ── Inventory analytics / KPI board ─────────────────────────────────── */
 export type InventoryAnalytics = {
   asOf: string;
   windowDays: number;
@@ -312,12 +224,9 @@ export function useInventoryAnalytics(opts?: { days?: number; warehouseId?: stri
   });
 }
 
-/* PR #38 — Per-warehouse breakdown for a single product (drilldown drawer) */
 export function useInventoryProductBreakdown(itemCode: string | null) {
   return useQuery({
     queryKey: ['inventory', 'breakdown', itemCode],
-    // Migration 0095 — per (warehouse × attribute-composition) rows so the
-    // drawer can show a SKU broken into its variant buckets, each with qty.
     queryFn: () =>
       authedFetch<{ balances: InventoryBalance[] }>(
         `/inventory/breakdown/${encodeURIComponent(itemCode ?? '')}`,
@@ -343,9 +252,6 @@ export function useInventoryLots(itemCode: string | null, opts?: { warehouseId?:
   });
 }
 
-/* Stage 2 (Commander 2026-05-31) — open lots grouped by (warehouse, batch).
-   A batch = the source PO number; sofa set components share one batch so the
-   outbound side (Stage 3) can ship a whole colour-matched set from one dye lot. */
 export type BatchComponent = {
   itemCode: string;
   variantKey: string | null;
@@ -353,8 +259,6 @@ export type BatchComponent = {
   qtyRemaining: number;
   unitCostSen: number;
   receivedAt: string | null;
-  /* Supplier fabric code for the component's variantKey (READ-side stamp,
-     /inventory/batches — same contract as InventoryBalance.fabric_supplier_code). */
   fabric_supplier_code?: string | null;
 };
 export type InventoryBatch = {
@@ -400,17 +304,10 @@ export function useCogsEntries(opts?: { warehouseId?: string; itemCode?: string;
   });
 }
 
-/* Reserved-but-unshipped — one row per OPEN FIFO lot with the READY SO demand
-   claiming it (GET /inventory/reservations). `reserved_since` is the reserving
-   SO's created_at (no allocation timestamp exists — an honest proxy for the age
-   of the claim). status FREE = no order claims the lot yet. */
 export type InventoryReservationClaim = {
   doc_no: string;
   so_created_at: string | null;
   qty_ready: number;
-  // Owner Q4 — the reserving SO's EFFECTIVE delivery date
-  // (amended_delivery_date ?? customer_delivery_date). May be absent on older
-  // payloads; always guard.
   delivery_date?: string | null;
 };
 export type InventoryReservation = {
@@ -431,23 +328,12 @@ export type InventoryReservation = {
   // excluded from owned value (BUG-HISTORY 2026-07-25).
   source_doc_type?: string | null;
   source_doc_no?: string | null;
-  // For a GRN-sourced lot, the ORIGINATING purchase order (display trace only),
-  // resolved server-side by grn_number -> purchase_order_id -> po_number. Null
-  // for non-GRN sources and for a GRN with no resolvable PO.
   source_po_no?: string | null;
   is_consignment?: boolean;
   fabric_supplier_code?: string;
   status: 'RESERVED' | 'FREE';
   reserved_by: InventoryReservationClaim[];
   reserved_since: string | null;
-  // ── MRP-derived assigned-vs-free split (owner 2026-07-25, dead-stock view) ──
-  // A lot is ASSIGNED iff the ONE MRP engine allocates on-hand stock to an SO's
-  // demand (the SAME floating coverage the SO↔PO "Assigned SO" feature uses) —
-  // NOT just the hard READY reservation. assigned_qty + free_qty == qty_remaining.
-  // mrp_assigned_to names the SO(s) this lot's assigned units belong to (FIFO).
-  // is_dead_stock: this lot carries FREE (un-assigned) OWNED units — emphasised
-  // for make_to_order (SOFA/BEDFRAME) where free stock is abnormal. All fields
-  // are optional: an older/degraded payload omits them → treat as all-free.
   category?: string | null;
   make_to_order?: boolean;
   assigned_qty?: number;
@@ -456,14 +342,6 @@ export type InventoryReservation = {
   is_dead_stock?: boolean;
 };
 
-/* ── Shared stock-breakdown transform — ONE logic layer for both surfaces ──
-   The desktop drawer (Inventory.tsx ProductBreakdownDrawer) and the mobile Stock
-   Card (mobile/MobileStockCard.tsx) both render the merged per-lot stock view
-   from this. Splits the open-lot feed into OWNED vs CONSIGNMENT by each lot's
-   source-derived is_consignment flag, and computes the OWNED value/quantity
-   totals with consignment excluded from value (owner rule: show consignment
-   quantity, keep it out of inventory value). FIFO order (oldest received first)
-   is preserved as the backend returns it. Null-safe throughout. */
 /* The MINIMUM a row must carry to be split and valued. Structural on purpose:
    the SAME transform now serves two different lot feeds — /inventory/reservations
    (InventoryReservation, richer) and /inventory/lots/:itemCode (InventoryLot,
@@ -486,15 +364,10 @@ export type StockBreakdown<T extends StockLotLike = InventoryReservation> = {
   ownedValueSen: number;
   consignmentQty: number;
   totalQty: number;
-  // MRP-derived assigned-vs-free totals over OWNED lots (owner 2026-07-25). These
-  // reconcile with the header "N assigned / M free": ownedAssignedQty +
-  // ownedFreeQty == ownedQty. ownedFreeQty is the SKU's on-hand dead-stock slice.
   ownedAssignedQty: number;
   ownedFreeQty: number;
 };
 
-/* Per-lot on-hand split, null-safe: a lot with no MRP fields (older/degraded
-   payload) is treated as fully FREE (assigned 0), matching the endpoint. */
 export function lotAssignedQty(l: StockLotLike): number {
   return Math.max(0, Math.round(l.assigned_qty ?? 0));
 }
@@ -529,10 +402,6 @@ export function buildStockBreakdown<T extends StockLotLike>(
   };
 }
 
-/* Owner 2026-07-25 (dead-stock view) — is this SKU category make-to-order?
-   SOFA/BEDFRAME are built against a customer SO, so FREE stock is abnormal (a
-   strong dead-stock signal); MATTRESS is make-to-stock (free is normal, soft).
-   Mirrors the backend isMakeToOrderCategory — ONE rule, both sides. */
 export function isMakeToOrderCategory(category: string | null | undefined): boolean {
   const c = (category ?? '').toUpperCase();
   return c.includes('SOFA') || c.includes('BEDFRAME');

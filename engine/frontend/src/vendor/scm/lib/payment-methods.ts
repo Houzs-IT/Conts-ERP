@@ -1,6 +1,3 @@
-// Vendored VERBATIM from packages/shared/src/payment-methods.ts — pure
-// constants + helpers, no imports. Aliased as @2990s/shared/payment-methods.
-
 export type PaymentMethodCode = 'merchant' | 'transfer' | 'installment' | 'cash';
 
 export const PAYMENT_METHOD_CODES = ['merchant', 'transfer', 'installment', 'cash'] as const;
@@ -16,7 +13,6 @@ export const PAYMENT_METHOD_VALUE_TO_CODE: Readonly<Record<string, PaymentMethod
   Cash:        'cash',
 };
 
-/** The four locked core rows — mirrors PAYMENT_METHOD_CORE_VALUES on the backend. */
 export const PAYMENT_METHOD_CORE_VALUES: readonly string[] = [
   'Merchant', 'Online', 'Cash', 'Installment',
 ];

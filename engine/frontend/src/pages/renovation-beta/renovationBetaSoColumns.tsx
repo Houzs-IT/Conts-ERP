@@ -1,6 +1,3 @@
-/* The sales order's columns on the project list (owner, 5 Nov 2026): every header field of the SO list, hidden until
-   picked in Columns, each with its filter. Line fields stay on the SO list: a project row is one project, not one line. */
-
 import type { ReactNode } from "react";
 import { fmtDate } from "@2990s/shared";
 import type { Column } from "../../components/dataTableTypes";
@@ -31,7 +28,6 @@ export interface ProjectFacts { brand: string | null | undefined; outstandingSen
 type Field = {
   key: string; label: string; group: string; value: (s: ProjectSo) => string | number | null | undefined; kind?: "date" | "money";
   projectValue?: (p: ProjectFacts) => string | null | undefined;
-  /** Read before the order's own figure when it answers (not null). */
   boardValue?: (s: ProjectSo, p: ProjectFacts) => number | null;
 };
 const boardBalance = (p: ProjectFacts): number | null => (p.outstandingSen == null ? null : p.outstandingSen);
@@ -88,7 +84,6 @@ export function soColumns<T>(soOf: (row: T) => ProjectSo | undefined, projectOf:
     };
     return {
       key: f.key, label: f.label, group: `Sales order: ${f.group}`, width: f.kind === "money" ? "160px" : "140px", defaultHidden: true, align: f.kind === "money" ? "right" : undefined,
-      /* Amounts line up digit under digit and are never cut short (chew, 18 Nov 2026). */
       getValue: read, render: (row: T) => <span style={f.kind === "money" ? { fontSize: 12.5, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" } : { fontSize: 12.5 }}>{show(read(row))}</span>,
       ...(f.kind === "date" ? { filterType: "date" as const, dateValue: (row: T) => { const v = read(row); return v === null ? null : String(v); } } : {}),
       ...(f.kind === "money" ? { filterType: "number" as const, numberValue: (row: T) => { const v = read(row); return v === null ? null : Number(v); } } : {}),

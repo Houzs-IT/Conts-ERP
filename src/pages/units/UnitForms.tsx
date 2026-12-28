@@ -28,10 +28,8 @@ import {
   type Unit, type Building, type UnitDetail,
 } from './shared';
 
-/** One owner in the pickers: GET /api/owners?view=pick, the full list's same fields without the month's figures. */
 export type OwnerOption = Pick<Owner, 'id' | 'displayName' | 'icLast4' | 'bankName' | 'bankAccountLast4' | 'accountHolder'> & { unitCount: number };
 
-/** Every owner profile, for the owner pickers (GET /api/owners?view=pick, management roles). */
 export function useOwnerOptions(on = true) {
   const r = useApi<{ data: OwnerOption[] }>(on ? '/owners?view=pick' : null);
   return { owners: r.data?.data ?? null, loading: r.loading, error: r.error, reload: r.reload };
@@ -39,12 +37,10 @@ export function useOwnerOptions(on = true) {
 
 type Change = (p: Partial<Unit>) => void;
 
-/** The Details tab is four steps in the order a unit is filled (staff sheet UNIT, 27 Oct 2026): one short page each. */
 const SUBS = [['listing', 'Listing'], ['space', 'Space'], ['owner', 'Owner'], ['cleaning', 'Cleaning and income']] as const;
 type Sub = typeof SUBS[number][0];
 type Doc = UnitDetail['documents'][number];
 
-/** The bar above an editable tab: what is pending, and the one Save for the whole unit. */
 export function SaveBar({ title, sub, dirty, saving, canEdit, onSave, extra }: { title: string; sub?: string; dirty: boolean; saving: boolean; canEdit: boolean; onSave: () => void; extra?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-start justify-between gap-3 py-4 px-5 [border-bottom:1px_solid_var(--color-line-soft)]">
@@ -69,7 +65,6 @@ export function DetailsForm({ u, owner, buildings, canEdit, onChange, onOpenCont
   const ownerId = u.ownerId ?? owner.id;
   const moved = ownerId !== owner.id;
   const shown = owners?.find(o => o.id === ownerId);
-  // The picked owner's details from their profile (last four only); before the list arrives, the unit's own copy.
   const ic = shown ? (shown.icLast4 ? maskTail(shown.icLast4) : '') : moved ? '' : u.ic;
   const bank = shown ? shown.bankName ?? '' : moved ? '' : u.bankName;
   const account = shown ? (shown.bankAccountLast4 ? maskTail(shown.bankAccountLast4) : '') : moved ? '' : u.bankAccount;
@@ -82,17 +77,14 @@ export function DetailsForm({ u, owner, buildings, canEdit, onChange, onOpenCont
   const contractTypes = useContractTypes();
   const [sub, setSub] = useState<Sub>('listing');
   const prices = useApi<UnitPriceData>(`/housekeeping/unit-prices?unitId=${encodeURIComponent(u.id)}`);
-  // A dot on a step says something in it still needs filling.
   const needs: Record<Sub, boolean> = {
     listing: false, owner: waitingForOwner,
     space: !layout || (u.parkingBays ?? []).some(b => !b.lotNumber.trim()),
     cleaning: missingCleanPrice(prices.data),
   };
-  // Hidden types are not offered, except the one this unit already has.
   const typeOptions = (types.data?.data ?? []).filter(t => t.isActive || t.key === layout);
   return (
     <>
-    {/* Outside the fieldset: a disabled fieldset would also disable the tabs, and read-only staff still need to move between them. */}
     <div role="tablist" aria-label="Unit details" className="flex gap-1.5 overflow-x-auto px-5 pt-5">
       {SUBS.map(([k, label], i) => (
         <button key={k} type="button" role="tab" id={`unit-sub-${k}`} aria-selected={sub === k} aria-controls="unit-sub-panel"
@@ -125,7 +117,6 @@ export function DetailsForm({ u, owner, buildings, canEdit, onChange, onOpenCont
         <Labeled label="Address" span2>
           <Field label="" aria-label="Address" value={u.address} onChange={e => onChange({ address: e.target.value })} />
         </Labeled>
-        {/* The nightly price is set on the Pricing page only (staff sheet UNIT, 23 Oct 2026). */}
       </Grid3>
 
       <SectionHead>What the unit is for</SectionHead>
@@ -168,7 +159,6 @@ export function DetailsForm({ u, owner, buildings, canEdit, onChange, onOpenCont
         </Labeled>
       </NumberRow>
 
-      {/* Side by side only when the card is wide enough: next to the unit list a wide screen still leaves a narrow card. */}
       <div className="@container mb-[22px]">
       <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-x-8 gap-y-4">
         <div className="flex flex-col gap-2 min-w-0">
@@ -239,7 +229,6 @@ export function DetailsForm({ u, owner, buildings, canEdit, onChange, onOpenCont
 
 const UPLOAD_KINDS = [{ value: 'contract', label: 'Contract' }, { value: 'inspection', label: 'Inspection report' }, { value: 'other', label: 'Other' }];
 
-/** Every file stored against the unit: contracts, statements (money roles only), inspection reports, photos. */
 export function DocumentsCard({ unitId, unitLabel, documents, onUploaded }: { unitId: string; unitLabel: string; documents: UnitDetail['documents']; onUploaded: () => void }) {
   const toast = useToast();
   const [kind, setKind] = useState('contract');
@@ -291,7 +280,6 @@ export function DocumentsCard({ unitId, unitLabel, documents, onUploaded }: { un
   );
 }
 
-/** Adds a building, or with `initial` edits one. `onDelete` is offered only for a building with no units. */
 export function BuildingModal({ initial, onClose, onSubmit, onDelete }: { initial?: Building; onClose: () => void; onSubmit: (b: Omit<Building, 'id'>) => void; onDelete?: () => void }) {
   const [name, setName] = useState(initial?.name ?? ''); const [city, setCity] = useState(initial?.city ?? ''); const [state, setState] = useState(initial?.state ?? STATES[0]);
   const [fullAccessCard, setFullAccessCard] = useState(initial?.fullAccessCard ?? false);

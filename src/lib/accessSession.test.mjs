@@ -1,18 +1,13 @@
-// node --test src/lib/accessSession.test.mjs. accessFor / levelsFor of functions/_lib/access.ts: the session's department,
-// position and kind decide the level, the side closes the other side's categories afterwards, management sees both sides.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 
-// The functions code imports its siblings without an extension (the bundler adds it); let Node try `.ts`.
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
 const { accessFor, levelsFor, levelAt, mayIn, canManage, refusalFor, roleForKind, kindOf, forgetRules } = await import('../../functions/_lib/access.ts');
 
-/** An env whose database answers every query with these access_rules rows. */
 const envWith = rows => ({ TX: { unsafe: async () => rows } });
-// scope_id as the real query returns it: the staff() person's own user, department and position.
 const rule = (scope, area, level) => ({ scope, scope_id: { user: 'u1', department: 'd1', position: 'p1' }[scope], area, level });
 const staff = (over = {}) => ({ userId: 'u1', role: 'operations_staff', departmentId: 'd1', positionId: 'p1', kind: 'staff', side: 'both', ...over });
 const SO = '/api/sales-orders';
@@ -38,7 +33,6 @@ test('staff level comes from the rules and always counts as chosen', async () =>
   const a = await accessFor(env, staff(), SO);
   assert.equal(a.level, 'edit');
   assert.equal(a.chosen, true);
-  // Nothing set for another area: No access, still chosen, so the handler follows it.
   const none = await accessFor(env, staff(), '/api/finance/payables');
   assert.deepEqual([none.level, none.chosen], ['none', true]);
 });
@@ -59,7 +53,6 @@ test('a one-company department\'s rules never reach the other company; a Both de
   const env = envWith(roleRows);
   const both = await accessFor(env, staff(), SO);
   assert.equal(both.level, 'full');
-  // A side does not give what the rules do not: Dream Crafter side, nothing set for Finance.
   assert.equal((await accessFor(env, staff({ side: 'dream_crafter' }), '/api/finance/payables')).level, 'none');
 });
 
@@ -91,7 +84,6 @@ test('refusals and canManage follow the staff level', async () => {
   const view = await accessFor(env, staff(), SO);
   assert.match(refusalFor(view, 'POST') ?? '', /view only/);
   assert.equal(refusalFor(view, 'GET'), null);
-  // Users is a managed area: any access carries its management-only actions. Sales order is not.
   assert.equal(canManage('operations_staff', view), false);
   assert.equal(canManage('operations_staff', await accessFor(env, staff(), '/api/users')), true);
   assert.equal(canManage('operations_staff', await accessFor(env, staff(), '/api/dashboard')), true);

@@ -1,7 +1,3 @@
-/* The client half of the cancellation approval (owner 2026-09-08): the
- * display rules every screen shares, and the hooks' wire shape — which path,
- * which method, which caches drop. Nothing here cancels a document; that is
- * the property the module header promises and the last test pins. */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -39,15 +35,11 @@ describe('display rules', () => {
     expect(signaturesGiven('po', 'APPROVED')).toBe(0);
     expect(cancelRequestLine(row())).toBe('Waiting for approval (0 of 0)');
     expect(cancelRequestLine(row({ status: 'APPROVED' }))).toContain('0 of 0');
-    /* A purchase order signs nothing since 2026-09-09; the only state one of
-       its rows can be in is the cancellation that already ran. */
     expect(cancelRequestLine(row({ doc_type: 'PO', status: 'EXECUTED' }))).toBe('Cancelled');
     expect(approveLabel('so', 1)).toBe('Approve & cancel');
     expect(approveLabel('so', 2)).toBe('Approve & cancel');
     expect(isFinalLevel('po', 1)).toBe(true);
     expect(isFinalLevel('so', 1)).toBe(true);
-    /* A delivery order signs nothing either (owner 2026-09-14): its row is the
-       record of a cancel that already ran on its reason. */
     expect(docTypeOfRow(row({ doc_type: 'DO' }))).toBe('do');
     expect(signaturesGiven('do', 'EXECUTED')).toBe(0);
     expect(cancelRequestLine(row({ doc_type: 'DO', status: 'EXECUTED' }))).toBe('Cancelled');
@@ -63,7 +55,6 @@ describe('display rules', () => {
     expect(viewerCanApprove(row(), viewer(21, ['*']))).toBe(false);
     expect(viewerCanApprove(row({ status: 'L1_APPROVED', l1_by: 21 }), viewer(31, ['*']))).toBe(false);
     expect(CANCEL_APPROVE_KEY.so).toEqual({});
-    /* Nobody signs a purchase order's cancellation — it has no key at all. */
     expect(viewerCanApprove(row({ doc_type: 'PO' }), viewer(21, ['*']))).toBe(false);
     expect(CANCEL_APPROVE_KEY.po[1]).toBeUndefined();
     expect(CANCEL_APPROVE_KEY.po[2]).toBeUndefined();

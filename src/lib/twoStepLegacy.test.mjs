@@ -1,17 +1,13 @@
-// node --test src/lib/twoStepLegacy.test.mjs. The old two-step role list turned into departments and the owners switch.
-// (resolveFor, PLAN.md "How a person's level in an area is worked out").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 
-// The functions code imports its siblings without an extension (the bundler adds it); let Node try `.ts`.
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
 const { departmentsForLegacyRoles, legacyRolesIncludeOwners, parseList } = await import('../../functions/_lib/twoStepLegacy.ts');
 const { twoStepRequired } = await import('../../functions/_lib/auth.ts');
 
-// In sort order, as the settings handler and the migration read them.
 const departments = [
   { id: 'mgmt', name: 'Management', kind: 'management' },
   { id: 'ops', name: 'Operations', kind: 'staff' },

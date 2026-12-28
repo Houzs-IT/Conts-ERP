@@ -5,10 +5,6 @@ import { WorkspaceTabs } from "./WorkspaceTabs";
 import { resetWorkspaceTabsForTests } from "../lib/workspaceTabs";
 import { useOpenDocInTab } from "../lib/openDocInTab";
 
-/* End to end through the real strip (owner 2026-09-27, screenshot): clicking a
-   DO on a Sales Order's relationship map adds a Delivery Orders tab beside the
-   Sales Orders tab, which stays. */
-
 function FakeSoPage() {
   const openDoc = useOpenDocInTab();
   return <button type="button" onClick={() => openDoc("/scm/delivery-orders/do-1")}>DO-2609-001</button>;

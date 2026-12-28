@@ -6,13 +6,8 @@ interface Props {
   value: ReactNode;
   subtitle?: ReactNode;
   tone?: "default" | "success" | "warning" | "error";
-  /** When set, the card renders as a button — focusable, keyboard-activatable. */
   onClick?: () => void;
-  /** Highlight the card as the currently-selected drill-down (brass border + tint). */
   active?: boolean;
-  /** Optional left colour rail (a Tailwind bg-* class, e.g. "bg-primary").
-   *  When set, a thin vertical bar runs down the card's left edge to colour-
-   *  code the metric. Omitted by default so existing callers are unchanged. */
   rail?: string;
   /**
    * The number is NOT KNOWN YET (first load, or a search/filter whose results
@@ -24,25 +19,13 @@ interface Props {
    * never be rendered as a figure — least of all a money one.
    */
   pending?: boolean;
-  /** Conts: the figure's data failed to load. The card says so, with Retry when `onRetry` is given, instead of
-   *  staying on "Loading…" for ever (QA sweep, 15 Oct 2026, finding 13). Implies `pending`. */
   failed?: boolean;
   onRetry?: () => void;
   compact?: boolean;
 }
 
-/**
- * Atelier stat card — a slab on the cream canvas with a thin brass
- * top hairline that turns full-brass on hover. The number takes the
- * display weight; the label is a small uppercase eyebrow.
- *
- * Pass `onClick` to make the card a drill-down affordance. The element
- * type switches to <button> so it's keyboard-accessible; we also bump
- * hover affordance to make it read as clickable.
- */
 export function StatCard({ label, value, subtitle, tone = "default", onClick, active, rail, pending: pendingProp, failed, onRetry, compact }: Props) {
   const pending = pendingProp || failed;
-  // A failed card holds its own Retry button, and a button cannot sit inside another.
   const clickable = failed ? undefined : onClick;
   const Tag = clickable ? "button" : "div";
   return (
@@ -58,12 +41,10 @@ export function StatCard({ label, value, subtitle, tone = "default", onClick, ac
         active && "border-primary/60 bg-primary-soft/50 ring-1 ring-primary/30"
       )}
     >
-      {/* Left colour rail — colour-codes the metric when `rail` is set. */}
       {rail && (
         <span className={cn("pointer-events-none absolute left-0 top-0 h-full w-1 rounded-l-lg", rail)} />
       )}
 
-      {/* Brass top edge — thin by default, glows on hover (full when active) */}
       <span
         className={cn(
           "pointer-events-none absolute left-0 top-0 h-px w-full bg-gradient-to-r from-transparent to-transparent transition-opacity duration-300 group-hover:via-accent",

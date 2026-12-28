@@ -1,5 +1,3 @@
-// Conts: Finance's To do (ported from Houzs finance-todo-queries.ts). Every rule lives on the server
-// (backend conts/finance-todo.ts); this is transport only.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { retryUnlessClientError } from "../lib/retryPolicy";
@@ -24,16 +22,12 @@ export type TodoJob = {
   title: string;
   detail: string;
   amountSen: number | null;
-  /** The day the oldest thing in it began waiting (YYYY-MM-DD). */
   since: string | null;
   action: { label: string; to: string; primary: boolean };
-  /** Waiting on others only: who it waits for. */
   who: string | null;
 };
 
-/** `ref` is the document it touched (a voucher number), when there is one. */
 export type TodoDone = { key: string; text: string; ref: string | null; at: string };
-/** `detail` explains the line on hover ("Debits equal credits"). */
 export type TodoCheck = { key: string; label: string; value: string; state: "ok" | "open" | "late"; to: string | null; detail?: string };
 
 export type FinanceTodo = {
@@ -42,7 +36,6 @@ export type FinanceTodo = {
   others: TodoJob[];
   done: TodoDone[];
   checklist: { month: string; daysLeft: number; items: TodoCheck[] };
-  /** Reads that failed, by what they were for — said on the page, never shown as zero. */
   problems: string[];
 };
 
@@ -59,8 +52,6 @@ export function useFinanceTodo() {
     retry: retryUnlessClientError,
   });
 }
-
-/* ── To do rules ───────────────────────────────────────────────────────── */
 
 export type TodoSettings = { rulesOff: string[]; mayEdit: boolean };
 const SETTINGS_KEY = ["finance-todo-settings"] as const;

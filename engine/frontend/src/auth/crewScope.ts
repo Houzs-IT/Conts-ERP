@@ -43,8 +43,6 @@
  *  claim "Assistant Storekeeper", "Warehouse Storekeeper" and anything else an
  *  admin types. Mirrors CREW_SCOPED_POSITIONS in backend projectGates.ts. */
 export const CREW_SCOPED_POSITIONS: readonly string[] = [
-  // "storekeeper supervisor" left the set 2026-09-15: the position is the
-  // defect reviewer, and the owner opened all events to it. Mirrors backend.
   "helper",
   "storekeeper",
 ];
@@ -52,8 +50,6 @@ export const CREW_SCOPED_POSITIONS: readonly string[] = [
 export type CrewScopeCarrier = {
   position_name?: string | null;
   permissions?: readonly string[] | null;
-  /** The server-resolved capability set from /auth/me; when present its
-   *  `org.crew.scoped` answer (the Title's Duty) wins over the name list. */
   capabilities?: Partial<Record<string, boolean>>;
 };
 

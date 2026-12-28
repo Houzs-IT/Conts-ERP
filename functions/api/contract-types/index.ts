@@ -6,9 +6,6 @@ import {
   optionValues, OPTION_COLUMNS, OPTIONS_NOT_READY, CONTRACT_CODE_PATTERN, NO_GRR,
 } from '../../_lib/contractTypes';
 
-/** GET /api/contract-types — the contract types, hidden ones too, with how many contracts use each (staff, 4 Nov 2026).
- *  A reference list the Units, Owners and Contracts screens all pick from, so any signed-in desk user reads it. `ready`
- *  is false before migration 0206: the fixed list is returned and it cannot be changed. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -19,8 +16,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ ready, optionsReady, mayEdit: !!session.manage, data: rows.map(r => ({ ...r, contracts: count.get(r.code) ?? 0 })) });
 };
 
-/** POST /api/contract-types { code, label, revenueModel, package?, blurb?, isDefaultForModel? } — a new type, listed last. The code
- *  is its key and cannot change afterwards. Making it the default of its model takes that from the type that had it. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

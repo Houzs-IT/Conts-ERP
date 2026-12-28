@@ -1,11 +1,3 @@
-// One finished clean is charged to its unit once, even when two callers charge it at the same moment (Finish, "Charge N
-// cleaning jobs" and the overdue bulk close all call chargeClean; migration 0468). On a throwaway database
-// (scripts/dev-pglite.mjs: every migration and the demo data), chargeClean called as the server calls it. Pinned:
-//   - two chargeClean calls at once for one job leave one cleaning charge, and only one call says it created it;
-//   - a second cleaning charge on the same job is refused by the database;
-//   - a cleaning charge with no job, and another category on a charged job, are still allowed.
-//
-// Run: node scripts/api-checks/clean-charge-once.mjs           (PORT defaults to 55484)
 import { spawn } from 'node:child_process';
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';

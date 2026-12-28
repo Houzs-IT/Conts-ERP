@@ -1,7 +1,3 @@
-// Official receipts owed to history — the Self-check card that mints them.
-// The plan (what the run would take, per month and series) is read on
-// mount; nothing is written until the button is pressed and confirmed.
-
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
@@ -22,9 +18,6 @@ export const useReceiptBackfillPlan = () => useQuery({
   retry: retryUnlessClientError,
 });
 
-/** The run, in batches the server sizes (owner 2026-09-16: one call for 179
-    outran the 30 s the client waits): call again while something is left and
-    the last batch made progress; `onBatch` carries the running total. */
 export const useRunReceiptBackfill = (onBatch?: (sum: BackfillResult) => void) => {
   const qc = useQueryClient();
   return useMutation({
@@ -44,10 +37,8 @@ export const useRunReceiptBackfill = (onBatch?: (sum: BackfillResult) => void) =
   });
 };
 
-/** "2606" → "06/2026". */
 export const monthWord = (ym: string): string => `${ym.slice(2, 4)}/20${ym.slice(0, 2)}`;
 
-/** One line per series: "2990-DraftOR-2606-001 – 040 (40)". */
 export const seriesLine = (s: BackfillSeries): string =>
   s.count === 1 ? `${s.from} (1)` : `${s.from} – ${s.to.slice(s.to.lastIndexOf('-') + 1)} (${s.count})`;
 

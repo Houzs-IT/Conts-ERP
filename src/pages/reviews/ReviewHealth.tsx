@@ -23,9 +23,6 @@ interface Health {
   places: { id: string; by: 'unit' | 'building'; label: string; categories: CategoryAverages; flagged: string[]; topComplaints: TagCount[] }[];
 }
 
-/** Unit health: how guests rate one unit, one building or everything, category by category (out of 5, both
- *  channels), each month, with the categories under the flag line, the top compliments and complaints (Airbnb tags),
- *  and the units or buildings below it. A row or the unit link on a review opens it here. */
 export function ReviewHealth() {
   const url = useUrlState();
   const unitId = url.get('unitId'), propertyId = url.get('propertyId');

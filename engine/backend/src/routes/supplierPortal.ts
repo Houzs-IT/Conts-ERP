@@ -41,20 +41,10 @@ const app = new Hono<{ Bindings: Env }>();
 // Mirrors the customer-portal upload route — same allow-list and limits
 // so the supplier can't slip in a bigger file than the customer can.
 const ALLOWED_EXT = new Set(["jpg", "jpeg", "png", "webp"]);
-const MAX_SIZE = 10 * 1024 * 1024; // 10 MB
+const MAX_SIZE = 10 * 1024 * 1024;
 const MAX_ATTACHMENTS_PER_CASE = 20;
 
-// The PictureBlock slots map to existing category values so the
-// assr_attachments CHECK constraint accepts them without a migration.
-//   "Service Issue"        → evidence    (proof of the problem)
-//   "Operation QC Checked" → completion  (proof of finished work)
 const SUPPLIER_CATEGORY = new Set(["evidence", "completion"]);
-
-// ── GET /case ───────────────────────────────────────────────────────
-//
-// One-shot bundle for the supplier portal page. Returns the slim case
-// view + items + supplier-visible attachments + stage history (for the
-// Workflow Progress Tracker).
 
 app.get("/case", async (c) => {
   const { assr_id } = c.get("supplierScope");
@@ -132,7 +122,6 @@ app.get("/case", async (c) => {
     .bind(assr_id)
     .all();
 
-  // Supplier name from the creditors mirror
   const supplierName = cs.creditor_code
     ? (
         await c.env.DB.prepare(
@@ -152,25 +141,12 @@ app.get("/case", async (c) => {
   });
 });
 
-// ── POST /stage — REMOVED (design handoff 2026-07-02) ───────────────
-//
-// The supplier job progress is READ-ONLY and set by Houzs; suppliers
-// can no longer advance the workflow from the portal. Their levers are
-// Accept job, Submit quote, photos, service note, and remarks. The
-// endpoint returns 410 so any stale portal tab gets a clear error
-// instead of a silent 404.
-
 app.post("/stage", (c) =>
   c.json(
     { error: "Stage updates were removed from the supplier portal — Houzs Operations advances the case." },
     410
   )
 );
-
-// ── POST /accept ────────────────────────────────────────────────────
-//
-// Supplier presses "Accept job". Idempotent — a second call returns
-// the original acceptance timestamp instead of overwriting it.
 
 app.post("/accept", async (c) => {
   // company-scope: capability token, not a session — the bearer resolves to exactly ONE assr_id and every write binds THAT id, never a route param. Evidence in this file's header, verified 2026-08-19.
@@ -244,16 +220,9 @@ app.post("/quote", async (c) => {
   return c.json({ ok: true });
 });
 
-// ── POST /remarks ───────────────────────────────────────────────────
-//
-// Free-text supplier remark — logged to the activity stream with
-// source_channel='supplier_portal' so the timeline distinguishes it
-// from staff notes.
-
 app.post("/remarks", async (c) => {
   // company-scope: capability token, not a session — the bearer resolves to exactly ONE assr_id and every write binds THAT id, never a route param. Evidence in this file's header, verified 2026-08-19.
   const { assr_id } = c.get("supplierScope");
-  // Spam brake — same treatment as the customer portal's comments.
   const limited = await checkRateLimit(c, "supplier_remark", String(assr_id), 20, 3600);
   if (limited) return limited;
   const body = await c.req.json<{ note?: string }>();
@@ -266,11 +235,6 @@ app.post("/remarks", async (c) => {
   )
     .bind(assr_id, clipped)
     .run();
-  // Mig 106 — main case page's "Supplier status update" (action_remark)
-  // mirrors the latest supplier-portal note so ops don't have to hunt
-  // through the activity log to see the current status. Ops can still
-  // hand-edit action_remark on the main page; the next supplier note
-  // overwrites it. Full history stays in assr_activity.
   await c.env.DB.prepare(
     `UPDATE assr_cases SET action_remark = ? WHERE id = ?`
   )
@@ -278,14 +242,6 @@ app.post("/remarks", async (c) => {
     .run();
   return c.json({ ok: true });
 });
-
-// ── PUT /service-note ───────────────────────────────────────────────
-//
-// Mig 106 — persistent service record the supplier writes when
-// they've serviced the item. Unlike /remarks (which fires one-off
-// notes into the activity log), this field is the current-state
-// blob the supplier owns and can rewrite. Ops sees the same value
-// on the main case page's QC Inspection card.
 
 app.put("/service-note", async (c) => {
   // company-scope: capability token, not a session — the bearer resolves to exactly ONE assr_id and every write binds THAT id, never a route param. Evidence in this file's header, verified 2026-08-19.
@@ -301,17 +257,8 @@ app.put("/service-note", async (c) => {
   return c.json({ ok: true });
 });
 
-// ── PUT /attachments ────────────────────────────────────────────────
-//
-// Photo upload from the supplier — used by the PictureBlock slots on
-// the supplier-portal page. Mirrors POD's customer-portal route (mig 016
-// + routes/portal.ts) but writes the attachment with source_channel
-// stamped in the activity log so audit can tell supplier uploads apart
-// from staff and customer ones.
-
 app.put("/attachments", async (c) => {
   const { assr_id } = c.get("supplierScope");
-  // Upload brake — bounds churn around the 20-per-case attachment cap.
   const limited = await checkRateLimit(c, "supplier_upload", String(assr_id), 15, 3600);
   if (limited) return limited;
 
@@ -350,8 +297,6 @@ app.put("/attachments", async (c) => {
   await c.env.POD_BUCKET.put(key, buf, { httpMetadata: { contentType } });
   const attId = await saveAttachment(c.env, assr_id, key, fileName, contentType, category, null);
 
-  // Audit entry — `source_channel` differentiates this from staff /
-  // customer uploads in the timeline.
   await c.env.DB.prepare(
     `INSERT INTO assr_activity
        (assr_id, action, from_value, to_value, note, category, source_channel)
@@ -401,12 +346,6 @@ app.get("/attachments/:attId", async (c) => {
     },
   });
 });
-
-// ── POST /attachments/:attId/archive ────────────────────────────────
-//
-// Suppliers can retract a photo they uploaded by mistake, as long as
-// it was theirs (matched by the latest supplier_upload activity row).
-// Anything authored by staff or customer is off-limits.
 
 app.post("/attachments/:attId/archive", async (c) => {
   const { assr_id } = c.get("supplierScope");

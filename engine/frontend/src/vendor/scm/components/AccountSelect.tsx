@@ -1,17 +1,3 @@
-// ----------------------------------------------------------------------------
-// AccountSelect — the chart-of-accounts picker used by the Payment Voucher
-// pages (the "Paid From" credit account on the header + the expense/charge
-// debit account per line).
-//
-// HOUZS VENDOR — began as a verbatim port of 2990's native <select>. Since
-// 2026-09-02 it is a SearchCombo underneath (the owner: 我无法快速打关键字眼
-// 搜索account): same props, same value-in/value-out contract, but you TYPE to
-// find an account instead of scrolling a 40-row dropdown. Options still show
-// "<code> · <name>" and still group ASSET / LIABILITY / EQUITY / INCOME /
-// EXPENSE, in that order. Pure presentational — the caller passes the
-// already-loaded + filtered accounts (see useAccounts) and owns the value.
-// ----------------------------------------------------------------------------
-
 import { useMemo } from 'react';
 import { isControlSpecial, type Account } from '../lib/accounting-queries';
 import { SearchCombo, type ComboOption } from './SearchCombo';
@@ -40,7 +26,6 @@ export function AccountSelect({
   className?: string;
   placeholder?: string;
   disabled?: boolean;
-  /** For a picker with no visible label of its own (a table cell under a heading). */
   ariaLabel?: string;
 }) {
   const options = useMemo<ComboOption[]>(() => {

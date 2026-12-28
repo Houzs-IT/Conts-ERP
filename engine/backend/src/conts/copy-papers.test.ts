@@ -1,6 +1,3 @@
-/* The papers handed in with a request or claim come onto the voucher or AP invoice made from it (chew, 16 Nov 2026).
-   Pinned: each gets its own copy under the document's key, in order after what the document already has; a paper that
-   cannot be read is skipped, the rest still come. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb } from '../scm/lib/fake-postgrest';
 import { copyPapers, toBill, toVoucher } from './copy-papers';
@@ -25,7 +22,6 @@ describe('papers onto the document', () => {
     expect(sb.tables.acc_pv_files.map(f => [f.file_name, f.sort_no, String(f.file_key).startsWith('pv-files/1/PV1/')])).toEqual([
       ['own.pdf', 1, true], ['TNB Oct.pdf', 2, true], ['receipt.png', 3, true],
     ]);
-    /* Its own copies: the request's paper is still there. */
     expect(b.m.has('claims/1/r1.pdf')).toBe(true);
     expect(await copyPapers(ctx(b), sb, 1, { requestIds: ['Q1'] }, toBill('API-1'))).toBe(1);
     expect(sb.tables.acc_ap_invoice_files[0]).toMatchObject({ ap_invoice_id: 'API-1', file_name: 'TNB Oct.pdf', sort_no: 1 });

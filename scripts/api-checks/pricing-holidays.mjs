@@ -1,14 +1,3 @@
-// Pricing levels, channel prices and the shared public holiday list (migration 0202):
-//   - priority: custom price > holiday price > weekend price > nightly price, a unit with no holiday price sells a holiday
-//     at its weekend or nightly price, and "the night before a holiday" follows the unit's switch
-//   - a channel priced % above direct, RM above direct, or with fixed prices of its own, per level
-//   - adding, moving and removing a holiday re-queues exactly those nights for the units it applies to (by state)
-//   - batch edit: dry run shows old -> new and stores nothing; a save stores every unit, audits once; field roles refused
-//   - HR leave still reads the list (staff days off only), and its older PUT keeps working
-// Needs a local server on a throwaway database (seed users from harness.mjs) started with CHANNEX_API_KEY set to any
-// dummy value and CHANNEX_BASE_URL pointing nowhere (e.g. http://127.0.0.1:9), so Channex rows are queued but never
-// sent, and DB_URL for that database (default: scripts/dev-pglite.mjs on 55441). e.g.
-//   API_BASE=http://127.0.0.1:8846 node scripts/api-checks/pricing-holidays.mjs
 import postgres from 'postgres';
 import { call, check, done } from './harness.mjs';
 
@@ -20,20 +9,16 @@ const sql = async (text, ...values) => {
 const add = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 const wd = d => new Date(`${d}T00:00:00Z`).getUTCDay();
 const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
-// A Monday well ahead and away from the built-in holiday lists' dates in that week.
 let MON = null; for (let n = 40; !MON; n++) { const d = add(today, n); if (wd(d) === 1) MON = d; }
 const TUE = add(MON, 1), WED = add(MON, 2), THU = add(MON, 3), FRI = add(MON, 4), SAT = add(MON, 5);
 const NEXT_TUE = add(MON, 8);
 
-/* ---------- setup: two units in different states ---------- */
 const units = await sql(`SELECT u.id, p.state FROM pos.units u JOIN pos.properties p ON p.id = u.property_id WHERE u.purpose = 'rental' OR u.purpose IS NULL ORDER BY p.state, u.unit_number`)
   .catch(() => sql(`SELECT u.id, p.state FROM pos.units u JOIN pos.properties p ON p.id = u.property_id ORDER BY p.state, u.unit_number`));
 const A = units.find(u => u.state === 'Selangor')?.id, B = units.find(u => u.state === 'Kuala Lumpur')?.id;
 check('a Selangor and a Kuala Lumpur unit in the demo data', !!A && !!B, JSON.stringify(units.slice(0, 5)));
-// What these units looked like, put back at the end so later checks see the demo data unchanged.
 const keptUnits = await sql(`SELECT id, base_rate, weekend_rate, holiday_rate, holiday_eve, cost_floor FROM pos.units WHERE id = ANY($1)`, [A, B]);
 const keptRules = await sql(`SELECT unit_id, channel, uplift, mode, percent, fixed_base, fixed_weekend, fixed_holiday, updated_at FROM pos.channel_uplifts WHERE unit_id = ANY($1)`, [A, B]);
-// Clean slate for this week and these units.
 await sql(`DELETE FROM pos.public_holidays WHERE holiday_date BETWEEN $1 AND $2`, add(MON, -1), add(MON, 9));
 await sql(`DELETE FROM pos.channel_rates WHERE unit_id = ANY($1) AND rate_date BETWEEN $2 AND $3`, [A, B], add(MON, -1), add(MON, 9));
 await sql(`DELETE FROM pos.channel_uplifts WHERE unit_id = ANY($1)`, [A, B]);
@@ -46,7 +31,6 @@ for (const [u, body] of [[A, { baseRate: 20000 }], [A, { weekendRate: 26000 }], 
 r = await call('PUT', '/api/rates', { unitId: A, holidayRate: 0 });
 check('a zero holiday price is refused (422)', r.status === 422, r.text);
 
-/* ---------- holidays: add, permissions ---------- */
 r = await call('POST', '/api/holidays', { date: TUE, name: 'Check holiday (all states)', state: null }, 'housekeeper');
 check('a cleaner may not change the holiday list (403)', r.status === 403, r.text);
 r = await call('POST', '/api/holidays', { date: TUE, name: 'Check holiday (all states)', state: null });
@@ -62,7 +46,6 @@ const H_THU = r.json?.data?.id;
 r = await call('POST', '/api/holidays', { date: WED, name: 'Bad state', state: 'Atlantis' });
 check('an unknown state is refused (422)', r.status === 422, r.text);
 
-/* ---------- priority across levels ---------- */
 const cal = async () => (await call('GET', `/api/reservations/calendar?from=${MON}&to=${NEXT_TUE}`)).json;
 const price = (c, u, ch, d) => {
   const own = c.rates?.[`${u}:${ch}:${d}`];
@@ -91,7 +74,6 @@ c = await cal();
 check('eve on: the Monday before a holiday takes the holiday price (350)', price(c, A, 'web', MON) === 35000, price(c, A, 'web', MON));
 check('eve on: Wednesday (before the Selangor Thursday) too', price(c, A, 'web', WED) === 35000, price(c, A, 'web', WED));
 
-/* ---------- channel prices: default, %, RM, fixed ---------- */
 c = await cal();
 check('Booking.com default: 18% above direct (236 nightly, 413 holiday)', c.levelPrices[`${A}:booking_com`].base === 23600 && c.levelPrices[`${A}:booking_com`].holiday === 41300, JSON.stringify(c.levelPrices[`${A}:booking_com`]));
 r = await call('PUT', '/api/rates', { unitId: A, rule: { channel: 'booking_com', mode: 'percent', percent: 10 } });
@@ -113,7 +95,6 @@ check('the rule reads back', ua?.rates?.find(x => x.channel === 'booking_com')?.
 c = await cal();
 check('Calendar: Airbnb fixed holiday Saturday (450); Booking.com Friday, eve of that holiday, at its holiday price (385)', price(c, A, 'airbnb', SAT) === 45000 && price(c, A, 'booking_com', FRI) === 38500, `${price(c, A, 'airbnb', SAT)} ${price(c, A, 'booking_com', FRI)}`);
 
-/* ---------- holiday changes re-queue the right nights ---------- */
 await sql(`UPDATE pos.units SET channex_property_id = 'chk-prop', channex_room_type_id = 'chk-room', channex_rate_plan_id = 'chk-web',
   channex_rate_plan_airbnb = 'chk-airbnb', channex_rate_plan_booking_com = 'chk-bcom', channex_rate_plan_agoda = 'chk-agoda' WHERE id = $1`, A);
 const outbox = () => sql(`SELECT rate_plan_id, date_from, date_to, rate::float AS rate FROM pos.channex_outbox WHERE unit_id = $1 AND kind = 'restrictions' AND status IN ('queued','sending') ORDER BY date_from, rate_plan_id`, A);
@@ -140,7 +121,6 @@ check('moving the Selangor holiday Thu -> Fri re-queues both (Fri now 350 direct
 await sql(`UPDATE pos.units SET channex_property_id = NULL, channex_room_type_id = NULL, channex_rate_plan_id = NULL, channex_rate_plan_airbnb = NULL, channex_rate_plan_booking_com = NULL, channex_rate_plan_agoda = NULL WHERE id = $1`, A);
 await sql(`DELETE FROM pos.channex_outbox WHERE unit_id = $1`, A);
 
-/* ---------- batch edit ---------- */
 const batch = { unitIds: [A, B], ops: [{ channel: 'web', level: 'base', action: 'pct', value: 10 }, { channel: 'booking_com', level: 'weekend', action: 'set', value: 40000 }, { channel: 'web', level: 'holiday', action: 'set', value: 33000 }] };
 r = await call('POST', '/api/pricing/batch', { ...batch, dryRun: true }, 'housekeeper');
 check('a cleaner may not batch edit (403)', r.status === 403, r.text);
@@ -151,7 +131,6 @@ check('dry run answers for both units', r.status === 200 && r.json?.dryRun === t
 check('A nightly 200 -> 220, holiday 350 -> 330', line(pa, 'web', 'base')?.from === 20000 && line(pa, 'web', 'base')?.to === 22000 && line(pa, 'web', 'holiday')?.to === 33000, JSON.stringify(pa?.changes));
 check('A Booking.com (10%) follows the new nightly: 220 -> 242; weekend fixed 400', line(pa, 'booking_com', 'base')?.to === 24200 && line(pa, 'booking_com', 'weekend')?.to === 40000, JSON.stringify(pa?.changes?.prices?.filter(p => p.channel === 'booking_com')));
 check('A Airbnb fixed is not moved by the direct change', !line(pa, 'airbnb', 'base'), JSON.stringify(line(pa, 'airbnb', 'base')));
-// Direct changes go first, so B's Booking.com switches to fixed from the new direct prices: nightly 198 + 18%.
 check('B (default 18%) switches Booking.com to fixed from the new direct: 233.64 nightly, 400 weekend', line(pb, 'web', 'base')?.to === 19800 && line(pb, 'booking_com', 'base')?.to === 23364 && line(pb, 'booking_com', 'weekend')?.to === 40000, JSON.stringify(pb?.changes));
 r = await call('GET', '/api/pricing/rules');
 check('dry run stored nothing', r.json?.units?.find(u => u.unitId === A)?.baseRate === 20000);
@@ -171,7 +150,6 @@ r = await call('GET', '/api/pricing/rules');
 const rb = r.json?.units?.find(u => u.unitId === B);
 check('an RM amount (older body) replaces fixed prices: B Booking.com back to direct + RM 20', rb?.rates?.find(x => x.channel === 'booking_com')?.mode === 'amount' && rb?.levels?.booking_com?.base === 21800, JSON.stringify(rb?.levels?.booking_com));
 
-/* ---------- HR still reads the list ---------- */
 const year = TUE.slice(0, 4);
 r = await call('GET', `/api/leaves?year=${year}`);
 const hrDays = (r.json?.holidays ?? []).map(h => h.date);
@@ -188,7 +166,6 @@ r = await call('PUT', '/api/leaves/holidays', [...allStates.filter(h => h.date !
 r = await call('GET', '/api/holidays?year=' + year);
 check('HR\'s older PUT sets the all-state entries (Saturday gone) and keeps state ones', r.json?.data?.every(h => h.date !== SAT || h.state !== null) && r.json?.data?.some(h => h.id === H_PEN), JSON.stringify(r.json?.data?.map(h => [h.date, h.state])));
 
-/* ---------- Malaysia starting list ---------- */
 await sql(`DELETE FROM pos.public_holidays WHERE holiday_date LIKE '2027-%' AND state IS NULL`);
 r = await call('POST', '/api/holidays/load', { year: 2027, dryRun: true });
 check('2027 dry run: 15 new, nothing stored', r.status === 200 && r.json?.items?.length === 15 && r.json.items.every(i => i.status === 'new'), r.text.slice(0, 200));
@@ -199,7 +176,6 @@ check('loading again adds nothing', r.json?.items?.every(i => i.status === 'on_l
 r = await call('POST', '/api/holidays/load', { year: 2031 });
 check('no built-in list for 2031 (422)', r.status === 422, r.text);
 
-// Tidy up this run's week and put the two units back.
 await sql(`DELETE FROM pos.public_holidays WHERE holiday_date BETWEEN $1 AND $2`, add(MON, -1), add(MON, 9));
 await sql(`DELETE FROM pos.channel_rates WHERE unit_id = ANY($1) AND rate_date BETWEEN $2 AND $3`, [A, B], add(MON, -1), add(MON, 9));
 for (const u of keptUnits) await sql(`UPDATE pos.units SET base_rate = $2, weekend_rate = $3, holiday_rate = $4, holiday_eve = $5, cost_floor = $6 WHERE id = $1`, u.id, u.base_rate, u.weekend_rate, u.holiday_rate, u.holiday_eve, u.cost_floor);

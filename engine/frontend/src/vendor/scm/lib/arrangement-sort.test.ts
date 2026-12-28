@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { arrangementDateOf, arrangementQueueCompare, type ArrangementSortRow } from './arrangement-sort';
 
-/* The arrangement queues' default order — owner 2026-08-08 v3: new date →
-   [both new-dateless: old date first] → state → postcode → run time → old
-   date → doc no, everything ascending, blanks/nulls LAST. On the pending-date
-   side (no arranged date) the customer's ORIGINAL date outranks geography. */
-
 const row = (over: Partial<ArrangementSortRow>): ArrangementSortRow => ({
   amended_delivery_date: null,
   customer_delivery_date: null,
@@ -64,8 +59,6 @@ describe('arrangementQueueCompare — new date → state → postcode → time �
     expect(out.map((r) => r.so_doc_no)).toEqual(['A', 'B', 'C']);
   });
 
-  /* ── The pending-date side (owner 2026-08-08 v3): no arranged date on either
-     row → the customer's ORIGINAL date OUTRANKS geography. ─────────────────── */
   describe('pending side — old date outranks state/postcode when no new date exists', () => {
     it('orders by oldest promised customer date FIRST, then state, then postcode', () => {
       const out = sorted([
@@ -73,7 +66,6 @@ describe('arrangementQueueCompare — new date → state → postcode → time �
         row({ so_doc_no: 'A', customer_state: 'Selangor', postcode: '47100', customer_delivery_date: '2026-08-01' }),
         row({ so_doc_no: 'B', customer_state: 'Kuala Lumpur', postcode: '50000', customer_delivery_date: '2026-08-03' }),
       ]);
-      // Oldest promise wins even though its state sorts LAST alphabetically.
       expect(out.map((r) => r.so_doc_no)).toEqual(['A', 'B', 'C']);
     });
 
@@ -89,7 +81,6 @@ describe('arrangementQueueCompare — new date → state → postcode → time �
 
     it('when either row HAS a new date, the established order stands (state before old date)', () => {
       const out = sorted([
-        // Same non-null NEW date: state decides, NOT the old date.
         row({ so_doc_no: 'B', amended_delivery_date: '2026-08-12', customer_state: 'Selangor', customer_delivery_date: '2026-08-01' }),
         row({ so_doc_no: 'A', amended_delivery_date: '2026-08-12', customer_state: 'Kuala Lumpur', customer_delivery_date: '2026-08-05' }),
       ]);

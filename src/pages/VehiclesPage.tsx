@@ -15,8 +15,6 @@ import { useToast } from '../components/Toast';
 import { useSession } from '../lib/session';
 import { CloseButton } from '../components/CloseButton';
 
-/** Vehicles master — the delivery fleet, drawn in Conts. Capacity is stored in milli-m3. */
-
 interface Vehicle { id: string; code: string; plate: string; vehicleType: string; capacityM3Milli: number; active: boolean; notes: string }
 interface Payload { data: Vehicle[]; generatedAt: string }
 

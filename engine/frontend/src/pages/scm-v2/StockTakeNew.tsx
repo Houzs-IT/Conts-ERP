@@ -1,26 +1,3 @@
-// ----------------------------------------------------------------------------
-// StockTakeNew — at /inventory/stock-takes/new (PR — Inv PR5).
-//
-// Step 1: pick Warehouse + Assignee + Scope + Date + Notes (+ Blind). On
-// Submit the server snapshots system_qty for every in-scope SKU and creates
-// an OPEN stock take. We navigate to the detail page where commander enters
-// counts. (PR-DRAFT-removal 2026-05-27: renamed DRAFT→OPEN per mig 0078.)
-//
-// Round 1 (owner 2026-10-06): ASSIGNEES — everyone counting, at least one — are
-// a record, not a post gate. "Only SKUs with stock" is a tick box (on by
-// default) that combines with Category / Prefix. The BLIND toggle hides system
-// qty / variance from the counter until posted. To split
-// one warehouse count across people, create several takes with a CATEGORY /
-// prefix scope, each with its own assignee — the scope mechanism IS the
-// sub-sheet mechanism, no extra data model needed.
-//
-// HOUZS VENDOR — verbatim from apps/backend/src/pages/StockTakeNew.tsx.
-// Import boundary only: react-router → react-router-dom; ConfirmDialog/
-// NotifyDialog + useWarehouses ← vendored; balances/take hooks ← vendored
-// stock-queries; mfg-products-queries via vendored slice; css colocated.
-// Back/Cancel → list, Create → /scm/stock-takes/:id.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Save, X, ClipboardList } from 'lucide-react';
@@ -55,9 +32,6 @@ export const StockTakeNew = () => {
   const navigate = useNavigate();
   const categoryOptions = useCategoryOptions();
   const create   = useCreateStockTake();
-  /* One key for the one take this page is open to raise (lib/idempotency.ts).
-     Route-level form, navigates to the take detail on success, so the MOUNT is
-     exactly one take. */
   const idemKey  = useIdempotencyKey();
 
   const askConfirm = useConfirm();
@@ -70,8 +44,6 @@ export const StockTakeNew = () => {
   const [scopeValue,  setScopeValue]  = useState<string>('');
   const [notes,       setNotes]       = useState<string>('');
   const [blind,       setBlind]       = useState<boolean>(false);
-  /* Owner 2026-10-06: a zero-qty line is not worth a row — on by default, and
-     it combines with Category / Prefix (it used to be a scope of its own). */
   const [nonzeroOnly, setNonzeroOnly] = useState<boolean>(true);
 
   const warehouses = useWarehouses();
@@ -80,9 +52,6 @@ export const StockTakeNew = () => {
      display roster) — the person responsible must be someone here and now. */
   const pickableStaff = usePickableStaff();
 
-  // Live "expected count sheet size" — same query the server will use
-  // (v_inventory_all_skus filtered by scope) so the commander sees a
-  // realistic preview before clicking Create. Empty when no warehouse picked.
   const balances = useInventoryBalances({
     warehouseId: warehouseId || undefined,
     showAll:     true,
@@ -92,9 +61,6 @@ export const StockTakeNew = () => {
   const previewCount = useMemo(() => {
     if (!warehouseId) return 0;
     const list = balances.data?.balances ?? [];
-    /* Same approximation for "only SKUs with stock": the server resolves
-       per-variant buckets; here we count SKUs whose balance ≠ 0 so the sheet
-       visibly shrinks before Create. */
     const inScope = scopeType === 'CODE_PREFIX' && scopeValue.trim()
       ? list.filter((b) => b.item_code.toUpperCase().startsWith(scopeValue.trim().toUpperCase()))
       : list;
@@ -103,8 +69,6 @@ export const StockTakeNew = () => {
       : inScope.length;
   }, [balances.data, scopeType, scopeValue, warehouseId, nonzeroOnly]);
 
-  // Suggested prefixes from the actual SKU master so the commander doesn't
-  // have to remember every code shape. Top-3 most common 2-3 letter prefixes.
   const prefixOptions = useMemo(() => {
     const counts = new Map<string, number>();
     for (const sku of allSkus.data ?? []) {
@@ -201,8 +165,6 @@ export const StockTakeNew = () => {
 
             <div className={styles.field}>
               <span className={styles.fieldLabel}>Assignees *</span>
-              {/* Who is counting — often two or three people (owner
-                  2026-10-06). A record; it does not decide who may post. */}
               <StaffMultiPick
                 label="Add assignee"
                 options={pickableStaff.data ?? []}
@@ -312,10 +274,6 @@ export const StockTakeNew = () => {
             </label>
           </div>
 
-          {/* Blind count (phase 1): the counter works without seeing what the
-              system expects — the honest way to count. Server-enforced: while
-              OPEN, system qty + variance are stripped from the wire for
-              everyone except stock-take supervisors. */}
           <div style={{ marginTop: 'var(--space-3)' }}>
             <label style={{
               display: 'inline-flex', alignItems: 'center', gap: 8,

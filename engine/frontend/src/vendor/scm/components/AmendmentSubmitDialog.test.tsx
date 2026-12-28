@@ -1,10 +1,3 @@
-/* The shared "submit this amendment?" ask (owner 2026-09-15, option B). Pinned:
-   the dialog SHOWS the desk the server will route to, in the approver's own
-   word; a blank reason cannot be confirmed; the requester is NOT asked to flag
-   the approver (owner 2026-09-17 — that is the approver's call); Cancel answers null;
-   and a preview that failed still lets the requester submit — the server
-   routes by the rule either way. */
-
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import { useState } from 'react';
@@ -75,8 +68,6 @@ describe('AmendmentSubmitDialog', () => {
     await waitFor(() => expect(answer()).toBe(JSON.stringify({ reason: 'last min cancellation penalty' })));
   });
 
-  /* Owner 2026-09-17: the requester cannot judge the desk, so the submit dialog
-     no longer asks. The flag lives on the approver's job card (WrongApproverFlagButton). */
   test('the requester is not asked whether the approver looks wrong', () => {
     previewState.data = { lanes: ['LINES'], perLane: { LINES: { lineCount: 1, headerKeys: [] }, DELIVERY: { lineCount: 0, headerKeys: [] } } };
     open();

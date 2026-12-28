@@ -5,7 +5,6 @@ import { repairNotice } from '../../../../_lib/notices';
 
 interface LastAssign { via: string | null; state_before: string | null; actor_id: string | null }
 
-/** POST /api/field/repairs/:id/drop — a technician gives back a job they picked up themselves, before starting it. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

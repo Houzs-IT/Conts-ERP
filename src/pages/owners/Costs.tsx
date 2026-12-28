@@ -30,15 +30,7 @@ import { Link } from 'react-router-dom';
 import { requestsNote, sendUtilityRequests, type ToPay } from '../../lib/utilityRequests';
 import type { UnitPriceData } from '../units/UnitCleaning';
 
-/** A month's costs the way the owner reads them (GET /api/expenses/breakdown, functions/_lib/unitCosts.ts):
- *  Cleaning fees, Maintenance repair, Utilities (water, electricity, Wi-Fi, IndahWater), Maintenance fee (condo) and
- *  Other fees (owner's names, 11 Oct 2026), each totalled from the
- *  expenses recorded to the unit. What the owner pays is deducted before the operator's share; what The Conts, a tenant
- *  or a guest paid is shown apart and never deducted. The owner's credits and charges on file (the workbook's O2 lines,
- *  and the Maintenance fee (condo) added here) are listed with the bills and come off after the split. */
-
 type Group = 'cleaning' | 'maintenance' | 'utilities' | 'maintenance_fee' | 'other';
-/** The bills listed one by one: everything but cleaning and repairs. */
 const isBill = (g: Group) => g === 'utilities' || g === 'maintenance_fee' || g === 'other';
 interface Kind { key: string; label: string; group: Group; amount: number; others: number; afterSplit: number }
 interface Totals { cleaning: number; maintenance: number; utilities: number; maintenanceFee: number; other: number; deducted: number; notCharged: number; credits: number; charges: number }
@@ -57,9 +49,6 @@ export interface AdjustmentItem {
 interface UnchargedClean { taskId: string; unitId: string; unitLabel: string; kind: string; title: string; doneOn: string; sameDayCost: boolean }
 interface Payload { month: string; canChangeAdjustments: boolean; units: UnitCosts[]; total: Breakdown; items: CostItem[]; adjustments: AdjustmentItem[]; unchargedCleans: UnchargedClean[] }
 
-/** The kinds of cost "Add a bill" records. Value = expenses.category, except building_fee: the condo's maintenance
- *  fee, an owner charge after the split (not an expense). Cleaning and repairs normally arrive from their jobs; they are
- *  here for one that has no job (an extra clean, a repair paid directly). */
 export const BILL_KINDS = [
   { value: 'water', label: 'Water' }, { value: 'electricity', label: 'Electricity' }, { value: 'internet', label: 'Wi-Fi' },
   { value: 'sewerage', label: 'IndahWater' }, { value: 'building_fee', label: 'Maintenance fee (condo)' },
@@ -69,9 +58,7 @@ export const BILL_KINDS = [
 const UTILITY = new Set(['water', 'electricity', 'internet', 'sewerage']);
 const shortKind = (label: string) => label.replace(/ \(no .*\)$/, '');
 
-/** The owner workbook's month words on its O2 lines ("MAINTENANCE FEE SEPT 26"). */
 const FEE_MONTH = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEPT', 'OCT', 'NOV', 'DEC'];
-/** 2026-09-30 -> "MAINTENANCE FEE SEPT 26"; typed text is kept, in capitals, led by MAINTENANCE FEE. */
 export const maintenanceFeeText = (typed: string, isoDate: string) => {
   const t = typed.trim().toUpperCase();
   if (t) return /^MAINTENANCE FEE\b/.test(t) ? t : `MAINTENANCE FEE ${t}`;
@@ -83,15 +70,6 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 interface UtilityAccount { accountId: string; unitId: string; kind: string; accountNo: string; provider: string | null; expenseId: string | null; amount: number | null; recordedElsewhere: boolean }
 
-/** "Add a bill": one form for every bill and cost entered by hand (water, electricity, Wi-Fi, IndahWater, the condo's
- *  maintenance fee, a clean or repair with no job, other fees), the same flow whoever paid it. The bill date is
- *  required: it decides the month and the owner statement the cost lands on. A utility bill takes the unit's account
- *  number (Details tab) as its reference, as the monthly utility bills screen does, so both read as the same bill.
- *  Recorded to the unit (POST /api/expenses); only what the owner pays is deducted. A utility bill the company has paid
- *  already ("Already paid", with the day) is charged the same way but sends no payment request. The condo's maintenance fee comes
- *  off after the operator's share (the owner's report lists it below "Payout Before O2 Adjustment"), so it is an owner
- *  charge (POST /api/owners/:id/adjustments, with the approval and audit of any owner charge), offered only to those
- *  who may add owner charges. */
 export function BillModal({ units, defaultUnitId, ownerId, canAdjust, month, onClose, onSaved }: {
   units: UnitChoice[]; defaultUnitId?: string; ownerId: string; canAdjust: boolean; month: string; onClose: () => void; onSaved: () => void;
 }) {
@@ -111,7 +89,6 @@ export function BillModal({ units, defaultUnitId, ownerId, canAdjust, month, onC
      payment request goes to finance; the day it was paid is kept on the bill (Accounts payable shows it). */
   const [alreadyPaid, setAlreadyPaid] = useState(false);
   const [paidOn, setPaidOn] = useState(today);
-  /* The part the owner bears alone, after the share (chew, 19 Nov 2026): a shared utility bill only. */
   const [ownerPart, setOwnerPart] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [fields, setFields] = useState<Record<string, string>>({});
@@ -119,7 +96,6 @@ export function BillModal({ units, defaultUnitId, ownerId, canAdjust, month, onC
   const billMonth = validDay ? incurredOn.slice(0, 7) : month;
   const accountsApi = useApi<{ data: UtilityAccount[] }>(`/expenses/utilities?month=${billMonth}&unitId=${encodeURIComponent(unitId)}`);
   const accounts = (accountsApi.data?.data ?? []).filter(a => a.kind === category);
-  // The first account is picked until someone chooses; '' means "another account", typed by hand.
   const picked = UTILITY.has(category) && account !== '' ? accounts.find(a => a.accountId === account) ?? accounts[0] : undefined;
   const fee = category === 'building_fee';
   const needsReceipt = !fee && receiptRequired(category, chargeTo);
@@ -143,7 +119,6 @@ export function BillModal({ units, defaultUnitId, ownerId, canAdjust, month, onC
           kind: 'charge', amount, occurredOn: incurredOn, unitId, reference: reference.trim() || null, description: maintenanceFeeText(description, incurredOn),
         });
         if (isStaged(res)) { toast(stagedToast(res)); void refreshNavCounts(); onSaved(); onClose(); return; }
-        // Dated in a month whose O2 is locked, it moves to the next open month: the notice says where.
         const notice = (res as { notice?: string | null } | null)?.notice;
         toast(notice ? { tone: 'info', title: 'Maintenance fee recorded.', body: notice }
           : { tone: 'success', title: 'Maintenance fee recorded.', body: `On the ${monthLabel(billMonth)} costs. The owner statement deducts it after the operator's share.` });
@@ -163,7 +138,6 @@ export function BillModal({ units, defaultUnitId, ownerId, canAdjust, month, onC
         ...(paidAlready ? { paidAt: paidOn } : {}),
       });
       if (isStaged(res)) { toast(stagedToast(res)); void refreshNavCounts(); onSaved(); onClose(); return; }
-      // A utility bill the company pays goes to finance as a payment request (chew, 5 Nov 2026; SOP 3.10).
       const requests = await sendUtilityRequests((res as { toPay?: ToPay[] } | null)?.toPay);
       const sentNote = requestsNote(requests);
       const notice = (res as { notice?: string | null } | null)?.notice;
@@ -238,7 +212,6 @@ export function BillModal({ units, defaultUnitId, ownerId, canAdjust, month, onC
   );
 }
 
-/** One line of a breakdown: label, amount; zero amounts stay listed, greyed, so every kind is accounted for. */
 function Line({ label, sen, sub, strong, indent }: { label: string; sen: number; sub?: string; strong?: boolean; indent?: boolean }) {
   return (
     <div className={cx('flex items-baseline justify-between gap-3 py-[7px]', strong && 'pt-[10px] [border-top:1px_solid_var(--color-line-soft)]')}>
@@ -251,15 +224,12 @@ function Line({ label, sen, sub, strong, indent }: { label: string; sen: number;
   );
 }
 
-/** Maintenance fee (condo): what comes off after the split, and any saved as an expense before the split (to check). */
 const feeNote = (k: Kind) => [
   k.afterSplit ? `${rm(k.afterSplit)} after the operator's share` : null,
   k.amount ? 'Entered before the split: check' : null,
   k.others ? `Also ${rm(k.others)} paid by others, not deducted` : null,
 ].filter(Boolean).join(' · ') || undefined;
 
-/** Cleaning fees, Maintenance repair, Utilities (each kind), Maintenance fee (condo), Other fees when not zero, and the
- *  total the owner pays before the split. */
 function KindBreakdown({ b, deducts = true }: { b: Breakdown; deducts?: boolean }) {
   const by = (g: Group) => b.kinds.filter(k => k.group === g);
   const others = (k: Kind) => (k.others ? `Also ${rm(k.others)} paid by others, not deducted` : undefined);
@@ -283,7 +253,6 @@ function KindBreakdown({ b, deducts = true }: { b: Breakdown; deducts?: boolean 
   );
 }
 
-/** The bills (utilities, maintenance fee, other fees) and the owner's credits and charges, one list. */
 function PaidOnBehalfList({ items, adjustments, ownerId, showUnit, canChange, canAddReceipt = false, onChanged }: {
   items: CostItem[]; adjustments: AdjustmentItem[]; ownerId: string; showUnit: boolean; canChange: boolean; canAddReceipt?: boolean; onChanged: () => void;
 }) {
@@ -330,25 +299,18 @@ function PaidOnBehalfList({ items, adjustments, ownerId, showUnit, canChange, ca
   );
 }
 
-/** How a cost reached the unit, in the owner's words. */
 export const HOW: Record<string, string> = {
   cleaning_job: 'Cleaning job', maintenance_job: 'Maintenance job', bill: 'Bill', manual: 'Manual', import: 'Imported',
 };
 
-/** One line of the unit's cost table: an expense, or an owner credit or charge dated in the month. */
 export interface CostLine {
   id: string; unitLabel: string; date: string; description: string; kindLabel: string; how: string; amount: number;
-  /** before: the owner pays, deducted before the operator's share; after: an owner charge after it; credit: money to the
-   *  owner; others: The Conts, a tenant or a guest paid, not deducted. */
   effect: 'before' | 'after' | 'credit' | 'others'; payer: string; receiptDocumentId: string | null;
-  /** The expense behind the line (null for an owner credit or charge), and whether it is an owner-paid bill with no receipt. */
   expenseId: string | null; unitId: string; missingReceipt: boolean;
 }
 const EFFECT: Record<CostLine['effect'], string> = { before: 'Owner, before the split', after: 'Owner, after the split', credit: 'Credit to owner', others: 'not deducted' };
 const effectText = (l: CostLine) => (l.effect === 'others' ? `${l.payer}, not deducted` : EFFECT[l.effect]);
 
-/** The month's expenses and its own owner credits and charges, as one dated list (oldest first). Held ones, and open
- *  ones from earlier months still waiting for a statement, are not costs of this month: they are listed apart. */
 export function costLines(items: CostItem[], adjustments: AdjustmentItem[]): CostLine[] {
   const lines: CostLine[] = items.map(i => ({
     id: i.id, unitLabel: i.unitLabel, date: i.incurredOn, description: i.description || i.kindLabel, kindLabel: i.kindLabel, how: HOW[i.source] ?? 'Manual',
@@ -368,14 +330,11 @@ export function costLines(items: CostItem[], adjustments: AdjustmentItem[]): Cos
   return lines.sort((x, y) => x.date.localeCompare(y.date));
 }
 
-/** The receipt of a line, or "No receipt" with "Add receipt" on an owner-paid bill that has none. */
 function LineReceipt({ r, canAdd, onAdded }: { r: CostLine; canAdd: boolean; onAdded: () => void }) {
   if (!r.expenseId) return <span className="text-meta text-muted-ink">—</span>;
   return <ReceiptCell expenseId={r.expenseId} unitId={r.unitId} receiptDocumentId={r.receiptDocumentId} missing={r.missingReceipt} canAdd={canAdd} onAdded={onAdded} />;
 }
 
-/** The columns of a cost table; `unit` adds the unit when it lists several. With `canAdd`, a bill without its receipt
- *  offers "Add receipt". */
 export function costColumns(unit: boolean, canAdd = false, onAdded: () => void = () => {}): Column<CostLine>[] {
   return [
     { key: 'date', label: 'Date', type: 'date', value: r => r.date, width: 110 },
@@ -408,8 +367,6 @@ export function CostCard({ r, unit, canAdd = false, onAdded = () => {} }: { r: C
   );
 }
 
-/** What the table adds up to, in the cards' terms: before the split (the "Deducted before the split" card), after
- *  it, credits, and what others paid. */
 export function CostTotals({ lines }: { lines: CostLine[] }) {
   const sum = (e: CostLine['effect']) => lines.filter(l => l.effect === e).reduce((n, l) => n + l.amount, 0);
   const parts: [string, number][] = [['owner pays before the split', sum('before')], ['after the split', sum('after')], ['credit to owner', sum('credit')], ['others paid, not deducted', sum('others')]];
@@ -423,16 +380,10 @@ export function CostTotals({ lines }: { lines: CostLine[] }) {
   );
 }
 
-/** Unit Financials, "Costs": every cost on the unit in a month, from one source (GET /api/expenses/breakdown,
- *  functions/_lib/unitCosts.ts, the rows and month rule the owner statement uses). Costs arrive three ways: a finished
- *  cleaning job, a maintenance job on its billing date, and Add a bill (utilities, the condo fee, anything else). The
- *  cards total the table. Finished cleans that carry no cost are offered to charge. */
 export function UnitCostsCard({ unitId, ownerId, unitLabel, canEdit, cleaningPrice, deepCleaningPrice, passKeyFee, needsPassKey, legacyCosts, onChanged, month: shownMonth }: {
   unitId: string; ownerId: string; unitLabel: string; canEdit: boolean; cleaningPrice: number | null | undefined; deepCleaningPrice?: number | null;
-  /** What the owner pays per pass key (sen); offered where the building needs pass keys, or once a fee is set. */
   passKeyFee?: number | null; needsPassKey?: boolean;
   legacyCosts: { category: string; amount: number }[]; onChanged: () => void;
-  /** The month to show, when the page around the card picks it (unit Financials); without it the card steps its own. */
   month?: string;
 }) {
   const toast = useToast();
@@ -455,7 +406,6 @@ export function UnitCostsCard({ unitId, ownerId, unitLabel, canEdit, cleaningPri
     setCharging(true);
     try {
       const r = await api.post<{ charged: { amount: number }[]; skipped: { reason: string }[]; rolled?: number }>('/expenses/clean-charges', { unitId, month });
-      // Charges for a month whose deductions are locked go on the next open statement.
       const later = r.rolled ? ` ${plural(r.rolled, 'charge')} ${r.rolled === 1 ? 'goes' : 'go'} on a later statement (late bill).` : '';
       const sum = r.charged.reduce((n, c) => n + c.amount, 0);
       toast({ tone: r.skipped.length ? 'warning' : 'success', title: `${plural(r.charged.length, 'cleaning job')} charged, ${rm(sum)}.`,
@@ -530,9 +480,6 @@ export function UnitCostsCard({ unitId, ownerId, unitLabel, canEdit, cleaningPri
   );
 }
 
-/** The unit's standard cleaning price: what a finished standard clean charges the unit (functions/_lib/cleaning.ts).
- *  Once cleaning is priced from the table by number of beds, these boxes no longer set the charge (chew, 10 Nov 2026:
- *  prices are entered under Cleaning, Prices only), so they become one line saying what is charged now. */
 function CleaningPrice({ unitId, price, deepPrice, legacy, canEdit, onSaved }: {
   unitId: string; price: number | null | undefined; deepPrice: number | null | undefined; legacy: { category: string; amount: number }[]; canEdit: boolean; onSaved: () => void;
 }) {
@@ -596,8 +543,6 @@ function CleaningPrice({ unitId, price, deepPrice, legacy, canEdit, onSaved }: {
   );
 }
 
-/** What the owner pays each time a guest's pass key is handed over (units.pass_key_fee, migration 0441; chew, 4 Dec 2026).
- *  A Pass key job on the unit marked done charges it once, owner pays, dated the check-in day (functions/_lib/passKeyJobs.ts). */
 function PassKeyFee({ unitId, fee, canEdit, onSaved }: { unitId: string; fee: number | null | undefined; canEdit: boolean; onSaved: () => void }) {
   const toast = useToast();
   const current = fee && fee > 0 ? fee : null;
@@ -630,7 +575,6 @@ function PassKeyFee({ unitId, fee, canEdit, onSaved }: { unitId: string; fee: nu
 
 type View = 'unit' | 'owner';
 
-/** Owner page: "Expenses by unit", every expense across the owner's units by kind, by unit or totalled for the owner. */
 export function OwnerCostsCard({ ownerId, ownerName, month, units, canEdit, onChanged }: {
   ownerId: string; ownerName: string; month: string; units: UnitChoice[]; canEdit: boolean; onChanged: () => void;
 }) {

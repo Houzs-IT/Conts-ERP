@@ -23,7 +23,6 @@ const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slic
 const flag = (name) => process.argv.includes(`--${name}`);
 const stop = (msg) => { console.error(msg); process.exit(1); };
 
-/* ----------------------------- hidden input ----------------------------- */
 let piped = null;
 async function pipedLine() {
   if (!piped) { let t = ''; for await (const c of process.stdin) t += c; piped = t.split(/\r?\n/); }
@@ -49,7 +48,6 @@ function askHidden(question) {
   });
 }
 
-/* ------------------------------- the file ------------------------------- */
 const file = arg('file');
 if (!file) stop('Name the backup file: --file=<path to conts-pos-....sql.gz.enc>. Nothing was restored.');
 let blob;
@@ -57,7 +55,6 @@ try { blob = readFileSync(file); } catch { stop(`Cannot read ${file}. Nothing wa
 if (blob.subarray(0, 8).toString('latin1') !== 'Salted__') stop(`${file} is not a backup made by scripts/backup-dump.sh. Nothing was restored.`);
 
 const pass = process.env.BACKUP_PASSPHRASE ?? await askHidden('Backup passphrase (nothing will show), then Enter: ').catch((e) => stop(e.message));
-// openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256: 8-byte salt after "Salted__", key and IV from PBKDF2.
 let sqlText;
 try {
   const salt = blob.subarray(8, 16);
@@ -78,7 +75,6 @@ if (flag('check-only')) {
   process.exit(0);
 }
 
-/* ------------------------------ the target ------------------------------ */
 let url;
 if (flag('prompt')) url = (await askHidden('Paste the TARGET database connection string (nothing will show), then Enter: ').catch((e) => stop(e.message))).trim();
 else if (arg('target-file')) {
@@ -106,7 +102,6 @@ if (existing > 0 && !flag('replace')) {
   stop(`The target already has ${existing} tables in schema pos. Add --replace to drop them and restore the backup in their place. Nothing was restored.`);
 }
 
-// psql-only lines (\restrict and \unrestrict from newer pg_dump) mean nothing to a plain SQL connection.
 const body = sqlText.split('\n').filter((l) => !l.startsWith('\\')).join('\n');
 const started = Date.now();
 await sql.begin(async (tx) => {
@@ -116,8 +111,6 @@ await sql.begin(async (tx) => {
   }
   await tx.unsafe(`do $$ begin if not exists (select 1 from pg_roles where rolname = 'pos_app') then create role pos_app login; end if; end $$`);
   await tx.unsafe(body);
-  // The dump leaves ownership out (it is restored by whoever runs this); the app's role owns everything in pos,
-  // as migration 0001 set up, and reads it with search_path = pos.
   await tx.unsafe(`alter schema pos owner to pos_app; alter role pos_app set search_path = pos`);
   await tx.unsafe(`do $$ declare r record; begin
     for r in select c.relname, c.relkind from pg_class c join pg_namespace n on n.oid = c.relnamespace

@@ -1,22 +1,3 @@
-// ----------------------------------------------------------------------------
-// Credit and debit notes — the document core, with no request context
-// (docs/bugs/0827 for the notes, 0831 for why this is its own module).
-//
-// Two callers raise a note and only one of them is an HTTP request:
-// /scm/credit-notes (Finance, by hand) and the deposit-invoice close-out,
-// which raises one credit note per deposit invoice the moment the order's
-// final sales invoice posts its revenue — from inside the posting path, with
-// no request to hand. Everything that must be true of a note therefore lives
-// here: the number, the header and its lines, the journal by kind through
-// the one gate, the contra on cancel. The route keeps what is the caller's —
-// permissions, the party lookup, the leaf check on a typed account, the
-// draft edit.
-//
-//   CN  — to a customer: Dr each line's account / Cr AR, party the customer.
-//   DN  — to a customer: Dr AR, party the customer / Cr each line's account.
-//   SCN — from a supplier: Dr the supplier's AP control / Cr each line's account.
-// ----------------------------------------------------------------------------
-
 import { postJournal, reverseJournal } from './engine';
 import { creditNoteLines, debitNoteLines, supplierCreditNoteLines, resolveRoles, type NoteLine, type NoteParty } from './rules';
 import { resolveDebtorRoles } from '../conts/parties';
@@ -42,7 +23,6 @@ export type CreditNoteLineInput = { description: string | null; code: string; am
 
 export type InsertCreditNoteInput = {
   companyId: number;
-  /** The document prefix the number is minted under (companyDocPrefix / docPrefixForCode). */
   docPrefix: string;
   kind: NoteKind;
   party: NoteParty;
@@ -52,23 +32,15 @@ export type InsertCreditNoteInput = {
   apInvoiceId?: string | null;
   purchaseInvoiceId?: string | null;
   sourceDocNo?: string | null;
-  /** The Customer Refund voucher this note answers (docs/bugs/0860) — a
-      note against a deposit invoice for money refunded. Null for every
-      other note. */
   refundPvId?: string | null;
-  /** The converted payment row whose move this note took off a deposit
-      invoice (docs/bugs/0927) — the other partial taker beside a refund. */
   convertedPaymentId?: string | null;
   noteDate: string;
   reason?: string | null;
   notes?: string | null;
-  /** Every line already carries its account — the caller resolved the kind's default. */
   lines: CreditNoteLineInput[];
   createdBy: string | null;
 };
 
-/** Raise a DRAFT note: the number, the header, the lines — the lines' failure
-    takes the header with it, so a note is never on file without them. */
 export async function insertCreditNote(sb: Db, p: InsertCreditNoteInput): Promise<{ ok: true; note: Row } | { ok: false; reason: string }> {
   if (p.lines.length === 0) return { ok: false, reason: 'a note takes at least one line' };
   const total = p.lines.reduce((s, l) => s + l.amountSen, 0);
@@ -115,8 +87,6 @@ export async function postCreditNote(
 ): Promise<{ ok: true; jeNo: string; status: 'posted' | 'already_posted' } | { ok: false; status: string; reason: string }> {
   const note = p.note;
   if (note.status === 'CANCELLED') return { ok: false, status: 'cancelled', reason: `${note.note_number} is cancelled.` };
-  /* A renovation credit (a contract credit or a negative instalment) posts by the waterfall: Dr revenue given back
-     from the last tier / Cr the customer or the advance (acc/reno-ledger). */
   if (String(note.kind) === 'CN' && note.so_doc_no) {
     const rk = await renovationCreditKind(sb, p.companyId, String(note.id));
     if (!rk.ok) return { ok: false, status: 'load_failed', reason: rk.reason };
@@ -124,7 +94,6 @@ export async function postCreditNote(
       const r = await postRenovationCredit(sb, { companyId: p.companyId, kind: rk.kind, note: note as never });
       if (!r.ok) return { ok: false, status: r.status, reason: r.reason };
       const marked = await markPosted(sb, p, r.jeNo, r.status);
-      /* Its e-invoice record waits in the outbox (acc/einvoice-outbox); never blocks the posting. */
       if (marked.ok) await prepareAfterPosting(sb, p.companyId, 'CREDIT_NOTE', String(note.id));
       return marked;
     }
@@ -137,7 +106,6 @@ export async function postCreditNote(
   if (lines.length === 0) return { ok: false, status: 'lines_required', reason: 'This note has no lines to post.' };
   const kind = String(note.kind) as NoteKind;
   const party: NoteParty = { code: note.party_code ?? null, name: note.party_name ?? null };
-  /* Conts: the party's own control — a customer's from scm.debtors, a supplier's from scm.suppliers. */
   let roles = await resolveRoles(sb, p.companyId);
   if (kind === 'SCN') {
     if (party.code) {
@@ -165,8 +133,6 @@ export async function postCreditNote(
   return markPosted(sb, p, je.jeNo, je.status === 'already_posted' ? 'already_posted' : 'posted');
 }
 
-/** The project a supplier credit note gives cost back to: its purchase invoice's (through the PO or GRN) or its AP
-    invoice's, when that bill is for one project. */
 async function scnProject(sb: Db, companyId: number, note: Row): Promise<number | null> {
   if (note.ap_invoice_id) {
     const { data, error } = await sb.from('ap_invoice_lines').select('project_id').eq('company_id', companyId).eq('invoice_id', note.ap_invoice_id);
@@ -181,7 +147,6 @@ async function scnProject(sb: Db, companyId: number, note: Row): Promise<number 
   return bought.length === 1 ? bought[0].projectId : null;
 }
 
-/** A DRAFT note whose journal is posted becomes POSTED. */
 async function markPosted(
   sb: Db, p: { companyId: number; note: Row; actor: string | null }, jeNo: string, status: 'posted' | 'already_posted',
 ): Promise<{ ok: true; jeNo: string; status: 'posted' | 'already_posted' } | { ok: false; status: string; reason: string }> {
@@ -194,17 +159,12 @@ async function markPosted(
   return { ok: true, jeNo, status };
 }
 
-/** Cancel one note: the contra for a posted one (dated the day of the
-    cancel), nothing for a draft; the row stays on file as CANCELLED. */
 export async function cancelCreditNote(
   sb: Db,
   p: { companyId: number; note: Row; actor: string | null; entryDate?: string },
 ): Promise<{ ok: true; status: 'cancelled' | 'already_cancelled'; contraJeNo: string | null } | { ok: false; status: string; reason: string }> {
   const note = p.note;
   if (note.status === 'CANCELLED') return { ok: true, status: 'already_cancelled', contraJeNo: null };
-  /* A credit note's knock-off comes back off the invoices first (ported from
-     Houzs): a supplier's purchase / AP invoices, a customer's sales invoices —
-     each owes it again. A draft's plan goes with it. */
   if (note.kind === 'SCN' || note.kind === 'CN') {
     const back = await removeAllAllocations(sb, { companyId: p.companyId, note });
     if (!back.ok) return { ok: false, status: back.refusal.error, reason: back.refusal.message };
@@ -222,7 +182,6 @@ export async function cancelCreditNote(
     if (!rev.ok) return { ok: false, status: rev.status, reason: (rev as { reason?: string }).reason ?? rev.status };
     contraJeNo = rev.status === 'reversed' ? rev.jeNo : null;
   }
-  /* A renovation credit gives its revenue allocation back, and a contract credit its amount to the contract. */
   if (String(note.kind) === 'CN' && note.so_doc_no) {
     await releaseRenovationCredit(sb, { companyId: p.companyId, noteId: String(note.id), noteNumber: String(note.note_number), soDocNo: String(note.so_doc_no) });
     await cancelAfterReversal(sb, p.companyId, 'CREDIT_NOTE', String(note.note_number));

@@ -1,13 +1,3 @@
-/* A formal invoice owed on what staff send finance (chew, 18 Dec 2026: "如果任何人submit 上来没有正单（invoice），我finance
-   mark 了后submit 的人要可以看到"; formal-invoice.ts). Pinned:
-     · finance marks a request, a claim or a petty cash receipt as owing its formal invoice, with what is wanted; the
-       person sees it on My claims, every month, and nobody else's;
-     · the person sends it: the files join the request's or receipt's own, flagged, and it waits for finance as sent;
-       finance accepts it (gone from both lists) or asks again (back to owed, with the new note);
-     · a request paid in full through an AP invoice still a quotation owes it with no mark — not a balance sharing its
-       deposit's bill — and is in already when the balance brought papers; finance cannot take that one back, only
-       replace the quotation or accept it; replacing the quotation accepts every open mark on the bill;
-     · nothing is owed on a withdrawn or rejected request, nor a rejected or replaced receipt; marking needs Ledger edit. */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
@@ -36,14 +26,10 @@ const receipt = (id: string, no: string, extra: Record<string, unknown> = {}) =>
 
 const world = () => publicTablesOnly(fakeSb({
   payment_requests: [
-    /* Paid by voucher, no bill: owes nothing until finance marks it. */
     request('Q1', 'PRQ-2612-001'),
-    /* Paid in full through a quotation made from it: owed with no mark. */
     request('Q2', 'PRQ-2612-002', { ap_invoice_id: 'B2' }),
-    /* A deposit on a quotation paid in full, whose balance brought the formal invoice. */
     request('D3', 'PRQ-2612-003', { type: 'DEPOSIT', ap_invoice_id: 'B3' }),
     request('K3', 'PRQ-2612-004', { type: 'BALANCE', ap_invoice_id: 'B3', parent_request_id: 'D3', owes_formal_invoice: false, status: 'PAID' }),
-    /* Someone else's, marked. */
     request('Q5', 'PRQ-2612-005', { requester_user_id: 'u-other', official_doc: 'OWED', official_doc_note: 'The invoice from ACE', official_doc_at: '2026-12-10T01:00:00Z', official_doc_by: 'Chew' }),
     request('Q6', 'PRQ-2612-006', { status: 'REJECTED' }),
   ],
@@ -101,7 +87,6 @@ describe('the rules', () => {
   test('a mark wins; else owed on a quotation paid in full, made from the request', () => {
     expect(requestFormalInvoice({ id: 'Q2' }, bill, false)).toEqual({ state: 'OWED', note: null, at: null, by: null, auto: true });
     expect(requestFormalInvoice({ id: 'Q2', official_doc: 'CHECKED', official_doc_by: 'Chew' }, bill, false)?.state).toBe('CHECKED');
-    /* A balance shares its deposit's bill: the deposit owes it, not the balance. */
     expect(requestFormalInvoice({ id: 'K3' }, { ...bill, payment_request_id: 'D3' }, false)).toBeNull();
     expect(requestFormalInvoice({ id: 'Q2' }, { ...bill, status: 'PART_PAID' }, false)).toBeNull();
     expect(requestFormalInvoice({ id: 'Q2' }, { ...bill, provisional: false }, false)).toBeNull();
@@ -132,7 +117,6 @@ describe('on My claims and on Payment requests', () => {
     expect(row(sb, 'payment_requests', 'Q1')).toMatchObject({ official_doc: 'OWED', official_doc_note: 'The tax invoice, not the quote', official_doc_by: 'Chew' });
     expect((await mine(sb)).requests.find(r => r.id === 'Q1').formalInvoice).toMatchObject({ state: 'OWED', note: 'The tax invoice, not the quote' });
 
-    /* Not someone else's. */
     expect((await send(staffApp(sb, OTHER), 'POST', '/requests/Q1/formal-invoice', { files: [PDF] })).status).toBe(404);
     expect((await send(me, 'POST', '/requests/Q1/formal-invoice', { files: [] })).status).toBe(422);
     const sent = await send(me, 'POST', '/requests/Q1/formal-invoice', { files: [PDF] });
@@ -145,7 +129,6 @@ describe('on My claims and on Payment requests', () => {
     expect(seen.formalInvoice.state).toBe('RECEIVED');
     expect(seen.files.map((f: any) => f.officialDoc)).toEqual([false, true]);
 
-    /* Not it: asked again, with what is wanted; back on the person's tab as owed. */
     expect((await send(fin, 'POST', '/r/Q1/fi', { action: 'owed', note: 'This is the DO' })).status).toBe(200);
     expect((await mine(sb)).requests.find(r => r.id === 'Q1').formalInvoice).toMatchObject({ state: 'OWED', note: 'This is the DO' });
     expect((await send(me, 'POST', '/requests/Q1/formal-invoice', { files: [PDF] })).status).toBe(200);
@@ -155,7 +138,6 @@ describe('on My claims and on Payment requests', () => {
     expect(row(sb, 'payment_requests', 'Q1')).toMatchObject({ official_doc: 'CHECKED', official_doc_by: 'Chew' });
     expect((await mine(sb)).requests.some(r => r.id === 'Q1')).toBe(false);
     expect((await all(sb)).requests.some(r => r.id === 'Q1')).toBe(false);
-    /* Accepted: nothing more to send. */
     expect((await send(me, 'POST', '/requests/Q1/formal-invoice', { files: [PDF] })).status).toBe(409);
   });
 
@@ -183,11 +165,9 @@ describe('on My claims and on Payment requests', () => {
     const refused = await send(fin, 'POST', '/r/Q2/fi', { action: 'clear' });
     expect(refused.status).toBe(409);
     expect(((await refused.json()) as any).message).toContain('HCAPI-2612-002');
-    /* Accepting it marks it, and the mark wins over the quotation. */
     expect((await send(fin, 'POST', '/r/Q2/fi', { action: 'checked' })).status).toBe(200);
     expect((await mine(sb)).requests.some(r => r.id === 'Q2')).toBe(false);
     expect(row(sb, 'payment_requests', 'Q2').official_doc).toBe('CHECKED');
-    /* Sent already: taking back is refused, accepting or asking again is the way. */
     expect((await send(fin, 'POST', '/r/D3/fi', { action: 'clear' })).status).toBe(409);
   });
 

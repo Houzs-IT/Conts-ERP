@@ -5,11 +5,9 @@ const MAX_INT_DIGITS = 12;
 
 export interface CleanResult {
   text: string;
-  /** Set when the user typed something the field cannot hold, so the field can say why. */
   notice?: 'negative' | 'decimals' | 'whole';
 }
 
-/** Keep only what a number can be made of: digits, one point, a leading minus. "RM 1,234.50" -> "1234.50". */
 export function cleanNumberText(raw: string, decimals: number, allowNegative: boolean): CleanResult {
   let notice: CleanResult['notice'];
   let s = raw.replace(/[^\d.\-]/g, '');
@@ -37,7 +35,6 @@ export function cleanNumberText(raw: string, decimals: number, allowNegative: bo
   return { text: (wantsNegative && allowNegative ? '-' : '') + s, notice };
 }
 
-/** Parse cleaned (or display) text into an integer scaled by 10^decimals. Null when there is no number yet. */
 export function parseScaled(text: string, decimals: number): number | null {
   const m = /^\s*(-)?([\d,]*)(?:\.(\d*))?\s*$/.exec(text);
   if (!m) return null;
@@ -50,7 +47,6 @@ export function parseScaled(text: string, decimals: number): number | null {
   return m[1] && n !== 0 ? -n : n;
 }
 
-/** Text for an integer scaled by 10^decimals. `fixed` pads to all decimals (money), otherwise trailing zeros go. */
 export function formatScaled(n: number, decimals: number, opts: { grouping: boolean; fixed: boolean }): string {
   const neg = n < 0;
   const abs = Math.abs(Math.round(n));
@@ -62,7 +58,6 @@ export function formatScaled(n: number, decimals: number, opts: { grouping: bool
   return (neg ? '-' : '') + wholeText + (frac ? `.${frac}` : '');
 }
 
-/** Number of characters of `cleaned` that sit before the caret, so the caret stays put when characters are dropped. */
 export function caretAfterClean(raw: string, caret: number, decimals: number, allowNegative: boolean): number {
   return cleanNumberText(raw.slice(0, caret), decimals, allowNegative).text.length;
 }

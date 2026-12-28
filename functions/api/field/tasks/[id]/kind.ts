@@ -3,7 +3,6 @@ import { requireSession, isFieldRole } from '../../../../_lib/auth';
 import { isOnTask } from '../../../../_lib/taskCleaners';
 import { priceForKind, kindPriceColumns, writeKindCharge } from '../../../../_lib/cleaning';
 
-/** The two types a cleaner picks between: Basic clean (BC, the default) and Deep clean (DC). */
 const PICKABLE = ['turnover', 'deep_clean'] as const;
 type Pickable = typeof PICKABLE[number];
 const isPickable = (v: unknown): v is Pickable => typeof v === 'string' && (PICKABLE as readonly string[]).includes(v);

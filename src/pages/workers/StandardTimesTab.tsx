@@ -54,7 +54,6 @@ export default function StandardTimesTab() {
   const { data, error, reload } = useApi<JobTimesPayload>('/employees/job-times');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  // Filled once (and again after a save), not on every answer, so a late answer never wipes typing.
   const reseed = useSeedOnce(data, 'job-times', d => setDraft(toDraft(d.minutes)));
 
   const saved = data ? toDraft(data.minutes) : null;

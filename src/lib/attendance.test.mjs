@@ -1,5 +1,3 @@
-// node --test src/lib/attendance.test.mjs. Punch arithmetic in functions/_lib/attendanceCalc.ts (migration 0166) and the
-// building punch radius in functions/_lib/punchSites.ts (migration 0183).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -22,7 +20,6 @@ test('place: the closest site whose circle holds the punch, else the closest sit
 });
 
 test('place: each site has its own radius', () => {
-  // A point about 555 m north of the site.
   const p = { lat: 3.105, lng: 101.6 };
   const small = { id: 's', name: 'Office', lat: 3.1, lng: 101.6, radiusM: 200 };
   const off = placeOf(p, [small]);
@@ -35,29 +32,25 @@ test('place: each site has its own radius', () => {
 
 test('place: a site that holds the punch wins over a closer one that does not', () => {
   const p = { lat: 3.1, lng: 101.6 };
-  // The yard's centre is closer, but its circle is tiny; the depot's wide circle holds the punch.
   const yard = { id: 'y', name: 'Yard', lat: 3.1003, lng: 101.6, radiusM: 20 };
   const depot = { id: 'd', name: 'Depot', lat: 3.103, lng: 101.6, radiusM: 500 };
   const n = placeOf(p, [yard, depot]);
   assert.equal(n.name, 'Depot');
   assert.equal(n.onSite, true);
-  // Inside both: the closer one names it.
   const both = placeOf(p, [{ ...yard, radiusM: 100 }, depot]);
   assert.equal(both.name, 'Yard');
 });
 
 test('forgotten clock-out: open past 16 hours, or marked; a shift past midnight is not forgotten', () => {
   assert.equal(FORGOTTEN_AFTER_HOURS, 16);
-  const inAt = '2026-10-26T12:00:00.000Z'; // 20:00 Malaysia
+  const inAt = '2026-10-26T12:00:00.000Z';
   const h = (n) => Date.parse(inAt) + n * 3_600_000;
-  // 01:00 the next morning in Malaysia, still out with the crew.
   assert.equal(openTooLong(inAt, h(5)), false);
   assert.equal(openTooLong(inAt, h(16)), false);
   assert.equal(openTooLong(inAt, h(16) + 60_000), true);
   assert.equal(isForgottenOut({ clock_in_at: inAt, clock_out_at: null, forgot_out: 0 }, h(5)), false);
   assert.equal(isForgottenOut({ clock_in_at: inAt, clock_out_at: null, forgot_out: 0 }, h(17)), true);
   assert.equal(isForgottenOut({ clock_in_at: inAt, clock_out_at: null, forgot_out: 1 }, h(1)), true);
-  // A day with its clock-out is never forgotten, however long ago.
   assert.equal(isForgottenOut({ clock_in_at: inAt, clock_out_at: '2026-10-26T20:00:00.000Z', forgot_out: 0 }, h(100)), false);
 });
 

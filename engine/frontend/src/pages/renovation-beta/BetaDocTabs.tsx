@@ -1,11 +1,3 @@
-/* Beta workspace > DO and GR (owner, 24 Oct 2026). A vertical timeline, newest first, drawn like Site & photos: the
-   day and time on the left, a dot on a line, and on the right one delivery order of the project's sales order(s), or
-   one goods receipt of its POs. DO and GR are twins (owner, 24 Oct 2026) and show the same fields in the same order:
-   number and status, PO (or "Client PO") and delivery date as the PO tab shows them (renovationBetaDocsModel.ts),
-   lines and quantity, the other side's documents (a DO's GRs, a GR's DOs, each a link), where it came from, the
-   rooms, the document's own note, and its photos with "Upload POD". "By category" and "By area" list the delivered
-   lines instead, each with the documents that delivered it. ?do=<no> or ?gr=<no> opens the tab on that document. */
-
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Camera, FileDown, PackageCheck, StickyNote, Truck } from "lucide-react";
@@ -34,8 +26,6 @@ export function photoAsMedia(p: SitePhoto): MediaItem {
 
 const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-/* The words the DO and GR screens use for the same stored status (status-pill.ts via renovationDoStatus.ts), so a
-   confirmed DO reads "Confirmed" here as on the DO list, not the raw "Loaded" value. */
 export function statusTone(d: Pick<SiteDelivery, "type" | "status">): { tone: readonly [string, string]; text: string } {
   const s = d.status.toUpperCase();
   if (d.type === "delivery_order") {
@@ -61,7 +51,6 @@ function Meta({ label, children }: { label: string; children: ReactElement | str
   );
 }
 
-/** Links to documents: a click opens the DO (or GR) tab on that document's row. */
 function DocLinks({ docs, onOpen }: { docs: ReadonlyArray<DocRef & { qty?: number }>; onOpen: (no: string) => void }): ReactElement {
   return (
     <span style={{ display: "inline-flex", flexWrap: "wrap", gap: 8 }}>
@@ -78,7 +67,6 @@ function poText(pos: readonly string[], client: boolean): string | null {
   return [...pos, ...(client ? ["Client PO"] : [])].join(", ") || null;
 }
 
-/** One document on the timeline. The left column shows the day on the first document of each day, then the time. */
 function DocRow({ d, day, today, last, lines, all, focused, canWrite, onAdd, onDownload, openDo, openGr }: {
   d: SiteDelivery; day: string | null | undefined; today: string; last: boolean; lines: readonly ManagedLine[]; all: readonly SiteDelivery[];
   focused: boolean; canWrite: boolean; onAdd: () => void; onDownload: () => void; openDo: (no: string) => void; openGr: (no: string) => void;

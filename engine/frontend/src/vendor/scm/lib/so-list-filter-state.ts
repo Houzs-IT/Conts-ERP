@@ -1,15 +1,3 @@
-// The Sales Order list's second-level filters as state — the ONE logic layer
-// behind the phone "Filter" sheet (mobile/MobileSoFilterSheet.tsx) and the
-// desktop filter bar (pages/scm-v2/SoListFilterBar.tsx). Those two files differ
-// only in how they draw; everything that decides WHAT is filtered lives here or
-// in the shared model (../../shared/so-list-filter-model.ts, byte-identical to
-// the backend parser).
-//
-// URL is state (CLAUDE.md): the applied rows are repeated `f` params and the
-// first-level status is `status`, so a filtered view survives a refresh and can
-// be shared. A half-built row never reaches the URL or the API — the server
-// would refuse it, and an empty "Name contains" is not a filter.
-
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -30,8 +18,6 @@ export function readSoListFilters(params: URLSearchParams): SoListFilter[] {
   return parseSoListFilters(params.getAll(SO_FILTER_PARAM)).filters;
 }
 
-/** A copy of `params` carrying exactly `filters` (complete rows only), with the
- *  page index dropped — a filter change always starts again at page 1. */
 export function writeSoListFilters(params: URLSearchParams, filters: readonly SoListFilter[]): URLSearchParams {
   const next = new URLSearchParams(params);
   next.delete(SO_FILTER_PARAM);
@@ -57,8 +43,6 @@ export function draftRemove(draft: readonly SoListFilter[], index: number): SoLi
   return draft.filter((_, i) => i !== index);
 }
 
-/** The applied first-level status and second-level rows, read from and written
- *  to the URL. `status` is the lowercase tab key ('all' when absent). */
 export function useSoListFilters() {
   const [params, setParams] = useSearchParams();
   const key = params.getAll(SO_FILTER_PARAM).join('\n');
@@ -88,8 +72,6 @@ export function useSoListFilters() {
   return { filters, status, apply, clear };
 }
 
-/** "Apply · N orders": the order count the DRAFT would produce, from the same
- *  list endpoint and the same server-side filters, one row requested. */
 export function useSoListCountPreview(args: {
   status: string;
   q: string;

@@ -1,26 +1,3 @@
-// ----------------------------------------------------------------------------
-// AmendmentDetailV2 — the SO-amendment job card. A dedicated read-first detail
-// page for one revision, reachable from the Amendments queue
-// (pages/scm-v2/Amendments.tsx). Until now the queue routed a row straight into
-// the SO / PO inline editor and there was no amendment detail surface at all —
-// so this follows the owner-approved job-card mockup (jobcard-reorg-mockup):
-//
-//   • a revision-status hero (Requested -> Supplier Pending -> SO/PO Approved
-//     -> Sent), tone + label from the canonical resolveStatusPill('soAmendment')
-//   • a main column with the before -> after diff per changed line
-//     (qty / spec / price / add / remove), each line's variants shown on BOTH
-//     sides via the shared buildVariantSummary
-//   • an aside with Requested-by, the permission-gated supplier-confirm /
-//     approve-so gate actions (the same vendored hooks the mobile flow uses),
-//     a hop into the SO / bound-PO editor for the later gates, and a Recent
-//     activity timeline derived from the amendment's own audit timestamps.
-//
-// Shell matches the desktop scm-v2 detail style: Section + DetailGrid /
-// DetailMain / DetailAside (SalesOrderDetailV2), with a local AsideCard clone
-// (AsideCard is not exported from that page). No hand-rolled amendment logic —
-// the diff data, status pill and variant summary are all shared.
-// ----------------------------------------------------------------------------
-
 import { takeBack } from '../../lib/backTrail';
 import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -93,20 +70,12 @@ import { PrintPreviewModal, usePrintPreview } from "../../components/scm-v2/Prin
 import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
 import { cn, formatDate } from "../../lib/utils";
 
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
-/* Read an unknown audit field off the amendment blob as a trimmed string. */
 const asStr = (v: unknown): string | null => {
   if (v == null) return null;
   const s = String(v).trim();
   return s ? s : null;
 };
 
-/* Every failed gate action on this page reports through here. authedFetch hangs
-   the raw status + body off the thrown error, which humanApiError turns into the
-   house plain sentence; anything else falls back to the error's own message.
-   Owner's standing ruling: a save that fails must SAY so — a user who believes
-   it saved and finds out later that it did not is the unacceptable case. */
 const plainError = (e: unknown): string => {
   const err = e as { status?: number; body?: string; message?: string };
   if (typeof err?.status === "number" && typeof err?.body === "string") {
@@ -114,8 +83,6 @@ const plainError = (e: unknown): string => {
   }
   return err?.message ?? "Something went wrong. Please try again.";
 };
-
-// ─── Revision-status stepper (4 stages; SO/PO approved collapse into one) ────
 
 type Stage = { key: string; label: string };
 const STAGES: Stage[] = [
@@ -125,8 +92,6 @@ const STAGES: Stage[] = [
   { key: "SENT", label: "Sent" },
 ];
 
-/* Map a raw amendment status to how far along the 4-stage stepper it has
-   reached (index of the furthest completed stage). REJECTED is off-path. */
 const stageIndexOf = (status: string): number => {
   switch (status) {
     case "REQUESTED": return 0;
@@ -134,13 +99,10 @@ const stageIndexOf = (status: string): number => {
     case "SO_APPROVED":
     case "PO_APPROVED": return 2;
     case "SENT": return 3;
-    default: return -1; // REJECTED / unknown
+    default: return -1;
   }
 };
 
-/* Two-lane rework (2026-07-27): a LANE amendment is ONE signature — its whole
-   life is Requested → Applied (SO_APPROVED as terminal). The legacy 4-stage
-   chain above stays for pre-rework (lane NULL) rows. */
 export type SoAmendmentLaneValue = "LINES" | "DELIVERY" | "PRICE";
 const LANE_STAGES: Stage[] = [
   { key: "REQUESTED", label: "Requested" },
@@ -150,7 +112,7 @@ const laneStageIndexOf = (status: string): number => {
   switch (status) {
     case "REQUESTED": return 0;
     case "SO_APPROVED": return 1;
-    default: return -1; // REJECTED / unknown
+    default: return -1;
   }
 };
 export const LANE_TITLE: Record<SoAmendmentLaneValue, string> = {
@@ -159,8 +121,6 @@ export const LANE_TITLE: Record<SoAmendmentLaneValue, string> = {
   PRICE: `Price · ${AMENDMENT_APPROVER_LABEL[soAmendmentApprover("PRICE")]}`,
 };
 
-/* Hero accent dot per status tone — the dark hero can't use the light-surface
-   tone.fg/bg, so map the canonical tone to a hero-friendly dot class. */
 const HERO_DOT: Record<StatusTone, string> = {
   success: "bg-synced",
   danger: "bg-err",
@@ -169,8 +129,6 @@ const HERO_DOT: Record<StatusTone, string> = {
   info: "bg-accent-bright",
   neutral: "bg-sidebar-ink-muted",
 };
-
-// ─── Aside card (local clone of SalesOrderDetailV2's private AsideCard) ──────
 
 function AsideCard({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -182,8 +140,6 @@ function AsideCard({ title, children }: { title: string; children: ReactNode }) 
     </div>
   );
 }
-
-// ─── Revision-status hero ───────────────────────────────────────────────────
 
 function RevisionHero({
   status,
@@ -229,10 +185,6 @@ function RevisionHero({
               ? "This request was withdrawn."
               : "This VO was rejected — the Sales Order keeps its prior revision."}
           </div>
-          {/* The reason is the whole point of a refusal: without it the requester
-              can only guess and resubmit, which is what produced competing
-              amendment documents on one order. mig 0149 persists it on the row;
-              before that it survived only in the SO's audit note. */}
           {rejectionReason && (
             <div className="mt-1.5 font-normal text-err/90">"{rejectionReason}"</div>
           )}
@@ -241,8 +193,6 @@ function RevisionHero({
           </div>
         </div>
       ) : (
-        // Stage stepper (4 legacy / 2 lane) — reached stages fill accent, the
-        // current stage rings.
         <div className="mt-5 flex items-center">
           {stages.map((s, i) => {
             const isDone = i < reached;
@@ -300,12 +250,6 @@ function RevisionHero({
     </div>
   );
 }
-
-// ─── Supplier-confirmation modal (REQUESTED -> SUPPLIER_PENDING) ────────────
-// Captures the supplier's acknowledgement (ref required; note / attachment key
-// optional) and advances the gate via the vendored useSupplierConfirm — the
-// same mutation the desktop SupplierConfirmForm + mobile sheet use. The server
-// 403 / 409 stays the real gate (humanised by authed-fetch).
 
 function SupplierConfirmModal({
   amendmentId,
@@ -411,12 +355,6 @@ function SupplierConfirmModal({
   );
 }
 
-// ─── Decision history (the amendment's approve / reject audit trail) ─────────
-// Owner 2026-07-18 — every approve AND reject is now visible with who, when, and
-// the reason. Sourced from mfg_so_audit_log (the ONLY place a rejection's actor /
-// time / reason survives — the reject gate stores no column), via the shared
-// buildAmendmentDecisionHistory. Desktop + mobile read it identically.
-
 type TimelineEvent = { title: string; meta: string; note: string | null; isReject: boolean };
 
 function ActivityTimeline({ events }: { events: TimelineEvent[] }) {
@@ -454,8 +392,6 @@ function ActivityTimeline({ events }: { events: TimelineEvent[] }) {
   );
 }
 
-// ─── Main page ─────────────────────────────────────────────────────────────
-
 export function AmendmentDetailV2() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -465,7 +401,6 @@ export function AmendmentDetailV2() {
   const notify = useNotify();
   const { actorNameOf } = useStaffLookup();
 
-  // isPending, NOT isLoading — see the gate below.
   const { data, isPending, error } = useAmendmentDetail(id ?? null);
   const approveSo = useApproveSo();
   const [showSupplierModal, setShowSupplierModal] = useState(false);
@@ -479,34 +414,20 @@ export function AmendmentDetailV2() {
     created_at?: string | null;
     so_doc_no?: string;
   }) | null;
-  /* Lane rework: 'LINES' | 'DELIVERY' | 'PRICE' (2990 price-only) on post-rework
-     rows; NULL keeps the legacy supplier-confirmed two-gate UI below untouched. */
   const lane: SoAmendmentLaneValue | null =
     amendment?.lane === "LINES" || amendment?.lane === "DELIVERY" || amendment?.lane === "PRICE"
       ? amendment.lane : null;
-  /* The follow-up PO Amendments this amendment auto-raised when its LINES lane
-     applied (the purchaser's second signature). REJECTED here = "PO not
-     followed up" — the SO changed but the PO deliberately did not. */
   const poFollowUps = ((data as {
     poFollowUps?: Array<{
       id: string; po_number?: string | null; amendment_no?: string | null;
       status?: string | null; resolution?: string | null;
     }>;
   } | undefined)?.poFollowUps ?? []);
-  /* Owner 2026-07-16 — only lines that ACTUALLY request something. A recorded
-     line whose new_* equals its own old_snapshot is not a change: it must not
-     render as a card and must not count. Pre-fix rows are already in the DB, so
-     the filter stays regardless of the builder fix. */
   const lines = useMemo(
     () => visibleAmendmentLines((data?.lines ?? []) as AmendmentLine[]),
     [data],
   );
-  /* How many line rows were RECORDED, before the delta filter. When this is
-     non-zero but `lines` is empty, every recorded line is a no-op — say so
-     rather than showing nothing (a legacy pre-fix amendment reads this way). */
   const recordedLineCount = (data?.lines ?? []).length;
-  /* Conts (owner, 3 Nov 2026): one card per change, named in words. A renovation VO's omit and re-add of one line
-     (stored as REMOVE + ADD) is one card; without the server's rows every line keeps its own card. */
   const changes = (data as { changes?: AmendmentChanges | null } | undefined)?.changes ?? null;
   const cards = useMemo(() => {
     const rowOf = new Map((changes?.rows ?? []).flatMap((r) => r.lineIds.map((id) => [id, r] as const)));
@@ -525,10 +446,6 @@ export function AmendmentDetailV2() {
   const salesOrder = data?.salesOrder ?? null;
   const boundPo = data?.purchaseOrders?.[0] ?? null;
 
-  /* The HEADER half of the request (mig 0119) — the frozen fields this amendment
-     asks to change, paired with the values they replace. Shared builder so this
-     job card, the desktop SO-detail diff modal and the mobile sheet all render
-     it identically. Empty on a line-only amendment. */
   const headerDiffs = useMemo(
     () => amendmentHeaderDiffRows(
       amendment?.header_changes as SoAmendmentHeaderChanges | null | undefined,
@@ -540,8 +457,6 @@ export function AmendmentDetailV2() {
 
   const changeCount = headerDiffs.length + cards.length;
 
-  /* Every routable atom this amendment moves — lines + header — for the type
-     badge(s) and the department-routing block. */
   const allFieldKinds = useMemo<AmendmentFieldKind[]>(() => {
     const fromLines = lines.flatMap((l) => amendmentLineFieldKinds(l));
     const fromHeader = headerDiffs.map((d) => soHeaderFieldKind(d.key) as AmendmentFieldKind);
@@ -558,9 +473,6 @@ export function AmendmentDetailV2() {
     { label: amendmentNo ?? "VO" },
   ]);
 
-  /* The approve / reject decision trail (owner 2026-07-18). Read the SO audit log
-     and keep only THIS amendment's AMENDMENT_* rows (created_at floor). This is
-     the only source that carries a rejection's actor / time / reason. */
   const { data: auditEntries } = useSalesOrderAuditLog(soDocNo || null);
   const timeline = useMemo<TimelineEvent[]>(() => {
     const decisions = buildAmendmentDecisionHistory(
@@ -575,10 +487,6 @@ export function AmendmentDetailV2() {
     }));
   }, [auditEntries, amendment]);
 
-  /* Printable amendment document (owner-approved layout). Same client-side
-     mechanism as the SO/PO PDFs — the operator downloads / prints / WhatsApps it.
-     Status label is the SIMPLIFIED Requested / Approved the owner asked for
-     (the multi-step backend states collapse to those two on the document). */
   const deliverPrintPdf = (action: PdfAction) => {
     if (!amendment) return;
     const input = soAmendmentToPdfInput({
@@ -601,7 +509,6 @@ export function AmendmentDetailV2() {
   };
   const print = usePrintPreview(deliverPrintPdf);
 
-  /* Legacy (lane NULL) keys — untouched. */
   const canSupplierConfirm = !lane && can("scm.amendment.supplier_confirm");
   const canApproveSo = !lane && can("scm.amendment.approve_so");
   /* Lane rework: ONE signature per lane — LINES is purchasing's (approve_lines),
@@ -633,9 +540,6 @@ export function AmendmentDetailV2() {
 
   const handleReject = async () => {
     if (!id || !amendment) return;
-    /* The reason is MANDATORY — the server 400s without one. A refusal that does
-       not say why leaves the requester guessing and resubmitting, which is the
-       competing-documents problem this whole change exists to end. */
     const reason = await askPrompt({
       title: `Reject VO ${amendmentNo ?? ""}?`.trim(),
       body: "The Sales Order keeps its current revision and nothing is changed. "
@@ -648,7 +552,7 @@ export function AmendmentDetailV2() {
           ? "Give a reason the requester can act on — at least a few words."
           : null,
     });
-    if (reason == null) return; // cancelled
+    if (reason == null) return;
     try {
       await rejectAmendment.mutateAsync({ id, reason: reason.trim() });
       notify({
@@ -683,7 +587,7 @@ export function AmendmentDetailV2() {
       multiline: true,
       confirmLabel: "Withdraw request",
     });
-    if (reason == null) return; // cancelled at the second step
+    if (reason == null) return;
     try {
       await withdrawAmendment.mutateAsync({ id, reason: reason.trim() || undefined });
       notify({
@@ -750,20 +654,12 @@ export function AmendmentDetailV2() {
   const goBack = () => navigate(takeBack(`${window.location.pathname}${window.location.search}`) ?? "/scm/amendments");
   const openSalesOrder = () =>
     soDocNo && navigate(`/scm/sales-orders/${soDocNo}?edit=1`);
-  /* Smart jump (owner 2026-07-27) — the two-lane flow materialises the PO leg
-     as a follow-up PO Amendment: while one still awaits the purchaser's
-     signature, the bound-PO jump lands on ITS job card (where the signing
-     happens). Legacy rows (no follow-up) keep landing on the PO editor, whose
-     Revision-ready banner hosts Approve PO; once revised, land on the
-     read-only PO detail instead. */
   const pendingFollowUp =
     poFollowUps.find((f) => {
       const s = (f.status ?? "").toUpperCase();
       return s !== "APPROVED" && s !== "REJECTED";
     }) ?? null;
   const openBoundPo = () => {
-    // Click-time closure — poRevised is declared just below and initialised
-    // long before any click can land.
     if (!poRevised && pendingFollowUp) {
       navigate(`/scm/po-amendments/${pendingFollowUp.id}`);
       return;
@@ -777,19 +673,9 @@ export function AmendmentDetailV2() {
     }
   };
 
-  // Later gates (approve-po / send) live on the bound-PO editor surface, so
-  // once the SO gate has cleared we hand off there rather than duplicating the
-  // received-floor handling here.
   const pastSoGate = status === "SO_APPROVED" || status === "PO_APPROVED" || status === "SENT";
-  /* Whether the bound PO has actually been re-derived yet. approve-so rewrites
-     the SALES ORDER only; the PO is rewritten by the separate approve-po gate
-     (reviseBoundPo). The stepper collapses both into one "Approved" stage, so
-     without this the page called a PO "revised" from the moment the SO was. */
   const poRevised = status === "PO_APPROVED" || status === "SENT";
 
-  // isPending covers pending-but-not-fetching (disabled / offline-paused), which
-  // isLoading reports as false — letting those states fall through to the error
-  // branch and paint "Couldn't load this VO" before any fetch had run.
   if (isPending) {
     return (
       <div className="animate-fade-in p-8 text-center text-[13px] text-ink-muted">
@@ -819,9 +705,6 @@ export function AmendmentDetailV2() {
 
   return (
     <div className="pb-10">
-      {/* ─── Desktop sticky header ──────────────────────────────────── */}
-      {/* lg:top-[52px] = the single 2b top-chrome bar (see Layout.tsx
-          PageHeader — the lg stickies move together). */}
       <div className="sticky top-12 lg:top-[52px] z-20 -mx-4 border-b border-border bg-bg/95 px-4 py-4 backdrop-blur-sm sm:-mx-6 sm:px-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
@@ -848,10 +731,6 @@ export function AmendmentDetailV2() {
               <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-ink-secondary">
                 <span className="font-mono font-semibold text-primary-ink">{soDocNo}</span>
                 <Divider />
-                {/* The honest total — header fields + genuinely-changed lines.
-                    It used to count every RECORDED line, so an amendment whose
-                    lines were all no-ops advertised "4 changes" and showed four
-                    identical cards. */}
                 <span>
                   {changeCount} change{changeCount === 1 ? "" : "s"}
                 </span>
@@ -870,23 +749,11 @@ export function AmendmentDetailV2() {
           </div>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             <Button variant="secondary" icon={<Printer size={14} />} onClick={print.openPreview}>Print PDF</Button>
-            {/* Owner 2026-07-27: the header jump actions read as a UNIFORM
-                bordered pair (secondary) — the naked ghost next to a boxed
-                secondary looked like plain text + a stray box, off-theme. */}
             <Button variant="secondary" icon={<GitBranch size={14} />} onClick={openSalesOrder}>
               Open Sales Order
             </Button>
             {pastSoGate && boundPo?.id && (
-              /* Owner 2026-07-27: while the PO revision is still OWED (bound PO
-                 not yet revised) this is the page's pending action — petrol
-                 primary. Once revised it calms back to secondary. */
               <Button variant={poRevised ? "secondary" : "primary"} icon={<ExternalLink size={14} />} onClick={openBoundPo}>
-                {/* At SO_APPROVED the PO has NOT been revised — approve-so
-                    rewrites the Sales Order and nothing else. Calling it "the
-                    revised PO" here told the approver a job was done that still
-                    needs doing (Owner 2026-07-19, Q5). Owner 2026-07-27: with a
-                    pending follow-up the jump goes to the PO Amendment job card,
-                    and the label says so. */}
                 {poRevised
                   ? "Open revised PO"
                   : pendingFollowUp
@@ -898,15 +765,9 @@ export function AmendmentDetailV2() {
         </div>
       </div>
 
-      {/* ─── Body ───────────────────────────────────────────────────── */}
       <div className="py-5">
         <DetailGrid>
           <DetailMain>
-            {/* Owner 2026-07-16 — an amendment can now also request HEADER
-                changes (Delivery Date / Processing Date / State / Postcode: the
-                columns the processing lock freezes, mig 0119). Render them
-                FIRST: a header-only amendment would otherwise show "no changes
-                recorded" and the approver would be approving something invisible. */}
             {headerDiffs.length > 0 && (
               <Section title={`Requested order changes · ${headerDiffs.length}`}>
                 <div className="space-y-2.5">
@@ -933,12 +794,6 @@ export function AmendmentDetailV2() {
                   {headerDiffs.length > 0
                     ? "No line changes — this VO only changes the order details above."
                     : recordedLineCount > 0
-                      /* Every recorded line matches the order exactly, and there
-                         is no header delta either — a legacy amendment raised
-                         before the header half existed (mig 0119), whose real
-                         request was a header field that had nowhere to go. Say
-                         so and point at the Reason, which is the only place the
-                         ask survives. */
                       ? "No line changes recorded — every line matches the order exactly. This request predates order-detail tracking, so what was asked for is in the Reason below."
                       : "This VO has no line changes recorded."}
                 </div>
@@ -956,8 +811,6 @@ export function AmendmentDetailV2() {
                 <p className="text-[13px] leading-relaxed text-ink-secondary">{reason}</p>
               </Section>
             )}
-            {/* The other desk's approver said it was not theirs to sign and passed
-                it here (owner 2026-09-17). Their note is why it arrived. */}
             {asStr(amendment.lane_flag_note) && (
               <Section title="Passed here by the other approver">
                 <p className="text-[13px] leading-relaxed text-ink-secondary">“{asStr(amendment.lane_flag_note)}”</p>
@@ -1022,7 +875,6 @@ export function AmendmentDetailV2() {
               </AsideCard>
             )}
 
-            {/* Phone only: the desktop header carries Print PDF, like every other document. */}
             <div className="md:hidden">
               <AsideCard title="Document">
                 <Button
@@ -1036,8 +888,6 @@ export function AmendmentDetailV2() {
               </AsideCard>
             </div>
 
-            {/* Two-lane rework — a lane row has ONE signature and, on the LINES
-                lane, the follow-up PO Amendment chips after it applies. */}
             {lane && (status === "REQUESTED" || status === "SO_APPROVED") && (
               <AsideCard title={`${AMENDMENT_APPROVER_LABEL[soAmendmentApprover(lane)]} approval`}>
                 <div className="space-y-2">
@@ -1112,8 +962,6 @@ export function AmendmentDetailV2() {
                       )}
                     </div>
                   )}
-                  {/* Reject — the lane approver's refusal; REQUESTED only (after
-                      apply there is nothing left to refuse). Reason mandatory. */}
                   <WrongApproverFlagButton
                     amendment={{ id: String(id), amendment_no: amendmentNo, status, lane, lane_flag_note: asStr(amendment.lane_flag_note) }}
                     canSign={canApproveLane}
@@ -1145,10 +993,6 @@ export function AmendmentDetailV2() {
               </AsideCard>
             )}
 
-            {/* Gate actions — supplier-confirm / approve-so are wired directly
-                (the same vendored hooks the mobile flow uses); the later gates
-                (approve-po / send) hand off to the bound-PO editor. LEGACY
-                (lane NULL) rows only — lane rows use the card above. */}
             {!lane && (status === "REQUESTED" || status === "SUPPLIER_PENDING" || pastSoGate) && (
               <AsideCard title="Gate actions">
                 <div className="space-y-2">
@@ -1217,8 +1061,6 @@ export function AmendmentDetailV2() {
                       Supplier confirmed — awaiting SO revision approval.
                     </p>
                   )}
-                  {/* Reject — available at every pre-approved gate, exactly as the
-                      backend state machine allows. The reason is mandatory. */}
                   {!pastSoGate && canReject && (
                     <Button
                       variant="secondary"
@@ -1230,8 +1072,6 @@ export function AmendmentDetailV2() {
                       {rejectAmendment.isPending ? "Rejecting…" : "Reject VO"}
                     </Button>
                   )}
-                  {/* Withdraw — the requester's own way out, so a mistaken request
-                      can be closed instead of buried under a second one. */}
                   {canWithdraw && (
                     <Button
                       variant="ghost"

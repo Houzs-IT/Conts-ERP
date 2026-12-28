@@ -1,10 +1,3 @@
-// ----------------------------------------------------------------------------
-// payment-listing-pdf — the Payment listing on paper (ported from Houzs). What
-// the screen shows — the rows left after its filters, in its order — landscape
-// A4 on the shared letterhead, the amount totalled in RM; a voucher in another
-// currency prints its own amount under the ringgit.
-// ----------------------------------------------------------------------------
-
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
@@ -12,7 +5,6 @@ import {
 } from './pdf-common';
 import { fmtMoneySen, fmtSenPlain, todayMY } from '../../shared/format';
 
-/** One printed row, as the screen worked it out. */
 export type PaymentListingLine = {
   pvNumber: string;
   voucherDate: string | null;
@@ -22,9 +14,7 @@ export type PaymentListingLine = {
   bank: string;
   accountNo: string;
   accountName: string;
-  /** What leaves the bank, in ringgit sen. */
   ringgitSen: number;
-  /** A voucher not in ringgit: its own currency and amount. */
   currency: string;
   totalSen: number;
   stage: string;
@@ -32,7 +22,6 @@ export type PaymentListingLine = {
 
 export const PAYMENT_LISTING_HEAD = ['PV No.', 'Date', 'Payee', 'Description', 'Department', 'Bank', 'Account no.', 'Account name', 'Amount (RM)', 'Stage'] as const;
 
-/** The table exactly as drawn — pure, so a test reads the cells and the total without a PDF. */
 export function paymentListingTable(lines: readonly PaymentListingLine[]): { head: readonly string[]; body: string[][]; totalSen: number } {
   const body = lines.map((l) => [
     l.pvNumber,

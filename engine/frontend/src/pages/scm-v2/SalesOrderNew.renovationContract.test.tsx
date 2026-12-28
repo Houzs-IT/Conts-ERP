@@ -1,6 +1,3 @@
-/* Conts: a live renovation order becomes its project's contract as it is saved (owner, 21 Dec 2026). The page therefore
-   sends what the contract needs (the project, the payment terms, the price), starts the terms on the brand of the project,
-   and says so when the order stayed an ordinary one. Mounted for real; only the network and the line's card are faked. */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -58,7 +55,6 @@ vi.mock("../../vendor/scm/components/PaymentsTable", async (orig) => {
   );
   return { ...real, PaymentsTable };
 });
-/* The payments' safety copy is kept per signed-in person, and nobody is signed in here. */
 vi.mock("../../lib/paymentRetryHandoff", async (orig) => ({ ...(await orig<object>()), writePaymentRetryHandoff: () => true }));
 vi.mock("../../hooks/useBreadcrumbs", () => ({ useSetBreadcrumbs: () => undefined }));
 vi.mock("../../vendor/scm/components/NotifyDialog", () => ({ useNotify: () => h.notify }));
@@ -112,7 +108,6 @@ describe("New Sales Order on a renovation install", () => {
     }
     expect(order()?.asDraft).toBeUndefined();
     expect(h.notify).not.toHaveBeenCalled();
-    /* Saved with the order: the page does not send the terms a second time. */
     expect(h.events.filter((e) => e.includes("instalments"))).toEqual([]);
   });
 

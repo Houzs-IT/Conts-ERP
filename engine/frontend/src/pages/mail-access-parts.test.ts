@@ -1,6 +1,3 @@
-/* Owner 2026-11-21: the access page shows what the Org Chart gives each person,
-   Management reads everything, and the rail tags a mailbox that is shared or a
-   colleague's. */
 import { describe, expect, it } from "vitest";
 import { departmentIdsOf, isManagement, syncState } from "./mail-access-parts";
 import { isRedundantGrant, colleagueMailboxes, levelGroup, levelLabel, ownDepartmentMailboxes, planAccessSave } from "./mail-access-levels";

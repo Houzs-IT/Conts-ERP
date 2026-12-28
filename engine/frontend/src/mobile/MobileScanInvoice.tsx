@@ -1,16 +1,3 @@
-// ----------------------------------------------------------------------------
-// MobileScanInvoice — the phone's supplier-invoice scanner. The PI sibling of
-// MobileScan (the SO slip scanner) and the mobile half of the desktop
-// ScanInvoiceModal: desktop and mobile are one product, so both surface the
-// same capability.
-//
-// Snap / choose a supplier invoice -> POST /scan-pi/enqueue (background) -> the
-// Worker reads it, matches our OPEN Goods Receipt(s) and CONVERTS them into a
-// DRAFT Purchase Invoice. Nothing is posted; a needs-review outcome (no PI) is
-// shown plainly when the invoice can't be matched. The phone can leave the
-// screen the moment the upload lands — this list polls for progress.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useRef, useState } from "react";
 import { compressAllForOcr } from "../vendor/shared/image-compress";
 import {
@@ -51,7 +38,6 @@ export function MobileScanInvoice({
   }, []);
 
   const refresh = async () => { try { setJobs(await fetchPiScanJobs()); } catch { /* the poll catches up */ } };
-  // No queue on this server: the open screen runs each queued scan (scan-job-driver.ts).
   useScanJobDriver("/scan-pi", jobs, () => void refresh());
 
   const onFiles = async (list: FileList | null | undefined) => {

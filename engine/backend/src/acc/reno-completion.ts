@@ -64,21 +64,14 @@ export function completionOf(i: CompletionInput): Completion {
 
 export interface ContractCompletion extends Completion {
   soDocNo: string; projectId: number | null; asOf: string;
-  /** As at the date: the order's status, or 'CANCELLED' once its advance was cleared. */
   status: string;
   revisedContractSen: number; expectedCostSen: number; costToDateSen: number; invoicedSen: number;
-  /** Two parts of invoicedSen: what AutoCount had taken before go-live, and (off it) what contract credit notes took back
-      by the date. What the next instalment bills is worked out from them (acc/reno-projects). */
   billedBeforeGoLiveSen: number; creditedSen: number;
-  /** The live lines' cost alone, before any change to the expected cost. */
   lineCostSen: number;
-  /** Handed over (or closed by cancellation) by the date: the expected cost no longer matters. */
   handedOver: boolean;
   differenceSen: number;
   goliveCostMissing: boolean;
 }
-
-/* ── The data, read once ─────────────────────────────────────────────────── */
 
 type Contract = {
   soDocNo: string; projectId: number | null; signedOn: string | null; status: string;
@@ -92,17 +85,13 @@ export interface RenovationData {
   ledgerStart: string | null;
   contracts: Contract[];
   lines: Line[];
-  /** Issued invoices (+) and negative instalments (−), each on its own date. */
   invoiced: Dated[];
-  /** What contract credit notes took back (+), each on its note's date. */
   credited: Dated[];
   costLines: CostLine[];
-  /** Changes to the expected cost, each from its own day (effective_on). */
   adjustments: Dated[];
 }
 
 const day = (v: unknown): string => String(v ?? '').slice(0, 10);
-/** A timestamp's day in Malaysia (UTC+8): a VO keyed at 07:00 on 1 Nov is November's. */
 const mytDay = (ts: unknown): string => {
   const t = Date.parse(String(ts ?? ''));
   return Number.isFinite(t) ? new Date(t + 8 * 3_600_000).toISOString().slice(0, 10) : '';
@@ -114,7 +103,6 @@ async function all(q: (from: number, to: number) => any, what: string): Promise<
   if (r.error) fail(what, r.error as { message?: string });
   return (r.data ?? []) as Row[];
 }
-/** An `in` read split to the URL budget (paginate-all chunkIn): a long list never fails the whole report. */
 export async function inChunks<V extends string | number>(values: V[], q: (batch: V[], from: number, to: number) => any, what: string): Promise<Row[]> {
   if (values.length === 0) return [];
   const r = await chunkIn<Row, V>(values, q);
@@ -125,8 +113,6 @@ export async function inChunks<V extends string | number>(values: V[], q: (batch
 const CANCELLED = new Set(['CANCELLED', 'RENO_CANCELLED']);
 const CONTRACT_COLS = 'so_doc_no, project_id, doc_date, billed_before_golive_sen, golive_contract_sen, golive_cost_sen';
 
-/** Every renovation contract of the company (or only `soDocNos`) with what the figures need, in one pass of reads.
-    `knownLedgerStart`: the ledger start when the caller has it already (undefined = read it). */
 export async function loadRenovationData(sb: Db, companyId: number, soDocNos?: string[], knownLedgerStart?: string | null): Promise<RenovationData> {
   const contractRows = soDocNos
     ? await inChunks(soDocNos, (b, f, t) => sb.from('reno_so_contracts').select(CONTRACT_COLS)
@@ -176,7 +162,6 @@ export async function loadRenovationData(sb: Db, companyId: number, soDocNos?: s
   const jes = await inChunks(jeIds, (b, f, t) => sb.from('journal_entries').select('id, entry_date, posted, reversed, reversed_by_je')
     .eq('company_id', companyId).in('id', b).order('id').range(f, t), 'journal entries');
 
-  /* The day a cancelled contract's advance was cleared: its first RCAN that the books count. */
   const cancelledOn = new Map<string, string>();
   for (const j of rcan) {
     if (!countsInTheBooks(j)) continue;
@@ -209,7 +194,6 @@ export async function loadRenovationData(sb: Db, companyId: number, soDocNos?: s
   }));
   const invoiced: Dated[] = [
     ...invoices.filter((i) => !['DRAFT', 'CANCELLED'].includes(String(i.status))).map((i) => ({ doc: String(i.so_doc_no), date: day(i.invoice_date), sen: Number(i.total_sen ?? 0) })),
-    /* A negative instalment's amount is negative already. */
     ...negBills.filter((b) => liveNote(b.credit_note_id)).map((b) => ({ doc: String(b.so_doc_no), date: day(b.invoice_date), sen: Number(b.amount_sen ?? 0) })),
   ];
   const credited: Dated[] = credits.flatMap((r) => {
@@ -225,15 +209,12 @@ export async function loadRenovationData(sb: Db, companyId: number, soDocNos?: s
   return { ledgerStart, contracts, lines, invoiced, credited, costLines, adjustments };
 }
 
-/* ── The figures, in memory ──────────────────────────────────────────────── */
-
-/** Each contract signed by `asOf` that is live then (or cancelled by then: it keeps what it invoiced), as at `asOf`. */
 export function completionsAt(d: RenovationData, asOf: string): ContractCompletion[] {
   const out: ContractCompletion[] = [];
   for (const c of d.contracts) {
     if (c.signedOn && c.signedOn > asOf) continue;
     const isCancelled = CANCELLED.has(c.status);
-    if (isCancelled && !c.cancelledOn) continue;                        // cancelled with nothing cleared: never counted
+    if (isCancelled && !c.cancelledOn) continue;
     if (!isCancelled && !(RENO_LIVE_STATUSES as readonly string[]).includes(c.status)) continue;
     const closed = isCancelled && !!c.cancelledOn && c.cancelledOn <= asOf;
     const mine = d.lines.filter((l) => l.doc === c.soDocNo && !l.cancelled && l.date <= asOf);
@@ -258,25 +239,19 @@ export function completionsAt(d: RenovationData, asOf: string): ContractCompleti
   return out;
 }
 
-/** Each live renovation contract of the company signed on or before `asOf` (or only `soDocNos`), as at `asOf`. */
 export async function contractCompletions(sb: Db, companyId: number, asOf: string, soDocNos?: string[]): Promise<ContractCompletion[]> {
   return completionsAt(await loadRenovationData(sb, companyId, soDocNos), asOf);
 }
 
 export interface RenovationPeriod {
-  /** Σ over contracts of earned at `to` − earned the day before `from`. */
   earnedSen: number;
-  /** The same change in what was invoiced (what the books show). */
   invoicedSen: number;
   contracts: number;
-  /** The period's booked cost on the contracts' projects, by EXPENSE account: the performance P&L takes it out of the
-      expenses as booked and shows it as the renovation cost. */
   costByAccount: Record<string, number>;
 }
 
 const dayBefore = (d: string): string => new Date(new Date(`${d}T00:00:00Z`).getTime() - 86_400_000).toISOString().slice(0, 10);
 
-/** Renovation for the performance P&L over [from, to] (Task 5), from data read once. Never posted. */
 export function periodOf(d: RenovationData, from: string, to: string): RenovationPeriod {
   const atEnd = completionsAt(d, to);
   const start = new Map(completionsAt(d, dayBefore(from)).map((c) => [c.soDocNo, c]));

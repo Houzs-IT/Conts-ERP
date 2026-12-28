@@ -1,10 +1,3 @@
-/* THE NO-LOGIN SHARE CALENDAR, MOUNTED — contractor and brand modes.
- *
- * Owner 2026-09-08: the same page serves /c/<token> (contractor) and
- * /b/<token> (brand). What each may see is a SERVER decision; these tests pin
- * what each page SHOWS and ASKS FOR, so a regression that made the contractor
- * page fetch money, or the brand export lose its Confidential footer, is red.
- */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -15,9 +8,7 @@ const TOKEN = "abcdefghijklmnopqrstuvwx012345_-";
 const fetchMock = vi.fn();
 const sheets: (string | number)[][][] = [];
 const written: string[] = [];
-// What the contractor's server says one press of Export covers.
 let contractorScope: "month" | "year" = "month";
-// The floorplan PDF: what jsPDF was told to draw and what it was asked to save as.
 const pdf = vi.hoisted(() => ({ pages: [] as { orientation: string; texts: string[]; images: string[] }[], saved: [] as string[] }));
 
 vi.mock("jspdf", () => ({
@@ -46,8 +37,6 @@ vi.mock("../lib/xlsx-runtime", () => ({
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
-  // jsdom cannot decode images; the page falls back to a 4:3 landscape page
-  // without this, so give it a real size to prove the orientation is read.
   vi.stubGlobal("createImageBitmap", async () => ({ width: 600, height: 900, close() {} }));
   sheets.length = 0;
   written.length = 0;
@@ -81,7 +70,6 @@ const event = {
   name: null,
 };
 
-/** A fake of both public routes, keyed on the URL's tail. */
 function serve(url: string): Promise<Response> {
   if (/\/export\?(month=\d{4}-\d{2}|year=\d{4})$/.test(url)) {
     const brand = url.includes("/brand-calendar/");
@@ -165,7 +153,6 @@ describe("ShareCalendar", () => {
     window.history.pushState({}, "", `/b/${TOKEN}`);
     render(<ShareCalendar mode="brand" />);
     await screen.findByText(/Booth 3053-3055/);
-    // A brand link's Export is a menu; the contractor's (above) is one button.
     expect(screen.queryByText("Export to Excel")).toBeNull();
     fireEvent.click(screen.getByText("Export"));
     fireEvent.click(screen.getByText("Event List"));
@@ -189,15 +176,12 @@ describe("ShareCalendar", () => {
     fireEvent.click(screen.getByText("Display Floorplan"));
     await waitFor(() => expect(pdf.saved.length).toBe(1));
     expect(pdf.saved[0]).toMatch(/^AKEMI display floorplans .+\.pdf$/);
-    // Two image pages (the .pdf upload on event 7 is skipped), event 7 first.
     expect(pdf.pages.map((p) => p.images)).toEqual([["JPEG"], ["PNG"]]);
     expect(pdf.pages.map((p) => p.orientation)).toEqual(["portrait", "portrait"]);
     expect(pdf.pages[0].texts).toEqual(["MID VALLEY", "11/09/2026 – 13/09/2026  ·  Booth 3053-3055"]);
     expect(pdf.pages[1].texts).toEqual(["Spice Fair", "20/09/2026 – 21/09/2026  ·  SETIA SPICE"]);
-    // Only image files were fetched, and the .pdf upload never was.
     const fetched = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => /\/floorplan\/t\d+$/.test(u));
     expect(fetched.map((u) => u.slice(u.lastIndexOf("/") + 1))).toEqual(["t702", "t901"]);
-    // Nothing from the event list went into the PDF.
     expect(pdf.pages.flatMap((p) => p.texts).join(" ")).not.toContain("Total");
   });
 

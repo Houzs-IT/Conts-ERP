@@ -1,21 +1,3 @@
-// ----------------------------------------------------------------------------
-// ONE PAGE of a "pick lines from documents" picker, read a few documents at a time (audit 20 Nov 2026, batch 3).
-//
-// The same shape as the DO-from-SO picker (deliverable-so-page.ts), for the pickers whose source documents are
-// keyed by a number of their own: GRN from PO (/grns/outstanding-po-items) and PI from GRN
-// (/purchase-invoices/outstanding-grn-items). Without `limit` those endpoints still answer the whole list.
-//
-// - DOCUMENTS IN NUMBER ORDER, NEWEST FIRST, a batch at a time. The caller's `linesFor` works out each batch's lines
-//   with the same rule as the whole list, and only lines with something left come back. A page holds whole
-//   documents, so a supplier or currency lock always sees a document complete.
-// - THE CURSOR is the last document number handed out, so a document finished between two scrolls cannot shift the
-//   next page.
-// - THE SEARCH matches the document's number, its supplier (name or code), or one of its lines (item code,
-//   description). Line matches are collected once per request, up to LINE_MATCH_DOCS documents, so the header read
-//   stays one URL-sized query.
-// - EACH REQUEST IS BOUNDED (MAX_ROUNDS batches): the worker may make 50 outside calls per request on the free plan.
-// ----------------------------------------------------------------------------
-
 import { cleanSearch } from './outstanding-so-page';
 import { escapeForOr } from './postgrest-search';
 
@@ -23,13 +5,11 @@ export const DOC_PAGE_MAX = 200;
 const DOC_PAGE_DEFAULT = 100;
 export const DOC_BATCH = 25;
 export const MAX_ROUNDS = 2;
-/** Documents a line match may add to one search: 200 uuids keep the header query near 8 KB. */
 export const LINE_MATCH_DOCS = 200;
 export const SUPPLIER_MATCH_MAX = 100;
 
 export interface DocPageQuery { limit: number; cursor: string | null; q: string }
 
-/** The paged mode's parameters, or null when the caller did not ask for a page (no `limit`). */
 export function parseDocPageQuery(query: Record<string, string | undefined>): DocPageQuery | null {
   if (query.limit == null || query.limit === '') return null;
   const n = Number(query.limit);
@@ -38,10 +18,6 @@ export function parseDocPageQuery(query: Record<string, string | undefined>): Do
   return { limit, cursor, q: cleanSearch(query.q) };
 }
 
-/**
- * The `.or()` filter for a search: the number column by text, plus the supplier ids and document ids the search
- * matched elsewhere. Null when nothing can match (the caller answers an empty page).
- */
 export function docSearchOr(numberCol: string, q: string, supplierIds: readonly string[], docIds: readonly string[]): string | null {
   const s = escapeForOr(q);
   const parts: string[] = [];
@@ -51,7 +27,6 @@ export function docSearchOr(numberCol: string, q: string, supplierIds: readonly 
   return parts.length > 0 ? parts.join(',') : null;
 }
 
-/** Distinct values in first-seen order, at most `max`. */
 export function distinctCapped(values: ReadonlyArray<string | null | undefined>, max: number): string[] {
   const seen = new Set<string>();
   for (const v of values) {
@@ -62,10 +37,6 @@ export function distinctCapped(values: ReadonlyArray<string | null | undefined>,
   return [...seen];
 }
 
-/**
- * Take whole documents, in `docOrder`, until at least `want` lines are held. `lastDoc` is the last document looked
- * at, `more` whether documents of this batch were left for the next page.
- */
 export function takeWholeDocs<L>(
   docOrder: readonly string[], lines: readonly L[], docOf: (l: L) => string, want: number,
 ): { lines: L[]; lastDoc: string | null; more: boolean } {
@@ -87,13 +58,8 @@ export function takeWholeDocs<L>(
   return { lines: out, lastDoc, more: false };
 }
 
-/** One batch of candidate documents, newest first. `more`: documents may remain below the batch's last number. */
 export interface DocBatch { docs: string[]; more: boolean; error: string | null }
 
-/**
- * The page loop: read a batch of document numbers below the cursor, work out their lines, keep whole documents until
- * the page is full or MAX_ROUNDS batches were read. `nextCursor` is null when the list is done.
- */
 export async function readDocPage<L>(args: {
   limit: number;
   cursor: string | null;

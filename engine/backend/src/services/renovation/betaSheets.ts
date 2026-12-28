@@ -1,7 +1,3 @@
-/* Input rules for a 2D version given as sheets (Beta Drawings, owner 24 Oct 2026; migration 0149). The files go up
-   first, one by one, through POST /api/beta/projects/:id/sheet-files; the version is then saved with the list of
-   sheets in one request, so a version never exists with half of its sheets. Pure: a cleaned value or a refusal. */
-
 import { DESIGN_FILE_TYPES } from "./records";
 
 export type Refusal<T> = { ok: true; value: T } | { ok: false; error: string; message: string };
@@ -13,7 +9,6 @@ export const SHEETS_MAX = 100;
 export interface SheetInput { name: string; key: string; fileName: string; contentType: string; size: number }
 export interface SheetSetInput { submittedOn: string; personIds: number[]; note: string | null; sheets: SheetInput[]; startsSet: boolean }
 
-/** The R2 key a sheet upload of this project gets; a sheet in a version must be one of these. */
 export const sheetKeyPrefix = (projectId: number): string => `renovation/${projectId}/sheet-`;
 
 const posInt = (x: unknown): number | null => {
@@ -58,13 +53,11 @@ export function cleanSheetSet(b: Record<string, unknown>, projectId: number, tod
   return { ok: true, value: { submittedOn, personIds, note, sheets, startsSet: b.startsSet === true } };
 }
 
-/** What a 2D version holding sheets is called in lists: the first set, or the sheets that changed. */
 export function sheetVersionName(isFirst: boolean, count: number): string {
   const n = `${count} sheet${count === 1 ? "" : "s"}`;
   return isFirst ? `2D set, ${n}` : `${n} updated`;
 }
 
-/** A sheet name as stored: trimmed, inner spaces folded (the same cleaning as a new set). */
 export function cleanSheetName(x: unknown): Refusal<string> {
   const name = String(x ?? "").trim().replace(/\s+/g, " ");
   if (!name) return no("name_required", "Give the sheet a name.");
@@ -72,8 +65,6 @@ export function cleanSheetName(x: unknown): Refusal<string> {
   return { ok: true, value: name };
 }
 
-/** Renaming a sheet (every file it had, in every version): the new name must be free among the project's other sheets,
- *  removed ones included, or two sheets would merge into one set entry. Changing only the capitals is allowed. */
 export function cleanSheetRename(b: Record<string, unknown>, names: readonly string[]): Refusal<{ from: string; to: string }> {
   const from = cleanSheetName(b.name);
   if (!from.ok) return from;
@@ -92,7 +83,6 @@ export const LINKS_MAX = 50;
 
 export interface LinkSetInput { submittedOn: string; personIds: number[]; nextPersonId: number | null; note: string | null; links: Array<{ name: string; url: string }> }
 
-/** A 3D version given as several named links (migration 0155): each needs its own name and a full http(s) address. */
 export function cleanLinkSet(b: Record<string, unknown>, today: string): Refusal<LinkSetInput> {
   const submittedOn = b.submittedOn == null || b.submittedOn === "" ? today : String(b.submittedOn);
   if (!DATE.test(submittedOn)) return no("date_invalid", "Give the date as YYYY-MM-DD.");
@@ -121,11 +111,9 @@ export function cleanLinkSet(b: Record<string, unknown>, today: string): Refusal
   return { ok: true, value: { submittedOn, personIds: [...new Set(people as number[])].slice(0, 50), nextPersonId, note, links } };
 }
 
-/** What a 3D version holding links is called in lists. */
 export function linkVersionName(isFirst: boolean, count: number): string {
   const n = `${count} link${count === 1 ? "" : "s"}`;
   return isFirst ? `3D set, ${n}` : `${n} updated`;
 }
 
-/** The sheet kind an action works on: 2D sheets unless 3D links are named. */
 export const sheetKindOf = (x: unknown): "2d" | "3d" => (x === "3d" ? "3d" : "2d");

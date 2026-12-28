@@ -1,16 +1,3 @@
-/* Procurement details (owner, 14-16 Oct 2026). Per product category, and per sub-category under it:
-   - the planned PO date and delivery date (the plan; GET/PUT /api/renovation/:id/procurement). A sub-category
-     follows its category unless it has its own dates or no dates; a following one shows the category's dates greyed.
-   - where its goods stand: of the project's item lines, how many are Ordered -> Received -> Delivered, with the
-     purchase orders, goods receipts and delivery orders behind them (GET /api/renovation/:id/procurement-status).
-     A sub-category is Ready when everything ordered in it has been received and delivered; a category when every
-     sub-category with items is. LATE when the planned delivery date has passed and it is not Ready.
-   The categories and sub-categories come from the project's sales orders (owner, 16 Oct 2026: "nobody needs Plan
-   another sub-category"): only those its SO lines (or its own POs) have are listed, plus any that already carry
-   planned dates, so a date typed earlier is never hidden. With no sales order the card asks for one instead of
-   listing empty rows. No item, PO or SO rows (owner, 15 Oct 2026).
-   Later these dates will raise purchase orders automatically; nothing does yet. */
-
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, PackageCheck } from "lucide-react";
 import { useQuery } from "../../../hooks/useQuery";
@@ -25,8 +12,6 @@ import { DocLinks, StagePills } from "./ProcurementStatus";
 
 const ROW = "grid grid-cols-2 items-center gap-1 sm:grid-cols-[minmax(0,1fr)_8.5rem_8.5rem]";
 
-/** The categories the card lists: those with item lines on the project's sales orders or POs, plus those that already
-    carry planned dates. */
 export function shownGroups(groups: readonly ProcGroup[], lines: readonly StatusLine[]): ProcGroup[] {
   return groups.filter((g) => lines.some((l) => l.categoryGroup === g.code) || !!g.poDate || !!g.deliveryDate || g.subs.some((s) => s.mode !== "follow"));
 }
@@ -35,13 +20,11 @@ export function ProcurementPanel({ projectId, canWrite, onError }: { projectId: 
   const q = useQuery(["renovation", "procurement", projectId], () => simpleApi.procurement(projectId), [projectId]);
   const st = useQuery(["renovation", "procurement-status", projectId], () => simpleApi.procurementStatus(projectId), [projectId]);
   const [groups, setGroups] = useState<ProcGroup[] | null>(null);
-  /* Categories the user opened or closed against their default (open when it has items or sub-categories). */
   const [flipped, setFlipped] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (q.data) setGroups(q.data.groups); }, [q.data]);
   const lines: StatusLine[] = st.data?.ready ? st.data.lines : [];
   const today = todayKl();
-  /* No sales order: nothing to plan from. An engine older than 16 Oct 2026 sends no count; then the rows show. */
   const noSo = st.data?.soCount === 0;
   const loading = (!groups && !q.error) || (st.loading && !st.data && !st.error);
   const list = groups && !noSo ? shownGroups(groups, lines) : [];
@@ -129,8 +112,6 @@ export function ProcurementPanel({ projectId, canWrite, onError }: { projectId: 
   );
 }
 
-/* Owner, 15 Oct 2026: a sub-category that follows its category shows the category's dates greyed and says nothing
-   else; typing a date gives it its own ("own dates"); "use the category's" puts it back. */
 function SubRow({ s, stage, today, canWrite, busy, onSave }: {
   s: ProcSub; stage: Stage; today: string; canWrite: boolean; busy: boolean;
   onSave: (b: { mode: ProcMode; poDate?: string | null; deliveryDate?: string | null }) => void;

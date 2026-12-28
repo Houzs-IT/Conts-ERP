@@ -1,26 +1,3 @@
-// MobileRelationshipMap — the PHONE surface of the living Relationship Map
-// (desktop: vendor DocumentFlowModal + scm-v2 DocumentRelationshipMapModal,
-// PR #1676). One product, two presentations: instead of the desktop's SVG
-// stage-column canvas, the phone renders the SAME graph as a stacked chain
-// list — sales chain and procurement chain as stage-ordered card groups with
-// solid connectors, and the SO ▸ PO hop as explicit pairing rows carrying the
-// three identities (solid = executed chain, muted "Bought for" = provenance,
-// dashed + "~" = floating live MRP pairing).
-//
-// ZERO added backend load (owner constraint "它可能会 API 爆炸", same rule the
-// desktop feature shipped under): it reads the SAME useDocumentFlow query the
-// desktop modal reads (staleTime 30s) and, for purchase anchors, the SAME
-// usePoSoCoverage query key the mobile document detail ALREADY fetched for its
-// Assigned-SO chips — so the coverage read is a react-query cache hit, the
-// floating overlay is assembled client-side by the pinned buildFloatingOverlay,
-// and no polling, no new endpoint, no extra call class exists. An SO anchor
-// deliberately fetches NO coverage: coverage is purchase-doc-keyed, and an
-// SO-keyed read would be new backend load (same deliberate gap as the desktop
-// SO map — the SO detail already shows the same engine's answer per line).
-//
-// Chip dress mirrors ./source-chips.tsx (solidChip / mutedChip / floatingChip)
-// — keep the two in lockstep.
-
 import { useMemo } from "react";
 import {
   useDocumentFlow,
@@ -40,9 +17,6 @@ import {
 } from "./relationship-map-model";
 import "./mobile.css";
 
-/* Raw db statuses read as 白話文 — same routing as the desktop modal's
-   flowStatusLabel (statusLabel for the 8 canonical types, humanised fallback
-   for payment/consignment). */
 const STATUS_DOC_TYPE: Partial<Record<FlowNodeType, StatusDocType>> = {
   so: "so", do: "do", si: "si", po: "po", grn: "grn", pi: "pi", dr: "dr", pr: "pr",
 };
@@ -51,7 +25,6 @@ const cardStatus = (c: MobileMapCard): string => {
   return docType ? statusLabel(docType, c.status) : humaniseStatusKey(c.status);
 };
 
-/* Chip dress — lockstep with ./source-chips.tsx. */
 const chipBase: React.CSSProperties = {
   fontFamily: "monospace", fontSize: 11, fontWeight: 700, color: "#0c3f39",
   background: "#eef3f1", border: "1px solid #d7e2de", borderRadius: 5, padding: "1px 6px",
@@ -68,9 +41,6 @@ const eyebrowStyle: React.CSSProperties = {
   color: "#a16a2e", margin: "2px 2px 8px",
 };
 
-/* One document card. Tappable only when a mobile screen exists AND the shell
-   says this position may open it (nav.can — the same fail-closed gate the menu
-   rows use); everything else renders inert, matching "off, not hide". */
 function MapCard({ card, nav, onClose }: { card: MobileMapCard; nav?: FlowNav; onClose: () => void }) {
   const target = card.nav && nav && nav.can(card.nav) ? card.nav : null;
   const open = target ? () => { onClose(); nav!.open(target); } : undefined;
@@ -114,9 +84,6 @@ function MapCard({ card, nav, onClose }: { card: MobileMapCard; nav?: FlowNav; o
   );
 }
 
-/* The solid vertical connector between consecutive stages — every vertical hop
-   is an execution FK (anchored history); the only non-chain hop, SO ▸ PO, is
-   the pairing section instead. */
 function ChainConnector() {
   return (
     <div aria-hidden title={CHAIN_LEGEND} style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 24, marginLeft: 14 }}>
@@ -147,17 +114,12 @@ function ChainSection({ title, groups, nav, onClose }: {
 
 export function MobileRelationshipMap({ type, id, label, onClose, nav }: {
   type: FlowNodeType;
-  /** document-flow anchor id: the SO doc_no for `so`, the uuid for the rest. */
   id: string;
-  /** Header title — the anchor's document number. Falls back to the id. */
   label?: string;
   onClose: () => void;
-  /** Screen navigation, provided by MobileApp. Absent → every node is inert. */
   nav?: FlowNav;
 }) {
   const flowQ = useDocumentFlow(type, id);
-  /* Coverage ONLY for purchase anchors, on the SAME query key the document
-     detail already fetched — cache hit, zero added load (see file header). */
   const covType = type === "po" || type === "grn" || type === "pi" ? type : null;
   const covQ = usePoSoCoverage(covType, covType ? id : null);
   const model = useMemo(
@@ -219,8 +181,6 @@ export function MobileRelationshipMap({ type, id, label, onClose, nav }: {
                           <span style={{ color: "#b3b8ac", fontSize: 10 }}>{"▸"}</span>
                           <span style={floating ? floatingChip : mutedChip} title={title}>{p.poLabel}</span>
                         </div>
-                        {/* No hover on a phone — the identity wording the desktop
-                            carries as a tooltip renders as a visible caption. */}
                         <div style={{ fontSize: 10, color: "#9aa093", marginTop: 3, lineHeight: 1.4 }}>{title}</div>
                       </div>
                     );
@@ -235,8 +195,6 @@ export function MobileRelationshipMap({ type, id, label, onClose, nav }: {
               <div style={{ marginBottom: 16 }}>
                 <div style={eyebrowStyle}>VO and amendments</div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  {/* Display-only on the phone (the amendment job cards are
-                      desktop pages / their own list screens). */}
                   {amendments.map((a) => (
                     <span key={`soa-${a.id}`} style={mutedChip}>
                       {String(a.amendmentNo ?? "").trim() || `VO ${a.soDocNo}`}

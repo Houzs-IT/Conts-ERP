@@ -28,9 +28,7 @@
 // overpayment rule reads paid_sen alone.
 // ----------------------------------------------------------------------------
 
-/** Any shape carrying the server-stamped slice. */
 export type WithOrderDeposit = { so_deposit_applied_sen?: number | null };
-/** Any shape carrying the server-stamped credit notes knocked off it. */
 export type WithCreditNotes = { credit_notes_sen?: number | null };
 
 /**
@@ -56,7 +54,6 @@ export const siCreditNotesSen = (r: WithCreditNotes | null | undefined): number 
   return Number.isFinite(v) && v > 0 ? v : 0;
 };
 
-/** Everything settling this invoice: its own receipts, the order's deposit and the credit notes knocked off it. */
 export const siSettledSen = (paidSen: number, depositSen: number, creditSen: number): number =>
   (Number.isFinite(paidSen) ? paidSen : 0) + (Number.isFinite(depositSen) ? depositSen : 0) + (Number.isFinite(creditSen) ? creditSen : 0);
 

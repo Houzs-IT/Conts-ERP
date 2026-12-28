@@ -33,7 +33,6 @@ function isExpired(expiresAt: string | null): boolean {
   return t < Date.now();
 }
 
-// ── Get public case info for the survey screen ────────────────
 app.get("/:token", async (c) => {
   // This route had no limiter at all while /api/track — the sibling
   // public surface — has had one since day one. Same shape and per-IP
@@ -83,15 +82,12 @@ app.get("/:token", async (c) => {
   });
 });
 
-// ── Submit the survey ─────────────────────────────────────────
 app.post("/:token", async (c) => {
   // company-scope: capability token, not a session. The bearer resolves through assr_survey_tokens to ONE assr_id (:104-109) and every write below binds THAT id (:127, :140) or the token itself (:133) — never a route param. A stronger scope than a company predicate. Verified 2026-08-19.
   const limited = await checkRateLimit(c, "survey_submit", clientIp(c), 20, 900);
   if (limited) return limited;
 
   const token = c.req.param("token");
-  // A malformed body threw raw before reaching the rating check, which
-  // surfaced as a 500 on a public route rather than the 400 below.
   const body = await c.req
     .json<{ rating?: number; notes?: string }>()
     .catch(() => ({}) as { rating?: number; notes?: string });
@@ -99,7 +95,6 @@ app.post("/:token", async (c) => {
   if (!body.rating || body.rating < 1 || body.rating > 5) {
     return c.json({ error: "Rating must be 1–5" }, 400);
   }
-  // Cap free-text like every other portal write path.
   const notes = typeof body.notes === "string" ? body.notes.trim().slice(0, 2000) || null : null;
 
   const tok = await c.env.DB.prepare(
@@ -118,8 +113,6 @@ app.post("/:token", async (c) => {
   }
   if (tok.submitted_at) return c.json({ error: "Survey already submitted" }, 409);
 
-  // Write the rating back onto the case, mark the token as used, and
-  // log to the case timeline so Service Admins see the feedback.
   await c.env.DB.prepare(
     `UPDATE assr_cases
         SET satisfaction_rating = ?, satisfaction_notes = ?, updated_at = datetime('now')

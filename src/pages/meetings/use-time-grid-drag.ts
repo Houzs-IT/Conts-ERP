@@ -97,7 +97,6 @@ export function useTimeGridDrag({ days, meetings, columnRoomIds, now, canChange,
     const columnRoomId = columnRoomIds?.[dayIndex];
     const bookTappedHour = (): void => { const slot = quickBookSlot(dayIndex, slotMinuteAt(column, startY)); onCreate(slot.start, slot.end, columnRoomId); };
     if (event.pointerType === "touch") {
-      // On a phone a drag scrolls the page; a tap books an hour.
       listenUntilRelease(null, (upEvent) => { if (Math.abs(upEvent.clientY - startY) < TAP_SLOP_PX) bookTappedHour(); });
       return;
     }

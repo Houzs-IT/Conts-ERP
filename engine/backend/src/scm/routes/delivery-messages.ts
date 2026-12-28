@@ -1,24 +1,3 @@
-// ---------------------------------------------------------------------------
-// delivery-messages.ts — WhatsApp sends from the Delivery Planning board, via
-// Houzs Connect (chat.houzscentury.com).
-//
-// "Send Now" bundles a customer's selected orders into ONE message per CUSTOMER
-// PHONE and POSTs to Connect's /api/webhooks/erp (see services/connect.ts),
-// which fires the "New Delivery Follow-up" automation — Connect sends the
-// Meta-approved template with Confirm / Amend buttons, and the customer's tap
-// comes back to /api/chat-callback. Gated on CONNECT_WEBHOOK_URL +
-// CONNECT_WEBHOOK_KEY; until both are set /send answers 503 not_configured and
-// writes nothing — the UI ships before the credentials.
-//
-// Every real attempt (success or fail) is logged to scm.wa_message_log
-// (mig 0185), one row per doc with a shared batch_id per phone, so the board
-// shows a per-row "Message" status. (Replaced the retired Seampify gateway,
-// owner 2026-09-28.)
-//
-// Mounted at /api/scm/delivery-messages under scm.transportation.drivers —
-// the same area as the board itself.
-// ---------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { Env, Variables } from '../env';
@@ -34,21 +13,13 @@ import {
 
 export const deliveryMessages = new Hono<{ Bindings: Env; Variables: Variables }>();
 
-// Same client wiring every scm sub-router carries (see dp-orders.ts — a router
-// without it has no c.get('supabase') and 500s on the first query).
 deliveryMessages.use('*', supabaseAuth);
 
-/** Digits-only, then '+'-prefixed — the sheet-era fix: the first BulkSend
- *  failed until the phone carried the '+'. Returns null for an empty/blank
- *  phone so the caller can skip (and report) the row instead of sending into
- *  the void. */
 function normalizePhone(raw: unknown): string | null {
   const digits = String(raw ?? '').replace(/\D/g, '');
   return digits.length >= 8 ? `+${digits}` : null;
 }
 
-/** ISO YYYY-MM-DD → the template payload's DD/MM/YYYY (YH, 11 Nov 2026). Connect
- *  only shows it as text, in the WhatsApp template and the contact panel. */
 export function payloadDate(iso: string | null | undefined): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso ?? ''));
   return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
@@ -58,7 +29,6 @@ const sendSchema = z.object({
   docNos: z.array(z.string().min(1)).min(1).max(200),
 });
 
-/* ── POST /send — one Houzs Connect call per customer phone ────────────────── */
 deliveryMessages.post('/send', async (c) => {
   if (!isConnectConfigured(c.env)) {
     return c.json({
@@ -76,7 +46,6 @@ deliveryMessages.post('/send', async (c) => {
   const sb = c.get('supabase');
   const user = c.get('user') as { id?: string } | null;
 
-  // The message fields, straight off the SO header (the board's own source).
   const { data: rowsRaw, error: readErr } = await scopeToAllowedCompanies(
     sb.from('mfg_sales_orders')
       .select('doc_no, linked_ac_docno, debtor_name, phone, branding, customer_delivery_date, amended_delivery_date')
@@ -88,7 +57,6 @@ deliveryMessages.post('/send', async (c) => {
 
   const byDoc = new Map(rows.map((r) => [String(r.doc_no), r]));
   const skipped: Array<{ docNo: string; reason: string }> = [];
-  // Group by normalized phone — ONE message per customer phone.
   const byPhone = new Map<string, Array<Record<string, unknown>>>();
   for (const docNo of docNos) {
     const r = byDoc.get(docNo);
@@ -105,8 +73,6 @@ deliveryMessages.post('/send', async (c) => {
 
   for (const [phone, group] of byPhone) {
     const groupDocs = group.map((r) => String(r.doc_no));
-    // ref = the number the customer knows (the AutoCount doc if linked, else
-    // ours); effective (amended ?? original) date as dd/mm/yyyy, as the board.
     const orders: ConnectOrder[] = group.map((r) => ({
       ref: String(r.linked_ac_docno ?? r.doc_no ?? ''),
       branding: String(r.branding ?? ''),
@@ -116,9 +82,6 @@ deliveryMessages.post('/send', async (c) => {
 
     const result = await postConnectContact(c.env, contact);
 
-    // Log one row per doc, tied by batch_id. Best-effort: a log failure must
-    // not turn a delivered WhatsApp into a reported error — but it is COUNTED
-    // (console.warn), never silently dropped.
     const batchId = crypto.randomUUID();
     try {
       await sb.from('wa_message_log').insert(groupDocs.map((docNo) => ({
@@ -144,7 +107,6 @@ deliveryMessages.post('/send', async (c) => {
   return c.json({ sent, failed, skipped });
 });
 
-/* ── POST /statuses — latest send status per doc (board "Message" column) ──── */
 const statusesSchema = z.object({
   docNos: z.array(z.string().min(1)).min(1).max(1000),
 });
@@ -157,12 +119,6 @@ deliveryMessages.post('/statuses', async (c) => {
   const docNos = [...new Set(parsed.data.docNos)];
 
   const sb = c.get('supabase');
-  // source='delivery-planning' is load-bearing, not tidiness. wa_message_log
-  // also carries INBOUND rows now — routes/chatCallback.ts writes what the
-  // customer tapped with source='chat-callback' — and those are newer than the
-  // send they answer. Without this predicate the "first hit per doc" below
-  // would hand the board the customer's reply as if it were the send status,
-  // i.e. every answered message would report itself as freshly sent.
   const { data, error } = await sb.from('wa_message_log')
     .select('doc_no, success, http_code, created_at')
     .eq('source', 'delivery-planning')
@@ -171,7 +127,6 @@ deliveryMessages.post('/statuses', async (c) => {
     .limit(2000);
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
-  // First hit per doc = the latest (ordered DESC above).
   const statuses: Record<string, { success: boolean; http_code: number | null; created_at: string }> = {};
   for (const r of (data ?? []) as Array<{ doc_no: string; success: boolean; http_code: number | null; created_at: string }>) {
     if (!(r.doc_no in statuses)) {

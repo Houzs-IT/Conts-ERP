@@ -20,7 +20,6 @@ export interface ProductRow {
   cost_price_sen: number; base_price_sen: number | null; price1_sen: number | null; sell_price_sen: number | null;
 }
 
-/** The first problem with a create body, or null. Field name matches the form. */
 export function invalidProduct(b: { code?: unknown; name?: unknown; category?: unknown }): { field: string; message: string } | null {
   if (typeof b.code !== 'string' || !b.code.trim()) return { field: 'code', message: 'Enter a product code.' };
   if (typeof b.name !== 'string' || !b.name.trim()) return { field: 'name', message: 'Enter a name.' };
@@ -40,13 +39,11 @@ export function toProductPayload(r: ProductRow, canSeeCost: boolean) {
   };
 }
 
-/** A trimmed string, or null when empty. */
 export const strOrNull = (v: unknown): string | null => {
   const s = typeof v === 'string' ? v.trim() : '';
   return s || null;
 };
 
-/** A whole number (rounded), or null when not a finite number. */
 export const intOrNull = (v: unknown): number | null => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.round(n) : null;

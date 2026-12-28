@@ -1,11 +1,7 @@
-// Colour comes from the theme only. Pages use meaning-based utilities (text-success, bg-warning-bg, border-danger-line,
-// text-accent ...) or the named surface/ink tokens; never a raw hex, a Tailwind palette shade, or a status variable
-// pasted into an arbitrary class.
 import { runCheck, runIfMain, srcFiles, stripComments, lineHits } from './_lib.mjs';
 
 const PALETTE = 'red|green|blue|yellow|amber|emerald|orange|rose|slate|gray|grey|zinc|neutral|stone|sky|indigo|violet|purple|pink|lime|teal|cyan|fuchsia';
 const PATTERNS = [
-  // Short forms count when they hold a letter or repeat one digit (#fff, #333); "#2207" and "#105" are unit numbers.
   { re: /(?:^|[\s'"`(,:[{=])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|(?=[0-9]*[a-fA-F])[0-9a-fA-F]{3,4}|([0-9])\1\1\1?)(?![\w-])/, msg: m => `raw colour ${m[0].trim().replace(/^[^#]*/, '')}: use a theme token` },
   { re: new RegExp(`\\b(?:text|bg|border|ring|fill|stroke|from|to|via|outline|divide|decoration|accent|caret|shadow)-(?:${PALETTE})-\\d{2,3}\\b`), msg: m => `Tailwind palette colour ${m[0]}: use a meaning-based token` },
   { re: /\[var\(--color-(?:success|warning|critical|info|neutral)(?:-fg|-line|-bg|-solid)?\b/, msg: m => `status colour as an arbitrary value (${m[0]}...): use text-success / bg-success-bg / border-success-line (and danger, warning, info, neutral, accent)` },

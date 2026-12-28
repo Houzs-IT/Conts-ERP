@@ -1,6 +1,3 @@
-// Vendored VERBATIM from apps/backend/src/lib/so-status.ts — pure display
-// helper (no imports, no supabase). Drives the SO list + detail status pill.
-
 export type DeliveryState = 'none' | 'partial' | 'full';
 export type SoLifecycle = 'none' | 'delivered' | 'invoiced' | 'returned';
 

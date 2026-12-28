@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { writeSoPropertyColumns } from './customerProperty';
 import type { Db, DbStmt } from './load';
 
-/* Click sweep F3 (21 Nov 2026): on a renovation contract the property fields said saved but never changed, because
-   the write only matched STANDARD orders and the project then took the unchanged SO's values. */
 function fakeDb() {
   const writes: Array<{ sql: string; args: unknown[] }> = [];
   const db: Db = {

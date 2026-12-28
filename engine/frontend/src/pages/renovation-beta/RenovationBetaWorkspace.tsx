@@ -1,10 +1,3 @@
-/* Beta > Project workspace for one renovation project (owner, 23 Oct 2026). It copies the owner's mockup
-   ("Renovation Project Workspace", project page): the header, the stage stepper and the tabs. Bundle A fills
-   Overview, Drawings, Site & photos, Defects and Timeline; bundle B fills VO, PO and Client PO
-   (docs/superpowers/plans/2026-10-23-beta-project-workspace.md).
-   The project, the workspace and the design records are loaded here once and handed to the tabs; every write
-   shows a notice and reloads all three. */
-
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -40,12 +33,10 @@ import { BETA_TABS, tabFromParam, type BetaTabKey } from "./renovationBetaTabs";
 import { BetaLoading } from "./BetaLoading";
 import { VariantPickDialog } from "./renovationBetaVariantsList";
 
-/** A request the server answered with 404: the project is gone, or Beta is switched off. */
 function isNotFound(e: unknown): boolean {
   return typeof e === "object" && e !== null && "status" in e && (e as { status?: unknown }).status === 404;
 }
 
-/** The colours are set before anything else draws, so the loading line and an error already have them. */
 export function RenovationBetaWorkspace(): ReactElement {
   useBetaPreload();
   return (
@@ -63,8 +54,6 @@ function WorkspaceScreen(): ReactElement {
   const valid = Number.isInteger(id) && id > 0;
   const q = useQuery(["renovation-beta", "detail", id], () => simpleApi.detail(id), [id], { enabled: valid });
   const queryClient = useQueryClient();
-  // The same board answer Home and Calendar use, for this one project: people, dates and condition match them.
-  // When Home is already in the cache it seeds this (stamped with Home's own age, so it still refetches if stale).
   const bq = useQuery(boardKey(undefined, id), () => boardApi.board(undefined, id).catch((e: unknown) => { if (isNotFound(e)) forgetLastProject(); throw e; }), [id], {
     enabled: valid,
     initialData: () => projectBoardFromHome(queryClient, id)?.data,
@@ -85,8 +74,6 @@ function WorkspaceScreen(): ReactElement {
     if (loaded) rememberLastProject(id);
   }, [loaded, id]);
 
-  // On a phone the tabs scroll sideways: bring the open one into view (Client PO, Defects and Timeline sat off the edge),
-  // moving only the tab row, never the page.
   const tabsRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const nav = tabsRef.current;
@@ -107,10 +94,6 @@ function WorkspaceScreen(): ReactElement {
   const today = mytDay(new Date().toISOString());
   const { project: p } = d;
   const current = BETA_TABS.find((t) => t.key === tab) ?? BETA_TABS[0];
-  // Home and Calendar read the same board, so every write refreshes all of Beta, not only this page.
-  /* One refresh of every Beta query (detail, board, workspace, records and the open tab's are all under
-     "renovation-beta"). Reloading them one by one as well sent each read twice in the same instant, and the burst filled
-     the database pool (3 Nov 2026: "The board could not be read"). */
   const reloadAll = (): void => { void invalidateBeta(queryClient); };
   const openTab = (key: BetaTabKey): void => setParams((prev) => { const next = new URLSearchParams(prev); next.set("tab", key); return next; }, { replace: true });
   const onDone = (text: string): void => { setNotice({ tone: "ok", text }); reloadAll(); };
@@ -122,19 +105,14 @@ function WorkspaceScreen(): ReactElement {
   const items = stepperItems({
     steps: d.flow.steps, currentKey: d.flow.current, currentIndex: d.flow.currentIndex, soDate: (d.signedSo ?? d.so)?.so_date ?? null, soStatus: (d.signedSo ?? d.so)?.status ?? null, handoverOn: p.handed_over_at ?? p.planned_handover_date, tasks: d.tasks, today, sla: d.stepSla ?? null,
     design: { done: designSteps.filter((s) => s.state === "done").length, total: designSteps.length },
-    /* Older servers (and fixtures) send no stage layers: then nothing is known and the steps alone decide. */
     designApproved: (d as { stageLayers?: { stages?: Array<{ key: string; complete: boolean }> } }).stageLayers?.stages?.find((s) => s.key === "design")?.complete ?? null,
   });
-  // The second layer (owner, 19 Nov 2026): Design from Design work, Renovation from the catalog categories when the
-  // server sends them; the other stages say when they complete.
   const layers: Record<string, StageLayer> = Object.fromEntries(d.flow.steps.map((st) => [st.key, {
     rule: STAGE_RULE[st.key] ?? "",
     steps: st.key === "design" ? designSteps : st.key === "renovation" ? renovationLayer(renovationCategoriesOf(d)) : null,
   }]));
   const skippableKeys = new Set([...(canSkipDesign(board.m, board.p, "3") ? ["w3d"] : []), ...(canSkipDesign(board.m, board.p, "2") ? ["w2d"] : [])]);
   const hold = d.hold ? (d.hold.flag === "in_defect" ? "In defect" : "On hold") : null;
-  // A project opened by mistake (chew, 10 Nov 2026). Once it has a contract it is never offered; the server refuses
-  // any project with a document on it anyway.
   const canDelete = can("projects.manage") && !d.so && !d.signedSo;
 
   return (
@@ -165,7 +143,6 @@ function WorkspaceScreen(): ReactElement {
           </button>
         ))}
       </nav>
-      {/* Phone: ten tabs don't fit, so a picker jumps straight to any section (.tab-pick in BetaWsUi.tsx swaps it in). */}
       <label className="tab-pick">
         <span className="sr">Project section</span>
         <select value={tab} onChange={(e) => { setNotice(null); openTab(tabFromParam(e.target.value)); }}>
@@ -175,7 +152,6 @@ function WorkspaceScreen(): ReactElement {
       </label>
 
       <div aria-live="polite">{notice && <WsNotice tone={notice.tone}>{notice.text}</WsNotice>}</div>
-      {/* A refresh that failed keeps what was already shown, and says so, rather than replacing the page with an error. */}
       {(q.error || bq.error) && !q.fetching && !bq.fetching && (
         <WsNotice tone="err">The latest changes could not be read just now; this page shows what it last read. {" "}
           <button type="button" onClick={reloadAll} style={{ border: 0, padding: 0, background: "transparent", font: "inherit", color: "inherit", textDecoration: "underline", cursor: "pointer" }}>Try again</button>

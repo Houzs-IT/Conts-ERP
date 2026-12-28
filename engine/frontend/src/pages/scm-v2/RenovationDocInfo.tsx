@@ -1,9 +1,3 @@
-/* Renovation mode (Conts, 14 Oct 2026, "batch 4"; mig 0116): the "Project" block and the Room (and, on a PO or
-   GR, Category, and Project when its lines are for several) column of a delivery order, sales invoice, purchase
-   order or goods receipt page. Everything here
-   is copied from the sales order when the document is made (the 0116 triggers) and read back from
-   GET <document>/:id/renovation-info. Outside renovation mode the read answers ready: false and nothing shows. */
-
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { authedFetch } from "../../vendor/scm/lib/authed-fetch";
@@ -20,10 +14,6 @@ const PREFIX: Record<RenoDocKind, string> = {
   gr: "/grns",
 };
 
-/** The document's renovation information; null until read, or when the install is not in renovation mode. A new `version`
-    reads it again (a PO's project was changed), showing what was read before until the answer comes. */
-/* A plain effect, not a query: these Houzs pages (and their tests) do not all sit under a QueryClientProvider, and a
-   failed read must only mean "nothing extra to show". */
 export function useRenoDocInfo(kind: RenoDocKind, id: string | null | undefined, version = 0): RenoDocInfo | null {
   const [read, setRead] = useState<{ doc: string; info: RenoDocInfo } | null>(null);
   const doc = id ? `${PREFIX[kind]}/${encodeURIComponent(id)}` : null;
@@ -66,8 +56,6 @@ function ProjectLinks({ data }: { data: RenoDocInfo }) {
   );
 }
 
-/** Project, building, unit and the sales orders (and, on a GR, purchase orders) this document came from. `project`
-    stands in for the project here, on a page that says more of it. */
 export function RenovationDocBlock({ data, kind, project: ownProject }: { data: RenoDocInfo; kind: RenoDocKind; project?: ReactNode }) {
   const i = data.info!;
   const project = renoProjectLabel(data);
@@ -107,8 +95,6 @@ export function RenovationDocBlock({ data, kind, project: ownProject }: { data: 
   );
 }
 
-/** Room (and Category) columns for the document's lines table, put in front of its own columns; and each line's project
-    when they are for several (chew, 16 Dec 2026: "per item line 可能多个project呢？"). */
 export function renoLineColumns<T extends { id: string }>(data: RenoDocInfo | null, withCategory: boolean): Column<T>[] {
   if (!data) return [];
   const lines = data.lines;

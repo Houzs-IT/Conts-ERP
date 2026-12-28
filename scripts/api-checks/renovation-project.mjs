@@ -1,17 +1,3 @@
-// Renovation project end to end through a local engine's HTTP API (phases 2 and 3 together):
-// create a project -> quotation -> accept -> convert to the contract SO -> stages auto-skip from the
-// SO's contents -> a skip without a reason is refused (400) -> raise the PO -> the hardware gate refuses
-// (409) before instalment 1 is received -> the billing prompt bills instalment 1 -> pay it, sign the shop
-// drawings, skip the permit with a reason -> the gate opens -> receive the trade on site (no stock booked,
-// the PO is received, the trade task completes) -> the proof of delivery is grouped by room.
-//
-// Runs against a local engine (wrangler dev on :8790 in engine/backend) with its CONTS_SSO_SECRET from
-// engine/backend/.dev.vars, like scm-engine-access.mjs. It WRITES: one project, quotation, contract SO,
-// supplier, PO, progress invoice, payment and site receipt, all named "TEST RN <run>", in whatever
-// database that local engine is pointed at (its Hyperdrive local connection string). Never point it at
-// production. Refuses any ENGINE that is not localhost.
-//
-// Run: node scripts/api-checks/renovation-project.mjs
 import { createHmac, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
@@ -29,7 +15,6 @@ const check = (name, ok, extra = '') => { if (!ok) fails++; console.log(`${ok ? 
 const show = (r) => `${r.status} ${JSON.stringify(r.json).slice(0, 300)}`;
 const stop = (why) => { console.log(`\nstopped: ${why}\n${fails} failed`); process.exit(1); };
 
-// Management, Full in every area (the role the owner uses).
 const body = b64url(JSON.stringify({ email: 'renovation-check@theconts.test', name: 'Renovation check', role: 'management', access: Object.fromEntries(AREAS.map((k) => [k, 'full'])), exp: Date.now() + 45_000 }));
 const sso = await fetch(`${ENGINE}/api/conts-sso`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ assertion: `${body}.${b64url(createHmac('sha256', secret).update(body).digest())}` }) });
 const token = (await sso.json().catch(() => ({}))).token;
@@ -49,10 +34,8 @@ async function call(method, path, payload, headers = {}) {
 const R = '/api/renovation';
 const S = '/api/scm/renovation';
 const project = async (id) => (await call('GET', `${R}/${id}`)).json;
-// A 1x1 PNG: the site photos and the supervisor's signature.
 const PNG = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
 
-/* ---------- project ---------- */
 const types = await call('GET', `${R}/types`);
 const type = types.json?.data?.find((t) => t.slug === 'full_renovation');
 if (!check('the Full renovation project type exists', !!type, show(types))) stop('no project type');
@@ -67,8 +50,6 @@ check('skipping a stage without a reason is refused (400)', r.status === 400 && 
 r = await call('POST', `${R}/${projectId}/stages/defect_check/skip`, { reason: 'ab' });
 check('a two-letter reason is refused too (400)', r.status === 400, show(r));
 
-/* ---------- quotation -> contract SO ---------- */
-// RENO_SUPPLIER_ID: use an existing supplier instead of creating one.
 let supplierId = process.env.RENO_SUPPLIER_ID ?? null;
 if (!supplierId) {
   r = await call('POST', '/api/scm/suppliers', { code: `TRN${run}`, name: `TEST RN Electrician ${run}` });
@@ -94,7 +75,6 @@ r = await call('POST', `${S}/quotations/${quoteId}/convert`, { version: r.json?.
 if (!check('the accepted quotation converts to the contract SO (RM 12,000)', r.status === 201 && r.json?.contractSen === 1_200_000, show(r))) stop('no SO');
 const soDocNo = r.json.docNo;
 
-/* ---------- stages follow the SO ---------- */
 p = await project(projectId);
 const st = Object.fromEntries((p.stages ?? []).map((s) => [s.key, s]));
 check('no furniture or appliance lines: those stages auto-skip', st.furniture?.state === 'skipped' && st.furniture?.skipSource === 'auto' && st.appliances?.state === 'skipped' && st.appliances?.skipSource === 'auto',
@@ -103,7 +83,6 @@ check('works and service lines keep Hardware and Soft furnishing open', st.hardw
 const wiringTask = (p.tasks ?? []).find((t) => t.trade_code === 'ELECTRICAL');
 check('converting the quotation created the ELECTRICAL trade task (phase 2 hook -> phase 3 sync)', !!wiringTask, JSON.stringify((p.tasks ?? []).map((t) => t.trade_code)));
 
-/* ---------- PO, then the hardware gate ---------- */
 r = await call('POST', `${S}/sales-orders/${soDocNo}/po-split`, {});
 check('SO -> PO: one PO for the subcontractor', r.status === 201 && r.json?.created?.length === 1 && r.json.created[0].supplierId === supplierId, show(r));
 r = await call('POST', `${R}/${projectId}/stages/hardware/start`);
@@ -120,7 +99,6 @@ const sigKey = await up('supervisor_signature');
 check('site photo and signature uploaded', !!afterKey && !!sigKey, `${afterKey} ${sigKey}`);
 const receipt = () => ({ projectId, lines: [{ poItemId: wiringLine.po_item_id, qty: 1 }], photos: [{ r2Key: afterKey, kind: 'after', location: 'Living', takenAt: new Date().toISOString() }], supervisorSignatureR2Key: sigKey });
 
-/* ---------- billing prompt -> instalment 1 paid -> gate opens ---------- */
 const prompt = (p.prompts ?? []).find((x) => x.seq === 1);
 check('the billing prompt offers instalment 1 once the SO is confirmed', prompt?.actionable === true && prompt.dueSen > 0, JSON.stringify(p.prompts));
 const billing = (await call('GET', `${S}/sales-orders/${soDocNo}/billing`)).json;
@@ -141,7 +119,6 @@ check('the gate opens', p.gate?.open === true, JSON.stringify(p.gate));
 check('payment condition shows instalment 1 received', p.payment?.receivedCount === 1, JSON.stringify(p.payment));
 check('hardware works are already in progress (started before the gate opened)', p.stages?.find?.((s) => s.key === 'hardware')?.state === 'in_progress', JSON.stringify(p.stages?.find?.((s) => s.key === 'hardware')));
 
-/* ---------- site receipt: no stock, PO received, task done, POD by room ---------- */
 r = await call('POST', '/api/scm/site-receipts', receipt(), { 'Idempotency-Key': randomUUID() });
 const grn = r.json?.created?.[0];
 if (!check('the trade is received on site as the PO\'s goods receipt, posted', r.status === 201 && grn?.posted === true, show(r))) stop('no site receipt');

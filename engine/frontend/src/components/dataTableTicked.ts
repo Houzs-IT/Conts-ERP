@@ -1,6 +1,3 @@
-/* The rows a table-wide action works on (owner 2026-09-27): the ticked rows
-   while any are ticked, otherwise every row left after search and filters.
-   The footer total, Export and Ctrl+C all read it, so they never disagree. */
 export function tickedOrAll<T>(
   rows: readonly T[],
   selectedIds: ReadonlySet<string> | undefined,

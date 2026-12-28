@@ -1,6 +1,3 @@
-// node --test src/lib/mcpFileParts.test.mjs. The AI Connector's files come back IN the reply (functions/_lib/mcpFileParts.ts):
-// an image item or a resource blob, 10 MB parts (a PDF by pages, anything else by bytes), refused over 100 MB, safe
-// names with no percent-encoding; and export_excel / get_pdf return the file itself, read as the person.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';

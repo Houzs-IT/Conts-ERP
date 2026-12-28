@@ -1,14 +1,3 @@
-// ----------------------------------------------------------------------------
-// Modal — the pop-out a document opens in (owner 2026-09-06: 我点开时他是跑上
-// 去,我希望是 pop out 出来). The AP invoice's detail used to be a card pushed
-// in ABOVE the list, which jumped the page to the top and buried the list;
-// now the row opens over the page, the list stays where it was, Esc or the
-// backdrop closes. One shell for the finance documents that open in place —
-// the system dialogs (ConfirmDialog, ChoiceDialog) keep their own, narrower
-// frames and sit ABOVE this (z 3001 vs 1000) so a confirm raised from inside
-// a modal is never hidden behind it.
-// ----------------------------------------------------------------------------
-
 import { useEscapeLayer } from '../../../lib/escapeStack';
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
 import { X } from 'lucide-react';
@@ -28,8 +17,6 @@ const header: CSSProperties = {
   padding: 'var(--space-3) var(--space-4)', borderBottom: '1px solid var(--line, rgba(34,31,32,0.2))', background: 'var(--c-paper, #fff)',
 };
 const titleStyle: CSSProperties = { fontFamily: 'var(--font-title)', fontWeight: 700, fontSize: 'var(--fs-15, 15px)', color: 'var(--c-ink)', margin: 0 };
-/* The body scrolls inside the panel: it may shrink below its content (minHeight 0), or a long bill pushes its Files card
-   out of the panel's clipped bottom (chew, 4 Dec 2026); its content stacks in an inner column that never shrinks. */
 const body: CSSProperties = { padding: 'var(--space-4)', overflowY: 'auto', flex: '1 1 auto', minHeight: 0 };
 const stack: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' };
 const closeBtn: CSSProperties = { border: 'none', background: 'none', cursor: 'pointer', color: 'var(--fg-muted)', padding: 4, display: 'inline-flex' };
@@ -37,9 +24,7 @@ const closeBtn: CSSProperties = { border: 'none', background: 'none', cursor: 'p
 export const Modal = ({ title, onClose, width = 'min(1100px, 100%)', actions, children, ariaLabel }: {
   title: ReactNode;
   onClose: () => void;
-  /** CSS width of the panel; the default suits a document with a lines table. */
   width?: string;
-  /** Buttons for the header's right side, before the close cross. */
   actions?: ReactNode;
   children: ReactNode;
   ariaLabel?: string;

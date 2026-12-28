@@ -3,7 +3,6 @@ import { type Env, one, json, fail, audit } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
 import { notify } from '../../../_lib/notify';
 
-/** POST /api/owners/:id/notify { unitLabel, reason, datesBlocked, revenueAtRisk, expectedReturn } — tells an owner their unit is off sale. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

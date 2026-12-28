@@ -1,7 +1,3 @@
-/** The cleaning price table by number of beds (chew, 10 Nov 2026): one table, a row per number of beds, and for Basic
- *  clean and Deep clean what the owner is charged, what a guest is charged and the cleaner's pay. Saved from one date
- *  for both clean types at once (POST /api/housekeeping/clean-prices). Amounts in sen; null = not set. */
-
 export interface CleanFigures { owner: number | null; guest: number | null; cost: number | null }
 export interface CleanTableRow { layout: string; basic: CleanFigures; deep: CleanFigures }
 type ItemRow = { layout: string; ownerPrice: number | null; internalCost: number | null; guestPrice: number | null };
@@ -11,7 +7,6 @@ const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2
 const isAmount = (v: unknown) => v === null || (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000_000);
 const bad = (message: string, field: string) => ({ error: { message, field } });
 
-/** Checks a whole table sent to be saved. `keys` are the table's rows (bedCountRows().keys). */
 export function checkCleanTable(body: unknown, keys: readonly string[]): CleanTableSet | { error: { message: string; field: string } } {
   const b = body as { effectiveFrom?: unknown; note?: unknown; rows?: unknown } | null;
   if (!b || typeof b !== 'object') return bad('Send the price table.', 'rows');

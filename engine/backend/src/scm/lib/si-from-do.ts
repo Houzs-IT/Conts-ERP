@@ -1,26 +1,3 @@
-// ----------------------------------------------------------------------------
-// si-from-do — the Sales Invoice raised FROM DELIVERY ORDER LINES, as a core
-// with no request context, plus the invoice helpers that core needs.
-//
-// WHY IT IS ITS OWN MODULE (docs/bugs/0830). Two callers raise an invoice off
-// delivered lines and only one of them is an HTTP request: POST
-// /sales-invoices/from-dos (the picker), and the delivery reconciler
-// (lib/so-delivery-sync), which invoices a fully delivered order by itself
-// when the company's deposit-invoice flow is on and has no request to hand.
-// Everything that must be true of a from-DO invoice — the migrated refusal,
-// the remaining check, one customer per invoice, the race guard, the totals,
-// the audit row, the AutoCount enqueue, the revenue posting, the customer
-// credit, the paid roll — therefore lives below the route layer, or it holds
-// for whichever caller somebody remembered.
-//
-// Lifted out of routes/sales-invoices.ts unchanged apart from the context
-// (company id + doc prefix + actor in, an HTTP-shaped outcome out). That
-// file is over its size ceiling and may only shrink; this is the split the
-// ratchet asks for, not a redesign. recomputeTotals, buildItemRow,
-// recordSiCreate and migratedRefusalForDeliveries moved with it because the
-// core needs them and a lib may not import a route.
-// ----------------------------------------------------------------------------
-
 import { lineDiscountShare } from '../shared/line-discount-share';
 import { unknownProductCodeRefusal } from './validate-item-codes';
 import { normalizePhone, buildVariantSummary, isServiceLine } from '../shared';
@@ -43,22 +20,12 @@ import { enqueueConvert } from './autocount-outbox';
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client; `sb` is `any` throughout the SI route this was lifted from */
 type Db = any;
 
-/** The next invoice number under a company's prefix: {prefix}SI-YYMM-NNN. */
 export const nextSiNumber = async (sb: Db, prefix: string): Promise<string> => {
   const d = new Date();
   const yymm = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
   return mintMonthlyDocNo(sb, 'sales_invoices', 'invoice_number', `${prefix}SI-${yymm}`);
 };
 
-/**
- * Record the CREATE of an invoice that has SURVIVED its handler.
- *
- * Reads the row back rather than taking the caller's payload: the stored shape
- * is what a reader is being told about (the doc number was minted server-side,
- * the totals only exist after recomputeTotals), and a header that a compensating
- * branch already deleted reads back as nothing — so this cannot write a CREATE
- * row for an invoice that was rolled back.
- */
 export async function recordSiCreate(
   sb: Db,
   actor: AuditActor | null | undefined,
@@ -82,7 +49,7 @@ export async function recordSiCreate(
     }
     row = (data ?? null) as Record<string, unknown> | null;
   } catch { /* best-effort */ }
-  if (!row) return; // rolled back (or unreadable): a CREATE row here would be a lie
+  if (!row) return;
   await recordEntityAudit(sb, {
     entityType: 'SALES_INVOICE',
     entityId: siId,
@@ -102,28 +69,12 @@ export async function recordSiCreate(
       fieldChange('dueDate', null, row.due_date ?? null),
       fieldChange('currency', null, row.currency ?? null),
       fieldChange('salespersonId', null, row.salesperson_id ?? null),
-      /* INTEGER SEN, straight off the column. */
       fieldChange('totalSen', null, row.total_sen ?? null),
       fieldChange('lineCount', null, lineCount),
     ]),
   });
 }
 
-/* Re-derive the SI header's per-category revenue/cost totals + grand total from
-   its line items. Mirrors the DO recomputeTotals plain per-category rollup. Also
-   keeps subtotal_sen / total_sen in sync (they back the GL posting + the
-   legacy payments path). Called after every item mutation.
-
-   Fails CLOSED and never throws (2026-07-17) — same contract as the SO's
-   recomputeTotals (mfg-sales-orders.ts), which carries the full rationale. Two
-   separate decisions: (1) every read below aborts the whole recompute on error,
-   because a header written from a read we cannot vouch for is a lie that looks
-   like a fact, while a stale header is merely old and self-heals on the next
-   successful edit; (2) it aborts by LOGGING, not throwing, because this roll-up
-   only ever runs AFTER its triggering line write has already committed — a throw
-   cannot undo that write, it can only turn it into a 500 the client retries,
-   which on the create/add-line paths is a DUPLICATE LINE. See BUG-HISTORY
-   2026-07-17 (fix/zeroing-twins). */
 export async function recomputeTotals(sb: Db, salesInvoiceId: string): Promise<void> {
   const { data: items, error: itemsErr } = await sb.from('sales_invoice_items')
     .select('item_code, item_group, line_total_sen, line_cost_sen')
@@ -196,16 +147,12 @@ export async function recomputeTotals(sb: Db, salesInvoiceId: string): Promise<v
     total_sen: grand,
     updated_at: new Date().toISOString(),
   }).eq('id', salesInvoiceId);
-  /* The write's own result was discarded until 2026-07-17, so a rejected UPDATE
-     left the header STALE with nothing logged and every caller reporting
-     success. Logged, not thrown: see the contract note on this function. */
   if (updErr) {
     /* eslint-disable-next-line no-console */
     console.error('[si-recompute] header update failed — totals left STALE:', salesInvoiceId, updErr.message);
   }
 }
 
-/* Build one sales_invoice_items insert row from a client line payload. */
 export function buildItemRow(salesInvoiceId: string, it: Record<string, unknown>, lineNo?: number | null) {
   const qty = Number(it.qty ?? 1);
   const unitPrice = Number(it.unitPriceSen ?? 0);
@@ -242,8 +189,6 @@ export function buildItemRow(salesInvoiceId: string, it: Record<string, unknown>
     line_margin_sen: lineTotal - lineCost,
     variants,
     line_delivery_date: (it.lineDeliveryDate as string | null) ?? null,
-    /* Migration 0058 — carry the dedicated variant-breakdown columns onto the SI
-       line (sales_invoice_items has all 8). Source is the convert payload `it`. */
     gap_inches: (it.gapInches as number | null) ?? null,
     divan_height_inches: (it.divanHeightInches as number | null) ?? null,
     divan_price_sen: Number(it.divanPriceSen ?? 0),
@@ -304,30 +249,19 @@ export async function migratedRefusalForDeliveries(
   };
 }
 
-/* ── The core ────────────────────────────────────────────────────────────── */
-
 export type SiFromDoInput = {
-  /** The company the invoice belongs to; null keeps the reads open (legacy, no active company). */
   companyId: number | null;
-  /** The document prefix the number is minted under (companyDocPrefix / docPrefixForCode). */
   docPrefix: string;
   picks: Array<{ doItemId: string; qty: number }>;
   asDraft: boolean;
-  /** created_by on the header — the Supabase user id the route carries, or null for automation. */
   createdBy: string | null;
-  /** The REAL Houzs user for the audit row and the AutoCount enqueue; null for automation. */
   actor: AuditActor | null | undefined;
-  /** The audit row's note; defaults to "Converted from Delivery Order(s) …". */
   auditNote?: string;
-  /** The invoice's date (YYYY-MM-DD). Defaults to today (MYT) — the picker's
-      rule; a delivery invoiced after the fact passes its delivery day so the
-      revenue lands in the month the goods left (docs/bugs/0832). */
   invoiceDate?: string | null;
 };
 
 export type SiFromDoStatus = 201 | 400 | 404 | 409 | 500 | 503;
 export type SiFromDoRevenue = { posted: boolean; jeNo?: string; status: string; reason?: string };
-/** The AutoCount enqueue's own problem sentences, passed through untouched. */
 type AcProblems = NonNullable<Awaited<ReturnType<typeof enqueueConvert>>>['problems'];
 export type SiFromDoOutcome =
   | { ok: true; status: 201; body: { id: string; invoiceNumber: string; revenue: SiFromDoRevenue; creditApplied: number; acNotSent?: AcProblems } }
@@ -335,7 +269,6 @@ export type SiFromDoOutcome =
 
 const refuse = (status: Exclude<SiFromDoStatus, 201>, body: Record<string, unknown>): SiFromDoOutcome => ({ ok: false, status, body });
 
-/** The renovation contract these deliveries belong to, if any. 42703: so_kind not there yet (before migration 0069). */
 async function renovationDocOf(sb: Db, doIds: string[]): Promise<{ ok: true; docNo: string | null } | { ok: false; reason: string }> {
   const { data: dos, error } = await sb.from('delivery_orders').select('so_doc_no').in('id', doIds);
   if (error) return { ok: false, reason: error.message };
@@ -346,11 +279,6 @@ async function renovationDocOf(sb: Db, doIds: string[]): Promise<{ ok: true; doc
   return { ok: true, docNo: ((sos ?? []) as Array<{ doc_no: string; so_kind?: string | null }>).find((s) => s.so_kind === 'RENOVATION')?.doc_no ?? null };
 }
 
-/**
- * Raise ONE sales invoice off the picked delivery-order lines (all of one
- * customer), SENT and posted unless `asDraft`. The outcome is HTTP-shaped so
- * the route returns it as-is and the reconciler reads the same refusals.
- */
 export async function createSalesInvoiceFromDoLines(sb: Db, input: SiFromDoInput): Promise<SiFromDoOutcome> {
   const { companyId, asDraft: isDraft } = input;
   const pickQtyById = new Map<string, number>();
@@ -403,8 +331,6 @@ export async function createSalesInvoiceFromDoLines(sb: Db, input: SiFromDoInput
     if (mig.refusal) return refuse(409, mig.refusal);
   }
   const remainingResult = await doLineRemaining(sb, doIds, 'invoiceable');
-  /* Pre-write refusal — every qty below is capped by `line.remaining`, and an
-     empty map surfaced as a 404 blaming the pick for a database error. */
   if (!remainingResult.ok) return refuse(503, remainingUnavailableResponse(remainingResult.reason));
   const remainingMap = remainingResult.lines;
   const customers = new Set<string>();
@@ -447,7 +373,6 @@ export async function createSalesInvoiceFromDoLines(sb: Db, input: SiFromDoInput
     .map((id) => remainingMap.get(id)!)
     .sort((a, b) => a.doNumber.localeCompare(b.doNumber) || (a.lineSeq - b.lineSeq) || a.doItemId.localeCompare(b.doItemId));
   const firstDoId = sortedPicks[0]!.deliveryOrderId;
-  // Conts C6: a copied line's code must still be in Products.
   const unknownCodes = await unknownProductCodeRefusal(sb, sortedPicks.map((l) => ({ code: l.itemCode })), companyId);
   if (unknownCodes) return refuse(409, unknownCodes);
   const distinctDoNumbers = [...new Set(sortedPicks.map((l) => l.doNumber))].sort();
@@ -457,7 +382,6 @@ export async function createSalesInvoiceFromDoLines(sb: Db, input: SiFromDoInput
     'salesperson_id, agent, email, customer_type, building_type, branding, venue, venue_id, ref, ' +
     'customer_so_no, po_doc_no, sales_location, customer_state, customer_country, note, address1, address2, city, state, postcode, phone, currency, ' +
     'emergency_contact_name, emergency_contact_phone, emergency_contact_relationship';
-  // HEADER half of the same source document — same predicate as the lines.
   const { data: doHeaderRow, error: hLoadErr } = await scopeToCompanyIdOrOpen(sb
     .from('delivery_orders')
     .select(DO_HEADER)
@@ -475,7 +399,7 @@ export async function createSalesInvoiceFromDoLines(sb: Db, input: SiFromDoInput
   const { data: header, error: hErr } = await insertWithDocNoRetry<{ id: string; invoice_number: string }>(
     () => nextSiNumber(sb, input.docPrefix),
     (invoiceNumber) => sb.from('sales_invoices').insert({
-    ...(companyId != null ? { company_id: companyId } : {}), // multi-company: stamp the caller's company
+    ...(companyId != null ? { company_id: companyId } : {}),
     invoice_number: invoiceNumber,
     so_doc_no: (head.so_doc_no as string | null) ?? null,
     delivery_order_id: firstDoId,
@@ -545,7 +469,6 @@ export async function createSalesInvoiceFromDoLines(sb: Db, input: SiFromDoInput
   const { error: iErr } = await sb.from('sales_invoice_items').insert(stamped);
   if (iErr) {
     await sb.from('sales_invoices').delete().eq('id', h.id);
-    // HC-0004: the DB cap (migration 0273) refused a line past its DO line.
     if (isDoLineOverInvoiced(iErr)) return refuse(409, { error: 'race_conflict', message: 'Another operator just invoiced overlapping qty from this Delivery Order. Refresh and try again.', reason: iErr.message });
     return refuse(500, { error: 'items_insert_failed', reason: iErr.message });
   }
@@ -559,7 +482,6 @@ export async function createSalesInvoiceFromDoLines(sb: Db, input: SiFromDoInput
       .filter((x): x is string => !!x);
     if (pickedDoItemIds.length > 0) {
       const recheck = await doRemainingByItemId(sb, pickedDoItemIds, 'invoiceable');
-      // Recheck unreadable -> roll back, under the honest reason (as POST / above).
       if (!recheck.ok) {
         await sb.from('sales_invoice_items').delete().eq('sales_invoice_id', h.id);
         await sb.from('sales_invoices').delete().eq('id', h.id);
@@ -578,15 +500,10 @@ export async function createSalesInvoiceFromDoLines(sb: Db, input: SiFromDoInput
     }
   }
   await recomputeTotals(sb, h.id);
-  /* Past the items-insert rollback — the invoice is permanent from here. */
   await recordSiCreate(
     sb, input.actor, companyId, h.id, rows.length,
     input.auditNote ?? `Converted from ${distinctDoNumbers.length > 1 ? 'Delivery Orders' : 'Delivery Order'} ${distinctDoNumbers.join(', ')}`,
   );
-  /* ERP -> AutoCount DO->Invoice, MERGED OR NOT. An invoice covering several
-     delivery orders names them all; AcSyncService takes FromDocNos. What this
-     used to skip on was the primitive's single-source key array, which the
-     service now works around by grouping per source document. */
   const ac = doIds.length ? await enqueueConvert(sb, {
       companyId,
       op: 'do_to_iv',
@@ -621,8 +538,6 @@ export async function createSalesInvoiceFromDoLines(sb: Db, input: SiFromDoInput
   let creditApplied = 0;
   try {
     const { data: latest, error: latestErr } = await sb.from('sales_invoices').select('total_sen, paid_sen, debtor_code, debtor_name').eq('id', h.id).maybeSingle();
-    /* A failed read is not "no debtor": the credit is simply not applied on
-       this pass (the next roll can), and the reason is written down. */
     if (latestErr) throw new Error(`invoice read: ${latestErr.message}`);
     const l = latest as { total_sen: number | null; paid_sen: number | null; debtor_code: string | null; debtor_name: string | null } | null;
     if (l?.debtor_code) {
@@ -641,10 +556,6 @@ export async function createSalesInvoiceFromDoLines(sb: Db, input: SiFromDoInput
     // eslint-disable-next-line no-console
     console.error(`[customer-credit] apply-on-from-dos failed for ${h.invoice_number}:`, e);
   }
-  /* The paid roll ALWAYS, not only when credit landed (docs/bugs/0830): the
-     status ladder counts the ORDER's deposits (si-order-deposit), so an
-     invoice raised off a deposit-paid order reads PARTIALLY_PAID / PAID from
-     birth instead of chasing the customer until the next payment rolls it. */
   await recomputeSiPaid(sb, h.id);
   return { ok: true, status: 201, body: { id: h.id, invoiceNumber: h.invoice_number, revenue, creditApplied, ...acNotSent } };
 }

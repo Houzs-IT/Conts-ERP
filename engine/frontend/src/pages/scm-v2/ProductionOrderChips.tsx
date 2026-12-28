@@ -8,7 +8,6 @@ import { authedFetch } from "../../vendor/scm/lib/authed-fetch";
 
 type Linked = { id: string; po_number: string; status: string };
 
-/** The linked orders. `data` stays undefined until the read answers. */
 export function useProductionOrderLinks({ poId, soDocNo }: { poId?: string; soDocNo?: string }) {
   const qs = poId ? `poId=${encodeURIComponent(poId)}` : `soDocNo=${encodeURIComponent(soDocNo ?? "")}`;
   return useQuery({

@@ -1,47 +1,3 @@
-// ============================================================================
-// ⚠️  EXTERNAL CLIENT — no screen in THIS repo calls this route. That is
-//     expected, not evidence it is dead.
-//
-//     The consumer is the 2990 POS (pos.2990shome.com, repo wenwei4046/2990s),
-//     which has built against this API since the 2026-07-21 cutover. Neither
-//     repo compiles against the other, so a repo-wide "find usages" here
-//     returns nothing while the route is serving live tablet traffic.
-//
-//     Deleted as dead code on 2026-08-18 (#2422); the POS 404'd in production.
-//     Restored 2026-08-19 (#2459). Before removing it again, grep the POS repo.
-//     POS call sites: apps/pos/src/lib/queries.ts:85,426; lib/pos-handover-so.ts:734,756
-// ============================================================================
-// ----------------------------------------------------------------------------
-// /pos-pools — catalog + configurator read seam for the 2990 POS repoint.
-//
-// The POS (apps/pos) reads its whole catalog + configurator pools from this
-// family. Before the cutover it hit 2990's API + direct Supabase; pointed at
-// Houzs (VITE_BACKEND_TARGET=houzs) it reads here. Nine reads, company-scoped
-// via X-Company-Id (POS = company 2):
-//   GET /pos-pools/mfg-catalog[?id | ?modelId | ?baseModel&category]  <- spine
-//   GET /pos-pools/product-size-variants?productId=
-//   GET /pos-pools/size-library
-//   GET /pos-pools/product-bundles?productId=
-//   GET /pos-pools/product-compartments?productId=
-//   GET /pos-pools/product-fabrics?productId=
-//   GET /pos-pools/bedframe-colours
-//   GET /pos-pools/product-bedframe-colours?productId=
-//   GET /pos-pools/bedframe-options
-//   GET|POST /pos-pools/sofa-combos, GET /sofa-combos/history, PUT|DELETE /sofa-combos/:id
-//     — 2990's own selling combos (scm.pos_sofa_combos, pos-sofa-combos.ts). POS
-//       call sites: apps/pos/src/lib/products/sofa-combos-queries.ts, lib/queries.ts
-//
-// mfg-catalog is the live path (mfg_products + product_models embed); the eight
-// pools back the legacy-retail configurator. Everything here is SELLING-only:
-// cost columns (base_price_sen / price1_sen / cost_price_sen, and
-// seat_height_prices[].priceSen) are never selected or emitted (#625). Units:
-// mfg-catalog is in sen; the eight pools are whole MYR (their price/surcharge
-// columns are int MYR, no cost column exists on any of them).
-//
-// Handlers are exported (like listMfgProductsHandler) so tests can drive them on
-// a bare Hono app with an injected fake supabase + companyId.
-// ----------------------------------------------------------------------------
-
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import { paginateAll } from '../lib/paginate-all';
@@ -74,8 +30,6 @@ export const MFG_CATALOG_COLS =
   'base_model, model_id, retail_product_id, status, pos_active, ' +
   'product_models(id, name, model_code, photo_url, active, allowed_options)';
 
-// seat_height_prices holds a per-height COST (priceSen) next to the selling
-// side (sellingPriceSen). Strip the cost per entry, keep {height,tier,sellingPriceSen}.
 function stripSeatHeightCost(rows: unknown): unknown {
   if (!Array.isArray(rows)) return rows;
   return rows.map((r) => {
@@ -88,13 +42,6 @@ function stripSeatHeightCost(rows: unknown): unknown {
   });
 }
 
-// ── GET /mfg-catalog ─────────────────────────────────────────────────────────
-// The catalog spine + configurator loader. Four mutually-exclusive variants
-// share ONE row shape; only the filter differs. Precedence id > modelId >
-// baseModel > spine. HARD RULE: the id/modelId/baseModel variants must NOT
-// filter on status/pos_active — a discontinued (status=INACTIVE) but pos_active
-// sibling has to survive so the size picker keeps every size (greyed
-// client-side). Only the paramless spine filters to pos_active=true (any status).
 export const mfgCatalogHandler = async (c: AppContext) => {
   const supabase = c.get('supabase');
   const id = c.req.query('id');
@@ -123,19 +70,11 @@ export const mfgCatalogHandler = async (c: AppContext) => {
     ...p,
     seat_height_prices: stripSeatHeightCost(p.seat_height_prices),
   }));
-  // Short PRIVATE cache like /mfg-products; Vary on X-Company-Id so a company
-  // switch does not serve the other company's cached catalogue.
   c.header('cache-control', 'private, max-age=60');
   c.header('vary', 'X-Company-Id');
   return c.json({ products });
 };
 posPools.get('/mfg-catalog', mfgCatalogHandler);
-
-// ── legacy-retail configurator pools ─────────────────────────────────────────
-// Each backs one 2990 direct-Supabase read; whole-MYR selling values, no cost
-// column exists on any of these tables. All company-scoped. productId-scoped
-// pools return [] when the param is absent (mfg-* ids short-circuit client-side
-// before ever calling; only legacy-UUID products reach these).
 
 export const productSizeVariantsHandler = async (c: AppContext) => {
   const supabase = c.get('supabase');
@@ -311,8 +250,6 @@ type ComboPricingRow = {
   created_by: string | null;
 };
 
-// charged = selling ?? cost per height — mirrors @2990s/shared comboChargedPrices
-// so the POS sees the identical number the server recompute charges.
 function comboChargedByHeight(
   selling: Record<string, number | null> | null,
   cost: Record<string, number | null> | null,
@@ -327,8 +264,6 @@ function comboChargedByHeight(
 
 export const sofaCombosPosHandler = async (c: AppContext) => {
   const supabase = c.get('supabase');
-  // 2990 prices from its own POS-owned table (owner ruling 2026-09-26); the
-  // sofa_combo_pricing read below is company 1's and unchanged.
   if (await posOwnsSellingCombos(supabase, c)) {
     const co = requireActiveCompanyId(c);
     if (!co.ok) return c.json(co.refusal, 409);
@@ -367,9 +302,9 @@ export const sofaCombosPosHandler = async (c: AppContext) => {
   const seen = new Set<string>();
   const rules: unknown[] = [];
   for (const r of (data ?? []) as unknown as ComboPricingRow[]) {
-    if (r.effective_from > today) continue; // future-dated not yet active
+    if (r.effective_from > today) continue;
     const key = JSON.stringify([r.base_model, comboSlotsKey(r.modules ?? []), r.tier, r.customer_id]);
-    if (seen.has(key)) continue; // first (latest-effective) per tuple wins
+    if (seen.has(key)) continue;
     seen.add(key);
     rules.push({
       id: r.id,
@@ -377,15 +312,15 @@ export const sofaCombosPosHandler = async (c: AppContext) => {
       modules: r.modules ?? [],
       tier: r.tier,
       customerId: r.customer_id,
-      supplierId: null, // withheld — never reveal which supplier to the POS
-      pricesByHeight: {}, // cost stripped; the charged value rides sellingPricesByHeight
+      supplierId: null,
+      pricesByHeight: {},
       sellingPricesByHeight: comboChargedByHeight(r.selling_prices_by_height, r.prices_by_height),
       pwpPricesByHeight: r.pwp_prices_by_height ?? {},
       defaultFreeGifts: r.default_free_gifts ?? [],
       label: r.label,
       effectiveFrom: r.effective_from,
       deletedAt: null,
-      notes: '', // internal notes withheld
+      notes: '',
       createdAt: r.created_at,
       updatedAt: r.updated_at,
       createdBy: r.created_by,

@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { payloadDate } from './delivery-messages';
 
-// Connect only shows delivery_date_N as text (WhatsApp template, contact panel),
-// so it follows the house rule: day first, slashes (YH, 11 Nov 2026).
 describe('payloadDate', () => {
   it('sends the delivery date day first', () => {
     expect(payloadDate('2026-04-03')).toBe('03/04/2026');

@@ -7,12 +7,6 @@ import type { useToast } from "../hooks/useToast";
 import { cn, relativeTime } from "../lib/utils";
 import { Avatar } from "./Avatar";
 
-// ── Types ────────────────────────────────────────────────────
-// Mirrors the ActivityRow shape that /api/projects/:id/activity
-// returns. Kept in this module so consumers (project detail aside,
-// floating chat widget) don't need to import a project-page-local
-// type.
-
 export interface ActivityRow {
   id: number;
   action: string;
@@ -28,20 +22,10 @@ export interface ActivityRow {
 
 interface ProjectChatProps {
   projectId: number;
-  /** Optional seed history. When omitted the component fetches the
-   *  full activity once on mount. The project detail page passes the
-   *  pre-loaded activity from its detail response so the chat renders
-   *  instantly with no extra round-trip; the floating widget skips it
-   *  and lets the component fetch its own. */
   activity?: ActivityRow[];
   canPost: boolean;
-  /** Called after a successful send so the parent can reload its own
-   *  data (e.g. detail panel rollups). Optional — no parent reload is
-   *  needed in the floating widget. */
   onPosted?: () => void;
   toast: ReturnType<typeof useToast>;
-  /** CSS height value applied to the outer container. Defaults to
-   *  "440px" to match the original project-detail aside dimensions. */
   height?: string;
 }
 
@@ -59,10 +43,6 @@ export function ProjectChat({
   const [sending, setSending] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // Live-merged message list. Starts from the parent-passed `activity`
-  // (or empty when the parent didn't seed) and accrues new rows from
-  // the 3s poller. Using a map keyed on activity.id so duplicates
-  // (server refetch + poll colliding) don't render twice.
   const [liveById, setLiveById] = useState<Map<number, ActivityRow>>(
     () => new Map((activity ?? []).map((a) => [a.id, a]))
   );
@@ -75,10 +55,6 @@ export function ProjectChat({
   const requestGenerationRef = useRef(0);
   const refreshRef = useRef<() => void>(() => {});
 
-  // Re-seed when the parent sends a fresh activity prop (e.g. after
-  // a stage change triggers a full detail reload). New IDs get added;
-  // existing ones replaced; nothing is dropped so locally-polled rows
-  // that haven't made it into parent yet aren't lost.
   useEffect(() => {
     if (projectIdRef.current !== projectId) {
       projectIdRef.current = projectId;
@@ -98,12 +74,9 @@ export function ProjectChat({
     setLoadFailed(false);
   }, [activity, projectId]);
 
-  // "N new ↓" chip state — count of messages that arrived while the
-  // user was scrolled away from the bottom.
   const [newCount, setNewCount] = useState(0);
   const wasAtBottomRef = useRef(true);
 
-  // Chat UIs read oldest-at-top; stable-sort by created_at then id.
   const messages = useMemo(() => {
     return Array.from(liveById.values()).sort((a, b) => {
       const t = (a.created_at ?? "").localeCompare(b.created_at ?? "");
@@ -111,9 +84,6 @@ export function ProjectChat({
     });
   }, [liveById]);
 
-  // POST /read when the chat mounts — marks this project as caught up
-  // so the notification bell clears its dot. Also ping the notifications
-  // context to refetch immediately.
   useEffect(() => {
     (async () => {
       try {
@@ -127,8 +97,6 @@ export function ProjectChat({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
-  // Fetch immediately, then poll every 3s while visible. An empty chat has no
-  // cursor, so it retries the full-history endpoint until one exists.
   useEffect(() => {
     let cancelled = false;
     let inFlight = false;
@@ -213,7 +181,6 @@ export function ProjectChat({
       await api.post(`/api/projects/${projectId}/notes`, { note });
       setDraft("");
       onPosted?.();
-      // Mark as read right away — our own send shouldn't light up our bell.
       api.post(`/api/projects/${projectId}/read`, {}).catch(() => {});
       refreshRef.current();
     } catch (e: any) {
@@ -230,9 +197,6 @@ export function ProjectChat({
     setNewCount(0);
   }
 
-  // Auto-scroll to bottom on new messages, but only if the user was
-  // already near the bottom. Keeps reading-history scroll position
-  // intact when bubbles arrive.
   const lastCount = useRef(messages.length);
   useEffect(() => {
     const el = scrollRef.current;
@@ -244,14 +208,11 @@ export function ProjectChat({
       el.scrollTop = el.scrollHeight;
       setNewCount(0);
     } else if (lastCount.current === 0) {
-      // First render — drop to the newest.
       el.scrollTop = el.scrollHeight;
     }
     lastCount.current = messages.length;
   }, [messages.length]);
 
-  // Track scroll position so the poller's "N new" counter knows whether
-  // the user is reading live or has scrolled up.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -356,8 +317,6 @@ export function ProjectChat({
   );
 }
 
-// ── Chat row components ─────────────────────────────────────
-
 function ChatSystemRow({ a }: { a: ActivityRow }) {
   return (
     <div className="my-3 flex justify-center">
@@ -376,10 +335,6 @@ function ChatSystemRow({ a }: { a: ActivityRow }) {
         {a.to_value && !a.from_value && (
           <span className="ml-1 font-mono">{a.to_value}</span>
         )}
-        {/* Removal — from_value with no to_value. Without this branch an
-            unassignment (PIC cleared, rep removed) rendered its label with no
-            subject at all, so the trail recorded that something was removed
-            but never what. */}
         {a.from_value && !a.to_value && (
           <span className="ml-1 font-mono">{a.from_value}</span>
         )}

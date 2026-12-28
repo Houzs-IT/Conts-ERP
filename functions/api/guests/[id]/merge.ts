@@ -5,10 +5,6 @@ import { CONTACT_ROLES, hasGuestColumns, MANUAL_TAGS } from '../../../_lib/guest
 
 const FILL = ['email', 'phone', 'country_code', 'language', 'id_type', 'id_number', 'date_of_birth'] as const;
 
-/** POST /api/guests/:id/merge { intoId } — the guest at :id is a duplicate of intoId. Its bookings and conversations
- *  move to intoId; details intoId lacks are filled from it; notes and manual tags are combined. The duplicate is kept,
- *  marked merged_into (hidden from the list, opening it opens intoId), so a later import that names it is redirected
- *  instead of bringing it back. Audited with what moved. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -35,7 +31,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   await run(env, `UPDATE guests SET ${[...filled.map(k => `${k} = ?`), 'tags = ?', 'notes = ?'].join(', ')} WHERE id = ?`,
     ...filled.map(k => from[k]), tags, notes, intoId);
   await run(env, 'UPDATE guests SET merged_into = ? WHERE id = ?', intoId, fromId);
-  // Anything merged into the duplicate before now follows it.
   await run(env, 'UPDATE guests SET merged_into = ? WHERE merged_into = ?', intoId, fromId);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'guest.merge', entityTable: 'guests', entityId: intoId,
     before: { duplicateId: fromId, duplicateName: from.full_name }, after: { reservations: moved.map(r => r.id), threads: threads.length, filled } });

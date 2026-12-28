@@ -1,33 +1,3 @@
-// ----------------------------------------------------------------------------
-// acc/receipts — Official Receipts (GL redesign item 9, owner 2026-09-05).
-//
-// One receipt per customer payment, born the moment the payment is recorded
-// — rows of scm.acc_official_receipts (its OWN table since docs/bugs/0658:
-// the first migration named it acc_receipts, the general money-in receipt's
-// table, and so built nothing):
-//   DRAFT   printable with a DRAFT stamp, numbered on the draft series
-//           ({co}DraftOR-YYMM-NNN) — the salesperson can hand something over;
-//   FORMAL  the moment the money is CONFIRMED — which mints the channel
-//           number: card when merchant recon confirms that payment; transfer
-//           AND cash when finance confirms it against the bank statement and
-//           names the bank it landed in (chew, 29 Oct 2026, SOP 4.2/4.5: the
-//           company banks all its cash, so cash is confirmed onto a bank,
-//           never the CASH account). FORMAL is what "received" means: the
-//           payment posts, its deposit invoice issues and the project limit
-//           counts it only from here (acc/receipt-confirm.ts).
-//
-// The channel letters are the PV letter table (scm.acc_bank_letters) — the
-// same bank is the same letter on a voucher and a receipt; C is RESERVED for
-// cash. Formal-number order per channel = the order money was confirmed, so
-// a slow reconciliation never scrambles the cash run (the owner's exact
-// worry: 期间的 or number 都是 cash 了不是?).
-//
-// Everything here is BEST-EFFORT from the payment flows' point of view: a
-// receipt that fails to create must never un-record a payment (the money
-// happened), so callers log and carry on — and ensureReceiptForPayment heals
-// any gap the next time the receipt is needed.
-// ----------------------------------------------------------------------------
-
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer (as in Houzs, where this code comes from) */
 import { companyCodeById, docMonthTag, mintMonthlyDocNo } from '../scm/lib/doc-no';
 import { docPrefixForCode } from '../scm/lib/companyScope';
@@ -51,8 +21,6 @@ export type ReceiptPaymentInput = {
 
 async function digitsOf(sb: any, companyId: number): Promise<number> {
   const { data, error } = await sb.from('acc_numbering').select('doc_digits').eq('company_id', companyId).maybeSingle();
-  /* Width is cosmetic (the parser reads any length) — a blip here must not
-     block a money confirmation, so the default width answers, out loud. */
   if (error) {
     // eslint-disable-next-line no-console
     console.error('[receipts] width read failed, defaulting to 3:', error.message);
@@ -61,8 +29,6 @@ async function digitsOf(sb: any, companyId: number): Promise<number> {
   return Number((data as { doc_digits?: number } | null)?.doc_digits ?? 3);
 }
 
-/** The channel letter for a money account: C for the company's CASH role,
-    else the bank's own letter from the PV table. Null = not configured yet. */
 export async function channelLetterFor(
   sb: any,
   companyId: number,
@@ -76,14 +42,7 @@ export async function channelLetterFor(
   return { ok: true, letter: (data as { letter?: string } | null)?.letter ?? null };
 }
 
-/** Who a receipt is from — RECEIVED FROM on its print (ported from Houzs, owner 2026-11-09: 为甚没有name 这些): the
-    order's customer name, phone and address, and its brand (the letterhead the paper prints under); an invoice
-    payment's, its invoice's name and brand with its order's phone and address, and the order's number. Keyed
-    `${payment_source}:${doc_no}`. A Conts invoice payment's doc_no is its invoice number (receiptPaper); an older one
-    may still hold the invoice's id, so both are looked up. Best-effort: a read that fails leaves the map short — a
-    receipt prints without them rather than not at all. */
 export type ReceiptParty = { name: string | null; phone: string | null; addressLines: string[]; salesOrder: string | null; branding: string | null;
-  /** The order's building and unit, printed in the receipt's description (chew, 30 Nov 2026). */
   building?: string | null; unitNo?: string | null };
 
 const textOf = (v: unknown): string | null => {
@@ -181,8 +140,6 @@ export function withReceiptParty<T extends { payment_source?: unknown; doc_no?: 
   };
 }
 
-/** Each receipt with `approval_code`: its payment's approval code (the Ref No. a The Conts receipt prints; chew,
-    3 Dec 2026), or null. Best-effort: a read that fails prints the receipt without it rather than not at all. */
 export async function withApprovalCodes<T extends object>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- same untyped PostgREST client as the other helpers here
   sb: any, companyId: number, rows: T[],
@@ -208,13 +165,6 @@ export async function withApprovalCodes<T extends object>(
   return rows.map((r) => ({ ...r, approval_code: codes.get(`${String(keyOf(r).payment_source ?? '')}:${String(keyOf(r).payment_id ?? '')}`) ?? null }));
 }
 
-/**
- * Create the DRAFT receipt for one recorded payment — idempotent on the
- * payment key (a retry or a second caller finds the existing row). Every
- * method, cash included, stays a draft until finance confirms the money.
- */
-/** What the receipt reads: the number finance knows the sale by, and the customer. Callers hold the payment, and an
-    invoice payment only knows its invoice's id, so both come from the sale. A failed read leaves what the caller gave. */
 export async function receiptPaper(sb: any, p: ReceiptPaymentInput): Promise<{ docNo: string | null; customerName: string | null }> {
   const given = { docNo: p.docNo, customerName: p.customerName ?? null };
   if (!p.docNo) return given;
@@ -282,11 +232,6 @@ export async function createReceiptForPayment(
   return { ok: false, reason: 'could not mint a draft receipt number after 8 attempts' };
 }
 
-/**
- * Turn one DRAFT receipt FORMAL: mint the channel number from the money
- * account's letter (C = cash) and stamp who confirmed the money. Idempotent —
- * an already-formal receipt echoes itself.
- */
 export async function formaliseReceipt(
   sb: any,
   input: { companyId: number; companyCode: string; receiptId: number; accountCode: string; actor: string | null },
@@ -323,7 +268,6 @@ export async function formaliseReceipt(
       issued_at: at,
       issued_by: input.actor,
     }).eq('id', r.id).eq('status', 'DRAFT').select('id').maybeSingle();
-    /* Its draft entry, if it has one, is posted in place by the payment's posting that follows (acc/payments). */
     if (!error && won) return { ok: true, orNumber: formalNo };
     if (!error) {
       const { data: again, error: againErr } = await sb.from('acc_official_receipts')
@@ -345,13 +289,9 @@ export async function formaliseReceipt(
     ('imported'), a customer credit balance applied to an invoice ('credit'). */
 const NOT_RECEIVED_MONEY = new Set(['converted', 'imported', 'credit']);
 
-/** Does this payment row count as received only once finance confirms it? */
 export const awaitsConfirmation = (method: string | null | undefined, amountSen: unknown): boolean =>
   !NOT_RECEIVED_MONEY.has(String(method ?? '')) && Number(amountSen ?? 0) > 0;
 
-/** The payments among these that already carry a LIVE posted entry (SOPAY /
-    SIPAY, not reversed). A payment posted under the rule before confirmation
-    (posted at recording) counts as confirmed: its money is in the books. */
 async function livePostedIds(
   sb: any,
   companyId: number | null,
@@ -365,7 +305,6 @@ async function livePostedIds(
     if (companyId != null) q = q.eq('company_id', companyId);
     const { data, error } = await q;
     if (error) return { ok: false, reason: error.message };
-    /* `reversed` filtered here, not in the query — the fake leaves it absent on a fresh row (payment-repost.ts). */
     for (const r of (data ?? []) as Array<{ source_doc_no: string; reversed: boolean | null }>) if (r.reversed !== true) ids.add(String(r.source_doc_no));
   }
   return { ok: true, ids };
@@ -395,10 +334,6 @@ export async function receiptConfirmation(
   return { ok: true, confirmed: legacy, legacy, channelAccountCode: null };
 }
 
-/** Which of these payments finance has confirmed (a FORMAL receipt, or a live
-    posted entry from before confirmation existed) — one read per 150 ids, for
-    the readers that sum received money (the project limit, the Self-check,
-    a cancelled order's credit). A null company reads across companies. */
 export async function confirmedPaymentIds(
   sb: any,
   companyId: number | null,
@@ -457,9 +392,6 @@ export async function dropDraftReceipt(sb: any, source: 'SOPAY' | 'SIPAY', payme
   if (error) console.error('[receipts] draft receipt of a deleted payment not removed:', source, paymentId, error.message);
 }
 
-/** An edited payment's DRAFT receipt follows it — amount, method, day — so
-    what finance confirms is what the payment says. A FORMAL one is left as
-    issued (the receipts check names a difference). */
 export async function syncDraftReceipt(
   sb: any,
   source: 'SOPAY' | 'SIPAY',
@@ -496,7 +428,6 @@ export async function confirmBanks(
   return { ok: true, banks, defaultCode: roles.BANK_DEFAULT };
 }
 
-/** Why customer money may not be confirmed onto this account — null when it may. */
 export async function confirmBankRefusal(
   sb: any,
   companyId: number,
@@ -519,12 +450,6 @@ export async function confirmBankRefusal(
   return { ok: true, refusal: null };
 }
 
-/**
- * Find-or-create the receipt for a payment that exists in the ledgered
- * tables — the healing path for rows recorded before this module, or through
- * a writer that has no hook. Reads the payment row itself, so a caller needs
- * only the key.
- */
 export async function ensureReceiptForPayment(
   sb: any,
   source: 'SOPAY' | 'SIPAY',
@@ -555,8 +480,6 @@ export async function ensureReceiptForPayment(
   if (payErr) return { ok: false, reason: payErr.message };
   if (!payRaw) return { ok: false, reason: `payment ${source}:${paymentId} not found` };
   const pay = payRaw as Record<string, unknown>;
-  /* Money moved from a cancelled order (docs/bugs/0927) was receipted when it
-     was received; the moved row gets no receipt of its own. */
   if (String(pay.method ?? '') === 'converted') return { ok: false, reason: `payment ${source}:${paymentId} is money moved from a cancelled order — its receipt is on that order` };
   const companyId = Number(pay.company_id ?? 0);
   if (!companyId) return { ok: false, reason: `payment ${source}:${paymentId} carries no company` };
@@ -580,12 +503,6 @@ export async function ensureReceiptForPayment(
   });
 }
 
-/**
- * Money matched in bank reconciliation → the receipts of the customer payments the matched entries hold turn FORMAL
- * on that bank (Houzs, 2026-11-09; brought over with its bank reconciliation, 14 Dec 2026). In The Conts a payment is
- * in the books only once finance has confirmed it, which is when its receipt turns formal, so this mostly finds them
- * formal already. BEST-EFFORT: a match never fails over a receipt.
- */
 export async function formaliseReceiptsForBankMatch(
   sb: any,
   companyId: number,
@@ -642,8 +559,6 @@ export async function formaliseReceiptsForSettlement(
     const { data, error } = await sb.from('acc_official_receipts')
       .select('id, status')
       .eq('payment_source', p.source).eq('payment_id', p.id).maybeSingle();
-    /* A blip is NOT "no receipt" — reported as its own outcome so the sweep's
-       answer never lies about what it saw. */
     if (error) { out.push({ paymentId: p.id, outcome: 'read_failed' }); continue; }
     const r = data as { id: number; status: string } | null;
     if (!r) { out.push({ paymentId: p.id, outcome: 'no_receipt' }); continue; }

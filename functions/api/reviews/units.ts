@@ -4,13 +4,6 @@ import { requireSession, isFieldRole } from '../../_lib/auth';
 import { STAY_SQL } from '../../_lib/reviewStays';
 import { BAD_REVIEW_MAX, AIRBNB_CATEGORIES, CATEGORY_FLAG_BELOW, categoryFlagged } from '../../../src/lib/reviewRules';
 
-/** GET /api/reviews/units?by=unit|building — the Reviews overview by unit (default) or by building: review count,
- *  average rating, last review date, bad reviews (BAD_REVIEW_MAX stars or fewer), reviews waiting for a reply, and
- *  how many finished stays left a review and how many have not. Every unit with a review or a finished stay is listed,
- *  so a unit whose guests never review shows up too. Sorted on the screen. A review with no unit is in no row.
- *  Each row also has the average of every category guests scored (out of 5, Airbnb and Booking.com together), the
- *  categories under CATEGORY_FLAG_BELOW, reviews Airbnb hides until the guest is reviewed, and the most common
- *  complaint tag. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

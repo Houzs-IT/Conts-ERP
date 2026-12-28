@@ -1,20 +1,6 @@
-// Return scroll — where a page was scrolled when a document was opened from it,
-// so coming BACK lands on the same spot (owner 2026-10-21: 我从 merchant recon
-// 点开 SO，返回也要返回 merchant recon — and back on a report of forty lines,
-// "the same report, at the top" is not back).
-//
-// The page writes its position the moment a document link is clicked; the page
-// takes it once when it is shown again at the same address and its content has
-// arrived. One entry per address, taken once, and only while fresh — an old
-// position must not yank a page someone opened from the menu an hour later.
-//
-// sessionStorage, per browser tab — navigation state, like the workspace tab
-// strip it works with. Registered in lib/browserStorageRegistry.ts.
-
 import { useEffect } from "react";
 
 export const RETURN_SCROLL_KEY = "houzs.returnScroll.v1";
-/** Thirty minutes: long enough to read an order, short enough not to haunt. */
 const FRESH_MS = 30 * 60 * 1000;
 const MAX_ENTRIES = 20;
 
@@ -34,8 +20,6 @@ function readAll(): Record<string, Entry | undefined> {
 const here = (): string => `${window.location.pathname}${window.location.search}`;
 const scroller = (): HTMLElement | null => document.querySelector("main");
 
-/** Note where this page is scrolled, under its address — call as a document
-    link is clicked, before the route changes. */
 export function rememberReturnScroll(href: string = here()): void {
   try {
     const all = readAll();
@@ -50,8 +34,6 @@ export function rememberReturnScroll(href: string = here()): void {
   }
 }
 
-/** The position remembered for this address, removed as it is read; null when
-    there is none or it has gone stale. */
 export function takeReturnScroll(href: string = here()): { main: number; window: number } | null {
   try {
     const all = readAll();
@@ -65,14 +47,7 @@ export function takeReturnScroll(href: string = here()): { main: number; window:
   }
 }
 
-/* ── Return picks ─────────────────────────────────────────────────────────────
-   What a page had ticked when a document was opened from it — the bank
-   reconciliation's movements and entries (owner 2026-11-10: 我希望这里也可以点开
-   so, 点开后也可以返回这里) — kept the way the scroll is: per address, only while
-   fresh, the newest twenty. Read without being used up (React may run a state
-   initializer twice) and dropped by the page once it has them. */
-
-export const RETURN_PICKS_KEY = "houzs.returnPicks.v1"; // gitleaks:allow — a sessionStorage key's name, not a credential
+export const RETURN_PICKS_KEY = "houzs.returnPicks.v1";
 
 export type ReturnPicks = { lines: number[]; entries: string[] };
 type PicksEntry = ReturnPicks & { at: number };
@@ -88,8 +63,6 @@ function readPicks(): Record<string, PicksEntry | undefined> {
   }
 }
 
-/** Note what this page has ticked, under its address — call as a document link
-    is clicked, before the route changes. */
 export function rememberReturnPicks(picks: ReturnPicks, href: string = here()): void {
   try {
     const all = readPicks();
@@ -104,7 +77,6 @@ export function rememberReturnPicks(picks: ReturnPicks, href: string = here()): 
   }
 }
 
-/** The ticks remembered for this address, if fresh; null otherwise. Leaves them in place. */
 export function peekReturnPicks(href: string = here()): ReturnPicks | null {
   const hit = readPicks()[href];
   if (!hit || !(Date.now() - Number(hit.at) <= FRESH_MS)) return null;
@@ -113,7 +85,6 @@ export function peekReturnPicks(href: string = here()): ReturnPicks | null {
   return { lines, entries };
 }
 
-/** Forget the ticks remembered for this address — the page has taken them. */
 export function dropReturnPicks(href: string = here()): void {
   try {
     const all = readPicks();
@@ -125,9 +96,6 @@ export function dropReturnPicks(href: string = here()): void {
   }
 }
 
-/** Put the page back where it was once its content has arrived (`ready`).
-    Content can still be laying out for a frame or two, so the position is
-    re-applied until it holds. */
 export function useReturnScroll(ready: boolean): void {
   useEffect(() => {
     if (!ready) return;

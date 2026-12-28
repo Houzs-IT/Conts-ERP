@@ -1,16 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
 
-/**
- * A horizontal dashboard strip used at the top of each tab page.
- * Composes a row of stat cards (children) plus optional breakdown panels
- * via <DashboardBreakdown />.
- *
- * Mobile (`<sm`): 2-up grid — same shape as the Workspace home page's
- * stat tiles. Halves vertical footprint vs single-column stack while
- * keeping every card visible (no swipe required). Step-up to the
- * original column count at `sm+` / `lg+`.
- */
 export function DashboardGrid({
   children,
   cols = 4,
@@ -29,10 +19,6 @@ export function DashboardGrid({
   );
 }
 
-/**
- * A small distribution panel — label + a list of (label, count, optional bar%).
- * Used for "by region", "by status", "top suppliers" etc.
- */
 export function DashboardBreakdown({
   title,
   items,
@@ -45,9 +31,7 @@ export function DashboardBreakdown({
   items: Array<{ label: string; count: number; tone?: "default" | "success" | "warn" | "error" }>;
   emptyLabel?: string;
   formatCount?: (n: number) => string;
-  /** When set, each row becomes a button — click to drill down. */
   onItemClick?: (label: string) => void;
-  /** Highlight the currently-selected row. */
   activeLabel?: string;
 }) {
   const max = Math.max(1, ...items.map((i) => i.count));
@@ -119,12 +103,6 @@ export function DashboardBreakdown({
   );
 }
 
-/**
- * Two- or three-column container for breakdown panels under the stat strip.
- * Breakdown panels carry label + bar-chart rows; they read better
- * full-width on mobile, so this stays a single-column stack below `lg`
- * and only steps up at `lg+`.
- */
 export function DashboardPanels({
   children,
   cols = 2,

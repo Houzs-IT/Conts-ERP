@@ -3,8 +3,6 @@ import { requireSession } from '../../_lib/auth';
 import { ruleToSpec, type CardRow, type RuleRow } from '../../_lib/rate-cards';
 import { computeDeliveryCost, type DeliveryFacts, type RateCardSpec } from '../../_lib/rate-card-compute';
 
-/** POST /api/rate-cards/compute { cardId, facts, perTrip? } — price a drop/trip against a card
- *  using the pure engine. Read-only preview; the same math trips will reconcile against. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

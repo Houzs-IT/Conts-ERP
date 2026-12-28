@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import { closeOutRows } from "./RenoCloseOut";
 import { alertsOf, type RenoProjectRow } from "./renoProjectsQueries";
 
-// The Close-out tab (SOP 4.2.2; plan 2026-11-02-renovation-close-out Task 3): handed-over projects only, filtered
-// Open / Closed / All; a handed-over project not closed raises "Not closed" on the status table.
 const row = (soDocNo: string, closeOut: RenoProjectRow["closeOut"]) => ({ soDocNo, closeOut } as unknown as RenoProjectRow);
 const OPEN = { closed: false, checks: [{ key: "deposit" as const, ok: false, text: "RM 200.00 deposit not returned" }] };
 const DONE = { closed: true, checks: [] };

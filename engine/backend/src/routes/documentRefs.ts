@@ -1,27 +1,3 @@
-// ---------------------------------------------------------------------------
-// Document reference numbers + document types (owner 2026-09-06, plan A).
-//
-//   GET   /api/document-refs/next     — the number the next mint would give
-//                                       (?typeCode=, ?deptCode= — the caller's
-//                                       own department when omitted); a
-//                                       preview, nothing claimed
-//   GET   /api/document-refs/:refNo   — resolve a number to the record it
-//                                       indexes (any signed-in user; the
-//                                       record itself is still behind its own
-//                                       module's gate — this only says what
-//                                       kind of record and whether it is void)
-//   GET   /api/document-types          — the type registry (active only unless
-//                                       ?all=1)
-//   POST  /api/document-types          — add a type            (settings.manage)
-//   PATCH /api/document-types/:code    — label / attachment_required /
-//                                       is_active               (settings.manage)
-//
-// Every route here sits behind the /api/* auth middleware (src/index.ts), so
-// a caller is always a signed-in user.
-//
-// Minting is NOT a route: a number is minted by the module that owns the
-// record (the announcement approval, next), through mintDocumentRef().
-// ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { requirePermission } from "../middleware/auth";
@@ -35,7 +11,6 @@ import {
 
 const app = new Hono<{ Bindings: Env }>();
 
-// Before /:refNo — a literal segment must not be swallowed by the param route.
 app.get("/document-refs/next", async (c) => {
   const typeCode = normaliseCode(c.req.query("typeCode"));
   if (!typeCode) return c.json({ success: false, error: "typeCode must be 2–4 letters (e.g. ANN, MEMO)." }, 400);
@@ -43,7 +18,6 @@ app.get("/document-refs/next", async (c) => {
   let deptCode: string | null;
   let deptName: string | null = null;
   if (deptGiven == null || deptGiven === "") {
-    // The submitter's department — the [DEPT] segment an approval would use.
     const user = c.get("user");
     // company-scope: one user row by primary key, joined to the global departments table.
     const row = await c.env.DB.prepare(

@@ -17,7 +17,6 @@
 
 type Obj = Record<string, unknown>;
 
-/** all: every endpoint must be readable; any: at least one. A tool with no entry is always listed. */
 export type ToolNeed = { all?: string[]; any?: string[] };
 
 export const TOOL_NEEDS: Record<string, ToolNeed> = {
@@ -45,7 +44,6 @@ export const TOOL_NEEDS: Record<string, ToolNeed> = {
   get_file: { all: ['/api/search'] },
 };
 
-/** Whether a read tool is usable by someone whose GET gate answers `canRead(path)`. */
 export async function readToolAllowed(name: string, canRead: (path: string) => Promise<boolean>): Promise<boolean> {
   const need = TOOL_NEEDS[name];
   if (!need) return true;
@@ -57,14 +55,11 @@ export async function readToolAllowed(name: string, canRead: (path: string) => P
   return true;
 }
 
-/** "no access" for a hidden tool called directly, naming what it reads. */
 export function noAccessText(name: string): string {
   const need = TOOL_NEEDS[name];
   const paths = [...(need?.all ?? []), ...(need?.any ?? [])].map(p => p.replace(/^\/api\//, '').split('/')[0].replace(/-/g, ' '));
   return `Not available to your role: your ERP account does not have access to what ${name} reads${paths.length ? ` (${[...new Set(paths)].join(', ')})` : ''}.`;
 }
-
-/* ---------- P3: structured output ---------- */
 
 export const STRUCTURED_TOOLS = new Set([
   'business_summary', 'reservations_summary', 'today_summary', 'occupancy_summary', 'arrears_summary', 'owner_statement_summary',
@@ -72,7 +67,6 @@ export const STRUCTURED_TOOLS = new Set([
   'booking_pace', 'channel_mix', 'cancellations_summary', 'reviews_summary', 'vacancy_summary', 'company_report', 'data_gaps',
 ]);
 
-/** Open on purpose: each summary has its own fields, and fields drop out for roles the ERP hides them from. */
 export const QUICK_OUTPUT_SCHEMA = {
   type: 'object',
   properties: {
@@ -82,7 +76,6 @@ export const QUICK_OUTPUT_SCHEMA = {
   additionalProperties: true,
 } as const;
 
-/** The JSON object a quick answer's text carries, or null (an error text, or a reply cut at the size cap). */
 export function parseQuickText(t: string): Obj | null {
   try {
     const v = JSON.parse(t) as unknown;
@@ -92,9 +85,6 @@ export function parseQuickText(t: string): Obj | null {
   }
 }
 
-/* ---------- P5: links + RM ---------- */
-
-/** The ERP page each quick answer comes from. */
 export const TOOL_PAGES: Record<string, string> = {
   business_summary: '/', reservations_summary: '/reservations/bookings', today_summary: '/operations/today', occupancy_summary: '/portfolio',
   arrears_summary: '/reservations/bookings', owner_statement_summary: '/finance/statements', payables_summary: '/finance/payables',
@@ -105,7 +95,6 @@ export const TOOL_PAGES: Record<string, string> = {
 };
 
 const e = encodeURIComponent;
-/** A row's record id key -> its ERP page (the same pages search / fetch link to, mcpQuick.ts FETCH_SPECS). */
 const ID_PAGES: [string, (id: string) => string][] = [
   ['reservationId', id => `/reservations/bookings?view=all&open=${e(id)}`],
   ['unitId', id => `/properties/units/${e(id)}`],
@@ -119,7 +108,6 @@ const ID_PAGES: [string, (id: string) => string][] = [
 const LINK_KEYS = ['url', 'link', 'erpLink', 'href', 'target'];
 const hasLink = (o: Obj) => LINK_KEYS.some(k => typeof o[k] === 'string' && (o[k] as string).length > 0);
 
-/** P5 over one answer (see the file header). */
 export function withLinksAndRm(tool: string, value: Obj, origin: string): Obj {
   const walk = (v: unknown, top: boolean): unknown => {
     if (Array.isArray(v)) return v.map(x => walk(x, false));
@@ -147,20 +135,15 @@ export function withLinksAndRm(tool: string, value: Obj, origin: string): Obj {
   return out;
 }
 
-/* ---------- P4: cache ---------- */
-
 export const ANSWER_CACHE_TTL_MS = 60_000;
 export const ANSWER_CACHE_MAX = 300;
 
-/** The heavy summaries whose successful answers may be reused for a minute (several reads each, or paging). Live
- *  operational answers (today, housekeeping, attendance, one unit) are always read fresh. */
 export const CACHEABLE_TOOLS = new Set([
   'business_summary', 'reservations_summary', 'occupancy_summary', 'arrears_summary', 'owner_statement_summary', 'payables_summary',
   'daily_brief', 'revenue_summary', 'booking_pace', 'channel_mix', 'cancellations_summary', 'reviews_summary', 'vacancy_summary',
   'company_report', 'data_gaps', 'leases_expiring',
 ]);
 
-/** Stable JSON (keys sorted at every depth), so {a,b} and {b,a} share an entry. */
 const stable = (v: unknown): string => {
   if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
   if (v && typeof v === 'object') return `{${Object.keys(v as Obj).sort().map(k => `${JSON.stringify(k)}:${stable((v as Obj)[k])}`).join(',')}}`;
@@ -172,7 +155,6 @@ export function cacheKey(userId: string, role: string, tool: string, args: Obj):
   return CACHEABLE_TOOLS.has(tool) ? `${userId}|${role}|${tool}|${stable(args)}` : null;
 }
 
-/** A small TTL map (oldest dropped past ANSWER_CACHE_MAX). */
 export class AnswerCache<T> {
   private m = new Map<string, { at: number; v: T }>();
   private ttl: number;

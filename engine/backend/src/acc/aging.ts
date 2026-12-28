@@ -1,49 +1,11 @@
-// ----------------------------------------------------------------------------
-// aging — the formal debtor and creditor aging (owner 2026-10-02: 「现在的 aging
-// 没有那种正式 account 的 debtor & creditor aging」).
-//
-// What makes it formal, as the owner settled it the same day:
-//   B1/B2  columns by the invoice's MONTH as at the chosen date — 本月, 1, 2, 3,
-//          4 个月以上 (「跟发票的月份」) — with a switch to days (0–30 … 120+) and
-//          to the due date;
-//   B3a    money not tied to an invoice — a customer's deposit on an order not
-//          invoiced yet, a supplier advance, a credit note not knocked off — sits
-//          in its own column, 未冲, never spent against another group's bill;
-//   B4     it replaces AR Aging and AP Aging, under the same names.
-// And every party's balance is its balance in the books: the report is built
-// from the control accounts' own lines as at the date, so its total IS the
-// control accounts' balance — the footer prints both.
-//
-// How a line finds what it pays or is paid by — one rule, GROUPS:
-//   every line is put in a group; inside a group the money against (credits on
-//   AR, debits on AP) knocks off the group's bills oldest first, and what is
-//   left of it is 未冲. What a group is decides everything; in Conts the
-//   loader (conts/aging-load.ts) puts a line
-//   AR  in its sales ORDER (payments, invoices, deposit invoices, notes,
-//       refunds, a renovation contract and its changes), in its invoice when the
-//       invoice has no order (an opening invoice), in its Other Debtor bill;
-//   AP  in the INVOICE its ticks, advance applications and credit note name;
-//   and a line no paper names in its PARTY's pool, so a Conts-only posting
-//   (a claim, a payment request, an accrual) knocks off the same party's other
-//   unnamed lines oldest first, as AutoCount's knock-off would.
-// Pure: conts/aging-load.ts loads, this decides.
-// (Ported from Houzs acc/aging.ts on 21 Nov 2026; the rules below are its own.)
-// ----------------------------------------------------------------------------
-
 export type AgingBuckets = 'month' | 'day';
 export type AgingBasis = 'invoice' | 'due';
 
-/** Five columns either way: 本月 · 1 · 2 · 3 · 4 个月以上, or 0–30 · 31–60 ·
-    61–90 · 91–120 · 120 天以上. */
 export const AGING_COLUMNS = 5;
 
 const DAY_MS = 86_400_000;
 const isoDay = (iso: string): number => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
 
-/** The column a date falls in, as at `asOf`. By month: whole calendar months
-    between the two (the same month is 本月 whatever its day). By day: 0–30,
-    31–60, 61–90, 91–120, more. A date after `asOf` — a bill not due yet, by due
-    date — is the first column. */
 export function agingColumn(asOf: string, date: string, buckets: AgingBuckets): number {
   if (buckets === 'month') {
     const months = (Number(asOf.slice(0, 4)) * 12 + Number(asOf.slice(5, 7))) - (Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)));
@@ -59,9 +21,6 @@ export function agingColumn(asOf: string, date: string, buckets: AgingBuckets): 
 
 export type AgingParty = { key: string; code: string | null; name: string };
 
-/** One piece of a line, in its group. `amountSen` is from the holder's side:
-    positive is owed (a customer's invoice on AR, a supplier's bill on AP),
-    negative is money against it (a payment, a credit). */
 export type AgingEntry = {
   group: string;
   party: AgingParty;
@@ -89,12 +48,6 @@ export type AgingRow = {
 const byDateThenDoc = (a: { date: string; docNo: string }, b: { date: string; docNo: string }): number =>
   a.date.localeCompare(b.date) || a.docNo.localeCompare(b.docNo);
 
-/**
- * Knock off inside each group and lay the result out by party: each party's
- * open bills in their columns, its money left over in 未冲, and its balance —
- * which is the sum of every entry it holds, so the report adds up to the lines
- * it was given, to the sen.
- */
 export function ageEntries(entries: readonly AgingEntry[], opts: { asOf: string; basis: AgingBasis; buckets: AgingBuckets }): AgingRow[] {
   const groups = new Map<string, AgingEntry[]>();
   for (const e of entries) {
@@ -131,8 +84,6 @@ export function ageEntries(entries: readonly AgingEntry[], opts: { asOf: string;
         row.items.push({ group: bill.group, docNo: bill.docNo, kind: bill.kind, date: bill.date, dueDate: bill.dueDate, amountSen: bill.amountSen, openSen, column });
       }
     }
-    /* The money used went to the bills oldest first; what is left of it is the
-       newest pieces — those are what stays 未冲. */
     let used = poolTotal - pool;
     for (const m of against) {
       const size = -m.amountSen;

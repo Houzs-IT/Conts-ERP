@@ -3,20 +3,13 @@ import {
   nativeOverall, nativeCategory, categoryKey, categoryLabel, tagInfo, LOW_CLEANLINESS_BELOW, AIRBNB_CATEGORIES,
 } from '../../src/lib/reviewRules';
 
-/** A review as every screen shows it: the Reviews page, the reservation drawer and the unit page. A review with no
- *  booking behind it has no stay dates; one with no unit either came from a listing shared by several units. */
 export const REVIEW_COLUMNS = `v.id, v.channel, v.rating, v.comment, v.reviewed_at, v.reply, v.replied_at, v.channel_reply, v.scores,
   v.reply_push_state, v.reply_push_error, v.channex_review_id, v.reservation_id, v.is_hidden, v.tags,
   u.id AS unit_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.id AS property_id, p.name AS property_name,
   COALESCE(g.full_name, v.guest_name) AS guest_name, r.check_in, r.check_out, r.external_ref`;
 
-/** The day a clean job is for, in Malaysia: its planned time, else its deadline, else when it was made. */
 export const TASK_DAY_SQL = (a: string) => `to_char((COALESCE(${a}.scheduled_for, ${a}.due_at, ${a}.created_at))::timestamptz AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')`;
 
-/** The clean jobs that readied the unit for reservation `r` (owner, 3 Nov 2026: link a low cleanliness score to the
- *  turnover before the guest's check-in and its cleaners): every turnover, deep or light clean on the unit from the
- *  previous guest's checkout (at most 14 days back) up to this check-in, with each job's cleaners (task_cleaners,
- *  else the job's one cleaner). A JSON list, or null when there is none. */
 export const cleanJobsSql = (r: string, reservations: string) => `(
   SELECT jsonb_agg(jsonb_build_object('taskId', tk.id, 'kind', tk.kind, 'state', tk.state, 'day', tk.day,
     'cleaners', COALESCE(
@@ -32,8 +25,6 @@ export const cleanJobsSql = (r: string, reservations: string) => `(
           AND px.check_out <= ${r}.check_in AND px.state NOT IN ('cancelled','no_show','inquiry','pending')),
         to_char(${r}.check_in::date - 14, 'YYYY-MM-DD')))`;
 
-/** `t`: the pos tables, or in Demo mode the combined views (functions/_lib/demo.ts). `clean` adds the clean jobs
- *  before the stay as column clean_jobs (only on the page of rows, not on counts). */
 export const reviewFrom = (t: Tables = tablesFor(false)) => `FROM ${t.reviews} v
   LEFT JOIN ${t.reservations} r ON r.id = v.reservation_id
   LEFT JOIN ${t.units} u ON u.id = COALESCE(v.unit_id, r.unit_id)
@@ -46,8 +37,6 @@ const parse = (v: unknown) => { if (typeof v !== 'string') return v; try { retur
 
 export interface CleanJob { taskId: string; kind: string; state: string; day: string; cleaners: { id: string; name: string }[] }
 
-/** Category scores with our names, each out of 10 as stored and on the channel's own scale. Airbnb's six come first,
- *  in Airbnb's order. */
 export function categoriesOf(channel: string, raw: unknown) {
   const list = parse(raw);
   if (!Array.isArray(list)) return [];
@@ -66,17 +55,14 @@ export function reviewOut(r: any) {
   const jobs = parse(r.clean_jobs);
   return {
     id: r.id, ...(sampleOf(r.demo_source) ? { sample: sampleOf(r.demo_source) } : {}), channel: r.channel, rating: Number(r.rating), comment: r.comment ?? null, reviewedAt: String(r.reviewed_at).slice(0, 10),
-    // The score on the channel's own scale: Airbnb 1-5 stars, Booking.com out of 10. `rating` stays 0-5 for averages.
     native: nativeOverall(r.channel, Number(r.rating)),
     guestName: r.guest_name || 'Guest', unitId: r.unit_id ?? null, unitNumber: r.unit_number ?? null, propertyId: r.property_id ?? null, propertyName: r.property_name ?? null,
     reservationId: r.reservation_id ?? null, checkIn: r.check_in ?? null, checkOut: r.check_out ?? null, bookingRef: r.external_ref ?? null,
     reply: r.reply ?? null, repliedAt: r.replied_at ? String(r.replied_at).slice(0, 10) : null,
-    // The reply as it stands on the channel's site, when it differs from the one kept here.
     channelReply: r.channel_reply && r.channel_reply !== r.reply ? r.channel_reply : null,
     scores: categories.map(c => ({ category: c.label, score: c.score10 })),
     categories,
     tags: Array.isArray(tags) ? tags.map((x: unknown) => tagInfo(String(x))) : [],
-    // Airbnb shows the review only once the host has reviewed the guest.
     hidden: Number(r.is_hidden ?? 0) === 1,
     lowCleanliness: !!clean && clean.outOf5 < LOW_CLEANLINESS_BELOW,
     cleanJobs: Array.isArray(jobs) ? jobs as CleanJob[] : null,

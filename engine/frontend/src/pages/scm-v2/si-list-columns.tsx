@@ -1,13 +1,3 @@
-/* The Sales Invoices grid's columns.
- *
- * Owner 2026-09-15 「默认跟我的data grid啊」: a fresh grid shows exactly the
- * list's own columns, unchanged. AutoCount's Sales Invoice Detail Listing
- * columns (SI_AC_COLUMN_KEYS, AutoCount's captions and values, the line columns
- * included) follow in the chooser, hidden. The export writes whatever is
- * visible, one row per line. Money columns export ringgit (exportValue) while
- * the grid keeps sen for sort and funnel. Its own module because
- * SalesInvoicesListV2.tsx sits at the 2,000-line cap. */
-
 import { fmtSen } from "@2990s/shared";
 import type { Column } from "../../components/DataTable";
 import { cn } from "../../lib/utils";
@@ -29,7 +19,6 @@ export type SiColumnRow = {
   lines?: SiListLine[];
 };
 
-/* The list's columns that hold SEN: exported as ringgit. */
 const SEN_COLUMN_KEYS = new Set([
   "outstanding", "amount", "so_deposit", "paid",
   "mattress_sofa_sen", "bedframe_sen", "accessories_sen", "others_sen", "service_sen",
@@ -38,7 +27,6 @@ const SEN_COLUMN_KEYS = new Set([
 ]);
 const DATE_COLUMN_KEYS = new Set(["invoice_date", "due_date"]);
 
-/* Which instalment a renovation invoice bills (owner, 6 Nov 2026); the server words it. */
 export function siBillsForColumn<T extends { bills_for?: string | null }>(): Column<T> {
   return {
     key: "bills_for", label: "Bills for", width: "170px", disableSort: true,
@@ -83,12 +71,10 @@ export function siGridColumns<T extends SiColumnRow>(erpColumns: Column<T>[]): C
       key: "currency", label: SI_LABELS.currCode, width: "90px", disableSort: true,
       getValue: (r) => r.currency ?? "", render: (r) => <span className="text-[12.5px] text-ink-secondary">{r.currency || "—"}</span>,
     },
-    /* A sales invoice here has no exchange rate on its header: ringgit at 1. */
     exchange_rate: {
       key: "exchange_rate", label: SI_LABELS.currRate, width: "90px", disableSort: true, exportFormat: "number",
       getValue: () => 1, render: () => <span className="text-[12.5px] text-ink-secondary">1</span>,
     },
-    /* This ERP keeps no tax-inclusive flag on the document: blank, never a guess. */
     inclusive: blankCol("inclusive", SI_LABELS.inclusive),
     subtotal: {
       key: "subtotal", label: SI_LABELS.subTotalEx, width: "128px", align: "right", disableSort: true,

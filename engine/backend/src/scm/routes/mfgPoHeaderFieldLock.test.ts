@@ -1,9 +1,3 @@
-// Owner 2026-08-20 (§8 GAP-1): the PO header used to freeze WHOLESALE once a GRN
-// existed — even a supplier remark or a pushed delivery date was refused. It is
-// now FIELD-LEVEL: only the columns a GRN inherits (supplier / currency /
-// purchase location) freeze; the PO's own dates + notes stay editable. This
-// drives the REAL header PATCH through the fake PostgREST client, with a
-// non-cancelled GRN present, and asserts both halves.
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
@@ -18,7 +12,6 @@ const sb = fakeSb({
     notes: 'original', supplier_id: 'sup-1', purchase_location_id: 'loc-1',
     supplier_delivery_date_2: null, supplier_delivery_date_3: null, supplier_delivery_date_4: null,
   }],
-  // A live (non-cancelled) GRN makes po-1 a parent with a child.
   grns: [{ id: 'grn-1', purchase_order_id: 'po-1', status: 'DRAFT', company_id: 1 }],
   purchase_order_items: [],
   app_config: [],

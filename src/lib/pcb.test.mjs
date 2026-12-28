@@ -1,23 +1,3 @@
-// node --test src/lib/pcb.test.mjs. Ported unchanged from Hookka tests/pcb-calculation.test.mjs (engine part only;
-// its calcStatutory section tests Hookka's payslip route, which The Conts replaces with payrollCalc.ts).
-// ---------------------------------------------------------------------------
-// pcb-calculation.test.mjs — BUG-2026-08-13-121.
-//
-// PCB (Potongan Cukai Berjadual) was never calculated: `calcStatutory` read the
-// per-worker toggle and returned `pcbOn ? 0 : 0` — the same number on both
-// branches — so net pay on every payslip was overstated by whatever should have
-// been withheld. C15 row 36 in docs/BUG-CLASSES.md.
-//
-// This file asserts the ENGINE's behaviour (src/lib/pcb.ts): what the money is,
-// and — just as load-bearing — that it refuses to produce a number when the
-// employee's tax declaration is missing. A wrong withholding is worse than an
-// absent one in both directions: too little and the employee owes LHDN later,
-// too much and payroll has taken their money now.
-//
-// The source-level guards (the toggle is honoured, no site re-hardcodes a PCB
-// figure, the screens print "—" rather than RM 0.00) live in
-// tests/pcb-not-fabricated.test.mjs.
-// ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -43,7 +23,6 @@ import {
 const RM = (ringgit) => Math.round(ringgit * 100);
 const YEAR = RESIDENT_SCHEDULE_FIRST_YA;
 
-/** A January run with no year-to-date history — the simplest normal month. */
 function january(over = {}) {
   return {
     pcbEnabled: true,
@@ -59,10 +38,6 @@ function january(over = {}) {
   };
 }
 
-// ---------------------------------------------------------------------------
-// 1. The rate schedule, and the B column it implies
-// ---------------------------------------------------------------------------
-
 test("the schedule is progressive, starts at zero, and is strictly ordered", () => {
   assert.equal(RESIDENT_TAX_BANDS[0].fromSen, 0);
   assert.equal(RESIDENT_TAX_BANDS[0].ratePct, 0);
@@ -76,8 +51,6 @@ test("the schedule is progressive, starts at zero, and is strictly ordered", () 
       `band ${i} rate must exceed band ${i - 1}`,
     );
   }
-  // The rebate ceiling has to BE a band boundary, or the ((P−M)×R+B) form
-  // breaks: a band straddling RM 35,000 would need two different B values.
   assert.ok(
     RESIDENT_TAX_BANDS.some((b) => b.fromSen === REBATE_CEILING_SEN),
     "RM 35,000 must be a band boundary",
@@ -85,15 +58,6 @@ test("the schedule is progressive, starts at zero, and is strictly ordered", () 
 });
 
 test("the B column derived from the schedule matches LHDN's published Category 1 & 3 figures", () => {
-  // B is defined as the accumulated tax at the band floor, net of the rebate
-  // that applies INSIDE the band (a band above RM 35,000 gets none). LHDN
-  // publishes these; deriving them from the schedule instead of typing them in
-  // means a mistyped band floor or rate shows up here as a wrong B.
-  //
-  // ⚠️ These are the figures for the YA2023-onward schedule. Confirm against
-  // LHDN's current MTD specification before enabling PCB for a new year of
-  // assessment — extending RESIDENT_SCHEDULE_LAST_YA without re-checking is
-  // exactly how a stale schedule gets applied to a re-rated year.
   const expectedB = [-400, -400, -250, 600, 1500, 3700, 9400, 84400, 136400, 528400];
   assert.equal(RESIDENT_TAX_BANDS.length, expectedB.length);
   RESIDENT_TAX_BANDS.forEach((band, i) => {
@@ -104,8 +68,6 @@ test("the B column derived from the schedule matches LHDN's published Category 1
 });
 
 test("((P − M) × R + B) reproduces tax(P) − rebate(P) at every point in every band", () => {
-  // This is the identity LHDN's formula rests on. Asserting it directly means
-  // the module's arithmetic IS the published method, not a lookalike.
   for (const category of ["SINGLE", "MARRIED_SPOUSE_NOT_WORKING", "MARRIED_SPOUSE_WORKING"]) {
     RESIDENT_TAX_BANDS.forEach((band, i) => {
       const next = RESIDENT_TAX_BANDS[i + 1];
@@ -114,8 +76,6 @@ test("((P − M) × R + B) reproduces tax(P) − rebate(P) at every point in eve
         M < REBATE_CEILING_SEN ? residentRebateSen(M, category) : 0;
       const B = residentTaxSen(M) - rebateInsideBand;
       const top = next ? next.fromSen : M + RM(500_000);
-      // Sample the interior of the band. P = M itself belongs to the band
-      // BELOW (LHDN's ranges are M+1 … next M), so it is excluded here.
       const samples = [M + 100, Math.floor((M + top) / 2 / 100) * 100, top];
       for (const p of samples) {
         if (p <= M) continue;
@@ -145,14 +105,7 @@ test("Category 2 claims a second rebate, and only at or below the ceiling", () =
   assert.equal(residentRebateSen(REBATE_CEILING_SEN + 100, "MARRIED_SPOUSE_NOT_WORKING"), 0);
 });
 
-// ---------------------------------------------------------------------------
-// 2. Known monthly figures
-// ---------------------------------------------------------------------------
-
 test("RM 5,000/month, single, EPF at 11% → RM 110.00 withheld each month", () => {
-  // P = 12 × 5,000 − 4,000 (EPF, capped) − 9,000 = 47,000.
-  // Tax = 150 + 450 + 6% × 12,000 = 1,320. Over 35,000 ⇒ no rebate.
-  // MTD = 1,320 ÷ 12 = 110.00.
   const p = projectedChargeableIncomeSen({
     monthIndex: 1,
     currentRemunerationSen: RM(5000),
@@ -177,7 +130,6 @@ test("RM 5,000/month, single, EPF at 11% → RM 110.00 withheld each month", () 
 });
 
 test("RM 3,000/month, single, no EPF → nothing is due (the rebate absorbs the tax)", () => {
-  // P = 36,000 − 9,000 = 27,000 → tax 360, rebate 400 → nothing to withhold.
   const out = resolvePcb(january({ currentRemunerationSen: RM(3000) }));
   assert.equal(out.status, "COMPUTED");
   assert.equal(out.pcbSen, 0);
@@ -195,8 +147,6 @@ test("the first ringgit of PCB appears just above the rebate-absorbed band", () 
       category: "SINGLE",
       childReliefSen: 0,
     });
-  // P = 12G − 9,000. Tax reaches the RM 400 rebate at P = 28,333.33, i.e.
-  // G = 3,111.11. RM 3,111 is still absorbed; RM 3,112 is not.
   assert.equal(at(3111), 0);
   assert.ok(at(3112) > 0, "RM 3,112/month must produce a withholding");
   assert.ok(at(3112) < RM(1), "and it must be a few sen, not a few ringgit");
@@ -250,15 +200,11 @@ test("child relief follows the LHDN rate for the CHILD, not a flat per-head figu
   assert.equal(childReliefSenFor({ ordinary: -4 }), 0);
 });
 
-// ---------------------------------------------------------------------------
-// 3. Projection, year-to-date and the EPF cap
-// ---------------------------------------------------------------------------
-
 test("the EPF relief is capped at RM 4,000 for the year, however much was contributed", () => {
   const p = projectedChargeableIncomeSen({
     monthIndex: 1,
     currentRemunerationSen: RM(10_000),
-    currentEpfSen: RM(1100), // RM 13,200/yr — far over the cap
+    currentEpfSen: RM(1100),
     ytdRemunerationSen: 0,
     ytdEpfSen: 0,
     category: "SINGLE",
@@ -268,7 +214,6 @@ test("the EPF relief is capped at RM 4,000 for the year, however much was contri
 });
 
 test("a mid-year month projects the remaining months and spreads over them", () => {
-  // June (month 6): five months already paid, six remaining after this one.
   const monthly = RM(5000);
   const epf = RM(550);
   const june = residentPcbSen({
@@ -281,8 +226,6 @@ test("a mid-year month projects the remaining months and spreads over them", () 
     category: "SINGLE",
     childReliefSen: 0,
   });
-  // Same annual picture as the January case (RM 1,320 for the year) but with
-  // nothing withheld so far, so the whole year's tax lands over 7 months.
   assert.equal(june, roundUpTo5Sen(RM(1320) / 7));
 });
 
@@ -299,8 +242,6 @@ test("PCB already withheld this year (X) reduces what is still to come", () => {
   const withNothingWithheld = residentPcbSen({ ...base, ytdPcbSen: 0 });
   const withHalfWithheld = residentPcbSen({ ...base, ytdPcbSen: RM(660) });
   assert.ok(withHalfWithheld < withNothingWithheld);
-  // Everything already withheld ⇒ nothing left, and never a negative deduction
-  // (an over-withholding is refunded on assessment, not clawed back on a slip).
   assert.equal(residentPcbSen({ ...base, ytdPcbSen: RM(99_999) }), 0);
 });
 
@@ -311,16 +252,12 @@ test("December has no months left to spread over", () => {
     currentEpfSen: RM(550),
     ytdRemunerationSen: RM(55_000),
     ytdEpfSen: RM(6050),
-    ytdPcbSen: RM(1210), // eleven months at RM 110
+    ytdPcbSen: RM(1210),
     category: "SINGLE",
     childReliefSen: 0,
   });
   assert.equal(dec, RM(110));
 });
-
-// ---------------------------------------------------------------------------
-// 4. Money hygiene
-// ---------------------------------------------------------------------------
 
 test("every result is an integer number of sen, rounded up to the next 5", () => {
   assert.equal(roundUpTo5Sen(0), 0);
@@ -345,10 +282,6 @@ test("every result is an integer number of sen, rounded up to the next 5", () =>
   }
 });
 
-// ---------------------------------------------------------------------------
-// 5. Non-residents
-// ---------------------------------------------------------------------------
-
 test("a non-resident is withheld a flat rate on gross, with no reliefs at all", () => {
   assert.equal(nonResidentPcbSen(RM(3000)), RM(3000 * (NON_RESIDENT_FLAT_RATE_PCT / 100)));
   const out = resolvePcb(
@@ -360,22 +293,15 @@ test("a non-resident is withheld a flat rate on gross, with no reliefs at all", 
   assert.equal(out.status, "COMPUTED");
   assert.equal(out.pcbSen, RM(900));
   assert.deepEqual(out.missing, [], "a non-resident needs no category or child relief");
-  // The same pay as a RESIDENT single with no children is nil — which is the
-  // whole reason residency may not be assumed.
   const asResident = resolvePcb(january({ currentRemunerationSen: RM(3000) }));
   assert.equal(asResident.pcbSen, 0);
 });
-
-// ---------------------------------------------------------------------------
-// 6. Refusing to guess — the part that matters most
-// ---------------------------------------------------------------------------
 
 test("the per-worker toggle is honoured, and OFF is an answer rather than a gap", () => {
   const out = resolvePcb(january({ pcbEnabled: false, currentRemunerationSen: RM(20_000) }));
   assert.equal(out.status, "DISABLED");
   assert.equal(out.pcbSen, 0);
   assert.deepEqual(out.missing, []);
-  // NULL / undefined reads as enabled, like the other three statutory flags.
   for (const flag of [null, undefined, true]) {
     assert.notEqual(
       resolvePcb(january({ pcbEnabled: flag, currentRemunerationSen: RM(20_000) })).status,
@@ -424,11 +350,6 @@ test("an incomplete declaration on a low salary still resolves — zero is PROVE
 });
 
 test("ZERO_PROVEN is not reached when a GENEROUS profile would zero it but the least-relief one would not", () => {
-  // RM 3,500/month, no EPF. Category 1 with no children owes ~RM 11.67 a
-  // month; a married sole earner with two children owes nothing. The answer
-  // therefore DEPENDS on the missing declaration, and the only honest output
-  // is a refusal. If the ceiling is ever computed from a kinder profile than
-  // Category 1 / no relief, this case silently starts under-withholding.
   const out = resolvePcb(
     january({
       profile: { residency: "RESIDENT", category: null, childReliefSen: null },
@@ -458,11 +379,6 @@ test("ZERO_PROVEN is not reached when a GENEROUS profile would zero it but the l
 });
 
 test("the ZERO_PROVEN proof holds: no resident profile ever pays more than Category 1 with no children", () => {
-  // The proof this module leans on. Relief only ever reduces the chargeable
-  // income and the spouse rebate only ever reduces the tax, so Category 1 with
-  // zero child relief is the ceiling over the whole profile grid. If that
-  // stops being true the ZERO_PROVEN branch starts under-withholding, so it is
-  // asserted rather than argued.
   const categories = ["SINGLE", "MARRIED_SPOUSE_NOT_WORKING", "MARRIED_SPOUSE_WORKING"];
   const reliefs = [
     0,

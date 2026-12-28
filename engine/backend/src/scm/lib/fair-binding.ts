@@ -1,15 +1,3 @@
-// ----------------------------------------------------------------------------
-// fair-binding.ts — the SQL half of the fair picker. Thin and impure BY DESIGN:
-// it only FETCHES. Every decision lives in the pure `fair-options.ts` beside it,
-// so the rule that decides which exhibition a sale is attributed to is testable
-// without a database. Same split as venue-binding.ts, and for the same reason:
-// the last time this decision lived inside SQL, `ORDER BY start_date DESC LIMIT
-// 1` hid a missing end_date check for a month.
-//
-// Reads the PUBLIC schema (projects, project_venues) via `env.DB` — the scm
-// supabase client cannot reach public.
-// ----------------------------------------------------------------------------
-
 import {
   editFairPick,
   linkedFairOf,
@@ -28,20 +16,14 @@ import {
   type VenueSource,
 } from './venue-binding';
 
-/** The `DB` binding surface these loaders need (structural, so tests can fake
- *  it without a Worker runtime). */
 export type FairDb = {
   prepare(sql: string): {
     bind(...vals: unknown[]): { all<T>(): Promise<{ results?: T[] }> };
   };
 };
 
-/** One venue-master row, for the "Others" pick. */
 export type VenueMasterRow = { id: string; name: string };
 
-/* The pg driver camelCases result columns and the D1 mirror does not. Reading
-   only one of the two is the single most recurring bug in this tree, so every
-   row mapper here is dual-read. */
 function str(r: Record<string, unknown>, ...keys: string[]): string | null {
   for (const k of keys) {
     const v = r[k];
@@ -64,38 +46,15 @@ function toFairRow(r: Record<string, unknown>): FairProjectRow {
   };
 }
 
-/* Cancelled fairs are excluded in SQL as well as in the pure filter. Not
-   redundant: it keeps the row set small on a table with 924 Houzs Century
-   projects, and `isPickableFair` stays the single authority on the decision. */
 const FAIR_COLUMNS =
   'p.id AS id, p.venue AS venue, p.organizer AS organizer, p.brand AS brand, ' +
   'p.start_date AS startdate, p.end_date AS enddate, p.status AS status, ' +
-  /* The event type decides the picker LABEL only (a solo roadshow reads "SOLO"). */
   '(SELECT et.slug FROM project_event_types et WHERE et.id = p.event_type_id) AS eventtype';
 
-/* ARCHIVED IS NOT PICKABLE (owner 2026-09-19).
-   An archived project is one the office has withdrawn — pulled out of the fair,
-   or a duplicate row someone closed. Every OTHER reader of `projects` in this
-   system already drops them: the projects list, the Projects calendar, the
-   brand/contractor share calendars, project P&L, inbox, search, finance and
-   delivery planning all carry `archived_at IS NULL`. This module and
-   venue-binding.ts were the only two that did not, and the bill arrived as
-   `PAVILION BUKIT JALIL — MEGAHOME` sitting under "Running now" on the New
-   Sales Order form while the calendar showed nothing: project 359, archived
-   2026-08-03, six weeks before the event it describes was due to open.
-   Measured the same day (probe-fair-picker-vs-calendar, run 35432690927):
-   2 of the 7 rows the picker called "Running now" were archived, and 155 of
-   Houzs Century's 924 projects are archived. An archived fair must never take
-   a new sale — its revenue lands in a project the P&L excludes by definition,
-   so the money silently disappears from exhibition reporting. */
 const LIVE_FAIR = `p.venue IS NOT NULL AND trim(p.venue) <> ''
      AND p.start_date IS NOT NULL
      AND p.archived_at IS NULL
      AND lower(coalesce(p.status, '')) <> 'cancelled'`;
-
-/* The window itself is a RULE, so it lives in the pure module beside the one
-   that groups the rows — importing it keeps the SQL and the grouping working
-   from one definition instead of two that can drift apart. */
 
 /**
  * Every fair that could appear in the picker for one order date: anything that
@@ -140,22 +99,6 @@ export async function loadFairsInWindow(
     .filter((r) => Number.isFinite(r.projectId));
 }
 
-/**
- * Every fair at ONE venue inside the lookback window. The venue match is
- * case/space-insensitive because the picker writes the master's spelling but
- * historical rows and PMS rows were typed by hand.
- *
- * This is the VENUE-ONLY path: the operator came through "Others" and named a
- * place but no event, or the nightly reconcile is retrying an order that has
- * only a place recorded. It used to demand that the fair's period CONTAIN the
- * order date, which made every order written after its fair closed permanently
- * unresolvable — by this path, by the reconcile that retries it, and by the
- * person trying to settle it by hand. The window is the same one the dropdown
- * offers, so what a person can see is what the server can resolve.
- *
- * When the operator DID pick an event, use `loadFairsForEvent` — their answer
- * is more precise than anything re-derived from a date.
- */
 export async function loadFairsAtVenue(
   db: FairDb,
   companySql: string,
@@ -225,10 +168,6 @@ export async function loadFairsForEvent(
     .filter((r) => Number.isFinite(r.projectId));
 }
 
-/** The company's venue master — the list behind "Others". Owner 2026-09-13:
- *  *"dont let them write in manual, third option just pick others"*. Measured
- *  the same day: 92 rows for Houzs Century, covering every venue any 2026 fair
- *  uses, so this list is complete and nobody ever needs to type. */
 export async function loadVenueMaster(
   db: FairDb,
   companySql: string,
@@ -264,12 +203,6 @@ export async function resolveFairForSave(args: {
   companySql: string;
   venue: string | null;
   organizer: string | null;
-  /** The PICKED row's period. Present whenever the operator chose an EVENT from
-   *  the dropdown, absent when they came through "Others" and named a place
-   *  only, or when the nightly reconcile is retrying a place-only order.
-   *  REQUIRED rather than optional on purpose: its absence changes which path
-   *  resolves the order, and an optional argument whose absence changes the
-   *  answer is the bug class this repo keeps paying for. Pass null explicitly. */
   picked: { startDate: string; endDate: string | null } | null;
   soDate: string;
   brand: string | null;
@@ -278,8 +211,6 @@ export async function resolveFairForSave(args: {
   if (!venue) return { projectId: null, match: 'PENDING', candidateIds: [] };
   const organizer = (args.organizer ?? '').trim();
   try {
-    /* An EVENT was picked: match it exactly. A PLACE only: fall back to the
-       window at that venue, where the date is all there is to go on. */
     const candidates =
       args.picked && organizer
         ? await loadFairsForEvent(args.db, args.companySql, {
@@ -295,23 +226,10 @@ export async function resolveFairForSave(args: {
       organizer: args.organizer,
     });
   } catch {
-    /* An unreadable projects table is NOT "there is no fair". PENDING says
-       "unresolved, try again", which is what the reconcile job acts on; a
-       silent UNMATCHED would be a verdict this never computed. */
     return { projectId: null, match: 'PENDING', candidateIds: [] };
   }
 }
 
-/**
- * The fair link a header EDIT writes when the operator picked an EVENT (owner
- * 2026-09-24). It used to be dropped: the edit sent the place only, the link
- * went PENDING, and the next morning's reconcile guessed from venue + date +
- * brand. Now the pick is matched exactly, as on create.
- *
- * Null when the body picked no event, so the caller keeps its venue rule. A pick
- * that cannot be linked still answers — PENDING / AMBIGUOUS / UNMATCHED — so the
- * pending screen can show why.
- */
 export async function fairLinkForEdit(args: {
   db: FairDb;
   companySql: string;
@@ -378,14 +296,8 @@ export async function loadLinkedFair(
 export async function bindVenueOnCreate(args: {
   db: VenueBindingDb;
   sb: VenueBindingSb;
-  /** `public.users.id` of the salesperson the order is attributed to. */
   userId: number;
-  /** `scm.staff.id` of that same person — the SALESPERSON, not necessarily the
-   *  caller: an admin keying an order in for a showroom rep must stamp the
-   *  REP's showroom. Null skips the showroom half. */
   staffId: string | null;
-  /** The ORDER's date (`YYYY-MM-DD`, MYT), not today's — a backdated slip must
-   *  resolve against the fair that was running the day it was written. */
   soDate: string;
 }): Promise<{ projectId: number | null; venueName: string | null; source: VenueSource | null }> {
   if (!Number.isFinite(args.userId)) return { projectId: null, venueName: null, source: null };

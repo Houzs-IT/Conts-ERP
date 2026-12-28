@@ -1,12 +1,3 @@
-/* A partly delivered Sales Order in the desktop editor (owner 2026-09-15:
- * 「已经送货了的，你就 remain 着，可能要放灰色之类的，设置成不可以被 edit」).
- *
- * The editor is MOUNTED on its real route with ?edit=1, under a real
- * QueryClient; only the detail read is faked and every other request is left
- * pending. SoLineCard is replaced by a probe that prints the props the page
- * hands it — which is exactly the decision under test: does the page open the
- * delivered line for editing, and does it open the undelivered sibling?
- */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -58,7 +49,6 @@ const header = {
   currency: "MYR", local_total_sen: 350000, balance_sen: 0, discount_sen: 0, line_count: 2, version: 3,
   processing_date: null, customer_delivery_date: "2026-09-20", phone: "+60123456789", email: "a@b.c",
   address1: "1 Jalan", customer_state: "Selangor", city: "Shah Alam", postcode: "40000",
-  /* One live DO carries ONE of the three bedframes. */
   has_children: true, downstream_fully_frozen: false,
 };
 

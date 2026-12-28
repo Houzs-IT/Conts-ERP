@@ -1,31 +1,3 @@
-// sales-doc-relationship-map — the ONE builder for the Delivery Order / Sales
-// Invoice / Delivery Return Relationship Maps, the sales-side siblings of
-// so-relationship-map.ts. Every node is read from the LIVE `/document-flow`
-// graph (the same company-scoped source the Sales Order map, the vendor
-// DocumentFlowModal and the purchase-side maps use) instead of a hand-built
-// literal chain.
-//
-// Why it exists (audit R8): SO / DO / SI / DR detail each rendered a HAND-BUILT
-// `chainNodes` array. That drifted from reality on exactly the nodes an operator
-// most needs:
-//   · DO hard-coded its GRN node to "Not created" forever, even when the SO it
-//     descends from had been fully received on a real GRN.
-//   · SI dropped its AR-payment nodes entirely (the 5-node chain had a dead
-//     "Sales side · no GRN" slot where the payments belong).
-//   · DR hard-coded its Sales Order + Sales Invoice nodes to "Upstream …" text,
-//     so neither was ever clickable nor showed the real document number.
-// so-relationship-map.ts already fixed this for the Sales Order (#600). These
-// hooks bring the same live-graph read to the three remaining sales documents,
-// keeping ONE logic layer (owner rule) rather than four literal chains.
-//
-// Semantics match the SO map: the graph resolves the whole document FAMILY off
-// the anchor's root Sales Order(s), so a node shows every document of its type
-// in that family (one slot, "N documents" when several). Nodes that resolve to a
-// real, openable document navigate to it; the rest say why in-app (owner
-// 2026-07-16: a node that paints Linked must answer when tapped). Consignment
-// anchors keep their existing vendor DocumentFlowModal map — these hooks are the
-// bespoke 5-node canvas the regular DO/SI/DR detail pages render.
-
 import { customerRefOf, type CustomerRefHeader } from '../../lib/customer-ref';
 import { useCallback, useMemo } from 'react';
 import { useOpenDocInTab } from '../../lib/openDocInTab';
@@ -39,8 +11,6 @@ import { useDocChoice, type DocChoiceApi } from './doc-choice';
 const flowNodesOf = (data: { nodes: FlowNode[] } | undefined, type: FlowNode['type']) =>
   (data?.nodes ?? []).filter((n) => n.type === type && !n.isAnchor);
 
-/* Shared count/label copy so the three chains read the same way as the SO map:
-   0 → "Not created", 1 → the doc's own label, N → "N <plural>". */
 function docCell(nodes: FlowNode[], plural: string, emptyDoc: string): { doc: string; multiple: boolean } {
   if (nodes.length === 0) return { doc: emptyDoc, multiple: false };
   if (nodes.length === 1) return { doc: nodes[0]!.label, multiple: false };
@@ -65,15 +35,6 @@ function useProcurementGates(): ProcurementGates {
   );
 }
 
-// ── Delivery Order chain — the owner's TWO-CHAIN shape (2026-07-23), the same
-//    seven nodes the Sales Order map renders:
-//      sales    : Customer PO ▶ Sales Order ▶ Delivery Order (current) ▶ Sales Invoice
-//      purchase : Sales Order ▼ Purchase Order ▶ GRN ▶ Purchase Invoice
-//    It replaces Nick's 2026-07-08 five-node chain, which had the GRN sitting in
-//    the sales row with no room for the purchase order that produced it. The DO
-//    page had a GRN node and no way to answer "bought on what?" — the graph has
-//    carried `po` and `pi` nodes all along (document-flow emits them, and the SO
-//    map already draws them); only this builder never read them. ──────────────
 export type DoRelationshipHeader = CustomerRefHeader & {
   id: string;
   do_number: string;
@@ -86,9 +47,6 @@ export type DoRelationshipHeader = CustomerRefHeader & {
  *  into <Forbidden> — it says "Procurement document" and answers in a notice. */
 export type ProcurementGates = { canOpenPo: boolean; canOpenGrn: boolean; canOpenPi: boolean };
 
-/** Pure node builder for the DO chain (exported for unit tests). Returns the
- *  SEVEN-node ChainNode array in the order the canvas positions them: indices
- *  0-3 are the sales row, 4-6 the purchase row hanging off the Sales Order. */
 export function buildDoChainNodes(
   header: DoRelationshipHeader,
   soNodes: FlowNode[],
@@ -125,7 +83,6 @@ export function buildDoChainNodes(
       meta: 'This document',
       state: 'current',
     },
-    /* Node 3 closes the SALES row. */
     {
       type: 'Sales Invoice',
       doc: si.doc,
@@ -137,8 +94,6 @@ export function buildDoChainNodes(
             : 'Tap to open',
       state: siNodes.length > 0 ? 'done' : 'pending',
     },
-    /* Nodes 4-6 = the PURCHASE row, hanging off the Sales Order because that is
-       where the supplier order is raised from. */
     {
       type: 'Purchase Order',
       doc: po.doc,
@@ -184,15 +139,9 @@ export function buildDoChainNodes(
 export function useDoRelationshipMap(header: DoRelationshipHeader | null): {
   nodes: ChainNode[];
   onNodeClick: (n: ChainNode) => boolean;
-  /* The SO ▼ PO hop is PROVENANCE — "bought for", muted, never an execution
-     binding. Same rule as the SO map: a dash may only ever mean "floating", and
-     this map shows no floating hop (usePoSoCoverage is keyed by purchase doc). */
   pairing: { kind: PairingKind } | null;
 } & DocChoiceApi {
   const notify = useNotify();
-  /* Several documents in one slot open a chooser whose every row clicks through
-     (2026-08-03) — naming them and pointing at a list that cannot be searched by
-     this doc no left the operator copying numbers by hand. */
   const openDoc = useOpenDocInTab();
   const { choice, openChoice, closeChoice, pickChoice } = useDocChoice();
   const showCustomerPo = useCustomerPoNotice();
@@ -311,20 +260,12 @@ export function useDoRelationshipMap(header: DoRelationshipHeader | null): {
   return { nodes, onNodeClick, pairing, choice, openChoice, closeChoice, pickChoice };
 }
 
-// ── Sales Invoice chain — Customer PO ▶ Sales Order ▶ Delivery Order ▶
-//    Payments ▶ Sales Invoice (current). The 5-node shape's downstream slot is
-//    the AR payments the live graph carries off this invoice (the hand-built
-//    chain dropped them for a dead "no GRN" tile). ────────────────────────────
 export type SiRelationshipHeader = CustomerRefHeader & {
   id: string;
   invoice_number: string;
   so_doc_no?: string | null;
 };
 
-/** Pure node builder for the SI chain (exported for unit tests). The 5-node
- *  shape's downstream slot is the AR Payments the live graph carries off this
- *  invoice — the audit-R8 fix that restores the payment nodes the hand-built
- *  chain dropped for a dead "no GRN" tile. */
 export function buildSiChainNodes(
   header: SiRelationshipHeader,
   soNodes: FlowNode[],
@@ -370,9 +311,6 @@ export function buildSiChainNodes(
             : `${paymentNodes.length} payments`,
       meta: paymentNodes.length === 0 ? 'Awaiting payment' : 'Tap for detail',
       state: paymentNodes.length > 0 ? 'done' : 'pending',
-      // Payments live on THIS invoice page, so the tile lists them in a notice
-      // rather than navigating away — but it must still answer when tapped
-      // (owner 2026-07-16), so keep it actionable when any payment exists.
       actionable: paymentNodes.length > 0,
     },
     {
@@ -446,19 +384,12 @@ export function useSiRelationshipMap(header: SiRelationshipHeader | null): {
   return { nodes, onNodeClick, choice, openChoice, closeChoice, pickChoice };
 }
 
-// ── Delivery Return chain — Customer PO ▶ Sales Order ▶ Delivery Order ▶
-//    Sales Invoice ▶ Delivery Return (current). The return branches off the DO;
-//    the SO + SI nodes are now the real family documents, not "Upstream …". ────
 export type DrRelationshipHeader = CustomerRefHeader & {
   id: string;
   return_number: string;
   do_doc_no?: string | null;
 };
 
-/** Pure node builder for the DR chain (exported for unit tests). The audit-R8
- *  fix: the Sales Order + Sales Invoice nodes are the real family documents
- *  resolved off this return's DO, replacing the old hard-coded "Upstream …"
- *  placeholders that never showed a number nor were clickable. */
 export function buildDrChainNodes(
   header: DrRelationshipHeader,
   soNodes: FlowNode[],

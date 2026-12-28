@@ -1,13 +1,3 @@
-/**
- * Column filters that are a CONDITION rather than a ticked value: a date preset
- * ("This week"), a date range, a number range. Carried from the SCM DataGrid so
- * its pages can move onto DataTable (one-table plan, owner 2026-09-25).
- *
- * A condition travels inside the same `{ colKey: string[] }` record the value
- * funnel uses, as a token no cell value can equal (it starts with a control
- * character). That keeps ONE filter state, so persistence, the Reset button and
- * the active-filter counts need no second path.
- */
 import type { ReactNode } from "react";
 
 const MARK = "\u0001";
@@ -58,8 +48,6 @@ export function parseCondition(token: string): Condition | null {
 
 export type DateRange = { from?: string; to?: string };
 
-/* Evaluated in MYT (UTC+8) like the rest of the app: a Date shifted by +8h has
-   its UTC fields equal to the MYT wall clock, so the getUTC* family is exact. */
 export function presetRange(preset: DatePreset, now = Date.now()): DateRange {
   const nowMyt = new Date(now + 8 * 3600 * 1000);
   const shifted = (days: number): string => {
@@ -105,9 +93,6 @@ export function dateMatchesPreset(iso: string | null | undefined, preset: DatePr
   return (!from || d >= from) && (!to || d <= to);
 }
 
-/** The date range a column's funnel asks for, so a server-paged list can ask the
- *  server for it: on such a list the grid holds one page, and a condition run
- *  there would judge only that page. */
 export function conditionDateRange(values: readonly string[] | undefined, now = Date.now()): DateRange {
   for (const v of values ?? []) {
     const c = parseCondition(v);
@@ -119,8 +104,6 @@ export function conditionDateRange(values: readonly string[] | undefined, now = 
 
 const DATE_CELL = /^\d{4}[-/]\d{2}[-/]\d{2}/;
 
-/** A column whose cells are all dates gets the date filter without saying so,
- *  so a new date column cannot be left without it (owner 2026-11-06). */
 export function looksLikeDateColumn(values: readonly string[]): boolean {
   const cells = values.filter((v) => v.trim() !== "" && v.trim() !== "—" && v.trim() !== "-");
   return cells.length > 0 && cells.every((v) => DATE_CELL.test(v.trim()));
@@ -153,16 +136,12 @@ export function rowMatchesCondition<T>(row: T, c: Condition, col: ConditionColum
   return true;
 }
 
-/* ── Toolbar text search over the loaded rows (DataGrid parity) ─────────── */
-
 export interface SearchColumn<T> {
   searchValue?: (row: T) => string | null | undefined;
   getValue?: (row: T) => Cell;
   render?: (row: T) => ReactNode;
 }
 
-/** One lowercased blob per row. '\n' between columns so two adjacent cells can
- *  never form a false match across their boundary. */
 export function buildSearchBlob<T>(row: T, columns: readonly SearchColumn<T>[]): string {
   let blob = "";
   for (const c of columns) {

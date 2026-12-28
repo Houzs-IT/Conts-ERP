@@ -23,13 +23,8 @@ import { ContractFields, ModelChip, draftOf, bodyOf, problems, pctText, type Con
 
 export { ModelChip };
 
-/** The Contract tab: pick ONE revenue model, then fill only that model's fields. Below, last month's statement for
- *  this unit worked out on the terms as they stand in the form (the statement engine, on the server), and the
- *  unit's earlier contracts. */
-
 export interface Example {
   month: string; model: RevenueModel; nights: number; occupancy: number;
-  /** A managed unit let by the month (0527): who collects the rent, the month's rent and our fee %. */
   managed?: { rentBy: RentBy; rent: number; feePct: number };
   income: number; costs: { label: string; amount: number }[]; costsTotal: number; net: number;
   ownerPct: number | null; ownerShare: number; operatorShare: number; managementShare: number; agentShare: number;
@@ -39,12 +34,9 @@ export interface Example {
 }
 interface Payload {
   month: string; unit: { id: string; label: string; ownerName: string; purpose?: UnitPurpose };
-  /** The codes this unit may take (the same for every purpose, migration 0181). */
   allowedCodes?: ContractCode[];
   current: ContractView; history: ContractView[]; example: Example | null;
-  /** The contract that applies until the current one's later start date, if any. */
   untilThen?: ContractView | null;
-  /** The owner's months whose statement is final (YYYY-MM): "From which month?" offers the month after the last. */
   finalMonths?: string[];
 }
 
@@ -75,15 +67,11 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
   const original = useMemo(() => {
     if (!current) return null;
     const o = draftOf(current, types);
-    // No contract yet on a unit whose own split is not a code it may take (a showroom): start from the first it may.
     if (!current.id && allowedCodes?.length && !allowedCodes.includes(o.contractCode)) return { ...o, contractCode: allowedCodes[0], revenueModel: typeOf(types, allowedCodes[0])?.revenueModel ?? o.revenueModel };
     return o;
   }, [current, allowedCodes, types]);
-  // Filled once per unit and contract (and again after a save), not on every answer, so a late answer never wipes an
-  // edit. The contract types are part of the key: the form reads its starting code from them once they arrive.
   const reseed = useSeedOnce(original, `${unitId}|${current?.id ?? ''}|${types.length}`, o => { setDraft(o); setMode('update'); setFields({}); setPreview(null); setPicked(false); });
   const d = draft ?? original;
-  // A contract with no saved type is read from its terms; saving would lock that guess in, so the type is chosen first.
   const typeUnset = !!current?.id && current.typeStored === false && mode === 'update';
   const dirty = (!!d && !!original && JSON.stringify(d) !== JSON.stringify(original)) || (typeUnset && picked);
   const options = useMemo(() => (d ? optionsOfType(types, d.contractCode, d.revenueModel) : null), [types, d]);
@@ -91,7 +79,6 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
   const local: Record<string, string> = { ...(d && options ? problems(d, options) : {}), ...(typeUnset && !picked ? { contractCode: 'Choose the contract type first.' } : {}) };
   const shown = { ...local, ...fields };
 
-  // The example follows the form: once the terms change, the server works last month out again on them.
   useEffect(() => {
     if (!d || !options || !dirty || Object.keys(problems(d, options)).length) { setPreview(null); return; }
     const t = setTimeout(() => {
@@ -109,12 +96,9 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
     return <Card><div className="p-8 text-center text-copy text-muted-ink">{loading ? 'Loading the contract…' : error ?? 'The contract could not be loaded.'}</div></Card>;
   }
   const set = (p: Partial<Draft>) => { setDraft({ ...d, ...p }); setFields({}); };
-  // The current code stays offered even if the list has moved on (an older GRR), so the form can show it.
   const offered = types.filter(t => (data?.allowedCodes ? data.allowedCodes.includes(t.code) : t.isActive) || t.code === d.contractCode);
   const example = preview ?? data?.example ?? null;
   const guess = current.contractCode ?? codeFromModel(types, current.revenueModel);
-  // A change to what the statements are worked out on asks from which month it applies (chew, 11 Dec 2026); dates and
-  // names are saved as they are. A contract that starts this month has only the one month to offer.
   const months = current.id && d.startsOn ? monthsFrom(d.startsOn, d.endsOn || null, todayMyt()) : [];
   const asks = mode === 'update' && !!current.id && !!options && !!original && !!originalOptions && months.length > 1
     && termsChanged(bodyOf(d, options), bodyOf(original, originalOptions));
@@ -196,7 +180,6 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
             columns={historyColumns(types)} rows={data!.history} rowKey={h => h.id ?? `${h.startsOn}|${h.revenueModel}`} noun={['contract', 'contracts']} />
         </Card>
       )}
-      {/* Who changed the terms and when, field by field: this contract and the unit's earlier ones (at most 10). */}
       {current.id && (
         <RecordHistory key={current.id} entity="owner_contracts" id={current.id} title="History of changes" refreshKey={data}
           also={data!.history.flatMap(h => (h.id ? [['owner_contracts', h.id] as [string, string]] : [])).slice(0, 10)} />
@@ -206,7 +189,6 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
   );
 }
 
-/** "How this month's statement works": the engine's figures for one month, line by line, in plain words. */
 export function StatementExample({ example: x, month, draft, busy }: { example: Example | null; month: string; draft?: boolean; busy?: boolean }) {
   const Row = ({ label, sen, strong, sub }: { label: ReactNode; sen: number; strong?: boolean; sub?: boolean }) => (
     <div className={cx('flex items-baseline justify-between gap-4 py-[7px]', strong && '[border-top:1px_solid_var(--color-line)] mt-1 pt-[9px]', sub && 'pl-4')}>

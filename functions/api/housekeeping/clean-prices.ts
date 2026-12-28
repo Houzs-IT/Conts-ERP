@@ -18,8 +18,6 @@ async function cleaningItems(env: Env): Promise<{ basic?: ServiceItem & { by_bed
   return { basic: items.find(i => i.clean_kind === 'turnover'), deep: items.find(i => i.clean_kind === 'deep_clean') };
 }
 
-/** GET /api/housekeeping/clean-prices — the table in force today, the next scheduled change, and the units with their
- *  own prices (shown as charged: their own figure, else the table's). Amounts in sen; null = not set. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -36,7 +34,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const nextFrom = [vb.next?.effectiveFrom, vd.next?.effectiveFrom].filter((d): d is string => !!d).sort()[0] ?? null;
   const at = (v: typeof vb, k: string) => (nextFrom && v.next?.effectiveFrom === nextFrom ? v.next.rows[k] : v.current[k]);
 
-  // Units with their own figures for either clean, in force today.
   const own = await all<{ unit_id: string; unit_number: string; property_name: string; beds: string | null }>(env, `
     SELECT DISTINCT u.id AS unit_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.name AS property_name, u.beds::text AS beds
     FROM unit_service_prices o JOIN units u ON u.id = o.unit_id JOIN properties p ON p.id = u.property_id

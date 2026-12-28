@@ -2,10 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { newLineTargetOf, persistNewLineKeys } from './autocount-line-keys';
 import { fakeSb } from './fake-postgrest';
 
-/* HC-SO-2609-071 as the book and the ERP held it on 2026-09-14: six lines, A01
-   on the first and the fifth, no Desc2 on either. Created keyless (0890), and a
-   rebuild is the only road that can key it — which this refusal closed.
-   docs/bugs/0907. */
 const codes = ['A01', 'SB02', 'BC05-MF', '8211-7FT', 'A01', 'HOK-SQUARE PILLOW'];
 const rows = () => codes.map((c, i) => ({ id: `row-${i + 1}`, doc_no: 'HC-SO-2609-071', item_code: c, linked_ac_dtlkey: null }));
 const lines = (extra: Record<string, unknown>) => codes.map((c, i) => ({ ItemCode: c, ErpLineIds: [`row-${i + 1}`], ...extra }));

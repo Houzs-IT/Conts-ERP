@@ -61,19 +61,13 @@
 export type SoFieldClass = 'FREE' | 'CONTROLLED' | 'DERIVED';
 
 export type SoHeaderFieldPolicy = {
-  /** DB column on mfg_sales_orders. */
   column: string;
-  /** camelCase key the header PATCH / amendment payloads use. */
   payloadKey: string;
-  /** Human label — rendered in amendment before/after diffs and lock copy. */
   label: string;
   cls: SoFieldClass;
-  /** Why it sits in that class. Read this before moving a row. */
   reason: string;
 };
 
-/* The CONTROLLED + DERIVED rows. Every other patchable header column is FREE by
-   omission — see SO_FREE_HEADER_NOTE below for why that default is deliberate. */
 export const SO_HEADER_FIELD_POLICY: readonly SoHeaderFieldPolicy[] = [
   {
     column: 'processing_date',
@@ -131,12 +125,6 @@ export const SO_HEADER_FIELD_POLICY: readonly SoHeaderFieldPolicy[] = [
       + 'set contained it, so a posted City change wrote through on a locked SO and no '
       + 'amendment could carry it. Desktop did not lock it at all.',
   },
-  /* Two-lane rework phase 2 (owner 2026-07-27): the DELIVERY ADDRESS block and
-     the disposal note join the CONTROLLED set — the owner's category-2 spec
-     names "delivery address" and "disposal add on" as Logistics-approved
-     changes, which reverses the earlier "address lines save straight away"
-     ruling this table used to flag. All classify to the DELIVERY lane
-     (amendment-lane.ts). */
   {
     column: 'address1',
     payloadKey: 'address1',
@@ -212,13 +200,6 @@ export const SO_HEADER_FIELD_POLICY: readonly SoHeaderFieldPolicy[] = [
       + 'the lock is the standing rule. This row gates the sales-reachable '
       + 'header PATCH and lets the amendment carry it.',
   },
-  /* Customer info (owner 2026-08-21): "改动走 SO Amendment 双通道，需要加上更新
-     客户信息" — name / phone / email join the CONTROLLED set and ride the
-     DELIVERY lane. This PARTIALLY REVERSES the 2026-07-17 "contact details stay
-     free" ruling for these three fields; the emergency-contact trio, customer
-     type, building type and note remain FREE. The DELIVERY lane is one
-     signature applied instantly by Logistics, which answers the original
-     concern (updates stalling in a queue → drivers dialling dead numbers). */
   {
     column: 'debtor_name',
     payloadKey: 'debtorName',
@@ -270,8 +251,6 @@ export const SO_FREE_HEADER_NOTE =
   'Header columns absent from SO_HEADER_FIELD_POLICY are FREE: Save writes them directly, '
   + 'audited via entity-audit.';
 
-/** Columns the header PATCH must reject a genuine change to while the SO is
-    processing-locked. CONTROLLED + DERIVED. */
 export const soProcessingLockColumns = (): Set<string> =>
   new Set(SO_HEADER_FIELD_POLICY.map((f) => f.column));
 
@@ -288,33 +267,14 @@ export const soAmendableHeaderFields = (): Record<string, string> => {
   return out;
 };
 
-/** payloadKeys an amendment may carry, in table order. */
 export const soAmendableHeaderKeys = (): string[] =>
   SO_HEADER_FIELD_POLICY.filter((f) => f.cls === 'CONTROLLED').map((f) => f.payloadKey);
 
-/** Classify a payload key. Returns 'FREE' for anything not in the table —
-    which is the documented default, not a lookup miss. */
 export const soHeaderFieldClass = (payloadKey: string): SoFieldClass => {
   const hit = SO_HEADER_FIELD_POLICY.find((f) => f.payloadKey === payloadKey);
   return hit ? hit.cls : 'FREE';
 };
 
-/* ── The enforcement predicate ─────────────────────────────────────────────
-   THE server-side control. A client that posts a CONTROLLED field directly on
-   a processing-locked SO must be REJECTED — the UI disabling the input is a
-   courtesy, this is the thing that actually holds.
-
-   Extracted from the PATCH handler so it can be tested directly rather than by
-   a copy that could drift from what ships. */
-
-/** Loose equality for the LOCK ONLY — null / undefined / '' all collapse, so a
-    form re-sending a blank field as '' does not read as a change from null,
-    and edge whitespace is ignored (2026-09-12, HC-SO-013497): AutoCount-
-    imported rows hold "MR LIM " with a trailing space, and a client that sends
-    back the "MR LIM" it displayed changes nothing anyone can see. That must
-    not be a CONTROLLED change. This is deliberately looser than the route's
-    write-path `norm()`: the lock decides whether an amendment is NEEDED, and
-    a whitespace-only delta never is. */
 const normValue = (v: unknown): string =>
   v === null || v === undefined ? '' : String(v).trim();
 
@@ -327,16 +287,6 @@ export type LockedChangeOptions = {
   superAdminClearsProcessingDate?: boolean;
 };
 
-/**
- * The CONTROLLED/DERIVED columns this patch would genuinely change on a
- * processing-locked SO. Empty array = the patch is all FREE fields and may be
- * written directly.
- *
- * Note the `col in updates` semantics: a column that is never SENT cannot trip
- * the lock. That is deliberate and load-bearing — it is what lets the clients
- * send an amendment's direct-save half with the frozen columns reverted or
- * omitted, rather than having to split the request.
- */
 export const lockedColumnsChanged = (
   updates: Record<string, unknown>,
   before: Record<string, unknown>,
@@ -410,10 +360,7 @@ export const lockedColumnsChanged = (
 export type PaymentMutationKind = 'ADD' | 'EDIT' | 'DELETE';
 
 export type PaymentRowMutability = {
-  /** May this payment row still be edited or deleted? */
   mutable: boolean;
-  /** Plain-language reason when it may not — shown to the operator verbatim.
-      null when it may. */
   problem: string | null;
   /** WHY it may, when it may — null when it may not. A correction allowed by
       the amend right owes a reason and is reported to Finance; a same-day fix
@@ -460,16 +407,9 @@ export const paymentRowMutable = (
   };
 };
 
-/** WHAT has already reconciled a payment, when something has. Three kinds,
-    because there are three genuinely different places the books can have
-    closed over it, and an operator told only "it is reconciled" cannot go and
-    look at the one that did. */
 export type PaymentReconciledBy =
-  /** Matched into a merchant settlement report — its fee is booked. */
   | { kind: 'merchant'; on: string }
-  /** Its journal entry has been claimed by a movement on a bank statement. */
   | { kind: 'bank'; jeNo: string }
-  /** Its month on that account has been closed and reported. */
   | { kind: 'month'; accountCode: string; month: string };
 
 export type PaymentAmendContext = {
@@ -482,16 +422,7 @@ export type PaymentAmendContext = {
   reconciled?: PaymentReconciledBy | null;
 };
 
-/** Why a reconciled payment is closed, naming the reconciliation so it can be
-    found, and saying what to do instead. Same constraints as the message
-    below: plain language, no braces, no error codes, short enough to survive
-    the client's humanApiError sentence filter. */
 export const paymentReconciledMessage = (by: PaymentReconciledBy): string => {
-  /* UNDER 200 CHARACTERS WITH THE DATE, ENTRY OR ACCOUNT INSIDE — the client's
-     sentence filter (authed-fetch.ts, isPlain) drops anything longer, and at
-     209–219 all three of these were dropped and the operator saw the generic
-     "That clashes with something already in the system" (docs/bugs/0821).
-     Each names what to undo first, because that IS the way to change it. */
   const what =
     by.kind === 'merchant' ? `it was confirmed on a merchant settlement report on ${by.on}. Undo that confirmation first`
     : by.kind === 'bank' ? `its entry ${by.jeNo} is matched on a bank statement. Undo that bank match first`
@@ -499,12 +430,8 @@ export const paymentReconciledMessage = (by: PaymentReconciledBy): string => {
   return `This payment is locked: ${what}, or record a new payment.`;
 };
 
-/** Why the control is gone. The operator must be told plainly, not just find
-    the button missing. Kept under 200 chars with no braces and no bare
-    error codes so it survives the client's humanApiError sentence filter. */
 export const PAYMENT_WINDOW_CLOSED_MESSAGE =
   'This payment can only be changed or removed on the day it was keyed in. That day has passed, '
   + 'so it is now locked. Record a new payment instead, or ask Finance to adjust it.';
 
-/** Wire error code for the closed window. */
 export const PAYMENT_WINDOW_CLOSED_ERROR = 'payment_edit_locked';

@@ -3,7 +3,6 @@ import { authedFetch } from '../vendor/scm/lib/authed-fetch';
 type Fetcher = typeof authedFetch;
 type SoVersionDetail = { salesOrder?: { version?: number | string; status?: string | null } };
 
-/** Confirm one order using a version loaded immediately before the mutation. */
 export async function confirmSoWithFreshVersion(
   docNo: string,
   fetcher: Fetcher = authedFetch,
@@ -20,7 +19,6 @@ export async function confirmSoWithFreshVersion(
   });
 }
 
-/** Upload one line photo while proving ownership of the order's edit lease. */
 export async function uploadSoItemPhotoWithLease(
   docNo: string,
   itemId: string,

@@ -1,13 +1,5 @@
 import type { Env } from "../types";
 
-/**
- * Mint the next `SO-NNNNNN` doc number for a sales_entries row.
- *
- * Format: 6-digit zero-padded, scanned against all-time max so re-runs
- * are idempotent and gaps from deletes don't get reused. Mirrors the
- * `nextProjectCode` pattern in services/projects.ts but flat (no year
- * scoping — the boss's reference app uses a flat counter).
- */
 export async function nextSalesEntryDocNo(env: Env): Promise<string> {
   const prefix = "SO-";
   const row = await env.DB.prepare(
@@ -25,8 +17,6 @@ export async function nextSalesEntryDocNo(env: Env): Promise<string> {
   }
   return `${prefix}${String(next).padStart(6, "0")}`;
 }
-
-// ── Items ─────────────────────────────────────────────────────
 
 export interface SalesItemInput {
   line_no?: number;
@@ -90,8 +80,6 @@ export async function replaceItems(
   }
 }
 
-// ── Payments ─────────────────────────────────────────────────
-
 export interface SalesPaymentInput {
   paid_at: string;
   payment_method: string;
@@ -101,9 +89,6 @@ export interface SalesPaymentInput {
   collected_by?: string | null;
 }
 
-/** Replace-all payments for an entry. `companyId` (Phase 0b) stamps
- *  sales_entry_payments.company_id (NOT NULL after migration 0061) from the
- *  parent entry's active company; omitted when unresolved (see replaceItems). */
 export async function replacePayments(
   env: Env,
   entryId: number,
@@ -136,9 +121,6 @@ export async function replacePayments(
   }
 }
 
-/** Rolling helpers — used by POST/PATCH to keep the legacy single-deposit
- *  columns in sync with the payments table for backward compat with the
- *  list view that reads `deposit_amount` directly. */
 export function summarisePayments(payments: SalesPaymentInput[]): {
   total: number;
   firstMethod: string | null;

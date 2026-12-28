@@ -1,14 +1,3 @@
-// ----------------------------------------------------------------------------
-// acc/receipt-confirm-money — finance confirms that a receipt's money reached a bank.
-//
-// One door for every confirm of cash and transfer money: Official receipts' "Confirm received" (POST
-// /accounting/receipts/:id/formalise) and, since finance asked on 21 Dec 2026, bank reconciliation confirming a
-// waiting receipt against the bank line that shows its money (acc/bank-receipt-match). Each check is the one the
-// button always made, in the same order: the payment still exists and still says what the receipt says, the bank may
-// take customer money, a payment already reconciled on another bank is not moved. Then the receipt turns formal (its
-// draft entry goes, acc/receipts) and the payment posts on that bank, best-effort: the receipt is formal either way.
-// ----------------------------------------------------------------------------
-
 import { confirmBankRefusal, formaliseReceipt } from './receipts';
 import { bankChangeRefusal, postConfirmedPayment } from './receipt-confirm';
 import { resolveRoles } from './rules';
@@ -24,12 +13,10 @@ export type ConfirmMoneyOk = {
   already: boolean;
   source: 'SOPAY' | 'SIPAY';
   paymentId: string;
-  /** What posted, or why not. */
   posting: { status: string; jeNo?: string; reason?: string };
 };
 export type ConfirmMoneyRefused = { ok: false; http: 400 | 404 | 409 | 500; error: string; message: string };
 
-/** Confirm one receipt's money onto `accountCode` (null: the company's default bank). */
 export async function confirmReceiptMoney(
   sb: Db,
   input: { companyId: number; receiptId: number; accountCode: string | null; actor: string | null },
@@ -72,10 +59,8 @@ export async function confirmReceiptMoney(
   const r = await formaliseReceipt(sb, { companyId, companyCode: code, receiptId, accountCode, actor });
   if (!r.ok) return { ok: false, http: r.status === 'bank_letter_missing' ? 409 : r.status === 'not_found' ? 404 : 500, error: r.status, message: r.reason };
 
-  /* The invoice the money is for, worked out again now it is confirmed (acc/receipt-invoice). */
   if (r.already !== true && source === 'SOPAY') await linkReceiptInvoiceBestEffort(sb, receiptId, { includeFormal: true });
 
-  /* Confirmed = received: post the payment now (an already-formal receipt re-runs the post, which echoes or heals). */
   let posting: ConfirmMoneyOk['posting'];
   try {
     const p = await postConfirmedPayment(sb, source, String(rec.payment_id), companyId, { newlyConfirmed: r.already !== true });

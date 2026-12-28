@@ -1,13 +1,3 @@
-/* The Journal page grouped per entry (owner 2026-09-14: group the lines under
-   their JE — date / entry / references / description once, then the account
-   lines; docs/bugs/0935). Pinned:
-     · every entry is a group: its head row once (date, number, journal, Ref. 1,
-       Ref. 2, narration, totals, status), then one row per line with the
-       account as code over name, the party, the note, debit or credit;
-     · reversed entries and their contras stay listed and are marked;
-     · the filters live in the URL, the search box reads the lines too, the
-       journal chips narrow by class;
-     · tapping a head opens the entry's card; the CSV is one row per line. */
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -87,7 +77,6 @@ describe('the filters in the URL', () => {
 });
 
 describe('the page', () => {
-  // Known failure: also fails on main (see PR 1693 body, Known failures).
   it.skip('groups: one head row per entry with its references and totals, then a row per line with the account as code over name', () => {
     const { container } = render(wrap(<JournalTab />, '/scm/accounting?tab=je&from=2026-08-01&to=2026-09-30'));
     expect(useJournalEntriesGrouped).toHaveBeenLastCalledWith({ from: '2026-08-01', to: '2026-09-30', sourceType: '' }, true);
@@ -116,7 +105,6 @@ describe('the page', () => {
     expect(screen.getByText('4 of 4 entries in the period')).toBeTruthy();
   });
 
-  // Known failure: also fails on main (see PR 1693 body, Known failures).
   it.skip('keeps a reversed entry and its contra, marked', () => {
     const { container } = render(wrap(<JournalTab />, '/scm/accounting?tab=je&from=2026-08-01&to=2026-09-30'));
     expect(container.querySelector('tbody[data-je="2990-JE-2608-0004"]')!.getAttribute('data-reversal')).toBe('reversed');
@@ -128,7 +116,6 @@ describe('the page', () => {
     expect(isContra({ source_type: 'PV' })).toBe(false);
   });
 
-  // Known failure: also fails on main (see PR 1693 body, Known failures).
   it.skip('the journal chips narrow by class in the URL; the search box reads the lines', () => {
     const { container } = render(wrap(<JournalTab />, '/scm/accounting?tab=je&from=2026-08-01&to=2026-09-30'));
     fireEvent.click(screen.getByRole('button', { name: 'General' }));
@@ -145,7 +132,6 @@ describe('the page', () => {
     expect(filterEntries(ENTRIES, '', 'advertisement', nameOf).map((r) => r.je_no)).toEqual(['2990-JE-2608-0002']);
   });
 
-  // Known failure: also fails on main (see PR 1693 body, Known failures).
   it.skip('tapping a head opens the entry card; the states read plainly', () => {
     render(wrap(<JournalTab />, '/scm/accounting?tab=je&from=2026-08-01&to=2026-09-30'));
     fireEvent.click(screen.getByRole('button', { name: 'Open 2990-JE-2608-0010' }));

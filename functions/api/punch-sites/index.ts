@@ -9,8 +9,6 @@ import { toSite, SITE_COLS, NOT_MIGRATED_SITES, type PunchSiteRow } from '../../
 const MANAGE = ['management'];
 const renovationCheckInput = z.object({ renovationCheck: z.boolean({ error: 'Say whether to check Renovation punches.' }) });
 
-/** GET /api/punch-sites — every building with its map location and punch radius, those with a location first, for
- *  Employees > Hours > Punch Sites. A building without a location cannot read as on site. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

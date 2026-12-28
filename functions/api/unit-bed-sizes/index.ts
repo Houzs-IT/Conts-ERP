@@ -4,8 +4,6 @@ import { maySee } from '../../_lib/access';
 import { layoutKeyOf } from '../../_lib/layoutTypes';
 import { bedSizes, bedSizesReady } from '../../_lib/bedSizes';
 
-/** GET /api/unit-bed-sizes — the bed size list, hidden sizes too (owner, 4 Nov 2026). `ready` is false before
- *  migration 0210: the fixed list is returned and it cannot be changed. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -13,7 +11,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ ready: await bedSizesReady(env), mayEdit: !!session.manage, data: await bedSizes(env) });
 };
 
-/** POST /api/unit-bed-sizes { label } — a new bed size, listed last. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

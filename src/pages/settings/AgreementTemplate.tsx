@@ -9,10 +9,6 @@ import { useApi } from '../../lib/useApi';
 import { api, ApiFailure, errorMessage } from '../../lib/api';
 import { date } from '../../lib/format';
 
-/** Settings > Agreement template (staff sheet UNIT, 17 Oct 2026): the management agreement the contract generator
- *  fills in ("Generate agreement" on a unit's Contract tab). Each save is a new version; older ones are kept. The
- *  seeded text is a neutral placeholder until the company pastes its own agreement here. */
-
 interface Placeholder { key: string; label: string; where: string; optional?: boolean }
 interface Payload {
   ready: boolean; placeholders: Placeholder[];

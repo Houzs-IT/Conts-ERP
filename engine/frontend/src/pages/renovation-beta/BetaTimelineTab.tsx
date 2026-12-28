@@ -1,8 +1,3 @@
-/* Beta workspace > Timeline, laid out as the mockup's Timeline view: a search box, Export, filter chips, and one card
-   per day with a round icon per entry, a RECORD tag on approvals, key passes and the handover, and a CSV export of what
-   is on screen. The engine's categories take the mockup's icons and colours. An entry about a document opens that
-   document: its tab, on the document where the tab can (renovationBetaModel.ts timelineTarget). */
-
 import { useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "../../hooks/useQuery";
@@ -42,7 +37,6 @@ function Icon({ category }: { category: TimelineCategory }): ReactElement {
 }
 
 export function BetaTimelineTab({ projectId, today, onDone, onError }: BetaTabProps): ReactElement {
-  // Always ask again on opening the tab, so what was just saved on another tab shows.
   const q = useQuery(["renovation-beta", "timeline", projectId], () => betaSiteApi.timeline(projectId), [projectId], { refetchOnMount: "always", staleTime: 0 });
   const [filter, setFilter] = useState<(typeof BETA_FILTERS)[number]>("all");
   const [search, setSearch] = useState("");
@@ -62,7 +56,6 @@ export function BetaTimelineTab({ projectId, today, onDone, onError }: BetaTabPr
 
   function exportCsv(): void {
     try {
-      // The byte order mark lets Excel read the accents and names as UTF-8.
       const blob = new Blob(["﻿", timelineCsv(shown)], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

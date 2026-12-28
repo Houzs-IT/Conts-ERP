@@ -5,7 +5,6 @@ import { strOrNull, flag, genId } from '../../_lib/scm-util';
 
 const COLS = 'id, zone, prefix_start, prefix_end, label, is_active';
 
-/** GET /api/delivery-zones — the company map + whether the in-code default is in force. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -20,7 +19,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/delivery-zones — add one prefix rule, or seed the default map with {loadDefault:true}. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

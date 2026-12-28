@@ -13,10 +13,8 @@ import { ClaimSection, RowHelp } from './FormLayout';
 
 const NOT_READ = 'The purchase orders could not be read. Try again.';
 
-/** The POs one Claim to me pays (chew, 16 Dec 2026): ticked on the purchase order list, or added on the form. */
 export function useClaimPos(ticked: string[]) {
   const [pos, setPos] = useState<ClaimPo[]>([]);
-  /* The ones still to read: the ticked ones first, then each one added. They stay here while a read has failed. */
   const [wanted, setWanted] = useState(ticked);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(0);
@@ -39,7 +37,6 @@ export function useClaimPos(ticked: string[]) {
 
   return {
     pos, typed, error, notFound,
-    /** Whether the claim is for POs at all; with every one removed it is an ordinary claim again. */
     isOpen: pos.length > 0 || wanted.length > 0,
     isLoading: wanted.length > 0 && !error,
     totalSen: totalPaidSen(pos, typed),
@@ -53,7 +50,6 @@ export function useClaimPos(ticked: string[]) {
 }
 export type ClaimPosState = ReturnType<typeof useClaimPos>;
 
-/** The one PO picked on the form, with its projects and what already pays it; null until it is read. */
 export function useOnePo(poId: string): ClaimPo | null {
   const read = useApi<{ purchaseOrders: ClaimPo[] }>(poId ? `/claims/purchase-orders?ids=${poId}` : null);
   return read.data?.purchaseOrders.find(po => po.id === poId) ?? null;
@@ -81,7 +77,6 @@ function PoRow({ po, claim }: { po: ClaimPo; claim: ClaimPosState }) {
   );
 }
 
-/** Each PO with what was paid for each of its projects; what is left on it to start with. */
 export function ClaimPos({ claim }: { claim: ClaimPosState }) {
   const [search, setSearch] = useState('');
   const typed = search.trim();

@@ -1,4 +1,3 @@
-/* One customer under two codes, merged into one (chew, 17 Nov 2026). */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { keptCodes, loadKeptCodes, mergeDebtors } from './debtor-merge';

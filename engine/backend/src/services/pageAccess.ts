@@ -1,27 +1,3 @@
-/**
- * Per-page access model — page catalogue + helpers.
- *
- * Each page has a per-role access entry in `role_page_access`:
- * one of 'none' / 'partial' / 'full'. The `*` wildcard on a role
- * short-circuits the matrix lookup ('full' on every page).
- *
- * Pages with sub-tabs (Projects, Team, Logistics, ASSR, Orders) are
- * modelled as a parent page plus child sub-page entries. The parent's
- * level cascades to children:
- *   parent = "full"    → all children granted at full
- *   parent = "none"    → all children denied
- *   parent = "partial" → child rows take effect; admins pick per child
- *
- * The flattening happens in `loadPageAccessForRole`. Consumers read
- * the flat map `user.page_access` keyed by the leaf page_key
- * (e.g. `projects.calendar`).
- *
- * Phase 1 of the rollout (Sales pilot) shipped. Sub-page splitting
- * shipped 2026-05-12 — Projects' 4 top-level views are wired through
- * `requirePageAccess(...)`; other parents have catalogue entries but
- * their tab-level UI gating lands in follow-up slices.
- */
-
 import type { Env } from "../types";
 
 // Two vocabularies share one union. The legacy ROLE matrix (role_page_access)
@@ -31,31 +7,15 @@ import type { Env } from "../types";
 // with NO migration of existing role rows.
 export type AccessLevel = "none" | "partial" | "view" | "edit" | "full";
 
-// Writable level set for the ROLE editor (unchanged — 3-level).
 export const ACCESS_LEVELS: readonly AccessLevel[] = ["none", "partial", "full"] as const;
-// Writable level set for the POSITION editor (4-level).
 export const POSITION_ACCESS_LEVELS: readonly AccessLevel[] = ["none", "view", "edit", "full"] as const;
 
 export interface PageDef {
-  /** Stable identifier stored in `role_page_access.page_key`.
-   *  Sub-pages use dotted form `<parent>.<leaf>` (e.g. `projects.calendar`). */
   key: string;
-  /** Human label for the admin UI. */
   label: string;
-  /** Short description of what "partial" means for this page —
-   *  rendered as a tooltip on the Partial radio in the admin UI. */
   partialMeaning: string;
-  /** Whether the partial level is a meaningful state for this page.
-   *  Settings and Sales Team Maintenance, for example, are full-or-
-   *  none. The admin UI hides the Partial radio when this is false. */
   supportsPartial: boolean;
-  /** If set, this page is a sub-page of `parent`. The parent's level
-   *  cascades to children (full → all children full; none → all
-   *  children none; partial → per-child config). */
   parent?: string;
-  /** One-shot backfill rule: given a role's permission set, decide
-   *  the level. Used by `pageAccessFromPermissions`
-   *  and as a fallback when no explicit matrix row exists yet. */
   backfill: (perms: ReadonlySet<string>) => AccessLevel;
 }
 
@@ -64,9 +24,6 @@ const has = (perms: ReadonlySet<string>, ...keys: string[]): boolean =>
 
 const isOwner = (perms: ReadonlySet<string>): boolean => perms.has("*");
 
-// ── Backfill helpers — replaces `projects.read/write/manage` etc. into
-//    a level estimation per sub-page. Used by the admin UI's "computed"
-//    defaults and by `computeBackfillLevel` on first session load.
 const projectsBackfill = (p: ReadonlySet<string>): AccessLevel =>
   isOwner(p) || has(p, "projects.manage")
     ? "full"
@@ -89,7 +46,6 @@ const serviceCasesBackfill = (p: ReadonlySet<string>): AccessLevel =>
       : "none";
 
 export const PAGES: PageDef[] = [
-  // ── Standalone pages (no sub-tabs) ──────────────────────────
   {
     key: "sales",
     label: "Sales Entries",
@@ -110,7 +66,6 @@ export const PAGES: PageDef[] = [
     backfill: (p) => (isOwner(p) || has(p, "settings.manage") ? "full" : "none"),
   },
 
-  // ── Service Cases / ASSR (parent + sub-tabs) ────────────────
   {
     key: "service_cases",
     label: "ASSR / Service Cases",
@@ -169,7 +124,6 @@ export const PAGES: PageDef[] = [
       isOwner(p) || has(p, "service_cases.manage") ? "full" : "none",
   },
 
-  // ── Projects (parent + sub-tabs) — wired end-to-end ─────────
   {
     key: "projects",
     label: "Projects",
@@ -227,7 +181,6 @@ export const PAGES: PageDef[] = [
       isOwner(p) || has(p, "projects.manage") ? "full" : "none",
   },
 
-  // ── Team (parent + sub-tabs) ────────────────────────────────
   {
     key: "team",
     label: "Team",
@@ -302,13 +255,6 @@ export const PAGES: PageDef[] = [
     supportsPartial: true,
     backfill: (p) => (isOwner(p) ? "full" : "none"),
   },
-  // ── L1 areas (parents of the L2 sub-pages below). Each L1 area is itself
-  //    a child of `scm` and a parent to its own per-sub-page L2 keys. Setting
-  //    an L1 area = full grants its whole sub-tree (inherit, pass-2 of
-  //    loadPageAccessForPosition); overriding a single L2 child to "none"
-  //    hides just that one sub-page. Every L2 key defaults to "none" + inherits
-  //    its L1 parent, and backfill stays owner-only — so this is purely
-  //    additive: no current SCM user (via `*` / `scm.access`) loses access.
   {
     key: "scm.sales",
     parent: "scm",
@@ -534,8 +480,6 @@ export const PAGES: PageDef[] = [
     backfill: (p) => (isOwner(p) ? "full" : "none"),
   },
   {
-    // Inventory L2 also covers the Stock Card drill-down + the Warehouses
-    // master (both live under the Warehouse nav group, no finer nav split).
     key: "scm.warehouse.inventory",
     parent: "scm.warehouse",
     label: "Inventory",
@@ -653,20 +597,17 @@ export function isValidPageKey(key: string): boolean {
  * `pageCatalogueDrift.test.ts` pins that inertness rather than trusting it.
  */
 export const RETIRED_PAGE_KEYS: ReadonlySet<string> = new Set([
-  // All 14 removed by 6e59f071 on 2026-06-18. The six marked (orphan) are the
-  // ones the owner had saved rows for — verified against the prod photograph in
-  // positionAccessSnapshot.ts, which counts exactly these six and no others.
   "delivery_orders",
   "logistics",
   "logistics.fleet",
   "logistics.trips",
-  "orders", // (orphan) Finance Manager = view
-  "orders.balance", // (orphan) Finance Manager = view
-  "orders.overdue", // (orphan) Finance Manager = view
-  "orders.pnl", // (orphan) Finance Manager = full
+  "orders",
+  "orders.balance",
+  "orders.overdue",
+  "orders.pnl",
   "orders.sales_orders",
-  "overview", // (orphan) Finance Manager = full
-  "petty_cash", // (orphan) Finance Manager = view
+  "overview",
+  "petty_cash",
   "purchase_orders",
   "sales_team",
   "sales_team_maintenance",
@@ -676,52 +617,6 @@ export function isRetiredPageKey(key: string): boolean {
   return RETIRED_PAGE_KEYS.has(key);
 }
 
-/**
- * DORMANT KEYS — declared here, settable in Team > Positions, and read by
- * NOTHING. Setting one has never done anything, and the UI said "Saved" every
- * time. This is the literal, countable form of the owner's standing complaint
- * "那個設定很多都設定不到", and his ruling on it (2026-07-17) is:
- *   "不能留着了，然后「頁面灰色」点不到吗？最重要是我要它的 UI"
- * — stop pretending they work, grey them out, and KEEP the row: he wants the
- * visual inventory of what the system is MEANT to have. So this list drives a
- * disabled control in the editor, and nothing else.
- *
- * IT CHANGES NO RESOLUTION. `loadPageAccessForRole` / `loadPageAccessForPosition`
- * do not read it; a dormant key still hydrates, still cascades, still resolves to
- * exactly what it resolved to yesterday. It has to be that way — a dormant key
- * may already carry a `= none` row (the seed writes three: hr_manager's
- * `team.roles` + `team.departments`, seed-user-management.mjs:71), and the moment
- * anything READS these keys that row starts 403-ing someone on the Monday after.
- * Greying the editor is the safe half of the ruling; WIRING them is his call and
- * needs his export first.
- *
- * HOW THIS LIST WAS DERIVED, so the next reader re-checks instead of trusting:
- * every `PAGES[].key` grepped across frontend/src + backend/src for a consumer
- * outside this file and positionAccessSnapshot.ts — `<PageGuard page="X">`,
- * `requirePageAccess("X")`, `usePageAccess("X")`, `scmAreaGuard("X")`,
- * `page_access["X"]`, or the key as a literal in any gate. No dynamic key
- * construction exists anywhere (re-verified 2026-07-17 — every lookup helper
- * takes a string and every call site passes a literal), so a literal grep is
- * exhaustive rather than merely suggestive.
- *
- * `team.members` IS THE SEVENTH, and `feat/jd-rules-from-record` counted six.
- * It was missed because the Team nav LOOKS wired: Sidebar.tsx renders
- * /team?tab=members, but that entry gates on `pageAccess: "team"` — the PARENT —
- * plus a flat `users.read`. All four `team.*` children are read by nothing; the
- * tab strip inside Team.tsx calls no page-access hook at all. Same evidence
- * profile as `team.roles` and `team.departments`: catalogue + seed writer + docs,
- * zero gates. If those two are dead, this one is dead by the same test.
- */
-// `scm.warehouse.adjustments` WAS the eighth dormant key, greyed when stock
-// ADJUSTMENT writes were fused onto `scm.warehouse.inventory`. The owner has now
-// split the two apart (viewing inventory vs. adjusting it — the latter changes
-// valuation), so this key is LIVE again: POST /inventory/adjustments is gated on
-// it by a real `scmAreaGuard('scm.warehouse.adjustments')` (its own sub-mount in
-// scm/index.ts), and the FE nav + /scm/stock-adjustments routes gate on it
-// (Sidebar.tsx / App.tsx). It is therefore no longer dormant. The Finance Manager
-// snapshot row's stored `view` now means "may open the adjustment page, but the
-// write still needs edit" — identical to the fused inventory-era behaviour (view
-// could not POST).
 export const DORMANT_PAGE_KEYS: ReadonlySet<string> = new Set([
   "service_cases.by_creditor",
   "service_cases.pnl",
@@ -750,16 +645,10 @@ export function isValidAccessLevel(level: string): level is AccessLevel {
   );
 }
 
-/** Validator for POSITION matrix writes (4-level; rejects legacy 'partial'). */
 export function isValidPositionLevel(level: string): boolean {
   return level === "none" || level === "view" || level === "edit" || level === "full";
 }
 
-/**
- * Numeric ordering for comparing access levels. Higher = more access.
- * `none` < `partial` < `full`. Used by `requirePageAccess` to decide
- * if a user's level satisfies a route's minimum.
- */
 export function levelRank(level: AccessLevel): number {
   switch (level) {
     case "full":
@@ -769,9 +658,9 @@ export function levelRank(level: AccessLevel): number {
     case "view":
       return 1;
     case "partial":
-      return 1; // legacy alias of view (role matrix)
+      return 1;
     default:
-      return 0; // none
+      return 0;
   }
 }
 
@@ -779,22 +668,12 @@ export function meetsLevel(actual: AccessLevel, required: AccessLevel): boolean 
   return levelRank(actual) >= levelRank(required);
 }
 
-/**
- * Synchronous "everything full" map — used for the service user and
- * any wildcard-permission caller that doesn't go through D1.
- */
 export function fullAccessMap(): Record<string, AccessLevel> {
   const out: Record<string, AccessLevel> = {};
   for (const p of PAGES) out[p.key] = "full";
   return out;
 }
 
-/**
- * Compute the backfill level for a role on a specific page, given
- * the role's permission set. Used by:
- *   - the one-shot backfill script (writes a row per role × page)
- *   - `pageAccessFromPermissions`, the page map of a member with no Title
- */
 export function computeBackfillLevel(
   pageKey: string,
   perms: ReadonlySet<string>,
@@ -804,22 +683,6 @@ export function computeBackfillLevel(
   return def.backfill(perms);
 }
 
-/**
- * Hydrate a role's full page-access map. Reads `role_page_access`
- * for explicit rows; falls back to `computeBackfillLevel` for any
- * page the role doesn't yet have an explicit row for.
- *
- * Parent-child cascade rules applied after the raw read:
- *   - parent = "full"    → all sub-pages forced to "full" in the result
- *   - parent = "none"    → all sub-pages forced to "none"
- *   - parent = "partial" → each sub-page uses its own explicit row or
- *                          backfill (whatever the raw read produced)
- *
- * Called once per session bootstrap from `hydrateAuthUser`. The
- * returned record is attached to `AuthUser.page_access` and read
- * directly by `requirePageAccess` and the frontend `usePageAccess`
- * hook — no D1 round-trip on the hot path.
- */
 /**
  * Optional out-parameter for the loaders below. Lets `hydrateAuthUser`
  * learn — from the SAME source it hydrates page_access from (role vs
@@ -832,17 +695,9 @@ export function computeBackfillLevel(
  * don't care simply omit it.
  */
 export interface PageAccessMeta {
-  /** True iff at least one explicit row had a page_key starting with "scm". */
   explicitScm: boolean;
 }
 
-/**
- * A member with NO Title: every page resolves from the role's permission keys
- * (`computeBackfillLevel`), then the parent cascade — full forces children
- * full, none forces them none, partial leaves each child its own level. The
- * explicit `role_page_access` rows that used to override this were dropped on
- * 2026-09-17; a titled member never reaches this path (positionPolicy.ts).
- */
 export function pageAccessFromPermissions(
   rolePerms: ReadonlySet<string>,
 ): Record<string, AccessLevel> {
@@ -895,18 +750,9 @@ export function resolvePositionAccessFromRows(
     }
   }
 
-  // Pass 1: every page resolves to its explicit row or "none".
   const raw: Record<string, AccessLevel> = {};
   for (const p of PAGES) raw[p.key] = explicit[p.key] ?? "none";
 
-  // Pass 2: children inherit the parent's RESOLVED level unless they have an
-  // explicit row of their own (inherit model — see docstring). Reading the
-  // already-resolved `out[p.parent]` (not the pass-1 `raw[p.parent]`) lets the
-  // inherit cascade through grandchildren too: PAGES is ordered parents-before-
-  // children, so by the time we reach a grandchild (e.g. scm.sales.orders) its
-  // parent (scm.sales) has already inherited from the grandparent (scm). This
-  // makes "set scm = full" grant the whole 3-level SCM sub-tree, while an
-  // explicit override on any node (parent or leaf) still stands.
   const out: Record<string, AccessLevel> = { ...raw };
   for (const p of PAGES) {
     if (!p.parent) continue;

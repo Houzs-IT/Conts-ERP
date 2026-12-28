@@ -3,8 +3,6 @@ import { actorOf, connectorGate } from '../../../_lib/aiConnector';
 import { hasMcpAccess, randomToken } from '../../../_lib/mcpStore';
 import { notifyUsers } from '../../../_lib/notify';
 
-/** POST /api/ai-connector/me/request { reason? }: the signed-in person asks for the AI Connector. Management gets a
- *  notice in the bell and approves or rejects on System > AI Connector. Only ever for the person asking (session.userId). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const gate = await connectorGate(request, env, false);
   if (gate.response) return gate.response;
@@ -17,7 +15,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const id = `mcpr_${randomToken(12)}`;
   await run(env, `INSERT INTO mcp_access_requests (id, user_id, reason, status, created_at) VALUES (?, ?, ?, 'pending', ?)`, id, session.userId, reason, nowIso());
   await audit(env, { ...actorOf(session), action: 'ai_connector.request', entityTable: 'mcp_access_requests', entityId: id, after: { reason } });
-  // Never fails the request (notifyUsers records its own failure).
   await notifyUsers(env, { roles: ['management'] }, {
     kind: 'ai_connector.request', title: `${session.fullName || session.email} asked to use the AI Connector`,
     body: 'Approve or reject on System > AI Connector. It gives read-only access to the ERP from Claude or ChatGPT, with their own access.',

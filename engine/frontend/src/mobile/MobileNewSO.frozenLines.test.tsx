@@ -1,10 +1,3 @@
-/* A partly delivered Sales Order in the PHONE editor (owner 2026-09-15) — the
- * same rule as SalesOrderDetail.frozenLines.test.tsx, on the other surface.
- *
- * MobileNewSO is MOUNTED in edit mode under a real QueryClient. It loads the
- * order through authedFetch itself, so that one module is faked: the detail and
- * the payments ledger answer, every other request stays pending.
- */
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -67,7 +60,6 @@ describe("phone SO editor — a partly delivered order", () => {
     expect(frozen.style.filter).toBe("grayscale(1)");
     expect(frozen.querySelectorAll("input, select, button, textarea")).toHaveLength(0);
     expect(frozen.textContent).not.toContain("MT-QUEEN");
-    /* The sibling is a real line card (it carries controls), and a line can still be added. */
     expect(screen.getByRole("button", { name: /add line/i })).toBeTruthy();
     expect(container.querySelectorAll('[data-frozen="true"]')).toHaveLength(1);
   });

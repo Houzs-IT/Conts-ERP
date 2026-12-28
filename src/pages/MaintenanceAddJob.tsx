@@ -19,8 +19,6 @@ interface Kind { id: string; code: string | null; category: TaskCategory; name: 
 interface KindsPayload { ready: boolean; jobsReady?: boolean; types: Kind[] }
 type Errors = Partial<Record<'unitId' | 'building' | 'category' | 'kindId' | 'checkTarget' | 'title' | 'detail' | 'dueOn' | 'assignee' | 'form', string>>;
 
-/** A report waiting for the office (Maintenance > Waiting for office, step 3 of the task flow) to make a job of: where
- *  it is, what it said, its kind of problem and whether it is urgent. */
 export interface ReportToJob { id: string; place: string; title: string; category: string; urgent: boolean }
 
 /** Add maintenance job (step 2 of chew's task flow, 9 Dec 2026): the unit, then the job from Maintenance > Job list -
@@ -54,12 +52,10 @@ export function AddJobForm({ units, report, onClose, onDone }: { units: RosterUn
     return <PassKeyJobForm units={units} unitId={f.unitId === IN_BUILDING.id ? '' : f.unitId} onBack={() => { setMode('list'); set({ kindId: '' }); }} onClose={onClose} onDone={onDone} />;
   }
   if (!report && (mode === 'repair' || list.error || (list.data && !(list.data.ready && list.data.jobsReady)))) {
-    // Until jobs can be added from the list (0461), the repair form stands in, with Pass key one link away as before.
     const passKey = mode === 'list' && list.data ? () => setMode('pass_key') : undefined;
     return <MaintenanceJobForm units={units} unitId={f.unitId} building={f.building} onClose={onClose} onDone={onDone} onPassKey={passKey} />;
   }
 
-  // A report becomes a job of any kind but Pass key, which has its own form.
   const kinds = (list.data?.types ?? []).filter(k => k.active && !(report && k.code === PASS_KEY_CODE));
   const inCategory = kinds.filter(k => k.category === f.category);
   const kind = kinds.find(k => k.id === f.kindId) ?? null;
@@ -71,9 +67,7 @@ export function AddJobForm({ units, report, onClose, onDone }: { units: RosterUn
   function pickKind(id: string) {
     const k = kinds.find(x => x.id === id);
     if (k?.code === PASS_KEY_CODE) { set({ kindId: id }); setMode('pass_key'); return; }
-    // A contractor-only job drops an in-house technician picked for another job.
     const keep = !k?.directOutsource || !f.assignee || contractors.some(t => t.name === f.assignee);
-    // From a report: what to check is its kind of problem, the job in words is what it said.
     const target = report && k?.needsCheckTarget && !f.checkTarget && report.category !== 'other' && (CHECK_TARGETS as readonly string[]).includes(report.category) ? report.category as CheckTarget : null;
     const words = report && k?.needsFreeText && !f.title.trim() ? report.title.slice(0, TITLE_MAX) : null;
     set({ kindId: id, ...(keep ? {} : { assignee: '' }), ...(target ? { checkTarget: target } : {}), ...(words ? { title: words } : {}) }, ['kindId', 'checkTarget', 'title', 'assignee']);
@@ -134,7 +128,6 @@ export function AddJobForm({ units, report, onClose, onDone }: { units: RosterUn
       setBusy(false);
       return;
     }
-    // The job is saved; a photo that fails is named, not a reason to undo it.
     if (picked.files.length) {
       setSending(true);
       const place = inBuilding ? buildings.find(b => b.id === f.building)?.name : units.filter(u => u.id === f.unitId).map(u => `${buildingName(u.propertyName)} ${u.unitNumber}`)[0];
@@ -209,7 +202,6 @@ export function AddJobForm({ units, report, onClose, onDone }: { units: RosterUn
               <AssigneePicker value={f.assignee} onChange={v => set({ assignee: v }, ['assignee'])} techs={techs} />
             </FormRow>
           )}
-          {/* A report keeps its own notes and photos: what it said moves to the notes. */}
           {!report && <>
             <FormRow label={inBuilding ? 'Where in the building' : 'Notes (optional)'} error={error.detail}>
               <textarea className={TEXTAREA} value={f.detail} maxLength={2000} onChange={e => set({ detail: e.target.value }, ['detail'])}

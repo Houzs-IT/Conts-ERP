@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseAutocountGrid, parseJournalGrid, parsePayablesGrid, parseReceivablesGrid, toDay, toSen, toSignedSen } from "./opening";
 
-// Reading AutoCount's three opening lists (finance phase 1, spec 3.8).
 describe("opening balance sheets", () => {
   it("parses the opening journal sheet into sen", () => {
     const sheet = parseJournalGrid([

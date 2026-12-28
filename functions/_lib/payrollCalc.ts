@@ -35,8 +35,6 @@ import type { Employee, TaxCategory, TaxResidency } from './hrFields';
  */
 
 const minuteOfDay = z.int().min(0).max(24 * 60);
-/** Each rule falls back to its default on its own, so rules saved before a rule existed still read (Hookka's
- *  normalizePayRules does the same). */
 export const payRulesSchema = z.object({
   dayRateDivisorMode: z.enum(['fixed26', 'calendarDays', 'workingDays']).default('fixed26'),
   hourRateDivisorMode: z.enum(['hoursPlusLunch', 'hoursOnly', 'fixed']).default('hoursPlusLunch'),
@@ -64,7 +62,6 @@ export const payRulesSchema = z.object({
 }).refine(r => r.shiftEndMin > r.shiftStartMin, { path: ['shiftEndMin'], message: 'The shift ends before it starts.' });
 export type PayRules = z.infer<typeof payRulesSchema>;
 
-/** Hookka's DEFAULT_PAY_RULES (pay-rules.ts), with shift rules off until The Conts sets its own. */
 export const DEFAULT_PAY_RULES: PayRules = payRulesSchema.parse({});
 
 /** The stored rules; the defaults when never set. A broken setting throws rather than paying on guessed rates. */
@@ -76,7 +73,6 @@ export function parsePayRules(raw: string | null | undefined): PayRules {
 }
 
 export interface ShiftDay { regularMin: number; otMin: number; shortfallMin: number; lateMin: number }
-/** Hookka's computeAttendanceDay (src/lib/attendance-rules.ts), minutes since midnight, Malaysia time. */
 export function shiftDay(inMin: number, outMin: number, r: PayRules): ShiftDay {
   const rawLate = Math.max(0, inMin - r.shiftStartMin);
   const isLate = rawLate > r.lateGraceMin;
@@ -95,7 +91,6 @@ export function shiftDay(inMin: number, outMin: number, r: PayRules): ShiftDay {
   return { regularMin, otMin, shortfallMin: Math.max(0, standard - regularMin - otMin), lateMin: isLate ? rawLate : 0 };
 }
 
-/** The Conts stores the tax declaration in lower case (hrFields.ts); pcb.ts keeps Hookka's upper-case codes. */
 const RESIDENCY: Record<TaxResidency, PcbResidency> = { resident: 'RESIDENT', non_resident: 'NON_RESIDENT' };
 const CATEGORY: Record<TaxCategory, PcbCategory> = {
   single: 'SINGLE', married_spouse_not_working: 'MARRIED_SPOUSE_NOT_WORKING', married_spouse_working: 'MARRIED_SPOUSE_WORKING',
@@ -106,31 +101,23 @@ export const pcbProfile = (e: Pick<Employee, 'taxResidency' | 'taxCategory' | 't
   childReliefSen: e.taxChildReliefSen,
 });
 
-/** One day's punch. inMin / outMin are minutes since midnight in Malaysia time, for the shift rules; null when open.
- *  loggedMin: the day's hours on the Working Hours grid (all departments), which win over the punch when present. */
 export interface PunchDay { date: string; minutes: number; forgotOut: boolean; inMin: number | null; outMin: number | null; loggedMin?: number | null }
 export interface ApprovedLeave { type: LeaveType; startDate: string; endDate: string }
 export interface YearToDate { remunerationSen: number; epfSen: number; pcbSen: number }
 
 export interface PayInput {
-  /** YYYY-MM */
   period: string;
-  /** Last day counted: the month's last day, or today while the month is running (the portal's estimate). */
   throughDay: string;
   employee: Pick<Employee, 'payBasis' | 'dailyRateSen' | 'workingDaysPerMonth' | 'workingHoursPerDay' | 'otMultiplier' | 'leaderAllowanceSen'
     | 'epfEnabled' | 'socsoEnabled' | 'eisEnabled' | 'pcbEnabled' | 'taxResidency' | 'taxCategory' | 'taxChildReliefSen'>;
-  /** Basic salary in force on the month's last day (salary history). */
   basicSalarySen: number;
   days: PunchDay[];
   leaves: ApprovedLeave[];
   holidays: readonly PublicHoliday[];
   advanceSen: number;
-  /** Approved worker penalties on this payroll month (Worker Penalty), taken after statutory like an advance. */
   penaltySen: number;
   ytd: YearToDate;
   rules: PayRules;
-  /** A resigned person's last working day (Employee.resignedAt). Working days after it with nothing logged are absences
-   *  at once, to the month's end, so a mid-month draft already pays what the closed month will (Hookka #902). */
   lastWorkingDay?: string | null;
 }
 
@@ -138,10 +125,7 @@ export interface PayFigures {
   basicSalarySen: number; dayRateSen: number; hourRateSen: number;
   workingDays: number; daysWorked: number; paidLeaveDays: number; absentDays: number; absenceDeductionSen: number;
   otHours: number; otSen: number; sundayHours: number; sundaySen: number; holidayHours: number; holidaySen: number;
-  /** Late and short hours docked under the shift rules (0 with them off). */
   lateShortHours: number; lateShortSen: number;
-  /** Leader allowance for the month (Hookka: less the share of working days missed; the efficiency allowance waits
-   *  for production time to be decided). Added to gross after statutory and PCB are worked out. */
   allowanceSen: number;
   grossSen: number;
   epfEmployeeSen: number; epfEmployerSen: number; socsoEmployeeSen: number; socsoEmployerSen: number;
@@ -154,7 +138,6 @@ const utcDay = (d: string): Date => new Date(Date.UTC(Number(d.slice(0, 4)), Num
 const isSunday = (d: string): boolean => utcDay(d).getUTCDay() === 0;
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-/** Every date of the period up to `through`, as YYYY-MM-DD. */
 export function periodDates(period: string, through: string): string[] {
   const out: string[] = [];
   const last = new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)), 0)).getUTCDate();
@@ -176,14 +159,10 @@ export function computePay(p: PayInput): PayFigures {
   const hoursPerDay = e.workingHoursPerDay;
   const shift = rules.useShiftRules;
 
-  // Each day's payable minutes, overtime and dock. Under the shift rules a day whose punches give no time at all is a
-  // full day or not worked, by brokenPunchCreditsFullDay.
   interface Day { minutes: number; otMin: number; dockMin: number }
   const worked = new Map<string, Day>();
   for (const d of p.days) {
     if (!d.date.startsWith(`${p.period}-`) || d.date > p.throughDay) continue;
-    // Hours the office logged on the Working Hours grid are the day (Hookka: payroll reads the grid). Zero logged = not
-    // worked. Overtime is above the daily hours; with the shift rules on, the shortfall against the standard day is docked.
     if (d.loggedMin !== undefined && d.loggedMin !== null) {
       if (d.loggedMin <= 0) continue;
       const surplus = Math.max(0, d.loggedMin - hoursPerDay * 60);
@@ -213,8 +192,6 @@ export function computePay(p: PayInput): PayFigures {
     for (const d of workingDates) if (d >= l.startDate && d <= l.endDate && !worked.has(d)) leaveDates.add(d);
   }
 
-  // While the month is running, the last few working days with nothing logged are pending, not absences (Hookka).
-  // Days after a resignation are never pending: nothing is still to be keyed for someone who has left.
   const left = p.lastWorkingDay && p.lastWorkingDay.startsWith(`${p.period}-`) ? p.lastWorkingDay : null;
   const pending = new Set<string>();
   if (p.throughDay < allDates[allDates.length - 1]) {
@@ -224,7 +201,6 @@ export function computePay(p: PayInput): PayFigures {
       if (!worked.has(d) && !leaveDates.has(d)) pending.add(d);
     }
   }
-  // The working days still to come in the month after the last day: absent now rather than when the month closes.
   const afterLeaving = left ? allDates.filter(d => d > p.throughDay && d > left && isWorking(d)).length : 0;
 
   const monthly = e.payBasis === 'monthly';
@@ -256,7 +232,6 @@ export function computePay(p: PayInput): PayFigures {
   const basicEarnedSen = (monthly ? basic - absenceDeductionSen : Math.round(daysWorked * e.dailyRateSen)) - lateShortSen;
   const grossSen = basicEarnedSen + otSen + sundaySen + holidaySen;
 
-  // EPF on the basic (Hookka passes the full basic) or on what the month earned; a daily-paid person's basic is earned.
   const epfBase = Math.max(0, monthly && rules.epfOn === 'basic' ? basic : basicEarnedSen);
   const epfEmployeeSen = e.epfEnabled ? Math.round((epfBase * rules.epfEmployeePct) / 100) : 0;
   const epfEmployerSen = e.epfEnabled ? Math.round((epfBase * rules.epfEmployerPct) / 100) : 0;
@@ -270,7 +245,6 @@ export function computePay(p: PayInput): PayFigures {
     year: Number(p.period.slice(0, 4)),
     monthIndex: Number(p.period.slice(5, 7)),
     profile: pcbProfile(e),
-    // Basic earned plus overtime, as on Hookka; the EPF actually taken is the relief.
     currentRemunerationSen: grossSen,
     currentEpfSen: epfEmployeeSen,
     ytdRemunerationSen: p.ytd.remunerationSen,
@@ -278,7 +252,6 @@ export function computePay(p: PayInput): PayFigures {
     ytdPcbSen: p.ytd.pcbSen,
   });
 
-  // Hookka's resolveLeadershipAllowanceSen: the share of the person's working days a month not missed.
   const daysPerMonth = Math.max(1, e.workingDaysPerMonth);
   const allowanceSen = e.leaderAllowanceSen > 0 ? Math.round((e.leaderAllowanceSen * Math.max(0, daysPerMonth - absentDays)) / daysPerMonth) : 0;
   const grossWithAllowanceSen = grossSen + allowanceSen;

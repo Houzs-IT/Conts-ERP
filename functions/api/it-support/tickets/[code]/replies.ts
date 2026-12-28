@@ -2,8 +2,6 @@ import { type Env, json, fail } from '../../../../_lib/db';
 import { requireSession } from '../../../../_lib/auth';
 import { hubFor, askHub, readForm, filesRefusal, auditSent, REQUEST_CODE } from '../../../../_lib/itHub';
 
-/** POST /api/it-support/tickets/:code/replies (multipart or JSON: body, files) — the signed-in person's reply on
- *  their own IT request (session.userId). A reply on a request IT marked done puts it back to work. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

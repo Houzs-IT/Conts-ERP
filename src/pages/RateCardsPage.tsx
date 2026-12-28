@@ -16,9 +16,6 @@ import { useSession } from '../lib/session';
 import { cx } from '../lib/design-tokens';
 import { CloseButton } from '../components/CloseButton';
 
-/** Carriers & Rates (Delivery Rate Cards) — ported from 2990's SCM, drawn in Conts. A card is
- *  one carrier's freight tariff; its rules feed the pure pricing engine. Money integer sen. */
-
 type Basis = 'SET' | 'ITEM';
 type Agg = 'UNIT' | 'DROP' | 'CUSTOMER' | 'TRIP';
 type Rounding = 'NONE' | 'NEAREST_10C' | 'NEAREST_RM';

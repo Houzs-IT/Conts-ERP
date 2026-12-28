@@ -1,16 +1,3 @@
-/* The phone's direct create for PO / GRN / PI — what it refuses and what it sends.
- *
- * FAILS ON THE PRE-FIX CODE — the module did not exist; the phone could only
- * convert from a source document.
- *
- * The load-bearing assertions are the ones that would let a WRONG document be
- * created without anyone noticing:
- *   - the PO variant gate must be the SHARED rule, including the DIVAN ONLY
- *     exemption that keys off the item code (dropping the code would demand a
- *     Gap the owner ruled a divan-only line does not have);
- *   - the unit price must be the TYPED number, never the picker's catalog
- *     SELLING price — on a purchase document that would be booked as cost.
- */
 import { describe, expect, it } from "vitest";
 import {
   MODULE_TO_PURCHASE_DOC,
@@ -123,7 +110,6 @@ describe("request bodies — the field names each endpoint reads", () => {
   it("PO: the project chosen on the form, or none (chew, 16 Dec 2026)", () => {
     expect(buildPoPayload(header({ projectId: 7 }), [line()], false).projectId).toBe(7);
     expect(buildPoPayload(header(), [line()], false).projectId).toBeUndefined();
-    /* A line names its own only when it has one; else it follows the PO. */
     expect(buildPoPayload(header({ projectId: 7 }), [line(), line({ key: "l2", projectId: 8 })], false).items.map((i) => i.projectId)).toEqual([undefined, 8]);
   });
 

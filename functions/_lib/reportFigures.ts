@@ -15,7 +15,6 @@ import type { Query } from './ownerStatement';
 
 export interface FigureYear { gross: number | null; deductions: number | null; operator: number | null; net: number | null }
 export interface FigurePage1 {
-  /** The unit's name and REF. NO. as finance printed them (CONTINEW-B1605 for B-16-05 (A) and (B) together). */
   code?: string; refNo?: string;
   nights: number; occupancy: number; gross: number;
   deductions: { key: string; quantity: number | null; price: number | null; amount: number }[];
@@ -28,13 +27,11 @@ export interface FigureGrr { fromMonth: string; toMonth: string; refNo?: string;
 type Row = { unit_id: string; month: string; kind: 'year' | 'page1' | 'grr'; data: unknown };
 
 let ready = false;
-/** Whether the table (0462) is there yet, asked until it is, so this code can ship first. */
 async function hasTable(q: Query): Promise<boolean> {
   if (!ready) ready = !!(await q<{ ok: boolean }>(`SELECT to_regclass('owner_report_figures') IS NOT NULL AS ok`))[0]?.ok;
   return ready;
 }
 
-/** The units' rows for the year up to the report's month. */
 export async function loadFigures(q: Query, unitIds: string[], period: string): Promise<Row[]> {
   if (!unitIds.length || !(await hasTable(q))) return [];
   const rows = await q<Row>(`SELECT unit_id, month, kind, data FROM owner_report_figures
@@ -43,8 +40,6 @@ export async function loadFigures(q: Query, unitIds: string[], period: string): 
   return rows.map(r => ({ ...r, data: typeof r.data === 'string' ? JSON.parse(r.data) : r.data }));
 }
 
-/** The unit as finance's report printed it, where finance's figures are kept; else as it is. Run after the year rows,
- *  pairs and the GRR tracker are worked out, before page 2's totals. Returns page 2's TOTAL row when finance's is kept. */
 export function applyFigures(u: ReportUnit, rows: Row[], period: string): FigurePage1['yearTotal'] | undefined {
   const mine = rows.filter(r => r.unit_id === u.unitId);
   for (const r of mine.filter(r => r.kind === 'year')) {

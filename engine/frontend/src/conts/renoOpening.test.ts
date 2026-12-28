@@ -1,4 +1,3 @@
-// Renovation contracts at go-live (plan 2026-10-30-renovation-revenue-ledger.md Task 8): reading finance's Excel.
 import { describe, expect, it } from "vitest";
 import { RENO_OPENING_COLUMNS, RENO_OPENING_COST_COLUMN, parseRenoOpeningGrid } from "./renoOpening";
 

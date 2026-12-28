@@ -1,44 +1,3 @@
-// ----------------------------------------------------------------------------
-// Last Mile Delivery — stage 4 (EXECUTION) of the delivery pipeline (Planning
-// -> Date -> Time -> Last Mile). Owner's FINAL division (2026-08-08): this
-// page owns the INTELLIGENT driver + lorry assignment — "我只需要帮它标上去是
-// 什么罗里、什么 Driver、什么 Helper". The Time page sequences (排单); Last
-// Mile labels the crew onto the SAME numbered trips.
-//
-// Time-arranged orders flow in automatically: the board rows are simply the SO
-// rows whose live trip sits on the picked date (the server stamps trip_id /
-// trip_no / trip_date on every row; lib/last-mile.ts folds the split — see its
-// header). Same page skeleton as the rest of the family: PageHeader -> split
-// chips (All / Time arranged / Delivered, counts for the day) -> region chips
-// -> the shared DeliveryPlanningBoard (inline Driver / Lorry cells stay as the
-// manual path).
-//
-// "Propose crew" — the day's crew intelligence, on the day's EXISTING trips:
-// ONE sequence-assign call over the day's time-arranged orders (leave-aware
-// crewing, fleet-status exclusions, 3PL overflow — the A2/A3 engine, zero
-// backend change) whose per-run crew picks are re-attached to the real trips
-// by stop overlap (lib/last-mile.ts matchCrewSuggestions — crew is only ever
-// suggested for a run that exists). Each trip card carries editable Lorry +
-// Driver 1/2 + Helper 1/2 (owner: "Helper 可以是两个也可以是一个;我也可以选择
-// 两个 Driver 出去"); Apply writes through TWO long-standing endpoints — PATCH
-// /trips/:id (the trip row: map crew line, run-sheet, row scope) and PUT
-// /delivery-orders-mfg/:id/crew per DO (the delivery_order_crew snapshot the
-// board displays, and the ONLY store with a driver-2 seat, which is why no
-// migration accompanies the two-driver rule — see useAssignDoCrew's header).
-//
-// The day MAP is the RIGHT PANEL of the Option B split (owner 2026-08-08):
-// board left, sticky map right — every trip that day as a coloured polyline
-// with numbered stops + crew labels (plate/driver), one pin per order, the
-// depot, and the trip/crew cards UNDER the map (the old lorry side panel
-// merged into them — colour dot, plate, crew line, drops/revenue, per-trip
-// run-sheet link). Closing the map returns the board to full width with the
-// crew cards below it. Trip focus: clicking a trip card or its polyline dims
-// the others, zooms to it, and filters the board to its stops. The map data
-// rides the shared /delivery-planning/geo read + the server-stamped trip
-// columns (lib/delivery-map-model.ts); GET /trips/day still feeds the trip
-// cards + run-sheet.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState } from 'react';
 import { JobDetailPanel, panelTargetOf, rowDocumentPath, type JobPanelTarget } from '../../components/scm-v2/JobDetailPanel';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -107,8 +66,6 @@ function driverLine(t: FleetDayTrip): string {
   return parts.length ? parts.join(', ') : 'No crew assigned';
 }
 
-/* The dispatcher's per-trip crew choice — pick > engine suggestion > the trip's
-   current crew. All five seats (owner: 1 OR 2 drivers, 1 OR 2 helpers). */
 type CrewPick = {
   lorryId?: string | null;
   driver1Id?: string | null;
@@ -119,11 +76,9 @@ type CrewPick = {
 
 export function FleetDay() {
   const navigate = useNavigate();
-  // Single click opens the job panel; double click goes to the document.
   const [jobPanel, setJobPanel] = useState<JobPanelTarget | null>(null);
   const [params, setParams] = useSearchParams();
 
-  // URL is state (repo rule): date + depot warehouse + focused trip live in the URL.
   const date = params.get('date') || todayMY();
   const warehouseId = params.get('warehouseId') || '';
   const focusedId = params.get('trip') || null;
@@ -145,9 +100,6 @@ export function FleetDay() {
   const totalDrops = trips.reduce((n, t) => n + t.total_drops, 0);
   const totalRevenue = trips.reduce((n, t) => n + t.total_revenue_sen, 0);
 
-  /* ── The day's board — the shared DeliveryPlanningBoard over the SO rows on
-     a live trip THIS day (server-stamped trip_date; lib/last-mile.ts). state=ALL
-     because a delivered order leaves Pending Schedule but not the day. */
   const [boardRegion, setBoardRegion] = useState<string>('ALL');
   const board = useDeliveryPlanning({ region: boardRegion, state: 'ALL' });
   const boardOrders = useMemo<PlanningOrder[]>(() => board.data?.orders ?? [], [board.data]);
@@ -167,8 +119,6 @@ export function FleetDay() {
     [boardOrders, date, side],
   );
 
-  /* Manual crew edits ride the existing shared write path — the board's inline
-     Driver / Lorry cells and the bulk bar. */
   const sched = useScheduleDelivery();
   const { data: drivers = [] } = useDrivers();
   const { data: helpers = [] } = useHelpers();
@@ -177,7 +127,6 @@ export function FleetDay() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const notify = useNotify();
 
-  /* ── Propose crew — the day's crew intelligence over its EXISTING trips. */
   const seqAssign = useSequenceAssign();
   const updateTrip = useUpdateTrip();
   const doCrew = useAssignDoCrew();
@@ -189,8 +138,6 @@ export function FleetDay() {
   const [threePl, setThreePl] = useState<Record<string, { carrierId?: string | null; costRm?: string }>>({});
   const [assigning3pl, setAssigning3pl] = useState<string | null>(null);
 
-  /* The day's already-sequenced runs: TIME_ARRANGED board rows grouped by their
-     live trip. Crew is proposed ONLY for these (lib/last-mile.ts). */
   const dayArrangedRows = useMemo(
     () => boardOrders.filter((o) => lastMileSideOf(o, date) === 'TIME_ARRANGED'),
     [boardOrders, date],
@@ -211,16 +158,7 @@ export function FleetDay() {
     return m;
   }, [dayArrangedRows]);
 
-  /* ── Option B side map (owner 2026-08-08): the page's existing day map is
-     now the RIGHT PANEL of the board/map split. Pins + depot ride the shared
-     /delivery-planning/geo read; the day's routes come off the server-stamped
-     trip columns on the board rows (stagedRoutesFromRows — the same fold the
-     Time page draws staged trips with), with crew labels + the day-map colour
-     per trip from GET /trips/day. */
   const [mapOpen, setMapOpen] = useMapPanelOpen('last-mile');
-  /* Compact columns: a per-page-persisted DEFAULT, never a lock — the pill on
-     the panel header toggles it, and any explicit Columns-panel choice while
-     the map is open switches it off (the user's picks win instantly). */
   const [mapCompact, setMapCompact] = useMapCompactColumns('last-mile');
   const [mapRegion, setMapRegion] = useState<string>('ALL');
   const geo = useDeliveryGeo({ date, region: mapRegion, enabled: mapOpen });
@@ -242,13 +180,9 @@ export function FleetDay() {
     return staged.map((r) => {
       const t = tripById.get(r.id);
       const crew = t ? [t.lorry?.plate, driverLine(t)].filter(Boolean).join(' · ') : null;
-      /* Same colour as the trip cards' dot (assignRouteColors keys trip_no
-         order on both sides, but go through the one map to be exact). */
       return { ...r, color: routeColorFor(colors, r.id), crewLabel: crew || null };
     });
   }, [boardOrders, date, pointByRef, trips, colors, geo.data?.depot]);
-  /* Trip focus rides the existing ?trip= URL param (the run-sheet deep link):
-     clicking a trip card / polyline toggles it; the board filters to its stops. */
   const mapFocus = useMemo<MapFocus | null>(() => {
     if (!focusedId) return null;
     const refs = boardOrders
@@ -256,9 +190,6 @@ export function FleetDay() {
       .map((o) => o.so_doc_no);
     return { routeId: focusedId, refs };
   }, [focusedId, boardOrders, date]);
-  /* Map status colours (owner 2026-10-07): delivered / on its way / late, from
-     the DO and the job's On the way / Arrived / POD. Lorries: where each run is
-     now (the crew's phone today, a GPS feed later — vehicle-positions.ts). */
   const progressMap = useJobProgressMap(mapOpen);
   const statusByRef = useMemo(() => stopStatusByRef(
     boardOrders.filter((o) => lastMileSideOf(o, date) != null),
@@ -267,7 +198,6 @@ export function FleetDay() {
   ), [boardOrders, date, progressMap]);
   const vehicles = useVehiclePositions(trips, mapOpen);
   const toggleTripFocus = (routeId: string) => setParam('trip', focusedId === routeId ? null : routeId);
-  /* Two-way linkage (same shape as the sibling pages). */
   const [selectedPin, setSelectedPin] = useState<string | null>(null);
   const [scrollTo, setScrollTo] = useState<{ key: string; nonce: number } | null>(null);
   const onPinClick = (ref: string) => {
@@ -288,10 +218,6 @@ export function FleetDay() {
     const depot = depotForDocNos(boardOrders, docNos);
     setProposingCrew(true);
     try {
-      /* ONE call for the whole day so the engine balances crew ACROSS the day's
-         runs (each person used once); its per-run picks re-attach to the real
-         trips by stop overlap. Depart time is the Time page's business — the
-         server default rides. */
       const r = await seqAssign.mutateAsync({
         soDocNos: docNos,
         startDate: date,
@@ -308,7 +234,6 @@ export function FleetDay() {
     setProposingCrew(false);
   };
 
-  /* pick > suggestion > the trip's current crew (helpers array order = seat). */
   const effCrewFor = (t: FleetDayTrip): Required<CrewPick> => {
     const pick = crewPicks[t.id] ?? {};
     const sug = suggestions?.get(t.id);
@@ -323,12 +248,6 @@ export function FleetDay() {
   const setCrewPick = (tripId: string, patch: CrewPick) =>
     setCrewPicks((prev) => ({ ...prev, [tripId]: { ...prev[tripId], ...patch } }));
 
-  /* Label the crew onto ONE trip: the trip row (PATCH /trips/:id — map crew
-     line, run-sheet, per-assignee scope) + the delivery_order_crew snapshot per
-     live DO (PUT /delivery-orders-mfg/:id/crew — the board's crew columns, DO
-     header quick-fields, audit; the driver-2 seat lives here). An order with no
-     DO gets the trip-row half only, and is counted out loud (the known no-DO
-     gap — cut the DO and re-apply). */
   const applyCrew = async (t: FleetDayTrip, ordinal: number) => {
     const eff = effCrewFor(t);
     const rows = rowsByTripId.get(t.id) ?? [];
@@ -379,8 +298,6 @@ export function FleetDay() {
     query.refetch();
   };
 
-  /* 3PL overflow (moved here with the crew intelligence): the day's spill goes
-     to a carrier at a captured cost via the SAME schedule write-path. */
   const assignThreePl = async (o: OverflowGroup) => {
     const pick = threePl[o.key] ?? {};
     if (!pick.carrierId) { notify({ title: 'Pick a 3PL carrier', body: 'Choose a carrier for this overflow before assigning.', tone: 'error' }); return; }
@@ -421,10 +338,6 @@ export function FleetDay() {
     navigate(`/scm/fleet-run-sheet?${p.toString()}`);
   };
 
-  /* ── Crew assignment + trip cards — rendered UNDER the map while the panel
-     is open, below the board when it is closed. The old "Lorries today" side
-     panel merged into these cards (colour dot, plate, crew line, warehouse,
-     drops/revenue, per-trip run-sheet link, focus click). */
   const crewSection = (
     <div className="space-y-3 rounded-md border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -483,9 +396,6 @@ export function FleetDay() {
           }));
           return (
             <div key={t.id} style={{ borderRadius: 10, border: `1px solid ${cardFocused ? 'rgba(37,99,235,0.55)' : 'var(--border, rgba(0,0,0,0.12))'}`, overflow: 'hidden' }}>
-              {/* Header = the merged lorry-panel line. Clicking it FOCUSES the
-                  trip (map dims the rest, board filters to its stops); the
-                  run-sheet link stays per trip. */}
               <div
                 onClick={() => toggleTripFocus(t.id)}
                 title={cardFocused ? 'Click to unfocus this trip' : 'Click to focus this trip on the map and board'}
@@ -574,10 +484,6 @@ export function FleetDay() {
         }
       />
 
-      {/* controls: date only (owner 2026-08-08: the depot chip strip is gone —
-          the day map shows every depot's trips; the board's region chips carry
-          the narrowing like the rest of the family). warehouseId stays in the
-          URL for deep links but no chip UI sets it. */}
       <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-surface px-4 py-3">
         <label className="flex items-center gap-2 text-[12.5px] text-ink-secondary">
           <span className="font-semibold text-ink">Date</span>
@@ -594,11 +500,9 @@ export function FleetDay() {
         </span>
       </div>
 
-      {/* ── Option B split: board (left) / sticky map + trip cards (right). ── */}
       <div className="lg:flex lg:items-start lg:gap-4">
       <div className="min-w-0 space-y-4 lg:flex-1">
 
-      {/* Split chips — the execution split for the picked day. */}
       <div className="flex flex-wrap gap-1.5">
         {(['ALL', 'TIME_ARRANGED', 'DELIVERED'] as const).map((s) => (
           <button
@@ -645,7 +549,6 @@ export function FleetDay() {
         onRegionChange={setBoardRegion}
         isLoading={board.isLoading}
         error={board.error}
-        /* No stateTabs — the page owns one DAY; the split chips above are its rail. */
         selectedKeys={sel}
         onToggle={(k) => setSel((p) => {
           const n = new Set(p);
@@ -664,8 +567,6 @@ export function FleetDay() {
         lorries={lorries}
         storageKey="dg-last-mile"
         exportName="LastMileDelivery"
-        /* Map-open narrowing (a DEFAULT — the compact pill / an explicit
-           Columns-panel choice turns it off) + two-way linkage (Option B). */
         visibleColumnsOverride={mapOpen && mapCompact ? MAP_ESSENTIAL_COLUMNS_LAST_MILE : null}
         onUserAdjustColumns={() => { if (mapOpen && mapCompact) setMapCompact(false); }}
         onRowClick={(o) => { if (mapOpen && o.row_type === 'so') setSelectedPin(o.so_doc_no); setJobPanel(panelTargetOf(o)); }}
@@ -678,8 +579,6 @@ export function FleetDay() {
           : [])}
       />
 
-      {/* Map closed → the crew/trip cards render below the board, full
-          width. Map open → they live UNDER the map in the right panel. */}
       {!mapOpen && crewSection}
 
       {query.isLoading && <p className="p-4 text-[13px] text-ink-muted">Loading the day…</p>}
@@ -695,7 +594,7 @@ export function FleetDay() {
         </p>
       )}
 
-      </div>{/* /board column */}
+      </div>
 
       {mapOpen && (
         <DeliveryMapPanel
@@ -704,7 +603,6 @@ export function FleetDay() {
           onClose={() => setMapOpen(false)}
           headerControls={
             <>
-              {/* The picked day (the page URL param) — required. */}
               <DateField
                 fullWidth
                 required
@@ -752,13 +650,8 @@ export function FleetDay() {
           {crewSection}
         </DeliveryMapPanel>
       )}
-      </div>{/* /split */}
+      </div>
 
-      {/* PACKING LISTS — owner 2026-08-25: the packing list hangs off Last Mile
-          Delivery, not off a delivery order, because one run can carry both
-          companies' DOs. One row per trip of this day; the printed sheet is the
-          run in LOADING order. Full width, under the split, because it is about
-          the whole day rather than about the board or the map. */}
       <PackingListsSection date={date} warehouseId={warehouseId || null} />
 
       <p className="flex items-center gap-1.5 text-[11px] text-ink-muted">

@@ -102,9 +102,6 @@ export function consumePaymentRetryNavigationState(value: unknown): unknown {
   return Object.keys(rest).length > 0 ? rest : null;
 }
 
-/** Plan an SI edit against the IDs that existed when editing began. Rows added
- * or removed by another tab after that point are never interpreted as this
- * user's delete/re-create intent. */
 export function planPaymentDraftFlush(
   baselineIds: Iterable<string>,
   currentPersistedIds: Iterable<string>,

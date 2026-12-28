@@ -1,6 +1,3 @@
-// node --test src/lib/meetingMail.test.mjs. Meeting emails go out through Conts's own mail
-// (functions/_lib/meetingMail.ts): collect from the IT Hub with Conts's key, send each one with MAIL_API_KEY,
-// report each result. The hub and Resend are faked; what matters is what leaves the server.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';

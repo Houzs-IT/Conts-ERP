@@ -6,15 +6,6 @@ import { CHANNEX_PAGE, channexConfigured, channexChannelFor, channexMessageThrea
 
 export interface ChannexDelivery { state: 'sent' | 'failed' | 'not_linked'; reason?: string }
 
-/** Sends a staff reply out to the guest on Airbnb or Booking.com's own messaging system. A thread
- *  only has a channex_thread_id if it came from Channex in the first place — that already rules
- *  out Agoda (Channex has no Messages API for it) and every local-only thread (direct/WhatsApp),
- *  so no separate channel check is needed. Never throws: a guest reply must always save locally
- *  even if the push to the channel fails, same rule as every other Channex sync in this app —
- *  the caller gets a status back to show the user, but the local save already happened either
- *  way. Saves the OTA's own message id onto the local row so a later pull recognises this message
- *  and does not import it again as a duplicate inbound copy.
- *  'not_linked': the conversation has no channel behind it. 'failed': it has one, and the send did not go through. */
 export async function pushMessageIfLinked(env: Env, threadId: string, localMessageId: string, body: string): Promise<ChannexDelivery> {
   try {
     const thread = await one<{ channex_thread_id: string | null }>(env, 'SELECT channex_thread_id FROM message_threads WHERE id = ?', threadId);
@@ -38,8 +29,6 @@ const refusal = (status: number) => status === 403
   ? 'The Messages & Reviews app is not installed in Channex.'
   : `The channel refused it (status ${status}).`;
 
-/** A host's reply to a review, posted to the channel. Returns null when the review is not linked to a channel (a
- *  direct-booking review, or one typed in here): there is nothing to post to. Never throws, as above. */
 export async function pushReviewReplyIfLinked(env: Env, reviewId: string, reply: string): Promise<{ state: 'sent' | 'failed'; reason?: string } | null> {
   try {
     const review = await one<{ channex_review_id: string | null }>(env, 'SELECT channex_review_id FROM reviews WHERE id = ?', reviewId);
@@ -56,20 +45,13 @@ export async function pushReviewReplyIfLinked(env: Env, reviewId: string, reply:
   }
 }
 
-/** Outside calls one pull may make. The Workers free plan allows 50 per request, and the pull runs on a request (the
- *  webhook, the Sync button) after the booking feed. A conversation left over is read on the next pull. */
 const MAX_CALLS = 20;
 const MAX_PAGES = 5;
-/** Calls kept back from messages so reviews are always read too. */
 const REVIEW_RESERVE = 3;
 
 type Budget = { left: number };
 const json = (ids: string[]) => JSON.stringify(ids);
 
-/** Pulls guest messages and reviews from Channex. There is no acknowledge-the-feed mechanism for these two, so
- *  "already seen" is tracked on our side: a message by its OTA id, a conversation and a review by Channex's own change
- *  time (channex_seen_at, channex_updated_at). Pages through both lists and stops at the first page where nothing
- *  changed. Never throws: called from a webhook that must answer 200 either way, and from the Sync button. */
 export async function processChannexMessagesAndReviews(env: Env): Promise<{ messages: number; reviews: number }> {
   if (!channexConfigured(env)) return { messages: 0, reviews: 0 };
   const budget: Budget = { left: MAX_CALLS };
@@ -84,8 +66,6 @@ export async function processChannexMessagesAndReviews(env: Env): Promise<{ mess
   return { messages, reviews };
 }
 
-/** Reservations by Channex booking id, and the unit of each Channex property that has exactly one unit (a building
- *  shared by several units cannot say which one a conversation is about). */
 async function lookups(env: Env, bookingIds: string[], propertyIds: string[]) {
   const [res, units] = await Promise.all([
     bookingIds.length ? all<{ id: string; unit_id: string; guest_id: string | null; channex_booking_id: string }>(env,
@@ -103,7 +83,6 @@ async function lookups(env: Env, bookingIds: string[], propertyIds: string[]) {
 const bookingOf = (x: any): string | null => x.relationships?.booking?.data?.id ?? null;
 const propertyOf = (x: any): string | null => x.relationships?.property?.data?.id ?? null;
 
-/** Files on a message: Channex gives a list of addresses, or of objects with one. Only http(s) links are kept. */
 function attachmentsOf(ma: any): { url: string; name: string }[] | null {
   const list = Array.isArray(ma.attachments) ? ma.attachments : [];
   const out = list.map((a: any) => {
@@ -116,17 +95,12 @@ function attachmentsOf(ma: any): { url: string; name: string }[] | null {
 }
 
 async function pullMessages(env: Env, budget: Budget): Promise<number> {
-  // 1. The conversations that changed, page by page, stopping at a page where none did. If the last pull ran out of
-  // calls before reading every changed conversation, the ones left can sit on a later page behind a page that is all
-  // read now, so this pull reads every page (up to MAX_PAGES) until it catches up.
   const backlog = (await one<{ value: string }>(env, 'SELECT value FROM settings WHERE key = ?', BACKLOG_KEY))?.value === '1';
   const changed: any[] = [];
   const known = new Map<string, { id: string; channex_seen_at: string | null; reservation_id: string | null }>();
   for (let page = 1; page <= MAX_PAGES && budget.left > REVIEW_RESERVE; page++) {
     budget.left--;
     const res = await channexMessageThreads(env, page);
-    // 403: the Messages app is not installed on the Channex account. That is a setting, not a failure, and
-    // this runs on every booking notification, so it must not fill the audit feed.
     if (res.status === 403) return 0;
     if (!res.ok) { await auditFail(env, 'channex.message_sync_failed', new Error(`status ${res.status}`)); return 0; }
     const data = (res.body?.data ?? []) as any[];
@@ -152,13 +126,10 @@ async function pullMessages(env: Env, budget: Budget): Promise<number> {
     if (!channel) { await auditSkip(env, 'message_thread', thread.id, 'ota_unrecognised', { provider: a.provider }); continue; }
     const booking = bookingOf(thread);
     const r = booking ? reservation.get(booking) ?? null : null;
-    // No booking we know of: an inquiry before booking, or a booking not imported yet. Kept, tied to the unit when
-    // the listing has one, and linked to the booking once it arrives.
     const unitId = r?.unit_id ?? unit.get(propertyOf(thread) ?? '') ?? null;
     let local = known.get(thread.id);
     if (!local) {
       const id = crypto.randomUUID();
-      // Read, and dated as Channex dates it: the messages below decide whether it is unread.
       await run(env, `
         INSERT INTO message_threads (id, reservation_id, guest_id, unit_id, guest_name, channel, subject, channex_thread_id, is_read, last_message_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
@@ -171,7 +142,7 @@ async function pullMessages(env: Env, budget: Budget): Promise<number> {
 
     budget.left--;
     const msgRes = await channexThreadMessages(env, thread.id);
-    if (!msgRes.ok) { done--; continue; } // seen time not saved: tried again on the next pull
+    if (!msgRes.ok) { done--; continue; }
     const msgs = (msgRes.body?.data ?? []) as any[];
     const have = new Set((msgs.length ? await all<{ channex_message_id: string }>(env,
       'SELECT channex_message_id FROM messages WHERE channex_message_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))', json(msgs.map(m => m.id))) : []).map(m => m.channex_message_id));
@@ -191,8 +162,6 @@ async function pullMessages(env: Env, budget: Budget): Promise<number> {
       imported += rows.length;
     }
     const latest = rows.reduce<string | null>((m, x) => (!m || x.sent_at > m ? x.sent_at : m), null);
-    // A new message from the guest makes the conversation unread, whatever its date. (It used to flip only when the
-    // message was newer than last_message_at, which a new conversation had just been given, so it stayed read.)
     const newInbound = rows.some(x => x.direction === 'inbound');
     await run(env, `
       UPDATE message_threads SET last_message_at = GREATEST(last_message_at, COALESCE(?, last_message_at)),
@@ -210,7 +179,6 @@ const setBacklog = (env: Env, on: boolean) => run(env,
 
 const seenAt = (t: any): string | null => t.attributes?.updated_at ?? t.attributes?.last_message_received_at ?? null;
 
-/** Booking.com sends its text in parts; Airbnb as one. */
 function reviewText(a: any): string | null {
   if (a.content) return String(a.content);
   const rc = a.raw_content ?? {};
@@ -218,9 +186,6 @@ function reviewText(a: any): string | null {
   return parts.length ? parts.join('\n') : null;
 }
 
-/** Category scores, each out of 10 as Channex gives them, under our names (src/lib/reviewRules.ts categoryKey:
- *  Channex's "clean" is cleanliness). Airbnb: cleanliness, accuracy, communication, check-in, location, value;
- *  Booking.com: staff, facilities, cleanliness, comfort, value, location. */
 function scoresOf(a: any): { category: string; score: number }[] | null {
   const list = Array.isArray(a.scores) ? a.scores : [];
   const out = list.map((s: any) => ({ category: categoryKey(String(s.category ?? '')), score: Number(s.score) }))
@@ -234,7 +199,7 @@ async function pullReviews(env: Env, budget: Budget): Promise<number> {
   for (let page = 1; page <= MAX_PAGES && budget.left > 0; page++) {
     budget.left--;
     const res = await channexReviews(env, page);
-    if (res.status === 403) return 0; // the Reviews app is not installed on the Channex account, as above
+    if (res.status === 403) return 0;
     if (!res.ok) { await auditFail(env, 'channex.review_sync_failed', new Error(`status ${res.status}`)); return 0; }
     const data = (res.body?.data ?? []) as any[];
     const rows = data.length ? await all<{ id: string; channex_review_id: string; channex_updated_at: string | null }>(env,
@@ -242,8 +207,6 @@ async function pullReviews(env: Env, budget: Budget): Promise<number> {
     for (const r of rows) known.set(r.channex_review_id, r);
     const fresh = data.filter(r => { const k = known.get(r.id); return !k || k.channex_updated_at !== (r.attributes?.updated_at ?? null); });
     changed.push(...fresh);
-    // Every page, not just up to an unchanged one: Channex lists reviews in the order they came in, so a guest editing an
-    // old review, or a reply posted to it on the site, changes a review on a later page. Reviews cost no call each.
     if (data.length < CHANNEX_PAGE) break;
   }
   if (!changed.length) return 0;
@@ -259,7 +222,7 @@ async function pullReviews(env: Env, budget: Budget): Promise<number> {
     rows.push({
       id: known.get(review.id)?.id ?? crypto.randomUUID(), channex_review_id: review.id,
       unit_id: r?.unit_id ?? unit.get(propertyOf(review) ?? '') ?? null, reservation_id: r?.id ?? null, channel,
-      rating: Math.max(0, Math.min(5, Number(a.overall_score ?? 0) / 2)), // Channex scores out of 10, we keep 0-5
+      rating: Math.max(0, Math.min(5, Number(a.overall_score ?? 0) / 2)),
       comment: reviewText(a), guest_name: a.guest_name ?? null, scores: scoresOf(a),
       is_hidden: a.is_hidden === true ? 1 : 0, tags: Array.isArray(a.tags) && a.tags.length ? a.tags.map((x: unknown) => String(x)).slice(0, 60) : null,
       channel_reply: reply, channel_replied_at: reply ? (a.replied_at ?? a.updated_at ?? nowIso()) : null,
@@ -267,8 +230,6 @@ async function pullReviews(env: Env, budget: Budget): Promise<number> {
     });
   }
   if (!rows.length) return 0;
-  // One write for new and changed reviews. A reply typed here is never overwritten; a reply written on the channel's
-  // site fills an empty one, and the channel showing our reply marks a failed post as sent.
   await run(env, `
     INSERT INTO reviews (id, channex_review_id, unit_id, reservation_id, channel, rating, comment, guest_name, scores, is_hidden, tags, channel_reply, channel_replied_at, reply, replied_at, reviewed_at, channex_updated_at)
     SELECT x.id, x.channex_review_id, x.unit_id, x.reservation_id, x.channel, x.rating, x.comment, x.guest_name, x.scores, x.is_hidden, x.tags, x.channel_reply, x.channel_replied_at, x.channel_reply, x.channel_replied_at, x.reviewed_at, x.channex_updated_at
@@ -288,9 +249,6 @@ async function pullReviews(env: Env, budget: Budget): Promise<number> {
   return rows.length;
 }
 
-/** A notice to everyone who works on Reviews for each new review (owner, 3 Nov 2026), loud for a bad one. One notice
- *  per review and person (dedupe key), so a pull that runs again does not repeat it. More than BULK new reviews at
- *  once (the first pull of an account) become one notice. Never throws: notifyUsers records its own failures. */
 const BULK = 5;
 async function alertNewReviews(env: Env, created: Record<string, unknown>[]) {
   if (!created.length) return;

@@ -1,8 +1,3 @@
-// The Daily Bank board's arithmetic. The decisions pinned: opening is strictly
-// BEFORE the date, the day's movements split into receipts and payouts, lines
-// after the date never bleed backwards, transit is an as-of balance shown but
-// not counted as movable, and available = money closing minus pending.
-
 import { describe, it, expect } from 'vitest';
 import { computeDailyBank, type GlLine } from './daily-bank';
 
@@ -29,10 +24,10 @@ const L = (over: Partial<GlLine>): GlLine => ({
 describe('computeDailyBank', () => {
   it('opening strictly before the date; the day splits into receipts and payouts; tomorrow never bleeds back', () => {
     const board = computeDailyBank('2026-08-16', MONEY, TRANSIT, [
-      L({ entry_date: '2026-08-10', debit_sen: 100000 }),                       // opening +1000.00
-      L({ entry_date: '2026-08-16', je_no: 'JE-A', debit_sen: 50000 }),          // today in
-      L({ entry_date: '2026-08-16', je_no: 'JE-B', credit_sen: 20000, source_type: 'PV' }), // today out
-      L({ entry_date: '2026-08-17', debit_sen: 999999 }),                        // tomorrow — ignored
+      L({ entry_date: '2026-08-10', debit_sen: 100000 }),
+      L({ entry_date: '2026-08-16', je_no: 'JE-A', debit_sen: 50000 }),
+      L({ entry_date: '2026-08-16', je_no: 'JE-B', credit_sen: 20000, source_type: 'PV' }),
+      L({ entry_date: '2026-08-17', debit_sen: 999999 }),
     ]);
     const bank = board.blocks[0];
     expect(bank).toMatchObject({ openingSen: 100000, inSen: 50000, outSen: 20000, closingSen: 130000 });
@@ -49,7 +44,7 @@ describe('computeDailyBank', () => {
     ]);
     expect(board.transit[0].balanceSen).toBe(100000);
     expect(board.totalTransitSen).toBe(100000);
-    expect(board.availableSen).toBe(10000); // bank only — swiped money cannot be spent yet
+    expect(board.availableSen).toBe(10000);
   });
 
   it('an account with no lines still renders as a zero block — absence is a value, not a crash', () => {
@@ -63,8 +58,8 @@ describe('computeDailyBank', () => {
     const board = computeDailyBank('2026-08-16', MONEY, TRANSIT, [
       L({ entry_date: '2026-08-10', debit_sen: 100000 }),
     ], [
-      { total_sen: 30000, exchange_rate: 1 },            // RM 300.00 awaiting a yes
-      { total_sen: 10000, exchange_rate: 0.619838 },     // ¥100.00 → RM 61.98, converted the way posting will
+      { total_sen: 30000, exchange_rate: 1 },
+      { total_sen: 10000, exchange_rate: 0.619838 },
     ]);
     expect(board.pendingApprovalSen).toBe(30000 + Math.round(10000 * 0.619838));
     expect(board.availableSen).toBe(100000 - board.pendingApprovalSen);

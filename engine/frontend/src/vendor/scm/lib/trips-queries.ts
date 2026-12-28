@@ -1,16 +1,3 @@
-// ----------------------------------------------------------------------------
-// trips-queries.ts — the TRIPS scheduling layer's read/act hooks.
-//
-// scm.trips + trip_stops have existed since mig 0053 and the backend route since
-// the TMS port, but nothing in the UI ever read them: a trip could only be seen
-// through the API. That also left POST /trips/:id/optimize-route (the Google
-// Directions optimiser, #732 + #757) with no way to be triggered by a human.
-// These hooks + the Trips page close that.
-//
-// Same pattern as the sibling vendor query libs: TanStack Query + authedFetch,
-// rows snake_case as the API emits them.
-// ----------------------------------------------------------------------------
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 
@@ -39,7 +26,6 @@ export type TripStop = {
   customer_name: string | null;
   address: string | null;
   revenue_sen: number;
-  /* Mig 0134 — filled by the route optimiser; null when never optimised. */
   leg_distance_m: number | null;
   leg_duration_s: number | null;
   eta_offset_s: number | null;
@@ -81,9 +67,6 @@ export type OptimizeResult = {
   stops: Array<{ ref: string; order: number; etaSecondsFromDepart: number }>;
 };
 
-/* Optimise a trip's stop order via Google Directions. `apply` writes the new
-   stop_no + the per-stop ETA back; without it this is a dry run. Returns
-   configured:false when GOOGLE_MAPS_API_KEY is unset — nothing is billed. */
 export function useOptimizeTripRoute() {
   const qc = useQueryClient();
   return useMutation({
@@ -99,14 +82,6 @@ export function useOptimizeTripRoute() {
   });
 }
 
-/* ── Trip crew update (Last Mile "Propose crew", owner 2026-08-08) ─────────────
-   Labels the crew/vehicle onto an EXISTING trip via the long-standing
-   PATCH /trips/:id (it has accepted lorryId / driverId / helper1Id / helper2Id
-   since the TMS port — this is its first UI caller). The trip row is what the
-   day map's crew line, the run-sheet and the per-assignee row scope read.
-   NOTE: scm.trips carries ONE driver seat by schema; the second driver of a
-   two-driver run lives on the DO crew record (delivery_order_crew.driver_2_id,
-   written via useAssignDoCrew) — the two writes travel together in the page. */
 export function useUpdateTrip() {
   const qc = useQueryClient();
   return useMutation({

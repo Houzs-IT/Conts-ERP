@@ -1,22 +1,3 @@
-// ----------------------------------------------------------------------------
-// si-export-rows — every Sales Invoice the list's filter AND the caller's sales
-// scope match, each carrying its LINES, for the grid-driven export
-// (GET /sales-invoices/export/rows, routes/sales-invoice-exports.ts, which also
-// stamps the list's derived header columns and strips the finance keys).
-//
-// Owner 2026-09-15: ONE Export, one spreadsheet row per line, the grid's
-// visible columns, AutoCount's Detail Listing labels and values. Measured
-// against the book the same day (runs 34946202589, 34947753794):
-//   - ac_agent      resolveAcAgent(agent, salesperson name) in the agent
-//                   master's spelling (145 / 223 case-insensitively); 78 of 223
-//                   paired lines are migrated invoices with no agent at all, a
-//                   data gap this does not fill
-//   - ac_item_code  resolveAcItemCode + bindings (193 / 198 non-sofa lines)
-//   - do_no / location  through the DO LINE: sales_invoice_items.so_item_id is
-//                   empty on every production line
-//   - description2  lib/line-export-description2.ts (the owner's variant rule)
-// ----------------------------------------------------------------------------
-
 import { activeCompanyId, scopeToCompany, type CompanyScopeCtx } from './companyScope';
 import { lookupByIds } from './document-line-export';
 import { pageWithTruncation } from './outstanding-po-lines';
@@ -37,9 +18,6 @@ const LINE_COLS =
 
 export type SiExportLine = {
   id: string;
-  /** The book's Item Description / Item Group / UOM for this line's item
-   *  (services/autocount-book-item.ts), the ERP's own values where the book has
-   *  no item for the code. */
   book_description: string | null;
   book_item_group: string | null;
   book_uom: string | null;
@@ -110,7 +88,6 @@ const text = (v: unknown): string | null => {
   return s === '' ? null : s;
 };
 
-/* The invoice detail page's line order: line_no (blank last), creation, id. */
 const byLinePosition = (a: RawLine, b: RawLine): number => {
   const an = a.line_no ?? Infinity;
   const bn = b.line_no ?? Infinity;
@@ -121,15 +98,6 @@ const byLinePosition = (a: RawLine, b: RawLine): number => {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 };
 
-/** AutoCount's Sales Agent: the write-back's own resolution (resolveAcAgent),
- *  printed in the agent master's spelling.
- *
- *  NOT upper-cased. Measured 2026-09-15 (runs 34950050232, 34950983972): the
- *  book's invoices hold the SAME agent in different letter cases ("CHEA HUAN"
- *  on some, "Zack" and "Lim Yau Wei" on others, while AGENT_MAP spells
- *  "Chea Huan"). AutoCount's agent code compares case-insensitively, so no
- *  one casing matches every document: exact 119 / 223, upper-cased 127, and
- *  case-insensitive 145 — the remaining 78 are migrated invoices with no agent. */
 export function siExportAgent(agent: string | null | undefined, salespersonName: string | null): string | null {
   return resolveAcAgent(agent, salespersonName);
 }
@@ -138,13 +106,6 @@ export type SiRowsWithLines<H> =
   | { error: string }
   | { error: null; rows: Array<H & { ac_agent: string | null; lines: SiExportLine[] }>; lineCount: number };
 
-/**
- * Attach every line of the given sales_invoices rows, each value in AutoCount's spelling
- * where the ERP can know it. ONE function for the list page (GET / with `page`)
- * and GET /export/rows, so a line column shows on screen exactly what the file
- * holds. Lines by header id in URL-sized batches, company predicate on the LINE
- * read and on every lookup (R105).
- */
 export async function attachSiLines<H extends HeaderRow>(sbIn: unknown, c: CompanyScopeCtx, headers: H[]): Promise<SiRowsWithLines<H>> {
   const sb = sbIn as Sb;
   const lineRead = await chunkIn<RawLine>([...new Set(headers.map((h) => h.id))], (batch, from, to) =>
@@ -178,15 +139,11 @@ export async function attachSiLines<H extends HeaderRow>(sbIn: unknown, c: Compa
       .in('id', batch).order('id', { ascending: true }).range(from, to) as Rows<{ id: string; code: string | null; name: string | null }>);
   if (wh.error) return { error: `warehouses: ${wh.error}` };
 
-  /* Salesperson names, by ids of invoices already read under the company and
-     sales scope — the staff read the Sales Invoice Detail Listing makes. */
   const staff = await lookupByIds<{ id: string; name: string | null }>(headers.map((h) => h.salesperson_id), (batch, from, to) =>
     sb.from('staff').select('id, name')
       .in('id', batch).order('id', { ascending: true }).range(from, to) as Rows<{ id: string; name: string | null }>);
   if (staff.error) return { error: `salespeople: ${staff.error}` };
 
-  /* A sales invoice has no supplier to narrow an item code by, exactly as the
-     write-back resolves an IV line. */
   const bookItem = new Map<string, BookLineItem>();
   try {
     const bindings = await bindingsFor(sb as never, activeCompanyId(c) ?? null, allLines.map((l) => l.item_code ?? ''));
@@ -203,8 +160,6 @@ export async function attachSiLines<H extends HeaderRow>(sbIn: unknown, c: Compa
     lines: [...(linesByHeader.get(h.id) ?? [])].sort(byLinePosition).map((l): SiExportLine => {
       const doLine = l.do_item_id ? doLines.byId.get(l.do_item_id) : undefined;
       const delivery = doLine?.delivery_order_id ? dos.byId.get(doLine.delivery_order_id) : undefined;
-      /* Where the goods shipped from: the delivery order's warehouse, else the
-         location that delivery order was sold from, else the invoice's own. */
       const place = warehouseLabel(delivery?.warehouse_id ? wh.byId.get(delivery.warehouse_id) : null)
         ?? text(delivery?.sales_location)
         ?? text(h.sales_location);
@@ -235,8 +190,6 @@ export type SiExportRows =
   | { error: string }
   | { error: null; rows: Array<HeaderRow & { ac_agent: string | null; lines: SiExportLine[] }>; lineCount: number; truncated: boolean };
 
-/** Every sales_invoices row the list's filter matches (all pages, stopped at the
- *  ceiling with `truncated`), each with its lines — GET /export/rows. */
 export async function readSiExportRows(
   sbIn: unknown,
   c: CompanyScopeCtx,

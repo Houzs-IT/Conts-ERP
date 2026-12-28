@@ -47,9 +47,6 @@ tripScanToken.get('/:id/scan-token', async (c) => {
   if (!co.ok) return c.json(co.refusal, 409);
 
   const minted = await getOrCreateScanToken(sb, 'trips', id, co.companyId);
-  /* A FAILED READ IS NOT A MISSING RUN. supabase-js does not throw, so the two
-     arrive identically unless the error is bound, and answering 404 to a blip
-     sends the dispatcher hunting for a packing list that is right there. */
   if (minted.status === 'read_failed') {
     return c.json({
       error: 'scan_token_unavailable',

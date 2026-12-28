@@ -1,7 +1,3 @@
-/* The Self-check card of a control account, and booking an invoice the ledger does not have (owner, 19 Dec 2026).
-   Pinned: only a sales invoice with no journal offers Book; it asks first, then posts that invoice alone; the journal's
-   number is shown, and a refusal prints the server's own reason in full. */
-
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
@@ -49,7 +45,6 @@ describe('booking an invoice the ledger does not have', () => {
     await waitFor(() => expect(screen.getByText('SI-1 is booked as JE-9.')).toBeTruthy());
     expect(JSON.stringify(confirmFn.mock.calls[0]![0])).toMatch(/Book SI-1 into the ledger\?.*RM 1,234\.56/);
     expect(mockedFetch.mock.calls).toEqual([['/accounting/post/si/SI-1', { method: 'POST' }]]);
-    /* It cannot be pressed again while the list is read again; the other one can. */
     expect(screen.getByText('Booked')).toBeTruthy();
     expect(bookButtons()).toHaveLength(1);
   });

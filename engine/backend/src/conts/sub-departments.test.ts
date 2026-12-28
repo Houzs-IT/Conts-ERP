@@ -1,9 +1,3 @@
-/* Sub-departments (Conts; SOP 1.1, chew 4 Nov 2026). Pinned:
-     · a line with no sub-department reads as its department's built-in row, and keeps department as sent;
-     · a sub-department decides the line's department; an unknown one is refused;
-     · a retired one is refused on a new line, kept on a line that already had it;
-     · a project's brand is its own kind, else its brand's, else Dream Crafter (renovation);
-     · a staff department nobody mapped falls back to the department's built-in row. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
 import { checkProjectsFit, cleaningTeam, defaultSubDepartment, loadSubDepartments, maintenanceTeam, projectMismatch, projectRenoKind, resolveLineSub, resolveLinesSub, subForStaffDepartment, type SubDepartment } from './sub-departments';
@@ -110,7 +104,6 @@ describe('sub-departments', () => {
   });
 });
 
-/* Final review: the project must fit the sub-department on every document, not only on vouchers. */
 describe('a project fits its line', () => {
   const S = (fixedKey: SubDepartment['fixedKey'], department: SubDepartment['department']): SubDepartment => ({ id: 'x', department, name: 'x', fixedKey, staffDepartmentId: null, active: true, sort: 0, renoReview: false });
   const customer = { name: 'SKYLINE', funding: 'customer', internal_department: null };

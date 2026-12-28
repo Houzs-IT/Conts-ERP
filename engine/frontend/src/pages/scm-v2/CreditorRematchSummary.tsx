@@ -8,7 +8,6 @@ export interface CreditorRematchSummaryProps {
   removed: readonly SummaryLine[];
 }
 
-// The confirm dialog renders its body inside a <p>, so everything here is a block span, never a div or list.
 const block: CSSProperties = { display: 'block' };
 const heading: CSSProperties = { ...block, fontWeight: 700, marginTop: 'var(--space-3)' };
 const scroller: CSSProperties = {

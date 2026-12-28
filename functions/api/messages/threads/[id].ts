@@ -2,8 +2,6 @@ import { type Env, all, one, run, json, fail } from '../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
 import { THREAD_FROM, THREAD_COLUMNS, threadOut, messageOut } from '../../../_lib/messageThreads';
 
-/** GET /api/messages/threads/:id — one conversation with every message in it, oldest first.
- */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -17,7 +15,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   return json({ ...threadOut(t), messages: messages.map(messageOut) });
 };
 
-/** PATCH /api/messages/threads/:id { isRead } */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

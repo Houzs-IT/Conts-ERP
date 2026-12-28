@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { keptTotalSen, lineAmountSen, priceForTotal, roundingOf, withTotal, type PricedLine } from "./poLineTotal";
 
-/* A line as the boxes leave it after each change, in order. */
 const after = (line: PricedLine, ...patches: Array<Partial<PricedLine>>): PricedLine =>
   patches.reduce<PricedLine>((l, p) => ({ ...l, ...withTotal(l, p) }), line);
 const fresh: PricedLine = { qty: 1, unitPriceSen: 0 };

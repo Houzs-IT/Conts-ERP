@@ -1,20 +1,3 @@
-// ----------------------------------------------------------------------------
-// PurchaseConsignmentOrders — Purchase Consignment Order list, cloned from the
-// polished Purchase Orders list (PurchaseOrders.tsx). Same DataGrid UX:
-//   • double-click a row → open the detail page
-//   • right-click → context menu (View · Edit · Cancel)
-//   • click a row → drill-down with full line items
-//
-// Reuses the shared DataGrid + ItemGroupPill + fmtDateOrDash UNCHANGED; only the
-// queries are repointed at `/purchase-consignment-orders` (pc-order hooks) and
-// navigation points at /purchase-consignment.
-//
-// Dropped from the PO clone (per scope): the "From Sales Order" button + the
-// multi-select "Transfer to Goods Received" batch flow + the per-line "Received (GRN)"
-// breakdown column (consignment receiving lives on the parallel Purchase
-// Consignment Receive flow).
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Plus } from 'lucide-react';
@@ -52,9 +35,6 @@ const STATUS_CHIPS: { value: StatusFilter; label: string }[] = [
 const fmtMoney = (centi: number, currency: Currency): string =>
   currency === 'MYR' ? fmtSen(centi) : fmtMoneySen(centi, currency);
 
-// The backend PC-orders list returns pc_number (the consignment doc number),
-// but the shared PoHeaderRow type carries po_number. Read pc_number first with
-// a po_number fallback so the doc number renders instead of `undefined`.
 const pcNo = (po: PoHeaderRow): string =>
   (po as { pc_number?: string }).pc_number ?? po.po_number ?? '';
 
@@ -73,18 +53,12 @@ const PC_ORDER_LIST_STORAGE_KEY = 'pc-order-list.layout.v1';
 const buildColumns = (): GridColumn<PoHeaderRow>[] => [
   {
     key: 'pc_number', label: 'P/CO No.', width: 150, sortable: true,
-    // Backend (purchase-consignment-orders list) returns pc_number, not the
-    // PO's po_number — the PoHeaderRow type is shared with real POs, so read
-    // pc_number with a po_number fallback.
     accessor: (po) => <span style={{ fontWeight: 700, color: 'var(--c-orange)', fontVariantNumeric: 'tabular-nums' }} className={cancelledDocNoClass(po.status)}>{pcNo(po)}</span>,
     searchValue: (po) => pcNo(po),
-    /* Accessor is JSX → export the raw doc-no string or the cell exports blank. */
     exportValue: (po) => pcNo(po),
     sortFn: (a, b) => pcNo(a).localeCompare(pcNo(b)),
   },
   {
-    // Owner 2026-07-24: supplier NAME and CODE are separate columns on every
-    // procurement table — code is no longer buried as the name's fallback.
     key: 'supplier', label: 'Supplier', width: 200, sortable: true, groupable: true,
     accessor: (po) => po.supplier?.name ?? '—',
     searchValue: (po) => po.supplier?.name ?? '',
@@ -123,7 +97,6 @@ const buildColumns = (): GridColumn<PoHeaderRow>[] => [
       );
     },
     searchValue: (po) => (po.items ?? []).map((it) => `${it.item_code} ${it.qty}`).join(' '),
-    /* Accessor is JSX → export the readable "code×qty · …" summary string. */
     exportValue: (po) => summarizeItems(po.items) ?? '',
   },
   {
@@ -154,8 +127,6 @@ const buildColumns = (): GridColumn<PoHeaderRow>[] => [
       </span>
     ),
     searchValue: (po) => fmtMoney(po.total_sen, po.currency),
-    /* Accessor is JSX → export the NUMBER in ringgit (not "MYR 1,234.00") so
-       Excel can SUM the column. */
     exportValue: (po) => (po.total_sen ?? 0) / 100,
     exportFormat: 'money',
     sortFn: (a, b) => a.total_sen - b.total_sen,
@@ -164,7 +135,6 @@ const buildColumns = (): GridColumn<PoHeaderRow>[] => [
     key: 'status', label: 'Status', width: 160, sortable: true, groupable: true,
     accessor: (po) => <StatusPill docType="po" status={po.status} />,
     searchValue: (po) => poStatusLabel(po.status),
-    /* Accessor is JSX → export the human status label, not blank. */
     exportValue: (po) => poStatusLabel(po.status),
     groupValue: (po) => poStatusLabel(po.status),
     sortFn: (a, b) => poStatusLabel(a.status).localeCompare(poStatusLabel(b.status)),
@@ -214,8 +184,6 @@ export const PurchaseConsignmentOrders = () => {
         }
       />
 
-      {/* The SO strip's own FilterPills slab (owner 2026-07-26, red box on
-          the Outstanding/All strip) — the shared component, not a spec copy. */}
       <FilterPills
         options={STATUS_CHIPS.map((c) => ({ value: c.value as string, label: c.label }))}
         value={status}
@@ -272,7 +240,6 @@ export const PurchaseConsignmentOrders = () => {
   );
 };
 
-/* ─────────────────── Expanded drill-down ────────────────────────────── */
 const buildDrilldownColumns = (
   currency: Currency,
   headerExpectedAt: string | null,

@@ -1,7 +1,3 @@
-// PurchaseInvoiceDetailV2 — Theme C redesign of the Purchase Invoice detail
-// page. Procurement-side twin of SalesInvoiceDetailV2: money-forward,
-// Outstanding-as-hero, but flipped — this is what WE owe to the supplier.
-
 import { takeBack } from '../../lib/backTrail';
 import { PHONE_MORE_BUTTON, phoneMoreHeaderClass } from "../../components/scm-v2/phoneMoreActions";
 import { lazy, useMemo, useState, type ReactNode } from "react";
@@ -62,7 +58,6 @@ import { PoPriceReference } from "../../vendor/scm/components/PoPriceReference";
 import { ADD_LINE_LABEL, addLineHref } from "../../vendor/scm/lib/add-line-handoff";
 import { DocAttachments, LineFilesButton } from "../../components/doc-attachments/DocAttachments";
 import { PiLinesEditDialog } from "./PiLinesEditDialog";
-// ─── Types ──────────────────────────────────────────────────────────────────
 
 type PiStatus =
   | "DRAFT"
@@ -82,9 +77,6 @@ type PiHeader = HoldFields & {
   total_sen: number;
   paid_sen?: number;
   currency: string;
-  /* Multi-currency / landed cost (Phase 1-A). exchange_rate = MYR per 1 unit of
-     `currency`; allocation_method = the freight "平摊" basis for the SERVICE-line
-     charge spread into each goods line's landed cost. */
   exchange_rate?: string | number | null;
   allocation_method?: string | null;
   notes?: string | null;
@@ -106,15 +98,8 @@ type PiHeader = HoldFields & {
 type PiItem = {
   id: string;
   item_code?: string | null;
-  /* Supplier's own code — PI has no column of its own; the detail GET carries it
-     down from the source GRN line (grn_item_id → grn_items.supplier_sku). */
   supplier_sku?: string | null;
-  /** What the PURCHASE ORDER says this line costs, resolved by the backend
-      through grn_item -> purchase_order_item. null when the line has no
-      purchase order behind it (a PI-native service line, a receipt with no
-      PO, or an unbound SKU ordered at 0 and keyed in here). */
   po_unit_price_sen?: number | null;
-  /* #26 — the line's own purchase order, resolved through its receipt line. */
   source_po_id?: string | null;
   source_po_number?: string | null;
   description?: string | null;
@@ -125,20 +110,13 @@ type PiItem = {
   qty?: number;
   unit_price_sen?: number;
   line_total_sen?: number;
-  /* Landed-cost allocation (Phase 1-A) — freight (MYR sen) allocated to this line. */
   allocated_charge_sen?: number | null;
-  /* The line's own remark (purchase_invoice_items.notes) — carried from the GRN
-     line at conversion. Owner 2026-09-12: the remark travels with the line. */
   notes?: string | null;
-  /* The account a line books to, when it names one (a line keyed by account; changed at any stage, chew 2 Dec 2026). */
   account_code?: string | null;
 };
 
-/* Landed-cost allocation (Phase 1-A) — human labels for the freight basis. */
 const ALLOC_LABEL: Record<string, string> = { QTY: 'By quantity', VALUE: 'By value', CBM: 'By volume (CBM)' };
 
-
-// ─── Helpers ────────────────────────────────────────────────────────────────
 
 const fmtMoney = (centi: number, currency = "MYR"): string => fmtMoneySen(centi, currency);
 
@@ -156,11 +134,9 @@ const supplierCodeOf = (h: PiHeader): string => h.supplier?.code || "—";
 const sourceOf = (h: PiHeader): string =>
   h.grn?.grn_number || h.purchase_order?.po_number || "—";
 
-/* A cancelled invoice owes nothing (click sweep G17): it showed "Owed" in red. */
 const outstandingOf = (h: PiHeader): number =>
   (h.status || "").toUpperCase() === "CANCELLED" ? 0 : Math.max(0, (h.total_sen ?? 0) - (h.paid_sen ?? 0));
 
-// PI effective lifecycle.
 type Effective = "draft" | "posted" | "partial" | "paid" | "overdue" | "cancelled" | "on_hold";
 const effectiveOf = (h: PiHeader): Effective => {
   const s = (h.status || "").toUpperCase();
@@ -191,12 +167,6 @@ const EFFECTIVE_TONE: Record<
   cancelled: { tone: "error", label: "Cancelled", blurb: "Cancelled · no further action" },
 };
 
-/* The header BADGE reads its word from vendor/scm/lib/status-pill.ts. It used to
-   read a hand-written STAGE_LABEL here, which said "Posted" for POSTED - contradicting the
-   owner's ruling that this rung reads one word on every surface, and invisible to
-   localStatusMapsAgree because a flat map is not the { label } shape it parsed.
-   docs/bugs/0868. The guard now scans that shape too. */
-
 const initialsOf = (name: string | null | undefined): string => {
   if (!name) return "—";
   return (
@@ -208,8 +178,6 @@ const initialsOf = (name: string | null | undefined): string => {
       .join("") || "—"
   );
 };
-
-// ─── Field cell + aside primitives (identical shape to sales-side V2) ─────
 
 function Field({
   label,
@@ -284,8 +252,6 @@ function ActivityRow({ title, meta, dot, isLast }: { title: string; meta: string
   );
 }
 
-// ─── Owed hero (dark aside slab) ──────────────────────────────────────────
-
 function OwedHeroCard({ header }: { header: PiHeader }) {
   const eff = effectiveOf(header);
   const t = EFFECTIVE_TONE[eff];
@@ -294,7 +260,6 @@ function OwedHeroCard({ header }: { header: PiHeader }) {
   const outstanding = outstandingOf(header);
   const cancelled = eff === "cancelled";
   const isPaid = !cancelled && outstanding === 0;
-  // Multi-currency (Phase 1-A) — MYR-equivalent for a foreign PI (no-op for MYR).
   const isForeign = String(header.currency ?? "MYR").toUpperCase() !== "MYR";
   const rate = resolveFxRate(header.exchange_rate);
   return (
@@ -350,32 +315,14 @@ function HeroLine({ k, v, tone = "muted", strong }: { k: string; v: string; tone
   );
 }
 
-// ─── Legacy inline editor (lazy) ───────────────────────────────────────────
-// V2 is READ-ONLY by design. The variant-capable draft editor (one PoLineCard
-// per line — GRN-sourced lines keep code + variants read-only, free-entry lines
-// get full Create-style editing) lives in the legacy ./PurchaseInvoiceDetail
-// page — we forward to it whenever ?edit=1 lands on this route so the Edit
-// button actually opens editable fields. Mirrors how GoodsReceivedDetailV2 /
-// SalesOrderDetailV2 forward ?edit=1 to their legacy editor. Lazy-loaded so the
-// editor bundle only ships when someone actually clicks Edit.
 const PurchaseInvoiceDetailInlineEditor = lazy(() =>
   import("./PurchaseInvoiceDetail").then((m) => ({ default: m.PurchaseInvoiceDetail })),
 );
 
-// ─── Main page ─────────────────────────────────────────────────────────────
-
-/* Thin router — the only hooks it calls are useSearchParams and useLocation
-   (both unconditional, at the top), so Rules of Hooks
-   are respected when the ?edit=1 flip swaps between the read-only body and the
-   lazy inline editor (the two children have different hook counts). */
 export function PurchaseInvoiceDetailV2() {
   const [params] = useSearchParams();
   const location = useLocation();
   if (params.get("edit") === "1") {
-    /* Scoped, not bare: a boundary keyed on the document this slot is editing,
-       so a failed editor chunk shows the panel in place of the editor and
-       clears when the operator moves to another document, instead of leaning
-       on a boundary in a file this one cannot see. */
     return (
       <LazySlot
         resetKey={`pi-editor:${location.pathname}`}
@@ -410,10 +357,6 @@ function PurchaseInvoiceDetailV2ReadOnly() {
     () => ((detail.data as { items?: PiItem[] } | undefined)?.items ?? []),
     [detail.data]
   );
-  /* Every source note this invoice bills (owner 2026-08-06 multi-note) — the
-     backend derives it from the LINES, so it covers notes the header's single
-     grn_id doesn't name. Empty on a manual PI. */
-  /* Conts: the AutoCount purchase invoice an opening bill is the balance of, line by line (migration 0370). */
   const autocountPi = (detail.data as { autocountPi?: AutocountPi | null } | undefined)?.autocountPi ?? null;
   const sourceGrns = useMemo(
     () => ((detail.data as { sourceGrns?: Array<{ id: string; grn_number: string; delivery_note_ref: string | null }> } | undefined)?.sourceGrns ?? []),
@@ -429,12 +372,6 @@ function PurchaseInvoiceDetailV2ReadOnly() {
     { label: purchaseInvoice?.invoice_number ?? id ?? "Purchase Invoice" },
   ]);
 
-  /* Supplier SKU — a PI line inherits the supplier's own code from its source
-     GRN line (backend hops grn_item_id → grn_items.supplier_sku). Lines with no
-     snapshot (older GRNs, or PI-native service lines) fall back to the live
-     supplier↔material binding — the same two-step the GRN/PO detail use. The
-     binding fetch is skipped when every line already carries a snapshot;
-     useSupplierDetail(null) is disabled. */
   const needsSkuLookup = useMemo(
     () => items.some((l) => !(l.supplier_sku ?? "").trim()),
     [items]
@@ -453,28 +390,14 @@ function PurchaseInvoiceDetailV2ReadOnly() {
 
   const outstanding = purchaseInvoice ? outstandingOf(purchaseInvoice) : 0;
 
-  /* History drawer. The button used to navigate to `?tab=history`, a param
-     nothing in this file reads, so it changed the URL and nothing else — while
-     the backend had been recording this invoice's every change all along. */
   const [historyOpen, setHistoryOpen] = useState(false);
-  /* Edit lines (chew, 2 Dec 2026: 我要什么阶段都可以改): each line's account and description, a paid invoice too. */
   const [linesOpen, setLinesOpen] = useState(false);
   const overdueDays = purchaseInvoice ? daysPast(purchaseInvoice.due_date) : -1;
   const isOverdue = overdueDays > 0 && outstanding > 0;
 
-  // Back always returns to the Purchase Invoices list (owner 2026-07-24: every
-  // details page's back button goes to its relevant list, not wherever
-  // browser history happens to point). The list restores its own sticky
-  // filters, so the prior filtered view comes back — no context lost.
   const goBack = () => navigate(takeBack(`${window.location.pathname}${window.location.search}`) ?? scmListReturnTo("/scm/purchase-invoices"));
   const goEdit = () => docRef && navigate(`${PURCHASE_INVOICE_REF.pagePath(docRef)}?edit=1`);
-  /* "Add line" from the page you START on — the affordance lived only
-     inside the editor, under a different name per document, so it read as
-     missing (docs/bugs/0853). */
   const goAddLine = () => docRef && navigate(addLineHref(PURCHASE_INVOICE_REF.pagePath(docRef)));
-  // Render + download the PI PDF via the shared jspdf generator (client-side),
-  // mirroring the V1 PurchaseInvoiceDetail handler. The old `?print=1`
-  // navigation was dead — nothing consumed that param — so the button did nothing.
   const deliverPrintPdf = (action: PdfAction) => {
     if (!purchaseInvoice) return;
     return import("../../vendor/scm/lib/purchase-invoice-pdf")
@@ -491,9 +414,6 @@ function PurchaseInvoiceDetailV2ReadOnly() {
   };
   const print = usePrintPreview(deliverPrintPdf);
   useOpenPrintPreviewFromUrl(print.openPreview, !!purchaseInvoice);
-  /* A supplier invoice is paid with an AP Payment voucher, opened with this
-     invoice already ticked (docs/bugs/0889). This used to navigate to
-     `?tab=payments&record=1` on this same page, which reads neither. */
   const goRecordPayment = () => {
     if (purchaseInvoice) navigate(apPaymentHrefFor(purchaseInvoice));
   };
@@ -524,10 +444,6 @@ function PurchaseInvoiceDetailV2ReadOnly() {
       label: "Item",
       alwaysVisible: true,
       getValue: (l) => l.item_code || l.item_code || "",
-      /* Item CODE first, then the variant subtitle; description dropped (owner 2026-07-24) — the shared order-line rule
-         (vendor/shared/line-identity.ts). Swept on SHAPE, not vocabulary: this
-         was the pre-#647 SalesOrderDetailV2 cell exactly. The code still BINDS
-         via getValue above. */
       render: (l) => {
         const { primary, secondary } = orderLineIdentity({
           code: l.item_code || l.item_code,
@@ -557,9 +473,6 @@ function PurchaseInvoiceDetailV2ReadOnly() {
       },
     },
     {
-      /* Our code and the supplier's code side by side — the pair the purchaser
-         reconciles against the supplier's bill. Snapshot (from the source GRN
-         line) first, else the live binding, else —. */
       key: "supplierSku",
       label: "Supplier SKU",
       width: "132px",
@@ -580,9 +493,6 @@ function PurchaseInvoiceDetailV2ReadOnly() {
       },
     },
     {
-      /* #26 — the purchase order THIS line came from, clickable. Per line, not
-         the header's: one receipt / invoice can span several orders. A line with
-         no PO behind it shows a dash (vendor/scm/lib/line-po-link.ts). */
       key: "sourcePo",
       label: "PO",
       width: "128px",
@@ -602,13 +512,6 @@ function PurchaseInvoiceDetailV2ReadOnly() {
       ),
     },
     {
-      /* The line's own remark. Owner 2026-09-12: 「行备注（remark）应该也是要一样，
-         因为它们会带过去」 — the warehouse writes one at receipt ("outer carton
-         dented"), the invoice clerk needs to see it, and until now the only
-         place to put a sentence was the document header, where it belongs to
-         every line at once. The COLUMN was always there (grn_items.notes,
-         purchase_invoice_items.notes) and the GRN line PATCH has always
-         accepted it; nothing rendered it. See docs/bugs/0845. */
       key: "lineNote",
       label: "Remark",
       width: "180px",
@@ -624,12 +527,6 @@ function PurchaseInvoiceDetailV2ReadOnly() {
       ),
     },
     {
-      /* Owner 2026-09-12: 「PI 应该要有两个价钱」; 2026-09-14: 「点开这个 PI 时，我也能
-         一眼看清：根据 PO 设想的价钱是多少，以及最终开单（PI）又是多少」. The PO
-         price is the TRAIL stored on the line when it was written (mig
-         20260914T0200; older lines read the order live until back-filled). It is
-         reference only — nothing blocks or asks. PoPriceReference keeps "no PO
-         link" and "PO had no price" apart from a real figure. */
       key: "poUnit",
       label: "PO price",
       width: "128px",
@@ -668,9 +565,6 @@ function PurchaseInvoiceDetailV2ReadOnly() {
           <FocAmount
             line={l}
             amount={fmtMoney(l.line_total_sen ?? 0, purchaseInvoice?.currency)}
-            /* Landed-cost allocation (Phase 1-A) — per-line freight (MYR sen).
-               Dropped on a free line: a freebie that carries allocated freight
-               still cost nothing to buy, which is what the badge claims. */
             sub={freight > 0
               ? <span className="font-money text-[10.5px] text-accent-ink">+freight {fmtMoney(freight, "MYR")}</span>
               : undefined}
@@ -732,7 +626,6 @@ function PurchaseInvoiceDetailV2ReadOnly() {
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5">
               <Badge tone={badgeTone} variant="solid" size="xs">{stageLabel}</Badge>
-              {/* mig 0324 — BESIDE the status, never instead of it. */}
               <HoldChip onHold={purchaseInvoice.on_hold} reason={purchaseInvoice.hold_reason} />
             </span>
             {isOverdue && (
@@ -762,7 +655,6 @@ function PurchaseInvoiceDetailV2ReadOnly() {
                 </h1>
                 <span className="inline-flex items-center gap-1.5">
                   <Badge tone={badgeTone} size="sm">{stageLabel}</Badge>
-                  {/* mig 0324 — BESIDE the status, never instead of it. */}
                   <HoldChip onHold={purchaseInvoice.on_hold} reason={purchaseInvoice.hold_reason} />
                 </span>
                 {isOverdue && (
@@ -795,8 +687,6 @@ function PurchaseInvoiceDetailV2ReadOnly() {
           </div>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             <Button variant="ghost" icon={<History size={14} />} onClick={() => setHistoryOpen(true)}>History</Button>
-            {/* Copy as new (owner 2026-09-03): content as template, identity
-                fresh — any status; the New page does the pre-fill. */}
             <Button variant="ghost" icon={<Copy size={14} />}
               onClick={() => navigate(`/scm/purchase-invoices/new?copyFrom=${id}`)}>
               Copy as new
@@ -892,10 +782,6 @@ function PurchaseInvoiceDetailV2ReadOnly() {
                   muted={!purchaseInvoice.supplier_invoice_ref}
                   mono={!!purchaseInvoice.supplier_invoice_ref}
                 />
-                {/* Owner 2026-08-06 — a supplier invoice may bill SEVERAL
-                    notes; the detail GET derives the full set from the LINES
-                    (the header FK is only the primary ref). List them all, and
-                    each note's supplier delivery-note ref alongside. */}
                 <Field
                   label={sourceGrns.length > 1 ? `Source · ${sourceGrns.length} notes` : "Source"}
                   value={sourceGrns.length ? sourceGrns.map((g) => g.grn_number).join(", ") : sourceOf(purchaseInvoice)}
@@ -910,8 +796,6 @@ function PurchaseInvoiceDetailV2ReadOnly() {
                   />
                 )}
                 <Field label="Currency" value={purchaseInvoice.currency} />
-                {/* Multi-currency / landed cost (Phase 1-A) — shown only for a
-                    foreign PI; an MYR invoice is byte-for-byte the old layout. */}
                 {String(purchaseInvoice.currency ?? "MYR").toUpperCase() !== "MYR" && (
                   <Field label={`Exchange rate (MYR / 1 ${purchaseInvoice.currency})`} value={String(resolveFxRate(purchaseInvoice.exchange_rate))} mono />
                 )}

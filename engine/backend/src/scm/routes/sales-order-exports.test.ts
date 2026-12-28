@@ -1,19 +1,3 @@
-// GET /mfg-sales-orders/export/rows and the line attach it shares with the list
-// page (owner 2026-09-15: ONE Export, one row per line, the grid's columns,
-// values as AutoCount holds them).
-//
-// What is asserted:
-//   1. The export follows the list's tab, search AND second-level filter rows,
-//      past the response ceiling, under the company scope.
-//   2. Every order carries `lines` in printed order, with the app's own
-//      delivered / returned / remaining reading, AutoCount's short location, the
-//      book's item spelling for an order that is in AutoCount (and the ERP's own
-//      for one that is not), and Item Description 2 from the variants.
-//   3. The list page attaches lines through the same function (a source pin).
-//
-// buildSoListRows (the list handler's per-row builder, lib/so-list-rows.ts) is
-// replaced here: it is the list's verbatim code with its own tests, and its
-// reads (the lock switch, MRP inputs) are not what this file is about.
 import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 import type { Env, Variables } from '../env';

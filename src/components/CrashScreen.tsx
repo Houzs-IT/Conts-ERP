@@ -1,16 +1,14 @@
 import { Component, type ReactNode } from 'react';
 import { Button } from './Button';
 
-/** A newer deploy removed the files this tab was built against (React.lazy then gets no module). */
 export function isStaleBuildError(error: unknown) {
   const msg = String((error as { message?: string })?.message ?? error ?? '');
   return /dynamically imported module|Importing a module script failed|ChunkLoadError|error loading dynamically imported module|reading 'default'/i.test(msg);
 }
 
-interface Props { children: ReactNode; /** Shown inside the app shell: a page-sized message, the sidebar stays. */ inline?: boolean }
+interface Props { children: ReactNode; inline?: boolean }
 interface State { error: unknown }
 
-/** Without this, any error while drawing a screen leaves a blank white page with no way forward. */
 export class CrashScreen extends Component<Props, State> {
   state: State = { error: null };
 

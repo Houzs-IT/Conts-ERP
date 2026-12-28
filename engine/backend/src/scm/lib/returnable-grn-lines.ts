@@ -1,37 +1,3 @@
-/* ----------------------------------------------------------------------------
-   returnable-grn-lines — which received lines a PO-sourced Purchase Return may
-   draw from.
-
-   THE DEFECT (owner 2026-09-28, HC-PO-010114): the purchase order read RECEIVED
-   with a full receipt bar, and the return screen offered nothing to return —
-   「系统找不到 GRN - 但是现实已经received stock」. Both units HAD been received,
-   on `HC-GRN-2609-098` and `HC-GRN-2609-155`, but those receipts are HEADED at
-   a different purchase order, so the old read — `grns.purchase_order_id = poId`
-   — matched no receipt at all.
-
-   This is the same header-FK-only blind spot #4199 fixed for the PO list and
-   the relationship map; the return's pool was never taught it. A receipt links
-   to a purchase order TWICE and the two links disagree by design:
-
-     · `grns.purchase_order_id`            — the receipt's own header
-     · `grn_items.purchase_order_item_id`  — what each LINE was received against
-
-   The owner confirmed 2026-09-28 that one receipt carrying several suppliers'
-   purchase orders is DELIBERATE (Hookka and Ohana are one group and arrive on
-   one lorry), so the line link is the truth here, not the header.
-
-   THE POOL IS KEYED ON THE LINE. Lines received against THIS purchase order, on
-   a POSTED receipt, with `qty_accepted - returned_qty > 0`. That fixes the
-   missing rows AND closes the mirror leak: a receipt headed at this PO but
-   carrying another PO's lines used to offer those other lines here.
-
-   THE HEADER LINK SURVIVES for one case only — a line on this PO's own receipt
-   that carries NO line link (pre-link imports, a receipt raised without picking
-   PO lines). Dropping it would hide receipts the old read did show, which is a
-   regression wearing a fix's clothes.
-   ---------------------------------------------------------------------------- */
-
-/** A receipt line as the two reads below deliver it. */
 export type GrnLineRow = {
   id: string;
   grn_id: string;
@@ -60,16 +26,6 @@ export type ReturnableLine = {
   remaining: number;
 };
 
-/**
- * The pure half: given the receipt lines that reference this PO (by either
- * link) and the POSTED receipts they sit on, produce the returnable pool.
- *
- * `poItemIds` is the set of THIS purchase order's line ids. A row qualifies
- * when it names one of them, or — the legacy case — when it names none and its
- * receipt is headed at this purchase order (`headerGrnIds`).
- *
- * Deduplicated by receipt-line id: the two reads overlap by construction.
- */
 export function buildReturnablePool(
   rows: readonly GrnLineRow[],
   postedGrnNumberById: ReadonlyMap<string, string>,

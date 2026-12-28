@@ -27,7 +27,6 @@
 
 import { fmtSen } from '../shared/format';
 
-/** A move bigger than this either way is treated as a unit mix-up. */
 export const OUTLIER_MULTIPLE = 3;
 
 export type PaidLine = {
@@ -47,12 +46,9 @@ export type BindingForRefresh = {
   price_matrix: unknown;
   price_valid_from: string | null;
   currency: string | null;
-  /** Newest effective_from in supplier_binding_price_history for this supplier + item. */
   history_from?: string | null;
 };
 
-/** What one unit actually cost on an invoice line: unit price less the line's
- *  discount spread over its quantity, rounded to the sen. */
 export function netUnitSen(qty: number | null | undefined, unitSen: number, discountSen: number | null | undefined): number {
   const q = Number(qty);
   const d = Number(discountSen) || 0;
@@ -77,14 +73,12 @@ export type PriceDrift = {
   whyNot?: string;
 };
 
-/* Money in a refusal reads the AutoCount way, "RM 1,800.00" (tests/moneyTextShape.test.ts). */
 const rm = (sen: number) => fmtSen(sen);
 const day = (d: string | null | undefined) => String(d ?? '').slice(0, 10);
 const norm = (s: string | null | undefined) => String(s ?? '').trim().toUpperCase();
 
 type Latest = { date: string; prices: Set<number>; invoiceNumber: string | null; uoms: Set<string>; currencies: Set<string> };
 
-/** Per item code, the lines on the latest invoice date only. */
 export function latestPaidByItem(lines: readonly PaidLine[]): Map<string, Latest> {
   const out = new Map<string, Latest>();
   for (const l of lines) {
@@ -116,9 +110,8 @@ export function planPriceRefresh(
   const out: PriceDrift[] = [];
   for (const b of bindings) {
     const hit = latest.get(b.item_code.trim());
-    if (!hit) continue; // never invoiced: no evidence is not a price
+    if (!hit) continue;
     const listSen = Number(b.unit_price_sen) || 0;
-    /* The later of the binding's own date and its newest scheduled / recorded price change. */
     const listFrom = [day(b.price_valid_from), day(b.history_from)].filter(Boolean).sort().at(-1) || null;
     const base = {
       bindingId: b.id, itemCode: b.item_code, materialName: b.material_name,

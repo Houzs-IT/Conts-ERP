@@ -30,8 +30,6 @@ type DebtorRow = {
 const COLS = 'id, code, name, control_account, customer_id, phone, email, address, notes, is_active, tin, id_type, id_number, sst_no, city, postcode, state, country';
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
-/** The customer controls of the chart (special type SDC), by code — less the Other Debtors control, which keeps the
-    Other Debtors register's own bills (its control check accepts only those). */
 async function customerControls(sb: any, companyId: number): Promise<{ ok: true; byCode: Map<string, string> } | { ok: false; error: string }> {
   const [{ data, error }, roles] = await Promise.all([
     sb.from('accounts').select('account_code, account_name, special_type').eq('company_id', companyId).eq('special_type', 'SDC'),
@@ -161,7 +159,6 @@ export const patchDebtorHandler = async (c: Ctx): Promise<Response> => {
   }
   const { data: saved, error } = await sb.from('debtors').update(patch).eq('company_id', co.companyId).eq('id', id).select(COLS).maybeSingle();
   if (error) return c.json({ error: 'save_failed', reason: error.message }, 500);
-  /* The customer's e-invoice details changed: its waiting e-invoices are prepared again (logged, never fails the save). */
   if (['name', 'phone', 'email', 'tin', 'id_type', 'id_number', 'sst_no'].some((k) => k in patch)) {
     try { await refreshForDebtor(sb, co.companyId, row.code); } catch (err) {
       /* eslint-disable-next-line no-console */

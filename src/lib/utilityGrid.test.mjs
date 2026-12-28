@@ -1,4 +1,3 @@
-// node --test src/lib/utilityGrid.test.mjs (npm test). The utility listing's rules (plan 2026-10-28-utility-listing.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { billState, buildCells, buildRequestCells, cellParts, months, notAdded, reportMonths, requestState, unitAverages, unusual } from './utilityGrid.ts';
@@ -14,10 +13,8 @@ test('the four states of a bill', () => {
   assert.equal(billState(bill({ recordOnly: true, final: true })), 'record');
 });
 test('a bill on an owner report is charged, also when its month was paid outside the system (chew, 1 Dec 2026)', () => {
-  // October 2026 was paid from the owner workbook: its statement is not final, yet the bill is on that report.
   assert.equal(billState(bill({ billMonth: '2026-10', deductMonth: '2026-10', final: false, reported: true })), 'charged');
   assert.equal(billState(bill({ billMonth: '2026-10', deductMonth: '2026-11', final: false, reported: false })), 'pending');
-  // An answer from before `reported` goes by the final statement.
   assert.equal(billState(bill({ final: true })), 'charged');
 });
 test('a cell not charged yet names the owner reports its bills go on', () => {
@@ -43,8 +40,6 @@ test('a cell with several bills shows the first of: not charged yet, charged, co
   assert.equal(cells.get('u1|water|2026-09').state, 'charged');
 });
 test('a record-only bill is listed but not added where its month has another bill of its kind (chew, 3 Dec 2026)', () => {
-  // MK2-09-15, November 2026: the IWK bill of RM 133.00 is kept for the record (RM 106.40 of it, arrears, was charged in
-  // October from the owner workbook) and RM 26.60 is November's charge. The cell showed RM 159.60.
   const kept = bill({ kind: 'sewerage', billMonth: '2026-11', deductMonth: '2026-11', amount: 13300, recordOnly: true });
   const charge = bill({ kind: 'sewerage', billMonth: '2026-11', deductMonth: '2026-11', amount: 2660 });
   const power = bill({ billMonth: '2026-11', deductMonth: '2026-11', amount: 50260 });
@@ -65,7 +60,6 @@ test('a record-only bill alone in its month still counts', () => {
   assert.equal(water.amount, 5745); assert.equal(water.state, 'record');
   assert.deepEqual(notAdded(water), []);
   assert.equal(cells.get('u1|total|2026-09').amount, 6745);
-  // Two record-only bills of one month both count.
   assert.equal(buildCells([kept, bill({ kind: 'water', recordOnly: true, amount: 255 })]).get('u1|water|2026-09').amount, 6000);
 });
 test('a record-only bill does not colour a cell it is not added to', () => {
@@ -125,7 +119,6 @@ test('the first month shown is compared with the three months before the range',
   assert.equal(rows.length, 1); assert.equal(rows[0].baseline, 100);
 });
 
-// The "By payment request" view (chew, 5 Nov 2026; SOP 3.10): a bill sits in the month its payment request was made.
 const req = (o, b = {}) => bill({ ...b, request: { id: 'r1', no: 'PRQ-2610-001', status: 'SUBMITTED', month: '2026-10', ...o } });
 test('a request is waiting, part paid or paid; rejected and withdrawn ones do not count', () => {
   assert.equal(requestState('SUBMITTED'), 'waiting');
@@ -158,8 +151,6 @@ test('by payment request a cell shows what was asked for: the whole bill of a bi
   assert.equal(buildCells([split]).get('u1|electricity|2026-09').amount, 4000);
 });
 
-// Requests sent back (chew, 13 Nov 2026; SOP 3.10): each withdrawn or rejected request once, with why, its bills and the
-// total it will ask for when sent again; requests still with finance are not listed.
 test('requests sent back: one each, with the reason, who, the bills and their total, newest request number first', async () => {
   const { sentBack } = await import('./utilityGrid.ts');
   const req = (id, no, status, extra = {}) => ({ id, no, status, month: '2026-11', ...extra });
@@ -181,8 +172,6 @@ test('requests sent back: one each, with the reason, who, the bills and their to
   assert.equal(out.find(g => g.id === 'r2').reason, null);
 });
 
-// A cell's bills told apart (chew, 4 Dec 2026): B-04-11's October water, RM 42.13 charged in October from the owner
-// workbook and RM 15.32 scanned late, owner paid, on the November statement, showed RM 57.45 "Not charged yet".
 test("a cell with a charged bill and a late one shows each, the late one with the month that deducts it", () => {
   const workbook = bill({ kind: 'water', billMonth: '2026-10', deductMonth: '2026-10', amount: 4213, reported: true });
   const late = bill({ kind: 'water', billMonth: '2026-10', deductMonth: '2026-11', amount: 1532, rolled: true, ownerPaid: true, reported: false });

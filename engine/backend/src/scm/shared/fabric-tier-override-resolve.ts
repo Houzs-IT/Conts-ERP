@@ -6,14 +6,6 @@ const maxOrNull = (vals: Array<number | null | undefined>): number | null => {
   return set.length ? Math.max(...set) : null;
 };
 
-/**
- * Effective fabric-tier Δ override for a sofa line (migration 0025). Per tier,
- * the result is the MAX over the SET special values: the Model override and
- * every compartment override whose code is in the build's cells. Null tier (no
- * special set) → fabricTierAddon falls back to the global Δ. "Take the highest":
- * 0 (free) only wins when nothing pricier is set. Returns null when no special
- * applies at all.
- */
 export function resolveFabricTierOverride(
   buildCompartments: string[],
   modelOverride: FabricTierModelOverride | null,

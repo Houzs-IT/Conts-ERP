@@ -1,21 +1,3 @@
-/**
- * Lead Time Portal — manager-editable per-stage SLA targets per
- * proposal §10. Profiles ship as Normal / Peak / Custom; exactly
- * one is active at any time and that's the one transition
- * snapshots read on every stage change.
- *
- * Routes (all mounted at /api/assr/portal):
- *
- *   GET    /profiles                    list profiles + stage targets
- *   POST   /profiles                    create a custom profile
- *   PATCH  /profiles/:id/activate       switch the active profile
- *   PATCH  /targets/:id                 amend one target (reason >=10 chars)
- *   GET    /amendments                  audit history (paginated)
- *
- * Permission model:
- *   - All reads: service_cases.read
- *   - All writes: service_cases.manage
- */
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { requireAnyAccess, requirePageAccess, requirePermission } from "../middleware/auth";
@@ -31,12 +13,6 @@ const STAGES = [
   "pending_delivery_service",
   "completed",
 ] as const;
-
-// ── List ────────────────────────────────────────────────────────────
-//
-// Returns every profile with its full stage_targets array. The active
-// profile is flagged so the frontend can highlight it without a
-// second request.
 
 app.get("/profiles", requireAnyAccess(["service_cases.settings"], ["service_cases.read"]), async (c) => {
   const profiles = await c.env.DB.prepare(
@@ -73,13 +49,6 @@ app.get("/profiles", requireAnyAccess(["service_cases.settings"], ["service_case
   });
 });
 
-// ── Create a custom profile ─────────────────────────────────────────
-//
-// Seeds the new profile with all 9 stages defaulted from the current
-// active profile so the admin only has to amend the deltas. The new
-// profile is inactive on create — admins explicitly activate it later
-// via PATCH /profiles/:id/activate.
-
 app.post("/profiles", requirePageAccess("service_cases.settings", "full"), async (c) => {
   const body = await c.req.json<{ name?: string; description?: string }>();
   const name = (body.name || "").trim();
@@ -95,7 +64,6 @@ app.post("/profiles", requirePageAccess("service_cases.settings", "full"), async
       .run();
     const profileId = ins.meta.last_row_id as number;
 
-    // Copy from the active profile so customs start sensibly.
     await c.env.DB.prepare(
       `INSERT INTO assr_stage_targets (profile_id, stage, target_days)
        SELECT ?, t.stage, t.target_days
@@ -115,20 +83,6 @@ app.post("/profiles", requirePageAccess("service_cases.settings", "full"), async
   }
 });
 
-// ── Switch active profile ───────────────────────────────────────────
-//
-// Two modes:
-//   - Body omits scheduled_for → flip is_active immediately AND
-//     record an activation row (source='manual').
-//   - Body has scheduled_for (ISO string, must be in the future) →
-//     queue a row in assr_lead_time_scheduled_activations. The cron
-//     worker (runScheduledLeadTimeActivations) picks it up on the
-//     next 30-min tick after the time arrives. Caller can include a
-//     short reason for audit.
-//
-// In-flight cases keep their stamped lead_time_profile_id (proposal
-// §10 "Effective date") in both modes.
-
 app.patch("/profiles/:id/activate", requirePageAccess("service_cases.settings", "full"), async (c) => {
   const userId = (c as any).get?.("userId") ?? 0;
   const id = parseInt(c.req.param("id"), 10);
@@ -145,7 +99,6 @@ app.patch("/profiles/:id/activate", requirePageAccess("service_cases.settings", 
     .first<{ id: number }>();
   if (!row) return c.json({ error: "not found" }, 404);
 
-  // Scheduled path.
   if (body.scheduled_for) {
     const when = new Date(body.scheduled_for);
     if (isNaN(when.getTime())) {
@@ -173,8 +126,6 @@ app.patch("/profiles/:id/activate", requirePageAccess("service_cases.settings", 
     });
   }
 
-  // Immediate path. Capture the prior active profile so the history
-  // row can show "switched from X" for the audit trail.
   const prev = await c.env.DB.prepare(
     `SELECT id FROM assr_lead_time_profiles WHERE is_active = 1`
   ).first<{ id: number }>();
@@ -193,11 +144,6 @@ app.patch("/profiles/:id/activate", requirePageAccess("service_cases.settings", 
 
   return c.json({ ok: true, scheduled: false });
 });
-
-// ── Pending scheduled activations ───────────────────────────────────
-//
-// Used by the Lead Time portal to render the "Scheduled activations"
-// panel — every row that hasn't fired or been cancelled yet.
 
 app.get("/scheduled", requireAnyAccess(["service_cases.settings"], ["service_cases.read"]), async (c) => {
   const rows = await c.env.DB.prepare(
@@ -240,11 +186,6 @@ app.delete("/scheduled/:id", requirePageAccess("service_cases.settings", "full")
   return c.json({ ok: true });
 });
 
-// ── Activation history ──────────────────────────────────────────────
-//
-// Paginated. Each row is one actual activation event (manual or
-// scheduled-fired), joined to user + profile names for display.
-
 app.get("/activations", requireAnyAccess(["service_cases.settings"], ["service_cases.read"]), async (c) => {
   const page = parseInt(c.req.query("page") || "1", 10);
   const perPage = Math.min(parseInt(c.req.query("per_page") || "50", 10), 200);
@@ -277,19 +218,6 @@ app.get("/activations", requireAnyAccess(["service_cases.settings"], ["service_c
   });
 });
 
-// ── Amend a target ──────────────────────────────────────────────────
-//
-// Required reason ≥10 chars — keeps the audit trail useful and stops
-// the matrix from being silently re-shaped. before_days is captured
-// before the UPDATE so the amendment row can show the diff.
-
-// ── Per-priority stage targets (mig 082) ────────────────────────────
-//
-// Sibling axis to the Lead Time profile. Each priority (low / normal /
-// high / urgent) has its own per-stage target row. The lookup at case
-// transition prefers priority targets over the active profile, so
-// editing here flexes Urgent / Low without flipping the global profile.
-
 app.get("/priority-targets", requireAnyAccess(["service_cases.settings"], ["service_cases.read"]), async (c) => {
   const priorities = await c.env.DB.prepare(
     `SELECT id, slug, name, sort_order
@@ -311,10 +239,6 @@ app.get("/priority-targets", requireAnyAccess(["service_cases.settings"], ["serv
   });
 });
 
-// PATCH /priority-targets — upsert one cell. Unlike profile targets,
-// per-priority cells can be missing (the lookup falls back to the
-// profile), so this handler INSERTs when no row exists and UPDATEs
-// otherwise. Reason ≥ 10 chars enforced for the audit trail.
 app.patch("/priority-targets", requirePageAccess("service_cases.settings", "full"), async (c) => {
   const body = await c.req.json<{
     priority_id?: number;
@@ -381,8 +305,6 @@ app.patch("/targets/:id", requirePageAccess("service_cases.settings", "full"), a
     .first<{ id: number; profile_id: number; stage: string; target_days: number }>();
   if (!existing) return c.json({ error: "not found" }, 404);
 
-  // No-op fast path — same value, still emit an amendment row so the
-  // audit trail captures the intent ("manager reviewed; left as is").
   await c.env.DB.batch([
     c.env.DB.prepare(`UPDATE assr_stage_targets SET target_days = ? WHERE id = ?`).bind(newDays, id),
     c.env.DB.prepare(
@@ -396,11 +318,6 @@ app.patch("/targets/:id", requirePageAccess("service_cases.settings", "full"), a
 
   return c.json({ ok: true, before_days: existing.target_days, after_days: newDays });
 });
-
-// ── Amendment history ───────────────────────────────────────────────
-//
-// Paginated audit log. Defaults to all profiles; pass ?profile_id=N
-// to scope to one.
 
 app.get("/amendments", requireAnyAccess(["service_cases.settings"], ["service_cases.read"]), async (c) => {
   const profileId = c.req.query("profile_id");
@@ -444,18 +361,9 @@ app.get("/amendments", requireAnyAccess(["service_cases.settings"], ["service_ca
   });
 });
 
-// ── Catalogue (referenced by frontend for stage labels) ─────────────
-
 app.get("/stages", requireAnyAccess(["service_cases.settings"], ["service_cases.read"]), (c) => {
   return c.json({ stages: STAGES });
 });
-
-// ── Alert ack + snooze ──────────────────────────────────────────────
-//
-// Mounted under /api/assr/portal/alerts/* — the stage owner can:
-//   POST /alerts/ack       — acknowledge an alert with a note (audit-only)
-//   POST /alerts/snooze    — suppress an alert for up to 24h (max 2 per stage)
-//   POST /alerts/override  — manager wipes all alerts on a case (requires manage)
 
 const ALERT_EVENTS = new Set([
   "stage_entered",
@@ -490,7 +398,6 @@ app.post("/alerts/snooze", requirePermission("service_cases.read"), async (c) =>
   }
   if (!ALERT_EVENTS.has(body.event)) return c.json({ error: "unknown event" }, 400);
 
-  // Cap at 2 snoozes per (case, stage) per proposal §9.3.
   const count = await c.env.DB.prepare(
     `SELECT COUNT(*) AS n FROM assr_alert_acks
       WHERE assr_id = ? AND stage = ? AND snoozed_until IS NOT NULL`
@@ -519,8 +426,6 @@ app.post("/alerts/override", requirePermission("service_cases.manage"), async (c
   const reason = (body.reason || "").trim();
   if (reason.length < 5) return c.json({ error: "Please enter a reason of at least 5 characters." }, 400);
 
-  // Mark every open history row for this case as "all alerts fired" so
-  // the scanner skips it. Audit row captures who + why.
   await c.env.DB.prepare(
     `UPDATE assr_stage_history SET alerts_fired = 15 WHERE assr_id = ? AND exited_at IS NULL`
   )

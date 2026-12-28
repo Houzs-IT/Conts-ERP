@@ -31,8 +31,6 @@ export function renoDbOf(runner: UnsafeRunner | RenoDb): RenoDb {
   };
 }
 
-/** A refusal the route turns into JSON with this status. Throwing it inside a
-    transaction rolls the transaction back. */
 export class RenoError extends Error {
   constructor(
     readonly status: 400 | 403 | 404 | 409 | 422 | 503,
@@ -61,7 +59,6 @@ export function qtyCapRefusalOf(err: unknown): { error: string; message: string 
   }
 }
 
-/** "2026-10-09" -> "2610". */
 export function yymmOf(isoDate: string): string {
   const m = /^(\d{4})-(\d{2})-\d{2}/.exec(isoDate);
   if (!m) throw refuse(400, 'invalid_date', `Not a date: ${isoDate}`);
@@ -74,9 +71,6 @@ export function todayKl(now = new Date()): string {
 
 const IDENT = /^[a-z_][a-z0-9_]*$/;
 
-/** Next `<monthPrefix>-NNN` for a numbered table, inside the caller's
-    transaction: the live max is the floor and scm.next_doc_no_n (the engine's
-    counter, so a deleted top number is never re-issued) hands out the suffix. */
 export async function mintDocNo(db: RenoDb, table: string, col: string, monthPrefix: string, digits = 3): Promise<string> {
   if (!IDENT.test(table) || !IDENT.test(col)) throw new Error(`mintDocNo: unsafe identifier ${table}.${col}`);
   const [floor] = await db.q<{ n: number | null }>(
@@ -96,8 +90,6 @@ export function sqlFor(env: { HYPERDRIVE?: { connectionString: string }; DATABAS
   return url ? retryingSql(() => getSql(url)) : null;
 }
 
-/** Run `fn` in one transaction. Effects registered with `afterCommit` run only
-    once the transaction has committed, and never fail the request. */
 export async function inRenoTx<T>(
   sql: Pick<RetryingSql, 'begin'>,
   fn: (db: RenoDb, tx: Sql, afterCommit: (effect: () => Promise<void>) => void) => Promise<T>,
@@ -110,7 +102,6 @@ export async function inRenoTx<T>(
   return result;
 }
 
-/** One audit row on the engine's entity audit log (best-effort: never blocks the write). */
 export async function auditEntity(
   db: RenoDb,
   p: { companyId: number; entityType: string; entityId: string; docNo?: string | null; action: string; actorName?: string | null; note?: string; changes?: unknown },
@@ -122,7 +113,6 @@ export async function auditEntity(
   );
 }
 
-/** One row on the sales order's own audit log, the one its History tab reads. */
 export async function auditSo(
   db: RenoDb,
   p: { companyId: number; docNo: string; action: string; actorName?: string | null; note?: string; status?: string | null; changes?: unknown },

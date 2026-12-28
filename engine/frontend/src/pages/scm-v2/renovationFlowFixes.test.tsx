@@ -2,8 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-/* The owner run on project 99 "TESTING" (TC-SO-2610-002, 24 Oct 2026): screens fixed for Conts. */
-
 const mutateAsync = vi.hoisted(() => vi.fn(async () => ({})));
 const uploadSlipFull = vi.hoisted(() => vi.fn(async () => ({ r2Key: "slips/pod-1.jpg" })));
 const uploadDocFile = vi.hoisted(() => vi.fn(async () => ({ ok: true, duplicate: false })));

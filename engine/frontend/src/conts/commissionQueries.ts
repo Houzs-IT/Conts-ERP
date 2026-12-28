@@ -1,4 +1,3 @@
-// Conts only: sales commission on renovation contracts (backend scm/routes/renovation-commission.ts, /api/scm/commission).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 
@@ -17,7 +16,6 @@ export type CommissionPortion = {
   month: string; date: string; sen: number; source: "SO" | "VO" | "OTHER"; ref: string;
   monthSalesSen: number; salesBp: number; managerBp: number; salesSen: number; managerSen: number;
   salespersonId: string; salespersonName: string; managerStaffId: string | null; managerName: string | null;
-  /** When the month closed and these rates were fixed; null while the month is still open. */
   lockedAt: string | null;
 };
 export type CommissionRow = {
@@ -61,7 +59,6 @@ export const useSettle = () => useSave((v: { paidOn: string; note: string; items
   send("/commission/payouts/batch", "POST", v));
 export const useVoidPayout = () => useSave((id: string) => send(`/commission/payouts/${id}/void`, "POST"));
 
-/* ── Display helpers (pure) ─────────────────────────────────────────────── */
 export const pctText = (bp: number): string => `${Number((bp / 100).toFixed(2))}%`;
 export const bpFromPct = (text: string): number | null => {
   const t = text.replace("%", "").trim();
@@ -73,7 +70,6 @@ export const senFromRm = (text: string): number | null => {
   if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
   return Math.round(Number(t) * 100);
 };
-/** The salesperson's rate for a month's sales under a scheme (the backend's salesRateBp; display only). */
 export const tierBp = (tiers: readonly CommissionTier[], salesSen: number, capBp: number): number => {
   let bp = 0;
   for (const t of [...tiers].sort((a, b) => a.fromSen - b.fromSen)) if (salesSen >= t.fromSen) bp = t.bp;
@@ -82,7 +78,6 @@ export const tierBp = (tiers: readonly CommissionTier[], salesSen: number, capBp
 export const stageText = (s: CommissionStage): string =>
   s.kind === "instalment" ? `Payment ${s.value} paid` : `${pctText(s.value)} collected`;
 
-/** One line per person: what they earned, were paid and can still claim, over every contract. */
 export type PersonTotal = { staffId: string; staffName: string; orders: number; totalSen: number; earnedSen: number; paidSen: number; claimableSen: number };
 export function personTotals(rows: readonly CommissionRow[]): PersonTotal[] {
   const out = new Map<string, PersonTotal>();
@@ -94,7 +89,6 @@ export function personTotals(rows: readonly CommissionRow[]): PersonTotal[] {
   return [...out.values()].sort((a, b) => b.claimableSen - a.claimableSen || a.staffName.localeCompare(b.staffName));
 }
 
-/** One claim ready to pay: a person's unpaid, released commission on one order. */
 export type Claim = { key: string; row: CommissionRow; share: CommissionShare };
 export function claimsOf(rows: readonly CommissionRow[]): Claim[] {
   const out: Claim[] = [];
@@ -102,7 +96,6 @@ export function claimsOf(rows: readonly CommissionRow[]): Claim[] {
   return out.sort((a, b) => a.share.staffName.localeCompare(b.share.staffName) || (a.row.soDate ?? "").localeCompare(b.row.soDate ?? ""));
 }
 
-/** A salesperson's month: every SO and VO dated in it, the total that picked the tier, and the rate it paid. */
 export type MonthGroup = {
   key: string; staffId: string; staffName: string; month: string; schemeName: string; totalSen: number; salesBp: number; locked: boolean;
   lines: Array<{ row: CommissionRow; portion: CommissionPortion }>;
@@ -121,8 +114,6 @@ export function monthGroups(rows: readonly CommissionRow[]): MonthGroup[] {
   return [...out.values()].sort((a, b) => b.month.localeCompare(a.month) || a.staffName.localeCompare(b.staffName));
 }
 
-/** One person's commission on one part of an order (the SO, a VO, other changes), and how much of it was claimed.
-    Payments are set against the parts in order: the SO first, then each VO by date. */
 export type ClaimPart = { portion: CommissionPortion; rateBp: number; commissionSen: number; earnedSen: number; claimedSen: number; leftSen: number };
 export function claimParts(row: CommissionRow, staffId: string, paidSen: number): ClaimPart[] {
   const parts = [...row.portions]
@@ -143,7 +134,6 @@ export function claimParts(row: CommissionRow, staffId: string, paidSen: number)
   return parts;
 }
 
-/** A person's month: what they sold, the rate it reached, the commission it made them, and the money that moved. */
 export type PersonMonth = {
   month: string; salesSen: number; salesBp: number | null; commissionSen: number;
   lines: Array<{ row: CommissionRow; portion: CommissionPortion; role: "sales" | "manager"; rateBp: number; commissionSen: number }>;

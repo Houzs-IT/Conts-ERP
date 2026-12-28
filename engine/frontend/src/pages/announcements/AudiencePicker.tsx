@@ -4,42 +4,12 @@ import { cn } from "../../lib/utils";
 import type { Department, TeamMember } from "../../types";
 import type { Company, DivisionTarget } from "./announcementModel";
 
-// ────────────────────────────────────────────────────────────────────────────
-// AudiencePicker — the composer's three-column audience (design handoff
-// 2026-09-04, screen 4): Company (single-select) · Dept / Role · People.
-//
-// Owner decisions, 2026-09-05/06:
-//   · DIVISION is the main unit of targeting ("按 Division 选择为主"): a
-//     department such as Operation holds several divisions (users.division,
-//     mig 0021 — the org chart's columns). The Dept column is a tree —
-//     department rows with their divisions underneath — and each division is
-//     a target of its own (`divisions`, stored server-side as
-//     target_divisions, mig 20260906T0639, resolved at read time so someone
-//     who joins the division later is in). Ticking the whole department
-//     implies every division.
-//   · The People column lists the focused department grouped by division;
-//     a group's tick-all IS that division's target; a person reached through
-//     a department / division can be UNTICKED (`excludedUserIds`, stored as
-//     excluded_user_ids — the server leaves them out, whatever else targets
-//     them). A person outside any selected group is an explicit pick.
-//   · A search box filters the people column; names wrap, never truncate.
-//
-// What it produces maps onto the backend's targeting exactly:
-// departments → targetDeptIds, divisions → targetDivisions, people →
-// targetUserIds, unticked → excludedUserIds, company → targetCompanyIds, and
-// "All staff" → no target at all (ALL_USERS).
-// ────────────────────────────────────────────────────────────────────────────
-
 export type AudienceValue = {
-  /** null = every company (the backend stores NULL). */
   companyId: number | null;
-  /** Explicit broadcast. Nothing else is read while it is on. */
   allStaff: boolean;
   deptIds: number[];
-  /** Divisions targeted on their own (a selected department implies its divisions). */
   divisions: DivisionTarget[];
   userIds: number[];
-  /** People unticked under a selected department / division (see header). */
   excludedUserIds: number[];
 };
 
@@ -55,7 +25,6 @@ export const EMPTY_AUDIENCE: AudienceValue = {
 export type AudiencePickerProps = {
   value: AudienceValue;
   onChange: (next: AudienceValue) => void;
-  /** Which department column three lists (deptKey string), null = first. */
   focusDeptId: number | null;
   onFocusDept: (id: number) => void;
   companies: Company[];
@@ -67,7 +36,6 @@ export type AudiencePickerProps = {
   disabled?: boolean;
 };
 
-/** Members of one department (primary or additional membership), active only. */
 export function membersOf(users: TeamMember[], deptId: number | null): TeamMember[] {
   if (deptId == null) return [];
   return users.filter(
@@ -77,7 +45,6 @@ export function membersOf(users: TeamMember[], deptId: number | null): TeamMembe
   );
 }
 
-/** Division label for grouping; "" = the department's own (unnamed) group. */
 function divisionOf(u: TeamMember): string {
   return (u.division ?? "").trim();
 }
@@ -90,7 +57,6 @@ export function hasDivision(list: DivisionTarget[], deptId: number, division: st
   return list.some((d) => d.deptId === deptId && sameDivision(d.division, division));
 }
 
-/** The distinct division names inside a department, A→Z (from its members). */
 export function divisionsOf(users: TeamMember[], deptId: number): string[] {
   const seen = new Map<string, string>();
   for (const u of membersOf(users, deptId)) {
@@ -100,15 +66,12 @@ export function divisionsOf(users: TeamMember[], deptId: number): string[] {
   return [...seen.values()].sort((a, b) => a.localeCompare(b));
 }
 
-/** Members of one division of a department (primary department only — that
- *  is how the server matches a division target). */
 export function membersOfDivision(users: TeamMember[], deptId: number, division: string): TeamMember[] {
   return users.filter(
     (u) => u.status === "active" && u.department_id === deptId && sameDivision(divisionOf(u), division),
   );
 }
 
-/** Everyone a selection reaches through a department or division target. */
 function reachedByGroups(v: AudienceValue, users: TeamMember[]): Set<number> {
   const out = new Set<number>();
   for (const id of v.deptIds) for (const u of membersOf(users, id)) out.add(u.id);
@@ -116,14 +79,12 @@ function reachedByGroups(v: AudienceValue, users: TeamMember[]): Set<number> {
   return out;
 }
 
-/** Excluded ids that still matter: people a selected department / division reaches. */
 export function activeExclusions(v: AudienceValue, users: TeamMember[]): number[] {
   if (v.allStaff || v.excludedUserIds.length === 0) return [];
   const reached = reachedByGroups(v, users);
   return v.excludedUserIds.filter((id) => reached.has(id));
 }
 
-/** Live summary line: "Operation › Driver Team + Sales · 2 unticked · Houzs Century". */
 export function audienceSummary(
   v: AudienceValue,
   companies: Company[],
@@ -141,7 +102,6 @@ export function audienceSummary(
   if (v.allStaff) who = "All staff";
   else {
     const parts: string[] = [];
-    // Divisions of one department read as "Operation › Driver Team + Attendant KL".
     const byDept = new Map<number, string[]>();
     for (const d of v.divisions) {
       if (v.deptIds.includes(d.deptId)) continue;
@@ -169,7 +129,6 @@ export function audienceSummary(
 
 export type DivisionGroup = { division: string; members: TeamMember[] };
 
-/** Members grouped by division, named divisions A→Z, the unnamed rest last. */
 export function groupByDivision(members: TeamMember[]): DivisionGroup[] {
   const map = new Map<string, TeamMember[]>();
   for (const u of members) {
@@ -188,7 +147,6 @@ export function groupByDivision(members: TeamMember[]): DivisionGroup[] {
   }));
 }
 
-/** Case-insensitive match on name / email / position / division. */
 export function personMatches(u: TeamMember, q: string): boolean {
   const needle = q.trim().toLowerCase();
   if (!needle) return true;
@@ -223,7 +181,6 @@ export function AudiencePicker(p: AudiencePickerProps) {
   const focusDept = p.departments.find((d) => d.id === focusId) ?? null;
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<Set<number>>(() => new Set(focusId != null ? [focusId] : []));
-  // The focused department's tree is always open.
   useEffect(() => {
     if (focusId == null) return;
     setOpen((prev) => (prev.has(focusId) ? prev : new Set([...prev, focusId])));
@@ -240,7 +197,6 @@ export function AudiencePicker(p: AudiencePickerProps) {
   const reached = useMemo(() => reachedByGroups(p.value, p.users), [p.value, p.users]);
 
   const set = (patch: Partial<AudienceValue>) => p.onChange({ ...p.value, ...patch });
-  /** Exclusions that no selected group reaches any more are forgotten. */
   const pruneExclusions = (next: AudienceValue): AudienceValue => {
     const r = reachedByGroups(next, p.users);
     return { ...next, excludedUserIds: next.excludedUserIds.filter((id) => r.has(id)) };
@@ -264,8 +220,6 @@ export function AudiencePicker(p: AudiencePickerProps) {
   };
   const isTicked = (id: number) =>
     p.value.userIds.includes(id) || (reached.has(id) && !p.value.excludedUserIds.includes(id));
-  /** One click on a person: reached through a group → toggle the exclusion;
-   *  otherwise → toggle the explicit pick. */
   const setPeople = (ids: number[], on: boolean) => {
     const excluded = new Set(p.value.excludedUserIds);
     const explicit = new Set(p.value.userIds);
@@ -475,14 +429,11 @@ export function AudiencePicker(p: AudiencePickerProps) {
             const groupOn = deptOff || deptOn || divisionOn;
             const allOn = deptOff || tickedCount === ids.length;
             const someOn = !deptOff && tickedCount > 0 && tickedCount < ids.length;
-            // A named division's tick-all IS the division target; the unnamed
-            // rest can only be picked person by person (explicit ids).
             const onGroupClick = () => {
               if (focusId == null) return;
               if (g.division !== "") {
-                if (deptOn) return; // implied by the department
+                if (deptOn) return;
                 if (divisionOn && tickedCount < ids.length) {
-                  // Some were unticked: re-tick them all first.
                   setPeople(ids, true);
                   return;
                 }

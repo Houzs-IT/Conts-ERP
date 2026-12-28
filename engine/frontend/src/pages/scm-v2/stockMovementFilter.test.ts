@@ -1,8 +1,3 @@
-/* The Stock Card movements filter (owner 2026-09-18). The predicate lives apart
- * from the component so the AND-composition of Type / Warehouse / Date range /
- * Source doc is provable without mounting a page. Timestamps use MIDDAY UTC so
- * the local-date derivation lands on the same calendar day in any CI timezone.
- */
 import { describe, expect, it } from 'vitest';
 import {
   EMPTY_MOVEMENT_FILTER,
@@ -54,7 +49,6 @@ describe('filterMovements', () => {
     expect(ids(filterMovements(ROWS, filter({ sourceDoc: 'hc-do' })))).toEqual(['b']);
     expect(ids(filterMovements(ROWS, filter({ sourceDoc: 'HC-' })))).toEqual(['a', 'b']);
     expect(ids(filterMovements(ROWS, filter({ sourceDoc: 'bal' })))).toEqual(['d']);
-    // A source-doc term never matches an ADJUSTMENT with a null doc.
     expect(ids(filterMovements(ROWS, filter({ sourceDoc: 'x' })))).toEqual([]);
   });
 

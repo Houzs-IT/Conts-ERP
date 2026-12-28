@@ -5,9 +5,6 @@ import { cx } from '../lib/design-tokens';
 
 const LINK = 'p-0 bg-transparent border-none cursor-pointer text-meta underline [font-family:inherit] disabled:opacity-60 disabled:cursor-default';
 
-/** A bill's receipt in a list: "Receipt" opens it; an owner-paid bill without one (src/lib/receipts.ts missingReceipt)
- *  reads "No receipt" with "Add receipt", which uploads the file to the unit and attaches it
- *  (PATCH /api/expenses/:id { receiptDocumentId }, allowed on a final month: it changes no figure). */
 export function ReceiptCell({ expenseId, unitId, receiptDocumentId, missing, canAdd, onAdded, className }: {
   expenseId: string; unitId: string; receiptDocumentId: string | null; missing: boolean; canAdd: boolean; onAdded: () => void; className?: string;
 }) {

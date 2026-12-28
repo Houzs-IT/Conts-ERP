@@ -4,21 +4,12 @@ import { notTestCleaner } from './hr';
 import { CLEANING_CARDS, readJobMinutes, type CleaningCardKey } from './jobCards';
 import { minutesBetween, totalJobs, type JobTotals } from './jobEfficiency';
 
-/**
- * Employee Performance for cleaners (HR > Employees > Employee Performance): Hookka's job cards, as The Conts' two
- * cleaning jobs. Each finished Basic clean (turnover) and Deep clean counts once for every in-house cleaner on it, in
- * the range by the day it was finished (as Labor Cost's revenue rows). Production minutes are the count times the
- * card's standard minutes (HR > Employees > Standard Times); efficiency is those minutes against the time from Start
- * to Done on the jobs that have both.
- */
-
 export interface JobCard { kind: CleaningCardKey; label: string; minutes: number; done: number }
 export interface CleanerJobs extends JobTotals { cleanerId: string; name: string; basic: number; deep: number }
 export interface CleanerJobsPayload { from: string; to: string; cards: JobCard[]; people: CleanerJobs[] }
 
 interface CleanerJobRow { id: string; full_name: string; kind: CleaningCardKey | null; started_at: string | null; completed_at: string | null }
 
-/** Every active in-house cleaner (and any switched off who still finished a job in the range), with their jobs. */
 export async function cleanerJobs(env: Env, from: string, to: string): Promise<CleanerJobsPayload> {
   const [rows, minutes] = await Promise.all([all<CleanerJobRow>(env, `
     SELECT c.id, c.full_name, t.kind, t.started_at, t.completed_at

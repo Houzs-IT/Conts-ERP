@@ -1,47 +1,3 @@
-// ----------------------------------------------------------------------------
-// accounting-rp — the Receipts & Payments report (owner 2026-09-06/07:
-// 我希望做一个 receipt & Payment 版式 … 做).
-//
-// AutoCount's shape: each cash/bank account is a COLUMN, a Total column beside
-// them, RECEIPTS above and PAYMENTS below, opening and closing per column.
-// Every row is the OTHER side of the money movement, in the owner's own
-// accounts (这个目前我有分 account, 你可以先不要自己分类 — no invented
-// categories; the big groups come later, dragged onto rows on this page).
-//
-// The one rule that is not "the other side's account": a SUPPLIER PAYMENT.
-// Its journal debits the creditor control, which says nothing about what was
-// bought — so it is read through what the voucher settled (rule A, his):
-//   · a purchase invoice → the PI's own purchase accounts (601-0003 sofa,
-//     601-0001 bedding…), the allocation split in the proportion of the PI's
-//     own debit lines (a single-group PI is simply that group);
-//   · an AP invoice → the bill's own lines' accounts, the same way;
-//   · money the voucher paid beyond what it settled → "Supplier advances".
-// With `party=1` (AutoCount's "display trade debtor/creditor in details") the
-// control-account rows are named by the party instead and are not split.
-//
-// A transfer between two money accounts shows as "Transfer to/from <other>",
-// never as an unexplained receipt. The report reads ONE source, v_gl_entries
-// (posted, on neither side of a reversal pair — acc/reversal-pairs.ts) — the
-// same as the P&L, the balance sheet and the
-// trial balance beside it, so the four can never disagree. Nothing is
-// stored; every request re-derives.
-//
-// Since docs/bugs/0912 the rows ALSO come back arranged on the report's
-// LAYOUT (acc/report-layout.ts) — since 2026-09-18 the Cash Flow tree: one
-// tree, every line with a direction, In/Out top categories with their own
-// subtotal names, running subtotals, the unassigned at the foot — each row
-// keeping its figure per money column, a category summing its rows per
-// column, % of the side's total on every line. A transfer prints where the
-// other money account sits on the tree; the supplier-advance row, which is
-// no account, prints under Unassigned payments. The flat rows stay as they
-// were: the screen's drill-down and the tests read them.
-//
-// BUILDER (2026-09-21, the Dashboard): buildReceiptsPayments is the report
-// over an RpSources that says where the ledger lines and the layout come
-// from — the route hands it the database, the Dashboard its preloaded
-// window — so a Cash Flow card is the report's own figure.
-// ----------------------------------------------------------------------------
-
 import { canReadBooks } from '../lib/houzs-perms';
 import { requireActiveCompanyId } from '../lib/companyScope';
 import { chunkIn, paginateAll } from '../lib/paginate-all';
@@ -77,27 +33,16 @@ export type RpReport = {
   opening: Record<string, number>;
   receipts: RpRow[]; payments: RpRow[];
   layout?: { stored: boolean; tree: LaidNode[]; inSen: number; outSen: number };
-  /** Empty when the company has no money account to report on. */
   totals: RpTotals | Record<string, never>;
   entries: RpEntry[];
-  /** The card money the bank has not received (owner 2026-09-28). */
   card: RpCard;
 };
-/** A swipe books Dr card-machine clearing / Cr the customer, and this report — a
-    bank-and-cash report — cannot count it until the acquirer pays it out (Dr bank /
-    Cr clearing). Two memo figures so a month is never blank (owner 2026-09-28: 9 月
-    刷卡的钱应该还有出现，只是还没 recon): what was swiped in the period — every
-    movement on the clearing accounts except the settlement module's own (fees,
-    payouts, moves between the clearing accounts) — and what those accounts still
-    hold at the period's end. `codes` names the accounts read. */
 export type RpCard = { takingsSen: number; transitSen: number; codes: string[] };
 export type RpQuery = { from: string; to: string; byParty: boolean; wanted: string[] };
 
 const ADVANCE_KEY = 'ADV';
-/* Neither side of a reversal pair is a receipt or a payment (docs/bugs/0923). */
 const live = (l: GlLine) => countsInTheBooks(l);
 const sen = (l: GlLine) => Number(l.debit_sen ?? 0) - Number(l.credit_sen ?? 0);
-/** An entry's lines on the same account, as one line carrying their net. */
 const mergeByAccount = (lines: GlLine[]): GlLine[] => {
   const at = new Map<string, GlLine>();
   for (const l of lines) {
@@ -109,12 +54,9 @@ const mergeByAccount = (lines: GlLine[]): GlLine[] => {
 };
 
 type Fail = { ok: false; reason: string };
-/* The PostgREST client is untyped throughout the acc layer; borrow its type rather than write any. */
 type Sb = Parameters<typeof resolveRoles>[0];
 const failed = (e: unknown): string => String((e as { message?: string }).message ?? e);
 
-/** Every posted line the company has on the MONEY accounts up to `to` (the
-    opening is the ones before `from`), and every line inside [from, to]. */
 async function loadLines(sb: any, companyId: number, moneyCodes: string[], clearingCodes: string[], from: string, to: string): Promise<{ ok: true; money: GlLine[]; period: GlLine[]; clearing: GlLine[] } | Fail> {
   const money = await paginateAll<GlLine>((f, t) =>
     sb.from('v_gl_entries')
@@ -128,7 +70,6 @@ async function loadLines(sb: any, companyId: number, moneyCodes: string[], clear
       .eq('company_id', companyId).gte('entry_date', from).lte('entry_date', to)
       .order('line_id').range(f, t));
   if (period.error) return { ok: false, reason: String((period.error as { message?: string }).message ?? period.error) };
-  /* Every line on the card-machine clearing accounts up to `to` — the memo's whole history. */
   const clearing = clearingCodes.length === 0 ? { data: [] as GlLine[], error: null } : await paginateAll<GlLine>((f, t) =>
     sb.from('v_gl_entries')
       .select('je_no, entry_date, source_type, source_doc_no, account_code, account_name, debit_sen, credit_sen, party_type, party_code, party_name, notes, posted, reversed, reversed_by_je')
@@ -138,7 +79,6 @@ async function loadLines(sb: any, companyId: number, moneyCodes: string[], clear
   return { ok: true, money: (money.data ?? []).filter(live), period: (period.data ?? []).filter(live), clearing: (clearing.data ?? []).filter(live) };
 }
 
-/** The acquirers' own transit accounts (scm.acc_acquirers), active or retired — a retired acquirer's account can still hold money. */
 async function loadAcquirerTransits(sb: Sb, companyId: number): Promise<{ ok: true; codes: string[] } | Fail> {
   const { data, error } = await sb.from('acc_acquirers').select('transit_account_code').eq('company_id', companyId);
   if (error) return { ok: false, reason: failed(error) };
@@ -153,10 +93,6 @@ async function loadAcquirerTransits(sb: Sb, companyId: number): Promise<{ ok: tr
 export type RpSplit = { code: string; name: string; sen: number };
 type Split = RpSplit;
 
-/** The supplier-payment vouchers among `period`'s journals: a PV (or its
-    reversal) with a leg on a selected money account and a leg on a creditor
-    control — the ones read through what they settled. One rule for its two
-    readers: the report per period, the Dashboard once for its whole window. */
 export function supplierVouchersOf(period: GlLine[], colSet: Set<string>, apControls: Set<string>): string[] {
   const byJe = new Map<string, GlLine[]>();
   for (const l of period) byJe.set(l.je_no, [...(byJe.get(l.je_no) ?? []), l]);
@@ -170,22 +106,14 @@ export function supplierVouchersOf(period: GlLine[], colSet: Set<string>, apCont
   return [...new Set(out)];
 }
 
-/** Where the report reads from. Every read the report needs is a source, so
-    the Dashboard can answer all of them from one preloaded window
-    (2026-09-22, the owner's "loading 很慢": the money accounts, the roles
-    and the vouchers' purpose were read again for every period). */
 export type RpSources = {
   lines: (moneyCodes: string[], clearingCodes: string[], from: string, to: string) => Promise<{ ok: true; money: GlLine[]; period: GlLine[]; clearing: GlLine[] } | Fail>;
-  /** The acquirers' transit accounts — with the chart's EDC transit role, the card-machine clearing accounts the memo reads. */
   acquirerTransits: () => Promise<{ ok: true; codes: string[] } | Fail>;
   layout: () => Promise<({ ok: true } & ResolvedLayout) | Fail>;
-  /** The company's active money accounts, by code. */
   moneyAccounts: () => Promise<{ ok: true; accounts: Array<{ code: string; name: string }> } | Fail>;
   roles: () => Promise<RoleCodes>;
-  /** What each named supplier-payment voucher settled (rule A), keyed by pv_number. */
   splits: (pvNumbers: string[], controlCodes: Set<string>) => Promise<{ ok: true; byPv: Map<string, RpSplit[]> } | Fail>;
 };
-/** The database, as the route reads it. */
 export const rpDbSources = (sb: Sb, companyId: number, layoutIds: number[]): RpSources => ({
   lines: (codes, clearing, from, to) => loadLines(sb, companyId, codes, clearing, from, to),
   acquirerTransits: () => loadAcquirerTransits(sb, companyId),
@@ -201,15 +129,11 @@ export const rpDbSources = (sb: Sb, companyId: number, layoutIds: number[]): RpS
   splits: (pvNumbers, controlCodes) => supplierPurposeSplits(sb, companyId, pvNumbers, controlCodes),
 });
 
-/** What each supplier-payment voucher settled, read through the documents it
-    settled — the purpose split (rule A). Keyed by pv_number. A voucher that
-    settled nothing (a pure prepayment) yields [] and reads as an advance. */
 async function supplierPurposeSplits(
   sb: any, companyId: number, pvNumbers: string[], controlCodes: Set<string>,
 ): Promise<{ ok: true; byPv: Map<string, Split[]> } | { ok: false; reason: string }> {
   const byPv = new Map<string, Split[]>();
   if (pvNumbers.length === 0) return { ok: true, byPv };
-  /* Every in-list below is chunked to PostgREST's URL budget and every read paginated — the Dashboard names a whole window's vouchers at once. */
   const pvs = await chunkIn<{ id: string; pv_number: string }>(pvNumbers, (batch, f, t) =>
     sb.from('payment_vouchers').select('id, pv_number').eq('company_id', companyId).in('pv_number', batch).range(f, t));
   if (pvs.error) return { ok: false, reason: pvs.error.message };
@@ -225,8 +149,6 @@ async function supplierPurposeSplits(
   const piIds = [...new Set(rows.flatMap((a) => (a.pi_id ? [String(a.pi_id)] : [])))];
   const apiIds = [...new Set(rows.flatMap((a) => (a.ap_invoice_id ? [String(a.ap_invoice_id)] : [])))];
 
-  /* A PI's purpose = its own journal's debit lines off the control (the
-     periodic shape: one debit per product group). */
   const piSplit = new Map<string, Split[]>();
   if (piIds.length > 0) {
     const pis = await chunkIn<{ id: string; invoice_number: string }>(piIds, (batch, f, t) =>
@@ -251,7 +173,6 @@ async function supplierPurposeSplits(
       }
     }
   }
-  /* An AP invoice's purpose = its own lines. */
   const apiSplit = new Map<string, Split[]>();
   if (apiIds.length > 0) {
     type ApLine = { invoice_id: string; debit_account_code: string; amount_sen: number };
@@ -273,9 +194,6 @@ async function supplierPurposeSplits(
     }
   }
 
-  /* Each allocation, in the proportion of its document's own lines — exact
-     when the document is settled in full (rule A). Sen stay integers; the
-     rounding remainder rides on the largest line. */
   const proportion = (amount: number, parts: Split[]): Split[] => {
     const total = parts.reduce((s, p) => s + p.sen, 0);
     if (total <= 0 || parts.length === 0) return [];
@@ -302,7 +220,6 @@ async function supplierPurposeSplits(
   return { ok: true, byPv };
 }
 
-/** The Receipts & Payments report for [from, to] — the route's figures, and the Dashboard's. */
 export async function buildReceiptsPayments(companyId: number, q: RpQuery, src: RpSources): Promise<{ ok: true; report: RpReport } | Fail> {
   const { from, to, byParty, wanted } = q;
   const money = await src.moneyAccounts();
@@ -327,7 +244,6 @@ export async function buildReceiptsPayments(companyId: number, q: RpQuery, src: 
   for (const col of columns) opening[col.code] = 0;
   for (const l of loaded.money) if (l.entry_date < from && colSet.has(l.account_code)) opening[l.account_code] = (opening[l.account_code] ?? 0) + sen(l);
 
-  /* Group the period by journal; keep the ones with a selected money leg. */
   const byJe = new Map<string, GlLine[]>();
   for (const l of loaded.period) byJe.set(l.je_no, [...(byJe.get(l.je_no) ?? []), l]);
   const supplierPvs = supplierVouchersOf(loaded.period, colSet, apControls);
@@ -358,12 +274,10 @@ export async function buildReceiptsPayments(companyId: number, q: RpQuery, src: 
     const base = String(first.source_type ?? '').replace(/_REVERSAL$/, '');
 
     for (const leg of moneyLegs) {
-      const legSen = sen(leg);              // > 0 money in, < 0 money out
+      const legSen = sen(leg);
       if (legSen === 0) continue;
       const side: 'R' | 'P' = legSen > 0 ? 'R' : 'P';
       const magnitude = Math.abs(legSen);
-      /* The other money legs of this journal (a transfer): each is the other
-         side of THIS leg in proportion; the non-money lines share the rest. */
       const otherMoney = moneyLegs.filter((l) => l !== leg && Math.sign(sen(l)) !== Math.sign(legSen));
       const otherMoneyAbs = otherMoney.reduce((s, l) => s + Math.abs(sen(l)), 0);
       const unselectedMoney = others.filter((l) => moneySet.has(l.account_code));
@@ -378,7 +292,6 @@ export async function buildReceiptsPayments(companyId: number, q: RpQuery, src: 
         add(side, `XFER:${om.account_code}`, om.account_code, label.trim(), leg.account_code, amt, meta);
       }
 
-      /* A supplier payment read through what it settled (rule A). */
       const isSupplierPayment = base === 'PV' && counterparts.some((l) => apControls.has(l.account_code)) && !byParty;
       if (isSupplierPayment) {
         const split = splits.byPv.get(String(first.source_doc_no ?? '')) ?? [];
@@ -403,9 +316,6 @@ export async function buildReceiptsPayments(companyId: number, q: RpQuery, src: 
       for (const l of counterparts) {
         const amt = shareOf(Math.abs(sen(l)));
         const onControl = controlCodes.has(l.account_code);
-        /* The party keys on its CODE where the line carries one (owner 2026-09-08:
-           one customer, one code — two customers can share a name), the name
-           still being what the row reads. */
         const key = byParty && onControl ? `${l.account_code}:${l.party_code ?? l.party_name ?? '—'}` : l.account_code;
         const name = byParty && onControl ? `${l.party_name ?? '(no party)'} · ${l.account_name ?? l.account_code}` : String(l.account_name ?? l.account_code);
         add(side, key, l.account_code, name, leg.account_code, amt, { ...meta, party: l.party_name ?? null });
@@ -436,10 +346,6 @@ export async function buildReceiptsPayments(companyId: number, q: RpQuery, src: 
   }
   entries.sort((a, b) => a.entryDate.localeCompare(b.entryDate) || a.jeNo.localeCompare(b.jeNo));
 
-  /* The card money the bank has not received (RpCard): the period's swipes are the
-     clearing accounts' movements that are not the settlement module's own — a
-     SETTLE fee, a SETTLEBANK payout, a SETTLEMOVE between the clearing accounts
-     — less their reversals; the transit is the accounts' balance at `to`. */
   const settlementOwn = (l: GlLine): boolean => String(l.source_type ?? '').replace(/_REVERSAL$/, '').startsWith('SETTLE');
   const card: RpCard = {
     takingsSen: loaded.clearing.filter((l) => l.entry_date >= from && !settlementOwn(l)).reduce((s, l) => s + sen(l), 0),
@@ -455,7 +361,6 @@ export async function buildReceiptsPayments(companyId: number, q: RpQuery, src: 
   return { ok: true, report: { from, to, byParty, columns, opening, receipts: receiptRows, payments: paymentRows, layout, totals, entries, card } };
 }
 
-/* ── GET /accounting/reports/receipts-payments?from&to&accounts=a,b&party=1 ── */
 export const receiptsPaymentsReport = async (c: any): Promise<Response> => {
   if (!requirePerm(c)) return c.json(NO_PERM, 403);
   const co = requireActiveCompanyId(c);
@@ -473,10 +378,6 @@ export const receiptsPaymentsReport = async (c: any): Promise<Response> => {
   return c.json(r.report);
 };
 
-/** One side's rows as lines for the tree: a coded row sits where its code
-    sits (a control account by party, or a transfer, as several rows under
-    one code); a row with no account (supplier advances) is keyed by its own
-    key, which no tree places, so it prints under Unassigned. */
 export function cashFlowLines(rows: RpRow[]): LaidLine[] {
   return rows.map((r) => ({
     code: r.code ?? r.key, key: r.key, name: r.name,

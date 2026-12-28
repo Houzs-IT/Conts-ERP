@@ -7,12 +7,6 @@ import { queueFullSync } from '../../_lib/channexQueue';
 
 const MAX_UNITS = 500;
 
-/** POST /api/pricing/batch { unitIds, ops: [{ channel, level?, action, value? }], holidayEve?, dryRun? }
- *  Changes the price levels and channel rules of many units at once (Pricing > Batch edit); pricingEdit.ts says what
- *  each action does. dryRun stores nothing and answers, per unit, every channel's price per level before and after and
- *  the lines that change, so the screen shows old -> new before anyone saves. A save stores every unit in one
- *  transaction (or none, when any unit cannot take the change), writes one History entry, and queues each changed
- *  unit's prices for Channex once; the queue never fails the save. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -58,8 +52,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     before: { units: changed.map(r => ({ unitId: r.unitId, prices: r.changes!.prices.map(p => ({ channel: p.channel, level: p.level, price: p.from })) })) },
     after: { ops, holidayEve: holidayEve ?? null, units: changed.map(r => ({ unitId: r.unitId, prices: r.changes!.prices.map(p => ({ channel: p.channel, level: p.level, price: p.to })), rules: r.changes!.rules, eve: r.changes!.eve })) },
   });
-  // Every night without a custom price may have moved, so the changed units' whole price range is queued again,
-  // in one go. Queue trouble is audited and never fails the save.
   let queued = 0;
   try { queued = (await queueFullSync(env, changed.map(r => r.unitId), { pricesOnly: true })).units; }
   // vocab-ok: stored History actor name, the same one every Channex writer records

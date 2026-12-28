@@ -1,7 +1,3 @@
-/* The colour of a Sofa Accessory line reaches the supplier's purchase order, for
-   every SKU in the category (owner 2026-09-14). The colour is `variants.fabricCode`
-   since the category exists; the Special Order text rides along as `SPECIAL:`
-   (#3526). Both are group-driven, so this pins the nine SKUs he named. */
 import { describe, expect, test } from 'vitest';
 import { poConvertLineRow } from './po-convert-line';
 
@@ -17,7 +13,6 @@ describe('SO -> PO carries a Sofa Accessory colour', () => {
     expect(row.item_group).toBe('fabric_accessory');
     expect(row.so_item_id).toBe('so-line-1');
     expect(row.variants).toEqual(variants);
-    /* The note only repeats the colour, so it prints once (docs/bugs/0934). */
     expect(row.description2).toBe('NICCA-07');
   });
 

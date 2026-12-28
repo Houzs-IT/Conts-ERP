@@ -1,6 +1,3 @@
-// The Permissions chart inside the supply chain engine: a sign-on carries the role's level per area and
-// the engine enforces it page by page. Runs against a local engine (wrangler dev on :8790 in
-// engine/backend) with its CONTS_SSO_SECRET from engine/backend/.dev.vars. Reads only, plus refused writes.
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
@@ -25,7 +22,6 @@ const as = token => async (method, path, body) => {
 let fails = 0;
 const check = (name, ok, extra = '') => { if (!ok) fails++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ' :: ' + extra}`); };
 
-// Operations staff on the standard levels: day-to-day supply chain, no invoices or accounting.
 let s = await signIn('operations_staff', levels('edit', { scInvoices: 'none', projects: 'view' }));
 check('operations staff sign in', s.status === 200 && !!s.token, `${s.status} ${s.error}`);
 let call = as(s.token);
@@ -40,7 +36,6 @@ check('standard: purchase invoices are closed (403)', r.status === 403, `${r.sta
 r = await call('GET', '/api/scm/accounting/accounts');
 check('standard: accounting is closed (403)', r.status === 403, `${r.status} ${r.text}`);
 
-// View only on Warehouse: reading works, a change is refused.
 s = await signIn('operations_staff', levels('edit', { scInvoices: 'none', scWarehouse: 'view' }));
 call = as(s.token);
 r = await call('GET', '/api/scm/inventory/warehouses');
@@ -50,7 +45,6 @@ check('view on Warehouse: adding one is refused (403)', r.status === 403, `${r.s
 r = await call('POST', '/api/scm/mfg-sales-orders', {});
 check('...while Sales order at Edit still reaches the form checks (not 403)', r.status !== 403, `${r.status} ${r.text}`);
 
-// No access to Procurement at all.
 s = await signIn('operations_staff', levels('edit', { scInvoices: 'none', scProcurement: 'none' }));
 call = as(s.token);
 r = await call('GET', '/api/scm/mfg-purchase-orders');
@@ -58,7 +52,6 @@ check('no access to Procurement: purchase orders are closed (403)', r.status ===
 r = await call('GET', '/api/scm/mfg-sales-orders?limit=1');
 check('...and Sales order is unaffected', r.status === 200, `${r.status} ${r.text}`);
 
-// Nothing at all, a field role, a forged or malformed sign-on.
 s = await signIn('operations_staff', levels('none'));
 check('no access anywhere: sign-on refused (403)', s.status === 403, `${s.status} ${s.error}`);
 s = await signIn('housekeeper', levels('full'));
@@ -68,7 +61,6 @@ check('sign-on missing areas refused (401)', s.status === 401, `${s.status} ${s.
 s = await signIn('operations_staff', levels('owner'));
 check('sign-on with an unknown level refused (401)', s.status === 401, `${s.status} ${s.error}`);
 
-// Full everywhere keeps the full-access role, as before the chart.
 s = await signIn('management', levels('full'));
 call = as(s.token);
 r = await call('GET', '/api/scm/purchase-invoices');
@@ -76,6 +68,5 @@ check('full everywhere: purchase invoices open', r.status === 200, `${r.status} 
 r = await call('GET', '/api/scm/accounting/accounts');
 check('full everywhere: accounting open', r.status === 200, `${r.status} ${r.text}`);
 
-// Leave the test role on the standard levels.
 await signIn('operations_staff', levels('edit', { scInvoices: 'none', projects: 'view' }));
 console.log(fails ? `\n${fails} FAILED` : '\nall ok'); process.exit(fails ? 1 : 0);

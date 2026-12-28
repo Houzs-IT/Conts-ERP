@@ -1,8 +1,3 @@
-// The project a renovation sales order belongs to (owner decisions 11 Oct 2026):
-// an SO may come before its project. Without one, pick an existing project or
-// open a new one from this SO (name, customer, building and unit come from the
-// contract). Linking brings the SO's works lines into the project's site tasks.
-
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';

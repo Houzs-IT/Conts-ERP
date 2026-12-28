@@ -1,24 +1,9 @@
-/* The Sales Order and Delivery Order lists' ONE export — every document the
-   list's CURRENT tab, search, filters and sort match, across all pages, each with
-   its lines (owner 2026-09-15).
-
-   The server (backend routes/sales-order-exports.ts, delivery-order-exports.ts)
-   reads through the list's own filter, company and sales scope and attaches the
-   lines with the same function the list page uses. It answers in WINDOWS of at
-   most 500 documents (`next` = the offset to ask for next), because one request
-   for a whole list went over the Worker's subrequest cap; this module asks until
-   there is no next window. DataTable `exportLines` then applies the grid's
-   funnels and sort and writes one row per line. A listing larger than one export
-   holds is REFUSED — a short file that looks complete is exactly the defect this
-   replaces. */
-
 import { authedFetch } from './authed-fetch';
 import { ExportTruncatedError } from './po-list-export';
 import { soListSearchParams } from './sales-order-queries';
 import { doListSearchParams } from './delivery-order-queries';
 import type { SoListFilter } from '../../shared/so-list-filter-model';
 
-/** The most documents one export file holds — the ceiling the other list exports use. */
 export const EXPORT_MAX_DOCUMENTS = 20_000;
 
 type WindowBody<K extends string, T> = { [key in K]?: T[] } & { total: number; lineCount: number; next: number | null };
@@ -31,8 +16,6 @@ async function readWindows<K extends string, T>(path: string, usp: URLSearchPara
     const q = new URLSearchParams(usp);
     q.set('offset', String(offset));
     const body: WindowBody<K, T> = await authedFetch<WindowBody<K, T>>(`${path}?${q.toString()}`);
-    /* A document added while the export runs shifts the later windows by one;
-       the repeat it causes is dropped here. */
     for (const row of body[key] ?? []) {
       const id = idOf(row);
       if (seen.has(id)) continue;

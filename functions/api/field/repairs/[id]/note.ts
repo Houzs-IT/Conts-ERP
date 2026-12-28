@@ -2,8 +2,6 @@ import { type Env, one, json, fail, audit } from '../../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../../_lib/auth';
 import { isAssignee } from '../../../../_lib/maintenance';
 
-/** POST /api/field/repairs/:id/note { note } — a line from the technician on the job ("part ordered, back Thursday").
- *  Kept in the job's History (audit_log), which is where the office reads it: there is no notes column. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

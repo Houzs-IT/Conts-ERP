@@ -1,6 +1,3 @@
-// node --test src/lib/meetings.test.mjs. Meetings page helpers (src/lib/meetings.ts: lanes, usual hours, colours and how
-// a 409 from the IT Hub becomes the conflict dialog; the same rules as Houzs ERP and Hookka ERP) and the staff list
-// Conts sends the hub (functions/_lib/meetingsHub.ts directoryPeople, companyOf, mayManageRooms).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';

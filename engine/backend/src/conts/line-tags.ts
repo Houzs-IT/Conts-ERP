@@ -1,15 +1,9 @@
-// Conts only (not part of Houzs's code): the project or unit a ledger line belongs to, on Money received and manual
-// journal lines as on voucher lines (chew 2 Nov 2026; plan 2026-11-02-renovation-close-out.md Task 1). A deposit paid
-// on a voucher and returned on a receipt then nets to nothing on its project or unit, and the close-out check reads
-// that. A unit only on a Rental line; a project on any line; both optional.
-
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the routes beside it */
 type Db = any;
 
 export type LineTags = { projectId: number | null; unitId: string | null };
 export type TagRefusal = { error: 'bad_line' | 'unit_not_rental' | 'unit_unknown' | 'project_unknown'; message: string };
 
-/** The tags a line sends, checked on their own (the department rule); unknown ones are found by unknownTags. */
 export function readLineTags(raw: { projectId?: unknown; unitId?: unknown }, department: string, lineNo: number): LineTags | TagRefusal {
   const p = raw.projectId;
   let projectId: number | null = null;
@@ -24,7 +18,6 @@ export function readLineTags(raw: { projectId?: unknown; unitId?: unknown }, dep
   return { projectId, unitId };
 }
 
-/** The first tag on the lines that is not a project of the company or a Property OS unit, as a refusal; null when all are known. */
 export async function unknownTags(sb: Db, companyId: number, lines: LineTags[]): Promise<TagRefusal | { error: 'load_failed'; message: string } | null> {
   const projects = [...new Set(lines.map((l) => l.projectId).filter((p): p is number => p != null))];
   const units = [...new Set(lines.map((l) => l.unitId).filter((u): u is string => !!u))];

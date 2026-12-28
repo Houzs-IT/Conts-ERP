@@ -1,8 +1,3 @@
-/* A renovation project's brand (chew, 10 Nov 2026): Dream Crafter or The Conts, chosen when the project opens, or
-   taken from the sales order a project is opened from. The brand brings its finance type, the control the customer
-   is opened under: Dream Crafter → RENOVATION (301 / 480), The Conts → INHOUSE_RENOVATION (302 / 481), as
-   public.project_brands.finance_kind says. Both stay changeable on the project until there is a contract. */
-
 import type { Db } from "./load";
 
 export type RenoFinanceKind = "RENOVATION" | "INHOUSE_RENOVATION";
@@ -35,8 +30,6 @@ export async function projectBrandFrom(
   return { ok: true, brand: row ? toBrand(row) : null };
 }
 
-/** The brand a sales order is under: its contract's brand id, else its branding (the brand's name). None when it has
-    neither, or names a brand this company does not keep. */
 export async function brandOfSo(
   db: Db,
   so: { brandId: number | null; branding: string | null },
@@ -57,8 +50,6 @@ export async function brandOfSo(
 const BLANK = (column: string): string => `nullif(trim(${column}), '') IS NULL`;
 const FILLED = (column: string): string => `nullif(trim(${column}), '') IS NOT NULL`;
 
-/** A sales order linked to a project shares one brand with it (owner, 13 Nov 2026): whichever side has none takes the
-    other's. A brand already set on either side is never overwritten. */
 export async function shareBrandWithProject(db: Db, docNo: string, projectId: number): Promise<void> {
   await db.prepare(
     `UPDATE scm.mfg_sales_orders s SET branding = p.brand, updated_at = now()

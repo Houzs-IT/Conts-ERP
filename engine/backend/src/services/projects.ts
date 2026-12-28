@@ -9,8 +9,6 @@ import { checklistRowDone } from "./checklistProgress";
 import { brandVisibleCond, type BrandSide } from "./projectBrandScope";
 import { DEFAULT_PER_PAGE, MAX_PER_PAGE } from "../lib/page-params";
 
-/** LIKE patterns for a word typed as a name's initials: SCCC reads Setia City
- *  Convention Centre. Letters only, 3 to 6 of them. */
 export function initialsLikes(word: string): string[] {
   if (!/^[a-z]{3,6}$/i.test(word)) return [];
   const body = [...word].join("% ");
@@ -18,12 +16,7 @@ export function initialsLikes(word: string): string[] {
 }
 export { deriveProjectCode, deriveProjectName };
 
-/** Disambiguate against existing codes by appending -2, -3, … */
 export async function uniqueProjectCode(env: Env, base: string): Promise<string> {
-  // Avoid LIKE here — D1's pattern-complexity guard has been observed
-  // to reject even short LIKE patterns ("LIKE or GLOB pattern too
-  // complex"), and a plain prefix comparison via substr() is both
-  // immune to that and indexable.
   const prefix = `${base}-`;
   const rows = await env.DB.prepare(
     `SELECT code FROM projects
@@ -38,8 +31,6 @@ export async function uniqueProjectCode(env: Env, base: string): Promise<string>
   while (used.has(`${base}-${n}`)) n++;
   return `${base}-${n}`;
 }
-
-// ── Activity log ──────────────────────────────────────────────
 
 export async function logProjectActivity(
   env: Env,
@@ -58,9 +49,6 @@ export async function logProjectActivity(
     .run();
 }
 
-/** "Name (#id)" for an activity-trail endpoint, or null for unassigned.
- *  Deliberately NOT `?? ""` — an unassigned PIC and a user we failed to read
- *  are different facts, and the trail must not render the second as the first. */
 async function describeUser(env: Env, userId: number | null): Promise<string | null> {
   if (userId == null) return null;
   const row = await env.DB.prepare(`SELECT name, email FROM users WHERE id = ?`)
@@ -79,12 +67,6 @@ export async function getUserPhasesOnProject(
   env: Env,
   projectId: number,
   userId: number,
-  /** Owner 2026-07-21: the per-lorry crew editor stores people as
-   *  {"name":"X","phone":…} JSON (setup_crew / dismantle_crew) with NO user
-   *  ids, so id-only matching missed everyone crewed that way. Names come
-   *  from the users master (fleet/staff picker), so a lowercase '"<name>"'
-   *  containment match is an exact-name match — same rule listProjects'
-   *  assigned_user_name arm uses. */
   userName?: string | null
 ): Promise<Array<"setup" | "dismantle">> {
   if (!userId) return [];
@@ -129,8 +111,6 @@ export async function getUserPhasesOnProject(
   return phases;
 }
 
-// ── Create ────────────────────────────────────────────────────
-
 export interface CreateProjectInput {
   name: string;
   event_type_id?: number | null;
@@ -143,10 +123,6 @@ export interface CreateProjectInput {
   notion_url?: string | null;
   pic_id?: number | null;
   created_by: number;
-  /** Multi-company (mig-pg 0093) — the ACTIVE company from the request
-   *  (activeCompanyId(c)). Column + bind are appended ONLY when resolved so
-   *  the pre-migration window / D1 test mirror inserts unchanged; the PG
-   *  DEFAULT (base company) covers unstamped inserts. */
   company_id?: number;
 }
 
@@ -158,10 +134,6 @@ export async function createProject(env: Env, input: CreateProjectInput) {
   const anchor = input.start_date ? new Date(input.start_date) : now;
   const year = anchor.getFullYear();
   const month = anchor.getMonth() + 1;
-  // Resolve event-type slug from the id so the derive helpers can
-  // force the organizer slot to "SOLO" for solo events (matches the
-  // frontend's auto-fill). Missing or unknown ids fall through as
-  // null — derive helpers treat that as a non-solo event.
   let eventTypeSlug: string | null = null;
   if (input.event_type_id != null) {
     const et = await env.DB.prepare(
@@ -171,18 +143,9 @@ export async function createProject(env: Env, input: CreateProjectInput) {
       .first<{ slug: string | null }>();
     eventTypeSlug = et?.slug ?? null;
   }
-  /* Mig 0175 (owner 2026-07-22) — canonicalize the state at the door so
-     Projects stops writing UPPERCASE 'PENANG'/'KL' while SCM writes 'Pulau
-     Pinang'/'Kuala Lumpur'. Foreign state names (China provinces) pass
-     through unchanged. */
   input.state = canonicalizeMyState(input.state ?? null);
-  // Fold showroom-venue aliases (e.g. "PJ Showroom") to the canonical "2990s PJ"
-  // at the write front door so every surface that later reads this row agrees.
   input.venue = canonicalizeVenue(input.venue ?? null);
 
-  // Derive code from identity fields. Throws if state/venue/brand are
-  // missing; route layer converts to a 400. Organizer null OR
-  // event_type=solo → "SOLO".
   const baseCode = deriveProjectCode({
     year,
     month,
@@ -194,12 +157,7 @@ export async function createProject(env: Env, input: CreateProjectInput) {
   });
   const code = await uniqueProjectCode(env, baseCode);
 
-  // Default the PIC to the creator so a sales rep who creates their
-  // own project immediately sees it under the scoped filter. Admins
-  // creating on someone else's behalf can override via input.pic_id.
   const picId = input.pic_id ?? input.created_by ?? null;
-  // Auto-derive name when caller doesn't supply one. Keeps the "+ New
-  // Project" form simple — boss just picks state/brand/organizer/venue.
   const name =
     input.name?.trim() ||
     deriveProjectName({
@@ -240,14 +198,12 @@ export async function createProject(env: Env, input: CreateProjectInput) {
     .run();
   const projectId = r.meta.last_row_id as number;
 
-  // Seed finance row (so 1:1 always exists; UI edits update in place)
   await env.DB.prepare(
     `INSERT INTO project_finance (project_id) VALUES (?)`
   )
     .bind(projectId)
     .run();
 
-  // If event type has a default template, clone its items now.
   if (input.event_type_id) {
     await instantiateChecklistFromEventType(env, projectId, input.event_type_id, input.start_date ?? null);
   }
@@ -257,14 +213,6 @@ export async function createProject(env: Env, input: CreateProjectInput) {
   return { id: projectId, code };
 }
 
-// Clone checklist template items into project_checklist, resolving
-// due_offset_days against the project's start_date if present.
-//
-// Mig 050: template sections are cloned to per-project sections first,
-// then template_items.section_id is mapped to the new project section
-// id when inserting tasks. Template items with `requires_review = 1`
-// translate to `required_perm = 'projects.approve'` on the cloned task,
-// reusing the existing review pipeline (mig 024).
 export async function instantiateChecklistFromEventType(
   env: Env,
   projectId: number,
@@ -279,8 +227,6 @@ export async function instantiateChecklistFromEventType(
   const templateId = et?.default_template_id;
   if (!templateId) return;
 
-  // 1. Clone sections, keeping a map from template section id → new
-  //    project section id so we can translate item.section_id below.
   const tplSections = await env.DB.prepare(
     `SELECT id, name, sort_order, display_mode
        FROM project_checklist_template_sections
@@ -291,12 +237,6 @@ export async function instantiateChecklistFromEventType(
     .all<{ id: number; name: string; sort_order: number; display_mode: string | null }>();
 
   const sectionIdMap = new Map<number, number>();
-  // Owner default (2026-06-24): items in the OPERATION section start as N/A so
-  // they don't read as pending. N/A items are off the progress math everywhere
-  // (done / (total − na)), so OPERATION renders 0/0 until a coordinator marks an
-  // item applicable. Collect the template section ids named OPERATION so the
-  // item loop below can seed the right status per section. Only runs at NEW
-  // project creation — existing projects' rows are never touched.
   const operationSectionIds = new Set<number>();
   for (const s of tplSections.results ?? []) {
     if ((s.name ?? "").trim().toUpperCase() === "OPERATION") {
@@ -345,9 +285,6 @@ export async function instantiateChecklistFromEventType(
     const requiredPerm =
       item.required_perm ??
       (item.requires_review ? "projects.approve" : null);
-    // Seed status: pill rows (payment/deposit) and OPERATION-section items
-    // clone in as 'na' (off the progress math, never shown as pending);
-    // everything else starts 'pending'.
     const isOperation =
       item.section_id != null && operationSectionIds.has(item.section_id);
     const seedStatus = item.pill_kind || isOperation ? "na" : "pending";
@@ -384,8 +321,6 @@ function resolveDueDate(startDate: string | null, offsetDays: number | null): st
   return d.toISOString().slice(0, 10);
 }
 
-// ── Patch ─────────────────────────────────────────────────────
-
 const PATCH_FIELDS = [
   "name", "stage", "status",
   "start_date", "end_date",
@@ -394,36 +329,17 @@ const PATCH_FIELDS = [
   "booth_no", "size_sqm",
   "notion_url", "notes",
   "pic_id",
-  // Logistics schedule (Notion parity)
   "setup_start_at", "setup_end_at",
   "dismantle_start_at", "dismantle_end_at",
   "setup_driver_user_id", "setup_lorry_id",
   "dismantle_driver_user_id", "dismantle_lorry_id",
-  // Phase helper crew (mig 083) — mirrors trips.helper_1_id / helper_2_id /
-  // helper_outsourced per phase so the trip-link auto-copy can fill the
-  // trip's empty crew slots from the project's planned crew.
   "setup_helper_1_id", "setup_helper_2_id", "setup_helper_outsourced",
   "dismantle_helper_1_id", "dismantle_helper_2_id", "dismantle_helper_outsourced",
-  // Phase crew editor (mig 0015) — JSON: drivers/helpers (name+phone),
-  // lorries, outsourced (name/phone/plate).
-  // service_crew (owner 2026-07-22): the mid-fair Service / Exchange trip —
-  // same JSON shape as setup/dismantle plus a `remark` ("what service/exchange").
   "setup_crew", "dismantle_crew", "service_crew",
-  // Schedule Reference remark (mig 0218, owner 2026-07-23): free-text
-  // setup/dismantle times for solo events that have no handbook screenshot.
   "schedule_remark",
-  // Banner
   "banner_message", "banner_tone",
 ] as const;
 
-// Canonical list of Malaysian states used by the picker.  Kept as a
-// JS constant rather than a DB enum so we can add a state without a
-// migration. Free-text writes still land (backward-compatible with
-// legacy rows), but the UI surfaces this list for new entries.
-// 13 negeri + 3 federal territories (Wilayah Persekutuan) — ALL CAPS
-// to match the canonical form used across the data. Cities (IPOH,
-// SEREMBAN, KUANTAN, etc.) get rolled up to their state at write
-// time and during data backfills.
 export const MALAYSIA_STATES = [
   "JOHOR", "KEDAH", "KELANTAN", "KL", "LABUAN", "MELAKA", "NEGERI SEMBILAN",
   "PAHANG", "PENANG", "PERAK", "PERLIS", "PUTRAJAYA", "SABAH", "SARAWAK",
@@ -440,8 +356,6 @@ export async function patchProject(
   body: Record<string, any>,
   userId: number
 ): Promise<{ ok: boolean; shifted_tasks: number; delta_days: number }> {
-  /* Conts renovation (migration 0117): a renovation project's start / end dates are filled by the app (created
-     date, the day it reached Closed) and are not editable, so a PATCH naming them leaves them as they are. */
   if ("start_date" in body || "end_date" in body) {
     const kind = await env.DB.prepare(`SELECT to_jsonb(p)->>'project_kind' AS kind FROM projects p WHERE id = ?`)
       .bind(id).first<{ kind: string | null }>();
@@ -451,17 +365,8 @@ export async function patchProject(
       delete body.end_date;
     }
   }
-  // Capture current stage + start_date in one read so we can both log the
-  // stage transition and shift checklist due_dates by the start_date delta
-  // without a second SELECT.
   const wantStageOrDate =
     "stage" in body || "start_date" in body || "end_date" in body;
-  // pic_id joins the same pre-read because a PIC (re)assignment must land in
-  // the activity trail with its from → to, exactly like a stage change and
-  // like the sales_attendee_add / _remove entries its sibling endpoints
-  // already write. It had no entry at all: the PIC dropdown saves through this
-  // PATCH, so "who handed this project to whom, and when" was the one
-  // assignment the project's own history could not answer.
   const wantPic = "pic_id" in body;
   let prevStage: string | null = null;
   let prevStart: string | null = null;
@@ -484,7 +389,6 @@ export async function patchProject(
     prevPic = row?.pic_id ?? null;
   }
 
-  // end_date >= start_date when both are set after the patch.
   const nextStart =
     "start_date" in body ? (body.start_date as string | null) : prevStart;
   const nextEnd =
@@ -493,20 +397,13 @@ export async function patchProject(
     throw new Error("end_date must be on or after start_date");
   }
 
-  /* Mig 0175 — canonicalize MY state on the way in. Any PATCH that sends
-     'PENANG'/'KL'/'W.P. Kuala Lumpur' is rewritten to the canonical form
-     ('Pulau Pinang'/'Kuala Lumpur') the SCM surfaces use, so cross-module
-     bucketing stops splitting the same physical state. */
   if ("state" in body) {
     body.state = canonicalizeMyState(body.state as string | null);
   }
-  // Fold showroom-venue aliases to canonical on edit too (front door, same as create).
   if ("venue" in body) {
     body.venue = canonicalizeVenue(body.venue as string | null);
   }
 
-  // Organizer edits follow through to the display name (owner 2026-08-17) —
-  // swap rules in project-naming.ts. An explicit name in the same patch wins.
   if ("organizer" in body && !("name" in body)) {
     const cur = await env.DB.prepare(`SELECT name, organizer FROM projects WHERE id = ?`)
       .bind(id).first<{ name: string | null; organizer: string | null }>();
@@ -536,10 +433,6 @@ export async function patchProject(
     await logProjectActivity(env, id, "stage_change", prevStage, body.stage, null, userId);
   }
 
-  // PIC (re)assignment — logged only on an ACTUAL change so a redundant
-  // same-value save doesn't pad the trail. Names are resolved for both ends so
-  // the entry stays readable after a user is renamed or deactivated; the id is
-  // kept alongside because a name is not an identity.
   const nextPic = wantPic ? ((body.pic_id as number | null) ?? null) : prevPic;
   if (wantPic && nextPic !== prevPic) {
     await logProjectActivity(
@@ -553,12 +446,6 @@ export async function patchProject(
     );
   }
 
-  // Re-derive checklist due_dates from the new start_date and each
-  // task's due_offset_days (the offset configured in Project
-  // Maintenance, persisted onto the row at template-instantiation
-  // time and on every manual due_date edit). Stock-transfer mirror
-  // tasks (notes LIKE 'auto:%') are skipped — their due_date follows
-  // the transferred_at field, not the project schedule.
   let shifted = 0;
   let deltaDays = 0;
   if (
@@ -587,17 +474,10 @@ async function redateChecklistFromOffsets(
   projectId: number,
   nextStart: string
 ): Promise<{ shifted: number; deltaDays: number }> {
-  // Normalise to YYYY-MM-DD so the SQLite `date(...)` builtin gets a
-  // clean anchor regardless of any stray time/zone bits a legacy row
-  // might carry.
   const nextDay = String(nextStart).slice(0, 10);
   if (isNaN(new Date(nextDay + "T00:00:00Z").getTime())) {
     return { shifted: 0, deltaDays: 0 };
   }
-  // For each task with a known offset, due_date = nextDay + offset.
-  // Skip auto-mirror rows (notes='auto:stock_transfer=<id>' etc.) and
-  // already-completed work — completed tasks keep their original due
-  // date for audit. Manual tasks without an offset are left alone.
   const r = await env.DB.prepare(
     `UPDATE project_checklist
         SET due_date = to_char((?::date + due_offset_days), 'YYYY-MM-DD'),
@@ -613,12 +493,8 @@ async function redateChecklistFromOffsets(
   console.log(
     `[redateChecklistFromOffsets] project=${projectId} anchor=${nextDay} shifted=${shifted}`
   );
-  // deltaDays kept on the return for the toast — leave at 0 since
-  // we re-derive absolute dates rather than applying a single delta.
   return { shifted, deltaDays: 0 };
 }
-
-// ── Detail ────────────────────────────────────────────────────
 
 export async function getProjectDetail(env: Env, id: number, companyId?: number) {
   // Multi-company: a detail fetch can only resolve within the active company —
@@ -685,9 +561,6 @@ export async function getProjectDetail(env: Env, id: number, companyId?: number)
     .bind(id)
     .all();
 
-  // Sections (mig 050) — ordered by sort_order. Tasks reference these
-  // by section_id; tasks with section_id IS NULL render as
-  // "Uncategorised" on the frontend.
   const sections = await env.DB.prepare(
     `SELECT id, name, sort_order, display_mode, created_at
        FROM project_checklist_sections
@@ -697,8 +570,6 @@ export async function getProjectDetail(env: Env, id: number, companyId?: number)
     .bind(id)
     .all();
 
-  // Per-task attachments (mig 050) — replaces the project-level
-  // Attachments panel. Attached to tasks by item_id.
   const checklistItemIdsRaw = (checklist.results ?? []).map((r: any) => r.id);
   let taskAttachments: any[] = [];
   if (checklistItemIdsRaw.length) {
@@ -715,9 +586,6 @@ export async function getProjectDetail(env: Env, id: number, companyId?: number)
     taskAttachments = a.results ?? [];
   }
 
-  // Per-attachment ACTION TIMELINE (owner 2026-07-29): append-only Ongoing /
-  // Done log the purchaser + BD stamp on defect-list uploads. Fetched for the
-  // whole project in one query; the UI groups by attachment_id.
   let attachmentActions: any[] = [];
   if (taskAttachments.length) {
     const attIds = taskAttachments.map((a: any) => a.id);
@@ -734,9 +602,6 @@ export async function getProjectDetail(env: Env, id: number, companyId?: number)
     attachmentActions = acts.results ?? [];
   }
 
-  // Project-level attachments — kept for legacy data. The UI panel was
-  // removed in mig 050; this stays in the response so any old client
-  // doesn't 500 on a missing field.
   const attachments = await env.DB.prepare(
     `SELECT a.*, u.name as uploader_name
        FROM project_attachments a
@@ -768,8 +633,6 @@ export async function getProjectDetail(env: Env, id: number, companyId?: number)
     .bind(id)
     .all();
 
-  // Linked trips (project_id FK on trips). trips uses trip_no + trip_date
-  // + notes — normalize to {code, scheduled_date, description} for the UI.
   const trips = await env.DB.prepare(
     `SELECT id,
             trip_no  as code,
@@ -784,7 +647,6 @@ export async function getProjectDetail(env: Env, id: number, companyId?: number)
   )
     .bind(id)
     .all();
-  // Progress: % of non-NA items done or approved. Trip & finance excluded.
   const counts = {
     total: (checklist.results ?? []).length,
     done: (checklist.results ?? []).filter((r: any) => checklistRowDone(r)).length,
@@ -793,7 +655,6 @@ export async function getProjectDetail(env: Env, id: number, companyId?: number)
   const denom = counts.total - counts.na;
   const progress_pct = denom > 0 ? Math.round((counts.done / denom) * 100) : 0;
 
-  // Duration (days) — inclusive of both start and end date.
   let duration_days: number | null = null;
   if (project.start_date && project.end_date) {
     const s = new Date(project.start_date);
@@ -803,7 +664,6 @@ export async function getProjectDetail(env: Env, id: number, companyId?: number)
     }
   }
 
-  // Defects — group by phase in the UI. Service returns both phases flat.
   const defects = await env.DB.prepare(
     `SELECT d.*, u.name as reported_by_name, a.assr_no as linked_assr_no
        FROM project_defects d
@@ -825,7 +685,6 @@ export async function getProjectDetail(env: Env, id: number, companyId?: number)
     .bind(id)
     .all();
 
-  // Checklist comments — attached to the item rows client-side via item_id.
   const checklistItemIds = (checklist.results ?? []).map((r: any) => r.id);
   let comments: any[] = [];
   if (checklistItemIds.length) {
@@ -842,8 +701,6 @@ export async function getProjectDetail(env: Env, id: number, companyId?: number)
     comments = c.results ?? [];
   }
 
-  // Finance ledger lines — the new canonical source. Frontend shows
-  // these directly; project_finance is only the cached rollup.
   const ledger = await listLedgerLines(env, id);
 
   // Sales entries surface as virtual income rows in the ledger so the
@@ -874,10 +731,6 @@ export async function getProjectDetail(env: Env, id: number, companyId?: number)
       notes: string | null;
       created_by_name: string | null;
     }>();
-  // Quick-log rows (rep entered amount + ref_no only at the project)
-  // carry the sentinel "(quick log)" in customer_name. Render them
-  // with a friendlier "Quick log · {ref}" label in the project finance
-  // ledger so the boss isn't squinting at a parenthesised placeholder.
   const QUICK_LOG_SENTINEL = "(quick log)";
   const synthIncome = (salesEntryLines.results ?? []).map((s) => ({
     id: -s.id,
@@ -909,7 +762,6 @@ export async function getProjectDetail(env: Env, id: number, companyId?: number)
     return (b.id ?? 0) - (a.id ?? 0);
   });
 
-  // Stock transfers — OUT + RETURN records, confirmation-tracked.
   const stockTransfers = await env.DB.prepare(
     `SELECT t.*, u.name as created_by_name, uc.name as confirmed_by_name
        FROM project_stock_transfers t
@@ -921,10 +773,6 @@ export async function getProjectDetail(env: Env, id: number, companyId?: number)
     .bind(id)
     .all();
 
-  // Stage progress (mig 050) — one entry per section with done /
-  // total / na counts. The UI replaces the percentage bar with this.
-  // Sections that don't have any tasks yet are still returned (count
-  // 0) so admins see them as empty stages.
   const sectionList = (sections.results ?? []) as Array<{
     id: number;
     name: string;
@@ -947,7 +795,6 @@ export async function getProjectDetail(env: Env, id: number, companyId?: number)
       complete: complete ? 1 : 0,
     };
   });
-  // Uncategorised bucket — tasks without a section_id.
   const uncatItems = (checklist.results ?? []).filter(
     (r: any) => r.section_id == null
   );
@@ -967,9 +814,6 @@ export async function getProjectDetail(env: Env, id: number, companyId?: number)
     });
   }
 
-  // Sales attendees (mig 087) — reps physically attending the project.
-  // Reading from the sales_reps master so we can show code + name + the
-  // user-name fallback when the rep has a workspace login.
   const salesAttendees = await env.DB.prepare(
     `SELECT a.sales_rep_id, a.created_at,
             r.code      as rep_code,
@@ -1134,8 +978,6 @@ export function stripSetupDismantle<
     (it: any) =>
       it.section_id != null &&
       sdSectionIds.has(it.section_id) &&
-      // startsWith: the shared "SALES PIC & DRIVER" rows (Defect List pair,
-      // owner 2026-07-29) are sales deliverables too — keep them on the wire.
       !String(it.role_label ?? "").trim().toUpperCase().startsWith("SALES PIC")
   );
   const removedItemIds = new Set(removedItems.map((it: any) => it.id));
@@ -1150,7 +992,6 @@ export function stripSetupDismantle<
 
   const base = detail.project ? { ...detail, project } : detail;
   if (removedSectionIds.size === 0 && removedItemIds.size === 0) {
-    // No document rows to strip — return only the crew-NULLed copy.
     return base;
   }
 
@@ -1163,7 +1004,6 @@ export function stripSetupDismantle<
   const checklist_attachments = (detail.checklist_attachments ?? []).filter(
     (a: any) => !removedItemIds.has(a.item_id)
   );
-  // Drop action-timeline rows whose attachment was stripped with its item.
   const removedAttIds = new Set(
     (detail.checklist_attachments ?? [])
       .filter((a: any) => removedItemIds.has(a.item_id))
@@ -1206,60 +1046,22 @@ export function stripSetupDismantle<
   };
 }
 
-// ── List ──────────────────────────────────────────────────────
-
 export interface ListProjectsFilters {
-  /** exhibition | renovation (renovation flow, mig 0075). Absent = every kind. */
   kind?: "exhibition" | "renovation";
   stage?: string;
-  /** Date-derived event phase for the field/sales slim filter bar (owner
-   *  2026-07-21). The `stage` enum is unmaintained (never reaches
-   *  'dismantle'), so Setup/Dismantle filter on the event dates instead:
-   *  "setup" = event not finished yet (build-up ahead / running);
-   *  "dismantle" = event has ended but isn't closed (teardown pending).
-   *  Cancelled events are excluded from both. */
   phase?: "setup" | "dismantle";
   brand?: string;
   event_type_id?: number;
   search?: string;
-  /** Year(s) on start_date. `number` for legacy single-value callers, or a
-   *  comma-separated string for the multi-select picker (owner 2026-08-07). */
   year?: number | string;
-  /** Month(s) 1-12 on start_date. Single number or comma-separated list. */
   month?: number | string;
-  /** Date range (owner 2026-08-11, ISO YYYY-MM-DD) — keep events overlapping
-   *  [from, to]. Replaces the year/month dropdowns in the UI. Either may be blank. */
   from?: string;
   to?: string;
   state?: string;
-  /** Active tasklist section name (mig 050). When set, the list only
-   *  returns projects whose lowest-sort_order section with open tasks
-   *  matches. Special values: "__done" = all sections complete; "__none"
-   *  = project has no sections defined. */
   section?: string;
-  /** Checklist TASK titles that must still be OUTSTANDING — COMMA-SEPARATED,
-   *  multi-select since 2026-08-07 (owner: "make it can click multiple choice.
-   *  and once export will export what already tick only"). Returns projects
-   *  where AT LEAST ONE of these tasks has status not in (done, na) — the
-   *  useful reading of "show me events still missing any of these". When set,
-   *  each row also carries `task_pending_map` ('title=status' pairs joined by
-   *  '|') for every ticked title, so the Excel export can render one column per
-   *  ticked task. Exact title match (the picker feeds canonical template
-   *  titles, none of which contain a comma or '='). */
   task_pending?: string;
-  /** Project status filter (mig 088 palette): "confirmed" | "pending" |
-   *  "cancelled". Pushed server-side so the list stays paginated even while
-   *  a status pill is active (was previously filtered client-side over a
-   *  fetch-all page). Additive / backward-compatible — unset ⇒ all statuses. */
   status?: string;
-  /** When true, drop projects whose every section is complete (the
-   *  same predicate `section === "__done"` matches positively). Used
-   *  by the list page's "Hide completed" toggle. Independent of
-   *  `section` — if the section filter is `__done`, this is ignored
-   *  so the user can explicitly view the completed bucket. */
   exclude_done?: boolean;
-  /** Renovation Project List (services/renovation/listScope.ts): keep only / drop these project ids, and let these
-   *  ids pass the from / to range (a renovation project has no start / end date). Unset = no effect. */
   only_ids?: number[];
   except_ids?: number[];
   range_extra_ids?: number[];
@@ -1268,63 +1070,22 @@ export interface ListProjectsFilters {
   include_archived?: boolean;
   sort_by?: string;
   sort_dir?: "asc" | "desc";
-  /** "My pending tasks" filter (role-based). When set, only return
-   *  projects that have at least one PENDING checklist item with this
-   *  role_label (e.g. "BD", "PURCHASER", "DRIVER", "SALES PIC",
-   *  "LOGISTIC"). */
   pending_label?: string;
-  /** Same as pending_label but matches the checklist item TITLE instead
-   *  of the role chip — used for roles tied to a specific document
-   *  (e.g. Management → "Agreement / Quotation"). */
   pending_title?: string;
-  /** Logistic "pending" = the Setup & Dismantle section hasn't been
-   *  arranged yet (no setup time scheduled). LOGISTIC isn't a checklist
-   *  item, so it gets its own predicate. */
   pending_logistic?: boolean;
-  /** Approver "pending" = the project has a due checklist item whose
-   *  required_perm is one of these (e.g. Stock Approver → stock_transfer.approve).
-   *  Used for directors/admins who only chase what they must approve. */
   pending_approve?: string[];
-  /** Sales Director staging (owner 2026-07-21, tightened 2026-07-23). Their
-   *  pending = whichever of these apply, OR-combined: stock-out awaiting
-   *  approval (the purchaser submitted it), agreement/quotation still pending
-   *  (agreement approvers only), the project's Sales Attending not yet
-   *  assigned, and the Sales PIC not yet assigned. The staffing lanes
-   *  (attending + pic) only fire once the CONTRACT section is cleared. */
   pending_director?: { stock?: boolean; stock_titles?: string[]; agreement?: boolean; sales_attending?: boolean; sales_pic?: boolean };
-  /** Brands this approver is responsible for (owner 2026-08-10: Kris approves
-   *  AKEMI + ERGOTEX stock-outs, Peter takes ZANOTTI). When non-empty the
-   *  director APPROVAL lanes only surface events of these brands, so each
-   *  director's My Pending shows just their own queue. Empty/absent = every
-   *  brand, which keeps the existing unrestricted approvers unchanged. */
   approver_brands?: string[];
-  /** The caller's company: projects of the other company's brand are left out (migration 0364). */
   brand_side?: BrandSide | null;
-  /** Sales-attending "pending" = the project has no sales attendees assigned
-   *  yet (Sales PIC + directors). Standalone predicate (not a checklist item). */
   pending_sales_attending?: boolean;
-  /** Agreement/Quotation on its own timeline (Super Admin / weisiang). */
   pending_agreement?: boolean;
-  /** Defect clean-or-replace review (Storekeeper Supervisor / Shukor, owner
-   *  2026-08-07): projects with >=1 live defect-list attachment whose LATEST
-   *  timeline entry is neither 'done' nor 'replace' — i.e. a fresh upload the
-   *  reviewer has not triaged yet. Not a checklist item; own predicate. */
   pending_defect_review?: boolean;
-  /** Two-warehouse defect-review split (owner 2026-08-11). The canonical states
-   *  that route to Nancy (Ops Exec); Shukor takes everything else. With
-   *  `pending_defect_review_exclude` the arm keeps projects whose state is NOT
-   *  in this list (Shukor); without it, only those in the list (Nancy). */
   pending_defect_review_states?: string[];
   pending_defect_review_exclude?: boolean;
   /** Multi-company (mig-pg 0093): the ACTIVE company (activeCompanyId(c)).
    *  When set the list is isolated to that company; undefined (company
    *  context unresolved — pre-migration / D1 test mirror) = no predicate. */
   company_id?: number;
-  /** "Assigned to me" (drivers/helpers, owner 2026-07-16): only projects
-   *  where this user is on the setup/dismantle crew — matched via the FK
-   *  driver/helper columns OR the crew-editor JSON (setup_crew /
-   *  dismantle_crew store {name} entries; crew names come from the users
-   *  master, so an exact quoted-name match is reliable). Pass BOTH fields. */
   assigned_user_id?: number;
   assigned_user_name?: string;
   /** Owner 2026-07-21: attach each row's OPEN role-badged tasks (due-gated,
@@ -1333,19 +1094,10 @@ export interface ListProjectsFilters {
    *  (label 'DRIVER'), and in My Pending mode for every role-label lane
    *  (owner 2026-07-22); whitelist-validated before interpolation. */
   pending_titles_label?: string;
-  /** Logistic pending is derived from the project row (stock-out state +
-   *  setup/dismantle time+crew), not a checklist item — when set,
-   *  my_pending_titles carries the matching arrangement step instead. */
   pending_titles_logistic?: boolean;
-  /** Defect-review pending is derived from the attachment timeline, not a
-   *  checklist item — when set, my_pending_titles carries a "Review Defect
-   *  Items" chip (every row in this lane is here because of a fresh defect). */
   pending_titles_defect_review?: boolean;
 }
 
-// Allow-listed sort columns for the project list. The default (when
-// sort_by is unset) keeps the "nulls last, newest start_date first"
-// behaviour the dashboard relies on.
 const PROJECT_SORT_MAP: Record<string, string> = {
   code: "p.code",
   name: "p.name",
@@ -1366,11 +1118,6 @@ const PROJECT_SORT_MAP: Record<string, string> = {
   created_by_name: "cb.name",
 };
 
-/** Split a filter value that may be a COMMA-SEPARATED multi-select list (owner
- *  2026-08-07). Accepts the number|string the filters already carry, trims,
- *  drops blanks, and de-dupes — so `IN (…)` never gets an empty or repeated
- *  placeholder. A single value yields a one-element list, which keeps every
- *  pre-existing single-select caller behaving identically. */
 function csvList(v: string | number | null | undefined): string[] {
   if (v == null) return [];
   return [...new Set(String(v).split(",").map((s) => s.trim()).filter(Boolean))];
@@ -1381,12 +1128,10 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
   const binds: any[] = [];
   if (!f.include_archived) where.push("p.archived_at IS NULL");
   if (f.brand_side) where.push(brandVisibleCond(f.brand_side));
-  // Multi-company: PER-COMPANY isolation on the active company.
   if (f.company_id != null) {
     where.push("p.company_id = ?");
     binds.push(f.company_id);
   }
-  // Read through to_jsonb so a database without mig 0075 lists every row as an exhibition.
   if (f.kind) {
     where.push("coalesce(to_jsonb(p)->>'project_kind', 'exhibition') = ?");
     binds.push(f.kind);
@@ -1401,26 +1146,17 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
       binds.push(...stages);
     }
   }
-  // Date-derived Setup / Dismantle (owner 2026-07-21) — replaces the stale
-  // `stage` enum for the field/sales slim bar. Same date idiom the pending
-  // lanes use (substr(...,1,10) vs a YYYY-MM-DD MYT string).
   if (f.phase === "setup") {
-    // Event not finished yet → build-up is ahead or it's currently running.
     where.push(
       "substr(COALESCE(p.end_date, p.start_date), 1, 10) >= ? AND COALESCE(p.status,'') <> 'cancelled'"
     );
     binds.push(todayMyt());
   } else if (f.phase === "dismantle") {
-    // Event has ended but isn't closed (not marked completed) → teardown pending.
     where.push(
       "substr(COALESCE(p.end_date, p.start_date), 1, 10) < ? AND COALESCE(p.stage,'') <> 'completed' AND COALESCE(p.status,'') <> 'cancelled'"
     );
     binds.push(todayMyt());
   }
-  // brand / status / year / month accept COMMA-SEPARATED lists since
-  // 2026-08-07 (owner: "add multiple choice for all dropdown also"). A single
-  // value still behaves exactly as before — csvList() yields one element and
-  // the IN (?) collapses to equality.
   const brandList = csvList(f.brand);
   if (brandList.length) {
     where.push(`p.brand IN (${brandList.map(() => "?").join(",")})`);
@@ -1435,8 +1171,6 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
     where.push("p.event_type_id = ?");
     binds.push(f.event_type_id);
   }
-  // Year / month are numeric lists. Non-numeric or out-of-range entries are
-  // dropped rather than bound, so a hand-edited URL can't inject nonsense.
   const yearList = csvList(f.year).filter((y) => /^\d{4}$/.test(y));
   if (yearList.length) {
     where.push(`strftime('%Y', p.start_date) IN (${yearList.map(() => "?").join(",")})`);
@@ -1450,8 +1184,6 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
     where.push(`strftime('%m', p.start_date) IN (${monthList.map(() => "?").join(",")})`);
     binds.push(...monthList);
   }
-  // Date range (owner 2026-08-11) — keep events that OVERLAP [from, to]. Either
-  // bound may be blank; hand-edited URLs that aren't ISO YYYY-MM-DD are ignored.
   const rangeFrom = typeof f.from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(f.from) ? f.from : "";
   const rangeTo = typeof f.to === "string" && /^\d{4}-\d{2}-\d{2}$/.test(f.to) ? f.to : "";
   const idSet = `(SELECT (jsonb_array_elements_text(?::text::jsonb))::bigint)`;
@@ -1480,10 +1212,6 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
     where.push("p.state = ?");
     binds.push(f.state);
   }
-  // "Assigned to me" (drivers/helpers): the FK driver/helper columns OR the
-  // crew-editor JSON. The JSON stores people as {"name":"X","phone":…} (some
-  // legacy imports as {"name" : "X"}), and names come from the users master,
-  // so a lowercase '"<name>"' containment match is an exact-name match.
   if (f.assigned_user_id != null) {
     const arms = [
       "p.setup_driver_user_id = ?",
@@ -1503,50 +1231,20 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
     }
     where.push(`(${arms.join(" OR ")})`);
   }
-  // "My pending tasks" — project has >=1 pending checklist item that
-  // belongs to the caller's role (matched by chip label or, for
-  // document-specific roles, by item title).
-  // Time-gate shared by every "my pending" lane (owner 2026-07-13): a task
-  // only surfaces once its scheduled date has arrived, so far-future events
-  // stay hidden. Falls back to the project start when a task has no due date.
-  //
-  // "Has arrived" means arrived in MALAYSIA. due_date / start_date are MY
-  // calendar dates, but SQL date('now') is the UTC one (d1-compat rewrites it
-  // to an explicitly UTC to_char(timezone('UTC', now()), …)) — so before 08:00
-  // MYT the gate compared against yesterday and a task due TODAY stayed hidden
-  // until 08:00. DUE_GATE is the LAST clause of every lane below, so its
-  // placeholder is always that lane's final bind: push `dueToday` after the
-  // lane's own binds.
   const dueToday = todayMyt();
   const DUE_GATE = `substr(COALESCE(pc.due_date, p.start_date), 1, 10) <= ?`;
   // Interpolated (like APPROVER_BRAND_GATE) so the fixed bind order of the
   // lanes below is untouched; a compile-time date literal, never user input.
   const MY_PENDING_EPOCH = "2026-08-01";
-  // A caller's "My Pending" can have SEVERAL sources; a project qualifies if
-  // ANY match, so the lanes below OR together (each caller sets only a few).
   const pendingOr: string[] = [];
   const pendingBinds: any[] = [];
-  // Staffing lanes only start once the CONTRACT section is cleared (owner
-  // 2026-07-23: "pending contract should not appear" — while contract docs are
-  // open the project is BD's pending, and far-future imports would otherwise
-  // flood the directors with 100+ rows). No CONTRACT section at all counts as
-  // cleared, so template variants without one still surface.
   const CONTRACT_CLEAR = `NOT EXISTS (SELECT 1 FROM project_checklist cc
         JOIN project_checklist_sections cs ON cs.id = cc.section_id
         WHERE cc.project_id = p.id AND cs.name = 'CONTRACT'
           AND cc.status NOT IN ('done', 'na'))`;
-  // Sales Attending is a "pending" reminder only for events that HAVEN'T ended
-  // yet (upcoming or currently running), are past CONTRACT, and have no reps
-  // assigned — otherwise it floods with the whole historical backlog.
-  // Timeline-gated per "pending follows the timeline". Binds one `?`
-  // (dueToday) each time it's used.
   const SALES_ATTENDING_EMPTY = `(substr(COALESCE(p.end_date, p.start_date), 1, 10) >= ?
         AND ${CONTRACT_CLEAR}
         AND NOT EXISTS (SELECT 1 FROM project_sales_attendees sa WHERE sa.project_id = p.id))`;
-  // Sales PIC not assigned yet (directors' duty, owner 2026-07-23). "Not
-  // assigned" = pic_id NULL, a dangling id (deleted user), or the HOUZS
-  // CENTURY house login (id 1) that imports stamp as a placeholder. Same
-  // not-ended + past-CONTRACT gates as Sales Attending; one `?` (dueToday).
   const SALES_PIC_EMPTY = `(substr(COALESCE(p.end_date, p.start_date), 1, 10) >= ?
         AND ${CONTRACT_CLEAR}
         AND NOT EXISTS (SELECT 1 FROM users pu WHERE pu.id = p.pic_id AND pu.id <> 1))`;
@@ -1561,36 +1259,12 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
   const APPROVER_BRAND_GATE = approverBrands.length
     ? ` AND p.brand IN (${approverBrands.join(",")})`
     : "";
-  // (The stock-awaiting-approval lane is built inline in the pending_director
-  //  arm below — title-driven since 2026-08-21 so Stock In routes too.)
-  // The Agreement / Quotation is the APPROVER's pending only once it has been
-  // SUBMITTED for review (owner 2026-07-23, weisiang report): before BD uploads
-  // it, it sits on BD's own lane, not the approver's. Mirror STOCK_OUT above —
-  // gate on review_status, NOT a bare status='pending' (which showed every
-  // not-yet-uploaded agreement on the Super Admin's My Pending).
   const AGREEMENT_PENDING = `EXISTS (SELECT 1 FROM project_checklist pc
                 WHERE pc.project_id = p.id AND pc.title = 'Agreement / Quotation'
                   AND pc.status = 'pending'
                   AND pc.review_status IN ('pending_review', 'amended') AND ${DUE_GATE})`;
-  // A submitted doc is the APPROVER's pending, not the submitter's (owner
-  // 2026-07-21, Sim/Purchaser report): while it awaits review
-  // ('pending_review', or 'amended' after a rejection round) the role/title
-  // lanes stop counting it — the director lanes above chase it instead. A
-  // rejection ('rejected') hands it back to the submitter's lane. Approval
-  // sets status='done', which already drops it everywhere. No binds.
   const NOT_IN_REVIEW = `COALESCE(pc.review_status, '') NOT IN ('pending_review', 'amended')`;
   if (f.pending_label === "PURCHASER") {
-    // Purchaser staging:
-    //   - Stock Out Transfer Record unlocks once the Display Floor Plan is done
-    //     (owner 2026-07-21).
-    //   - Exchange List + Stock In Transfer Record now surface on their OWN due
-    //     date for EVERY event (owner 2026-08-11) — no longer gated on a defect
-    //     first existing. So at the end of each event the purchaser (Sim/Farra)
-    //     sees both; they click N/A when none is needed, or upload/complete the
-    //     task. Until one of those, the item stays 'pending' and keeps showing
-    //     here. (Uploading a reviewable doc auto-submits it, so NOT_IN_REVIEW
-    //     then drops it to the approver — it leaves the purchaser lane either way.)
-    //   - Every other PURCHASER task surfaces on its own due date.
     pendingOr.push(
       `EXISTS (SELECT 1 FROM project_checklist pc
                 WHERE pc.project_id = p.id
@@ -1605,13 +1279,6 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
                                      AND (fp.status = 'done' OR fp.review_status = 'approved'))))`
     );
     pendingBinds.push(dueToday);
-    // Defect ACTIONING (owner 2026-07-29; two-stage 2026-08-07): a defect-list
-    // file reaches the PURCHASER only once the Storekeeper Supervisor (Shukor)
-    // has ESCALATED it — its LATEST timeline entry is 'replace'. He resolves
-    // clean-able ones himself with 'done' (they never reach here); the purchaser
-    // then closes a replace with 'done'. Timeline-gated to events that ended
-    // within the last 30 days so the historical backlog does not flood the lane.
-    // One bind (defectSince).
     const defectSince = (() => {
       const d = new Date(`${dueToday}T00:00:00Z`);
       d.setUTCDate(d.getUTCDate() - 30);
@@ -1631,9 +1298,6 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
     );
     pendingBinds.push(defectSince);
   } else if (f.pending_label) {
-    // LIKE contains-match so a combined badge (the "SALES PIC & DRIVER"
-    // Defect List pair, owner 2026-07-29) lands in BOTH the sales lane and
-    // the driver lane. Single labels behave exactly as before.
     pendingOr.push(
       `EXISTS (SELECT 1 FROM project_checklist pc
                 WHERE pc.project_id = p.id AND pc.status = 'pending'
@@ -1642,19 +1306,11 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
     pendingBinds.push(`%${f.pending_label}%`, dueToday);
   }
   if (f.pending_defect_review) {
-    // Defect clean-or-replace REVIEW (owner 2026-08-07): the Storekeeper
-    // Supervisor's lane (Shukor). A live defect-list attachment whose LATEST
-    // timeline entry is neither 'done' (he cleaned it) nor 'replace' (he
-    // escalated it to the purchaser) is a fresh upload awaiting his triage.
-    // Same 30-day window as the purchaser arm so the pre-feature backlog stays
-    // out. One bind (reviewSince).
     const reviewSince = (() => {
       const d = new Date(`${dueToday}T00:00:00Z`);
       d.setUTCDate(d.getUTCDate() - 30);
       return d.toISOString().slice(0, 10);
     })();
-    // Region routing (owner 2026-08-11): Nancy sees only the region states,
-    // Shukor everything else — including projects with a NULL/blank state.
     const stateBinds = f.pending_defect_review_states ?? [];
     const statePh = stateBinds.map(() => "?").join(",");
     const stateClause = stateBinds.length
@@ -1685,11 +1341,6 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
     pendingBinds.push(f.pending_title, dueToday);
   }
   if (f.pending_approve && f.pending_approve.length) {
-    // Approver lane: projects with a DUE item whose required_perm is one the
-    // caller holds AND which has actually been SUBMITTED for review (owner
-    // 2026-07-23, weisiang report). Gate on review_status, not a bare
-    // status='pending' — an item nobody has uploaded yet is the submitter's
-    // pending, not the approver's; it only reaches the approver on submit.
     const ph = f.pending_approve.map(() => "?").join(",");
     pendingOr.push(
       `EXISTS (SELECT 1 FROM project_checklist pc
@@ -1701,11 +1352,6 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
     pendingBinds.push(...f.pending_approve, dueToday);
   }
   if (f.pending_logistic) {
-    // Logistic work is staged:
-    //   - SETUP is due once "Stock Out Transfer Record" is completed
-    //     (done/approved) but the setup time+crew aren't filled yet.
-    //   - DISMANTLE is due once setup is arranged but the dismantle
-    //     time+crew aren't filled yet.
     pendingOr.push(`(
       (
         EXISTS (SELECT 1 FROM project_checklist pc
@@ -1723,14 +1369,8 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
       )
     )`);
   }
-  // Sales Director staging (owner 2026-07-21): approve the stock-out record once
-  // the purchaser submitted it, and assign the Sales Attending reps.
   if (f.pending_director) {
     if (f.pending_director.stock) {
-      // Which stock documents this director approves (owner 2026-08-21: a
-      // submitted Stock IN reached no approver lane — only Stock Out was
-      // watched). The caller passes titles per the keys the user explicitly
-      // holds; default keeps the historical Stock-Out-only behaviour.
       const stockTitles = f.pending_director.stock_titles?.length
         ? f.pending_director.stock_titles
         : ["Stock Out Transfer Record"];
@@ -1747,34 +1387,14 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
     if (f.pending_director.sales_attending) { pendingOr.push(SALES_ATTENDING_EMPTY); pendingBinds.push(dueToday); }
     if (f.pending_director.sales_pic) { pendingOr.push(SALES_PIC_EMPTY); pendingBinds.push(dueToday); }
   }
-  // Sales Attending not yet assigned (Sales PIC).
   if (f.pending_sales_attending) { pendingOr.push(SALES_ATTENDING_EMPTY); pendingBinds.push(dueToday); }
-  // Agreement / Quotation on its own timeline (Super Admin / weisiang).
   if (f.pending_agreement) { pendingOr.push(AGREEMENT_PENDING); pendingBinds.push(dueToday); }
   if (pendingOr.length) {
-    // Only CONFIRMED events generate anyone's pending work (owner 2026-08-17:
-    // "why event on status cancelled and pending appear in my pending task??
-    // ... make sure these 2 status event not appear on my pending task").
-    // Measured at the time of the report: 22 lane items sat on cancelled
-    // events and 24 on unconfirmed ('pending'-status) ones. Applied to the
-    // whole OR-block so every lane — role, title, approver, logistic,
-    // director, defect — inherits it; NULL/legacy status still shows.
     where.push(`COALESCE(p.status, 'confirmed') NOT IN ('cancelled', 'pending')`);
-    // Legacy events never surface (owner 2026-08-24: "event yg lama semua
-    // jangan bagi keluar dekat my pending task ... just start bulan ni and
-    // onward saja / apply to all user"). Events that ENDED before Aug 2026
-    // carry years of deliberately-incomplete checklists (641 overdue items at
-    // the time of the report, oldest from Feb 2025), so every lane skips them.
-    // A FIXED epoch, not a rolling month: rolling would silently drop a
-    // just-ended event's post-event tasks (Filled Floorplan T+3d, Event
-    // Complete T+7d) at every month turn. end_date over start_date so an
-    // event still running into August stays visible.
     where.push(`substr(COALESCE(p.end_date, p.start_date), 1, 10) >= '${MY_PENDING_EPOCH}'`);
     where.push(`(${pendingOr.join("\n      OR ")})`);
     binds.push(...pendingBinds);
   }
-  // "Completed project" predicate — reused by both the positive
-  // (section=__done) filter and the negative (exclude_done) toggle.
   const SECTION_DONE_PREDICATE = `(
     EXISTS (SELECT 1 FROM project_checklist_sections s WHERE s.project_id = p.id)
     AND NOT EXISTS (
@@ -1789,17 +1409,10 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
     )
   )`;
 
-  // Hide-completed stands down when the caller explicitly asked for the
-  // Completed bucket — checked against the whole multi-pick, not just an exact
-  // "__done" (owner 2026-08-07 made section a list).
   if (f.exclude_done && !csvList(f.section).includes("__done")) {
     where.push(`NOT ${SECTION_DONE_PREDICATE}`);
   }
 
-  // Section accepts a COMMA-SEPARATED list too (owner 2026-08-07). The two
-  // sentinels stay meaningful inside a multi-pick: "__done" (everything
-  // complete) and "__none" (no sections defined) become OR-ed alternatives
-  // alongside the real section names, so "OPERATION or Completed" works.
   const sectionList = csvList(f.section);
   if (sectionList.length) {
     const names = sectionList.filter((s) => s !== "__done" && s !== "__none");
@@ -1811,17 +1424,6 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
       );
     }
     if (names.length) {
-      // Keep events that still OWE work in the picked section — not events whose
-      // ACTIVE section is that one. Owner 2026-08-24: "why once i click task on
-      // expo map on whole sept to see my pending floorplan not appear at all".
-      // The old predicate compared against the lowest-sort_order section that
-      // still had an open task, so ONE unfinished early section hid every later
-      // one: measured on production that day, all 25 September events reported
-      // CONTRACT as their active section while 23 of them had open EXPO MAP
-      // tasks, so the filter answered "no results" for every section except
-      // CONTRACT. EXISTS is also what the chip now promises — it is labelled
-      // Task, lists a task COUNT per section, and paints a badge per open task
-      // of the picked section (section_tasks_map below).
       ors.push(
         `EXISTS (
            SELECT 1 FROM project_checklist c
@@ -1835,10 +1437,6 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
     where.push(`(${ors.join(" OR ")})`);
     binds.push(...names);
   }
-  // Outstanding-task filter (owner 2026-08-05, multi-select 2026-08-07): keep
-  // events where AT LEAST ONE of the ticked tasks is still open. Deliberately
-  // not `NOT EXISTS(... done ...)` — an event that never had the task at all is
-  // not "incomplete", it is out of scope.
   const taskPendingList = (f.task_pending ?? "")
     .split(",")
     .map((t) => t.trim())
@@ -1854,14 +1452,6 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
     binds.push(...taskPendingList);
   }
   if (f.search) {
-    // Restore mobile client-search coverage lost when the PMS list moved to
-    // server pagination: brand + PIC name were previously searchable
-    // client-side. `brand` is a plain column; PIC name resolves via a
-    // correlated subquery to users (mirroring the `pic.name` display join at
-    // the SELECT) so it also works inside the COUNT(*) query, which does NOT
-    // join users. Additive — keeps code/name/venue/organizer.
-    // Each word on its own, in any order and any field: "mle dataran" (owner
-    // 2026-11-04). A short word also reads as the venue's initials: "sccc".
     for (const word of String(f.search).trim().split(/\s+/).filter(Boolean)) {
       const like = `%${word}%`;
       const initials = initialsLikes(word);
@@ -1888,10 +1478,6 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
     .bind(...binds)
     .first<{ count: number }>();
 
-  // Build ORDER BY: explicit sort overrides the default. My Pending is a
-  // work queue, so it follows the timeline — soonest event first (owner
-  // 2026-07-23: "all pending task appear follow by timeline"); everywhere
-  // else keeps the "nulls last, newest start_date first" dashboard default.
   const sortExpr = f.sort_by ? PROJECT_SORT_MAP[f.sort_by] : null;
   const sortDir = f.sort_dir === "asc" ? "ASC" : "DESC";
   const orderBy = sortExpr
@@ -1912,12 +1498,6 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
     f.pending_titles_label && /^[A-Z ]{2,20}$/.test(f.pending_titles_label)
       ? f.pending_titles_label
       : null;
-  // Director duties as title chips (owner 2026-07-23, Peter report): the
-  // section chip reads as someone else's stage, so director rows tag WHY the
-  // row is theirs. Each predicate mirrors its lane exactly (literal-date
-  // variants — the SELECT list is interpolated, not bound). Segments start
-  // with '|' so LTRIM(..., '|') strips the lead and keeps the separators;
-  // NULLIF collapses "no duty matched" to NULL so the frontend falls back.
   const stockDutyLit = (title: string) => `EXISTS (SELECT 1 FROM project_checklist pc2
               WHERE pc2.project_id = p.id AND pc2.title = '${title.replace(/'/g, "''")}'
                 AND pc2.review_status IN ('pending_review', 'amended')
@@ -1994,16 +1574,8 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
               WHERE tp2.project_id = p.id
                 AND tp2.title IN (${taskPendingList.map(() => "?").join(",")})) as task_pending_map`
     : "";
-  // SELECT-list binds come BEFORE the WHERE binds in prepare() order.
   const taskPendingBinds = taskPendingList.length ? [...taskPendingList] : [];
 
-  // Part 3 of the Status-filter rework (owner 2026-08-14): when a REAL section
-  // is picked, hand back that section's tasks per project so each row can show
-  // a coloured badge per task (done / pending / overdue). Format is
-  // 'title=status=due' ('|'-joined); the checklist titles carry no '=' so the
-  // client splits cleanly, due is a bare YYYY-MM-DD or empty. 'na' tasks are out
-  // of scope. Section names are BOUND, never interpolated. Empty when no real
-  // section is picked, so the extra scan only runs for the filtered view.
   const reportSections = csvList(f.section).filter((s) => s !== "__done" && s !== "__none");
   const sectionTasksCols = reportSections.length
     ? `,
@@ -2120,8 +1692,6 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
   };
 }
 
-// ── Finance ───────────────────────────────────────────────────
-
 const FINANCE_FIELDS = [
   "rental", "contractor_cost", "license_fee",
   "deposit_paid", "deposit_refund", "misc_cost",
@@ -2143,13 +1713,6 @@ export async function patchFinance(
     }
   }
   if (!sets.length) return false;
-  // UPSERT (owner 2026-08-12 "why i cant save?"): this was UPDATE-only, so a
-  // project with NO project_finance row could never be given a Total Sales or
-  // rental — the UPDATE matched 0 rows, `changes > 0` was false and the route
-  // answered 400 "No changes", which reads as "nothing to save" rather than
-  // "there was nowhere to save it". 368 live projects were in that state (rows
-  // are created with the project, so copies/imports that skipped it were
-  // silently unwritable). Create the row first, then update it.
   await env.DB.prepare(
     `INSERT INTO project_finance (project_id)
      SELECT ? WHERE NOT EXISTS (SELECT 1 FROM project_finance WHERE project_id = ?)`
@@ -2167,8 +1730,6 @@ export async function patchFinance(
   return r.meta.changes > 0;
 }
 
-// ── Checklist ─────────────────────────────────────────────────
-
 export interface CreateChecklistItemInput {
   project_id: number;
   title: string;
@@ -2185,7 +1746,6 @@ export async function createChecklistItem(
   input: CreateChecklistItemInput,
   userId: number
 ) {
-  // Pick the next seq if not provided — append to end.
   let seq = input.seq ?? null;
   if (seq == null) {
     const row = await env.DB.prepare(
@@ -2196,9 +1756,6 @@ export async function createChecklistItem(
       .first<{ next_seq: number }>();
     seq = row?.next_seq ?? 10;
   }
-  // Compute the offset relative to the project's start_date, so a
-  // later project-level start_date change keeps this task at the
-  // same relative position in the schedule.
   let dueOffsetDays: number | null = null;
   if (input.due_date) {
     const proj = await env.DB.prepare(
@@ -2261,9 +1818,6 @@ export async function patchChecklistItem(
     }
   }
 
-  // When the user moves a task's due_date by hand, re-anchor the
-  // task's offset to the project's current start_date so a future
-  // project-level start_date change preserves this manual shift.
   if ("due_date" in body) {
     const row = await env.DB.prepare(
       `SELECT c.project_id, p.start_date
@@ -2347,17 +1901,10 @@ export async function setChecklistStatus(
   return true;
 }
 
-// ── Checklist review loop ────────────────────────────────────
-// Rejection/amendment flow mirrors what the Notion page captured as
-// free-text activity ("Design Reject — reason — Design Amended —
-// Design Approved"). Each transition records a row in
-// project_checklist_comments so the item has a traceable review
-// history.
-
 export async function addChecklistComment(
   env: Env,
   itemId: number,
-  kind: "note" | "submit" | "reject" | "amend" | "approve" | "upload" | "remove", // upload/remove written as raw SQL by routes/projects.ts, bypassing here; mirror in pages/Projects.tsx
+  kind: "note" | "submit" | "reject" | "amend" | "approve" | "upload" | "remove",
   body: string | null,
   userId: number
 ) {
@@ -2414,14 +1961,6 @@ export async function amendChecklistItem(env: Env, itemId: number, note: string 
 }
 
 export async function approveChecklistItem(env: Env, itemId: number, userId: number) {
-  // IDEMPOTENT (owner 2026-08-08 "approve button have bug"): the approver keeps
-  // the Approve button after a decision (2026-07-31 rule, so it can be revisited),
-  // but pressing it again on an ALREADY-approved item used to stack another
-  // identical "Approved · name · time" line on the row — three clicks, three
-  // lines, no state change. Re-approving an approved item is a no-op now: the
-  // first decision and its timestamp stand, and the audit trail stays honest.
-  // A rejection flips review_status away from 'approved', so re-approving after
-  // a reject still records the new decision.
   const cur = await env.DB.prepare(
     `SELECT review_status FROM project_checklist WHERE id = ?`
   )
@@ -2441,8 +1980,6 @@ export async function approveChecklistItem(env: Env, itemId: number, userId: num
     .run();
   await addChecklistComment(env, itemId, "approve", null, userId);
 }
-
-// ── Defects ──────────────────────────────────────────────────
 
 export interface CreateDefectInput {
   project_id: number;
@@ -2525,8 +2062,6 @@ export async function archiveDefect(env: Env, id: number) {
     .run();
 }
 
-// ── Sales reports ────────────────────────────────────────────
-
 export interface CreateSalesReportInput {
   project_id: number;
   title?: string | null;
@@ -2563,9 +2098,6 @@ export async function createSalesReport(
     )
     .run();
 
-  // Opt-in roll-up into project_finance.total_sales. Summing all
-  // non-archived sales_amounts is safer than incrementing — multiple
-  // reports can be edited/deleted and we want finance to stay consistent.
   if (options?.syncToFinance) {
     await syncSalesTotalFromReports(env, input.project_id);
   }
@@ -2615,37 +2147,17 @@ export async function syncSalesTotalFromReports(env: Env, projectId: number) {
     .run();
 }
 
-// ── Finance ledger ───────────────────────────────────────────
-// New model: project_finance_lines holds individual income/cost line
-// items. project_finance stays as a rollup cache (summed per canonical
-// category) so existing list queries keep working. Every ledger write
-// triggers a resync.
-
-// Categories the UI surfaces in its picker. Any string is accepted on
-// write (forward-compatible with "cleaning fee", "insurance" etc.).
-// The first eight (rental, cogs, setup, transport, commission,
-// merchandise, contractor, license) are the ones surfaced as
-// dedicated columns in the Finance List view + per-project breakdown
-// stat strip; the rest roll up into "Others".
-// 2026-05-08 — boss's Financial Snapshot model split COGS into
-// product sub-categories and transport into rate-driven fee + actual
-// logistics cost. Legacy `cogs` and `transport` slugs are kept so
-// existing rows still display; new lines should pick from the
-// sub-categories below.
 export const LEDGER_COST_CATEGORIES = [
-  // Rental + COGS family
   "rental",
-  "cogs",                       // legacy bucket — kept for old rows
+  "cogs",
   "cogs_matt_sofa",
   "cogs_bedframe",
   "cogs_accessories",
-  // Operations
   "setup",
-  "transport",                  // legacy bucket — kept for old rows
-  "transport_fee",              // % of sales, auto-applied by rate engine
-  "transport_setup_dismantle",  // actual logistics cost
+  "transport",
+  "transport_fee",
+  "transport_setup_dismantle",
   "commission", "merchandise",
-  // Misc
   "contractor", "license", "deposit", "permit",
   "accommodation", "staffing", "marketing", "misc",
 ] as const;
@@ -2701,9 +2213,6 @@ export async function createLedgerLine(
       input.project_id
     )
     .run();
-  // Auto cost-line engine (mig 063) runs after non-auto writes only.
-  // Its own writes are tagged `auto_source` and don't traverse this
-  // function, so the guard is mostly for symmetry with patch/archive.
   await recomputeAutoCostLines(env, input.project_id, userId);
   await syncFinanceRollup(env, input.project_id);
   await logProjectActivity(
@@ -2782,9 +2291,6 @@ export async function archiveLedgerLine(env: Env, lineId: number, userId: number
   return true;
 }
 
-// Rebuild project_finance from the current line set. Called after any
-// ledger mutation. total_sales stays in sync via this path too — when
-// a sales-report line lands, its amount rolls into finance.total_sales.
 export async function syncFinanceRollup(env: Env, projectId: number) {
   const sums = await env.DB.prepare(
     `SELECT kind, category, COALESCE(SUM(amount), 0) as total
@@ -2840,8 +2346,6 @@ export async function syncFinanceRollup(env: Env, projectId: number) {
     }
   }
 
-  // Also roll in any project_sales_reports entries — they predate the
-  // ledger and users may keep entering sales via that flow.
   const reportSum = await env.DB.prepare(
     `SELECT COALESCE(SUM(sales_amount), 0) as total
        FROM project_sales_reports
@@ -2854,17 +2358,9 @@ export async function syncFinanceRollup(env: Env, projectId: number) {
   // Otherwise fall back to the ledger-derived sum.
   const reportTotal = reportSum?.total ?? 0;
   if (reportTotal > 0) {
-    // Keep the larger of the two — a defensive max avoids double-counting
-    // during the window where an admin is transitioning from reports
-    // into ledger entries.
     out.total_sales = Math.max(out.total_sales, reportTotal);
   }
 
-  // Roll in sales_entries (mig 041, the rep-facing flow that replaced
-  // the file-upload sales-reports section in mig 051). Drafts count too
-  // — what dispatchers / Sales Director care about is "sales taken on
-  // the floor", not just AutoCount-pushed ones. Voided + archived rows
-  // are excluded.
   const entriesSum = await env.DB.prepare(
     `SELECT COALESCE(SUM(amount), 0) as total
        FROM sales_entries
@@ -2875,8 +2371,6 @@ export async function syncFinanceRollup(env: Env, projectId: number) {
     .bind(projectId)
     .first<{ total: number }>();
   const entriesTotal = entriesSum?.total ?? 0;
-  // Add to whatever's already there. Reports and entries are distinct
-  // record sets — a project can have both during the migration window.
   out.total_sales += entriesTotal;
 
   await env.DB.prepare(
@@ -2898,12 +2392,6 @@ export async function syncFinanceRollup(env: Env, projectId: number) {
     )
     .run();
 }
-
-// ── Payment workflow ─────────────────────────────────────────
-// Dedicated from finance ledger because "did we pay the organizer"
-// is a different question from "what did it cost". A case can have
-// a full ledger and still be blocked because the security deposit
-// payment isn't recorded yet.
 
 export async function setPaymentStatus(
   env: Env,
@@ -2942,8 +2430,6 @@ export async function setPaymentStatus(
   await logProjectActivity(env, projectId, "payment_status", null, status, opts.notes ?? null, userId);
 }
 
-// ── Stock transfers ──────────────────────────────────────────
-
 export interface CreateStockTransferInput {
   project_id: number;
   direction: "out" | "return";
@@ -2959,21 +2445,6 @@ export async function createStockTransfer(
   input: CreateStockTransferInput,
   userId: number
 ) {
-  // A transfer with no date DEFAULTS to today; it is never refused. Both the
-  // mirror task's due_date and its title come from this one field, so a blank
-  // one used to produce a `due_date NULL` row titled bare "Stock OUT" —
-  // invisible to the tasklist's date column, the Gantt and every due-date
-  // rollup, and permanently so, because redateChecklistFromOffsets skips
-  // `notes LIKE 'auto:%'` rows on purpose (their date follows the transfer,
-  // not the project schedule).
-  //
-  // Default-never-refuse is the owner's standing rule for this system — the
-  // same shape the PO expected-date and the journal entry-date already use.
-  // todayMyt() and NOT toISOString(): Workers run in UTC, so before 08:00 MYT
-  // a raw UTC slice files the transfer under YESTERDAY, every morning shift.
-  //
-  // DATE-ONLY on purpose. We know the day; we do not know the time, and a
-  // silently invented 00:00 is a worse answer than an honest date.
   const transferredAt = input.transferred_at?.trim() || todayMyt();
   const r = await env.DB.prepare(
     `INSERT INTO project_stock_transfers
@@ -2992,9 +2463,6 @@ export async function createStockTransfer(
     )
     .run();
   const transferId = r.meta.last_row_id as number;
-  // Surface the transfer in the tasklist so it's visible alongside other
-  // project work. Linked back via notes marker so confirm/archive can
-  // toggle the matching task's status.
   await syncStockTransferTask(env, {
     transferId,
     projectId: input.project_id,
@@ -3015,10 +2483,6 @@ export async function createStockTransfer(
   return { id: transferId };
 }
 
-// ── Stock transfer ↔ tasklist mirror ─────────────────────────
-// Each non-archived stock transfer surfaces as one project_checklist row
-// so admins can see it in the Tasklist alongside everything else. The
-// link is by notes marker `auto:stock_transfer=<id>` (no schema change).
 const STOCK_TRANSFER_TASK_MARKER = "auto:stock_transfer=";
 
 function stockTransferTaskTitle(direction: string, transferredAt: string | null) {
@@ -3156,8 +2620,6 @@ export async function archiveStockTransfer(env: Env, transferId: number) {
   await deleteStockTransferTask(env, transferId);
 }
 
-// ── Internal (existing) ──────────────────────────────────────
-
 export async function listLedgerLines(env: Env, projectId: number) {
   const rows = await env.DB.prepare(
     `SELECT l.*, u.name as created_by_name
@@ -3181,9 +2643,6 @@ export async function deleteChecklistItem(env: Env, itemId: number, userId: numb
     .bind(itemId)
     .first<{ project_id: number; title: string }>();
   if (!item) return false;
-  // Child FKs (project_checklist_attachments.item_id, project_checklist_comments.item_id)
-  // were ON DELETE CASCADE but the D1->PG load dropped them to NO ACTION, so a bare
-  // delete throws once a task has any attachment or comment. Clear children first.
   await env.DB.prepare(`DELETE FROM project_checklist_attachments WHERE item_id = ?`).bind(itemId).run();
   await env.DB.prepare(`DELETE FROM project_checklist_comments WHERE item_id = ?`).bind(itemId).run();
   await env.DB.prepare(`DELETE FROM project_checklist WHERE id = ?`).bind(itemId).run();

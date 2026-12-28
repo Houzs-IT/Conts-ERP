@@ -1,35 +1,3 @@
-// ----------------------------------------------------------------------------
-// accounting-ledger — the General Ledger the AutoCount way (owner 2026-09-14,
-// from his AutoCount screenshot; docs/bugs/0924): one block per account, its
-// BALANCE B/F before the period, every line of the period with a running
-// balance, the block's totals, then the grand totals. The columns are his:
-// Date · Acc. Desc. · DE Acc. Desc. (the other side) · Journal Type · Ref. 1
-// · Ref. 2 · Desc. · Debit · Credit · Balance.
-//
-// ONE SOURCE. The lines are scm.v_gl_entries, the read every statement makes,
-// cut by the same predicate (acc/reversal-pairs.ts): a reversed entry and its
-// contra count nowhere. Asked for (showReversed), they are LISTED and marked
-// — the record is the journal's — but neither the running balance nor a total
-// moves for them, so the ledger cannot disagree with the statements that
-// drill into it.
-//
-// The references are the journal's own (acc/journal-refs.ts): Ref. 1 is the
-// document a person files the entry under, Ref. 2 its second handle. The
-// description is the line's own note, else the entry's narration — the
-// sentence the poster wrote ("Payment cash on 2990-SO-2606-013 — Rachael
-// Yip", "Reversal of 2990-JE-2606-0025 — …").
-//
-// The balance sits on the account's natural side — debit for assets and
-// expenses, credit for the rest — so a bank reads positive while it holds
-// money and sales read positive while they are earned; the screen brackets
-// the contrary sign, the way the statements do (docs/bugs/0910).
-//
-// Conts (chew, 4 Dec 2026: "我要显示每笔还的钱的 unit 和 project"): each line
-// also names the Property OS unit it was paid for and its renovation project,
-// as the line keeps them (0438 puts both on the view). Before 0438 the view
-// has neither and the ledger reads as it did, naming none.
-// ----------------------------------------------------------------------------
-
 import { canReadBooks } from '../lib/houzs-perms';
 import { requireActiveCompanyId } from '../lib/companyScope';
 import { paginateAll } from '../lib/paginate-all';
@@ -47,7 +15,6 @@ type GlLine = {
   line_no: number; account_code: string; account_name: string | null; account_type: string | null;
   debit_sen: number; credit_sen: number; party_name: string | null; notes: string | null;
   reversed: boolean | null; reversed_by_je: string | null;
-  /** 0438: absent before it. */
   unit_id?: string | null; project_id?: number | string | null;
 };
 
@@ -56,21 +23,16 @@ export type LedgerLine = {
   date: string;
   jeNo: string;
   journal: JournalClass;
-  /** The other side of the entry: the one other account, or the largest one and how many more. */
   counter: { code: string; name: string; more: number } | null;
   doc: string | null;
   doc2: string | null;
   description: string | null;
   who: string | null;
-  /** The Property OS unit the line was paid for (a Rental line), building and unit as Property OS shows it. */
   unit: string | null;
-  /** The renovation project the line is on, by name. */
   project: string | null;
   debitSen: number;
   creditSen: number;
-  /** Running balance on the account's natural side, after this line. */
   balanceSen: number;
-  /** Which side of a reversal pair the line is on — '' for a line the books count. */
   reversal: 'reversed' | 'contra' | '';
 };
 
@@ -89,20 +51,16 @@ export type LedgerReport = {
   from: string;
   to: string;
   showReversed: boolean;
-  /** The accounts asked for — every active account when none was named. */
   scope: { codes: string[]; fromCode: string | null; toCode: string | null; all: boolean };
   blocks: LedgerBlock[];
   totals: { debitSen: number; creditSen: number };
 };
 
 const DEBIT_SIDE = new Set(['ASSET', 'EXPENSE']);
-/** The account's natural-side balance: debit for assets and expenses, credit for the rest. */
 export const naturalSen = (type: string | null, drSen: number, crSen: number): number =>
   DEBIT_SIDE.has(String(type ?? '').toUpperCase()) ? drSen - crSen : crSen - drSen;
 
 const SELECT = 'line_id, je_no, entry_date, source_type, source_doc_no, line_no, account_code, account_name, account_type, debit_sen, credit_sen, party_name, notes, reversed, reversed_by_je';
-/** With each line's unit and project (0438). Before 0438 the view lacks both: PostgREST answers 42703 and the ledger
-    reads with SELECT. */
 const SELECT_TAGGED = `${SELECT}, unit_id, project_id`;
 const missingColumn = (e: { code?: string } | null): boolean => e?.code === '42703';
 
@@ -113,9 +71,6 @@ const chunks = <T>(xs: T[]): T[][] => {
   return out;
 };
 
-/** The other side of one entry, as seen from `line`: the one other account of a
-    two-line entry; of a longer one, the largest account on the opposite side
-    and how many more stand beside it. */
 export function counterOf(line: GlLine, entryLines: GlLine[]): LedgerLine['counter'] {
   const others = entryLines.filter((l) => l.line_id !== line.line_id);
   if (others.length === 0) return null;
@@ -136,8 +91,6 @@ export function counterOf(line: GlLine, entryLines: GlLine[]): LedgerLine['count
 
 type Read<T> = { ok: true; value: T } | { ok: false; reason: string };
 
-/** What each unit and project the lines name is called: a unit as building and unit (Property OS's code, else the number
-    it was imported with, as the voucher's unit list shows it), a project by name. One that is not found shows its id. */
 async function tagLabels(sb: Parameters<typeof resolveJournalRefs>[0], companyId: number, lines: GlLine[]): Promise<Read<{ unit: Map<string, string>; project: Map<string, string> }>> {
   const unitIds = [...new Set(lines.map((l) => l.unit_id).filter((u): u is string => !!u).map(String))];
   const projectIds = [...new Set(lines.map((l) => l.project_id).filter((p) => p != null && p !== '').map(Number))];
@@ -163,11 +116,8 @@ async function tagLabels(sb: Parameters<typeof resolveJournalRefs>[0], companyId
 const byDateThenEntry = (a: GlLine, b: GlLine): number =>
   a.entry_date.localeCompare(b.entry_date) || a.je_no.localeCompare(b.je_no) || Number(a.line_no) - Number(b.line_no);
 
-/** Conts (finance, 16 Dec 2026: "add a filter for project / unit"): one unit's or one project's lines, the way the
-    department narrows the ledger, so the balance brought forward is that unit's or project's too. */
 const UNIT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-/* ── GET /accounting/gl/ledger?from&to&accounts=a,b&fromAccount&toAccount&showReversed=1&department&unit&project ── */
 export const ledgerReport = async (c: any): Promise<Response> => {
   if (!requirePerm(c)) return c.json(NO_PERM, 403);
   const co = requireActiveCompanyId(c);
@@ -192,7 +142,6 @@ export const ledgerReport = async (c: any): Promise<Response> => {
   const tagged = unitId != null || projectId != null;
   const sb = c.get('supabase');
 
-  /* The chart: which accounts the ledger prints, in code order. */
   const { data: chartRaw, error: chartErr } = await sb.from('accounts')
     .select('account_code, account_name, account_type, is_active')
     .eq('company_id', co.companyId);
@@ -209,16 +158,11 @@ export const ledgerReport = async (c: any): Promise<Response> => {
   const all = picked.length === 0 && !fromCode && !toCode;
   const codes = scoped.map((a) => a.account_code);
   const codeSet = new Set(codes);
-  /* A range that names most of the chart reads the whole ledger once rather
-     than send hundreds of codes down the URL. */
   const readAll = all || codes.length > 200;
 
-  /* Every posted line on those accounts up to the period's end — the ones
-     before `from` are the balance brought forward. */
   const readLedger = (select: string) => paginateAll<GlLine>((f, t) => {
     let q = sb.from('v_gl_entries').select(select).eq('company_id', co.companyId).lte('entry_date', to);
     if (!readAll) q = q.in('account_code', codes.length > 0 ? codes : ['—none—']);
-    // Conts (spec 3.5): only the chosen department's lines; the other side of each entry is read in full below.
     if (department) q = q.eq('department', department);
     if (unitId) q = q.eq('unit_id', unitId);
     if (projectId != null) q = q.eq('project_id', projectId);
@@ -226,7 +170,6 @@ export const ledgerReport = async (c: any): Promise<Response> => {
   });
   let select = SELECT_TAGGED;
   let ledger = await readLedger(select);
-  /* A unit or project asked of a view without those columns cannot be answered by reading every line. */
   if (ledger.error && missingColumn(ledger.error) && !tagged) {
     select = SELECT;
     ledger = await readLedger(select);
@@ -236,8 +179,6 @@ export const ledgerReport = async (c: any): Promise<Response> => {
   const period = lines.filter((l) => l.entry_date >= from);
   const counted = (l: GlLine): boolean => !isReversalPair(l);
 
-  /* The other side of each entry of the period: every line of those entries.
-     When the whole chart is in scope the read above already holds them. */
   const jeNoSet = new Set(period.map((l) => l.je_no));
   const jeNos = [...jeNoSet];
   const entryLines = new Map<string, GlLine[]>();
@@ -246,8 +187,6 @@ export const ledgerReport = async (c: any): Promise<Response> => {
     for (const l of ledger.data ?? []) if (jeNoSet.has(l.je_no)) remember(l);
   } else {
     for (const ns of chunks(jeNos)) {
-      /* Paged: 150 entries average about 1,050 lines (an imported AutoCount journal runs to 269), and one
-         read stops at 1,000, so entries late in a batch lost their other side. */
       const { data, error } = await paginateAll<GlLine>((f, t) =>
         sb.from('v_gl_entries').select(select).eq('company_id', co.companyId).in('je_no', ns).order('line_id').range(f, t));
       if (error) return c.json({ error: 'load_failed', reason: String((error as { message?: string }).message ?? error) }, 500);
@@ -255,7 +194,6 @@ export const ledgerReport = async (c: any): Promise<Response> => {
     }
   }
 
-  /* What each entry is called: the narration, the document handles, the who. */
   const narration = new Map<string, string | null>();
   for (const ns of chunks(jeNos)) {
     const { data, error } = await sb.from('journal_entries').select('je_no, narration').eq('company_id', co.companyId).in('je_no', ns);

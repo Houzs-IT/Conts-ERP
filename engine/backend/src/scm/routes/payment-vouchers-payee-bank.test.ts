@@ -1,5 +1,3 @@
-/* The voucher list's Bank Account column (chew, 18 Nov 2026): the account each voucher's money goes to, and every account
- * when one voucher pays claims to several (chew, 16 Dec 2026: KENG hands claims in for others). */
 import { describe, expect, test } from 'vitest';
 import { fakeSb } from '../lib/fake-postgrest';
 import { payeeBanksOf } from './payment-vouchers-listing';

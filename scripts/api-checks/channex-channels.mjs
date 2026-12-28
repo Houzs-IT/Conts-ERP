@@ -14,7 +14,7 @@ const BID = r.json?.id;
 r = await call('POST', '/api/units', { buildingId: BID, ownerId: (await call('GET', '/api/owners')).json.data[0].id, unitCode: `CC-${tag}`, unitNumber: `CC-${tag}`, listingName: `Channex Channels Studio ${tag}` });
 const UID = r.json?.id;
 
-await call('PUT', '/api/rates', { unitId: UID, baseRate: 20000 });   // Channex setup needs a base price
+await call('PUT', '/api/rates', { unitId: UID, baseRate: 20000 });
 r = await call('POST', `/api/units/${UID}/channels/lookup`, { ota: 'booking_com', hotelId: '5868189' });
 check('lookup refused before the unit is in Channex (409)', r.status === 409, r.text);
 r = await call('POST', `/api/units/${UID}/channex-setup`, {});
@@ -28,7 +28,6 @@ check('non-numeric Hotel ID refused (422)', r.status === 422, r.text);
 r = await call('POST', `/api/units/${UID}/channels/lookup`, { ota: 'booking_com', hotelId: '1' + tag + '99' });
 check('unknown Hotel ID refused with a clear message', r.status === 422 && r.json?.error?.code === 'HOTEL_NOT_READY', r.text.slice(0, 300));
 
-// Channex's shared test hotels are often held by other testers; try each until one connects.
 let found = null, anyRooms = false;
 for (const hotelId of ['5868189', '6519420', '4372137', '10484818']) {
   r = await call('POST', `/api/units/${UID}/channels/lookup`, { ota: 'booking_com', hotelId });

@@ -1,9 +1,3 @@
-/* docs/bugs/0890 — the service-case save kept its own list of allowed
-   sub-statuses, and that copy never learned Pending Customer Pickup (added for
-   the Pickup / Return stage on 2026-09-01). The screens offered it and the
-   stage entry seeded it, so the save refused a value the system itself chose.
-   These pin what the one list answers. */
-
 import { describe, expect, test } from 'vitest';
 import {
   ASSR_SUB_STATUSES,

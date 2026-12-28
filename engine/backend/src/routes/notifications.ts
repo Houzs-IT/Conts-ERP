@@ -60,8 +60,6 @@ app.get("/", async (c) => {
 
   const db = getDb(c.env);
 
-  // Reusable scope predicate — same for the feed query and the per-project
-  // unread counts. Company scope only (PIC/brand ACL removed 2026-08-19).
   const scopeConds = [];
   // Multi-company: the activity feed is PROJECT-derived, so it follows the
   // caller's ALLOWED companies via projects.company_id (mig-pg 0093). No-op
@@ -78,8 +76,6 @@ app.get("/", async (c) => {
     );
   }
 
-  // Feed conditions — exclude the user's own rows so your own posts
-  // don't spam the bell.
   const feedConds = [
     isNull(projects.archived_at),
     isNull(project_activity.archived_at),
@@ -91,17 +87,11 @@ app.get("/", async (c) => {
   ];
   if (since) feedConds.push(gt(project_activity.created_at, since));
   if (unreadOnly) {
-    // Activity strictly newer than the user's last_read_at for that
-    // project. Users who've never opened a project see every item as
-    // unread (COALESCE on the join).
     feedConds.push(
       sql`${project_activity.created_at} > COALESCE(${project_reads.last_read_at}, '1970-01-01')`
     );
   }
 
-  // Build the feed query. The unread join is conditional — using
-  // .$dynamic() so the leftJoin can be appended later without TS
-  // narrowing complaints.
   let feedQ = db
     .select({
       id: project_activity.id,
@@ -136,21 +126,12 @@ app.get("/", async (c) => {
     );
   }
 
-  // Pull limit+1 rows so we can tell the frontend whether there's a
-  // next page without an extra COUNT(*) query.
-  // The feed page and the per-project unread counts are INDEPENDENT queries
-  // (neither reads the other's result). This endpoint is polled by the bell, so
-  // run them CONCURRENTLY instead of serially — roughly halves the poll latency.
-  // Two queries take two connections from the Hyperdrive pool; well within it.
   const feedPromise = feedQ
     .where(and(...feedConds))
     .orderBy(desc(project_activity.created_at), desc(project_activity.id))
     .limit(limit + 1)
     .offset(offset);
 
-  // Per-project unread counts: activity rows strictly newer than the
-  // user's last_read_at for that project. Null (never opened) counts
-  // everything. Still scoped to visible projects.
   const unreadPromise = db
     .select({
       project_id: projects.id,
@@ -192,9 +173,6 @@ app.get("/", async (c) => {
     total_unread += r.unread_count;
   }
 
-  // Houzs Points snapshot — same poll cadence, near-zero cost
-  // (single SELECT). Powers the topbar chip and lets the
-  // gamification page header render without a second round-trip.
   const me = await db
     .select({
       points_balance: users.points_balance,

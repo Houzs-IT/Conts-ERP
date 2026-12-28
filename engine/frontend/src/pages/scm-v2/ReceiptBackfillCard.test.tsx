@@ -1,5 +1,3 @@
-// The receipts card on Self-check: the count, the numbers per month, the run
-// behind a confirmation, the result; a failed read says so.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,7 +36,6 @@ describe('ReceiptBackfillCard', () => {
   });
 
   it('shows the count and the numbers per month, runs only after the confirmation, and reports the result', async () => {
-    /* Batched (owner 2026-09-16): two calls, the second says nothing is left. */
     let posts = 0;
     authedFetch.mockImplementation((path: string, init?: { method?: string }) => {
       if (init?.method === 'POST') { posts += 1; return Promise.resolve(posts === 1 ? { created: 30, formalised: 20, failed: [], remaining: 13 } : { created: 13, formalised: 13, failed: [], remaining: 0 }); }
@@ -73,7 +70,6 @@ describe('ReceiptBackfillCard', () => {
     await waitFor(() => expect(screen.getByText('every payment has one')).toBeTruthy());
     expect(screen.queryByRole('button')).toBeNull();
     cleanup();
-    /* A 403 is a decision, not a blip: no retry, so the card answers at once. */
     authedFetch.mockRejectedValue(Object.assign(new Error('forbidden'), { status: 403 }));
     render(wrap(<ReceiptBackfillCard />));
     await waitFor(() => expect(screen.getByText(/not checked — the read failed/)).toBeTruthy());

@@ -1,46 +1,3 @@
-// ----------------------------------------------------------------------------
-// /stock-takes — AutoCount-style cycle count (PR — Inv PR5).
-//
-// OPEN → POSTED. PR-DRAFT-removal (2026-05-27): renamed DRAFT → OPEN
-// because cycle counts legitimately need an editable working state
-// (commander types counted_qty per line BEFORE posting). "OPEN" makes
-// the intent explicit rather than borrowing the deprecated "DRAFT" label.
-//
-// On create, the API snapshots system_qty for every SKU in the chosen
-// scope (ALL / CATEGORY / CODE_PREFIX / NONZERO) at the chosen warehouse.
-// The commander types counted_qty per line. On Post, for every line with a
-// non-zero variance, an ADJUSTMENT movement is inserted into
-// inventory_movements with a SIGNED qty.
-//
-// ACCOUNTABILITY (phase 1, owner-approved 2026-08-08, migration 0270):
-//   • Every take carries an ASSIGNEE (assignee_staff_id, required on create).
-//     Posting is allowed only for the assignee or a holder of
-//     scm.stock_take.supervise; legacy takes without an assignee keep the old
-//     "any area-access caller" behaviour so history stays operable.
-//   • Variances beyond the configured threshold (scm/shared/
-//     stock-take-threshold.ts — default 5 units or RM500 per line) need the
-//     supervise permission too; the refusal names the SKUs and reverts the
-//     status flip exactly like the R3 cost_required path.
-//   • Every counted CELL records WHO and WHEN (counted_by / counted_at,
-//     stamped from the caller's REAL scm.staff uuid via the mig-0066 bridge).
-//   • BLIND counts: with take.blind set, system_qty / variance are stripped
-//     server-side from every read while the take is OPEN unless the caller
-//     holds scm.stock_take.supervise. The counter counts blind; the
-//     supervisor view (and any post-POSTED read) sees everything.
-//
-// Numbering: STK-YYMM-NNN (month-scoped count + 1), same pattern as ST.
-//
-// Endpoints:
-//   GET    /stock-takes                — list (status, warehouseId, dateFrom, dateTo)
-//   GET    /stock-takes/:id            — header + lines + warehouse name
-//   POST   /stock-takes                — create OPEN + snapshot scope
-//   PATCH  /stock-takes/:id/lines      — bulk update counted_qty (OPEN only)
-//   PATCH  /stock-takes/:id/post       — OPEN → POSTED (writes ADJUSTMENT movements)
-//   PATCH  /stock-takes/:id/cancel     — OPEN → CANCELLED
-//   PATCH  /stock-takes/:id/reverse    — POSTED → CANCELLED (undo: reverses the ADJUSTMENT movements)
-//   DELETE /stock-takes/:id            — OPEN only
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
@@ -67,7 +24,6 @@ import { applyStockTakeRacks, reverseStockTakeRacks } from '../lib/stock-take-ra
 export const stockTakes = new Hono<{ Bindings: Env; Variables: Variables }>();
 stockTakes.use('*', supabaseAuth);
 
-/** The supervisor key (services/permissions.ts). Owner + IT Admin pass via "*". */
 const SUPERVISE_PERM = 'scm.stock_take.supervise';
 
 const HEADER =
@@ -81,11 +37,6 @@ const LINE =
 const VALID_STATUS = new Set(['OPEN', 'POSTED', 'CANCELLED']);
 const VALID_SCOPE  = new Set(['ALL', 'CATEGORY', 'CODE_PREFIX', 'NONZERO']);
 
-/* The caller's REAL scm.staff uuid (mig-0066 bridge), or null when the bridge
-   has no row for them. NEVER c.get('user').id — inside /api/scm/* that is the
-   pinned system staff row for every caller (see scm/middleware/auth.ts), which
-   is exactly how stock movements came to read "Performed by: Unknown user"
-   (the roster scopes the system row out, so its uuid resolves to nobody). */
 const callerStaffIdOf = async (sb: any, c: any): Promise<string | null> => {
   try {
     return await resolveCallerStaffId(sb, c.get('houzsUser')?.id ?? null);
@@ -94,11 +45,6 @@ const callerStaffIdOf = async (sb: any, c: any): Promise<string | null> => {
   }
 };
 
-/* Runs ONLY on the zero-rows path of a scoped conditional flip, so it cannot
-   disturb the happy path or the flip's single-flight role. It separates the two
-   reasons that flip can match nothing — the take is not in the expected status
-   (409, unchanged) versus it is not this company's at all (404). Without it the
-   cross-company refusal would masquerade as a state error. */
 async function notOpenOrNotOurs(
   sb: any, id: string, companyId: number, expected: string,
 ): Promise<{ body: Record<string, unknown>; status: 404 | 409 }> {
@@ -116,19 +62,11 @@ const nextTakeNo = async (sb: any, c: any): Promise<string> => {
   return mintMonthlyDocNo(sb, 'stock_takes', 'take_no', `${p}STK-${yymm}`);
 };
 
-// ── Resolve in-scope SKUs PER (item_code, variant_key) + current on-hand ──
-// Migration 0183 (#15): the count sheet is variant-grained. Scope (ALL /
-// CATEGORY / CODE_PREFIX) is resolved against v_inventory_all_skus (which carries
-// category + every SKU incl. zero-stock); the per-variant on-hand comes from
-// inventory_balances. An attributed SKU (sofa/bedframe/mattress) yields one line
-// per real variant bucket; a plain SKU yields a single '' line; a SKU that has
-// never moved yields one '' line at qty 0 so it still appears to be counted.
 type ScopedSku = {
   item_code: string; product_name: string | null;
   variant_key: string; variant_label: string | null; qty: number;
 };
 
-// Humanise a variant_key ("fabriccode=bf-16|gap=16|legheight=2") for display.
 const labelFromVariantKey = (vk: string): string | null => {
   if (!vk) return null;
   return vk.split('|').map((p) => p.replace('=', ' ')).join(' · ');
@@ -143,26 +81,6 @@ const fetchScopedSkus = async (
   c: any,
 ): Promise<{ rows: ScopedSku[]; error?: string }> => {
   const dropZero = scopeType === 'NONZERO' || nonzeroOnly;
-  // 1) Scope → the set of item_codes (+ names) at this warehouse.
-  /* ⚠️ CORRECTED 2026-08-18. This read used to carry: "v_inventory_all_skus
-     intentionally aggregates across companies and has NO company_id column (see
-     inventory.ts) — item codes are per-company, and the balances read below
-     is company-scoped, so the snapshot stays isolated."
-
-     The view DOES have company_id. Migration 0156 rebuilt it precisely because
-     it was a "CONFIRMED live leak", appending `w.company_id` as the last column
-     specifically "so the route can .eq('company_id', <active>) it", and adding
-     `p.company_id = w.company_id` to its WHERE. So the column existed and was
-     put there for this. The rest of the old note was also doing work it could
-     not do: a scoped BALANCES read cannot isolate a SKU LIST — a zero-stock SKU
-     has no balance row at all, which is exactly the row this view exists to
-     serve, and the ALL / CATEGORY / CODE_PREFIX scopes are built from this list.
-
-     The warehouse is now proved to be the active company's at the call site, so
-     this is belt-and-braces rather than the only boundary — but it is one line
-     and the view was rebuilt to accept it. */
-  /* Paged: a whole warehouse is 2,000+ SKUs, past PostgREST's row cap, and an
-     unpaged read silently dropped the tail of the alphabet from the sheet. */
   const { data: skuData, error: skuErr } = await paginateAll((pFrom, pTo) => {
     let q = scopeToCompany(sb.from('v_inventory_all_skus')
       .select('item_code, product_name, category')
@@ -180,7 +98,6 @@ const fetchScopedSkus = async (
   const nameByCode = new Map(skus.map((s) => [s.item_code, s.product_name] as const));
   const codes = [...nameByCode.keys()];
 
-  // 2) Per-variant on-hand for those codes at this warehouse (chunk the .in()).
   const balByCode = new Map<string, Array<{ variant_key: string; product_name: string | null; qty: number }>>();
   for (let i = 0; i < codes.length; i += 200) {
     const chunk = codes.slice(i, i + 200);
@@ -200,10 +117,6 @@ const fetchScopedSkus = async (
     }
   }
 
-  // 3) One line per (code, variant). No balance row at all → a single '' line @0.
-  //    NONZERO scope (phase 1): only buckets whose system qty is actually ≠ 0
-  //    make the sheet — no synthetic zero lines, no zero buckets. This is what
-  //    shrinks a 344-line full-warehouse sheet to the handful that hold stock.
   const rows: ScopedSku[] = [];
   for (const code of codes) {
     const name = nameByCode.get(code) ?? null;
@@ -228,7 +141,6 @@ const fetchScopedSkus = async (
   return { rows };
 };
 
-// ── List ──────────────────────────────────────────────────────────────
 stockTakes.get('/', async (c) => {
   const sb = c.get('supabase');
   const status      = c.req.query('status');
@@ -236,8 +148,6 @@ stockTakes.get('/', async (c) => {
   const dateFrom    = c.req.query('dateFrom');
   const dateTo      = c.req.query('dateTo');
 
-  // Page through so PostgREST's default 1000-row cap can't silently truncate
-  // the stock-take list (filters below only narrow the set).
   const { data, error } = await paginateAll((pFrom, pTo) => {
     let q = sb.from('stock_takes')
       .select(`${HEADER}, warehouse:warehouses(id, code, name)`)
@@ -247,20 +157,16 @@ stockTakes.get('/', async (c) => {
     if (warehouseId) q = q.eq('warehouse_id', warehouseId);
     if (dateFrom)    q = q.gte('take_date', dateFrom);
     if (dateTo)      q = q.lte('take_date', dateTo);
-    q = scopeToCompany(q, c); // multi-company: isolate to the active company
+    q = scopeToCompany(q, c);
     return q.range(pFrom, pTo);
   });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
-  // line_count + variance_total — cheap follow-up sum at pilot scale.
   const rows = (data as unknown as Array<Record<string, unknown>>) ?? [];
   const ids  = rows.map((r) => r.id as string);
   const countByTake    = new Map<string, number>();
   const varianceByTake = new Map<string, number>();
   if (ids.length > 0) {
-    // chunkIn — a full-warehouse stock-take has one line per SKU, so lines
-    // across the listed takes can exceed the 1000-row cap (and ids can exceed
-    // 1000 too); batch + page so line_count + variance_total aren't understated.
     const { data: lineRows } = await chunkIn<{ stock_take_id: string; system_qty: number | null; counted_qty: number | null }>(ids, (batch, pFrom, pTo) => sb
       .from('stock_take_lines')
       .select('stock_take_id, system_qty, counted_qty')
@@ -271,9 +177,6 @@ stockTakes.get('/', async (c) => {
     }>) ?? [];
     for (const l of list) {
       countByTake.set(l.stock_take_id, (countByTake.get(l.stock_take_id) ?? 0) + 1);
-      /* Only count variance from lines that were actually counted. counted −
-         system, as the detail screen does: the stored `variance` column is
-         written by nothing, so summing it always gave 0. */
       if (l.counted_qty != null && l.system_qty != null) {
         varianceByTake.set(
           l.stock_take_id,
@@ -301,16 +204,11 @@ stockTakes.get('/', async (c) => {
   return c.json({ takes });
 });
 
-/* Every counter on a take. assignee_staff_ids is the list (mig 20261006T1500);
-   a row written before it, or by a reader that only knows the single column,
-   falls back to assignee_staff_id. */
 const assigneesOf = (t: { assignee_staff_id?: string | null; assignee_staff_ids?: string[] | null }): string[] =>
   t.assignee_staff_ids && t.assignee_staff_ids.length > 0
     ? t.assignee_staff_ids
     : t.assignee_staff_id ? [t.assignee_staff_id] : [];
 
-/* Validates a requested assignee list: 1..10 distinct scm.staff ids. The staff
-   check is deliberately NOT company-filtered (see createStockTakeHandler). */
 export const readAssignees = async (
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Supabase client / Hono context without generated types; same as every handler in this file
   sb: any, body: Record<string, unknown>,
@@ -332,9 +230,6 @@ export const readAssignees = async (
   return { ok: true, ids };
 };
 
-/* Best-known unit cost per (item_code, variant_key) at a warehouse — the ladder
-   the post itself uses. A read failure leaves every estimate null (shown "—"),
-   never 0: an RM0 estimate would read as "this variance costs nothing". */
 const estimateUnitCosts = async (
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Supabase client / Hono context without generated types; same as every handler in this file
   sb: any, c: any, warehouseId: string,
@@ -366,10 +261,6 @@ const estimateUnitCosts = async (
   return out;
 };
 
-// ── Detail ────────────────────────────────────────────────────────────
-/* Exported for the vitest harness (precedent: postStockTakeHandler below —
-   the supabaseAuth bridge cannot run there, so tests mount the handler on a
-   bare Hono app with a fake PostgREST client). */
 export const getStockTakeDetailHandler = async (c: any) => {
   const sb = c.get('supabase');
   const resolved = await resolveDocId(STOCK_TAKE_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
@@ -380,11 +271,6 @@ export const getStockTakeDetailHandler = async (c: any) => {
     scopeToCompany(sb.from('stock_takes')
       .select(`${HEADER}, warehouse:warehouses(id, code, name)`)
       .eq('id', id), c).maybeSingle(),
-    /* PRINT ORDER: the PDF numbers rows in this order and the sheet reader
-       (stock-take-sheet-read.ts) matches a row's # against it — a tie on
-       item_code must not be left to the planner. */
-    /* PAGED: a whole-warehouse take has 2,000+ lines and one PostgREST read
-       stops at ~1,000 without an error. */
     paginateAll((pFrom, pTo) => sb.from('stock_take_lines').select(LINE).eq('stock_take_id', id)
       .order('item_code').order('variant_key').order('id').range(pFrom, pTo)),
   ]);
@@ -397,9 +283,6 @@ export const getStockTakeDetailHandler = async (c: any) => {
     assignee_staff_ids: string[] | null; warehouse_id: string;
   };
 
-  /* Viewer facts, decided ONCE here so desktop (and any later mobile surface)
-     consume identical booleans instead of re-deriving permissions client-side
-     — the divergence the capabilities idiom exists to prevent. */
   const canSupervise = hasHouzsPerm(c, SUPERVISE_PERM);
   const callerStaffId = await callerStaffIdOf(sb, c);
   const blindActive = take.blind === true && take.status === 'OPEN' && !canSupervise;
@@ -436,9 +319,6 @@ export const getStockTakeDetailHandler = async (c: any) => {
 };
 stockTakes.get('/:id', getStockTakeDetailHandler);
 
-// ── Create OPEN + snapshot scope ──────────────────────────────────────
-// body: { warehouseId, assigneeStaffId, takeDate?, scopeType, scopeValue?,
-//         notes?, blind? }
 export const createStockTakeHandler = async (c: any) => {
   /* company-scope: two by-id statements here, both correct.
        · the ROLLBACK delete targets the header this handler inserted moments
@@ -471,13 +351,6 @@ export const createStockTakeHandler = async (c: any) => {
   const whCheck = await assertWarehouseInCompany(sb, warehouseId, whCo.companyId);
   if (!whCheck.ok) return c.json(whCheck.body, whCheck.status);
 
-  /* Phase 1: a take has a PERSON RESPONSIBLE from the moment it exists.
-     Required — an unowned count sheet is exactly the accountability gap this
-     phase closes. Validated against scm.staff so a typo'd uuid answers 400
-     here rather than an FK 500 at insert. */
-  /* Two or three people count together (owner 2026-10-06): a LIST of
-     assignees, kept as a record of who counted. assigneeStaffId (one) is still
-     accepted from an older client. */
   const assignees = await readAssignees(sb, body);
   if (!assignees.ok) return c.json(assignees.body, 400);
 
@@ -490,9 +363,6 @@ export const createStockTakeHandler = async (c: any) => {
     return c.json({ error: 'scope_value_required_for_this_scope_type' }, 400);
   }
 
-  // 1) Snapshot SKUs in scope.
-  /* "Only SKUs with stock" combines with Category / Prefix (owner 2026-10-06:
-     a Category take listed 704 lines, nearly all zero). */
   const nonzeroOnly = body.nonzeroOnly === true || scopeType === 'NONZERO';
   const scoped = await fetchScopedSkus(
     sb, warehouseId,
@@ -507,7 +377,7 @@ export const createStockTakeHandler = async (c: any) => {
   }
 
   const headerInsert: Record<string, unknown> = {
-    company_id:   activeCompanyId(c), // multi-company: stamp the active company
+    company_id:   activeCompanyId(c),
     status:       'OPEN',
     warehouse_id: warehouseId,
     scope_type:   scopeType,
@@ -517,7 +387,6 @@ export const createStockTakeHandler = async (c: any) => {
     assignee_staff_id: assignees.ids[0],
     assignee_staff_ids: assignees.ids,
     nonzero_only: nonzeroOnly,
-    /* Strict === true: only an explicit request counts blind. */
     blind:        body.blind === true,
   };
   if (body.takeDate) headerInsert.take_date = body.takeDate;
@@ -541,7 +410,6 @@ export const createStockTakeHandler = async (c: any) => {
   }
   const header = headerData as unknown as { id: string; take_no: string };
 
-  // 2) Bulk-insert lines with system_qty filled + counted_qty NULL.
   const lineRows = scoped.rows.map((r) => ({
     stock_take_id: header.id,
     item_code:  r.item_code,
@@ -553,7 +421,6 @@ export const createStockTakeHandler = async (c: any) => {
   }));
   const { error: lErr } = await sb.from('stock_take_lines').insert(stampCompany(lineRows, c));
   if (lErr) {
-    // Best-effort rollback so we don't leak a no-lines header.
     await sb.from('stock_takes').delete().eq('id', header.id);
     return c.json({ error: 'lines_insert_failed', reason: lErr.message }, 500);
   }
@@ -566,9 +433,6 @@ export const createStockTakeHandler = async (c: any) => {
 };
 stockTakes.post('/', createStockTakeHandler);
 
-// ── Update counted_qty per line (bulk) ────────────────────────────────
-// body: { lines: [{ id, countedQty (number | null), notes? }] }
-/* Exported for the vitest harness (see getStockTakeDetailHandler's note). */
 export const patchStockTakeLinesHandler = async (c: any) => {
   const sb = c.get('supabase');
   const id = c.req.param('id');
@@ -612,18 +476,9 @@ export const patchStockTakeLinesHandler = async (c: any) => {
     }
   }
 
-  /* AUDIT PRE-FLIGHT. recordEntityAudit runs after the counts are already
-     stored, so it cannot honestly fail there; the sink is asked here instead,
-     behind the cheap guards and ahead of the first update, so that the refusal
-     below is literally true — nothing has been written yet. Same reasoning at
-     every other pre-flight in this file. */
   const pf = await assertAuditWritable(sb, { entityType: 'STOCK_TAKE', entityId: id, action: 'UPDATE', companyId: head.company_id });
   if (!pf.ok) return c.json(auditUnavailableBody(), 409);
 
-  /* BEFORE values for the from->to record. Batched (chunkIn bounds the .in()
-     list and pages each chunk, so a 500-line take cannot lose rows to
-     PostgREST's 1000-row cap) rather than a read per line — the update loop
-     below is already one round-trip per line and does not need doubling. */
   const lineIds = lines.map((l) => l.id).filter((x): x is string => !!x);
   type BeforeLine = {
     id: string; stock_take_id: string; company_id: number | null; item_code: string; counted_qty: number | null;
@@ -638,19 +493,8 @@ export const patchStockTakeLinesHandler = async (c: any) => {
     for (const b of beforeLines ?? []) beforeById.set(b.id, b);
   }
 
-  /* WHO/WHEN per counted cell (phase 1, migration 0270). Resolved ONCE per
-     request — the caller's REAL staff uuid, never the pinned system row. A
-     caller the mig-0066 bridge cannot resolve stamps NULL (renders "—"),
-     which is honest; stamping the system row is how "Unknown user" happened. */
   const counterStaffId = await callerStaffIdOf(sb, c);
 
-  /* ONE upsert per 200 lines, not one update per line: the photo reader applies
-     a whole sheet at once, and ~45 per-line updates spent the Worker's
-     50-subrequest budget. Each row is the line as read above (this take's own,
-     by the stock_take_id-filtered read) with the patch merged in, so every
-     NOT NULL column is present and the conflict on id updates in place. A line
-     id not of this take is skipped, as the per-line `.eq('stock_take_id')`
-     update skipped it before. */
   const errors: string[] = [];
   const countChanges: Array<FieldChange | null> = [];
   const upserts: Array<Record<string, unknown>> = [];
@@ -663,8 +507,6 @@ export const patchStockTakeLinesHandler = async (c: any) => {
         l.countedQty == null || (l.countedQty as unknown) === ''
           ? null
           : Math.max(0, Math.floor(Number(l.countedQty)));
-      /* A cleared count clears its attribution too — "nobody has counted this
-         cell" must not keep naming the person whose entry was erased. */
       patch.counted_by = patch.counted_qty == null ? null : counterStaffId;
       patch.counted_at = patch.counted_qty == null ? null : new Date().toISOString();
     }
@@ -678,9 +520,6 @@ export const patchStockTakeLinesHandler = async (c: any) => {
       counted_qty: b.counted_qty, counted_by: b.counted_by, counted_at: b.counted_at, notes: b.notes, rack_id: b.rack_id,
       ...patch,
     });
-    /* Keyed by PRODUCT CODE, not the line uuid — the History drawer's reader is
-       a stock controller asking "who changed the count on this SKU", and a uuid
-       cannot answer that. Only lines whose stored write SUCCEEDED are recorded. */
     upsertChanges.push('counted_qty' in patch ? fieldChange(b.item_code, b.counted_qty ?? null, patch.counted_qty) : null);
   }
   for (let i = 0; i < upserts.length; i += 200) {
@@ -694,9 +533,6 @@ export const patchStockTakeLinesHandler = async (c: any) => {
   }
 
   const changed = compactChanges(countChanges);
-  /* A PATCH that moved no count writes no row. The endpoint is called on every
-     keystroke-blur in the counting UI, so logging no-ops would bury the real
-     edits in an unreadable history. */
   if (changed.length > 0) {
     await recordEntityAudit(sb, {
       entityType: 'STOCK_TAKE',
@@ -715,12 +551,6 @@ export const patchStockTakeLinesHandler = async (c: any) => {
 };
 stockTakes.patch('/:id/lines', patchStockTakeLinesHandler);
 
-// ── Edit the header of an OPEN take (assignees, notes) ───────────────
-// body: { assigneeStaffIds?: string[], notes?: string | null }
-/* Owner 2026-10-06: "上面没有写名字，而且我也不能 save、不能 edit" — who counted
-   is often known only after the count, so the list stays editable until the
-   take is posted. Warehouse / scope / date are NOT editable: they decide which
-   lines the snapshot holds. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Supabase client / Hono context without generated types; same as every handler in this file
 export const patchStockTakeHeaderHandler = async (c: any) => {
   const sb = c.get('supabase');
@@ -780,11 +610,6 @@ export const patchStockTakeHeaderHandler = async (c: any) => {
 };
 stockTakes.patch('/:id', patchStockTakeHeaderHandler);
 
-// ── Variant buckets a SKU is known in (for Add line) ─────────────────
-/* Every variant_key this SKU has ever held in the active company, with its
-   on-hand at the take's warehouse (0 when it has none there). A found sofa /
-   bedframe is matched to a variant the business already knows; a brand-new
-   variant goes through Stock Adjustment, which has the full variant editor. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Supabase client / Hono context without generated types; same as every handler in this file
 export const stockTakeBucketOptionsHandler = async (c: any) => {
   const sb = c.get('supabase');
@@ -819,11 +644,6 @@ export const stockTakeBucketOptionsHandler = async (c: any) => {
 };
 stockTakes.get('/:id/bucket-options', stockTakeBucketOptionsHandler);
 
-// ── Add a line found during the count ────────────────────────────────
-// body: { itemCode, variantKey?, countedQty }
-/* Owner 2026-10-06: stock the system does not list but the shelf holds. The
-   line's system_qty is the LIVE on-hand of that bucket here (usually 0), so the
-   variance is exactly what was found; the post re-reads live on-hand anyway. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Supabase client / Hono context without generated types; same as every handler in this file
 export const addStockTakeLineHandler = async (c: any) => {
   const sb = c.get('supabase');
@@ -858,8 +678,6 @@ export const addStockTakeLineHandler = async (c: any) => {
   if (!product) return c.json({ error: 'unknown_sku', message: `${itemCode} is not a product of this company.` }, 404);
   const prod = product as { code: string; name: string | null; category: string | null };
   const cat = (prod.category ?? '').trim().toLowerCase();
-  /* A sofa / bedframe always lives in a variant bucket — the '' bucket for one
-     is the "unclassified" stock no order can match. */
   if (!variantKey && (cat === 'sofa' || cat === 'bedframe')) {
     return c.json({
       error: 'variant_required',
@@ -910,9 +728,6 @@ export const addStockTakeLineHandler = async (c: any) => {
 };
 stockTakes.post('/:id/lines', addStockTakeLineHandler);
 
-// ── Racks of the take's warehouse (round 2) ──────────────────────────
-/* What the Rack column can name: this company's racks of the take's own
-   warehouse (a shared building is one record per company — warehouses.md). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Supabase client / Hono context without generated types; same as every handler in this file
 export const stockTakeRacksHandler = async (c: any) => {
   const sb = c.get('supabase');
@@ -934,18 +749,12 @@ export const stockTakeRacksHandler = async (c: any) => {
 };
 stockTakes.get('/:id/racks', stockTakeRacksHandler);
 
-/* Read a photographed, counted paper sheet back (round 2). Writes nothing. */
 stockTakes.post('/:id/read-sheet', readStockTakeSheetHandler);
 
-// ── Cancel OPEN ───────────────────────────────────────────────────────
 stockTakes.patch('/:id/cancel', async (c) => {
   const sb = c.get('supabase');
   const id = c.req.param('id');
 
-  /* The flip below is this handler's first statement that touches anything, and
-     it is also its not-found / wrong-state check, so the probe sits directly in
-     front of it rather than behind a guard. The flip keeps its single-flight
-     role untouched. */
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
 
@@ -959,9 +768,6 @@ stockTakes.patch('/:id/cancel', async (c) => {
   if (error) return c.json({ error: 'cancel_failed', reason: error.message }, 500);
   if (!data)  { const r = await notOpenOrNotOurs(sb, id, co.companyId, 'OPEN'); return c.json(r.body, r.status); }
 
-  /* The .eq('status','OPEN') gate means only the call that actually flipped it
-     gets a row back, so this records once. The prior status is OPEN by
-     construction — that is what the gate asserts. */
   const cancelledTake = data as unknown as { take_no: string; company_id: number | null };
   await recordEntityAudit(sb, {
     entityType: 'STOCK_TAKE',
@@ -977,38 +783,17 @@ stockTakes.patch('/:id/cancel', async (c) => {
   return c.json({ take: data });
 });
 
-// ── Reverse POSTED → CANCELLED (undo a posted count) ──────────────────
-// Every other inventory module's cancel reverses its stock; a POSTED stock
-// take previously had no such path (cancel only accepted OPEN). This writes
-// the OPPOSITE signed ADJUSTMENT for every movement the post wrote, so stock
-// returns to exactly its pre-post level, then marks the take CANCELLED and
-// locked. To re-count, the commander starts a fresh take (same posture as a
-// cancelled DO/GRN/PR — the document is terminal, you make a new one).
-//
-// Cost note: the reversing ADJUSTMENT is qty-exact. A reversing increase is
-// re-valued at the variant's current weighted-average open-lot cost (the same
-// basis the forward post used for found stock); a reversing decrease is FIFO-
-// consumed at the real layers. For cycle-count-sized variances this is fully
-// consistent with how the forward adjustment itself was costed.
-//
-// Idempotency: status is flipped POSTED → CANCELLED FIRST (single-flight); a
-// second call sees a non-POSTED row and returns 409, so reversal rows are
-// written at most once.
 stockTakes.patch('/:id/reverse', async (c) => {
   const sb = c.get('supabase');
   const user = c.get('user');
   const id = c.req.param('id');
 
-  /* Probe before the flip: the flip is the first mutating call and doubles as
-     the state check, so there is no earlier guard to sit behind. It remains the
-     single-flight lock. */
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
 
   const pf = await assertAuditWritable(sb, { entityType: 'STOCK_TAKE', entityId: id, action: 'REVERSE', companyId: co.companyId });
   if (!pf.ok) return c.json(auditUnavailableBody(), 409);
 
-  // Flip status first so a concurrent reverse can't double-write movements.
   const { data: cancelled, error: cErr } = await scopeToCompanyId(sb.from('stock_takes')
     .update({ status: 'CANCELLED', cancelled_at: new Date().toISOString() })
     .eq('id', id), co.companyId).eq('status', 'POSTED')
@@ -1020,18 +805,8 @@ stockTakes.patch('/:id/reverse', async (c) => {
     id: string; take_no: string; warehouse_id: string;
   };
 
-  /* Attribution fix (phase 1): the reversal rows used to stamp performed_by
-     with the pinned system staff uuid (user.id), which the roster scopes out —
-     rendering "Unknown user". Stamp the REAL caller; fall back to the system
-     row only when the bridge has no row, so the FK stays satisfied. */
   const reverserStaffId = (await callerStaffIdOf(sb, c)) ?? user.id;
 
-  // Load the forward ADJUSTMENT movements this take wrote. (Reversal can only
-  // run once — the status gate above — so there are no prior reversal rows to
-  // filter out.)
-  /* unit_cost_sen is SELECTED now — it was not, so the reversal below could not
-     have carried the original basis even if it wanted to. See the note on the
-     reversal row. */
   const { data: movs, error: mLoadErr } = await sb.from('inventory_movements')
     .select('warehouse_id, item_code, product_name, variant_key, batch_no, qty, unit_cost_sen')
     .eq('source_doc_type', 'STOCK_TAKE')
@@ -1046,7 +821,7 @@ stockTakes.patch('/:id/reverse', async (c) => {
     variant_key: string | null; batch_no: string | null; qty: number;
     unit_cost_sen: number | null;
   }>) ?? []) {
-    if (!m.qty) continue; // zero-variance lines wrote nothing; nothing to undo
+    if (!m.qty) continue;
     reverseRows.push({
       movement_type:   'ADJUSTMENT',
       warehouse_id:    m.warehouse_id,
@@ -1054,7 +829,7 @@ stockTakes.patch('/:id/reverse', async (c) => {
       product_name:    m.product_name,
       variant_key:     m.variant_key ?? '',
       batch_no:        m.batch_no ?? null,
-      qty:             -m.qty,                          // flip the sign — undo
+      qty:             -m.qty,
       /* CARRY THE ORIGINAL BASIS. This was `unit_cost_sen: 0`, commented
          "trigger recomputes cost" — and the trigger cannot. Its IN branch
          (`fn_inventory_movement_fifo`, migration 0195:138-150) averages OPEN
@@ -1094,15 +869,9 @@ stockTakes.patch('/:id/reverse', async (c) => {
   if (reverseRows.length > 0) {
     const { error: insErr } = await sb.from('inventory_movements').insert(stampCompany(reverseRows, c));
     if (insErr) movementErrors.push(insErr.message);
-    /* Undoing a NEGATIVE variance is a positive ADJUSTMENT — it re-opens a lot,
-       so it is a stock IN and gets the same retro-cost as the post path. */
     if (!insErr) await reconcileUncostedAfterIn(sb, reverseRows, reverserStaffId);
   }
 
-  /* POSTED is the prior status by construction — the .eq('status','POSTED')
-     gate on the flip above is what let this call proceed. The reversed quantity
-     is recorded as a signed total so the history says how much stock moved back,
-     not merely that a reversal was attempted. */
   await recordEntityAudit(sb, {
     entityType: 'STOCK_TAKE',
     entityId: id,
@@ -1122,16 +891,11 @@ stockTakes.patch('/:id/reverse', async (c) => {
     ]),
   });
 
-  /* Stock changed back — re-walk SO stock allocation (mirrors the post path,
-     and like it runs before the placement-only rack work). */
   try {
     const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
     await queueAllocationRecompute(sb, 'reverse-stock-take');
   } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] reverse-stock-take failed:', e); }
 
-  /* Racks back too: the post moved the counted goods onto the racks the
-     counter wrote and recorded what it took off (stock_takes.rack_moves). Put
-     those back, best-effort like the post — reported, never a reason to fail. */
   const racks = await reverseStockTakeRacks(sb, {
     takeId: header.id, takeNo: header.take_no, warehouseId: header.warehouse_id,
     companyId: co.companyId, performedBy: reverserStaffId,
@@ -1146,7 +910,6 @@ stockTakes.patch('/:id/reverse', async (c) => {
   });
 });
 
-// ── Delete OPEN ───────────────────────────────────────────────────────
 stockTakes.delete('/:id', async (c) => {
   const sb = c.get('supabase');
   const id = c.req.param('id');
@@ -1173,12 +936,6 @@ stockTakes.delete('/:id', async (c) => {
   );
   if (error) return c.json({ error: 'delete_failed', reason: error.message }, 500);
 
-  /* The one action whose subject no longer exists once it is recorded — the
-     stock_takes row is gone, so this audit row is the ONLY remaining evidence
-     that the document ever existed. Hence the snapshot of take_no and warehouse
-     in field_changes rather than a bare status transition: nothing can be joined
-     back to afterwards. entity_id is retained anyway so a later re-created
-     document cannot silently inherit this history. */
   await recordEntityAudit(sb, {
     entityType: 'STOCK_TAKE',
     entityId: id,
@@ -1197,21 +954,11 @@ stockTakes.delete('/:id', async (c) => {
   return c.json({ ok: true });
 });
 
-// ── Post OPEN → POSTED ────────────────────────────────────────────────
-// For every line where counted_qty IS NOT NULL and variance != 0, insert
-// a single ADJUSTMENT movement with SIGNED qty (mirrors what POST
-// /inventory/adjustments does — see apps/api/src/routes/inventory.ts).
-//
-// Lines with counted_qty == NULL are treated as "untouched" (commander
-// never got to that SKU) and skipped — no movement, no audit trail beyond
-// the line itself.
 export const postStockTakeHandler = async (c: any) => {
   const sb = c.get('supabase');
   const user = c.get('user');
   const id = c.req.param('id');
 
-  /* Probe before the flip, for the same reason as /reverse: the flip is both
-     the first write and the state check, and it stays the single-flight lock. */
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
 
@@ -1259,14 +1006,6 @@ export const postStockTakeHandler = async (c: any) => {
     variant_key: string | null; counted_qty: number | null; notes: string | null;
   }>) ?? []).filter((ln) => ln.counted_qty != null);
 
-  // Audit 2026-06-20 (#15) — re-read LIVE on-hand per (item_code, variant_key)
-  // at post time, NOT the frozen create-time snapshot, so:
-  //   adjustment = counted − live_on_hand(code, variant)
-  // drives the exact bucket the operator counted to exactly the counted qty.
-  // This stamps variant_key (an attributed SKU lands in its REAL bucket, not the
-  // '' bucket that corrupted on-hand/valuation) AND closes the stale-snapshot gap
-  // — stock that moved during the count no longer skews the correction
-  // (supersedes branch fix/stock-take-reconcile).
   const liveByKey = new Map<string, number>();
   const codes = [...new Set(counted.map((ln) => ln.item_code))];
   for (let i = 0; i < codes.length; i += 200) {
@@ -1289,7 +1028,6 @@ export const postStockTakeHandler = async (c: any) => {
 
   const movementErrors: string[] = [];
 
-  // Every line whose count differs from live on-hand, with its SIGNED variance.
   const pending = counted
     .map((ln) => {
       const variantKey = ln.variant_key ?? '';
@@ -1334,8 +1072,6 @@ export const postStockTakeHandler = async (c: any) => {
 
   const adjustmentRows: Array<Record<string, unknown>> = [];
   const costlessSkus: string[] = [];
-  /* Feed for the variance-threshold fold — every pending line with its
-     best-known unit cost (null when no basis; the fold then judges qty only). */
   const thresholdLines: VarianceLine[] = [];
   for (const p of pending) {
     const forced = resolveForcedUnitCostSen({
@@ -1356,18 +1092,14 @@ export const postStockTakeHandler = async (c: any) => {
       warehouse_id:    header.warehouse_id,
       item_code:    p.ln.item_code,
       product_name:    p.ln.product_name,
-      variant_key:     p.variantKey,                   // #15 — land in the counted bucket
-      qty:             p.adjustment,                   // SIGNED — see /inventory/adjustments
-      unit_cost_sen:   unitCostSen,                    // R3 — real cost on the +variance lot
+      variant_key:     p.variantKey,
+      qty:             p.adjustment,
+      unit_cost_sen:   unitCostSen,
       source_doc_type: 'STOCK_TAKE',
       source_doc_id:   header.id,
       source_doc_no:   header.take_no,
-      reason_code:     'COUNT',                          // count correction
+      reason_code:     'COUNT',
       notes:           `Stock take variance${p.ln.notes ? ` · ${p.ln.notes}` : ''}`,
-      /* Phase 1 attribution fix: the REAL caller's staff uuid, resolved by the
-         assignee gate above — never the pinned system row, which the roster
-         scopes out and which therefore rendered "Performed by: Unknown user".
-         Fallback keeps the FK satisfied for a bridge-less caller. */
       performed_by:    callerStaffId ?? user.id,
     });
   }
@@ -1418,23 +1150,11 @@ export const postStockTakeHandler = async (c: any) => {
   }
 
   if (adjustmentRows.length > 0) {
-    // One bulk insert — the FIFO trigger runs row-by-row anyway, but the
-    // round-trip is single. Best-effort: failures listed, post not rolled
-    // back (matches the audit-DLQ posture in writeMovements()).
     const { error: mErr } = await sb.from('inventory_movements').insert(stampCompany(adjustmentRows, c));
     if (mErr) movementErrors.push(mErr.message);
-    /* Oversell retro-cost (0154) — a POSITIVE variance opens a lot, so a prior
-       "ship anyway" DO that went out at RM0 in this warehouse can now be costed
-       from it. Wired 2026-07-29; before that only a GRN reconciled, so stock
-       found by a count never repaired the earlier shipment (COE §2). Negative
-       variances are filtered out by the helper. Best-effort — never fails the
-       post, and the shortfall is retried on the next IN. */
     if (!mErr) await reconcileUncostedAfterIn(sb, adjustmentRows, callerStaffId ?? user.id);
   }
 
-  /* The variance that actually hit stock, per SKU — keyed by product code for
-     the same reason the line PATCH is. This is the moment a count becomes the
-     new truth, so the per-SKU adjustment is the WHAT, not a summary count. */
   await recordEntityAudit(sb, {
     entityType: 'STOCK_TAKE',
     entityId: id,
@@ -1449,10 +1169,6 @@ export const postStockTakeHandler = async (c: any) => {
     fieldChanges: compactChanges([
       ...statusChange('OPEN', 'POSTED'),
       fieldChange('warehouseId', null, header.warehouse_id),
-      /* from = the on-hand this post overwrote, to = the counted figure that
-         replaced it. Recording the PAIR is the whole point: "12" alone does not
-         say what it corrected. adjustmentRows holds only non-zero variances (the
-         loop above skips the rest), so every entry here is a real movement. */
       ...adjustmentRows.map((r) => {
         const live = liveByKey.get(`${r.item_code} ${r.variant_key ?? ''}`) ?? 0;
         return fieldChange(String(r.item_code), live, live + Number(r.qty));
@@ -1460,18 +1176,11 @@ export const postStockTakeHandler = async (c: any) => {
     ]),
   });
 
-  /* B2C SO auto-allocation — variance changed stock, re-walk SO lines. BEFORE
-     the rack moves: it matters to stock, the racks are placement only, and the
-     Worker's subrequest budget is spent in order. */
   try {
     const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
     await queueAllocationRecompute(sb, 'post-stock-take');
   } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-stock-take failed:', e); }
 
-  /* Round 2 (owner 2026-10-06): the goods go on the racks the counter wrote.
-     Placement only (the rack ledger is separate from stock), best-effort —
-     reported, never a reason to undo the post. Not when the stock movements
-     failed: the racks would then say the count happened when stock says not. */
   const racks = movementErrors.length
     ? { moved: 0, skippedCodes: [] as string[], error: 'Stock was not adjusted, so the racks were left as they were.' }
     : await applyStockTakeRacks(sb, {

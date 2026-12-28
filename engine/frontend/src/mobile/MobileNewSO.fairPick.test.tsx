@@ -1,12 +1,3 @@
-/* The phone editor records a picked fair EVENT (owner 2026-09-24): 「我选了那个场
- * （Mid Valley，MLE，8 号到 9 号），选了过后，它就自动记下是那个场地的，包括 venue,
- * organiser 和那个日期」. Until then an edit sent the place only and the event the
- * operator picked was thrown away.
- *
- * Same harness as MobileNewSO.fairWindow.test.tsx: the screen is MOUNTED in edit
- * mode with authedFetch faked, and every call it makes is recorded so the test can
- * read the exact header PATCH the Save button sends.
- */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -41,7 +32,6 @@ afterEach(() => { cleanup(); vi.mocked(authedFetch).mockClear(); });
 
 const DOC = "HC-SO-2608-010";
 
-/* Two events at MID VALLEY inside the four weeks behind 10 Aug. */
 const FAIRS = {
   date: "2026-08-10",
   running: [],
@@ -52,7 +42,6 @@ const FAIRS = {
   venues: [{ id: "1", name: "MID VALLEY" }],
 };
 
-/* Keyed on 10 Aug at MID VALLEY, linked to the MLE fair. */
 const header = {
   doc_no: DOC, status: "CONFIRMED", so_date: "2026-08-10", debtor_name: "Ada", phone: "+60123456789",
   email: "a@b.c", address1: "1 Jalan", customer_state: "Selangor", city: "Shah Alam", postcode: "40000",
@@ -101,7 +90,6 @@ describe("phone SO editor — the fair EVENT is recorded, not just the place", (
     await waitFor(() => expect(headerPatches()).toHaveLength(1));
     const body = headerPatches()[0]!;
     expect(body).toMatchObject({ fairVenue: "MID VALLEY", fairOrganizer: "REX", fairStart: "2026-07-24", fairEnd: "2026-07-26" });
-    /* Same venue, so the venue itself is not re-sent (it would drop the link). */
     expect(body).not.toHaveProperty("venue");
   });
 

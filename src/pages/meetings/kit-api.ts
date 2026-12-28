@@ -1,6 +1,3 @@
-// JSON calls to /api/meetings for the Meetings page (see kit.tsx for why this file exists). A refusal throws
-// MeetingsApiError with the status and the raw body: a 409 carries the hub's conflict, which the page draws a dialog
-// from. The Conts' own envelope ({ error: { code, message } }) and the hub's ({ error: "..." }) both read here.
 import { friendlyMessage, wrote } from "../../lib/api";
 
 export class MeetingsApiError extends Error {
@@ -62,7 +59,6 @@ export const api = {
   },
 };
 
-/** Opens a file fetched with the session in a new tab, and frees it after `keepMs`. */
 export async function openLoadedTab(load: () => Promise<string>, keepMs: number): Promise<void> {
   const tab = window.open("", "_blank");
   try {

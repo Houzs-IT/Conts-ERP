@@ -1,10 +1,3 @@
-/* Deposit invoices (owner 2026-09-12; docs/bugs/0828): one per customer
-   payment received before the order's final invoice, born off the payment
-   hook when the company's switch is on. Finance's window: the list, one
-   invoice with its payment, the switch (on/off + start day), the backlog
-   button, cancel with a reason, post again. The server half is
-   backend/src/scm/routes/deposit-invoices.ts. */
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
@@ -16,7 +9,6 @@ export type DepositInvoice = {
   id: string; company_id: number; di_number: string; payment_source: string; payment_id: string; so_doc_no: string;
   party_code: string | null; party_name: string | null; invoice_date: string; amount_sen: number; method: string | null;
   status: DepositInvoiceStatus; je_no: string | null; credit_note_id: string | null; credit_note_number?: string | null; cancel_reason: string | null;
-  /** What a refund took off this invoice, note by note (docs/bugs/0860). */
   refunded_sen?: number;
   refund_notes?: Array<{ note_number: string; total_sen: number; status: string; note_date: string; pv_number: string | null }>;
   created_at: string; created_by: string | null; cancelled_at: string | null; cancelled_by: string | null;
@@ -49,15 +41,11 @@ export const useDepositInvoiceDetail = (id: string | null) => useQuery({
   retry: retryUnlessClientError,
 });
 
-/** What the printed invoice needs beyond its row (GET /deposit-invoices/sheets): the row plus the order behind it —
-    address, phone, e-mail, brand, the order's total and what had been received on it by this deposit. */
 export type DepositInvoiceSheet = DepositInvoice & { order: DepositInvoiceOrder | null };
 
-/** The sheets for these invoices, in the order asked — one, or a ticked batch. */
 export const fetchDepositInvoiceSheets = async (ids: string[]): Promise<DepositInvoiceSheet[]> =>
   ids.length === 0 ? [] : (await authedFetch<{ sheets: DepositInvoiceSheet[] }>(`/deposit-invoices/sheets?ids=${ids.map(encodeURIComponent).join(',')}`)).sheets;
 
-/** The invoices as they print: each with its sheet's order; a sheet that could not be read prints the row alone. */
 export async function printableDepositInvoices<T extends DepositInvoice>(rows: T[]): Promise<Array<T & { order: DepositInvoiceOrder | null }>> {
   let sheets: DepositInvoiceSheet[] = [];
   try { sheets = await fetchDepositInvoiceSheets(rows.map((r) => r.id)); } catch { sheets = []; }
@@ -90,7 +78,6 @@ export const useIssueMissingDepositInvoices = () => {
   });
 };
 
-/** Invoice the delivered orders the switch found already delivered (docs/bugs/0832). */
 export const useInvoiceDeliveredOrders = () => {
   const qc = useQueryClient();
   return useMutation({

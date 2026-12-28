@@ -14,24 +14,16 @@ import { contsSavedAccess, fullEverywhere, type ContsAccess } from "../access";
 
 const app = new Hono<{ Bindings: Env }>();
 
-/** The levels this engine account searches with. */
 export async function searchLevelsOf(env: Env, user: { role_name: string; permissions: string[] }): Promise<ContsAccess> {
   if (user.permissions.includes("*")) return fullEverywhere();
   return (await contsSavedAccess(env, user.role_name)) ?? {};
 }
 
-/** Property OS's names for the areas whose level opens each kind (its Permissions chart). */
 const AREA_LABEL: Record<string, string> = {
   projects: "Projects", scSales: "Sales", scInvoices: "Invoices", scProcurement: "Purchasing", serviceCases: "Service cases",
   scConsignment: "Consignment", scWarehouse: "Warehouse",
 };
 
-/**
- * The kinds this person's levels leave out of the search, each with the reason, so the connector can refuse with the
- * reason instead of answering "nothing numbered" (live test, 13 Dec 2026). `saved` is false when the role has no
- * levels saved at all: an engine role that is neither "*" nor one Property OS signs on with, or a Property OS role
- * whose last sign-on carried an area set this engine does not read (it is saved again at the next sign-on).
- */
 export function notSearchedKinds(levels: ContsAccess, saved: boolean): { kind: RenoSearchKind; reason: string }[] {
   const open = new Set(kindsFor(levels));
   return RENO_SEARCH_KINDS.filter((k) => !open.has(k)).map((kind) => ({

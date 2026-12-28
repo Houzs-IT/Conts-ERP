@@ -6,7 +6,6 @@ import { invalidBedSizes } from '../../_lib/bedSizes';
 import { purposeReady, saveBays } from '../../_lib/unitPurpose';
 import { placeholderOwnerId } from '../../_lib/placeholderOwner';
 
-/** GET /api/units?propertyId=&readiness= — the unit list (also the roster behind every unit picker). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -71,7 +70,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return fail('CONFLICT', 'That building already has a unit with this code.', 409, { unitCode: 'This code is already used in the building.' });
   }
 
-  // A sub-unit must hang off a real unit in the same building; a parent that is not there is refused, never turned into a loose unit.
   let parentUnitId: string | null = null, parentOwner: string | null = null;
   if (typeof b.parentUnitId === 'string' && b.parentUnitId) {
     const parent = await one<{ owner_id: string }>(env, 'SELECT owner_id FROM units WHERE id = ? AND property_id = ?', b.parentUnitId, b.buildingId);

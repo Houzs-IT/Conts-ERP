@@ -21,7 +21,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
     return fail('VALIDATION', 'Your current password is not right.', 422, { current: 'Not your current password' });
   }
 
-  // Enforced server-side as well as in the UI — the client checklist is convenience. A phone sign-in account picks a PIN.
   const pin = await signsInWithPin(env, session.userId);
   const problem = secretProblem(typeof password === 'string' ? password : '', pin);
   if (problem) return fail('VALIDATION', pin ? 'The PIN does not meet the rules.' : 'Password does not meet the requirements.', 422, { password: problem });

@@ -4,13 +4,6 @@ import { isAssignee, hasSupportRequest, hasJobKind, phoneOutcomesReady, phoneKin
 import { repairNotice } from '../../../../_lib/notices';
 import { PASS_KEY_DONE_ONLY } from '../../../../_lib/passKeyJobs';
 
-/** POST /api/maintenance/issues/:id/end { note?, taskTypeId?, helperTechnicianId? } — records when the repair finished.
- *  The job is not yet resolved: completing it (with the final amount) still raises the expense. This only
- *  stamps the end so the duration can be shown, and tells the office the job is ready to close.
- *  A technician on the phone ends only a job that is theirs, and only with at least one After photo or video.
- *  Stage 5 of the task flow (migration 0465), on the phone: a job with no kind (one added before the job list) is named
- *  one from the job list as it ends, so its pay is known (chew, 9 Dec 2026 "要算"); a job whose kind has a helper ("Big
- *  item + helper") names the technician who helped, who shares its pay ("两人平分"). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -29,7 +22,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     const after = await one<{ n: number }>(env, `SELECT COUNT(*)::int AS n FROM documents WHERE maintenance_id = ? AND kind IN ('photo','video') AND file_name LIKE 'after-%'`, id);
     if (!Number(after?.n)) return fail('VALIDATION', 'Add at least one After photo or video of the repair first.', 422, { photos: 'Add an After photo.' });
   }
-  // What the job was, when it has no kind yet, and who helped on a job of a kind with a helper.
   let named: PhoneKind | null = null;
   let helper: { id: string; name: string } | null = null;
   if (session.role === 'technician' && !cur.ended_at && await phoneOutcomesReady(env)) {

@@ -5,11 +5,8 @@ import { channexConfigured } from '../../../_lib/channex';
 import { processChannexBookingFeed } from '../../../_lib/channexBookingSync';
 import { processChannexMessagesAndReviews } from '../../../_lib/channexMessageSync';
 
-/** Airbnb, Booking.com and Agoda are one Channex account behind the scenes, so any one of them
- *  syncs the same shared account as the others. Other providers have no API wired up yet. */
 const CHANNEX_PROVIDERS = ['airbnb', 'booking_com', 'agoda'];
 
-/** POST /api/integrations/:provider/sync — see integrations/sync.ts. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

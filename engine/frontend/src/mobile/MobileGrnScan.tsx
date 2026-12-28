@@ -1,11 +1,3 @@
-// ----------------------------------------------------------------------------
-// MobileGrnScan — the mobile twin of the desktop ScanGrnModal (one product, one
-// logic layer). Photo a supplier DELIVERY ORDER; the background scan pipeline
-// reads it and CONVERTS the matching open PO line(s) into a DRAFT goods receipt.
-// Never posts stock; never creates a standalone GRN. Same /scan-gr/* contract
-// and shared scan-jobs helpers the desktop uses.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
@@ -66,7 +58,6 @@ export function MobileGrnScan({ onBack }: { onBack: () => void }) {
       .filter((j): j is ScanJob => Boolean(j))
       .sort((a, b) => jobTs(a.createdAt) - jobTs(b.createdAt));
   }, [jobsData, enqueuedJobIds]);
-  // No queue on this server: the open screen runs each queued scan (scan-job-driver.ts).
   useScanJobDriver("/scan-gr", trackedJobs, () => void refetch());
 
   const runScan = async () => {

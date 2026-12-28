@@ -1,5 +1,3 @@
-/* The line-card and list pill for a Sofa Accessory line (owner 2026-09-15:
-   HC-SO-2609-071's pillow lines showed OTHERS). */
 import { describe, expect, it } from 'vitest';
 
 import { badgeFor, CATEGORY_BADGE } from './category-badges';

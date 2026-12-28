@@ -45,9 +45,6 @@ function readItems(raw: unknown): Item[] | string {
   return out;
 }
 
-/** POST /api/airbnb-recon/decisions { month, items: [{ code, decision: 'confirm'|'keep', setAmount?, note?,
- *  income?: [{ key, typeId, subTypeId }] }] } — setAmount: a line to check takes Airbnb's figure. Edit access.
- *  Once answered, the month's payouts this settled get their journal entries (journal.ts postSettledPayouts). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -92,7 +89,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   const adjustments: { id: string; owner_id: string; unit_id: string; kind: string; amount: number; description: string; occurred_on: string; reference: string }[] = [];
   const audits: AuditEntry[] = [];
   const regenerate = new Set<string>();
-  // The units whose reservations this changes: a locked month of theirs needs its late difference posted (owner report close).
   const changedUnits = new Set<string>();
   let incomeSen = 0;
 
@@ -167,7 +163,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
         ON CONFLICT (month, code) DO NOTHING RETURNING code`, month, session.userId, at, JSON.stringify(decisions));
       if (added.length !== decisions.length) throw new Refused(409, 'CONFLICT', 'Someone confirmed one of these a moment ago. Reload the page.');
       if (updates.length) {
-        // Only from the figures the plan was made from: a reservation changed meanwhile stops the whole confirmation.
         const done = await all<{ id: string }>(tx, `
           UPDATE reservations r SET gross_booking_value = x.gross, state = x.state, updated_at = ?
           FROM jsonb_to_recordset(?::text::jsonb) AS x(id text, gross integer, state text, before_gross integer, before_state text)
@@ -195,15 +190,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
     throw e;
   }
 
-  // The late difference of a locked month goes on the next open month: that statement is the one to generate again.
   if (changedUnits.size) (await syncLate(env, { unitIds: [...changedUnits] })).months.forEach(m => regenerate.add(m));
-  // A payout whose last line this settled goes into the books (finance, 21 Dec 2026), after the answer.
   void afterResponse(waitUntil, () => postSettledPayouts(env, session, month));
 
   return json({
     ok: true, confirmed: decisions.filter(d => d.action !== 'keep').length, kept: decisions.filter(d => d.action === 'keep').length,
     reservations: updates.length, income: incomeSen, ownerShares: adjustments.map(a => ({ amount: a.amount, onMonth: a.occurred_on.slice(0, 7) })),
-    // Open statements read the reservations when they are generated (again).
     regenerate: [...regenerate].sort(),
   });
 };

@@ -3,7 +3,6 @@ import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db'
 import { requireSession } from '../../../_lib/auth';
 import { ruleOut, readRule } from '../../../_lib/guestReviewSetup';
 
-/** PATCH /api/reviews/guest-rules/:id — edits a rule (any field of POST), including turning it off. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -22,7 +21,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   return json({ ok: true, rule: ruleOut(await one<any>(env, 'SELECT * FROM guest_review_rules WHERE id = ?', id)) });
 };
 
-/** DELETE /api/reviews/guest-rules/:id — removes a rule. Reviews it already wrote stay as they are. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

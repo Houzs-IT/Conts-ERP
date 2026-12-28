@@ -1,21 +1,3 @@
-/* Photos per SKU (renovation catalog, migration 0062 scm.mfg_product_photos).
-
-   The same pipeline as model gallery photos (product-models.ts "Multi-photo
-   gallery"): R2 bucket SO_ITEM_PHOTOS, keys minted as
-   mfg-product-photos/<productId>/<uuid>.<ext>, optional client thumbnail at
-   <key>.thumb, first photo becomes primary.
-
-   Surface (registered on the mfgProducts router, behind its auth):
-     GET    /mfg-products/:id/photos                → { photos }
-     POST   /mfg-products/:id/photos   (multipart)  → { photo }
-     DELETE /mfg-products/:id/photos/:photoId       → { ok }
-     PATCH  /mfg-products/:id/photos/:photoId       → { ok }  body { is_primary?, order? }
-   and ONE public GET, mounted outside the auth gate in public-images.ts so a
-   bare <img src> works (no Authorization header rides an <img>):
-     GET    /api/scm/mfg-products/:id/photo/:key
-
-   Photos are optional (owner, 20 Oct 2026; migration 0130): any photo can be
-   removed, including the last one. */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Context } from 'hono';
 import { canEditSku } from '../lib/houzs-perms';
@@ -53,8 +35,6 @@ export function photoToWire(productId: string, p: PhotoCols) {
   };
 }
 
-/** The primary (else first) photo url and the photo count per SKU, for list
- *  pages. One read over the given ids. */
 export async function primaryPhotosFor(
   sb: SupabaseClient,
   productIds: string[],
@@ -72,7 +52,6 @@ export async function primaryPhotosFor(
       .order('is_primary', { ascending: false })
       .order('sort_order', { ascending: true });
     if (error) return { ok: false, reason: error.message };
-    // The primary photo, else the lowest sort order; chosen here, not by row order.
     const best = new Map<string, { is_primary: boolean; sort_order: number }>();
     for (const r of (data ?? []) as Array<{ product_id: string; r2_key: string; thumb_key: string | null; is_primary: boolean; sort_order: number }>) {
       const entry = {
@@ -93,8 +72,6 @@ export async function primaryPhotosFor(
   return { ok: true, byProduct };
 }
 
-/** R2 keys of a SKU's photos (main + thumb), read before the SKU is deleted so
- *  the objects can be removed after the cascade drops the rows. */
 export async function photoKeysFor(sb: SupabaseClient, productId: string, companyId: number): Promise<string[]> {
   const { data, error } = await scopeToCompanyId(
     sb.from('mfg_product_photos').select('r2_key, thumb_key').eq('product_id', productId),
@@ -232,7 +209,6 @@ export const patchMfgProductPhotoHandler = async (c: AppContext) => {
     if (!Number.isInteger(n) || n < 0) return c.json({ error: 'order_invalid', expected: 'non-negative integer' }, 400);
   }
   if (body.is_primary === true) {
-    // Demote first: the partial unique index allows one primary per SKU.
     const { error: dErr } = await scopeToCompanyId(
       sb.from('mfg_product_photos').update({ is_primary: false }).eq('product_id', id).eq('is_primary', true),
       co.companyId,
@@ -278,7 +254,6 @@ export const mfgProductPhotoProxyHandler = async (c: AppContext) => {
   return new Response(obj.body, {
     headers: {
       'content-type': obj.httpMetadata?.contentType ?? 'application/octet-stream',
-      // Keys are minted with crypto.randomUUID(), so a url names one fixed object.
       'cache-control': 'public, max-age=31536000, immutable',
     },
   });

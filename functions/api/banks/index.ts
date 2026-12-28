@@ -3,9 +3,6 @@ import { requireSession } from '../../_lib/auth';
 import { banks, banksInUse, banksReady, mayEditBanks } from '../../_lib/banks';
 import { bankCodeOf, bankCodeProblem } from '../../_lib/bankList';
 
-/** GET /api/banks — the bank list an owner's payout account is picked from (Owners > Banks; chew, 2 Dec 2026), hidden
- *  banks too, each with how many owners and other accounts are paid through it (inUse). `ready` is false before
- *  migration 0420: the fixed list is returned and it cannot be changed. `mayEdit`: whoever may change payout details. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -14,8 +11,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ ready, mayEdit: mayEditBanks(session), data: list.map(b => ({ ...b, inUse: used[b.code] ?? 0 })) });
 };
 
-/** POST /api/banks { code, name } — a new bank, listed last. The code is what is saved on the owner (MBBE), so it never
- *  changes once added; the name, which the screens and the payouts Excel print, can. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

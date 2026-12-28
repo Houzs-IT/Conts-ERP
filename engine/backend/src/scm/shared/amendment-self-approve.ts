@@ -36,24 +36,13 @@ import { LANE_APPROVE_KEY } from './amendment-lane';
  *  each have a reason not to be here (a PO follows LINES; PRICE is money). */
 export const SELF_APPROVE_LANE: AmendmentLane = 'DELIVERY';
 
-/** The permission that both signs that lane and unlocks the shortcut. */
 export const SELF_APPROVE_KEY = LANE_APPROVE_KEY[SELF_APPROVE_LANE];
 
 export type SelfApproveInput = {
-  /** Does the caller hold the lane's approve key (a `*` wildcard counts)? */
   holdsLaneKey: boolean;
-  /** Does THIS lane half change any line — i.e. a service line? */
   hasLineChanges: boolean;
 };
 
-/**
- * May this lane half of a submission apply the moment it is raised?
- *
- * Every argument is about the SUBMISSION, never about the person's intent: the
- * caller cannot ask for this and there is no flag in the request body. A change
- * that qualifies takes the shortcut; one that does not goes to the queue, and
- * the requester is told which happened.
- */
 export function laneSelfApproves(lane: AmendmentLane | null | undefined, input: SelfApproveInput): boolean {
   if (lane !== SELF_APPROVE_LANE) return false;
   if (!input.holdsLaneKey) return false;
@@ -61,8 +50,6 @@ export function laneSelfApproves(lane: AmendmentLane | null | undefined, input: 
   return true;
 }
 
-/** Why a half did NOT take the shortcut — for the audit note and the tests, so
- *  "it still asked for approval" always has a stated reason. */
 export function selfApproveRefusal(lane: AmendmentLane | null | undefined, input: SelfApproveInput): string | null {
   if (lane !== SELF_APPROVE_LANE) return `lane ${lane ?? 'legacy'} always needs its approver`;
   if (!input.holdsLaneKey) return 'requester does not hold the delivery approve key';

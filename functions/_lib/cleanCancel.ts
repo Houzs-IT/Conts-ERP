@@ -13,7 +13,6 @@ export interface CleaningJobSkip { id: string; unitNumber: string | null; reason
 
 export interface CancelledCleaningJobs {
   cancelled: number; skipped: CleaningJobSkip[];
-  /** The finished cleans' charges to their units deleted with them: how many, and their total in sen. */
   uncharged: { count: number; amount: number };
 }
 
@@ -25,17 +24,14 @@ export interface CancelledCleaningJobs {
  *    "要可以删除，因为他们会update错": staff mark the wrong job done, and the unit is charged for a clean that never happened. */
 export type FinishedJobs = 'keep' | 'management' | 'delete';
 
-/** What decides whether a job may go. */
 export interface KeepFacts {
   state: string; started_at: string | null; files: number; damage: number; money: number;
-  /** The finished clean's charge to its unit (chargeClean): the one cost deleted with it. */
   charge_id: string | null;
 }
 
 interface CancelCandidate extends KeepFacts {
   id: string; kind: string; title: string; unit_id: string | null; reservation_id: string | null;
   day: string; unit_number: string | null; cleaners: string | null; completed_at: string | null;
-  /** The client's invoice this outside job is billed on (migration 0393): it is taken off it first. */
   billed: string | null; invoice_id: string | null;
   charge_unit_id: string | null; charge_month: string | null; charge_amount: number | null; charge_on: string | null;
   charge_category: string | null; charge_description: string | null; charge_to: string | null;
@@ -43,8 +39,6 @@ interface CancelCandidate extends KeepFacts {
 
 interface AuditEntry { task: string; action: string; table: string; id: string; before: string | null; after: string | null }
 
-/** Why the job is kept, or null when it may be deleted. An open job with photos or videos stays: it is being cleaned. A
- *  finished one's photos and videos go with it (half of December's finished jobs have some, the wrong unit's included). */
 export function whyKept(job: KeepFacts, finished: FinishedJobs = 'keep'): string | null {
   const done = job.state === 'resolved';
   if (done && finished === 'keep') return 'already done';
@@ -78,7 +72,6 @@ function auditEntriesFor(job: CancelCandidate, reason: string, isBulk: boolean):
   };
   const entries = [cancelled];
   if (job.reservation_id) entries.push({ task: job.id, action: CLEANING_CANCELLED, table: 'reservations', id: job.reservation_id, before: null, after: JSON.stringify({ taskId: job.id, reason, day: job.day }) });
-  // As DELETE /api/expenses/:id records it.
   if (charge) entries.push({ task: job.id, action: 'expense.delete', table: 'expenses', id: charge.id, after: null,
     before: JSON.stringify({ unitId: job.charge_unit_id, category: job.charge_category, amount: charge.amount, incurredOn: job.charge_on, description: job.charge_description, chargeTo: job.charge_to }) });
   return entries;
@@ -113,8 +106,6 @@ async function loadCandidates(env: Env, taskIds: string[], invoicedSql: string):
 
 class Changed extends Error {}
 
-/** Deletes one finished clean, its charge to the unit and its audit trail together, or nothing (false: it changed
- *  meanwhile). The cleaner's pay (task_cleaners and the job's own pay) and its photos and videos go with the job. */
 async function deleteFinished(env: Env, actor: CleaningJobActor, job: CancelCandidate, reason: string, isBulk: boolean, invoicedSql: string): Promise<boolean> {
   try {
     return await transaction(env, async tx => {

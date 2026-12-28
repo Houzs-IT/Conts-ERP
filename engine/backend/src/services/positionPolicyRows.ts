@@ -1,23 +1,3 @@
-// ----------------------------------------------------------------------------
-// positionPolicyRows — the per-Title policy ROW (table `position_policy`),
-// keyed by position_id, that positionPolicy.ts resolves from before it falls
-// back to its name-keyed sets.
-//
-// WHY (Roles & Permissions review, owner 2026-09-16: 「先做 A，然后走 B」). Every
-// cohort and flag in positionPolicy.ts was keyed on the Title's NAME, so a
-// rename or a bulk "move to position" on the Team page changed a person's
-// access with nothing saying so (the Storekeeper Supervisor reviewer, the
-// Warehouse Crew KL fall-through to full, Outsource Transporter on full). This
-// row is the same decision stored against the id: cohort, which whitelist or
-// sales tier, and the three per-position flags. The whitelists themselves
-// (which pages a "storekeeper" profile opens) stay code — they are shapes, not
-// per-position settings — so a profile name is all a row carries.
-//
-// This module holds the TYPES, the VALIDATION, the LOADER and the SEED table.
-// The resolution (row → PositionPolicy) lives in positionPolicy.ts, next to
-// the whitelists it needs; this module must not import positionPolicy (cycle).
-// ----------------------------------------------------------------------------
-
 import type { Env } from "../types";
 
 export const POSITION_COHORTS = ["god", "full", "restricted", "sales"] as const;
@@ -36,13 +16,6 @@ export type SalesProfile = (typeof SALES_PROFILES)[number];
 
 export type PositionProfile = RestrictedProfile | SalesProfile;
 
-/** What this Title's job is on a PROJECT page and around the warehouse — the
- *  facet the name regexes in pmsAccess.ts / projectGates.ts used to decide.
- *  management / finance → PMS DIRECTOR (finance also sees product cost);
- *  purchasing → PMS PURCHASING + product cost; logistic → PMS LOGISTIC;
- *  driver → PMS DRIVER; helper → PMS DRIVER and crew-scoped; warehouse →
- *  crew-scoped; other → PMS OTHER. The sales cohort is PIC / SALES from its
- *  cohort regardless of duty. */
 export const POSITION_DUTIES = [
   "management",
   "finance",
@@ -58,16 +31,10 @@ export type PositionDuty = (typeof POSITION_DUTIES)[number];
 export interface PositionPolicyRow {
   position_id: number;
   cohort: PositionCohort;
-  /** restricted → which whitelist; sales → director or rep; god / full → null. */
   profile: PositionProfile | null;
-  /** full cohort only: may post journals / raise vouchers (Finance Manager). */
   can_move_money: boolean;
-  /** full cohort only: may write SCM master data without the flat key. */
   can_write_config: boolean;
-  /** restricted cohort only: sees only their OWN delivery jobs and fails closed
-   *  to an empty board when unlinked (Driver / Helper). */
   is_fleet: boolean;
-  /** Job on a project page / around the warehouse — see POSITION_DUTIES. */
   duty: PositionDuty;
 }
 
@@ -149,9 +116,6 @@ export function validatePolicyRow(
   };
 }
 
-/** Coerce a DB row (D1 answers the flags as 0/1 integers, Postgres through the
- *  shim may answer booleans) into the typed row; null for a malformed row so
- *  the resolver falls back to the name rule rather than trusting garbage. */
 export function policyRowFromDb(raw: {
   position_id?: unknown;
   cohort?: unknown;
@@ -170,7 +134,6 @@ export function policyRowFromDb(raw: {
     can_move_money: asFlag(raw.can_move_money) ?? false,
     can_write_config: asFlag(raw.can_write_config) ?? false,
     is_fleet: asFlag(raw.is_fleet) ?? false,
-    // A database that predates the duty column answers undefined: "other".
     duty: raw.duty ?? "other",
   });
   return v.ok ? v.row : null;
@@ -202,17 +165,8 @@ export async function loadAllPositionPolicyRows(env: Env): Promise<Map<number, P
   return out;
 }
 
-/**
- * THE SEED — one row per production Title as of 2026-09-16, transcribed from
- * what the name-keyed rules resolved that day (positionPolicyRows.test.ts pins
- * that each row resolves byte-identically to its name, and that the SQL
- * migration carries exactly these tuples). By SLUG, which is stable; the
- * migration inserts `SELECT id FROM positions WHERE slug = ...`, so a slug this
- * environment lacks simply seeds nothing.
- */
 export interface PositionPolicySeedEntry extends PositionPolicyInputRow {
   slug: string;
-  /** The production name on 2026-09-16 — used by the parity test only. */
   name: string;
   department: string | null;
 }

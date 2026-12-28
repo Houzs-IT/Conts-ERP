@@ -1,9 +1,6 @@
 import { type Env, all } from './db';
 import { hasColumn } from './auth';
 
-/** The unit Type list (Studio, 1 bedroom, ...), kept by staff on the Units screen (staff sheet UNIT, 26 Oct 2026;
- *  migration 0161). Before 0161 it is the fixed list below, the one units.layout_type was checked against. The cleaning
- *  price grid has a row per active type (servicePrices.layoutGrid). */
 export interface LayoutTypeRow { key: string; label: string; sortOrder: number; isActive: boolean }
 
 export const BUILT_IN_LAYOUTS: readonly LayoutTypeRow[] = [
@@ -13,7 +10,6 @@ export const BUILT_IN_LAYOUTS: readonly LayoutTypeRow[] = [
 
 export const layoutTypesReady = (env: Env): Promise<boolean> => hasColumn(env, 'unit_layout_types', 'key');
 
-/** Every type, hidden ones too (a unit may still have one), in the order staff set. */
 export async function layoutTypes(env: Env): Promise<LayoutTypeRow[]> {
   if (!(await layoutTypesReady(env))) return [...BUILT_IN_LAYOUTS];
   const rows = await all<{ key: string; label: string; sort_order: number; is_active: boolean }>(env,
@@ -21,5 +17,4 @@ export async function layoutTypes(env: Env): Promise<LayoutTypeRow[]> {
   return rows.map(r => ({ key: r.key, label: r.label, sortOrder: Number(r.sort_order), isActive: r.is_active === true }));
 }
 
-/** A key for a new type from its label: "Loft 2 storey" -> "loft_2_storey". Empty when the label has no letter or digit. */
 export const layoutKeyOf = (label: string): string => label.trim().toLowerCase().replace(/\+/g, '_plus').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);

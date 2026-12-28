@@ -6,7 +6,6 @@ import { sampleOwnerFor, statementMonths, statementId } from '../../../_lib/demo
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-/** GET /api/demo/portal/documents?ownerId=demo-... — the sample owner's documents: one sample statement a month. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

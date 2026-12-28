@@ -1,17 +1,3 @@
-// ----------------------------------------------------------------------------
-// HEIC / HEIF (iPhone photos) -> JPEG in the browser, before upload.
-//
-// The renovation upload routes keep their JPEG / PNG / WebP / PDF allow-list:
-// a Worker cannot decode HEIC, and the photos must open on every screen and in
-// the printed delivery note. So an iPhone photo is converted here:
-//   1. the browser's own decoder first (Safari decodes HEIC natively);
-//   2. otherwise heic2any (libheif in the browser), loaded only when a HEIC
-//      file actually turns up, so nobody else downloads it;
-//   3. otherwise a clear refusal: the upload does not happen.
-// Every other file passes through untouched.
-// ----------------------------------------------------------------------------
-
-/** Add to a file input's `accept` so phones and desktops offer HEIC files. */
 export const HEIC_ACCEPT = ".heic,.heif,image/heic,image/heif";
 
 const HEIC_TYPES = new Set(["image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence"]);
@@ -19,7 +5,6 @@ const HEIC_TYPES = new Set(["image/heic", "image/heif", "image/heic-sequence", "
 export function isHeicFile(file: File): boolean {
   const type = (file.type || "").toLowerCase();
   if (HEIC_TYPES.has(type)) return true;
-  // Chrome on Windows / Android often reports "" or octet-stream for HEIC.
   return /\.(heic|heif)$/i.test(file.name || "");
 }
 
@@ -34,9 +19,7 @@ export class HeicConversionError extends Error {
 }
 
 export interface HeicConverters {
-  /** Browser-native decode to JPEG; null when the browser cannot decode HEIC. */
   native?: (file: File) => Promise<Blob | null>;
-  /** Library decode to JPEG; throws when it cannot. */
   library?: (file: File) => Promise<Blob>;
 }
 
@@ -80,10 +63,6 @@ function jpegName(name: string): string {
   return `${base || "photo"}.jpg`;
 }
 
-/**
- * The file to upload: HEIC / HEIF converted to JPEG, anything else unchanged.
- * Throws HeicConversionError when a HEIC photo cannot be converted.
- */
 export async function toUploadableImage(file: File, converters: HeicConverters = {}): Promise<File> {
   if (!isHeicFile(file)) return file;
   const native = converters.native ?? nativeToJpeg;

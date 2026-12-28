@@ -1,9 +1,3 @@
-/* docs/bugs/0931-a-new-title-could-not-be-created-anywhere-the-positions-tab.md
- * — the Titles tab (PositionsTab, ?tab=positions) was switched off on every
- * surface by #744, so no screen could create a Title. It is back in the Team
- * strip for users.manage. Renders the REAL Team page; faked: auth, the api
- * client (every read answers empty) and the toast/dialog hooks.
- */
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

@@ -1,19 +1,7 @@
-/* Proof of delivery / completion on the project.
-
-   A line has POD when one of these covers it in full:
-     - a site receipt (GRN received_at_site) on its PO line: photos + signature at the unit
-     - a delivery order from our warehouse that is signed/delivered with a POD
-       (signature or photo) on the engine's existing MobilePOD
-   A stage completes only when every line it owns has a POD (spec section 5). A line that never gets a PO
-   (owner-supplied goods, in-house work, system rows: needsPod false) needs none, or its stage could never
-   complete (owner decision, 10 Oct 2026). */
-
 import type { StageView } from "./stages";
 
 export interface LinePod {
-  /** qty received on site receipts for this SO line */
   siteQty: number;
-  /** qty on delivered DOs that carry a POD */
   doPodQty: number;
 }
 
@@ -23,7 +11,6 @@ export interface PodCoverage {
   missing: string[];
 }
 
-/** Quantity each line needs proof of delivery for; lines with needsPod false are left out. */
 export function podQtyBySoItem(lines: ReadonlyArray<{ soItemId: string; qty: number; needsPod?: boolean }>): Map<string, number> {
   return new Map(lines.filter((l) => l.needsPod !== false).map((l) => [l.soItemId, l.qty]));
 }
@@ -61,7 +48,6 @@ export interface EvidenceGroup {
   photos: EvidencePhoto[];
 }
 
-/** Photos grouped by room, rooms in first-seen order, unknown room last. */
 export function groupEvidence(photos: readonly EvidencePhoto[]): EvidenceGroup[] {
   const groups = new Map<string, EvidencePhoto[]>();
   const NONE = "No room";

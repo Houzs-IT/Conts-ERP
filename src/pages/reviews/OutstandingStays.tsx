@@ -30,9 +30,6 @@ interface Payload {
 }
 const CHANNELS = [{ value: 'airbnb', label: 'Airbnb' }, { value: 'booking_com', label: 'Booking.com' }, { value: 'agoda', label: 'Agoda' }, { value: 'direct', label: 'Direct' }];
 
-/** Outstanding tab: finished reservations that have not left a review, newest checkout first, with how many days
- *  ago the guest left. Past the channel's review window (src/lib/reviewRules.ts) a stay is "Window closed": it can
- *  no longer be reviewed, so it is not worth chasing. */
 export function OutstandingStays() {
   const url = useUrlState();
   const f = { from: url.get('from'), to: url.get('to'), channel: url.get('channel'), propertyId: url.get('propertyId'), unitId: url.get('unitId'), window: url.get('window') };

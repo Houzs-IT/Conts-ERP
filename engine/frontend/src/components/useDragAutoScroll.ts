@@ -1,12 +1,5 @@
 import { useEffect, useRef } from "react";
 
-/** Edge auto-scroll for a drag (owner 2026-09-27). While a drag is in flight,
- *  call `at(clientY)` on each dragover; a stationary hover within `edge`px of the
- *  scroller's top or bottom keeps scrolling on a timer — dragover stops firing
- *  when the cursor is still, so a plain handler cannot carry a row past the
- *  visible window. Call `stop()` on drop / dragend; the timer is also cleared on
- *  unmount. `getScroller` is read lazily (at drag time), so the caller may pass a
- *  ref that is declared after this hook runs. */
 export function useDragAutoScroll(
   getScroller: () => HTMLElement | null,
   edge = 56,

@@ -28,7 +28,6 @@ export interface UnitExportExtras {
   electricAccount?: string | null; wifiAccount?: string | null; indahWater?: string | null;
 }
 
-/** Every unit with every field the Units page holds, as rows for downloadTable. Nightly price is empty for roles that do not see money. */
 export function unitExportRows(units: Unit[], buildings: Building[], readiness: Record<string, UnitReadiness>, extras: Record<string, UnitExportExtras>, types: readonly ContractType[]): ExportCell[][] {
   const building = new Map(buildings.map(b => [b.id, b]));
   const code = new Map(units.map(u => [u.id, u.unitCode]));
@@ -51,7 +50,6 @@ export function unitExportRows(units: Unit[], buildings: Building[], readiness: 
       x?.electricAccount, x?.wifiAccount, x?.indahWater,
     ];
   }).filter(row => {
-    // A row identical to an earlier one in every column is a repeat; keep the first.
     const key = JSON.stringify(row);
     if (seen.has(key)) return false;
     seen.add(key);
@@ -63,5 +61,5 @@ export async function exportUnits(units: Unit[], buildings: Building[], readines
   try {
     const { data } = await api.get<{ data: Record<string, UnitExportExtras> }>('/units/export');
     downloadTable('xlsx', 'units-all-details', 'Units', UNIT_EXPORT_COLUMNS, unitExportRows(units, buildings, readiness, data, types));
-  } catch (e) { notifyFailure(e); } // no file rather than one with its codes silently empty
+  } catch (e) { notifyFailure(e); }
 }

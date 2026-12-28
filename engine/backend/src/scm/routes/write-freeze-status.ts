@@ -41,7 +41,6 @@ export const writeFreezeStatus = new Hono<{ Bindings: Env; Variables: Variables 
 
 const FREEZE_TTL_MS = 30_000;
 
-/** One line an operator can read without decoding the JSON below it. */
 function summarise(
   scope: "off" | "all" | number[],
   open: readonly string[],
@@ -70,8 +69,6 @@ writeFreezeStatus.get("/", async (c) => {
   try {
     row = await readFreezeUncached(getSupabaseService(c.env));
   } catch {
-    /* Mirrors the middleware's OUTAGE behaviour, and says so rather than
-       reporting a state we did not read. The middleware fails OPEN here. */
     return c.json(
       {
         key: "scm.write_freeze",
@@ -95,10 +92,6 @@ writeFreezeStatus.get("/", async (c) => {
       companies: Array.isArray(value.scope) ? value.scope : null,
     },
     openAreas: value.open.map((a) => ({ area: a, label: areaLabel(a), opens: prefixesForArea(a) })),
-    /* Surfaced, never silently dropped: an area token we could not resolve did
-       NOT lift anything, and an operator who thinks he reopened sales orders
-       needs to see his typo here rather than infer it from staff still being
-       stuck. */
     unresolvedTokens: value.unknown,
     malformed: value.malformed,
     staffMessage: freezeMessage(message, null, false),
@@ -109,11 +102,6 @@ writeFreezeStatus.get("/", async (c) => {
       label: areaLabel(a),
       opens: prefixesForArea(a),
     })),
-    /* Honest about the ceiling of a staged lift: these routers carry no L2 key,
-       so no exception can name them and they stay frozen until the whole
-       company is unfrozen. Several accept writes (hr, categories, localities,
-       currencies, state-warehouse-mappings, staff, pos-cart,
-       personal-quick-picks, sales-analysis). */
     neverLiftable: [...SCM_UNGUARDED_PREFIXES],
     staged,
     cacheTtlMs: FREEZE_TTL_MS,

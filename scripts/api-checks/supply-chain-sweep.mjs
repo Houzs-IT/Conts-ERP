@@ -1,10 +1,3 @@
-// Supply chain fixes from the 11 Oct 2026 click sweep: refused input, the contract the screens rely on for
-// document lines, and fleet due dates that a later record has replaced. Creates its own rows and removes them.
-//
-// Run: 1. BIGDATA_PORT=55445 node scripts/api-checks/hostplatform-import.mjs <data folder> --serve   (leave it running)
-//      2. a local server on that database (SESSION_SECRET in .dev.vars), e.g. on :8805
-//      3. BASE=http://localhost:8805 node scripts/api-checks/supply-chain-sweep.mjs
-// Signs in as the local dev account (dev@local.test), which exists only in the imported local database.
 const BASE = process.env.BASE ?? 'http://localhost:8805';
 const EMAIL = process.env.CHECK_EMAIL ?? 'dev@local.test';
 const PASSWORD = process.env.CHECK_PASSWORD ?? 'LocalTest1';
@@ -28,7 +21,6 @@ async function refuses(name, method, path, body, field) {
 const tag = `SWP${Date.now().toString(36).slice(-5).toUpperCase()}`;
 const cleanup = [];
 
-// Email addresses on the supply chain masters.
 await refuses('customer with a bad email', 'POST', '/api/customers', { code: `${tag}-C`, name: 'Sweep customer', email: 'not-an-email' }, 'email');
 await refuses('supplier with a bad email', 'POST', '/api/suppliers', { code: `${tag}-S`, name: 'Sweep supplier', email: 'a@b' }, 'email');
 await refuses('3PL company with a bad email', 'POST', '/api/threepl-companies', { code: `${tag}-T`, name: 'Sweep carrier', email: 'ops@' }, 'email');
@@ -43,7 +35,6 @@ await refuses('3PL company with a bad email', 'POST', '/api/threepl-companies', 
   }
 }
 
-// A rate card whose cap is below its minimum charge.
 await refuses('rate card cap below minimum', 'POST', '/api/rate-cards', { name: `${tag} card`, minChargeSen: 5000, capSen: 3000, rules: [] }, 'capSen');
 {
   const r = await call('POST', '/api/rate-cards', { name: `${tag} card`, minChargeSen: 5000, capSen: 9000, rules: [] });
@@ -54,7 +45,6 @@ await refuses('rate card cap below minimum', 'POST', '/api/rate-cards', { name: 
   }
 }
 
-// A duplicate category id is refused (the screen used to keep the refused row on screen).
 {
   const id = tag.toLowerCase();
   const a = await call('POST', '/api/categories', { id, label: 'Sweep', icon: 'box' });
@@ -64,7 +54,6 @@ await refuses('rate card cap below minimum', 'POST', '/api/rate-cards', { name: 
   if (a.status === 201) cleanup.push(['DELETE', `/api/categories/${id}`]);
 }
 
-// Fleet: an overdue service that a later service replaced no longer marks the vehicle as in maintenance.
 {
   const v = await call('POST', '/api/vehicles', { code: `${tag}-V`, plate: 'SWP 1', vehicleType: 'Van' });
   check('vehicle is created', v.status === 201, `${v.status} ${v.text}`);

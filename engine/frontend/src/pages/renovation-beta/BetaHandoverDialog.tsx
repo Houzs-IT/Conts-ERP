@@ -1,6 +1,3 @@
-/* Handover (owner, 7 Nov 2026): the customer signs and takes the keys. Unfinished tasks do not stop it, they stay open; only
-   an open defect does, because the server refuses until every defect is closed. */
-
 import { useRef, useState, type ReactElement } from "react";
 import { renovationApi } from "../projects/renovation/renovationApi";
 import { errorText } from "../projects/renovation/renovationModel";

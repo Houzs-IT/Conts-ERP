@@ -1,16 +1,3 @@
-// Port of 2990 packages/shared/src/so-amendment.test.ts, alongside the port of
-// so-amendment.ts itself. The two implementations are byte-identical apart from
-// so-amendment.ts's header comment, so this suite ports 1:1 — no adaptation.
-//
-// Why it is worth porting rather than assuming: this state machine is the ONLY
-// thing standing between a locked SO and an out-of-order transition, and it was
-// the one axis where 2990 was genuinely ahead of us (it had this test; we had
-// none). Houzs has since diverged UPWARDS from 2990 on amendments — mig 0119's
-// header_changes / old_header_snapshot, company scoping, the mirror write guard
-// — but every one of those sits in the ROUTE layer. The transitions below are
-// the shared floor, and a silent edit to FLOW would otherwise be caught by
-// nothing.
-
 import { describe, it, expect } from "vitest";
 import { nextStatus, canTransition, receivedFloorViolation, type AmendStatus } from "./so-amendment";
 
@@ -40,18 +27,6 @@ describe("so-amendment state machine", () => {
   });
 });
 
-/* Owner 2026-07-19 — withdraw. The REQUESTER pulling their own request back, as
-   distinct from an approver refusing it. Before this the person who raised a
-   mistaken amendment could neither correct it nor close it (reject is gated to
-   scm.amendment.approve_po, which a salesperson does not hold), so their only
-   move was to raise ANOTHER one — and one Sales Order ended up carrying two or
-   three competing amendment documents with nothing to say which was
-   authoritative.
-
-   The design decision these pin: withdraw is NOT a new status. It lands on the
-   same terminal REJECTED, because that is what releases uq_so_amendment_open so
-   a corrected request can be raised immediately. Anything that gave it a status
-   of its own would silently keep the order wedged. */
 describe("withdraw", () => {
   it("closes a still-REQUESTED amendment", () => {
     expect(canTransition("REQUESTED", "withdraw")).toBe(true);
@@ -63,8 +38,6 @@ describe("withdraw", () => {
   });
 
   it("is refused once anyone has acted on the amendment", () => {
-    // Retracting after a supplier has been told, or after either gate approved,
-    // would erase work somebody else did. From there the route is reject.
     for (const s of ["SUPPLIER_PENDING", "SO_APPROVED", "PO_APPROVED"] as AmendStatus[]) {
       expect(canTransition(s, "withdraw")).toBe(false);
       expect(nextStatus(s, "withdraw")).toBeNull();

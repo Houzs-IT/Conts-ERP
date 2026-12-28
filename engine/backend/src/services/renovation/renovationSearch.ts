@@ -49,7 +49,6 @@ export interface RenoSearchHit {
   label: string;
   sub: string;
   date: string | null;
-  /** The engine screen that opens it. */
   path: string;
 }
 
@@ -58,7 +57,6 @@ export interface RenoSearchResult { hits: RenoSearchHit[]; degraded: RenoSearchK
 type Level = "none" | "view" | "edit" | "full";
 export type RenoSearchAccess = Record<string, Level | undefined>;
 
-/** The Property OS area whose level opens each kind (conts/access.ts maps the areas to the engine's pages). */
 export const AREA_OF: Record<RenoSearchKind, string[]> = {
   project: ["projects"],
   customer: ["scSales", "projects"],
@@ -90,11 +88,8 @@ export function kindsFor(access: RenoSearchAccess): RenoSearchKind[] {
 }
 
 export interface SearchTerms {
-  /** Up to five lower-case words, LIKE wildcards escaped, each wrapped in %. */
   words: string[];
-  /** The letters and digits typed, nothing else, as %key% ('' when fewer than 3). */
   key: string;
-  /** A Malaysian number typed with its country code (60...) also as the local number (0...), as %key% or ''. */
   localKey: string;
 }
 
@@ -109,10 +104,8 @@ export function searchTerms(raw: string): SearchTerms {
   return { words, key, localKey };
 }
 
-/* The same expression as the indexes in migrations-pg/0206: letters and digits only, lower case. */
 const norm = (col: string) => `regexp_replace(lower(coalesce(${col}, '')), '[^a-z0-9]+', '', 'g')`;
 
-/** WHERE fragment and its arguments: every word in one of `text`, or the typed key in one of `keyed` (normalised). */
 export function matchSql(t: SearchTerms, text: string[], keyed: string[]): { sql: string; args: string[] } {
   const args: string[] = [];
   const wordsSql = t.words.map((w) => {
@@ -130,17 +123,13 @@ export function matchSql(t: SearchTerms, text: string[], keyed: string[]): { sql
 }
 
 export interface CompanyFragments {
-  /** ` AND <col> = <active>` style fragments (companyScope.ts); "" when unresolved. Takes the column. */
   active: (col: string) => string;
-  /** The service cases' scope: the caller's allowed companies (routes/assr.ts assrCompanySql). */
   allowed: (col: string) => string;
-  /** ` AND ...` on `projects p`: the projects of the other company's brand left out (services/projectBrandScope.ts). */
   projectBrand?: string;
 }
 
 const s = (v: unknown): string => (v == null ? "" : String(v).trim());
 const join = (...parts: unknown[]) => parts.map(s).filter(Boolean).join(" · ");
-/** The Malaysian calendar day of a date column, YYYY-MM-DD. Timestamp columns reach here as Date objects, text ones as strings. */
 export function day(v: unknown): string | null {
   if (v == null || v === "") return null;
   if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
@@ -189,7 +178,6 @@ const SOURCES: Source[] = [
       return r.map((x) => ({
         kind: "customer" as const, id: s(x.id), label: s(x.name) || "Customer",
         sub: join(x.phone, x.email, x.city), date: null,
-        // The renovation project list, searched for the customer: their projects, quotations and orders hang off it.
         path: `/renovation/projects?q=${encodeURIComponent(s(x.name))}`,
       }));
     },
@@ -509,8 +497,6 @@ const SOURCES: Source[] = [
     },
   },
   {
-    // A stock adjustment has no number and no page of its own: it is one line of the stock ledger, found by what it
-    // moved, and opens the Stock adjustments list searched for that item.
     kind: "stock_adjustment",
     async run(db, t, co, limit) {
       const m = matchSql(t, ["im.item_code", "im.product_name", "im.notes", "im.reason_code", "w.name"], ["im.item_code", "im.source_doc_no"]);
@@ -532,8 +518,6 @@ function titleWord(v: unknown): string {
   return w ? w.charAt(0).toUpperCase() + w.slice(1) : "";
 }
 
-/** Searches the kinds asked for (all the access opens when `only` is empty), `limit` rows each. A kind whose read
- *  fails is named in `degraded`, so the screen can say it could not look instead of showing it as empty. */
 export async function renovationSearch(
   db: Db, raw: string, access: RenoSearchAccess, co: CompanyFragments, opts: { only?: RenoSearchKind | null; limit: number },
 ): Promise<RenoSearchResult> {

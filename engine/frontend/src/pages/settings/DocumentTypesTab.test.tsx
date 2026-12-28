@@ -1,5 +1,3 @@
-// Settings → Documents: the document-type registry with its
-// "attachment required before submit" switch (owner 2026-09-06).
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

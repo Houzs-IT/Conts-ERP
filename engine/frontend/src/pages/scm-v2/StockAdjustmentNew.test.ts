@@ -1,5 +1,3 @@
-/* HC-0141: found stock on a code with no lots was refused (cost_required) because
- * the form had no way to send the unit cost the server asks for. */
 import { describe, it, expect } from 'vitest';
 import { blankLine, lineInput } from './StockAdjustmentNew';
 

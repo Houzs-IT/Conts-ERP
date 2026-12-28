@@ -1,4 +1,3 @@
-// A Direct pay deposit as a share of the bill or quotation (chew, 17 Nov 2026): the total times the percent, to the sen.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

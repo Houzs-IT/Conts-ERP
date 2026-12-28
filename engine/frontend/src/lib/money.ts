@@ -34,15 +34,12 @@
 
 export type MoneyParseOk = {
   ok: true;
-  /** Integer sen. 0 when `empty`. */
   sen: number;
-  /** True when the field was blank — "nothing entered", not "unreadable". */
   empty: boolean;
 };
 
 export type MoneyParseFail = {
   ok: false;
-  /** One plain-language sentence, ready to show the user. No codes, no jargon. */
   message: string;
 };
 
@@ -53,34 +50,21 @@ export type MoneyParseResult = MoneyParseOk | MoneyParseFail;
  *  a value past this is a mis-paste, not a price. */
 const MAX_SEN = 999_999_999_999;
 
-/**
- * Normalise the characters a human (or their keyboard) may have produced into
- * plain ASCII. Full-width digits and punctuation come from IME input; the
- * non-breaking space comes from copy-paste out of Excel and web pages.
- */
 function normaliseDigits(raw: string): string {
   let out = '';
   for (const ch of raw) {
     const code = ch.codePointAt(0)!;
-    if (code >= 0xff10 && code <= 0xff19) out += String.fromCharCode(code - 0xff10 + 0x30); // ０-９
-    else if (code === 0xff0e) out += '.'; // ．
-    else if (code === 0xff0c) out += ','; // ，
-    else if (code === 0xff0b) out += '+'; // ＋
-    else if (code === 0xff0d || code === 0x2212) out += '-'; // －, −
-    else if (code === 0x00a0 || code === 0x202f || code === 0x2007) out += ' '; // NBSP family
+    if (code >= 0xff10 && code <= 0xff19) out += String.fromCharCode(code - 0xff10 + 0x30);
+    else if (code === 0xff0e) out += '.';
+    else if (code === 0xff0c) out += ',';
+    else if (code === 0xff0b) out += '+';
+    else if (code === 0xff0d || code === 0x2212) out += '-';
+    else if (code === 0x00a0 || code === 0x202f || code === 0x2007) out += ' ';
     else out += ch;
   }
   return out;
 }
 
-/**
- * Parse a decimal the user typed into an integer scaled by 10^`decimals`.
- *
- * This is the shared core: money is this with `decimals: 2`, and quantities are
- * this with a wider allowance. Both need the same acceptance and — more
- * importantly — the same refusals, which is the whole reason they are not two
- * functions that will drift.
- */
 export function parseScaledDecimal(
   raw: unknown,
   opts: { decimals: number; allowNegative?: boolean; label?: string },
@@ -108,16 +92,13 @@ export function parseScaledDecimal(
   const original = raw.trim();
   if (original === '') return { ok: true, sen: 0, empty: true };
 
-  // Accept what a human plainly meant: currency prefix, stray spaces.
   let s = normaliseDigits(original).trim();
   s = s.replace(/^(rm|myr|\$)\s*/i, '').trim();
 
-  // Sign, if any, before we look at the digits.
   let negative = false;
   if (s.startsWith('-')) { negative = true; s = s.slice(1).trim(); }
   else if (s.startsWith('+')) { s = s.slice(1).trim(); }
 
-  // Internal spaces are never meaningful in an amount ("1 200" is a paste).
   s = s.replace(/\s+/g, '');
   if (s === '') return { ok: false, message: `${label} looks incomplete. Please type the number again.` };
 
@@ -168,8 +149,6 @@ export function parseScaledDecimal(
     return { ok: false, message: `${label} can't be negative. Please enter a positive amount.` };
   }
 
-  // Integer assembly — never a float multiply. "12.3" with decimals 2 becomes
-  // 12 * 100 + 30.
   const frac = fracPartRaw.padEnd(decimals, '0');
   const scale = 10 ** decimals;
   const whole = intPart === '' ? 0 : Number(intPart);
@@ -186,12 +165,6 @@ export function parseScaledDecimal(
   return { ok: true, sen: value, empty: false };
 }
 
-/**
- * Parse a money field into INTEGER SEN. The single entry point every money
- * input should use.
- *
- * @param label how to name this field back to the user, e.g. `Unit price on line 2`.
- */
 export function parseMoneyToSen(
   raw: unknown,
   label?: string,
@@ -200,23 +173,14 @@ export function parseMoneyToSen(
   return parseScaledDecimal(raw, { decimals: 2, allowNegative: opts?.allowNegative ?? false, label });
 }
 
-/**
- * Parse a quantity. Same acceptance and same refusals as money — a quantity
- * that silently reads as 0 zeroes the line amount just as surely as a bad
- * price does, which is why it shares the core rather than keeping its own
- * `parseFloat(x) || 0`.
- */
 export function parseQuantity(raw: unknown, label?: string): MoneyParseResult {
   return parseScaledDecimal(raw, { decimals: 3, allowNegative: false, label: label ?? 'That quantity' });
 }
 
-/** Integer sen -> the RM number an API payload expects. Exact for any value
- *  this parser can produce (at most 2 decimals, within safe-integer range). */
 export function senToRm(sen: number): number {
   return sen / 100;
 }
 
-/** Quantity scaled by 1000 (what `parseQuantity` returns) -> a plain number. */
 export function scaledToQuantity(scaled: number): number {
   return scaled / 1000;
 }

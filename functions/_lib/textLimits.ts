@@ -1,12 +1,8 @@
-/** Upper limits on any text sent to the API, checked once for every write in the middleware. Most endpoints trim
- *  only some fields, so a 500,000-character guest or owner name was saved as it came (11 Oct 2026) and then stretched
- *  every list, PDF and export it appeared in. A name or title is a line; anything else is at most a long note. */
 export const NAME_MAX = 300;
 export const TEXT_MAX = 10_000;
 
 const NAME_KEY = /(?:^|[a-z_])(?:name|Name|title|Title)$/;
 
-/** The first text value over its limit, as a field path and a sentence, or null when everything fits. */
 export function overLimit(body: unknown, path = ''): { field: string; message: string } | null {
   if (typeof body === 'string') {
     const key = path.split('.').pop() ?? '';

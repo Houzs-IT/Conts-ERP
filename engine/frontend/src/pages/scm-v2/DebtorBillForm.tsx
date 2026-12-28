@@ -1,15 +1,3 @@
-// ----------------------------------------------------------------------------
-// DebtorBillForm — the one form behind New, Edit and Copy of an Other Debtor
-// bill (owner 2026-09-06: 刚刚说的功能这普通 payment 也要有,other debtor bill
-// 那边也要有 — the AP invoice's round 3 carried to its sibling). A debtor bill
-// posts the moment it exists, so New and Copy read "Post bill"; an Edit
-// re-posts (the route writes the contra and the fresh entry). Lines in the
-// owner's order — account, description, amount — Insert adds a line and lands
-// on it, Enter on an amount moves down, amounts read 1,800.00. A line with a
-// description and neither account nor amount is a TEXT line (owner 2026-09-21:
-// 有一些我只想放 description 罢了): it prints on the invoice and books nothing.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useRef, useState } from 'react';
 import { type Department } from '../../conts/department';
 import { nextLineSub, SubDepartmentSelect } from '../../conts/SubDepartmentSelect';
@@ -24,7 +12,6 @@ import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { fmtSen } from '../../vendor/shared/format';
 import styles from './SalesOrderDetail.module.css';
 
-/* Conts: each money line's department (finance phase 1, spec 3.5), required before saving; a text line has none. */
 export type BillFormLine = { rid: number; description: string; creditAccountCode: string; amountSen: number; department: Department | ''; subDepartmentId?: string | null };
 export type BillFormValues = { billDate: string; notes: string; lines: BillFormLine[] };
 export type BillFormMode = 'new' | 'edit' | 'copy';
@@ -34,7 +21,6 @@ const myt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slic
 export const emptyBillLine = (rid: number, department: Department | '' = '', subDepartmentId: string | null = null): BillFormLine => ({ rid, description: '', creditAccountCode: '', amountSen: 0, department, subDepartmentId });
 export const emptyBillForm = (): BillFormValues => ({ billDate: myt(), notes: '', lines: [emptyBillLine(1)] });
 
-/** A description with neither account nor amount: text on the paper, nothing in the books. */
 export const isTextLine = (l: BillFormLine): boolean => !l.creditAccountCode && l.amountSen <= 0 && l.description.trim().length > 0;
 
 export const toBillSubmit = (v: BillFormValues): BillFormSubmit => ({
@@ -64,7 +50,6 @@ export const DebtorBillForm = ({ mode, initial, accounts, receivedSen = 0, savin
   mode: BillFormMode;
   initial: BillFormValues;
   accounts: Account[];
-  /** Money already received against the bill being edited: the total may not fall below it. */
   receivedSen?: number;
   saving: boolean;
   onSubmit: (values: BillFormSubmit) => void | Promise<void>;
@@ -74,7 +59,6 @@ export const DebtorBillForm = ({ mode, initial, accounts, receivedSen = 0, savin
   const patchLine = (rid: number, patch: Partial<BillFormLine>) =>
     setV((prev) => ({ ...prev, lines: prev.lines.map((l) => (l.rid === rid ? { ...l, ...patch } : l)) }));
 
-  /* Insert adds a line and lands on it; Enter on an amount moves down. */
   const tableRef = useRef<HTMLTableElement>(null);
   const [landOn, setLandOn] = useState<number | null>(null);
   useEffect(() => {
@@ -100,8 +84,6 @@ export const DebtorBillForm = ({ mode, initial, accounts, receivedSen = 0, savin
   const belowReceived = mode === 'edit' && total < receivedSen;
   const ready = !!v.billDate && total > 0 && !belowReceived && v.lines.filter((l) => l.amountSen > 0).every((l) => !!l.creditAccountCode && !!l.department);
   const saveLabel = mode === 'edit' ? 'Save & re-post' : 'Post bill';
-  /* F3 / Ctrl+S = the save button (owner 2026-09-08: 像 autocount 按 f3);
-     a form that is not ready ignores it, as the button would. */
   useSaveHotkey(() => { if (ready) void onSubmit(toBillSubmit(v)); }, !saving);
 
   return (

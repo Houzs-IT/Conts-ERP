@@ -1,11 +1,3 @@
-/* The Performance P&L (owner 2026-09-12; docs/bugs/0835): sales and cost of
-   sales from the sales orders of a period per group, operating expense as
-   an adjustable rate of sales excluding service in place of one ledger
-   account, every other expense as booked; net. Numbers come from
-   GET /accounting/reports/performance, computed live; the rate and the
-   account are the company's settings. The server half is
-   backend/src/scm/routes/accounting-performance.ts; see accounting.md. */
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
@@ -30,9 +22,6 @@ export type PerformanceReport = {
   /** Renovation by completion (Conts; acc/reno-completion): its row is in `groups` (key 'renovation'); these are its
       memo figures — what the books show and invoiced − earned. Null without renovation. Never posted. */
   renovation?: { earnedSen: number; costSen: number; gpSen: number; gpPct: number | null; invoicedSen: number; differenceSen: number; contracts: number } | null;
-  /** The account part on the report's layout (docs/bugs/0912): the other
-      income and the expenses as trees, the computed operating expense
-      standing where the account it replaces sits, % of sales on every line. */
   layout: { stored: boolean; baseSen: number | null; otherIncome: LaidNode[]; expenses: LaidNode[] };
 };
 
@@ -58,17 +47,10 @@ export const useSavePerformanceSettings = () => {
   });
 };
 
-/* ── The report's own dress — ONE home for the screen, the CSV and the PDF ── */
-
-/** 1,234.56 with a bracketed negative — the Finance reports' one money dress (fmtSenPlain). */
 export const fmtPerf = (sen: number): string => fmtSenPlain(sen);
 export const fmtPerfPct = (pct: number | null): string => (pct == null ? '—' : `${pct.toFixed(1)}%`);
 const ratePct = (bp: number): string => `${(bp / 100).toFixed(2)}%`;
 
-/** A line under the groups: its amount, that amount as a % of sales (null
-    when there were no sales), and how deep it sits on the report's tree —
-    0 for the fixed lines (gross profit, the totals, net), 1 and deeper for
-    the categories and accounts of the layout. */
 export type PerformanceSummaryLine = { id: string; kind: 'total' | 'category' | 'row' | 'net'; label: string; amountSen: number; pct: number | null; depth: number; code?: string };
 
 /** The lines under the groups — gross profit, the other income on its tree,
@@ -100,13 +82,9 @@ export const performanceSummaryLines = (r: PerformanceReport): PerformanceSummar
   ];
 };
 
-/** The lines a level shows: a line prints while its depth is within the
-    level — a category at the level keeps its subtotal, its rows fold away. */
 export const summaryLinesAtLevel = (lines: PerformanceSummaryLine[], level: number | 'all'): PerformanceSummaryLine[] =>
   level === 'all' ? lines : lines.filter((l) => l.depth <= level);
 
-/** The sentences under the figures — what was read from where, and what the
-    computed operating expense replaced (owner: 在 performance P&L 要注明). */
 export const performanceNotes = (r: PerformanceReport): string[] => {
   const o = r.operatingExpense;
   const notes = [

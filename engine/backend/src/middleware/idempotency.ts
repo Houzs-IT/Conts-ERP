@@ -4,7 +4,6 @@ import type { Env } from "../types";
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const MAX_KEY_LENGTH = 200;
 const MAX_IDEMPOTENCY_BODY_BYTES = 1024 * 1024;
-/** A reservation with no status after this long belongs to a request that died; see takeOverStale. */
 export const STALE_CLAIM_MS = 5 * 60 * 1000;
 const BODYLESS_STATUS = new Set([204, 205, 304]);
 const IDEMPOTENCY_OUTCOME_HEADER = "Idempotency-Outcome";
@@ -21,14 +20,6 @@ type AppContext = Context<{ Bindings: Env }>;
 
 class IdempotencyPayloadTooLargeError extends Error {}
 
-/**
- * Mark a response only after the route has proved that this intent performed
- * no business write. The middleware then releases the claim so the same user
- * intent can correct its payload and retry with the same stable key.
- *
- * This must never be inferred from an HTTP status: legacy routes can return a
- * 4xx/5xx after one or more non-transactional writes.
- */
 export function markIdempotencyNoWrite(c: {
   header(name: string, value: string): void;
 }): void {
@@ -43,8 +34,6 @@ export function isUniqueViolation(error: unknown): boolean {
 
 async function markPhaseOneWorkerLive(db: Env["DB"]): Promise<void> {
   try {
-    // First successful claim wins. Phase 2 uses this row's immutable
-    // updated_at as the start of its mixed-Worker soak window.
     await db
       .prepare(
         `INSERT INTO app_settings (key, value, updated_at)
@@ -57,8 +46,6 @@ async function markPhaseOneWorkerLive(db: Env["DB"]): Promise<void> {
       )
       .run();
   } catch (error) {
-    // The claim itself is already durable and must continue normally. A
-    // missing marker only keeps the destructive Phase-2 migration blocked.
     console.warn(
       `[idempotency] phase-one rollout marker failed: ${String((error as Error)?.message ?? error).slice(0, 120)}`,
     );
@@ -88,7 +75,6 @@ function tenantScope(c: AppContext): string {
   return host ? `host:${host.slice(0, 160)}` : "global";
 }
 
-/** Exported for deterministic race tests; production callers use the middleware. */
 export async function idempotencyRequestHash(request: Request): Promise<string> {
   const declaredLength = Number(request.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > MAX_IDEMPOTENCY_BODY_BYTES) {
@@ -124,8 +110,6 @@ export async function idempotencyRequestHash(request: Request): Promise<string> 
 
   const url = new URL(request.url);
   const contentType = request.headers.get("content-type") ?? "";
-  // Query parameters can change a mutation's meaning. Bind them to the hash,
-  // while keeping the indexed route scope bounded to METHOD + pathname.
   const prefix = new TextEncoder().encode(
     `${request.method}\n${url.pathname}${url.search}\n${contentType}\n`,
   );
@@ -149,21 +133,6 @@ const inFlight = (c: AppContext) => {
   );
 };
 
-/* The collision answer has to say WHICH collision it is, because the two have
-   opposite remedies and only the server can tell them apart.
- *
- * `completed_status` is the status the EARLIER request under this key already
- * answered with. It is present on every key_reused, and it is the whole point:
- * a client that sees this code knows the handler for THIS request never ran,
- * and knows nothing whatsoever about whether the earlier one wrote. A 201 here
- * means a document exists. Nothing downstream may read this code as "nothing
- * was saved" — the release path for a genuine no-write is
- * markIdempotencyNoWrite, which DELETES the claim, so a proven no-write never
- * reaches this response at all.
- *
- * The copy therefore sends the operator to CHECK, never to resubmit. It used
- * to end "Please submit again", which is the same wrong instruction in the
- * server's own voice. */
 const keyReuse = (c: AppContext, completedStatus: number) =>
   c.json(
     {
@@ -297,11 +266,6 @@ export const idempotency: MiddlewareHandler<{ Bindings: Env }> = async (c, next)
     );
   };
 
-  /* A claim that never finished: the Worker died mid-request (a resource limit, a deploy), so nothing ever wrote its
-     status and every later press answered "already going through" until the daily sweep (production, 19 Nov 2026:
-     an SO amendment save left a reserved key at 17:59 that blocked the retries). No request runs for minutes, so a
-     reservation older than STALE_CLAIM_MS is taken over by this request: one conditional UPDATE, so of two presses
-     racing for it only one wins and the other still sees in-flight. */
   const takeOverStale = async (): Promise<boolean> => {
     const cutoff = `${new Date(Date.now() - STALE_CLAIM_MS).toISOString().slice(0, 19).replace("T", " ")}+00:00`;
     const res = await db
@@ -341,8 +305,6 @@ export const idempotency: MiddlewareHandler<{ Bindings: Env }> = async (c, next)
         console.warn(
           `[idempotency] collision lookup failed: ${String((lookupError as Error)?.message ?? lookupError).slice(0, 120)}`,
         );
-        // Another request won the unique race, so its business handler may
-        // already be running or committed. Never claim that "nothing was sent".
         return outcomeUnknown(c);
       }
     }
@@ -357,9 +319,6 @@ export const idempotency: MiddlewareHandler<{ Bindings: Env }> = async (c, next)
   try {
     await next();
   } catch (handlerError) {
-    // A thrown handler can have completed one or more non-transactional writes
-    // before failing. Retain the in-flight claim: allowing the same key to run
-    // again could duplicate money, stock or a document number.
     console.warn(
       `[idempotency] handler threw; claim retained as outcome-unknown: ${String((handlerError as Error)?.message ?? handlerError).slice(0, 120)}`,
     );
@@ -381,10 +340,6 @@ export const idempotency: MiddlewareHandler<{ Bindings: Env }> = async (c, next)
         return;
       }
 
-      // Persist every terminal HTTP response, not only 2xx. Several legacy
-      // mutations are not transactional yet; a 4xx/5xx may follow a partial
-      // write. Only an explicit route-level no-write proof releases the claim;
-      // otherwise replaying the same response is safer than executing again.
       const body = await response.clone().text();
       await db
         .prepare(
@@ -397,8 +352,6 @@ export const idempotency: MiddlewareHandler<{ Bindings: Env }> = async (c, next)
         .run();
     }
   } catch (error) {
-    // Do not fail open after the business handler ran. A retained in-flight
-    // claim is safer than allowing a retry to duplicate an unknown write.
     console.warn(
       `[idempotency] response capture failed; claim retained: ${String((error as Error)?.message ?? error).slice(0, 120)}`,
     );

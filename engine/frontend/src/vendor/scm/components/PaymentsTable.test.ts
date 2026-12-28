@@ -11,11 +11,6 @@ import {
 } from "./PaymentsTable";
 import { CONVERT_LABEL } from "../lib/so-money-queries";
 
-/* docs/bugs/0838 (owner 2026-09-12: 用 finance 权限改资料时 payment method 会跳掉
-   去 cash … 我按 edit 时默认会已输入的资料，我只会 edit 我想要 edit 的东西). An
-   Installment row opened for edit must come back as Installment, with its bank
-   and plan, and save as `installment`; a value none of the four is refused by
-   name, never booked as cash. */
 describe("labelToApi — every value the ledger stores resolves, an unknown one is refused", () => {
   it("resolves the four core values, Installment included", () => {
     expect(labelToApi("Merchant").method).toBe("merchant");
@@ -56,14 +51,6 @@ describe("editDraftOf — the edit draft is the persisted row, verbatim", () => 
   });
 });
 
-/**
- * Installment gains a Bank picker (owner 2026-07-19 "Installment 要能选银行的").
- * The bank drives the EPP/installment fee, so the row must now carry
- * merchant_provider just like Merchant does — while Merchant, Cash and Online
- * stay exactly as they were. draftMethodFields is the ONE place the per-method
- * payload is derived (shared by the desktop commit + every draft-batching page),
- * so pinning it here proves the change reaches every surface.
- */
 describe("draftMethodFields — installment carries the bank", () => {
   it("installment sends BOTH the bank (merchant_provider) and the plan", () => {
     expect(
@@ -151,11 +138,6 @@ describe("parseInstallmentMonths", () => {
   });
 });
 
-/* Money moved from a cancelled order (owner 2026-09-15; docs/bugs/0927 the
-   backend, 0931 these screens): "Convert from cancelled SO" is a method of its
-   own on the desktop — resolved to the ledger code `converted`, carrying the
-   order it comes from, refused without one; a stored converted row opens
-   under that label with its source; a ?convert= parameter seeds the rows. */
 describe("Convert from cancelled SO — the desktop's fifth method", () => {
   it("resolves to `converted` and carries the cancelled order; nothing else rides along", () => {
     const { method } = labelToApi(CONVERT_LABEL);
@@ -193,7 +175,6 @@ describe("Convert from cancelled SO — the desktop's fifth method", () => {
   });
 });
 
-/* Owner, 24 Nov 2026 (TC-SO-2604-001): Paid read RM 55,019.00 with "0 transactions"; the list must tally with Paid. */
 describe("carriedPaymentRows — money counted in Paid shows as rows of its own", () => {
   it("lists what AutoCount was paid before go-live, then receipts on invoices", () => {
     const rows = carriedPaymentRows(5501900, 12000);

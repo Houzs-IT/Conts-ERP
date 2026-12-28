@@ -13,7 +13,6 @@ describe("openLoadedTab", () => {
     const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
     let resolve!: (u: string) => void;
     const done = openLoadedTab(() => new Promise<string>((r) => { resolve = r; }), null);
-    // Still inside the tap: the tab must already exist.
     expect(open).toHaveBeenCalledWith("", "_blank");
     expect(tab.location.href).toBe("");
     resolve("blob:x");
@@ -37,7 +36,3 @@ describe("openLoadedTab", () => {
   });
 });
 
-/* Houzs also scans its whole tree here so every other window.open is known to run
-   synchronously in the click. Left out in Conts: this file came with the Mail
-   Center re-sync (26 Nov 2026), and the engine's other window.open call sites were
-   never audited against that rule, so the scan would gate unrelated screens. */

@@ -1,12 +1,3 @@
-/* The Purchase Orders grid's LINE columns (owner 2026-09-15: "exactly like
- * AutoCount — one row per line, the columns I choose").
- *
- * On screen each is compact per purchase order (components/dataTableLineCells.tsx,
- * shared by every list that exports by line); in the export each line gets its
- * own row and cell. Labels come from PO_LINE_LABELS — AutoCount's PO listing
- * captions — because the PO line import reads an exported file back by exactly
- * these names. */
-
 import { fmtDate, fmtSen } from "@2990s/shared";
 import type { Column } from "../../components/DataTable";
 import { lineSumColumn, lineTextColumn } from "../../components/dataTableLineCells";
@@ -26,13 +17,10 @@ const text = (key: string, label: string, pick: (l: PoListLine) => string | null
 const date = (key: string, label: string, pick: (l: PoListLine) => string | null) =>
   lineTextColumn<PoGridRow, PoListLine>({ key, label, linesOf, pick, width: "150px", exportFormat: "date", format: (v) => fmtDate(v) });
 
-/** The line columns, keyed for the grid. The page decides the order. */
 export function poLineColumns(): Record<string, PoColumn> {
   return {
     project_name: text("project_name", PO_LINE_LABELS.projectName, (l) => l.project_name, { width: "200px" }),
     so_doc_no: text("so_doc_no", PO_LINE_LABELS.soDocNo, (l) => l.so_doc_no, { mono: true }),
-    // The supplier's own code when the binding has one, else ours: a renovation PO line has no supplier SKU and the
-    // column read "—" (TC-PO-2611-001, owner run 1 Nov 2026).
     item_code: text("item_code", PO_LINE_LABELS.itemCode, (l) => l.supplier_sku?.trim() || l.item_code, { width: "200px", mono: true }),
     item_description: text("item_description", PO_LINE_LABELS.itemDescription, (l) => l.item_description, { width: "240px" }),
     item_description_2: text("item_description_2", PO_LINE_LABELS.itemDescription2, (l) => l.description2, { width: "240px" }),
@@ -53,8 +41,6 @@ export function poLineColumns(): Record<string, PoColumn> {
     received_qty: lineSumColumn<PoGridRow, PoListLine>({
       key: "received_qty", label: PO_LINE_LABELS.receivedQty, linesOf, pick: (l) => l.received_qty, exportFormat: "number", defaultHidden: true,
     }),
-    /* Stored in sen. On screen RM; in the file ringgit numbers — a unit price is
-       a rate and keeps up to 4 decimals, a total keeps 2. */
     unit_price: {
       ...lineTextColumn<PoGridRow, PoListLine>({
         key: "unit_price", label: PO_LINE_LABELS.unitPrice, linesOf, width: "130px", defaultHidden: true,

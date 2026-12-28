@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { postFromGrnDraft } from './pi-from-grn-post';
 
-/* Review of #856: the from-grn-items auto-post dropped every error but the cap, so a failed flip left the invoice
-   DRAFT while the handler reported it POSTED; and an unresolved company scoped the write to company_id = undefined. */
 type Call = { table: string; op: string; eqs: Array<[string, unknown]> };
 
 function fake(update: { data: unknown; error: { code?: string; message: string } | null }) {

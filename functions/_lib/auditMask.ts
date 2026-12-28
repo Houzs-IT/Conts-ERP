@@ -11,7 +11,6 @@ export function isSecretKey(key: string): boolean {
   return SECRET.test(key.toLowerCase().replace(/[^a-z0-9]/g, ''));
 }
 
-/** A copy of `v` with every secret-shaped field's value replaced by "***" (null stays null), at any depth. */
 export function maskSecrets<T>(v: T, depth = 0): T {
   if (depth > 20 || v === null || typeof v !== 'object') return v;
   if (Array.isArray(v)) return v.map(x => maskSecrets(x, depth + 1)) as T;

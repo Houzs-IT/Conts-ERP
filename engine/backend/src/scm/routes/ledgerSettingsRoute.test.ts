@@ -1,6 +1,3 @@
-/* GET / PUT /settings/ledger: the ledger start date and the fiscal year end
- * (finance 2026-10-21). Only someone who may post to the GL may change them.
- */
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
@@ -62,7 +59,6 @@ describe('the ledger settings route', () => {
     expect(await res.json()).toEqual({ error: 'Enter a date like 2026-12-01.' });
   });
 
-  /* The start date decides what posts: a day that does not exist is refused here, not by the database's 500. */
   it('refuses a day that does not exist', async () => {
     const res = await put({ ledgerStartDate: '2026-02-30' });
     expect(res.status).toBe(400);

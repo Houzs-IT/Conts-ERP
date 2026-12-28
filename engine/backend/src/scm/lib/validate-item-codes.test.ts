@@ -5,20 +5,8 @@ import {
 } from './validate-item-codes';
 import { parsePgrestInList } from './pgrest-in-list';
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Owner 2026-08-08 (HC-SO-2607-013 "square pillow"): every SO line is a REAL
-   catalog SKU — free text never saves. These pin the two new halves of the
-   guard: requireActive (a NEW pick must be an ACTIVE product, like every
-   picker offer) and the free-text refusal (a blank code with typed text).
-   ═══════════════════════════════════════════════════════════════════════════ */
-
 type Row = Record<string, unknown> & { _table: string };
 
-/* Model the WIRE: postgrest-js `.in()` quotes [,()] but never escapes, so a
-   value carrying `"` (inch mark) or `\` drops itself and every value after it
-   when PostgREST parses the list (docs/bugs/0780); a list without those two
-   characters round-trips unchanged. `.filter(_, 'in', pgrestInList(...))` sends
-   an escaped payload that survives — the fix under test. */
 const wireIn = (vs: readonly unknown[]): unknown[] =>
   vs.some((v) => typeof v === 'string' && /["\\]/.test(v))
     ? parsePgrestInList(`(${[...new Set(vs)].map((s) => (typeof s === 'string' && /[,()]/.test(s) ? `"${s}"` : `${s}`)).join(',')})`)
@@ -78,10 +66,6 @@ describe('validateItemCodes requireActive', () => {
       .toEqual({ ok: true });
   });
 
-  /* docs/bugs/0780. A catalogued code carrying an inch mark (`"`) must not read
-     as unknown. The old `.in('code', …)` quoted it without escaping, so the read
-     dropped it and this gate reported a real SKU as "not in the catalog". The
-     escaped read finds it. A revert to `.in()` trips the wireIn model and fails. */
   it('a code carrying an inch mark (") is found, not reported unknown — docs/bugs/0780', async () => {
     const INCH = 'DUNLOPILLO GENERASI 5" MATT (SS)';
     const inchSb = makeSb([{ _table: 'mfg_products', code: INCH, company_id: 1, status: 'ACTIVE' }]);
@@ -134,12 +118,6 @@ describe('findFreeTextSoLines — the square-pillow shape', () => {
   });
 });
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   catalogCategoriesByCode (owner 2026-09-14, 「为什么Service line item还是
-   purchaser approve?」): an amendment ADD has no SO line, so the catalogue's
-   CATEGORY is the only thing that says TRANSPORTATION CHARGES is a service.
-   Same company predicate and in-list escaping as validateItemCodes.
-   ═══════════════════════════════════════════════════════════════════════════ */
 describe('catalogCategoriesByCode', () => {
   const rows = (): Row[] => [
     { _table: 'mfg_products', code: 'TRANSPORTATION CHARGES', company_id: 1, category: 'SERVICE' },

@@ -1,4 +1,3 @@
-// Conts only. A cell a spreadsheet would run as a formula leaves the engine's CSV as text; numbers and phones stay as they are.
 import { describe, expect, it } from "vitest";
 import { toCSV } from "../lib/csv";
 

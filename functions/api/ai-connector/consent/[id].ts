@@ -6,8 +6,6 @@ import { actionsEnabled, createCode, getAuthRequest, getClient, hasMcpAccess, mc
 const EXPIRED = 'This connect request has expired. Start again from the AI app.';
 const hostOf = (u: string) => { try { return new URL(u).host; } catch { return ''; } };
 
-/** GET /api/ai-connector/consent/:id: what the "Allow?" screen (/ai-connect) shows: which AI app asks, for whom, and
- *  whether the AI Connector is on for the signed-in person (session.userId). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const gate = await connectorGate(request, env, false);
   if (gate.response) return gate.response;

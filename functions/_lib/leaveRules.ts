@@ -1,15 +1,8 @@
 import { z } from 'zod';
 
-/**
- * Leave rules (migration 0167, PLAN-hr-employees.md phase 3), ported from Hookka's src/lib/leave-entitlement.ts. The one
- * place allowances, chargeable days and the leave year are decided. No database code: the portal, the desk, the API and
- * the tests share it, so the phone and the office can never show two different balances (Hookka's bug C4).
- */
-
 export const LEAVE_TYPES = ['annual', 'medical', 'emergency', 'unpaid'] as const;
 export type LeaveType = (typeof LEAVE_TYPES)[number];
 export const LEAVE_TYPE_LABEL: Record<LeaveType, string> = { annual: 'Annual', medical: 'Medical', emergency: 'Emergency', unpaid: 'Unpaid' };
-/** The two types that draw down a yearly allowance. Emergency and unpaid are recorded only. */
 export const ALLOWANCE_TYPES = ['annual', 'medical'] as const;
 export type AllowanceType = (typeof ALLOWANCE_TYPES)[number];
 
@@ -31,12 +24,10 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export const isDay = (v: unknown): v is string => typeof v === 'string' && DAY.test(v);
 const utc = (d: string): number => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)));
 
-/** The inclusive calendar span, weekends included (there is no rest-day list to take them off). */
 export function calendarDays(start: string, end: string): number {
   return Math.round((utc(end) - utc(start)) / 86_400_000) + 1;
 }
 
-/** Whole years of service from the join date up to `on`. Null without a join date. */
 export function serviceYears(joinDate: string | null, on: string): number | null {
   if (!isDay(joinDate)) return null;
   if (!isDay(on) || on < joinDate) return 0;
@@ -47,7 +38,6 @@ export function serviceYears(joinDate: string | null, on: string): number | null
 
 export interface PublicHoliday { date: string; name: string }
 
-/** The days a request takes from its allowance: its span less the public holidays inside it. */
 export function chargeableDays(l: { startDate: string; endDate: string; days: number }, holidays: readonly PublicHoliday[]): number {
   const off = holidays.filter(h => h.date >= l.startDate && h.date <= l.endDate).length;
   return Math.max(0, l.days - off);
@@ -55,8 +45,6 @@ export function chargeableDays(l: { startDate: string; endDate: string; days: nu
 
 export interface AllowanceSource { joinDate: string | null; annualLeaveDays: number | null; medicalLeaveDays: number | null }
 
-/** Days a year for one type: the employee record's own number, otherwise the Act's tier for their service on `on`
- *  (today, or the last day of a past year). Without a join date the first tier applies. */
 export function allowanceDays(type: AllowanceType, e: AllowanceSource, on: string): number {
   const own = type === 'annual' ? e.annualLeaveDays : e.medicalLeaveDays;
   if (own !== null) return own;
@@ -67,11 +55,6 @@ export function allowanceDays(type: AllowanceType, e: AllowanceSource, on: strin
 export interface LeaveLike { type: LeaveType; status: LeaveStatus; startDate: string; endDate: string; days: number }
 export interface Balance { type: AllowanceType; year: number; allowance: number; used: number; pending: number; left: number }
 
-/**
- * One type's balance in one leave year (the calendar year of each request's start date, as on Hookka). Approved
- * requests count as used, pending ones are shown apart so an approver sees what approving would leave. Not clamped
- * at zero: an overdrawn balance is what the approver needs to see.
- */
 export function balance(type: AllowanceType, e: AllowanceSource, leaves: readonly LeaveLike[], year: number, holidays: readonly PublicHoliday[], today: string): Balance {
   const on = String(year) === today.slice(0, 4) ? today : `${year}-12-31`;
   const inYear = leaves.filter(l => l.type === type && l.startDate.startsWith(`${year}-`));
@@ -81,7 +64,6 @@ export function balance(type: AllowanceType, e: AllowanceSource, leaves: readonl
   return { type, year, allowance, used, pending: sum('pending'), left: allowance - used };
 }
 
-/** What a person sends to apply. Dates are Malaysia days. */
 export const leaveRequest = z.object({
   type: z.enum(LEAVE_TYPES),
   startDate: z.string().regex(DAY, 'Pick a date.'),
@@ -91,7 +73,6 @@ export const leaveRequest = z.object({
   .refine(r => r.endDate < r.startDate || calendarDays(r.startDate, r.endDate) <= 60, { path: ['endDate'], message: 'Apply for at most 60 days at a time.' });
 export type LeaveRequest = z.infer<typeof leaveRequest>;
 
-/** The holiday list the office keeps: unique dates, sorted. */
 export const holidayList = z.array(z.object({ date: z.string().regex(DAY, 'Use a date.'), name: z.string().trim().min(1, 'Name the holiday.').max(80) }))
   .max(200)
   .refine(list => new Set(list.map(h => h.date)).size === list.length, { message: 'Each date once.' })

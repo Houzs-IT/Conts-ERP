@@ -1,19 +1,3 @@
-// ----------------------------------------------------------------------------
-// Delivery Zones — owner-maintained postcode -> area-zone map (Fleet A1, mig
-// 0205 / route delivery-zones.ts). Each row maps a first-two-digit Malaysian
-// postcode-prefix RANGE to one of the 14 area zones (KL / PJ / KLANG / KAJANG /
-// ... / PENANG / JOHOR / EAST). The auto-propose packer derives each order's
-// zone from its postcode through this map.
-//
-// The default Malaysian map ships as DATA (zone-classify.ts) and is installed by
-// the seed script; until then the classifier falls back to that same default, so
-// this page shows a "using the built-in default" banner with a one-click
-// "Load the default map" to make the rows editable.
-//
-// Mirrors the Delivery Residence Rules master pattern: PageHeader + count + a
-// create drawer, DataGrid with inline edit buffers committed on blur / Enter.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState } from 'react';
 import { Plus, X, Trash2, Save } from 'lucide-react';
 import { Button } from '@2990s/design-system';

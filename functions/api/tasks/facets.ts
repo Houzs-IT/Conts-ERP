@@ -3,7 +3,6 @@ import { requireSession, isFieldRole } from '../../_lib/auth';
 import { SHEET_CLEANER } from '../../_lib/ops';
 import { taskCleanersReady } from '../../_lib/taskCleaners';
 
-/** GET /api/tasks/facets — the choices for the work list's building and assignee filters. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -11,8 +10,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const buildings = await all<{ id: string; name: string }>(env, `SELECT id, name FROM properties ORDER BY name`);
   const ready = await taskCleanersReady(env);
-  // Every cleaner on a job (task_cleaners, migration 0122) is a choice with that job counted, not only the first one;
-  // a job with nobody listed there falls back to its old single cleaner.
   const listed = ready ? `
       UNION ALL
       SELECT tc.task_id, CASE WHEN tc.cleaner_id IS NOT NULL THEN 'c:' || tc.cleaner_id ELSE 'u:' || tc.user_id END,

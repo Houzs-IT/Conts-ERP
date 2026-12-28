@@ -34,9 +34,6 @@
 // docs/bugs/0615-the-accounting-masters-fell-back-to-company-1-in-silence.md.
 // ----------------------------------------------------------------------------
 
-/** The company whose masters a posting falls back to when the entry carries no
- *  company of its own. It is the base company by construction, not a magic
- *  number: `companyScope.ts` mints bare document numbers for the same one. */
 export const ACC_MASTERS_FALLBACK_COMPANY_ID = 1;
 
 /**

@@ -15,12 +15,10 @@ export type AllocationSettleOutcome = {
   ok: boolean;
   appliedSen: number;
   askedSen: number;
-  /** True when an earlier post already settled it; nothing moved now. */
   alreadySettled: boolean;
   reason?: string | null;
 };
 
-/** All this needs of the client: one RPC call. Both the PostgREST client and the test fakes have it. */
 type RpcClient = { rpc(name: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message: string } | null }> };
 
 const firstRow = <T>(data: unknown): T | undefined => (Array.isArray(data) ? data[0] : data) as T | undefined;
@@ -41,8 +39,6 @@ export async function settlePvAllocation(
     alreadySettled: row.already_settled === true,
     reason: row.reason ?? null,
   };
-  /* A bill's payment requests settle again whenever its paid figure may have moved. Idempotent, so it runs on a
-     retry too: a post that died between the settle and this step finishes it. */
   if (alloc.ap_invoice_id) await settleRequestsOfBillBestEffort(sb, alloc.ap_invoice_id);
   return out;
 }

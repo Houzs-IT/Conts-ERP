@@ -1,21 +1,3 @@
-// ----------------------------------------------------------------------------
-// so-list-read — what the Sales Order LIST matches, in one place.
-//
-// The list (GET /mfg-sales-orders?page=), its money strip, and the line export
-// (GET /mfg-sales-orders/export/lines) must match the SAME orders for the same
-// tab, search, date window and second-level filter rows (`?f=`). Until
-// 2026-09-15 the predicate set was written out twice inside the list handler —
-// once for the page, once for the money strip — and the copies had already
-// drifted: the page searched the customer's phone, the money strip did not
-// (docs/bugs, "the Sales Order money strip ignored a phone search"). Every
-// reader now builds its query through prepareSoListRead, so a filter added here
-// reaches all of them at once, the same move lib/po-list-read.ts made for the
-// Purchase Order list.
-//
-// Lives here, not in routes/mfg-sales-orders.ts, because that router is over
-// its file-size ceiling.
-// ----------------------------------------------------------------------------
-
 import { HELD_OR_TERM } from './document-hold';
 import { effectiveStatusFilter } from './so-list-filters';
 import { SO_TAB_STATUSES, soStatusesForTab } from './so-tab-statuses';
@@ -27,28 +9,19 @@ import { scopeToCompany, type CompanyScopeCtx } from './companyScope';
 import { prepareSoListFilters } from './so-list-query-filters';
 import { SO_STATUSES } from './so-lifecycle-guards';
 
-/** The list's filter contract, as the query string carries it. */
 export type SoListParams = {
   status: string | null;
   q: string | null;
   sort: string | null;
   from: string | null;
   to: string | null;
-  /** The second-level filter rows, one `f` param each (so-list-filter-model). */
   f: string[];
-  /** Server-filterable column funnels the grid pushes down (owner 2026-09-16) so
-     pagination runs over the filtered set: Customer (debtor) Name and Currency,
-     both base columns on the list view. Debtor CODE stays client-side — its grid
-     value prefers ac_debtor_code over the base debtor_code, so it is not a clean
-     base-column filter. */
   debtorNames: string[] | null;
   currencies: string[] | null;
 };
 
 const param = (v: string | undefined): string | null => (v === undefined || v === '' ? null : v);
 
-/* Multi-value funnel params ride as a JSON array in ONE param (a customer name
-   may contain a comma). Malformed / empty reads as no filter. */
 function jsonArrayParam(v: string | undefined): string[] | null {
   if (v === undefined || v === '') return null;
   try {
@@ -78,12 +51,10 @@ export function readSoListParams(
 }
 
 const SO_ENUM: ReadonlySet<string> = new Set([...SO_STATUSES, ...Object.values(SO_TAB_STATUSES).flat()]);
-/** The members of a comma list that are real SO statuses. Empty when none is: `in.()` then matches nothing. */
 export function knownSoStatuses(csv: string): string[] {
   return [...new Set(csv.split(',').map((v) => v.trim().toUpperCase()).filter((v) => SO_ENUM.has(v)))];
 }
 
-/* The backend sort whitelist — anything else falls back to so_date. */
 const SORT_COLS = new Set(['so_date', 'doc_no', 'debtor_name', 'status', 'local_total_sen', 'customer_delivery_date']);
 
 export function soListSort(sort: string | null): { col: string; asc: boolean } {
@@ -93,8 +64,6 @@ export function soListSort(sort: string | null): { col: string; asc: boolean } {
 
 type Orderable = { order(col: string, opts: { ascending: boolean }): Orderable };
 
-/** ORDER BY the list's sort, with doc_no as the unique tiebreaker so range
- *  paging can neither skip nor repeat rows sharing the sort key. */
 export function orderSoList<Q>(q: Q, sort: string | null): Q {
   const { col, asc } = soListSort(sort);
   let out = (q as unknown as Orderable).order(col, { ascending: asc });
@@ -105,13 +74,10 @@ export function orderSoList<Q>(q: Q, sort: string | null): Q {
 export type SoListRead =
   | {
       ok: true;
-      /** Sales scope + company + second-level filters + tab + search + date
-       *  window: every predicate the list's rows answer to. */
       header: <T>(q: T) => T;
       /** Sales scope + company + second-level filters only — the status counts,
        *  which must not narrow by the tab they are counting. */
       scoped: <T>(q: T) => T;
-      /** Which relation the status counts read (so-list-query-filters). */
       countFrom: 'mfg_sales_orders' | 'mfg_sales_orders_with_payment_totals';
     }
   | { ok: false; status: 400 | 500; body: { error: string; invalid?: string[]; reason?: string } };
@@ -124,9 +90,6 @@ type Filterable = {
   lte(col: string, val: unknown): Filterable;
 };
 
-/** The list's own relation, selected — the page, the line export and the check
- *  script start their read here and narrow it with `header`. The search terms
- *  below run against it (the trigram audit reads them off this call). */
 export function fromSoList(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM PostgREST client is untyped throughout (see salesScope.ts)
   sb: any,
@@ -162,26 +125,17 @@ export async function prepareSoListRead(
   const scoped = <T>(q: T): T => soFilter.apply(scopeToCompany(applySoScope(q, scopeIds), c));
 
   const status = effectiveStatusFilter(p.status);
-  /* status=OTHER → rows whose status is OUTSIDE the known vocabulary (legacy
-     spellings / blanks), so the list's "Other" pill can be opened. The ON_HOLD
-     tab reads the mig-0324 MARKER, not the status. */
   const otherStatusOr = `status.is.null,status.not.in.(${[...SO_STATUSES].join(',')})`;
   const search = p.q;
 
   const header = <T>(q0: T): T => {
     let q = scoped(q0) as unknown as Filterable;
     if (status === 'ON_HOLD') q = q.or(HELD_OR_TERM);
-    /* A comma list of raw statuses (the phone convert picker asks for the deliverable ones). Only real enum members
-       are sent: an unknown label would 22P02 the whole read. */
     else if (status && status.includes(',')) q = q.in('status', knownSoStatuses(status));
     else if (status) {
       const vals = soStatusesForTab(status);
       q = status === 'OTHER' ? q.or(otherStatusOr) : (vals.length === 1 ? q.eq('status', vals[0]) : q.in('status', vals));
     }
-    /* free-text search over the reference the list DISPLAYS: customerRefOf is
-       `ref || customer_so_no`, so BOTH are searched (bug 0755). Plus doc_no /
-       debtor / agent / location / branding, the customer's phone (#816), and
-       the approval-code and project-code orders read above. */
     if (search) {
       const s = escapeForOr(search);
       if (s) q = q.or([
@@ -192,14 +146,8 @@ export async function prepareSoListRead(
         ...(codePart ? [codePart] : []),
       ].join(','));
     }
-    /* Optional so_date window (ISO yyyy-mm-dd, inclusive) — the mobile list's
-       period chips. */
     if (p.from) q = q.gte('so_date', p.from);
     if (p.to) q = q.lte('so_date', p.to);
-    /* Server-filterable column funnels (owner 2026-09-16): Customer Name and
-       Currency, pushed down so the pager runs over the filtered set. In `header`
-       (not `scoped`) so the list + its count narrow while the status-count pills
-       stay full — mirrors how the PO creditor funnel behaves. */
     if (p.debtorNames && p.debtorNames.length > 0) q = q.in('debtor_name', p.debtorNames);
     if (p.currencies && p.currencies.length > 0) q = q.in('currency', p.currencies);
     return q as unknown as T;
@@ -208,13 +156,6 @@ export async function prepareSoListRead(
   return { ok: true, header, scoped, countFrom: soFilter.countFrom };
 }
 
-/* An order is also found by a card payment's APPROVAL CODE (owner 2026-09-15,
-   docs/bugs/0909) — Finance reads one off a merchant report and wants the
-   order. The code lives on the payment rows, which the header `.or()` cannot
-   see, so the orders whose payments carry EXACTLY the typed code are read first
-   and admitted as ONE in-list term. An exact match rather than a substring, so
-   no trigram index is owed. A failed read refuses the list: a search that
-   silently dropped its matches would be a wrong answer, not an empty one. */
 async function readApprovalCodePart(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM PostgREST client is untyped throughout (see salesScope.ts)
   sb: any,
@@ -234,9 +175,6 @@ async function readApprovalCodePart(
   return { ok: true, part: approvalCodeOrPart([...codeDocs, ...byProject.docNos]) };
 }
 
-/* The Project Code column reads public.projects through the SO's project_id,
-   which the list view does not carry, so a project-code search is resolved
-   to doc numbers first, like the approval code above. */
 async function readProjectCodeDocNos(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM PostgREST client is untyped throughout (see salesScope.ts)
   sb: any,
@@ -245,7 +183,6 @@ async function readProjectCodeDocNos(
 ): Promise<{ ok: true; docNos: string[] } | { ok: false; status: 500; body: { error: string; reason: string } }> {
   const esc = escapeForOr(term.replace(/[\\%_]/g, (m) => `\\${m}`));
   if (!esc) return { ok: true, docNos: [] };
-  /* The project's name too (owner, 24 Nov 2026): staff search an order by the project it belongs to. */
   const projects = await sb.schema('public').from('projects')
     .select('id').or(`code.ilike.%${esc}%,name.ilike.%${esc}%`).limit(APPROVAL_CODE_SEARCH_CAP);
   if (projects.error) return { ok: false, status: 500, body: { error: 'load_failed', reason: `project codes: ${projects.error.message}` } };

@@ -67,7 +67,6 @@ export function filterShaped<Shaped>(list: EngineList<Shaped>, shapedRows: Shape
     && (!supplierId || !list.supplierIdOf || list.supplierIdOf(shaped) === supplierId));
 }
 
-// The old built-in tables behind these paths are empty since the engine took over; the AI Connector still reads these paths.
 export async function respondWithEngineList<Shaped>(request: Request, env: Env, list: EngineList<Shaped>): Promise<Response> {
   const { session, response } = await requireSession(request, env);
   if (!session) return response ?? fail('UNAUTHENTICATED', 'Sign in again.', 401);

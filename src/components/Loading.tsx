@@ -2,10 +2,6 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { cx } from '../lib/design-tokens';
 import { refreshingCount, subscribeRefreshing } from '../lib/useApi';
 
-/* Every loading moment draws from these pieces, so a route change, a first load and a refresh read as one system. */
-
-/** A gold sliver that travels along a 2px track: something already on screen is being refreshed.
- *  It fades in only after a short wait, so a refresh that answers at once never flickers. */
 export function BusyLine({ on, className }: { on: boolean; className?: string }) {
   return (
     <div aria-hidden className={cx('busy-line', on && 'is-on', className)}>
@@ -14,28 +10,21 @@ export function BusyLine({ on, className }: { on: boolean; className?: string })
   );
 }
 
-/** The app-wide refresh line at the top of the content area, lit while any read is refreshing figures already shown. */
 export function RefreshLine() {
   const n = useSyncExternalStore(subscribeRefreshing, refreshingCount, refreshingCount);
   return <BusyLine on={n > 0} className="z-[60]" />;
 }
 
-// Read before React replaces #root: index.html carries the mark inline, so the boot screen never waits on a request for it.
 const BOOT_MARK = typeof document !== 'undefined'
   ? document.querySelector<HTMLImageElement>('#root .boot-mark img')?.getAttribute('src') ?? '/brand/mark-gold.png'
   : '/brand/mark-gold.png';
 
-/* True once a page has finished loading in the shell. Until then the page placeholder shows at once: right after
-   the opening screen there is no earlier page to keep on screen, so a delay would only leave the content area empty. */
 let pageShown = false;
-/** Rendered beside the routed page inside Suspense; it commits only when the page itself does. */
 export function PageShown() {
   useEffect(() => { pageShown = true; }, []);
   return null;
 }
 
-/** Shown while the session is checked: the gold mark on the page colour, a quiet line beneath it.
- *  index.html draws the same markup before the script runs, so the hand-over is seamless. */
 export function BootScreen() {
   return (
     <div className="boot-screen boot-live" role="status" aria-label="Opening The Conts">
@@ -49,7 +38,6 @@ function Bar({ className }: { className: string }) {
   return <div className={cx('skeleton', className)} />;
 }
 
-/** The frame of one StatTile with its label and figure as blocks, the same height as the tile it becomes. */
 export function TileSkeleton({ hero, hint, className }: { hero?: boolean; hint?: boolean; className?: string }) {
   return (
     <div aria-hidden className={cx('@container relative rounded-card p-4 sm:p-5 flex flex-col gap-3 min-w-0 overflow-hidden',
@@ -62,7 +50,6 @@ export function TileSkeleton({ hero, hint, className }: { hero?: boolean; hint?:
   );
 }
 
-/** Rows shaped like DataTable's: a header strip, then 52px rows with a strong first column and quieter cells. */
 export function RowsSkeleton({ rows = 6, cols = 5, header = true }: { rows?: number; cols?: number; header?: boolean }) {
   const widths = ['w-[62%]', 'w-[44%]', 'w-[52%]', 'w-[38%]', 'w-[48%]', 'w-[34%]', 'w-[42%]'];
   const grid = { gridTemplateColumns: `minmax(0,1.6fr) repeat(${Math.max(cols - 1, 0)}, minmax(0,1fr))` };
@@ -84,8 +71,6 @@ export function RowsSkeleton({ rows = 6, cols = 5, header = true }: { rows?: num
   );
 }
 
-/** A page whose code is still downloading: title and subtitle, a row of tiles, then a list card.
- *  Once the app is open it fades in after 150ms, so a page that arrives quickly never shows it at all. */
 export function PageSkeleton({ tiles = 4 }: { tiles?: number }) {
   return (
     <div className={cx(pageShown && 'page-skeleton', 'flex flex-col gap-4 sm:gap-5 min-w-0')} role="status" aria-label="Loading">
@@ -113,7 +98,6 @@ export function PageSkeleton({ tiles = 4 }: { tiles?: number }) {
   );
 }
 
-/** Phone list rows: a title with an amount, a muted line under it. */
 export function CardRowsSkeleton({ rows = 5 }: { rows?: number }) {
   return (
     <div aria-hidden>

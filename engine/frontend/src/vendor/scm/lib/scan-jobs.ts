@@ -1,22 +1,7 @@
-// ----------------------------------------------------------------------------
-// scan-jobs — SHARED background-scan-job helpers for BOTH the mobile Scan screen
-// (MobileScan.tsx) and the desktop Scan Order modal (ScanOrderModal.tsx).
-//
-// The /scan-so/enqueue → /scan-so/jobs background-draft flow is identical on
-// both surfaces (owner 2026-07-04). These helpers — the job shape, the
-// dual-read (camelCase ?? snake_case, pg camelCase rule) normaliser and the
-// small time predicates — were originally defined inside MobileScan; they now
-// live here so the desktop modal reuses the SAME code path instead of keeping a
-// third copy. MobileScan re-exports normalizeJobs / ScanJob / ScanJobsResp so
-// its existing consumers (MobileSalesOrders) are unaffected.
-// ----------------------------------------------------------------------------
-
 export type ScanJob = {
   id: string;
-  status: string; // queued | running | done | error
+  status: string;
   soDocNo: string | null;
-  // The generic produced-doc link (migration 20260919T1000): == soDocNo for an
-  // SO scan, the GRN number for a GR scan. null while pending / needs-review.
   linkedDocNo: string | null;
   error: string | null;
   duplicateOf: string | null;
@@ -25,9 +10,6 @@ export type ScanJob = {
 };
 export type ScanJobsResp = { success?: boolean; data?: { jobs?: Array<Record<string, unknown>> } };
 
-/* GET /scan-so/jobs payload → typed rows, dual-read camelCase ?? snake_case
-   (jobToJson camelizes today, but the pg camelCase rule means we never trust
-   one casing). Rows without an id are dropped. */
 export function normalizeJobs(resp: ScanJobsResp | undefined): ScanJob[] {
   const raw = resp?.data?.jobs ?? [];
   return raw
@@ -58,8 +40,6 @@ export const hhmm = (t: number): string => {
   const d = new Date(t);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
-/* A job is "active" while the server is still working it — the only states that
-   keep a poll interval running. */
 export const isActiveJob = (j: ScanJob): boolean => j.status === "queued" || j.status === "running";
 
 /* ── The known-reps list, shared for the same reason as the jobs poll ────────
@@ -78,9 +58,6 @@ export const isActiveJob = (j: ScanJob): boolean => j.status === "queued" || j.s
 export const SCAN_SALESPEOPLE_PATH = "/scan-so/salespeople";
 export type ScanSalespeopleResp = { data?: { salespeople?: unknown } };
 
-/** GET /scan-so/salespeople payload → the datalist. A malformed or missing
- *  answer is an EMPTY list and never a throw: the field stays free-text either
- *  way, so a hiccup here must not take the scan screen down with it. */
 export function normalizeScanSalespeople(resp: unknown): string[] {
   const raw = (resp as ScanSalespeopleResp | undefined)?.data?.salespeople;
   if (!Array.isArray(raw)) return [];

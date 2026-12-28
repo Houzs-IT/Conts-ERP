@@ -24,7 +24,6 @@ export function isMcpInner(value: string | undefined): boolean {
   return diff === 0;
 }
 
-/** The front door checks the token once; the inner GETs of that one tool call reuse the answer for 15 s. */
 export const VERIFIED_TTL_MS = 15_000;
 const verified = new Map<string, { id: unknown; exp: number }>();
 

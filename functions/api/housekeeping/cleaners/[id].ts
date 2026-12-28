@@ -4,11 +4,8 @@ import { requireSession } from '../../../_lib/auth';
 import { type FieldDetails, followWorker, followDepartment, followWorkerDetails } from '../../../_lib/fieldAccess';
 
 const EMPLOYMENT = ['internal', 'outsourced'];
-const MANAGE = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
+const MANAGE = ['management'];
 
-/** PATCH /api/housekeeping/cleaners/:id — edit a roster entry. Any subset of
- *  { name, employmentType, vendorName, phone, isActive }. Deactivating keeps the
- *  entry (and its history) but drops it from the assign picker. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -58,7 +55,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
 
   if (!sets.length) return fail('VALIDATION', 'Nothing to change.', 422);
 
-  // Only an in-house entry's login can be on.
   const internal = (b?.employmentType ?? c.employment_type) === 'internal';
   const loginActive = b?.employmentType === 'outsourced' ? false : typeof b?.isActive === 'boolean' ? b.isActive && internal : null;
   await transaction(env, async tx => {

@@ -1,5 +1,3 @@
-/* Small building blocks shared by the renovation screens. */
-
 import { useEffect, useRef, useState, type MutableRefObject, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { api } from "../../../api/client";
@@ -15,7 +13,6 @@ export function Pill({ tone, children, title }: { tone: Tone; children: ReactNod
   );
 }
 
-/** `keepOpen`: the form holds typed work, so Esc and a click outside no longer close it; Cancel and X still do. */
 export function Dialog({ title, onClose, children, footer, wide = false, keepOpen = false }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean; keepOpen?: boolean }) {
   useEffect(() => {
     if (keepOpen) return;
@@ -37,8 +34,6 @@ export function Dialog({ title, onClose, children, footer, wide = false, keepOpe
   );
 }
 
-/** Asks why something is being skipped. Refuses fewer than 3 characters before
-    sending; the server checks the same rule. */
 export function SkipReasonDialog({
   what,
   onCancel,
@@ -100,7 +95,6 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   );
 }
 
-/** In use / Not in use (owner, 6 Nov 2026), in place of the Switch off button: a list row is hidden from new work, never deleted. */
 export function InUseToggle({ on, onChange, name }: { on: boolean; onChange: (on: boolean) => void; name: string }) {
   return (
     <button
@@ -116,16 +110,10 @@ export function InUseToggle({ on, onChange, name }: { on: boolean; onChange: (on
 }
 
 export const inputClass = "w-full rounded-md border border-border bg-surface px-3 py-2 text-sm";
-/** Same field for a select: appearance-none drops the native ~4px text indent so it lines up with inputs (index.css paints the chevron). */
 export const selectClass = `${inputClass} appearance-none`;
-/** Compact field for dense record cards (key log, design steps, procurement dates). */
 export const smallInput = "w-full min-w-0 rounded border border-border bg-surface px-2 py-1 text-xs text-ink disabled:opacity-60";
-/** Compact Button size (cn has no tailwind-merge, so the base h-9 / px-4 need the important prefix). */
 export const smallBtn = "!h-7 !px-2.5 !text-xs";
 
-/** Signature pad. `onChange(true)` fires on the first real stroke and is the only
-    signal that someone signed: an untouched canvas still exports a valid (blank)
-    PNG, so the parent must never send the canvas without this flag. */
 export function SignaturePad({ canvasRef, onChange, label }: {
   canvasRef: MutableRefObject<HTMLCanvasElement | null>;
   onChange: (signed: boolean) => void;
@@ -193,7 +181,6 @@ export function canvasBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 
 export interface GpsFix { lat: number; lng: number; accuracyM: number | null; atIso: string }
 
-/** One location reading; null when denied or unavailable (never blocks). */
 export function readGps(timeoutMs = 8000): Promise<GpsFix | null> {
   return new Promise((resolve) => {
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- lib.dom says always present; older/embedded browsers lack it
@@ -207,7 +194,6 @@ export function readGps(timeoutMs = 8000): Promise<GpsFix | null> {
   });
 }
 
-/** An auth-protected R2 image (the browser's <img> cannot carry the bearer). */
 export function AuthImage({ path, alt, className, onClick }: { path: string; alt: string; className?: string; onClick?: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -224,8 +210,6 @@ export function AuthImage({ path, alt, className, onClick }: { path: string; alt
     : <img src={url} alt={alt} className={cn("object-cover", className)} />;
 }
 
-/* A plain link to the file route cannot work: the engine takes only the Authorization header. The file is fetched
-   first, then offered as a link the person clicks, so the new tab is never stopped as a pop-up. */
 export function AuthFileLink({ path, fileName }: { path: string; fileName: string }) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -234,7 +218,6 @@ export function AuthFileLink({ path, fileName }: { path: string; fileName: strin
     let made: string | null = null;
     setUrl(null);
     setError(null);
-    // R2 keeps some files without a content type; a PDF typed as octet-stream would download instead of opening.
     const typeHint = /\.pdf$/i.test(fileName) ? "application/pdf" : null;
     api.fetchBlobUrl(path, typeHint)
       .then((u) => { made = u; if (live) setUrl(u); else URL.revokeObjectURL(u); })

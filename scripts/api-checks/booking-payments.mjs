@@ -1,7 +1,3 @@
-// Bookings: the five tabs, the to-do cards, recording payments, the money ledger, OTA date lock, booking times and
-// the CSV export. Writes a few rows (a far-future direct booking it cancels again, payments it removes again), so run it
-// against a local copy, never production:
-//   API_BASE=http://127.0.0.1:8821 API_EMAIL=dev@local.test API_PASSWORD=LocalTest1 node scripts/api-checks/booking-payments.mjs
 import { check, done } from './harness.mjs';
 
 const BASE = process.env.API_BASE ?? 'http://127.0.0.1:8821';
@@ -14,7 +10,6 @@ async function call(method, path, body) {
 }
 check('signed in', r0.status === 200, r0.status);
 
-/* ---------- tabs and cards ---------- */
 let r = await call('GET', '/api/reservations?view=all&size=25');
 const all = r.json;
 const c = all.counts;
@@ -44,7 +39,6 @@ if (building) {
 r = await call('GET', '/api/reservations?view=all&from=2026-09-01&to=2026-09-30&size=200');
 check('date range: every stay touches the range', r.json.data.every(x => x.checkOut > '2026-09-01' && x.checkIn <= '2026-09-30'), String(r.json.total));
 
-/* ---------- a direct booking: TC reference, unpaid card, record payment ---------- */
 const units = (await call('GET', '/api/units')).json.data;
 let created = null;
 for (const u of units.slice(0, 40)) {
@@ -99,7 +93,6 @@ if (created) {
   for (const x of [id, dup].filter(Boolean)) await call('PATCH', `/api/reservations/${x}`, { state: 'cancelled', reason: 'api check clean-up' });
 }
 
-/* ---------- a booking for a known phone joins that guest, however the number is written ---------- */
 {
   const known = (await call('GET', '/api/reservations?view=upcoming&size=100')).json.data.find(x => /^\+?60\d{8,}$/.test(String(x.guestPhone ?? '').replace(/\D/g, '')));
   if (known) {
@@ -124,7 +117,6 @@ if (created) {
 r = await call('GET', '/api/search?q=Skyline%20D25');
 check('the / search matches every word: "Skyline D25" finds Skyline units D25-..', r.json.some(h => h.kind === 'unit' && /Skyline.*D25/.test(h.label)), r.text.slice(0, 200));
 
-/* ---------- a block reads as a block, and says who made it ---------- */
 {
   let blk = null;
   for (const u of units.slice(0, 40)) {
@@ -142,7 +134,6 @@ check('the / search matches every word: "Skyline D25" finds Skyline units D25-..
   }
 }
 
-/* ---------- duplicate keeps the price breakdown ---------- */
 {
   const direct = (await call('GET', '/api/reservations?view=upcoming&ch=direct&size=50')).json.data;
   let src = null;
@@ -157,7 +148,6 @@ check('the / search matches every word: "Skyline D25" finds Skyline units D25-..
   } else console.log('  no upcoming direct booking with a cleaning fee to copy');
 }
 
-/* ---------- OTA: dates locked, payouts, ledger ---------- */
 r = await call('GET', '/api/reservations?view=upcoming&ch=airbnb&size=1');
 const ota = r.json.data[0];
 if (ota) {
@@ -180,7 +170,6 @@ if (owed.length) {
   for (const p of pays) await call('DELETE', `/api/reservations/${owed[0].id}/payments/${p.id}`);
 }
 
-// Every booking's three sections add up.
 r = await call('GET', '/api/reservations?view=all&ch=airbnb&size=40&sort=gross:desc');
 let bad = 0, disagree = 0;
 for (const x of r.json.data) {
@@ -192,7 +181,6 @@ for (const x of r.json.data) {
 check('section 1 adds up to the guest total and outstanding = expected - received (40 largest Airbnb bookings)', bad === 0, `${bad} bad`);
 console.log(`  of those 40, ${disagree} carry a "Sources disagree" note`);
 
-// The long stay the import check splits into monthly instalments.
 r = await call('GET', '/api/reservations?view=all&q=HMPZKRREM2');
 if (r.json.data[0]) {
   const d = (await call('GET', `/api/reservations/${r.json.data[0].id}`)).json;
@@ -203,7 +191,6 @@ if (r.json.data[0]) {
     && L.received === lines.filter(p => p.status === 'received')[0].amount && L.outstanding === lines.filter(p => p.status === 'expected')[0].amount, JSON.stringify(L).slice(0, 400));
 }
 
-/* ---------- CSV ---------- */
 r = await fetch(BASE + '/api/reservations/export?view=all&ch=airbnb', { headers: { cookie } });
 const csv = (await r.text()).replace(/^﻿/, '').split('\r\n');
 check('CSV carries nationality, the money breakdown and payments', ['Nationality', 'Guest total (RM)', 'Service fee (RM)', 'Received (RM)', 'Outstanding (RM)', 'Payments'].every(h => csv[3].includes(`"${h}"`)), csv[3]);

@@ -3,7 +3,6 @@ import { requireSession } from '../../../../_lib/auth';
 import { hasTaskTypes, loadTaskTypes, mayEditJobList } from '../../../../_lib/maintenanceTaskTypes';
 import { checkTaskPrice } from '../../../../../src/lib/maintenanceTaskTypes';
 
-/** Signed in, allowed to change the job list, and the list is there. */
 async function gate(request: Request, env: Env) {
   const { session, response } = await requireSession(request, env);
   if (!session) return { session: null, response: response! };
@@ -36,8 +35,6 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
   return json({ type });
 };
 
-/** DELETE /api/maintenance/task-types/:id/prices?from=YYYY-MM-DD — takes away the prices dated that day (a wrong
- *  date, a change no longer wanted); the prices before it apply again from then. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await gate(request, env);
   if (!session) return response!;

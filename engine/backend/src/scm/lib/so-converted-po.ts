@@ -35,9 +35,6 @@
 import { chunkIn } from './paginate-all';
 import { measureStep, type StepTimer } from './step-timer';
 
-/** PostgREST `.in()` caps out on URL length, and the un-paginated SO list can
- *  hand us 500 docs → well over a thousand line ids. Chunk every `.in()` set so
- *  a wide list can't blow the query-string limit. */
 const IN_CHUNK = 200;
 
 function chunk<T>(arr: T[], size: number): T[][] {
@@ -63,8 +60,6 @@ export async function soConvertedPoNumbers(
   return out;
 }
 
-/** When each still-open PO is due, by PO number: the supplier's latest revised date, else the PO's own. Best-effort:
- *  a read error yields no dates, and the chip then shows the number alone. */
 export async function poEtasByNumber(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sb: any,
@@ -220,11 +215,6 @@ export async function soConvertedPos(
       poIds.add(link.purchase_order_id);
     }
     if (!linksBySoDoc) {
-      // 1. SO line id → its SO doc_no. (Not filtered on `cancelled`: a PO raised
-      //    against a line that was later cancelled still exists and still counts
-      //    as a conversion of that SO.)
-      /* Paged per batch (chunkIn): the SO list hands over up to 500 orders, and 200 orders already carry several
-         thousand lines while one read stops at 1,000, so orders past that showed no PO number at all. */
       {
         const { data, error } = await measureStep(stepTimer, 'converted-po-so-lines', chunkIn<{ id: string | null; doc_no: string | null }>(docs, (part, from, to) =>
           scoped(sb.from('mfg_sales_order_items').select('id, doc_no')).in('doc_no', part).order('id').range(from, to)));
@@ -236,7 +226,6 @@ export async function soConvertedPos(
       const itemIds = [...docByItemId.keys()];
       if (itemIds.length === 0) return out;
 
-      // 2. PO lines raised from those SO lines → (SO line id, PO id). chunkIn sizes the line-id batches by URL bytes.
       {
         const { data, error } = await measureStep(stepTimer, 'converted-po-po-lines', chunkIn<{ so_item_id: string | null; purchase_order_id: string | null }>(itemIds, (part, from, to) =>
           measureStep(stepTimer, 'converted-po-po-line-batch', scoped(sb.from('purchase_order_items').select('so_item_id, purchase_order_id'))
@@ -252,8 +241,6 @@ export async function soConvertedPos(
     }
     if (links.length === 0) return out;
 
-    // 3. PO id → po_number, dropping CANCELLED (filtered app-side so a schema
-    //    without the status column can't silently widen the set).
     const numById = new Map<string, string>();
     for (const part of chunk([...poIds], IN_CHUNK)) {
       const { data, error } = await measureStep<{ data: unknown[] | null; error: { message: string } | null }>(stepTimer, 'converted-po-numbers', scoped(sb
@@ -267,7 +254,6 @@ export async function soConvertedPos(
       }
     }
 
-    // Assemble doc_no → PO de-duped by id, sorted by number.
     const byDoc = new Map<string, Map<string, SoConvertedPo>>();
     for (const l of links) {
       const doc = docByItemId.get(l.so_item_id);

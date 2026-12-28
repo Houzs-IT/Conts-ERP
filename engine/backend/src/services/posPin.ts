@@ -1,11 +1,3 @@
-// ----------------------------------------------------------------------------
-// POS PIN writes — shared by the two places that issue a tablet credential:
-//   routes/pos.ts   POST /api/pos/admin-set-pin/:userId   (Members → Set PIN)
-//   routes/users.ts POST /api/users/invite  { pos_pin }   (Invite Member)
-//
-// It lives here rather than inline in users.ts because that handler is Drizzle
-// throughout and scm.pos_pins has no Drizzle model (raw SQL, like routes/pos.ts).
-// ----------------------------------------------------------------------------
 import type { Env } from "../types";
 import { hashPassword } from "./auth";
 
@@ -19,9 +11,6 @@ export const isPosPin = (v: unknown): v is string =>
 export const isPosPinPosition = (slug: string | null | undefined): boolean =>
   !!slug && slug.startsWith("sales");
 
-/** Upsert a member's POS PIN, keyed by HOUZS user id (scm.staff is resolved
- *  here). Returns false when the member has no scm.staff row yet — nothing was
- *  written, and the caller decides how loudly to say so. */
 export async function setPosPinForUser(
   env: Env,
   userId: number,
@@ -41,12 +30,6 @@ export async function setPosPinForUser(
   return true;
 }
 
-/** What the Team profile needs to know before it offers a PIN box: does this
- *  member have a sales profile at all, is it still active, and is a PIN
- *  already on file. Four conditions decide whether the tablet's picker will
- *  ever list them (routes/pos.ts /sales-staff) and only these three are
- *  per-member — the fourth, company membership, the profile screen already
- *  holds. scm.staff(user_id) is UNIQUE (mig 0066), so the join is 1:1. */
 export type PosPinStatus = {
   hasStaffRow: boolean;
   staffActive: boolean;
@@ -85,13 +68,6 @@ export async function readPosPinStatus(env: Env, userId: number): Promise<PosPin
   };
 }
 
-/** The refusal, if any, for issuing a PIN to this member — EXPORTED AND PURE so
- *  a test EXECUTES the decision instead of matching the handler's spelling.
- *  `null` means the write may proceed.
- *
- *  Both refusals matter for the same reason: a stored PIN that /pin-login will
- *  never accept is indistinguishable, at the tablet, from a member who mistyped
- *  their number. The admin has to be told at the moment they issue it. */
 export function posPinWriteRefusal(
   status: Pick<PosPinStatus, "hasStaffRow" | "positionEligible">,
 ): { error: string; message: string } | null {

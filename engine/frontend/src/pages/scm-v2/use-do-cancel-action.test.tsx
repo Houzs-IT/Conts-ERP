@@ -1,8 +1,3 @@
-/* Cancelling a Delivery Order (owner 2026-09-14:「DO cancel need pop out window
- * for reason」). The prompt IS the decision: it must be asked before anything is
- * sent, a dismissed prompt must cancel nothing, the reason must reach the
- * server, and the notice afterwards must not claim the stock came back when the
- * server said it did not. */
 import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -42,8 +37,6 @@ describe('useDoCancelAction', () => {
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ tone: 'error', body: 'DO has a Delivery Return / Sales Invoice — delete or cancel it first to edit' }));
   });
 
-  /* The DO status handler keeps the cancel when returning the stock partly
-     fails and says so in `movementErrors` — "its stock is back" would be false. */
   it('says so when the cancel ran but the stock did not all come back', async () => {
     mutateAsync.mockResolvedValueOnce({ deliveryOrder: {}, movementErrors: ['DO reversal threw: timeout'] });
     const { result } = renderHook(() => useDoCancelAction());
@@ -61,7 +54,6 @@ describe('useDoCancelAction', () => {
     expect(p.validate('x'.repeat(MIN_DO_CANCEL_REASON))).toBeNull();
     expect(p.body).toContain('no approval is needed');
     expect(p.body).toContain('cannot be reactivated');
-    /* The floor is the server's (readReason, 5 chars) — one rule, one number. */
     expect(MIN_DO_CANCEL_REASON).toBe(5);
   });
 

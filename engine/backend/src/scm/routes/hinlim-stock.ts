@@ -104,7 +104,6 @@ async function loadPhotosByHinlimId(requestContext: HinlimStockContext): Promise
   return photosByHinlimId;
 }
 
-// Photos are joined on every answer, not stored in the cached snapshot, so a photo added to a product shows without a Hin Lim refresh.
 async function withProductPhotos(requestContext: HinlimStockContext, snapshot: HinlimStockSnapshot) {
   let photosByHinlimId = new Map<string, HinlimProductPhoto>();
   try {

@@ -3,7 +3,6 @@ import { type Env, all, one, run, json, fail, audit, nowIso } from '../../../_li
 import { requireSession, isFieldRole } from '../../../_lib/auth';
 import { ruleOut, readRule } from '../../../_lib/guestReviewSetup';
 
-/** GET /api/reviews/guest-rules — the automatic guest review rules, in the order they are tried. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -12,8 +11,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ data: rows.map(ruleOut) });
 };
 
-/** POST /api/reviews/guest-rules { name, condition, mode, cleanliness, communication, respect_house_rules, recommend,
- *  tags, active } — a new rule, tried after the existing ones. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

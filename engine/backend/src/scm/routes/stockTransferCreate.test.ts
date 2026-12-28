@@ -1,8 +1,3 @@
-// POST /stock-transfers must refuse a transfer the SOURCE warehouse cannot cover
-// (found 20 Nov 2026: 99 out of a bucket holding 5 posted), before anything is
-// written, with a sentence naming the item, the warehouse, on hand and asked.
-// A transfer within stock still posts, and the database's own race refusal
-// (migration 0353, P0414) is worded the same way.
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
@@ -26,7 +21,6 @@ function makeSb() {
       stock_transfer_lines: [],
       v_inventory_lots_open: [
         { warehouse_id: 'wh-1', item_code: 'SKU-1', variant_key: '', qty_remaining: 5, batch_no: null, company_id: 1 },
-        // Stock elsewhere does NOT count for a transfer out of wh-1.
         { warehouse_id: 'wh-2', item_code: 'SKU-1', variant_key: '', qty_remaining: 500, batch_no: null, company_id: 1 },
       ],
       inventory_movements: [],
@@ -35,7 +29,7 @@ function makeSb() {
     }),
     {
       rpc: async (fn: string, args: unknown) => {
-        if (fn !== 'fn_stock_transfer_apply') return { data: true, error: null }; // audit probe etc.
+        if (fn !== 'fn_stock_transfer_apply') return { data: true, error: null };
         rpcCalls.push(args);
         return rpcResult;
       },

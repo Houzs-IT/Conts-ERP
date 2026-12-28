@@ -18,21 +18,16 @@ export type StageKind = 'collected' | 'instalment';
 
 export interface CommissionStage {
   label: string;
-  /** collected: `value` is the share of the contract collected, in bp. instalment: `value` is the payment number that
-      must be paid in full (the contract's own instalment plan decides how much that is). */
   kind: StageKind;
   value: number;
-  /** Share of the commission released when the stage is reached, in bp. */
   releaseBp: number;
 }
 
-/** A salesperson's rate once their sales in the month reach `fromSen`. */
 export interface CommissionTier { fromSen: number; bp: number }
 
 export interface CommissionScheme {
   id: string;
   name: string;
-  /** The brand on the sales order this scheme pays (null: every brand without a scheme of its own). */
   branding: string | null;
   managerStaffId: string | null;
   managerBp: number;
@@ -41,35 +36,29 @@ export interface CommissionScheme {
   stages: CommissionStage[];
 }
 
-/** A slice of a contract's value dated in one month: the order itself, a VO, or what is left (credit notes). */
 export interface ContractPortion { month: string; date: string; sen: number; source: 'SO' | 'VO' | 'OTHER'; ref: string }
 
 export interface ContractMoney {
   baseSen: number;
   collectedSen: number;
-  /** The contract's instalments with their cumulative share, in bp (25%, 50%, ...). Empty for an order with no plan. */
   instalments: Array<{ seq: number; cumBp: number }>;
 }
 
 export interface PortionCommission extends ContractPortion {
   monthSalesSen: number; salesBp: number; managerBp: number; salesSen: number; managerSen: number;
   salespersonId: string; managerStaffId: string | null;
-  /** When the rates were fixed (the month closed); null while the month is still open and the rates can move. */
   lockedAt: string | null;
 }
 
-/** The rates fixed for one part of a contract once its month closed (scm.reno_commission_locks). */
 export interface PortionLock {
   salespersonId: string | null; managerStaffId: string | null; monthSalesSen: number; salesBp: number; managerBp: number; lockedAt: string;
 }
 
-/** The key a part of a contract is locked under: 'SO', the VO number, or 'OTHER'. */
 export const portionKey = (p: Pick<ContractPortion, 'source' | 'ref'>): string => (p.source === 'VO' ? p.ref : p.source);
 
 export interface CommissionShare {
   staffId: string;
   role: 'sales' | 'manager';
-  /** The rate over the whole contract (one order can be paid at several rates); display only. */
   rateBp: number;
   totalSen: number;
   earnedSen: number;
@@ -103,14 +92,12 @@ export function contractPortions(soDocNo: string, soDate: string, baseSen: numbe
   return out;
 }
 
-/** The salesperson's rate for a month's sales: the highest tier reached, never above the manager rate. */
 export function salesRateBp(tiers: readonly CommissionTier[], monthSalesSen: number, capBp: number): number {
   let bp = 0;
   for (const t of [...tiers].sort((a, b) => a.fromSen - b.fromSen)) if (monthSalesSen >= t.fromSen) bp = t.bp;
   return Math.max(0, Math.min(bp, capBp));
 }
 
-/** Each salesperson's sales per month, over every contract they opened: key `${staffId}|${month}`. */
 export function monthlySales(contracts: ReadonlyArray<{ salespersonId: string | null; portions: readonly ContractPortion[] }>): Map<string, number> {
   const out = new Map<string, number>();
   for (const c of contracts) {
@@ -120,15 +107,12 @@ export function monthlySales(contracts: ReadonlyArray<{ salespersonId: string | 
   return out;
 }
 
-/** The share of the contract a stage needs collected, or null when the contract has no such payment. */
 export function stageThresholdBp(stage: CommissionStage, instalments: ContractMoney['instalments']): number | null {
   if (stage.kind === 'collected') return Math.max(0, Math.min(10_000, stage.value));
   const inst = instalments.find((i) => i.seq === stage.value);
   return inst ? inst.cumBp : null;
 }
 
-/** Commission on one contract, split between the salesperson and the manager. `sales` is monthlySales over the same
-    scheme; `paid` is what has already been paid to each person on this contract. */
 export function contractCommission(
   money: ContractMoney,
   portions: readonly ContractPortion[],
@@ -160,7 +144,6 @@ export function contractCommission(
     return { ...p, monthSalesSen, salesBp, managerBp, salespersonId, managerStaffId: isManager ? null : scheme.managerStaffId,
       salesSen: applyBp(p.sen, salesBp), managerSen: applyBp(p.sen, managerBp), lockedAt: null };
   });
-  /* One share per person over every part: a manager who opened the order, or who managed some months, is paid as one. */
   const totals = new Map<string, { sales: number; manager: number }>();
   const add = (id: string | null, key: 'sales' | 'manager', sen: number) => {
     if (!id) return;
@@ -185,7 +168,6 @@ export function contractCommission(
   return { collectedBp, releasedBp, stages, portions: rows, shares, companyPoolSen: applyBp(base, scheme.companyPoolBp) };
 }
 
-/** Checks a scheme as entered on the settings screen; returns the problems in plain words (empty when it is fine). */
 export function schemeProblems(t: Pick<CommissionScheme, 'name' | 'managerBp' | 'companyPoolBp' | 'tiers' | 'stages'>): string[] {
   const out: string[] = [];
   if (!t.name.trim()) out.push('Give the scheme a name.');

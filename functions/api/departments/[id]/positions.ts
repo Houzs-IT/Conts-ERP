@@ -2,7 +2,6 @@ import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db'
 import { requireSession } from '../../../_lib/auth';
 import { cleanName, isRecord, isUniqueViolation, loadDepartment, loadPosition } from '../../../_lib/accessRules';
 
-/** POST /api/departments/:id/positions { name } -> { position }. Management only. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response;

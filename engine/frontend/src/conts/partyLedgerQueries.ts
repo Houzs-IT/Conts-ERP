@@ -1,5 +1,3 @@
-// Conts only (not part of Houzs's code): one customer's or supplier's ledger (finance phase 1.5; backend
-// conts/party-ledger.ts, GET /accounting/party-ledger).
 import { useQuery } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 

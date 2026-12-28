@@ -1,12 +1,3 @@
-/* "Print all" on the Purchase Order list opens the Print preview (owner
- * 2026-09-14, over the Delivery Order list's preview: 「PO打印没有这个」).
- *
- * The list used to go straight from the button to "One combined PDF / Separate
- * files" and a file in Downloads, with no preview and no Print now. It now
- * shares the other lists' dialog: the preview names the stack, Print now and
- * View render ONE merged document without asking, and only Download still asks
- * combined-vs-separate. Mounts the real page with its data hooks faked.
- */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -107,8 +98,6 @@ const tick = (n: number) => {
   for (let i = 0; i < n; i += 1) fireEvent.click(boxes[i]!);
 };
 
-/* The page also carries other dialogs (the row drawer), so the preview is found
-   by its own title rather than by role alone. */
 const openPreview = async (n: number): Promise<HTMLElement> => {
   tick(n);
   fireEvent.click(screen.getByRole("button", { name: `Print all (${n})` }));
@@ -136,7 +125,6 @@ describe("Purchase Order list: Print all goes through the Print preview", () => 
     const dialog = await openPreview(2);
     expect(within(dialog).getByText("Purchase Orders")).toBeTruthy();
     expect(within(dialog).getByText("2 documents")).toBeTruthy();
-    // The revised order is named as the list shows it.
     expect(within(dialog).getByText(/HC-PO-2609-092 · HC-PO-2609-093_R1/)).toBeTruthy();
     expect(h.choose).not.toHaveBeenCalled();
     expect(h.gen).not.toHaveBeenCalled();

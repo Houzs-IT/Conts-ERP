@@ -23,14 +23,6 @@ import { statementActionToast } from '../../lib/statementActions';
 import { useSession } from '../../lib/session';
 import { mayWork } from '../../lib/areaAccess';
 
-/**
- * Owner statements and owner payouts on the owner (owner, 11 Oct 2026: "owner payout is basically the same as owner;
- * I set it on the owner"). The owner's page takes each step of the month's statement and pays the owner from here;
- * the Owners list's Statements and Payouts tabs do the same for every owner in a month at once.
- */
-
-/** A month-level screen's header: its own page header, or, as a tab of the Owners list (`embedded`), one bar with the
- *  same summary and buttons under the Owners title. */
 export function SectionHead({ embedded, title, sub, right, primary }: { embedded: boolean; title: string; sub?: ReactNode; right?: ReactNode; primary?: ReactNode }) {
   if (!embedded) return <PageHeader title={title} sub={sub} right={right} primary={primary} />;
   return (
@@ -41,17 +33,12 @@ export function SectionHead({ embedded, title, sub, right, primary }: { embedded
   );
 }
 
-/* ---------- owner payouts ---------- */
-
 export interface PayoutRow {
   id: string; ref?: string; statementId?: string | null; period?: string | null; ownerName: string; amount: number; state: PayoutState; method: string;
   bankName: string | null; bankLast4: string | null; paidAt: string | null; failureReason: string | null;
 }
 
-/** Bank never shows more than the tail; the raw number needs an audited reveal on the owner profile. */
 export const payoutDestination = (p: PayoutRow) => p.bankLast4 ? `${bankName(p.bankName) ?? 'Bank'} ${masked(p.bankLast4)}` : (bankName(p.bankName) ?? 'No bank account');
-/** One status, the paid date folded in when there is one (owner, 11 Oct 2026: "paid date is not needed; simply merge
- *  it"). 531 of 536 imported payouts have no date, so a separate date column mostly said "Date not recorded". */
 export const payoutStatus = (p: PayoutRow) =>
   p.state === 'paid' ? (p.paidAt ? `Paid · ${fmtDate(p.paidAt)}` : 'Paid')
     : p.state === 'processing' ? 'Transfer in progress'
@@ -62,8 +49,6 @@ export const PayoutBadge = ({ p, size }: { p: PayoutRow; size?: 'sm' | 'md' }) =
   <StatusBadge label={payoutStatus(p)} tone={statusOf('payout', p.state).tone} size={size} />
 );
 
-/** This owner's payouts, newest month first, with the same two steps the Payouts tab has: mark a transfer in
- *  progress as paid, or move a failed one back to processing once the bank details are fixed. */
 export function OwnerPayouts({ ownerId, onChanged }: { ownerId: string; onChanged?: () => void }) {
   const toast = useToast();
   const { data, loading, error, reload } = useApi<{ data: PayoutRow[]; total?: number }>(`/payouts?ownerId=${encodeURIComponent(ownerId)}&pageSize=24`);
@@ -122,8 +107,6 @@ export function OwnerPayouts({ ownerId, onChanged }: { ownerId: string; onChange
   );
 }
 
-/* ---------- the month's statement ---------- */
-
 interface StepsDetail {
   id: string; period: string; state: StatementState;
   owner: { name: string };
@@ -131,9 +114,6 @@ interface StepsDetail {
   payout: { id: string; state: string; amount: number } | null;
 }
 
-/** The next step the month's owner statement allows, on the owner's page: mark final, send to the owner, mark the
- *  owner payout paid; an adjustment line while it can still change; and the full statement. Same calls as the
- *  statement screen and the Statements tab. */
 export function StatementSteps({ statementId, unitsLabel, onChanged }: { statementId: string; unitsLabel: string; onChanged: () => void }) {
   const toast = useToast();
   const { data, reload } = useApi<{ data: StepsDetail }>(`/statements/${encodeURIComponent(statementId)}`);
@@ -141,7 +121,6 @@ export function StatementSteps({ statementId, unitsLabel, onChanged }: { stateme
   const [confirm, setConfirm] = useState<'send' | 'paid' | null>(null);
   const [adjusting, setAdjusting] = useState(false);
   const s = data?.data;
-  // Make final is a power given one by one (owner statement close part 3); the server checks it too.
   const mayMakeFinal = mayWork(useSession().user, 'makeFinal');
   if (!s) return null;
 
@@ -154,7 +133,6 @@ export function StatementSteps({ statementId, unitsLabel, onChanged }: { stateme
         if (s.payout) await api.patch('/payouts', { id: s.payout.id, state: 'paid' });
         toast({ tone: 'success', title: 'Marked as paid.' });
       } else {
-        // The server answers 200 with what it did and what it refused (a step still open, a draft out of date).
         const res = await api.post<{ finalised?: number; sent?: number; failed?: { id: string; reason: string }[] }>(kind === 'finalise' ? '/statements/finalise' : '/statements/send', { statementIds: [s.id] });
         toast(statementActionToast(kind, res));
       }
@@ -205,8 +183,6 @@ export function StatementSteps({ statementId, unitsLabel, onChanged }: { stateme
   );
 }
 
-/** Records a manual +/- line on one statement. The net moves by exactly the amount; gross, fee and expenses stay as
- *  generated. Used by the Statements tab and the owner's page. */
 export function AdjustDialog({ target, busy, onClose, onSubmit }: {
   target: { ownerName: string; unitsLabel: string; netPayout: number }; busy: boolean; onClose: () => void; onSubmit: (label: string, amountSen: number) => void;
 }) {

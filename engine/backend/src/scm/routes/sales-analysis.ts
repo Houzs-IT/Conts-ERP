@@ -1,51 +1,3 @@
-// ============================================================================
-// ⚠️  EXTERNAL CLIENT — no screen in THIS repo calls this route. That is
-//     expected, not evidence it is dead.
-//
-//     The consumer is the 2990 POS (pos.2990shome.com, repo wenwei4046/2990s),
-//     which has built against this API since the 2026-07-21 cutover. Neither
-//     repo compiles against the other, so a repo-wide "find usages" here
-//     returns nothing while the route is serving live tablet traffic.
-//
-//     Deleted as dead code on 2026-08-18 (#2422); the POS 404'd in production.
-//     Restored 2026-08-19 (#2459). Before removing it again, grep the POS repo.
-//     POS call sites: apps/pos/src/lib/sales-analysis-queries.ts:22,31
-// ============================================================================
-// /sales-analysis — read-only analytics for the Sales Analysis page.
-//
-// Ported from 2990 apps/api/src/routes/sales-analysis.ts. The heavy aggregation
-// lives in the pure vendored core (scm/shared/sales-analysis); this route only
-// loads rows (company_2 scoped) and shapes the response. Money is integer sen.
-//
-// HOUZS ADAPTATIONS vs the 2990 source:
-//   • Company scoping — every transactional read is scoped to the active
-//     company via scopeToCompany(q, c) (the top-bar switcher isolates each
-//     company's books). Combos + product/model master reads are scoped too.
-//   • Role gate — 2990 gated on scm.staff.role (DEAD in Houzs: the SCM bridge
-//     pins every caller to one super_admin staff row). Replaced with the real
-//     Houzs permission gate: GET needs scm.so.view_all (aggregate across every
-//     salesperson), PUT /targets needs scm.config.write.
-//   • ACCESS gate vs FINANCE gate — two SEPARATE gates, deliberately. Getting
-//     ONTO the page is canViewAllSales (whose orders you may aggregate); seeing
-//     MARGIN is canViewScmFinance (the money tier). See gateSaFinance below.
-//   • is_test — 2990's mfg_sales_orders.is_test column does NOT exist in Houzs.
-//     The `includeTest` query param is parsed for contract compatibility but is
-//     a no-op here (there is no test flag to filter on).
-//   • Customer demographics — CUT, not ported. Houzs scm.customers has no
-//     race/birthday/gender columns (2990 POS-capture fields), so those buckets
-//     could only ever read 'Unknown' — re-add them only together with the
-//     columns and real capture. Geographic buckets (state/city, from the ORDER
-//     header) are real and remain. PUT /targets still stores the race/gender/age
-//     TARGET profile (owner-entered config, not measured data, and its
-//     area targets are live) — its presence is NOT a reason to re-add the
-//     buckets. The vendored core keeps its demographics code untouched so it
-//     stays byte-comparable with 2990, where the capture exists.
-//   • Row-cap safety — reads page through paginateAll/chunkIn (Houzs convention,
-//     mirrors reports.ts) instead of 2990's `.limit(100000)`, which PostgREST
-//     silently truncates at 1000 rows.
-//
-// Mounted at '/sales-analysis' in scm/index.ts.
-
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
@@ -84,23 +36,14 @@ salesAnalysis.use('*', supabaseAuth);
  * for EVERYONE (Houzs captures none), margin only for a NON-FINANCE caller.
  */
 type SaCustomerOut = Omit<SaCustomerRow, 'race' | 'birthday' | 'gender' | 'marginSen'> & { marginSen?: number };
-type VariantOut = Omit<VariantRank, 'demographics'>;   // VariantRank carries no margin
+type VariantOut = Omit<VariantRank, 'demographics'>;
 type ModelOut = Omit<ModelRank, 'demographics' | 'variants' | 'marginSen'>
   & { variants: VariantOut[]; marginSen?: number };
 
-/**
- * Active-company sofa combos (master scope: B2C default rows only, sales-side).
- * Mirrors the private loadActiveSofaCombos in mfg-sales-orders.ts, plus a
- * company_id scope so a combo authored under the other company never
- * misclassifies this company's builds. Used only to label combo vs custom —
- * this route never re-prices, so the combo price merge is cosmetic here but
- * kept faithful to the billing path.
- */
 async function loadCompanyActiveSofaCombos(
   sb: any,
   c: any,
 ): Promise<{ combos: SofaComboRow[]; error: { message?: string } | null }> {
-  // 2990's selling combos live in its POS-owned table (owner ruling 2026-09-26).
   try {
     if (await posOwnsSellingCombos(sb, c)) return { combos: await loadSellingSofaCombos(sb, c), error: null };
   } catch (e) {
@@ -113,10 +56,6 @@ async function loadCompanyActiveSofaCombos(
     .is('customer_id', null)
     .is('supplier_id', null);
   q = scopeToCompany(q, c);
-  /* Bind the error and hand it back. supabase-js does not throw, so a discarded
-     `error` makes a failed query indistinguishable from "this company has no
-     combos" — and a build that IS a combo would then be ranked as a custom
-     build. The caller turns this into load_failed like every other read here. */
   const { data, error } = await q;
   const combos = ((data ?? []) as Array<{
     id: string; base_model: string; modules: string[][]; tier: SofaPriceTier | null;
@@ -168,10 +107,6 @@ async function loadCompanyActiveSofaCombos(
 type SaOverviewOut = Omit<OverviewResult, 'grossMarginPct'> & { grossMarginPct?: number | null };
 type SaMonthlyOut = Omit<MonthlyRow, 'marginSen'> & { marginSen?: number };
 
-/** Strip every margin path in place for a non-finance caller. Takes the
- *  ALREADY-demographics-stripped products shape (ModelOut), i.e. exactly what
- *  c.json ships — gating the raw vendored ProductsSection instead would strip a
- *  shape the response never sees. */
 function gateSaFinance(
   c: Parameters<typeof canViewScmFinance>[0],
   payload: {
@@ -193,17 +128,12 @@ function gateSaFinance(
 salesAnalysis.get('/', async (c) => {
   const sb = c.get('supabase');
 
-  // ACCESS gate — viewing aggregate sales across EVERY salesperson requires the
-  // "view all SOs" permission OR a director position (Sales Director / Super
-  // Admin / Finance Manager) — a Director sees all Orders / the Financial
-  // Report. canViewAllSales OR-s the two (additive; permission path unchanged).
-  // Passing this does NOT grant margin — that is gateSaFinance's call, below.
   if (!canViewAllSales(c)) {
     return c.json({ error: 'forbidden', reason: 'sales_analysis_requires_scm.so.view_all' }, 403);
   }
 
-  const period = (c.req.query('period') ?? 'all').trim(); // 'all' | 'YYYY-MM'
-  const includeTest = c.req.query('includeTest') === 'true'; // no-op in Houzs (no is_test column)
+  const period = (c.req.query('period') ?? 'all').trim();
+  const includeTest = c.req.query('includeTest') === 'true';
 
   type Raw = {
     doc_no: string; cross_category_source_doc_no: string | null; so_date: string;
@@ -213,15 +143,10 @@ salesAnalysis.get('/', async (c) => {
     customer_state: string | null;
   };
 
-  // Load all non-cancelled / non-on-hold orders (monthly trend always spans
-  // everything; the period filter scopes only the Overview below). Paged so the
-  // 1000-row cap can't truncate a busy history.
   const { data: orderRows, error: ordErr } = await paginateAll<Raw>((from, to) => {
     let q = sb
       .from('mfg_sales_orders')
       .select('doc_no, cross_category_source_doc_no, so_date, total_revenue_sen, total_margin_sen, service_sen, customer_id, city, customer_state')
-      /* `on_hold` since mig 0324 — the hold is a MARKER beside the status now,
-         so the status arm below can no longer see one on its own. */
       .eq('on_hold', false)
       .not('status', 'in', '("CANCELLED","ON_HOLD")')
       .order('doc_no')
@@ -245,8 +170,6 @@ salesAnalysis.get('/', async (c) => {
     ? allOrders.filter((row) => row.soDate.slice(0, 7) === period)
     : allOrders;
 
-  // Delivery actually charged = SVC-DELIVERY* lines (base + CROSS + ADD),
-  // summed per doc, non-cancelled — for the scoped orders only.
   const docNos = scoped.map((row) => row.docNo);
   const deliveryByDoc = new Map<string, number>();
   if (docNos.length) {
@@ -273,8 +196,6 @@ salesAnalysis.get('/', async (c) => {
 
   const overview: SaOverviewOut = summarizeOverview(scoped, deliveryByDoc);
 
-  // Customer Data section — geographic area from the ORDER header. Per-customer
-  // order stats are over the scoped window.
   const custIdByDoc = new Map<string, string | null>();
   for (const r of ((orderRows ?? []) as Raw[])) custIdByDoc.set(r.doc_no, r.customer_id ?? null);
   const ordersByCustomer = new Map<string, SaOrderRow[]>();
@@ -323,12 +244,8 @@ salesAnalysis.get('/', async (c) => {
     });
   }
 
-  // Target profile — one row per company (keyed by company_id).
   let tq = sb.from('analysis_customer_targets').select('*');
   tq = scopeToCompany(tq, c);
-  /* maybeSingle: NO row is legitimate (this company has set no targets yet).
-     A failed query is not, and without the error bound the two are the same
-     shape — the page would quietly show "no targets set". */
   const { data: tRow, error: tErr } = await tq.maybeSingle();
   if (tErr) return c.json({ error: 'load_failed', reason: tErr.message }, 500);
   const targets: TargetProfile = {
@@ -340,12 +257,8 @@ salesAnalysis.get('/', async (c) => {
     areaCities: tRow?.area_cities ?? [],
   };
 
-  // ── Products section — per-category model/variant ranking. Combo
-  // classification mirrors the authoritative SELLING billing path
-  // (computeSofaSellingSen): tier PRICE_1, height = variants.depth ?? seatHeight.
   let products = buildProductsSection([]);
   if (docNos.length) {
-    // Product lines for the scoped docs, excluding service (its own bucket).
     const { data: lineRows, error: lineErr } = await chunkIn<{
       doc_no: string; item_code: string | null; item_group: string | null;
       qty: number | null; total_sen: number | null; line_cost_sen: number | null;
@@ -369,7 +282,6 @@ salesAnalysis.get('/', async (c) => {
     if (lineErr) console.error('sales-analysis product-line load failed (products section empty):', lineErr.message ?? lineErr);
     const rawLines = lineRows ?? [];
 
-    // Product master (distinct item_code) + models (distinct model_id).
     const codes = [...new Set(rawLines.map((r) => (r.item_code ?? '').trim()).filter(Boolean))];
     const productByCode = new Map<string, { category: string; modelId: string | null; sizeLabel: string | null; baseModel: string | null }>();
     if (codes.length) {
@@ -410,7 +322,6 @@ salesAnalysis.get('/', async (c) => {
       for (const m of modelRows) modelById.set(m.id, m.name ?? '');
     }
 
-    // Sofa combos (company scope) + fabric-tier config for upgrade detection.
     const { combos, error: comboErr } = await loadCompanyActiveSofaCombos(sb, c);
     if (comboErr) return c.json({ error: 'load_failed', reason: comboErr.message }, 500);
     const fabricIds = [...new Set(rawLines.map((r) => ((r.variants ?? {}) as Record<string, unknown>).fabricId).filter(Boolean).map(String))];
@@ -425,7 +336,6 @@ salesAnalysis.get('/', async (c) => {
 
     const itemRows: SaItemRow[] = rawLines.map((r) => {
       const v = (r.variants ?? {}) as Record<string, unknown>;
-      // Height carrier mirrors the billing path (sofaHeightKey = depth ?? seatHeight).
       const heightRaw = v.depth ?? v.seatHeight;
       const seatHeight = heightRaw != null && String(heightRaw).trim() !== '' ? String(heightRaw) : null;
       return {
@@ -441,19 +351,15 @@ salesAnalysis.get('/', async (c) => {
         legHeight: (v.legHeight as string) ?? null,
         seatHeight,
         isPwp: v.pwp === true,
-        // Inert: the vendored SaItemRow requires these. Houzs captures no
-        // demographics and the response carries none (see the header).
         race: null, birthday: null, gender: null,
       };
     });
 
-    // buyerByDoc stays EMPTY — foldProductUnits falls back to all-null per doc,
-    // so filling it would only rebuild the same nulls under a different name.
     const ctx: ProductCtx = { productByCode, modelById, buyerByDoc: new Map() };
     const units = foldProductUnits(itemRows, ctx);
     for (const u of units) {
       if (u.category !== 'SOFA' && u.category !== 'BEDFRAME') continue;
-      const category = u.category as 'SOFA' | 'BEDFRAME';   // narrow (u.category is string)
+      const category = u.category as 'SOFA' | 'BEDFRAME';
       const tiers = u.fabricId ? fabricTiersById.get(u.fabricId) : undefined;
       const tier = category === 'SOFA' ? (tiers?.sofaTier ?? null) : (tiers?.bedframeTier ?? null);
       const compartments = category === 'SOFA' ? u.itemCodes.map((code) => splitSofaCode(code).sizeCode).filter(Boolean) : [];
@@ -464,8 +370,6 @@ salesAnalysis.get('/', async (c) => {
       if (category === 'SOFA') {
         const lead = u.itemCodes[0] ?? '';
         const baseModel = productByCode.get(lead)?.baseModel ?? splitSofaCode(lead).baseModel;
-        // FIDELITY: mirror billing — computeSofaSellingSen matches combos at
-        // PRICE_1 and keys height = depth ?? seatHeight.
         const cls = classifySofaBuild(
           {
             baseModel,
@@ -485,11 +389,6 @@ salesAnalysis.get('/', async (c) => {
     products = buildProductsSection(units);
   }
 
-  // The vendored core hangs a BuyerDemographics block (race / ageBand / gender)
-  // off every model and variant. Houzs captures none of it, so it is stripped
-  // here rather than shipped as an all-'Unknown' bucket. The rankings it sits on
-  // (units / revenue / combo / fabric-upgrade) are real and ship as-is; the
-  // margin beside them is finance-only and is gated separately, below.
   const byCategory: Record<string, ModelOut[]> = {};
   for (const [category, models] of Object.entries(products.byCategory)) {
     byCategory[category] = models.map(({ demographics, variants, ...model }) => ({
@@ -499,9 +398,6 @@ salesAnalysis.get('/', async (c) => {
   }
   const productsOut: { byCategory: Record<string, ModelOut[]> } = { byCategory };
 
-  // Demographics come off for EVERYONE (above); margin comes off only for a
-  // non-finance caller. Gate productsOut — the shape c.json actually ships —
-  // NOT the raw vendored `products`, which the response no longer carries.
   gateSaFinance(c, { overview, monthly, customers, products: productsOut });
   return c.json({ period, includeTest, overview, monthly, customers, targets, products: productsOut });
 });
@@ -509,7 +405,6 @@ salesAnalysis.get('/', async (c) => {
 salesAnalysis.put('/targets', async (c) => {
   const sb = c.get('supabase');
 
-  // Editing the marketing target profile = SCM master-data config.
   if (!canWriteScmConfig(c)) {
     return c.json({ error: 'forbidden', reason: 'targets_edit_requires_scm.config.write' }, 403);
   }

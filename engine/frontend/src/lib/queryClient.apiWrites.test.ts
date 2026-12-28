@@ -1,5 +1,3 @@
-// D22 (save-integrity, 22 Nov 2026): a write through api.post/patch/put/del marks the hooks/useQuery reads stale and
-// drops the read cache, including reads of another resource (project archive -> renovation board).
 import { describe, expect, test } from "vitest";
 import { queryClient } from "./queryClient";
 import { getCached, invalidateForMutation, setCached } from "../api/cache";

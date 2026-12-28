@@ -1,12 +1,3 @@
-// POST /payment-vouchers/extract — the bill reader behind Scan bills (PV and AP
-// invoice alike), and POST /payment-vouchers/split-pdf. Moved out of
-// payment-vouchers.ts as Houzs did (pv-extract.ts, 2026-09-30); payment-vouchers.ts
-// still registers the routes and re-exports the handlers.
-//
-// Ported from Houzs (#4642 parallel reads, #4700 AI usage, #5193 split PDF),
-// without Houzs's event suggestions and its payment-request read (Conts's
-// payment requests read their bill on the claims side, my-claims-routes.ts).
-
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { requireActiveCompanyId, scopeToCompany } from '../lib/companyScope';
 import { extractOneBill, matchSupplier, normalizeVendor, BILL_IMAGE_MIMES, BILL_MODEL, MAX_BILLS_PER_CALL, MAX_FILES_PER_BILL, MAX_BILL_FILE_BYTES } from '../../acc/bill-extract';
@@ -15,22 +6,11 @@ import { toBase64 } from '../lib/scan-ocr';
 import { base64ToBytes } from '../../services/mail-parse';
 import { MAX_SPLIT_INPUT_BYTES, MAX_SPLIT_PAGES, splitPdfPages } from '../lib/pdf-split';
 
-/** Bills read at once inside one batch: serial reads of twelve bills were past
-    the browser's wait (Houzs #4642). */
 export const PARALLEL_BILL_READS = 4;
-/** Server-side bill reads per person per company per window: five full piles of 12 with retries. */
 export const BILL_READS_PER_WINDOW = 60;
 export const BILL_READ_WINDOW_SEC = 600;
-/** The largest extract body: one bill's pages at the file cap as base64, with room. The pile sends one bill per
-    request; a body past this is refused on its declared size before it is read. */
 export const EXTRACT_BODY_LIMIT = 48 * 1024 * 1024;
 
-/* ── Bill OCR — read incoming bills into voucher pre-fills (2026-09-02) ──────
-   Each `bills` entry is ONE document (its files are its pages — the human said
-   so at upload; the server never guesses whether two files are one bill). One
-   vision call per bill, supplier matched server-side, and NOTHING written: the
-   answer pre-fills a form a person still checks, saves, and sends through the
-   untouched approval cycle. Each call is logged in ai_usage_events. */
 export const extractBillsHandler = async (c: any) => {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.create')) {
     return c.json({ error: "You don't have permission to do that." }, 403);
@@ -85,7 +65,6 @@ export const extractBillsHandler = async (c: any) => {
     return c.json({ error: 'too_many_reads', message: `At most ${BILL_READS_PER_WINDOW} bill reads in ${BILL_READ_WINDOW_SEC / 60} minutes — wait a few minutes and read the rest.` }, 429);
   }
 
-  /* Suppliers once for the whole batch — matching is per bill, in code. */
   const sb = c.get('supabase');
   const { data: supRaw, error: supErr } = await scopeToCompany(
     sb.from('suppliers').select('id, code, name').eq('status', 'ACTIVE'), c,
@@ -93,15 +72,12 @@ export const extractBillsHandler = async (c: any) => {
   if (supErr) return c.json({ error: 'load_failed', reason: supErr.message }, 500);
   const suppliers = (supRaw ?? []) as Array<{ id: string; code: string | null; name: string }>;
 
-  /* Vendor memory (0341), once for the batch — what the operator saved the
-     last time each vendor was paid. */
   const { data: memRaw, error: memErr } = await scopeToCompany(
     sb.from('acc_vendor_memory').select('vendor_key, payee_name, debit_account_code, purpose, times_seen'), c,
   );
   if (memErr) return c.json({ error: 'load_failed', reason: memErr.message }, 500);
   type MemRow = { vendor_key: string; payee_name: string | null; debit_account_code: string | null; purpose: string | null; times_seen: number };
   const memByKey = new Map(((memRaw ?? []) as MemRow[]).map((m) => [m.vendor_key, m]));
-  /* The printed name first; the MATCHED supplier's name second. */
   const memoryFor = (vendorName: string | null, matchedName: string | null): MemRow | null => {
     for (const raw of [vendorName, matchedName]) {
       if (!raw) continue;
@@ -111,7 +87,6 @@ export const extractBillsHandler = async (c: any) => {
     return null;
   };
 
-  /* Bills are read together, PARALLEL_BILL_READS at a time. */
   const read: Array<Awaited<ReturnType<typeof extractOneBill>>> = new Array(bills.length);
   let nextBill = 0;
   await Promise.all(Array.from({ length: Math.min(PARALLEL_BILL_READS, bills.length) }, async () => {
@@ -136,25 +111,18 @@ export const extractBillsHandler = async (c: any) => {
   return c.json({ bills: out });
 };
 
-/** The largest split request body: the input cap as base64, plus room for the JSON around it. */
 export const SPLIT_BODY_LIMIT = Math.ceil(MAX_SPLIT_INPUT_BYTES / 3) * 4 + 64 * 1024;
 
-/* POST /payment-vouchers/split-pdf — one PDF of several bills, cut into one
-   PDF per page (Houzs HC-0204) for the pile to read one by one. Nothing is
-   kept or written: the pages go back to the browser and travel on as pile
-   files. */
 export const splitPdfHandler = async (c: any) => {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.create')) {
     return c.json({ error: "You don't have permission to do that." }, 403);
   }
   const tooBig = () => c.json({ error: 'file_too_big', message: `The PDF is over ${MAX_SPLIT_INPUT_BYTES / 1024 / 1024}MB — split it before uploading, or add its pages as separate files.` }, 413);
-  /* Refused on the declared size before the body is read: an 8 MB PDF is ~11 MB of base64. */
   const declared = Number(c.req.header('content-length') ?? '');
   if (Number.isFinite(declared) && declared > SPLIT_BODY_LIMIT) return tooBig();
   let body: any;
   try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
   const b64 = String(body?.dataBase64 ?? '');
-  /* No Content-Length (chunked): still refused before decoding. */
   if (b64.length > SPLIT_BODY_LIMIT) return tooBig();
   const bytes = base64ToBytes(b64);
   if (!bytes || bytes.length === 0) return c.json({ error: 'no_file', message: 'Send the PDF to split.' }, 400);

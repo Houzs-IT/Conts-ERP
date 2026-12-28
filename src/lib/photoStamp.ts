@@ -1,12 +1,5 @@
 import { date, time } from './format';
 
-/**
- * The unit and the date and time burnt into the corner of a proof photo before it is uploaded (owner, Nov 2026), so the
- * photo carries them wherever it is sent. The time is the server's, read from a response's Date header: a phone with
- * its clock set back cannot stamp another day. Videos, and photos the browser cannot read, go up as they are.
- */
-
-/** Long edge in pixels. A phone's 4000 px photo comes down to this, which also makes a hundred uploads quicker. */
 const EDGE = 1600;
 const JPEG_QUALITY = 0.8;
 const THUMB_EDGE_PX = 320;

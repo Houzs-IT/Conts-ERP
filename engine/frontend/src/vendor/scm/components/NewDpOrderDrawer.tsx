@@ -1,26 +1,3 @@
-// ----------------------------------------------------------------------------
-// NewDpOrderDrawer — create a DP Order (delivery-planning job) from the board.
-//
-// Owner mockup 2026-07-18. Six job types via a dropdown (owner: "做成 dropdown
-// 比较省空间"). Each type's party comes from a different master; the operator may
-// give a SOURCE reference and the SERVER auto-fills the party from it, or fill
-// the fields by hand for a manual job (setup / dismantle). Manual fields sent
-// here WIN over the server auto-fill.
-//
-// P3 follow-up (2026-07-28): the source is a type-to-search PICKER, not a raw
-// id input — SUPPLIER_PICKUP picks from the supplier master, SETUP/DISMANTLE
-// from the PMS project list — and picking LIVE-PREFILLS the party fields so
-// the operator sees (and may edit) what will be stored before creating. The
-// prefill mirrors backend dp-party.ts field-for-field; because prefilled
-// fields go up as overrides, preview and outcome cannot drift. If the list
-// fetch fails (a position without that master's page access), the picker
-// degrades to the original free-text id input — the server-side fill on
-// create never needed the caller to read the master.
-//
-// Mirrors DeliveryFieldsDrawer's chrome + the Suppliers CSS module. In-app
-// NotifyDialog only.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { X } from 'lucide-react';
@@ -39,9 +16,6 @@ import { useStockTransfers } from '../lib/stock-queries';
 import { useWarehouses } from '../lib/inventory-queries';
 import { SearchableSelect } from './SearchableSelect';
 import { useNotify } from './NotifyDialog';
-// App-level client for the PMS project list (/api/projects lives outside the
-// /api/scm mount that the vendored authed-fetch targets). Same app-import
-// precedent as DataGrid's activeCompany subscription.
 import { api } from '../../../api/client';
 import { useProjectSearch } from '../../../lib/projectSearch';
 import styles from '../../../pages/scm-v2/Suppliers.module.css';
@@ -50,11 +24,6 @@ import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL } from '../../../lib/address
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
-/* Job types + labels come from the SHARED canonical list (DP_JOB_TYPES /
-   DP_JOB_TYPE_LABEL in delivery-planning-queries) — the same set the board renders
-   in its Type chip — so this dropdown can never drift from what's shown elsewhere. */
-
-/* What the SOURCE reference means for each type, and the field it maps to. */
 function sourceMeta(jobType: DpOrderCreate['jobType']): { label: string; hint: string; kind: 'so' | 'supplier' | 'project' | 'assr' | 'workshop' | 'transfer' | 'none' } {
   switch (jobType) {
     case 'SUPPLIER_PICKUP': return { label: 'Supplier', hint: 'supplier id — party auto-fills from the supplier master', kind: 'supplier' };
@@ -67,7 +36,6 @@ function sourceMeta(jobType: DpOrderCreate['jobType']): { label: string; hint: s
   }
 }
 
-/* The slice of a PMS project row this picker needs (GET /api/projects → { data }). */
 type ProjectPickRow = {
   id: number;
   code: string | null;
@@ -77,14 +45,6 @@ type ProjectPickRow = {
   state: string | null;
 };
 
-/* The slice of the workshop master this picker needs — mig 0241, served by
-   GET /api/fleet-maintenance/workshops as { workshops } in camelCase. That
-   master is deliberately NOT scm.suppliers ("a workshop you send a lorry to is
-   none of those"), so it needs its own picker rather than reusing the supplier
-   one. */
-/* The slice of a service case the ASSR legs need (GET /api/assr → { data }).
-   Only enough to recognise the case in a dropdown — the party comes from the
-   case itself when the board renders the leg. */
 type AssrPickRow = {
   id: number;
   assr_no: string;
@@ -109,31 +69,17 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
   const schedule = useScheduleDelivery();
   const notify = useNotify();
 
-  /* Which of the nine menu entries is selected. The entry — not a job type —
-     is the drawer's mode switch: five of them CREATE a dp_order, four SCHEDULE
-     a document that is already on the board (see DP_ENTRY_MENU for why). */
   const [entryKey, setEntryKey] = useState<string>(DP_ENTRY_MENU[0].key);
   const entry = DP_ENTRY_MENU.find((e) => e.key === entryKey) ?? DP_ENTRY_MENU[0];
   const isSchedule = entry.mode === 'schedule';
 
-  /* Schedule-mode state: which existing document, and the date to write on it.
-     Kept apart from `form` because none of the party fields apply — the
-     document already owns its customer and address. */
   const [docId, setDocId] = useState('');
   const [jobDate, setJobDate] = useState('');
 
   const [form, setForm] = useState({
     jobType: 'SETUP' as DpOrderCreate['jobType'],
     source: '',
-    /* LORRY_SERVICE only — the lorry being serviced. It is a SECOND reference,
-       not the source: the source (workshop) supplies the party, this supplies
-       the job's subject and is the lorry taken off the road when the job is
-       scheduled. Every other job type leaves it empty. */
     lorryId: '',
-    /* TRANSFER only — the DESTINATION warehouse. Like the lorry above it is a
-       second reference rather than the source: the transfer document (if any)
-       says what is being moved, this says where the fleet is driving to, and it
-       is the party the address comes from. */
     warehouseId: '',
     partyName: '', contactName: '', contactPhone: '',
     address1: '', address2: '', address3: '', address4: '',
@@ -145,11 +91,6 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
 
   const src = sourceMeta(form.jobType);
 
-  /* ── Schedule-mode pickers ───────────────────────────────────────────────
-     Only fetched for the entry that needs them. SOs come from the paged list
-     (newest first, one page is plenty for "which order am I planning today");
-     service cases come from the ASSR list, which lives outside the /api/scm
-     mount like the project list above. */
   const soQ = useMfgSalesOrdersPaged({ page: 1, pageSize: 200, sort: '-so_date' });
   const assrQ = useQuery<{ data: AssrPickRow[] }>({
     queryKey: ['dp-assr-pick'],
@@ -173,13 +114,8 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
     [assrQ.data],
   );
 
-  /* ── Source pickers ──────────────────────────────────────────────────────
-     Fetch lazily per kind (enabled-gated) so a drawer opened for a manual
-     SETUP never touches the supplier master and vice versa. isError → the
-     free-text fallback below. */
   const suppliersQ = useSuppliers(undefined);
   const suppliersEnabled = src.kind === 'supplier';
-  /* Searched on the server, not the newest 200 filtered here: an older project could not be picked (audit 20 Nov 2026). */
   const [projectTerm, setProjectTerm] = useState('');
   const projectsQ = useProjectSearch<ProjectPickRow>(projectTerm, src.kind === 'project');
 
@@ -190,25 +126,18 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
   const projectOptions = useMemo(() => {
     const label = (p: ProjectPickRow) => `${p.code ?? p.id} — ${p.name ?? ''}${p.venue ? ` · ${p.venue}` : ''}`;
     const opts = projectsQ.rows.map((p) => ({ value: String(p.id), label: label(p) }));
-    // The chosen project stays an option (so its label shows) after the search moves away from it.
     const chosen = src.kind === 'project' ? projectsQ.byId(form.source) : undefined;
     if (chosen && !opts.some((o) => o.value === String(chosen.id))) opts.unshift({ value: String(chosen.id), label: label(chosen) });
     return opts;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- byId reads the hook's cache of the rows listed
   }, [projectsQ.rows, form.source, src.kind]);
 
-  /* Workshops + lorries — LORRY_SERVICE only. The workshop master lives outside
-     the /api/scm mount (same app-import precedent as the project list above) and
-     is gated on fleet.read, so a position without the fleet pages gets isError
-     and the free-text fallback rather than a dead picker. */
   const workshopsQ = useQuery<{ workshops: WorkshopPickRow[] }>({
     queryKey: ['dp-workshop-pick'],
     queryFn: () => api.get<{ workshops: WorkshopPickRow[] }>('/api/fleet-maintenance/workshops'),
     enabled: src.kind === 'workshop',
     staleTime: 60_000,
   });
-  /* Only lorries that can still be sent anywhere. An inactive one is off the
-     fleet entirely — raising a service job for it would block nothing. */
   const lorriesQ = useLorries({ fleet: 'internal' });
 
   const workshopOptions = useMemo(
@@ -224,9 +153,6 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
     [lorriesQ.data],
   );
 
-  /* Transfers + warehouses — TRANSFER only. POSTED transfers only: a cancelled
-     document describes a move that is not happening, and sending a lorry for it
-     is the mistake this filter exists to prevent. */
   const transfersQ = useStockTransfers({ status: 'POSTED' });
   const warehousesQ = useWarehouses();
 
@@ -245,10 +171,6 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
     [warehousesQ.data],
   );
 
-  /* Supplier prefill — the DETAIL row (the list view predates the structured
-     address columns), applied once per pick so later hand-edits are never
-     clobbered by a background refetch. Field precedence mirrors backend
-     dp-party.ts snapshotFromSupplier exactly. */
   const pickedSupplierId = src.kind === 'supplier' && form.source ? form.source : null;
   const supplierDetailQ = useSupplierDetail(pickedSupplierId);
   const [prefilledFor, setPrefilledFor] = useState<string | null>(null);
@@ -273,9 +195,6 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
     setPrefilledFor(pickedSupplierId);
   }, [supplierDetailQ.data, pickedSupplierId, prefilledFor]);
 
-  /* Project prefill — from the picked LIST row (venue + state; the PIC's
-     name/phone need a users lookup the server does on create, and the venue
-     address only lives on the full project row — the hint says so). */
   const pickProject = (id: string) => {
     set('source', id);
     const p = projectsQ.byId(id);
@@ -288,10 +207,6 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
     }));
   };
 
-  /* Workshop prefill — straight off the picked LIST row; unlike the supplier
-     master there is no richer detail view to wait for. Field precedence mirrors
-     backend dp-party.ts snapshotFromWorkshop exactly (named contact first, the
-     office line second), so what the operator previews is what gets stored. */
   const pickWorkshop = (id: string) => {
     const w = (workshopsQ.data?.workshops ?? []).find((r) => r.id === id);
     setForm((s) => ({
@@ -306,9 +221,6 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
     }));
   };
 
-  /* Warehouse prefill — mirrors backend dp-party.ts snapshotFromWarehouse field
-     for field: the master's free-text `location` is the only street line there
-     is, the name falls back to the code, and there is no contact to invent. */
   const applyWarehouse = (id: string, prev: typeof form): typeof form => {
     const w = (warehousesQ.data ?? []).find((r) => r.id === id);
     return {
@@ -325,21 +237,12 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
   };
   const pickWarehouse = (id: string) => setForm((s) => applyWarehouse(id, s));
 
-  /* Picking a transfer document fills the destination FROM the document, then
-     the party from that destination — the same two steps the server takes when
-     only stockTransferId is sent. The operator can still change the warehouse
-     afterwards; whatever is on screen is what gets stored. */
   const pickTransfer = (id: string) => {
     const t = (transfersQ.data ?? []).find((r) => r.id === id);
     const dest = t?.to_warehouse_id ?? '';
     setForm((s) => (dest ? applyWarehouse(dest, { ...s, source: id }) : { ...s, source: id }));
   };
 
-  /* Schedule-mode submit — put a DATE on a document that is already a board row.
-     No dp_order is inserted: the SO/DO and the three ASSR legs are synthesised
-     from their own source, so creating one would double the line or be eaten by
-     the anti-double-count guard. This is the same PATCH the board's own inline
-     date cell fires, which is why the row appears with no further wiring. */
   const submitSchedule = () => {
     if (!isSchedule || !docId || !jobDate) return;
     schedule.mutate(
@@ -375,20 +278,11 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
       else if (src.kind === 'transfer') body.stockTransferId = ref;
       else if (src.kind === 'so') body.soDocNo = ref;
     }
-    /* The destination rides alongside the transfer document, not instead of it:
-       an ad-hoc move has a warehouse and no document, and a document-backed one
-       records where the fleet was actually sent even if the document's
-       destination is edited later. */
     if (form.jobType === 'TRANSFER' && form.warehouseId) body.warehouseId = form.warehouseId;
-    /* The serviced lorry rides alongside the source, not instead of it: the
-       workshop is the party, this is the job's subject. Sent for LORRY_SERVICE
-       only, so switching type can never smuggle a stale lorry onto a setup job. */
     if (form.jobType === 'LORRY_SERVICE' && form.lorryId) body.lorryId = form.lorryId;
     if (form.requestedDate) body.requestedDate = form.requestedDate;
     if (form.remark.trim()) body.remark = form.remark.trim();
 
-    // Manual fields → overrides (win over the server's auto-fill). Only non-empty
-    // keys, so a blank field never clobbers an auto-filled value.
     const ov: Record<string, string | null> = {};
     const map: Array<[keyof typeof form, string]> = [
       ['partyName', 'party_name'], ['contactName', 'contact_name'], ['contactPhone', 'contact_phone'],
@@ -411,9 +305,6 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
   const inputStyle: CSSProperties = { width: '100%' };
   const row2: CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)' };
 
-  /* Which control the source field renders as. A failed list fetch (403 for a
-     position without that master's page, or a network hiccup) falls back to
-     the original free-text id input rather than a dead picker. */
   const sourceControl =
     src.kind === 'supplier' && !suppliersQ.isError ? 'supplier-picker'
     : src.kind === 'project' && !projectsQ.isError ? 'project-picker'
@@ -435,12 +326,6 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
             <select className={styles.searchInput} style={inputStyle}
               value={entryKey}
               onChange={(e) => {
-                // A supplier id is meaningless on a SETUP and vice versa — and
-                // so is the party the old source prefilled (a venue name must
-                // not survive into "Supplier name" as a would-be override).
-                // Switching entry clears the pick AND the party fields;
-                // date/remark stay, they are type-agnostic. The schedule-mode
-                // document + date clear too — an SO number is not a service case.
                 const key = e.target.value;
                 const next = DP_ENTRY_MENU.find((x) => x.key === key) ?? DP_ENTRY_MENU[0];
                 setEntryKey(key);
@@ -450,8 +335,6 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
                   ...s,
                   jobType: next.mode === 'create' ? next.jobType : s.jobType,
                   source: '',
-                  // Same reasoning for the serviced lorry: it only means
-                  // anything on a LORRY_SERVICE, so it clears with the rest.
                   lorryId: '',
                   warehouseId: '',
                   partyName: '', contactName: '', contactPhone: '',
@@ -464,11 +347,6 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
             </select>
           </label>
 
-          {/* ── Schedule mode — put a date on a document that already exists ──
-              Deliberately a MUCH shorter body: there is no party to fill in,
-              because the sales order or the service case already owns its
-              customer and address. The panel says so, so the next reader does
-              not go looking for the address fields. */}
           {isSchedule ? (
             <>
               <div style={{
@@ -585,10 +463,6 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
             )}
           </label>
 
-          {/* The lorry being serviced. LORRY_SERVICE only, and the one field on
-              this drawer that is genuinely REQUIRED: without it the job knows
-              which workshop it is going to but not which vehicle, and nothing
-              comes off the road when it is scheduled. */}
           {form.jobType === 'LORRY_SERVICE' && (
             <label style={fieldRow}>
               <div className={styles.eyebrow} style={{ marginBottom: 'var(--space-1)' }}>
@@ -615,10 +489,6 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
             </label>
           )}
 
-          {/* Where the goods are going. TRANSFER only, and required for the same
-              reason the lorry is on a service job: a move with no destination
-              has no address, so the driver has nowhere to be sent. Picking a
-              transfer document fills this in; an ad-hoc move sets it directly. */}
           {form.jobType === 'TRANSFER' && (
             <label style={fieldRow}>
               <div className={styles.eyebrow} style={{ marginBottom: 'var(--space-1)' }}>
@@ -707,12 +577,6 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-3)', padding: 'var(--space-4)' }}>
           <Button variant="ghost" size="md" onClick={onClose}>Cancel</Button>
-          {/* Every entry has one thing it cannot do without — a lorry for a
-              service, a destination for a transfer, a document and a date for
-              anything being scheduled. The button says no rather than letting
-              the server reject it, or worse, accept a job nobody can act on.
-              The LABEL changes too: "Create" would be a lie in schedule mode,
-              where nothing is created. */}
           <Button variant="primary" size="md" onClick={submit}
             disabled={create.isPending || schedule.isPending
               || (isSchedule && (!docId || !jobDate))

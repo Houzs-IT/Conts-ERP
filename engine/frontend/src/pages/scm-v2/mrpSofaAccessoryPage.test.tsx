@@ -1,6 +1,3 @@
-// MRP Sofa tab — a Sofa Accessory (FABRIC_ACCESSORY) parks under its own SO,
-// next to the sofa, instead of in Others. Owner 2026-09-14: 「sofa accessory 就
-// park under sofa 在 MRP 的地方 然后 under same SO 的 这样就可以开一样 PO 了」.
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
@@ -21,7 +18,6 @@ const sofaSet = (soDocNo: string, soItemId: string, debtor: string): SofaSet => 
 
 let mrpData: MrpResponse;
 
-// The MRP tabs follow the product catalog when the server sends one; these tests run the Houzs tabs (no catalog).
 vi.mock('../../vendor/scm/lib/renovation-catalog-queries', () => ({ useRenovationCatalog: () => ({ query: { data: undefined }, groups: [] }) }));
 vi.mock('../../vendor/scm/lib/mrp-queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../vendor/scm/lib/mrp-queries')>()),

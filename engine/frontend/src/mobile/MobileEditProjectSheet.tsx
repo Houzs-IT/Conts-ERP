@@ -2,24 +2,6 @@ import { useState } from "react";
 import { DateField } from "../vendor/scm/components/DateField";
 import "./mobile.css";
 
-// ── Edit event details on mobile ──
-// Lifted out of MobilePMS.tsx so that already-huge screen file stops growing
-// (repo file-size ratchet). It replaced the SEQUENTIAL PROMPT editor that ran
-// six window-style prompts back to back — name, booth, venue, organizer, start
-// date, end date — where DISMISSING ANY ONE prompt ended the whole flow. In
-// practice the operator edited the title, dismissed the next field they did not
-// care about, and never reached the date prompts (owner 2026-09-21: "i cant
-// edit all details event using mobile pms. only can edit title but date cant").
-// Every field is now on screen at once, and the dates use the repo's DateField
-// (canonical ISO on the wire, dd/mm/yyyy on screen — never the native control,
-// which renders in the viewer's OS locale, the one thing the date rule forbids).
-//
-// The permission gate and the fields are UNCHANGED from the prompt flow it
-// replaced: the caller renders this only for `canWrite && access.canEdit`, and
-// only these six columns are offered. The save sends just the CHANGED fields
-// through the same project PATCH, so start_date still re-dates the checklist and
-// an organizer edit still syncs the composed name, exactly as before.
-
 export type EditableProject = {
   name: string;
   booth_no: string | null;
@@ -29,9 +11,6 @@ export type EditableProject = {
   end_date: string | null;
 };
 
-/** ISO-or-timestamp -> the `YYYY-MM-DD` DateField wants. Stored start/end dates
- *  are dates, but some legacy rows carry a `T00:00` tail; slice it off so the
- *  field shows the day and round-trips it unchanged. */
 function dayOnly(v: string | null | undefined): string {
   return (v ?? "").slice(0, 10);
 }
@@ -41,13 +20,8 @@ export function EditProjectSheet({
 }: {
   project: EditableProject;
   busy?: boolean;
-  /** Owner 2026-09-18: a user who may not see a solo event's organizer does not
-   *  get the name or organizer field either — the composed name embeds the
-   *  organizer. The old prompt flow filtered these two out; the sheet hides them
-   *  and never sends them in the patch, so the rest of the fields still save. */
   hideNameOrganizer?: boolean;
   onClose: () => void;
-  /** Resolves true when the patch saved, so the sheet can close itself. */
   onSave: (patch: Record<string, unknown>) => Promise<boolean>;
 }) {
   const [name, setName] = useState(project.name);
@@ -58,22 +32,16 @@ export function EditProjectSheet({
   const [endDate, setEndDate] = useState(dayOnly(project.end_date));
   const [saving, setSaving] = useState(false);
 
-  // The name field is hidden (and unvalidated) when name+organizer are masked.
   const nameBlank = !hideNameOrganizer && !name.trim();
-  // Same rule the backend enforces (end_date >= start_date) — caught here so the
-  // save button explains it rather than the PATCH coming back 400.
   const dateInvalid = !!(startDate && endDate && endDate < startDate);
 
   const submit = async () => {
     if (nameBlank || dateInvalid || saving || busy) return;
-    // Only changed fields go in the patch. A field cleared to blank sends null;
-    // the name can never be blanked (guarded above).
     const patch: Record<string, unknown> = {};
     const put = (key: string, next: string, cur: string | null | undefined) => {
       const t = next.trim();
       if (t !== (cur ?? "")) patch[key] = t || null;
     };
-    // name + organizer are never sent when masked — they are not on screen.
     if (!hideNameOrganizer) {
       if (name.trim() !== project.name) patch.name = name.trim();
       put("organizer", organizer, project.organizer);

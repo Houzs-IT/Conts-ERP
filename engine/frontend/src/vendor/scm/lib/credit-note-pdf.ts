@@ -1,16 +1,3 @@
-// ----------------------------------------------------------------------------
-// credit-note-pdf — the Credit / Debit Note print (owner 2026-09-12: 打印版，根据
-// PV/OR PDF 可以; CN 要显示它关的 DI 号和 final invoice 号; docs/bugs/0834).
-//
-// The Payment Voucher's shape: letterhead, note number and date on the right,
-// the party and the papers the note answers (sales order, the deposit invoice
-// it closes, the final invoice, a free reference, the reason), one line per
-// account with the amount, TOTAL, the amount in words, a prepared-by box.
-// The title is the kind's — CREDIT NOTE, DEBIT NOTE, SUPPLIER CREDIT NOTE.
-// A DRAFT prints with a DRAFT watermark, a CANCELLED note with CANCELLED.
-// Several notes print as ONE document, a page each, in list order.
-// ----------------------------------------------------------------------------
-
 import {
   drawHeader, drawTwoColInfo, drawSignatureBoxes, deliverPdf, deliverPdfBlob,
   amountInWordsMyr, fmtRm, fmtDocDate, safeName, DOC_TABLE_STYLES, DOC_TABLE_HEAD_STYLES, type PdfAction,
@@ -20,7 +7,7 @@ import { stampWatermark } from '../../../lib/renovation/doc-watermark';
 export type CreditNotePdfHeader = {
   note_number: string;
   kind: 'CN' | 'DN' | 'SCN';
-  status: string;            // DRAFT | POSTED | CANCELLED
+  status: string;
   note_date: string;
   party_name: string | null;
   party_code: string | null;
@@ -37,13 +24,11 @@ const KIND_TITLE: Record<CreditNotePdfHeader['kind'], string> = {
   CN: 'CREDIT NOTE', DN: 'DEBIT NOTE', SCN: 'SUPPLIER CREDIT NOTE',
 };
 
-/** A deposit invoice number under any company's prefix: {co}-DI-YYMM-NNN. */
 const looksLikeDepositInvoice = (s: string | null): boolean => /-DI-\d{4}-\d+$/.test(String(s ?? ''));
 
 type JsPdf = import('jspdf').jsPDF;
 type AutoTable = typeof import('jspdf-autotable').default;
 
-/** Draw one note onto the CURRENT page of `doc` (A4 portrait). */
 export function renderCreditNoteInto(
   doc: JsPdf,
   autoTable: AutoTable,
@@ -153,7 +138,6 @@ export async function generateCreditNotePdf(
   deliverPdf(doc, `${h.note_number}-${safeName(h.party_name ?? h.kind)}.pdf`, opts?.action);
 }
 
-/** Several notes as ONE document, each starting on a fresh page, in the order given. */
 export async function generateCreditNotesPdf(
   items: Array<{ header: CreditNotePdfHeader; lines: CreditNotePdfLine[] }>,
   accountName: (code: string) => string | null,

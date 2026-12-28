@@ -1,7 +1,3 @@
-/* When a payment write owes a reason (docs/bugs/0785, docs/bugs/0888), decided
-   against a caller shaped like the real context. Pinned here because the four
-   routes share this one rule: a wrong answer asks the Owner on every payment,
-   or lets Finance through without a word. */
 import { describe, expect, it } from 'vitest';
 import { paymentReasonRule } from './so-payment-reason';
 import { AMEND_SOURCE, KEY_HOLDER_REASON_REQUIRED, REASON_REQUIRED } from '../../acc/payment-corrections';

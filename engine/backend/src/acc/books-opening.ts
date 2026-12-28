@@ -1,42 +1,11 @@
-// ----------------------------------------------------------------------------
-// acc/books-opening — the day a company's books start, and the stock they
-// opened with (mig 20261028T2100; Houzs, owner 2026-10-28).
-//
-// Houzs keeps AutoCount as the book of record up to 31/08/2026 and the ERP
-// from 01/09/2026 (「我在31/08 都在auto count做，31/08 之前我都是soft launch 的。
-// 我会在01/09/2026当做正式在erp做，所以账的opening也是01/09/2026」). The two
-// report views count a company's journals from its books_start_date on, plus
-// the opening's own (journal_entries.opening) whatever their date. This file
-// is the statements' half of the same rule: the STOCK.
-//
-// The statements take stock from the stock engine, not from the ledger
-// (scm/routes/accounting-reports.ts). The engine replays every movement since
-// the soft launch, so on 31/08 it holds what the ERP thought it had, not what
-// the books opened with — AutoCount's figure (owner: 「1744164.68就当01/09 的
-// opening stock，然后每天算closing stock 就可以了」). For a company whose books
-// start on a day:
-//   • a P&L whose range begins on or before the start opens on the books'
-//     opening stock (nothing before the start is in the books); one that ends
-//     before the start has no stock at all;
-//   • the balance sheet's stock is the engine's from the start on, the
-//     opening stock on the opening day (the old book's last day), nothing
-//     before it; its earnings start FROM the opening stock — the opening
-//     journal carries it on STOCKS AT THE BEGINNING (600-000x), a line the
-//     statements set aside with the rest of the ledger's stock lines.
-// A company without a start day reads exactly as before: the engine, always.
-// ----------------------------------------------------------------------------
-
 import { STOCK_BUCKETS, emptyBuckets, type StockBucket } from '../scm/lib/stock-bucket';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped in this family */
 type Db = any;
 
 export type BooksOpening = {
-  /** The books' first day, YYYY-MM-DD. */
   booksStart: string;
-  /** The day the opening is dated: the day before the start — the old book's last day. */
   openingDate: string;
-  /** The stock the books opened with, per bucket, in sen. */
   stock: Record<StockBucket, number>;
   stockTotalSen: number;
   /** Set once the owner calls the opening final; the Opening Balance page then refuses every change. */
@@ -44,7 +13,6 @@ export type BooksOpening = {
   lockedBy: string | null;
 };
 
-/** The day before a date, YYYY-MM-DD. */
 export const dayBefore = (iso: string): string => new Date(Date.parse(`${iso}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 
 /** The stored opening_stock ({"customer": sen, …}) as whole sen per bucket. A
@@ -63,7 +31,6 @@ export function parseOpeningStock(v: unknown): { ok: true; stock: Record<StockBu
   return { ok: true, stock };
 }
 
-/** The company's books opening; null when its books have no start day (every journal counts). */
 export async function loadBooksOpening(sb: Db, companyId: number): Promise<{ ok: true; opening: BooksOpening | null } | { ok: false; reason: string }> {
   const { data, error } = await sb.from('acc_company_settings')
     .select('books_start_date, opening_stock, opening_locked_at, opening_locked_by')
@@ -100,9 +67,6 @@ export const openingDocumentRefusal = (docNo: string): { error: 'opening_documen
   message: `${docNo} is part of the books' opening balance — change it on Finance › Opening Balance.`,
 });
 
-/* ── Where a statement's stock comes from ───────────────────────────────── */
-
-/** The engine as of the end of a date, or a figure the books fix (the opening stock, or nothing). */
 export type StockFrom =
   | { from: 'engine'; date: string }
   | { from: 'fixed'; buckets: Record<StockBucket, number>; totalSen: number };
@@ -110,7 +74,6 @@ export type StockFrom =
 const nothing = (): StockFrom => ({ from: 'fixed', buckets: emptyBuckets(), totalSen: 0 });
 const openingStock = (o: BooksOpening): StockFrom => ({ from: 'fixed', buckets: { ...o.stock }, totalSen: o.stockTotalSen });
 
-/** A P&L for [from, to]: the stock it opens and closes on. */
 export function pnlStockFrom(o: BooksOpening | null, from: string, to: string): { opening: StockFrom; closing: StockFrom } {
   if (o && to < o.booksStart) return { opening: nothing(), closing: nothing() };
   return {
@@ -119,7 +82,6 @@ export function pnlStockFrom(o: BooksOpening | null, from: string, to: string): 
   };
 }
 
-/** The balance sheet as at `asOf`: its stock, and the stock its earnings started from. */
 export function balanceSheetStockFrom(o: BooksOpening | null, asOf: string): { opening: StockFrom; closing: StockFrom } {
   if (!o) return { opening: nothing(), closing: { from: 'engine', date: asOf } };
   if (asOf < o.openingDate) return { opening: nothing(), closing: nothing() };

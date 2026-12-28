@@ -113,7 +113,6 @@ describe('sales order PDF: column ticks', () => {
   });
 });
 
-/* A quotation with a header discount: one sofa at RM 26,600 and a RENO-DISCOUNT row of -RM 6,600 (renovation-so.ts:203-208). */
 async function printedQuote(
   unticked: Partial<SoPdfColumns> = {},
   pricedLineIds: string[] = [],

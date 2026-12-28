@@ -1,11 +1,3 @@
-/* Other Debtors — the page contract (owner 2026-09-03): registry rows with
-   outstanding, bills whose lines pick their own accounts, and receipts that
-   tick-pays-in-full / type-for-partial and walk the PV's four layers.
-   2026-09-06 (other debtor bill 那边也要有): the bill is a pop-out form —
-   Insert adds a line and lands on it, amounts read 1,800.00 — every bill can
-   be edited (the route re-posts) or copied, and the receipt's amounts wear
-   the same dress. The server half is backend/tests/otherDebtors.test.ts. */
-
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
@@ -20,7 +12,6 @@ const cancelBillAsync = vi.fn(async (_b: unknown) => ({ ok: true }));
 
 let detail: Record<string, unknown> | undefined;
 
-/* The sub-departments a line names (SOP 1.1; chew 4 Nov 2026): one built-in row per department. */
 vi.mock('../../conts/subDepartmentQueries', () => ({
   useSubDepartments: () => ({ data: { subDepartments: [
     { id: 's-gen', department: 'rental', name: 'Rental (general)', fixedKey: 'rental_general', staffDepartmentId: null, active: true, sort: 10 },
@@ -29,7 +20,6 @@ vi.mock('../../conts/subDepartmentQueries', () => ({
   ] } }),
 }));
 vi.mock('../../vendor/scm/lib/accounting-queries', async (importOriginal) => ({
-  /* The real pure helpers stay (postableAccounts — docs/bugs/0693); only the hooks are stubbed. */
   ...(await importOriginal<typeof import('../../vendor/scm/lib/accounting-queries')>()),
   isControlSpecial: (s: string | null | undefined) => s === 'SDC' || s === 'SCC' || s === 'SBS',
   useAccounts: () => ({ data: { accounts: [
@@ -60,7 +50,6 @@ import { OtherDebtors } from './OtherDebtors';
 
 const draw = () => render(<MemoryRouter><OtherDebtors /></MemoryRouter>);
 const dialog = () => screen.getByRole('dialog');
-/* MoneyInput commits on blur and re-dresses at rest (1,800.00). */
 const setAmount = (scope: HTMLElement, label: string, rm: string) => {
   const box = within(scope).getByLabelText(label);
   fireEvent.focus(box);
@@ -159,7 +148,6 @@ describe('the Debtor Bill — a pop-out form whose lines pick their own account'
     fireEvent.mouseDown(screen.getByText('700-0000 · Other Income'));
     setAmount(d, 'line 1 amount', '450');
     await waitFor(() => expect((within(d).getByLabelText('line 1 amount') as HTMLInputElement).value).toBe('450.00'));
-    /* Conts: each money line's department (finance phase 1, spec 3.5) — Post waits for it. */
     expect((within(d).getByText('Post bill').closest('button') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(within(d).getByLabelText('line 1 department'), { target: { value: 's-gen' } });
     fireEvent.click(within(d).getByText('Post bill'));
@@ -233,7 +221,6 @@ describe('the Debtor Bill — a pop-out form whose lines pick their own account'
     expect((within(d).getByLabelText('line 1 amount') as HTMLInputElement).value).toBe('500.00');
     expect((within(d).getByLabelText('Bill description') as HTMLInputElement).value).toBe('转租九月');
 
-    /* Below the RM 200 received → refused on the spot. */
     setAmount(d, 'line 1 amount', '100');
     await waitFor(() => expect(within(d).getByText(/^The total cannot fall below the RM 200\.00 already received\.$/)).toBeTruthy());
     expect((within(d).getByText('Save & re-post') as HTMLButtonElement).disabled).toBe(true);
@@ -278,11 +265,9 @@ describe('the Receipt — tick pays in full, type for partial, four layers gate'
     draw();
     fireEvent.click(screen.getByText('AHMAD BIN ALI'));
     fireEvent.click(screen.getByText('New receipt'));
-    /* Tick = the full RM 300 outstanding (500 − 200 received), dressed 300.00. */
     fireEvent.click(screen.getByLabelText('Collect HC-ODB-2609-001 in full'));
     expect(screen.getByText(/Receiving RM 300\.00/)).toBeTruthy();
     await waitFor(() => expect((screen.getByLabelText('amount for HC-ODB-2609-001') as HTMLInputElement).value).toBe('300.00'));
-    /* Type = partial. */
     setAmount(document.body, 'amount for HC-ODB-2609-001', '100');
     expect(screen.getByText(/Receiving RM 100\.00/)).toBeTruthy();
     fireEvent.focus(screen.getByRole('combobox'));
@@ -307,11 +292,11 @@ describe('the Receipt — tick pays in full, type for partial, four layers gate'
     detail = { ...baseDetail(), receipts };
     draw();
     fireEvent.click(screen.getByText('AHMAD BIN ALI'));
-    expect(screen.getByText('Prepare')).toBeTruthy();          // r1
-    expect(screen.getByText('Check')).toBeTruthy();            // r2
-    expect(screen.getByText('Withdraw')).toBeTruthy();         // r2
-    expect(screen.getByText('Approve & post')).toBeTruthy();   // r3
-    expect(screen.getByText('Approved')).toBeTruthy();         // r4 — the POSTED pill vocabulary
+    expect(screen.getByText('Prepare')).toBeTruthy();
+    expect(screen.getByText('Check')).toBeTruthy();
+    expect(screen.getByText('Withdraw')).toBeTruthy();
+    expect(screen.getByText('Approve & post')).toBeTruthy();
+    expect(screen.getByText('Approved')).toBeTruthy();
 
     fireEvent.click(screen.getByText('Approve & post'));
     await waitFor(() => expect(receiptActionAsync).toHaveBeenCalledWith({ receiptId: 'r3', action: 'approve' }));

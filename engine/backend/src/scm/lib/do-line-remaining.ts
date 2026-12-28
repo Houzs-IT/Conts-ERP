@@ -86,8 +86,6 @@ import { DO_NOT_DELIVERED_IN_LIST, DO_NOT_INVOICEABLE_IN_LIST, doCountsAsDeliver
    two it means rather than inherit it. */
 export type DoPendingBasis = 'invoiceable' | 'delivered';
 
-/** Do this DO's lines belong in the Pending pool, for the question being asked?
- *  The ONE place the two rulings meet, so neither can be applied by accident. */
 const inPendingPool = (basis: DoPendingBasis, status: string | null | undefined): boolean =>
   basis === 'invoiceable' ? doCountsAsInvoiceable(status) : doCountsAsDelivered(status);
 import { paginateAll, chunkIn } from './paginate-all';
@@ -105,24 +103,15 @@ export type DoRemainingLine = {
   description: string | null;
   description2: string | null;
   uom: string | null;
-  /** The DO line's own per-line delivery date, carried through so the DO->SI (and
-   *  DO->DR) convert keeps the delivery date the DO set on each line instead of
-   *  landing a blank box. NULL = the line had none. */
   lineDeliveryDate: string | null;
-  /** delivered = the DO line's qty */
   delivered: number;
   invoiced: number;
   returned: number;
-  /** delivered − invoiced − returned (= Pending to invoice). The RETURN pool
-   *  re-keys this to delivered − returned — see returnableRemainingFrom. */
   remaining: number;
   unitPriceSen: number;
   unitCostSen: number;
   discountSen: number;
   variants: unknown;
-  /* Migration 0058 — dedicated sofa/bedframe variant-breakdown columns. Carried
-     so the DO→SI picker convert keeps them (sales_invoice_items has them too);
-     previously dropped here, so a converted SI lost the sofa/bedframe breakdown. */
   gapInches: number | null;
   divanHeightInches: number | null;
   divanPriceSen: number;
@@ -131,38 +120,21 @@ export type DoRemainingLine = {
   customSpecials: unknown;
   lineSuffix: string | null;
   specialOrderPriceSen: number;
-  /** Position of this line within ITS DO listing order (line_no per 0165,
-   *  created_at for pre-0165 rows) — SI conversion copies the DO's order
-   *  instead of shuffling by uuid (Loo 2026-06-12 line-order rules). */
   lineSeq: number;
 };
 
-/** The live Pending ledger, or the reason it could not be read. Never a Map
- *  that a failed read could have emptied — see the header. */
 export type DoRemainingResult =
   | { ok: true; lines: Map<string, DoRemainingLine> }
   | { ok: false; reason: string };
 
-/** Remaining-to-invoice qty per DO line id, or the reason it is unknown. */
 export type DoRemainingQtyResult =
-  /* `lines` carries the full ledger row per DO item (delivered / invoiced /
-     returned), for a refusal that has to say more than "over". Optional so a
-     caller or test double that only knows `remaining` still fits. */
   | { ok: true; remaining: Map<string, number>; lines?: Map<string, DoRemainingLine> }
   | { ok: false; reason: string };
 
-/** The picker's candidate DO ids, or the reason they could not be listed. */
 export type CandidateDoIdsResult =
   | { ok: true; doIds: string[] }
   | { ok: false; reason: string };
 
-/**
- * The 409/503 body a WRITE path answers with when the Pending ledger could not
- * be read. Deliberately NOT the over_remaining body: the operator did not ask
- * for too much, we could not work out what "too much" is. Same shape and same
- * reasoning as unlinkedCheckUnavailableResponse in do-unlinked-so-lines.ts —
- * refuse, say why, and save nothing.
- */
 export const remainingUnavailableResponse = (reason: string) => ({
   error: 'remaining_check_failed',
   message:
@@ -189,10 +161,6 @@ export async function doLineRemaining(
   const ids = [...new Set(doIds.filter(Boolean))];
   if (ids.length === 0) return { ok: true, lines: out };
 
-  // 1. Load the DO headers — we need debtor + do_number for the descriptors,
-  //    and the status so we can drop cancelled DOs (they delivered nothing).
-  //    chunkIn splits the id IN-list into ≤200 batches and pages each so a large
-  //    DO set can't truncate at PostgREST's 1000-row cap.
   const { data: doHeaders, error: headErr } = await chunkIn(ids, (batch, from, to) => sb
     .from('delivery_orders')
     .select('id, do_number, status, debtor_code, debtor_name')
@@ -214,18 +182,12 @@ export async function doLineRemaining(
     // has not fired, #2557) but IN the INVOICEABLE one (owner 2026-08-20). See
     // DoPendingBasis above — this guard used to answer only the first question,
     // for every caller.
-    if (!inPendingPool(basis, d.status)) continue; // nothing to bill / nothing came back
+    if (!inPendingPool(basis, d.status)) continue;
     headerById.set(d.id, { do_number: d.do_number, debtor_code: d.debtor_code, debtor_name: d.debtor_name });
   }
   const activeDoIds = [...headerById.keys()];
   if (activeDoIds.length === 0) return { ok: true, lines: out };
 
-  // 2. Load the DO lines of the active DOs — `delivered` = each line's qty —
-  //    in each DO's own listing order (line_no per 0165, NULLS LAST so
-  //    pre-0165 DOs fall back to created_at).
-  // chunkIn batches the DO ids and pages each — every batch returns all lines for
-  // its DOs, so a DO's items stay contiguous and in line_no order (lineSeq below
-  // stays correct); guards the 1000-row cap for a DO set with many lines.
   const { data: doLines, error: lineErr } = await chunkIn(activeDoIds, (batch, from, to) => sb
     .from('delivery_order_items')
     .select(
@@ -245,22 +207,14 @@ export async function doLineRemaining(
   if (lines.length === 0) return { ok: true, lines: out };
   const doItemIds = lines.map((l) => l.id);
 
-  // 3. Σ invoiced — sales_invoice_items linked by do_item_id whose parent
-  //    invoice is NOT cancelled. Two-step: pull candidate SI lines, then drop
-  //    those whose parent invoice is cancelled.
   const invoicedByDoItem = new Map<string, number>();
   {
-    // chunkIn batches + pages the do_item_id IN-list so a DO line with >1000
-    // downstream SI lines can't truncate and under-count `invoiced`.
     const { data: siLines, error: siErr } = await chunkIn<{ do_item_id: string | null; qty: number; sales_invoice_id: string }>(
       doItemIds, (batch, from, to) => sb
         .from('sales_invoice_items')
         .select('do_item_id, qty, sales_invoice_id')
         .in('do_item_id', batch)
         .range(from, to));
-    /* THE one that mattered most: this read IS `invoiced`. Dropped, every
-       already-invoiced unit reads as un-invoiced and the cap becomes the full
-       delivered qty — a customer billed twice for one delivery. */
     if (siErr) return { ok: false, reason: `sales_invoice_items: ${siErr.message}` };
     const siRows = siLines;
     const siIds = [...new Set(siRows.map((l) => l.sales_invoice_id).filter(Boolean))];
@@ -268,9 +222,6 @@ export async function doLineRemaining(
     if (siIds.length > 0) {
       const { data: sis, error: sErr } = await chunkIn<{ id: string; status: string | null }>(siIds, (batch, from, to) =>
         sb.from('sales_invoices').select('id, status').in('id', batch).range(from, to));
-      /* The cancelled-filter read. Losing it makes EVERY parent invoice look
-         cancelled (activeSiIds stays empty), which zeroes `invoiced` just as
-         completely as losing the lines themselves. */
       if (sErr) return { ok: false, reason: `sales_invoices: ${sErr.message}` };
       for (const s of sis as Array<{ id: string; status: string | null }>) {
         if ((s.status ?? '').toUpperCase() !== 'CANCELLED') activeSiIds.add(s.id);
@@ -282,12 +233,8 @@ export async function doLineRemaining(
     }
   }
 
-  // 4. Σ returned — delivery_return_items linked by do_item_id whose parent
-  //    return is NOT cancelled. Same two-step.
   const returnedByDoItem = new Map<string, number>();
   {
-    // chunkIn batches + pages the do_item_id IN-list so a DO line with >1000
-    // downstream DR lines can't truncate and under-count `returned`.
     const { data: drLines, error: drErr } = await chunkIn<{ do_item_id: string | null; qty_returned: number; delivery_return_id: string }>(
       doItemIds, (batch, from, to) => sb
         .from('delivery_return_items')
@@ -312,8 +259,6 @@ export async function doLineRemaining(
     }
   }
 
-  // 5. Assemble per-line descriptors with the live Pending (remaining).
-  //    lineSeq counts per DO so SI conversion can keep each DO's listing order.
   const seqByDo = new Map<string, number>();
   for (const l of lines) {
     const head = headerById.get(l.delivery_order_id);
@@ -343,8 +288,6 @@ export async function doLineRemaining(
       unitCostSen: Number(l.unit_cost_sen ?? 0),
       discountSen: Number(l.discount_sen ?? 0),
       variants: l.variants ?? null,
-      /* Migration 0058 — carry the dedicated variant-breakdown columns (supabase-js
-         returns snake_case; dual-read camelCase ?? snake_case stays safe either way). */
       gapInches: (l.gapInches ?? l.gap_inches ?? null) as number | null,
       divanHeightInches: (l.divanHeightInches ?? l.divan_height_inches ?? null) as number | null,
       divanPriceSen: Number(l.divanPriceSen ?? l.divan_price_sen ?? 0),
@@ -398,8 +341,6 @@ export async function doRemainingByItemId(
   const ids = [...new Set(doItemIds.filter((x): x is string => !!x))];
   const out = new Map<string, number>();
   if (ids.length === 0) return { ok: true, remaining: out };
-  // chunkIn batches + pages the id IN-list so a >1000 DO-item set can't drop DOs
-  // from the resolved set (which would silently under-report the write-path cap).
   const { data, error } = await chunkIn<{ delivery_order_id: string | null }>(ids, (batch, from, to) =>
     sb.from('delivery_order_items').select('delivery_order_id').in('id', batch).range(from, to));
   if (error) return { ok: false, reason: `delivery_order_items: ${error.message}` };
@@ -410,17 +351,6 @@ export async function doRemainingByItemId(
   return { ok: true, remaining: out, lines: remaining.lines };
 }
 
-/**
- * Resolve the set of candidate DO ids the picker should consider.
- * Explicit ?doIds=A,B wins; otherwise every shipped (non-cancelled, non-draft)
- * DO (capped) so the picker can show all of them. Returns [] when there are none.
- *
- * LEAK GUARD (DRAFT, 2026-06-25 anchoring diff vs 2990): a DRAFT DO has NOT
- * shipped, so it must never surface in the invoiceable-from-DO / returnable-from-DO
- * picker. Even when an explicit ?doIds= list is passed, doLineRemaining (above)
- * drops DRAFT headers, so a draft id can't yield invoiceable lines through either
- * entry point.
- */
 export async function resolveCandidateDoIds(
   sb: any,
   doIdsParam: string | undefined,
@@ -443,27 +373,10 @@ export async function resolveCandidateDoIds(
   if (doIdsParam && doIdsParam.trim()) {
     return { ok: true, doIds: [...new Set(doIdsParam.split(',').map((d) => d.trim()).filter(Boolean))] };
   }
-  // Page through so PostgREST's 1000-row cap can't drop DOs from the picker
-  // (a shipped DO past row 1000 would be invisible to From-DO flows).
   const { data: dos, error } = await paginateAll<{ id: string; status: string }>((from, to) => {
     let q = sb
       .from('delivery_orders')
       .select('id, status')
-      /* WHICH DELIVERIES THIS PICKER OFFERS, per the question being asked. The
-         two lists differ on exactly one status and the owner has ruled on it:
-
-           invoiceable — DRAFT and CANCELLED only. A LOADED delivery IS offered
-             for invoicing (owner 2026-08-20, 不要拦 —— 人自己知道: the invoice is
-             raised by hand by someone who knows whether the goods arrived).
-             #2557 excluded it here as a side effect of its stock fix; that half
-             is reverted, its over-delivery half is untouched.
-           delivered   — DRAFT, LOADED and CANCELLED. The returnable picker keeps
-             this: goods still on the lorry never left, so nothing can come back.
-
-         This is the picker HALF of the rule; siTransferRefusal is the create
-         gate, and both now read the same declaration, so the picker cannot
-         advertise a delivery the create path then refuses — nor hide one it
-         would have accepted, which is the direction that was wrong. */
       .not('status', 'in', basis === 'invoiceable' ? DO_NOT_INVOICEABLE_IN_LIST : DO_NOT_DELIVERED_IN_LIST);
     if (companyId != null) q = q.eq('company_id', companyId);
     return q.order('do_date', { ascending: false }).range(from, to);
@@ -475,35 +388,14 @@ export async function resolveCandidateDoIds(
   return { ok: true, doIds: ((dos ?? []) as Array<{ id: string }>).map((d) => d.id).filter(Boolean) };
 }
 
-/** Same-customer key — debtor_code when present, else debtor_name. Matches the
- *  SO→DO picker's rule so behaviour is identical across all three flows. */
 export const custKeyOf = (l: { debtorCode: string | null; debtorName: string | null }): string =>
   (l.debtorCode && l.debtorCode.trim())
     ? `code:${l.debtorCode.trim().toUpperCase()}`
     : `name:${(l.debtorName ?? '').trim().toUpperCase()}`;
 
-/* The PRE-INSERT half of the remaining-to-invoice invariant — the read-before-
- * write cap every path that can attach a delivery to an invoice is checked
- * against (POST /, POST /:id/items, the qty PATCH, and the cancelled-invoice
- * reopen). It lives beside its post-insert twin below rather than in the route,
- * because the two are one rule and the route file may only shrink.
- *
- * TWO REFUSALS, deliberately distinct, because they blame different things:
- *   409 over_remaining         — the ledger was read and the request exceeds it.
- *                                The operator asked for too much.
- *   503 remaining_check_failed — the ledger could NOT be read. Nobody did
- *                                anything wrong; we cannot tell yet, so nothing
- *                                is saved and the message says exactly that.
- * What must never happen again is the third outcome this used to have: the read
- * fails, every cap silently reads 0 + exclusions, and the guard either refuses a
- * legitimate invoice for the wrong reason or (where an exclusion covers it)
- * waves through an over-invoice. A blip must not be able to decide either.
- */
 export type SiOverRemainingRefusal =
   | { status: 409; body: { error: string; message: string; problems?: Array<{ code: string; message: string; line?: string }>; lines: SiOverRemainingOffender[] } }
   | { status: 503; body: { error: string; message: string } }
-  /* The identity refusal — docs/bugs/0672 site 15. It carries `reason` rather
-     than `lines`, the shape soLinkTargetRefusal already answers with. */
   | { status: 409 | 503; body: { error: string; reason: string } & Record<string, unknown> };
 
 /* The identity half of checkSiOverRemaining, kept separate so the quantity
@@ -536,25 +428,18 @@ async function siLinkedItemCodes(
   return bad ? { status: 409, body: bad } : null;
 }
 
-/** One Sales Invoice line that asks for more than its Delivery Order line has left. */
 export type SiOverRemainingOffender = {
   doItemId: string;
   requested: number;
   remaining: number;
-  /** 1-based position on the invoice being saved; absent when the caller saves one line of an existing invoice. */
   lineNo?: number;
   itemCode?: string;
   doNumber?: string;
   delivered?: number;
   returned?: number;
-  /** Already invoiced on OTHER invoice lines (the line being edited is left out). */
   invoiced?: number;
 };
 
-/* "Line 2, SOFA-01 on HC-DO-2611-004: delivered 5, already invoiced 3, this invoice
-   asks for 4. Only 2 left to invoice." Until 20 Nov 2026 this refusal carried no
-   sentence at all, so the browser fell to "That clashes with something already
-   in the system". */
 export function siOverRemainingSentence(o: SiOverRemainingOffender): string {
   const where = [o.lineNo ? `Line ${o.lineNo}` : null, o.itemCode
     ? `${o.itemCode}${o.doNumber ? ` on ${o.doNumber}` : ''}`
@@ -585,7 +470,6 @@ export async function checkSiOverRemaining(
   sb: any,
   lines: Array<Record<string, unknown>>,
   excludeByDoItem?: Map<string, number>,
-  /** True when `lines` is the whole invoice being saved, so "Line N" means the operator's row N. */
   numberLines = false,
 ): Promise<SiOverRemainingRefusal | null> {
   const wanted = new Map<string, number>();
@@ -597,11 +481,6 @@ export async function checkSiOverRemaining(
     if (numberLines && !lineNoByDoItem.has(doItemId)) lineNoByDoItem.set(doItemId, i + 1);
   });
   if (wanted.size === 0) return null;
-  /* 'invoiceable' is not a choice this function makes — its NAME is the choice.
-     checkSiOverRemaining is the Sales-Invoice write-path cap, so it must measure
-     the same pool the create gate and the picker offer, or a LOADED delivery
-     would pass siTransferRefusal, appear in the picker, and then be refused
-     `over_remaining` against a ceiling computed as if it had delivered nothing. */
   const remaining = await doRemainingByItemId(sb, [...wanted.keys()], 'invoiceable');
   if (!remaining.ok) return { status: 503, body: remainingUnavailableResponse(remaining.reason) };
   /* IDENTITY BEFORE QUANTITY — docs/bugs/0672 site 15.
@@ -749,16 +628,9 @@ export function siTransferRefusal(status: string | null | undefined): { error: s
   if (s === 'DRAFT') {
     return { error: 'do_not_confirmed', reason: 'This delivery order is still a draft — confirm it before raising a Sales Invoice.' };
   }
-  /* INVOICED lands here deliberately. routes/unbilled-deliveries.ts:13 measured
-     that nothing in this codebase ever writes it, so the label means "somebody
-     set it", not "this was billed" — the generic sentence states the gate, which
-     is true, rather than asserting a billing fact the flag cannot support. */
   return { error: 'do_not_transferable', reason: `A Sales Invoice can only be raised from a confirmed delivery order (${SI_TRANSFERABLE_DO_STATES.join(', ')}).` };
 }
 
-/** SQLSTATE raised by scm.assert_do_line_not_over_invoiced (mig
- *  0273): the write would push a DO line's live invoiced total past
- *  its delivered qty net of returns. Callers answer it with a 409, not a 500. */
 export const DO_LINE_OVER_INVOICED = 'P0413';
 export const isDoLineOverInvoiced = (err: unknown): boolean =>
   (err as { code?: unknown } | null | undefined)?.code === DO_LINE_OVER_INVOICED;

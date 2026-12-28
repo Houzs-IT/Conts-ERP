@@ -26,7 +26,7 @@ export const JOURNAL_CLASSES: readonly JournalClass[] = ['SALES', 'PURCHASE', 'B
 const FIXED: Record<string, JournalClass> = {
   SI: 'SALES',
   PI: 'PURCHASE',
-  API: 'PURCHASE', // the non-stock supplier bill is purchase history too
+  API: 'PURCHASE',
 
   CASHUP: 'CASH',
   SETTLE: 'BANK',
@@ -34,7 +34,7 @@ const FIXED: Record<string, JournalClass> = {
   SETTLEBANK: 'BANK',
   STOCKADJ: 'GENERAL',
   MANUAL: 'GENERAL',
-  SOCONV: 'GENERAL', // money moved from a cancelled order to a new one (docs/bugs/0927)
+  SOCONV: 'GENERAL',
 };
 
 const MONEY_SIDE = new Set(['SOPAY', 'SIPAY', 'PV']);
@@ -44,8 +44,6 @@ export function classifyJournal(
   accountCodes: readonly string[],
   cashAccountCode: string,
 ): JournalClass {
-  // A reversal belongs to its original's journal — the contra of a sales
-  // invoice is still sales history.
   const base = String(sourceType ?? '').replace(/_REVERSAL$/, '');
   const fixed = FIXED[base];
   if (fixed) return fixed;

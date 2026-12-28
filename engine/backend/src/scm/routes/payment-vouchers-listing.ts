@@ -40,7 +40,6 @@ const LISTING_HEADER =
   'id, pv_number, voucher_date, payee_name, supplier_id, credit_account_code, currency, exchange_rate, purpose, notes, total_sen, status, posted_at, submitted_at, checked_at, approved_at, company_id';
 const SUPPLIER_EMBED = 'supplier:suppliers(id, code, name, bank_name, bank_account_no, bank_account_name)';
 
-/** The four layers as one word: Prepared and Checked are DRAFTs wearing marks. */
 export const stageOf = (r: Record<string, unknown>): ListingStage => {
   if (r.status === 'POSTED') return 'POSTED';
   if (r.status === 'CANCELLED') return 'CANCELLED';
@@ -49,14 +48,9 @@ export const stageOf = (r: Record<string, unknown>): ListingStage => {
 };
 const STATUS_OF: Record<ListingStage, string> = { DRAFT: 'DRAFT', PREPARED: 'DRAFT', CHECKED: 'DRAFT', POSTED: 'POSTED', CANCELLED: 'CANCELLED' };
 
-/* ── The bank each voucher's money goes to ─────────────────────────────── */
-
 export type PayeeBank = { bankName: string; accountNo: string; accountName: string | null;
   /** The other accounts one voucher's claims go to, so its whole amount is not sent to the first (chew, 16 Dec 2026). */
   others?: PayeeBank[] };
-/** The bank each voucher's money goes to (chew, 18 Nov 2026: the voucher list shows the account number): a supplier's
- *  own bank (suppliers.bank_*), or, for a claim paid back, the bank given on the claim, else the person's saved one.
- *  Best effort: a failed read leaves the column empty, never the list. */
 export async function payeeBanksOf(sb: any, companyId: number | null, rows: Array<Record<string, unknown> & { id: string }>): Promise<Map<string, PayeeBank>> {
   const out = new Map<string, PayeeBank>();
   for (const r of rows) {
@@ -84,20 +78,15 @@ export async function payeeBanksOf(sb: any, companyId: number | null, rows: Arra
   return out;
 }
 
-/* ── What each voucher is for ─────────────────────────────────────────── */
-
 export type Described = {
   description_text: string;
   departments: string[];
   projects: string[];
 };
 
-/* The lines the system writes on a voucher (PaymentVoucherNew's AP payment and transfer lines, pv-refund's refund
-   line): they say how, not what for. */
 const SYSTEM_LINE = /^(settle \d+ invoice\(s\)|prepay [\d.,]+|internal transfer\b|refund on )/i;
 export const isSystemLine = (d: string): boolean => SYSTEM_LINE.test(d);
 
-/** Each text once, trimmed and with its spaces closed, in the order first seen. */
 const once = (texts: readonly unknown[]): string[] => {
   const out: string[] = [];
   for (const t of texts) {
@@ -108,7 +97,6 @@ const once = (texts: readonly unknown[]): string[] => {
 };
 type Rows = Array<Record<string, unknown>>;
 
-/** The Description, from what the voucher pays (pure, so a test reads it without a database). */
 export function describeOne(v: { billItems: readonly unknown[]; ownLines: readonly unknown[]; notes: unknown }): string {
   const bills = once(v.billItems);
   const own = once(v.ownLines).filter((d) => !isSystemLine(d));
@@ -125,7 +113,6 @@ async function inHundreds(ids: string[], read: (batch: string[]) => PromiseLike<
   return { ok: true, rows };
 }
 
-/** Each voucher's description, departments and projects, by id. A failed read fails the request. */
 export async function describeVouchers(
   sb: any, c: CompanyScopeCtx, rows: Array<Record<string, unknown> & { id: string }>,
 ): Promise<{ ok: true; byId: Map<string, Described> } | { ok: false; reason: string }> {
@@ -185,17 +172,6 @@ export async function describeVouchers(
   return { ok: true, byId };
 }
 
-/* ── The units and projects each voucher is for ───────────────────────── */
-
-/** chew, 4 Dec 2026: the voucher list shows each voucher's unit or project, as Payment requests does. Read off the
- *  voucher's own lines and the lines of the AP invoices it pays (a supplier payment's own line only says "Settle 1
- *  invoice(s)"), each named once in line order: "SKYLINE EMBASSY B-43A-08", or a project by its code and name.
- *  And its Wanted by (chew, 4 Dec 2026): the soonest "wanted by" of the payment requests it pays, named on the voucher,
- *  on its lines, or as the request an AP invoice it pays was made from. None is null.
- *  And who asked for it (chew, 7 Dec 2026): the requester of each payment request it pays (as for Wanted by), the staff
- *  member whose claim it pays back (on the voucher or a line), or the keeper of the petty cash float it tops up.
- *  Best effort: a failed read leaves the columns empty rather than the list. */
-/*  And each requester's email (finance, 11 Dec 2026), as Finance > Staff emails keeps it (staff-emails.ts), in the same order. */
 export type VoucherSources = { targets: string[]; wantedOn: string | null; requesters: string[]; requesterEmails: string[] };
 export async function voucherSources(
   sb: any, c: CompanyScopeCtx, rows: ReadonlyArray<{ id: string; payment_request_id?: unknown; staff_receipt_id?: unknown; petty_cash_float_id?: unknown }>,
@@ -216,7 +192,6 @@ export async function voucherSources(
     const apLines = await inHundreds(apIds, (batch) => paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('ap_invoice_lines')
       .select('invoice_id, line_no, unit_id, project_id'), c).in('invoice_id', batch).order('invoice_id').order('line_no').range(f, t)));
     if (!apLines.ok) throw new Error(apLines.reason);
-    /* The payment requests: named on the voucher or its lines, or the request an AP invoice it pays was made from. */
     const requestIds = once([...rows.map((r) => r.payment_request_id), ...lines.rows.map((l) => l.payment_request_id)]);
     const [byId, byBill] = await Promise.all([
       inHundreds(requestIds, (batch) => scopeToCompany(sb.from('payment_requests').select('id, ap_invoice_id, wanted_on, requester_user_id'), c).in('id', batch)),
@@ -231,7 +206,6 @@ export async function voucherSources(
     };
     const wantedOf = (r: { id: string; payment_request_id?: unknown }): string | null =>
       requestsOf(r).map((q) => (q.wanted_on ? String(q.wanted_on).slice(0, 10) : '')).filter(Boolean).sort()[0] ?? null;
-    /* Who asked: the claims it pays back and the floats it tops up, beside the requests. */
     const claimIds = once([...rows.map((r) => r.staff_receipt_id), ...lines.rows.map((l) => l.staff_receipt_id)]);
     const floatIds = once(rows.map((r) => r.petty_cash_float_id));
     const [claims, floats, names, emails] = await Promise.all([
@@ -242,7 +216,6 @@ export async function voucherSources(
     ]);
     if (!claims.ok || !floats.ok) throw new Error(claims.ok ? (floats as { reason: string }).reason : claims.reason);
     const nameOf = (userId: unknown) => (userId == null ? null : names.get(String(userId)) ?? null);
-    /* The requesters' user ids, each once; their names and emails follow. */
     const requesterIdsOf = (r: { id: string; payment_request_id?: unknown; staff_receipt_id?: unknown; petty_cash_float_id?: unknown }): string[] => {
       const mineClaims = new Set(once([r.staff_receipt_id, ...lines.rows.filter((l) => l.pv_id === r.id).map((l) => l.staff_receipt_id)]));
       return once([
@@ -273,15 +246,8 @@ export async function voucherSources(
   return out;
 }
 
-/* ── Search by what the list shows beside the voucher's own fields ────── */
-
-/** The most vouchers a search names by id: the ids ride the list query's URL. The newest are kept. */
 export const PV_SEARCH_ID_CAP = 300;
 
-/** The vouchers a search term finds through what they pay (finance, 7 Dec 2026: searching CLM-2611-008, a PRQ number, a
- *  requester or a unit found nothing): a payment request's number or requester, a claim's number or submitter, a float's
- *  keeper, and the units and projects on its lines or on the lines of the AP invoices it pays ("ASTRUM R-16-22", as the
- *  Unit / Project column names it). Best effort: a failed read finds nothing more, never fails the list. */
 export async function pvIdsMatching(sb: any, c: CompanyScopeCtx, rawTerm: string): Promise<string[]> {
   const term = rawTerm.replace(/\s+/g, ' ').trim();
   const companyId = activeCompanyId(c);
@@ -290,10 +256,8 @@ export async function pvIdsMatching(sb: any, c: CompanyScopeCtx, rawTerm: string
   const lower = term.toLowerCase();
   const ids = (rows: Rows | null | undefined, key = 'id') => once((rows ?? []).map((r) => r[key]));
   try {
-    /* Who: staff whose name holds the term. */
     const names = await staffNames(sb);
     const userIds = [...names].filter(([, n]) => String(n).toLowerCase().includes(lower)).map(([id]) => id);
-    /* Where: units ("building code") and projects ("code name") whose label holds the term. */
     const tokens = once(term.split(' ')).map((t) => t.replace(/[,(){}%_*]/g, '')).filter(Boolean);
     const [unitsRes, projectsRes] = tokens.length === 0 ? [{ data: [] }, { data: [] }] : await Promise.all([
       sb.schema('public').from('conts_units').select('id, building, unit_number, unit_code')
@@ -342,7 +306,6 @@ export async function pvIdsMatching(sb: any, c: CompanyScopeCtx, rawTerm: string
       ...ids(linesByUnit.data, 'pv_id'), ...ids(linesByProject.data, 'pv_id'),
     ]);
     if (found.length <= PV_SEARCH_ID_CAP) return found;
-    /* Too many to name: the newest, by voucher date. */
     const dated = await inHundreds(found, (batch) => scoped('payment_vouchers', 'id, voucher_date').in('id', batch));
     if (!dated.ok) return found.slice(0, PV_SEARCH_ID_CAP);
     return dated.rows.sort((a, b) => String(b.voucher_date ?? '').localeCompare(String(a.voucher_date ?? ''))).slice(0, PV_SEARCH_ID_CAP).map((r) => String(r.id));
@@ -352,10 +315,6 @@ export async function pvIdsMatching(sb: any, c: CompanyScopeCtx, rawTerm: string
   }
 }
 
-/* ── Sorting by what the list works out ───────────────────────────────── */
-
-/** The columns the list works out per voucher (not stored on it): sorted over the whole list, not the page shown
- *  (finance, 7 Dec 2026: sorting Wanted by sorted only the 50 rows on screen). Empty always sorts last. */
 export const PV_COMPUTED_SORT_COLS = new Set(['requesters', 'targets', 'wanted_on', 'payee_bank']);
 const sortTextOf = (r: Record<string, unknown>, key: string): string => {
   if (key === 'requesters' || key === 'targets') return ((r[key] as string[] | undefined) ?? []).join(', ');
@@ -370,8 +329,6 @@ export function sortByComputed<T extends Record<string, unknown>>(rows: T[], key
     return (ascending ? by : -by) || String(b.voucher_date ?? '').localeCompare(String(a.voucher_date ?? ''));
   });
 }
-
-/* ── The door ─────────────────────────────────────────────────────────── */
 
 export const paymentListingHandler = async (c: any): Promise<Response> => {
   const sb = c.get('supabase');
@@ -411,13 +368,8 @@ export const paymentListingHandler = async (c: any): Promise<Response> => {
   });
 };
 
-/* ── Utility vouchers, and what falls due on a day (finance, 11 Dec 2026) ── */
-
-/** The utility accruals (conts/utility-bill-routes.ts UTILITY_ACCRUAL): electricity, water, internet, Indah Water. */
 export const UTILITY_ACCRUAL_CODES = ['420-0010', '420-0020', '420-0030', '420-0040'] as const;
 
-/** The vouchers that pay utility bills, as the Payment requests page's Utility bills tab names them: a line debits a
- *  utility accrual, or the voucher (or a line) pays a request made from utility bills. */
 export async function utilityPvIds(sb: any, c: CompanyScopeCtx): Promise<{ ids: Set<string>; error: string | null }> {
   const [byAccount, requests] = await Promise.all([
     paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('payment_voucher_lines').select('pv_id'), c)
@@ -439,8 +391,6 @@ export async function utilityPvIds(sb: any, c: CompanyScopeCtx): Promise<{ ids: 
   };
 }
 
-/** The vouchers still to pay (DRAFT, any of prepared / checked) whose Wanted by is `on`: the list's own Wanted by, the
- *  soonest "wanted by" of the payment requests each pays. */
 export async function pvIdsDueOn(sb: any, c: CompanyScopeCtx, on: string): Promise<{ ids: string[]; error: string | null }> {
   const due = await paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('payment_requests').select('id, ap_invoice_id'), c)
     .eq('wanted_on', on).order('id').range(f, t));
@@ -465,22 +415,17 @@ export async function pvIdsDueOn(sb: any, c: CompanyScopeCtx, on: string): Promi
   return { ids: rows.filter((r) => sources.get(r.id)?.wantedOn === on).map((r) => r.id), error: null };
 }
 
-/** The vouchers still to pay (DRAFT) whose Wanted by is before `day`: overdue (finance, 11 Dec 2026). Read from the
- *  open vouchers, which are few, rather than from every request ever due. */
 export async function pvIdsOverdue(sb: any, c: CompanyScopeCtx, day: string): Promise<{ ids: string[]; error: string | null }> {
   return openPvIdsWanted(sb, c, (w) => w < day);
 }
 
-/** How many days ahead "Due soon" looks (finance, 11 Dec 2026: "can set the due in 3 days"). */
 export const PV_DUE_SOON_DAYS = 3;
 
-/** The vouchers still to pay whose Wanted by is after `day` and within PV_DUE_SOON_DAYS of it: due soon. */
 export async function pvIdsDueSoon(sb: any, c: CompanyScopeCtx, day: string): Promise<{ ids: string[]; error: string | null }> {
   const last = new Date(Date.parse(`${day}T00:00:00Z`) + PV_DUE_SOON_DAYS * 86_400_000).toISOString().slice(0, 10);
   return openPvIdsWanted(sb, c, (w) => w > day && w <= last);
 }
 
-/** The open (DRAFT) vouchers whose Wanted by passes `keep`. */
 async function openPvIdsWanted(sb: any, c: CompanyScopeCtx, keep: (wantedOn: string) => boolean): Promise<{ ids: string[]; error: string | null }> {
   const open = await paginateAll<Record<string, unknown>>((f, t) => scopeToCompany(sb.from('payment_vouchers')
     .select('id, payment_request_id, staff_receipt_id, petty_cash_float_id'), c).eq('status', 'DRAFT').order('id').range(f, t));

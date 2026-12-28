@@ -1,18 +1,3 @@
-// ----------------------------------------------------------------------------
-// ForecastPnl — /scm/forecast (owner 2026-09-21: 照 P&L 现在那棵树一行一个户口填
-// … 按采购户口填 % … 我可以填 percentage 反推 amount, 也可以填 amount 反推
-// percentage 是吗 — 两个都可以，做). A planning grid: months across, the P&L's
-// own accounts down, laid on the P&L's layout tree the way the statement
-// prints. A sales line takes an amount (the month's forecast sales are their
-// sum); every other line a % of that sales figure OR an amount — key one and
-// the other box shows what it implies, in grey. Category subtotals, block
-// totals, gross profit, profit before tax and net profit follow the
-// statement's own arithmetic (vendor/shared/forecast-pnl.ts — the server's
-// copy byte for byte, so the Dashboard reads what this page shows). A new
-// month inherits the previous month's percentages and starts its amounts
-// blank. Save is the whole grid in ONE PUT: a refused save names the cell
-// and scrolls to it, and nothing is kept. Nothing here touches the books.
-// ----------------------------------------------------------------------------
 import { Fragment, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Button } from '@2990s/design-system';
 import { PageHeader } from '../../components/Layout';
@@ -39,25 +24,17 @@ const pctInput: React.CSSProperties = { ...input, width: 64 };
 const chevron: React.CSSProperties = { background: 'none', border: 'none', padding: '0 4px 0 0', cursor: 'pointer', font: 'inherit', color: 'var(--text-soft, #8a8578)', width: 18, display: 'inline-block', textAlign: 'left' };
 const nameCol: React.CSSProperties = { position: 'sticky', left: 0, background: 'var(--c-paper, #fff)', zIndex: 1, minWidth: 260 };
 
-/** The month a column names: 09/2026 (the house spelling). */
 const monthLabel = (m: string): string => `${m.slice(5, 7)}/${m.slice(0, 4)}`;
-/** Basis points as the box shows them: 15, 15.4, 0.25. */
 const fmtBp = (bp: number): string => (bp / 100).toFixed(2).replace(/\.?0+$/, '');
-/** % of sales for a total line, one decimal; nothing when there are no sales. */
 const pctOfSales = (sen: number, salesSen: number): string => (salesSen !== 0 ? `${((sen / salesSen) * 100).toFixed(1)}%` : '—');
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const mytMonth = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 7);
-
-/* ── The rows: the P&L's tree over the forecast's accounts ──────────────── */
 
 type Row =
   | { kind: 'category'; id: string; depth: number; label: string; codes: string[] }
   | { kind: 'account'; id: string; depth: number; account: ForecastAccount };
 type Block = { key: ForecastBlockKey; title: string; rows: Row[]; codes: string[] };
 
-/** One block's rows: the layout's categories (a company's unticked ones
-    skipped) holding the accounts they place, then whatever the tree did not
-    place under Unassigned — every account of the block prints somewhere. */
 function layBlock(items: LayoutItem[], accounts: ForecastAccount[], companyId: number | null): { rows: Row[]; codes: string[] } {
   const byCode = new Map(accounts.map((a) => [a.code, a]));
   const placed = new Set<string>();
@@ -89,11 +66,6 @@ function layBlock(items: LayoutItem[], accounts: ForecastAccount[], companyId: n
   return { rows, codes: accounts.map((a) => a.code) };
 }
 
-/* ── The two boxes of a cell ─────────────────────────────────────────────── */
-
-/** An amount in RM, typed free, parsed on blur or Enter (a discount on a sales
-    line may be negative — it reduces the month's sales); Esc reverts; a blank
-    clears the cell. Shows the implied amount in grey while a % is keyed. */
 const AmountBox = ({ valueSen, impliedSen, onCommit, label, cellKey }: { valueSen: number | null; impliedSen: number | null; onCommit: (sen: number | null) => void; label: string; cellKey: string }) => {
   const [draft, setDraft] = useState(fmtMoneyAtRest(valueSen));
   const [focused, setFocused] = useState(false);
@@ -119,9 +91,6 @@ const AmountBox = ({ valueSen, impliedSen, onCommit, label, cellKey }: { valueSe
   );
 };
 
-/** A share of the month's forecast sales, typed as 15 or 15.4, stored in basis
-    points; Esc reverts; a blank clears the cell. Shows the implied share in
-    grey while an amount is keyed. */
 const PercentBox = ({ bp, impliedBp, onCommit, label, cellKey }: { bp: number | null; impliedBp: number | null; onCommit: (bp: number | null) => void; label: string; cellKey: string }) => {
   const [draft, setDraft] = useState(bp == null ? '' : fmtBp(bp));
   const [focused, setFocused] = useState(false);
@@ -147,17 +116,11 @@ const PercentBox = ({ bp, impliedBp, onCommit, label, cellKey }: { bp: number | 
   );
 };
 
-/* ── What a refused save says ────────────────────────────────────────────── */
-
 const CELL_RE = /^(\d{4}-\d{2}(?: [^\s:]+)?(?: amount| percent)?)/;
-/** The server names the cell ("2026-10 900-T003 amount") and says why; the
-    page shows the sentence and scrolls to the cell it names. */
 export function refusalOf(e: unknown): { cell: string | null; message: string } {
   const o = (e ?? {}) as { cell?: unknown; body?: unknown };
   let message = errText(e);
   let named: string | null = typeof o.cell === 'string' ? o.cell : null;
-  /* The raw body rides the error (authed-fetch): the server's own cell and
-     sentence, when they are there, beat the client's rewording. */
   if (typeof o.body === 'string') {
     try {
       const b = JSON.parse(o.body) as { cell?: unknown; message?: unknown };
@@ -173,8 +136,6 @@ export function refusalOf(e: unknown): { cell: string | null; message: string } 
 const sameGrid = (a: ForecastGrid, b: ForecastGrid): boolean => JSON.stringify(a) === JSON.stringify(b);
 const hasAnyCell = (g: ForecastGrid): boolean => Object.values(g).some((lines) => Object.keys(lines).length > 0);
 
-/* ── The page ────────────────────────────────────────────────────────────── */
-
 export const ForecastPnl = () => {
   const q = useForecast();
   const save = useSaveForecast();
@@ -187,8 +148,6 @@ export const ForecastPnl = () => {
   const [refusal, setRefusal] = useState<{ cell: string | null; message: string } | null>(null);
   const [savedNote, setSavedNote] = useState<string | null>(null);
 
-  /* The server's grid becomes the page's the first time, and again whenever
-     nothing typed would be lost by it. */
   useEffect(() => {
     if (!q.data) return;
     if (grid && saved && !sameGrid(grid, saved)) return;
@@ -207,9 +166,7 @@ export const ForecastPnl = () => {
 
   const months = useMemo(() => (grid ? sortedMonths(grid) : []), [grid]);
   const lastMonth = months.length > 0 ? months[months.length - 1] : undefined;
-  /* The month box shows the next month by default; Add month takes what the box shows, typed or not. */
   const addTarget = addMonth || nextMonth(lastMonth ?? mytMonth());
-  /* Index reads typed as possibly absent on purpose: a month the grid does not carry has no figures. */
   const figures = useMemo<Record<string, ForecastFigures | undefined>>(() => Object.fromEntries(months.map((m) => [m, monthFigures(grid?.[m] ?? {}, accounts)])), [months, grid, accounts]);
   const lineOf = (m: string, code: string) => figures[m]?.lines.find((l) => l.code === code);
   const amountOf = (m: string, codes: string[]): number => codes.reduce((s, c) => s + (lineOf(m, c)?.amountSen ?? 0), 0);
@@ -268,7 +225,6 @@ export const ForecastPnl = () => {
     });
   };
 
-  /* Rows fold under a closed category; empty accounts hide when asked. */
   const visibleRows = (block: Block): Row[] => {
     const out: Row[] = [];
     let closedAt: number | null = null;
@@ -383,8 +339,6 @@ export const ForecastPnl = () => {
                     </tr>
                   ) : (
                     <tr key={r.id} data-row={r.id}>
-                      {/* One line, `code · name`, the report trees' own label (owner 2026-09-22:
-                          the two-line shape belongs to the journal and GL line tables). */}
                       <td style={{ ...td, ...nameCol, paddingLeft: 8 + (r.depth - 1) * 16 + 18 }}>{r.account.code} · {r.account.name}</td>
                       {months.map((m) => {
                         const cell = cellOf(m, r.account.code);

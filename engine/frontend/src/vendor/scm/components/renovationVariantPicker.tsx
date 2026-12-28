@@ -16,7 +16,6 @@ import { CurtainExtraFabrics } from "./CurtainExtraFabrics";
 import { extraFabricCodesOf } from "../lib/variant-editor-groups";
 import styles from "./SoLineCard.module.css";
 
-/** The variant categories that have pickers on the SO line (SoLineCard hasVariants). */
 export const PICKER_CATEGORIES = ["sofa", "bedframe", "fabric_accessory", "curtain"] as const;
 export const hasVariantPickers = (category: string | null | undefined): boolean =>
   (PICKER_CATEGORIES as readonly string[]).includes(String(category ?? "").toLowerCase());
@@ -27,7 +26,6 @@ export function RenovationVariantPicker({ category, itemCode, variants, onPatch 
   category: string;
   itemCode: string;
   variants: Record<string, unknown>;
-  /** Called with the keys a pick changes (several at once for a fabric). */
   onPatch: (patch: Record<string, unknown>) => void;
 }) {
   const cat = category.toLowerCase();
@@ -36,7 +34,6 @@ export function RenovationVariantPicker({ category, itemCode, variants, onPatch 
   const fabricLib = useFabricLibrary().data ?? [];
   const v = (k: string): string => String(variants[k] ?? "");
 
-  /* A height pick also moves the bedframe total height, in the same patch. */
   const patch = (p: Record<string, unknown>): void => {
     const next = { ...variants, ...p };
     onPatch({ ...p, ...(totalHeightPatch(cat, next) ?? {}) });

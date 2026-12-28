@@ -5,8 +5,6 @@ import { invalidLetting, type LettingInput } from '../../_lib/lettings';
 const COLS: [keyof LettingInput, string][] = [['status', 'status'], ['tenantName', 'tenant_name'], ['tenantPhone', 'tenant_phone'], ['startsOn', 'starts_on'],
   ['endsOn', 'ends_on'], ['monthlyRent', 'monthly_rent'], ['agentFee', 'agent_fee'], ['notes', 'notes']];
 
-/** PATCH /api/lettings/:id — changes an Agent-to-let record; only the fields sent. A rented record must keep its
- *  tenant, dates and rent. Records are closed (status closed), not deleted, so the unit's letting history stays. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

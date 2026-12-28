@@ -18,10 +18,8 @@ export type TenantBill = 'electricity' | 'water' | 'internet' | 'sewerage';
 export const TENANT_BILLS: readonly { value: TenantBill; label: string }[] = [
   { value: 'electricity', label: 'Electricity' }, { value: 'water', label: 'Water' }, { value: 'internet', label: 'Internet' }, { value: 'sewerage', label: 'Indah Water' },
 ];
-/** The bills on a contract's comma list, in the order above; anything else on it is left out. */
 export const tenantBillsOf = (list: string | null | undefined): TenantBill[] => {
   const on = new Set((list ?? '').split(',').map(s => s.trim()));
   return TENANT_BILLS.filter(b => on.has(b.value)).map(b => b.value);
 };
-/** "Electricity, Water" for a list of bills; empty for none. */
 export const tenantBillsText = (bills: readonly TenantBill[]): string => TENANT_BILLS.filter(b => bills.includes(b.value)).map(b => b.label).join(', ');

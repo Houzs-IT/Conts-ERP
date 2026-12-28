@@ -1,5 +1,3 @@
-// node --test src/lib/statementTerms.test.mjs (npm test). A statement line's words as the owner portal shows them: the
-// term, then the line's own text under it when there is any worth showing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -10,7 +8,6 @@ test("Charge owner's deduction reads Additional Deduction alone, and Late bill w
   assert.equal(lineTerm(ded), 'Additional Deduction');
   assert.equal(lineDetail(ded), null);
   assert.equal(lineDetail({ ...ded, description: 'Additional Deduction (late bill)' }), 'Late bill');
-  // Any other deduction keeps its own words, late or not.
   assert.equal(lineDetail({ ...ded, description: 'SERVICE A/C 1HP X3 @120 (TC-API-2611-109)' }), 'SERVICE A/C 1HP X3 @120 (TC-API-2611-109)');
   assert.equal(lineDetail({ ...ded, description: 'Aircon gas top-up (late bill)' }), 'Aircon gas top-up (late bill)');
 });

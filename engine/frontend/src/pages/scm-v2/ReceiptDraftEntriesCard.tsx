@@ -27,7 +27,6 @@ const cardStyle = {
 const good = 'var(--c-secondary-a)';
 const bad = 'var(--c-festive-b)';
 
-/** Batches until nothing is left; the ones the server would not draft are stepped over (`skip`), never retried. */
 const useRunDrafts = (onBatch: (sum: Batch) => void) => {
   const qc = useQueryClient();
   return useMutation({

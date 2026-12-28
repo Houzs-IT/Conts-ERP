@@ -1,14 +1,3 @@
-// Who pays for a clean, on the cleaning job (migration 0455; chew, 8 Dec 2026: "Paid by: Owner / The Conts" on the job,
-// changeable after it is done too; "我要有记录，只是不算owner"):
-//   - picked before the clean is done (any office role), the clean is charged to that payer when finished: a company
-//     clean keeps its charge on the unit's costs, paid by The Conts, bills nothing on its job profit, and the unit's
-//     Costs card does not offer to charge it again;
-//   - a charged clean changes payer with Full Operations access, with a line in the charge's and the job's history;
-//   - a month whose Cleaning is locked takes the change, and the answer says what the locked month keeps or where the
-//     charge went; a final owner statement refuses it and nothing changes;
-//   - cleaners, other payers and external jobs are refused.
-// Needs a fresh local database (see harness.mjs) and DB_URL pointing at it, e.g.
-//   DB_URL=postgres://pos_app:local@127.0.0.1:55441/postgres API_BASE=http://localhost:8788 node scripts/api-checks/clean-paid-by.mjs
 import postgres from 'postgres';
 import { call, callAsUser, check, done, cookieFor } from './harness.mjs';
 
@@ -24,7 +13,6 @@ const month = today.slice(0, 7);
 const nextMonth = (() => { const [y, m] = month.split('-').map(Number); return new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7); })();
 
 const [unit] = await db(`SELECT u.id, u.owner_id FROM units u WHERE u.owner_id IS NOT NULL ORDER BY u.id LIMIT 1`);
-// Operations staff as the database has them (the demo data and CI's seed give the test logins different roles).
 const [staffUser] = await db(`SELECT id, email, full_name FROM users WHERE role = 'operations_staff' AND is_active = 1 ORDER BY id LIMIT 1`);
 check('an operations staff login', !!staffUser, '');
 const asStaff = (method, path, body) => callAsUser({ userId: staffUser.id, email: staffUser.email, role: 'operations_staff', fullName: staffUser.full_name }, method, path, body);
@@ -48,7 +36,6 @@ const jobPayer = async (id) => (await db(`SELECT charge_to FROM tasks WHERE id =
 const chargeRow = async (id) => (await db(`SELECT id, amount, charge_to, deduct_month, rolled FROM expenses WHERE task_id = $1`, id))[0];
 const history = async (table, id, action) => db(`SELECT before_state, after_state FROM audit_log WHERE entity_table = $1 AND entity_id = $2 AND action = $3 ORDER BY occurred_at`, table, id, action);
 
-// 1. Company picked before the clean is done, by operations staff: the job keeps it, and the clean is charged to The Conts.
 const a = await newClean();
 check('Basic clean added', !!a, '');
 let d = await call('GET', `/api/housekeeping/tasks/${a}`);
@@ -72,7 +59,6 @@ check('the unit\'s costs list it paid by The Conts, and do not offer to charge i
   && (costs.json?.items ?? []).some(i => i.taskId === a && i.chargeTo === 'the_conts')
   && !(costs.json?.unchargedCleans ?? []).some(c => c.taskId === a), costs.text.slice(0, 400));
 
-// 2. Charged: operations staff may not change it; management may, both ways, with history lines.
 const staff = await asStaff('GET', `/api/housekeeping/tasks/${a}`);
 r = await asStaff('PATCH', `/api/housekeeping/tasks/${a}`, { chargeTo: 'owner' });
 check('operations staff: the detail and the change agree', staff.json?.cost?.payer?.mayChange === (r.status === 200) && (r.status === 200 || r.status === 403), `${JSON.stringify(staff.json?.cost?.payer)} ${r.text}`);
@@ -89,8 +75,6 @@ check('the charge\'s history has the change', eh.length >= 1 && JSON.parse(eh[eh
 const th = await history('tasks', a, 'task.edit');
 check('the job\'s history has the change', th.some(h => /"chargeTo":"owner"/.test(h.after_state ?? '')) && th.some(h => /"chargeTo":"the_conts"/.test(h.after_state ?? '')), JSON.stringify(th));
 
-// 3. The month's Cleaning locked: made the company's, the month keeps the old amount; made the owner's again, the charge
-//    goes on the next open month.
 const lockId = `cpb-lock-${Date.now()}`;
 await db(`INSERT INTO owner_report_locks (id, month, unit_id, stage, frozen, locked_by, locked_by_name, locked_at) VALUES ($1, $2, $3, 'cleaning', '{}'::jsonb, 'check', 'Check', $4)`,
   lockId, month, unit.id, new Date().toISOString());
@@ -104,7 +88,6 @@ check('made the owner\'s again: the charge goes on next month, and the answer sa
   && /goes on the/.test(r.json?.notice ?? ''), `${r.text} ${JSON.stringify(ch)}`);
 await db(`DELETE FROM owner_report_locks WHERE id = $1`, lockId);
 
-// 4. A final owner statement for the charge's month: refused, nothing changes, and the detail says why.
 const [y, m] = ch.deduct_month.split('-').map(Number);
 const last = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 const stId = `cpb-st-${Date.now()}`;
@@ -117,7 +100,6 @@ d = await call('GET', `/api/housekeeping/tasks/${a}`);
 check('the detail says why it cannot change', /is final/.test(d.json?.cost?.payer?.fixed ?? ''), JSON.stringify(d.json?.cost?.payer));
 await db(`DELETE FROM owner_statements WHERE id = $1`, stId);
 
-// 5. Refused: another payer, a cleaner, an external job.
 const b = await newClean();
 r = await call('PATCH', `/api/housekeeping/tasks/${b}`, { chargeTo: 'guest_deposit' });
 check('another payer is refused', r.status === 422 && r.json?.error?.fields?.chargeTo, r.text);

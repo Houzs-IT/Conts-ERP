@@ -16,8 +16,6 @@ import { postPersonalNotice } from "../services/personalNotice";
 
 export type StaffRecipient = { userId: number; name: string };
 
-/** Active staff whose login email, alias or assigned mailbox is one of
- *  `addresses`; the sender is never asked to acknowledge their own mail. */
 export async function staffRecipients(
   db: D1Database,
   addresses: string[],
@@ -74,7 +72,6 @@ function overdueSince(requestedAt: string, now: number): boolean {
   return !Number.isNaN(t) && now - t > ACK_OVERDUE_HOURS * 3_600_000;
 }
 
-/** message row id -> everyone asked, acknowledged or not. */
 export async function acksForMessages(db: D1Database, messageIds: string[]): Promise<Map<string, AckState[]>> {
   const out = new Map<string, AckState[]>();
   if (messageIds.length === 0) return out;
@@ -112,7 +109,6 @@ export type OwedAck = {
   overdue: boolean;
 };
 
-/** What this person still owes, oldest first. */
 export async function owedAcks(db: D1Database, userId: number): Promise<OwedAck[]> {
   const rows = await db
     .prepare(
@@ -136,7 +132,6 @@ export async function owedAcks(db: D1Database, userId: number): Promise<OwedAck[
   }));
 }
 
-/** false = this person was not asked, or already acknowledged. */
 export async function acknowledge(db: D1Database, messageRowId: string, userId: number): Promise<boolean> {
   const res = await db
     .prepare(`UPDATE email_message_acks SET acked_at = ? WHERE message_id = ? AND user_id = ? AND acked_at IS NULL`)
@@ -145,9 +140,6 @@ export async function acknowledge(db: D1Database, messageRowId: string, userId: 
   return Number(res.meta.changes) > 0;
 }
 
-/** Which messages on a thread carry this person's owed acknowledgement: the
- *  sender's own row, or the person's inbound copy of it (same Message-ID).
- *  thread message row id -> the ack request's message row id. */
 export async function myOwedOnThread(
   db: D1Database,
   userId: number,
@@ -172,8 +164,6 @@ export async function myOwedOnThread(
 
 export type AckEscalationRun = { scanned: number; chased: number; people: number; supervisors: number };
 
-// The half-hourly cron: once per message, past the window, tell the people
-// still owing and their supervisors.
 export async function runMailAckEscalation(env: Env, now = Date.now()): Promise<AckEscalationRun> {
   const cutoff = new Date(now - ACK_OVERDUE_HOURS * 3_600_000).toISOString();
   const due = await env.DB.prepare(

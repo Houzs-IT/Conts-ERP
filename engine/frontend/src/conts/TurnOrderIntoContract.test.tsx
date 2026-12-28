@@ -1,7 +1,3 @@
-// "Turn into contract" on a renovation job entered as an ordinary sales order (owner, 19 Dec 2026), through the real
-// queries against a small stand-in for the server. Pinned: who sees the button and on which orders; AutoCount's accounts
-// for the unit are chosen on opening, so a job AutoCount booked is never posted whole by a press; nothing is sent until
-// the check of what is chosen is clean and confirmed; what did not go through is said, and can be finished later.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,7 +28,6 @@ const base: TurnPreview = {
   customer: { code: null, name: "MR LEE (VISTA B-2-2)" }, advance: { code: null, name: "VISTA B-2-2" }, suggestions: { customers: [], advances: [] },
   recordedReceivedSen: null, autocount: null, posts: { how: "signed", amountSen: 2_100_000, date: "2026-11-30" }, payments: [], problems: [],
 };
-/** What the stand-in server knows; each test sets what it needs. */
 let world: { project: { id: number } | null; preview: (body: Record<string, unknown>) => TurnPreview; turn: () => TurnResult };
 const checks = (): Array<Record<string, unknown>> => serve.mock.calls.filter(([path, body]) => path.endsWith("/turn-into-contract") && body?.dryRun === true).map(([, body]) => body!);
 const turns = (): Array<Record<string, unknown>> => serve.mock.calls.filter(([path, body]) => path.endsWith("/turn-into-contract") && body?.dryRun !== true).map(([, body]) => body!);
@@ -173,7 +168,6 @@ describe("a job AutoCount booked", () => {
     const dialog = await openDialog();
     await waitFor(() => { expect(goButton(dialog).disabled).toBe(false); });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    /* Finance opened the two accounts in between. */
     world.preview = booked;
     fireEvent.click(screen.getByRole("button", { name: "Turn into contract" }));
     const again = await screen.findByRole("dialog");

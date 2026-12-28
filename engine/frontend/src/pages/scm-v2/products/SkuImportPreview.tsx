@@ -1,7 +1,3 @@
-/* The Import SKUs preview: what the file WOULD do, as the server judged it
-   against the database (dryRun). New rows, changed rows field by field (old to
-   new), and how many rows already match. Nothing is written until Confirm
-   (Hookka d36177ca0 / 2b04557df, TODO port item 10). */
 import type { BatchImportPlan, SkuImportChange } from '../../../vendor/scm/lib/mfg-products-queries';
 import { fmtSen } from '../../../vendor/shared/format';
 import { mfgCategoryLabel } from '../../../vendor/shared/product-categories';
@@ -32,14 +28,12 @@ function shown(field: string, v: unknown): string {
   return String(v);
 }
 
-/* One change in plain words, e.g. "Base price: RM 100.00 → RM 125.00". */
 export function describeSkuChange(c: SkuImportChange): string {
   const label = FIELD_LABELS[c.field] ?? c.field;
   if (c.field === 'seat_height_prices') return `${label}: updated`;
   return `${label}: ${shown(c.field, c.from)} → ${shown(c.field, c.to)}`;
 }
 
-/* The one-line count, e.g. "2 new · 3 changed · 40 unchanged". */
 export function planSummary(counts: BatchImportPlan['counts']): string {
   return [`${counts.new} new`, `${counts.changed} changed`, `${counts.unchanged} unchanged`].join(' · ');
 }

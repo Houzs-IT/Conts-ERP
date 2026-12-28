@@ -1,26 +1,3 @@
-// ---------------------------------------------------------------------------
-// Document reference numbers — [DEPT]-[TYPE]-[YYMM]-[NNNN] (owner 2026-09-06,
-// "标准化编号与文档管理", plan A: NEW document families only; the SCM
-// documents keep their HC-SO-2609-001 numbers, which are in AutoCount and on
-// paper and cannot change).
-//
-// ONE mint, three guarantees, all inherited from the SCM counter (mig 0316,
-// scm.next_doc_no_n / scm.doc_number_counters):
-//   · unique under concurrency — the counter is one INSERT … ON CONFLICT DO
-//     UPDATE … RETURNING per series, so two simultaneous saves serialise on
-//     the row lock; the registry's PRIMARY KEY on ref_no is the belt, and a
-//     collision (only possible on the fallback path) is retried;
-//   · monthly reset — the month is part of the series key
-//     ("OPS-ANN-2609"), so a new month starts at 0001 by construction;
-//   · never re-used — the counter only rises; voiding a document keeps its
-//     number (status VOID in the registry), a gap is expected and correct.
-//
-// The registry (public.document_refs, mig 20260906T1417) is what answers
-// "which record holds OPS-ANN-2609-0007, who minted it, is it void" — the
-// document's own row carries the number too, but the registry is the index.
-//
-// Prepared SQL only (d1-compat): no `--` comments inside a statement.
-// ---------------------------------------------------------------------------
 import type { Env } from "../types";
 
 export type DocumentRef = {
@@ -40,9 +17,6 @@ export type DocumentRef = {
   voidReason: string | null;
 };
 
-/** The company runs on Malaysia time: the month in the number is the month
- *  the office sees, not the UTC month (an 11 pm post on the 31st is still
- *  this month's number). */
 const MYT_OFFSET_MS = 8 * 3_600_000;
 export function yymmFor(nowMs = Date.now()): string {
   const d = new Date(nowMs + MYT_OFFSET_MS);
@@ -52,7 +26,6 @@ export function yymmFor(nowMs = Date.now()): string {
 }
 
 const CODE_RE = /^[A-Z]{2,4}$/;
-/** A department / type code: 2–4 capital letters (the spec's 3 and 2–3). */
 export function normaliseCode(v: unknown): string | null {
   const s = String(v ?? "").trim().toUpperCase();
   return CODE_RE.test(s) ? s : null;
@@ -72,7 +45,6 @@ function isUniqueViolation(msg: string): boolean {
   return /unique|duplicate key|23505/i.test(msg);
 }
 
-/** The highest sequence the registry holds for a series (the counter's floor). */
 async function seriesFloor(env: Env, series: string): Promise<number> {
   // company-scope: a global registry keyed by (department, type, month); numbers are company-wide by design.
   const row = await env.DB.prepare("SELECT MAX(seq) AS m FROM document_refs WHERE series = ?")
@@ -82,12 +54,6 @@ async function seriesFloor(env: Env, series: string): Promise<number> {
   return Number.isFinite(m) && m > 0 ? m : 0;
 }
 
-/** Ask the shared counter for the next number, never below floor + 1. Null
- *  when the counter function is not present (the D1 test mirror, or the
- *  window between a merge and pg-migrate) — the caller then falls back to
- *  floor + 1 guarded by the registry's primary key. Any other failure throws:
- *  a fallback taken on a real error would mint against a database that just
- *  refused the atomic path. */
 export async function claimFromCounter(env: Env, series: string, floor: number): Promise<number | null> {
   try {
     // company-scope: the counter is the same company-wide authority the SCM document numbers use (mig 0316).
@@ -119,12 +85,6 @@ export type NextRefPreview = {
   refNo: string;
 };
 
-/** The number the NEXT mint on a series would produce — the composer's
- *  "Number on approval: OPS-ANN-2609-0004" and the register's "Next number"
- *  (owner 2026-09-09: 需要显示目前档案号码). A preview, never a claim: nothing is
- *  consumed, two people looking see the same number until one of them mints.
- *  The shared counter (what the mint would actually hand out) when it is
- *  there, the registry's floor otherwise — the higher of the two. */
 export async function peekNextRefNo(env: Env, input: { deptCode: string; typeCode: string; now?: number }): Promise<NextRefPreview> {
   const deptCode = normaliseCode(input.deptCode);
   const typeCode = normaliseCode(input.typeCode);
@@ -155,12 +115,6 @@ export type MintInput = {
   now?: number;
 };
 
-/**
- * Mint the next reference number for (department, type, this month) and
- * register it against the record. A record that already holds a number gets
- * the same one back (the registry's (entity_type, entity_id) is unique), so
- * a retried save can never mint twice.
- */
 export async function mintDocumentRef(env: Env, input: MintInput): Promise<DocumentRef> {
   const deptCode = normaliseCode(input.deptCode);
   const typeCode = normaliseCode(input.typeCode);
@@ -206,8 +160,6 @@ export async function mintDocumentRef(env: Env, input: MintInput): Promise<Docum
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       lastError = e;
-      // Someone took this number between our floor read and our insert (only
-      // reachable without the counter): read the floor again and go round.
       if (isUniqueViolation(msg)) continue;
       throw e;
     }
@@ -255,7 +207,6 @@ function toRef(r: Row): DocumentRef {
   };
 }
 
-/** The registry row for a number, or null. Case-insensitive on the number. */
 export async function findRef(env: Env, refNo: string): Promise<DocumentRef | null> {
   const key = String(refNo).trim().toUpperCase();
   if (!REF_NO_RE.test(key)) return null;
@@ -266,7 +217,6 @@ export async function findRef(env: Env, refNo: string): Promise<DocumentRef | nu
   return row ? toRef(row) : null;
 }
 
-/** The number a record holds, or null when it was never minted one. */
 export async function findRefForEntity(env: Env, entityType: string, entityId: string): Promise<DocumentRef | null> {
   // company-scope: global registry lookup by the record it indexes.
   const row = await env.DB.prepare(
@@ -277,10 +227,6 @@ export async function findRefForEntity(env: Env, entityType: string, entityId: s
   return row ? toRef(row) : null;
 }
 
-/**
- * Void a number: it stays in the registry (audit), keeps its place in the
- * sequence (never re-issued), and records who / when / why. Idempotent.
- */
 export async function voidDocumentRef(
   env: Env,
   refNo: string,
@@ -321,7 +267,6 @@ export async function listDocumentTypes(env: Env, includeInactive = false): Prom
   }));
 }
 
-/** The type's policy row, or null when the type is unknown. */
 export async function getDocumentType(env: Env, code: string): Promise<DocumentType | null> {
   const key = normaliseCode(code);
   if (!key) return null;

@@ -23,19 +23,15 @@ export interface InstalmentFact {
   trigger: InstalmentTrigger;
   billedSen: number;
   receivedSen: number;
-  /** Amount the instalment is expected to bill, when the billing side reports it. */
   dueSen: number | null;
   billed: boolean;
 }
 
 export interface BillingFacts {
   available: boolean;
-  /** Why billing is not available ('table_missing', 'no_so'), for the screen. */
   unavailableReason?: string;
   contractSen: number | null;
-  /** everything received against the contract (phase 2 billing view), sen */
   receivedTotalSen?: number;
-  /** money recorded against the contract that finance has not confirmed yet (phase 2 billing view), sen */
   waitingTotalSen?: number;
   voTotalSen?: number;
   instalments: InstalmentFact[];
@@ -93,7 +89,6 @@ export function billingPrompts(billing: BillingFacts, views: readonly StageView[
   return out;
 }
 
-/** Instalment 1 received in full; null when billing cannot be read or has no instalment 1. */
 export function instalmentOneReceived(billing: BillingFacts): boolean | null {
   if (!billing.available) return null;
   const first = [...billing.instalments].sort((a, b) => a.seq - b.seq)[0];
@@ -115,7 +110,6 @@ export interface PaymentSummary {
   label: string;
 }
 
-/** The board's payment condition: instalments billed / received. */
 export function paymentSummary(billing: BillingFacts): PaymentSummary {
   const base = { count: 0, billedCount: 0, receivedCount: 0, billedSen: 0, receivedSen: 0, contractSen: billing.contractSen };
   if (!billing.available) return { ...base, condition: "not_available", label: "Billing not available" };

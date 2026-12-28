@@ -3,11 +3,9 @@ import { type Env, json, fail, audit } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
 import { hasPenalties, NOT_MIGRATED, listPenalties, movePenalty, isPenaltyAction } from '../../../_lib/penalties';
 
-const MANAGE = ['management']; // everyone else follows their level in HR (functions/_lib/access.ts)
+const MANAGE = ['management'];
 const CODE: Record<number, string> = { 403: 'FORBIDDEN', 404: 'NOT_FOUND', 422: 'VALIDATION' };
 
-/** POST /api/penalties/:id/submit | approve | reject { reason } | revoke — Hookka's penalty lifecycle. Submitting needs
- *  Edit on HR; approving, rejecting and revoking need Full. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

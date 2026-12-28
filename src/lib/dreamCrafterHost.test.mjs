@@ -1,4 +1,3 @@
-// node --test src/lib/dreamCrafterHost.test.mjs. Dream Crafter's own address opens the app on Dream Crafter's side (CONTS-0082).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -14,7 +13,6 @@ const at = host => new Request(`https://${host}/api/auth/login`);
 test('only dreamcrafter.my and addresses under it count as Dream Crafter hosts', () => {
   for (const h of ['dreamcrafter.my', 'erp.dreamcrafter.my', 'ERP.DreamCrafter.my']) assert.ok(isDreamCrafterHost(h), h);
   for (const h of ['erp.theconts.com', 'dreamcrafter.my.evil.com', 'notdreamcrafter.my', 'localhost']) assert.ok(!isDreamCrafterHost(h), h);
-  // The sidebar and sign-in page use the client copy; it must agree with the server's.
   for (const h of ['dreamcrafter.my', 'erp.dreamcrafter.my', 'erp.theconts.com', 'dreamcrafter.my.evil.com', 'notdreamcrafter.my']) {
     assert.equal(isDreamCrafterHostClient(h), isDreamCrafterHost(h), h);
   }

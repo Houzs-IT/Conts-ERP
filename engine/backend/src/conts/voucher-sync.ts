@@ -19,11 +19,6 @@ type PvLine = { line_no: number; description: string | null; amount_sen: number;
   debit_account_code: string | null; payment_request_id?: string | null; staff_receipt_id?: string | null };
 
 type Money = { amount_sen: number; description?: string | null };
-/** The line each line there is now came from, of the lines there were (`had`). Finance splits a line over projects, adds
- *  one below another or at the end, or takes one off (chew, 17 Dec 2026), and what only the old line knew (its job, its
- *  PO, a bill's date; what a voucher line pays) goes where its money went. In turn: a line left as it was (from the top,
- *  from the end, anywhere); one that kept its text; the others in order when as many are left on both sides; else by
- *  money: the line with exactly that much left, with more, with anything, or the line above's. */
 export function cameFrom<T extends Money>(nowLines: readonly Money[], had: readonly T[]): Array<T | undefined> {
   const from = nowLines.map(() => -1);
   const left = had.map(h => Number(h.amount_sen));
@@ -51,8 +46,6 @@ export function cameFrom<T extends Money>(nowLines: readonly Money[], had: reado
   return from.map(k => had[k]);
 }
 
-/** "Ah Seng · Tiles" back to "Tiles": the payee a voucher to several begins the line with, by any name the one paid goes
- *  by, whatever finance typed as the voucher's own payee. With no name known, what a "Various" voucher put there. */
 const unprefixed = (d: string | null, payees: readonly string[], various: boolean): string | null => {
   const at = d ? d.indexOf(' · ') : -1;
   if (!d || at <= 0) return d;
@@ -77,7 +70,6 @@ export async function syncFromVoucherBestEffort(sb: Db, pvId: string): Promise<v
     if (!pv || pv.status === 'CANCELLED') return;
     const { data: lr } = await sb.from('payment_voucher_lines').select('*').eq('pv_id', pv.id);
     const lines = ((lr ?? []) as PvLine[]).sort((a, b) => Number(a.line_no) - Number(b.line_no));
-    /* A voucher for one request or claim names it on the voucher; its lines naming none are that one's. */
     const reqOf = (l: PvLine) => l.payment_request_id ?? (!l.staff_receipt_id ? pv.payment_request_id : null);
     const recOf = (l: PvLine) => l.staff_receipt_id ?? (!l.payment_request_id ? pv.staff_receipt_id ?? null : null);
     const reqIds = [...new Set(lines.map(reqOf).filter((x): x is string => !!x))];
@@ -86,7 +78,6 @@ export async function syncFromVoucherBestEffort(sb: Db, pvId: string): Promise<v
     const various = /^Various\b/.test(pv.payee_name ?? '');
     const alone = reqIds.length + recIds.length === 1;
 
-    /* A claim every line of which was taken off a draft for several is not paid by it: it waits to be paid again. */
     const { data: tied } = await sb.from('staff_receipts').select('id').eq('payback_pv_id', pv.id).eq('status', 'CHECKED');
     const off = ((tied ?? []) as Array<{ id: string }>).map(r => r.id).filter(id => !recIds.includes(id));
     if (off.length && pv.status === 'DRAFT') {
@@ -100,10 +91,8 @@ export async function syncFromVoucherBestEffort(sb: Db, pvId: string): Promise<v
       const req = rr as { id: string; status: string; payee_name: string; supplier_id: string | null; amount_sen: number; asked_lines: unknown } | null;
       if (!req || !OPEN.has(req.status)) continue;
       const patch: Record<string, unknown> = {};
-      /* Its payee, when it is the voucher's only payee. */
       if (alone && pv.payee_name && !various && pv.payee_name !== req.payee_name) Object.assign(patch, { payee_name: pv.payee_name.slice(0, 200) });
       if (alone && pv.supplier_id && pv.supplier_id !== req.supplier_id) Object.assign(patch, { supplier_id: pv.supplier_id, payee_to_check: false });
-      /* Its lines, when this voucher alone pays it (a part paid one keeps what the earlier voucher paid). */
       const live = (pays?.vouchers.get(q) ?? []).filter(v => v.status !== 'CANCELLED');
       const mine = lines.filter(l => reqOf(l) === q).map(l => asLine(l, [req.payee_name], various));
       if (live.length === 1 && live[0]!.id === pv.id && mine.length) {
@@ -118,7 +107,6 @@ export async function syncFromVoucherBestEffort(sb: Db, pvId: string): Promise<v
           patch.amount_sen = mine.reduce((n, l) => n + l.amount_sen, 0);
           const gone = await sb.from('payment_request_lines').delete().eq('request_id', q);
           if (gone.error) throw new Error(gone.error.message);
-          /* A maintenance job a line named, and a bill's date, stay with the money it asked. */
           const from = cameFrom(mine, current);
           const ins = await sb.from('payment_request_lines').insert(mine.map((l, i) => ({ ...l, maintenance_issue_id: from[i]?.maintenance_issue_id ?? null, bill_date: from[i]?.bill_date ?? null, sort: i, request_id: q })));
           if (ins.error) {
@@ -135,7 +123,6 @@ export async function syncFromVoucherBestEffort(sb: Db, pvId: string): Promise<v
       const { data: rr } = await sb.from('staff_receipts').select('id, status, payback_pv_id, submitter_user_id, payee_account_name').eq('id', id).maybeSingle();
       const rec = rr as { id: string; status: string; payback_pv_id: string | null; submitter_user_id?: string | null; payee_account_name?: string | null } | null;
       if (!rec || rec.payback_pv_id !== pv.id || rec.status !== 'CHECKED') continue;
-      /* Who it is paid to: the person, or the name on the account the claim gives (claimPayee in petty-cash-routes.ts). */
       const payees = [names.get(String(rec.submitter_user_id ?? '')), rec.payee_account_name].filter((x): x is string => !!x);
       const mine = lines.filter(l => recOf(l) === id).map(l => asLine(l, payees, various));
       const { data: had } = await sb.from('staff_receipt_lines').select('*').eq('receipt_id', id);
@@ -143,7 +130,6 @@ export async function syncFromVoucherBestEffort(sb: Db, pvId: string): Promise<v
       if (!mine.length || same(mine, current)) continue;
       const gone = await sb.from('staff_receipt_lines').delete().eq('receipt_id', id);
       if (gone.error) throw new Error(gone.error.message);
-      /* Its job and the PO it paid for stay with the money: each part of a line split over projects is for the same PO. */
       const from = cameFrom(mine, current);
       const ins = await sb.from('staff_receipt_lines').insert(mine.map((l, i) => ({ ...l, maintenance_issue_id: from[i]?.maintenance_issue_id ?? null,
         purchase_order_id: from[i]?.purchase_order_id ?? null, sort: i, receipt_id: id })));

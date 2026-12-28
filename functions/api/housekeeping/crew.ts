@@ -2,7 +2,6 @@ import { type Env, json, fail } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { crew } from '../../_lib/ops';
 
-/** GET /api/housekeeping/crew?scope=housekeeping|all — the people work can be assigned to, with today's load. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -1,23 +1,3 @@
-// ----------------------------------------------------------------------------
-// PoBulkSupplierDateModal — set ONE supplier-revised delivery date slot across a
-// picked set of Purchase Orders, via POST /mfg-purchase-orders/bulk-supplier-date.
-//
-// Why it exists (owner 2026-08-03): a supplier who pushes a delivery date almost
-// never pushes it for one order — they push it for everything in flight. Before
-// this, that meant opening each PO and (before the sibling change to the PO
-// editor) each LINE inside it. Here the operator ticks the POs in the list, picks
-// the slot + date once, and the server fans it down.
-//
-// "Also update every line" defaults ON because leaving the lines behind is what
-// made this tedious — but it stays a checkbox, since the header-only move is the
-// right call when a PO's lines are individually managed.
-//
-// The server isolates each PO: locked ones (a Goods Receipt exists) and ones
-// outside the active company come back in `skipped` with a reason instead of
-// failing the batch, so this reports a partial result honestly rather than
-// claiming a clean sweep.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useState } from "react";
 import { CalendarClock } from "lucide-react";
 import { ModalOverlay } from "./DocumentRelationshipMapModal";
@@ -27,8 +7,6 @@ import { DateField } from "../../vendor/scm/components/DateField";
 import { sendInGroups } from "../../lib/sendInGroups";
 import { BULK_DATE_GROUP } from "./ProductionBulkSupplierDateModal";
 
-/* Same unwrap PoAmendmentCreateModal uses: authedFetch's rejection carries the
-   raw status + body, which humanApiError turns into a sentence. */
 const plainError = (e: unknown): string => {
   const err = e as { status?: number; body?: string; message?: string };
   if (typeof err?.status === "number" && typeof err?.body === "string") {
@@ -37,7 +15,6 @@ const plainError = (e: unknown): string => {
   return err?.message ?? "Something went wrong. Please try again.";
 };
 
-/** The three supplier-revised slots on a PO (mig 0026 / 0180). */
 export type SupplierDateSlot = 2 | 3 | 4;
 
 export type BulkSupplierDateResult = {
@@ -55,10 +32,8 @@ export function PoBulkSupplierDateModal({
   onDone,
 }: {
   open: boolean;
-  /** The POs ticked in the list. */
   poIds: string[];
   onClose: () => void;
-  /** Fired after a successful call so the caller can refetch + report. */
   onDone: (result: BulkSupplierDateResult) => void;
 }) {
   const [slot, setSlot] = useState<SupplierDateSlot>(2);
@@ -70,8 +45,6 @@ export function PoBulkSupplierDateModal({
   /* After a stop part-way: the ids not confirmed, which the next press sends. */
   const [left, setLeft] = useState<string[] | null>(null);
 
-  // Fresh inputs each time it opens — a date left over from the previous batch
-  // is the kind of thing that quietly gets applied to the wrong set of POs.
   useEffect(() => {
     if (!open) return;
     setSlot(2);

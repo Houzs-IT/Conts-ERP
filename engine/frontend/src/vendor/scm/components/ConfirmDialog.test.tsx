@@ -1,9 +1,3 @@
-/* The in-app confirm, now with an optional line of text (owner 2026-09-10: a
-   payment correction made on the amend right owes a reason). Pinned: the old
-   yes/no contract is unchanged; a prompt shows its input; a REQUIRED input
-   cannot be confirmed blank, so a non-null answer is never empty; Cancel and
-   the backdrop answer null; and the text comes back trimmed. */
-
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, test } from 'vitest';
 import { useState } from 'react';

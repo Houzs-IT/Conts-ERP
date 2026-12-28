@@ -1,29 +1,13 @@
-// Vendored from apps/backend/src/lib/product_models hooks (PR #49). Sister file
-// to mfg-products-queries.ts — same authedFetch + cache conventions.
-//
-// HOUZS VENDOR NOTE: the source module imported `./supabase` but never actually
-// called it (useBrandingPool reads via useMfgProducts/useProductModels, both
-// authedFetch). The dead supabase import is dropped; the API_URL warning probe
-// is dropped too (the vendored authedFetch owns the base URL). Everything else
-// — including the multipart photo upload, which rides authedFetch's FormData
-// passthrough to /api/scm/product-models/:id/photo (the Worker R2 path) — is
-// copied verbatim.
-
 import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMfgProducts, type MfgCategory } from './mfg-products-queries';
 import { authedFetch } from './authed-fetch';
 import { writeFailed } from './mutation-error';
-// HOUZS RE-SOURCING (2026-06-21): branding is maintained centrally in Houzs's
-// Project Maintenance / PMS (project_brands). The branding pool sources from
-// /api/projects/brands — which lives OUTSIDE the /api/scm mount, so it uses the
-// Houzs-native `api` client, not the /api/scm-scoped authedFetch.
 import { api } from '../../../api/client';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 
 export type ProductModelRow = {
   id: string;
-  /** PR #65 — required for SOFA/BEDFRAME/MATTRESS; drives the SKU-name template. */
   branding: string | null;
   model_code: string;
   name: string;
@@ -34,29 +18,18 @@ export type ProductModelRow = {
   active: boolean;
   created_at: string;
   updated_at: string;
-  /** PR — Wei Siang 2026-06-19: count of mfg_products SKUs under this Model.
-   *  Surfaces orphan/empty Models (e.g. all SKUs deleted from SKU Master but
-   *  the Model still lingers in Modular). Optional so older cached payloads /
-   *  the detail endpoint (which doesn't compute it) stay type-compatible. */
   sku_count?: number;
 };
 
-/** Per-category allowed-options pool. Empty `{}` = no restriction. */
 export type AllowedOptions = {
-  sizes?:                 string[];   // SOFA seat sizes OR BEDFRAME/MATTRESS sizes
-  compartments?:          string[];   // SOFA only
-  divan_heights?:         string[];   // BEDFRAME
-  total_heights?:         string[];   // BEDFRAME
-  gaps?:                  string[];   // BEDFRAME
+  sizes?:                 string[];
+  compartments?:          string[];
+  divan_heights?:         string[];
+  total_heights?:         string[];
+  gaps?:                  string[];
   leg_heights?:           string[];
   specials?:              string[];
-  /** MATTRESS only — drives the (WxLx{thickness}CM) substitution in the
-      auto-generated SKU name. Set at New Model time or edited later via
-      the Model detail page. */
   mattress_thickness_cm?: number;
-  /** SOFA only — fabric_library.id slugs ticked for this Model (e.g.
-      ['linen', 'velvet']). POS Configurator uses this list to populate
-      the fabric colour picker. Empty / missing = no fabrics offered. */
   fabrics?:               string[];
 };
 
@@ -71,7 +44,6 @@ export type ModelSkuRow = {
   price1_sen: number | null;
   cost_price_sen: number;
   unit_m3_milli: number;
-  /** Migration 0161 — whether this SKU was minted as a one-shot from a remark. */
   pos_active?: boolean;
   one_shot?: boolean;
   source_doc_no?: string | null;
@@ -91,18 +63,12 @@ export function useProductModels(opts?: { category?: MfgCategory }) {
   });
 }
 
-// Raw row from GET /api/projects/brands (Houzs PMS BrandManager).
 type ProjectBrandRow = {
   id: number;
   name: string;
   active: number | boolean;
 };
 
-/**
- * Houzs PMS brands — the central brand master maintained in Project
- * Maintenance > Brands. Only the ACTIVE brand names are offered to the SCM
- * Branding inputs. (`full=1` returns the full row set; we filter to active.)
- */
 export function useProjectBrands() {
   return useQuery({
     queryKey: ['project-brands'],
@@ -114,20 +80,6 @@ export function useProjectBrands() {
   });
 }
 
-/**
- * BRANDING pool resolver — single source for every Branding input.
- *
- * Resolution order:
- *   1. Houzs PMS brands (project_brands, maintained in Project Maintenance >
- *      Brands; active brands only).
- *   2. Fallback when the pool is empty/absent: DISTINCT non-null branding
- *      values across mfg_products + product_models (case-insensitive dedupe,
- *      first-seen casing wins, A→Z). Read-only suggestion — nothing is ever
- *      written back to the brand master.
- *
- * Consumers feed the result into a <datalist> so free text stays possible
- * (legacy values are never hard-blocked).
- */
 export function useBrandingPool() {
   const brands = useProjectBrands();
   const products = useMfgProducts();
@@ -143,7 +95,7 @@ export function useBrandingPool() {
   );
 
   const distinct = useMemo(() => {
-    const seen = new Map<string, string>(); // UPPER → first-seen original casing
+    const seen = new Map<string, string>();
     const collect = (b: string | null | undefined) => {
       const t = (b ?? '').trim();
       if (!t) return;
@@ -156,17 +108,10 @@ export function useBrandingPool() {
   }, [products.data, models.data]);
 
   return {
-    /** What dropdowns should offer: pool when set, else the distinct fallback. */
     pool: configPool.length > 0 ? configPool : distinct,
-    /** True when the maintenance pool itself has values. */
     fromConfig: configPool.length > 0,
-    /** The raw maintenance pool (may be empty). */
     configPool,
-    /** DISTINCT branding values across products + models (suggestion seed). */
     distinct,
-    /** True while any source of the resolved pool is still loading — lets a
-     *  read-only consumer avoid flashing an empty state before the fallback
-     *  (products/models) has settled. */
     isLoading: brands.isLoading || products.isLoading || models.isLoading,
   };
 }
@@ -233,15 +178,6 @@ export function useUpdateProductModel() {
   });
 }
 
-/** PR #49 / #51 / #69 — Generator. Two modes:
- *    - `rows: [{code, name, size_code?, size_label?}]` — client supplies the
- *      exact rows to materialise (computed from local allowed_options state).
- *      Bypasses the DB's saved allowed_options so commander doesn't have to
- *      click "Save changes" before "Add codes".
- *    - `codes: string[]` — server materialises the cartesian product from the
- *      saved allowed_options, then INSERTs only the listed codes.
- *    - neither — server materialises everything from saved allowed_options.
- */
 export function useGenerateModelSkus() {
   const qc = useQueryClient();
   return useMutation({
@@ -265,9 +201,6 @@ export function useGenerateModelSkus() {
   });
 }
 
-/** Migration 0161 — Activate a one-shot SKU so it surfaces in the POS catalog.
- *  Calls POST /mfg-products/:id/activate-one-shot which sets pos_active=true and
- *  (for SOFA) appends the compartment to the Model's allowed_options. */
 export function useActivateOneShot() {
   const qc = useQueryClient();
   return useMutation({
@@ -277,12 +210,9 @@ export function useActivateOneShot() {
       });
     },
     onSuccess: (_, vars) => {
-      // Invalidate the detail query (skus list re-fetches and shows pos_active=true)
-      // and the flat mfg-products list (SKU Master reflects the change).
       qc.invalidateQueries({ queryKey: ['mfg-products'] });
-      // We don't have the model_id here, so invalidate all product-model details.
       qc.invalidateQueries({ queryKey: ['product-models'] });
-      void vars; // suppress unused-var warning
+      void vars;
     },
     onError: writeFailed,
   });
@@ -299,22 +229,6 @@ export function useDeleteProductModel() {
     },
   });
 }
-
-/* ─── Photo upload / delete (PR — Commander 2026-05-27) ─────────────────
- *
- * Multipart POST sends the file body straight to the Worker, which
- * uploads to R2 (SO_ITEM_PHOTOS bucket, `product-models/{id}/...`
- * prefix) and patches product_models.photo_url with the proxy URL.
- *
- * Don't set content-type here — fetch() needs to set the multipart
- * boundary itself from the FormData. The shared authedFetch helper
- * stamps content-type only when init.body is a string, so a FormData
- * body slips past it correctly.
- *
- * HOUZS VENDOR — the source page uploaded the model photo client-side via
- * supabase.storage; here the vendored ProductModelDetail calls THIS hook so
- * the upload routes through the Worker R2 path instead.
- * ─────────────────────────────────────────────────────────────────────── */
 
 export function useUploadProductModelPhoto() {
   const qc = useQueryClient();

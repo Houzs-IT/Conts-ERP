@@ -1,8 +1,3 @@
-/* A project picker that searches the server (audit 20 Nov 2026).
- *
- * The Sales entry and New Delivery Job pickers read `/api/projects?per_page=200` once and filtered that in the
- * browser, so a project older than the newest 200 could not be picked at all. They now send what is typed as
- * `search` (the list's own search: name, code, venue, organizer, brand, PIC) and show the matching page. */
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
@@ -14,8 +9,6 @@ export function projectSearchUrl(term: string): string {
   return `/api/projects?per_page=${PROJECT_SEARCH_PAGE}${t ? `&search=${encodeURIComponent(t)}` : ""}`;
 }
 
-/** The projects matching `term` (the newest when blank), plus every project seen so far by id, so the chosen one keeps
- *  its label after the search moves away from it. */
 export function useProjectSearch<T extends { id: number }>(term: string, enabled = true) {
   const [debounced, setDebounced] = useState(term.trim());
   useEffect(() => {

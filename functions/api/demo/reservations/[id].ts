@@ -11,8 +11,6 @@ async function gate(request: Request, env: Env) {
   return { session, response: null };
 }
 
-/** PATCH /api/demo/reservations/:id — changes a reservation in Demo mode only. A sample reservation is changed; a real
- *  one gets a demo shadow that Demo mode shows in its place, and the real reservation stays as it was. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await gate(request, env);
   if (!session) return response!;
@@ -24,7 +22,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   return json(done);
 };
 
-/** DELETE /api/demo/reservations/:id — removes a sample reservation, or a real one's Demo mode changes. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await gate(request, env);
   if (!session) return response!;

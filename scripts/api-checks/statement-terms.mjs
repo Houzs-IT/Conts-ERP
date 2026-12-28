@@ -1,7 +1,3 @@
-// The owner's money words (src/lib/statementTerms.ts): every statement line is named by the owner's Owner Income
-// Report, never with the unit glued on or the import's "(owner workbook)" tag; the generator's
-// deduction rows are the report's. Pure: no server or database needed.
-//   node scripts/api-checks/statement-terms.mjs
 import { build } from 'esbuild';
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -21,7 +17,6 @@ const S = await load('functions/_lib/ownerStatement.ts');
 let fails = 0;
 const check = (name, cond, extra = '') => { if (!cond) fails++; console.log(`${cond ? 'ok  ' : 'FAIL'} ${name}${cond ? '' : ' :: ' + extra}`); };
 
-// 1. Stored lines in the old import wording read as the report words, with no unit and no source tag.
 const unit = 'Regalia A33A-09 (1)';
 const old = [
   { line_type: 'gross', category: null, description: `${unit}: total revenue for 2026-08 (owner workbook)`, want: 'Hospitality Income' },
@@ -49,7 +44,6 @@ check('stay: term is Hospitality Income', T.lineTerm(stay) === 'Hospitality Inco
 check('stay: detail is guest and dates without the unit', T.lineDetail({ ...stay, unitLabel: unit }) === 'Tan · 2026-08-31 to 2026-09-03 (2 nights in 2026-09)', T.lineDetail({ ...stay, unitLabel: unit }));
 check('source reference is recognised', T.isSourceReference('Owner workbook') && !T.isSourceReference('INV-2026-0912'));
 
-// 2. The generator's deduction rows are the report's, in its order.
 check('generator deductions are the report rows', JSON.stringify(S.DEDUCTIONS) === JSON.stringify(T.DEDUCTION_TERMS) && S.DEDUCTIONS.length === 8);
 
 console.log(fails ? `\n${fails} FAILED` : '\nall ok');

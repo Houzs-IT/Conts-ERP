@@ -1,14 +1,3 @@
-/* On-site, a receipt and a delivery are one event (owner, 6 Nov 2026): goods sent straight to the project are received
-   and delivered together, tied by the SO line the PO was raised for. Whichever is confirmed first raises the other:
-   - a posted GR at the On-site warehouse delivers the SO lines its PO lines were raised for;
-   - a confirmed DO for On-site lines receives the PO lines raised for them.
-   Both answer by what is still outstanding, so a repeat or the other side's sync finds nothing to do.
-
-   The DO side runs inside the confirm (owner, 7 Nov 2026), so it depends on no screen, and the GR side still runs as its
-   own request. Neither may fail the document just confirmed. The free Workers plan allows 50 outside calls a request: if
-   the confirm runs out, the DO page's own call runs it again and finds what is done. An in-house PO is left out: only
-   completing its production order receives it. A site receipt is drop ship: see markDropShipped. */
-
 import { Hono } from 'hono';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';
@@ -22,7 +11,6 @@ import { addUp, deliverOrWithdraw, deliveriesToRaise, podKeysOfSitePhotos, recei
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the same loosely typed client and context as production-orders.ts */
 
-/* Two routers, one area each: a GR's twin sits behind the GR gate, a DO's behind the DO gate. */
 export const onsiteTwinGrn = new Hono<{ Bindings: Env; Variables: Variables }>();
 export const onsiteTwinDo = new Hono<{ Bindings: Env; Variables: Variables }>();
 onsiteTwinGrn.use('*', supabaseAuth);
@@ -37,7 +25,6 @@ async function onSiteIds(sb: any, ids: Array<string | null>, companyId: number):
   return new Set(((data ?? []) as Array<{ id: string; code: string | null }>).filter((w) => isOnSiteWarehouse(w.code)).map((w) => w.id));
 }
 
-/* The SO lines of a delivery that go on site: the delivery's own warehouse, or the line's. */
 async function onSiteDoLines(sb: any, doId: string, doWarehouseId: string | null, companyId: number) {
   const { data: lines } = await sb.from('delivery_order_items').select('so_item_id, qty').eq('delivery_order_id', doId).not('so_item_id', 'is', null);
   const rows = (lines ?? []) as Array<{ so_item_id: string; qty: number }>;
@@ -54,7 +41,6 @@ async function poLinesFor(sb: any, c: any, soItemIds: string[]) {
     .select('id, purchase_order_id, so_item_id, qty, received_qty, po:purchase_orders!inner (po_number, status, supplier_id)').in('so_item_id', soItemIds);
   const inHouse = await inHouseSupplierId(sb, c);
   const rows = (data ?? []) as unknown as Array<{ id: string; purchase_order_id: string; so_item_id: string; qty: number; received_qty: number | null; po: { po_number: string; status: string; supplier_id: string } }>;
-  /* Production Complete receives what it made; a Built-in PO to In-house has no order and is received like any other. */
   const made = await posWithProductionOrder(sb, rows.filter((l) => l.po.supplier_id === inHouse).map((l) => l.purchase_order_id));
   return rows.filter((l) => l.po.status !== 'CANCELLED' && l.po.status !== 'DRAFT' && !made.has(l.purchase_order_id));
 }
@@ -62,8 +48,6 @@ async function poLinesFor(sb: any, c: any, soItemIds: string[]) {
 const link = (sb: any, companyId: number, grnId: string, doId: string) =>
   sb.from('onsite_twins').upsert({ company_id: companyId, grn_id: grnId, do_id: doId }, { onConflict: 'grn_id,do_id', ignoreDuplicates: true });
 
-/* One twin at a time per document: two presses at once would both read nothing done yet and both act. A claim left by a
-   dead request lapses. Without the table the twin still runs, as it did before the claim existed. */
 const CLAIM_TTL_MS = 2 * 60_000;
 async function claimTwin(sb: any, docId: string, companyId: number): Promise<boolean> {
   await sb.from('onsite_twin_claims').delete().eq('doc_id', docId).lt('claimed_at', new Date(Date.now() - CLAIM_TTL_MS).toISOString());
@@ -74,7 +58,6 @@ async function claimTwin(sb: any, docId: string, companyId: number): Promise<boo
 }
 const releaseTwin = (sb: any, docId: string) => sb.from('onsite_twin_claims').delete().eq('doc_id', docId);
 
-/* What the receipts already tied to this delivery took, by SO line. */
 async function receivedByTwins(sb: any, doId: string): Promise<Map<string, number>> {
   const { data } = await sb.from('onsite_twins').select('grn:grns!inner (status, grn_items (qty_accepted, qty_received, poi:purchase_order_items (so_item_id)))').eq('do_id', doId);
   const rows = ((data ?? []) as unknown as Array<{ grn: { status: string; grn_items: Array<{ qty_accepted: number | null; qty_received: number | null; poi: { so_item_id: string | null } | null }> } }>)
@@ -82,7 +65,6 @@ async function receivedByTwins(sb: any, doId: string): Promise<Map<string, numbe
   return addUp(rows, (r) => r.poi?.so_item_id, (r) => Number(r.qty_accepted ?? r.qty_received ?? 0));
 }
 
-/* What the deliveries already tied to this receipt carry, by SO line. */
 async function deliveredByTwins(sb: any, grnId: string): Promise<Map<string, number>> {
   const { data } = await sb.from('onsite_twins').select('dord:delivery_orders!inner (status, delivery_order_items (so_item_id, qty))').eq('grn_id', grnId);
   const rows = ((data ?? []) as unknown as Array<{ dord: { status: string; delivery_order_items: Array<{ so_item_id: string | null; qty: number }> } }>)
@@ -90,7 +72,6 @@ async function deliveredByTwins(sb: any, grnId: string): Promise<Map<string, num
   return addUp(rows, (r) => r.so_item_id, (r) => Number(r.qty ?? 0));
 }
 
-/* Draft deliveries planned for these SO lines, not yet tied to this receipt. */
 async function draftDeliveries(sb: any, soItemIds: string[], grnId: string, companyId: number) {
   const { data: tiedRows } = await sb.from('onsite_twins').select('do_id').eq('grn_id', grnId);
   const tied = new Set(((tiedRows ?? []) as Array<{ do_id: string }>).map((t) => t.do_id));
@@ -103,9 +84,7 @@ async function draftDeliveries(sb: any, soItemIds: string[], grnId: string, comp
 type Answer = { body: Record<string, unknown>; status: 200 | 404 | 409 };
 const answer = (body: Record<string, unknown>, status: Answer['status'] = 200): Answer => ({ body, status });
 
-/* The photos a site receipt proves delivery with: everything but the supplier's paper. */
 async function siteReceiptPod(c: any, grnId: string): Promise<string[]> {
-  /* By SQL as site-receipts.ts writes them: the table is the engine's own, not on the REST client. */
   const { results } = await c.env.DB.prepare(`SELECT r2_key, kind FROM scm.grn_site_photos WHERE grn_id = ?::uuid ORDER BY created_at`).bind(grnId).all();
   return podKeysOfSitePhotos((results ?? []) as Array<{ r2_key: string; kind: string }>);
 }
@@ -119,7 +98,6 @@ async function markDropShipped(sb: any, doId: string, pod: readonly string[]): P
   await sb.from('delivery_orders').update({ migrated_no_stock: true, ...(pod.length && !hasPod ? { pod_r2_key: pod[0], pod_photo_keys: pod } : {}) }).eq('id', doId);
 }
 
-/** Confirming a site receipt converts it to its DO, one per sales order, POD shared. Never throws: the receipt stands. */
 export async function deliverSiteReceipt(c: any, sb: any, grnId: string, companyId: number): Promise<string | null> {
   try {
     if (!(await claimTwin(sb, grnId, companyId))) return null;
@@ -133,8 +111,6 @@ export async function deliverSiteReceipt(c: any, sb: any, grnId: string, company
   }
 }
 
-/** Confirming a DO for On-site lines raises its GR here on the server, so no screen has to ask, and once: a repeat
-    finds what the DO's receipts took. Never throws: the confirm stands, and the DO page can run it again. */
 export async function receiveConfirmedDelivery(c: any, sb: any, doId: string, companyId: number): Promise<string | null> {
   try {
     if (!(await claimTwin(sb, doId, companyId))) return null;
@@ -148,7 +124,6 @@ export async function receiveConfirmedDelivery(c: any, sb: any, doId: string, co
   }
 }
 
-/* A posted GR at On-site delivers the lines it received. */
 onsiteTwinGrn.post('/:id', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -178,8 +153,6 @@ async function deliverReceipt(c: any, sb: any, id: string, companyId: number, op
   const docOf = new Map(((so ?? []) as Array<{ id: string; doc_no: string }>).map((s) => [s.id, s.doc_no]));
   const remaining = await soDeliverableRemaining(sb, [...new Set(docOf.values())]);
   const drafts = await draftDeliveries(sb, [...got.keys()], id, co.companyId);
-  /* A site receipt delivers as it is confirmed: a draft for no more than arrived is that delivery, and a bigger one stays
-     for the rest, the receipt taking its own DO. */
   const covering = opts.siteReceipt ? drafts.filter((d) => d.qty <= (got.get(d.soItemId) ?? 0)) : drafts;
   const plan = deliveriesToRaise(got, await deliveredByTwins(sb, id), covering, (x) => Number(remaining.get(x)?.remaining ?? 0));
   const pod = opts.siteReceipt ? await siteReceiptPod(c, id) : [];
@@ -200,8 +173,6 @@ async function deliverReceipt(c: any, sb: any, id: string, companyId: number, op
   const raised: string[] = [];
   const problems: string[] = [...plannedProblems];
   for (const picks of byDoc.values()) {
-    /* A site receipt books no stock, so its delivery takes none: raised as a draft, it never moves stock, and is marked
-       before it goes to Delivered. */
     const out = await callHandler(c, createDoFromSoLinesHandler as never, { picks, confirmShortStock: true, warehouseId: grn.warehouse_id ?? undefined, ...(opts.siteReceipt ? { asDraft: true } : {}) });
     if (out.status >= 300 || !out.json.id) { problems.push(words(out.json, 'The delivery order could not be raised.')); continue; }
     const doId = String(out.json.id);
@@ -222,7 +193,6 @@ async function deliverReceipt(c: any, sb: any, id: string, companyId: number, op
   return answer({ ok: true, raised });
 }
 
-/* A confirmed DO on site receives what its lines' POs still have outstanding. */
 onsiteTwinDo.post('/:id', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -264,7 +234,6 @@ async function receiveDelivery(c: any, sb: any, id: string, companyId: number): 
   return answer({ ok: true, raised });
 }
 
-/* What the detail page shows: which PO a delivery goes with, and the twins raised so far. */
 onsiteTwinDo.get('/:id', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);

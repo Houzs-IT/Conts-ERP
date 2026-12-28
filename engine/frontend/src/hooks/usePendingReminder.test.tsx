@@ -1,14 +1,3 @@
-/* The daily reminder asks the SAME endpoint as the My Pending list.
- *
- * That is the property with teeth, and it is asserted here: the popup must not
- * be able to say "26 events" while the screen it sends you to shows something
- * else. Re-deriving "what is mine" would mean a fourteenth copy of the thirteen
- * role lanes in services/projects.ts — the code that routes every staff
- * member's day — so the hook issues `my_pending=1` and counts what comes back.
- *
- * Also pinned: acknowledging is remembered PER DAY, so the reminder returns
- * tomorrow on its own with no cron to run and nothing to reset.
- */
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -92,7 +81,6 @@ describe("usePendingReminder", () => {
     );
     const { result } = renderHook(() => usePendingReminder(), { wrapper });
     expect(result.current.open).toBe(false);
-    // ...and it does not even ask, so an acknowledged day costs no request.
     expect(apiGet).not.toHaveBeenCalled();
   });
 

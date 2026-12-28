@@ -1,13 +1,3 @@
-// Conts only (not part of Houzs's code): the Reno review of a Direct pay request. A request with a line on a sub-department
-// flagged reno_review waits here as RENO_REVIEW; the reviewer sends it on to finance (SUBMITTED), or sends it back (REJECTED,
-// with a reason, so the asker changes it and sends it again through the usual resubmit, which comes back here).
-// Mounted on the forwarded router only: Property OS decides who may review, the engine session never sees these.
-//   GET  /reno-review                       the requests waiting for review, oldest first
-//   GET  /reno-review/:id/files/:fileId     one of their files
-//   POST /reno-review/:id/send              -> SUBMITTED; a body with the request form (as POST /requests/:id/resubmit:
-//                                           { type, supplierId?, payeeName?, purchaseOrderId?, wantedOn?, amountSen, lines,
-//                                           note?, owesFormalInvoice?, keepFileIds, files }) saves the reviewer's changes first
-//   POST /reno-review/:id/reject            { reason } -> REJECTED
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { withTargetLabels } from './claims-lines';
 import { MAX_FILES, decodeFiles, fileResponse, removeFiles, storeFiles, type Decoded } from './claims-files';
@@ -50,8 +40,6 @@ export const renoReviewFileHandler = async (c: Ctx): Promise<Response> => {
   return fileResponse(stored, file.file_name, file.mime);
 };
 
-/** The reviewer changes the request and sends it on, in the shape of the asker's own resubmit: lines and files are saved
- *  while it is still in review (taken first, so a second send finds it gone), the status moves last. */
 async function sendEdited(c: Ctx, sb: any, companyId: number, reviewer: Staff, body: Record<string, unknown>): Promise<Response> {
   const bucket = c.env?.SLIPS;
   if (!bucket) return c.json({ error: 'not_configured', message: 'File storage is not set up yet.' }, 501);

@@ -1,6 +1,3 @@
-// Conts only (not part of Houzs's code): the ledger settings (finance phase 1, spec 3.7 and 3.8) — the day the
-// books start in the engine and the month the fiscal year ends. Read and saved through
-// GET/PUT /accounting/settings/ledger (backend/src/scm/routes/accounting.ts).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 
@@ -8,7 +5,6 @@ export type LedgerSettings = { ledgerStartDate: string | null; fiscalYearEndMont
 
 export const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"] as const;
 
-/** The first day of the fiscal year a date falls in — the same rule as backend/src/acc/ledger-settings.ts. */
 export function fiscalYearStart(asOf: string, fyEndMonth: number): string {
   const year = Number(asOf.slice(0, 4));
   const month = Number(asOf.slice(5, 7));
@@ -32,7 +28,6 @@ export const useSaveLedgerSettings = () => {
       authedFetch<LedgerSettings>("/accounting/settings/ledger", { method: "PUT", body: JSON.stringify(patch) }),
     onSuccess: (saved) => {
       qc.setQueryData(KEY, saved);
-      // Every statement reads the fiscal year; posting reads the start date.
       void qc.invalidateQueries({ queryKey: ["report-bs"] });
       void qc.invalidateQueries({ queryKey: ["report-pnl"] });
       void qc.invalidateQueries({ queryKey: ["report-monthly"] });
@@ -42,16 +37,13 @@ export const useSaveLedgerSettings = () => {
   });
 };
 
-/* ── Is the ledger ready to go live? (spec 3.4) — GET /accounting/setup-status ─────────────────────────────── */
 export type RoleProblem = "missing_account" | "inactive" | "header" | "not_money" | "not_clearing";
-/** What kind of account a rule takes: a bank or the drawer, a 326- / 327- clearing (not money), or any account. */
 export type RoleKind = "money" | "clearing" | "any";
 export type LedgerSetupStatus = {
   ready: boolean;
   roles: { role: string; accountCode: string; kind: RoleKind; problem: null | RoleProblem }[];
   itemGroups: { group: string; missing: string[] }[];
   banksWithoutLetter: string[];
-  /** Customer or supplier controls with sub-accounts under them (they cannot be posted to). */
   controlsWithChildren: string[];
   ledgerStartDate: string | null;
 };
@@ -62,11 +54,9 @@ export const useSetupStatus = () => useQuery({
   staleTime: 30_000,
 });
 
-/** Point one posting rule at an account — PUT /accounting/roles/:role. */
 export const useSetRole = () => {
   const qc = useQueryClient();
   return useMutation({
-    /* confirm: the move of a rule whose account already carries postings, agreed to (the server asks first). */
     mutationFn: ({ role, accountCode, confirm }: { role: string; accountCode: string; confirm?: boolean }) =>
       authedFetch<{ ok: true }>(`/accounting/roles/${encodeURIComponent(role)}`, { method: "PUT", body: JSON.stringify(confirm ? { accountCode, confirm } : { accountCode }) }),
     onSuccess: () => {
@@ -76,7 +66,6 @@ export const useSetRole = () => {
   });
 };
 
-/** Each posting rule in the words finance uses (backend/src/acc/rules.ts AccountRole). */
 export const ROLE_LABELS: Record<string, string> = {
   AR: "Trade debtors (customers)", AR_OTHER: "Other debtors", SALES: "Sales (fallback)", INVENTORY: "Stock (fallback)",
   AP: "Trade creditors (suppliers)", AP_OTHER: "Other creditors", CASH: "Cash in hand", BANK_DEFAULT: "Default bank — receiving", BANK_PAY_DEFAULT: "Default bank — paying",

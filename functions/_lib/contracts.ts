@@ -6,15 +6,12 @@ export interface ContractInput {
   startsOn?: string; startedOn?: string; renewsOn?: string | null; endsOn?: string | null; offerLetter?: string | null;
 }
 
-/** The screens use two spellings (managementFeePct / feePct, startsOn / startedOn); this reads either. */
 export function normalise(b: ContractInput) {
   const model = b.model ?? 'management';
   const fee = b.managementFeePct ?? b.feePct ?? (model === 'grr' ? 0 : undefined);
   return { model, fee, grr: b.grrAmount ?? 0, starts: b.startsOn ?? b.startedOn, renews: b.renewsOn || null, ends: b.endsOn || null };
 }
 
-/** Field-keyed problems, empty when fine. `requireAll` is true for a new contract, false for a partial change.
- *  `currentModel` is the stored one: an old contract already on grr may be saved as it is, but nothing becomes grr. */
 export function invalidContract(b: ContractInput, requireAll: boolean, currentModel?: string | null): Record<string, string> {
   const n = normalise(b), f: Record<string, string> = {};
   if (!['management', 'grr'].includes(n.model)) f.model = 'Pick a fee model.';

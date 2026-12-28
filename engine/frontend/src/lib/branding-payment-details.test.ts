@@ -1,8 +1,3 @@
-/* The three multi-line branding settings (owner 2026-09-21: the papers that ask
-   for money say where to pay — customers to one account, other debtors to
-   another — and the Other Debtor invoice carries terms). Pinned: the
-   normaliser reads camelCase or snake_case, a blank stays blank (the paper
-   omits the block), and both companies' defaults are blank. */
 import { describe, expect, test } from 'vitest';
 import { DEFAULT_BRANDING, DEFAULT_BRANDING_2990, normalizeBranding } from './branding';
 import { settingLines } from '../vendor/scm/lib/pdf-common';

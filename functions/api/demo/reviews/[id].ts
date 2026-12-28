@@ -11,7 +11,6 @@ async function gate(request: Request, env: Env) {
   return { session, response: null };
 }
 
-/** PATCH /api/demo/reviews/:id — changes a review in Demo mode only (a real review gets a demo shadow). */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await gate(request, env);
   if (!session) return response!;
@@ -23,7 +22,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   return json(done);
 };
 
-/** DELETE /api/demo/reviews/:id — removes a sample review, or a real one's Demo mode changes. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await gate(request, env);
   if (!session) return response!;

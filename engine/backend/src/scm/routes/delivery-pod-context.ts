@@ -1,7 +1,3 @@
-/* The field crew's view of ONE delivery order: whose job it is, and what the
-   phone's proof-of-delivery screen shows. Lives apart from delivery-planning.ts
-   (the board) so the board file does not grow, and so delivery-orders-mfg.ts can
-   reuse the crew lookup without importing the board. */
 import { pickStopPerKey } from '../shared/trip-stop-pick';
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
@@ -43,8 +39,6 @@ export async function fetchDoCrewAssignment(
    of the active companies). */
 export const doPodContextHandler = async (c: Context<{ Bindings: Env; Variables: Variables }>) => {
   const sb = c.get('supabase');
-  // The phone opens POD by DO NUMBER (that is what a stop card carries); a UUID
-  // is accepted too.
   const doRef = c.req.param('doRef') ?? '';
   const byId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(doRef);
   const { data: header, error } = await scopeToAllowedCompanies(
@@ -65,7 +59,6 @@ export const doPodContextHandler = async (c: Context<{ Bindings: Env; Variables:
     .order('line_no', { ascending: true, nullsFirst: false })
     .order('created_at', { ascending: true });
   if (itemsErr) return c.json({ error: 'load_failed', reason: itemsErr.message }, 500);
-  // A line cancelled on its Sales Order is not on the driver's checklist.
   const soItemIds = (items ?? []).map((i: { so_item_id: string | null }) => i.so_item_id).filter(Boolean) as string[];
   const cancelledSoItems = new Set<string>();
   if (soItemIds.length) {
@@ -80,12 +73,6 @@ export const doPodContextHandler = async (c: Context<{ Bindings: Env; Variables:
   });
 };
 
-/* A self-scoped caller's OWN Service Case and Project rows on the delivery board
-   (the board's row scope matches only SO and DP rows). Returns their row keys.
-     assr     the leg's stop sits on a trip the caller is crewed on
-              (trip_stops.assr_case_id + stop_type -> leg)
-     project  the caller is that leg's driver / helper on the project
-              (public user ids — projects keep their own crew) */
 export { ASSR_LEG_BY_STOP };
 export async function ownServiceAndProjectRowKeys(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -106,8 +93,6 @@ export async function ownServiceAndProjectRowKeys(
       ? await sb.from('trips').select('id, driver_id, helper_1_id, helper_2_id, status').in('id', tripIds)
       : { data: [], error: null };
     if (tErr) throw new Error(tErr.message);
-    /* One stop per leg: a COMPLETED run's stop can still be there after a redelivery, and its crew is not the crew
-       of the leg now (review of #1768). */
     const statusOfTrip = new Map(((trips ?? []) as Array<{ id: string; status?: string | null }>).map((t) => [String(t.id), t.status]));
     const stops = [...pickStopPerKey((stopsAll ?? []) as Array<{ assr_case_id: number; stop_type: string; trip_id: string | null; created_at?: string | null }>,
       (s) => `${s.assr_case_id}#${ASSR_LEG_BY_STOP[s.stop_type] ?? ''}`, (s) => statusOfTrip.get(String(s.trip_id)), (s) => s.created_at ?? null).values()];
@@ -147,8 +132,6 @@ export async function ownServiceAndProjectRowKeys(
    for anyone who may read that DO (the route's area guard) in its company. The
    photo sits in the shared houzs-erp bucket under the key the POD stored; no
    page could show it before, so a delivered DO read as if it had no evidence. */
-/* The DO a completed production order raised has the order's progress photos as its proof of delivery (owner, 4 Nov
-   2026). Named here rather than copied, so a photo added later arrives too. They live with the attachments. */
 export async function productionProofKeys(sb: any, doId: string): Promise<string[]> {
   const { data: order } = await sb.from('production_orders').select('id, company_id').eq('completion_do_id', doId).maybeSingle();
   if (!order) return [];

@@ -13,7 +13,6 @@ export type GuestLinkState = {
 };
 
 export function useGuestLink(code: string): GuestLinkState {
-  // Read once: booking writes ?b=<token> into the address, which must not refetch the page.
   const [token] = useState(() => new URLSearchParams(window.location.search).get("b"));
   const [link, setLink] = useState<LinkInfo | null>(null);
   const [companies, setCompanies] = useState<Company[]>([]);

@@ -1,35 +1,3 @@
-/* ------------------------------------------------------------------------- *
- * MobilePurchaseDocNew — create a Purchase Order, Goods Receipt or Purchase
- * Invoice DIRECTLY on the phone.
- *
- * Owner 2026-09-12: 「电脑版本有的，手机版本都要有」 — and the convert wizard is
- * not what he wants for creating. The desktop has three direct-create pages
- * (PurchaseOrderNew, GrnNew, PurchaseInvoiceNew); the phone's "+" on those lists
- * could only convert FROM a source document (PO from a Sales Order, GRN from a
- * PO) and Purchase Invoices had no "+" at all. Converting stays one tap away on
- * this screen, because it is still a desktop flow too.
- *
- * ONE SHARED LOGIC LAYER. This file is presentation plus the mutation wiring:
- *   - what each document needs and the body it sends: ./mobile-purchase-doc.ts
- *   - the PO variant gate: vendor/shared/so-variant-rule (via that file)
- *   - the create / post calls: the SAME vendored hooks the desktop pages call
- *     (useCreatePurchaseOrder, useCreateGrn + usePostGrn,
- *     useCreatePurchaseInvoice + usePostPurchaseInvoice)
- *   - refusals: zero-cost-refusal.ts for a GRN, ac-not-sent.tsx for "the
- *     accounts did not get all of it", mutation-error.ts for stock not moved
- *   - who may open it: auth/salesAccess (MobileApp decides, not this file)
- *
- * WHAT THE PHONE FORM DOES NOT DO YET — stated so nobody reads it as parity:
- *   - no product-option editor (fabric / size / heights). A sofa or bedframe PO
- *     line can be SAVED AS A DRAFT and completed on desktop; CONFIRM is refused
- *     with the desktop's own message, from the shared rule.
- *   - no supplier price auto-fill (desktop prices a PO from the supplier's price
- *     table). The buyer types the unit price.
- *   - MYR only (desktop offers foreign currency + exchange rate + landed-cost
- *     allocation on GRN / PI).
- *   - no per-line delivery date, warehouse override, discount or rack.
- * ------------------------------------------------------------------------- */
-
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { invalidateMobileLists } from "./sharedInvalidate";
@@ -64,7 +32,6 @@ import {
 let seq = 0;
 const newKey = () => `pl${seq++}`;
 
-/** Where a created document came from, for the success message. */
 type Created = { id: string; number: string };
 
 function errorText(err: unknown): string {
@@ -80,7 +47,6 @@ function PurchaseLine({
   onQty: (qty: number) => void;
   onPrice: (sen: number | null) => void;
   onRemark: (remark: string) => void;
-  /** Null on a document whose lines have no project (a GRN or PI). */
   onProject: ((projectId: number | null) => void) | null;
   onRemove: () => void;
 }) {
@@ -138,9 +104,6 @@ export function MobilePurchaseDocNew({
   kind: PurchaseDocKind;
   onBack: () => void;
   onCreated: () => void;
-  /** The existing convert wizard for this document, or null where the phone has
-   *  none (a PI from a GRN is desktop-only today). Required, not optional: a
-   *  caller that forgets it would silently hide a flow the desktop offers. */
   onConvertInstead: { label: string; open: () => void } | null;
 }) {
   const cfg = PURCHASE_DOC_CONFIG[kind];
@@ -182,9 +145,6 @@ export function MobilePurchaseDocNew({
     const q = supplierFilter.trim().toLowerCase();
     const all = suppliersQ.data ?? [];
     const hit = q ? all.filter((s) => `${s.code} ${s.name}`.toLowerCase().includes(q)) : all;
-    /* Keep the chosen supplier selectable even when the filter hides it, or the
-       <select> would silently show the first match while the header holds a
-       different id. */
     const chosen = all.find((s) => s.id === header.supplierId);
     return chosen && !hit.includes(chosen) ? [chosen, ...hit] : hit;
   }, [suppliersQ.data, supplierFilter, header.supplierId]);
@@ -196,16 +156,11 @@ export function MobilePurchaseDocNew({
     setPickerOpen(false);
     setLines((prev) => [
       ...prev,
-      /* unitPriceSen starts BLANK on purpose — see PurchaseLineDraft for both
-         reasons (never the catalog selling price; never a "0.00" that drops the
-         buyer's keystrokes). */
       { key: newKey(), itemCode: sku.itemCode, name: sku.name, itemGroup: sku.itemGroup, qty: 1, unitPriceSen: null, remark: "", projectId: null },
     ]);
   };
 
   const finish = async (created: Created, asDraft: boolean) => {
-    /* The vendored hooks refresh the desktop's canonical keys; the phone list
-       this screen returns to reads its OWN keys, paged ones included. */
     invalidateMobileLists(qc);
     await notify({
       title: `${cfg.label} ${created.number} ${asDraft ? "saved as draft" : "created"}`,
@@ -231,11 +186,7 @@ export function MobilePurchaseDocNew({
         await finish({ id: res.id, number: res.poNumber }, asDraft);
       } else if (kind === "grn") {
         const res = await createGrn.mutateAsync({ idempotencyKey: idemKey, ...buildGrnPayload(header, lines, asDraft) });
-        /* POST /grns posts a non-draft receipt itself and answers
-           `movementErrors` in-band when the stock write was refused. */
         reportInBandFailure("Goods receipt saved, but the stock was not received", res as { movementErrors?: string[] });
-        /* Same second call as desktop GrnNew — an idempotent no-op on an
-           already-POSTED receipt, and the commit on a replayed one. */
         if (!asDraft) await postGrn.mutateAsync(res.id);
         await notifyAcNotSent(notify, res, "Goods receipt");
         await finish({ id: res.id, number: res.grnNumber }, asDraft);
@@ -248,20 +199,12 @@ export function MobilePurchaseDocNew({
         await finish({ id: res.id, number: res.invoiceNumber }, asDraft);
       }
     } catch (err) {
-      /* Every refusal reaches the operator in words: the server's own message,
-         or for a zero-cost receipt the shared sentence naming which lines and
-         what they normally cost. The post hooks carry their own onError too. */
       await notify({ title: `${cfg.label} not saved`, body: errorText(err), tone: "error" });
     } finally {
       setBusy(false);
     }
   };
 
-  /* `.st-fld` carries `flex: 1`, which is what a field wants inside a ROW
-     (`.st-whrow` shares the width) and exactly wrong in the vertical scroll
-     column, where it GROWS into free space. PLACEMENT is therefore a required
-     argument, not a default: the rack screen (#3788) shipped that grow bug past
-     11 passing tests and was only caught by rendering it at 375px. */
   const field = (placement: "row" | "column", label: string, control: React.ReactNode) => (
     <div className="st-fld" style={placement === "column" ? { flex: "none" } : undefined}>
       <span className="st-fl">{label}</span>

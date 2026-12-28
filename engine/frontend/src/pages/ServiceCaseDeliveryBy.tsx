@@ -1,16 +1,6 @@
 import { InlineEdit } from "../components/InlineEdit";
 import { cn } from "../lib/utils";
 
-/**
- * Delivery-by own-team gate for a Service Case's delivery-back leg. Own team =
- * our lorry, which syncs this DELIVERY leg to the HC Delivery sheet on its DO
- * date; Supplier = a supplier / 3PL delivers and it never reaches the sheet.
- * Mirrors the Inspect-by / Pickup-by own-team gate on the other legs.
- *
- * Extracted from ServiceCases.tsx so that (8,000-line) file stays under its
- * size ceiling; props are kept minimal so it does not couple to the full
- * AssrDetail type.
- */
 export function DeliveryByCard({
   c,
   patch,

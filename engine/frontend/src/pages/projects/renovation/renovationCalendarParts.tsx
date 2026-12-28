@@ -1,7 +1,3 @@
-/* Pieces of the Notion-style renovation calendar (owner, 16 Oct 2026): the coloured task card, the department
-   chips that are also the colour legend, the person picker, the filter controls (a bar on a desktop, a bottom
-   sheet on a phone), and the dialogs for one item and for one day. */
-
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Circle, ExternalLink, FileText, Search, User, X } from "lucide-react";
@@ -23,8 +19,6 @@ import {
   type RenoCalendarFilters,
   type RenoItemStatus,
 } from "./renovationCalendarModel";
-
-// ── Small pieces ──────────────────────────────────────────────
 
 export function PersonAvatar({ person, size = 16, className }: { person: Pick<RenoPerson, "name" | "roles">; size?: number; className?: string }) {
   const dept = personDepartment(person);
@@ -94,12 +88,8 @@ function PeopleLine({ item, max }: { item: RenoCalendarItem; max: number }) {
   );
 }
 
-// ── The card ──────────────────────────────────────────────────
-
 export type CardVariant = "month" | "week" | "list";
 
-/** One item as a coloured card: tick + heading, people, project, status and department.
-    month: compact, one line each; week / list: everything, wrapping. */
 export function RenoCalendarCard({ item, variant, today, clipLeft = false, clipRight = false, onOpen }: {
   item: RenoCalendarItem;
   variant: CardVariant;
@@ -155,9 +145,6 @@ export function RenoCalendarCard({ item, variant, today, clipLeft = false, clipR
   );
 }
 
-// ── Filters ───────────────────────────────────────────────────
-
-/** Department chips: pick several; also the colour legend. */
 export function DepartmentChips({ value, counts, onChange, className }: {
   value: RenoDepartment[];
   counts: Map<RenoDepartment, number>;
@@ -191,14 +178,11 @@ export function DepartmentChips({ value, counts, onChange, className }: {
   );
 }
 
-/** Pick several people (avatars, item counts, a search box). `known` names people picked earlier who have
-    nothing in this period. */
 export function PersonPicker({ options, value, known, onChange, inline = false }: {
   options: PersonOption[];
   value: number[];
   known: Map<number, RenoPerson>;
   onChange: (next: number[]) => void;
-  /** in the phone sheet: the list itself, no dropdown */
   inline?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -357,8 +341,6 @@ export function ProjectSearch({ value, onChange, className }: { value: string; o
   );
 }
 
-// ── Overlays ──────────────────────────────────────────────────
-
 function useEscape(onClose: () => void) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -369,7 +351,6 @@ function useEscape(onClose: () => void) {
   }, [onClose]);
 }
 
-/** A centred dialog on a desktop, a sheet from the bottom on a phone. */
 export function Overlay({ title, eyebrow, onClose, children, footer }: { title: string; eyebrow?: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
   useEscape(onClose);
   return createPortal(
@@ -399,7 +380,6 @@ const KIND_LABEL = new Map(RENO_ITEM_KINDS.map((k) => [k.kind, k.label] as const
 const PROJECT_SECTION: Partial<Record<RenoCalendarItem["kind"], string>> = {
   onsite: "#reno-design", "3d": "#reno-design", "2d": "#reno-design", amendment: "#reno-design", po: "#reno-procurement", delivery: "#reno-procurement",
 };
-/** Where "Open project" goes: the project, at the section the item belongs to. */
 export const projectLink = (i: Pick<RenoCalendarItem, "projectId" | "kind">): string => `/projects/${i.projectId}${PROJECT_SECTION[i.kind] ?? ""}`;
 
 const ROLE_LABEL: Readonly<Record<string, string>> = { sales: "Sales", designer: "Designer", reno_pic: "Renovation PIC", admin: "Admin", boss: "Boss", site_crew: "Site crew" };

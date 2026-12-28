@@ -1,12 +1,3 @@
-/* HC-0146: "From Sales Order" on the Edit Delivery Order form appends the SO's
- * still-undelivered lines and saves them as new lines on the existing DO.
- *
- * FAILS ON THE PRE-FIX CODE — in edit mode the picker only set the SO doc no.,
- * the remainder query was switched off by `!editId`, and nothing was added.
- *
- * Mounts the REAL page at the real edit URL. Faked: authedFetch (the requests
- * are the assertions) and the dialog hooks.
- */
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";

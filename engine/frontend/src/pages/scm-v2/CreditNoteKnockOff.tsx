@@ -1,16 +1,3 @@
-// ----------------------------------------------------------------------------
-// CreditNoteKnockOff — a credit note knocks off the party's open invoices on the
-// AP Payment's own table (ported from Houzs ERP, "like AutoCount"): a supplier
-// credit note (SCN) the supplier's purchase and AP invoices, a customer credit
-// note (CN) the customer's sales invoices.
-//
-// Tick = knock the invoice off in full, as far as the credit reaches; untick =
-// give it back; a typed figure = part of it. On a draft the ticks are the plan
-// the post carries out; on a posted note "Save knock-off" carries them out at
-// once. It posts nothing: the note's own journal already moved the party's
-// control. The server half is acc/credit-note-allocations.ts.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState } from 'react';
 import { Button } from '@2990s/design-system';
 import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
@@ -20,10 +7,8 @@ import {
 } from '../../vendor/scm/lib/credit-note-queries';
 import { fmtDateOrDash, fmtSen } from '../../vendor/shared/format';
 
-/** The ticks: what the note takes from each invoice, by invoice id. */
 export type KnockOffPick = Record<string, KnockOffTarget | undefined>;
 
-/** The ticks a table already holds — a posted note's knock-off, a draft's plan. */
 export const pickFromRows = (rows: KnockOffRow[] | undefined): KnockOffPick => {
   const out: KnockOffPick = {};
   for (const r of rows ?? []) if (r.noteSen > 0) out[r.id] = { kind: r.kind, id: r.id, amountSen: r.noteSen };
@@ -37,7 +22,6 @@ const samePick = (a: KnockOffPick, b: KnockOffPick): boolean => {
   return x.length === pickTargets(b).length && x.every((t) => b[t.id]?.amountSen === t.amountSen);
 };
 
-/** What the table says, by whose invoices it holds. */
 const WORDS = {
   supplier: {
     holder: 'supplier', table: "Knock off the supplier's invoices", loading: "Loading the supplier's invoices…",
@@ -59,13 +43,9 @@ const td: React.CSSProperties = { padding: '6px 8px', borderTop: '1px solid var(
 const num: React.CSSProperties = { textAlign: 'right', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
 const errText = (e: unknown): string => (e instanceof Error && e.message ? e.message : 'That was not accepted.');
 
-/** The AP Payment's Apply-to-invoice table, for a credit note. A customer's
-    invoice says what it is For — its order and its total. */
 export function KnockOffTable({ rows, creditSen, pick, onChange, disabled = false, who }: {
   rows: KnockOffRow[]; creditSen: number; pick: KnockOffPick; onChange: (next: KnockOffPick) => void; disabled?: boolean; who: KnockOffWho;
 }) {
-  /* A typed figure the row cannot take is pulled back to what it can; the
-     field is drawn again so it shows the figure kept, not the one typed. */
   const [redraw, setRedraw] = useState(0);
   const customer = who === 'customer';
   const taken = pickSen(pick);
@@ -126,7 +106,6 @@ export function KnockOffTable({ rows, creditSen, pick, onChange, disabled = fals
   );
 }
 
-/** "Knocking off RM X · credit left RM Y of RM Z" — red when the ticks outrun the note. */
 export function KnockOffSum({ takenSen, totalSen, who }: { takenSen: number; totalSen: number; who: KnockOffWho }) {
   const over = takenSen > totalSen;
   return (

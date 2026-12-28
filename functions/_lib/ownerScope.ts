@@ -19,8 +19,6 @@ export async function ownerFor(env: Env, session: Session, url: URL): Promise<Ow
   return fail('FORBIDDEN', 'The owner portal is for owners, or finance and management viewing as one.', 403);
 }
 
-/** Provisional figures are never shown to owners. */
 export const VISIBLE = `('finalised','sent','paid')`;
 
-/** Who may add, release, hold or settle an owner adjustment: manage access in Finance and the right to edit it. */
 export const mayChangeAdjustments = (s: { manage?: boolean; levels?: Record<string, Level> }): boolean => !!s.manage && can(s, 'finance', 'edit');

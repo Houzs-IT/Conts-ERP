@@ -1,7 +1,3 @@
-// Month-end tab (GL redesign item 4): the run log renders every outcome —
-// the quiet 'no change' rows included, which is the whole point of the log —
-// and Run now sends the chosen month.
-
 import { describe, expect, test, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 

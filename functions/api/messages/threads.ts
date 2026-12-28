@@ -6,12 +6,6 @@ import { THREAD_FROM, THREAD_COLUMNS, threadOut } from '../../_lib/messageThread
 const PAGE = 40;
 const CHANNELS = ['airbnb', 'booking_com', 'agoda', 'direct'];
 
-/** GET /api/messages/threads — conversations across every channel, newest first, a page at a time.
- *    ?cursor=<from the last page>    the next page (40 each)
- *    &q=<text>                       guest name, unit, subject or any message in it
- *    &channel=airbnb|booking_com|agoda|direct   &unitId=<unit>   &unread=1   &kind=inquiry|stay
- *  Each conversation carries its last message only; GET /api/messages/threads/:id has the messages.
- *  `unread` and `units` are over every conversation, whatever the filters, so the tabs and the unit list stay put. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

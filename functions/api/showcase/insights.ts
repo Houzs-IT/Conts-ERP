@@ -4,8 +4,6 @@ import { showcaseUnits, insights, fiveStarReviews } from '../../_lib/showcase';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** GET /api/showcase/insights?from=YYYY-MM-DD&to=YYYY-MM-DD&unitId= — the Reviews, Occupancy and Lead Time pages
- *  of the Owner Showcase for the portfolio or one property, over [from, to]. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -1,7 +1,3 @@
-// Unit tests for the GR scan matcher — the safety-critical core that decides
-// which open PO line(s) a scanned delivery order clears. The invariant under
-// test: a scanned line becomes a `pick` ONLY when it resolves to EXACTLY ONE
-// open PO line; zero or many leave it UNMATCHED, and nothing is ever guessed.
 import { describe, expect, test } from 'vitest';
 import {
   matchGrnScanToPoLines,
@@ -50,7 +46,7 @@ describe('matchGrnScanToPoLines', () => {
     );
     expect(res.picks).toEqual([{ poItemId: 'pi-1', qty: 3 }]);
     expect(res.unmatched).toHaveLength(0);
-    expect(res.poNumberMatched).toBe(false); // PO-010070 != HC-PO-2609-166
+    expect(res.poNumberMatched).toBe(false);
     expect(res.matchedPoNumbers).toEqual(['HC-PO-2609-166']);
   });
 
@@ -95,8 +91,6 @@ describe('matchGrnScanToPoLines', () => {
       ],
       [],
     );
-    // Two POs carry the same item code, but the scanned PO No pins it to one —
-    // so it is UNAMBIGUOUS, not a many-match.
     expect(res.poNumberMatched).toBe(true);
     expect(res.matchedPoNumberValue).toBe('HC-PO-2609-166');
     expect(res.picks).toEqual([{ poItemId: 'pi-A', qty: 1 }]);
@@ -127,8 +121,6 @@ describe('matchGrnScanToPoLines', () => {
 
   test('a fully-received PO line (zero remaining) is not picked', () => {
     const res = matchGrnScanToPoLines(null, [scan({ itemCode: '9050-2B(RHF)', qty: 1 })], [line({ remaining: 0 })], []);
-    // remaining 0 is excluded by the loader in production; the matcher guards it too.
-    // With no in-scope line, this is a no_open_po_line miss.
     expect(res.picks).toEqual([]);
     expect(res.unmatched[0].line.itemCode).toBe('9050-2B(RHF)');
   });
@@ -160,7 +152,6 @@ describe('matchGrnScanToPoLines', () => {
       [line({ poItemId: 'pi-A', itemCode: 'CODE-A' }), line({ poItemId: 'pi-B', itemCode: 'CODE-B' })],
       bindings,
     );
-    // Both item codes resolve, so the scanned line hits TWO open lines -> ambiguous.
     expect(res.picks).toEqual([]);
     expect(res.unmatched[0].reason).toBe('ambiguous');
   });

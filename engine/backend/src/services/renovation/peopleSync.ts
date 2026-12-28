@@ -49,15 +49,12 @@ export function planPeopleSync(staff: readonly StaffRow[], people: readonly Sync
   return ops;
 }
 
-/** "Name · Position · Department", skipping what is not set. */
 export function personLabelOf(p: { name: string; position?: string | null; department?: string | null }): string {
   return [p.name, p.position, p.department].map(tidy).filter(Boolean).join(" · ");
 }
 
-/** Whether the staff view of migration 0113 is there to read. */
 let staffViewKnown = false;
 export async function staffViewReady(db: Db): Promise<boolean> {
-  /* A view never disappears once its migration is in, so a true answer is kept for the isolate's life. */
   if (staffViewKnown) return true;
   const r = await db.prepare(`SELECT to_regclass('public.conts_staff') IS NOT NULL AS ready`).first<{ ready: boolean }>();
   staffViewKnown = !!r?.ready;
@@ -72,7 +69,6 @@ export async function projectPicViewReady(db: Db): Promise<boolean> {
   return projectPicViewKnown;
 }
 
-/** Brings the company's people in line with the user accounts. False (and no writes) before migration 0113. */
 export async function syncPeopleFromUsers(db: Db, companyId: number): Promise<boolean> {
   if (!(await staffViewReady(db))) return false;
   const [staffRes, peopleRes] = await Promise.all([
@@ -83,7 +79,6 @@ export async function syncPeopleFromUsers(db: Db, companyId: number): Promise<bo
   const people = peopleRes.results ?? [];
   for (const op of planPeopleSync(staff, people)) {
     if (op.kind === "insert") {
-      // Two pickers opening at once may both insert; the unique index keeps one.
       await db.prepare(
         `INSERT INTO project_people (company_id, name, active, pos_user_id) VALUES (?, ?, ?, ?)
          ON CONFLICT (company_id, pos_user_id) WHERE pos_user_id IS NOT NULL DO NOTHING`,

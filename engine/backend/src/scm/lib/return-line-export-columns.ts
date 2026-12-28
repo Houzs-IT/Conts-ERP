@@ -1,49 +1,9 @@
-/* The Purchase Return and Delivery Return LINE columns — what one line of a
-   return shows on the list grid and writes to the export (owner 2026-09-15:
-   every transaction list exports AutoCount's listing format, one row per line,
-   the grid's visible columns in on-screen order).
-
-   WHERE THE COLUMNS COME FROM. AutoCount Accounting 2.2's own "Print Delivery
-   Return Detail Listing" and "Print Purchase Return Detail Listing" grids, read
-   from the program's embedded form resources on 2026-09-15
-   (AutoCount.Sales.dll FormDeliveryReturnPrintDetailListing,
-   AutoCount.Purchase.dll FormPurchaseReturnPrintDetailListing: each column's
-   Caption and VisibleIndex). The live book (AED_HOUZS, Layout table) holds NO
-   saved layout for either form, so every AutoCount user sees exactly these
-   defaults. `autoCount: true` columns are those defaults, in AutoCount's order,
-   under AutoCount's captions — duplicates included: AutoCount itself captions
-   the document total and the line total both "Total", and the document tax and
-   the line tax both "Tax". The grid shows them by default.
-
-   `autoCount: false` columns are ERP facts AutoCount's default grid does not
-   show. Each takes an AutoCount caption where the book has one for the concept
-   (a hidden column of the same form: Detail Description 2, Ref, Note, Reason,
-   Supplier C/N No., Our PO No., Item Group); otherwise the label the Goods
-   Received / Delivery Order exports already use. They are hidden by default.
-
-   VALUES a return in the ERP does not hold print BLANK, never an invented
-   constant: Inclusive?, Proj No, Dept No, Batch No., Tax Code, Serial No. List
-   (and the Purchase Return's Agent and Discount). In the live book those are
-   blank on every return line too, except Inclusive? — see
-   docs/line-export-columns.md §4 / §7. A return carries no tax in the ERP, so
-   Tax prints 0 and Total (Ex) / Total (Inc) equal the line total.
-
-   MIRRORED, byte for byte, at frontend/src/vendor/scm/lib/return-line-export-columns.ts
-   (the server shapes the lines, the grid writes the sheet). Refereed by
-   frontend/src/vendor/scm/lib/return-line-export-columns.canonical.test.ts and
-   backend/scripts/check-shared-mirrors.mjs. No imports, so the copies stay
-   identical. */
-
 export type ReturnExportFormat = 'text' | 'number' | 'money' | 'rate' | 'date';
 
 export type ReturnLineColumn = {
-  /** The grid column key — unique within a list. */
   key: string;
-  /** The header written to the file and shown on the grid. */
   label: string;
-  /** One of AutoCount's default Detail Listing columns (shown by default). */
   autoCount: boolean;
-  /** 'document' repeats on every line of the document; 'line' is per line. */
   level: 'document' | 'line';
   format: ReturnExportFormat;
 };
@@ -136,15 +96,10 @@ export const PR_LINE_COLUMNS: readonly ReturnLineColumn[] = [
   { key: 'line_id', label: 'Line ID', autoCount: false, level: 'line', format: 'text' },
 ];
 
-/** One Delivery Return line as the list endpoint and the export send it. Money
- *  stays in SEN on the wire; the grid converts at the cell (`senToRinggit`). */
 export type DrListLine = {
   id: string;
-  /** Item Code, Description, Item Group and UOM are the account book's for a
-   *  HOUZS line (bookLineItem), the ERP's own where the book has no such item. */
   item_code: string | null;
   description: string | null;
-  /** Composed from the variants, else the stored text. */
   description2: string | null;
   notes: string | null;
   item_group: string | null;
@@ -154,22 +109,15 @@ export type DrListLine = {
   unit_price_sen: number | null;
   discount_sen: number | null;
   line_total_sen: number | null;
-  /** AutoCount's short location code (`KL`) of the warehouse the line went back
-   *  into: its SO line's warehouse, else the delivery order's, else the return's. */
   location: string | null;
-  /** The Sales Order the delivered line was sold on (DO line -> SO line). */
   so_doc_no: string | null;
 };
 
-/** One Purchase Return line as the list endpoint and the export send it. */
 export type PrListLine = {
   id: string;
-  /** As on DrListLine: the book's item facts for a HOUZS line. `description` is
-   *  the book's, else material_name, else description; `material_name` is raw. */
   item_code: string | null;
   material_name: string | null;
   description: string | null;
-  /** Composed from the variants, else the stored text. */
   description2: string | null;
   notes: string | null;
   reason: string | null;
@@ -178,11 +126,8 @@ export type PrListLine = {
   qty_returned: number;
   unit_price_sen: number | null;
   line_refund_sen: number | null;
-  /** AutoCount's short location code of the receipt the goods came in on. */
   location: string | null;
-  /** The Goods Received Note the line returns from (grn_item_id), else the return's. */
   grn_no: string | null;
-  /** The Purchase Order behind that receipt line, else the return's. */
   po_no: string | null;
 };
 
@@ -216,10 +161,6 @@ export type PrLineSource = {
   line_refund_sen?: number | string | null;
 };
 
-/** What the server works out for a line before shaping it: the item as the
- *  account book lists it (Item Code, Description, Item Group, UOM — the shared
- *  bookLineItem) and Item Description 2 composed from the line's variants
- *  (owner 2026-09-15). */
 export type ReturnLineBookFacts = {
   itemCode: string | null;
   description: string | null;
@@ -273,21 +214,16 @@ export function toPrListLine(
   };
 }
 
-/** Stored sen -> ringgit, as a NUMBER a spreadsheet can add up. `places` only
- *  trims float noise: a unit price is a rate and keeps 4, an amount keeps 2. */
 export function senToRinggit(sen: number | string | null | undefined, places: 2 | 4): number | null {
   const n = num(sen);
   if (n === null) return null;
   return Number((n / 100).toFixed(places));
 }
 
-/** AutoCount's Curr. Rate: 1 for the local currency (MYR), where the rate is 1
- *  by definition; blank for any other, because a return stores no rate. */
 export function returnCurrencyRate(currency: string | null | undefined): number | null {
   return (currency ?? '').trim().toUpperCase() === 'MYR' ? 1 : null;
 }
 
-/** AutoCount's Cancelled column, in words. */
 export function returnCancelledWord(status: string | null | undefined): string {
   return (status ?? '').trim().toUpperCase() === 'CANCELLED' ? 'Yes' : 'No';
 }

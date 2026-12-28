@@ -1,13 +1,3 @@
-/* The document-independent half of a list's line export in the browser: check
-   the server's answer and write the sheet. Each document keeps its own module
-   (grn-list-export.ts, pi-list-export.ts, si-list-export.ts) for the request it
-   sends and the column contract it expects; the Purchase Order module
-   (po-list-export.ts) predates this file and is left as it is.
-
-   A read the server had to stop is REFUSED here, never written: a short file
-   that looks complete is exactly the defect these exports replace
-   (docs/bugs/0916). */
-
 import { ExportTruncatedError } from './po-list-export';
 
 export type LineExportCell = string | number | null;
@@ -19,9 +9,6 @@ export type LineExportBody = {
   truncated: boolean;
 };
 
-/** Refuse a stopped read, and a server whose columns are not this page's
- *  contract (an older or newer deployment) — the header row IS what an import
- *  reads back. */
 export function checkLineExportBody<B extends LineExportBody>(body: B, columns: readonly string[], what: string): B {
   if (body.truncated) throw new ExportTruncatedError(what);
   if (body.columns.join('|') !== columns.join('|')) {
@@ -53,9 +40,6 @@ export async function writeLineExportXlsx(
   XLSX.writeFileXLSX(wb, fileName);
 }
 
-/** Ask a per-id endpoint for many ids, `size` at a time and `concurrency`
- *  requests at once, merging each answer's map. The list enrichment endpoints
- *  cap ids per request, and each request runs one company-wide MRP. */
 export async function fetchByIdChunks<V>(
   ids: string[],
   size: number,

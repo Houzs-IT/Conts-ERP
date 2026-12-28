@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { BETA, BETA_HEX, BETA_SKIN_CSS, TONES, betaTagTone } from "./renovationBetaTheme";
 
-/** The CSS variable a token points at: "var(--beta-ink)" gives "--beta-ink". */
 const nameOf = (v: string): string => /^var\((--beta-[\w-]+)\)$/.exec(v)?.[1] ?? "";
 
-/** How many times the stylesheet defines the variable (light and night, and the reduced-transparency fallback for two). */
 const definitions = (name: string): number => BETA_SKIN_CSS.split(`${name}:`).length - 1;
 
 describe("Beta colours", () => {

@@ -1,10 +1,3 @@
-/* The Collection tab (owner 2026-09-12, docs/bugs/0825): two views over the
-   orders of a period — deposit against order value per salesman with the
-   under-threshold count, and the balance collected on the delivered ones. A
-   salesman opens to the orders; "only below" narrows to the orders under the
-   line; Export writes the open view. The server half is
-   backend/tests/collectionReport.test.ts. */
-
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import type { CollectionReport } from '../../vendor/scm/lib/collection-report-queries';
@@ -80,14 +73,14 @@ describe('the Collection tab', () => {
     expect(screen.getByText('Balance due')).toBeTruthy();
     const rows = screen.getAllByRole('row');
     const scarlett = rows.find((r) => within(r).queryByText(/Scarlett Chong Kar Yin/))!;
-    expect(within(scarlett).getAllByText('1,500.00')).toHaveLength(2);   // deposit and balance due, both 1,500
-    expect(within(scarlett).getByText('1,000.00')).toBeTruthy();   // balance paid
+    expect(within(scarlett).getAllByText('1,500.00')).toHaveLength(2);
+    expect(within(scarlett).getByText('1,000.00')).toBeTruthy();
     expect(within(scarlett).getByText('66.7%')).toBeTruthy();
-    expect(within(scarlett).getByText('500.00')).toBeTruthy();     // outstanding
+    expect(within(scarlett).getByText('500.00')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Show the orders of Scarlett Chong Kar Yin'));
     expect(screen.getByText('SO-2')).toBeTruthy();
-    expect(screen.getByText('2990-SI-2607-004')).toBeTruthy();    // the final invoice it is measured against
-    expect(screen.queryByText('SO-1')).toBeNull();                 // not delivered
+    expect(screen.getByText('2990-SI-2607-004')).toBeTruthy();
+    expect(screen.queryByText('SO-1')).toBeNull();
   });
 
   test('the threshold travels to the server and the export writes the open view', () => {

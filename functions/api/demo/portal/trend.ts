@@ -3,7 +3,6 @@ import { requireSession } from '../../../_lib/auth';
 import { demoAllowed } from '../../../_lib/demo';
 import { sampleOwnerFor, monthlyNet } from '../../../_lib/demoPortal';
 
-/** GET /api/demo/portal/trend?ownerId=demo-...&months=8 — the sample owner's Net Payout to Owner by month, as /api/owner/trend. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

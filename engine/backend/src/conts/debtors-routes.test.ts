@@ -1,9 +1,3 @@
-/* Debtors — finance's list of customers, by control (Conts, finance phase 1.5; spec 2.1). Pinned:
-     · the list comes grouped by control (each control's code and name ride along);
-     · a new debtor with no code takes the next one under its control; a control must be a customer control (SDC);
-     · a rename keeps the code; a debtor still owing on its control is not moved (409 debtor_has_balance);
-     · the Other Debtors control is not a customer control here; a typed code must sit under its control;
-     · writing needs the post key. */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';

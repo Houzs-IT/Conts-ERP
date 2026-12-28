@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-// Notion renovation records -> idempotent SQL for the Conts ERP engine tables (public.projects and the
-// simplified-project records of migrations 0083-0086). Reads the Notion "Markdown & CSV" exports, writes
-// SQL chunks plus a dry-run report into a folder OUTSIDE the repository. It never connects to a database:
-// apply the chunks in name order (psql, or the Supabase SQL tool), staging first.
-//
-//   node scripts/notion-import/run.mjs --export <dir with project.zip, reno_tasks.zip, id_tasks.zip> \
-//        [--out <dir>] [--company 1] [--export-date YYYY-MM-DD]
-//
-// key_records.zip (the "Unit Key Record" list) is optional and adds the dated key passes. The design PDFs in the
-// zips are uploaded afterwards by upload-files.mjs.
-//
-// --out defaults to <export>/sql. The export date (default: the export folder's name when it is a date)
-// stamps the unit-key moves ("holder at export") and the activity notes.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,7 +20,6 @@ function args(argv) {
   return out;
 }
 
-/** The "_all" CSV of a Notion export zip (the full database, not the current view), plus the sizes of its other files. */
 export function readExportZip(zipPath) {
   const entries = listZip(zipPath);
   const csvs = entries.filter((e) => /\.csv$/i.test(e.name));
@@ -73,7 +59,6 @@ function main() {
   const chunks = buildSql(mapped, { companyId: a.company ?? 1 });
 
   fs.mkdirSync(outDir, { recursive: true });
-  // chunks of an earlier run (their count can change); nothing else in the folder is touched
   for (const f of fs.readdirSync(outDir)) if (/^\d\d[a-z]?_[a-z_]+\.sql$/.test(f)) fs.rmSync(path.join(outDir, f));
   for (const c of chunks) fs.writeFileSync(path.join(outDir, c.name), c.sql, "utf8");
   fs.writeFileSync(path.join(outDir, "report.json"), JSON.stringify(mapped.report, null, 2), "utf8");

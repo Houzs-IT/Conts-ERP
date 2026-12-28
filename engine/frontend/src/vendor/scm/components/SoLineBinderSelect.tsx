@@ -1,9 +1,3 @@
-// SoLineBinderSelect — the PO line's "Source Sales Order line" picker.
-//
-// It reads the outstanding-SO list only once it is opened, one page at a time, for this line's item code, with the
-// typed search sent to the server. Opening a PO used to load the whole list (5,121 lines on production) and re-run the
-// MRP plan just to fill this box, even when nobody edited a line.
-
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAnchoredPanel, anchoredPanelStyle } from "../../../lib/anchoredPanel";
@@ -31,9 +25,7 @@ export function SoLineBinderSelect({
   className,
 }: {
   itemCode: string;
-  /** The bound SO line id, or '' / null for none. */
   value: string | null;
-  /** The label of the line already bound when the editor opened (it may no longer be short, so not in the list). */
   linkedLabel: string | null;
   onChange: (soItemId: string | null) => void;
   disabled?: boolean;
@@ -67,7 +59,6 @@ export function SoLineBinderSelect({
     return out;
   }, [pagesQ.data]);
 
-  // A line picked in this session keeps its label when the list moves away from it (new search, closed menu).
   const [picked, setPicked] = useState<{ id: string; label: string } | null>(null);
   const noneLabel = code ? "— None (stock replenishment) —" : "— Pick an item code first —";
   const selectedLabel = !value

@@ -17,9 +17,6 @@ import { rm } from '../lib/format';
 import { StatusBadge } from '../components/StatusBadge';
 import { CloseButton } from '../components/CloseButton';
 
-/** Fabric library — ported from 2990's SCM, drawn in Conts. Upholstery fabric catalogue
- *  with a pricing tier + surcharge. Furniture-specific. */
-
 interface Fabric { id: string; fabricCode: string; label: string; tier: string; defaultSurchargeSen: number; sofaTier: string; bedframeTier: string; active: boolean; sortOrder: number }
 interface Payload { data: Fabric[]; generatedAt: string }
 

@@ -14,7 +14,6 @@ import {
 } from './hostplatformImport';
 import { placeholderOwnerId } from './placeholderOwner';
 
-/** The three helpers of db.ts, bound to an environment. Lets the test script run the same SQL on PGlite. */
 export interface Db {
   all<T = Record<string, unknown>>(sql: string, ...args: unknown[]): Promise<T[]>;
   run(sql: string, ...args: unknown[]): Promise<void>;
@@ -27,14 +26,12 @@ export interface ImportResult {
 }
 
 export const WORKBOOK_MONEY_MARK = 'amounts from owner workbook';
-/** Bookings the workbook created because HostPlatform did not have them: 'hp-res-ab-<HM code>', 'hp-res-bc-<Booking.com number>'. */
 const FROM_WORKBOOK = /^hp-res-(ab|bc)-/;
 const MONEY_TEXT = new Set<string>(['payment_method', 'rate_plan', 'guest_nationality']);
 const WORKBOOK_OWNED = new Set<string>(['guest_cleaning_fee', 'ota_tax']);
 const ours = (t: string) => `(${t}.id LIKE 'hp-%' OR ${t}.id LIKE 'wb-%')`;
 const isOurs = (id: string) => id.startsWith('hp-') || id.startsWith('wb-');
 
-/** INSERT ... SELECT FROM jsonb_to_recordset ... ON CONFLICT (id) <onConflict>. Counts inserted vs updated rows. */
 async function upsert(db: Db, table: string, defs: [string, string][], rows: Record<string, unknown>[], onConflict: string): Promise<Tally> {
   if (!rows.length) return { created: 0, updated: 0 };
   const ids = rows.map(r => String(r.id));
@@ -50,7 +47,6 @@ async function upsert(db: Db, table: string, defs: [string, string][], rows: Rec
   return { created, updated: out.length - created };
 }
 
-/** `col = EXCLUDED.col` for our own rows, fill-only-if-empty for rows that were already there. */
 const refresh = (table: string, cols: string[]) => cols.map(c =>
   `${c} = CASE WHEN ${ours(table)} THEN EXCLUDED.${c} ELSE COALESCE(NULLIF(${table}.${c}::text, ''), EXCLUDED.${c}::text)::${c === 'latitude' || c === 'longitude' ? 'double precision' : 'text'} END`).join(', ');
 
@@ -81,7 +77,6 @@ function finish(res: ImportResult, main: string): ImportResult {
   return res;
 }
 
-/** The placeholder owner units go under until the workbook names the real one. Reused by name if it exists. */
 async function placeholderOwner(db: Db, owners: Snapshot['owners'], now: string): Promise<string> {
   const hit = owners.find(o => o.name.toLowerCase() === PLACEHOLDER_OWNER.toLowerCase());
   if (hit) return hit.id;
@@ -90,17 +85,12 @@ async function placeholderOwner(db: Db, owners: Snapshot['owners'], now: string)
   return id;
 }
 
-/* ------------------------------------------------------------------ */
-/* Listing                                                             */
-/* ------------------------------------------------------------------ */
-
 export async function importListing(db: Db, plan: ListingPlan, now: string): Promise<ImportResult> {
   const res = empty();
   res.errors.push(...plan.errors);
   res.notes.push(...plan.notes);
   const snap = await snapshot(db);
 
-  // Buildings: an existing building with the same name (e.g. 'Regalia') is used, not duplicated.
   const propId = new Map<string, string>();
   const props = plan.properties.map(p => {
     const hit = snap.properties.find(x => x.id === p.id) ?? snap.properties.find(x => x.name.toLowerCase() === p.name.toLowerCase());
@@ -113,7 +103,6 @@ export async function importListing(db: Db, plan: ListingPlan, now: string): Pro
     props, `DO UPDATE SET ${refresh('properties', ['address_line', 'city', 'state', 'postcode', 'country_code', 'latitude', 'longitude'])}, updated_at = EXCLUDED.updated_at`));
   for (const p of props) if (!snap.properties.some(x => x.id === p.id)) snap.properties.push({ id: p.id, name: p.name });
 
-  // Owners: the listing names 3; everyone else goes under the placeholder until the workbook says who.
   const ownerId = new Map<string, string>();
   const newOwners: Record<string, unknown>[] = [];
   for (const name of plan.owners) {
@@ -125,9 +114,7 @@ export async function importListing(db: Db, plan: ListingPlan, now: string): Pro
   }
   add(res, 'owners', await upsert(db, 'owners', [['id', 'text'], ['display_name', 'text'], ['email', 'text'], ['created_at', 'text'], ['updated_at', 'text']], newOwners, 'DO NOTHING'));
 
-  // Units: the HostPlatform key decides the id, unless the building already has a unit with that number
-  // (the Channex pilot unit): then that unit is updated instead and keeps its own id.
-  const target = new Map<string, string>(); // unitKey -> id
+  const target = new Map<string, string>();
   const unitRows = plan.units.map(u => {
     const pid = propId.get(u.building.toLowerCase())!;
     const hit = snap.units.find(x => x.id === u.id)
@@ -151,7 +138,6 @@ export async function importListing(db: Db, plan: ListingPlan, now: string): Pro
       base_rate = CASE WHEN ${ours('units')} THEN EXCLUDED.base_rate ELSE units.base_rate END,
       updated_at = EXCLUDED.updated_at`));
 
-  // Sub-units ('11-03 (B)' under '11-03 (A)'): resolved after every unit of the file exists.
   const parents: Record<string, unknown>[] = [];
   for (const u of plan.units) {
     if (!u.parentName) continue;
@@ -166,7 +152,6 @@ export async function importListing(db: Db, plan: ListingPlan, now: string): Pro
     await db.run(`UPDATE units u SET parent_unit_id = x.parent_unit_id FROM jsonb_to_recordset(?::text::jsonb) AS x(id text, parent_unit_id text) WHERE u.id = x.id`, JSON.stringify(parents));
   }
 
-  // Monthly running costs, only on units this import owns (the pilot unit's own costs stay as they are).
   const written = new Set(target.values());
   const exp = plan.unitExpenses.filter(e => written.has(e.unitId))
     .map(e => ({ id: e.id, unit_id: e.unitId, category: e.category, amount: e.amount, note: e.note, sort_order: e.sortOrder }));
@@ -176,11 +161,6 @@ export async function importListing(db: Db, plan: ListingPlan, now: string): Pro
   return finish(res, 'units');
 }
 
-/* ------------------------------------------------------------------ */
-/* Reservations                                                        */
-/* ------------------------------------------------------------------ */
-
-/** What an API pull changed, for the caller to replan cleaning (cleaning.ts needs the environment, this file does not). */
 export interface ReservationEffects { live: string[]; cancelled: string[]; checkoutMoved: string[] }
 
 /** source 'api' (the HostPlatform API pull) only moves an existing booking's unit, dates, guest count and references,
@@ -194,13 +174,8 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
   res.errors.push(...plan.errors);
   const snap = await snapshot(db);
   const unitOf = new Map(snap.units.map(u => [unitKey(u.propertyName, u.unitNumber), u.id]));
-  // The owner's workbook wrote some codes without the dash or space HostPlatform uses (A3105 for A31-05, B17-05 (A) for
-  // B17-05(A)), and every booking of those units was left out (owner report, 2 Nov 2026). Same building, same letters
-  // and digits, and only one such unit: it is that unit.
   const looseKey = (building: string, code: string) => unitKey(building, code.replace(/[^a-z0-9]/gi, ''));
   const loose = new Map<string, string | null>();
-  // A building renamed here (Agile to AGILE BUKIT BINTANG) keeps the id the listing import gave it, hp-prop-<slug of
-  // HostPlatform's name>; matching on the name alone refused every new booking there (C13-13A, 2 Nov 2026).
   const pidOf = (building: string) => `id:hp-prop-${slug(building)}`;
   for (const u of snap.units) {
     for (const k of [looseKey(u.propertyName, u.unitNumber), looseKey(`id:${u.propertyId}`, u.unitNumber)]) {
@@ -217,7 +192,6 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
     WHERE id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) OR external_ref IN (SELECT jsonb_array_elements_text(?::text::jsonb))`,
     JSON.stringify(ids), JSON.stringify(refs)) : [];
   const byId = new Set(existing.map(e => e.id));
-  // A booking the workbook step created first (run out of order) is taken over, by reference or by unit and dates.
   const keyed = plan.reservations.map(r => ({ unit_id: unitIdFor(r.building, r.unitNumber) ?? '', check_in: r.checkIn, check_out: r.checkOut }));
   const workbookStays = plan.reservations.length ? await db.all<{ id: string; unit_id: string; check_in: string; check_out: string; channel: string }>(`
     SELECT r.id, r.unit_id, r.check_in, r.check_out, r.channel FROM reservations r
@@ -225,7 +199,6 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
       ON x.unit_id = r.unit_id AND x.check_in = r.check_in AND x.check_out = r.check_out
     WHERE r.id ~ '^hp-res-(ab|bc)-'`, JSON.stringify(keyed)) : [];
   const taken = new Set<string>();
-  // API only: bookings Property OS made itself (not 'hp-res-') that a new HostPlatform booking would sit on top of.
   const fresh = api ? plan.reservations.filter(r => !byId.has(r.id) && r.state !== 'cancelled' && r.channel !== 'maintenance_block') : [];
   const clashes = fresh.length ? await db.all<{ incoming: string; id: string }>(`
     SELECT x.id AS incoming, r.id FROM jsonb_to_recordset(?::text::jsonb) AS x(id text, unit_id text, check_in text, check_out text)
@@ -252,7 +225,6 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
       else if (fromChannex) { res.skippedRows.push({ row: r.row, reason: `${r.code} is already in Property OS from Channex; left as it is.` }); continue; }
     }
     const prev = prevOf.get(id);
-    // An API row only brings its guest when the booking is new: an existing booking keeps its guest record.
     if (r.guestId && !(api && prev)) usedGuests.add(r.guestId);
     if (api) {
       if (r.state === 'cancelled') { if (prev && prev.state !== 'cancelled') effects.cancelled.push(id); }
@@ -277,10 +249,7 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
     [['id', 'text'], ['full_name', 'text'], ['email', 'text'], ['phone', 'text'], ['country_code', 'text'], ['created_at', 'text']],
     guests, 'DO UPDATE SET full_name = EXCLUDED.full_name, email = COALESCE(EXCLUDED.email, guests.email), phone = COALESCE(EXCLUDED.phone, guests.phone), country_code = COALESCE(EXCLUDED.country_code, guests.country_code)'));
 
-  // Once the owner workbook has set a booking's money, a later HostPlatform run leaves the money alone.
   const wb = `reservations.notes LIKE '%${WORKBOOK_MONEY_MARK}%'`;
-  // API: a cancellation cancels, a booking HostPlatform has live again is reinstated, any other state is staff's.
-  // Rows where nothing changed are not rewritten (and not counted as updated), so a repeat pull reads 0 updated.
   const apiState = `CASE WHEN EXCLUDED.state = 'cancelled' THEN 'cancelled' WHEN reservations.state = 'cancelled' THEN 'confirmed' ELSE reservations.state END`;
   const apiCols = ['unit_id', 'external_ref', 'check_in', 'check_out', 'guests_count'];
   const apiOnConflict = `DO UPDATE SET ${apiCols.map(c => `${c} = EXCLUDED.${c}`).join(', ')}, guest_id = COALESCE(reservations.guest_id, EXCLUDED.guest_id),
@@ -292,7 +261,6 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
      ...RESERVATION_MONEY_COLUMNS.map(c => [c, MONEY_TEXT.has(c) ? 'text' : 'int'] as [string, string])],
     keep, api ? apiOnConflict : `DO UPDATE SET unit_id = EXCLUDED.unit_id, guest_id = EXCLUDED.guest_id, channel = EXCLUDED.channel, external_ref = EXCLUDED.external_ref,
       ${RESERVATION_MONEY_COLUMNS.map(c => WORKBOOK_OWNED.has(c)
-        // The Airbnb earnings report is the better source for these two; once it has set a booking's money, HostPlatform does not overwrite them.
         ? `${c} = CASE WHEN ${wb} THEN reservations.${c} ELSE EXCLUDED.${c} END`
         : `${c} = EXCLUDED.${c}`).join(', ')},
       state = EXCLUDED.state, check_in = EXCLUDED.check_in, check_out = EXCLUDED.check_out, guests_count = EXCLUDED.guests_count,
@@ -303,7 +271,6 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
       notes = CASE WHEN ${wb} THEN reservations.notes ELSE EXCLUDED.notes END,
       updated_at = EXCLUDED.updated_at`));
 
-  // A guest someone merged into another (Guests > Merge) stays merged: the bookings that name the old id follow the merge.
   if (keep.length && await hasColumn(db, 'guests', 'merged_into')) {
     await db.run(`UPDATE reservations r SET guest_id = g.merged_into FROM guests g
       WHERE r.guest_id = g.id AND g.merged_into IS NOT NULL AND r.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, JSON.stringify(keep.map(k => String(k.id))));
@@ -319,10 +286,6 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
   return res;
 }
 
-/** Live HostPlatform reservations Property OS still has on these units, in from..to, that HostPlatform no longer sent
- *  (deleted there, or moved to a unit outside this pull). Read-only: listed for staff, never deleted or cancelled here,
- *  since a pull that misses rows must not take bookings away. Blocks are not checked (the API does not send them), nor
- *  the workbook's own 'hp-res-ab-' / 'hp-res-bc-' rows (they carry the booking site's code, not HostPlatform's). */
 export async function notOnSource(db: Db, unitIds: string[], from: string, to: string, sentIds: string[]): Promise<RowError[]> {
   if (!unitIds.length) return [];
   const rows = await db.all<{ id: string; unit_number: string; check_in: string; check_out: string; channel: string; state: string }>(`
@@ -336,10 +299,6 @@ export async function notOnSource(db: Db, unitIds: string[], from: string, to: s
     reason: `${r.unit_number}, ${r.check_in} to ${r.check_out} (${Object.entries(CHANNEL_LABEL).find(([k]) => k === r.channel)?.[1] ?? r.channel}) is live here but HostPlatform no longer has it. Check it and cancel it here if it is gone.` }));
 }
 
-/* ------------------------------------------------------------------ */
-/* Workbook: units, owners, contracts                                */
-/* ------------------------------------------------------------------ */
-
 export async function importWorkbookUnits(db: Db, units: WorkbookUnitIn[], now: string, today = new Date(Date.parse(now) + 8 * 3600e3).toISOString().slice(0, 10)): Promise<ImportResult> {
   const res = empty();
   const snap = await snapshot(db);
@@ -349,16 +308,12 @@ export async function importWorkbookUnits(db: Db, units: WorkbookUnitIn[], now: 
   const matchedIds = new Set<string>(), contractIds = new Set<string>();
   const accounts: Record<string, unknown>[] = [], debts: Record<string, unknown>[] = [], poolMonths: Record<string, unknown>[] = [];
   const accountIds = new Set<string>(), poolIds = new Set<string>();
-  // Each unit's bank account from the sheet, to pick the owner's main account and give an odd unit its own (0180).
   const picks: BankPick[] = [];
   let matched = 0, workbookOnly = 0;
-  // A unit matched by its own code is taken first; the whole-unit row of a split unit ('TRION-B6106' next to
-  // 'TRION-B6106(A)' and '(B)') then does not borrow room (A), and becomes a unit of its own.
   const firstHits = new Map(units.map(w => [w.workbookId, matchWorkbookUnitHow(w.workbookId, snap.units)]));
   const claimed = new Set([...firstHits.values()].filter(h => h?.how === 'code').map(h => h!.unit.id));
 
   for (const w of units) {
-    // Owner: same IC number first, then same name, else a new owner.
     let ownerId: string | null = null;
     if (w.ownerName || w.ic) {
       const hit = (w.ic ? snap.owners.find(o => o.ic && o.ic === w.ic) : undefined)
@@ -405,10 +360,8 @@ export async function importWorkbookUnits(db: Db, units: WorkbookUnitIn[], now: 
       snap.units.push({ id: unitId, unitNumber: code || w.workbookId, propertyId: b.id, propertyName: b.name, ownerName: '' });
     }
 
-    // Only a unit that ends up with this owner counts toward, or can point at, one of this owner's accounts.
     if (ownerId && unitOwner === ownerId && w.bankAccount) picks.push({ ownerId, unitId, account: w.bankAccount, bankName: w.bankName, holder: w.bankHolder, label: building });
 
-    // Utility accounts and pool months belong to the unit; the first workbook row that lands on a unit wins.
     for (const a of w.utilityAccounts) {
       const id = `wb-uacct-${slug(unitId)}-${a.kind}`;
       if (accountIds.has(id)) continue;
@@ -421,14 +374,12 @@ export async function importWorkbookUnits(db: Db, units: WorkbookUnitIn[], now: 
       poolIds.add(id);
       poolMonths.push({ id, unit_id: unitId, month: m.month, pool_balance: m.poolBalance, paid_from_pool: m.paidFromPool, company_top_up: m.companyTopUp, created_at: now, updated_at: now });
     }
-    // Debt the owner carries over: recorded against the owner, held until someone decides when to deduct it.
     const debtOwner = ownerId ?? hit?.ownerId ?? null;
     if (w.debt && debtOwner && debtOwner !== placeholder) {
       debts.push({ id: `wb-debt-${slug(w.workbookId)}`, owner_id: debtOwner, unit_id: unitId, kind: 'opening_debt', amount: -w.debt,
         description: `Debt carried over from the owner workbook (${w.workbookId})`, occurred_on: today, reference: null, state: 'held', source: 'owner_workbook', created_at: now, updated_at: now });
     } else if (w.debt) res.skippedRows.push({ row: w.row, reason: `${w.workbookId}: DEBT AMOUNT not recorded because the unit has no named owner.` });
 
-    // Contract: created or refreshed by the import, unless the unit already has one made in Property OS.
     if (w.contract && (!contractId || contractId.startsWith('wb-'))) {
       const id = contractId ?? `wb-contract-${slug(w.workbookId)}`;
       if (contractIds.has(id)) continue;
@@ -447,8 +398,6 @@ export async function importWorkbookUnits(db: Db, units: WorkbookUnitIn[], now: 
   add(res, 'properties', await upsert(db, 'properties',
     [['id', 'text'], ['name', 'text'], ['address_line', 'text'], ['city', 'text'], ['state', 'text'], ['postcode', 'text'], ['country_code', 'text'], ['created_at', 'text'], ['updated_at', 'text']],
     newProps, 'DO NOTHING'));
-  // The owner's main account is the one most of their units use. An owner the import does not own keeps the stored
-  // main account, so units on any other number need an account of their own.
   const bankReady = (await hasColumn(db, 'units', 'bank_account_id')) && (await hasColumn(db, 'owner_bank_accounts', 'id'));
   const kept = picks.length ? await db.all<{ id: string; bank_account_number: string | null }>(
     "SELECT id, bank_account_number FROM owners WHERE id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND bank_account_number <> ''",
@@ -495,8 +444,6 @@ export async function importWorkbookUnits(db: Db, units: WorkbookUnitIn[], now: 
       agent_fee_pct = EXCLUDED.agent_fee_pct, minimum_guarantee = EXCLUDED.minimum_guarantee, minimum_guarantee_annual = EXCLUDED.minimum_guarantee_annual,
       guarantee_starts_on = EXCLUDED.guarantee_starts_on, guarantee_ends_on = EXCLUDED.guarantee_ends_on,
       agreement_file = EXCLUDED.agreement_file, misc_charges = EXCLUDED.misc_charges`));
-  // revenue_model and contract_code are not in the list above: the import never writes them, so any value there was
-  // saved on the Contract tab and a re-import keeps it. With none saved they are read from model / minimum guarantee / package (revenueModel.ts).
   if (links.length) {
     await db.run(`UPDATE units u SET contract_id = x.contract_id FROM jsonb_to_recordset(?::text::jsonb) AS x(id text, contract_id text) WHERE u.id = x.id AND u.contract_id IS NULL`, JSON.stringify(links));
     await db.run(`UPDATE owner_contracts c SET unit_id = x.id FROM jsonb_to_recordset(?::text::jsonb) AS x(id text, contract_id text) WHERE c.id = x.contract_id AND c.unit_id IS NULL`, JSON.stringify(links));
@@ -536,10 +483,6 @@ export async function importWorkbookUnits(db: Db, units: WorkbookUnitIn[], now: 
   return finish(res, 'units');
 }
 
-/* ------------------------------------------------------------------ */
-/* Workbook: Airbnb earnings                                           */
-/* ------------------------------------------------------------------ */
-
 export async function importAirbnbEarnings(db: Db, earnings: AirbnbEarningIn[], today: string, now: string): Promise<ImportResult> {
   const res = empty();
   const snap = await snapshot(db);
@@ -550,9 +493,6 @@ export async function importAirbnbEarnings(db: Db, earnings: AirbnbEarningIn[], 
 
   const match = workbookMatcher(snap.units);
   const resolved = earnings.map(e => ({ e, unit: match(e.workbookId)?.unit ?? null }));
-  // HostPlatform keeps Booking.com bookings under its own reference, so those are also recognised by unit
-  // and exact dates. Airbnb codes are the same on both sides and are matched by code only: the workbook has
-  // a few pairs of different Airbnb codes on the same unit and dates, and a date match would merge them.
   const stays = resolved.some(r => r.unit) ? await db.all<{ id: string; unit_id: string; channel: string; check_in: string; check_out: string }>(`
     SELECT r.id, r.unit_id, r.channel, r.check_in, r.check_out FROM reservations r
     JOIN jsonb_to_recordset(?::text::jsonb) AS x(unit_id text, check_in text, check_out text)
@@ -581,7 +521,6 @@ export async function importAirbnbEarnings(db: Db, earnings: AirbnbEarningIn[], 
       instalments(e, match.id);
       continue;
     }
-    // Not on HostPlatform (e.g. stays before May): recorded as a booking from the workbook.
     const freshId = `hp-res-${e.site === 'airbnb' ? 'ab' : 'bc'}-${e.code}${e.idSuffix}`;
     instalments(e, freshId);
     fresh.push({
@@ -620,18 +559,9 @@ async function hasColumn(db: Db, table: string, column: string): Promise<boolean
   return Number(r[0]?.n) > 0;
 }
 
-/* ------------------------------------------------------------------ */
-/* One-off: split the collapsed "Airbnb guest" records                 */
-/* ------------------------------------------------------------------ */
-
 // vocab-ok: SQL pattern matching guest names already stored by older imports
 const COLLAPSED_SQL = `'^(Airbnb|Booking\\.com|Agoda|Direct|OTA) guest$'`;
 
-/** Before 10 Oct 2026 a booking with no guest name was given the guest "Airbnb guest" (or "Booking.com guest" ...),
- *  and every such booking hashed to the same record: 23 stays under one guest. This gives each of those bookings its
- *  own guest, named like the import now names them ("Airbnb guest HM...") and with the id the import would give, so a
- *  later re-import finds the same record. The emptied placeholder is deleted once nothing points at it. Runs from
- *  the import page; a second run finds nothing to do. */
 export async function splitCollapsedGuests(db: Db, now: string): Promise<ImportResult> {
   const res = empty();
   const rows = await db.all<{ rid: string; external_ref: string | null; channel: string; gid: string; email: string | null; phone: string | null; country_code: string | null }>(`
@@ -662,9 +592,6 @@ export async function splitCollapsedGuests(db: Db, now: string): Promise<ImportR
   return finish(res, 'guests');
 }
 
-/** Each payout line of a booking becomes a booking_payments row (source owner_workbook), so the booking shows every
- *  monthly instalment of a long Airbnb stay and what is still to come. Lines the workbook no longer has are removed;
- *  rows people typed in (source manual) are never touched. Before migration 0091 there is no table: skipped with a note. */
 async function writeInstalments(db: Db, res: ImportResult, lines: Record<string, unknown>[], reservationIds: string[]) {
   if (!reservationIds.length) return;
   const has = await db.all<{ n: number }>(`SELECT COUNT(*)::int AS n FROM information_schema.tables WHERE table_name = 'booking_payments' AND table_schema = ANY(current_schemas(false))`);
@@ -681,18 +608,12 @@ async function writeInstalments(db: Db, res: ImportResult, lines: Record<string,
     AND id NOT IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, JSON.stringify(reservationIds), JSON.stringify(lines.map(l => String(l.id))));
 }
 
-/* ------------------------------------------------------------------ */
-/* Workbook: cleaning records and expenses                             */
-/* ------------------------------------------------------------------ */
-
 export async function importCleaning(db: Db, cleanings: CleaningIn[], today: string, now: string): Promise<ImportResult> {
   const res = empty();
   const snap = await snapshot(db);
   const tasks: Record<string, unknown>[] = [], costs: Record<string, unknown>[] = [];
   const match = workbookMatcher(snap.units);
 
-  // The person in 负责人 joins the cleaner roster (an entry with the same name is reused). The workbook does not
-  // say whether they are staff or a contractor: a name that reads like a company is 'outsourced', the rest 'internal'.
   const names = [...new Set(cleanings.map(c => c.cleaner).filter((x): x is string => !!x))];
   const roster = names.length ? await db.all<{ id: string; full_name: string }>('SELECT id, full_name FROM cleaners') : [];
   const cleanerId = new Map<string, string>(), newCleaners: Record<string, unknown>[] = [];
@@ -732,7 +653,6 @@ export async function importCleaning(db: Db, cleanings: CleaningIn[], today: str
       state = CASE WHEN tasks.state = 'resolved' THEN tasks.state ELSE EXCLUDED.state END,
       completed_at = COALESCE(tasks.completed_at, EXCLUDED.completed_at), updated_at = EXCLUDED.updated_at`));
   if (tasks.length) {
-    // Tie each clean to the stay that checked out that day, when there is one.
     await db.run(`UPDATE tasks t SET reservation_id = (
         SELECT r.id FROM reservations r WHERE r.unit_id = t.unit_id AND r.check_out = substr(t.due_at, 1, 10) AND r.state <> 'cancelled' ORDER BY r.id LIMIT 1)
       WHERE t.id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND t.reservation_id IS NULL`, JSON.stringify(tasks.map(t => t.id)));
@@ -786,10 +706,6 @@ async function upsertAdjustments(db: Db, rows: Record<string, unknown>[]) {
       occurred_on = CASE WHEN owner_adjustments.kind = 'opening_debt' THEN owner_adjustments.occurred_on ELSE EXCLUDED.occurred_on END,
       updated_at = EXCLUDED.updated_at`);
 }
-
-/* ------------------------------------------------------------------ */
-/* Workbook: owner payout history                                      */
-/* ------------------------------------------------------------------ */
 
 export const HISTORY_STATEMENT = 'wb-stmt-';
 
@@ -850,15 +766,12 @@ export async function importPayoutHistory(db: Db, months: PayoutMonthIn[], now: 
       line(unitId, 'gross', null, `${name}: Gross Income for ${g.month} (owner workbook)`, b.revenue);
       const deductions: [string, string, number][] = [['cleaning', 'Cleaning', b.cleaning], ['utilities', 'Utilities', b.utilities], ['other', 'Additional deductions', b.additional], ['other', 'Miscellaneous charges', b.misc]];
       for (const [cat, what, amt] of deductions) if (amt) { costs += amt; line(unitId, 'expense', cat, `${name}: ${what} (owner workbook)`, -amt); }
-      // What is left between the unit's profit and what the owner was paid: the company's (and agent's) share,
-      // or, on a guaranteed rent, what the company added to reach it.
       const rest = m.amount - (b.revenue - b.cleaning - b.utilities - b.additional - b.misc);
       if (rest < 0) { fee += -rest; line(unitId, 'management_fee', null, `${name}: company and agent share (owner workbook)`, rest); }
       if (rest > 0) { adjust += rest; line(unitId, 'adjustment', 'workbook_payout', `${name}: guaranteed rent top-up (owner workbook)`, rest); }
     }
     statements.push({ id, owner_id: g.ownerId, period_start: start, period_end: end, state: 'paid', gross_booking_value: gross, management_fee: fee, expenses_total: costs,
       adjustments_total: adjust, net_payout: net, currency: 'MYR', generated_at: now, created_at: now, source: 'owner_workbook' });
-    // The workbook says what was paid, not when: paid_at stays empty; created_at is the end of the month so the history sorts by month.
     if (net > 0) payouts.push({ id: id.replace(HISTORY_STATEMENT, 'wb-payout-'), statement_id: id, owner_id: g.ownerId, amount: net, currency: 'MYR', state: 'paid', method: 'bank_transfer',
       bank_last4: bank.get(g.ownerId) ?? null, created_at: `${end}T15:59:59.000Z`, source: 'owner_workbook' });
   }
@@ -869,7 +782,6 @@ export async function importPayoutHistory(db: Db, months: PayoutMonthIn[], now: 
     statements, `DO UPDATE SET gross_booking_value = EXCLUDED.gross_booking_value, management_fee = EXCLUDED.management_fee, expenses_total = EXCLUDED.expenses_total,
       adjustments_total = EXCLUDED.adjustments_total, net_payout = EXCLUDED.net_payout`));
   if (statements.length) {
-    // Lines from an earlier run that this run no longer writes (a unit moved owner, a breakdown changed).
     await db.run(`DELETE FROM statement_lines WHERE statement_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND id NOT IN (SELECT jsonb_array_elements_text(?::text::jsonb))`,
       JSON.stringify(statements.map(s => s.id)), JSON.stringify(lines.map(l => l.id)));
   }
@@ -881,7 +793,6 @@ export async function importPayoutHistory(db: Db, months: PayoutMonthIn[], now: 
     [['id', 'text'], ['statement_id', 'text'], ['owner_id', 'text'], ['amount', 'int'], ['currency', 'text'], ['state', 'text'], ['method', 'text'], ['bank_last4', 'text'], ['created_at', 'text'], ['source', 'text']],
     payouts, `DO UPDATE SET amount = EXCLUDED.amount, bank_last4 = COALESCE(EXCLUDED.bank_last4, payouts.bank_last4)`));
 
-  // Credits up to the last month of this history were inside those payouts.
   const last = [...groups.values()].reduce((m, g) => (g.month > m ? g.month : m), '');
   let settled = 0;
   if (last) {
@@ -899,14 +810,6 @@ export async function importPayoutHistory(db: Db, months: PayoutMonthIn[], now: 
   return finish(res, 'owner_statements');
 }
 
-/* ------------------------------------------------------------------ */
-/* One-off fix: building state and city                                */
-/* ------------------------------------------------------------------ */
-
-/** Rewrites the state and city of existing buildings to their canonical names ('W.P Kuala Lumpur' and 'WP' ->
- *  'Kuala Lumpur', 'KUALA LUMPUR' -> 'Kuala Lumpur'), and fills a blank one from the postcode or the address
- *  (the building's own, else one of its units'). Only a blank or a recognised variant is changed: a state the
- *  list does not know is left as typed. Running it again changes nothing. */
 export async function fixLocations(db: Db, now: string): Promise<ImportResult> {
   const res = empty();
   const rows = await db.all<{ id: string; name: string; state: string | null; city: string | null; postcode: string | null; address_line: string | null; unit_address: string | null }>(`
@@ -920,7 +823,6 @@ export async function fixLocations(db: Db, now: string): Promise<ImportResult> {
     const state = (r.state ?? '').trim(), city = (r.city ?? '').trim();
     const knownState = canonicalState(state), knownCity = canonicalCity(city);
     const loc = normaliseLocation({ state: knownState, city: knownCity, postcode: r.postcode, address: [r.address_line, r.unit_address].filter(Boolean).join(', ') });
-    // A state is only replaced when blank or a recognised spelling; a city only when blank or differing in case / short form.
     const nextState = !state || knownState ? loc.state ?? state : state;
     const nextCity = !city || knownCity ? loc.city ?? city : city;
     const nextPostcode = (r.postcode ?? '').trim() || loc.postcode;

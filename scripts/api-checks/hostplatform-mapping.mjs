@@ -1,5 +1,3 @@
-// The HostPlatform / owner-workbook mapping (functions/_lib/hostplatformImport.ts) on made-up rows. Pure: needs no server.
-// Run: node scripts/api-checks/hostplatform-mapping.mjs
 import * as M from '../../functions/_lib/hostplatformImport.ts';
 let fails = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fails++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ` :: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`}`); };
@@ -107,7 +105,6 @@ check('expenses: a negative line is not an expense', ex.skipped.length, 1);
 check('chunkByKey keeps a code together', M.chunkByKey(['a', 'b', 'b', 'c'], x => x, 2).map(c => c.join('')), ['a', 'bb', 'c']);
 check('pick keeps only listed columns', M.pick([{ a: 1, secret: 2, _row: 5 }], ['a']), [{ a: 1, _row: 5 }]);
 
-// HostPlatform API (version 2) rows, shaped like the live API's answers.
 const apiBase = { check_in_date: '2026-10-22', check_out_date: '2026-10-23', status: 'Confirmed', unit: 'C13-13A 2B1B', unit_id: 'i65p5u1', property: 'Agile The Conts', property_id: 'i65p5',
   guest_details: { number_of_pax: 4, first_name: 'A', last_name: 'Guest', contact_no: '', email: 'A@X.COM' },
   price_details: { currency: 'MYR', room: 217.22, cleaning_fee: 0, extra_guest_fee: 0, platform_fee: 40.44 },
@@ -129,10 +126,6 @@ check('api: Airbnb gross is payout plus fee (as stored by the CSV import)', [byC
 check('api: Booking.com gross is room plus fee plus SST; direct adds no fee', [byCode['5429066259'].gross, byCode['5429066259'].fee, byCode['5429066259'].money.sst_amount, byCode.PH6GK59W5.gross], [92456, 16760, 6256, 8000]);
 check('api: only Booking.com gets SST', [byCode['9L3VM5OSR'].money.sst_amount, byCode.PH6GK59W5.money.sst_amount], [null, null]);
 
-// Booking.com's SST and city tax, which the API leaves out (chew, 4 Dec 2026): 8% of room plus fee less the building's
-// cleaning fee (RM 80, Uno RM 100, DK IMPIAN RM 85), and DK IMPIAN's RM 10 city tax a stay on top. The amounts are real
-// stays; Booking.com paid 445.63 for the first, 184.38 for the second and 145.82 for the DK IMPIAN one (its fee with SST
-// rounds a sen the other way).
 const sstPlan = M.mapApiReservations([
   { ...apiBase, code: '5193937199', source: 'bookingcom', source_id: '6626508209', property: 'CONTINEW The Conts', unit: 'B16-05(B) 1B1B', check_in_date: '2026-11-12', check_out_date: '2026-11-15', price_details: { currency: 'MYR', room: 411.35, platform_fee: 97.14 } },
   { ...apiBase, code: '6338037999', source: 'bookingcom', source_id: '6604937815', property: 'CONTINEW The Conts', unit: 'B33-02 2B2B', check_in_date: '2026-11-03', check_out_date: '2026-11-04', price_details: { currency: 'MYR', room: 173.56, platform_fee: 41.71 } },

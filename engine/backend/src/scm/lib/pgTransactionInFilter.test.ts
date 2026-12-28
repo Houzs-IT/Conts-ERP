@@ -1,22 +1,3 @@
-/* An approved AMENDMENT must reach AutoCount — asserted through the SAME
- * transport the approve routes hand to enqueueEdit.
- *
- * WHY IT EXISTS. docs/bugs/0888. Both approve routes (so-amendments.ts
- * approveSoCommandHandler, po-amendments.ts approvePoAmendmentHandler) run
- * inside runScmPgCommand and pass ITS client — pgTransactionSupabase, a
- * PostgREST-shaped builder over one postgres.js transaction — to enqueueEdit.
- * #3545 (2026-09-10) moved readMfgProductBindings onto
- * `.filter('item_code', 'in', pgrestInList(batch))`, and that shim's filter()
- * knew six operators and not `in`: it THREW, enqueueEdit's catch handed a plain
- * Error to noteReadFailure, and noteReadFailure returned early for anything that
- * was not a named refusal. No row, no log line. Measured on production (run
- * 34819514473): 12/12 SO and 9/9 PO amendments approved before that deploy
- * queued their edit; 0/32 and 0/15 after it.
- *
- * Every existing enqueueEdit test uses fake-postgrest, whose filter() DOES
- * implement `in` — which is exactly why the suite stayed green. This file drives
- * the real shim over a minimal in-memory SQL executor instead.
- */
 import { describe, expect, test, beforeEach } from 'vitest';
 import { pgTransactionSupabase } from './pg-supabase-transaction';
 import { enqueueEdit } from './autocount-outbox';
@@ -24,9 +5,6 @@ import { resetWritebackFlagCache } from './autocount-writeback-flag';
 
 type Row = Record<string, unknown>;
 
-/** Just enough of postgres.js for the statements pgTransactionSupabase emits.
- *  An operator it does not recognise THROWS — a fake that matched everything
- *  would pass this file for the wrong reason. */
 function fakeSql(tables: Record<string, Row[]>) {
   const statements: string[] = [];
   const val = (token: string, values: unknown[]) => values[Number(token.slice(1)) - 1];
@@ -156,11 +134,6 @@ describe('an amendment approve queues its AutoCount edit through the transaction
   });
 
   test('an UNEXPECTED error in the compose is written down, never dropped without a trace', async () => {
-    /* The second half of 0888: the shim turns any statement failure into a
-       plain Error, and noteReadFailure used to return early for everything
-       that was not a named refusal or an AcReadError — so four days of missed
-       amendments left no row and no log. Provoked here by a statement the
-       executor refuses, which reaches enqueueEdit exactly as the `in` did. */
     const w = world();
     const unsafe = w.sql.unsafe;
     w.sql.unsafe = async (text: string, values?: unknown[]) => {

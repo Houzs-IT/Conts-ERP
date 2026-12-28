@@ -1,11 +1,3 @@
-/* Outside cleaning jobs billed and paid from Property OS (chew, 26 Nov 2026). Pinned:
-     · an invoice is issued at once on 300-C002 CLEANING CUSTOMER with the client's own name, one line per job, and
-       posts Dr 300-C002 / Cr 570-0000 (the CLEANING group's income), as AutoCount booked these clients: in Rental, the
-       income in its Cleaning team, through every edit and payment;
-     · the same jobs sent again answer with the invoice already made; field staff are refused; without finance's set-up
-       nothing is made;
-     · a payment waits for finance: it is recorded with a draft receipt and posts nothing; a transfer needs its slip;
-       no payment takes more than the invoice has open (one customer holds every client). */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
@@ -127,9 +119,7 @@ describe('recording what the client paid', () => {
   });
 });
 
-/* The entry named no department, so the income read as the renovation side's (owner, 19 Dec 2026). */
 describe('the books: Rental, its Cleaning team', () => {
-  /** What each account comes to (Dr less Cr) in each department and team, nothing left out. */
   const books = (sb: ReturnType<typeof world>) => {
     const out: Record<string, number> = {};
     for (const l of sb.tables.journal_entry_lines as Row[]) {
@@ -149,7 +139,6 @@ describe('the books: Rental, its Cleaning team', () => {
     expect(books(sb)).toEqual({ '300-0000 rental no team': 53_000, '570-0000 rental sd-clean': -53_000 });
 
     await call(a, 'POST', `/cleaning-invoices/${invoice.id}/payments`, { paidAt: today, method: 'cash', amountSen: 53_000 });
-    /* Finance confirms the money onto its bank (acc/receipt-confirm): the receipt is formal and the payment posts. */
     Object.assign((sb.tables.acc_official_receipts as Row[])[0]!, { status: 'FORMAL', channel_account_code: '310-0010' });
     expect(await postUnpostedSiPayments(sb, invoice.id)).toMatchObject({ ok: true, posted: 1, failed: 0 });
     expect(books(sb)).toEqual({ '300-0000 rental no team': 0, '570-0000 rental sd-clean': -53_000, '310-0010 rental no team': 53_000 });
@@ -163,7 +152,6 @@ describe('a package and an invoice that follows its jobs (chew, 27 Nov 2026)', (
     const { invoice } = await (await call(a, 'POST', '/cleaning-invoices', body)).json() as any;
     return { sb, a, invoice };
   };
-  /* The books: POSTED entries only — money waiting for the bank carries a draft (finance, 21 Dec 2026). */
   const ar = (sb: ReturnType<typeof world>) => (sb.tables.journal_entry_lines as Row[])
     .filter((l) => l.account_code === '300-0000' && (sb.tables.journal_entries as Row[]).some((j) => j.id === l.journal_entry_id && j.posted === true))
     .reduce((n, l) => n + Number(l.debit_sen) - Number(l.credit_sen), 0);

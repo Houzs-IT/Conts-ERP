@@ -1,10 +1,7 @@
-// node --test src/lib/access.test.mjs. The department / position / user rule in functions/_lib/access.ts
-// (resolveFor, PLAN.md "How a person's level in an area is worked out").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 
-// The functions code imports its siblings without an extension (the bundler adds it); let Node try `.ts`.
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
@@ -39,16 +36,13 @@ test('precedence: user, position area, department area, position category, depar
 });
 
 test('the lock and unlock powers are given one by one: no category baseline opens them (owner statement close part 2b)', () => {
-  // The powers sit under Units, beside the page (migration 0307).
   const r = rules({ department: { 'group:Units': 'edit' } });
   for (const key of ['lockIncome', 'lockDeductions', 'lockO2', 'unlockStep']) {
     assert.equal(area(key).ownGrant, true, key);
     assert.deepEqual(at(r, key), { level: 'none', origin: 'none' }, key);
   }
   assert.deepEqual(at(rules({ position: { 'group:Units': 'full' } }), 'lockIncome'), { level: 'none', origin: 'none' });
-  // The other Units areas still follow the baseline.
   assert.deepEqual(at(r, 'owners'), { level: 'edit', origin: 'department' });
-  // Set on its own, for a person, a position or a department, a power is given.
   assert.deepEqual(at(rules({ department: { 'group:Units': 'edit' }, position: { lockIncome: 'edit' } }), 'lockIncome'), { level: 'edit', origin: 'position' });
   assert.deepEqual(at(rules({ user: { unlockStep: 'edit' } }), 'unlockStep'), { level: 'edit', origin: 'user' });
   assert.deepEqual(at(rules({ department: { lockO2: 'edit' } }), 'lockO2'), { level: 'edit', origin: 'department' });
@@ -139,10 +133,6 @@ test('cleaning and maintenance have no desk areas, whatever is stored', () => {
   }
 });
 
-// The levels the rules migrations-pg/0145 seeds give, written out per area (they match the category chart the app had
-// before departments: Operations staff, Operations manager and Finance admin columns). HR came later (migration 0165)
-// and nobody is seeded into it: pay and bank details stay hidden until management grants HR. My commission (migration
-// 0376) is open only to the Sales department, so none of these.
 const seeded = {
   operations_staff: { myCommission: 'none', dashboard: 'none', portfolio: 'none', calendar: 'edit', reservations: 'edit', guests: 'edit', operations: 'edit', cleaning: 'edit', cleaningPay: 'none', cleaningBilling: 'none', cleaningPrices: 'none', maintenance: 'edit', properties: 'edit', scheduledChanges: 'edit', agentToLet: 'edit', unitSettings: 'edit', hr: 'none', serviceCases: 'edit', serviceMetrics: 'edit', serviceSettings: 'edit', serviceMyCases: 'edit', projects: 'edit', projectDefects: 'edit', projectHandover: 'edit', projectFinances: 'edit', projectSettings: 'edit', scSales: 'edit', scQuotations: 'edit', scPackages: 'edit', scVariationOrders: 'edit', scDeliveryOrders: 'edit', scDeliveryReturns: 'edit', soPickSalesperson: 'none', soSeeAllOrders: 'none', renoTerms: 'none', renoBillOwn: 'none', soPriceOverride: 'none', soRemoveProcessingDate: 'none', skuCreate: 'none', skuEdit: 'none', scInvoices: 'none', scConsignment: 'edit', scProcurement: 'edit', scProducts: 'edit', productSetupEdit: 'none', scSuppliers: 'edit', scGoodsReceipt: 'edit', poAmendRaise: 'none', poAmendApprove: 'none', scProduction: 'edit', scHinlimStock: 'none', scTransportPlan: 'edit', scWarehouse: 'edit', scStockAdjustments: 'edit', scStockTransfers: 'edit', scStockTakes: 'edit', stockTakeSupervise: 'none', finance: 'none', deductions: 'none', owners: 'none', contracts: 'none', ledger: 'none', airbnbRecon: 'none', lockIncome: 'none', lockDeductions: 'none', lockO2: 'none', unlockStep: 'none', makeFinal: 'none', unlockFinal: 'none', performance: 'edit', comms: 'edit', reports: 'none', pricing: 'edit', reviews: 'edit', automations: 'edit', mail: 'none', users: 'none', integrations: 'none', settings: 'none', health: 'none', meetingRooms: 'none', renoClaimReview: 'none', designOverride: 'none', projectPic: 'none', passKeys: 'none', maintenanceJobList: 'none', maintenanceOutsource: 'none' },
   operations_manager: { myCommission: 'none', dashboard: 'full', portfolio: 'full', calendar: 'full', reservations: 'full', guests: 'full', operations: 'full', cleaning: 'full', cleaningPay: 'none', cleaningBilling: 'none', cleaningPrices: 'none', maintenance: 'full', properties: 'full', scheduledChanges: 'full', agentToLet: 'full', unitSettings: 'full', hr: 'none', serviceCases: 'full', serviceMetrics: 'full', serviceSettings: 'full', serviceMyCases: 'full', projects: 'full', projectDefects: 'full', projectHandover: 'full', projectFinances: 'full', projectSettings: 'full', scSales: 'full', scQuotations: 'full', scPackages: 'full', scVariationOrders: 'full', scDeliveryOrders: 'full', scDeliveryReturns: 'full', soPickSalesperson: 'none', soSeeAllOrders: 'none', renoTerms: 'none', renoBillOwn: 'none', soPriceOverride: 'none', soRemoveProcessingDate: 'none', skuCreate: 'none', skuEdit: 'none', scInvoices: 'view', scConsignment: 'full', scProcurement: 'full', scProducts: 'full', productSetupEdit: 'none', scSuppliers: 'full', scGoodsReceipt: 'full', poAmendRaise: 'none', poAmendApprove: 'none', scProduction: 'full', scHinlimStock: 'none', scTransportPlan: 'full', scWarehouse: 'full', scStockAdjustments: 'full', scStockTransfers: 'full', scStockTakes: 'full', stockTakeSupervise: 'none', finance: 'view', deductions: 'view', owners: 'view', contracts: 'view', ledger: 'none', airbnbRecon: 'none', lockIncome: 'none', lockDeductions: 'none', lockO2: 'none', unlockStep: 'none', makeFinal: 'none', unlockFinal: 'none', performance: 'full', comms: 'full', reports: 'view', pricing: 'full', reviews: 'full', automations: 'full', mail: 'none', users: 'full', integrations: 'full', settings: 'full', health: 'full', meetingRooms: 'none', renoClaimReview: 'none', designOverride: 'none', projectPic: 'none', passKeys: 'none', maintenanceJobList: 'none', maintenanceOutsource: 'none' },
@@ -150,10 +140,6 @@ const seeded = {
 };
 
 test('the seeded rules give the levels of the old role chart', () => {
-  // Migration 0172 copied each seeded Dream Crafter baseline to its three sidebar categories. Migration 0182 copied
-  // Workspace to Home, Finance to Reports, Operations to Reservations and Units, and pinned the areas that changed
-  // category (performance, comms, owners) to the level they had. Migration 0318 pinned reports, which moved from Reports
-  // to Units (portfolio and performance already had their own rows).
   const dc = level => ({ 'group:Service cases': level, 'group:Projects': level, 'group:Supply chain': level });
   const staffDept = {
     'group:Operations': 'edit', 'group:Reservations': 'edit', 'group:Units': 'edit', ...dc('edit'), 'group:Growth': 'edit',
@@ -187,7 +173,6 @@ test('Messages sits in Growth beside Pricing, Reviews and Automations (owner, 2 
 });
 
 test('a Growth baseline does not reach Messages where migration 0200 pinned it', () => {
-  // A department whose Reservations baseline gave Messages Edit and whose Growth baseline is View: 0200 stores comms Edit.
   const r = rules({ department: { 'group:Reservations': 'edit', 'group:Growth': 'view', comms: 'edit' } });
   assert.equal(resolveFor(r, staff, AREAS.find(a => a.key === 'comms')).level, 'edit');
   assert.equal(resolveFor(r, staff, AREAS.find(a => a.key === 'pricing')).level, 'view');
@@ -277,7 +262,6 @@ test('the chart lines list the menu screens an area covers, and stays empty when
   assert.deepEqual(screensLinesFor('dashboard', 'Dashboard'), []);
 });
 
-// Extra roles (migration 0349): the highest level any role gives, the person's own setting first.
 const role = ({ position = {}, department = {} } = {}) => ({
   position: { rules: new Map(Object.entries(position)) },
   department: { rules: new Map(Object.entries(department)) },

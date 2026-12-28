@@ -23,12 +23,9 @@ export class DocRefused extends Error {
   constructor(public code: string, message: string, public status = 409) { super(message); }
 }
 
-/** YYMM of a moment in Malaysia time. */
 export const periodOf = (iso: string) => new Date(Date.parse(iso) + 8 * 3600e3).toISOString().slice(2, 7).replace('-', '');
 export const docNo = (t: DocType, period: string, n: number) => `${PREFIX[t]}-${period}-${String(n).padStart(4, '0')}`;
 
-/** The next number for the type and month. Atomic: the row is created or incremented and read back in one statement,
- *  which holds the row lock until the surrounding transaction ends. */
 export async function nextNumber(tx: Env, t: DocType, period: string): Promise<number> {
   const r = await one<{ last_no: number }>(tx, `
     INSERT INTO document_counters (doc_type, period, last_no) VALUES (?, ?, 1)
@@ -37,17 +34,12 @@ export async function nextNumber(tx: Env, t: DocType, period: string): Promise<n
   return Number(r!.last_no);
 }
 
-/* ------------------------------------------------------------------ */
-/* What gets printed                                                   */
-/* ------------------------------------------------------------------ */
-
 export interface Snapshot {
   docType: DocType; docNo: string; issuedAt: string; issuedBy: string; company: Company;
   guest: { name: string; email: string | null; phone: string | null };
   booking: { id: string; ref: string | null; channel: string; channelLabel: string; unit: string; address: string | null; checkIn: string; checkOut: string; nights: number; guests: number };
   lines: { label: string; sub?: string; amount: number }[];
   total: number;
-  /** Invoice: what the guest had paid us when it was issued, and what was left. Receipt: the same after this payment. */
   paidToDate: number; balance: number;
   payment?: { id: string; receivedOn: string | null; method: string | null; reference: string | null; amount: number };
   note: string | null;
@@ -76,11 +68,9 @@ async function loadBooking(env: Env, id: string): Promise<{ b: Booking; payments
 
 const nightsOf = (a: string, b: string) => Math.round((Date.parse(b.slice(0, 10)) - Date.parse(a.slice(0, 10))) / 864e5);
 const n = (v: unknown) => (v == null ? null : Number(v));
-/** Money the guest paid us directly, less refunds. */
 const guestPaid = (ps: PaymentRow[]) => ps.filter(p => p.status === 'received' && (p.kind === 'guest_payment' || p.kind === 'refund'))
   .reduce((s, p) => s + (p.kind === 'refund' ? -p.amount : p.amount), 0);
 
-/** Why this booking cannot have the document, or null. Shared with the drawer so its buttons say the same thing. */
 export function invoiceRefusal(b: Pick<Booking, 'channel' | 'state' | 'gross_booking_value'>, payments: PaymentRow[]): string | null {
   if (b.channel === 'maintenance_block' || b.channel === 'owner_stay') return 'Blocks and owner stays have no guest to invoice.';
   if (b.state === 'cancelled' || b.state === 'no_show') return 'A cancelled or no-show reservation is not invoiced.';
@@ -132,10 +122,6 @@ function snapshotFor(t: DocType, no: string, now: string, who: Session, company:
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Issue and void                                                      */
-/* ------------------------------------------------------------------ */
-
 export interface DocRow {
   id: string; doc_type: DocType; doc_no: string; reservation_id: string; payment_id: string | null; amount: number; issued_at: string; issued_by: string;
   voided_at: string | null; voided_by: string | null; void_reason: string | null; snapshot: Snapshot | string;
@@ -156,7 +142,6 @@ export type DocView = ReturnType<typeof toDoc>;
 export const DOC_SQL = `SELECT d.*, ib.full_name AS issued_by_name, vb.full_name AS voided_by_name
   FROM issued_documents d LEFT JOIN users ib ON ib.id = d.issued_by LEFT JOIN users vb ON vb.id = d.voided_by`;
 
-/** Issues the next number and stores the document, in one transaction. */
 export async function issue(env: Env, session: Session, x: { type: DocType; reservationId: string; paymentId?: string | null }): Promise<DocView> {
   const company = await companyDetails(env);
   try {
@@ -187,7 +172,6 @@ export async function issue(env: Env, session: Session, x: { type: DocType; rese
     });
     return toDoc(row);
   } catch (e: any) {
-    // Two people pressing Issue at the same moment: the second hits the one-live-document index and its number is rolled back.
     if (e?.code === '23505' && /live_(invoice|receipt)/.test(String(e?.constraint_name ?? e?.message))) {
       throw new DocRefused('ALREADY_ISSUED', x.type === 'invoice' ? 'An invoice was just issued for this reservation by someone else.' : 'A receipt was just issued for this payment by someone else.');
     }
@@ -210,24 +194,20 @@ export async function voidDoc(env: Env, session: Session, id: string, reason: st
   });
 }
 
-/** The booking drawer's view: its documents and which payments can still get a receipt. */
 export async function documentsFor(env: Env, reservationId: string): Promise<DocView[]> {
   try {
     return (await all<any>(env, `${DOC_SQL} WHERE d.reservation_id = ? ORDER BY d.issued_at`, reservationId)).map(toDoc);
   } catch {
-    return []; // before migration 0097
+    return [];
   }
 }
 
-/** The live invoice of a booking, if one is issued. */
 export async function liveInvoiceOf(env: Env, reservationId: string): Promise<{ id: string; doc_no: string } | null> {
   try {
     return await one<{ id: string; doc_no: string }>(env, `SELECT id, doc_no FROM issued_documents WHERE reservation_id = ? AND doc_type = 'invoice' AND voided_at IS NULL`, reservationId);
-  } catch { return null; } // before migration 0097
+  } catch { return null; }
 }
 
-/** After a booking's dates or total change, its issued invoice is for the old stay (owner, 24 Nov 2026): void it and issue a
- *  new one for the stay as it now is. Never throws: the booking change is already saved, so a failure is returned as text. */
 export async function reissueInvoiceAfterChange(env: Env, session: Session, reservationId: string, what: string): Promise<{ voided: string; issued: string | null; problem: string | null } | null> {
   const live = await liveInvoiceOf(env, reservationId);
   if (!live) return null;

@@ -24,9 +24,6 @@
  * merely cosmetic. */
 export const SIGN_IN_FAILED = "Email or password is incorrect.";
 
-/** Message for a failed sign-in attempt. A 401 is the combined
- *  wrong-email-or-password answer; anything else already arrives humanised from
- *  the API client, so it is passed through. */
 export function signInErrorMessage(e: unknown): string {
   const status = (e as { status?: number } | null | undefined)?.status;
   if (status === 401) return SIGN_IN_FAILED;

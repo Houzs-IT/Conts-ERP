@@ -11,14 +11,12 @@ import { plural } from '../../lib/format';
 import type { Department, DepartmentKind, Position, UserSide } from '../../lib/types';
 import { KIND_NOTE, KIND_OPTIONS, SIDE_OPTIONS, isFieldKind, sideLabel, useDepartments } from './shared';
 
-/** What a delete is waiting on: people are still in the department or position, and need somewhere to go. */
 interface MovePrompt { kind: 'department' | 'position'; id: string; name: string; departmentId: string; count: number }
 
 const GROUPS: { side: UserSide; label: string }[] = [
   { side: 'conts', label: 'The Conts' }, { side: 'dream_crafter', label: 'Dream Crafter' }, { side: 'both', label: 'Both' },
 ];
 
-/** The people count the server sends with a 409 HAS_PEOPLE, read without a cast. */
 function peopleCount(e: unknown): number | null {
   if (!(e instanceof ApiFailure) || e.code !== 'HAS_PEOPLE' || typeof e.body !== 'object' || e.body === null) return null;
   const { error } = e.body as { error?: unknown };
@@ -27,18 +25,10 @@ function peopleCount(e: unknown): number | null {
   return typeof count === 'number' ? count : 0;
 }
 
-/** A drag in progress: what is held, and the scope it may be dropped in (the departments of one side, the positions of one department). */
 interface Held { id: string; scope: string }
 interface DropAt { id: string; after: boolean }
 
-/**
- * Native drag and drop for a short list. The grip starts the drag and only a row of the same scope takes the drop, so a
- * position cannot land in another department and a department cannot leave its side. The drop is told which row it
- * landed on and whether above or below its middle.
- */
 function useReorderDrag(onDrop: (id: string, targetId: string, after: boolean) => void) {
-  // What is held lives in a ref so the drag handlers always see it; the state beside it only dims the row. The state is
-  // set after the drag has started: re-rendering inside dragstart makes Chrome end the drag at once.
   const heldRef = useRef<Held | null>(null);
   const [held, setHeld] = useState<Held | null>(null);
   const [at, setAt] = useState<DropAt | null>(null);
@@ -78,7 +68,6 @@ function useReorderDrag(onDrop: (id: string, targetId: string, after: boolean) =
         end();
       },
     }),
-    /** Dimmed while held; a line above or below the row it would land next to. */
     style: (id: string): CSSProperties => ({
       opacity: held?.id === id ? 0.45 : undefined,
       boxShadow: at?.id === id ? `inset 0 ${at.after ? '-' : ''}2px 0 var(--color-info)` : undefined,
@@ -101,7 +90,6 @@ export default function ListView({ onGoToRoles }: { onGoToRoles: () => void }) {
   const [newName, setNewName] = useState('');
   const [newSide, setNewSide] = useState<UserSide>('conts');
   const [addError, setAddError] = useState<string | null>(null);
-  // Both read `departments` and `reorderTo` below; they only run on a drop, after the list has rendered.
   const deptDrag = useReorderDrag((id, target, after) => void reorderTo(departments, id, target, after, i => `/departments/${i}`));
   const posDrag = useReorderDrag((id, target, after) => {
     const d = departments.find(x => x.positions.some(p => p.id === id));
@@ -109,14 +97,12 @@ export default function ListView({ onGoToRoles }: { onGoToRoles: () => void }) {
   });
 
   if (error && !data) return <div className="p-5 text-copy text-muted-ink">{error}</div>;
-  // Only the first read blanks the page: after a change the list stays, so a drag or an arrow press does not flash it away.
   if (!data) return <div className="p-5 text-copy text-muted-ink">Loading departments…</div>;
 
   const { canEdit } = data;
   const departments = data.departments.filter(d => !isFieldKind(d.kind));
   const usedName = (name: string) => departments.some(d => d.name.trim().toLowerCase() === name.trim().toLowerCase());
 
-  /** Runs one change, then reloads the list. Returns false when it failed (a toast has said why). */
   async function run(call: () => Promise<unknown>, failTitle: string): Promise<boolean> {
     setBusy(true);
     try { await call(); reload(); return true; }
@@ -135,13 +121,11 @@ export default function ListView({ onGoToRoles }: { onGoToRoles: () => void }) {
     }
   }
 
-  /** Saves a new order by renumbering: only the items whose place changed are sent. */
   async function saveOrder<T extends { id: string; sort: number }>(list: T[], order: string[], path: (id: string) => string) {
     const changed = order.map((oid, i) => ({ oid, sort: i + 1 })).filter(({ oid, sort }) => list.find(x => x.id === oid)?.sort !== sort);
     if (changed.length === 0) return;
     await run(() => Promise.all(changed.map(({ oid, sort }) => api.patch(path(oid), { sort }))), 'The order was not saved.');
   }
-  /** The arrow keys: swap an item with its neighbour. */
   async function reorder<T extends { id: string; sort: number }>(list: T[], id: string, delta: -1 | 1, path: (id: string) => string) {
     const order = list.map(x => x.id);
     const at = order.indexOf(id);
@@ -150,7 +134,6 @@ export default function ListView({ onGoToRoles }: { onGoToRoles: () => void }) {
     [order[at], order[to]] = [order[to], order[at]];
     await saveOrder(list, order, path);
   }
-  /** A drop: take the item out and put it next to the row it was dropped on. */
   async function reorderTo<T extends { id: string; sort: number }>(list: T[], id: string, targetId: string, after: boolean, path: (id: string) => string) {
     const order = list.map(x => x.id).filter(x => x !== id);
     const target = order.indexOf(targetId);
@@ -161,7 +144,6 @@ export default function ListView({ onGoToRoles }: { onGoToRoles: () => void }) {
   const moveDepartment = (id: string, delta: -1 | 1) => reorder(departments, id, delta, i => `/departments/${i}`);
   const movePosition = (d: Department, id: string, delta: -1 | 1) => reorder(d.positions, id, delta, i => `/departments/positions/${i}`);
 
-  /** Deletes; a 409 HAS_PEOPLE opens the move dialog instead of failing. */
   async function remove(prompt: Omit<MovePrompt, 'count'>, moveTo?: unknown): Promise<boolean> {
     const path = prompt.kind === 'department' ? `/departments/${prompt.id}` : `/departments/positions/${prompt.id}`;
     setBusy(true);
@@ -177,7 +159,6 @@ export default function ListView({ onGoToRoles }: { onGoToRoles: () => void }) {
       return false;
     } finally { setBusy(false); }
   }
-  /** Changing a kind changes what every person in the department can reach, so it asks first. */
   const askKindChange = (d: Department, kind: DepartmentKind) => {
     if (kind === d.kind) return;
     const people = plural(d.headCount, 'person', 'people');
@@ -310,17 +291,12 @@ function DepartmentCard({ d, canEdit, busy, deptDrag, posDrag, canUp, canDown, o
 
 type DragHandleProps = ReturnType<DragApi['handle']>;
 
-/**
- * The grip a row is dragged by. Arrow keys on the grip move the row too, and a touch screen, which cannot drag, shows
- * the two arrow buttons instead.
- */
 function ReorderHandle({ disabled, canUp, canDown, label, onMove, drag }: {
   disabled: boolean; canUp: boolean; canDown: boolean; label: string; onMove: (delta: -1 | 1) => void; drag: DragHandleProps;
 }) {
   const ARROW = 'grid place-items-center w-6 h-5 p-0 border-none bg-transparent text-muted-ink cursor-pointer disabled:opacity-30 disabled:cursor-default';
   return (
     <span className="flex items-center flex-none">
-      {/* A span, not a button: Firefox does not start a drag from a button. */}
       <span role="button" aria-disabled={disabled} tabIndex={disabled ? -1 : 0} title={disabled ? undefined : 'Drag to reorder'}
         aria-label={`Reorder ${label}. Drag it, or press the up or down arrow key.`}
         {...(disabled ? {} : drag)}
@@ -340,7 +316,6 @@ function ReorderHandle({ disabled, canUp, canDown, label, onMove, drag }: {
   );
 }
 
-/** A name that turns into a text box when its pencil is pressed. Enter saves, Escape cancels. */
 function EditableName({ value, canEdit, onSave, className }: { value: string; canEdit: boolean; onSave: (name: string) => Promise<boolean>; className?: string }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(value);
@@ -365,7 +340,6 @@ function EditableName({ value, canEdit, onSave, className }: { value: string; ca
   );
 }
 
-/** Asks where to move the people before a department or position with people in it is deleted. */
 function MoveDialog({ prompt, departments, busy, onClose, onMove }: {
   prompt: MovePrompt; departments: Department[]; busy: boolean; onClose: () => void; onMove: (moveTo: unknown) => Promise<boolean>;
 }) {

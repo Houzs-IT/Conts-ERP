@@ -1,4 +1,3 @@
-/* Projects by company (PLAN-project-brand-access.md). */
 import { describe, expect, it } from "vitest";
 import { brandVisibleCond, brandVisibleSql, loadBrandSide, projectIdOfPath, projectRefOf } from "./projectBrandScope";
 import type { Db } from "./renovation/load";

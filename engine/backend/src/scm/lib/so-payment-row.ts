@@ -1,18 +1,3 @@
-// ----------------------------------------------------------------------------
-// so-payment-row — the ONE writer of scm.mfg_sales_order_payments' insert path,
-// with the Account Sheet rule and the column list that belong to it.
-//
-// WHY IT IS ITS OWN MODULE. Two writers reach this code and only one of them is
-// an HTTP request: POST /:docNo/payments, and scan-so.ts's background receipt
-// booking, which has no request context. Everything that must be true of a
-// payment ROW therefore has to live below the route layer or it applies to
-// whichever writer somebody remembered — the AutoCount enqueue at the bottom is
-// exactly that rule, and it was missing for both until 2026-08-15.
-//
-// Lifted out of mfg-sales-orders.ts unchanged apart from the imports. That file
-// is over its size ceiling and may only shrink; this is the split the ratchet
-// asks for, not a redesign.
-// ----------------------------------------------------------------------------
 import { enqueueSoPaymentEdit } from './ac-so-payment-edit';
 import { recordSoAudit, type FieldChange } from './so-audit';
 import { CONVERTED_METHOD, postSoPayment, reverseSoPayment, type SoPaymentRow } from '../../acc/payments';
@@ -27,15 +12,6 @@ import { recomputeSiPaidForOrder } from './si-order-deposit';
 import { checkPaymentSlipDate } from '../shared/payment-slip-date';
 import { draftEntryBestEffort } from '../../acc/receipt-draft-entry';
 
-/* Account Sheet auto-fill (Loo 2026-06-07) — "where did the money land".
-   Derived from the payment's own method fields whenever the operator didn't
-   type one, so the Detail Listing column stops rendering dashes:
-     merchant / installment → the acquiring bank (merchant_provider)
-     transfer               → the online sub-type (DuitNow / TNG / …)
-     cash                   → 'Cash'
-   A hand-typed value (Finance, backend PaymentsTable) ALWAYS wins — this is
-   a default, not an overwrite. Hoisted `function` so the SO-create deposit
-   paths above can call it too. */
 export function deriveAccountSheet(
   method: string,
   merchantProvider?: string | null,
@@ -48,9 +24,6 @@ export function deriveAccountSheet(
   return 'Cash';
 }
 
-// merchant_provider, installment_months, approval_code, payment_date,
-// paid_sen) are NOT touched here — those columns are scheduled for
-// drop in a follow-up migration once live data is migrated.
 export const PAYMENT_COLS =
   'id, so_doc_no, paid_at, method, merchant_provider, installment_months, ' +
   'online_type, approval_code, amount_sen, account_sheet, slip_key, collected_by, note, ' +
@@ -70,11 +43,7 @@ export type SoPaymentRowInput = {
   docNo: string;
   paidAt: string;
   method: 'merchant' | 'transfer' | 'cash' | 'installment' | 'converted';
-  /** A converted row (docs/bugs/0927): the order the money comes from. */
   convertedFromDocNo?: string | null;
-  /** A MIRROR row (owner 2026-09-16): the money that left this order — a
-      negative `converted` amount following the converted row it became on
-      the other order, or the refund voucher that paid it out. */
   convertedToDocNo?: string | null;
   mirrorOfPaymentId?: string | null;
   refundPvId?: string | null;
@@ -87,7 +56,6 @@ export type SoPaymentRowInput = {
   slipKey: string | null;
   collectedBy?: string | null;
   note?: string | null;
-  /** Null only for a mirror the system writes on a voucher's behalf. */
   createdBy: string | null;
   actorName?: string | null;
   /* First-deposit marker — the list/detail paid-rollup adds the header
@@ -106,16 +74,9 @@ export type SoPaymentRowInput = {
      another order, refund and move MIRRORS — carry the ORIGINAL money's date
      and are never keyed, so they skip the window by method, not by this flag. */
   allowOutOfWindowSlipDate?: boolean;
-  /** Runs the steps after the insert and audit once the caller has answered (owner, 4 Nov 2026: a saved payment took
-      1 to 5 seconds, most of it these steps, all best-effort). Absent: they run before this returns. */
   defer?: (work: Promise<unknown>) => void;
 };
 
-/** Book an SO payment row through the one posting gate, best-effort — the
-    hook the panel path always had, shared with the SO-create inserts since
-    docs/bugs/0652 (they used to write the row and stop). A refusal is logged
-    and never blocks the caller; the Self-check card's dry run and the backfill
-    are the self-heal. */
 export async function bookSoPaymentBestEffort(sb: any, row: Record<string, unknown> | null | undefined, where: string): Promise<void> {
   if (!row) return;
   const booked = await postSoPayment(sb, row as never);
@@ -145,8 +106,6 @@ export async function bookSoPaymentBestEffort(sb: any, row: Record<string, unkno
   await draftReceiptBestEffort(sb, row, where);
 }
 
-/** The receipt a booked SO payment row is owed, from the row as stored —
-    what `recordSoPaymentRow` used to do from its input, now for every path. */
 async function draftReceiptBestEffort(sb: any, row: Record<string, unknown>, where: string): Promise<void> {
   try {
     const r = row as { id?: unknown; company_id?: unknown; so_doc_no?: unknown; method?: unknown; amount_sen?: unknown; paid_at?: unknown; created_by?: unknown };
@@ -159,9 +118,7 @@ async function draftReceiptBestEffort(sb: any, row: Record<string, unknown>, whe
       docNo: String(r.so_doc_no ?? ''), method: String(r.method ?? ''), amountSen: Number(r.amount_sen ?? 0),
       paidAt: String(r.paid_at ?? '').slice(0, 10) || null, createdBy: r.created_by == null ? null : String(r.created_by),
     });
-    /* A renovation order's receipt names the instalment invoice the money is for (acc/receipt-invoice). */
     if (made.ok && made.status === 'DRAFT') await linkReceiptInvoiceBestEffort(sb, made.id);
-    /* The entry it will post, drafted now; bank reconciliation confirms it (acc/receipt-draft-entry). */
     if (made.ok && made.status === 'DRAFT') await draftEntryBestEffort(sb, 'SOPAY', paymentId, companyId);
   } catch (e) {
     // eslint-disable-next-line no-console
@@ -169,8 +126,6 @@ async function draftReceiptBestEffort(sb: any, row: Record<string, unknown>, whe
   }
 }
 
-/** Every column of a payment row an edit may move. `before` is the stored row;
-    `next` is what the PATCH decided each column should now be. */
 export type SoPaymentEditable = {
   paid_at: string; method: string; amount_sen: number;
   merchant_provider: string | null; installment_months: number | null;
@@ -192,8 +147,6 @@ const AUDITED_FIELDS: ReadonlyArray<[keyof SoPaymentEditable, string]> = [
   ['account_sheet', 'accountSheet'], ['collected_by', 'collectedBy'],
 ];
 
-/** The UPDATE_PAYMENT audit's from → to list: only the columns that moved.
-    Blank-vs-absent counts as unchanged, the way the route always compared. */
 export function soPaymentFieldChanges(
   before: Partial<SoPaymentEditable>,
   next: SoPaymentEditable,
@@ -215,8 +168,6 @@ export function soPaymentFieldChanges(
     the console line is what names it in the meantime. See acc/payment-repost
     for which edits move the books, and where the contra is dated. */
 export async function repostSoPaymentBestEffort(
-  /* The same client the poster takes, borrowed rather than spelled out again —
-     this file may not grow its count of untyped clients. */
   sb: Parameters<typeof repostSoPaymentEdit>[0],
   p: {
     id: string; docNo: string; companyId: number | null;
@@ -232,9 +183,7 @@ export async function repostSoPaymentBestEffort(
     amount_sen: p.next.amount_sen,
     company_id: p.companyId,
   };
-  /* The draft receipt follows the edit, so finance confirms what the payment now says (SOP 4.2). */
   await syncDraftReceipt(sb, 'SOPAY', p.id, { amountSen: p.next.amount_sen, method: p.next.method, paidAt: p.next.paid_at });
-  /* And its draft entry, written again from the edited row (acc/receipt-draft-entry). */
   await draftEntryBestEffort(sb, 'SOPAY', p.id, p.companyId, { again: true });
   const out = await repostSoPaymentEdit(sb, { before: ledgerFactsOf(p.before), after });
   /* The deposit invoice follows the edit the way the ledger does (docs/bugs/
@@ -253,22 +202,12 @@ export async function repostSoPaymentBestEffort(
     : { originalJeNo: null, contraJeNo: null, jeNo: null };
 }
 
-/** What a correction did to the ledger, for the audit row to carry: the entry
-    that was voided, the contra that voided it, and the entry booked in its
-    place. Any is null when that part did not happen — a never-booked payment
-    reverses nothing, a delete books nothing new. */
 export type LedgerTouch = { originalJeNo: string | null; contraJeNo: string | null; jeNo: string | null };
 
 export async function recordSoPaymentRow(
   sb: any,
   p: SoPaymentRowInput,
 ): Promise<{ payment: Record<string, unknown> | null; errorMessage: string | null }> {
-  // Method-scoped fields per the cascade:
-  //   merchant    → merchant_provider + installment_months (0 / null = One-off)
-  //   installment → merchant_provider + installment_months (merchant-like —
-  //                 mirrors the SO-create deposit path, which keeps both)
-  //   transfer    → online_type
-  //   cash        → no extras
   /* Slip-date window, before anything is written. Skipped for CONVERTED rows
      (system money movement — see allowOutOfWindowSlipDate) and for a caller the
      route already cleared as a backdater. The message is the shared module's,
@@ -280,15 +219,11 @@ export async function recordSoPaymentRow(
 
   const merchantLike      = p.method === 'merchant' || p.method === 'installment';
   const merchantProvider  = merchantLike ? (p.merchantProvider ?? null) : null;
-  // 0 = "One-off" — store as NULL so the integer column carries semantic
-  // "no installment". Anything > 0 is the term in months.
   const installmentMonths = merchantLike
     ? (typeof p.installmentMonths === 'number' && p.installmentMonths > 0 ? p.installmentMonths : null)
     : null;
   const onlineType        = p.method === 'transfer' ? (p.onlineType ?? null) : null;
 
-  // Multi-company (mig 0061): the payment inherits the SO's company (resolved by
-  // doc_no — this factored writer has no request context). No-op when unresolved.
   const { data: soCo, error: soCoErr } = await sb.from('mfg_sales_orders').select('company_id').eq('doc_no', p.docNo).maybeSingle();
   /* REFUSE on a failed read rather than carrying on with a null company.
      supabase-js does not throw, so the old `const { data }` could not tell "this
@@ -314,9 +249,6 @@ export async function recordSoPaymentRow(
     online_type:        onlineType,
     approval_code:      p.approvalCode ?? null,
     amount_sen:       p.amountSen,
-    /* Account Sheet auto-fill (Loo 2026-06-07) — a hand-typed value wins;
-       blank/whitespace falls back to the method-derived default. A converted
-       row's sheet names the order the money came from (docs/bugs/0927). */
     account_sheet:      p.accountSheet?.trim() || (converted ? `Converted from ${p.convertedFromDocNo ?? '?'}` : deriveAccountSheet(p.method, merchantProvider, onlineType)),
     ...(converted ? { converted_from_so_doc_no: p.convertedFromDocNo ?? null } : {}),
     ...(p.convertedToDocNo ? { converted_to_so_doc_no: p.convertedToDocNo } : {}),
@@ -326,25 +258,15 @@ export async function recordSoPaymentRow(
     collected_by:       p.collectedBy ?? null,
     note:               p.note ?? null,
     created_by:         p.createdBy,
-    /* Only set when explicitly asked — the manual route's rows are balance
-       payments and keep the column default (false). */
     ...(p.isDeposit === true ? { is_deposit: true } : {}),
   }).select(PAYMENT_COLS).single();
   if (error) return { payment: null, errorMessage: error.message };
 
-  /* The Official Receipt is born in bookSoPaymentBestEffort below, with the
-     booking and the deposit invoice — one hook for every path (docs/bugs/0935). */
-
-  /* Post-merge stitch — wire ADD_PAYMENT into the PR-D audit ledger.
-     Field-changes list mirrors what the user typed so the History panel
-     can render a readable diff. Best-effort inside recordSoAudit. */
   await recordSoAudit(sb, {
     docNo: p.docNo,
     action: 'ADD_PAYMENT',
     actorId: p.createdBy,
     actorName: p.actorName ?? null,
-    /* The payment this row is about (docs/bugs/0888) — what lets a later
-       correction's report say who recorded it first. */
     paymentId: String((data as { id?: unknown } | null)?.id ?? '') || null,
     ...(p.auditSource ? { source: p.auditSource } : {}),
     ...(p.auditNote ? { note: p.auditNote } : {}),
@@ -379,9 +301,6 @@ export async function recordSoPaymentRow(
     await enqueueSoPaymentEdit(sb, {
       companyId,
       docNo: p.docNo,
-      /* p.createdBy is a Supabase auth uuid; the outbox's created_by is the
-         numeric houzs user id, and there is no mapping to hand here. Provenance
-         for this row lives in the ADD_PAYMENT audit entry above. */
       createdBy: null,
     });
 
@@ -391,14 +310,6 @@ export async function recordSoPaymentRow(
        backfill endpoint is the self-heal. */
     await bookSoPaymentBestEffort(sb, data as Record<string, unknown>, 'payment');
 
-    /* The invoices raised off this order settle partly out of THIS money
-       (lib/si-order-deposit), so their status has to be re-rolled here. Without
-       it the invoice DETAIL would read correctly the moment you opened it while
-       the invoice LIST — which reads the persisted status — kept telling the
-       office to chase a customer who had just paid. Queued from the CORE for the
-       same reason the AutoCount enqueue above is: scan-so.ts books receipts
-       through here with no request context. Best-effort; a failure leaves a stale
-       status the next roll self-heals. */
     await recomputeSiPaidForOrder(sb, p.docNo, companyId);
   };
 
@@ -425,26 +336,16 @@ export async function afterSoPaymentRemoved(
   sb: any,
   p: { paymentId: string; docNo: string; companyId: number | null },
 ): Promise<LedgerTouch> {
-  /* Accounting-module hook (需求书 §6.3, owner approved 2026-08-16): void the
-     deleted payment's ledger entry. A row that never booked no-ops. */
   const unbooked = await reverseSoPayment(sb, p.paymentId, p.docNo);
   if (!unbooked.ok) {
     /* eslint-disable-next-line no-console */
     console.error('[acc] SO payment reversal failed:', p.paymentId, unbooked.status, unbooked.reason);
   }
   const voided = unbooked.ok && unbooked.status === 'reversed' ? unbooked : null;
-  /* Its draft receipt goes with it, so money that is gone cannot be confirmed (acc/receipts). */
   await dropDraftReceipt(sb, 'SOPAY', p.paymentId);
-  /* Its deposit invoice goes with it — cancelled by contra, kept on file
-     (docs/bugs/0828). A converted row's notes against the cancelled order's
-     invoices go the same way (docs/bugs/0927); a row that moved nothing has
-     none. */
   await cancelDepositInvoiceForPaymentBestEffort(sb, { paymentId: p.paymentId, reason: `payment on ${p.docNo} deleted` });
   await afterConvertedRowRemoved(sb, { paymentId: p.paymentId, companyId: p.companyId, actor: null });
   await removeMirrorRowsBestEffort(sb, { companyId: p.companyId, match: { mirror_of_payment_id: p.paymentId }, why: `money moved to ${p.docNo} moved back` });
-  /* The deposit just shrank, so an invoice it was settling may owe money again.
-     This is the direction that matters: an invoice left reading PAID after the
-     payment behind it was reversed tells the office to collect nothing. */
   await recomputeSiPaidForOrder(sb, p.docNo, p.companyId);
   return { originalJeNo: voided?.originalJeNo ?? null, contraJeNo: voided?.jeNo ?? null, jeNo: null };
 }
@@ -484,8 +385,6 @@ async function mirrorExists(sb: any, match: Record<string, string>): Promise<boo
   return ((data ?? []) as unknown[]).length > 0;
 }
 
-/** After a converted row is booked: its mirror on the order the money came
-    from, dated the day of the move. Idempotent on the converted row's id. */
 export async function mirrorConvertedRowBestEffort(sb: any, row: Record<string, unknown>, where: string): Promise<void> {
   const r = row as { id?: unknown; so_doc_no?: unknown; converted_from_so_doc_no?: unknown; amount_sen?: unknown; created_at?: unknown; created_by?: unknown; collected_by?: unknown };
   const id = String(r.id ?? '');

@@ -72,7 +72,6 @@ export const PurchaseOrderReceiptPanel = ({ meta, lines, totals }: PurchaseOrder
         <MetaRow label="Currency" value={meta.currency} />
       </div>
 
-      {/* Phone and tablet already list every line in full right above this card. */}
       <div className={`${layout.receiptItems} min-h-0 flex-1 flex-col border-t border-[rgb(var(--eng-border))]`}>
         <div className="shrink-0 px-4 pb-2 pt-3" style={LABEL_STYLE}>Items summary ({lines.length})</div>
         <ul tabIndex={0} aria-label="Items summary" className="min-h-0 flex-1 overflow-y-auto pb-2 pl-4 pr-1">

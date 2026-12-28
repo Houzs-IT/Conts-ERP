@@ -49,8 +49,6 @@ export type PosComboRow = {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- PostgREST client, same as every SCM loader
 type Sb = any;
 
-/** True when the active company's selling combos live in scm.pos_sofa_combos.
- *  The headless scan path carries only the company id, so the code is looked up. */
 export async function posOwnsSellingCombos(sb: Sb, c: CompanyScopeCtx): Promise<boolean> {
   const code = (c.get('companyCode') as string | undefined) ?? (await companyCodeById(sb, activeCompanyId(c)));
   return code === POS_COMBO_COMPANY_CODE;
@@ -63,7 +61,6 @@ export function posComboToEngine(r: PosComboRow): SofaComboRow {
     modules: r.modules,
     tier: r.tier,
     customerId: null,
-    // No cost column: the charged price IS the selling price.
     pricesByHeight: r.selling_prices_by_height ?? {},
     pwpPricesByHeight: r.pwp_prices_by_height ?? {},
     label: r.label,
@@ -96,8 +93,6 @@ type MasterComboRow = {
   default_free_gifts: unknown;
 };
 
-/** sofa_combo_pricing master rows (supplier_id NULL, default customer scope) of
- *  the active company, charged = selling over cost. */
 export async function loadMasterSofaCombos(sb: Sb, c: CompanyScopeCtx): Promise<SofaComboRow[]> {
   const { data } = await scopeToCompany(
     sb
@@ -118,8 +113,6 @@ export async function loadMasterSofaCombos(sb: Sb, c: CompanyScopeCtx): Promise<
   }));
 }
 
-/** The combos a SELLING path prices with (SO create / line edit / add line /
- *  sofa swap, PWP, sales analysis). */
 export async function loadSellingSofaCombos(sb: Sb, c: CompanyScopeCtx): Promise<SofaComboRow[]> {
   if (await posOwnsSellingCombos(sb, c)) {
     const companyId = activeCompanyId(c);
@@ -129,9 +122,6 @@ export async function loadSellingSofaCombos(sb: Sb, c: CompanyScopeCtx): Promise
   return loadMasterSofaCombos(sb, c);
 }
 
-/** id -> modules for the active company's combos in BOTH tables. Special
- *  delivery targets and PWP rules store combo ids, and a POS combo created
- *  after the split exists only in scm.pos_sofa_combos. */
 export async function loadComboModulesById(sb: Sb, c: CompanyScopeCtx): Promise<Map<string, string[][]>> {
   const [{ data: houzsRows }, { data: posRows, error: posErr }] = await Promise.all([
     scopeToCompany(sb.from('sofa_combo_pricing').select('id, modules'), c),
@@ -144,10 +134,6 @@ export async function loadComboModulesById(sb: Sb, c: CompanyScopeCtx): Promise<
   return out;
 }
 
-/** Live combos (id, base model, modules) from BOTH tables — for PWP rules, which
- *  reference combo ids. `ids` null = every live master combo (the PWP claim's
- *  candidate list); a list = exactly those ids. A POS row wins over a
- *  sofa_combo_pricing row with the same id (the copy left behind by the split). */
 export async function loadLiveCombosByIds(
   sb: Sb,
   ids: readonly string[] | null,

@@ -14,12 +14,6 @@ import { isStaged, stagedToast, useApprovalsOn, type Staged } from '../../lib/ap
 import { refreshNavCounts } from '../../lib/navBadges';
 import { Modal } from './shared';
 
-/** Owner credits and charges (owner_adjustments: the workbook's O2 lines such as "MAINTENANCE FEE SEPT 26", debts
- *  carried over, credits). Owner, 11 Oct 2026: they are listed with the bills paid on the owner's behalf on the unit
- *  they sit on (owners/Costs.tsx) and new ones are entered as bills; these are the actions on the ones on file.
- *  A held one waits until someone releases it into a statement month; nothing is released automatically. Their
- *  statement maths is unchanged: they come off after the split. */
-
 export interface AdjustmentLike {
   id: string; kind: string; amount: number; description: string; state: string;
   statement: { id: string; period: string; state: string } | null;
@@ -37,7 +31,6 @@ const addMonths = (ym: string, by: number) => {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 };
 
-/** Release / Hold / Settle outside for one credit or charge, as inline buttons with their dialogs. */
 export function AdjustmentActions({ ownerId, a, onChanged }: { ownerId: string; a: AdjustmentLike; onChanged: () => void }) {
   const toast = useToast();
   const approvalsOn = useApprovalsOn();
@@ -90,8 +83,6 @@ export function AdjustmentActions({ ownerId, a, onChanged }: { ownerId: string; 
 
 interface ReleaseChoice { month: string; monthly?: number; description?: string }
 
-/** Release a held amount into one month, or a held debt a part each month (src/lib/monthlyRelease.ts; chew, 4 Dec 2026:
- *  Skyline's renovation balances, RM 1,000 and RM 2,000 a month after GRR). The preview is what the server saves. */
 function ReleaseModal({ a, busy, onClose, onSubmit }: { a: AdjustmentLike; busy: boolean; onClose: () => void; onSubmit: (r: ReleaseChoice) => void }) {
   const thisMonth = todayMyt().slice(0, 7);
   const options = [-3, -2, -1, 0, 1, 2].map(n => addMonths(thisMonth, n)).map(m => ({ value: m, label: `${monthLabel(m, { long: true })} owner statement` }));

@@ -6,8 +6,6 @@ import { demoCounts } from '../../_lib/demoRecords';
 
 const NOT_ALLOWED = 'Demo mode is for management and sales staff.';
 
-/** GET /api/demo — whether Demo mode is on for this browser, how much sample data there is, and the units a sample
- *  reservation or review may go on (real and sample rental units). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -21,8 +19,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/demo { on } — the top bar's Demo switch. It is this browser's own setting (a cookie), checked against the
- *  person's role and department on every request, so a role change takes it away at once. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -36,7 +32,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** DELETE /api/demo — Clear demo: every sample row and every shadow goes; real records are untouched. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

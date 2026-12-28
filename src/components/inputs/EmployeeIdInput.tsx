@@ -2,7 +2,6 @@ import { useId } from 'react';
 import { InputShell, PHONE_SIZING } from './InputShell';
 
 export interface EmployeeIdInputProps {
-  /** The digits after EMP-. */
   value: string;
   onChange: (digits: string) => void;
   label?: string;
@@ -12,8 +11,6 @@ export interface EmployeeIdInputProps {
   disabled?: boolean;
 }
 
-/** Employee ID with EMP- fixed in front: only the number is typed, so the prefix can never be deleted or typed
- *  twice. A paste or a password manager's saved "EMP-012" is cut back to "012". */
 export function EmployeeIdInput({ value, onChange, label = 'Employee ID', error, ...rest }: EmployeeIdInputProps) {
   const id = useId();
   return (

@@ -75,7 +75,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     const nights = Number(pf.nights), revenue = Number(pf.revenue), gross = Number(pf.gross);
     const isGrr = (u.model ?? 'management') === 'grr';
 
-    // Fee resolution: unit contract → owner default → 25%.
     const unitPct = u.management_fee_pct != null ? Number(u.management_fee_pct) : null;
     const feePct = isGrr ? null : (unitPct ?? ownerDefault ?? 25);
     const feeSource: 'unit' | 'owner-default' | 'fallback' =

@@ -1,7 +1,3 @@
-/* The mobile footer action's reason step (owner 2026-09-09: a PO cancel needs
- * its reason, not an approval). The phone must ask, must send what was typed,
- * and must fire NOTHING when the person backs out — the server refuses a
- * reasonless cancel, so a phone that fired anyway would only collect a 400. */
 import { describe, expect, it, vi } from 'vitest';
 import { askActionReason, DO_CANCEL_PROMPT, PO_CANCEL_PROMPT, type DocAction } from './doc-actions';
 
@@ -33,8 +29,6 @@ describe('askActionReason', () => {
     expect(prompt).not.toHaveBeenCalled();
   });
 
-  /* Owner 2026-09-14 — the delivery order's cancel rides its STATUS route, so
-     the reason has to arrive BESIDE status CANCELLED, not instead of it. */
   it('a delivery order cancel carries both the status and the reason', async () => {
     const cancelDo: DocAction = {
       key: 'cancel', label: 'Cancel', variant: 'danger',
@@ -53,7 +47,6 @@ describe('askActionReason', () => {
     const validate = (v: string) => (v.trim().length < PO_CANCEL_PROMPT.minChars ? 'too short' : null);
     expect(validate('no')).not.toBeNull();
     expect(validate('wrong supplier')).toBeNull();
-    /* readReason on the server refuses under 5 too — one rule, one number. */
     expect(PO_CANCEL_PROMPT.minChars).toBe(5);
   });
 });

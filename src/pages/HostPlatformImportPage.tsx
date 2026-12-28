@@ -19,17 +19,10 @@ import {
   matchWorkbookUnit, unitKey, todayInKL, chunkByKey, pick, poolSheetRows,
 } from '../../functions/_lib/hostplatformImport';
 
-/**
- * Import from HostPlatform · /system/integrations/hostplatform.
- * Files are read here in the browser; only the columns the import uses are sent, 200 rows at a time.
- * The server derives every id from the source, so running a step again updates instead of duplicating.
- */
-
 interface Existing { units: { id: string; unitNumber: string; propertyId: string; propertyName: string }[]; properties: { id: string; name: string }[]; importedReservations: number }
 interface Result { created: number; updated: number; skipped: number; errors: RowError[]; skippedRows: RowError[]; notes: string[]; tables: Record<string, { created: number; updated: number }>; stats?: Record<string, number>; missing?: RowError[] }
 interface Run { done: number; total: number; result: Result | null; failed: string | null; busy: boolean; preview?: boolean }
 
-// Small parts keep each request well inside a Worker's CPU allowance (about 4 ms of mapping per 200 bookings measured locally).
 const CHUNK = 200;
 const rm = (sen: number) => moneyString(sen, 'exact');
 const tally = <T,>(xs: T[], f: (x: T) => string) => xs.reduce<Record<string, number>>((m, x) => { const k = f(x); m[k] = (m[k] ?? 0) + 1; return m; }, {});
@@ -70,7 +63,6 @@ export default function HostPlatformImportPage() {
     try { setListing({ name: f.name, rows: await readText(f) }); } catch { setReadError(`${f.name} could not be read as a CSV file.`); }
   }
   async function pickReservations(files: FileList | null) {
-    // The input is cleared right after this is called, which empties the live FileList: copy it first.
     const list = Array.from(files ?? []);
     if (!list.length) return;
     setReadError(null);
@@ -93,7 +85,6 @@ export default function HostPlatformImportPage() {
     } catch (e) { setReadError(errorMessage(e, `${f.name} could not be read.`)); }
   }
 
-  /* ---------- previews: the same mapping the server runs ---------- */
   const listingPlan = useMemo(() => listing ? mapListing(pick(listing.rows, LISTING_COLUMNS)) : null, [listing]);
   const resPlan = useMemo(() => reservations ? mapReservations(pick(reservations.rows, RESERVATION_COLUMNS), today) : null, [reservations, today]);
   const wb = workbook?.sheets;
@@ -104,14 +95,12 @@ export default function HostPlatformImportPage() {
   const wbExpenses = useMemo(() => wb ? mapWorkbookExpenses(expenseRows) : null, [wb, expenseRows]);
   const wbPayouts = useMemo(() => wb ? mapPayoutHistory(wb[WORKBOOK_SHEETS.payouts], wb[WORKBOOK_SHEETS.report], today) : null, [wb, today]);
 
-  // Units the screen can see: those already in Property OS plus, before step 1 runs, the ones the listing will add.
   const visibleUnits = useMemo(() => {
     const list: KnownUnit[] = [...known];
     for (const u of listingPlan?.units ?? []) if (!list.some(k => unitKey(k.propertyName, k.unitNumber) === unitKey(u.building, u.unitNumber))) list.push({ id: u.id, unitNumber: u.unitNumber, propertyId: u.propertyId, propertyName: u.building });
     return list;
   }, [known, listingPlan]);
 
-  /* ---------- sending ---------- */
   async function send(kind: ImportKind, parts: Row[][], extra?: Record<string, Row[]>) {
     setRuns(r => ({ ...r, [kind]: { done: 0, total: parts.length, result: null, failed: null, busy: true } }));
     let result: Result | null = null;
@@ -259,15 +248,10 @@ export default function HostPlatformImportPage() {
   );
 }
 
-/* ------------------------------------------------------------------ */
-
-/** Reservations straight from the HostPlatform API, one HostPlatform property per request (functions/api/import/hostplatform-api.ts).
- *  Updates the bookings already here by their HostPlatform code and adds the missing ones; never deletes. */
 function ApiPull() {
   const info = useApi<{ configured: boolean; properties: { id: string; name: string }[] }>('/import/hostplatform-api');
   const [from, setFrom] = useState('2026-08-01');
   const [run, setRun] = useState<Run>();
-  // Saving unlocks only once a preview of the same start date has finished.
   const [previewedFrom, setPreviewedFrom] = useState<string | null>(null);
   const properties = info.data?.properties ?? [];
 
@@ -368,12 +352,10 @@ function Stats({ items, errors, notes }: { items: [string, string][]; errors: Ro
   );
 }
 
-/** "Row 12", or "Row 328 of <sheet>" when the row came from a named workbook sheet (it arrives as "<sheet> row 328"). */
 const rowLabel = (row: RowError['row']) => { const m = /^(.*) row (\d+)$/.exec(String(row)); return m ? `Row ${m[2]} of ${m[1]}` : `Row ${row}`; };
 
 function RowList({ title, rows: all }: { title: string; rows: RowError[] }) {
   const [open, setOpen] = useState(false);
-  // The same row can be refused once per sheet pass with the same reason; say it once.
   const rows = all.filter((e, i) => all.findIndex(x => x.row === e.row && x.reason === e.reason) === i);
   if (!rows.length) return null;
   const shown = open ? rows : rows.slice(0, 5);

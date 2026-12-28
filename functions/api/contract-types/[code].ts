@@ -9,9 +9,6 @@ interface TypeRecord extends StoredOptionColumns { label: string; package: strin
 
 const IN_USE = 'In use by contracts. Add a new type instead.';
 
-/** PATCH /api/contract-types/:code { label?, package?, blurb?, sortOrder?, isActive?, isDefaultForModel?, revenueModel?, has...? } — change a type.
- *  A hidden type is not offered for new contracts, but the contracts that have it keep it. The code never changes (other rows
- *  point at it). The income model and the options can change only while no contract uses the type. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -51,7 +48,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     sortOrder: set.sortOrder ?? Number(cur.sort_order), isActive: set.isActive ?? cur.is_active, isDefault: set.isDefaultForModel ?? cur.is_default_for_model,
   }, now = nowIso();
   const inUse = await transaction(env, async tx => {
-    // Checked again here: a contract saved since the check above would be left on a code of another model.
     if (termsChanged && await one(tx, 'SELECT 1 AS x FROM owner_contracts WHERE contract_code = ? LIMIT 1', code)) return true;
     if (next.isDefault && !cur.is_default_for_model) await run(tx, 'UPDATE contract_types SET is_default_for_model = false, updated_at = ? WHERE revenue_model = ? AND code <> ?', now, model, code);
     await run(tx, `UPDATE contract_types SET label = ?, package = ?, revenue_model = ?, blurb = ?, is_default_for_model = ?, sort_order = ?, is_active = ?, updated_at = ?${

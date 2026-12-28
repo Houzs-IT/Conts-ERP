@@ -1,7 +1,4 @@
 import { ACCESS_RANK, type AuthUser, type AccessLevel } from "../types";
-// Concrete module, NOT the @2990s/shared barrel: this file is eagerly imported
-// by App.tsx, and the barrel drags the whole vendored shared graph (sofa-build,
-// mfg-pricing, phone, …, ~24 KB raw) into the initial bundle for one boolean.
 import { COSTING_DISPLAY_ENABLED } from "../vendor/shared/costing-enabled";
 import { capability } from "./capabilities";
 
@@ -29,9 +26,6 @@ import { capability } from "./capabilities";
  * still client-side and still mirror pmsAccess.
  */
 
-/** Owner/IT `*` or a director-level position — sees everything. */
-// Lower-case + collapse internal whitespace + trim. Tolerant to casing/spacing
-// drift ONLY, never substring. Mirror of backend services/pmsAccess.normalisePosition.
 function normalisePosition(name: string | null | undefined): string {
   return (name ?? "").toLowerCase().replace(/\s+/g, " ").trim();
 }
@@ -63,19 +57,8 @@ export function isDirectorUser(user: AuthUser | null | undefined): boolean {
   return capability(user, "org.director");
 }
 
-/**
- * Sales staff — a member of the Sales department (director sales reps
- * included, e.g. "Sales Director" also matches). Keyed PRIMARILY off
- * `department_name` (now sent on /auth/me by backend #400) so any position
- * within the Sales department is caught, with the position-name prefix as a
- * fallback. Broadening these matches CLOSES the previous fail-open hole where
- * non-space titles ("Salesperson") slipped through as unrestricted.
- */
 export function isSalesStaff(user: AuthUser | null | undefined): boolean {
   if (!user) return false;
-  // The server's answer (pmsAccess.isSalesUser, which reads the Title's policy
-  // row first) wins whenever /auth/me carried a capability set; the org-field
-  // regex below is the fallback for a shell that predates it.
   if (user.capabilities) return capability(user, "org.sales.staff");
   const dept = (user.department_name ?? "").toLowerCase();
   if (dept.includes("sales")) return true;
@@ -134,30 +117,12 @@ const SALES_DIRECTOR_POSITION_NAMES: ReadonlySet<string> = new Set(
   ["Sales Director"].map(normalisePosition),
 );
 
-/**
- * True ONLY for the "Sales Director" position. A Sales Director gets a scoped
- * Team view (own-department Members / Org Chart / Departments + Invite forced
- * into his dept; NO Positions tab, NO permission editing). Distinct from
- * isDirectorUser (broader — also Super Admin / Finance Manager / `*`, all full
- * admins). A caller who already holds users.manage keeps full admin unchanged.
- */
 export function isSalesDirectorUser(user: AuthUser | null | undefined): boolean {
   if (!user) return false;
   if (user.capabilities) return capability(user, "org.salesDirector");
   return SALES_DIRECTOR_POSITION_NAMES.has(normalisePosition(user.position_name));
 }
 
-/**
- * Quick-action ("+" speed-dial) eligibility — the SINGLE source for whether a
- * user can start a New Sales Order and/or a New Service Case. Both the desktop
- * `QuickActionsFAB` and the mobile `MobileSalesOrders` FAB call this so the
- * "New Service Case includes Sales staff" rule (owner 2026-07: a Sales user
- * always gets the case option even without the service_cases matrix grant)
- * lives in ONE place and can't drift between the two surfaces.
- *
- *   canNewSo   → SO route gate: `scm.access` OR a per-position scm.sales.orders grant.
- *   canNewCase → service_cases.write / service_cases page access, OR any Sales staff.
- */
 export function quickActionAccess(
   user: AuthUser | null | undefined,
   can: (perm: string) => boolean,
@@ -234,8 +199,6 @@ function canOperateScmSalesDoc(
   return ACCESS_RANK[pageAccess(area)] >= ACCESS_RANK.edit;
 }
 
-/** May this user create or change a DELIVERY ORDER (incl. converting an SO into
- *  one)? See {@link canOperateScmSalesDoc}. */
 export function canOperateDeliveryOrders(
   user: AuthUser | null | undefined,
   can: (perm: string) => boolean,
@@ -244,8 +207,6 @@ export function canOperateDeliveryOrders(
   return canOperateScmSalesDoc(user, can, pageAccess, "scm.sales.delivery");
 }
 
-/** May this user create or change a SALES INVOICE (incl. converting a DO into
- *  one)? See {@link canOperateScmSalesDoc}. */
 export function canOperateSalesInvoices(
   user: AuthUser | null | undefined,
   can: (perm: string) => boolean,
@@ -270,35 +231,11 @@ export function canDriverCompleteDelivery(
   return (user?.position_capabilities ?? []).includes("scm.do.dispatch");
 }
 
-/**
- * May this user REVERT a delivery order — the Ops-lead exception power (undo a
- * wrong scan / accidental dispatch, restoring stock when it crosses back to a
- * pre-ship state)? Gated on the editable scm.do.revert capability. The SERVER is
- * the boundary — it enforces the exact legal transitions, the downstream lock and
- * the inventory reversal — so this only decides whether the Revert controls SHOW.
- */
 export function canRevertDelivery(user: AuthUser | null | undefined): boolean {
-  /* A full-access account may revert too: the server grants it (hasPositionCapability), so the button follows. */
   if (Array.isArray(user?.permissions) && user.permissions.includes("*")) return true;
   return (user?.position_capabilities ?? []).includes("scm.do.revert");
 }
 
-/**
- * PROCUREMENT OPERATE gate — "may this user CREATE or CHANGE a PO / GRN".
- *
- * Same job as {@link canOperateScmSalesDoc} for the two supply-chain areas, and
- * split out because the RULE half differs: the Sales-JD write denial keys off
- * `SALES_JD[area] === "view"` (backend `services/salesJdAccess.ts`), which names
- * only `scm.sales.delivery` and `scm.sales.invoices`. Procurement is not a
- * document Sales views-but-cannot-write; it is one they are not granted at all,
- * so the page_access matrix is the whole answer and adding an `isSalesStaff`
- * term here would invent a second, divergent rule.
- *
- * The backend term this mirrors is `scm/middleware/area-guard`: `edit` on the
- * area for POST/PATCH/PUT/DELETE. `MobileConvertWizard` POSTs `/grns` and
- * `/mfg-purchase-orders/from-sos`, so a `view`-level holder offered the "+"
- * walks into a 403 after filling in the whole wizard.
- */
 function canOperateScmProcurement(
   can: (perm: string) => boolean,
   pageAccess: (page: string) => AccessLevel,
@@ -308,7 +245,6 @@ function canOperateScmProcurement(
   return ACCESS_RANK[pageAccess(area)] >= ACCESS_RANK.edit;
 }
 
-/** May this user raise or change a PURCHASE ORDER (incl. SO→PO convert)? */
 export function canOperatePurchaseOrders(
   can: (perm: string) => boolean,
   pageAccess: (page: string) => AccessLevel,
@@ -323,7 +259,6 @@ export function canOperateProductionOrders(
   return canOperateScmProcurement(can, pageAccess, "scm.procurement.production");
 }
 
-/** May this user raise or change a GOODS RECEIPT (incl. PO→GRN convert)? */
 export function canOperateGoodsReceipts(
   can: (perm: string) => boolean,
   pageAccess: (page: string) => AccessLevel,
@@ -331,11 +266,6 @@ export function canOperateGoodsReceipts(
   return canOperateScmProcurement(can, pageAccess, "scm.procurement.grn");
 }
 
-/** May this user raise or change a PURCHASE INVOICE? The backend guard is
- *  `scmAreaGuard("scm.procurement.pi")` on `/purchase-invoices/*`
- *  (backend/src/scm/index.ts). Added with the phone's direct PI create
- *  (2026-09-13) — before that no surface asked, because mobile had no PI
- *  create at all. Same shape as the PO / GRN helpers above, one private rule. */
 export function canOperatePurchaseInvoices(
   can: (perm: string) => boolean,
   pageAccess: (page: string) => AccessLevel,
@@ -406,27 +336,16 @@ export function canViewScmCosting(user: AuthUser | null | undefined): boolean {
 // Director never gets it), mirroring backend lib/fair-report.fairReportAccess.
 export type FairStage = "so" | "do" | "invoice" | "pnl";
 
-/** MANAGEMENT tier for the Fair Report — all stages incl. P&L. */
 export function isFairManagementUser(user: AuthUser | null | undefined): boolean {
   return isDirectorUser(user) && !isSalesDirectorUser(user);
 }
 
-/** The Fair Report stages this user may open, in canonical order. Empty = no
- *  access. Drives both nav visibility and per-tab visibility on the page. */
 export function fairAllowedStages(user: AuthUser | null | undefined): FairStage[] {
   if (isFairManagementUser(user)) return ["so", "do", "invoice", "pnl"];
   if (isSalesDirectorUser(user)) return ["so"];
   return [];
 }
 
-/** Nav + route guard — may this user open the Fair Report at all (any stage).
- *  True for management + the Sales Director; false for ordinary sales / office.
- *
- *  FOLDED: reads the server-resolved `fair.report.view` capability (backend
- *  fairReportAccess ORed over every stage — the SAME gate that 403s each refused
- *  stage), instead of re-deriving the tiers here via `fairAllowedStages`. Fails
- *  CLOSED when the capability set did not resolve. `fairAllowedStages` stays
- *  client-side for the PER-TAB visibility INSIDE the already-gated page. */
 export function canViewFairReport(user: AuthUser | null | undefined): boolean {
   return capability(user, "fair.report.view");
 }
@@ -505,19 +424,6 @@ export function visibleFields<T extends readonly [unknown, string, ("cost" | und
   return fields.filter((f) => f[2] !== "cost");
 }
 
-/**
- * True when the caller holds ANY Supply Chain page grant (`scm.*` at a level
- * other than "none"), or the `*` wildcard. Mirrors the backend requireScmAccess
- * umbrella (index.ts: pass on any `scm*` page_access key !== "none").
- *
- * Admits a caller to an SCM HUB landing page (/scm and its sub-group hubs, all
- * gated `ScmGuard area="scm"`). A hub is a navigation INDEX — it only lists the
- * tiles the caller can already reach, and each real page still gates on its own
- * area key. A position that grants a sub-area (a Sales Director's scm.sales=full)
- * but NOT the broad `scm.access` permission or a bare `scm` page row would
- * otherwise be 403'd at the hub door while its own modules sit one click away.
- * Owner 2026-07-20: a Sales Director opens the hub and sees only their own modules.
- */
 export function hasAnyScmPageAccess(user: AuthUser | null | undefined): boolean {
   if (!user) return false;
   if (Array.isArray(user.permissions) && user.permissions.includes("*")) return true;
@@ -581,6 +487,6 @@ export function canWriteProjectFinance(
 ): boolean {
   if (!user) return false;
   if (!can("projects.write")) return false;
-  if (user.position_id == null) return true; // financeHiddenForUser's legacy arm
+  if (user.position_id == null) return true;
   return user.project_finance_viewer === true;
 }

@@ -1,19 +1,3 @@
-// ----------------------------------------------------------------------------
-// 3PL Companies — the master where the owner registers an outsourced carrier:
-// its company particulars (SSM, contact person, office line, address) AND its
-// fleet (lorry plates, driver contacts, helper ICs). A solo operator is a
-// one-lorry company.
-//
-// The fleet a carrier is given here lands in the SAME masters as our own —
-// scm.drivers / scm.helpers / scm.lorries — carrying threepl_company_id and
-// forced OUTSOURCE by the routes (backend/src/scm/lib/threepl-link.ts). So a
-// 3PL's lorry shows up in Fleet, Fleet Health and the assignment pickers exactly
-// like ours, marked Outsource, and Module C prices it per company.
-//
-// Route /scm/threepl-companies, nav "3PL Companies" under Transportation >
-// Maintenance. Backed by scm.threepl_companies (migs 0210 + 0237).
-// ----------------------------------------------------------------------------
-
 import { useState, type ReactNode, type CSSProperties } from 'react';
 import { Button } from '@2990s/design-system';
 import { Building2, Plus, Trash2, Pencil, Check, X, ChevronRight, ChevronDown } from 'lucide-react';
@@ -88,16 +72,6 @@ export const ThreePLCompanies = ({ embedded = false }: { embedded?: boolean } = 
         />
       )}
 
-      {/* Sales Order's card + four-column grid (owner 2026-08-02: "应该要像我们
-          Sales Order 那样子的 UI"). It replaces a wrap-flex of hand-sized inputs
-          that queued the fields in whatever order they happened to fit — the
-          company's identity sat beside its phone number with nothing between
-          them, and Address (the longest value) got the narrowest box on the row.
-
-          Grouped the way the paperwork is: WHO the company is, then HOW to
-          reach them. The formats that are now enforced server-side are stated
-          under the fields rather than hidden in a placeholder that vanishes the
-          moment you type. */}
       <FormCard
         title="Register a 3PL company"
         actions={
@@ -121,11 +95,6 @@ export const ThreePLCompanies = ({ embedded = false }: { embedded?: boolean } = 
           <FormField label="Contact person">
             <FormInput value={form.contactName} onChange={(e) => set('contactName')(e.target.value)} placeholder="Name" />
           </FormField>
-          {/* The app's own phone control, not a bare text box. Owner, 2026-08-02:
-              "你的 contact number 为什么不是加 60 的?" — because this screen was
-              built with a plain input while Sales Order, Supplier and Team all
-              use PhoneInput. It shows the country (+60 by default), stores E.164,
-              and stops the browser's contact autofill hijacking the field. */}
           <FormField label="Contact phone" hint="Stored as +60…">
             <PhoneInput className={styles.fieldInput} value={form.contactPhone} onChange={set('contactPhone')} />
           </FormField>
@@ -150,11 +119,6 @@ export const ThreePLCompanies = ({ embedded = false }: { embedded?: boolean } = 
             No 3PL companies yet. Register one above, then open it to add its lorries and crew.
           </p>
         ) : (
-          /* NOT a table. Owner, 2026-08-02, on this list inside the Rate Cards
-             drawer: "整个都被 squeeze 掉、挤爆了". Nine columns in a 700px panel
-             gave every cell ~70px, so "0 lorries · 1 drivers · 0 helpers" broke
-             across six lines and the whole thing grew a horizontal scrollbar.
-             A wrapping row has no column to starve — the fields reflow instead. */
           rows.map((r) => (
             <CompanyRow
               key={r.id}
@@ -219,10 +183,6 @@ const CompanyRow = ({ row, open, onToggleOpen }: { row: ThreePLCompanyRow; open:
     del.mutate(row.id, { onError: (err) => notify({ title: 'Could not delete', body: err instanceof Error ? err.message : '', tone: 'error' }) });
   };
 
-  /* Editing reuses the SAME grid the register form above uses. The old inline
-     edit was a <tr> of eight cells under a nine-column header, so every field
-     sat one column left of its own label — Company name under "Code", email
-     under "Fleet", and the address input under "Active". */
   if (editing) {
     return (
       <div style={ROW_SHELL}>
@@ -276,9 +236,6 @@ const CompanyRow = ({ row, open, onToggleOpen }: { row: ThreePLCompanyRow; open:
           {open ? <ChevronDown {...ICON} /> : <ChevronRight {...ICON} />}
         </button>
 
-        {/* The minted code (mig 0242). It was stored and returned but nowhere
-            on screen, which makes an auto-allocated identifier useless — you
-            cannot quote a code you cannot see. */}
         <div style={{ flex: '1 1 190px', minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span className={styles.codeChip}>{row.code ?? '—'}</span>
@@ -317,7 +274,6 @@ const CompanyRow = ({ row, open, onToggleOpen }: { row: ThreePLCompanyRow; open:
 
 const ROW_SHELL: CSSProperties = { borderTop: '1px solid var(--border, rgba(0,0,0,0.06))' };
 
-/* One labelled value that shrinks instead of wrapping to six lines. */
 const Fact = ({ label, value, sub }: { label: string; value?: string | null; sub?: string | null }) => (
   <div style={{ flex: '1 1 150px', minWidth: 0 }}>
     <div style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)' }}>{label}</div>
@@ -326,8 +282,6 @@ const Fact = ({ label, value, sub }: { label: string; value?: string | null; sub
   </div>
 );
 
-/* The carrier's own fleet. Everything created here posts threeplCompanyId, so
-   the row lands OUTSOURCE — the routes refuse to let it be in-house. */
 const CarrierFleet = ({ companyId, companyName }: { companyId: string; companyName: string }) => {
   const fleet = useThreePLFleet(companyId);
   const notify = useNotify();
@@ -337,9 +291,6 @@ const CarrierFleet = ({ companyId, companyName }: { companyId: string; companyNa
   const createHelper = useCreateHelper();
 
   const [plate, setPlate] = useState('');
-  /* The REAL scm.lorry_type enum, from the shared list the Fleet page uses.
-     Inventing options here is how this form shipped LORRY/VAN/TRUCK against an
-     enum that has neither LORRY nor TRUCK - every add but Van returned 400. */
   const [lorryType, setLorryType] = useState<LorryType>('LORRY_14FT');
   const [dims, setDims] = useState({ l: '', w: '', h: '' });
   const [drv, setDrv] = useState({ name: '', phone: '', ic: '' });

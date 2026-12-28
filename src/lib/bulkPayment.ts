@@ -12,10 +12,8 @@ export type PayGroup = 'PS' | 'LT' | 'RTR' | 'MANAGE' | 'OWN' | 'NONE';
 
 export const BULK_EMAIL = 't.conts725@gmail.com';
 
-/** One file pays RM 50,000 at most, all its lines together (chew, 8 Dec 2026); more is split over several files. */
 export const FILE_LIMIT_SEN = 5_000_000;
 
-/** DuitNow bank codes from the template's "Bank Code (DuitNow)" sheet, with names to match a bank kept by name. */
 export const DUITNOW_BANKS: Record<string, string> = {
   ACDB: 'AEON Bank', PABB: 'Affin Bank', AGRO: 'Agrobank', ARB: 'Al Rajhi', ALBB: 'Alliance Bank', AMBB: 'AmBank',
   BIMB: 'Bank Islam', BKRM: 'Bank Rakyat', BMMB: 'Bank Muamalat', BOFA: 'Bank of America', BOCM: 'Bank of China',
@@ -25,7 +23,6 @@ export const DUITNOW_BANKS: Record<string, string> = {
   RYTB: 'Ryt Bank', SCBB: 'Standard Chartered', SMBC: 'Sumitomo Mitsui', UOBB: 'UOB', HLBB: 'Hong Leong Bank',
 };
 
-/** Our bank codes (Owners > Banks) that differ from DuitNow's. */
 const OUR_CODE: Record<string, string> = { MBBE: 'MBBB', CIBB: 'CIMB', UOVB: 'UOBB', HLBC: 'HLBB', MAYBANK: 'MBBB', PBB: 'PBBB', RHB: 'RHBB' };
 
 const squash = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -37,7 +34,6 @@ const NAME_WORDS: [RegExp, string][] = [
   [/STANDARD ?CHARTERED/, 'SCBB'], [/AGRO/, 'AGRO'], [/AL ?RAJHI/, 'ARB'], [/MBSB/, 'AFB'], [/CITI/, 'CITI'], [/AEON/, 'ACDB'],
 ];
 
-/** The DuitNow code for a bank as we keep it (a code such as MBBE, or a name such as "Maybank Berhad"), or null. */
 export function duitNowCode(bank: string | null | undefined): string | null {
   const raw = (bank ?? '').trim();
   if (!raw) return null;
@@ -51,7 +47,6 @@ export function duitNowCode(bank: string | null | undefined): string | null {
 }
 
 const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-/** "2026-11" → "NOV26"; ahead = 1 gives the month after ("DEC26"; "2026-12" → "JAN27"). */
 export function monthTag(month: string, ahead = 0): string {
   const [y, m] = month.split('-').map(Number);
   const n = (m - 1) + ahead;
@@ -59,10 +54,8 @@ export function monthTag(month: string, ahead = 0): string {
   return `${MON[((n % 12) + 12) % 12]}${String(year).slice(-2)}`;
 }
 
-/** PS pays the report month; every other contract pays the month after (rent ahead). */
 export const refKind = (group: PayGroup): 'PS' | 'LT' => (group === 'PS' ? 'PS' : 'LT');
 
-/** A unit code as the reference prints it: "ASTRUM-S2005" → "ASTRUM S2005", "SV2 TOWER C&D-D33A11" → "SV2 TOWER CD D33A11". */
 export function unitText(code: string): string {
   const dash = code.lastIndexOf('-');
   const building = dash < 0 ? '' : code.slice(0, dash);
@@ -71,8 +64,6 @@ export function unitText(code: string): string {
   return [clean(building), clean(unit)].filter(Boolean).join(' ');
 }
 
-/** Fit a unit's text in `room` characters: keep the unit number whole and shorten the building (drop spaces and
- *  vowels after each word's first letter, then cut), so "SV2 TOWER CD D33A11" still reads as SV2 Tower's D33A11. */
 export function fitUnit(code: string, room: number): string {
   const full = unitText(code);
   if (full.length <= room) return full;
@@ -81,13 +72,9 @@ export function fitUnit(code: string, room: number): string {
   const building = dash < 0 ? '' : unitText(code.slice(0, dash));
   const left = room - unit.length - 1;
   if (!building || left < 2) return unit.slice(0, room);
-  // 0. A leading THE says nothing: "THE ATRIUM" → "ATRIUM".
   const all = building.split(' ');
   const words = all.length > 1 && all[0] === 'THE' ? all.slice(1) : all;
-  // 1. Drop the spaces between building words: "THE ATRIUM" → "THEATRIUM".
   let b = words.join('');
-  // 2. Drop vowels after each word's first letter: "DKIMPIAN" stays readable as "DKMPN".
-  // A one-word building reads best cut short ("REGALIA" → "REGA"); several words lose their vowels first.
   if (b.length > left && words.length > 1) b = words.map(w => w[0] + w.slice(1).replace(/[AEIOU]/g, '')).join('');
   if (b.length > left) b = b.slice(0, left);
   return `${b} ${unit}`;
@@ -95,7 +82,6 @@ export function fitUnit(code: string, room: number): string {
 
 export const refLimit = (mode: 'FT' | 'DUITNW') => (mode === 'FT' ? 20 : 40);
 
-/** The recipient reference: "{UNIT} PS NOV26" or "{UNIT} LT DEC26", within the payment mode's limit. */
 export function recipientRef(code: string, group: PayGroup, month: string, mode: 'FT' | 'DUITNW'): string {
   const kind = refKind(group);
   const tail = ` ${kind} ${monthTag(month, kind === 'PS' ? 0 : 1)}`;
@@ -111,7 +97,6 @@ export interface BulkLine {
   amount: number; reference: string; problems: string[];
 }
 
-/** One unit's line and why it cannot go in the file (no bank, a bank DuitNow has no code for, no payout...). */
 export function bulkLine(u: BulkInput, month: string): BulkLine {
   const problems: string[] = [];
   const bankCode = duitNowCode(u.bank);
@@ -133,18 +118,13 @@ export function bulkLine(u: BulkInput, month: string): BulkLine {
   };
 }
 
-/** The 16 cells of a P line, columns A–P of the template's Data sheet. */
 export const bulkRow = (l: BulkLine): (string | number)[] =>
   ['P', l.mode, l.bankCode, l.account, l.name, 'MYR', l.amount, l.reference, '', 'N', '', '', '', '', '', BULK_EMAIL];
 
-/** The file name: "BULK PAYMENT NOV26.xls", or "BULK PAYMENT NOV26 (2 of 3).xls" when the units are split. */
 export const bulkFileName = (month: string, n = 1, of = 1) => `BULK PAYMENT ${monthTag(month)}${of > 1 ? ` (${n} of ${of})` : ''}.xls`;
 
 const sen = (l: BulkLine) => Math.round(l.amount * 100);
 
-/** The lines split into files of at most `limit` each (chew, 8 Dec 2026: over RM 50,000, separate the units into new
- *  files). Each line goes in the first file with room for it, so the files stay few and keep the report's order
- *  inside each; a line over the limit on its own is left out (bulkLine already flags it). */
 export function splitFiles(lines: BulkLine[], limit = FILE_LIMIT_SEN): BulkLine[][] {
   const files: { lines: BulkLine[]; total: number }[] = [];
   for (const l of lines) {

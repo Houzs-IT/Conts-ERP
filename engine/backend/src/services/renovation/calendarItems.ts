@@ -1,18 +1,3 @@
-/* Dated items of renovation projects for the Calendar (owner, 15 Oct 2026; Notion-style cards, 16 Oct 2026).
-   Each item is one card on the calendar, from `date` to `end` (one day when they are equal):
-     onsite     a site measure (project_design_records.done_on), by the people recorded on it
-     3d / 2d    a 3D or 2D submission (project_design_files.submitted_on, else the upload day in Malaysia)
-     amendment  a 3D / 2D amendment request (project_design_notes.noted_on), for the project's designer
-     po         a PO date, delivery: a delivery date (project_procurement_dates: a category's own dates, and a
-                sub-category's when it has its own; a following sub-category is its category's card)
-     task       a site task over its planned range, by its crew (project_trade_task_assignees)
-     handover   the planned handover date
-   PO, delivery and handover belong to the project's renovation PIC. Every card carries a department, the colour
-   the calendar paints it: the department of its people's roles (project_people.roles), preferring the one the
-   kind of work belongs to, else the kind's own. Served by GET /api/projects/calendar/events?items=1 under the
-   calendar's own scope. A source table missing in an environment that lags on migrations is left out (or read
-   without its people), never fails the calendar. */
-
 import { isMissingRelation, type Db } from "./load";
 
 export type CalendarItemKind = "onsite" | "3d" | "2d" | "amendment" | "po" | "delivery" | "task" | "handover";
@@ -25,21 +10,15 @@ export interface CalendarItem {
   projectId: number;
   projectName: string;
   projectCode: string | null;
-  /** "<project short name>" for the card, the full name stays in projectName */
   short: string;
-  /** first day (YYYY-MM-DD) */
   date: string;
-  /** last day, inclusive; equal to `date` for a one-day item */
   end: string;
   kind: CalendarItemKind;
-  /** the card's heading, upper case: "SITE MEASURE", "3D 1ST SUBMISSION", "PLUMBING WORK" */
   title: string;
-  /** what the item is in a sentence, e.g. "Onsite", "PO · Furniture", "Plumbing work" */
   what: string;
   done: boolean;
   people: CalendarPerson[];
   department: CalendarDepartment;
-  /** a site task's subcontractor */
   supplier: string | null;
   brand: string | null;
   status: string | null;
@@ -49,7 +28,6 @@ export interface CalendarItem {
 export interface ItemProject {
   project_id: number; name: string; code?: string | null; building: string | null; unit_no: string | null;
   brand: string | null; status: string | null; organizer: string | null;
-  /** the project's renovation PIC / designer as {id, name, roles} (json from the database, maybe as text) */
   reno_pic?: unknown; designer?: unknown;
 }
 
@@ -61,8 +39,6 @@ const day = (x: unknown): string | null => {
   return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null;
 };
 
-/** "Skyline A-12-3" from building "Skyline Residence" + unit "A-12-3" (two words when the first is under five
-    letters: "Eco Sky 15-06"); the project name when there is no unit. */
 export function shortProjectName(p: Pick<ItemProject, "name" | "building" | "unit_no">): string {
   const unit = p.unit_no?.trim();
   if (!unit) return p.name;
@@ -71,7 +47,6 @@ export function shortProjectName(p: Pick<ItemProject, "name" | "building" | "uni
   return b ? `${b} ${unit}` : unit;
 }
 
-/** The days of [start, end] that fall inside [from, to]; one date when the other is missing. */
 export function daysWithin(start: string | null, end: string | null, from: string, to: string): string[] {
   const s = start ?? end;
   const e = end ?? start;
@@ -83,7 +58,6 @@ export function daysWithin(start: string | null, end: string | null, from: strin
   return out;
 }
 
-/** People from a json column: an array, one object, or either as text; anything else is nobody. */
 export function peopleOf(x: unknown): CalendarPerson[] {
   let v = x;
   if (typeof v === "string") {
@@ -105,17 +79,13 @@ export function peopleOf(x: unknown): CalendarPerson[] {
 const ROLE_DEPARTMENT: Readonly<Partial<Record<string, CalendarDepartment>>> = {
   designer: "design", sales: "sales", reno_pic: "renovation", admin: "management", boss: "management", site_crew: "site_crew",
 };
-/** When one person holds several roles, the one that names their department. */
 const DEPARTMENT_ORDER: readonly CalendarDepartment[] = ["design", "renovation", "sales", "site_crew", "management"];
 
-/** The departments a person's roles put them in, most telling first. */
 export function personDepartments(roles: readonly string[]): CalendarDepartment[] {
   const set = new Set(roles.map((r) => ROLE_DEPARTMENT[r]).filter((d): d is CalendarDepartment => !!d));
   return DEPARTMENT_ORDER.filter((d) => set.has(d));
 }
 
-/** The card's department: the kind's own (`base`) when one of its people is in it, else the first person's
-    department, else the kind's own. */
 export function itemDepartment(base: CalendarDepartment, people: readonly CalendarPerson[]): CalendarDepartment {
   const depts = people.map((p) => personDepartments(p.roles));
   if (depts.some((d) => d.includes(base))) return base;
@@ -142,7 +112,6 @@ export interface ItemSources {
 
 const KIND_ORDER: Record<CalendarItemKind, number> = { handover: 0, onsite: 1, "3d": 2, "2d": 3, amendment: 4, po: 5, delivery: 6, task: 7 };
 
-/** Pure: the cards overlapping [from, to], sorted by first day, then kind, then project. */
 export function buildCalendarItems(src: ItemSources, from: string, to: string): CalendarItem[] {
   const out: CalendarItem[] = [];
   const inRange = (d: string | null): d is string => !!d && d >= from && d <= to;
@@ -211,7 +180,6 @@ const PIC_COL = `(SELECT ${PERSON_JSON("pic")} FROM project_people pic WHERE pic
 const DESIGNER_COL = `(SELECT ${PERSON_JSON("des")} FROM project_people des WHERE des.id = p.designer_person_id) AS designer`;
 const RENO = `p.archived_at IS NULL AND coalesce(to_jsonb(p)->>'project_kind', 'exhibition') = 'renovation'`;
 
-/** Rows of `sql`; when one of its tables is missing, rows of `fallback` (the same without the newer joins), else none. */
 async function read<T>(db: Db, sql: string, binds: unknown[], fallback?: string): Promise<T[]> {
   try {
     const res = await db.prepare(sql).bind(...binds).all<T>();
@@ -222,8 +190,6 @@ async function read<T>(db: Db, sql: string, binds: unknown[], fallback?: string)
   }
 }
 
-/** Calendar items under the calendar route's scope: `scopeWhere` / `coSql` are its fragments (alias p),
-    `scopeBinds` their binds. An invalid or over-long range answers no items. */
 export async function renovationCalendarItems(db: Db, from: string, to: string, scopeWhere: string, scopeBinds: unknown[], coSql: string): Promise<CalendarItem[]> {
   const iso = /^\d{4}-\d{2}-\d{2}$/;
   from = String(from).slice(0, 10);
@@ -285,8 +251,6 @@ export async function renovationCalendarItems(db: Db, from: string, to: string, 
   return buildCalendarItems({ onsite, design, amendments, procurement, tasks, handover }, from, to);
 }
 
-/** The people (project_people ids) the signed-in user is, for the calendar's "My tasks": linked by engine user,
-    or by the Property OS account with the same email (public.conts_staff, migration 0113). */
 export async function calendarMePersonIds(db: Db, userId: number | null | undefined, email: string | null | undefined): Promise<number[]> {
   if (!userId && !email) return [];
   const byUser = `SELECT pp.id::int AS id FROM project_people pp WHERE pp.user_id = ?`;
@@ -295,7 +259,6 @@ export async function calendarMePersonIds(db: Db, userId: number | null | undefi
     rows = (await db.prepare(`${byUser} OR pp.pos_user_id IN (SELECT s.id::text FROM conts_staff s WHERE lower(s.email) = lower(?))`)
       .bind(userId ?? 0, email ?? "").all<{ id: number }>()).results ?? [];
   } catch {
-    // Before migration 0113 there is no account link; the engine user link still counts.
     rows = await read<{ id: number }>(db, byUser, [userId ?? 0]).catch(() => []);
   }
   return [...new Set(rows.map((r) => Number(r.id)))];

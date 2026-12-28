@@ -1,5 +1,3 @@
-/* The list marker for "was this invoice billed at the purchase order's prices"
-   (owner 2026-09-14: 「在外面的界面 UI 上，能直接看到」). Information only. */
 import { describe, expect, test } from 'vitest';
 import { poPriceMarker } from './pi-list-po-price';
 

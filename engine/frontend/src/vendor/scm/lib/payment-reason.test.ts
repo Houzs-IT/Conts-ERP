@@ -1,6 +1,3 @@
-/* When a payment action asks for a reason, and in what words (docs/bugs/0785,
-   docs/bugs/0888). Pinned here because both screens read this one module: a
-   wrong answer here asks the Owner on every payment or never asks Finance. */
 import { describe, expect, it } from 'vitest';
 import {
   AMEND_ASK_BODY, HOLDER_ASK_BODY, owesPaymentReason, paymentReasonAsk, reasonWhyFor,

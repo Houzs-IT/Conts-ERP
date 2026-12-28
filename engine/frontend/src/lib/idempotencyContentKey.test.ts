@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { contentKeyFor, createContentBoundKey, outcomeOfError } from "./idempotency";
 
-/* The owner's case, 19 Nov 2026: a PO save refused, a line moved, Save again -> "an earlier submission with different
-   details already finished under this request key". A changed form after a REFUSAL is a new request; the same form
-   re-pressed, or a changed form after a save that got NO answer, must not silently become a second document. */
-
 const minter = () => {
   let n = 0;
   return () => `k${++n}`;

@@ -1,10 +1,3 @@
-// Every endpoint behind a converted number/money/date/phone field refuses bad input with a field-level 422,
-// and still accepts a good value. Read-only against data except where a good value is saved and put back.
-//
-// Run: 1. BIGDATA_PORT=55436 node scripts/api-checks/hostplatform-import.mjs <data folder> --serve   (leave it running)
-//      2. a local server on that database (SESSION_SECRET in .dev.vars), e.g. on :8796
-//      3. BASE=http://localhost:8796 node scripts/api-checks/input-validation.mjs
-// Signs in as the local dev account (dev@local.test), which exists only in the imported local database.
 const BASE = process.env.BASE ?? 'http://localhost:8796';
 const EMAIL = process.env.CHECK_EMAIL ?? 'dev@local.test';
 const PASSWORD = process.env.CHECK_PASSWORD ?? 'LocalTest1';
@@ -22,13 +15,11 @@ async function call(method, path, body) {
   return { status: r.status, json: j, text: t };
 }
 
-/** Expect a 422 whose error.fields names `field`. */
 async function refuses(name, method, path, body, field) {
   const r = await call(method, path, body);
   check(`${name} -> 422 on ${field}`, r.status === 422 && !!r.json?.error?.fields?.[field], `${r.status} ${r.text}`);
 }
 
-// Settings: whole numbers, ranges and the phone.
 await refuses('settings lockout minutes 12.5', 'PUT', '/api/settings', { security: { lockoutMinutes: 12.5 } }, 'security.lockoutMinutes');
 await refuses('settings lockout minutes 0', 'PUT', '/api/settings', { security: { lockoutMinutes: 0 } }, 'security.lockoutMinutes');
 await refuses('settings check-in empty', 'PUT', '/api/settings', { operations: { checkIn: '' } }, 'operations.checkIn');
@@ -43,7 +34,6 @@ await refuses('settings check-in 25:00', 'PUT', '/api/settings', { operations: {
   const after = (await call('GET', '/api/settings')).json;
   check('settings accepts RM 12.30 as 1230 sen and a +60 phone', r.status === 200 && after?.report?.miscChargeMonthly === 1230, `${r.status} ${r.text}`);
   await call('PUT', '/api/settings', { report: { miscChargeMonthly: before.report.miscChargeMonthly }, company: { supportPhone: before.company.supportPhone } });
-  // Any country, in the shapes guests' numbers arrive in; a number too short for its country is refused.
   for (const p of ['+44 7700 900123', '+7 912 345-67-89', '966558607042', '6596532231', '0189800069', '+82 10-1234-5678', '+1 416 555 0199']) {
     const ok = await call('PUT', '/api/settings', { company: { supportPhone: p } });
     check(`settings accepts phone ${p}`, ok.status === 200, `${ok.status} ${ok.text}`);
@@ -53,7 +43,6 @@ await refuses('settings check-in 25:00', 'PUT', '/api/settings', { operations: {
   await call('PUT', '/api/settings', { company: { supportPhone: before.company.supportPhone } });
 }
 
-// Forms behind the converted fields. Every body below is refused before anything is written.
 const unitId = (await call('GET', '/api/units?limit=1')).json?.data?.[0]?.id;
 check('a unit to test against', !!unitId);
 const stay = { unitId, checkIn: '2027-01-10', checkOut: '2027-01-12', guestsCount: 2, guest: { fullName: 'Input Check' } };

@@ -4,21 +4,6 @@ import { cn } from "../lib/utils";
 import { usePendingReminder } from "../hooks/usePendingReminder";
 import type { DigestTier } from "../hooks/pendingDigest";
 
-/** Daily pending-work reminder (owner 2026-09-09: "better keluar macam
- *  [announcement] utk mobile and pc pms becoz now a lot pending task").
- *
- *  Wears the announcement modal's clothes ON PURPOSE — same red WARNING
- *  treatment, same two buttons ("Got it" / "Remind later"), same rule that ✕ is
- *  NOT an acknowledgement — so staff already know what it wants from them.
- *
- *  It does NOT go through the announcement feed: that feed is human posts only,
- *  by the owner's own 2026-07-20 and 2026-08-08 decisions, and this is machine
- *  generated. Keeping it a separate component honours both instructions.
- *
- *  ONE modal for both shells: mounted beside AnnouncementBanner on the desktop
- *  and inside the phone shell, so the two surfaces cannot drift apart.
- */
-
 const TIER_COPY: Record<DigestTier, { lead: string; tone: string }> = {
   past_event: {
     lead: "already finished — work still not done",
@@ -59,8 +44,6 @@ export function PendingTasksReminder() {
           <span className="text-[11px] font-bold uppercase tracking-wider">Pending work</span>
         </div>
 
-        {/* The body is the CTA — tapping anywhere on it opens the filtered list,
-            which is why there is no third button (owner: "guna je same button"). */}
         <button
           type="button"
           onClick={openList}
@@ -92,9 +75,6 @@ export function PendingTasksReminder() {
               : "You can postpone once"}
           </span>
           <div className="flex gap-1.5">
-            {/* Postponing is refused once something has already run past its
-                event, or runs this week — the escalation the owner asked for
-                ("bg nmpk beza sikit"). */}
             {!digest.mustAcknowledge && (
               <button
                 type="button"

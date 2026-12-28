@@ -26,7 +26,6 @@
 // Where a choice could go either way, it records LESS. That is why
 // `depositUnavailable` refuses rather than falling back to the figure on screen.
 
-/** Every reason the button declines, and the sentence the operator is given. */
 export type MarkPaidRefusal =
   | 'not_payable'
   | 'nothing_outstanding'
@@ -37,7 +36,6 @@ export type MarkPaidPlan =
   | { ok: false; reason: MarkPaidRefusal };
 
 export interface MarkPaidInput {
-  /** Raw `sales_invoices.status`. */
   status: string | null | undefined;
   /**
    * What the invoice still owes, ALREADY NET of the slice of the source order's
@@ -61,10 +59,6 @@ export interface MarkPaidInput {
   depositUnavailable: boolean;
 }
 
-/* The statuses the payment endpoints themselves refuse with `not_payable`
-   (POST /:id/payments and PATCH /:id/payment both 409 on these). Offering an
-   action that can only 409 is offering a broken button, so the plan refuses
-   first and the caller hides it. */
 const NOT_PAYABLE = new Set(['CANCELLED', 'DRAFT']);
 
 export function planMarkPaid(input: MarkPaidInput): MarkPaidPlan {
@@ -87,19 +81,12 @@ export function planMarkPaid(input: MarkPaidInput): MarkPaidPlan {
   return { ok: true, amountSen: outstanding };
 }
 
-/** Should the button be rendered at all? True only when it can do its job. */
 export const canOfferMarkPaid = (input: MarkPaidInput): boolean =>
   planMarkPaid(input).ok;
 
-/* Plain sentences, because a refusal the operator cannot read is the same as no
-   refusal (CLAUDE.md: a failure that reaches nobody is worse than a crash). */
 export const MARK_PAID_REFUSAL_MESSAGE: Record<MarkPaidRefusal, string> = {
   not_payable:
     'This invoice cannot take a payment — a cancelled invoice is closed, and a draft has to be confirmed first.',
-  /* Phrased as the FIGURE this screen read, not as a conclusion about the
-     customer's account — the empty-state rule (owner 2026-08-17,
-     backend/scripts/check-empty-state-claims.mjs). This screen knows its own
-     outstanding; it does not know the customer owes us nothing. */
   nothing_outstanding:
     'The outstanding balance on this invoice reads zero, so there is no amount to record.',
   deposit_unknown:

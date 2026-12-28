@@ -4,16 +4,11 @@ import { rentalOnly } from './unitPurpose';
 import { monthsBack, todayMyt } from './ops';
 import { isWeekendNight, upliftFor } from './channelPrice';
 
-/** A night's channel price from the unit's base and weekend rates plus the channel's uplift. */
 function standardRate(channel: string, baseSen: number, weekendSen: number | null | undefined, savedUplift: number | null | undefined, date: string): number {
   const web = weekendSen != null && isWeekendNight(date) ? Number(weekendSen) : baseSen;
   return web + upliftFor(channel, web, savedUplift);
 }
 
-/** Owner Showcase (CONTS-0006): the figures sales staff show a prospective owner, and the ones Showcase control may
- *  replace. Overrides apply to the portfolio ("All properties") only; a single property always shows its own figures.
- *  Page views and search impressions have no live source (Channex does not pass Airbnb's listing statistics on), so
- *  they show only when someone types them in. */
 export const SHOWCASE_KEYS = [
   'today_in', 'today_out', 'today_up', 'tn_occ', 'tn_pct', 'tn_turn', 'listings',
   'rev_count', 'rev_five', 'rev_rating', 'occ_rate', 'occ_cancel', 'occ_stay', 'occ_year',
@@ -30,7 +25,6 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 const LEAD_DAYS = `(r.check_in::date - (r.created_at::timestamptz AT TIME ZONE 'Asia/Kuala_Lumpur')::date)`;
 const LISTING_NAME = `COALESCE(NULLIF(btrim(u.listing_name), ''), p.name || ' ' || u.unit_number)`;
 
-/** Guests are shown by first name and surname initial ("Nurul A.") to a room of strangers. */
 export function maskGuest(full: string | null | undefined): string {
   const parts = String(full ?? '').trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return 'Guest';
@@ -42,7 +36,6 @@ export interface ShowcaseUnit {
   bedrooms: number; bathrooms: number; maxGuests: number; airbnbId: string | null;
 }
 
-/** Listed rental units with what a listing card needs. The cover photo is the unit's newest photo (Units screen). */
 export async function showcaseUnits(env: Env, unitId?: string | null): Promise<ShowcaseUnit[]> {
   const rows = await all<any>(env, `
     SELECT u.id, ${LISTING_NAME} AS name, p.name || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit, NULLIF(btrim(p.city), '') AS city, u.bedrooms, u.bathrooms, u.max_guests,
@@ -66,7 +59,6 @@ export interface TodayBlock {
   tonight: { occupied: number; listings: number; pct: number; turnovers: number };
 }
 
-/** Today's arrivals, departures, the stays on the books and tonight, across listed rental units. */
 export async function todayBlock(env: Env, units: ShowcaseUnit[]): Promise<TodayBlock> {
   const today = todayMyt();
   const ids = JSON.stringify(units.map(u => u.id));
@@ -107,7 +99,6 @@ export async function todayBlock(env: Env, units: ShowcaseUnit[]): Promise<Today
 
 export interface ReviewCard { id: string; guest: string; stay: string | null; listing: string; rating: number; text: string; reviewedAt: string }
 
-/** The newest five-star reviews that say something, newest first. */
 export async function fiveStarReviews(env: Env, units: ShowcaseUnit[], limit: number): Promise<ReviewCard[]> {
   const byId = new Map(units.map(u => [u.id, u]));
   const rows = await all<any>(env, `
@@ -128,11 +119,8 @@ export interface Insights {
   lead: { avg: number; buckets: number[]; rows: { unitId: string; name: string; unit: string; photoId: string | null; lead: number; bookings: number; rate: number }[] };
 }
 
-/** Lead time buckets in days: 0-2, 3-7, 8-14, 15-30, over 30. */
 const BUCKET_TOP = [2, 7, 14, 30];
 
-/** Reviews, occupancy and lead time for listed rental units (or one) over [from, to]. Booking lead time is the days
- *  between when the booking reached us and check-in; an imported booking recorded after its check-in is left out. */
 export async function insights(env: Env, portfolio: ShowcaseUnit[], from: string, to: string, unitId?: string | null): Promise<Insights> {
   const units = unitId ? portfolio.filter(u => u.id === unitId) : portfolio;
   const end = addDays(to, 1);
@@ -217,7 +205,6 @@ export async function insights(env: Env, portfolio: ShowcaseUnit[], from: string
   };
 }
 
-/** The portfolio's live figures, the ones Showcase control can replace, over the last 30 days. */
 export function liveFigures(today: TodayBlock, units: ShowcaseUnit[], ins: Insights): Live {
   return {
     today_in: today.checkIns.count, today_out: today.checkOuts.count, today_up: today.upcoming.count,
@@ -231,8 +218,6 @@ export function liveFigures(today: TodayBlock, units: ShowcaseUnit[], ins: Insig
 
 export interface CalendarStay { id: string; code: string; unitId: string; guest: string; checkIn: string; checkOut: string; guests: number; status: 'completed' | 'in_stay' | 'confirmed'; total: number }
 
-/** Stays and nightly Airbnb prices of listed units (or one) for `days` nights from `from`. A night's price is the one
- *  set for it, else the standard Airbnb price (functions/_lib/channelPrice.ts), as Pricing and the Calendar show. */
 export async function calendar(env: Env, units: ShowcaseUnit[], from: string, days: number) {
   const end = addDays(from, days), last = addDays(from, days - 1), today = todayMyt();
   const ids = JSON.stringify(units.map(u => u.id));

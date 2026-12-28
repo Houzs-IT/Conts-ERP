@@ -37,7 +37,6 @@ export const TABLE = 'acc_previous_payment_records';
 export const previousKey = (source: string, id: string): string => `${source}:${id}`;
 const day = (v: unknown): string => String(v ?? '').slice(0, 10);
 
-/** Every payment of the company marked a previous record, as `${source}:${id}`. Fails closed. */
 export async function loadPreviousKeys(sb: Sb, companyId: number): Promise<{ ok: true; keys: Set<string> } | Fail> {
   const read = await paginateAll<Record<string, any>>((lo, hi) => sb.from(TABLE)
     .select('payment_source, payment_id').eq('company_id', companyId).order('id').range(lo, hi));
@@ -45,14 +44,11 @@ export async function loadPreviousKeys(sb: Sb, companyId: number): Promise<{ ok:
   return { ok: true, keys: new Set((read.data ?? []).map((r) => previousKey(String(r.payment_source), String(r.payment_id)))) };
 }
 
-/** A filter for one payment table's rows: keeps those not marked a previous record. */
 export const notPrevious = (keys: ReadonlySet<string>, source: PaymentSource) =>
   (r: { id?: unknown }): boolean => !keys.has(previousKey(source, String(r.id)));
 
-/** Why a payment cannot be marked, in the words the screen shows. */
 export type PreviousRefusal = PaymentRef & { docNo: string | null; reason: 'not_found' | 'merchant_line' | 'in_the_books'; message: string };
 
-/** What decides a mark, per payment — pure, so a test reads the rule without a database. */
 export function refusalOf(f: {
   found: boolean; docNo: string | null; merchantLine: boolean; bookedJeNo: string | null;
 }): { reason: PreviousRefusal['reason']; message: string } | null {
@@ -69,7 +65,6 @@ export function refusalOf(f: {
 
 type PaymentFacts = { docNo: string | null; paidOn: string; method: string; channel: string | null; amountSen: number; reference: string | null; customer: string | null };
 
-/** The payments named, read from both tables, with the order's or invoice's customer. */
 async function readPayments(sb: Sb, companyId: number, refs: readonly PaymentRef[]): Promise<{ ok: true; facts: Map<string, PaymentFacts> } | Fail> {
   const soIds = [...new Set(refs.filter((r) => r.source === 'SOPAY').map((r) => r.id))];
   const siIds = [...new Set(refs.filter((r) => r.source === 'SIPAY').map((r) => r.id))];
@@ -120,7 +115,6 @@ async function readPayments(sb: Sb, companyId: number, refs: readonly PaymentRef
   return { ok: true, facts };
 }
 
-/** Mark the payments a previous record — those the rule allows; the rest come back refused, each in words. */
 export async function markPrevious(sb: Sb, companyId: number, refs: readonly PaymentRef[], by: string | null): Promise<{
   ok: true; marked: PaymentRef[]; refused: PreviousRefusal[];
 } | Fail> {
@@ -128,13 +122,11 @@ export async function markPrevious(sb: Sb, companyId: number, refs: readonly Pay
   if (!payments.ok) return payments;
   const ids = [...new Set(refs.map((r) => r.id))];
 
-  /* A merchant report line holding it, matched or only linked. */
   const links = await chunkIn<Record<string, any>>(ids, (batch, lo, hi) => sb.from('acc_settlement_matches')
     .select('payment_source, payment_id').eq('company_id', companyId).in('payment_id', batch).order('payment_id').range(lo, hi));
   if (links.error) return { ok: false, reason: `merchant links: ${links.error.message}` };
   const linked = new Set(links.data.map((l) => previousKey(String(l.payment_source), String(l.payment_id))));
 
-  /* Its live entry, and whether the books count it: on or after their first day, or always when they have none. */
   const opening = await loadBooksOpening(sb, companyId);
   if (!opening.ok) return opening;
   const start = opening.opening?.booksStart ?? null;
@@ -144,7 +136,6 @@ export async function markPrevious(sb: Sb, companyId: number, refs: readonly Pay
     .eq('posted', true).order('je_no').range(lo, hi));
   if (entries.error) return { ok: false, reason: `entries: ${entries.error.message}` };
   const booked = new Map<string, string>();
-  /* `reversed` is read here, not filtered in the query (it is absent on a fresh fake row; acc/payment-reconciled). */
   for (const e of entries.data) {
     if (e.reversed) continue;
     if (start != null && day(e.entry_date) < start) continue;
@@ -164,7 +155,6 @@ export async function markPrevious(sb: Sb, companyId: number, refs: readonly Pay
     if (no) refused.push({ ...r, docNo: f?.docNo ?? null, ...no });
     else marked.push(r);
   }
-  /* Already marked is marked: a second press writes nothing. */
   const had = await marksAmong(sb, companyId, marked);
   if (!had.ok) return had;
   const fresh = marked.filter((r) => !had.keys.has(previousKey(r.source, r.id)));
@@ -176,7 +166,6 @@ export async function markPrevious(sb: Sb, companyId: number, refs: readonly Pay
   return { ok: true, marked, refused };
 }
 
-/** Which of these payments carry a mark already. */
 async function marksAmong(sb: Sb, companyId: number, refs: readonly PaymentRef[]): Promise<{ ok: true; keys: Set<string> } | Fail> {
   const ids = [...new Set(refs.map((r) => r.id))];
   if (ids.length === 0) return { ok: true, keys: new Set() };
@@ -186,7 +175,6 @@ async function marksAmong(sb: Sb, companyId: number, refs: readonly PaymentRef[]
   return { ok: true, keys: new Set(read.data.map((r) => previousKey(String(r.payment_source), String(r.payment_id)))) };
 }
 
-/** Put the payments back: each shows up again wherever it did before. */
 export async function undoPrevious(sb: Sb, companyId: number, refs: readonly PaymentRef[]): Promise<{ ok: true; undone: number } | Fail> {
   const had = await marksAmong(sb, companyId, refs);
   if (!had.ok) return had;
@@ -202,10 +190,8 @@ export async function undoPrevious(sb: Sb, companyId: number, refs: readonly Pay
   return { ok: true, undone: new Set(wanted.map((r) => previousKey(r.source, r.id))).size };
 }
 
-/** One marked payment as the list shows it. */
 export type PreviousRow = PaymentRef & PaymentFacts & { markedBy: string | null; markedAt: string };
 
-/** Every marked payment of the company, the last marked first. */
 export async function listPrevious(sb: Sb, companyId: number): Promise<{ ok: true; rows: PreviousRow[] } | Fail> {
   const read = await paginateAll<Record<string, any>>((lo, hi) => sb.from(TABLE)
     .select('payment_source, payment_id, marked_by, marked_at').eq('company_id', companyId).order('id').range(lo, hi));
@@ -218,7 +204,6 @@ export async function listPrevious(sb: Sb, companyId: number): Promise<{ ok: tru
   for (const m of marks) {
     const ref = { source: String(m.payment_source) as PaymentSource, id: String(m.payment_id) };
     const f = payments.facts.get(previousKey(ref.source, ref.id));
-    /* A payment deleted since it was marked has nothing to show; its mark is harmless. */
     if (!f) continue;
     rows.push({ ...ref, ...f, markedBy: m.marked_by == null ? null : String(m.marked_by), markedAt: String(m.marked_at ?? '') });
   }

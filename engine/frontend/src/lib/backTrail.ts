@@ -23,17 +23,12 @@ const write = (trail: string[]) => {
 };
 const pathOf = (p: string) => p.split("?")[0]!.split("#")[0]!.replace(/\/+$/, "");
 
-/** A form passed through on the way, never a place to go back to. */
 export function isPassThrough(p: string): boolean {
   const path = pathOf(p);
   const q = new URLSearchParams(p.includes("?") ? p.slice(p.indexOf("?") + 1) : "");
   return /\/(new|scan)$/.test(path) || /\/new\//.test(path) || q.has("edit") || q.has("copyFrom") || q.has("print");
 }
 
-/** Keep the trail: a new page is added; the same page with another query (a filter, a tab) replaces its own entry, and
- *  so does a page that only renamed its own address (`replaced`: a voucher opened by its id that then shows its number,
- *  /scm/payment-vouchers/<id> → /TC-HPV-…). Kept as two pages, Back from the number went to the id, not the list it was
- *  opened from, and finance's list lost its search (finance, 21 Dec 2026). */
 export function recordVisit(trail: string[], here: string, replaced = false): string[] {
   const last = trail.at(-1);
   if (last === here) return trail;
@@ -41,7 +36,6 @@ export function recordVisit(trail: string[], here: string, replaced = false): st
   return [...trail, here];
 }
 
-/** Where Back goes from `here`, and the trail cut back to it; null when nothing is behind this page. */
 export function backFrom(trail: string[], here: string): { to: string; trail: string[] } | null {
   for (let i = trail.length - 1; i >= 0; i--) {
     const p = trail[i]!;
@@ -51,16 +45,11 @@ export function backFrom(trail: string[], here: string): { to: string; trail: st
   return null;
 }
 
-/* Finance is different (finance, 10 Dec 2026: "i want the back button to go back to its home page, not to the other
-   last action page"): Back from a finance page opens that page's own list (keeping the list's filter if it was the page
-   before), never another page. Two exceptions: an AP invoice opened from a payment voucher goes back to the voucher, and a
-   voucher or journal entry opened from the bank reconciliation goes back to the reconciliation (finance, 22 Dec 2026). */
 const FINANCE = /^\/scm\/(accounting|ai-usage|ap-invoices|bank-recon|chart-of-accounts|credit-notes|daily-bank|debtors|department-spend|deposit-invoices|einvoice|finance-dashboard|finance|forecast|ledger-setup|limit-requests|maintenance-spend|merchant-recon|official-receipts|other-debtors|outstanding|party-ledger|payment-listing|payment-requests|payment-vouchers|petty-cash|receipts|reno-projects|rental-unit-costs|settlement-setup|staff-banks|staff-emails|unbilled-deliveries|unmatched-payments)(\/|$)/;
 const financeHome = (p: string): string | null => FINANCE.exec(pathOf(p))?.[1] ?? null;
 const isVoucher = (p: string) => /^\/scm\/payment-vouchers\/[^/]+$/.test(pathOf(p)) && !isPassThrough(p);
 const isJournalEntry = (p: string) => pathOf(p) === '/scm/accounting' && /[?&]entry=/.test(p);
 
-/** Where Back goes from `here`, with finance's rule applied; null sends the page to its own list. */
 export function backTo(trail: string[], here: string): { to: string; trail: string[] } | null {
   const r = backFrom(trail, here);
   const home = financeHome(here);
@@ -71,7 +60,6 @@ export function backTo(trail: string[], here: string): { to: string; trail: stri
   return null;
 }
 
-/** The page Back should open from `here` (cutting the trail to it), else null. */
 export function takeBack(here: string): string | null {
   const r = backTo(read(), here);
   if (!r) return null;
@@ -79,7 +67,6 @@ export function takeBack(here: string): string | null {
   return r.to;
 }
 
-/** Records every page this tab opens; mounted once, inside the router. */
 export function BackTrailRecorder(): null {
   const loc = useLocation();
   const replaced = useNavigationType() === "REPLACE";

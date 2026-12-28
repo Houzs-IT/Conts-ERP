@@ -1,19 +1,8 @@
-/* Where a renovation project's goods stand (owner, 15 Oct 2026): for every item line of the project, whether it is
-   ORDERED (on a live purchase order), RECEIVED (a goods receipt took it in) and DELIVERED (a delivery order handed it
-   over, or a site receipt took it in at the unit itself), with the goods receipts and delivery orders that did it.
-   The project's Procurement details card counts these per category / sub-category; it never lists the lines.
-
-   An item line is a line of one of the project's sales orders (not the RENO- system rows), or a PO line for the project
-   (scm.v_po_line_projects: one PO can buy for several) that no sales order line stands behind. Its category is its
-   product's (migration 0061), else the PO line's (migration 0116). Reads only; the documents are linked the same way
-   GET /:id/documents links them. */
-
 import type { Db } from "./load";
 import { DOS, GRS, SOS, expand } from "./documents";
 
 export interface GrRef { id: string; no: string; date: string | null; atSite: boolean; photos: number }
 export interface DoRef { id: string; no: string; date: string | null; status: string; delivered: boolean; signed: boolean; hasPod: boolean }
-/** A purchase order behind the line (owner, 16 Oct 2026: the card links every PO, DO and GR of a category). */
 export interface PoRef { id: string; no: string; date: string | null; status: string }
 export interface StatusLine {
   categoryGroup: string | null;
@@ -38,7 +27,6 @@ export interface DoLineRow { so_item_id: string | null; qty: number; do_id: stri
 const n = (v: unknown) => Number(v ?? 0);
 const pushOnce = <T extends { id: string }>(list: T[], x: T) => { if (!list.some((y) => y.id === x.id)) list.push(x); };
 
-/** One status line per item line, with its receipts and deliveries. Pure. */
 export function buildStatusLines(so: readonly SoLineRow[], po: readonly PoLineRow[], gr: readonly GrLineRow[], dos: readonly DoLineRow[]): StatusLine[] {
   const poBySo = new Map<string, PoLineRow[]>();
   for (const p of po) if (p.so_item_id) poBySo.set(p.so_item_id, [...(poBySo.get(p.so_item_id) ?? []), p]);
@@ -65,7 +53,6 @@ export function buildStatusLines(so: readonly SoLineRow[], po: readonly PoLineRo
       if (d.delivered) doQty += n(d.qty);
       pushOnce(out.dos, { id: d.do_id, no: d.do_number, date: d.date, status: d.status, delivered: d.delivered, signed: d.signed, hasPod: d.has_pod });
     }
-    /* A site receipt is the goods arriving at the unit: received and delivered at once. */
     out.deliveredQty = doQty + siteQty;
     return out;
   };

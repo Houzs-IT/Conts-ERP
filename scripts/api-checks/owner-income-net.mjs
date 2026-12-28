@@ -29,36 +29,27 @@ const stay = (id, check_in, check_out, collected_revenue, host_payout, parts) =>
   ({ id, unit_id: 'u1', check_in, check_out, collected_revenue, host_payout, channel: 'airbnb', external_ref: null, guest_name: null, ...(parts ? { parts } : {}) });
 const income = (month, stays) => S.computeUnitMonth(month, unit, terms, stays, [], [], 10000).gross;
 
-// 1. October: a stay with no payout recorded is income at its host payout (RM 802.78 = 952.23 - 149.45).
 check('Oct stay with no payout recorded counts at its host payout', income('2026-10', [stay('a', '2026-10-18', '2026-10-30', 0, 80278)]) === 80278,
   String(income('2026-10', [stay('a', '2026-10-18', '2026-10-30', 0, 80278)])));
 
-// 2. October: a recorded payout that differs from the host payout gives way to the host payout (S-22-04: 2,044.35, not 1,967.84).
 check('Oct uses the host payout, not the recorded payout', income('2026-10', [stay('b', '2026-10-01', '2026-10-31', 196784, 204435)]) === 204435,
   String(income('2026-10', [stay('b', '2026-10-01', '2026-10-31', 196784, 204435)])));
 
-// 3. A stay across the month end: October takes its October nights' share of the host payout (30 of 31 nights).
 const across = stay('c', '2026-09-30', '2026-10-31', 196784, 204435);
 check('Oct takes 30/31 of a stay that began on 30 Sep', income('2026-10', [across]) === Math.round(204435 * 30 / 31), String(income('2026-10', [across])));
 
-// 4. September keeps the recorded payout: the same stay gives Sep 1/31 of the collected revenue.
 check('Sep keeps the recorded payout', income('2026-09', [across]) === Math.round(196784 / 31), String(income('2026-09', [across])));
 
-// 5. September keeps the payment lines (a monthly instalment) where there are any.
 const instal = stay('d', '2026-09-01', '2026-10-31', 0, 300000, [{ check_in: '2026-09-01', check_out: '2026-10-01', amount: 120000 }, { check_in: '2026-10-01', check_out: '2026-10-31', amount: 125000 }]);
 check('Sep keeps the instalment lines', income('2026-09', [instal]) === 120000, String(income('2026-09', [instal])));
-// ... and October ignores them for the host payout: 30 of the stay's 60 nights.
 check('Oct ignores the instalment lines', income('2026-10', [instal]) === 150000, String(income('2026-10', [instal])));
 
-// 6. October: a stay without a host payout figure (an older caller that did not load it) keeps the recorded payout.
 check('Oct without a host payout figure falls back to the recorded payout', income('2026-10', [stay('e', '2026-10-01', '2026-10-03', 20000, undefined)]) === 20000,
   String(income('2026-10', [stay('e', '2026-10-01', '2026-10-03', 20000, undefined)])));
 
-// 6b. October: a stay with no booking value (a direct booking paid by hand) keeps its recorded money.
 const handPaid = stay('g', '2026-10-05', '2026-10-07', 0, 0, [{ check_in: '2026-10-05', check_out: '2026-10-07', amount: 30000 }]);
 check('Oct: no booking value keeps the money recorded by hand', income('2026-10', [handPaid]) === 30000, String(income('2026-10', [handPaid])));
 
-// 7. October: no "no host payout recorded" warning for a stay that has a host payout.
 const w = S.computeUnitMonth('2026-10', unit, terms, [stay('f', '2026-10-18', '2026-10-30', 0, 80278)], [], [], 10000).warnings;
 check('Oct: no missing-payout warning when the host payout is known', !w.some(x => /no host payout recorded/.test(x)), w.join(' | '));
 

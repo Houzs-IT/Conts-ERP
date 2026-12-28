@@ -1,27 +1,3 @@
-// DeliveryOrderDetailV2 — Theme C ("Ink & Petrol") design of the Delivery
-// Order detail page, matching the 2026-07-08 design handoff prototypes.
-//
-// The 4 primary actions in the sticky header all open real modal overlays:
-//   · History         — the recorded change log (scm.entity_audit_log)
-//   · Relationship Map — a node-graph modal showing the document chain
-//     PO → SO → DO (current) → GRN → Invoice, NOT an inline pipeline
-//   · Print PDF       — print-preview card + Download/Print
-//   · Edit            — navigate to the New DO form
-//
-// Stateful DO transitions (Cancel DO / Mark signed / Transfer to Sales Invoice) are
-// kept as CONDITIONAL secondary buttons within the same header, positioned
-// between Print PDF and Edit so they don't hide from ops but also don't
-// dominate the primary action bar.
-//
-// Aside dark hero flips from the earlier "Dispatch" (driver-info-forward)
-// version to a "Delivery status" card — status label + scheduled date +
-// Total items + Warehouse — because ops opens a DO detail asking "is it
-// on the road yet?", not "who's driving". Driver info moves INTO the
-// Delivery info section as an ink-tinted sub-card.
-//
-// Route: /scm/delivery-orders/:id. Data: useMfgDeliveryOrderDetail /
-// useUpdateMfgDeliveryOrderStatus (unchanged from prior V2).
-
 import { takeBack } from '../../lib/backTrail';
 import { PHONE_MORE_BUTTON, phoneMoreHeaderClass } from "../../components/scm-v2/phoneMoreActions";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
@@ -111,7 +87,6 @@ import { SkuPhotoThumb } from "../../vendor/scm/components/SkuPhotoThumb";
 import { RenovationDocBlock, renoLineColumns, useRenoDocInfo } from "./RenovationDocInfo";
 import { MarkDeliveredButton } from "./renovationDoDelivered";
 import { doDeliveredDay, doStatusWords } from "./renovationDoStatus";
-// ─── Header + item shapes (subset — full 40-field row lives in the list V2) ─
 
 type DoLifecycle = "shipped" | "invoiced" | "returned";
 
@@ -123,7 +98,6 @@ type DoHeader = HoldFields & {
   do_date: string;
   expected_delivery_at: string | null;
   customer_delivery_date: string | null;
-  /* The day the goods arrived (office Mark delivered or driver POD) and the delivered moment. */
   customer_delivered_date?: string | null;
   delivered_at?: string | null;
   debtor_code: string | null;
@@ -137,8 +111,6 @@ type DoHeader = HoldFields & {
   customer_so_no: string | null;
   po_doc_no: string | null;
   sales_location: string | null;
-  /* The branch that shipped it — the canonical binding beside the free-text
-     `sales_location` snapshot. Owner ruling 2026-09-07: header, not per line. */
   warehouse_id: string | null;
   address1: string | null;
   address2: string | null;
@@ -160,10 +132,6 @@ type DoHeader = HoldFields & {
   emergency_contact_name: string | null;
   emergency_contact_phone: string | null;
   emergency_contact_relationship: string | null;
-  /* Proof of delivery, as stored. Both are on the detail payload already
-     (delivery-orders-mfg.ts:305 selects `pod_r2_key, signature_data`); this
-     page simply never declared them, which is part of why it could close a
-     delivery without noticing there was no evidence on the row. */
   signature_data?: string | null;
   pod_r2_key?: string | null;
   departure_at?: string | null;
@@ -206,35 +174,15 @@ type DoItem = {
   cancelled?: boolean;
   item_group?: string;
   variants?: Record<string, unknown> | null;
-  /* REC P4 — per-line source rack + storekeeper resolution (stamped by the
-     detail GET: warehouse_id = ship-from warehouse, racks = candidate labels,
-     rack_id = the operator's explicit pick). */
   rack_id?: string | null;
   racks?: string[];
   warehouse_id?: string | null;
-  /* Mig 0230 — the incoming PO batch this line committed to at DO creation
-     (ship-before-arrival). The hard-from-DO anchor (Decision, docs/modules/
-     purchase-order.md 2026-08-06); returned by the detail GET's ITEM columns.
-     Display-only here — rendered as an anchored CommittedBatchCell chip. */
   committed_po_batch_no?: string | null;
-  /* Mig 20260828T0746 — R2 photo keys carried from the source SO line on
-     convert (owner 2026-08-10: 送货时照片要跟着 line). Returned by the detail
-     GET's ITEM columns; rendered read-only via DoLinePhotoStrip. */
   photo_urls?: string[];
-  /* Mig 20260907T2340 — AutoCount shipped an item code the named sales order
-     does not carry (the warehouse substituted the product at dispatch). The row
-     deliberately carries NO so_item_id, so this flag is the only thing that
-     tells it apart from an ordinary ad-hoc line. Owner ruling 2026-09-07. */
   ac_substituted?: boolean;
-  /* Per-line delivery date + whether an operator typed it (as opposed to it
-     following the header). Both have been on the detail GET's ITEM select since
-     the column existed; this page had no field for them, which is why the date
-     was editable in the form and invisible on the document. */
   line_delivery_date?: string | null;
   line_delivery_date_overridden?: boolean | null;
 };
-
-// ─── Helpers ────────────────────────────────────────────────────────────────
 
 // The DO document is quantity-only for customers. The centi money formatter
 // (fmtMoneySen) that fed the finance-gated Totals·Margin card is gone with
@@ -246,11 +194,8 @@ const soOf = (h: DoHeader): string => h.so_doc_no || "—";
 
 const brandOf = (h: DoHeader): string => h.branding || "—";
 
-/* Status words, tone and "has it arrived" come from the one DO status map (renovationDoStatus.ts), so this page,
-   the DO list and the Beta workspace say the same thing for the same row. */
 const statusOf = (h: DoHeader) => doStatusWords(h.status, h.lifecycle_state);
 
-/** Key dates > Delivered: the day it arrived once delivered, else what the status says, else Pending. */
 const deliveredKeyDate = (h: DoHeader): string => {
   const st = statusOf(h);
   if (!st.delivered) return st.tone === "error" ? st.label : "Pending";
@@ -277,8 +222,6 @@ const shipTo = (h: DoHeader): string[] =>
     [h.city, h.postcode].filter(Boolean).join(" "),
     [h.customer_state, h.customer_country].filter(Boolean).join(", "),
   ].filter((s): s is string => !!s && s.trim().length > 0);
-
-// ─── Field cell ────────────────────────────────────────────────────────────
 
 function Field({
   label,
@@ -311,8 +254,6 @@ function Field({
   );
 }
 
-// ─── Aside primitives ──────────────────────────────────────────────────────
-
 function AsideCard({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="rounded-lg border border-border bg-surface p-4 shadow-stone">
@@ -324,16 +265,6 @@ function AsideCard({ title, children }: { title: string; children: ReactNode }) 
   );
 }
 
-// ─── Totals · Margin card — REMOVED (owner 2026-07-17) ─────────────────────
-// The Revenue / Cost / Margin / Margin% aside card is gone from the DO document
-// view for EVERYONE; costing moves to the separate Finance "Fulfillment
-// Costing" module. The customer-facing totals are untouched.
-
-// REC P4 — Source rack picker. Per goods line, choose which physical rack the
-// stock ships FROM; the backend logs a rack STOCK_OUT on dispatch (honouring
-// the pick, else auto-picking the rack holding the product). Lines whose
-// warehouse has no racks are hidden. Once the DO has shipped the pick is
-// locked (the stock-out already ran) and shown read-only.
 function SourceRackCard({
   items,
   doId,
@@ -462,7 +393,6 @@ function PersonRow({
   );
 }
 
-// ─── Recent activity timeline (mirrors SalesOrderDetailV2) ─────────────────
 type ActivityDot = "success" | "primary" | "muted";
 const DOT_CLS: Record<ActivityDot, string> = {
   success: "bg-synced",
@@ -493,12 +423,6 @@ function ActivityRow({
     </div>
   );
 }
-
-// ─── Delivery-status aside hero (dark slab) ────────────────────────────────
-//
-// Replaces the earlier "Dispatch" driver-focused hero. Now surfaces the four
-// signals ops opens a DO for: state label · scheduled date · total items ·
-// warehouse. Matches the design handoff card exactly.
 
 function DeliveryStatusCard({
   header,
@@ -560,8 +484,6 @@ function DeliveryStatusCard({
   );
 }
 
-// ─── Driver sub-card (embedded inside Delivery info) ───────────────────────
-
 function DriverSubCard({ header }: { header: DoHeader }) {
   return (
     <div className="mt-4 rounded-lg border border-border-subtle bg-surface-2 px-4 py-4">
@@ -583,31 +505,6 @@ function DriverSubCard({ header }: { header: DoHeader }) {
   );
 }
 
-// ModalOverlay is now imported from the shared component so the SO/DO/SI/DR
-// detail pages don't drift on modal chrome. HistoryModal + PrintPdfModal
-// below both consume it.
-
-
-/* The synthesized "Change history" modal that stood here until 2026-09-13 is
-   gone. It built its timeline out of the header's own columns — created_at, the
-   driver name, the delivery date, the status, the line count — so it showed the
-   delivery order as it is NOW, dressed as a list of things that happened. Edit a
-   date and the "history" changed retrospectively with it; nothing that was
-   actually done to the document ever appeared. Its own comment said a real
-   history endpoint should replace it, and that endpoint has been recording this
-   document all along. It is now the shared History drawer. */
-
-// Relationship map — the inline node-graph + ModalOverlay copies that used
-// to live here were moved to a shared component (see the imports at the top
-// of the file) so SO/DO/SI/DR detail pages share one renderer. Nodes are
-// built in the main component below (chainNodes memo) and passed in as
-// props; onNodeClick handles navigation to linked cross-docs.
-
-// Print preview — this page's private PrintPdfModal was the app's ONLY print
-// preview; it is now components/scm-v2/PrintPreviewModal, shared by every
-// printable document (see that file's header).
-
-// ─── Main page ─────────────────────────────────────────────────────────────
 
 export function DeliveryOrderDetailV2() {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -618,7 +515,6 @@ export function DeliveryOrderDetailV2() {
   const detail = useMfgDeliveryOrderDetail(docRef ?? null);
   const id: string | undefined = detail.data?.deliveryOrder?.id;
   useDocNumberInAddress(DELIVERY_ORDER_REF, docRef, detail.data);
-  /* Renovation mode (mig 0116): project, building, unit and line rooms copied from the SO. */
   const reno = useRenoDocInfo("do", id);
   const updateStatus = useUpdateMfgDeliveryOrderStatus();
   const { nameOf: salespersonNameOf } = useStaffLookup();
@@ -635,12 +531,6 @@ export function DeliveryOrderDetailV2() {
   // ONE gate, shared with the lists, the SO drawer and mobile — this was a
   // hand-copied `["edit","full"].includes(...)`, and the copies disagreed.
   const canWriteDo = canOperateDeliveryOrders(user, can, pageAccess);
-  /* Ship-from branch. The header's own warehouse_id is the canonical binding
-     (it is also step 2 of resolveDoLineWarehouses, the answer for any line with
-     no SO line behind it); `sales_location` is the free-text snapshot kept
-     beside it. Labelled through the SHARED warehouseLabel rule — code first,
-     then name — so this reads byte-identical to the SO header and the PDF.
-     Owner ruling 2026-09-07: the delivery location lives on the header. */
   const warehousesQ = useWarehouses();
 
   const deliveryOrder =
@@ -655,7 +545,6 @@ export function DeliveryOrderDetailV2() {
     () => items.reduce((sum, l) => sum + Number(l.qty ?? 0), 0),
     [items]
   );
-  /* The warehouse the goods leave, the one chosen on the DO; the order's sales location only when it names none. */
   const shipFromCode = (warehousesQ.data ?? []).find((w) => w.id === deliveryOrder?.warehouse_id)?.code ?? deliveryOrder?.sales_location ?? null;
 
   useSetBreadcrumbs([
@@ -683,13 +572,6 @@ export function DeliveryOrderDetailV2() {
      the order stays the one place a payment is taken (docs/bugs/0850). */
   const soPaymentsQ = useSalesOrderPayments(deliveryOrder?.so_doc_no ?? null);
 
-  // Chain nodes for the shared Relationship Map modal, read from the LIVE
-  // `/document-flow` graph (the SO map's source) instead of a hand-built chain.
-  // This is what fixes the DO's old hard-coded GRN "Not created" — the graph
-  // resolves the real GRN(s) the DO's source SO was received on — and makes the
-  // Sales Invoice + Sales Order nodes reflect the actual downstream/upstream
-  // documents. Display-only: NONE of the DO status / delivery-planning state is
-  // read here (audit R8; see sales-doc-relationship-map.ts).
   const relMapHeader = useMemo(
     () =>
       deliveryOrder
@@ -713,24 +595,11 @@ export function DeliveryOrderDetailV2() {
     pickChoice: pickChainChoice,
   } = useDoRelationshipMap(relMapHeader);
 
-  // Back always returns to the Delivery Orders list (owner 2026-07-24: every
-  // details page's back button goes to its relevant list, not wherever
-  // browser history happens to point). The list restores its own sticky
-  // filters, so the prior filtered view comes back — no context lost.
   const goBack = () => navigate(takeBack(`${window.location.pathname}${window.location.search}`) ?? scmListReturnTo("/scm/delivery-orders"));
   const goEdit = () => id && navigate(`/scm/delivery-orders/new?edit=${id}`);
-  /* Asks WHY before it cancels (owner 2026-09-14) — the prompt is the
-     confirmation, and the server refuses a cancel without the reason. */
   const doCancel = () => {
     if (deliveryOrder) void cancelDo(deliveryOrder.id, deliveryOrder.do_number);
   };
-  /* The Ops-lead REVERT — the safety net for a wrong scan (LOADED) or an
-     accidental dispatch (DISPATCHED). The plan is derived from the current
-     status so the one control never changes meaning ambiguously: a LOADED order
-     undoes the load (→ Draft, stock returns), a DISPATCHED one undoes the
-     dispatch (→ Loaded, stock stays out — a full reset is then a second click).
-     The server owns the legal transitions, the downstream lock and the stock
-     reversal; a reason is mandatory (it lands in the audit trail). */
   const doStatusUpper = (deliveryOrder?.status || "").toUpperCase();
   const revertPlan: { to: "LOADED" | "DRAFT"; label: string; body: string } | null =
     doStatusUpper === "LOADED"
@@ -748,42 +617,20 @@ export function DeliveryOrderDetailV2() {
       multiline: true,
       validate: (v) => (v.trim() ? null : "A reason is required."),
     });
-    if (reason == null) return; // cancelled
+    if (reason == null) return;
     revert.mutate({ id: deliveryOrder.id, toStatus: revertPlan.to, reason: reason.trim() });
   };
-  /* The ONE status-advance control. Its verb and its target both come from
-     do-next-step.ts, so a DRAFT delivery order gets the same "Confirm"
-     (→ DISPATCHED) the mobile shell has always offered — until now the desktop
-     had no way to advance a draft at all: `canMarkSigned` excluded DRAFT and no
-     other control on this page or its editor writes a status. A draft raised on
-     the desktop could only be moved forward by picking up a phone, which is
-     precisely the "我又不是两套系统" complaint in a second costume. Same
-     endpoint, same body, same permission gate the phone already uses. */
   const doAdvance = () => {
     if (!deliveryOrder) return;
     const step = doAdvanceStep(deliveryOrder.status);
     if (!step) return;
-    /* The only advance step now is DRAFT → Confirm (owner 2026-08-21 removed
-       "Mark signed"); closing a delivery with its signature is the driver's
-       Proof-of-Delivery screen. So there is nothing to warn about here. */
     updateStatus.mutate({ id: deliveryOrder.id, status: step.status });
   };
   const goConvertToSi = () =>
     deliveryOrder && navigate(convertToLink('doToSi', deliveryOrder.id));
 
-  // Render the DO PDF via the SAME generator the list's Export PDF and the V1
-  // detail page use (jspdf, client-side). The old `?print=1` navigation was dead
-  // — nothing consumed that param — so the button did nothing. Reuse the shared
-  // helper instead of re-implementing.
-  //
-  // `action` is the preview dialog's three exits. "Print now" used to be a bare
-  // window.print(), which prints a BLANK sheet here (index.css's @media print
-  // reveals only .org-print-area); it now prints the real document.
   const doDeliverPdf = (action: PdfAction) => {
     if (!deliveryOrder) return Promise.resolve();
-    // Resolve the salesperson name the SAME way the on-screen field does (the PDF
-    // cannot run the staff lookup); blank ⇒ the DO omits the row rather than
-    // printing "Unassigned".
     const salesperson =
       deliveryOrder.salesperson_name ||
       salespersonNameOf(deliveryOrder.agent, deliveryOrder.salesperson_id, "") ||
@@ -800,8 +647,6 @@ export function DeliveryOrderDetailV2() {
         return generateDeliveryOrderPdf({ ...header, salesperson } as never, items as never, { action, renovation: reno });
       })
       .then(() => {
-        // Downloads and prints are terminal — close behind them. A new-tab
-        // preview leaves the dialog up so the operator can print after looking.
         if (action !== "preview") closeModal();
       })
       .catch((e) =>
@@ -813,8 +658,6 @@ export function DeliveryOrderDetailV2() {
       );
   };
 
-  // Summary lines for the print preview card — enough to confirm this is the
-  // document you meant before it goes to a printer or a customer.
   const printRows: PrintPreviewRow[] = deliveryOrder
     ? [
         { label: "Deliver to", value: deliveryOrder.debtor_name },
@@ -843,7 +686,6 @@ export function DeliveryOrderDetailV2() {
       ]
     : [];
 
-  // ── DO line item columns — Item (with variant chips) · Type (FOC/Sale) · Qty ─
   const lineColumns: Column<DoItem>[] = [
     {
       key: "item",
@@ -916,16 +758,6 @@ export function DeliveryOrderDetailV2() {
         </span>
       ),
     },
-    /* Delivery date, per line. The API has returned `line_delivery_date` on
-       every detail GET since the column went in (the ITEM select above), and
-       this page simply never rendered it — so the date an operator could see
-       and edit in the DO form was invisible on the document itself. Owner
-       2026-09-11: 「我看到是有的 可是外面没有」.
-
-       getValue is the ISO string so the column sorts, filters and exports as a
-       date; `render` formats it. An inherited date (the header's, not typed on
-       this line) is shown muted, the same distinction the form's date field
-       makes with its "Auto-inherited" styling. */
     {
       key: "lineDeliveryDate",
       label: "Delivery date",
@@ -951,10 +783,6 @@ export function DeliveryOrderDetailV2() {
           <span className="text-[13px] text-ink-muted">—</span>
         ),
     },
-    /* Photos (mig 20260828T0746) — the line's carried SO reference shots,
-       openable. Same column idiom as the SO detail's Photos column: getValue is
-       the COUNT so the column sorts/filters/exports as a number; a `render`
-       with no getValue is invisible to all three. */
     {
       key: "photos",
       label: "Photos",
@@ -973,7 +801,6 @@ export function DeliveryOrderDetailV2() {
     },
   ];
 
-  // ── Loading / error states ───────────────────────────────────────────
   if (!docRef) {
     return (
       <div className="p-8 text-center text-ink-muted">
@@ -1013,11 +840,6 @@ export function DeliveryOrderDetailV2() {
   };
 
   const rawStatus = (deliveryOrder.status || "").toLowerCase();
-  /* Both questions this page asks about status now come from ONE module, which
-     the list drawer, the phone bar below and the native mobile shell also
-     import. They used to be re-derived here by hand, and the copies disagreed:
-     on DISPATCHED this page offered "Mark signed" while the mobile shell offered
-     "Mark In Transit" for the same document. See vendor/scm/lib/do-next-step.ts. */
   const advanceStep = doAdvanceStep(deliveryOrder.status);
   const advanceReason = doAdvanceBlockReason(deliveryOrder.status);
   // A renovation DO bills nothing, so the next-step sentence about a Sales Invoice would mislead.
@@ -1030,7 +852,6 @@ export function DeliveryOrderDetailV2() {
 
   return (
     <div className="pb-56 md:pb-0">
-      {/* ─── Mobile-only dark sticky header ─────────────────────────── */}
       <div className="sticky top-0 z-20 -mx-4 -mt-4 bg-sidebar text-sidebar-ink shadow-slab md:hidden">
         <div className="flex items-center justify-between gap-3 px-4 pt-3">
           <button
@@ -1057,16 +878,12 @@ export function DeliveryOrderDetailV2() {
               <Badge tone={badgeTone} variant="solid" size="xs">
                 {stageLabel}
               </Badge>
-              {/* mig 0324 — the Delivery Order's first hold marker, BESIDE
-                  the stage rather than instead of it: the warehouse still
-                  needs to know where the goods are. */}
               <HoldChip onHold={deliveryOrder.on_hold} reason={deliveryOrder.hold_reason} />
             </span>
           </div>
         </div>
       </div>
 
-      {/* ─── Desktop sticky header ─────────────────────────────────── */}
       <div className={phoneMoreHeaderClass(moreOpen)}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3">
@@ -1087,9 +904,6 @@ export function DeliveryOrderDetailV2() {
                   <Badge tone={badgeTone} size="sm">
                     {stageLabel}
                   </Badge>
-                  {/* mig 0324 — the Delivery Order's first hold marker, BESIDE
-                      the stage rather than instead of it: the warehouse still
-                      needs to know where the goods are. */}
                   <HoldChip onHold={deliveryOrder.on_hold} reason={deliveryOrder.hold_reason} />
                 </span>
               </div>
@@ -1150,9 +964,6 @@ export function DeliveryOrderDetailV2() {
                 Cancel DO
               </Button>
             )}
-            {/* Ops-lead exception power (scm.do.revert): undo a wrong scan or an
-                accidental dispatch. Shown only when a revert is legal (LOADED or
-                DISPATCHED); the server re-checks the capability and the rules. */}
             {canRevertDelivery(user) && revertPlan && (
               <Button
                 variant="secondary"
@@ -1163,25 +974,6 @@ export function DeliveryOrderDetailV2() {
                 {revertPlan.label}
               </Button>
             )}
-            {/* ── The two status-driven controls. BOTH ARE ALWAYS RENDERED for
-                anyone who may operate a DO — disabled when the state forbids
-                them, never removed, and each carrying the sentence that says
-                why and what to do instead.
-
-                Owner, 2026-08-18, holding one delivery order from each company
-                side by side: "一个公司显示 Transfer to Sales Invoice，另一个公司
-                却是 Mark signed，这不是同一个系统会统一的东西来的吗？我又不是两套
-                系统." The code was correct — the two documents differed only in
-                STATUS — but the transfer was not shown as unavailable, it was
-                not shown at all, so from the second seat the product simply did
-                not have the feature. Absence is not a message.
-
-                The ADVANCE slot keeps one job (move THIS document along) and the
-                TRANSFER slot keeps one job (produce the NEXT document), so the
-                green button in this corner never changes meaning between two
-                documents. That is the other half of the complaint: the operator
-                should not have to read a status badge to learn what the primary
-                button will do. ── */}
             {canWriteDo && advanceStep && (
               <Button
                 variant="secondary"
@@ -1194,9 +986,6 @@ export function DeliveryOrderDetailV2() {
             {canWriteDo && (
               <MarkDeliveredButton doId={deliveryOrder.id} doNumber={deliveryOrder.do_number} status={deliveryOrder.status} />
             )}
-            {/* The transfer takes the PRIMARY slot; the advance above stays
-                secondary because it changes THIS document's own status rather
-                than producing the next document (owner rule, 2026-08-17). */}
             {canWriteDo && (
               <Button
                 variant="primary"
@@ -1219,9 +1008,6 @@ export function DeliveryOrderDetailV2() {
               </Button>
             )}
           </div>
-          {/* The reasons, as TEXT. A `title` tooltip needs a hover and would
-              have said nothing on a touch screen — and the ids below are what
-              the disabled buttons point at with aria-describedby. */}
           {canWriteDo && (
             <div className="flex max-w-[420px] flex-col items-end gap-0.5 text-right">
               <NextStepNote id="do-advance-reason" reason={advanceNote} />
@@ -1232,9 +1018,7 @@ export function DeliveryOrderDetailV2() {
         </div>
       </div>
 
-      {/* ─── Detail body ────────────────────────────────────────────── */}
       <div className="py-5">
-        {/* Mobile-only Delivery status hero */}
         <div className="mb-3 rounded-lg border border-border bg-surface p-4 shadow-stone md:hidden">
           <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
             Delivery status
@@ -1261,7 +1045,6 @@ export function DeliveryOrderDetailV2() {
 
         <DetailGrid>
           <DetailMain>
-            {/* Customer info — Customer SO No. first, per design */}
             <RenovationDocTrail kind="do" id={id} />
             <Section title="Customer">
               <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-3">
@@ -1332,7 +1115,6 @@ export function DeliveryOrderDetailV2() {
               </div>
             </Section>
 
-            {/* Delivery address + Emergency contact */}
             {reno && (
               <Section title="Project">
                 <RenovationDocBlock data={reno} kind="do" />
@@ -1386,7 +1168,6 @@ export function DeliveryOrderDetailV2() {
               </div>
             </Section>
 
-            {/* Delivery info (with embedded Driver sub-card) */}
             <Section title="Delivery info">
               <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-3">
                 <Field label="DO date" value={fmtDate(deliveryOrder.do_date)} />
@@ -1404,9 +1185,6 @@ export function DeliveryOrderDetailV2() {
                   }
                   muted={!deliveryOrder.customer_delivery_date}
                 />
-                {/* Which branch shipped it. Resolved id first, then the stored
-                    text snapshot; a document whose location the book could not
-                    answer says so rather than borrowing a default. */}
                 <Field
                   label="Ship-from warehouse"
                   value={
@@ -1424,7 +1202,6 @@ export function DeliveryOrderDetailV2() {
                 />
               </div>
 
-              {/* Driver sub-card — moved into Delivery info per the new design */}
               <DriverSubCard header={deliveryOrder} />
 
               {foldedNote && (
@@ -1439,7 +1216,6 @@ export function DeliveryOrderDetailV2() {
               )}
             </Section>
 
-            {/* Line items */}
             <Section
               title={`Line items · ${items.length}`}
               actions={
@@ -1471,10 +1247,6 @@ export function DeliveryOrderDetailV2() {
           <DetailAside>
             <div className="hidden lg:sticky lg:top-[124px] space-y-3 md:block">
               <DeliveryStatusCard header={deliveryOrder} totalQty={totalQty} shipFrom={shipFromCode} />
-
-              {/* Owner 2026-07-17: Totals·Margin (Revenue/Cost/Margin) card
-                  removed from the DO document view for EVERYONE — costing moves
-                  to the separate Finance "Fulfillment Costing" module. */}
 
               <SourceRackCard
                 items={items}
@@ -1555,11 +1327,6 @@ export function DeliveryOrderDetailV2() {
                 />
               </AsideCard>
 
-              {/* Collected on the ORDER — its own card rather than extra rows
-                  anywhere else, because these receipts were banked against the
-                  sales order and not against this delivery, and merging the two
-                  would lose exactly the fact the office needs: which document
-                  took the money. Read-only here; it is edited on the order. */}
               {deliveryOrder.so_doc_no && (
                 <AsideCard title={`Collected on ${deliveryOrder.so_doc_no}`}>
                   <CollectedOnOrderCard
@@ -1572,9 +1339,6 @@ export function DeliveryOrderDetailV2() {
                 </AsideCard>
               )}
 
-              {/* Recent activity — synthesized from the header's status +
-                  origin info (same source as the History modal; no new
-                  fetch), mirroring SalesOrderDetailV2's aside card. */}
               <AsideCard title="Recent activity">
                 <ActivityRow
                   title={`Status · ${statusOf(deliveryOrder).label}`}
@@ -1614,17 +1378,6 @@ export function DeliveryOrderDetailV2() {
         </DetailGrid>
       </div>
 
-      {/* Fixed bottom action bar (phone only).
-
-          THE SAME TWO CONTROLS AS THE DESKTOP HEADER, and for the same reason.
-          This bar used to carry Edit / Print / Call and nothing else: at phone
-          width this page offered no next step at ANY status — not even a
-          disabled one — so a storeman looking at a signed delivery order saw a
-          finished document and the Sales Invoice was never raised. A fix that
-          lands on one breakpoint of one page reproduces exactly the defect it
-          was written to end, which is how DateField came to be wired into 14 of
-          189 date inputs. The reason renders as TEXT here because a `title`
-          tooltip cannot be summoned on a touch screen. */}
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-surface/95 px-3 pb-6 pt-2.5 shadow-slab backdrop-blur-sm md:hidden">
         {canWriteDo && (
           <div className="mb-1.5 flex flex-col gap-0.5">
@@ -1693,7 +1446,6 @@ export function DeliveryOrderDetailV2() {
         </div>
       </div>
 
-      {/* Modals */}
       {historyOpen && (
         <DocumentHistoryDrawer doc="DELIVERY_ORDER" id={String(deliveryOrder.id)}
           label={deliveryOrder.do_number} onClose={() => setHistoryOpen(false)} />
@@ -1703,15 +1455,10 @@ export function DeliveryOrderDetailV2() {
         onClose={closeModal}
         nodes={chainNodes}
         onNodeClick={(n) => {
-          // The hook returns TRUE when the click navigated away, so the map
-          // closes; an in-app notice keeps it open (renders over the map).
           if (onChainNodeClick(n)) closeModal();
         }}
         pairing={chainPairing}
       />
-      {/* A chain slot standing for several documents opens this chooser instead
-          of a notice that only named them. The picked one opens in its own tab of the
-          in-app strip. */}
       <DocumentChoiceDialog
         prompt={chainChoice}
         onClose={closeChainChoice}

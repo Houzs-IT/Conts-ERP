@@ -6,7 +6,7 @@ import { checkSen, checkDate, invalid, type Fields } from '../../_lib/validate';
 
 const CONDITIONS = ['good', 'fair', 'replace_soon', 'damaged'];
 const CATEGORIES = ['furniture', 'appliance', 'electronics', 'linen', 'kitchenware', 'fittings'];
-const WRITE_ROLES = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
+const WRITE_ROLES = ['management'];
 
 /** GET /api/inventory?unitId= — every item, with what it cost (finance roles only). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -36,7 +36,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/inventory { unitNumber, propertyName, name, category, quantity, condition, purchaseCost, installedOn, replaceBy, notes } */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -66,7 +65,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   return json({ id }, 201);
 };
 
-/** PATCH /api/inventory { id, condition?, notes?, replaceBy?, quantity? } */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

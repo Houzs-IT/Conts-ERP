@@ -3,8 +3,6 @@ import { requireSession } from '../../../_lib/auth';
 import { demoAllowed, demoAsked } from '../../../_lib/demo';
 import { createReview, type ReviewInput } from '../../../_lib/demoRecords';
 
-/** POST /api/demo/reviews { unitId, reservationId?, channel, rating, comment?, reply?, reviewedAt }
- *  A sample review, saved in schema demo and shown in Demo mode only. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

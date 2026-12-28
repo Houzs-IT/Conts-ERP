@@ -1,8 +1,3 @@
-// Conts only (not part of Houzs's code): is the ledger ready to go live? (finance phase 1, spec 3.4; gaps G8, G9.)
-//
-// Every automatic posting reads a rule (scm.acc_account_roles, with the AutoCount codes as the fallback) or an item
-// group's binding (scm.acc_item_group_accounts); a payment voucher's number needs its bank's letter; and nothing posts
-// the right way until the books have a start date. One answer for the Ledger setup page: what is wrong, by name.
 import { DEFAULT_ROLE_CODES, resolveRoles, type AccountRole } from "../acc/rules";
 import { loadLedgerSettings } from "../acc/ledger-settings";
 import { isClearingCode } from "../scm/routes/accounting-settlement";
@@ -44,7 +39,6 @@ export interface LedgerSetupStatus {
   roles: { role: string; accountCode: string; kind: RoleKind; problem: null | RoleProblem }[];
   itemGroups: { group: string; missing: BindingColumn[] }[];
   banksWithoutLetter: string[];
-  /** Customer or supplier controls (SDC / SCC) with sub-accounts under them: they cannot be posted to (Conts). */
   controlsWithChildren: string[];
   ledgerStartDate: string | null;
 }
@@ -90,8 +84,6 @@ export async function ledgerSetupStatus(sb: Db, companyId: number): Promise<Ledg
     .map((g) => ({ group: g.code, missing: BINDING_COLUMNS.filter((col) => !String(binds.get(g.code)?.[col] ?? "").trim()) }))
     .filter((g) => g.missing.length > 0);
 
-  // The cash drawer mints on its fixed letter (payment-vouchers.ts mintFormalPvNo); every other money account needs one,
-  // except a petty cash float's own account, open or closed (Conts): nothing pays a voucher out of it.
   const floatAccounts = new Set(((floatsRes.data ?? []) as Array<{ account_code: string | null }>).map((f) => f.account_code).filter(Boolean));
   const lettered = new Set(((lettersRes.data ?? []) as Array<{ account_code: string; letter: string | null }>)
     .filter((l) => String(l.letter ?? "").trim()).map((l) => l.account_code));
@@ -99,7 +91,6 @@ export async function ledgerSetupStatus(sb: Db, companyId: number): Promise<Ledg
     .filter((a) => a.acc_money === true && a.is_active === true && a.account_code !== roles.CASH && !floatAccounts.has(a.account_code) && !lettered.has(a.account_code))
     .map((a) => a.account_code).sort();
 
-  /* Conts: a customer or supplier control is posted to directly; one with sub-accounts would refuse every posting. */
   const parents = new Set(chart.map((a) => a.parent_code).filter(Boolean));
   const controlsWithChildren = chart
     .filter((a) => (a.special_type === "SDC" || a.special_type === "SCC") && parents.has(a.account_code))

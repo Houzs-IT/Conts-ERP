@@ -1,11 +1,5 @@
 import { z } from 'zod';
 
-/**
- * The employee record's fields (migration 0165, PLAN-hr-employees.md), ported from Hookka's Employee Master. No database
- * code here: the Employees tab imports this too, so the form and the API use the same lists and the same rules.
- */
-
-/** Malaysian banks, a fixed list (Hookka, owner 1 Aug 2026): a bank typed two ways is how a payment file gets rejected. */
 export const MALAYSIAN_BANKS = [
   'Maybank', 'CIMB Bank', 'Public Bank', 'RHB Bank', 'Hong Leong Bank', 'AmBank', 'Bank Islam', 'OCBC Bank', 'UOB Bank',
   'HSBC Bank', 'Affin Bank', 'Alliance Bank', 'Bank Simpanan Nasional', 'Bank Rakyat', 'Agrobank', 'MBSB Bank',
@@ -15,7 +9,6 @@ export const MALAYSIAN_BANKS = [
 export const PAYMENT_METHODS = ['transfer', 'cash'] as const;
 export const PAY_BASES = ['monthly', 'daily'] as const;
 export const TAX_RESIDENCIES = ['resident', 'non_resident'] as const;
-/** LHDN's three MTD categories. Single and "married, spouse working" give the same PCB but are different declarations. */
 export const TAX_CATEGORIES = ['single', 'married_spouse_not_working', 'married_spouse_working'] as const;
 
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
@@ -43,9 +36,7 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date.');
 const text = (max: number) => z.string().trim().max(max).transform(v => v || null).nullable();
 const sen = z.int().min(0).max(100_000_000);
 
-/** What the Employees form saves. Every field is the whole value, not a change. */
 export const employeeInput = z.object({
-  /** Hookka's Operator / Operator Leader as one tick (owner, 26 Oct 2026): a leader, or a normal employee. */
   position: z.enum(POSITIONS),
   nationality: text(40),
   joinDate: day.nullable(),
@@ -75,31 +66,23 @@ export const employeeInput = z.object({
 }).refine(e => e.status !== 'resigned' || !!e.resignedAt, { path: ['resignedAt'], message: 'Give the last working day.' });
 export type EmployeeInput = z.infer<typeof employeeInput>;
 
-/** One person on the Employees tab: the roster entry, and the HR record (defaults until it is first saved). */
 export interface Employee extends EmployeeInput {
-  /** The HR record's id; null until it is first saved. */
   id: string | null;
   cleanerId: string | null;
   technicianId: string | null;
   renovatorId: string | null;
-  /** The project brand a Renovation person works under (migration 0324); null for everyone else or not yet picked. */
   brandId: number | null;
   brandName: string | null;
   name: string;
   phone: string | null;
   email: string | null;
-  /** EMP-001, from the login "Give app access" made; null without app access. */
   employeeId: string | null;
-  /** At least one of their roster entries is switched on. */
   isActive: boolean;
-  /** Each department's roster entry is switched on; false when they are not on that roster. */
   cleanerActive: boolean;
   technicianActive: boolean;
-  /** The field login the roster entries share; null without app access. */
   userId: string | null;
 }
 
-/** The record a person starts with before anyone saves one. Matches the column defaults in migration 0165. */
 export const EMPLOYEE_DEFAULTS: EmployeeInput = {
   position: 'employee', nationality: null, joinDate: null, status: 'active', resignedAt: null,
   payBasis: 'monthly', basicSalarySen: 0, dailyRateSen: 0, workingDaysPerMonth: 26, workingHoursPerDay: 8, otMultiplier: 1.5,
@@ -109,7 +92,6 @@ export const EMPLOYEE_DEFAULTS: EmployeeInput = {
   taxResidency: null, taxCategory: null, taxChildReliefSen: null, annualLeaveDays: null, medicalLeaveDays: null,
 };
 
-/** The departments an employee works in: the rosters they are on (Working Hours, Department Labor). */
 export const DEPARTMENTS = ['cleaning', 'maintenance', 'renovation'] as const;
 export type Department = (typeof DEPARTMENTS)[number];
 export const RENOVATION_LABEL = 'Renovation';

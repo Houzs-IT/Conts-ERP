@@ -1,6 +1,3 @@
-/* The Cash Flow's exports carry the sheet the screen shows (owner
-   2026-09-19: 显示什么就 export 什么) — pure here: the sheet's title, period,
-   letterhead lines and money dress; the table itself is report-sheet.test.ts. */
 import { describe, expect, it } from 'vitest';
 import { cashFlowSheet, fmtRp } from './rp-report-pdf';
 import type { RpReport } from './rp-report-queries';

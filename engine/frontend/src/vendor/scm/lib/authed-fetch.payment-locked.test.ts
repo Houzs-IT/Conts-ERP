@@ -1,19 +1,3 @@
-// ----------------------------------------------------------------------------
-// A locked payment's refusal reaches the operator as the SERVER'S sentence.
-//
-// PRODUCTION, 2026-09-11 (docs/bugs/0821). Finance corrected a mis-keyed card
-// payment on 2990-SO-2607-012 (bank 3,052.00, keyed 3,053.00) and was shown
-// "That clashes with something already in the system. Please refresh and
-// check." The route had answered `{ error: 'payment_edit_locked', reason:
-// 'This payment can no longer be changed because it was matched on a merchant
-// settlement report on 2026-09-11. …' }` — 212 characters, over the sentence
-// filter's 200 — so the explanation was held and dropped, and the operator was
-// sent to refresh a page that would refuse again.
-//
-// Two things pin that here: the server's sentence wins when it is sayable
-// (the code is in SERVER_SENTENCE_WINS), and when it is not, the floor is a
-// sentence about a LOCKED PAYMENT rather than the status-code catch-all.
-// ----------------------------------------------------------------------------
 import { describe, expect, test } from 'vitest';
 import { humanApiError } from './authed-fetch';
 import { paymentReconciledMessage } from './so-field-policy';

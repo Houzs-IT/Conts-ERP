@@ -1,14 +1,3 @@
-// ----------------------------------------------------------------------------
-// so-money-queries — the money on a Sales Order (cancelled, or live since
-// 2026-09-16: a live order keeps its deposit fraction and may move the rest)
-// and its two exits (owner 2026-09-15; docs/bugs/0927, the backend;
-// docs/bugs/0931, these screens): the panel's read, the refund request, the
-// orders a new order may draw on, Finance's list — and the one vocabulary a CONVERTED
-// payment row speaks on the desktop: the method label the select shows, the
-// URL parameter the cancelled order's Convert button hands the New SO page,
-// and the draft rows that parameter seeds.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
@@ -32,7 +21,6 @@ export type OrderMoney = {
   conversions: MoneyConversion[];
   convertedSen: number;
   remainingSen: number;
-  /** The order's total; the fraction a live order keeps (0 once cancelled); what must stay; what may move. */
   totalSen: number;
   keepFraction: number;
   keepSen: number;
@@ -43,14 +31,11 @@ export type OrderMoney = {
 export type ConvertSource = {
   docNo: string; customer: string | null; status: string | null; cancelledOn: string | null;
   remainingSen: number; bookedSen: number;
-  /** What may move to another order: the remaining, less the floor a live order keeps. */
   movableSen: number; keepSen: number;
 };
 
 export const ORDER_MONEY_KEY = (docNo: string) => ['so-money', docNo] as const;
 
-/** The panel's read: what the order collected, what left, what is left, and
-    this customer's other cancelled orders with money. */
 export const useOrderMoney = (docNo: string | null | undefined) => useQuery({
   queryKey: ORDER_MONEY_KEY(docNo ?? ''),
   queryFn: () => authedFetch<{ money: OrderMoney; others: ConvertSource[] }>(`/mfg-sales-orders/${encodeURIComponent(docNo ?? '')}/money`),
@@ -59,7 +44,6 @@ export const useOrderMoney = (docNo: string | null | undefined) => useQuery({
   retry: retryUnlessClientError,
 });
 
-/** The orders THIS order may draw on (its customer's, plus any named outright). */
 export const useConvertSources = (docNo: string | null | undefined, also: string[] = []) => useQuery({
   queryKey: ['so-convert-sources', docNo ?? '', also.join(',')],
   queryFn: () => authedFetch<{ sources: ConvertSource[] }>(`/mfg-sales-orders/${encodeURIComponent(docNo ?? '')}/convert-sources${also.length ? `?also=${encodeURIComponent(also.join(','))}` : ''}`),
@@ -68,9 +52,6 @@ export const useConvertSources = (docNo: string | null | undefined, also: string
   retry: retryUnlessClientError,
 });
 
-/** Every order of any status still holding money it may refund or move —
-    the Sales Orders list's bar, the New SO page; narrowed to one customer's
-    by phone when a phone is given (a page with no order yet). */
 export const useOrdersWithMoney = (phone?: string | null, enabled = true) => useQuery({
   queryKey: ['so-with-money', phone ?? ''],
   queryFn: () => authedFetch<{ orders: ConvertSource[]; totalRemainingSen: number }>(`/mfg-sales-orders/with-money${phone ? `?phone=${encodeURIComponent(phone)}` : ''}`),
@@ -79,8 +60,6 @@ export const useOrdersWithMoney = (phone?: string | null, enabled = true) => use
   retry: retryUnlessClientError,
 });
 
-/** Finance's list — every CANCELLED order still holding money (its money has
-    to go somewhere). */
 export const useCancelledWithMoney = (phone?: string | null, enabled = true) => useQuery({
   queryKey: ['so-cancelled-with-money', phone ?? ''],
   queryFn: () => authedFetch<{ orders: ConvertSource[]; totalRemainingSen: number }>(`/mfg-sales-orders/cancelled-with-money${phone ? `?phone=${encodeURIComponent(phone)}` : ''}`),
@@ -89,8 +68,6 @@ export const useCancelledWithMoney = (phone?: string | null, enabled = true) => 
   retry: retryUnlessClientError,
 });
 
-/** The Refund button: a Customer Refund voucher DRAFT for Finance. */
-/** One refund draft for each of several cancelled orders (the SO list's bar). */
 export const useRequestRefunds = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -117,8 +94,6 @@ export const useRequestRefunds = () => {
   });
 };
 
-/** A cancelled order named by number, as a source to take money from — or
-    why it cannot be one. */
 export const readConvertSource = async (docNo: string): Promise<{ ok: true; source: ConvertSource } | { ok: false; reason: string }> => {
   const clean = docNo.trim();
   if (!clean) return { ok: false, reason: 'Type the order number.' };
@@ -149,13 +124,6 @@ export const useRequestRefund = (docNo: string) => {
   });
 };
 
-/* ── The converted row's vocabulary on the desktop ─────────────────────── */
-
-/** A picker that lists the customer's own orders takes another order by
-    number — any customer's (owner 2026-09-16: 可能多张、不同顾客). The listed
-    rows come first; an order named here joins them once the server says it
-    has money to give. One home for the panel's picker, the payment row's
-    select and the phone's field. */
 export function useAddedConvertSources(listed: ConvertSource[]) {
   const [added, setAdded] = useState<ConvertSource[]>([]);
   const [more, setMore] = useState('');
@@ -177,16 +145,11 @@ export function useAddedConvertSources(listed: ConvertSource[]) {
 
 const fmtRmPlain = (sen: number): string => `RM ${(sen / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-/** The method label the select shows for money moved from another order —
-    not a maintenance row (it is not a way money arrives), a label of its own. */
 export const CONVERT_LABEL = 'Convert from another SO';
-/** The ledger code the row is stored under (acc/payments.ts CONVERTED_METHOD). */
 export const CONVERTED_METHOD = 'converted';
 
 export type ConvertPick = { docNo: string; amountSen: number };
 
-/** `?convert=SO-a:40000,SO-b:30000` — what the cancelled order's Convert
-    button hands the New SO page: one pick per cancelled order, in sen. */
 export const convertParamOf = (picks: ConvertPick[]): string =>
   picks.filter((p) => p.docNo && p.amountSen > 0).map((p) => `${p.docNo}:${p.amountSen}`).join(',');
 
@@ -199,7 +162,5 @@ export const convertPicksFrom = (param: string | null | undefined): ConvertPick[
     return Number.isInteger(amountSen) && amountSen > 0 ? [{ docNo, amountSen }] : [];
   });
 
-/** Where the New SO page opens with the money already on it: the cancelled
-    order's customer and lines copied (`copyFrom`), one converted row per pick. */
 export const newOrderWithMoneyHref = (copyFrom: string, picks: ConvertPick[]): string =>
   `/scm/sales-orders/new?copyFrom=${encodeURIComponent(copyFrom)}&convert=${encodeURIComponent(convertParamOf(picks))}`;

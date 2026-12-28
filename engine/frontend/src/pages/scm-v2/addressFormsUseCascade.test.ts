@@ -1,15 +1,3 @@
-/* EVERY ADDRESS FORM PICKS ITS STATE, CITY AND POSTCODE FROM THE SAME LISTS.
- *
- * The owner, 2026-09-14, on the Delivery Order convert screen: the State, City
- * and Postcode boxes were free text while the Sales Order form offers them as
- * dropdowns — 「它应该跟 Sales Order 的方法一样，是 dropdown 的格式」.
- * DeliveryOrderNewV2 was the only document form left that way; nothing noticed,
- * because each form wires the shared cascade by hand.
- *
- * This scans every form that labels both a State and a Postcode field and
- * requires the shared StatePicker. A form that shows those words for another
- * reason is listed in NOT_AN_ADDRESS_FORM with why.
- */
 import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -68,9 +56,6 @@ describe('address forms use the shared State picker', () => {
   });
 
   it('the Delivery Order address uses the SAME widgets as the Sales Order — searchable City, the shared Postcode field', () => {
-    /* Owner 2026-09-14: 「一定要跟 Sales Order 一模一样」. Same functions is not
-       enough if the boxes behave differently: the order form's City is typeable
-       and its Postcode is the shared field (searchable, with the Singapore lookup). */
     const so = forms.find((f) => f.rel === 'pages/scm-v2/SalesOrderNew.tsx');
     const doForm = forms.find((f) => f.rel === 'pages/scm-v2/DeliveryOrderNewV2.tsx')!;
     for (const widget of ['<StatePicker', '<SearchableSelect', '<AddressPostcodeField']) {

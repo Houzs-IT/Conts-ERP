@@ -47,8 +47,6 @@ export const PAYMENT_VOUCHER_OPEN_PATHS: readonly OpenPath[] = [
 
 type GuardUser = { permissions?: readonly string[]; permissions_set?: ReadonlySet<string> } | undefined;
 
-/** Does this caller hold the Ledger, literally? For a route that is open to everyone but has ledger records in it
-    (the change history: the ledger settings' entries). */
 export function holdsLedger(user: unknown): boolean {
   const u = user as GuardUser;
   return hasPermissionLiterally(u?.permissions_set ?? u?.permissions ?? [], LEDGER_KEY);

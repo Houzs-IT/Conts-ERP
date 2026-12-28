@@ -1,5 +1,3 @@
-// Owner decision C6 (Conts, 11 Oct 2026): a goods receipt with an item code that
-// is not in Products is refused before anything is written.
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';

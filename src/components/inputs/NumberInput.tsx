@@ -6,18 +6,13 @@ export interface NumberInputProps extends NumericBaseProps {
   onChange: (value: number | null) => void;
   min?: number;
   max?: number;
-  /** Decimal places kept. 0 (whole numbers) by default. */
   decimals?: number;
   allowNegative?: boolean;
-  /** ArrowUp/ArrowDown change the value by this much. Defaults to 1 for whole numbers, off otherwise. */
   step?: number;
-  /** Thousands separator once the field is left. On by default; turn off for codes such as a postcode prefix. */
   grouping?: boolean;
-  /** Unit shown inside the field on the right, e.g. "h", "km". */
   suffix?: ReactNode;
 }
 
-/** Counts, quantities, minutes, kilometres. Text field with a numeric keyboard; see NumericInput for why. */
 export function NumberInput({ value, onChange, min, max, decimals = 0, allowNegative, step, grouping = true, suffix, ...rest }: NumberInputProps) {
   const scale = 10 ** decimals;
   const toScaled = (n: number) => Math.round(n * scale);

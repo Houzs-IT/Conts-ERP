@@ -1,5 +1,3 @@
-// Dragging a list's column header onto another moves it before or after that column (chew, 13 Nov 2026: "这个header 可以拖动
-// 自己排吗？根据user"). src/lib/columnOrder.ts moves the column in the table's whole layout, hidden columns included.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -50,8 +48,6 @@ test('opening a saved view changes the columns only when the view keeps some (re
   assert.equal(viewKeepsColumns({}), false);
 });
 
-// Review, 13 Nov 2026: a shared computer (the front desk) keeps each person's own order; drag only where the Columns
-// menu can put a column back; a change waiting to be sent goes at once when the list is left.
 const { layoutKeys, readLayout, columnControls, columnSaver } = await import('./columnOrder.ts');
 const store = o => ({ getItem: k => (k in o ? o[k] : null) });
 
@@ -70,12 +66,9 @@ test('each person on a shared computer has their own column order there; the one
 
 test('headers drag only where the Columns menu can put a column back, and the order goes with desk accounts on every such list', () => {
   assert.deepEqual(columnControls({ desk: true, visible: 5 }), { drag: true, account: true });
-  // A list inside a record: no toolbar or no Columns menu (owner, Oct 2026).
   assert.deepEqual(columnControls({ noToolbar: true, desk: true, visible: 5 }), { drag: false, account: false });
   assert.deepEqual(columnControls({ noColumns: true, desk: true, visible: 5 }), { drag: false, account: false });
-  // One column left on screen: nothing to drag onto, but the Columns menu still saves.
   assert.deepEqual(columnControls({ desk: true, visible: 1 }), { drag: false, account: true });
-  // Owners and field roles keep no views on the account: the order stays in their browser.
   assert.deepEqual(columnControls({ desk: false, visible: 5 }), { drag: true, account: false });
 });
 
@@ -128,7 +121,6 @@ test('a save that fails is quiet and the next one still goes', async () => {
   assert.equal(s.pending(), false);
 });
 
-// Review, 13 Nov 2026: the drop works out its side from where the pointer is let go, not from the last hover drawn.
 const { dropSide, COLUMN_DRAG_TYPE } = await import('./columnOrder.ts');
 
 test('a column lands before a header when let go over its left half, after it over its right half', () => {

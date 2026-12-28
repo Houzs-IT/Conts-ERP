@@ -1,15 +1,3 @@
-// Writes functions/_lib/apiRoutes.generated.ts: every GET handler under functions/api, in the order Cloudflare Pages
-// tries them, for the AI Connector's in-process reads (functions/_lib/mcpDispatch.ts, mcpRoutes.ts); and every write
-// handler (POST / PUT / PATCH / DELETE, or a catch-all onRequest), for the ONE write a confirmed AI action makes
-// (the session middleware admits only the catalog entry its permit names, functions/_lib/mcpCatalog.ts).
-// build().writes lists every write route, the connector's own included, for the catalog ratchet
-// (src/lib/mcpCatalog.test.mjs: a write route with no catalog entry fails CI).
-//
-//   node scripts/gen-api-routes.mjs           rewrite the file (npm run build does this first)
-//   node scripts/gen-api-routes.mjs --check   exit 1 when the file is stale (npm run check, CI)
-//
-// The route path and the order follow wrangler's own filepath routing (generateConfigFromFileTree and compareRoutes in
-// wrangler-dist/cli.js): index files answer their folder, [id] is one segment (:id), [[path]] any number (:path*).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +16,6 @@ function files(dir) {
   return out;
 }
 
-/** wrangler's compareRoutes. */
 function compareRoutes(a, b) {
   const segs = p => p.slice(1).split('/').filter(Boolean);
   const sa = segs(a.path), sb = segs(b.path);
@@ -55,8 +42,6 @@ export function build() {
     const rel = path.relative(path.join(ROOT, 'functions'), full).split(path.sep).join('/');
     const text = fs.readFileSync(full, 'utf8');
     if (/export\s*\{[^}]*\bonRequest/.test(text)) problems.push(`${rel}: exports a handler with export { ... }; the generator reads only export const / function`);
-    // The connector's own endpoints never answer a connector read (functions/_lib/mcpAccess.ts blocks them), and leaving
-    // them out keeps the table from importing the modules that import it.
     let route = rel.replace(/\.ts$/, '');
     if (/(^|\/)index$/.test(route)) route = route.replace(/\/?index$/, '');
     route = `/${route}`.replace(/\[\[(\w+)\]\]/g, ':$1*').replace(/\[(\w+)\]/g, ':$1');

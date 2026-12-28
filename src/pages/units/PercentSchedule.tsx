@@ -33,7 +33,6 @@ function scopeNote(kind: PriceKind, unit: ScheduleUnit | null): string {
     : 'Basic and Deep clean, worked out from each list price on the first day (every bed size or layout). Only jobs from the first to the last day use it; after that the prices go back.';
 }
 
-/** Prices up or down by one percent from a date: cleaning for all units or one, maintenance for the chosen catalog items. */
 export function PercentSchedule({ kind, targets, unit, onSaved }: { kind: PriceKind; targets: PriceTarget[]; unit: ScheduleUnit | null; onSaved: () => void }) {
   const toast = useToast();
   const [from, setFrom] = useState('');

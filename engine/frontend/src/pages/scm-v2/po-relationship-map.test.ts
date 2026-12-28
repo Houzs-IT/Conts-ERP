@@ -1,10 +1,3 @@
-// Unit tests for the pure ChainNode builder behind the Purchase Order
-// Relationship Map + the "From SOs: …" note fallback parser. They assert the
-// map's two load-bearing behaviours: nodes are ANCHORED to this PO (a sibling
-// PO's GRN must not paint this PO's GRN done — the hook feeds edge-walked
-// nodes, and the builder renders exactly what it is given), and a pre-MRP PO
-// (no so_item_id link) still names its source SOs from its own note.
-
 import { describe, expect, it } from 'vitest';
 import type { FlowNode } from '../../vendor/scm/lib/flow-queries';
 import { buildPoChainNodes, parsePoNoteSos } from './po-relationship-map';
@@ -82,9 +75,6 @@ describe('buildPoChainNodes', () => {
     expect(cell(nodes, 'Purchase Return').meta).toBe('Tap to open');
   });
 
-  /* "Soft until DO, hard from DO" — the floating slot. A live MRP pairing is
-     shown but never painted as Linked: it floats (dashed, tappable) and a
-     stored raise-link always beats it for the slot's solid state. */
   it('floats a live MRP pairing on a stock buy — pending + float, never done', () => {
     const nodes = buildPoChainNodes(header, [], [], [], [], openAll, ['SO-9']);
     const so = cell(nodes, 'Sales Order');
@@ -98,7 +88,7 @@ describe('buildPoChainNodes', () => {
   it('a stored raise-link keeps the slot solid; extra floating SOs join the count', () => {
     const nodes = buildPoChainNodes(header, ['SO-1'], [], [], [], openAll, ['SO-1', 'SO-2']);
     const so = cell(nodes, 'Sales Order');
-    expect(so.doc).toBe('2 sales orders'); // SO-1 stored + SO-2 floating, deduped
+    expect(so.doc).toBe('2 sales orders');
     expect(so.state).toBe('done');
     expect(so.float).toBe(false);
   });

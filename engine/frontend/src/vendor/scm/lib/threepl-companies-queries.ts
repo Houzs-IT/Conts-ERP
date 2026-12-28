@@ -1,19 +1,10 @@
-// 3PL carrier COMPANY master hooks (WS4a) — the owner-maintained list of 3PL
-// vendors. A 3PL is a company that owns several lorries; a solo operator is a
-// one-lorry company. Backed by scm.threepl_companies (mig 0210) via
-// /api/scm/threepl-companies. Lorries attach to a company through
-// scm.lorries.threepl_company_id (set from the lorry drawer).
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 
 export type ThreePLCompanyRow = {
   id: string;
-  /** Minted 3PL-### (mig 0242). Null only on a row that predates the backfill
-   *  AND was never re-saved — seeing one is a bug, not an empty field. */
   code: string | null;
   name: string;
-  /** SSM registration number. Unique per tenant when present (mig 0237). */
   registrationNo: string | null;
   contactName: string | null;
   contactPhone: string | null;
@@ -41,9 +32,6 @@ export type NewThreePLCompany = {
   isActive?: boolean;
 };
 
-/** A carrier's own crew and lorries — read-only (GET /threepl-companies/:id/fleet).
- *  The rows are created and edited through /drivers, /helpers and /lorries, which
- *  own the "linked to a 3PL means outsource" rule. */
 export type ThreePLFleet = {
   drivers: Array<{ id: string; driver_code: string; name: string; phone: string | null; ic_number: string | null; active: boolean }>;
   helpers: Array<{ id: string; helper_code: string; name: string; contact: string | null; ic_number: string | null; active: boolean }>;

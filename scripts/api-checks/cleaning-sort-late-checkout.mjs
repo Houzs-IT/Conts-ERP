@@ -1,15 +1,3 @@
-// The cleaning order and late checkout (owner, 2 Nov 2026), end to end on the board and the cleaner's phone list:
-// - the order (src/lib/cleanOrder.ts): soonest next check-in first, then units nobody is booked into, then very late
-//   arrivals (after VERY_LATE_CHECK_IN, or on a later day); done jobs last. A changed check-in re-sorts on the next read.
-// - a late checkout request moves the cleaning job's checkout time at once (paid or not): "Checkout by 14:00", and the
-//   red "Checkout time passed" (src/lib/cleanRowTone.ts) only from 14:00.
-// - inside a building, a guest still in goes below the units ready to clean, by checkout time; buildings A to Z.
-// - "Guest has left" by itself at the checkout time (the cron job auto-guest-left, run here through
-//   scripts/cron-dry-run.mjs --apply against the same local database: CRON_DB, default the dev-pglite address):
-//   11:00 by default, 13:00 for a late checkout, once only, never on another day, never again after staff Undo.
-// Needs a local server on demo data (node scripts/dev-pglite.mjs + wrangler pages dev; see harness.mjs).
-//
-// Run: API_BASE=http://localhost:8788 node scripts/api-checks/cleaning-sort-late-checkout.mjs
 import { execFileSync } from 'node:child_process';
 import { call, check, done } from './harness.mjs';
 
@@ -21,7 +9,6 @@ const today = day(0);
 const at = (hm) => Date.parse(`${today}T${hm}:00+08:00`);
 const tag = `S${Date.now().toString(36)}`;
 
-// Its own building and eight units, so nothing else on the demo data is in the way.
 const building = await call('POST', '/api/properties', { name: `Cleaning Order ${tag}`, state: 'Kuala Lumpur', city: 'Kuala Lumpur' });
 check('a building for the check', building.status === 201 || building.status === 200, building.text);
 const ownerId = (await call('GET', '/api/owners')).json?.data?.[0]?.id;
@@ -34,7 +21,6 @@ for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) {
 check('eight units made', units.length === 8, units.length);
 const used = new Set();
 
-/** A guest leaving `unit` today, and optionally one arriving on `nextDay` at `nextTime`. Returns ids, or null. */
 async function scene(name, next, leaves = today) {
   for (const u of units) {
     if (used.has(u.id)) continue;
@@ -64,7 +50,6 @@ check('five units with a checkout today', scenes.every(Boolean), scenes.map(s =>
 
 const board = async () => (await call('GET', `/api/housekeeping/board?date=${today}`)).json;
 const rowOf = (b, s) => b?.rows?.find(r => r.unitId === s.unitId && r.day === today);
-// The same key the Cleaning page builds (src/pages/CleaningPage.tsx rowOrder).
 const key = (r) => ({ checkIn: r.next?.checkInTime ?? r.nextLater?.checkInTime ?? null, checkInDay: r.next ? r.day : r.nextLater?.day ?? null, day: r.day,
   guestIn: !!r.previous && !r.guestOut && r.status !== 'cleaning' && r.status !== 'done', checkOut: r.previous?.checkOutTime ?? null,
   done: r.status === 'done', building: '', unit: r.unitNumber });
@@ -78,14 +63,12 @@ check('C (nobody booked) has no next and no nextLater', rowOf(b1, C)?.next === n
 check('A has no nextLater (someone arrives today)', rowOf(b1, A)?.next?.checkInTime === '14:00' && rowOf(b1, A)?.nextLater === null);
 check('order: soonest check-in, then none, then very late, then a later day', order(b1).join(' > ') === 'A soon > E evening > C none > D late > B tomorrow', order(b1).join(' > '));
 
-// A booking change shows on the next read: A's guest now arrives at 22:00, so A moves behind C (nobody) and D (21:00).
 const moved = await call('PATCH', `/api/reservations/${A.nextId}/details`, { checkInTime: '22:00' });
 check('A\'s next check-in moved to 22:00', moved.status === 200, moved.text);
 let b2 = await board();
 check('the board answers the new time, not the old one', rowOf(b2, A)?.next?.checkInTime === '22:00', rowOf(b2, A)?.next?.checkInTime);
 check('re-sorted on the next read', order(b2).join(' > ') === 'E evening > C none > D late > A soon > B tomorrow', order(b2).join(' > '));
 
-// Late checkout on C: requested 14:00, not paid yet.
 const before = rowOf(b2, C);
 check('C: standard checkout before any request', before?.previous?.checkOutTime === '11:00' && before?.previous?.lateCheckOut === false, JSON.stringify(before?.previous));
 const req = await call('POST', `/api/reservations/${C.outId}/late-checkout`, { checkoutTime: '14:00', amount: 5000, remark: tag });
@@ -100,7 +83,6 @@ check('C: red from 14:00', tone(c3, '14:00') === 'overdue', tone(c3, '14:00'));
 check('C: not marked out by itself', c3?.guestOut === false && c3?.guestLeftAt === null, JSON.stringify({ out: c3?.guestOut, at: c3?.guestLeftAt }));
 check('C: its guest stays till 14:00, so it waits behind every guest due out at 11:00', order(b3).at(-1) === 'C none', order(b3).join(' > '));
 
-// The cleaner's phone list says the same.
 const assign = await call('POST', `/api/housekeeping/tasks/${c3.id}/assign`, { assigneeId: '11111111-1111-4111-8111-000000000005', force: true });
 const assigned = assign.status === 200 || assign.status === 201;
 check('C given to the housekeeper', assigned, `${assign.status} ${assign.text}`);
@@ -110,20 +92,17 @@ if (assigned) {
   check('phone list: checkout by 14:00 too', f?.previous?.checkOutTime === '14:00', JSON.stringify(f?.previous));
 }
 
-// Paid: the booking's own checkout time is now 14:00, and the board still says 14:00, no longer "not paid".
 const paid = await call('POST', `/api/reservations/${C.outId}/late-checkout/paid`, { receivedOn: today, method: 'cash' });
 check('late checkout paid', paid.status === 200, `${paid.status} ${paid.text}`);
 const c4 = rowOf(await board(), C);
 check('C after payment: 14:00, paid', c4?.previous?.checkOutTime === '14:00' && c4?.previous?.lateCheckOut === true && c4?.previous?.lateCheckOutUnpaid === false, JSON.stringify(c4?.previous));
 
-// Staff tick the guest out: the card shows the real moment, not the checkout time, and it is not called automatic.
 const left = await call('POST', '/api/housekeeping/guest-left', { taskId: c4.id });
 check('Guest has left ticked on C', left.status === 200, left.text);
 const c5 = rowOf(await board(), C);
 check('C: out at the real moment of the tick', c5?.guestOut === true && !!c5.guestLeftAt && !c5.guestLeftAt.endsWith(':00+08:00') && c5.guestLeftAuto === false, JSON.stringify({ out: c5?.guestOut, at: c5?.guestLeftAt, auto: c5?.guestLeftAuto }));
 check('C: once out, no longer red even past 14:00', tone(c5, '15:00') === 'out', tone(c5, '15:00'));
 
-// A guest who has left goes above every unit whose guest is still in, whatever the check-in times.
 const tickE = await call('POST', '/api/housekeeping/guest-left', { taskId: rowOf(await board(), E).id });
 check('E ticked out', tickE.status === 200, tickE.text);
 const b6 = await board();
@@ -135,7 +114,6 @@ const names = [...new Set(b6.rows.map(r => r.propertyName))];
 const az = sortBuildings(names.map(n => ({ n })), x => x.n).map(x => x.n);
 check('buildings A to Z, the same whatever is urgent', az.every((n, i) => i === 0 || az[i - 1].localeCompare(n, undefined, { sensitivity: 'base', numeric: true }) <= 0), az.join(' | '));
 
-/* ---------- "Guest has left" by itself at the checkout time ---------- */
 const CRON_DB = process.env.CRON_DB ?? 'postgres://pos_app:local@127.0.0.1:55441/postgres';
 const cronAt = (hm) => execFileSync(process.execPath, ['scripts/cron-dry-run.mjs', '--apply', '--job=auto-guest-left', `--db=${CRON_DB}`, `--at=${new Date(at(hm)).toISOString()}`], { encoding: 'utf8' });
 const F = await scene('F standard', { day: today, time: '16:00' });
@@ -168,7 +146,6 @@ run = cronAt('13:01');
 const g2 = rowOf(await board(), G);
 check('13:01: G is out by itself at 13:00 (its late checkout)', g2.guestOut && g2.guestLeftAt === `${today}T13:00:00+08:00` && g2.guestLeftAuto === true && g2.previous.lateCheckOut === true, JSON.stringify({ out: g2.guestOut, at: g2.guestLeftAt }));
 
-// Staff Undo wins: the next run does not mark F again.
 const undo = await call('POST', '/api/housekeeping/guest-left', { taskId: f1.id, undo: true });
 check('staff undo the automatic mark on F', undo.status === 200, undo.text);
 run = cronAt('13:06');

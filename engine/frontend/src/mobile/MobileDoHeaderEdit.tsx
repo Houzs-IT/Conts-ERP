@@ -1,29 +1,3 @@
-/* ------------------------------------------------------------------------- *
- * MobileDoHeaderEdit — edit a Delivery Order's HEADER on the phone.
- *
- * Owner 2026-09-12: mobile = FULL desktop parity, same permissions. Until this
- * screen the phone opened a DO read-only; the desktop's DeliveryOrderNewV2
- * (?edit=<id>) let staff change the customer, contact, address, emergency
- * contact, dates, driver / vehicle, note and sales location.
- *
- * ONE SHARED LOGIC LAYER. This file is presentation plus the mutation wiring:
- *   - what a loaded DO seeds, and the body the save sends:
- *     vendor/scm/lib/do-header-form.ts (the desktop edit calls the same two)
- *   - the save: useUpdateMfgDeliveryOrderHeader, the desktop's hook
- *   - which fields a Sales Invoice / Delivery Return freezes (owner ruling
- *     2026-09-14): vendor/shared/do-header-lock.ts, byte-identical to the module
- *     the server's PATCH refuses on
- *   - State / City / Postcode: address-cascade.ts + StatePicker +
- *     SearchableSelect + AddressPostcodeField, the SO / desktop DO widgets
- *   - the header-date -> line-date follow: line-delivery-date-cascade.ts
- *   - who may edit: canOperateDeliveryOrders (auth/salesAccess), the helper the
- *     desktop's Edit button uses; MobileApp only offers Edit when it passes too
- *   - refusals: the server's own sentence via NotifyDialog
- *
- * WHAT THIS SCREEN DOES NOT DO — stated so nobody reads it as parity:
- *   - line items (add / edit / delete a line, variants). Desktop edit does those
- *     on the same page; the phone has no DO line editor yet.
- * ------------------------------------------------------------------------- */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../auth/AuthContext";
@@ -148,8 +122,6 @@ export function MobileDoHeaderEdit({ id, onBack, onSaved }: {
     }
     setBusy(true);
     try {
-      /* Lines first, then the header — the desktop edit's order. Only the lines
-         still following the header move (the shared cascade). */
       if (form.customerDelDate !== seed.customerDelDate) {
         const rows = (detail?.items ?? []).map((it) => ({
           id: String(it.id ?? ""),
@@ -245,7 +217,6 @@ export function MobileDoHeaderEdit({ id, onBack, onSaved }: {
           onChange={(next) => set(pickCity(locRows, triple, next))}
           options={withCurrent(cities, form.city).map((v) => ({ value: v, label: v }))} />
       ))}
-      {/* `.st-fld` grows (flex: 1) inside this column; the wrapper holds it to its content. */}
       <div style={{ flex: "none", display: "flex", flexDirection: "column" }}>
       <AddressPostcodeField
         country={country}

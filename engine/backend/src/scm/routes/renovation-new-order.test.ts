@@ -1,5 +1,3 @@
-/* New Sales Order on a renovation install: which form is held to what. The save itself, the confirming of a draft and the
-   signing run on a throwaway database in scripts/api-checks/renovation-turn-order.mjs. */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import type { Env, Variables } from '../env';

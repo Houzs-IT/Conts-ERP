@@ -1,7 +1,3 @@
-/** Field-level checks for numbers, money, dates, times and phones arriving in a request body.
- *  Each check writes a plain-English message into `fields` under the body key (or a path such as "lines.2.qty")
- *  and returns nothing; the handler ends with `const bad = invalid(fields); if (bad) return bad;`.
- *  A value that is absent passes unless `required`, so PATCH bodies can be checked with the same calls. */
 import { fail } from './db';
 import { parsePhone } from '../../src/lib/phone';
 
@@ -11,7 +7,6 @@ const absent = (v: unknown) => v === undefined || v === null || v === '';
 
 interface NumOpts { label?: string; required?: boolean; min?: number; max?: number }
 
-/** Integer sen. Rejects floats (12.3 is a ringgit value sent by mistake), strings and out-of-range amounts. */
 export function checkSen(fields: Fields, key: string, v: unknown, o: NumOpts = {}) {
   const label = o.label ?? 'Amount';
   if (absent(v)) { if (o.required) fields[key] = `${label} is required.`; return; }
@@ -21,7 +16,6 @@ export function checkSen(fields: Fields, key: string, v: unknown, o: NumOpts = {
   else if (o.max != null && v > o.max) fields[key] = `${label} must be RM ${(o.max / 100).toFixed(2)} or less.`;
 }
 
-/** A whole number (count, quantity, minutes, kilometres). */
 export function checkInt(fields: Fields, key: string, v: unknown, o: NumOpts = {}) {
   const label = o.label ?? 'This';
   if (absent(v)) { if (o.required) fields[key] = `${label} is required.`; return; }
@@ -30,7 +24,6 @@ export function checkInt(fields: Fields, key: string, v: unknown, o: NumOpts = {
   else if (o.max != null && v > o.max) fields[key] = `${label} must be ${o.max} or less.`;
 }
 
-/** A number that may have decimals (a percentage, cubic metres). */
 export function checkNumber(fields: Fields, key: string, v: unknown, o: NumOpts & { decimals?: number } = {}) {
   const label = o.label ?? 'This';
   if (absent(v)) { if (o.required) fields[key] = `${label} is required.`; return; }
@@ -42,7 +35,6 @@ export function checkNumber(fields: Fields, key: string, v: unknown, o: NumOpts 
   else if (o.max != null && v > o.max) fields[key] = `${label} must be ${o.max} or less.`;
 }
 
-/** A calendar date as yyyy-mm-dd that actually exists (no 31 February). */
 export function checkDate(fields: Fields, key: string, v: unknown, o: { label?: string; required?: boolean; min?: string; max?: string } = {}) {
   const label = o.label ?? 'Date';
   if (absent(v)) { if (o.required) fields[key] = `${label} is required.`; return; }
@@ -58,15 +50,12 @@ export function isIsoDate(v: string) {
   return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
 }
 
-/** A clock time as HH:mm (seconds tolerated). */
 export function checkTime(fields: Fields, key: string, v: unknown, o: { label?: string; required?: boolean } = {}) {
   const label = o.label ?? 'Time';
   if (absent(v)) { if (o.required) fields[key] = `${label} is required.`; return; }
   if (typeof v !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(v)) fields[key] = `${label} must be a time such as 15:00.`;
 }
 
-/** A phone number of any country, read the way the screens read it (+60 / 0060 / 60... / a Malaysian 0...).
- *  Lenient on purpose: the right length for its country is enough, so a real guest number is never refused. */
 export function checkPhone(fields: Fields, key: string, v: unknown, o: { label?: string; required?: boolean } = {}) {
   const label = o.label ?? 'Phone';
   if (absent(v)) { if (o.required) fields[key] = `${label} is required.`; return; }
@@ -75,13 +64,11 @@ export function checkPhone(fields: Fields, key: string, v: unknown, o: { label?:
   if (!p?.possible) fields[key] = `${label} is not a complete number for its country. Start with + and the country code, e.g. +60 12-345 6789 or +44 7700 900123.`;
 }
 
-/** An email address, if one is given. */
 export function checkEmail(fields: Fields, key: string, v: unknown, o: { label?: string } = {}) {
   if (absent(v)) return;
   if (typeof v !== 'string' || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim())) fields[key] = `${o.label ?? 'Email'} does not look right. Check it, or leave it blank.`;
 }
 
-/** The 422 response when any check failed, else null. */
 export function invalid(fields: Fields, message = 'Some fields need attention.') {
   return Object.keys(fields).length ? fail('VALIDATION', message, 422, fields) : null;
 }

@@ -1,68 +1,8 @@
-// ----------------------------------------------------------------------------
-// pi-po-price — what the PURCHASE ORDER said this line would cost, beside what
-// the supplier actually billed.
-//
-// Owner 2026-09-12: 「我的 Purchase Invoice 应该要有两个价钱：第一个价钱是从 PO
-// 那边带过来的，第二个价钱可能是 Supplier 给我 fill-in 进去的 … 有差异的话，我们
-// 基本上就要做 checking」.
-//
-// A purchase invoice line is created from a GRN line, which was received against
-// a purchase-order line, so the ordered price is reachable by a join and does
-// NOT need a column of its own:
-//
-//   purchase_invoice_items.grn_item_id
-//     -> grn_items.purchase_order_item_id
-//       -> purchase_order_items.unit_price_sen   <- what we ORDERED at
-//
-// Storing a copy on the PI line would have been the obvious move and is the
-// wrong one: the PO is amendable, and a snapshot taken at conversion would keep
-// showing the price the PO USED to carry after Purchasing renegotiated it. The
-// join always answers "what does the purchase order say today", which is the
-// number a person checking a supplier's bill actually wants.
-//
-// NOT EVERY LINE HAS ONE, and that is a real answer rather than a zero:
-//   * a PI-native service line carries no grn_item_id;
-//   * a GRN line received without a PO carries no purchase_order_item_id
-//     (the walk-in / direct-purchase case);
-//   * an UNBOUND SKU is ordered at 0 and keyed in at the invoice
-//     (mfg-purchase-orders.ts supplierCostFor: "unbound — key in at PI").
-// All three mean "the order never named a price", and NONE of them is an
-// overcharge.
-//
-// THE ZERO IS NOT A PRICE — MEASURED, NOT ASSUMED. The first version of this
-// module treated an ordered 0 as a real price, so a line billed RM 2,138 against
-// an unpriced order read as "+RM 2,138, supplier billed more". Measured on 25
-// live purchase invoices (115 lines, staging copy of production, 2026-09-12):
-//
-//   78 lines (68%)  ordered price 0  -> the order was never priced
-//   35 lines (30%)  ordered == billed
-//    2 lines (1.7%) genuinely differ  -> HC-PI-008026: TRION (A)-(K) ordered
-//                                        800.00 billed 830.00; JAGER-(Q)
-//                                        ordered 200.00 billed 225.00
-//
-// Painting the 78 red buries the 2 that a person actually has to check, which is
-// the whole point of the feature. So 0 is reported as UNPRICED and never as a
-// difference; the two real ones stand alone.
-// ----------------------------------------------------------------------------
-
 import { poRefByPiLine, poRefByPoItemId } from './line-po-ref';
 import { piPriceDifferenceSummary } from './pi-po-price-rule';
 
-/* The pure rule lives in its own mirrored file; re-exported so existing importers keep one door. */
 export { comparePiLinePrice, defaultPiUnitPriceSen, piPriceDifferenceSummary, type PiLinePriceComparison } from './pi-po-price-rule';
 
-/**
- * Resolve the ordered price for a set of PI lines from the two hop tables.
- *
- * PURE on purpose: the route does the three reads and hands the rows in, so the
- * mapping — which is where a wrong join silently produces a plausible number —
- * is testable without a database.
- *
- * A grn_item that is missing from `grnItems` (deleted, or out of the caller's
- * scope) resolves to null, NOT to 0. "We cannot see the order" and "the order
- * said nothing" are the same answer here, and both are honest; what would be
- * dishonest is reporting the supplier's whole price as an overcharge.
- */
 export const poUnitPriceByPiLine = (
   piLines: ReadonlyArray<{ id: string; grn_item_id?: string | null }>,
   grnItems: ReadonlyArray<{ id: string; purchase_order_item_id?: string | null }>,
@@ -85,22 +25,8 @@ export const poUnitPriceByPiLine = (
   return out;
 };
 
-/* ── The one read, done once ───────────────────────────────────────────────
-   Both facts a PI line borrows from its GRN line — the supplier's own code and
-   the price we ordered at — come off the same row, so they are fetched
-   together: one `grn_items` read per DOCUMENT plus one `purchase_order_items`
-   read, never one per line.
-
-   It MUTATES `items` in place because that is what the detail route already
-   does with every other enrichment, and a second shape would be a second thing
-   to keep in step. A failed hop is logged by the caller and leaves both fields
-   null — a purchase invoice must still open when an auxiliary read fails. */
 export type PiLineEnrichable = Record<string, unknown> & { id: string; grn_item_id?: string | null };
 
-/* The narrowest shape this needs. PromiseLike, not Promise: PostgREST's filter
-   builder is thenable but is not a Promise, and typing it as one makes the real
-   client fail to assign ("missing catch, finally"). Structural rather than
-   importing SupabaseClient so the helper stays testable with a stub. */
 type MinimalPgrest = {
   from: (t: string) => {
     select: (cols: string) => {
@@ -135,11 +61,6 @@ export async function stampPoPriceSnapshot(sb: MinimalPgrest, rows: Array<Record
   rows.forEach((r, i) => { r.po_unit_price_sen = byLine.get(String(i)) ?? null; });
 }
 
-/** The one-line form every insert site uses: stamp the trail, then run the
- *  site's own insert. A failed stamp comes back in the insert's error shape, so
- *  each site's existing failure handling (rollback, 500) applies unchanged.
- *  `sb` is `unknown` because the route's real client type is too deep for the
- *  structural one (TS2589) — the same reason the detail route casts. */
 export async function withPoPriceSnapshot<R extends { error: { message: string } | null }>(
   sb: unknown,
   rows: Array<Record<string, unknown>>,
@@ -155,10 +76,6 @@ export async function withPoPriceSnapshot<R extends { error: { message: string }
 
 export async function attachGrnLineFacts(sb: MinimalPgrest, items: PiLineEnrichable[]): Promise<void> {
   const grnItemIds = [...new Set(items.map((r) => r.grn_item_id).filter((v): v is string => !!v))];
-  /* The stored trail (20260914T0200) as the detail read returned it, taken
-     BEFORE the fields are reset. `po_price_source` tells the screen which one
-     it is looking at: 'snapshot' | 'live' (a line written before the column
-     existed) | 'none'. */
   const stored = new Map<string, number>();
   for (const it of items) {
     if (typeof it.po_unit_price_sen === 'number') stored.set(it.id, it.po_unit_price_sen);
@@ -170,11 +87,6 @@ export async function attachGrnLineFacts(sb: MinimalPgrest, items: PiLineEnricha
   }
   if (!grnItemIds.length) return;
 
-  /* Bind the error and THROW rather than reading `data ?? []` as "none": a
-     failed read and an empty result are different facts, and collapsing them
-     would quietly report every line as having no purchase order behind it —
-     which is exactly the wrong answer to show a person checking a bill. The
-     caller catches, logs, and leaves both fields null. */
   const { data: gis, error: gErr } = await sb.from('grn_items')
     .select('id, supplier_sku, purchase_order_item_id').in('id', grnItemIds);
   if (gErr) throw new Error(`grn_items read failed: ${String((gErr as { message?: string }).message ?? gErr)}`);
@@ -186,9 +98,6 @@ export async function attachGrnLineFacts(sb: MinimalPgrest, items: PiLineEnricha
   for (const g of grnRows) if (g.supplier_sku) skuByGrnItem.set(g.id, g.supplier_sku);
 
   const poiIds = [...new Set(grnRows.map((g) => g.purchase_order_item_id).filter((v): v is string => !!v))];
-  /* The same PO-line read carries the line's own purchase order (#26), so the
-     PO number beside a line and the PO price beside it can never come from two
-     different rows. */
   type PoItemRow = { id: string; unit_price_sen: number | null; purchase_order_id: string | null; po?: { po_number?: string | null } | null };
   const poItems: PoItemRow[] = [];
   if (poiIds.length) {
@@ -214,12 +123,6 @@ export async function attachGrnLineFacts(sb: MinimalPgrest, items: PiLineEnricha
   }
 }
 
-/* ── The list marker ──────────────────────────────────────────────────────
-   Per invoice: how many lines were billed at a price other than the one their
-   purchase order named, the net per-unit x qty difference, and how many lines
-   HAD a PO price to compare at all — so the list can say "no PO price" rather
-   than a reassuring "matches" for an invoice nothing could be compared on.
-   Information only (owner 2026-09-14: 「这只是一个 reference 的」). */
 export type PiPoPriceSummary = { linesDiffering: number; totalDiffSen: number; comparableLines: number; lines: number; poAmountSen: number };
 
 export const piPoPriceSummaryByInvoice = (

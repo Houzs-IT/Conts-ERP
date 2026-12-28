@@ -1,13 +1,3 @@
-// ----------------------------------------------------------------------------
-// MobileLinePoRef — the purchase order a goods-receipt / purchase-invoice line
-// came from, on the phone. Desktop twin: the "PO" column (LinePoRefLink) on
-// GoodsReceivedDetailV2 and PurchaseInvoiceDetailV2 (#26). One reading of
-// whether a line HAS a PO — `linePoLink` — for both surfaces.
-//
-// Tapping opens the order through the shell's flow navigation (the same gate
-// the Relationship Map uses), so a user who may not open purchase orders sees
-// the number without a dead button.
-// ----------------------------------------------------------------------------
 import type { CSSProperties } from "react";
 import { linePoLink, type LinePoFields, type LinePoLink } from "../vendor/scm/lib/line-po-link";
 import type { FlowNav } from "./relationship-map-model";
@@ -17,8 +7,6 @@ import { fmtSen } from "../lib/scm";
 
 const PO_REF_MODULES = new Set(["grns", "purchase-invoices"]);
 
-/** undefined = this document does not carry the row; null = it does, and this
- *  line has no PO behind it. */
 export const mobileLinePoRefFor = (moduleKey: string, line: LinePoFields): LinePoLink | null | undefined =>
   PO_REF_MODULES.has(moduleKey) ? linePoLink(line) : undefined;
 
@@ -50,10 +38,6 @@ export function MobileLinePoRef({ poRef, nav }: { poRef: LinePoLink | null | und
   );
 }
 
-/* The one slot MobileModuleDetail renders under a GRN / PI line. On a purchase
-   invoice it adds the PO price beside the PI price (owner 2026-09-14: 「点开这个
-   PI 时，我也能一眼看清：根据 PO 设想的价钱是多少，以及最终开单（PI）又是多少」) —
-   the same PoPriceReference the desktop editor and detail use. Reference only. */
 type PoFactsLine = LinePoFields & { po_unit_price_sen?: number | null; unit_price_sen?: number | null };
 
 export function MobileLinePoFacts({ moduleKey, line, nav }: { moduleKey: string; line: PoFactsLine; nav?: FlowNav }) {
@@ -71,8 +55,6 @@ export function MobileLinePoFacts({ moduleKey, line, nav }: { moduleKey: string;
   );
 }
 
-/** The phone's at-a-glance line on a purchase invoice: how many lines were
- *  billed at a price other than the PO's. null when none differ. */
 export const mobilePiPoPriceNotice = (
   items: ReadonlyArray<{ qty?: number | null; unit_price_sen?: number | null; po_unit_price_sen?: number | null }> | null | undefined,
 ): string | null => {

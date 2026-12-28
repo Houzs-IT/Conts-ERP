@@ -1,19 +1,3 @@
-// Vendored SLICE of apps/backend/src/lib/flow-queries.ts — ONLY the Sales
-// Invoice (SI) read / detail / status / item / payment / line-picker hooks the
-// vendored SI list / new / from-do / detail pages use.
-//
-// HOUZS VENDOR NOTES (boundary only — bodies are verbatim):
-//   - All reads/writes route through the vendored authedFetch (→ /api/scm/...),
-//     NOT 2990's supabase REST. The 409 short-stock prompt + sofa whole-set
-//     hard-block live inside authedFetch (mirrors the source).
-//   - serviceNotify (the non-React error toast bridge) maps to the vendored
-//     dialog-service serviceNotify (used by the status-update onError).
-//   - useMfgDeliveryOrderDetail is NOT re-defined here: the New-SI prefill
-//     imports it, but it already lives in the vendored delivery-order-queries
-//     slice — re-exported below so the page's single import site keeps working.
-//   - DoRemainingLine + the invoiceable-line picker are SI-side here; the DR
-//     slice re-exports the type from here to stay a single source of truth.
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { siListParams } from './si-list-export';
@@ -23,11 +7,8 @@ import { serviceNotify } from './dialog-service';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
-// Re-export the DO-side prefill hook the New-SI page pulls from this module in
-// the source (it lives in the vendored DO slice — single source of truth).
 export { useMfgDeliveryOrderDetail } from './delivery-order-queries';
 
-/** The SI list's Customer Name funnel choices: the invoices' own distinct names, under the list's scope (audit 20 Nov 2026). */
 export const useSiCustomerNames = () => useQuery({
   queryKey: ['sales-invoices', 'customer-names'],
   queryFn: () => authedFetch<{ names: string[] }>(`/sales-invoices/customer-names`).then((r) => r.names),
@@ -35,7 +16,6 @@ export const useSiCustomerNames = () => useQuery({
   retry: retryUnlessClientError,
 });
 
-/* ── Sales Invoice ───────────────────────────────────────────────────── */
 export const useSalesInvoices = (status?: string) =>
   useQuery({
     queryKey: ['sales-invoices', status ?? 'all'],
@@ -45,18 +25,8 @@ export const useSalesInvoices = (status?: string) =>
     retryDelay: 800,
   });
 
-// Opt-in server-side pagination + search + sort + status-counts (mirrors
-// useMfgSalesOrdersPaged). Sending `page` switches /sales-invoices into its
-// paginated contract ({ salesInvoices, total, page, pageSize, statusCounts });
-// the legacy useSalesInvoices above (no page) still returns the historical
-// unpaginated list. `status` is the RESOLVED sales_invoices.status DB value
-// (UPPERCASE) — the caller maps its filter-pill bucket to a DB status first and
-// passes undefined for the multi-status buckets the single-status filter can't
-// express (sent/partial/paid), so those show all rows still counted.
 export function useSalesInvoicesPaged(params: { from?: string; to?: string; page: number; pageSize: number; status?: string; q?: string; sort?: string; debtorNames?: string[]; currencies?: string[] }) {
   const { page, pageSize, status, q, sort, debtorNames, currencies, from, to } = params;
-  // The filter half is shared with the two exports (si-list-export.ts), so an
-  // export can never be sent a different filter than the list it was pressed on.
   const usp = siListParams({ status, q, sort, debtorNames, currencies, from, to });
   usp.set('page', String(page));
   usp.set('pageSize', String(pageSize));
@@ -79,8 +49,6 @@ export const SALES_INVOICE_REF: DocRefSpec<SalesInvoiceDetail> = {
   pagePath: (ref) => `/scm/sales-invoices/${encodeURIComponent(ref)}`,
 };
 export const useSalesInvoiceDetail = (ref: string | null) => useDocByRef(SALES_INVOICE_REF, ref);
-/* Create a Sales Invoice (header + line items). The server posts revenue on
-   create (idempotent), so invalidate the GL queries too. */
 /* `idempotencyKey` is OPTIONAL and must be destructured OUT of the body — the
    rest-spread would otherwise post it as an SI field. Pass one per SI intent
    (see lib/idempotency.ts): the middleware replays the first response — the SAME
@@ -118,8 +86,6 @@ export const useUpdateSalesInvoiceStatus = () => {
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ['sales-invoices'] });
       qc.invalidateQueries({ queryKey: ['sales-invoice-detail', vars.id] });
-      /* Cancel reverses revenue (contra JE) — refresh accounting + the
-         invoiceable-lines picker so the released qty re-appears as Pending. */
       qc.invalidateQueries({ queryKey: ['journal-entries'] });
       qc.invalidateQueries({ queryKey: ['account-balances'] });
       qc.invalidateQueries({ queryKey: ['ar-aging'] });
@@ -162,7 +128,6 @@ export type DoRemainingLine = {
   description: string | null;
   description2: string | null;
   uom: string | null;
-  /** The DO line's per-line delivery date, carried into the SI. */
   lineDeliveryDate: string | null;
   delivered: number;
   invoiced: number;
@@ -172,14 +137,10 @@ export type DoRemainingLine = {
   unitCostSen: number;
   discountSen: number;
   variants: unknown;
-  /** The DO's order's raw reference pair (resolve with soRefOfCamelStamp). */
   soRef?: string | null;
   soCustomerSoNo?: string | null;
 };
 
-/* Invoiceable DO LINES for the line-level DO→Sales Invoice picker. Each row is a
-   DO line with remaining_to_invoice > 0. A line can be invoiced across several
-   invoices until remaining hits 0. */
 export const useInvoiceableDoLines = () => useQuery({
   queryKey: ['sales-invoices', 'invoiceable-do-lines'],
   queryFn: () => authedFetch<{ lines: DoRemainingLine[] }>(
@@ -189,11 +150,6 @@ export const useInvoiceableDoLines = () => useQuery({
   retry: retryUnlessClientError,
 });
 
-/* Convert picked DO LINES (each with a partial qty) → ONE Sales Invoice. Server
-   validates the picks share one customer + each qty is 1..remaining_to_invoice,
-   creates one invoice line per pick (status SENT), recomputes totals, then
-   records revenue (Dr 1100 AR / Cr 4000 Sales Revenue), idempotent on the
-   invoice number. Returns the new invoice's { id, invoiceNumber }. */
 export const useConvertDosToSi = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -207,9 +163,6 @@ export const useConvertDosToSi = () => {
       qc.invalidateQueries({ queryKey: ['journal-entries'] });
       qc.invalidateQueries({ queryKey: ['account-balances'] });
       qc.invalidateQueries({ queryKey: ['ar-aging'] });
-      /* Picker must refetch so already-invoiced DO lines drop off the list
-         (Wei Siang 2026-05-30). Both pickers compete for the same DO Pending
-         pool, so refresh BOTH. */
       qc.invalidateQueries({ queryKey: ['sales-invoices', 'invoiceable-do-lines'], refetchType: 'all' });
       qc.invalidateQueries({ queryKey: ['delivery-returns', 'returnable-do-lines'], refetchType: 'all' });
       qc.invalidateQueries({ queryKey: ['mfg-delivery-orders'] });
@@ -218,7 +171,6 @@ export const useConvertDosToSi = () => {
   });
 };
 
-/* Append a DO's lines into an EXISTING invoice (Detail "Transfer from Delivery Order"). */
 export const useAppendDoToSalesInvoice = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -229,7 +181,6 @@ export const useAppendDoToSalesInvoice = () => {
       qc.invalidateQueries({ queryKey: ['sales-invoices'] });
       qc.invalidateQueries({ queryKey: ['journal-entries'] });
       qc.invalidateQueries({ queryKey: ['account-balances'] });
-      /* Force picker refetch — both pickers share the same DO Pending pool. */
       qc.invalidateQueries({ queryKey: ['sales-invoices', 'invoiceable-do-lines'], refetchType: 'all' });
       qc.invalidateQueries({ queryKey: ['delivery-returns', 'returnable-do-lines'], refetchType: 'all' });
     },
@@ -237,8 +188,6 @@ export const useAppendDoToSalesInvoice = () => {
   });
 };
 
-/* SI header PATCH — editable SO/DO-style fields. Mirrors
-   useUpdateMfgDeliveryOrderHeader. */
 export const useUpdateSalesInvoiceHeader = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -254,8 +203,6 @@ export const useUpdateSalesInvoiceHeader = () => {
   });
 };
 
-/* SI line-item CRUD — mirrors the DO item hooks. Each mutation recomputes the
-   SI totals server-side, so we invalidate both the detail + list. */
 export const useAddSalesInvoiceItem = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -299,7 +246,6 @@ export const useDeleteSalesInvoiceItem = () => {
   });
 };
 
-/* SI payments ledger — mirror of the DO payments hooks. */
 export type SiPayment = {
   id: string;
   sales_invoice_id: string;
@@ -327,8 +273,6 @@ export const useSalesInvoicePayments = (id: string | null) => useQuery({
   retryDelay: 800,
 });
 
-/* `idempotencyKey` — optional, destructured OUT of the body. See
-   useAddSalesOrderPayment / lib/idempotency.ts for the one-key-per-intent rule. */
 export const useAddSalesInvoicePayment = () => {
   const qc = useQueryClient();
   return useMutation({

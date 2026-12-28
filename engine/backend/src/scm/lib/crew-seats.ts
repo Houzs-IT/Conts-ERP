@@ -1,16 +1,3 @@
-// ----------------------------------------------------------------------------
-// crew-seats — which master id sits on each seat after PUT /:id/crew.
-//
-// The crew row is a single UPSERT, so "keep this seat" cannot be expressed by
-// omitting it — it has to be written back from what was there. This resolves the
-// five seats from the request body against the crew row BEFORE the write:
-//   - a seat NAMED in the body is set to that value (an explicit null / '' clears it),
-//   - a seat the body does NOT mention keeps whoever the DO already had.
-// So the delivery board can edit one seat at a time without wiping the rest,
-// while FleetDay — which always sends all five — re-assigns the whole crew as
-// before. Pure and side-effect free (owner 2026-09-26).
-// ----------------------------------------------------------------------------
-
 export type CrewSeatIds = {
   driver1Id: string | null;
   driver2Id: string | null;

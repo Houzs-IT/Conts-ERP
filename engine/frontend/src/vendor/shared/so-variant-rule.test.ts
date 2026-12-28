@@ -2,20 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   missingVariantAxes, missingConfirmVariantAxes, hasSofaMixConflict, sofaMixIntroduced,
 } from './so-variant-rule';
-/* These cases pin HOUZS's rules; Conts switches them off (conts/flowFlags.ts), so they are forced on here. */
 vi.mock('../../conts/flowFlags', () => ({ CONTS_SOFA_MIX_RULE_ON: true, CONTS_ADDRESS_LINE_CAP: true }));
 
-
-/* The colour-KIV carve-out: a line that committed to a fabric SERIES with the
-   colour confirmed later SATISFIES the fabric axis.
-
-   CORRECTED 2026-08-14. This header used to say "Desktop New SO, mobile New SO
-   and the backend confirm gate all read missingConfirmVariantAxes" — all three
-   statements were false from 2026-08-13, when #2072 took variants out of the
-   confirm gate on the owner's narrowing ("只要是没有 proceed 这一张订单，其实都
-   不一定是需要填写的"). docs/modules/sales-order.md recorded the falsehood and
-   deliberately left it here, being a docs-only diff; this is that follow-up.
-   What reads the function now is the .mjs audit mirror — see its docblock. */
 
 const labels = (axes: Array<{ label: string }>) => axes.map((a) => a.label);
 
@@ -53,21 +41,6 @@ describe('missingConfirmVariantAxes', () => {
   });
 });
 
-/* ─────────────────────────────────────────────────────────────────────────────
-   THE SOFA-MIX PAIR. Two client checks for ONE server rule, and which one a
-   surface uses is decided by which server path it is standing in front of:
-
-     a NEW-order form  -> the server create path asks a FLAT question
-                          -> hasSofaMixConflict
-     a DETAIL page     -> the server line paths ask a DIFFERENTIAL one
-                          (backend/src/scm/lib/main-mix.ts, mainMixIntroduced)
-                          -> sofaMixIntroduced
-
-   Getting that backwards is not a cosmetic mismatch. A flat check in front of a
-   differential gate refuses saves the server would have accepted, and the order
-   it refuses is precisely the one written before the rule existed — which the
-   server deliberately grandfathers and the operator has no way to un-mix.
-   ───────────────────────────────────────────────────────────────────────────── */
 describe('hasSofaMixConflict — the FLAT form, for the New-order surfaces', () => {
   it('refuses a sofa beside a bedframe or a mattress', () => {
     expect(hasSofaMixConflict(['sofa', 'bedframe'])).toBe(true);
@@ -94,9 +67,6 @@ describe('sofaMixIntroduced — the DIFFERENTIAL form, for the Detail surfaces',
     expect(sofaMixIntroduced(['bedframe'], ['sofa'])).toBe(false);
   });
 
-  /* THE GRANDFATHERING. An order that already mixes must stay editable, or the
-     client locks the operator out of a document the server would let them
-     save. */
   it('an ALREADY-MIXED order stays saveable — including edits that touch nothing relevant', () => {
     expect(sofaMixIntroduced(['sofa', 'bedframe'], ['sofa', 'bedframe'])).toBe(false);
     expect(sofaMixIntroduced(['sofa', 'bedframe'], ['sofa', 'bedframe', 'service'])).toBe(false);
@@ -104,7 +74,6 @@ describe('sofaMixIntroduced — the DIFFERENTIAL form, for the Detail surfaces',
   });
 
   it('and the flat form is exactly what would have refused those saves', () => {
-    // The regression this pair exists to stop, stated as an assertion.
     expect(hasSofaMixConflict(['sofa', 'bedframe'])).toBe(true);
     expect(sofaMixIntroduced(['sofa', 'bedframe'], ['sofa', 'bedframe'])).toBe(false);
   });

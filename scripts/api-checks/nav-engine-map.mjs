@@ -1,7 +1,3 @@
-// The Property OS menu against the engine screen map (src/lib/navigation.ts, src/lib/scmEngine.ts):
-// every engine-only entry opens an engine screen, Quotations opens the engine's renovation quotations
-// list under the Sales order area, and engine-only entries are hidden where the engine is not set up.
-// Pure code check, no server: node scripts/api-checks/nav-engine-map.mjs
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -32,19 +28,15 @@ check('Quotations alone shows Quotations but not Sales orders', (() => { const s
 check('Quotations is under Supply chain > Sales order', M.findNav('/sales/quotations')?.group === 'Sales order', JSON.stringify(M.findNav('/sales/quotations')));
 check('Quotations is hidden where the engine is not set up', !paths(M.navFor('management', false)).includes('/sales/quotations'));
 check('a role with no Quotations access does not see it', !paths(M.navFor('operations_staff', true, { scSales: 'edit', scQuotations: 'none' })).includes('/sales/quotations'));
-// Property OS screens in the supply chain menu, not engine ones: IT Support, Category access and finance's own desk screens.
 const PROPERTY_OS_SUPPLY = ['/supply/it-support', '/system/category-access', '/supply/finance/payables', '/supply/finance/utility-bills', '/supply/finance/approvals'];
 const unmapped = paths(M.navFor('management', true)).filter((p) => !M.ENGINE_PATH[p] && !PROPERTY_OS_SUPPLY.includes(p) && (M.workspaceOf(p) === 'supply'));
 check('every supply chain menu entry opens an engine screen', unmapped.length === 0, unmapped.join(' '));
 check('Projects and Calendar open the engine renovation list and calendar (Beta until 3 Nov 2026)',
   M.ENGINE_PATH['/projects/list'] === '/renovation/projects' && M.ENGINE_PATH['/projects/calendar'] === '/renovation/calendar');
 
-// Project monitor was dropped (owner, 11 Oct 2026): off the menu, and not an engine address, so an engine screen
-// never resolves to it; its old links open the Schedule (App.tsx).
 check('Project monitor is on no menu', !paths(M.navFor('management', true)).includes('/projects/monitor'));
 check('Project monitor is not an engine address', !('/projects/monitor' in M.ENGINE_PATH), M.ENGINE_PATH['/projects/monitor']);
 
-// Finance in both sidebars (finance phase 1, PR 3): the ledger screens open the engine, under the Ledger area.
 const rentalPaths = (groups) => paths(groups.filter((g) => g.workspace === 'rental'));
 const supplyPaths = (groups) => paths(groups.filter((g) => g.workspace === 'supply'));
 check('there are ledger screens', Array.isArray(M.LEDGER_SCREENS) && M.LEDGER_SCREENS.length >= 12);
@@ -59,7 +51,6 @@ for (const s of M.LEDGER_SCREENS ?? []) {
 }
 const ledgerMenus = (groups) => paths(groups).filter((p) => M.areaOfPath(p) === 'ledger');
 check('the ledger screens are hidden where the engine is not set up', ledgerMenus(M.navFor('management', false)).length === 0);
-// The Operations Manager position is an operations_staff account with Ledger None (migration 0145).
 check('an operations manager does not see the ledger screens', ledgerMenus(M.navFor('operations_staff', true, { ledger: 'none', finance: 'view' })).length === 0);
 check('a role with Ledger None does not see them', ledgerMenus(M.navFor('finance_admin', true, { ledger: 'none' })).length === 0);
 const ledgerOnly = M.navFor('finance_admin', true, { finance: 'none', ledger: 'view' });
@@ -72,20 +63,16 @@ for (const p of ['/supply/finance/payables', '/supply/finance/utility-bills', '/
 check('the old payment vouchers and payables pages are off the supply chain map',
   M.workspaceOf('/procurement/payment-vouchers') === null && M.workspaceOf('/accounting') !== 'supply');
 
-// An engine screen with a menu address on both sides stays on the side it was opened from (Task 6).
 const stays = (engine, current, want) => check(`${engine} opened from ${current} resolves to ${want}`, M.menuPathFor(engine, current) === want, M.menuPathFor(engine, current));
 stays('/scm/payment-vouchers/abc', '/supply/finance/payment-vouchers', '/supply/finance/payment-vouchers');
 stays('/scm/payment-vouchers/abc', '/finance/payment-vouchers', '/finance/payment-vouchers');
 stays('/scm/accounting?tab=tb', '/supply/finance/trial-balance', '/supply/finance/trial-balance');
 stays('/scm/sales-orders/1', '/finance/payment-vouchers', '/sales/orders');
-// Moving inside the engine between two ledger screens keeps the side too: the P&L's drill-down into the general
-// ledger (report-layout.ts), a receipt opened from a payment voucher.
 stays('/scm/accounting?tab=gl&accounts=310-0010&from=2026-08-01&to=2026-08-31', '/finance/profit-and-loss', '/finance/general-ledger');
 stays('/scm/receipts/abc', '/finance/payment-vouchers', '/finance/money-received');
 stays('/scm/accounting?tab=gl', '/supply/finance/trial-balance', '/supply/finance/general-ledger');
 stays('/scm/receipts/abc', '/sales/orders', '/supply/finance/money-received');
 
-// Approvals are off unless Settings turns them on (owner, 11 Oct 2026): hidden in both Finance groups.
 const offPaths = M.withoutOffItems ? paths(M.withoutOffItems(M.navFor('management', true), false)) : ['(withoutOffItems missing)'];
 check('switched-off Approvals is hidden in both sidebars', !offPaths.includes('/finance/approvals') && !offPaths.includes('/supply/finance/approvals'), offPaths.filter((p) => p.endsWith('approvals')).join(' '));
 check('switched-on Approvals shows in both sidebars', M.withoutOffItems
@@ -93,12 +80,10 @@ check('switched-on Approvals shows in both sidebars', M.withoutOffItems
 check('the old Payment vouchers and Payables & receivables addresses are off the menu map',
   M.areaOfPath('/procurement/payment-vouchers') === null && M.areaOfPath('/accounting') === null);
 
-// Consignment is switched off for Conts (owner, 11 Oct 2026): off every menu, its addresses open Home.
 const consignment = ['/consignment/order', '/sales/consignment-notes', '/consignment/return', '/procurement/consignment', '/consignment/purchase-receive', '/consignment/purchase-return'];
 check('consignment is on no menu', !paths(M.navFor('management', true)).some((p) => consignment.includes(p)) && !paths(M.navFor('management', false)).some((p) => consignment.includes(p)));
 check('consignment addresses are switched off, sales orders are not', consignment.every((p) => M.switchedOff(p)) && !M.switchedOff('/sales/orders') && !M.switchedOff('/accounting/credit-notes'));
 
-// IT Support in the supply chain menu: the same screen as System > IT Support, kept in the supply chain workspace.
 const supply = (groups) => paths(groups.filter((g) => g.workspace === 'supply'));
 check('IT Support is in the supply chain menu', supply(M.navFor('management', true)).includes('/supply/it-support'));
 check('IT Support is still in the rental menu', paths(M.navFor('management', true).filter((g) => g.workspace === 'rental')).includes('/system/it-support'));
@@ -108,7 +93,6 @@ const noSupply = Object.fromEntries(['serviceCases', 'serviceMetrics', 'serviceS
 check('IT Support alone does not open the supply chain workspace', supply(M.navFor('operations_staff', true, noSupply)).length === 0, supply(M.navFor('operations_staff', true, noSupply)).join(' '));
 check('a field role gets no supply chain IT Support', !supply(M.navFor('housekeeper', true)).includes('/supply/it-support'));
 
-// Category access (per-person product categories): in the Dream Crafter System group, which shares its name with the Rental one.
 const systemGroups = (role, access) => M.navFor(role, true, access).filter((g) => g.label === 'SYSTEM');
 check('Rental and Dream Crafter each have a SYSTEM group', systemGroups('management').map((g) => g.workspace).join(' ') === 'rental supply', systemGroups('management').map((g) => g.workspace).join(' '));
 check('Category access is in the Dream Crafter System group, next to IT Support, and not in Rental',
@@ -123,14 +107,11 @@ check('Category access needs Full on Users and roles', !supply(M.navFor('operati
   && supply(M.navFor('operations_staff', true, { users: 'full' })).includes('/system/category-access'));
 check('the old SUPPORT group is gone', !M.navFor('management', true).some((g) => g.label === 'SUPPORT'));
 
-// The supply chain Finance group is the rental one again: like IT Support, it alone opens no supply chain workspace.
 check('Finance alone does not open the supply chain workspace, and stays in Rental',
   supplyPaths(M.navFor('finance_admin', true, noSupply)).length === 0 && rentalPaths(M.navFor('finance_admin', true, noSupply)).includes('/finance/general-ledger'),
   supplyPaths(M.navFor('finance_admin', true, noSupply)).join(' '));
 check('with supply chain work, Finance is in both sidebars', supplyPaths(M.navFor('management', true)).includes('/supply/finance/general-ledger'));
 
-// The Beta group became the Projects pages (owner, 3 Nov 2026): its Home and Calendar sit in PROJECTS at the old
-// Project list and Schedule addresses, Beta is gone, and its old addresses redirect (App.tsx).
 const PROJECT_PATHS = ['/projects/list', '/projects/calendar', '/projects/defects', '/projects/handover-checklists', '/projects/finances', '/projects/maintenance'];
 const mgmt = M.navFor('management', true);
 check('no menu entry opens a /beta/ address', !paths(mgmt).some((p) => p.startsWith('/beta/')), paths(mgmt).filter((p) => p.startsWith('/beta/')).join(' '));
@@ -145,9 +126,6 @@ check('the /beta/ addresses are no longer menu destinations', !('/beta/projects'
 check('an engine project workspace keeps Projects highlighted', M.menuPathFor('/renovation/projects/12?tab=defects') === '/projects/list', M.menuPathFor('/renovation/projects/12?tab=defects'));
 check('the engine renovation calendar keeps Calendar highlighted', M.menuPathFor('/renovation/calendar') === '/projects/calendar', M.menuPathFor('/renovation/calendar'));
 
-// Finance as one group, its nine parts opening to their screens (owner, 2 Nov 2026; Books since 21 Dec 2026), the same in
-// both sidebars. Every engine finance screen is on that side's menu once: in Finance, except Commission (HR or HOME) and
-// AI usage (SYSTEM).
 for (const ws of ['rental', 'supply']) {
   const fin = M.navFor('management', true).filter((g) => g.workspace === ws && g.label.startsWith('FINANCE'));
   check(`${ws}: Finance is one group`, fin.length === 1 && fin[0].label === 'FINANCE', fin.map((g) => g.label).join('|'));
@@ -168,7 +146,6 @@ check('Approvals switched off leaves To approve with its other screens', (() => 
   return !!part && !part.children.some((c) => c.badge === 'approvals') && part.children.length === 3;
 })());
 
-// My claims at the top of both sidebars (chew, 2 Nov 2026).
 {
   const all = M.navFor('management', true);
   const rentalFirst = all.find((g) => g.workspace === 'rental');

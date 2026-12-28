@@ -17,9 +17,6 @@ import { rm, date, todayMyt } from '../lib/format';
 import { TONE, cx } from '../lib/design-tokens';
 import { CloseButton } from '../components/CloseButton';
 
-/** Fleet Health — ported from 2990's SCM fleet-maintenance (core), drawn in Conts. Per-vehicle
- *  service / repair / inspection log with cost and a next-due reminder. Money integer sen. */
-
 type RecType = 'SERVICE' | 'REPAIR' | 'INSPECTION' | 'TYRE' | 'ROAD_TAX' | 'INSURANCE' | 'OTHER';
 type Status = 'SCHEDULED' | 'DONE';
 const TYPE_LABEL: Record<RecType, string> = { SERVICE: 'Service', REPAIR: 'Repair', INSPECTION: 'Inspection', TYRE: 'Tyre', ROAD_TAX: 'Road tax', INSURANCE: 'Insurance', OTHER: 'Other' };
@@ -56,7 +53,6 @@ export default function FleetHealthPage() {
   const all = useMemo(() => [...added, ...(data?.data ?? [])].filter(r => !removed.has(r.id)).map(r => ({ ...r, ...edits[r.id] })), [added, data, edits, removed]);
   const q = search.trim().toLowerCase();
   const rows = all.filter(r => (vehFilter === 'all' || r.vehicleId === vehFilter) && (!q || `${r.vehicleCode} ${r.vehiclePlate} ${r.vendor}`.toLowerCase().includes(q)));
-  // A due date stops counting once a later record of the same kind is logged for that vehicle.
   const isOverdue = (r: Rec) => !!r.nextDueDate && r.nextDueDate < today() && !all.some(g => g.vehicleId === r.vehicleId && g.recordType === r.recordType && g.serviceDate > r.serviceDate);
   const overdue = all.filter(isOverdue).length;
 

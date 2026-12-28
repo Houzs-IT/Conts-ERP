@@ -15,7 +15,6 @@ const chx = async (path, init = {}) => {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 const weekday = d => new Date(`${d}T00:00:00Z`).getUTCDay();
-// A Tuesday and a Saturday a few weeks out.
 let TUE = null, SAT = null;
 for (let n = 20; n < 40; n++) { const d = day(n); if (weekday(d) === 2 && !TUE) TUE = d; if (weekday(d) === 6 && !SAT) SAT = d; }
 const tag = Date.now().toString().slice(-6);
@@ -53,11 +52,9 @@ check('weekday: Direct 200, Airbnb 228, Booking.com 242, Agoda 237', rate(v, 'Di
 v = await read(SAT, SAT);
 check('Saturday uses the weekend rate: Direct 244, Airbnb 244 + 28 = 272', rate(v, 'Direct', SAT) === 244 && rate(v, 'Airbnb', SAT) === 272, `${rate(v, 'Direct', SAT)} ${rate(v, 'Airbnb', SAT)}`);
 
-// The Calendar shows the same numbers.
 const cal = await call('GET', `/api/reservations/calendar?from=${TUE}&to=${TUE}`);
 check('calendar carries the uplifts and the weekend rate', cal.json?.uplifts?.[`${UID}:airbnb`] === 2800 && cal.json?.weekendRate?.[UID] === 24400, JSON.stringify({ u: cal.json?.uplifts?.[`${UID}:airbnb`], w: cal.json?.weekendRate?.[UID] }));
 
-// A price for one channel goes only to that channel's plan; a minimum stay goes to all of them.
 r = await call('PUT', '/api/rates', { unitId: UID, channel: 'airbnb', date: TUE, rate: 30000 });
 check('Airbnb price for one night saved', r.status === 200, r.text);
 r = await call('POST', '/api/rates/bulk', { unitIds: [UID], lines: [{ from: TUE, to: TUE, minStay: 3 }] });
@@ -67,7 +64,6 @@ v = await read(TUE, TUE);
 check('only the Airbnb plan changed price (300), Direct stays 200', rate(v, 'Airbnb', TUE) === 300 && rate(v, 'Direct', TUE) === 200 && rate(v, 'Booking.com', TUE) === 242, `${rate(v, 'Airbnb', TUE)} ${rate(v, 'Direct', TUE)} ${rate(v, 'Booking.com', TUE)}`);
 check('minimum stay 3 on every plan', ['Direct', 'Airbnb', 'Booking.com', 'Agoda'].every(t => v?.[planId(t)]?.[TUE]?.min_stay_arrival === 3), JSON.stringify(v).slice(0, 300));
 
-// Changing an uplift re-sends that unit's prices.
 await call('PUT', '/api/rates', { unitId: UID, channel: 'agoda', uplift: 5000 });
 await sleep(24_000);
 const WED = new Date(Date.parse(`${TUE}T00:00:00Z`) + 864e5).toISOString().slice(0, 10);

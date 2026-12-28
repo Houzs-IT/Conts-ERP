@@ -1,13 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { matchesProductQuery } from "./mfg-products-queries";
 
-/* The SKU pickers filter the CACHED catalog with this instead of firing a
-   `/mfg-products?search=` request per keystroke (owner 2026-09-23: "product code
-   search slow"). It must match the SAME fields the server filter matches —
-   code / name / description / barcode, case-insensitive substring
-   (backend routes/mfg-products.ts:204) — or a code that worked before the
-   change would stop finding its row. */
-
 const row = (over: Partial<Parameters<typeof matchesProductQuery>[0]> = {}) => ({
   code: "SF-5540-3S",
   name: "3 Seater Sofa",
@@ -39,8 +32,8 @@ describe("matchesProductQuery", () => {
 
   test("null description and barcode are treated as empty, not crashed on", () => {
     const sparse = row({ description: null, barcode: null });
-    expect(matchesProductQuery(sparse, "sofa")).toBe(true); // still hits name
-    expect(matchesProductQuery(sparse, "chaise")).toBe(false); // description gone
+    expect(matchesProductQuery(sparse, "sofa")).toBe(true);
+    expect(matchesProductQuery(sparse, "chaise")).toBe(false);
   });
 
   test("the query is trimmed before matching", () => {

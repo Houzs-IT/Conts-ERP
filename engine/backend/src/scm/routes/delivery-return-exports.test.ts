@@ -1,17 +1,3 @@
-// GET /delivery-returns/export/rows — the Delivery Returns list's ONE export
-// over EVERY return its filters match for this caller (owner 2026-09-15), and
-// GET / — the list read that shares its filter, stamps and line attach.
-//
-// Harness follows sales-invoice-exports.test.ts (a view-all caller unless a test
-// says otherwise).
-//
-// WHAT IS ASSERTED:
-//   1. Every return past the list's 500-row screen cap and the response ceiling.
-//   2. The list's filter: status, SALES SCOPE, company — on the header, the line
-//      and every lookup; finance keys stripped for a non-finance caller.
-//   3. Each row in the list shape with its lines: AutoCount's item code and
-//      Agent spellings (HOUZS only), Description 2 from the variants, Location
-//      by the stock rule as the short code, the SO number through the DO line.
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import type { Env, Variables } from '../env';
@@ -209,7 +195,6 @@ describe('each row and line in the list shape', () => {
     };
     const { body } = await getRows(harness(tables));
     const row = body.deliveryReturns[0]!;
-    /* The account book's item, through the one shared reader. */
     const book = bookLineItem({ itemCode: 'Y04-(K)', description: l.description as string, category: 'bedframe', uom: 'UNIT' }, null);
     expect(book.inBook).toBe(true);
     expect(row.so_doc_no).toBe('HC-SO-013389');

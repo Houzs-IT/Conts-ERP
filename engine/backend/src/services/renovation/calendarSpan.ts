@@ -1,15 +1,6 @@
-/* Renovation projects on the original Projects calendar (owner, 14 Oct 2026).
-   The bar starts on the project's Start date (its created date, Malaysia time; stored since migration 0117) and
-   ends on its End date once it is Closed (the day it got there, projectDates.ts). Until then the end is computed
-   when the calendar is read: the planned handover; without one, the actual handover; then the SLA due date
-   (the start + the days allowed for all the project's steps together, stepSla.ts, migration 0121; owner, 16 Oct 2026);
-   else RENO_ESTIMATE_DAYS after the start, flagged as an estimate. Exhibition projects keep their own start / end dates and never come through here. */
-
 import type { Db } from "./load";
 import { stepSlaReady } from "./stepSla";
 
-/* The days allowed for all of a project's steps but Closed (alias p): its own number where it has one for a step,
-   else the step's default. Same rule as stepSlaViewOf's totalDays. */
 const SLA_TOTAL = `(SELECT sum(CASE WHEN s.sla_source IS NOT NULL THEN s.sla_days ELSE fs.sla_days END)
      FROM project_flow_steps fs LEFT JOIN project_step_sla s ON s.project_id = p.id AND s.step_key = fs.step_key
     WHERE fs.company_id = p.company_id AND fs.active AND fs.step_key <> 'closed')`;
@@ -21,7 +12,6 @@ export interface CalendarSpan { start: string; end: string; endBasis: EndBasis; 
 const DAY = 86_400_000;
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-/** A timestamp's calendar day in Malaysia (UTC+8); a bare YYYY-MM-DD stays as it is. */
 function mytDay(x: string | null): string | null {
   if (!x) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(x)) return x;
@@ -31,7 +21,6 @@ function mytDay(x: string | null): string | null {
 
 export function renovationCalendarSpan(r: {
   createdAt: string | null; plannedHandover: string | null; handedOverAt: string | null; slaDays: number | null;
-  /** the stored Start / End date (migration 0117); an End date is only there while the project is Closed */
   startDate?: string | null; endDate?: string | null;
 }): CalendarSpan | null {
   const start = mytDay(r.startDate?.slice(0, 10) || null) ?? mytDay(r.createdAt);
@@ -55,8 +44,6 @@ export function spanOverlaps(s: { start: string; end: string }, from: string, to
   return s.start <= to.slice(0, 10) && s.end >= from.slice(0, 10);
 }
 
-/** Calendar rows for renovation projects (the calendar route's own query leaves them out), overlapping [from, to]. `scopeWhere` / `coSql` are the
-    calendar route's own fragments (alias p) and `scopeBinds` their binds. */
 export async function renovationCalendarRows(db: Db, from: string, to: string, scopeWhere: string, scopeBinds: unknown[], coSql: string) {
   const sla = (await stepSlaReady(db)) ? SLA_TOTAL : "NULL";
   const res = await db.prepare(

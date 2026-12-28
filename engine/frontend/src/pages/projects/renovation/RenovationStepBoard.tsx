@@ -1,13 +1,3 @@
-/* The renovation Project List as a board by step (owner, 16 Oct 2026): one column per step (Design, Signed, Ordering,
-   Renovation, Handover, Closed) with its count, compact cards (name, customer, PIC, planned handover, days in step
-   against the SLA with Overdue, In defect / On hold). Dragging a card to another column is the project page's
-   "Move step": the same confirmation, optional reason and server rules (POST /api/renovation/:id/step; a step
-   switched off in Project Maintenance is refused there). Closed starts collapsed and, opened, shows the projects
-   closed in the last 30 days first, with the rest one click away. The list's filters (brand, dates, status, My
-   pending tasks, Hide completed, Show archived) decide which projects are on the board.
-   Phone: a step switcher (tabs with counts) above the chosen step's cards; dragging is a desktop gesture, so a
-   phone moves a step from the project page. */
-
 import { useMemo, useState, type DragEvent, type KeyboardEvent } from "react";
 import { AlertTriangle, CalendarClock, ChevronLeft, ChevronRight, Timer } from "lucide-react";
 import { Button } from "../../../components/Button";
@@ -23,7 +13,6 @@ export const CLOSED_RECENT_DAYS = 30;
 
 export interface BoardCardData { row: ProjectRow; board: BoardRowV2 }
 
-/** Cards per column, in list order; a project the board rows do not know (no step) is left out. Pure. */
 export function boardColumns(rows: readonly ProjectRow[], byId: ReadonlyMap<number, BoardRowV2>, steps: readonly StepDef[]): Map<FlowStepKey, BoardCardData[]> {
   const out = new Map<FlowStepKey, BoardCardData[]>(steps.map((s) => [s.key, []]));
   for (const row of rows) {
@@ -34,11 +23,8 @@ export function boardColumns(rows: readonly ProjectRow[], byId: ReadonlyMap<numb
   return out;
 }
 
-/** Closed projects split into those closed in the last 30 days (newest first) and the older rest. Pure. */
 export function splitClosed(cards: readonly BoardCardData[], today: string): { recent: BoardCardData[]; older: BoardCardData[] } {
   const cutoff = new Date(Date.parse(`${today}T00:00:00Z`) - CLOSED_RECENT_DAYS * 86_400_000).toISOString().slice(0, 10);
-  /* The earlier of the handover and the day it reached Closed: an imported project reached Closed on the import day,
-     but it was handed over long before. */
   const day = (c: BoardCardData) => [c.board.handoverDate, c.board.endDate].filter((d): d is string => !!d).sort()[0] ?? "";
   const sorted = [...cards].sort((a, b) => day(b).localeCompare(day(a)));
   return { recent: sorted.filter((c) => day(c) >= cutoff), older: sorted.filter((c) => day(c) < cutoff) };
@@ -125,7 +111,6 @@ export function RenovationStepBoard({ rows, byId, steps, today, canWrite, onOpen
   canWrite: boolean;
   onOpen: (href: string) => void;
   onMoved: (text: string) => void;
-  /** set when the filtered list has more projects than the board loaded */
   truncatedAt?: { shown: number; total: number } | null;
 }) {
   const cols = useMemo(() => boardColumns(rows, byId, steps), [rows, byId, steps]);
@@ -164,7 +149,6 @@ export function RenovationStepBoard({ rows, byId, steps, today, canWrite, onOpen
         <p className="mb-2 text-[11px] text-ink-secondary">The board shows the first {truncatedAt.shown} of {truncatedAt.total} projects. Narrow the filters, or use the Table view to page through all of them.</p>
       )}
 
-      {/* Phone: a step switcher and the chosen step's cards. */}
       <div className="sm:hidden">
         <div className="no-scrollbar -mx-1 mb-2 flex gap-1 overflow-x-auto px-1 pb-1" role="tablist" aria-label="Steps">
           {steps.map((s) => (
@@ -187,7 +171,6 @@ export function RenovationStepBoard({ rows, byId, steps, today, canWrite, onOpen
         })()}
       </div>
 
-      {/* Desktop: one column per step. */}
       <div className="hidden gap-2 overflow-x-auto pb-2 sm:flex">
         {steps.map((s) => {
           const count = cols.get(s.key)?.length ?? 0;
@@ -261,8 +244,6 @@ function ShowOlder({ n, onClick }: { n: number; onClick: () => void }) {
   );
 }
 
-/* The same move as the project page's "Move step..." (FlowPanel's MoveStepDialog): confirm, optional reason, recorded
-   in the step history; the step then holds until the data moves past it. */
 function MoveDialog({ card, to, steps, onClose, onMoved }: {
   card: BoardCardData; to: StepDef; steps: readonly StepDef[]; onClose: () => void; onMoved: (text: string) => void;
 }) {

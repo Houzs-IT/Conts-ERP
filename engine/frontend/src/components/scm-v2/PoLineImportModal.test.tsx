@@ -1,7 +1,3 @@
-/* The PO line import dialog (owner ruling 2026-09-15): the preview must show
- * every change as document, line, field, old, new; every refused row with its
- * reason; the counts; and PO-level estimate dates ONCE per purchase order. And
- * nothing is sent to apply before Confirm. */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,7 +34,6 @@ const preview: PoLineImportPreview = {
 };
 
 afterEach(cleanup);
-/* A block body: a hook that RETURNS the mock hands vitest a teardown to call. */
 beforeEach(() => { h.authed.mockReset(); });
 
 describe("PoLineImportPreviewView", () => {
@@ -88,7 +83,6 @@ const xlsxFile = (rows: unknown[][]) => {
   utils.book_append_sheet(wb, utils.aoa_to_sheet(rows), "PO lines");
   const bytes = writeXLSX(wb, { type: "array" }) as ArrayBuffer;
   const file = new File([bytes], "po-lines.xlsx");
-  /* jsdom's File has no arrayBuffer(); the browser's does. */
   Object.defineProperty(file, "arrayBuffer", { value: async () => bytes });
   return file;
 };

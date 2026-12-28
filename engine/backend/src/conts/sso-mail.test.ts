@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import { mayUseMailCenter } from "./sso";
 import type { ContsAccess } from "./access";
 
-// Mail Center re-sync (26 Nov 2026): the sign-on gives a personal mailbox only to people Mail Center opens for, since
-// each new address is one more custom address an admin adds in Cloudflare Email Routing.
 const FULL_EVERYWHERE: ContsAccess = Object.fromEntries(
   [
     "scSales", "scConsignment", "scProcurement", "scTransportPlan", "scWarehouse", "scInvoices", "serviceCases", "projects",

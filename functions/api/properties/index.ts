@@ -9,7 +9,6 @@ import { extrasFor, purposeReady, bedsLabel, baysLabel } from '../../_lib/unitPu
 import { bedSizes } from '../../_lib/bedSizes';
 import { hasPassKeyJobs, hasPassKeyFee } from '../../_lib/passKeyJobs';
 
-/** GET /api/properties — every building and every unit with its owner, package, monthly expenses and contract (the Units screen's tree and forms). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -17,10 +16,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   // Owner identity and bank numbers are shown only to roles that manage them.
   const banking = session.manage || can(session, 'finance', 'view');
 
-  // full_access_card is migration 0161.
   const card = (await hasColumn(env, 'properties', 'full_access_card')) ? 'full_access_card' : 'false AS full_access_card';
   const passKey = (await hasPassKeyJobs(env)) ? 'needs_pass_key' : 'false AS needs_pass_key';
-  // pass_key_fee is migration 0441: what the owner pays for each pass key handed over.
   const passKeyFee = (await hasPassKeyFee(env)) ? 'u.pass_key_fee' : 'NULL::int AS pass_key_fee';
   const [buildings, units, expenses, docs, { defaultFeePct }, extras, types, sizes] = await Promise.all([
     all<any>(env, `SELECT id, name, city, state, postcode, ${card}, ${passKey} FROM properties ORDER BY state, name`),
@@ -44,7 +41,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     bedSizes(env),
   ]);
 
-  // Each unit's monthly costs and contract files, grouped once rather than searched for every unit (same order).
   const byUnit = <T extends { unit_id: string }>(list: T[]) => {
     const m = new Map<string, T[]>();
     for (const x of list) { const l = m.get(x.unit_id); if (l) l.push(x); else m.set(x.unit_id, [x]); }
@@ -66,13 +62,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       pkg: u.package, term: u.term, split: u.split_kind, splitValue: u.split_value, guaranteePeriod: u.guarantee_period ?? 'month',
       // The revenue model and its short terms ("Share 75/20/5", "GRR RM 3,000/mo"); the figures only for roles that see money.
       ...(() => { const v = contractView(u.c_id ? { ...u, id: u.c_id, minimum_guarantee_annual: u.c_annual } : null, u, defaultFeePct, 0, types); return { revenueModel: v.revenueModel, contractCode: u.c_id ? v.contractCode : null, termsLabel: banking ? v.termsLabel : null }; })(),
-      // Migration 0125: what the unit is for, its beds and its car park bays.
       ...(() => { const x = extras.get(u.id); return { purpose: x?.purpose ?? 'rental', usedBy: x?.usedBy ?? null, beds: x?.beds ?? [], bedsLabel: bedsLabel(x?.beds ?? [], sizes), parkingBays: x?.parkingBays ?? [], parkingLabel: baysLabel(x?.parkingBays ?? []) }; })(),
       bedrooms: u.bedrooms, bathrooms: u.bathrooms, sizeSqft: u.size_sqft ?? null, layoutType: u.layout_type ?? null, ...(banking ? { baseRate: Number(u.base_rate), cleaningPrice: u.cleaning_price == null ? null : Number(u.cleaning_price), deepCleaningPrice: u.deep_cleaning_price == null ? null : Number(u.deep_cleaning_price), passKeyFee: u.pass_key_fee == null ? null : Number(u.pass_key_fee) } : {}),
       expenses: (expensesOf.get(u.id) ?? []).map(e => ({ id: e.id, category: e.category, amount: Number(e.amount), note: e.note })),
       contract: {
         feePct: u.management_fee_pct ?? 25, startedOn: u.starts_on ?? '', renewsOn: u.renews_on ?? '',
-        // Package D's monthly minimum (sen), read-only here: it comes from the owner workbook import.
         ...(banking ? { minimumGuarantee: Number(u.minimum_guarantee ?? 0), minimumGuaranteeAnnual: u.minimum_guarantee_annual == null ? null : Number(u.minimum_guarantee_annual),
           guaranteeStartsOn: u.guarantee_starts_on ?? null, guaranteeEndsOn: u.guarantee_ends_on ?? null } : {}),
         documents: (docsOf.get(u.id) ?? []).map(d => ({ id: d.id, name: d.file_name })),
@@ -81,7 +75,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/properties { name, city, state } — a new building. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -34,7 +34,6 @@ export function useSoCancelAction() {
       void serviceNotify({ title: `${docNo} cancelled`, body: "The reason is kept on the order." });
       return true;
     } catch {
-      // useUpdateMfgSalesOrderStatus.onError already tells the person why the server refused.
       return false;
     }
   };

@@ -1,5 +1,3 @@
-/** Transport masters (drivers, vehicles), ported from 2990's SCM. */
-
 export interface DriverRow { id: string; driver_code: string; name: string; phone: string | null; ic_number: string | null; vehicle: string | null; active: number }
 export interface VehicleRow { id: string; code: string; plate: string | null; vehicle_type: string | null; capacity_m3_milli: number; active: number; notes: string | null }
 

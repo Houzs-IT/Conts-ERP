@@ -2,8 +2,6 @@ import { type Env, run, nowIso } from './db';
 import { toPayment, PAYMENT_KINDS } from './bookingMoney';
 import { checkSen, checkDate } from './validate';
 
-/** Recording money against a booking: shared by one booking's Record payment and the bulk "payouts received". */
-
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export const clean = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
@@ -30,7 +28,6 @@ export async function insertPayment(env: Env, x: { reservationId: string; amount
 
 type NewPayment = { reservationId: string; amount: number; receivedOn: string; method: string | null; reference: string | null; kind: string; note: string | null; userId: string };
 
-/** insertPayment for many bookings in one INSERT (bulk "payouts received"). Returns the rows in the order given. */
 export async function insertPayments(env: Env, xs: NewPayment[]) {
   if (!xs.length) return [];
   const now = nowIso();

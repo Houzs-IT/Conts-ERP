@@ -1,17 +1,13 @@
 import { type Env, all, run, fail } from './db';
 import { hasColumn } from './auth';
 
-/** Migration 0107. Without the table the Idempotency-Key header is ignored and writes run exactly as before. */
 export function idempotencyTable(env: Env) {
   return hasColumn(env, 'idempotency_keys', 'request_hash');
 }
 
 const WRITES = new Set(['POST', 'PATCH', 'PUT']);
-/** The largest answer kept for a replay. */
 const MAX_BODY = 1024 * 1024;
-/** The largest request matched by its content: a receipt with its photos (claims allow 25 MB of files) still counts. */
 const MAX_REQUEST = 30 * 1024 * 1024;
-// The same sentence the API middleware answers a thrown write with: the write may have saved part of its work.
 const THREW = JSON.stringify({ error: { code: 'INTERNAL', message: 'Something went wrong on our side. Refresh the page to see whether the change was saved before trying again; if it keeps happening, tell IT.' } });
 
 async function sha256(head: string, body: ArrayBuffer) {
@@ -22,12 +18,9 @@ async function sha256(head: string, body: ArrayBuffer) {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', joined))].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** The browser picks a new random boundary each time it sends a form with files, so the same form sent twice differs
- *  only there. It is taken out before the two are compared. */
 export function sameForm(contentType: string | null, body: ArrayBuffer): ArrayBuffer {
   const boundary = /^multipart\/form-data;.*\bboundary="?([^";]+)"?/i.exec(contentType ?? '')?.[1];
   if (!boundary) return body;
-  // latin1 maps every byte to one character and back, so nothing else in the body changes.
   const text = new TextDecoder('latin1').decode(body).split(boundary).join('');
   return new TextEncoder().encode(text).buffer as ArrayBuffer;
 }
@@ -44,7 +37,6 @@ export async function once(env: Env, request: Request, userId: string, write: ()
   if (raw === null || !WRITES.has(request.method) || !(await idempotencyTable(env))) return write();
   const key = raw.trim();
   if (!/^[\x21-\x7e]{1,200}$/.test(key)) return fail('VALIDATION', 'The request key sent with this change is not valid. Refresh the page and try again.', 400);
-  // Bytes, not text: a form with files (a receipt and its photos) is matched exactly too.
   const body = await request.clone().arrayBuffer();
   if (body.byteLength > MAX_REQUEST) return write();
   const url = new URL(request.url);
@@ -52,13 +44,11 @@ export async function once(env: Env, request: Request, userId: string, write: ()
 
   let claimed = false;
   try {
-    // Expired keys go first, so a key older than 24 hours is free to use again.
     await run(env, `DELETE FROM idempotency_keys WHERE user_id = ? AND created_at < now() - interval '24 hours'`, userId);
     claimed = (await all(env,
       'INSERT INTO idempotency_keys (user_id, key, request_hash) VALUES (?, ?, ?) ON CONFLICT (user_id, key) DO NOTHING RETURNING 1 AS x',
       userId, key, hash)).length > 0;
   } catch (e) {
-    // Asked to run once and unable to record it: refusing is safer than a write nobody can match a retry to.
     console.error('idempotency claim failed', e);
     return fail('UNAVAILABLE', 'This change could not be safely recorded just now. Nothing was saved. Wait a moment and try again.', 503);
   }
@@ -90,7 +80,6 @@ export async function once(env: Env, request: Request, userId: string, write: ()
     await run(env, 'UPDATE idempotency_keys SET status = ?, response_body = ? WHERE user_id = ? AND key = ?',
       response.status, text.length > MAX_BODY ? null : text, userId, key);
   } catch (e) {
-    // The write itself is done; a retry then sees "still being saved" until the key expires, never a second write.
     console.error('idempotency record failed', e);
   }
   return response;

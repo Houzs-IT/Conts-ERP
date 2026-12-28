@@ -1,10 +1,3 @@
-/* Renovation project stages, auto-skip rules and site trade order.
-
-   ONE definition shared by the sales documents (phase 2: instalment stage_code)
-   and the project module (phase 3). Mirrored byte-for-byte at
-   frontend/src/vendor/shared/renovation-stages.ts. Stage keys are stored values:
-   never rename one, only relabel it. */
-
 import type { CatalogGroup, StageKey } from './renovation-catalog';
 
 export type { StageKey };
@@ -37,11 +30,8 @@ export const STAGE_LABEL: Readonly<Record<StageKey, string>> = {
   closed: 'Closed',
 };
 
-/* These can never be skipped, by hand or automatically. */
 export const UNSKIPPABLE: readonly StageKey[] = ['design', 'handover', 'closed'];
 
-/* A stage whose rule is listed here is skipped automatically when the SO has no
-   live line in any of these groups. Stages not listed are never auto-skipped. */
 export const AUTO_SKIP_RULE: Readonly<Partial<Record<StageKey, readonly CatalogGroup[]>>> = {
   hardware: ['WORKS'],
   furniture: ['FURNITURE', 'BUILTIN'],
@@ -54,11 +44,6 @@ export interface TradeStep {
   fix: 'single' | 'first' | 'second';
 }
 
-/* SUGGESTED site order of WORKS trade tasks inside the hardware stage, used to
-   lay out new tasks. It is not enforced: real projects reorder and overlap trades
-   (owner's Notion task boards), so tasks carry planned dates and only overdue
-   dates raise a flag. ELECTRICAL appears twice (piping first, fittings after
-   painting). CLEANING belongs to handover and PROJECT_MGMT gets no task. */
 export const TRADE_ORDER: readonly TradeStep[] = [
   { trade: 'PROTECTION', fix: 'single' },
   { trade: 'HACKING', fix: 'single' },
@@ -102,10 +87,6 @@ export interface InternalTaskDef {
   stage: StageKey;
 }
 
-/* Tasks every project of a type gets from its template, not from SO lines
-   (named as on the owner's Notion task boards). A task is fulfilled by a PO
-   (subcontractor or supplier) or by our own people (in-house crew picked from
-   the people list); there is no production order. */
 export const INTERNAL_TASKS: readonly InternalTaskDef[] = [
   { key: 'pre_reno_delivery', label: 'Pre-reno works & item delivery', stage: 'hardware' },
   { key: 'qc', label: 'QC', stage: 'hardware' },
@@ -117,28 +98,16 @@ export const INTERNAL_TASKS: readonly InternalTaskDef[] = [
 
 export interface TaskCategoryDef {
   code: string;
-  /** Notion wording, shown as the task name. */
   label: string;
   stage: StageKey;
-  /** WORKS sub-category this category is a task of, when it has one. */
   trade: string | null;
   fix: 'single' | 'first' | 'second';
-  /** Template task key (INTERNAL_TASKS) this category is, when it is one. */
   internalKey: string | null;
-  /** The category a task of (trade, fix) made from the contract gets. */
   tradeDefault: boolean;
-  /** Sorted by the median start day in the owner's Notion schedules. */
   sort: number;
-  /** false for the two trades Notion never names (protection, waterproofing). */
   notion: boolean;
 }
 
-/* Site task vocabulary: the owner's Notion "Renovation Task" categories (study
-   10 Oct 2026, section 2.2), one row each, mapped onto a WORKS trade or a
-   template task. A category with neither (carpentry, curtain, deliveries...) is
-   a task by itself, stored with task code CAT:<code>. Migration 0084 seeds the
-   same rows into public.project_task_categories (parity test). Codes are stored
-   values: never rename one, only relabel it. */
 export const TASK_CATEGORIES: readonly TaskCategoryDef[] = [
   { code: 'PRE_RENO_WORKS', label: 'PRE-RENO WORKS & ITEM DELIVERY', stage: 'hardware', trade: null, fix: 'single', internalKey: 'pre_reno_delivery', tradeDefault: false, sort: 10, notion: true },
   { code: 'PROTECTION', label: 'PROTECTION', stage: 'hardware', trade: 'PROTECTION', fix: 'single', internalKey: null, tradeDefault: true, sort: 20, notion: false },
@@ -178,21 +147,18 @@ export const TASK_CATEGORIES: readonly TaskCategoryDef[] = [
   { code: 'SERVICE', label: 'SERVICE', stage: 'warranty', trade: null, fix: 'single', internalKey: null, tradeDefault: false, sort: 260, notion: true },
 ];
 
-/* A contract CLEANING line is the post-reno clean (it has no trade category of its own). */
 const TRADE_CATEGORY_ALIAS: Readonly<Record<string, string>> = { CLEANING: 'POST_RENO_CLEANING' };
 
 export function taskCategoryDef(code: string | null | undefined): TaskCategoryDef | null {
   return TASK_CATEGORIES.find((c) => c.code === String(code ?? '').toUpperCase()) ?? null;
 }
 
-/** The task code a new task of this category is stored with. */
 export function taskCodeOfCategory(c: TaskCategoryDef): string {
   if (c.internalKey) return `INTERNAL:${c.internalKey}`;
   if (c.trade) return c.trade;
   return `CAT:${c.code}`;
 }
 
-/** The category of a stored task (trade_code + fix_phase), for tasks made before categories existed. */
 export function categoryOfTask(tradeCode: string | null | undefined, fix: string | null | undefined): TaskCategoryDef | null {
   const code = String(tradeCode ?? '').toUpperCase();
   if (code.startsWith('INTERNAL:')) {
@@ -208,10 +174,6 @@ export function categoryOfTask(tradeCode: string | null | undefined, fix: string
     ?? null;
 }
 
-/* The simplified main flow (owner decisions 11 Oct 2026): six steps derived
-   from module data. Keys are fixed (each names the rule that derives it); the
-   label, order and active flag live in public.project_flow_steps per company,
-   seeded by migration 0083 with these defaults. */
 export type FlowStepKey = 'design' | 'signed' | 'ordering' | 'renovation' | 'handover' | 'closed';
 
 export const FLOW_STEP_KEYS: readonly FlowStepKey[] = ['design', 'signed', 'ordering', 'renovation', 'handover', 'closed'];

@@ -23,28 +23,22 @@ export interface OpeningArRow { docNo: string; debtorName: string; debtorCode?: 
 export interface OpeningApRow { docNo: string; supplierCode: string; invoiceDate: string; dueDate: string; outstandingSen: number }
 export type OpeningImportResult = { created: number; skipped: number; errors: { docNo: string; error: string }[] };
 
-/** A customer's opening credit (paid ahead) is marked by its source; a supplier's opening voucher by its number. */
 export const OPENING_CREDIT = 'OPENING';
 export const openingPvNo = (docNo: string): string => `OB-${docNo}`;
 
-/** The one source_doc_no every OPENING journal carries: there is one per company. */
 const OPENING_DOC = 'OPENING';
 
 const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
   && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
 
-/** A cell of the uploaded list as text. The rows arrive as JSON from the browser, so the types above are what they
-    should be, not what they are. */
 const text = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
 
-/** The day before a YYYY-MM-DD day. */
 export function dayBefore(day: string): string {
   const d = new Date(`${day}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() - 1);
   return d.toISOString().slice(0, 10);
 }
 
-/** The opening day — the day before the books start — or why there is none. */
 async function openingDayOf(sb: Db, companyId: number): Promise<{ ok: true; day: string } | { ok: false; error: string }> {
   const ls = await loadLedgerSettings(sb, companyId);
   if (!ls.ok) return { ok: false, error: 'The ledger settings could not be read.' };
@@ -52,8 +46,6 @@ async function openingDayOf(sb: Db, companyId: number): Promise<{ ok: true; day:
   return { ok: true, day: dayBefore(ls.settings.ledgerStartDate) };
 }
 
-/** The day the open documents stand at: the documents' cut-over when one is set (migration 0333: AutoCount kept the
-    books after the start, so its open invoices and bills are taken as at the day it stopped), else the opening day. */
 async function documentsDayOf(sb: Db, companyId: number): Promise<{ ok: true; day: string; openingDay: string; cutover: boolean } | { ok: false; error: string }> {
   const opening = await openingDayOf(sb, companyId);
   if (!opening.ok) return opening;
@@ -62,7 +54,6 @@ async function documentsDayOf(sb: Db, companyId: number): Promise<{ ok: true; da
   return isDay(cut) && cut > opening.day ? { ok: true, day: cut, openingDay: opening.day, cutover: true } : { ok: true, day: opening.day, openingDay: opening.day, cutover: false };
 }
 
-/** The OPENING journal that counts now (not reversed), if any. */
 async function activeOpening(sb: Db, companyId: number): Promise<{ ok: true; je: { id: string; je_no: string; entry_date: string } | null } | { ok: false; error: string }> {
   const { data, error } = await sb.from('journal_entries').select('id, je_no, entry_date, reversed')
     .eq('company_id', companyId).eq('source_type', 'OPENING');
@@ -89,12 +80,10 @@ export async function importOpeningJournal(
     lines: lines.map((l) => ({ accountCode: text(l.accountCode), debitSen: l.debitSen, creditSen: l.creditSen })),
   });
   if (!r.ok) return { ok: false, error: r.reason ? `${r.status}: ${r.reason}` : r.status };
-  // Another import won the race: these lines were not posted, that one was.
   if (r.status !== 'posted') return { ok: false, error: `The opening journal ${r.jeNo} is already in the books — reverse it first to import again.` };
   return { ok: true, jeNo: r.jeNo };
 }
 
-/** Reverse the OPENING journal on its own day, so the opening day nets to nothing and it can be imported again. */
 export async function reverseOpeningJournal(sb: Db, companyId: number): Promise<{ ok: true; jeNo: string } | { ok: false; error: string }> {
   const existing = await activeOpening(sb, companyId);
   if (!existing.ok) return { ok: false, error: `The journal could not be read: ${existing.error}` };
@@ -107,8 +96,6 @@ export async function reverseOpeningJournal(sb: Db, companyId: number): Promise<
   const r = await reverseJournal(sb, {
     sourceType: 'OPENING',
     jeId: existing.je.id,
-    /* The contra's own source number, one per cycle: contras are never reversed, so a shared 'OPENING' would trip the
-       one-active-source index on the second reversal's post and leave it unposted. The original is found by id. */
     sourceDocNo: `OPENING-REV-${existing.je.je_no}`,
     companyId,
     entryDate: existing.je.entry_date,
@@ -119,7 +106,6 @@ export async function reverseOpeningJournal(sb: Db, companyId: number): Promise<
   return { ok: true, jeNo: r.jeNo };
 }
 
-/** What is wrong with one row, shared by both lists; null when it can be imported. */
 function rowProblem(row: { docNo: string; invoiceDate: string; dueDate: string; outstandingSen: number }, openingDay: string): string | null {
   if (!row.docNo) return 'The document number is empty.';
   if (!isDay(row.invoiceDate)) return 'The document date is not a date (YYYY-MM-DD).';
@@ -129,7 +115,6 @@ function rowProblem(row: { docNo: string; invoiceDate: string; dueDate: string; 
   return null;
 }
 
-/** Every invoice (or bill) of the company, paged past PostgREST's row ceiling. */
 async function allDocs<T>(sb: Db, table: 'sales_invoices' | 'purchase_invoices' | 'ap_invoices', companyId: number, columns: string): Promise<{ ok: true; rows: T[] } | { ok: false; error: string }> {
   const { data, error } = await paginateAll((from, to) => sb.from(table).select(columns).eq('company_id', companyId).order('id').range(from, to));
   if (error) return { ok: false, error: (error as { message?: string }).message ?? String(error) };
@@ -158,11 +143,8 @@ const alreadyRaised = (docNo: string, erpNo: string, noun: string): string =>
   `Already in the system as ${noun} ${erpNo}, raised in the ERP — it is in the ageing already, so it is not imported again.`;
 
 type Pending = { docNo: string; row: Record<string, unknown> };
-/* Rows per insert: each call is one of the Worker's limited subrequests, so a long list goes in a few. */
 const CHUNK = 200;
 
-/** Insert the rows a chunk at a time; a chunk the database refuses is retried row by row, so one bad row is named
-    and the rest still go in. (Numbers are checked against the documents first, so a refused chunk is rare.) */
 async function insertInChunks(sb: Db, table: string, todo: Pending[], out: OpeningImportResult, noun: string): Promise<void> {
   const why = (e: { code?: string; message: string }, docNo: string): string =>
     e.code === '23505' ? `The number ${docNo} is already used by another ${noun}.` : e.message;
@@ -178,8 +160,6 @@ async function insertInChunks(sb: Db, table: string, todo: Pending[], out: Openi
   }
 }
 
-/** Import the invoices customers still owe as opening sales invoices (sent, posting nothing). A number already
-    imported is skipped, so the same list can be uploaded again. */
 export async function importOpeningReceivables(sb: Db, companyId: number, rows: OpeningArRow[], createdBy: string): Promise<OpeningImportResult> {
   const out: OpeningImportResult = { created: 0, skipped: 0, errors: [] };
   const todo: Pending[] = [];
@@ -201,7 +181,6 @@ export async function importOpeningReceivables(sb: Db, companyId: number, rows: 
       ?? (row.debtorCode ? null : 'The customer code is empty: payments name the customer by it.');
     if (problem) { out.errors.push({ docNo: row.docNo, error: problem }); continue; }
     if (row.outstandingSen < 0) {
-      /* Paid ahead: a credit the customer spends on later invoices, dated as AutoCount had it. */
       credits.add(row.docNo);
       creditsTodo.push({ docNo: row.docNo, row: {
         company_id: companyId, debtor_code: row.debtorCode, debtor_name: row.debtorName, entry_date: row.invoiceDate,
@@ -295,51 +274,37 @@ async function importOpeningAdvances(sb: Db, companyId: number, advances: Array<
   }
 }
 
-/** One control account against the documents that should explain it on the opening day. */
 export type ControlLine = {
   role: 'AR' | 'AP' | 'AP_OTHER';
   accountCode: string;
   controlSen: number;
   documentsSen: number;
-  /** Of those documents, the ones raised in the ERP (counted at what is still owed). */
   erpDocuments: number;
-  /** Renovation contracts the ERP posted whole to the customer at signing, less what has been invoiced on them: the
-      part of the control no invoice explains yet (acc/reno-ledger.ts). Customer controls only; 0 elsewhere. */
   unbilledContractsSen: number;
 };
 
 export type OpeningCheck = {
   ok: true;
   openingDay: string;
-  /** The day the controls and documents are compared on: the documents' cut-over when set, else the opening day. */
   documentsDay: string;
-  /** The OPENING journal now in the books, if any, and the day it is dated (a moved start date shows here). */
   openingJeNo: string | null;
   openingJeDate: string | null;
-  /** Every posted line up to the opening day: equal sides, to be compared with AutoCount's trial balance. */
   trialDebitSen: number;
   trialCreditSen: number;
   controls: ControlLine[];
   banks: { accountCode: string; name: string; balanceSen: number }[];
-  /** The journal is in, dated the opening day, and every control equals its documents. */
   balanced: boolean;
 };
 
 type CheckDoc = {
   total_sen: number | null; paid_sen: number | null; status: string | null; invoice_date: string | null;
   opening_balance: boolean | null; migrated_no_stock: boolean | null; supplier_id?: string | null; debtor_code?: string | null;
-  /** A sales invoice settled from its order's deposit (paid_sen stays 0 on it): stamped after the read. */
   id?: string; so_deposit_applied_sen?: number | null; so_doc_no?: string | null;
 };
 type ContractLine = { source_type: string; source_doc_no: string | null; account_code: string; debit_sen: number; credit_sen: number; reversed: boolean | null };
-/** The contract journals of acc/reno-ledger.ts: signing, change, cancel. */
 const CONTRACT_SOURCES = ['RCON', 'RVO', 'RCAN'];
-/** A payment taken on an order, and money moved between orders (acc/payments). */
 const ORDER_MONEY_SOURCES = ['SOPAY', 'SOCONV'];
 
-/** What payment vouchers settled on each bill (purchase invoice or AP invoice, by id) after the day: a voucher by its
-    date, a supplier advance applied to a bill by the day it was applied (Kuala Lumpur). Cancelled and draft vouchers
-    have settled nothing. */
 async function paidAfter(sb: Db, companyId: number, day: string): Promise<{ ok: true; bySen: Map<string, number> } | { ok: false; error: string }> {
   const allocs = await paginateAll((from, to) => sb.from('pv_allocations').select('id, pv_id, pi_id, ap_invoice_id, applied_sen, from_advance, created_at')
     .eq('company_id', companyId).order('id').range(from, to));
@@ -366,11 +331,7 @@ async function paidAfter(sb: Db, companyId: number, day: string): Promise<{ ok: 
   return { ok: true, bySen };
 }
 
-/** The figures on the opening day, side by side with what explains them. The documents side is the ageing as it
-    stands for that day: the opening documents at their imported amount, plus anything raised in the ERP and dated
-    before the books started (not posted, so the opening journal carries it too). */
 export async function openingCheck(sb: Db, companyId: number): Promise<OpeningCheck | { ok: false; error: string }> {
-  /* The controls and the documents are compared on the day the documents stand at (the cut-over when one is set). */
   const day = await documentsDayOf(sb, companyId);
   if (!day.ok) return day;
   const DOC_COLS = 'total_sen, paid_sen, status, invoice_date, opening_balance, migrated_no_stock';
@@ -383,16 +344,12 @@ export async function openingCheck(sb: Db, companyId: number): Promise<OpeningCh
     allDocs<CheckDoc>(sb, 'purchase_invoices', companyId, `${DOC_COLS}, id, supplier_id`),
     paginateAll((from, to) => sb.from('suppliers').select('id, code, control_account').eq('company_id', companyId).order('id').range(from, to)),
     paginateAll((from, to) => sb.from('debtors').select('code, control_account').eq('company_id', companyId).order('code').range(from, to)),
-    /* What was paid ahead before the books started: it nets each control down (chew, 17 Nov 2026). */
     paginateAll((from, to) => sb.from('customer_credits').select('debtor_code, amount_sen').eq('company_id', companyId).eq('source_type', OPENING_CREDIT).order('id').range(from, to)),
     paginateAll((from, to) => sb.from('payment_vouchers').select('id, supplier_id, total_sen, status').eq('company_id', companyId).eq('opening_balance', true).order('id').range(from, to)),
-    /* The ERP's own supplier bills (the AP invoices page), beside the procurement ones. */
     allDocs<CheckDoc>(sb, 'ap_invoices', companyId, 'id, total_sen, paid_sen, status, invoice_date, supplier_id'),
     paginateAll((from, to) => sb.from('v_gl_entries').select('source_type, source_doc_no, account_code, debit_sen, credit_sen, reversed')
       .eq('company_id', companyId).in('source_type', CONTRACT_SOURCES).lte('entry_date', day.day).order('line_id').range(from, to)),
   ]);
-  /* Money the ERP took on orders by the day (chew, 23 Nov 2026: the ERP's books start on the ledger start, so a payment
-     recorded in the ERP before the cut-over is not in AutoCount's open documents). */
   const orderMoney = await paginateAll((from, to) => sb.from('v_gl_entries').select('source_type, account_code, debit_sen, credit_sen, reversed')
     .eq('company_id', companyId).in('source_type', ORDER_MONEY_SOURCES).lte('entry_date', day.day).order('line_id').range(from, to));
   if (orderMoney.error) return { ok: false, error: `The order payments could not be read: ${(orderMoney.error as { message?: string }).message ?? ''}` };
@@ -420,8 +377,6 @@ export async function openingCheck(sb: Db, companyId: number): Promise<OpeningCh
     const s = sums.sums.find((x) => x.code === code);
     return s ? s.drSen - s.crSen : 0;
   };
-  /* What a document adds to the ageing on the opening day, or null when it is not there: cancelled and draft
-     paper owes nothing, AutoCount's mirrored paper is AutoCount's, and anything dated after the day comes later. */
   const owed = (d: CheckDoc): { sen: number; erp: boolean } | null => {
     const st = String(d.status ?? '').toUpperCase();
     if (st === 'CANCELLED' || st === 'DRAFT' || d.migrated_no_stock === true) return null;
@@ -430,8 +385,6 @@ export async function openingCheck(sb: Db, companyId: number): Promise<OpeningCh
     const later = d.id ? paidLater.bySen.get(String(d.id)) ?? 0 : 0;
     return { sen: Number(d.total_sen ?? 0) - Number(d.paid_sen ?? 0) + later - Number(d.so_deposit_applied_sen ?? 0), erp: true };
   };
-  /* Each contract's net on its customer's control (a change or cancel is numbered <SO>-n), less what the ERP has
-     invoiced on that order by the day: what the customer is down for that no invoice shows yet. */
   const contractOf = new Map<string, { account: string; sen: number }>();
   const contractLines = ((contracts.data ?? []) as ContractLine[]).filter((l) => l.reversed !== true && l.source_doc_no);
   const signed = new Set(contractLines.filter((l) => l.source_type === 'RCON').map((l) => String(l.source_doc_no)));
@@ -463,7 +416,7 @@ export async function openingCheck(sb: Db, companyId: number): Promise<OpeningCh
       documentsSen += o.sen;
       if (o.erp) erpDocuments += 1;
     }
-    return { role, accountCode, controlSen: sign * net(accountCode) || 0 /* never -0 */, documentsSen, erpDocuments, unbilledContractsSen: role === 'AR' ? unbilledOn.get(accountCode) ?? 0 : 0 };
+    return { role, accountCode, controlSen: sign * net(accountCode) || 0 , documentsSen, erpDocuments, unbilledContractsSen: role === 'AR' ? unbilledOn.get(accountCode) ?? 0 : 0 };
   };
   /* Conts (finance phase 1.5): each invoice on its customer's control (scm.debtors), each bill on its supplier's
      (its control_account, else the 405- rule) — where every posting puts them. Every customer and supplier control
@@ -476,15 +429,11 @@ export async function openingCheck(sb: Db, companyId: number): Promise<OpeningCh
   };
   const chartRows = (chart.data ?? []) as Array<{ account_code: string; account_name: string | null; acc_money: boolean | null; special_type?: string | null }>;
   const ordered = (first: string[], rest: Iterable<string>) => [...first, ...[...new Set(rest)].filter((x) => !first.includes(x)).sort()];
-  /* Paid ahead, as minus documents: a customer's credit on their control, a supplier's opening voucher on theirs. */
   const aheadAr = ((credits.data ?? []) as Array<{ debtor_code: string; amount_sen: number }>)
     .map((x): CheckDoc => ({ total_sen: -Number(x.amount_sen), paid_sen: 0, status: 'SENT', invoice_date: null, opening_balance: true, migrated_no_stock: false, debtor_code: x.debtor_code }));
   const aheadAp = ((advances.data ?? []) as Array<{ supplier_id: string; total_sen: number; status: string }>)
     .map((x): CheckDoc => ({ total_sen: -Number(x.total_sen), paid_sen: 0, status: x.status, invoice_date: null, opening_balance: true, migrated_no_stock: false, supplier_id: x.supplier_id }));
-  /* Money on orders, as minus documents on its control: what the ERP took on an order (its SOPAY line) less what of it
-     settled an ERP invoice (that invoice already counts net of it, so_deposit_applied_sen). */
   const onOrdersOf = new Map<string, number>();
-  /* Only the customer side of the payment: the money side (a bank, a clearing account) is no control. */
   const arControls = new Set([...debtorControlOf.values(), roles.AR,
     ...((chart.data ?? []) as Array<{ account_code: string; special_type?: string | null }>).filter((a) => a.special_type === 'SDC').map((a) => a.account_code)]);
   for (const l of ((orderMoney.data ?? []) as Array<{ account_code: string; debit_sen: number; credit_sen: number; reversed: boolean | null }>)) {
@@ -525,11 +474,9 @@ export async function openingCheck(sb: Db, companyId: number): Promise<OpeningCh
   };
 }
 
-/* ── The documents' cut-over (chew, 17 Nov 2026) ─────────────────────────────────────────────────────────────────── */
 export type CutoverPlan = {
   asOf: string;
   remove: { invoices: number; credits: number; bills: number; advances: number };
-  /** Opening documents the ERP has already settled against (a payment, a credit spent, an allocation): kept as they are. */
   kept: { docNo: string; why: string }[];
   incoming: { receivables: number; payables: number };
 };

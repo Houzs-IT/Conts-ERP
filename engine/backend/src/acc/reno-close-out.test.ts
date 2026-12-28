@@ -1,6 +1,3 @@
-/* The renovation close-out check (SOP 4.2.2; chew 2 Nov 2026; plan 2026-11-02-renovation-close-out Task 3). Pinned:
-   all four done is Closed; each open condition says what is left in RM; a deposit the opening deposits have not
-   tagged yet is unknown, and unknown is not closed; nothing owed is not unknown. */
 import { describe, expect, it } from 'vitest';
 import { closeOutOf, type CloseOutInput } from './reno-close-out';
 

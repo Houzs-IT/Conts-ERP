@@ -19,7 +19,6 @@ try {
   let r = await call('POST', '/api/properties', { name: `Building Test ${tag}`, state: 'Kuala Lumpur', city: 'Kuala Lumpur' });
   const BID = r.json?.id;
   check('test building created', !!BID, r.text);
-  // A unit needs its owner (POST /api/units, since 17 Oct).
   const ownerId = (await call('GET', '/api/owners')).json.data[0].id;
   const units = [];
   for (const n of ['A-01', 'A-02', 'A-03']) {
@@ -61,13 +60,11 @@ try {
   r = await call('POST', `/api/properties/${BID}/channels`, { ota: 'booking_com', hotelId: '5868189', rooms: [{ unitId: units[0], roomId: '1', rateId: '1' }] }, 'housekeeper');
   check('housekeeper cannot connect a building (403)', r.status === 403, r.text);
 
-  // A real connection needs one of Channex's shared test hotels to be free (support@channex.io frees them).
   const hotel = process.argv[2];
   if (!hotel) console.log('skip Booking.com connection: pass a free Channex test hotel id to run it');
   else {
     r = await call('POST', `/api/properties/${BID}/channels/lookup`, { ota: 'booking_com', hotelId: hotel });
     check('test hotel rooms found', r.status === 200 && r.json.rooms.length >= 2, r.text);
-    // A unit is a whole room: every price option the site lets a channel manager set is mapped to it.
     const sellable = room => room.rates.filter(x => !x.readonly).map(x => ({ id: x.id, title: x.title }));
     const pairs = (r.json?.rooms ?? []).slice(0, 2).map((room, i) => ({ unitId: units[i], roomId: room.id, roomTitle: room.title, rates: sellable(room) }));
     const expected = pairs.reduce((n, p) => n + p.rates.length, 0);
@@ -78,10 +75,8 @@ try {
     const ch = await chx(`/channels/${channelId}`);
     check(`Channex: one channel, both rooms mapped with all ${expected} of their prices`, (ch.json?.data?.attributes?.rate_plans ?? []).length === expected, JSON.stringify(ch.json).slice(0, 300));
     check('each unit carries all prices of its room on one rate plan', new Set((ch.json?.data?.attributes?.rate_plans ?? []).map(x => x.rate_plan_id)).size === 2, JSON.stringify(ch.json?.data?.attributes?.rate_plans ?? []).slice(0, 300));
-    // channexEnsureChannelProperty reads the channel's properties from here.
     check('Channex lists the building\'s property on the channel (attributes.properties)', (ch.json?.data?.attributes?.properties ?? []).includes(first.propertyId), JSON.stringify(ch.json?.data?.attributes?.properties));
 
-    // A unit set up later joins the same hotel: its room is added to the channel that exists.
     r = await call('POST', `/api/units/${units[2]}/channex-setup`, {});
     check('third unit set up into the building listing', r.status === 201 && r.json?.propertyId === first.propertyId, r.text);
     const look = await call('POST', `/api/properties/${BID}/channels/lookup`, { ota: 'booking_com', hotelId: hotel });
@@ -94,7 +89,6 @@ try {
       const ch2 = await chx(`/channels/${channelId}`);
       check('Channex: the channel now maps the third room too', new Set((ch2.json?.data?.attributes?.rate_plans ?? []).map(x => x.rate_plan_id)).size === 3, JSON.stringify(ch2.json?.data?.attributes?.rate_plans ?? []).slice(0, 300));
     }
-    // Disconnecting one unit keeps the building's connection for the others.
     const row = (await call('GET', `/api/units/${units[0]}/channels`)).json?.data?.find(c => c.ota === 'booking_com');
     r = await call('DELETE', `/api/units/${units[0]}/channels/${row?.id}`);
     check('disconnecting one unit answers ok', r.status === 200, r.text);
@@ -104,7 +98,6 @@ try {
     check('building screen shows the Booking.com room of each unit still connected', (r.json?.units ?? []).filter(u => u.connections.some(c => c.ota === 'booking_com' && c.hotelId === hotel)).length === (third ? 2 : 1), r.text);
   }
 } finally {
-  // Channex deletes a channel only once it is switched off.
   for (const id of made.channels) { await chx(`/channels/${id}/deactivate`, { method: 'POST' }); await chx(`/channels/${id}`, { method: 'DELETE' }); }
   for (const id of made.properties) await chx(`/properties/${id}`, { method: 'DELETE' });
 }

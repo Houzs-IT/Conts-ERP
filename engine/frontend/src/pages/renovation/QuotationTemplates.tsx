@@ -1,6 +1,3 @@
-// Package templates (e.g. "Skyline Embassy Type A Classic"): a ready set of
-// sections, lines and payment terms that a new quotation is cloned from.
-
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { Plus, Save } from 'lucide-react';
@@ -17,7 +14,6 @@ import { DocEditor } from './DocEditor';
 import { InstalmentEditor, totalsOfSections, TotalsCard } from './DocParts';
 import { Card, ErrorBanner, Field, fmtDate, inputCls, MoneyInput } from './shared';
 
-/** The old addresses: package templates are records of the Packages module now (owner, 20 Nov 2026). */
 export function QuotationTemplates() {
   return <Navigate to="/scm/renovation/packages" replace />;
 }
@@ -27,7 +23,6 @@ export function OldTemplateAddress() {
   return <Navigate to={id ? `/scm/renovation/packages/${id}` : '/scm/renovation/packages'} replace />;
 }
 
-/** SO Maintenance > Package templates: moved to its own module under Sales order. */
 export function PackageTemplatesSection() {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4 text-[13px]">
@@ -37,7 +32,6 @@ export function PackageTemplatesSection() {
   );
 }
 
-/** The old card list, kept for reference until nothing links to it. */
 export function OldPackageTemplatesSection() {
   const list = useTemplates();
   const navigate = useNavigate();

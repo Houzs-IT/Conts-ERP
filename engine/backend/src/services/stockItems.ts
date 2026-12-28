@@ -2,19 +2,6 @@ import type { Env } from "../types";
 import { AutoCountClient } from "./autocount";
 import { writeLog } from "./logger";
 
-/**
- * Local cache layer over AutoCount /StockItem/getSingle.
- *
- * Why cache: the item → creditor link (`MainSupplier`) is read every
- * time a service case is opened, listed, or grouped. Hitting AutoCount
- * for every row is slow and flaky. We pull once, store in `stock_items`,
- * and rely on the refresh endpoint (or the nightly cron if we add one)
- * to keep it fresh.
- *
- * `resolveCreditorForCase` is the glue that writes `creditor_code` onto
- * a case row using the cached item's `main_supplier`.
- */
-
 export interface StockItemRow {
   item_code: string;
   main_supplier: string | null;
@@ -105,12 +92,6 @@ async function upsertStockItem(env: Env, o: Record<string, any>): Promise<void> 
     .run();
 }
 
-/**
- * Read-through cache. Returns the cached row when it exists and is
- * younger than maxAgeHours; otherwise calls AutoCount, upserts, and
- * returns the fresh row. Returns null if AutoCount doesn't know the
- * item — caller treats that as "creditor unknown".
- */
 export async function getStockItemCached(
   env: Env,
   itemCode: string,
@@ -129,7 +110,6 @@ export async function getStockItemCached(
     .first<StockItemRow>();
   if (cached) return cached;
 
-  // Miss or stale — pull fresh. Failures bubble; caller may swallow.
   const client = new AutoCountClient(env);
   const fresh = await client.getStockItem(itemCode);
   if (!fresh) return null;
@@ -142,22 +122,6 @@ export async function getStockItemCached(
     .first<StockItemRow>()) ?? null;
 }
 
-/**
- * Resolves the creditor for a single case by looking up its item_code
- * in the stock_items cache (fetching if needed) and writing the
- * resulting `main_supplier` into `assr_cases.creditor_code`. Logs an
- * activity row on change so the case's audit trail shows it.
- *
- * Called from `createAssrCase` (fire-and-forget — a failed resolve
- * must not block case creation) and from `patchAssrCase` when the
- * item_code changes.
- *
- * Manual picks win: a case with creditor_source='manual' (staff chose
- * the supplier because AutoCount has no MainSupplier) is left alone —
- * the check runs before the AutoCount lookup so manual rows cost
- * nothing. The explicit "Resolve now" button passes force=true to hand
- * the link back to AutoCount.
- */
 export async function resolveCreditorForCase(
   env: Env,
   caseId: number,
@@ -171,7 +135,7 @@ export async function resolveCreditorForCase(
   )
     .bind(caseId)
     .first<{ creditor_code: string | null; creditor_source: string | null }>();
-  if (!existing) return null; // case was deleted
+  if (!existing) return null;
   if (existing.creditor_source === "manual" && !opts.force) {
     return existing.creditor_code;
   }
@@ -189,9 +153,6 @@ export async function resolveCreditorForCase(
   }
 
   const same = (existing.creditor_code ?? null) === (creditorCode ?? null);
-  // Same value AND already auto-owned → nothing to do. When force
-  // re-resolves a manual row to the same code, still fall through so
-  // ownership flips back to 'auto'.
   if (same && existing.creditor_source !== "manual") return creditorCode;
 
   await env.DB.prepare(
@@ -201,7 +162,6 @@ export async function resolveCreditorForCase(
     .run();
 
   if (!same) {
-    // Activity trail — mirrors other auto-resolved transitions.
     await env.DB.prepare(
       `INSERT INTO assr_activity (assr_id, action, from_value, to_value, note, created_by)
        VALUES (?, 'creditor_resolved', ?, ?, ?, NULL)`
@@ -228,12 +188,6 @@ export interface RefreshResult {
   message: string;
 }
 
-/**
- * Bulk refresh: pull stock_items for every distinct item_code
- * referenced by non-archived cases (optionally constrained to a
- * caller-provided list), then recompute `assr_cases.creditor_code`
- * for any case whose item_code's main_supplier changed.
- */
 export async function runStockItemsRefresh(
   env: Env,
   opts: { itemCodes?: string[] } = {}
@@ -270,8 +224,6 @@ export async function runStockItemsRefresh(
       }
     }
 
-    // Re-point creditor_code for every case whose item is now in the
-    // cache. Single UPDATE — cheap compared to N round-trips.
     const update = await env.DB.prepare(
       `UPDATE assr_cases
           SET creditor_code = (

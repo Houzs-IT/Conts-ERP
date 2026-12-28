@@ -28,7 +28,6 @@ type Row = Record<string, any>;
 
 export type SiCreditRead = { ok: true; bySi: Map<string, number> } | { ok: false; reason: string };
 
-/** What POSTED customer credit notes knocked off each invoice, by invoice id. */
 export async function creditNotesBySi(sb: any, companyId: number, siIds: readonly string[]): Promise<SiCreditRead> {
   const ids = [...new Set(siIds.filter((x) => typeof x === 'string' && x !== ''))];
   const bySi = new Map<string, number>();
@@ -52,14 +51,10 @@ export async function creditNotesBySi(sb: any, companyId: number, siIds: readonl
     }
     return { ok: true, bySi };
   } catch (e) {
-    /* A client that throws is a read that failed, never a credit of nothing. */
     return { ok: false, reason: e instanceof Error ? e.message : String(e) };
   }
 }
 
-/** The credit notes knocked off ONE invoice, for the screens that read one
-    (the Sales detail and its print). null = could not read — the screen keeps
-    the larger outstanding. */
 export async function siCreditNotesSen(sb: any, companyId: number | null, siId: string): Promise<number | null> {
   if (companyId == null) return null;
   const read = await creditNotesBySi(sb, companyId, [siId]);
@@ -71,8 +66,6 @@ export async function siCreditNotesSen(sb: any, companyId: number | null, siId: 
   return read.bySi.get(siId) ?? 0;
 }
 
-/** The ONE place an invoice's credit-note figure is read off a stamped row:
-    a number, or 0 when the stamp could not read it. */
 export const creditNotesOf = (r: Row): number => {
   const v = Number(r.credit_notes_sen ?? 0);
   return Number.isFinite(v) && v > 0 ? v : 0;

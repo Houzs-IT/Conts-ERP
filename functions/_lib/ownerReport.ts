@@ -11,11 +11,8 @@ import { incomeKindOf, type IncomeKind } from '../../src/lib/statementTerms';
 
 const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
-/** One apartment the ERP has as two units, a second listing beside it, that finance's report prints as one (its
- *  October 2026 report of SKYLINE-A4712 counts the bookings of 'SKYLINE KL A-47-12 (2)' with A-47-12's). The lead first. */
 const SAME_UNIT: string[][] = [['hp-unit-69e602e5d1f1ac31ef841ded', 'hp-unit-6a9e6a2bbc31a704516e8906']];
 
-/** 'Trion KL (2)' + 'A35-03A' -> 'TRION-A3503A', the way the owner workbook names units. */
 export function unitCode(propertyName: string, unitNumber: string): string {
   const words = propertyName.toUpperCase().replace(/\(.*?\)/g, ' ').split(/\s+/).filter(Boolean);
   const tag = propertyName.includes('&') ? words.join(' ') : words[0] === 'THE' || (words[0]?.length ?? 0) <= 2 ? words.slice(0, 2).join(' ') : words[0] ?? '';
@@ -24,7 +21,6 @@ export function unitCode(propertyName: string, unitNumber: string): string {
 
 export type { Company } from './letterhead';
 
-/** The terms printed on the owner's own report (Sep 2026 sample), used until Settings > Owner Income Report saves others. */
 export const DEFAULT_MONTHLY_TERMS = [
   'Rental/booking revenue is based on actual confirmed stays during the billing month.',
   'Cleaning, utilities, maintenance, and other expenses are deducted as per agreed service terms.',
@@ -44,10 +40,8 @@ export async function reportSettings(q: Query): Promise<ReportSettings> {
   const m = new Map(rows.map(r => [r.key, r.value]));
   const lines = (v: string | undefined) => (v ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   return {
-    // The same details, and the same defaults, as every printed document (letterhead.ts).
     company: companyFrom(m),
     paymentTerms: m.get('report.paymentTerms') ?? '7th every month',
-    // Saved empty prints none; never saved prints the owner's own terms.
     monthlyTerms: lines(m.get('report.monthlyTerms') ?? DEFAULT_MONTHLY_TERMS),
     yearTerms: lines(m.get('report.yearTerms') ?? DEFAULT_YEAR_TERMS),
   };
@@ -62,9 +56,7 @@ export interface ReportUnit {
   guarantee: number; topUp: number; fixedRent: number; payoutBeforeAdjustments: number;
   adjustments: { id: string; description: string; amount: number }[]; netPayout: number;
   year: YearRow[]; yearTotal: { gross: number; deductions: number; operator: number; net: number };
-  /** A split pair printed as one unit (grr_units, 0457): its units, the lead first. */
   unitIds?: string[];
-  /** Package D (PS YGRR): the contract year's Guaranteed Rent Subsidy Tracker (functions/_lib/grrTracker.ts), for page 1 and page 3. */
   grr?: { fromMonth: string; toMonth: string; refNo: string; cumulative: number; receivedToDate: number;
     rows: { month: string; monthlyRental: number | null; grrMonthly: number; lastTotal: number | null; beforeGrr: number | null; owner: number | null; subsidy: number | null }[] };
 }
@@ -74,16 +66,11 @@ export interface Report {
   units: ReportUnit[];
 }
 
-/** Everything the report page prints, for one statement and optionally one of its units. Null if the statement
- *  does not exist. A statement from the owner workbook (paid history) has no unit figures and yields no units. */
 export async function buildReport(q: Query, statementId: string, onlyUnit: string | null): Promise<Report | null> {
   const s = (await q<any>(`SELECT s.*, o.display_name, o.legal_name, o.phone, o.email FROM owner_statements s JOIN owners o ON o.id = s.owner_id WHERE s.id = ?`, statementId))[0];
   if (!s) return null;
-  // One half of a split pair asked for: the report is the pair's, so both halves are read.
   const onStatement = (await q<{ unit_id: string }>(`SELECT unit_id FROM statement_units WHERE statement_id = ?`, statementId)).map(r => r.unit_id);
   const pairs = await grrPairs(q, onStatement);
-  // Every other (A)/(B) unit of the owner's is one unit on the report too (finance, 9 Dec 2026: "any unit that has (A)
-  // and (B) need to do the same").
   const inPair = new Set([...pairs.values()].flat());
   const owned = await q<{ id: string; property_id: string; unit_number: string }>(
     `SELECT u.id, u.property_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number FROM units u WHERE u.owner_id = ?`, s.owner_id);
@@ -108,8 +95,6 @@ export async function buildReport(q: Query, statementId: string, onlyUnit: strin
       const ls = mine.filter((l: any) => l.line_type === 'expense' && l.category === key);
       const amount = -ls.reduce((n: number, l: any) => n + Number(l.amount), 0);
       const amounts = ls.map((l: any) => -Number(l.amount));
-      // As the owner's report prints them: cleaning by the session (9 sessions x 80.00); every other row 1 of its unit
-      // at the row's total (Additional Deduction 1 tasks 640.00), and 1 with '-' when there is nothing.
       const perUnit = uom === 'sessions';
       const quantity = !ls.length ? 1 : perUnit ? ls.length : 1;
       const price = !ls.length ? null : perUnit ? (amounts.every((a: number) => a === amounts[0]) ? amounts[0] : null) : amount;
@@ -124,23 +109,19 @@ export async function buildReport(q: Query, statementId: string, onlyUnit: strin
       gross: Number(u.gross_income), deductions, deductionsTotal: Number(u.deductions), net: Number(u.net_income),
       operatorPct: u.owner_pct === null ? null : 100 - Number(u.owner_pct), operatorShare: Number(u.operator_share),
       guarantee: Number(u.guarantee), topUp: Number(u.top_up), fixedRent: Number(u.fixed_rent), payoutBeforeAdjustments: Number(u.payout_before_adjustments),
-      // From the lines, so a manual adjustment added after generating (statements/:id/adjust) is on the report too.
       adjustments, netPayout: Number(u.payout_before_adjustments) + adjustments.reduce((n: number, a: { amount: number }) => n + a.amount, 0),
       year: await yearToDate(q, u.unit_id, s.owner_id, period, year),
       yearTotal: { gross: 0, deductions: 0, operator: 0, net: 0 },
     });
   }
-  // A split pair is one unit on the owner's report (finance, 9 Dec 2026: "units that have (A) and (B) combine together").
   const pairIds = [...pairs.values()].flat();
   const names = new Map((pairIds.length ? await q<any>(`SELECT u.id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.name AS property_name FROM units u JOIN properties p ON p.id = u.property_id
     WHERE u.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, JSON.stringify(pairIds)) : []).map(r => [r.id, { code: unitCode(r.property_name, r.unit_number), unitNumber: String(r.unit_number) }]));
-  // A second listing prints under its apartment's own name.
   for (const ids of SAME_UNIT) { const lead = names.get(ids[0]); if (lead) for (const id of ids.slice(1)) names.set(id, lead); }
   let units2 = mergePairs(out, pairs, names);
   if (wanted && !onlyUnit) units2 = units2.filter(u => (u.unitIds ?? [u.unitId]).includes(wanted));
   out.length = 0; out.push(...units2);
   for (const u of out) if (u.model === 'management_yearly_guarantee') await addGrr(q, u, period);
-  // January to October 2026 as finance's own reports printed them, where those are kept (reportFigures.ts, 0462).
   const figures = await loadFigures(q, out.map(u => u.unitId), period);
   for (const u of out) {
     const total = applyFigures(u, figures, period);
@@ -155,9 +136,6 @@ export async function buildReport(q: Query, statementId: string, onlyUnit: strin
   };
 }
 
-/** Units named 'B-16-05 (A)', 'B-16-05 (B)' in one building: one pair, (A) first. Left apart while a unit named just
- *  'B-16-05' is there too (Trion B-61-06: its guarantee unit and two rooms; finance, 9 Dec 2026: "skip this first"), and
- *  (1)/(2) are not pairs ("regalia dont need"). */
 export function namePairs(units: { id: string; property_id: string; unit_number: string }[]): Map<string, string[]> {
   const norm = (x: string) => x.toUpperCase().replace(/\s+/g, '');
   const groups = new Map<string, { id: string; letter: string }[]>();
@@ -176,17 +154,13 @@ export function namePairs(units: { id: string; property_id: string; unit_number:
   return out;
 }
 
-/** 'SKYLINE-C1210(A)' + 'SKYLINE-C1210(B)' -> 'SKYLINE-C1210(A+B)', as finance's report names a pair. */
 export function pairName(names: string[]): string {
-  // One apartment under two listings (SAME_UNIT): its one name.
   if (new Set(names).size === 1) return names[0] ?? '';
   const m = names.map(n => n.match(/^(.*?)\s*\(([^)]+)\)\s*$/));
   if (m.every(x => x && x[1] === m[0]![1])) return `${m[0]![1]}(${m.map(x => x![2]).join('+')})`;
   return names.join(' + ');
 }
 
-/** Each split pair's units as one (finance's C-12-10 (A+B)): nights, days, income, every deduction row, operator's
- *  share, top-up, payout and O2 added together, the year page month by month; the lead's address and model. */
 export function mergePairs(units: ReportUnit[], pairs: Map<string, string[]>, names = new Map<string, { code: string; unitNumber: string }>()): ReportUnit[] {
   const out: ReportUnit[] = [];
   const done = new Set<string>();
@@ -195,17 +169,12 @@ export function mergePairs(units: ReportUnit[], pairs: Map<string, string[]>, na
     if (done.has(u.unitId)) continue;
     const ids = [...pairs.values()].find(x => x.includes(u.unitId));
     const group = ids ? ids.map(id => units.find(x => x.unitId === id)).filter((x): x is ReportUnit => !!x) : [];
-    // A half with nothing on this month's statement still names the pair (the tracker is the pair's).
     if (!ids || ids.length < 2) { out.push(u); continue; }
-    // Long-term tenancies stay apart, each its own tenant and rent (finance, 9 Dec 2026: "trion b5606 and trion b6106
-    // and regalia dont need combine as they are long term"). So does a managed unit let by the month.
     if (group.some(g => g.incomeKind !== 'stays')) { out.push(u); continue; }
     for (const g of group) done.add(g.unitId);
     const lead = group[0], sum = (k: 'nights' | 'days' | 'gross' | 'deductionsTotal' | 'net' | 'operatorShare' | 'guarantee' | 'topUp' | 'fixedRent' | 'payoutBeforeAdjustments' | 'netPayout') => group.reduce((n, g) => n + g[k], 0);
     const nameOf = (id: string) => names.get(id) ?? { code: units.find(x => x.unitId === id)?.code ?? id, unitNumber: units.find(x => x.unitId === id)?.unitNumber ?? '' };
     const code = pairName(ids.map(id => nameOf(id).code));
-    // Rooms let apart, (A) and (B), each have the month's days. One apartment under two listings (SAME_UNIT) has them
-    // once, as its listings share its nights (SKYLINE-A4712, November 2026: 26 of 30 nights, 86.67%, not 26 of 60).
     const oneApartment = SAME_UNIT.some(s => s.every(id => ids.includes(id)));
     const nights = sum('nights'), days = oneApartment ? Math.max(...group.map(g => g.days)) : sum('days');
     out.push({
@@ -236,18 +205,12 @@ export function mergePairs(units: ReportUnit[], pairs: Map<string, string[]>, na
   return out;
 }
 
-/** Package D (PS YGRR): the Guaranteed Rent Subsidy Tracker for the statement's month (page 1's GRR lines and page 3),
- *  this month as the statement has it; and, on page 2, each month of the contract year as the owner had it before O2
- *  (share and top-up; the operator's column is what is left, below 0 in a month topped up), with the income and
- *  deductions the owner workbook paid on where it has them. */
 async function addGrr(q: Query, u: ReportUnit, period: string) {
   const [settings, inputs] = await Promise.all([statementSettings(q), loadInputs(q, `${period}-01`, monthEndExclusive(period), { unitId: u.unitId })]);
   const unit = (await withGrrUnits(q, inputs.units, period, period))[0];
-  // A split pair (grr_units, 0457) has one tracker, on its lead, for both halves; the other half has none.
   if (!unit || unit.grr_role === 'member') return;
   const h = (await grrHistory(q, [unit], period, settings)).get(u.unitId);
   if (!h) return;
-  // A pair is already one unit here (mergePairs): its figures are both halves'.
   const share = u.payoutBeforeAdjustments - u.topUp, received = u.payoutBeforeAdjustments;
   const rows = grrRows(h.year, h.annual, [...h.months, { month: period, share, received }]);
   const sum = grrSummary(rows, period);
@@ -268,10 +231,6 @@ async function addGrr(q: Query, u: ReportUnit, period: string) {
   }
 }
 
-/** JAN..DEC for one unit. NET INCOME is the payout before owner adjustments (as on the owner's own report). GROSS
- *  DEDUCTION is the operator's share less any guarantee top-up the operator paid, so each row adds up to the net and
- *  goes below 0 in a month topped up by more than the share, as finance's reports print it (A-11-06 Oct 2026: 941.99
- *  less 302.04 = 639.95). */
 async function yearToDate(q: Query, unitId: string, ownerId: string, period: string, year: string): Promise<YearRow[]> {
   const stored = await q<any>(`
     SELECT substr(s.period_start, 1, 7) AS month, su.gross_income, su.deductions, su.operator_share, su.top_up, su.payout_before_adjustments, su.basis, su.fixed_rent
@@ -295,7 +254,6 @@ async function yearToDate(q: Query, unitId: string, ownerId: string, period: str
       ? { month, label, gross: Number(st.fixed_rent), deductions: 0, operator: 0, net: Number(st.payout_before_adjustments), source: 'statement' as const }
       : { month, label, gross: Number(st.gross_income), deductions: Number(st.deductions), operator: Number(st.operator_share) - Number(st.top_up ?? 0), net: Number(st.payout_before_adjustments), source: 'statement' as const };
     const lv = live.get(month);
-    // A month the workbook paid but whose bookings were never imported (before March 2026) shows what was paid.
     if (paidOf.has(month) && (!lv || lv.nights === 0)) return { month, label, gross: null, deductions: null, operator: null, net: paidOf.get(month)!, source: 'workbook' as const };
     if (!lv || lv.terms.basis === 'none' || (lv.nights === 0 && lv.gross === 0 && lv.deductions === 0 && lv.payoutBeforeAdjustments === 0)) return { month, label, gross: null, deductions: null, operator: null, net: null, source: 'none' as const };
     return lv.terms.basis === 'fixed_rent'

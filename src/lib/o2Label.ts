@@ -12,7 +12,6 @@ export function o2Label(description: string): string {
   const billed = /(, paid by the owner|: the owner's own part)$/i.test(s);
   if (!billed) return s;
   s = s.replace(/(, paid by the owner|: the owner's own part)$/i, '');
-  // The bill's provider, in brackets after "Water Oct 2026" (it may hold brackets of its own).
   const open = s.indexOf(' (');
   if (open > 0) {
     let depth = 0, end = -1;

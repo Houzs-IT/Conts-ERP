@@ -1,6 +1,3 @@
-// node --test src/lib/maintenanceTaskTypes.test.mjs. The maintenance job list (src/lib/maintenanceTaskTypes.ts, migration
-// 0459; chew's task flow, 9 Dec 2026): each kind of job with the Maintenance department's charge and the technician's pay,
-// dated, both counted on the day the technician finishes ("技术员完成那天"); the first prices start 1 Nov 2026.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -70,12 +67,9 @@ test('an edit checks only what it sends', () => {
 test('a job sent straight to a contractor cannot also ask Need outsource or take a helper', () => {
   const both = checkTaskType({ category: 'other', name: 'Pest control', directOutsource: true, asksOutsource: true }, true);
   assert.match(both.errors.asksOutsource, /straight to a contractor/);
-  // Turning it on for a kind that already asks Need outsource: the error sits on the switch just turned on.
   const onExisting = checkTaskType({ directOutsource: true }, false, { asksOutsource: true, withHelper: false, directOutsource: false });
   assert.match(onExisting.errors.directOutsource, /no technician/);
-  // Turning both off with it is fine.
   assert.deepEqual(checkTaskType({ directOutsource: true, asksOutsource: false }, false, { asksOutsource: true }).errors, {});
-  // A helper on a kind already sent straight to a contractor.
   assert.match(checkTaskType({ withHelper: true }, false, { directOutsource: true }).errors.withHelper, /straight to a contractor/);
 });
 
@@ -91,7 +85,6 @@ test('a dated price: a real date, amounts in whole sen, at least one of the two'
   assert.equal(checkTaskPrice(null).value, null);
 });
 
-// Step 2 of the task flow (migration 0461): the one Add screen adds a job from a kind on the list.
 const kind = (over = {}) => ({ id: 'mtt-x', code: null, name: 'Duplicate key', active: true, needsCheckTarget: false, needsFreeText: false, directOutsource: false, ...over });
 
 test('a job from the list takes the kind\'s name as its title and files as Other', () => {

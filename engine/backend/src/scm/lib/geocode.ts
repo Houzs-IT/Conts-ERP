@@ -1,21 +1,3 @@
-// ---------------------------------------------------------------------------
-// geocode.ts — address -> lat/lng, CACHED (scm.geocode_cache, migration 0197).
-//
-// The TMS Phase 3 scheduler geocodes each delivery stop's free-text address so
-// the Distance Matrix can measure travel time between stops. Geocoding is a PAID
-// Google call, and the same address is scheduled repeatedly, so every address is
-// geocoded exactly ONCE and then served from the cache table forever.
-//
-// GATED behind GOOGLE_MAPS_API_KEY, the SAME backend key maps.ts uses. With no
-// key a geocode returns null and NEVER calls Google — nothing bills until the
-// owner sets the key. Reuses the geocoder URL/key pattern already established in
-// scan-so.ts (region=my, components=country:MY); this file adds the lat/lng +
-// caching layer scan-so did not need (it only wanted state/city/postcode).
-//
-// The URL builder and the response parser are PURE and unit-tested; only the
-// thin fetch + cache wrapper touches the network / DB.
-// ---------------------------------------------------------------------------
-
 import type { SupabaseClient as SupabaseClientGeneric } from '@supabase/supabase-js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -33,12 +15,6 @@ export interface GeocodeHit extends LatLng {
   locationType: string | null;
 }
 
-/**
- * Normalise an address into the cache key. PURE. Lower-case, strip punctuation to
- * a single space, collapse repeated whitespace, trim — so "12, Jalan A/1." and
- * "12 Jalan A 1" resolve to the same cached point. Returns '' for empty input,
- * which the caller treats as "nothing to geocode".
- */
 export function normalizeAddress(raw: string | null | undefined): string {
   return (raw ?? '')
     .toLowerCase()
@@ -47,11 +23,6 @@ export function normalizeAddress(raw: string | null | undefined): string {
     .trim();
 }
 
-/**
- * Compose the geocodable address string from an SO's address parts. PURE.
- * Joins the non-empty parts with ", ", so a missing line does not leave a stray
- * comma. Postcode + state anchor the result to the right locality for Google.
- */
 export function composeAddress(parts: {
   address1?: string | null;
   address2?: string | null;
@@ -65,7 +36,6 @@ export function composeAddress(parts: {
     .join(', ');
 }
 
-/** Build the Geocoding API URL. PURE. Malaysia-biased, same shape as scan-so. */
 export function buildGeocodeUrl(address: string, apiKey: string): string {
   return `${GEOCODE_BASE}?address=${encodeURIComponent(address)}&region=my&components=country:MY&key=${apiKey}`;
 }
@@ -81,11 +51,6 @@ interface GeocodeBody {
   }>;
 }
 
-/**
- * Parse a Geocoding response into a lat/lng hit. PURE. Returns null unless the
- * status is OK and a finite lat/lng came back (a 0,0 with no location is treated
- * as no hit — Malaysia is never at the null island).
- */
 export function parseGeocode(body: GeocodeBody): GeocodeHit | null {
   if (body.status !== 'OK' || !body.results?.length) return null;
   const top = body.results[0];
@@ -101,15 +66,6 @@ export function parseGeocode(body: GeocodeBody): GeocodeHit | null {
   };
 }
 
-/**
- * Geocode ONE address, cache-first. Returns null when there is nothing to
- * geocode, no API key, or Google could not resolve it — the caller degrades
- * gracefully (that stop drops out of the route with a reason).
- *
- * Reads scm.geocode_cache by the normalized key; on a miss it calls Google once,
- * writes the row (best-effort — a cache write failure never fails the geocode),
- * and returns the point. Never throws.
- */
 export async function geocodeAddressCached(
   sb: SupabaseClient,
   env: { GOOGLE_MAPS_API_KEY?: string },
@@ -119,7 +75,6 @@ export async function geocodeAddressCached(
   const key = normalizeAddress(raw);
   if (key === '') return null;
 
-  // Cache hit — no Google call.
   try {
     const { data } = await sb
       .from('geocode_cache')
@@ -154,8 +109,6 @@ export async function geocodeAddressCached(
   }
   if (!hit) return null;
 
-  // Cache the result — best-effort, ON CONFLICT the unique key is a no-op so a
-  // race just keeps whichever row landed first.
   try {
     await sb.from('geocode_cache').upsert(
       {

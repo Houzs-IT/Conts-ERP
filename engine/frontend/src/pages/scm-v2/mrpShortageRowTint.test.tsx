@@ -1,12 +1,3 @@
-/* MRP: a row that still has to be ordered is TINTED, not just marked with a thin
- * bar (owner 2026-09-15: "我的 MRP 界面的颜色好像有一点不一样了 ... 之前是有一点看到
- * 颜色的"). The hand-built table painted `.skuRowShort` with a petrol wash plus
- * the bar; the move onto DataTable (#3696) kept only the bar, so every row read
- * plain white/grey.
- *
- * Rendered with the page's REAL stylesheet: Mrp.module.css is injected with its
- * class names mapped to the hashed names the component uses, and jsdom's
- * computed style of the rendered cells is asserted. */
 import { readFileSync } from 'node:fs';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -37,7 +28,6 @@ const mrpData: MrpResponse = {
   totals: { skuCount: 2, shortageSkuCount: 1, shortageUnits: 2, sofaSetCount: 0, sofaSetShortageCount: 0 },
 };
 
-// The MRP tabs follow the product catalog when the server sends one; these tests run the Houzs tabs (no catalog).
 vi.mock('../../vendor/scm/lib/renovation-catalog-queries', () => ({ useRenovationCatalog: () => ({ query: { data: undefined }, groups: [] }) }));
 vi.mock('../../vendor/scm/lib/mrp-queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../vendor/scm/lib/mrp-queries')>()),
@@ -59,7 +49,6 @@ vi.mock('../../vendor/scm/lib/suppliers-queries', () => ({
 import { Mrp } from './Mrp';
 
 beforeAll(() => {
-  // `_rowShort_<hash>` -> every `.name` in the module becomes `._name_<hash>`.
   const hash = String(styles.rowShort).replace(/^_rowShort_/, '');
   const css = readFileSync('src/pages/scm-v2/Mrp.module.css', 'utf8')
     .replace(/\.([a-zA-Z][\w-]*)/g, (_m, name: string) => `._${name}_${hash}`);
@@ -83,7 +72,6 @@ describe('MRP shortage rows carry their colour on the shared DataTable', () => {
     const shortCells = [...dataRowOf('MT-SHORT').cells];
     expect(shortCells.length).toBeGreaterThan(3);
     for (const td of shortCells) expect(paint(td)).toMatch(/rgba\(22,\s*105,\s*95,\s*0\.14\)/);
-    // The deep-petrol bar stays on the leading cell.
     expect(getComputedStyle(shortCells[0]!).boxShadow).toMatch(/inset 3px 0 0 #08352e/);
 
     for (const td of dataRowOf('MT-STOCK').cells) expect(paint(td)).not.toMatch(/rgba\(22,\s*105,\s*95/);

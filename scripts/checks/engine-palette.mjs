@@ -1,6 +1,3 @@
-// The engine's status colours come from The Conts tokens: engine/frontend/conts/palette.mjs swaps Houzs's values when the
-// engine is built. Two files hold those hex values, so this keeps them equal: change a status colour in tokens.json and
-// this fails until the engine's table follows, so "success" and "critical" cannot drift apart between the two builds.
 import { runCheck, runIfMain, read } from './_lib.mjs';
 
 const hex = (v) => v.replace('#', '').toLowerCase();

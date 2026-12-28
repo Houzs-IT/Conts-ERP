@@ -3,7 +3,6 @@ import { resolveDrLineWarehouses } from '../routes/delivery-returns';
 import { resolveDoLineWarehouses } from './do-line-warehouses';
 import { fakeSb } from './fake-postgrest';
 
-/* Goods come back to the building they left: the delivery order's warehouse wins over the SO line's, on both sides. */
 const tables = () => ({
   delivery_order_items: [{ id: 'doi', so_item_id: 'soi', delivery_order_id: 'do1' }],
   delivery_orders: [{ id: 'do1', warehouse_id: 'PICKED' }],

@@ -19,7 +19,6 @@
 
 import { rowIsHeld, type HoldFields } from '../components/HoldChip';
 
-/** The page-access area `/scm/payment-vouchers/new` is guarded by (App.tsx). */
 export const AP_PAYMENT_AREA = 'scm.finance.accounting';
 
 export type PayablePi = HoldFields & {
@@ -45,7 +44,6 @@ export function piAwaitsPayment(pi: PayablePi | null | undefined): boolean {
   return Number(pi.total_sen ?? 0) - Number(pi.paid_sen ?? 0) > 0;
 }
 
-/** The AP Payment screen with this invoice's supplier chosen and the invoice ticked. */
 export function apPaymentHrefFor(pi: Pick<PayablePi, 'id' | 'supplier'>): string {
   const q = new URLSearchParams({ type: 'ap' });
   if (pi.supplier?.id) q.set('supplier', pi.supplier.id);
@@ -53,8 +51,6 @@ export function apPaymentHrefFor(pi: Pick<PayablePi, 'id' | 'supplier'>): string
   return `/scm/payment-vouchers/new?${q.toString()}`;
 }
 
-/** May this user open the AP Payment screen? The same two doors ScmGuard opens
- *  for that route: `scm.access` (which `*` satisfies) or the accounting area. */
 export function canOpenApPayment(
   can: (perm: string) => boolean,
   pageAccess: (page: string) => string,
@@ -62,7 +58,5 @@ export function canOpenApPayment(
   return can('scm.access') || pageAccess(AP_PAYMENT_AREA) !== 'none';
 }
 
-/** What the phone says where its payment sheet used to be. The phone has no
- *  voucher screen, so the sentence names the one that records the payment. */
 export const PI_PAYMENT_ROUTE_HINT =
   'Supplier payments are recorded as an AP Payment: Finance, Money out, Payment Vouchers.';

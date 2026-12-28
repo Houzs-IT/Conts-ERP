@@ -1,5 +1,3 @@
-// The AI usage recorder and report (Houzs aiUsage.test.ts, fitted to Conts: no agent back-fill, a read rate per
-// feature, one company per report). No real Anthropic call: responses are built by hand.
 import { describe, expect, it, vi } from "vitest";
 import {
   aiUsageRow,
@@ -102,7 +100,6 @@ describe("recorder never throws into the caller", () => {
   });
 });
 
-// A stub env.DB: the recorder writes through the invocation's own client, never its own.
 function stubEnv() {
   const run = vi.fn(async () => ({}));
   const bind = vi.fn((..._args: unknown[]) => ({ run }));
@@ -194,7 +191,6 @@ describe("buildAiUsageReport", () => {
   it("the first recorded month is partial with its start date; a later month is whole", () => {
     const report = buildAiUsageReport({
       months: ["2026-10", "2026-11", "2026-12"],
-      // 2026-10-31 17:00 UTC = 1 Nov MYT, so November is the first recorded month.
       firstRecordedAt: "2026-10-31T17:00:00.000Z",
       events: [ev("2026-11", "bill_extract", 10, 1, 1_000_000), ev("2026-12", "bill_extract", 4, 0, 1_000_000), ev("2026-12", "utility_bill_read", 2, 1, 0)],
     });

@@ -6,9 +6,6 @@ import { todayMyt } from '../../lib/format';
 import { windowClosed, daysSince } from '../../lib/reviewRules';
 import { ReviewCard, type Review } from './ReviewCard';
 
-/** The reservation drawer's Review section: the review this reservation left, or, once the guest has checked out,
- *  that it has none yet and whether the channel still lets the guest leave one. Shown to people who can open Reviews.
- *  Its own module so the drawer, which is in the first bundle, stays small. */
 export default function ReservationReview({ review, threadId, checkOut, state, channel }: {
   review: Review | null; threadId: string | null; checkOut: string; state: string; channel: string;
 }) {

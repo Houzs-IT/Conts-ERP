@@ -1,7 +1,3 @@
-/* Input rules for the records of the simplified project (owner decisions 11 Oct
-   2026): people master, unit key moves, site measures, design files, the manual
-   step and the hold flag. Pure: each answers a cleaned value or a refusal code. */
-
 import { PERSON_ROLES, isFlowStepKey, type FlowStepKey, type HoldFlag, type PersonRole } from "../../scm/shared/renovation-stages";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -19,7 +15,6 @@ const no = (error: string, message: string) => ({ ok: false as const, error, mes
 
 export interface PersonInput { name: string; roles: PersonRole[]; active: boolean; userId: number | null; phone: string | null; notes: string | null }
 
-/** `partial` for a PATCH: only the fields present are checked and returned. */
 export function cleanPerson(b: Record<string, unknown>, partial = false): Refusal<Partial<PersonInput>> {
   const out: Partial<PersonInput> = {};
   if (!partial || "name" in b) {
@@ -61,7 +56,6 @@ export function cleanKeyMove(b: Record<string, unknown>, today: string): Refusal
 
 export interface SiteMeasureInput { doneOn: string; personId: number | null; personIds: number[]; note: string | null }
 
-/** Several people (personIds), or the older single personId. personId answers the first, for single-person readers. */
 function cleanPeopleList(b: Record<string, unknown>): Refusal<{ personId: number | null; personIds: number[] }> {
   let raw: unknown[];
   if (Array.isArray(b.personIds)) raw = b.personIds;
@@ -87,11 +81,8 @@ export const DESIGN_FILE_TYPES: Readonly<Record<string, string>> = {
 };
 export const DESIGN_FILE_MAX = 25 * 1024 * 1024;
 
-/* Attaching the file to a design version that so far is only a link (imported 3D renders run to 55 MB). The body is
-   streamed to R2, never buffered, so the limit is the upload size, not the Worker's memory. */
 export const DESIGN_ATTACH_MAX = 60 * 1024 * 1024;
 
-/** Why an attach upload is refused, from its declared type and length; null when it may go ahead. */
 export function designAttachRefusal(contentType: string | null | undefined, contentLength: string | null | undefined):
   { error: string; message: string; status: 400 | 411 | 413 | 415 } | null {
   const type = String(contentType ?? "").split(";")[0]!.trim().toLowerCase();
@@ -120,7 +111,6 @@ export function cleanHold(b: Record<string, unknown>): Refusal<{ flag: HoldFlag;
   return { ok: true, value: { flag, note: text(b.note) } };
 }
 
-/** Attending people of a project (owner, 14 Oct 2026): the whole set, replacing what was there. */
 export function cleanAttending(b: Record<string, unknown>): Refusal<number[]> {
   if (!Array.isArray(b.attendingPersonIds)) return no("person_invalid", "Pick the people from the list.");
   const ids = b.attendingPersonIds.map(posInt);
@@ -140,8 +130,6 @@ const pastDate = (x: unknown, today: string): Refusal<string> => {
 
 export interface DesignLinkInput { kind: "2d" | "3d" | "other"; url: string; name: string | null; submittedOn: string; personId: number | null; personIds: number[]; nextPersonId: number | null; note: string | null }
 
-/** A design submission given as a link (3D is always a link). nextPersonId (the 2D PIC) applies to 3D only; name is what
-    the screens show for it (Beta), the link itself when not given. */
 export function cleanDesignLink(b: Record<string, unknown>, today: string): Refusal<DesignLinkInput> {
   const kind = cleanDesignKind(b.kind);
   if (!kind) return no("kind_invalid", "Say whether this is a 2D, 3D or other submission.");
@@ -157,7 +145,6 @@ export function cleanDesignLink(b: Record<string, unknown>, today: string): Refu
 
 export interface DesignNoteInput { kind: "2d" | "3d"; notedOn: string; requestedByPersonId: number | null; requestedByText: string | null; note: string }
 
-/** A change request on the 3D or the 2D: when, who asked (a person, free text or nobody), what to change. */
 export function cleanDesignNote(b: Record<string, unknown>, today: string): Refusal<DesignNoteInput> {
   const kind = String(b.kind ?? "").toLowerCase();
   if (kind !== "2d" && kind !== "3d") return no("kind_invalid", "A note belongs to the 3D or the 2D.");
@@ -172,7 +159,6 @@ export function cleanDesignNote(b: Record<string, unknown>, today: string): Refu
 
 export interface DesignFilePatch { personIds?: number[]; personId?: number | null; nextPersonId?: number | null; submittedOn?: string; url?: string; note?: string | null }
 
-/** An edit to a design version: only the fields sent are checked and returned. */
 export function cleanDesignFilePatch(b: Record<string, unknown>, today: string): Refusal<DesignFilePatch> {
   const out: DesignFilePatch = {};
   if ("personIds" in b) {

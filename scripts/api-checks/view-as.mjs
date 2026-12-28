@@ -11,7 +11,6 @@ const sign = u => { const body = Buffer.from(JSON.stringify({ ...u, exp: Date.no
 const MGMT = { userId: '11111111-1111-4111-8111-000000000002', email: 'management@theconts.com', role: 'management', fullName: 'Test Bot (management)' };
 const OPS_MGR = { userId: '11111111-1111-4111-8111-000000000001', email: 'aina@theconts.com', role: 'operations_manager', fullName: 'Aina Zulkifli' };
 
-/** A tiny cookie jar, so a switch carries over to the next call the way a browser's would. */
 function browser(session) {
   const jar = new Map([['tc_session', sign(session)]]);
   return async (method, path, body, host) => {
@@ -78,7 +77,6 @@ if (field) {
   r = await b('POST', '/api/auth/view-as', { userId: field.id });
   check('switch to a field account', r.status === 200 && r.json?.home === '/portal/today' && (await whoAmI(b))?.id === field.id, r.text);
 }
-// By department: each one lands on its own test account (with its first position) and its own home screen.
 const homeOf = d => d.kind === 'management' ? '/' : d.kind === 'cleaning' || d.kind === 'maintenance' ? '/portal/today'
   : d.name === 'Finance' ? '/owners?view=statements' : d.side === 'dream_crafter' ? '/sales/orders' : '/operations/today';
 const madeIds = {};
@@ -107,7 +105,6 @@ const testEmail = (await whoAmI(b))?.email ?? '';
 const login = await fetch(BASE + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: testEmail, password: '!' }) });
 check('a test account cannot be signed in to with a password', /@staging\.invalid$/.test(testEmail) && login.status >= 400 && !login.headers.getSetCookie().some(c => /^tc_session=[^;]+/.test(c) && !/Max-Age=0/.test(c)), `${testEmail} ${login.status}`);
 
-// An invited account that has not chosen a password yet only ever shows "Set a new password": refused, and marked in the list.
 const mgmt = browser(MGMT);
 const admin = departments.find(d => d.name === 'Admin');
 const invited = await mgmt('POST', '/api/users', { email: `invited-${Date.now()}@example.com`, fullName: 'Invited Not Set Up', side: 'both', departmentId: admin.id, positionId: admin.positions[0]?.id ?? null });
@@ -124,11 +121,8 @@ r = await b('POST', '/api/auth/view-as', { userId: MGMT.userId });
 check('back to me: management again, at the dashboard', r.status === 200 && r.json?.home === '/' && (await whoAmI(b))?.id === MGMT.userId, r.text);
 check('...and the second cookie is gone', !r.jar.has('tc_origin'), [...r.jar.keys()].join());
 
-// The live-address refusal (doorFor) cannot be exercised against localhost: the Host header is not ours to set.
-
 r = await b('GET', '/api/system/health/audit-feed?range=24h&sensitive=1');
 check('each switch is in the audit feed under the real person', (r.json?.data ?? []).some(e => e.action === 'user.view_as' && e.after?.viewedAs === finance.fullName), JSON.stringify((r.json?.data ?? []).find(e => e.action === 'user.view_as')));
 const made = (r.json?.data ?? []).filter(e => e.action === 'user.view_as_test_account');
-// One per department switched to, plus the department-only account the old { role } switch opened.
 check('each test account was made once, logged under the real person', made.length === departments.length + 1 && made.every(e => e.actor_id === MGMT.userId), `${made.length} of ${departments.length + 1} ${JSON.stringify(made[0])}`);
 done();

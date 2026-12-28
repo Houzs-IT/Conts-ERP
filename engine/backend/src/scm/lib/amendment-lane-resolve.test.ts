@@ -1,18 +1,3 @@
-/* The resolver behind both the submit route's stored lane and the lane preview
- * (owner 2026-09-15, option B of 「可以给我选项选择approver?」). Three things are
- * worth pinning beyond the pure rule in shared/amendment-lane.test.ts:
- *
- *  1. WHERE EACH IDENTITY COMES FROM. An existing line is judged by the ORDER's
- *     row (item_code + item_group), an added line by the CATALOGUE category of
- *     its code in the order's company — the two reads whose absence produced
- *     docs/bugs/0816 and 0895.
- *  2. A FAILED READ IS null, NOT AN EMPTY IDENTITY. An empty identity classifies
- *     as LINES, which is exactly the mis-route; the caller must refuse instead.
- *  3. THE PRICE CARVE-OUT (owner 2026-09-21) is 2990's alone and compares the
- *     requested values against the SAME stored row, so a price-only change lands
- *     on PRICE while a spec change (even one that also moves the price) stays on
- *     LINES.
- */
 import { describe, expect, it } from 'vitest';
 import { resolveAmendmentLaneSplit, summarizeLaneSplit } from './amendment-lane-resolve';
 
@@ -39,8 +24,6 @@ const makeSb = (rows: Row[], failTable?: string) => ({
   },
 });
 
-// The stored SO lines carry their money/spec fields so the price-only carve-out
-// has something to compare a requested change against.
 const rows = (): Row[] => [
   { _table: 'mfg_sales_order_items', id: 'li-bed', doc_no: 'HC-SO-1', item_code: 'CODY-(K)', item_group: 'bedframe', qty: 1, unit_price_sen: 25000, variants: null, remark: null, discount_sen: 0 },
   { _table: 'mfg_sales_order_items', id: 'li-dispose', doc_no: 'HC-SO-1', item_code: 'DISPOSE', item_group: 'service', qty: 1, unit_price_sen: 10000, variants: null, remark: null, discount_sen: 0 },

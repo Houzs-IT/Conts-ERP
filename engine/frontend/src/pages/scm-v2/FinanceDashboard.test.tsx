@@ -1,13 +1,3 @@
-/* The Financial Dashboard page (owner 2026-09-21). Pinned: the periods read
-   as the server labels them, " *" on one not finished, the provisional-stock
-   note; the Income Statement's rows — actual, its % of ACTUAL revenue, the
-   forecast, its % of FORECAST revenue, the gap in RM and in points coloured
-   by better / worse, vs last period — and the tabs; the forecast line
-   breaks where a period has no forecast; Monthly / Quarterly and the range
-   reach the query; the cost structure's measures and Show pills (a pill off takes
-   a group from the chart, never from the table; Show all / Clear); the cash flow's tabs and
-   detail; the Performance card's three readings per group, its group and
-   metric tabs; the ratios. The server half is backend/tests/accountingDashboard.test.ts. */
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
@@ -93,7 +83,6 @@ vi.mock('../../vendor/scm/lib/dashboard-queries', async (importOriginal) => ({
 const { FinanceDashboard } = await import('./FinanceDashboard');
 
 const rowText = (id: string): string => String((document.querySelector(`[data-row="${id}"]`) as HTMLElement).textContent);
-/** The chart nodes inside one card, by the card's title. */
 const inCard = (title: string, selector: string): number => screen.getByLabelText(title).querySelectorAll(selector).length;
 const cells = (id: string): string[] => [...(document.querySelector(`[data-row="${id}"]`) as HTMLElement).querySelectorAll('td')].slice(1).map((c) => String(c.textContent));
 
@@ -118,7 +107,6 @@ describe('the Financial Dashboard page', () => {
     expect(cells('actual-pct')).toEqual(['100.0%', '100.0%', '—']);
     expect(cells('vs-forecast')).toEqual(['—', '(70,000.00)', '—']);
     expect(cells('vs-last')).toEqual(['—', '-50.0%', '—']);
-    /* The forecast's line has one segment (Sep → Oct) and two points: August has no forecast, so nothing is drawn there. */
     expect(document.querySelectorAll('[data-segment="forecast"]').length).toBe(1);
     expect(document.querySelectorAll('[data-point="forecast"]').length).toBe(2);
     expect(inCard('Income statement', '[data-group="actual"]')).toBe(2);
@@ -126,7 +114,6 @@ describe('the Financial Dashboard page', () => {
     expect(cells('actual')).toEqual(['19,000.00', '18,000.00', '—']);
     expect(cells('actual-pct')).toEqual(['19.0%', '36.0%', '—']);
     expect(cells('forecast-pct')).toEqual(['—', '18.3%', '40.0%']);
-    /* Net profit under forecast is worse: red; a cost under forecast would be green. */
     const gapCell = (document.querySelector('[data-row="vs-forecast"]') as HTMLElement).querySelectorAll('td')[2]!;
     expect(gapCell.textContent).toBe('(4,000.00)');
     expect(gapCell.style.color).toContain('B8331F');
@@ -150,7 +137,6 @@ describe('the Financial Dashboard page', () => {
 
   test('the Performance card: actual and performance bars side by side, the forecast a line; a group narrows all three; gross profit and GP % compare the orders with the forecast', () => {
     render(<MemoryRouter><FinanceDashboard /></MemoryRouter>);
-    /* All groups, Sales: the three readings and the gaps. */
     expect(cells('actual-sales')).toEqual(['100,000.00', '50,000.00', '—']);
     expect(cells('performance-sales')).toEqual(['400,000.00', '200,000.00', '—']);
     expect(cells('forecast-sales')).toEqual(['—', '120,000.00', '150,000.00']);
@@ -159,20 +145,17 @@ describe('the Financial Dashboard page', () => {
     expect(cells('performance-vs-forecast')).toEqual(['—', '+80,000.00', '—']);
     expect(cells('actual-vs-performance')).toEqual(['(300,000.00)', '(150,000.00)', '—']);
     expect(cells('sofa-performance')).toEqual(['300,000.00', '200,000.00', '—']);
-    /* The actual bar beside the performance stack; the forecast line only where a period has one. */
     const PERF = 'Performance vs forecast by product group';
     expect(inCard(PERF, '[data-group="actual"]')).toBe(2);
     expect(inCard(PERF, '[data-group="sofa"]')).toBe(2);
     expect(inCard(PERF, '[data-group="bedding"]')).toBe(1);
     expect(inCard(PERF, '[data-point="forecast-sales"]')).toBe(2);
-    /* One group: every side is that group's. */
     fireEvent.click(screen.getByRole('tab', { name: 'Bedding' }));
     expect(cells('actual-sales')).toEqual(['20,000.00', '0.00', '—']);
     expect(cells('performance-sales')).toEqual(['100,000.00', '0.00', '—']);
     expect(cells('forecast-sales')).toEqual(['—', '0.00', '—']);
     expect(inCard(PERF, '[data-group="performance"]')).toBe(1);
     expect(document.querySelector('[data-row="sofa-performance"]')).toBeNull();
-    /* Gross profit and GP %: the orders against the forecast. */
     fireEvent.click(screen.getByRole('tab', { name: 'All' }));
     fireEvent.click(screen.getByRole('tab', { name: 'Gross profit' }));
     expect(cells('performance-gp')).toEqual(['160,000.00', '80,000.00', '—']);
@@ -191,11 +174,9 @@ describe('the Financial Dashboard page', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Purchase' }));
     expect(cells('bedding')).toEqual(['8,000.00', '0.00', '—']);
     expect(cells('total')).toEqual(['68,000.00', '0.00', '—']);
-    /* Purchase draws the forecast's purchase — the Forecast P&L's cost of sales through the groups' purchase accounts — summed over the groups on the chart (owner 2026-09-22: 做2). */
     const COST = 'Cost structure by product group';
     expect(cells('forecast-purchase')).toEqual(['—', '72,000.00', '90,000.00']);
     expect(inCard(COST, '[data-point="forecast"]')).toBe(2);
-    /* The Show pills (owner 2026-09-22: buttons, not ticks): pressed = on the chart; a pill off dims, never leaves the table. */
     const pill = (name: string) => within(screen.getByLabelText(COST)).getByRole('button', { name: `Show ${name}`, pressed: undefined });
     expect(pill('Bedding').getAttribute('aria-pressed')).toBe('true');
     expect(within(screen.getByLabelText(COST)).queryByRole('button', { name: 'Show all' })).toBeNull();
@@ -203,7 +184,6 @@ describe('the Financial Dashboard page', () => {
     expect(pill('Bedding').getAttribute('aria-pressed')).toBe('false');
     expect(inCard(COST, '[data-group="bedding"]')).toBe(0);
     expect(rowText('bedding')).toContain('8,000.00');
-    /* The line follows the pills: Bedding off changes nothing (its forecast is 0); Sofa off too leaves Dining's September alone; Show all brings the total back; Clear empties the chart, line included. */
     expect(cells('forecast-purchase')).toEqual(['—', '72,000.00', '90,000.00']);
     fireEvent.click(pill('Sofa'));
     expect(cells('forecast-purchase')).toEqual(['—', '12,000.00', '—']);

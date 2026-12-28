@@ -1,28 +1,5 @@
-// ---------------------------------------------------------------------------
-// agent-brain.ts — the ONE shared Claude caller for every agent family.
-// Ported verbatim from HOOKKA (src/api/lib/agent-brain.ts, owner OK
-// 2026-07-13 "照搬 verbatim").
-//
-// Iron rule 2 (AGENTS-BLUEPRINT): deterministic engines do the arithmetic,
-// the LLM only does judgment / attribution / language. This helper is the
-// "brain socket" each agent plugs its already-computed numbers into:
-//
-//   askAgentBrain(apiKey, { system, payload, usageSink }) → string | null
-//
-// Contract, shared by all callers:
-//   - best-effort: any failure (no key, HTTP error, empty text) returns null
-//     and the agent's deterministic output ships unchanged — the brain can
-//     NEVER sink a brief or a cron run (staging has no ANTHROPIC_API_KEY:
-//     everything still runs, just without AI paragraphs);
-//   - token usage is reported into `usageSink` so recordAgentRun surfaces
-//     real spend on the Agent Console;
-//   - payload is JSON.stringify'd verbatim — callers pre-compact their data
-//     (send the numbers that matter, not whole tables).
-// ---------------------------------------------------------------------------
-
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
-/** Same model as the scan-so OCR pipeline — one model, one bill, one behaviour. */
 export const AGENT_BRAIN_MODEL = "claude-sonnet-5-5";
 
 export interface AgentBrainUsageSink {
@@ -31,17 +8,10 @@ export interface AgentBrainUsageSink {
 }
 
 export interface AskAgentBrainOptions {
-  /** System prompt — the agent's voice + task. */
   system: string;
-  /** Pre-compacted JSON-serialisable data the brain reasons over. */
   payload: unknown;
-  /** Response cap; briefs are one short paragraph, keep this tight. */
   maxTokens?: number;
-  /** Accumulates Anthropic token usage for the Agent Console run log. */
   usageSink?: AgentBrainUsageSink;
-  /** Optional non-text content blocks (image / document) appended AFTER the text
-   *  payload in the user turn — the assistant uses this to let the model READ an
-   *  uploaded image or PDF. Every existing caller omits it and is unchanged. */
   contentBlocks?: Array<Record<string, unknown>>;
 }
 
@@ -111,7 +81,6 @@ export async function askAgentBrain(
 // as the single-shot gather path redacts before the model call.
 // ---------------------------------------------------------------------------
 
-/** One tool offered to the model — Anthropic's tool schema shape. */
 export interface AgentToolDef {
   name: string;
   description: string;
@@ -119,18 +88,11 @@ export interface AgentToolDef {
 }
 
 export interface AskAgentBrainWithToolsOptions {
-  /** System prompt — voice + task + the grounding/read-only rules. */
   system: string;
-  /** Pre-compacted JSON-serialisable data seeded into the first user turn. */
   payload: unknown;
-  /** Tools the model may call this run. An empty array degrades to single-shot. */
   tools: AgentToolDef[];
-  /** Runs ONE tool call, returns its (already governed + redacted) result. A throw
-   *  is caught and handed back to the model as an error result, never propagated. */
   dispatch: (name: string, input: Record<string, unknown>) => Promise<unknown>;
   maxTokens?: number;
-  /** Hard cap on model<->tool round-trips; the FINAL turn is sent without tools so
-   *  a model that keeps asking for tools is forced to answer instead of hanging. */
   maxTurns?: number;
   usageSink?: AgentBrainUsageSink;
 }
@@ -151,7 +113,6 @@ export async function askAgentBrainWithTools(
   ];
   try {
     for (let turn = 0; turn < maxTurns; turn++) {
-      // The LAST allowed turn drops `tools`, so the model must answer in prose.
       const offerTools = turn < maxTurns - 1 && opts.tools.length > 0;
       const res = await fetch(ANTHROPIC_URL, {
         method: "POST",
@@ -170,7 +131,7 @@ export async function askAgentBrainWithTools(
       });
       if (!res.ok) {
         console.warn(`[agent-brain] tools Anthropic ${res.status}`);
-        return null; // best-effort: caller falls back to the single-shot path
+        return null;
       }
       const j = (await res.json()) as {
         content?: AnthropicContentBlock[];
@@ -188,8 +149,6 @@ export async function askAgentBrainWithTools(
       );
 
       if (offerTools && j.stop_reason === "tool_use" && toolUses.length) {
-        // Echo the assistant turn verbatim, then answer every tool_use with a
-        // tool_result in the SAME order the API requires.
         messages.push({ role: "assistant", content });
         const results: Array<{ type: "tool_result"; tool_use_id: string; content: string }> = [];
         for (const tu of toolUses) {
@@ -205,7 +164,6 @@ export async function askAgentBrainWithTools(
         continue;
       }
 
-      // No tool call (or the forced final turn): the answer is the text blocks.
       const text = content
         .filter((b) => b.type === "text" && typeof (b as { text?: string }).text === "string")
         .map((b) => (b as { text?: string }).text)

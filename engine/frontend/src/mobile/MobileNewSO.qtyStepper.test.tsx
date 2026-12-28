@@ -1,6 +1,3 @@
-/* DEV-62 (Adrian): on the phone line card the qty steps with − / + (the price
- * keypad half is pinned by MobileNewSO.priceKeypad.test.tsx, #4545). Mounted
- * the same way as MobileNewSO.frozenLines.test.tsx. */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";

@@ -1,4 +1,3 @@
-// Page tabs go back to the record a Supply chain screen was left on (24 Nov 2026).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

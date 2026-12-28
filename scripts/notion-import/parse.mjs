@@ -1,4 +1,3 @@
-// Parsers for Notion "Markdown & CSV" export cells. Pure functions, no I/O.
 import crypto from "node:crypto";
 
 /** RFC 4180 CSV (quoted fields, doubled quotes, CRLF or LF) -> array of objects keyed by header. */
@@ -28,7 +27,6 @@ export function parseCsv(text) {
     .map((r) => Object.fromEntries(header.map((h, j) => [h, r[j] ?? ""])));
 }
 
-/** Column lookup tolerant of the emoji / trailing spaces Notion puts in headers ("Project 🔥", "TOTAL "). */
 export function col(row, name) {
   if (name in row) return row[name];
   const want = name.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -36,7 +34,6 @@ export function col(row, name) {
   return "";
 }
 
-/** Notion page ids are 32 hex characters at the end of the page URL slug. */
 export function pageIdOf(url) {
   const m = /([0-9a-f]{32})(?:\.md|[?#)]|$)/.exec(String(url ?? ""));
   return m ? m[1] : null;
@@ -60,18 +57,15 @@ export function parseRelation(cell) {
   return out;
 }
 
-/** People / multi-select cell: "A, B" -> ["A", "B"]. */
 export function splitList(cell) {
   return String(cell ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 }
 
-/** Files cell: comma separated file names and URLs. A comma inside a URL query is kept with its URL. */
 export function splitFiles(cell) {
   const parts = String(cell ?? "").split(/,\s+/).map((x) => x.trim()).filter(Boolean);
   return parts.map((p) => ({ value: p, isUrl: /^https?:\/\//i.test(p) }));
 }
 
-/** Title normal form for matching: no tick marks, single spaces, upper case, curly quotes straightened. */
 export function normTitle(s) {
   return String(s ?? "")
     .replace(/✅/g, "")
@@ -91,7 +85,6 @@ function validYmd(y, m, d) {
   return `${y}-${pad(m)}-${pad(d)}`;
 }
 
-/** One Notion date: "31/01/2026" (dd/mm/yyyy) or "October 25, 2025" (optionally with a time). -> "YYYY-MM-DD" | null. */
 export function parseDate(s) {
   const t = String(s ?? "").trim();
   if (!t) return null;
@@ -102,7 +95,6 @@ export function parseDate(s) {
   return null;
 }
 
-/** A date or range cell "26/09/2025 → 30/09/2025" -> { start, end, ok }. A single date is start = end. */
 export function parseDateRange(s) {
   const t = String(s ?? "").trim();
   if (!t) return { start: null, end: null, ok: true };
@@ -113,7 +105,6 @@ export function parseDateRange(s) {
   return end < start ? { start: end, end: start, ok: true } : { start, end, ok: true };
 }
 
-/** Notion "Created time" ("September 12, 2025 12:48 PM", Malaysia time) -> ISO timestamp with +08:00. */
 export function parseCreatedTime(s) {
   const m = /^([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})\s+(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(String(s ?? "").trim());
   if (!m) return null;
@@ -124,7 +115,6 @@ export function parseCreatedTime(s) {
   return `${day}T${pad(h)}:${m[5]}:00+08:00`;
 }
 
-/** "MYR 36,756.32" / "RM16,706.00" / "8000" -> sen (integer) | null. */
 export function parseMoneySen(s) {
   const t = String(s ?? "").replace(/\b(MYR|RM)\b/gi, "").replace(/,/g, "").trim();
   if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
@@ -136,8 +126,6 @@ export const yesNo = (s) => String(s ?? "").trim().toLowerCase() === "yes";
 const HONORIFIC = /\b(MR|MS|MRS|MDM|MISS|DR|DATO|DATIN)\b\.?/;
 const UNIT = /^(?:[A-Z]{1,2}\d{0,2}[A-Z]?-?)?\d{1,3}[A-Z]?(?:-\d{1,3}[A-Z]?){1,2}$|^NO\.\s?\d+[A-Z]?$/;
 
-/** "BARON C-20-08 MR ALBERT" -> { unitNo: "C-20-08", customerName: "MR ALBERT" }. Customer = from the first
-    honorific on, else what follows the unit; brackets around it are dropped. Text is kept as the title has it. */
 export function parseTitle(title) {
   const t = String(title ?? "").replace(/\s+/g, " ").trim().replace(/^SO\s*-\s*/i, "");
   const tokens = t.split(" ");
@@ -157,7 +145,6 @@ export function parseTitle(title) {
     const opens = () => (customer.match(/\(/g) ?? []).length;
     const closes = () => (customer.match(/\)/g) ?? []).length;
     customer = customer.replace(/^[\s,]+/, "").replace(/[\s,]+$/, "");
-    // a bracket left over from "( MR NG )" once the name was cut out of it
     while (closes() > opens() && /\)\s*$/.test(customer)) customer = customer.replace(/\s*\)\s*$/, "");
     while (opens() > closes() && /^\s*\(/.test(customer)) customer = customer.replace(/^\s*\(\s*/, "");
     customer = customer.trim() || null;
@@ -165,10 +152,8 @@ export function parseTitle(title) {
   return { unitNo, customerName: customer };
 }
 
-/** Short stable hash used when a row has no Notion page id in the export. */
 export function stableHash(...parts) {
   return crypto.createHash("sha1").update(parts.map((p) => String(p ?? "")).join("␟")).digest("hex").slice(0, 16);
 }
 
-/** YYMM of a YYYY-MM-DD date. */
 export const yymmOf = (ymd) => `${ymd.slice(2, 4)}${ymd.slice(5, 7)}`;

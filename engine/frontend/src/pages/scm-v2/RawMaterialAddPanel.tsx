@@ -1,6 +1,3 @@
-/* The one way to add raw materials (owner, 5 Nov 2026), on SKU Composition and on a production order: search, tick as
-   many as needed, set each quantity, add them together. A material missing from the list can be created here. */
-
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
@@ -27,12 +24,9 @@ function describeSuppliers(suppliers: readonly RawSkuSupplier[] | undefined): st
 }
 
 export function RawMaterialAddPanel({ taken, qtyLabel = "Qty", seed, extra, footnote, onAdd, onCancel }: {
-  /** Already on this document: not offered again. */
   taken?: ReadonlySet<string>;
   qtyLabel?: string;
-  /** Ticks these with these quantities (copy from another SKU); a new object applies again. */
   seed?: Record<string, string>;
-  /** Fields that apply to everything ticked (dates, a remark). */
   extra?: ReactNode;
   footnote?: ReactNode;
   onAdd: (picks: RawPick[]) => Promise<void>;

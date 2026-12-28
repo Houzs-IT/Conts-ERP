@@ -1,26 +1,17 @@
-// Conts only (Dream Crafter AI Connector help): the engine's own screens, as staff reach them from Property OS's
-// sidebar (src/lib/navigation.ts SUPPLY groups; the frame address from src/lib/scmEngine.ts ENGINE_PATH). Each screen
-// names its engine route (engine/frontend/src/routing/routeManifest.ts: the help test checks every one still exists),
-// what it is for, its main buttons, and which write actions do the same thing through the connector.
-
 export interface ScreenAction {
   label: string;
   does: string;
-  /** The catalog action (or quick-action tool) that does this through the connector. */
   actionId?: string;
   tool?: string;
 }
 
 export interface EngineScreen {
-  /** Engine route (routeManifest STAFF_ROUTE_PATTERNS). */
   engine: string;
-  /** Property OS menu address that shows it, and its sidebar path. */
   menu: string;
   sidebar: string;
   title: string;
   purpose: string;
   keywords: string[];
-  /** The write module (switch) its changes belong to. */
   module: string;
   actions: ScreenAction[];
 }

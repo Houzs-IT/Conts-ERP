@@ -71,7 +71,6 @@ describe('ledgerEditSide', () => {
   });
 });
 
-/* The fiscal year (spec 3.7): Conts ends in August, so its year runs 1 September to 31 August. */
 describe('fiscalYearStart', () => {
   test('the first day of the fiscal year a date falls in', () => {
     expect(fiscalYearStart('2026-12-15', 8)).toBe('2026-09-01');

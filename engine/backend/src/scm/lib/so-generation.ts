@@ -8,12 +8,6 @@ const leaseActive = (row: { edit_lease_token?: string | null; edit_lease_expires
   return Number.isFinite(expires) && expires > Date.now();
 };
 
-/**
- * Canonical system/mirror writer for an SO header. It participates in the same
- * monotonically increasing generation as human edits and stands down while a
- * composite edit lease is active. Callers recompute on conflict; they never
- * overwrite a newer header snapshot.
- */
 export async function advanceSoGeneration(
   sb: any,
   docNo: string,

@@ -1,21 +1,3 @@
-// PR-D — Sales Order audit trail helper.
-// Commander 2026-05-27: "要有 audit trail 的 谁 create 了什么 update 了什么
-// from 什么 changes to 什么 在几点几分". Single entry point used by every
-// mutation in routes/mfg-sales-orders.ts to append one row to mfg_so_audit_log.
-//
-// Design notes:
-//   - Best-effort. Audit logging must NEVER block the main mutation —
-//     a failed insert is logged to console but swallowed silently.
-//   - Actor name is snapshotted at write time. If the staff row is later
-//     renamed (or deleted), the historic display stays stable.
-//   - `fieldChanges` is a free-form array of { field, from, to } objects.
-//     The render layer maps `field` to a human label.
-//   - `paymentId` tags a payment action (ADD / UPDATE / DELETE_PAYMENT, the
-//     proof attach) with the payment it concerns — mfg_so_audit_log.payment_id,
-//     migration 20260914T1700 — so the Corrections report can name who first
-//     recorded the payment a correction touched (docs/bugs/0888). Optional:
-//     rows about the order itself carry none, and older rows read NULL.
-
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 export type FieldChange = {
@@ -51,8 +33,6 @@ export async function recordSoAudit(
 ): Promise<void> {
   try {
     let actorName = args.actorName ?? null;
-    // Best-effort name snapshot — if caller didn't pass one, look it up
-    // from the staff row. Failure here is silent (we just leave it null).
     if (!actorName && args.actorId) {
       try {
         const { data } = await sb.from('staff').select('name').eq('id', args.actorId).maybeSingle();
@@ -101,12 +81,6 @@ export async function recordSoAudit(
   }
 }
 
-/* ──────────────────────────────────────────────────────────────────────
-   diffFields — shared helper for UPDATE_DETAILS / UPDATE_LINE handlers.
-   Given a `before` row (snake_case from supabase) and a `patch` body
-   (camelCase from the client) plus an alias map, returns the array of
-   FieldChange objects for fields that actually changed.
-   ────────────────────────────────────────────────────────────────────── */
 export function diffFields(
   before: Record<string, unknown>,
   patchCamel: Record<string, unknown>,
@@ -117,8 +91,6 @@ export function diffFields(
     if (patchCamel[camel] === undefined) continue;
     const fromVal = before[snake];
     const toVal = patchCamel[camel];
-    // Loose equality: treat null and '' as the same, numbers and stringified
-    // numbers as the same. Avoids noisy diffs from JSON round-tripping.
     const a = fromVal == null ? '' : String(fromVal);
     const b = toVal == null ? '' : String(toVal);
     if (a !== b) out.push({ field: camel, from: fromVal ?? null, to: toVal ?? null });

@@ -24,24 +24,13 @@ const HOUZS_ASSETS: Record<"wordmark" | "mark", string> = {
 };
 
 interface CompanyMarkProps {
-  /** wordmark = horizontal lockup (top bars, expanded sidebar);
-   *  mark = square glyph (collapsed sidebar). */
   variant: "wordmark" | "mark";
-  /** Classes applied to the <img> (bundled asset or uploaded logo). */
   imgClassName?: string;
-  /** Classes for a non-HOUZS company's UPLOADED logo, when the bundled-asset
-   *  treatment doesn't suit it (e.g. the sidebar's `brightness-0 invert`
-   *  whitewash would blank out a colour logo). Falls back to imgClassName. */
   uploadedImgClassName?: string;
-  /** Inline style for the <img> (e.g. the auth screen's invert filter). */
   imgStyle?: CSSProperties;
-  /** Classes for the text fallback when a non-HOUZS company has no logo. */
   textClassName?: string;
 }
 
-/** Two-character glyph for the square mark fallback: first character of the
- *  first two words ("2990's Home" → "2H"), or the first two characters of a
- *  single-word name. */
 function markGlyph(name: string): string {
   const words = shortCompanyName(name).split(/\s+/).filter(Boolean);
   if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
@@ -58,9 +47,6 @@ export function CompanyMark({
   const branding = useBranding();
   const isHouzs = branding.companyCode === HOUZS_COMPANY_CODE;
 
-  // Uploaded-logo blob URL for non-HOUZS companies. Keys carry a Date.now()
-  // stamp (new upload = new key), so keying the effect on logoR2Key both
-  // busts stale previews and avoids refetching on unrelated re-renders.
   const logoKey = !isHouzs ? branding.logoR2Key : "";
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   useEffect(() => {
@@ -80,7 +66,7 @@ export function CompanyMark({
           setLogoUrl(u);
         }
       })
-      .catch(() => setLogoUrl(null)); // fail-soft → text lockup
+      .catch(() => setLogoUrl(null));
     return () => {
       cancelled = true;
       if (url) URL.revokeObjectURL(url);

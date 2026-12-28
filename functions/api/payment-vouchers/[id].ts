@@ -8,7 +8,6 @@ const HEADER_SQL = `
          pv.status, pv.created_at, pv.updated_at, s.code AS supplier_code, s.name AS supplier_name
   FROM payment_vouchers pv JOIN suppliers s ON s.id = pv.supplier_id WHERE pv.id = ?`;
 
-/** GET /api/payment-vouchers/:id — header + allocations. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -20,7 +19,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   return json({ data: { ...toPvHeaderPayload(header), allocations: allocs.map(toPvAllocPayload) } });
 };
 
-/** PATCH /api/payment-vouchers/:id — cancel (reverses each allocation's paid_sen). */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

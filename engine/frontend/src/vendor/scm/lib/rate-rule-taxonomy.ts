@@ -1,18 +1,3 @@
-// ---------------------------------------------------------------------------
-// rate-rule-taxonomy.ts (frontend mirror)
-//
-// The rule -> category -> label mapping, kept byte-identical to
-// backend/src/scm/lib/rate-rule-taxonomy.ts. Owner, 2026-08-02: "它应该要分成
-// 种类" and "job type 的名字也要跟我们的 DP 那一边是一样的".
-//
-// WHY A MIRROR AND NOT AN IMPORT. The frontend cannot import from backend/ —
-// separate tsconfig projects, separate build. The existing precedent in this
-// repo is the same: DP_JOB_TYPES is declared on both sides.
-//
-// WHAT KEEPS THEM HONEST. `npm run audit:job-types` reads BOTH files and fails
-// on any divergence. A mirror with no check is just a copy waiting to lie.
-// ---------------------------------------------------------------------------
-
 export const RATE_RULE_TYPES = [
   'POSITIONAL_TIER', 'OVERAGE', 'SOFA_BRACKET',
   'OUTSTATION', 'OUTSTATION_TRIP',
@@ -71,10 +56,6 @@ export const RULE_LABEL: Record<RateRuleTypeT, string> = {
   OUTSTATION_TRIP: 'Outstation trip (fixed, per trip)',
 };
 
-/** Rule types grouped, in category order then declared order — so the editor's
- *  dropdown, the rules table and the calculator all present them identically.
- *  Replaces the alphabetical sort that interleaved outstation with sofa
- *  brackets and setup with service. */
 export function rulesByCategory(): Array<{ category: RateRuleCategory; types: RateRuleTypeT[] }> {
   return RATE_RULE_CATEGORIES.map((category) => ({
     category,

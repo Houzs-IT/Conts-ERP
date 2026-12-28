@@ -1,45 +1,3 @@
-// ----------------------------------------------------------------------------
-// /purchase-consignment-orders — PC Orders to suppliers for goods held on
-// CONSIGNMENT (the supplier's stock parked at MY warehouse).
-//
-// ORDER-ONLY (no inventory): a Purchase Consignment Order itself writes NO
-// inventory_movements — it is just the order. (Its receive/return children ARE
-// on-ledger since 2026-06-05: the receive books an IN, the return an OUT.) The
-// goods remain the supplier's until a future settlement converts them into a
-// real owned-stock GRN. This route is a faithful
-// clone of /mfg-purchase-orders (apps/api/src/routes/mfg-purchase-orders.ts) with
-// the owned-PO pipeline stripped out:
-//   • DROPPED: the MRP shortage picker (/outstanding-so-items), the From-SO bulk
-//     converter (/from-sos), per-line so_item_id linkage + recomputeSoPicked,
-//     and the GRN-receipt rollups (poLineReceipts) that point at the real grns
-//     table. None of those apply off the owned-stock pipeline.
-//   • KEPT: create (header + items, full variant/pricing), line CRUD, header
-//     PATCH, list, detail, status lifecycle (submit/cancel). The
-//     downstream lock now points at purchase_consignment_receives (a PC Order
-//     locks once it has any non-cancelled PC Receive), NOT the real grns table.
-//
-// Tables: purchase_consignment_orders / purchase_consignment_order_items
-//   (migration 0154). PK is UUID `id` + `pc_number TEXT UNIQUE`.
-// Numbering: PCO-YYMM-NNN.
-//
-// Endpoints:
-//   GET   /purchase-consignment-orders               — list with filters
-//   GET   /purchase-consignment-orders/:id           — detail (header + items)
-//   GET   /purchase-consignment-orders/:id/linked     — downstream receives/returns
-//   POST  /purchase-consignment-orders               — create PC Order from items
-//   PATCH /purchase-consignment-orders/:id           — update header
-//   POST  /purchase-consignment-orders/:id/items     — add a line
-//   PATCH /purchase-consignment-orders/:id/items/:itemId — edit a line
-//   DELETE /purchase-consignment-orders/:id/items/:itemId — delete a line
-//   PATCH /purchase-consignment-orders/:id/submit    — idempotent (no-op) submit
-//   PATCH /purchase-consignment-orders/:id/cancel    — flip → CANCELLED (terminal)
-//
-// There is NO document delete. A DELETE /:id used to purge a CANCELLED PC Order
-// outright; it was removed 2026-08-11 under the owner rule 不可以删只可以
-// cancel. See the block at the end of this file, docs/modules/
-// purchase-consignment-order.md, and docs/hard-delete-inventory.md.
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import { buildVariantSummary } from '../shared';
 import {
@@ -63,14 +21,6 @@ export const purchaseConsignmentOrders = new Hono<{ Bindings: Env; Variables: Va
 
 purchaseConsignmentOrders.use('*', supabaseAuth);
 
-/* ── PC Order child-lock guard (Tier 2 — downstream lock) ────────────────────
-   A PC Order locks (read-only — no header edit / no line edit / no cancel) once
-   it has ANY non-cancelled PC Receive. Mirrors poHasDownstream in
-   apps/api/src/routes/mfg-purchase-orders.ts, but points at
-   purchase_consignment_receives instead of the real grns table. Returns the
-   blocking JSON, or null if the PC Order is free to edit. */
-/* Header field-level lock — column set + labels from the ONE rulebook
-   (shared/document-policy.ts); mirrors the mfg PO. */
 const PCO_IDENTITY_LOCK_COLS = PCO_LOCK_COLS;
 const PCO_IDENTITY_LABELS = PCO_LOCK_LABELS;
 
@@ -88,17 +38,11 @@ async function pcoHasDownstream(sb: any, pcoId: string): Promise<{ error: string
     return { error: 'downstream_check_failed', message: `Could not check whether this PC Order has a Consignment Receive, so it is locked for safety — try again (${error.message}).` };
   }
   if ((count ?? 0) > 0) {
-    /* "cancel it first", not "delete it": a PC Receive has no delete either
-       (only PATCH /:id/cancel), so the old "delete or cancel" wording told the
-       user to do something the API does not offer. */
     return { error: 'pco_has_downstream', message: 'PC Order has a Consignment Receive — cancel it first to edit' };
   }
   return null;
 }
 
-/* VALID_STATUSES is NOT shared with the Purchase Order: a PCO has no DRAFT
-   state — it is raised straight to SUBMITTED. See purchase-doc-vocab.ts and
-   tests/purchaseDocVocab.test.ts. */
 const VALID_STATUSES = new Set(['SUBMITTED', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CANCELLED']);
 
 const HEADER_COLS =
@@ -106,22 +50,17 @@ const HEADER_COLS =
   'subtotal_sen, tax_sen, total_sen, notes, submitted_at, received_at, ' +
   'cancelled_at, created_at, created_by, updated_at, ' +
   'purchase_location_id, ' +
-  /* supplier-revised header delivery dates (migration 0181) */
   'supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4';
 
 const ITEM_COLS =
   'id, purchase_consignment_order_id, binding_id, material_kind, item_code, material_name, ' +
   'supplier_sku, qty, unit_price_sen, line_total_sen, received_qty, notes, created_at, ' +
-  /* variant fields (migration 0056) */
   'item_group, description, description2, uom, discount_sen, unit_cost_sen, ' +
   'gap_inches, divan_height_inches, divan_price_sen, leg_height_inches, leg_price_sen, ' +
   'custom_specials, line_suffix, special_order_price_sen, variants, ' +
-  /* per-line delivery date + ship-to warehouse */
   'delivery_date, warehouse_id, ' +
-  /* supplier-revised per-line delivery dates (migration 0181) */
   'supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4';
 
-// ── List ──────────────────────────────────────────────────────────────
 purchaseConsignmentOrders.get('/', async (c) => {
   const status = c.req.query('status');
   const supplierId = c.req.query('supplierId');
@@ -137,14 +76,11 @@ purchaseConsignmentOrders.get('/', async (c) => {
 
   if (status && VALID_STATUSES.has(status)) q = q.eq('status', status);
   if (supplierId) q = q.eq('supplier_id', supplierId);
-  q = scopeToCompany(q, c); // multi-company: isolate to the active company
+  q = scopeToCompany(q, c);
 
   const { data, error } = await q;
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
-  /* Tier 2 downstream-lock — stamp has_children on every PC Order row from the
-     distinct PC-order ids that have any non-cancelled PC Receive, so the list
-     grid can hide Edit / Cancel from locked rows. */
   const rows = (data ?? []) as Array<{ id: string } & Record<string, unknown>>;
   const childIds = new Set<string>();
   if (rows.length > 0) {
@@ -162,11 +98,6 @@ purchaseConsignmentOrders.get('/', async (c) => {
   return c.json({ purchaseOrders: purchaseConsignmentOrdersList });
 });
 
-/* Per-line receive breakdown — which PC Receive(s) each PC Order line was
-   received into (one entry per receive line), carrying the receive number + net
-   qty + status. The PC Order counterpart of poLineReceipts. Cancelled receives
-   are excluded. Net qty = qty_accepted − returned_qty; zero/negative nets are
-   dropped. Read-only display aid — no inventory. */
 export type PcoLineReceipt = { receiveNumber: string; qty: number; status: string };
 async function pcoLineReceipts(
   sb: any,
@@ -190,7 +121,7 @@ async function pcoLineReceipts(
   for (const r of rows) {
     if (!r.pc_order_item_id) continue;
     const meta = recvMeta.get(r.pc_receive_id);
-    if (!meta) continue; // cancelled receive — excluded
+    if (!meta) continue;
     const net = Number(r.qty_accepted ?? 0) - Number(r.returned_qty ?? 0);
     if (net <= 0) continue;
     const arr = out.get(r.pc_order_item_id) ?? [];
@@ -200,7 +131,6 @@ async function pcoLineReceipts(
   return out;
 }
 
-// ── Detail ────────────────────────────────────────────────────────────
 purchaseConsignmentOrders.get('/:id', async (c) => {
   const supabase = c.get('supabase');
   const resolved = await resolveDocId(PURCHASE_CONSIGNMENT_ORDER_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), supabase);
@@ -219,8 +149,6 @@ purchaseConsignmentOrders.get('/:id', async (c) => {
   if (headerRes.error) return c.json({ error: 'load_failed', reason: headerRes.error.message }, 500);
   if (!headerRes.data) return c.json({ error: 'not_found' }, 404);
 
-  /* Tier 2 downstream-lock — stamp has_children on the detail header so the PC
-     Order Detail page can lock once any non-cancelled PC Receive exists. */
   const { count: childCount } = await supabase.from('purchase_consignment_receives')
     .select('id', { head: true, count: 'exact' })
     .eq('purchase_consignment_order_id', id)
@@ -230,13 +158,6 @@ purchaseConsignmentOrders.get('/:id', async (c) => {
     has_children: (childCount ?? 0) > 0,
   };
 
-  /* Per-line receive breakdown so the PC Order list expansion can show a
-     "Received" column (which PC Receive took how much). */
-  /* Canonical SKU/build order at READ (sofa modules LHF→NA→RHF, mains→
-     accessories→services), mirroring the SO detail GET. The shared helper keys
-     on `item_code`; PC lines expose `item_code`, so sort a shimmed view
-     that carries the original row back unchanged. `.order('created_at')` above
-     stays as the stable tiebreaker — pure ordering, no persistence touched. */
   type PcoItemRow = Record<string, unknown> & { id: string; item_code: string };
   const itemRows = orderSofaModuleRowsWithinBuilds(
     sortSoLinesByGroupRank(
@@ -248,15 +169,10 @@ purchaseConsignmentOrders.get('/:id', async (c) => {
   const receiptsMap = await pcoLineReceipts(supabase, itemRows.map((it) => it.id));
   const items = itemRows.map((it) => ({ ...it, receipts: receiptsMap.get(it.id) ?? [] }));
 
-  // Stamp each line's supplier fabric code so the on-screen line reads
-  // "BF-01 (PC151-01)" — same READ enrichment as the SO/PO/DO/SI details
-  // (owner 2026-07-24). ONE batched query; fail-soft.
   await enrichLinesWithFabricSupplierCode(supabase, c, items);
   return c.json({ purchaseOrder: purchaseConsignmentOrder, items });
 });
 
-// ── Linked docs (Smart Buttons fan-out) ─────────────────────────────
-// Returns the PC Receives + PC Returns that descend from this PC Order.
 purchaseConsignmentOrders.get('/:id/linked', async (c) => {
   const id = c.req.param('id');
   const sb = c.get('supabase');
@@ -294,11 +210,6 @@ purchaseConsignmentOrders.get('/:id/linked', async (c) => {
   });
 });
 
-// ── Create ────────────────────────────────────────────────────────────
-// body: {
-//   supplierId, currency?, expectedAt?, purchaseLocationId?, notes?,
-//   items: [{ materialKind, itemCode, materialName, supplierSku?, qty, unitPriceSen, bindingId? }]
-// }
 purchaseConsignmentOrders.post('/', async (c) => {
   /* company-scope: the only by-id write here is the ROLLBACK — the header this
      handler inserted moments earlier is deleted when the child insert fails.
@@ -313,23 +224,15 @@ purchaseConsignmentOrders.post('/', async (c) => {
   const supplierId = body.supplierId as string | undefined;
   if (!supplierId) return c.json({ error: 'supplier_id_required' }, 400);
 
-  // Owner 2026-08-20 ("越松越好"): mirror PO — Expected Delivery must not block
-  // opening a purchase-consignment order. Blank defaults to today (still fans out
-  // downstream) instead of a 400. Purchase Location stays required (per-line
-  // warehouse = stock location).
   const expectedAt = dateOrNull(body.expectedAt) ?? todayMyt();
   const purchaseLocationId = body.purchaseLocationId as string | undefined;
   if (!purchaseLocationId) return c.json({ error: 'purchase_location_id_required' }, 400);
 
-  // Allow blank-draft creation (no items) — add lines on the detail page.
   const items = (body.items as Array<Record<string, unknown>> | undefined) ?? [];
 
   const currency = ((body.currency as string) ?? 'MYR').toUpperCase();
   if (!VALID_CURRENCIES.has(currency)) return c.json({ error: 'invalid_currency' }, 400);
 
-  // PC Order number. Format: PCO-YYMM-NNN. max(suffix)+1 (NEVER count+1) so a
-  // deleted mid-month row can't make the counter re-mint a surviving number
-  // forever — see doc-no.ts.
   const supabase = c.get('supabase');
   const user = c.get('user');
 
@@ -338,13 +241,10 @@ purchaseConsignmentOrders.post('/', async (c) => {
     return `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
   })();
 
-  // Minted inside insertWithDocNoRetry below so a concurrent-create collision
-  // (23505 on pc_number) re-derives the next free number instead of 500ing.
   const p = companyDocPrefix(c);
   const nextPcNumber = async (): Promise<string> =>
     mintMonthlyDocNo(supabase, 'purchase_consignment_orders', 'pc_number', `${p}PCO-${yymm}`);
 
-  // Compute totals.
   let subtotal = 0;
   const itemRows = items.map((it) => {
     const kind = it.materialKind as string;
@@ -378,9 +278,8 @@ purchaseConsignmentOrders.post('/', async (c) => {
     };
   });
 
-  // PC Order is created SUBMITTED directly (no DRAFT — migration 0154 default).
   const headerInsert: Record<string, unknown> = {
-    company_id: activeCompanyId(c), // multi-company: stamp the active company
+    company_id: activeCompanyId(c),
     supplier_id: supplierId,
     status: 'SUBMITTED',
     submitted_at: new Date().toISOString(),
@@ -426,12 +325,6 @@ purchaseConsignmentOrders.post('/', async (c) => {
     const itemsToInsert = itemRows.map((r) => ({ ...r, purchase_consignment_order_id: header.id }));
     const { error: iErr } = await supabase.from('purchase_consignment_order_items').insert(stampCompany(itemsToInsert, c));
     if (iErr) {
-      /* CREATE-TIME ROLLBACK, not a document delete — keep it. supabase-js has
-         no transaction, so this compensating delete is the only thing standing
-         between a failed line insert and a headerless orphan PC Order. It
-         removes a document that never successfully existed. The owner's
-         no-delete rule (see the removed DELETE /:id at the end of this file)
-         is about documents that DID exist. */
       await supabase.from('purchase_consignment_orders').delete().eq('id', header.id);
       return c.json({ error: 'items_insert_failed', reason: iErr.message }, 500);
     }
@@ -440,7 +333,6 @@ purchaseConsignmentOrders.post('/', async (c) => {
   return c.json({ id: header.id, pcNumber: header.pc_number }, 201);
 });
 
-/* ── PATCH header (po_date, expected_at, currency, notes, supplier, location) ── */
 purchaseConsignmentOrders.patch('/:id', async (c) => {
   const id = c.req.param('id');
   let body: Record<string, unknown>;
@@ -459,8 +351,6 @@ purchaseConsignmentOrders.patch('/:id', async (c) => {
   ] as const) {
     if (body[from] !== undefined) updates[to] = body[from];
   }
-  /* A cleared supplier date posts "" and this loop wrote it through to a date
-     column, which Postgres rejects and 500s the save. */
   coerceEmptyDates(updates);
   /* Tier-2 lock — FIELD-LEVEL (owner 2026-08-20, §8 GAP-1): once a live PC Receive
      exists only the columns it inherits (supplier / currency / purchase location)
@@ -483,19 +373,10 @@ purchaseConsignmentOrders.patch('/:id', async (c) => {
   return c.json({ purchaseConsignmentOrder: data });
 });
 
-/* ── PC Order line items: add / edit / delete ───────────────────────────
-   Fails CLOSED and never throws (2026-07-17) — same contract as the SO's
-   recomputeTotals (mfg-sales-orders.ts), which carries the full rationale.
-   See BUG-HISTORY 2026-07-17 (fix/zeroing-twins). */
 async function recomputePcoTotals(sb: any, pcoId: string) {
   const { data: items, error: itemsErr } = await sb.from('purchase_consignment_order_items')
     .select('line_total_sen')
     .eq('purchase_consignment_order_id', pcoId);
-  /* A failed READ is not an empty order, and `?? []` cannot tell them apart — it
-     folded a transient blip into subtotal_sen / total_sen ZERO on an order
-     whose lines were intact. The ERROR is the signal, never the emptiness: a
-     genuinely empty order resolves error === null with data === [] and MUST still
-     fall through to zero the header. */
   if (itemsErr) {
     /* eslint-disable-next-line no-console */
     console.error('[pco-recompute] item read failed — header left unchanged:', pcoId, itemsErr.message);
@@ -527,7 +408,6 @@ purchaseConsignmentOrders.post('/:id/items', async (c) => {
      be this company's too, or a line lands on another company's PC Order. */
   const { data: parent } = await scopeToCompanyId(sb.from('purchase_consignment_orders').select('id').eq('id', pcoId), co.companyId).maybeSingle();
   if (!parent) return c.json(NOT_THIS_COMPANY, 404);
-  /* Tier 2 downstream-lock — line-add is blocked once a PC Receive exists. */
   const childLock = await pcoHasDownstream(sb, pcoId);
   if (childLock) return c.json(childLock, 409);
 
@@ -582,7 +462,6 @@ purchaseConsignmentOrders.patch('/:id/items/:itemId', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
 
-  /* Tier 2 downstream-lock — line-edit is blocked once a PC Receive exists. */
   const childLock = await pcoHasDownstream(sb, pcoId);
   if (childLock) return c.json(childLock, 409);
 
@@ -617,8 +496,6 @@ purchaseConsignmentOrders.patch('/:id/items/:itemId', async (c) => {
     if (it[from] !== undefined) updates[to] = it[from];
   }
   coerceEmptyDates(updates);
-  /* Description 2 is server-owned: recompute from the effective itemGroup +
-     variants (incoming patch, else stored row). */
   {
     const effGroup = (it.itemGroup ?? (prev as { item_group?: string }).item_group) as string | null | undefined;
     const effVariants = (it.variants ?? (prev as { variants?: unknown }).variants) as Record<string, unknown> | null | undefined;
@@ -637,7 +514,6 @@ purchaseConsignmentOrders.delete('/:id/items/:itemId', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
 
-  /* Tier 2 downstream-lock — line-delete is blocked once a PC Receive exists. */
   const childLock = await pcoHasDownstream(sb, pcoId);
   if (childLock) return c.json(childLock, 409);
 
@@ -649,9 +525,6 @@ purchaseConsignmentOrders.delete('/:id/items/:itemId', async (c) => {
   return c.body(null, 204);
 });
 
-// ── Submit / cancel ──────────────────────────────────────────────────
-// POST creates SUBMITTED directly. This endpoint is kept as an idempotent
-// no-op so legacy callers still work.
 purchaseConsignmentOrders.patch('/:id/submit', async (c) => {
   const id = c.req.param('id');
   const supabase = c.get('supabase');
@@ -683,22 +556,11 @@ export const cancelPurchaseConsignmentOrderHandler = async (c: any) => {
   if (!cur) return c.json(NOT_THIS_COMPANY, 404);
   const curStatus = (cur as { status: string }).status;
   if (curStatus === 'RECEIVED') return c.json({ error: 'cannot_cancel', message: 'PC Order already received' }, 409);
-  // Advisory only: this read cannot see a cancel that lands after it. The atomic
-  // gate on the UPDATE below is what decides, and answers with the same body.
   if (curStatus === 'CANCELLED') return c.json({ purchaseConsignmentOrder: { id, status: 'CANCELLED' } });
 
-  /* Tier 2 downstream-lock — can't cancel a PC Order that has a downstream PC
-     Receive; the receive must be CANCELLED first (it has no delete either). */
   const childLock = await pcoHasDownstream(supabase, id);
   if (childLock) return c.json(childLock, 409);
 
-  /* ATOMIC ACTIVE->CANCELLED, the same conditional UPDATE the six sibling cancels
-     carry (grns.ts:2566 has the full note). Two concurrent cancels race on the row
-     and exactly one flips it; the loser gets no row back and echoes. Nothing here
-     moves money — a PC Order never reaches AutoCount (mig 0277 pins the outbox
-     doc_type vocabulary to SO/PO/DO/IV/GR/PI) and there is no inventory reversal
-     on this path — so what the gate buys is one cancelled_at and one honest
-     response per cancel, instead of a second write silently restamping the time. */
   const { data: updRow, error: updErr } = await scopeToCompanyId(supabase
     .from('purchase_consignment_orders')
     .update({ status: 'CANCELLED', cancelled_at: new Date().toISOString(), updated_at: new Date().toISOString() })

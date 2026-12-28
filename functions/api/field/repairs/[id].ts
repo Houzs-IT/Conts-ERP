@@ -51,7 +51,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     files: docs.filter(d => !isMedia(d)).map(d => ({ id: d.id, kind: d.kind, url: `/api/documents/${d.id}/download`, fileName: d.file_name,
       byteSize: Number(d.byte_size), uploadedAt: d.created_at, uploader: d.uploader ?? null })),
     access: access.filter(a => a.instruction).map(a => ({ id: a.id, label: a.label, instruction: a.instruction, code: field ? a.secret || null : null })),
-    // The unit's car park bays (staff sheet UNIT, 17 Oct 2026), with the access details.
     parking: flags.mine && job.unitId ? await parkingFor(env, job.unitId) : null,
     notes: notes.map(n => ({ note: n.note, by: n.actor_label, at: n.occurred_at, done: n.action === 'maintenance.end' || n.action === 'maintenance.need_outsource' })),
   });

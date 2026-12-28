@@ -15,16 +15,8 @@
 
 import type { Env } from "../types";
 
-/** Hard ceiling on reporting-chain depth. Real org charts are < 10 deep;
- *  the cap only exists to bound a pathological manager_id cycle. */
 const MAX_CHAIN_DEPTH = 10;
 
-/**
- * The caller's own id plus every user under them in the manager_id tree
- * (direct reports, their reports, … any depth up to MAX_CHAIN_DEPTH).
- * Includes disabled/archived users so their historical records stay
- * visible to their (former) manager.
- */
 export async function subtreeUserIds(
   env: Env,
   rootUserId: number,
@@ -44,7 +36,7 @@ export async function subtreeUserIds(
       const id = Number(r.id);
       if (!Number.isFinite(id)) continue;
       if (!seen.has(id)) {
-        seen.add(id); // visited-set doubles as the cycle guard
+        seen.add(id);
         next.push(id);
       }
     }
@@ -53,16 +45,6 @@ export async function subtreeUserIds(
   return [...seen];
 }
 
-/**
- * The caller's own id plus every user ABOVE them in the manager_id chain
- * (their manager, their manager's manager, … up to the root or
- * MAX_CHAIN_DEPTH). This is the INVERSE of subtreeUserIds — it walks UP the
- * reporting line, not down. Used to notify the pyramid: when a service case
- * lands on a salesperson, that person AND everyone they report to (recursively)
- * gets the in-app notice (owner "reporting-to = FULL recursive visibility").
- * Cycle-guarded via a visited set; disabled/archived managers stay in the chain
- * so an escalation still reaches them.
- */
 export async function uplineUserIds(
   env: Env,
   leafUserId: number,
@@ -79,18 +61,16 @@ export async function uplineUserIds(
       .bind(currentId)
       .first<{ manager_id: number | null }>();
     const managerId: number = Number(row?.manager_id ?? NaN);
-    if (!Number.isFinite(managerId)) break; // reached the root (no manager)
-    if (seen.has(managerId)) break; // cycle guard
+    if (!Number.isFinite(managerId)) break;
+    if (seen.has(managerId)) break;
     seen.add(managerId);
     currentId = managerId;
   }
   return [...seen];
 }
 
-/** One ancestor in a reporting chain, with its DISTANCE from the leaf. */
 export interface UplineStep {
   userId: number;
-  /** 1 = the leaf's direct manager, 2 = that manager's manager, … */
   level: number;
 }
 
@@ -129,8 +109,8 @@ export async function uplineChainSteps(
       .bind(currentId)
       .first<{ manager_id: number | null }>();
     const managerId: number = Number(row?.manager_id ?? NaN);
-    if (!Number.isFinite(managerId)) break; // reached the root (no manager)
-    if (seen.has(managerId)) break; // cycle guard — also stops self-management
+    if (!Number.isFinite(managerId)) break;
+    if (seen.has(managerId)) break;
     seen.add(managerId);
     steps.push({ userId: managerId, level: depth });
     currentId = managerId;
@@ -156,15 +136,6 @@ export async function subtreeAgentNames(
   return agentNamesForUserIds(env, await subtreeUserIds(env, rootUserId, maxDepth));
 }
 
-/**
- * The same lowercased, trimmed display NAMES for an id set the CALLER already
- * resolved. Split out of `subtreeAgentNames` for the one caller that needs BOTH
- * halves of the subtree — the ids AND the names (`listMyCases`): asking
- * `subtreeAgentNames` for the names after `subtreeUserIds` for the ids re-ran
- * the whole breadth-first manager_id expansion a second time, per request, for
- * an answer already in hand. `subtreeAgentNames` now delegates here, so the two
- * can never resolve to different people.
- */
 export async function agentNamesForUserIds(
   env: Env,
   ids: number[],
@@ -207,7 +178,7 @@ export async function scopeSalesReportsForUser<
   canSeeAll: boolean,
 ): Promise<T[]> {
   if (canSeeAll) return rows;
-  if (userId == null) return []; // fail closed, never open
+  if (userId == null) return [];
   const visible = new Set(await subtreeUserIds(env, Number(userId)));
   return rows.filter(
     (r) => r.uploaded_by != null && visible.has(Number(r.uploaded_by)),

@@ -1,16 +1,3 @@
-// Calendar and Rate update, against a local server and its database:
-//   - a unit's weekend rate prices Friday and Saturday nights (no 22% multiplier), on the board and in its uplifts
-//   - POST /rates/bulk writes only the booking sites each unit is connected to, keeps each site's own uplift,
-//     honours the day-of-week filter and the +/- percentage, and says which sites it left alone
-//   - PUT /rates on one night saves and reports the Channex queue result
-//   - blocks carry a reason (maintenance / owner stay / other), an owner stay is held as one
-//   - the board says who may change prices (canSetRates), matching what the server allows
-// It sets up its own fixtures (a Channex connection row, a test user) straight in the database, and removes
-// everything it made at the end.
-//
-// Run, with the local server up (see scripts/api-checks/hostplatform-import.mjs --serve for real-sized data):
-//   API_BASE=http://127.0.0.1:8822 SESSION_SECRET=<the server's> DB_URL=postgres://postgres:local@127.0.0.1:55492/postgres \
-//     node scripts/api-checks/calendar-rates.mjs
 import { createHmac } from 'node:crypto';
 import postgres from 'postgres';
 import { check, done } from './harness.mjs';
@@ -21,7 +8,6 @@ const DB_URL = process.env.DB_URL;
 if (!DB_URL) { console.error('Set DB_URL to the database the server uses.'); process.exit(2); }
 const b64 = (b) => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
-// One short connection at a time: PGlite serves a single wire connection.
 async function db(fn) {
   const sql = postgres(DB_URL, { max: 1, idle_timeout: 1, onnotice: () => {} });
   try { return await fn(sql); } finally { await sql.end({ timeout: 2 }); }
@@ -41,7 +27,6 @@ async function call(method, path, body, user = ADMIN[0]) {
 }
 check('a management user to act as', ADMIN.length === 1, 'no management user in the database');
 
-// Two priced units, nights a few weeks out.
 const units = await db(sql => sql`select id, unit_number, base_rate, weekend_rate from pos.units where base_rate > 0 order by unit_number limit 2`);
 check('two priced units', units.length === 2);
 const [A, B] = units;
@@ -49,7 +34,7 @@ const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 const wd = d => new Date(`${d}T00:00:00Z`).getUTCDay();
 let MON = null; for (let n = 40; !MON; n++) if (wd(day(n)) === 1) MON = day(n);
 const add = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
-const LAST = add(MON, 13);                       // two whole weeks, Monday to Sunday
+const LAST = add(MON, 13);
 const FRI = add(MON, 4), SAT = add(MON, 5), TUE = add(MON, 1);
 
 const before = await db(async sql => ({
@@ -60,14 +45,12 @@ const before = await db(async sql => ({
 await db(async sql => {
   await sql`delete from pos.channel_rates where unit_id in (${A.id}, ${B.id}) and rate_date between ${MON} and ${LAST}`;
   await sql`delete from pos.unit_restrictions where unit_id in (${A.id}, ${B.id}) and rate_date between ${MON} and ${LAST}`;
-  // Unit A is on Airbnb (only); unit B on no booking site.
   await sql`delete from pos.channex_channels where unit_id in (${A.id}, ${B.id})`;
   await sql`insert into pos.channex_channels (id, unit_id, ota, channex_channel_id, external_id, created_at) values (${`check-${tag}`}, ${A.id}, 'airbnb', 'check', 'check', now()::text)`;
   await sql`insert into pos.users (id, email, full_name, password_hash, role, must_change_password, created_at, updated_at) values (${STAFF.id}, ${STAFF.email}, ${STAFF.full_name}, 'x', 'operations_staff', 0, now()::text, now()::text)`;
 });
 
 try {
-  /* ---------- weekend rate ---------- */
   let r = await call('PUT', '/api/rates', { unitId: A.id, baseRate: 20000 });
   check('base rate set', r.status === 200, r.text);
   r = await call('PUT', '/api/rates', { unitId: A.id, weekendRate: 26000 });
@@ -87,7 +70,6 @@ try {
   const pr = await call('GET', '/api/pricing/rules');
   check('Pricing reports the weekend rate', pr.json?.units?.find(u => u.unitId === A.id)?.weekendRate === 26000, pr.text.slice(0, 200));
 
-  /* ---------- bulk: connected channels, uplifts kept, weekday filter ---------- */
   r = await call('POST', '/api/rates/bulk', { unitIds: [A.id, B.id], channels: ['web', 'airbnb', 'booking_com', 'agoda'], weekdays: [5, 6], lines: [{ from: MON, to: LAST, baseRate: 50000 }] });
   check('bulk saved', r.status === 200, r.text);
   check('4 nights (two Fri, two Sat); A web+Airbnb, B web only = 12 rows', r.json?.nights === 4 && r.json?.written === 12, r.text);
@@ -99,7 +81,6 @@ try {
   check('web gets the price as set (500)', at(A.id, 'web', FRI) === 50000 && at(B.id, 'web', SAT) === 50000, `${at(A.id, 'web', FRI)} ${at(B.id, 'web', SAT)}`);
   check('Airbnb keeps its own uplift (500 + 30 = 530), not one flat price', at(A.id, 'airbnb', SAT) === 53000, String(at(A.id, 'airbnb', SAT)));
 
-  /* ---------- bulk: a percentage on the current price ---------- */
   r = await call('POST', '/api/rates/bulk', { unitIds: [A.id], channels: ['web', 'airbnb'], lines: [{ from: TUE, to: TUE, adjustPct: 10 }] });
   check('raise by 10% saved', r.status === 200, r.text);
   rows = await db(sql => sql`select channel, rate from pos.channel_rates where unit_id = ${A.id} and rate_date = ${TUE}`);
@@ -109,7 +90,6 @@ try {
   rows = await db(sql => sql`select channel, rate from pos.channel_rates where unit_id = ${A.id} and rate_date = ${FRI}`);
   check('a percentage moves the night\'s own price: Friday 500 - 10% = 450', rows.find(x => x.channel === 'web')?.rate === 45000, JSON.stringify(rows));
 
-  /* ---------- bulk: refusals and restrictions ---------- */
   r = await call('POST', '/api/rates/bulk', { unitIds: [A.id], weekdays: [0], lines: [{ from: TUE, to: TUE, baseRate: 30000 }] });
   check('no night on the chosen days is refused (422)', r.status === 422, r.text);
   r = await call('POST', '/api/rates/bulk', { unitIds: [A.id], lines: [{ from: TUE, to: TUE, baseRate: 30000, adjustPct: 5 }] });
@@ -119,17 +99,14 @@ try {
   rows = await db(sql => sql`select rate_date, min_stay from pos.unit_restrictions where unit_id = ${A.id} and rate_date between ${MON} and ${LAST}`);
   check('minimum stay only on the 4 Fri/Sat nights', rows.length === 4 && rows.every(x => x.min_stay === 2 && [5, 6].includes(wd(x.rate_date))), JSON.stringify(rows));
 
-  /* ---------- one night ---------- */
   r = await call('PUT', '/api/rates', { unitId: A.id, channel: 'web', date: TUE, rate: 23300 });
   check('one night saved, queue result reported', r.status === 200 && ['queued', 'failed'].includes(r.json?.sync), r.text);
 
-  /* ---------- permissions ---------- */
   r = await call('GET', `/api/reservations/calendar?from=${MON}&to=${MON}`, undefined, STAFF);
   check('operations staff see the board without price rights', r.status === 200 && r.json?.canSetRates === false, r.text.slice(0, 200));
   r = await call('POST', '/api/rates/bulk', { unitIds: [A.id], lines: [{ from: TUE, to: TUE, baseRate: 30000 }] }, STAFF);
   check('and the server refuses them the same (403)', r.status === 403, r.text);
 
-  /* ---------- blocks with a reason ---------- */
   const free = add(MON, 60);
   r = await call('POST', '/api/blocks', { unitId: B.id, from: free, to: add(free, 2), kind: 'other' });
   check('"other" without a note is refused (422)', r.status === 422, r.text);
@@ -146,7 +123,6 @@ try {
   check('the board shows an owner stay and a maintenance block, with their reasons', own?.channel === 'owner_stay' && own?.blockReason === 'owner_stay' && mnt?.channel === 'maintenance_block' && mnt?.blockReason === 'maintenance', JSON.stringify([own, mnt]));
   await db(sql => sql`delete from pos.reservations where id in (${ownerId ?? ''}, ${mntId ?? ''})`);
 } finally {
-  // Put back what was there.
   await db(async sql => {
     await sql`delete from pos.channel_rates where unit_id in (${A.id}, ${B.id}) and rate_date between ${MON} and ${LAST}`;
     for (const x of before.rates) await sql`insert into pos.channel_rates (unit_id, channel, rate_date, rate, updated_at) values (${x.unit_id}, ${x.channel}, ${x.rate_date}, ${x.rate}, now()::text)`;

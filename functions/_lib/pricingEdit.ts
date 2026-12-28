@@ -5,34 +5,20 @@ import {
 } from './channelPrice';
 import type { UnitPricing } from './unitPricing';
 
-/** Changing a unit's price levels and channel rules: one at a time from the Pricing page (PUT /api/rates) and for many
- *  units at once (POST /api/pricing/batch). Both go through applyOps and saveSettings, so they validate and store the
- *  same way. All money is integer sen. */
-
 export interface PriceSettings { levels: UnitLevels; rules: Record<OtaChannel, ChannelRule> }
 
-/** One change. channel 'web' is the direct price:
- *    set     the level's price to `value` (a channel: its fixed price for that level; it switches to fixed prices,
- *            starting from what it charges now on every level, so the other levels keep their price)
- *    pct     move the level's current price by `value` percent (-90 to 300), rounded to the ringgit
- *    clear   empty the weekend or holiday level (direct, or a fixed channel), so it falls back to the level below
- *    percent a channel only: `value` percent above the direct price (0 to 300), on every level
- *    amount  a channel only: `value` sen above the direct price, on every level
- *    default a channel only: back to its default share of the direct price */
 export type OpAction = 'set' | 'pct' | 'clear' | 'percent' | 'amount' | 'default';
 export interface Op { channel: SalesChannel; level?: PriceLevel; action: OpAction; value?: number | null }
 
-const MAX_SEN = 10_000_000;   // RM 100,000 a night
+const MAX_SEN = 10_000_000;
 const roundRinggit = (sen: number) => Math.max(100, Math.round(sen / 100) * 100);
 const cloneSettings = (s: PriceSettings): PriceSettings => ({ levels: { ...s.levels }, rules: Object.fromEntries(OTA_CHANNELS.map(c => [c, { ...s.rules[c] }])) as Record<OtaChannel, ChannelRule> });
 
 export const settingsOf = (p: UnitPricing): PriceSettings => ({ levels: { ...p.levels }, rules: { ...p.rules } });
 
-/** Every channel's price per level under some settings. */
 export const gridOf = (s: PriceSettings): Record<SalesChannel, LevelPrices> =>
   Object.fromEntries(SALES_CHANNELS.map(ch => [ch, levelPrices(ch, s.levels, ch === 'web' ? DEFAULT_RULE : s.rules[ch as OtaChannel])])) as Record<SalesChannel, LevelPrices>;
 
-/** Checks a list of changes before anything is applied: the message is for the screen. */
 export function checkOps(ops: unknown, holidayEve: unknown): string | null {
   if (!Array.isArray(ops)) return 'Say what to change.';
   if (!ops.length && typeof holidayEve !== 'boolean') return 'Add at least one change.';
@@ -54,13 +40,9 @@ export function checkOps(ops: unknown, holidayEve: unknown): string | null {
   return null;
 }
 
-/** The current price of a level (with its fallback) for a direct or fixed level. */
 const levelNow = (base: number, weekend: number | null | undefined, holiday: number | null | undefined, level: PriceLevel) =>
   level === 'base' ? base : level === 'weekend' ? weekend ?? base : holiday ?? base;
 
-/** The settings after the changes (checked by checkOps first). Direct changes are applied before channel changes,
- *  so a channel switched to fixed prices in the same batch starts from the new direct prices. Returns an error
- *  message when the result is not a price the unit can sell at. */
 export function applyOps(s: PriceSettings, ops: Op[], holidayEve?: boolean): { next: PriceSettings } | { error: string } {
   const next = cloneSettings(s);
   if (typeof holidayEve === 'boolean') next.levels.holidayEve = holidayEve;
@@ -81,8 +63,6 @@ export function applyOps(s: PriceSettings, ops: Op[], holidayEve?: boolean): { n
     if (o.action === 'default') { next.rules[ch] = DEFAULT_RULE; continue; }
     let r = next.rules[ch];
     if (r.mode !== 'fixed') {
-      // Switching to fixed prices: every level starts at what the channel charges now, so only the level asked
-      // for moves. A channel with no holiday price keeps none until one is set.
       const now = levelPrices(ch, next.levels, r);
       r = { mode: 'fixed', fixedBase: now.base, fixedWeekend: now.weekend === now.base ? null : now.weekend, fixedHoliday: now.holiday };
     } else r = { ...r };
@@ -97,8 +77,6 @@ export function applyOps(s: PriceSettings, ops: Op[], holidayEve?: boolean): { n
   return { next };
 }
 
-/** What changed between two settings, for the preview and the audit: one line per channel and level whose price moved,
- *  plus the holiday eve switch and any channel whose rule changed. */
 export function diffSettings(a: PriceSettings, b: PriceSettings) {
   const ga = gridOf(a), gb = gridOf(b);
   const prices: { channel: SalesChannel; level: PriceLevel; from: number | null; to: number | null }[] = [];
@@ -111,9 +89,6 @@ export function diffSettings(a: PriceSettings, b: PriceSettings) {
   return { prices, rules, eve };
 }
 
-/** Stores units' new settings in three statements however many units: their levels on units, then each changed
- *  channel rule on channel_uplifts (the default rule is no row). `levelsReady` false (migration 0202 not applied):
- *  only the nightly and weekend price and RM rules can be stored; the caller refuses anything else first. */
 export async function saveSettings(env: Env, items: { unitId: string; before: PriceSettings; after: PriceSettings }[], now: string, levelsReady: boolean): Promise<void> {
   if (!items.length) return;
   const levels = items.map(i => ({ id: i.unitId, base: i.after.levels.base, weekend: i.after.levels.weekend, holiday: i.after.levels.holiday, eve: i.after.levels.holidayEve }));
@@ -145,5 +120,4 @@ export async function saveSettings(env: Env, items: { unitId: string; before: Pr
     now, JSON.stringify(kept));
 }
 
-/** Whether settings need migration 0202 to be stored. */
 export const needsLevels = (s: PriceSettings) => s.levels.holiday !== null || s.levels.holidayEve || OTA_CHANNELS.some(ch => s.rules[ch].mode === 'percent' || s.rules[ch].mode === 'fixed');

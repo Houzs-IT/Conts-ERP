@@ -7,7 +7,6 @@ import { layoutTypes } from './layoutTypes';
 export const PACKAGES = ['Package A', 'Package B', 'Package C', 'Package D'];
 export const TERMS = ['Long term', 'Short term'];
 export const GRR_SPLIT = 'GRR — guaranteed rent';
-/** GRR_SPLIT stays readable on the units that already have it; no unit is given it again (see contractTypes.NO_GRR). */
 export const SPLITS = ['Not set', 'Profit share', GRR_SPLIT];
 
 export const GUARANTEE_PERIODS = ['month', 'year'];
@@ -19,21 +18,13 @@ export const ownerFieldIn = (b: object) => OWNER_FIELDS.find(k => k in b) ?? nul
 
 export interface UnitInput {
   buildingId?: string; parentUnitId?: string | null; listingName?: string; unitCode?: string; address?: string;
-  /** The owner, picked from the owner profiles. Their name, IC and bank details are edited on the owner, never here. */
   ownerId?: string;
   pkg?: string; term?: string; split?: string; splitValue?: number | null; guaranteePeriod?: string;
   bedrooms?: number; bathrooms?: number; sizeSqft?: number | null;
-  /** Migration 0123; null clears it. */
   layoutType?: string | null;
-  /** Migration 0125: rental, showroom or warehouse; who uses it (null clears); beds; car park bays (the whole list). */
   purpose?: string; usedBy?: string | null; beds?: Bed[]; parkingBays?: BayInput[];
-  /** The standard clean's price on this unit (sen): the unit's one 'cleaning' row in unit_expenses, which cleanPrice()
-   *  reads. null clears it (amount 0, so cleans charge the last price used or the default). */
   cleaningPrice?: number | null;
-  /** The deep clean's price (sen): the unit's 'cleaning_deep' row, read by cleanPrice() for a deep clean. null clears it. */
   deepCleaningPrice?: number | null;
-  /** Migration 0441: what the owner pays each time a guest's pass key is handed over (sen), charged when the unit's Pass
-   *  key job is marked done (passKeyJobs.ts chargePassKey). null or 0: the owner pays nothing for pass keys. */
   passKeyFee?: number | null;
   expenses?: { id?: string; category: string; amount: number; note?: string }[];
   contract?: { feePct: number; startedOn: string; renewsOn: string };
@@ -46,10 +37,8 @@ export const masked = (v: string | null | undefined) => {
   const s = (v ?? '').trim();
   return s ? (s.length > 4 ? MASK + s.slice(-4) : MASK) : '';
 };
-/** The value to store: undefined when the form sent the masked value back (keep what is stored). */
 export const typed = (v: string | undefined) => (typeof v === 'string' && v.includes(MASK.charAt(0)) ? undefined : v);
 
-/** The first problem with the input, or null. Field name matches the form so the screen can mark it. */
 export function invalidUnit(b: UnitInput, currentSplit?: string | null): { field: string; message: string } | null {
   if (b.pkg !== undefined && !PACKAGES.includes(b.pkg)) return { field: 'pkg', message: 'Pick a package.' };
   if (b.split === GRR_SPLIT && currentSplit !== GRR_SPLIT) return { field: 'split', message: NO_GRR };
@@ -78,15 +67,12 @@ export function invalidUnit(b: UnitInput, currentSplit?: string | null): { field
   return null;
 }
 
-// A type hidden in Unit settings stays valid on the units that already carry it.
 export async function invalidLayoutType(env: Env, b: UnitInput, currentType?: string | null): Promise<{ field: string; message: string } | null> {
   if (b.layoutType == null || b.layoutType === currentType) return null;
   const hit = (await layoutTypes(env)).find(t => t.key === b.layoutType);
   return hit?.isActive ? null : { field: 'layoutType', message: 'Pick a layout type.' };
 }
 
-/** Sets the unit's standard or deep cleaning price: updates its first 'cleaning' or 'cleaning_deep' row in unit_expenses (the row cleanPrice() in
- *  functions/_lib/cleaning.ts reads), or adds one after the others. Every other row is left as it is. */
 export async function saveCleaningPrice(env: Env, unitId: string, amount: number, category: 'cleaning' | 'cleaning_deep' = 'cleaning') {
   const row = await one<{ id: string }>(env, `SELECT id FROM unit_expenses WHERE unit_id = ? AND category = ? ORDER BY sort_order LIMIT 1`, unitId, category);
   if (row) { await run(env, 'UPDATE unit_expenses SET amount = ? WHERE id = ?', amount, row.id); return; }
@@ -103,7 +89,6 @@ export async function saveExpenses(env: Env, unitId: string, list: NonNullable<U
   }
 }
 
-/** Creates or updates the owner's contract row for a unit and links it. Returns the contract id. */
 export async function saveContract(env: Env, unitId: string, ownerId: string, c: NonNullable<UnitInput['contract']>): Promise<string> {
   const cur = await one<{ contract_id: string | null }>(env, 'SELECT contract_id FROM units WHERE id = ?', unitId);
   const now = nowIso();

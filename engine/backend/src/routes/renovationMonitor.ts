@@ -1,13 +1,3 @@
-/* GET /api/renovation/monitor?personId= : the Project Monitor hub page (one place
-   instead of the team's Notion panels). Mounted inside routes/renovation.ts before
-   its /:id routes.
-
-   Set-based: the board-row load (about a dozen queries for any number of projects)
-   plus three for design records, open quotations and open VOs, so the free Workers
-   plan's 50 outside calls per request stay far away. Queue rules are the pure
-   services/renovation/monitor.ts. personId narrows to "my" projects: sales person,
-   designer, renovation PIC or crew on one of its site tasks. */
-
 import { Hono, type Context } from "hono";
 import type { Env } from "../types";
 import { requirePageAccess } from "../middleware/auth";
@@ -52,7 +42,6 @@ export interface MonitorRow extends BoardRowV2 {
   scheduledTasks: number;
   overdueTasks: number;
   openTasks: number;
-  /** the red flag's own text, e.g. "Works started before: ..." */
   worksBeforeGateText: string | null;
   crewIds: number[];
   openQuotation: { id: string; quoteNo: string; count: number } | null;

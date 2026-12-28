@@ -1,7 +1,6 @@
 import { type Env, one, run, json, fail, audit } from '../../../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../../../_lib/auth';
 
-/** DELETE /api/maintenance/issues/:id/windows/:wid — the window no longer holds (the guest changed their mind). */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

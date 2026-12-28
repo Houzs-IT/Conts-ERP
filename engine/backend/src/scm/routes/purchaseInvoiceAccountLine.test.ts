@@ -1,6 +1,3 @@
-/* A purchase invoice line keyed by account (chew, 18 Nov 2026): stock codes are not complete yet, so a line may name
-   the purchase account instead of an item. It is saved with its account; an unknown, header or control account is
-   refused, and so is a line with neither an item nor an account. */
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';

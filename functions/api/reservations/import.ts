@@ -4,10 +4,6 @@ import { findClash, upsertGuest, nextBookingRef, holdOnChannels, withUnitLock } 
 import { checkDate, checkInt, checkSen, type Fields } from '../../_lib/validate';
 import { ensureTurnovers } from '../../_lib/cleaning';
 
-/** POST /api/reservations/import { rows: [{ unitNumber, channel, guest, checkIn, checkOut, guestsCount, grossBookingValue, externalRef? }] }
- *  Each row stands alone: a clash or unknown unit rejects that row only. Each booking created closes its nights on the
- *  booking sites (when the unit is linked), so an imported stay cannot be sold twice. A Channex failure does not undo the
- *  booking: it is counted in the answer. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -19,7 +15,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   let created = 0;
   const channels = { queued: 0, not_linked: 0, failed: 0 };
   const failed: { row: number; reason: string }[] = [];
-  // Every unit named in the file, in one query rather than one per row.
   const numbers = [...new Set(b.rows.map((r: any) => String(r.unitNumber ?? '')))];
   const unitOf = new Map((await all<{ id: string; unit_number: string }>(env,
     `SELECT DISTINCT ON (k) id, k AS unit_number FROM (SELECT id, unit_number AS k, 0 AS pref FROM units UNION ALL SELECT id, btrim(unit_code), 1 FROM units WHERE coalesce(btrim(unit_code), '') <> '') x
@@ -29,7 +24,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   for (const [i, r] of b.rows.entries()) {
     const unit = unitOf.get(String(r.unitNumber ?? ''));
     if (!unit) { failed.push({ row: i + 1, reason: `No unit ${r.unitNumber}.` }); continue; }
-    // A row that is not a real date or amount would be stored as text and break every report that reads its dates.
     const fields: Fields = {};
     checkDate(fields, 'checkIn', r.checkIn, { label: 'Check-in', required: true });
     checkDate(fields, 'checkOut', r.checkOut, { label: 'Checkout', required: true });

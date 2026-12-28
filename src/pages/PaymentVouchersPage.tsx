@@ -20,9 +20,6 @@ import { cx } from '../lib/design-tokens';
 import { StatusBadge } from '../components/StatusBadge';
 import { CloseButton } from '../components/CloseButton';
 
-/** Payment Vouchers (AP) — ported from 2990's SCM, drawn in Conts. A voucher pays a
- *  supplier's outstanding purchase invoices, driving each invoice's paid status. */
-
 const METHODS = ['TRANSFER', 'CASH', 'CHEQUE', 'CARD', 'OTHER'] as const;
 const METHOD_LABEL: Record<string, string> = { TRANSFER: 'Bank transfer', CASH: 'Cash', CHEQUE: 'Cheque', CARD: 'Card', OTHER: 'Other' };
 
@@ -112,8 +109,6 @@ export default function PaymentVouchersPage() {
     </>
   );
 }
-
-/* ---------- pay (create) drawer ---------- */
 
 interface PayLine { invoiceId: string; invoiceNumber: string; invoiceDate: string; outstanding: number; paySen: number | null }
 
@@ -217,8 +212,6 @@ function PayDrawer({ suppliers, invoices, canWrite, onClose, onCreated }: { supp
     </Drawer>
   );
 }
-
-/* ---------- view drawer ---------- */
 
 const ALLOC_COLUMNS: Column<Alloc & { i: number }>[] = [
   { key: 'invoice', label: 'Invoice', type: 'ref', value: a => a.invoiceNumber, hideable: false },

@@ -1,14 +1,3 @@
-/**
- * Carry a layout saved by the retired SCM DataGrid into a DataTable (one-table
- * plan, owner 2026-09-25). 40 DataGrid layouts were live when the migration
- * started; a page that swaps components must open the way its user left it.
- *
- * The two grids read "hidden" differently. DataGrid applies a column's
- * `defaultHidden` only while its stored hidden list is EMPTY; once the user has
- * hidden anything, every column not in that list shows. DataTable keeps the
- * flags always and records the exceptions in `shown`. So a non-empty grid list
- * becomes "shown = every defaultHidden column the user did not hide".
- */
 import type { StoredLayout } from "../lib/tableLayouts";
 import {
   readDataGridLayout,

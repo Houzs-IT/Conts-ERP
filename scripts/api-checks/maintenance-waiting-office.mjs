@@ -1,14 +1,3 @@
-// Waiting for office (migration 0462; step 3 of chew's task flow, 9 Dec 2026, "开始"):
-//   - damage reported from a clean (the cleaner's phone, or the office's Cleaning page with nobody named) waits for the
-//     office: it is not offered to the technicians (their list, the job's page, picking it up, its photos), it cannot
-//     be started or closed as a job, the approval rules leave it alone, and the office is told;
-//   - the office makes it a job from the job list (the kind sets the title, the report's words move to the notes; with
-//     nobody named every technician sees it), or names who does it, or closes it with No job needed (finished, no cost,
-//     kept with its reason; Reopen puts it back);
-//   - a job only a contractor does (Pest control) with none named waits too;
-//   - the menu's Maintenance count is what waits for the office, the same as the Maintenance screen's tab.
-// Needs a fresh local database (scripts/dev-pglite.mjs) and DB_URL pointing at it, e.g.
-//   DB_URL=postgres://pos_app:local@127.0.0.1:55459/postgres API_BASE=http://localhost:8795 node scripts/api-checks/maintenance-waiting-office.mjs
 import postgres from 'postgres';
 import { call, check, done, cookieFor } from './harness.mjs';
 import { onOfficeTab } from '../../src/lib/maintenanceOrder.ts';
@@ -16,7 +5,6 @@ import { onOfficeTab } from '../../src/lib/maintenanceOrder.ts';
 const BASE = process.env.API_BASE ?? 'http://localhost:8788';
 const DB_URL = process.env.DB_URL;
 if (!DB_URL || !/@(127\.0\.0\.1|localhost)[:/]/.test(DB_URL)) { console.error('Set DB_URL to the local test database.'); process.exit(2); }
-// PGlite serves one connection at a time: open and close one per query.
 const db = async (text, ...values) => {
   const c = postgres(DB_URL, { max: 1, onnotice: () => {}, connection: { search_path: 'pos' } });
   try { return await c.unsafe(text, values); } finally { await c.end({ timeout: 5 }); }
@@ -34,7 +22,6 @@ const err = r => r.json?.error ?? {};
 const listed = async () => (await call('GET', '/api/maintenance/issues')).json?.data ?? [];
 const pool = async () => (await call('GET', '/api/field/repairs', undefined, 'technician')).json?.open ?? [];
 
-// 0. A clean of the demo cleaner's, the kinds on the job list, a technician and a contractor.
 const NURUL = '11111111-1111-4111-8111-000000000005', HAFIZ = '11111111-1111-4111-8111-000000000006';
 let [clean] = await db(`SELECT id, unit_id FROM tasks WHERE assignee_id = $1 ORDER BY id LIMIT 1`, NURUL);
 if (!clean) {
@@ -54,11 +41,9 @@ const techs = (await call('GET', '/api/maintenance/technicians')).json?.data ?? 
 const inHouse = techs.find(t => t.kind === 'in_house' && t.userId === HAFIZ)?.name;
 const contractor = techs.find(t => t.kind === 'contractor' && t.name === 'Klang Valley Pest Co')?.name;
 check('(an in-house technician and a contractor)', !!inHouse && !!contractor, JSON.stringify(techs.slice(0, 4)));
-// The cleaner's phone sends this (ReportDamageModal from a clean).
 const report = (title, extra = {}, role = 'housekeeper') => call('POST', '/api/maintenance/issues',
   { unitId: clean.unit_id, title, category: 'plumbing', urgency: 'urgent', reportSource: 'cleaner', sourceTaskId: clean.id, source: 'web', ...extra }, role);
 
-// 1. A cleaner's damage report waits for the office.
 r = await report('Basin tap leaking under the sink');
 const leakId = r.json?.id;
 let j = await row(leakId);
@@ -82,7 +67,6 @@ const told = await db(`SELECT title FROM user_notifications WHERE dedupe_key = $
 const reported = await db(`SELECT 1 FROM user_notifications WHERE dedupe_key = $1`, `repair-reported-${leakId}`);
 check('the office is told it waits for them', told.length > 0 && /^Damage report waiting for the office: /.test(told[0].title) && reported.length === 0, JSON.stringify({ told, reported: reported.length }));
 
-// 2. The menu's count and the screen's tab agree.
 jobs = await listed();
 let nav = (await call('GET', '/api/nav/badges')).json;
 check('the menu counts what waits for the office', nav?.maintenance === jobs.filter(onOfficeTab).length && nav.maintenance >= 1, JSON.stringify({ badge: nav?.maintenance, tab: jobs.filter(onOfficeTab).length }));
@@ -92,7 +76,6 @@ check('the first view counts it too, and keeps it off Open', r.json?.summary?.of
 r = await call('GET', '/api/nav/badges', undefined, 'technician');
 check('a technician has no menu count', r.status === 403 || r.json?.maintenance === 0, r.text.slice(0, 160));
 
-// 3. Make it a job from the job list.
 r = await call('PATCH', `/api/maintenance/issues/${leakId}`, { taskTypeId: kinds.check_item.id });
 check('Check item asks what to check', r.status === 422 && err(r).fields?.checkTarget === 'Pick what to check.' && (await row(leakId))?.office_reason === 'damage_report', r.text);
 r = await call('PATCH', `/api/maintenance/issues/${leakId}`, { taskTypeId: kinds.pass_key.id });
@@ -114,7 +97,6 @@ r = await call('PATCH', `/api/maintenance/issues/${leakId}`, { taskTypeId: kinds
 j = await row(leakId);
 check('a job\'s kind can change: Other takes the words', r.status === 200 && j?.title === 'Replace the basin tap' && j?.category === 'other' && j?.detail?.includes('Check item: Plumbing'), JSON.stringify(j));
 
-// 4. Naming who does it sorts a report too.
 r = await report('Bathroom light flickering');
 const lightId = r.json?.id;
 r = await call('PATCH', `/api/maintenance/issues/${lightId}`, { assigneeName: inHouse });
@@ -126,7 +108,6 @@ check('a damage report the office names someone for never waits', r.status === 2
 r = await report('Wardrobe door off its track', {}, 'management');
 check('one from the Cleaning page with nobody named does', r.status === 201 && (await row(r.json?.id))?.office_reason === 'damage_report', r.text);
 
-// 5. Only a contractor: a report made a Pest control job waits for its contractor.
 r = await report('Cockroaches in the kitchen');
 const pestId = r.json?.id;
 r = await call('PATCH', `/api/maintenance/issues/${pestId}`, { taskTypeId: kinds.pest_control.id });
@@ -140,7 +121,6 @@ check('a contractor named, it no longer waits', r.status === 200 && !onOfficeTab
 r = await call('PATCH', `/api/maintenance/issues/${lightId}`, { taskTypeId: kinds.pest_control.id });
 check('a job a technician has cannot become Pest control', r.status === 422 && /straight to a contractor/.test(err(r).fields?.taskTypeId ?? '') && (await row(lightId))?.task_type_id === null, r.text);
 
-// 6. No job needed.
 r = await report('Small scratch on the dining table');
 const scratchId = r.json?.id;
 r = await call('POST', `/api/maintenance/issues/${scratchId}/no-job`, {}, 'technician');
@@ -165,7 +145,6 @@ check('a job (not a report) is not closed with no job', r.status === 409 && (awa
 r = await call('POST', '/api/maintenance/issues/no-such-job/no-job', {});
 check('a job that does not exist', r.status === 404, r.text);
 
-// 7. The approval rules wait until the office has made the report a job.
 const [saved] = await db(`SELECT value FROM settings WHERE key = 'maintenance.approvalRules'`);
 await db(`INSERT INTO settings (key, value, updated_at) VALUES ('maintenance.approvalRules', $1, now()::text)
   ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, JSON.stringify({ plumbing: { mode: 'always' }, other: { mode: 'always' } }));
@@ -179,7 +158,6 @@ check('(an office repair of the category is held as before)', r.status === 201 &
 if (saved) await db(`UPDATE settings SET value = $1 WHERE key = 'maintenance.approvalRules'`, saved.value);
 else await db(`DELETE FROM settings WHERE key = 'maintenance.approvalRules'`);
 
-// 8. Unchanged: a technician's own report and an office job still go to the technicians.
 r = await call('POST', '/api/maintenance/issues', { unitId: clean.unit_id, title: 'Door closer loose', category: 'furniture' }, 'technician');
 check('a technician\'s report does not wait for the office (a later step)', r.status === 201 && (await row(r.json?.id))?.office_reason === null, r.text);
 r = await call('POST', '/api/maintenance/issues', { unitId: clean.unit_id, taskTypeId: kinds.duplicate_key.id });

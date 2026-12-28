@@ -1,9 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 
-// Owner UX contract: the first character starts a real server search. The UI
-// enters the searching state immediately; the short debounce only coalesces
-// network traffic and never asks the operator to type a second character.
 export const GLOBAL_SEARCH_MIN_LENGTH = 1;
 export const GLOBAL_SEARCH_DEBOUNCE_MS = 250;
 
@@ -28,8 +25,6 @@ export interface SearchHit {
   link: string;
 }
 
-// Source names for the degraded notice. Kept here, not in either palette, so
-// desktop and mobile cannot drift into describing the same outage differently.
 const DEGRADED_LABEL: Record<SearchHitType, string> = {
   sales_order: "Sales Orders",
   purchase_order: "Purchase Orders",
@@ -43,13 +38,6 @@ const DEGRADED_LABEL: Record<SearchHitType, string> = {
   user: "People",
 };
 
-/**
- * The sentence both palettes show when a source could not be read.
- *
- * It exists because "we found nothing" and "we could not look" are different
- * facts, and only one of them means the record is absent. Rendering the second
- * as the first is how an existing order comes to look deleted.
- */
 export function degradedSearchNotice(degraded: SearchHitType[]): string | null {
   if (degraded.length === 0) return null;
   const names = degraded.map((t) => DEGRADED_LABEL[t] ?? t).join(", ");
@@ -61,14 +49,6 @@ type SearchState =
   | { term: string; status: "success"; hits: SearchHit[]; error: null; degraded: SearchHitType[] }
   | { term: string; status: "error"; hits: SearchHit[]; error: string; degraded: SearchHitType[] };
 
-/**
- * Shared request state for desktop and mobile global search.
- *
- * Results are always bound to the normalized term that produced them. This is
- * more than an abort helper: the derived state hides an older term's hits in
- * the render that immediately follows a keystroke, before the effect cleanup
- * has had a chance to abort its request.
- */
 export function useGlobalSearchResults(query: string) {
   const term = useMemo(() => query.trim(), [query]);
   const [state, setState] = useState<SearchState>({
@@ -99,8 +79,6 @@ export function useGlobalSearchResults(query: string) {
             status: "success",
             hits: response.hits ?? [],
             error: null,
-            // Optional on the wire so a Worker older than this deploy simply
-            // reports nothing degraded, rather than rendering "undefined".
             degraded: response.degraded ?? [],
           });
         }
@@ -125,8 +103,6 @@ export function useGlobalSearchResults(query: string) {
     };
   }, [term]);
 
-  // Effects run after render. Never expose a previous term's state during that
-  // small gap: it could otherwise still be selected with Enter.
   const current: SearchState =
     state.term === term
       ? state

@@ -1,7 +1,3 @@
-/* The amendment queues' quick view (owner 2026-09-14:「SO / PO amendment需要单击打开
- * 弹窗 像SO这样」). What it owes the reader: who asked, why, who signs, what
- * changes — drawn with the job cards' own line cards — and one click through to
- * the job card, where approving happens. Only the detail hooks are faked. */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -101,7 +97,6 @@ describe('AmendmentQuickView — a Sales Order amendment', () => {
     expect(screen.getByText('Added line')).toBeTruthy();
     expect(screen.getByText('TRANSPORTATION CHARGES')).toBeTruthy();
     expect(screen.getByText('New line — nothing before')).toBeTruthy();
-    /* A new line with no remark and no discount has nothing to clear. */
     expect(screen.queryByText('Remark cleared')).toBeNull();
     expect(screen.queryByText('Discount cleared')).toBeNull();
   });

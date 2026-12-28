@@ -10,7 +10,6 @@ describe("AutoCount PI lines behind opening bills", () => {
     expect(openingBillKey("1 400-P002 2026-10-31", "400-P002")).toBe("400-P002|1|2026-10-31");
     expect(openingBillKey("NO NO 400-C010 2026-04-17", "400-C010")).toBe("400-C010|NONO|2026-04-17");
     expect(openingBillKey("QT-TC-00135", "400-M002")).toBe("400-M002|QT-TC-00135");
-    // Another supplier's code inside the number is just part of the number.
     expect(openingBillKey("X 400-A001 2026-01-01", "400-M002")).toBe("400-M002|X400-A0012026-01-01");
   });
 

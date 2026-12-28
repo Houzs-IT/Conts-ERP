@@ -1,34 +1,3 @@
-// ----------------------------------------------------------------------------
-// accounting-dashboard — GET /accounting/dashboard (owner 2026-09-21: the
-// Hookka Dashboard, trading edition — P&L, performance P&L, Cost structure
-// by product group, cash flow; 两个都可以，做).
-//
-// One payload of PERIODS (months or quarters), each carrying what the cards
-// draw: the P&L's totals as ACTUAL, the Forecast P&L's totals for the same
-// months as FORECAST, the Performance P&L's groups, the cost structure by
-// product group, the Cash Flow's in / out / net and tree, the balance
-// sheet's summary and the six ratios.
-//
-// THE ONE RULE (the Porting Guide's): every actual figure is produced by the
-// statements' OWN builders — buildPnl, buildBalanceSheet,
-// buildReceiptsPayments, buildPerformance — the same functions the report
-// routes answer with. This file never re-derives a figure from raw tables;
-// a card that could disagree with its report is worse than no card.
-//
-// What it does for speed, and only that: the ledger and the stock replay
-// are read ONCE for the whole window and handed to the builders as
-// in-memory sources (ReportSources / RpSources / PerfSources) instead of
-// each period replaying the tables; the payload is cached in the Worker
-// for 60 s per company and query. The figures are the builders'. Since
-// 2026-09-22 the window's sales orders, supplier vouchers and settings ride
-// the same preload, read in two parallel waves — the owner found the page
-// slow while every period went back to the tables (~150 round trips a year).
-//
-// A period not finished today is PARTIAL (the running month, a quarter not
-// yet ended, a future one); a future period carries no actuals — null, so a
-// chart's line breaks rather than drawing a zero.
-// ----------------------------------------------------------------------------
-
 import type { Context } from 'hono';
 import { ledgerSettingsOf, type LedgerSettings, type LedgerSettingsRow } from '../../acc/ledger-settings';
 import { performanceSettingsOf, type PerformanceSettingsRow } from '../../acc/performance-pnl';
@@ -60,21 +29,16 @@ import {
 } from '../../acc/dashboard';
 
 type Ctx = Context<{ Bindings: Env; Variables: Variables }>;
-/* The PostgREST client is untyped throughout the acc layer; borrow its type rather than write any. */
 type Sb = Parameters<typeof resolveRoles>[0];
 const requirePerm = (c: Ctx): boolean => canReadBooks(c);
 const NO_PERM = { error: "You don't have permission to read the financial statements." };
 type Fail = { ok: false; reason: string };
 const failed = (e: unknown): string => String((e as { message?: string }).message ?? e);
 
-/* ── The query ───────────────────────────────────────────────────────────── */
-
 export type DashboardQuery = { granularity: Granularity; periods: number; from: string | null; to: string | null };
 const MAX_MONTHS = 36;
 const MAX_QUARTERS = 16;
 
-/** granularity=month|quarter (month), periods=N (12 months / 8 quarters),
-    from & to = YYYY-MM together or not at all. Refusals are sentences. */
 export function parseDashboardQuery(q: { granularity?: string | null; periods?: string | null; from?: string | null; to?: string | null }): { ok: true; query: DashboardQuery } | { ok: false; message: string } {
   const g = String(q.granularity ?? '').trim() || 'month';
   if (g !== 'month' && g !== 'quarter') return { ok: false, message: 'granularity must be month or quarter.' };
@@ -92,28 +56,22 @@ export function parseDashboardQuery(q: { granularity?: string | null; periods?: 
   return { ok: true, query: { granularity: g, periods, from, to } };
 }
 
-/* ── The payload ─────────────────────────────────────────────────────────── */
-
 export type DashboardPerformance = {
   groups: Array<{ key: string; label: string; salesSen: number; cogsSen: number; gpSen: number; gpPct: number | null }>;
   salesSen: number; cogsSen: number; gpSen: number;
-  /** The reference line's figure — the forecast is keyed per account, not per group, so the card compares totals. */
   totalGpPct: number | null;
 };
 export type DashboardCashFlow = { inSen: number; outSen: number; netSen: number; openingSen: number; closingSen: number; tree: LaidNode[] };
-/** Performance vs forecast per product group (owner 2026-09-22): three readings a group — the ledger's actual, the Performance P&L's, the forecast's — and their totals. */
 export type DashboardCompare = { groups: CompareGroup[]; totals: CompareTotals };
 export type DashboardPeriodPayload = DashboardPeriod & {
   actual: Figures | null;
   forecast: Figures | null;
   performance: DashboardPerformance | null;
-  /** Null only when the compare cannot be read at all; a future period carries its forecast side with the other two null. */
   compare: DashboardCompare | null;
   costStructure: { groups: CostStructureGroup[] } | null;
   cashFlow: DashboardCashFlow | null;
   balanceSheet: BalanceSummary | null;
   ratios: Ratios;
-  /** The period's closing stock is the engine's, provisional until the close books that month-end. */
   stock: { closingProvisional: boolean };
 };
 export type DashboardPayload = {
@@ -125,42 +83,26 @@ export type DashboardPayload = {
   periods: DashboardPeriodPayload[];
 };
 
-/* ── The preload: the window's ledger and stock, read once ──────────────── */
-
 type GlRow = RpGlLine & { line_id?: string; account_type?: string | null };
 const GL_COLS = 'line_id, je_no, entry_date, source_type, source_doc_no, account_code, account_name, account_type, debit_sen, credit_sen, party_type, party_code, party_name, notes, posted, reversed, reversed_by_je';
 
 type Preload = {
-  /** Every line the books count, up to the window's end, in line order. */
   gl: GlRow[];
   moves: OwnedMovement[];
   bucketOf: (warehouseId: unknown) => StockBucket;
   accounts: AccountRow[];
   roles: Record<AccountRole, string>;
-  /** 'YYYY-MM' → the ledger carries an active STOCKADJ closing for that month. */
   closingBooked: Map<string, boolean>;
-  /** The ledger settings — the fiscal year the balance sheet splits earnings at (spec 3.7). */
   ledger: LedgerSettings;
   layouts: Partial<Record<ReportKey, { ok: true } & ResolvedLayout>>;
   forecast: { grid: ForecastGrid; accounts: ForecastAccount[] };
-  /** The purchase accounts bound to each cost group's item groups — one account counts once, where it was first bound. */
   purchaseAccountsOf: Map<CostGroupKey, Set<string>>;
-  /** item code → the product's category, for the closing stock by group. */
   categoryOfItem: Map<string, string | null>;
-  /** The compare groups' sales and purchase accounts, from the same bindings. */
   compareAccounts: CompareAccounts;
-  /** The Performance P&L's own inputs, read once for the window: the sales orders and their lines, the rate and account, the rate's account row. */
   perf: { settings: PerformanceSettings; orders: PerfOrder[]; lines: PerfLine[]; rateAccount: { code: string; name: string } | null; renovation?: PerfSources['renovation'] };
-  /** The Cash Flow's own inputs, read once: the money accounts and what the window's supplier-payment vouchers settled. */
   rp: { moneyAccounts: Array<{ code: string; name: string }>; splits: Map<string, RpSplit[]>; acquirerTransits: string[] };
 };
 
-/* Two waves of parallel reads (2026-09-22, the owner's "loading 很慢": the
-   preload read its tables one after another, and the Performance and Cash
-   Flow builders went back to the database for every period — a dozen round
-   trips a month, some 150 for a year, on a ledger the database answers in
-   milliseconds). Wave 1 needs only the window; wave 2 needs what wave 1
-   named. The figures are the builders' own either way. */
 async function preload(sb: Sb, companyId: number, layoutIds: number[], windowStart: string, windowEnd: string, grid: ForecastGrid): Promise<{ ok: true; pre: Preload } | Fail> {
   const perfDb = perfDbSources(sb, companyId, layoutIds);
   const rpDb = rpDbSources(sb, companyId, layoutIds);
@@ -192,7 +134,6 @@ async function preload(sb: Sb, companyId: number, layoutIds: number[], windowSta
     return { ok: true, purchaseAccountsOf, compareAccounts: compareAccountsOf(rows) };
   };
 
-  /* Wave 1 — the window's tables. */
   const [gl, moves, wh, accs, roles, closings, laidPnl, laidBs, laidPerf, laidRp, fAccounts, bindings, settingsRow, orders, money, acquirers] = await Promise.all([
     paginateAll<GlRow>((f, t) => sb.from('v_gl_entries').select(GL_COLS).eq('company_id', companyId).lte('entry_date', windowEnd).order('line_id').range(f, t)),
     loadOwnedMovementsUpTo(sb, companyId, windowEnd),
@@ -206,7 +147,6 @@ async function preload(sb: Sb, companyId: number, layoutIds: number[], windowSta
     resolveLayout(sb, layoutIds, 'rp'),
     loadForecastAccounts(sb, companyId),
     readBindings(),
-    /* One read of the company's settings row: the performance rate and the fiscal year both live on it. */
     sb.from('acc_company_settings')
       .select('performance_opex_rate_bp, performance_opex_account, ledger_start_date, fiscal_year_end_month')
       .eq('company_id', companyId).maybeSingle(),
@@ -235,17 +175,12 @@ async function preload(sb: Sb, companyId: number, layoutIds: number[], windowSta
   const layouts: Preload['layouts'] = { pnl: laidPnl, balance_sheet: laidBs, performance: laidPerf, rp: laidRp };
   const glRows = (gl.data ?? []).filter((r) => countsInTheBooks(r));
 
-  /* Wave 2 — what wave 1 named: the live orders' lines, the moved items'
-     products, the rate's account, and what the window's supplier-payment
-     vouchers settled (the report's own rule, over every money account — the
-     card asks for every column). */
   const liveDocs = orders.orders.filter((o) => !SO_NOT_AN_ORDER.has(String(o.status))).map((o) => o.doc_no);
   const itemCodes = [...new Set(moves.rows.map((r) => String(r.item_code ?? '')).filter(Boolean))];
   const controlCodes = new Set([roles.AR, roles.AP, roles.AP_OTHER, roles.AR_OTHER].filter(Boolean) as string[]);
   const apControls = new Set([roles.AP, roles.AP_OTHER].filter(Boolean) as string[]);
   const moneySet = new Set(money.accounts.map((a) => a.code));
   const vouchers = supplierVouchersOf(glRows.filter((r) => r.entry_date >= windowStart && r.entry_date <= windowEnd), moneySet, apControls);
-  /* Renovation by completion: its data read once here, every period worked out from it (acc/reno-completion). */
   const [lines, prods, rateAccount, splits, reno] = await Promise.all([
     perfDb.lines(liveDocs),
     chunkIn<{ code: string; category: string | null }>(itemCodes, (batch, f, t) =>
@@ -275,7 +210,6 @@ async function preload(sb: Sb, companyId: number, layoutIds: number[], windowSta
   };
 }
 
-/** The builders' sources, answered from the preload. */
 function sourcesOf(pre: Preload): { report: ReportSources; rp: RpSources; perf: PerfSources } {
   const sums = async (from: string | null, to: string | null) => ({
     ok: true as const,
@@ -305,8 +239,6 @@ function sourcesOf(pre: Preload): { report: ReportSources; rp: RpSources; perf: 
     layout: () => layout('rp'),
     moneyAccounts: async () => ({ ok: true as const, accounts: pre.rp.moneyAccounts }),
     roles: async () => pre.roles,
-    /* The window's map, cut to the vouchers asked for — a voucher with no
-       allocation is absent, as the database read leaves it. */
     splits: async (pvNumbers) => {
       const byPv = new Map<string, RpSplit[]>();
       for (const n of pvNumbers) {
@@ -330,9 +262,6 @@ function sourcesOf(pre: Preload): { report: ReportSources; rp: RpSources; perf: 
   return { report, rp, perf };
 }
 
-/* ── The figures ─────────────────────────────────────────────────────────── */
-
-/** A laid node's amount by id, anywhere in the tree; null when the tree has no such category. */
 const nodeAmount = (nodes: LaidNode[], id: string): number | null => {
   for (const n of nodes) {
     if (n.id === id) return n.amountSen;
@@ -341,7 +270,6 @@ const nodeAmount = (nodes: LaidNode[], id: string): number | null => {
   }
   return null;
 };
-/** Every account code under the layout category `id`. */
 const codesUnder = (items: LayoutItem[], id: string, inside = false): string[] => {
   const out: string[] = [];
   for (const it of items) {
@@ -363,10 +291,8 @@ const figuresOf = (t: PnlReport['totals'], staffCostSen: number): Figures => ({
   profitBeforeTaxSen: t.profitBeforeTaxSen, taxationSen: t.taxationSen, netProfitSen: t.netProfitSen,
 });
 
-/** The P&L's totals, staff cost = the layout's Salary & related category. */
 const actualOf = (r: PnlReport): Figures => figuresOf(r.totals, nodeAmount(r.layout.expenses, STAFF_COST_CATEGORY_ID) ?? 0);
 
-/** The forecast's totals over the period's months that carry a row; null when none does. */
 function forecastOf(pre: Preload, staffCodes: Set<string>, months: string[]): Figures | null {
   const have = months.filter((m) => Object.prototype.hasOwnProperty.call(pre.forecast.grid, m));
   if (have.length === 0) return null;
@@ -377,7 +303,6 @@ function forecastOf(pre: Preload, staffCodes: Set<string>, months: string[]): Fi
   }));
 }
 
-/** Spend = the Performance P&L's cost per group; Purchase = the groups' purchase accounts in the period; Closing stock = the engine by product category on the period's last day. */
 async function costStructureOf(pre: Preload, src: ReportSources, perf: PerformancePayload, p: DashboardPeriod): Promise<{ ok: true; groups: CostStructureGroup[] } | Fail> {
   const by = emptyCostStructure();
   for (const g of perf.groups) {
@@ -395,9 +320,6 @@ async function costStructureOf(pre: Preload, src: ReportSources, perf: Performan
   return { ok: true, groups: costStructureList(by) };
 }
 
-/** Performance vs forecast per group: the ledger's trading income through the
-    groups' sales accounts (the P&L's own section rule, credit-positive), the
-    Performance P&L's groups, the forecast's lines through the same accounts. */
 function compareOf(pre: Preload, secOf: (r: SumRow) => string, sums: SumRow[], perf: PerformancePayload | null, months: string[]): DashboardCompare {
   const by = emptyCompare();
   for (const r of sums) {
@@ -421,7 +343,6 @@ function compareOf(pre: Preload, secOf: (r: SumRow) => string, sums: SumRow[], p
   return { groups: compareList(by, has), totals: compareTotals(by, has) };
 }
 
-/** YYYY-MM of the earliest posted credit on a SALES / SALES ADJUSTMENTS account; null while the books carry no sales. */
 function firstSalesMonth(rows: GlRow[], secOf: (r: SumRow) => string): string | null {
   let first: string | null = null;
   for (const r of rows) {
@@ -436,14 +357,10 @@ function firstSalesMonth(rows: GlRow[], secOf: (r: SumRow) => string): string | 
 
 const sumSection = (ls: ReportLine[], section: string): number => ls.filter((l) => l.section === section).reduce((s, l) => s + l.amountSen, 0);
 
-/* ── The build ───────────────────────────────────────────────────────────── */
-
 export async function buildDashboard(sb: Sb, companyId: number, layoutIds: number[], q: DashboardQuery, today: string): Promise<{ ok: true; payload: DashboardPayload } | Fail> {
   const grid = await loadGrid(sb, companyId);
   if (!grid.ok) return { ok: false, reason: `forecast: ${grid.reason}` };
   const forecastMonths = sortedMonths(grid.grid);
-  /* The window as the query alone names it; its end is final, its start may
-     move forward once the ledger says when the sales began (below). */
   const wide = periodsFor({ granularity: q.granularity, periods: q.periods, from: q.from, to: q.to, today, forecastMonths });
   const windowStart = wide[0]!.from;
   const windowEnd = wide[wide.length - 1]!.to;
@@ -453,9 +370,6 @@ export async function buildDashboard(sb: Sb, companyId: number, layoutIds: numbe
   const src = sourcesOf(pre);
   const staffCodes = new Set(codesUnder(pre.layouts.pnl?.layout.blocks.expenses ?? [], STAFF_COST_CATEGORY_ID));
   const secOf = sectionResolver(pre.accounts);
-  /* The default window starts no earlier than the company's first month with
-     sales (owner 2026-09-22: 可以从 06/2026 开始吗 — the books' empty months
-     stay out); a named range is exactly what was asked. */
   const periods = q.from && q.to ? wide : periodsFor({ granularity: q.granularity, periods: q.periods, from: null, to: null, today, forecastMonths, earliest: firstSalesMonth(pre.gl, secOf) });
 
   const out: DashboardPeriodPayload[] = [];
@@ -518,12 +432,9 @@ export async function buildDashboard(sb: Sb, companyId: number, layoutIds: numbe
   };
 }
 
-/* ── The door, with its 60-second memory ────────────────────────────────── */
-
 const CACHE_TTL_MS = 60_000;
 const CACHE_MAX = 64;
 const cache = new Map<string, { at: number; payload: DashboardPayload }>();
-/** For the tests. */
 export const clearDashboardCache = (): void => cache.clear();
 
 export const dashboardHandler = async (c: Ctx): Promise<Response> => {

@@ -1,5 +1,3 @@
-// Formal invoices owed (chew, 18 Dec 2026): what finance needs a formal invoice for is listed for the person on My claims
-// (Invoice owed) and the portal, owed ones first, and says what finance asked for.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

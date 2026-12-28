@@ -1,24 +1,3 @@
-/* ----------------------------------------------------------------------------
-   use-cancel-request-actions — approve / reject / withdraw / cancel-now for one
-   cancellation request row, as ONE flow behind every list that shows such rows.
-
-   Owner 2026-09-24 put cancellation requests in the SO Amendment queue as well
-   as their own inbox (「当有 SO request cancel bill - 需要在 SO amendment 出现」),
-   and the phone shows the same list — so the same four actions are now on three
-   screens. They are here rather than in each of them because the flow is not
-   just a mutation: the confirm wording changes with the level, a reject needs a
-   reason the requester can act on, and the FINAL approve has to run the
-   document's own cancel afterwards. Three hand-written copies of that would
-   drift, and the one that drifted would be the one that skipped the cancel.
-
-   NOTHING HERE CANCELS ANYTHING ITSELF. The final approve answers
-   `execute: true` and this hook then calls the document's own cancel mutation —
-   the one the Cancel button always ran — so every guard that cancel carries
-   (version CAS, downstream lock, PWP vouchers, customer credit, AutoCount
-   outbox) stays exactly where it is. If that cancel is refused the request
-   stays APPROVED and "Cancel now" retries it.
-   ---------------------------------------------------------------------------- */
-
 import { useConfirm } from '../components/ConfirmDialog';
 import { usePrompt } from '../components/PromptDialog';
 import { serviceNotify } from './dialog-service';
@@ -39,28 +18,22 @@ export type CancelRequestActions = {
   approve: (row: CancelRequestRow) => Promise<void>;
   reject: (row: CancelRequestRow) => Promise<void>;
   withdraw: (row: CancelRequestRow) => Promise<void>;
-  /** Run the document's own cancel on an already-APPROVED request. */
   executeNow: (row: CancelRequestRow) => Promise<void>;
-  /** True while any of them is in flight. */
   busy: boolean;
 };
 
-/** The approve button's words for a row — the level it will sign, or null when
- *  the row is not waiting for a signature. */
 export function approveButtonLabel(row: CancelRequestRow): string | null {
   const level = pendingLevel(row.status);
   if (level == null) return null;
   return isFinalLevel(docTypeOfRow(row), level) ? 'Approve & cancel' : approveLabel(docTypeOfRow(row), level);
 }
 
-/** True when signing this row cancels the document on the spot. */
 export const approveIsFinal = (row: CancelRequestRow): boolean => {
   const level = pendingLevel(row.status);
   return level != null && isFinalLevel(docTypeOfRow(row), level);
 };
 
 export function useCancelRequestActions(
-  /** Called after an action changed something — for the sidebar approval badge. */
   onChanged?: () => void,
 ): CancelRequestActions {
   const askPrompt = usePrompt();
@@ -83,16 +56,9 @@ export function useCancelRequestActions(
     if (row.doc_type === 'SO') {
       await cancelSo.mutateAsync({ docNo: row.doc_key, status: 'CANCELLED', expectedStatus: row.doc_status_at_request ?? null, reason: row.reason });
     } else {
-      /* The row's own words are the reason the cancel now requires (owner
-         2026-09-09). Only a request raised before the PO's approval was cut can
-         still reach this branch — nothing raises a new one. */
       await cancelPo.mutateAsync({ id: row.doc_key, reason: row.reason });
     }
     changed();
-    /* The document NUMBER, not a noun for its type: every number here already
-       carries its document (HC-SO- / PO- / DO-), and a table of type nouns in
-       this file would be one more home for the {SO, PO, DO} set that
-       shared/document-cancel.ts already answers. */
     void serviceNotify({ title: `${row.doc_number} cancelled`, body: 'The approval is complete and the cancellation has run.' });
   };
 

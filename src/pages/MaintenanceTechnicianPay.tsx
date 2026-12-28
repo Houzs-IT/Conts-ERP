@@ -10,8 +10,6 @@ import { cx } from '../lib/design-tokens';
 import { INPUT, mytDay } from '../components/ops/OpsUi';
 import type { PayStatus } from '../lib/technicianPay';
 
-/* ---------- the API's shape (functions/api/maintenance/technician-pay.ts) ---------- */
-
 interface PayLine {
   key: string; technicianId: string; type: 'job' | 'check'; day: string; issueId: string; issueIds: string[];
   title: string; unitNumber: string | null; propertyName: string | null; kindName: string | null;
@@ -21,7 +19,6 @@ interface PayLine {
 interface PayTechnician { technicianId: string; name: string; active: boolean; jobs: number; checks: number; pay: number; noPrice: number; noKind: number }
 interface Payload { month: string; ready: boolean; technicians: PayTechnician[]; lines: PayLine[] }
 
-/** This month and the eleven before it, newest first (YYYY-MM). */
 const lastMonths = (n: number) => Array.from({ length: n }, (_, k) => {
   const d = new Date(`${mytDay(0).slice(0, 7)}-01T00:00:00Z`);
   d.setUTCMonth(d.getUTCMonth() - k);
@@ -30,8 +27,6 @@ const lastMonths = (n: number) => Array.from({ length: n }, (_, k) => {
 
 const place = (l: Pick<PayLine, 'unitNumber' | 'propertyName'>) => `${l.unitNumber ?? 'Building'} · ${buildingName(l.propertyName ?? '')}`;
 
-/** What a line is, in a few words: the share of a job done with someone, the contractor jobs a check sent to the office,
- *  or the problems a Check stands for. */
 function lineNote(l: PayLine): string | null {
   if (l.type === 'check') return `${plural(l.problems, 'problem')} handed to the office`;
   const notes = [
@@ -44,10 +39,8 @@ function lineNote(l: PayLine): string | null {
 /** Why a line's pay is not known. */
 const UNKNOWN: Record<Exclude<PayStatus, 'paid'>, string> = { no_price: 'No pay set', no_kind: 'No job picked' };
 
-/** The pay, or why it is not known yet. */
 const payFace = (l: PayLine) => (l.status === 'paid' ? rm(l.pay ?? 0) : <StatusBadge tone="warning">{UNKNOWN[l.status]}</StatusBadge>);
 
-/** A line on a phone: the job and its pay, then the day and unit, then the note when there is one. */
 function LineCard({ l }: { l: PayLine }) {
   const note = lineNote(l);
   return (
@@ -62,11 +55,6 @@ function LineCard({ l }: { l: PayLine }) {
   );
 }
 
-/** Maintenance > Technician pay (stage 6 of the task flow; chew, 9-10 Dec 2026): what each technician earns in a month from
- *  the jobs they finished, at the job list's technician pay on the day they finished, a helper's job split in two, and one
- *  Check item for each unit and day they handed problems to the office. The office's view only: the technicians never see
- *  it, and it is not payroll. A technician opens to their jobs; a job opens in the Maintenance list, where the office picks
- *  what a finished job was when it has no job from the list yet. */
 export function MaintenanceTechnicianPay({ onOpenJob }: { onOpenJob: (id: string) => void }) {
   const [month, setMonth] = useState(() => mytDay(0).slice(0, 7));
   const { data, error, loading, reload } = useApi<Payload>(`/maintenance/technician-pay?month=${month}`);
@@ -130,7 +118,6 @@ export function MaintenanceTechnicianPay({ onOpenJob }: { onOpenJob: (id: string
   );
 }
 
-/** One technician's month: every job and Check, one line each; a line opens its job. */
 function TechnicianMonth({ technician, month, lines, onClose, onOpenJob }: {
   technician: PayTechnician; month: string; lines: PayLine[]; onClose: () => void; onOpenJob: (id: string) => void;
 }) {

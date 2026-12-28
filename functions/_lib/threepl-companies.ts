@@ -1,5 +1,3 @@
-/** 3PL Companies, ported from 2990's SCM. Third-party logistics providers (a master). */
-
 export interface ThreePlRow {
   id: string; code: string; name: string; registration_no: string | null; contact_name: string | null;
   contact_phone: string | null; office_phone: string | null; email: string | null; address: string | null;

@@ -1,20 +1,3 @@
-// ---------------------------------------------------------------------------
-// Announcements — read receipts and acknowledgement analytics. Split out of
-// routes/announcements.ts on 2026-09-09 (that file sat at its 2000-line
-// ceiling); the handlers are moved verbatim, the gates and the arithmetic are
-// unchanged. Mounted on the SAME prefix (/api/announcements) in
-// src/index.ts, after routes/announcements.ts — no path here overlaps a path
-// there (announcements.ts has no bare GET /:id), so mount order is moot.
-//
-//   GET  /:id/acks       — the receipts drawer: who acked, who is pending
-//                          (state per person), the department buckets
-//   GET  /ack-summary    — { id → { total, acked } } for the Manage table
-//   GET  /ack-trend      — the dashboard's "Ack rate · last 30 days"
-//   GET  /team-pending   — a supervisor's direct reports' unacked notices
-//   POST /:id/escalate   — "Notify their supervisors"
-//
-// Contract and rules: docs/modules/announcements.md §2, §3 "Read receipts".
-// ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { requirePermissionOrSalesDirector } from "../middleware/auth";
@@ -52,15 +35,10 @@ app.get("/:id/acks", requirePermissionOrSalesDirector("announcements.write"), as
   if (!ann) {
     return c.json({ success: false, error: "Announcement not found" }, 404);
   }
-  // A Sales Director may only see read-receipts for notices they authored.
   if (sdBlockedFromRow(salesDirectorScope(c), ann, c.get("user")?.id ?? null)) {
     return c.json({ success: false, error: "Announcement not found" }, 404);
   }
 
-  // Only the active users this notice actually targets (userCanSee respects
-  // ALL_USERS / DEPARTMENT_IDS / POSITION_IDS / USER_IDS / MIXED), narrowed to
-  // the notice's TARGETED companies (user_companies grants, fail-open — see
-  // helper). A notice targeting all companies counts the whole roster.
   const roster = audienceOf(ann, await loadRoster(c.env, readTargetCompanyIds(ann)));
   const ackedAtByUser = await loadAckMap(c.env, id);
   const reminders = await loadReminderMap(c.env, id);
@@ -86,8 +64,6 @@ app.get("/:id/acks", requirePermissionOrSalesDirector("announcements.write"), as
   });
   const acked: Array<Person & { ackedAt: string | null }> = [];
   const pending: Array<Person & { state: PendingState; remindedAt: string | null }> = [];
-  // Two-level drill-down (notice → department → person): one bucket per
-  // department in the audience, in roster (name) order of first appearance.
   const byDepartment = new Map<
     string,
     { id: number | null; name: string; total: number; acked: number; pending: number }
@@ -167,10 +143,6 @@ app.get("/ack-summary", requirePermissionOrSalesDirector("announcements.write"),
   return c.json({ success: true, data });
 });
 
-// The ONE per-notice arithmetic behind /ack-summary and /ack-trend: the
-// audience (roster through the gate, narrowed by company grants) and how many
-// of it acknowledged. Kept together so the Manage table and the dashboard
-// chart can never disagree on a rate.
 async function noticeAckTotals(
   env: Env,
   rows: AnnouncementRow[],
@@ -192,15 +164,6 @@ async function noticeAckTotals(
   return out;
 }
 
-// ============================================================
-// GET /ack-trend — the dashboard's "Ack rate · last 30 days" (design handoff
-// 2026-09-04, screen 5; endpoint 2026-09-06): six 5-day buckets ending now,
-// each the summed audience and acknowledgements of the human notices POSTED
-// in it, plus the 30-day summary. Same gate, ownership rule and per-notice
-// arithmetic as /ack-summary, so the card and the Manage table agree. A
-// bucket with no notice has pct null (drawn empty, never as 0%). Buckets
-// carry ISO instants only; the client renders them with the house fmtDate.
-// ============================================================
 const ACK_TREND_DAYS = 30;
 const ACK_TREND_BUCKETS = 6;
 app.get("/ack-trend", requirePermissionOrSalesDirector("announcements.write"), async (c) => {
@@ -330,15 +293,6 @@ app.get("/team-pending", async (c) => {
   });
 });
 
-// ============================================================
-// POST /:id/escalate — "Notify their supervisors" (design handoff 2026-09-04,
-// the drawer's second action). For every person still pending on the notice
-// (optionally one department: body.departmentId) with a manager on the org
-// chart, the manager gets ONE system notice naming their pending reports. It
-// rides the bell (source NOT NULL never pops a modal), and postPersonalNotice's
-// dedupe swallows a repeat while the first is still unread. Manual, on the
-// poster's click — the automatic overdue job is a separate follow-up.
-// ============================================================
 app.post("/:id/escalate", requirePermissionOrSalesDirector("announcements.write"), async (c) => {
   const id = c.req.param("id");
   const ann = await getScopedAnnouncement(c, id);
@@ -354,7 +308,6 @@ app.post("/:id/escalate", requirePermissionOrSalesDirector("announcements.write"
   const body = (await c.req.json().catch(() => ({}))) as { departmentId?: unknown };
   const deptFilter =
     body.departmentId == null ? null : parseInt(String(body.departmentId), 10);
-  // The same implementation the overdue cron runs (services/announcementEscalation.ts).
   const r = await escalatePending(c.env, ann, deptFilter);
   return c.json({ success: true, ...r });
 });

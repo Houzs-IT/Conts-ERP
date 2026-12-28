@@ -15,9 +15,6 @@ import { useToast } from '../components/Toast';
 import { useSession } from '../lib/session';
 import { CloseButton } from '../components/CloseButton';
 
-/** Delivery Zones — ported from 2990's SCM zone-classify, drawn in Conts. The postcode-prefix
- *  -> area-zone map. Prefixes are the FIRST TWO digits of a Malaysian postcode (00–99). */
-
 interface Zone { id: string; zone: string; prefixStart: number; prefixEnd: number; label: string; isActive: boolean }
 interface Rule { zone: string; prefixStart: number; prefixEnd: number }
 interface Payload { data: Zone[]; usingDefault: boolean; defaultMap: Rule[]; knownZones: string[]; generatedAt: string }

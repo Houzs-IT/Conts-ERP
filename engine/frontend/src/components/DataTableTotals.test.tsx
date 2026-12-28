@@ -3,9 +3,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { useState } from "react";
 import { DataTable, type Column } from "./DataTable";
 
-/* Owner 2026-09-25: a totals row pinned under the table, over the rows on
-   screen, or only the ticked rows while any are ticked. */
-
 type Row = { id: string; party: string; amount: number };
 const rows: Row[] = [
   { id: "a", party: "Alpha", amount: 100 },

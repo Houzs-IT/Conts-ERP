@@ -1,19 +1,3 @@
-// ----------------------------------------------------------------------------
-// MerchantChargesReport — the Merchant charges tab (owner 2026-09-12: 我需要知道
-// merchant charge 多少%，就是 charge / received amount，每个月的然后每个 merchant
-// … 每个不同 merchant 都要能看到，我指的是 gross … 每个月全部 merchant 加起来的%).
-// A month is a block: its line across every merchant first, then a line per
-// merchant; a merchant opens to the reports (files) behind it. The fee % is
-// the merchant's fee against the gross; the bank's own payout charge sits
-// beside it and the two together are the total charge %. Export writes the
-// table as CSV.
-//
-// Cash and Online are rows too (owner 2026-09-14, docs/bugs/0900: 这个 merchant
-// charge 其实会包括 cash online，只是 % 是 0 percent): the payments keyed on
-// sales orders that no merchant carried, at 0%, opening to the payments
-// themselves; they count in the month's line and the total.
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import { Button } from '@2990s/design-system';
@@ -43,13 +27,9 @@ const fmtRm = (sen: number): string => {
   return sen < 0 ? `(${text})` : text;
 };
 const fmtPct = (pct: number): string => `${pct.toFixed(1)}%`;
-/* Months read as the ISO word the data carries, 2026-06 — no month-name table,
-   no locale (the date-format gate's rule). */
 
 const COLUMNS = ['Month / merchant', 'Lines', 'Gross', 'Merchant fee', 'Fee %', 'Bank charge', 'Total charge', 'Charge %', 'Net'] as const;
 
-/* The table as CSV: a month line, its merchants, their reports — or, under
-   Cash and Online, the payments. */
 export const merchantChargesCsv = (r: MerchantChargesReport): string => {
   const esc = (v: string | number | null) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const figures = (f: ChargeFigures) => [f.lines, fmtRm(f.grossSen), fmtRm(f.feeSen), fmtPct(f.feePct), fmtRm(f.bankChargeSen), fmtRm(f.chargeSen), fmtPct(f.chargePct), fmtRm(f.netSen)];
@@ -86,9 +66,6 @@ export const MerchantChargesTab = () => {
   const q = useMerchantChargesReport(from, to, acquirer, confirmedOnly);
   const r = q.data;
 
-  /* The merchants the range had, for the filter — remembered off an
-     unfiltered answer so picking one does not empty the list. Acquirers
-     first, then Cash and Online, as the table lists them. */
   const [merchants, setMerchants] = useState<string[]>([]);
   useMemo(() => {
     if (r && acquirer == null) setMerchants([...new Set(r.months.flatMap((m) => m.acquirers.map((a) => a.acquirer)))].sort(channelOrder));
@@ -182,8 +159,6 @@ const FigureLine = ({ label, figures, strong, indent, top }: { label: string; fi
   </tr>
 );
 
-/* One merchant (or channel) under a month: its line, and when opened the
-   reports behind it — or, for Cash and Online, the payments themselves. */
 const MerchantLines = ({ row, isOpen, onToggle, monthLabel }: {
   row: ChargeAcquirer; isOpen: boolean; onToggle: () => void; monthLabel: string;
 }) => {

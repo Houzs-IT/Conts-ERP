@@ -1,11 +1,3 @@
-/* Beta project PO tab as the line manager (owner, 24 Oct 2026). Every current line of the project's live sales orders
-   (after VOs), with what it costs the client, when it is to be ordered and delivered, whether a PO, goods receipt and
-   delivery order exist, and any PO change a VO left waiting for purchasing to confirm.
-
-   Edits to a line (SKU, colour, qty, remark) do not happen here: the screen raises a VO through the sales order's own
-   amendment route, which applies at once (renovation-vo-rule.ts). This file reads, and stores only the planned dates
-   (scm.reno_beta_line_plans, migration 0155) for a line no PO holds yet. */
-
 import { isMissingRelation, type Db } from "./load";
 import { voGoesTo } from "../../scm/lib/renovation-po-split";
 import { effectiveNoPo } from "../../scm/lib/in-house-service";
@@ -18,7 +10,6 @@ async function rows<T>(db: Db, sql: string, ...args: unknown[]): Promise<T[]> {
   return (res.results ?? []) as T[];
 }
 
-/** po: we buy it; client: the client buys it (Client PO); works: our own works, nothing is bought. */
 export type GoesTo = "po" | "client" | "works";
 export type Mark = "yes" | "part" | "no";
 
@@ -28,28 +19,21 @@ export interface LinePo {
   poStatus: string;
   poLineId: string;
   poDate: string | null;
-  /** The PO line's effective delivery date, by the rule every PO reader uses (scm/shared/effective-delivery.ts): the
-      latest of the line's date and its supplier revisions, else the same for the PO header. */
   deliveryDate: string | null;
-  /** A supplier revision on the PO line sets deliveryDate, so changing the line's own date would not move it. */
   supplierRevised: boolean;
   qty: number;
   received: number;
-  /** Photos uploaded on the PO line itself (po-items/...); the SO line's own photos ride ManagedLine.photoKeys. */
   photoKeys: string[];
-  /** The supplier on the PO. */
   supplierName?: string | null;
 }
 
 export interface SupplierChoice { id: string; code: string; name: string; main: boolean; priceSen: number | null }
 
-/** A PO change raised by a VO that purchasing has not confirmed yet: the PO still shows the old line. */
 export interface PendingPoChange {
   id: string;
   amendmentNo: string;
   poId: string;
   poNumber: string;
-  /** The VO that raised it (VO-01, ...), when it is one of this project's. */
   voLabel: string | null;
 }
 
@@ -59,12 +43,10 @@ export interface ManagedLine {
   id: string;
   soDocNo: string;
   soStatus: string;
-  /** False for a draft order: its lines change on the order itself, no VO needed. */
   voLocked: boolean;
   lineNo: number | null;
   itemCode: string;
   description: string;
-  /** The variant summary the order prints (description2). */
   variantText: string | null;
   variants: Record<string, unknown>;
   itemGroup: string | null;
@@ -75,37 +57,24 @@ export interface ManagedLine {
   amountSen: number | null;
   area: string | null;
   remark: string | null;
-  /** The supplier the line is to be bought from: the one picked on the SO tab, else the contract line's (pre-filled
-      from the SKU's binding), else the SKU's main supplier. */
   supplierName: string | null;
   supplierId: string | null;
-  /** The renovation contract line behind this SO line, where the supplier choice is kept (null: not a contract line). */
   contractLineId: string | null;
-  /** The suppliers this SKU can be ordered from (its supplier bindings), main first (owner, 3 Nov 2026: only these).
-      LinesAnswer.suppliers has the rest. */
   supplierChoices: SupplierChoice[];
-  /** Where the goods are received (the SO line's warehouse, which MRP and the PO follow; owner, 17 Nov 2026). */
   warehouseId: string | null;
   warehouseName: string | null;
-  /** Its raw materials: the list saved on the line, else the SKU's composition times the line's qty. */
   materials: LineMaterial[];
-  /** The completed production order that closes its raw materials (null: they can still change). */
   materialsClosedBy: string | null;
   goesTo: GoesTo;
-  /** The catalog group and sub-category codes (null: the product has none), for the role's category access. */
   categoryCode: string | null;
   subCode: string | null;
-  /** The category that picks the line's variant fields, by the SO line's rule (renovation-flow-rules.ts
-      variantCategoryOf: a FURNITURE sofa or bedframe is SOFA or BEDFRAME); null when the product is not in the catalog. */
   variantCategory: string | null;
   categoryLabel: string;
   categorySort: number;
   subLabel: string;
   subSort: number;
   pos: LinePo[];
-  /** Photos uploaded on the sales order line. */
   photoKeys: string[];
-  /** The SKU's catalog photos, primary first. */
   skuPhotos: SkuPhoto[];
   gr: Mark;
   do: Mark;
@@ -114,15 +83,12 @@ export interface ManagedLine {
 
 export interface LinesAnswer {
   finance: boolean;
-  /** False until migration 0155 is applied: planned dates cannot be saved yet. */
   plansReady: boolean;
   sos: Array<{ docNo: string; status: string; voLocked: boolean; renovation: boolean }>;
   suppliers: Array<{ id: string; name: string }>;
-  /** The company's active warehouses, for the line's receiving warehouse. */
   warehouses: Array<{ id: string; code: string; name: string }>;
   lines: ManagedLine[];
   pendingPoChanges: PendingPoChange[];
-  /** True when the caller's role sees only some categories: lines of the others are left out. */
   categoryRestricted: boolean;
 }
 
@@ -135,14 +101,11 @@ export function withoutCost(a: LinesAnswer): LinesAnswer {
   };
 }
 
-/* ---------- pure pieces (tested) ---------- */
-
 export function markOf(total: number, done: number): Mark {
   if (done <= 0 || total <= 0) return "no";
   return done >= total ? "yes" : "part";
 }
 
-/** Goods received across the line's live POs, against what those POs ordered. */
 export function grOf(pos: readonly LinePo[]): Mark {
   const live = pos.filter((p) => p.poStatus !== "CANCELLED");
   return markOf(live.reduce((s, p) => s + p.qty, 0), live.reduce((s, p) => s + p.received, 0));
@@ -160,14 +123,12 @@ function cleanDate(v: unknown): string | null | undefined {
 
 export interface LinePlanPatch { orderOn?: string | null; deliverOn?: string | null; noPo?: boolean }
 
-/** The plan as stored: noPo null = not chosen on the PO tab, so the SKU's default applies (in-house-service.ts). */
 export interface SavedPlan { orderOn: string | null; deliverOn: string | null; noPo: boolean | null }
 
 export function shownPlan(saved: SavedPlan | undefined, itemCode: string | null | undefined): ManagedLine["plan"] {
   return { orderOn: saved?.orderOn ?? null, deliverOn: saved?.deliverOn ?? null, noPo: effectiveNoPo(saved?.noPo, itemCode) };
 }
 
-/** A plan edit from the screen: each field optional, a date YYYY-MM-DD or null to clear. */
 export function cleanLinePlan(b: Record<string, unknown>): { ok: true; patch: LinePlanPatch } | { ok: false; message: string } {
   const patch: LinePlanPatch = {};
   for (const k of ["orderOn", "deliverOn"] as const) {
@@ -214,8 +175,6 @@ function posOf(v: unknown): LinePo[] {
     photoKeys: photoList(p.photo_urls).filter((k) => k.startsWith("po-items/")),
   }));
 }
-
-/* ---------- reads ---------- */
 
 const PROJECT_SO = `so.project_id = ? AND so.company_id = ? AND so.status::text <> 'CANCELLED'`;
 
@@ -369,7 +328,6 @@ export async function loadProjectLines(
   const { results: warehouseRows } = await db.prepare(
     `SELECT w.id::text AS id, w.code, w.name FROM scm.warehouses w WHERE w.company_id = ? AND w.is_active ORDER BY w.is_default DESC, w.name`,
   ).bind(companyId).all<{ id: string; code: string; name: string }>();
-  // A PO change shows only while the caller sees a line of that PO.
   const shownPending = keepVisiblePos(pending, (p) => p.po_id, lines.flatMap((l) => l.pos.map((p) => p.poId)), scope);
   return {
     finance, plansReady: plans.ready, categoryRestricted: scope !== null,
@@ -383,9 +341,6 @@ export async function loadProjectLines(
   };
 }
 
-/* ---------- writes ---------- */
-
-/** The line, when it is on one of this project's live sales orders and in the caller's category scope (a hidden line reads as missing). */
 export async function projectLine(
   db: Db, projectId: number, companyId: number, soItemId: string, scope: CategoryScope | null = null,
 ): Promise<{ id: string; doc_no: string } | null> {
@@ -418,8 +373,6 @@ export async function saveLinePlan(db: Db, soItemId: string, companyId: number, 
   return shownPlan(next, item?.item_code);
 }
 
-/** One date on many lines in one read and one write: a band's date, which a request per line made slow (owner, 4 Nov
-    2026). A line that is not the project's, or that the plan's rule refuses, is left out and named. */
 export async function saveLinePlans(
   db: Db, projectId: number, companyId: number, userId: number, itemIds: readonly string[], patch: LinePlanPatch, scope: CategoryScope | null,
 ): Promise<{ saved: string[]; refused: { itemCode: string; reason: string }[]; docNos: string[] }> {
@@ -459,9 +412,6 @@ export async function saveLinePlans(
   return { saved: rows.map((r) => r.id), refused, docNos: [...docNos] };
 }
 
-/* ---------- supplier per line (owner, 3 Nov 2026) ---------- */
-
-/** The renovation contract line behind an SO line, with what the supplier change needs. */
 export async function contractLineOf(db: Db, soItemId: string): Promise<{ lineId: string; docNo: string; itemCode: string; version: number } | null> {
   const r = await db.prepare(
     `SELECT l.id::text AS line_id, s.so_doc_no AS doc_no, i.item_code, k.version
@@ -474,8 +424,6 @@ export async function contractLineOf(db: Db, soItemId: string): Promise<{ lineId
   return r ? { lineId: r.line_id, docNo: r.doc_no, itemCode: r.item_code ?? "", version: Number(r.version) } : null;
 }
 
-/** Bind a supplier to a SKU from the line that needs it (owner, 4 Nov 2026: pick from the suppliers we have). No price
-    yet; the SKU's first supplier becomes its main one. Null when the supplier is not this company's. */
 export async function bindSupplier(db: Db, itemCode: string, companyId: number, supplierId: string): Promise<{ name: string; priceSen: number } | null> {
   const r = await db.prepare(
     `INSERT INTO scm.supplier_material_bindings (supplier_id, material_kind, item_code, material_name, supplier_sku, is_main_supplier, company_id)
@@ -498,7 +446,6 @@ export async function supplierBinding(db: Db, itemCode: string, companyId: numbe
   return r ? { name: r.name, priceSen: Number(r.price_sen) } : null;
 }
 
-/** The line's item code and the live PO that holds it, if one does: a raised PO keeps its supplier, as in MRP. */
 export async function lineSupplierState(db: Db, soItemId: string): Promise<{ itemCode: string; poNumber: string | null }> {
   const r = await db.prepare(
     `SELECT i.item_code, (SELECT po.po_number FROM scm.purchase_order_items pi JOIN scm.purchase_orders po ON po.id = pi.purchase_order_id
@@ -508,7 +455,6 @@ export async function lineSupplierState(db: Db, soItemId: string): Promise<{ ite
   return { itemCode: r?.item_code ?? "", poNumber: r?.po_number ?? null };
 }
 
-/** Lines whose production orders are all finished, with one order's number to name. */
 async function materialsClosedBy(db: Db, ids: readonly string[]): Promise<Map<string, string>> {
   if (ids.length === 0) return new Map();
   const r = await rows<{ so_item_id: string; po_number: string }>(db,
@@ -519,7 +465,6 @@ async function materialsClosedBy(db: Db, ids: readonly string[]): Promise<Map<st
   return new Map(r.map((x) => [x.so_item_id, x.po_number]));
 }
 
-/** Each line's raw materials: its saved list, else the SKU's composition times its qty. */
 async function readLineMaterials(db: Db, lines: ReadonlyArray<{ id: string; itemCode: string; qty: number }>, companyId: number, saved: ReadonlySet<string>): Promise<Map<string, LineMaterial[]>> {
   const out = new Map<string, LineMaterial[]>();
   if (lines.length === 0) return out;
@@ -546,7 +491,6 @@ async function readLineMaterials(db: Db, lines: ReadonlyArray<{ id: string; item
   return out;
 }
 
-/** The codes among `codes` that are not active Raw material SKUs. */
 export async function notRawMaterials(db: Db, codes: readonly string[], companyId: number): Promise<string[]> {
   const r = await rows<{ code: string }>(db,
     `SELECT code FROM scm.mfg_products WHERE company_id = ? AND category::text = 'RAW' AND status::text = 'ACTIVE'
@@ -556,7 +500,6 @@ export async function notRawMaterials(db: Db, codes: readonly string[], companyI
   return codes.filter((c) => !ok.has(c));
 }
 
-/** Keeps the pick on the line's plan, leaving its dates as they are. */
 export async function saveLineSupplier(db: Db, soItemId: string, companyId: number, userId: number, supplierId: string): Promise<void> {
   await db.prepare(
     `INSERT INTO scm.reno_beta_line_plans (so_item_id, company_id, supplier_id, updated_by, updated_at)

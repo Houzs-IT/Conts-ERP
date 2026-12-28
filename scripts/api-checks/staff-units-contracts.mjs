@@ -1,6 +1,3 @@
-// Staff comment sheet UNIT (17 Oct 2026): unit purpose, beds, car park bays, unit delete, contract codes (the same for every purpose),
-// extend-requires-file, the agreement generator and its template, Agent to let. Run against a fresh local database
-// (scripts/dev-pglite.mjs) and a local server: API_BASE=http://localhost:8891 node scripts/api-checks/staff-units-contracts.mjs
 import { call, check, done } from './harness.mjs';
 const BASE = process.env.API_BASE ?? 'http://localhost:8788';
 const tag = Date.now().toString().slice(-6);
@@ -10,7 +7,6 @@ const building = props.buildings[0];
 const owners = (await call('GET', '/api/owners')).json.data;
 const owner = owners[0];
 
-// --- a new unit, with purpose, beds and bays ---
 let r = await call('POST', '/api/units', { buildingId: building.id, ownerId: owner.id, unitCode: `T-${tag}`, purpose: 'rental' });
 check('create unit', r.status === 201, r.text);
 const id = r.json.id;
@@ -25,7 +21,6 @@ check('beds read back as "1 King · 2 Single"', u.bedsLabel === '1 King · 2 Sin
 check('bays read back with count and lots', u.parkingLabel === '3 bays: LEVEL P2-LOT-L2-105, L2-106, B1-7', u.parkingLabel);
 check('purpose defaults to rental', u.purpose === 'rental', u.purpose);
 
-// --- contract codes are the same for every purpose: showroom and warehouse is only a label (migration 0181) ---
 const draft = { revenueModel: 'management', contractCode: 'PS', ownerPct: 75, managementPct: 25, agentPct: 0, startsOn: '2026-01-01', endsOn: '2026-12-31', mode: 'update' };
 r = await call('PUT', `/api/units/${id}/contract`, draft);
 check('a rental unit takes PS', r.status === 200, r.text);
@@ -46,7 +41,6 @@ check('LT reads back with its tenant and rent', r.json.current.contractCode === 
 r = await call('PUT', `/api/units/${id}/contract`, { revenueModel: 'wh_long_term', contractCode: 'WH LT', monthlyRent: 250000, tenantName: 'Inhouse Reno', startsOn: '2027-01-01', endsOn: '2027-12-31', mode: 'update' });
 check('WH LT is refused', r.status === 422, r.text);
 
-// --- a warehouse is kept off the channels ---
 r = await call('PUT', '/api/rates', { unitId: id, baseRate: 20000 });
 check('no nightly price on a warehouse (409 NOT_RENTAL)', r.status === 409 && r.json.error.code === 'NOT_RENTAL', r.text);
 r = await call('POST', `/api/units/${id}/channex-setup`, {});
@@ -60,7 +54,6 @@ check('the warehouse is not on the reservations calendar', r.status === 200 && !
 r = await call('GET', '/api/pricing/rules');
 check('the warehouse is not on the pricing screen', r.status === 200 && !JSON.stringify(r.json).includes(id), r.status);
 
-// --- extend requires the new agreement file ---
 r = await call('POST', `/api/units/${id}/contract-extend`, { startsOn: '2028-01-01', endsOn: '2028-12-31' });
 check('extend without a file is refused (documentId)', r.status === 422 && r.json.error.fields?.documentId, r.text);
 const fd = new FormData();
@@ -79,7 +72,6 @@ check('new period in force, old one ends the day before and is kept', r.json.cur
 r = await call('POST', `/api/units/${id}/contract-extend`, { documentId: doc.id, startsOn: '2029-01-01' });
 check('the same file cannot be reused for another period', r.status === 422, r.text);
 
-// --- agreement generator ---
 r = await call('GET', '/api/settings/agreement-template');
 check('template v1 seeded with its placeholders', r.status === 200 && r.json.current?.version >= 1 && r.json.placeholders.some(p => p.key === 'owner_ic'), r.text.slice(0, 200));
 r = await call('GET', `/api/units/${id}/agreement?check=1`);
@@ -100,10 +92,8 @@ check('with the short template nothing is missing', r.json.ready === true, JSON.
 r = await call('GET', `/api/units/${id}/agreement`);
 check('agreement generated as a print page with the unit, code and rent filled', r.status === 200 && r.text.includes(`T-${tag}`) && r.text.includes('LT') &&r.text.includes('RM 2,500.00 a month'), r.text.slice(0, 300));
 r = await call('GET', `/api/units/${id}/agreement`, undefined, 'operations_staff');
-// 401 where the local demo data has no operations-staff login (seed.sql in CI has one): refused either way.
 check('operations staff cannot generate', r.status === 403 || r.status === 401, r.status);
 
-// --- Agent to let ---
 r = await call('POST', '/api/lettings', { unitId: id, status: 'rented', tenantName: 'Tan' });
 check('rented without dates and rent is refused', r.status === 422 && r.json.error.fields?.endsOn && r.json.error.fields?.monthlyRent, r.text);
 const soon = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10);
@@ -115,7 +105,6 @@ check('ending in 60 days is flagged to remind (90-day window)', r.json.data[0]?.
 r = await call('PATCH', `/api/lettings/${lid}`, { status: 'closed' });
 check('close the letting', r.status === 200, r.text);
 
-// --- delete: refused with history, allowed for a bare unit ---
 r = await call('DELETE', `/api/units/${id}`);
 check('delete refused: unit has a contract and a letting (409)', r.status === 409 && /contract/.test(r.json.error.message) && /Blocked/.test(r.json.error.message), r.text);
 r = await call('POST', '/api/units', { buildingId: building.id, ownerId: owner.id, unitCode: `D-${tag}` });

@@ -7,13 +7,7 @@ import { isIsoDate } from '../../../../_lib/validate';
 import { mayChangeAdjustments as mayChange } from '../../../../_lib/ownerScope';
 import { o2Date } from '../../../../_lib/lockGuards';
 
-/** Money for or against an owner outside bookings and expenses (owner_adjustments, migration 0052): workbook
- *  credits, debts carried over, and manual credits and charges. Amounts are signed sen: positive adds to the
- *  owner's payout, negative deducts. 'open' ones go on the next statement generated; 'held' ones wait until
- *  someone releases them; 'settled' ones were paid outside Property OS. */
 
-
-/** GET /api/owners/:id/adjustments — every adjustment of this owner, newest first, with the statement that carries it. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -43,11 +37,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   });
 };
 
-/** POST /api/owners/:id/adjustments { kind: 'credit'|'charge', amount (sen, > 0), description, occurredOn, unitId?, reference? }
- *  A manual credit (adds to the payout) or charge (deducts), e.g. the condo's maintenance fee added from the unit or
- *  owner page ("Add a bill paid on behalf", Maintenance fee (condo)), which comes off after the operator's share. Created open at once (201), or staged for approval (202)
- *  when Settings > Approvals is on. Once open it is so the next statement generated for a
- *  month ending on or after occurredOn carries it. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -68,8 +57,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (reference && reference.length > 200) fields.reference = 'Keep the reference under 200 characters.';
   if (Object.keys(fields).length) return fail('VALIDATION', 'Check the highlighted fields.', 422, fields);
 
-  // A date in a month whose O2 is locked for the unit (owner statement close) moves to the next open month; `notice`
-  // says so. With approvals on, a credit or charge waits for a second person (functions/_lib/approvals.ts).
   const dated = await o2Date(env, ownerId, unitId, occurredOn);
   const signed = kind === 'credit' ? amount : -amount;
   const owner = await one<{ display_name: string }>(env, 'SELECT display_name FROM owners WHERE id = ?', ownerId);

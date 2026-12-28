@@ -1,7 +1,3 @@
-// New email footer (owner 2026-11-09): the controls wrapped into two-line slabs of
-// uneven height. Pins the layout contract: one-line labels, Attach + Needs
-// acknowledgement on the left, Cancel / Save draft / Send on the right, and no
-// "Sent from" line repeating the From field.
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";

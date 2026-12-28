@@ -1,11 +1,3 @@
-/* Convert on the phone (docs/bugs/0933): the New SO screen opened from a
- * cancelled order's money panel carries that order's customer and lines and
- * one "Convert from cancelled SO" row per pick, the pick already made and the
- * amount already there. Same harness as MobileNewSO.frozenLines.test.tsx —
- * the screen is MOUNTED under a real QueryClient with authedFetch faked: the
- * cancelled order's detail and the customer's cancelled-with-money list
- * answer, every other request stays pending.
- */
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -63,7 +55,6 @@ describe("phone New SO opened by Convert", () => {
     );
     await waitFor(() => expect(screen.getByDisplayValue("Ada")).toBeTruthy());
     expect(container.textContent).toContain("MT-QUEEN");
-    /* The converted row: its method chosen, its source picked, its amount what was picked. */
     const source = screen.getByLabelText("Cancelled order") as HTMLSelectElement;
     expect(source.value).toBe(OLD);
     const methods = Array.from(container.querySelectorAll("select")).filter((s) => Array.from(s.options).some((o) => o.value === CONVERT_LABEL));

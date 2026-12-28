@@ -1,12 +1,3 @@
-/* The Delivery Order grid's labels, its AutoCount default layout, and the words it prints.
- *
- * WHY A MIRROR, WHY LITERALS: see so-line-export-columns.canonical.test.ts, the
- * same reasons for the delivery order copy.
- *
- * AND NO MONEY. The owner, 2026-09-15: a Delivery Order file goes to drivers,
- * 3PLs and customers, so it carries no price or amount. The line shape has no
- * money field and the default layout holds no money column.
- */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';

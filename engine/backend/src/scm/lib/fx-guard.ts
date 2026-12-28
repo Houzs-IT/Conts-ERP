@@ -27,11 +27,6 @@ import { normalizeCurrency } from './fx';
 
 const MYR = 'MYR';
 
-/**
- * A finite, strictly-positive numeric rate. undefined / null / '' / 0 / negative
- * / NaN / Infinity are all NOT a real rate — every one of them is what safeRate
- * would fold to 1.
- */
 export function isPositiveFiniteRate(raw: unknown): boolean {
   if (raw === undefined || raw === null || raw === '') return false;
   const n = Number(raw);
@@ -55,8 +50,8 @@ export function isPositiveFiniteRate(raw: unknown): boolean {
  */
 export function isUnratedForeignPost(args: {
   currency: unknown;
-  operatorRate: unknown; // the raw exchange_rate the operator sent on the doc, if any
-  masterRate: unknown; // the raw currencies.rate_to_myr for that currency
+  operatorRate: unknown;
+  masterRate: unknown;
 }): boolean {
   if (normalizeCurrency(args.currency) === MYR) return false;
   if (isPositiveFiniteRate(args.operatorRate)) return false;
@@ -70,17 +65,6 @@ export type ForeignRateBlock = {
   message: string;
 };
 
-/**
- * The 422 body an offending POST receives — actionable, never a 500.
- *
- * The message names BOTH remedies because there are genuinely two, and which one
- * applies depends on where the operator is in the cycle. Houzs pays its China
- * suppliers BEFORE the goods and the invoice arrive, so most of the time the real
- * rate is already knowable from a bank transfer — recording that payment voucher is
- * the better answer than typing a rate, because the voucher's rate then flows onto
- * the invoice and re-costs the GRN on its own (lib/pv-rate-adoption.ts). Telling the
- * operator only to "set the rate" points them at the harder, guessier of the two.
- */
 export function foreignRateBlockBody(currency: unknown, docLabel: string): ForeignRateBlock {
   const cur = normalizeCurrency(currency);
   return {
@@ -114,12 +98,6 @@ export async function readMasterRateRaw(
   }
 }
 
-/**
- * DB-aware POST-boundary check. Resolves the raw master rate and applies the
- * predicate. Returns { ok: true } to let the POST proceed, or { ok: false, body }
- * (a 422 payload) to refuse it. `operatorRate` is the raw body.exchangeRate the
- * caller received (pass undefined for flows that have no operator-rate input).
- */
 export async function assertForeignRatePostable(
   sb: { from: (t: string) => any },
   args: { currency: unknown; operatorRate: unknown; docLabel: string },
@@ -167,26 +145,19 @@ export async function assertForeignRatePostable(
  * overwhelming majority of documents in this system.
  */
 export function isUnratedForeignCurrencyFlip(args: {
-  /** The currency stored on the row BEFORE this patch. */
   fromCurrency: unknown;
-  /** The currency the patch sets, or undefined when the patch does not touch it. */
   toCurrency: unknown;
   operatorRate: unknown;
   masterRate: unknown;
 }): boolean {
-  if (args.toCurrency === undefined || args.toCurrency === null) return false; // not a flip
+  if (args.toCurrency === undefined || args.toCurrency === null) return false;
   const to = normalizeCurrency(args.toCurrency);
   if (to === MYR) return false;
-  if (normalizeCurrency(args.fromCurrency) === to) return false; // same currency, not a flip
+  if (normalizeCurrency(args.fromCurrency) === to) return false;
   if (isPositiveFiniteRate(args.operatorRate)) return false;
   return !isPositiveFiniteRate(args.masterRate);
 }
 
-/**
- * DB-aware PATCH-boundary check. Mirrors assertForeignRatePostable and returns the
- * same 422 body, so the two boundaries speak with one voice. `toCurrency` must be
- * undefined when the patch does not carry a currency.
- */
 export async function assertForeignRatePatchable(
   sb: { from: (t: string) => any },
   args: { fromCurrency: unknown; toCurrency: unknown; operatorRate: unknown; docLabel: string },

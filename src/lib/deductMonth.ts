@@ -26,5 +26,4 @@ export function chargeMonth(billMonth: string, recordedMonth: string, closedMont
   return firstOpenMonth(recordedMonth > billMonth ? recordedMonth : billMonth, closedMonths);
 }
 
-/** The month (YYYY-MM) of a moment in Malaysia (UTC+8): the month a bill is recorded in. */
 export const mytMonth = (at: number = Date.now()): string => new Date(at + 8 * 3600e3).toISOString().slice(0, 7);

@@ -25,11 +25,6 @@
 
 import { CATEGORY_SOURCES, isPlaceholderBrandText } from '../shared/so-branding-label';
 
-/** Brand-list entries that say what KIND of goods a bill carries, not whose
- *  brand (BEDFRAME, SERVICE, OTHERS ...). They stay valid `branding` values;
- *  they never count as a brand here. Built from the one list of categories
- *  the system can produce (CATEGORY_SOURCES), not a second copy of it — plus
- *  the plural 2990's brand list spells. */
 export const NOT_A_BRAND: ReadonlySet<string> = new Set<string>([
   ...CATEGORY_SOURCES.productEnum,
   ...CATEGORY_SOURCES.normBuckets,
@@ -38,15 +33,11 @@ export const NOT_A_BRAND: ReadonlySet<string> = new Set<string>([
 
 const key = (s: string): string => s.trim().toUpperCase();
 
-/** Whether a branding value names a brand: not blank, not a placeholder the
- *  floor types for "no brand" (NONE, N/A ...), not a kind of goods. */
 export function namesABrand(value: string | null): boolean {
   if (value == null || isPlaceholderBrandText(value)) return false;
   return !NOT_A_BRAND.has(key(value));
 }
 
-/** The `vp.brands` setting -- the brands the portal pays a margin ladder on --
- *  as a list: comma-separated, spaces and repeats ignored. */
 export function parseVpBrands(value: string | null): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -59,8 +50,6 @@ export function parseVpBrands(value: string | null): string[] {
   return out;
 }
 
-/** The brands a bill can belong to: this company's active brand list, in its
- *  own order and spelling, keeping only the ones the portal pays on. */
 export function vpBrandOptions(brands: readonly string[], portalBrands: readonly string[]): string[] {
   const paid = new Set(portalBrands.map(key));
   const seen = new Set<string>();
@@ -75,8 +64,6 @@ export function vpBrandOptions(brands: readonly string[], portalBrands: readonly
   return out;
 }
 
-/** The option a value names, ignoring case and spaces, in the list's own
- *  spelling -- or null when it names none of them. */
 export function matchVpBrand(value: string | null, options: readonly string[]): string | null {
   if (value == null) return null;
   const k = key(value);
@@ -84,16 +71,8 @@ export function matchVpBrand(value: string | null, options: readonly string[]): 
   return options.find((o) => key(o) === k) ?? null;
 }
 
-/** What the order form is told after a save: ask, with these choices. */
 export type VpBrandAsk = { suggested: string | null; options: string[] };
 
-/**
- * Whether to ask which brand a bill is for -- only when neither its `branding`
- * nor ANY of its lines' names a brand, and nobody has answered yet. A line
- * with a brand of its own (a Dunlopillo pillow beside a bed frame) settles it:
- * no question. `boothBrand` is the brand of the booth the fair picker linked
- * (projects.brand), offered as the suggestion when it is one of the choices.
- */
 export function vpBrandAsk(input: {
   branding: string | null;
   lineBrandings: readonly (string | null)[];

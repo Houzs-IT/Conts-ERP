@@ -19,7 +19,6 @@ import { ownerShareOf as pnlShare, type UnitMonthInput } from './unitPnl';
 type Lock = { by: string; at: string };
 type Contract = 'PS' | 'LT' | 'MANAGE' | 'RTR';
 
-/** "2 listings" beside a unit that stands for two listings; empty for a unit of one. */
 export const listingsNote = (u: { listings?: readonly string[] }): string => ((u.listings?.length ?? 0) > 1 ? `${u.listings!.length} listings` : '');
 
 /** What the owner is paid before O2 for one unit's listings together, from each listing's owner share (O1) and its
@@ -33,21 +32,14 @@ export function foldedOwnerBase(contract: Contract, parts: readonly { o1: number
   return Math.max(sum(p => p.o1), sum(p => p.ltGrr));
 }
 
-/* ------------------------------------------------------------------ Monthly ------------------------------------ */
-
-/** What the fold reads on a Monthly row (functions/api/portfolio/owner-report.ts). */
 export interface ListingRow extends OverallInput {
   unitId: string; ownerId?: string; code: string; group: string; rentIn?: number;
   steps?: Stage[]; locks?: Partial<Record<Stage, Lock>>; toConfirm?: number; hints?: Partial<Record<Stage, string>>;
   lateItems?: { label: string; amount: number }[]; items?: ReportItems | null;
-  /** The units (listings) a folded row stands for, its main listing first; absent on a row of one. */
   unitIds?: string[];
-  /** The folded listings' codes, in the same order as unitIds. */
   listings?: string[];
 }
 
-/** The month's rows with each second listing folded into its main listing's row. `parentOf`: a second listing's main
- *  listing. A second listing whose main listing is not on the report stays as it is. */
 export function foldListings<T extends ListingRow>(rows: readonly T[], parentOf: ReadonlyMap<string, string>): T[] {
   const byId = new Map(rows.map(r => [r.unitId, r]));
   const extra = new Map<string, T[]>();
@@ -65,7 +57,6 @@ export function foldListings<T extends ListingRow>(rows: readonly T[], parentOf:
 function fold<T extends ListingRow>(lead: T, others: T[]): T {
   const all = [lead, ...others];
   const add = (pick: (r: T) => number | undefined) => all.reduce((n, r) => n + (pick(r) ?? 0), 0);
-  // The steps any listing is on; a step reads locked when every listing on it is locked, as the latest lock.
   const steps = STAGES.filter(s => all.some(r => r.steps?.includes(s)));
   const locks: Partial<Record<Stage, Lock>> = {};
   for (const s of steps) {
@@ -78,11 +69,9 @@ function fold<T extends ListingRow>(lead: T, others: T[]): T {
     const said = all.filter(r => r.hints?.[s]).map(r => ({ code: r.code, text: r.hints![s]! }));
     if (said.length) hints[s] = said.length === 1 ? said[0].text : said.map(x => `${x.code}: ${x.text}`).join(' ');
   }
-  // Each line in the drawer says which listing it is from.
   const items = all.some(r => r.items)
     ? Object.fromEntries(ITEM_KEYS.map(k => [k, all.flatMap(r => (r.items?.[k] ?? []).map(x => ({ ...x, note: x.note ? `${r.code} · ${x.note}` : r.code })))])) as ReportItems
     : lead.items;
-  // O1 as the statement works it: each listing's share rounded on its own, added up.
   const parts = all.map(r => ({ o1: overallFigures(r).o1, ltGrr: r.ltGrr }));
   return {
     ...lead,
@@ -99,11 +88,6 @@ function fold<T extends ListingRow>(lead: T, others: T[]): T {
   };
 }
 
-/* ------------------------------------------------------------ Yearly and Unit P&L ------------------------------------ */
-
-/** Rows by unit and month with each second listing's row merged into its main listing's row of the same month (the main
- *  listing's first). A month with only the second listing's row is the main listing's. A month whose rows are on
- *  different kinds of contract (`same`) is left as it is. */
 function foldMonths<T extends { unitId: string; month: string; contract: Contract }>(
   rows: readonly T[], parentOf: ReadonlyMap<string, string>, same: (a: T, b: T) => boolean, merge: (rows: T[]) => T,
 ): T[] {
@@ -122,7 +106,6 @@ function foldMonths<T extends { unitId: string; month: string; contract: Contrac
 
 const sumOf = <T>(rows: readonly T[]) => (pick: (r: T) => number | undefined) => rows.reduce((n, r) => n + (pick(r) ?? 0), 0);
 
-/** The Yearly view's rows (functions/api/finance/yearly-report.ts) with each second listing in its main listing. */
 export function foldYearlyRows(rows: readonly YearlyRow[], parentOf: ReadonlyMap<string, string>): YearlyRow[] {
   return foldMonths(rows, parentOf, (a, b) => a.contract === b.contract && a.group === b.group, all => {
     const [lead] = all, add = sumOf(all);
@@ -137,7 +120,6 @@ export function foldYearlyRows(rows: readonly YearlyRow[], parentOf: ReadonlyMap
   });
 }
 
-/** Unit P&L's rows (functions/api/finance/unit-pnl.ts) with each second listing in its main listing. */
 export function foldPnlRows(rows: readonly UnitMonthInput[], parentOf: ReadonlyMap<string, string>): UnitMonthInput[] {
   return foldMonths(rows, parentOf, (a, b) => a.contract === b.contract, all => {
     const [lead] = all, add = sumOf(all);

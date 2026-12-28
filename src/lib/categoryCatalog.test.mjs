@@ -1,10 +1,7 @@
-// node --test src/lib/categoryCatalog.test.mjs. The product category catalog behind Category access
-// (functions/_lib/categoryCatalog.ts): the catalog built from the engine's rows, and the request-body checks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 
-// The functions code imports its siblings without an extension (the bundler adds it); let Node try `.ts`.
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));

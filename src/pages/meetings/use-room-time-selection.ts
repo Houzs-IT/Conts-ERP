@@ -29,7 +29,6 @@ export function useRoomTimeSelection(rooms: LinkRoom[], linkMax: number, availab
     setRoomId(rid);
     if (closedOf(rid)) return;
     const [a0, b0] = windowOf(rid);
-    // Keep the chosen time when it fits this room; otherwise start at its first free hour, so a tap is a usable choice.
     if (from !== null && to !== null && from >= a0 && to <= b0 && to - from <= maxOf(rid) && !busyOf(rid).some(([a, b]) => from < b && a < to)) return;
     const slotStart = findFirstFreeStart(availability, rid, Math.min(60, maxOf(rid)));
     if (slotStart !== null) { setFrom(slotStart); setTo(slotStart + Math.min(60, maxOf(rid))); }
@@ -60,7 +59,6 @@ export function useRoomTimeSelection(rooms: LinkRoom[], linkMax: number, availab
     const [a0, b0] = windowOf(dragState.rid);
     const maxLength = maxOf(dragState.rid);
     const pointerMinute = minAt(dragState.el, event.clientX);
-    // A finger tap jitters a few pixels; without this the default hour collapses to 15 minutes.
     if (pointerMinute === dragState.start) return;
     let a = Math.max(a0, Math.min(dragState.start, pointerMinute));
     let b = Math.min(b0, Math.max(dragState.start + 15, pointerMinute));

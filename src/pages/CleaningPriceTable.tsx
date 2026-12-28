@@ -12,7 +12,6 @@ import { INPUT } from '../components/ops/OpsUi';
 import { Segmented } from '../components/Metric';
 import { LabeledField } from './MaintenanceCatalog';
 
-/* GET/POST /api/housekeeping/clean-prices (functions/api/housekeeping/clean-prices.ts). Amounts in sen; null = not set. */
 interface Figures { owner: number | null; guest: number | null; cost: number | null }
 interface Row { key: string; label: string; basic: Figures; deep: Figures }
 interface OwnUnit { unitId: string; unitNumber: string; propertyName: string; beds: number; basic: Figures; deep: Figures }
@@ -30,13 +29,9 @@ const CELL = 'py-2 px-2 [border-top:1px_solid_var(--color-line-soft)]';
 const GROUP = '[border-left:1px_solid_var(--color-line)]';
 const figure = (v: number | null) => (v == null ? <span className="text-muted-ink">—</span> : amount(v));
 
-/** Cleaning > Prices, when cleaning is priced by number of beds (chew, 10 Nov 2026): one table, a row per number of
- *  beds, Basic clean and Deep clean side by side, each with what the owner is charged, what a guest is charged and the
- *  cleaner's pay; then the units with their own prices. Management changes it from a date. */
 export function CleaningPriceTable({ onSaved }: { onSaved: () => void }) {
   const q = useApi<Payload>('/housekeeping/clean-prices');
   const [editing, setEditing] = useState(false);
-  // Prices already set for a later date can be looked at before they apply (chew: prices may change later).
   const [showNext, setShowNext] = useState(false);
   const d = q.data;
   if (q.loading && !d) return <Skeleton height={260} />;
@@ -75,14 +70,12 @@ export function CleaningPriceTable({ onSaved }: { onSaved: () => void }) {
   );
 }
 
-/** The table: Basic clean and Deep clean as column groups, each split into owner, guest and cleaner pay. */
 function PriceGrid({ fields, first, rows, cell }: {
   fields: Field[]; first: string; rows: { key: string; label: ReactNode; basic: Figures; deep: Figures }[];
   cell?: (key: string, side: Side, field: Field) => ReactNode;
 }) {
   return (
     <div className="overflow-x-auto">
-      {/* Fixed columns, so the table and the units below it line up column for column. */}
       <table className="w-full min-w-[640px] table-fixed border-collapse text-copy tabular-nums">
         <colgroup><col className="w-[24%]" />{SIDES.map(([side]) => fields.map(f => <col key={`${side}:${f}`} />))}</colgroup>
         <thead>

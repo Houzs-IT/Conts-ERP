@@ -1,5 +1,3 @@
-// Run: NODE_OPTIONS=--experimental-strip-types npm test
-// The Units screen and GET /api/units/detail?first=1 pick the same first unit with this rule (lib/unitOrder.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { firstUnitId } from './unitOrder.ts';

@@ -1,24 +1,3 @@
-// ----------------------------------------------------------------------------
-// do-not-ready-lines — "Item Not Ready" warning before a Delivery Order is cut
-// from Sales Order lines (BUG-59, Azza 2026-10-06).
-//
-// The short-stock pre-flight asks "does the warehouse hold this SKU?". It never
-// asked "has stock been set aside for THIS order's line?" — the READY / PENDING
-// the operator reads on the SO's Stock column. So a line could be PENDING
-// because an older order holds the units, the warehouse total still covered it,
-// and the DO went out with no dialog at all, drawing goods promised elsewhere.
-//
-// A WARNING, NOT A BLOCK. Azza's answers: popup, operator may go back or
-// continue (1A); drop-ship and same-day-PO orders warn the same way (3A, 4A).
-// That keeps the owner's standing 不要拦 —— 人自己知道 posture.
-//
-// The verdict is the STORED one (`effectiveLineStockStatus` with no live MRP
-// state), the same value the SO detail paints before its coverage call heals
-// it. The live MRP run is ~100 round trips and does not belong on a create.
-// A read failure answers "nothing flagged": a missed warning is the old
-// behaviour, a refused delivery on a database blip is not.
-// ----------------------------------------------------------------------------
-
 import { isServiceLine } from '../shared';
 import { SO_PROCESSING_DATE_COLUMN } from '../shared/so-processing-date';
 import { effectiveLineStockStatus, type EffectiveStockStatus } from './so-line-effective-stock';
@@ -65,19 +44,15 @@ export type SoLineReadinessRow = {
   warehouse_id: string | null;
 };
 
-/** PURE. The lines among `rows` that are not READY, with a plain reason. */
 export function notReadyLines(
   rows: SoLineReadinessRow[],
   processedDocs: ReadonlySet<string>,
   nonSelling: ReadonlyMap<string, NonSellingWarehouse>,
-  /** A Conts line is filed under RENOVATION; its SKU's catalog group (WORKS, FURNITURE, ...) says what it is. */
   catalogGroupOf: (itemCode: string | null) => string | null = () => null,
 ): NotReadyLine[] {
   const out: NotReadyLine[] = [];
   for (const r of rows) {
     if (isServiceLine({ itemGroup: r.item_group, itemCode: r.item_code })) continue;
-    /* Conts: works, built-in and service are done on site and a DO for them may go out before any goods (owner,
-       5 Nov 2026), so they are never "not ready". */
     if (SITE_GROUPS.has(String(catalogGroupOf(r.item_code) ?? r.item_group ?? '').toUpperCase())) continue;
     const wh = nonSelling.get(String(r.warehouse_id ?? '')) ?? null;
     const processed = processedDocs.has(r.doc_no);
@@ -106,7 +81,6 @@ export function notReadyLines(
   return out;
 }
 
-/** Read the picked SO lines and return the ones that are not READY. */
 export async function findNotReadySoLines(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- PostgREST client, untyped across scm
   sb: any,
@@ -135,7 +109,6 @@ export async function findNotReadySoLines(
     const processed = new Set(
       heads.filter((h) => !!h[SO_PROCESSING_DATE_COLUMN]).map((h) => String(h.doc_no)),
     );
-    /* The customer's own goods never enter stock, so nothing is set aside for them. */
     const codes = [...new Set(rows.map((r) => String(r.item_code ?? '').trim()).filter(Boolean))];
     const customerOwned = await customerGoodsCodes(sb, codes, companyId);
     const groupByCode = (await loadCategoryGroupByCode(sb, codes, companyId)) ?? new Map<string, string>();
@@ -152,7 +125,6 @@ export async function findNotReadySoLines(
   }
 }
 
-/** The confirmable 409. The client replays with `confirmNotReady: true`. */
 export function itemsNotReadyResponse(lines: NotReadyLine[]) {
   return {
     error: 'items_not_ready',

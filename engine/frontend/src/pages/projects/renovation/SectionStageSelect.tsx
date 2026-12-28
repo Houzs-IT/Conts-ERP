@@ -1,7 +1,5 @@
 import { RENO_STAGES, STAGE_LABEL, isStageKey, type StageKey } from "../../../vendor/shared/renovation-stages";
 
-/** The stage a checklist template section belongs to. Only a section with a stage
-    is copied into a new renovation project (services/renovation/create.ts). */
 export function SectionStageSelect({
   value,
   onChange,

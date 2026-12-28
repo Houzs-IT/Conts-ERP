@@ -42,8 +42,8 @@ export async function assrVisibleUserIds(c: {
   env: Env;
 }): Promise<number[] | undefined> {
   const user = c.get("user") as AuthUser | undefined;
-  if (assrUnrestricted(user)) return undefined; // unrestricted
-  if (user?.id == null) return []; // fail closed, never open
+  if (assrUnrestricted(user)) return undefined;
+  if (user?.id == null) return [];
   return subtreeUserIds(c.env, Number(user.id));
 }
 
@@ -119,15 +119,11 @@ export function assrVisibilityPredicateSql(
   ids: number[] | undefined,
   prefix: string,
 ): string | null {
-  if (ids === undefined) return null; // unrestricted — emit nothing
+  if (ids === undefined) return null;
   const clean = ids.map(Number).filter((n) => Number.isInteger(n) && n > 0);
-  if (clean.length === 0) return "1=0"; // fail closed
+  if (clean.length === 0) return "1=0";
   const idList = clean.join(",");
   const doc = `LOWER(COALESCE(${prefix}doc_no, ''))`;
-  // `status <> 'DRAFT' AND status <> 'CANCELLED'` is the SAME definition of
-  // "the ERP order for this doc_no" that `fetchScmSoContext` (services/assr.ts)
-  // uses when a case is created. Two different definitions of the ERP order
-  // inside one module is the drift this repo keeps paying for, so they match.
   const myErpDocs =
     `SELECT LOWER(eo.doc_no) FROM scm."mfg_sales_orders" eo` +
     ` JOIN scm.staff es ON es.id = eo.salesperson_id` +
@@ -170,47 +166,6 @@ export function assrVisibilityPredicateSql(
   );
 }
 
-/**
- * WHICH cases land in a caller's "My Cases" — as ONE SQL boolean expression.
- *
- * ── THE RULE (owner ruling 2026-08-21)
- *
- * 「如果是他开的 就算不是他as agent它也可以看啊 … 那就是他submit就代表他认领这个
- * case了啊」 — a case a person RAISED is theirs, whether or not the order names
- * them as the sales agent. The reasoning is the load-bearing half: AutoCount's
- * agent data is unreliable, which is exactly why AutoCount-sourced orders were
- * opened to every Houzs staff member to raise a case on (see
- * `assrVisibilityPredicateSql` above and docs/SERVICE-CASE-VISIBILITY-DECISION.md).
- * Once anyone may raise the case, SUBMITTING IS CLAIMING.
- *
- * ── THE TWO ARMS, AND WHY BOTH
- *
- *   `created_by IN (subtree ids)`  the ruling. Self + downline BY ID (the
- *                                  pyramid rule stands — a manager sees their
- *                                  reps' cases), so nothing depends on spelling.
- *   `LOWER(sales_agent) LIKE …`    the LEGACY reach, kept.
- *
- * The name arm is UNIONED, never replaced, and that is a measurement, not a
- * preference. Census run 32463589829 against production, 2026-08-21:
- * 862 non-archived cases, 856 with a `created_by`, but **1,113 user→case pairs
- * across 28 users are reachable ONLY by the free-text name** — overwhelmingly a
- * case OFFICE staff raised on a rep's behalf (`created_by` = the office user,
- * `sales_agent` = the rep). Dropping the name arm would have taken those cases
- * out of the reps' lists. The creator arm ADDS 2,359 pairs across 20 users.
- *
- * The name match remains as brittle as it ever was — a rename or a stray space
- * still breaks it. That is the point of the creator arm: every case raised in
- * the ERP from here on is keyed by id and cannot be lost that way. The name arm
- * only has to keep reaching what is already there.
- *
- * ── SHAPE
- *
- * Ids are INLINED after being re-validated as positive integers, the same
- * justification `assrVisibilityPredicateSql` states (they come from OUR users
- * master via `subtreeUserIds`). Names are BOUND — they are user-controlled text.
- * `null` means "no arm can match anything": the caller must return an empty
- * list, never an unfiltered query.
- */
 export function myCasesPredicateSql(
   ids: number[],
   agentNames: string[],
@@ -227,7 +182,7 @@ export function myCasesPredicateSql(
     arms.push(`LOWER(COALESCE(${prefix}sales_agent, '')) LIKE ?`);
     binds.push(`%${n}%`);
   }
-  if (arms.length === 0) return null; // fail closed — never an unfiltered list
+  if (arms.length === 0) return null;
   return { sql: arms.join(" OR "), binds };
 }
 
@@ -250,8 +205,6 @@ export async function listMyCases(
     .bind(userId)
     .first<{ name: string | null }>();
   const ownName = (userRow?.name || "").trim();
-  // ONE subtree expansion, both halves off it — ids for the creator arm, display
-  // names for the legacy agent-text arm.
   const ids = await subtreeUserIds(env, Number(userId));
   const names = await agentNamesForUserIds(env, ids);
   const pred = myCasesPredicateSql(ids, names);
@@ -347,11 +300,10 @@ export async function assrCaseRowInScope(
       .first<{ ok: number }>();
     return !!hit;
   } catch {
-    return false; // scm schema unreachable — fail closed, never open
+    return false;
   }
 }
 
-/** Is this caller visibility-RESTRICTED (i.e. must not see supplier identity)? */
 export async function assrCallerIsScoped(
   c: Parameters<typeof assrVisibleUserIds>[0],
 ): Promise<boolean> {

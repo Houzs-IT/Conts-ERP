@@ -1,7 +1,6 @@
 import { type Env, run, nowIso } from './db';
 import { maskSecrets } from './auditMask';
 
-/** Only what changed between two snapshots of a record, as the before / after an audit row keeps. */
 export function changedFields(was: Record<string, unknown>, now: Record<string, unknown>) {
   const before: Record<string, unknown> = {}, after: Record<string, unknown> = {};
   for (const k of new Set([...Object.keys(was), ...Object.keys(now)])) {

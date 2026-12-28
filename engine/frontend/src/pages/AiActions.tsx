@@ -29,14 +29,12 @@ interface Waiting {
 const PATH = "/api/ai-actions";
 const when = (iso: string) => new Date(iso).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur", dateStyle: "medium", timeStyle: "short" });
 
-/** The person's waiting changes and the Approve / Reject click (one at a time; the server claims each once too). */
 function useApprovals() {
   const toast = useToast();
   const q = useQuery<{ items: Waiting[] }>(PATH, () => api.get(PATH));
   const [busy, setBusy] = useState<string | null>(null);
 
   async function decide(id: string, decision: "approve" | "reject") {
-    // One click at a time per item; the server also claims each change once, so a double click cannot run it twice.
     if (busy) return;
     setBusy(id);
     try {
@@ -122,7 +120,6 @@ export function AiActions() {
   );
 }
 
-/** Section 3 of Settings > AI Connector: the same list, always shown, in the page's card. */
 export function AiApprovalsSection() {
   const { q, busy, decide, items } = useApprovals();
   const waiting = items.filter((w) => !w.expired).length;

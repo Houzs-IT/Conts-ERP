@@ -1,26 +1,3 @@
-// /consignment-returns — Consignment Return (CRN): consignment goods come back.
-// A faithful clone of the Delivery Return API
-// (apps/api/src/routes/delivery-returns.ts).
-//
-// UNIFIED inventory model (Wei Siang 2026-06-06): a Consignment Return now books
-// a plain IN to the destination warehouse exactly like a Delivery Return — goods
-// physically re-enter inventory at the return line's snapshot cost, recorded as a
-// plain IN tagged CS_DR in the same stock ledger. Cancelling writes a balancing
-// OUT. (Superseded the earlier value-neutral transfer-from-hidden-warehouse model.)
-//
-// Tables: consignment_delivery_returns / _items (migration 0153). The DR's
-// delivery_order_id / do_item_id become consignment_do_id /
-// consignment_do_item_id (→ consignment_delivery_orders / _items).
-//
-// DROPPED vs the DR clone:
-//   • the "no DO, no return" hard requirement — RELAXED: a consignment return may
-//     reference a Consignment Note OR be free-entry (the loaner can come back
-//     without a linked note).
-//   • /from-do, /from-dos pickers + the over-return remaining guard (DO-pipeline).
-//   • reopenSoFromReturn (SO-specific) + COGS / margin recognition.
-//
-// Mounted at '/consignment-returns' in apps/api/src/index.ts. Numbering CRN-YYMM-NNN.
-
 import { Hono } from 'hono';
 import { normalizePhone } from '../shared/phone';
 import { buildVariantSummary } from '../shared';
@@ -94,8 +71,6 @@ const CRN_FINANCE_KEYS = [
    the same line #625 (SO) and #632 (DR) drew. The per-LINE keys ARE shared —
    see the SO_ITEM_FINANCE_KEYS import. */
 
-/** Strip header + line cost/margin in place for a non-finance caller. Accepts a
- *  single header or an array (the list passes rows). */
 function gateCrnFinance(
   c: Parameters<typeof canViewScmFinance>[0],
   deliveryReturn: unknown,
@@ -119,15 +94,6 @@ const nextNum = async (sb: any, c: any): Promise<string> => {
   return mintMonthlyDocNo(sb, 'consignment_delivery_returns', 'return_number', `${p}CRN-${yymm}`);
 };
 
-/* Re-derive the return header's per-category totals + grand total from its line
-   items. Plain per-category rollup, copied from the DR.
-
-   Fails CLOSED and never throws (2026-07-17) — same contract as the SO's
-   recomputeTotals (mfg-sales-orders.ts), which carries the full rationale: a
-   read it cannot vouch for must not become a written total, and it aborts by
-   LOGGING because this roll-up only runs AFTER its triggering line write has
-   committed (a throw becomes a 500 the client retries into a duplicate line).
-   See BUG-HISTORY 2026-07-17 (fix/zeroing-twins). */
 async function recomputeTotals(sb: any, returnId: string) {
   const { data: items, error: itemsErr } = await sb.from('consignment_delivery_return_items')
     .select('item_group, line_total_sen, line_cost_sen')
@@ -173,31 +139,16 @@ async function recomputeTotals(sb: any, returnId: string) {
     refund_sen: total,
     updated_at: new Date().toISOString(),
   }).eq('id', returnId);
-  /* The write's own result was discarded until 2026-07-17: a rejected UPDATE left
-     the header STALE with nothing logged and every caller reporting success. */
   if (updErr) {
     /* eslint-disable-next-line no-console */
     console.error('[crn-recompute] header update failed — totals left STALE:', returnId, updErr.message);
   }
 }
 
-/* ── resolveReturnLineWarehouses ──────────────────────────────────────────────
-   Per-line DESTINATION warehouse for the loaner coming back. A returned line
-   re-enters the warehouse its Consignment Note line shipped FROM:
-     1. linked CN line → consignment_so_item_id → consignment_sales_order_items.warehouse_id
-     2. linked CN header's warehouse_id
-     3. the return header's warehouse_id (free-entry lines — allowed here, since
-        "no DO, no return" is RELAXED for consignment)
-     4. the return's OWN company's default warehouse
-   Returns map of item id → warehouse_id (null when even the fallbacks are
-   absent — the caller skips that line). */
 async function resolveReturnLineWarehouses(
   sb: any,
   items: Array<{ id: string; consignment_do_item_id?: string | null }>,
   headerWarehouseId: string | null,
-  /* The return's company (2026-08-03) — step 4 is per company. It used to be a
-     company-blind draw decided by alphabetical `code` order across every
-     company's is_default rows. */
   companyId: number | undefined,
 ): Promise<Map<string, string | null>> {
   const out = new Map<string, string | null>();
@@ -205,7 +156,6 @@ async function resolveReturnLineWarehouses(
     .map((it) => it.consignment_do_item_id ?? null)
     .filter((x): x is string => !!x))];
 
-  // CN line id → { consignment_so_item_id, CN header warehouse }
   const cnLineMeta = new Map<string, { soItemId: string | null; cnWarehouseId: string | null }>();
   const soItemIds = new Set<string>();
   if (cnItemIds.length > 0) {
@@ -245,7 +195,6 @@ async function resolveReturnLineWarehouses(
   return out;
 }
 
-/* warehouse_id → display CODE for the per-line Warehouse column on detail GET. */
 async function warehouseCodeMap(
   sb: any,
   ids: Array<string | null | undefined>,
@@ -260,22 +209,6 @@ async function warehouseCodeMap(
   return out;
 }
 
-/* ── resyncReturnInventory — self-healing IN ledger for a Consignment Return ───
-   ONE function for the whole lifecycle (receive / add-line / edit-qty /
-   delete-line / cancel), mirroring resyncNoteInventory but IN-primary (a return
-   books stock back IN). It reconciles the return's CURRENT lines (the TARGET net
-   IN per warehouse/product/variant/batch bucket) against what inventory_movements
-   already record for this return, and writes only the DELTA:
-     • first-ever IN for a bucket   → CS_DR  (carries the "stock back IN" label +
-       the CS_DR partial-unique-index idempotency backstop)
-     • any later increase           → STOCK_TRANSFER IN (no unique index → no
-       collision with the CS_DR row)
-     • any decrease / give-back     → STOCK_TRANSFER OUT
-     • cancel → status CANCELLED → TARGET is empty → every bucket's net is driven
-       back to 0 via STOCK_TRANSFER OUT.
-   A return posts immediately on create — there is no SHIPPED_STATES gate; it is
-   "active" (books IN) whenever status !== 'CANCELLED'. Idempotent: a re-run finds
-   delta 0 everywhere and writes nothing. Best-effort. */
 async function resyncReturnInventory(sb: any, returnId: string, performedBy: string | null): Promise<string[]> {
   const { data: header } = await sb.from('consignment_delivery_returns')
     .select('return_number, status, warehouse_id, company_id').eq('id', returnId).maybeSingle();
@@ -284,7 +217,6 @@ async function resyncReturnInventory(sb: any, returnId: string, performedBy: str
   const returnNo = (header as { return_number: string }).return_number ?? returnId;
   const cancelled = status === 'CANCELLED';
 
-  // 1. TARGET net IN per bucket = sum of current lines (empty if cancelled).
   type Bucket = { warehouse_id: string; item_code: string; variant_key: string; product_name: string | null; qty: number; unit_cost_sen: number; batch_no: string | null };
   const targetByBucket = new Map<string, Bucket>();
   if (!cancelled) {
@@ -321,8 +253,6 @@ async function resyncReturnInventory(sb: any, returnId: string, performedBy: str
     }
   }
 
-  // 2. CURRENT net IN per bucket from ALL this return's movements (CS_DR IN +
-  //    any prior STOCK_TRANSFER resync/cancel deltas).
   const { data: movs } = await sb.from('inventory_movements')
     .select('movement_type, warehouse_id, item_code, variant_key, batch_no, qty, total_cost_sen, product_name')
     .eq('source_doc_id', returnId)
@@ -338,10 +268,9 @@ async function resyncReturnInventory(sb: any, returnId: string, performedBy: str
     if (!a.product_name) a.product_name = m.product_name;
   }
 
-  // 3. delta = target − current_net_in. >0 → book more IN; <0 → give stock back OUT.
   type MovOut = Parameters<typeof writeMovements>[1][number];
   const writes: MovOut[] = [];
-  const csDrEmitted = new Set<string>(); // product::variant given a CS_DR this run (avoid 2nd-warehouse collision)
+  const csDrEmitted = new Set<string>();
   for (const k of new Set<string>([...targetByBucket.keys(), ...aggByBucket.keys()])) {
     const t = targetByBucket.get(k);
     const a = aggByBucket.get(k) ?? { in_qty: 0, out_qty: 0, in_total_cost: 0, product_name: null };
@@ -351,8 +280,6 @@ async function resyncReturnInventory(sb: any, returnId: string, performedBy: str
     const batch_no = batchSeg || null;
     const pname = t?.product_name ?? a.product_name ?? null;
     if (delta > 0) {
-      // First IN for this product+variant → CS_DR (label + strict index guard);
-      // any later increase (or a 2nd warehouse for the same SKU) → STOCK_TRANSFER.
       const neverMoved = a.in_qty === 0 && a.out_qty === 0;
       const useCsDr = neverMoved && !csDrEmitted.has(`${pc}::${vk}`);
       if (useCsDr) csDrEmitted.add(`${pc}::${vk}`);
@@ -379,12 +306,7 @@ async function resyncReturnInventory(sb: any, returnId: string, performedBy: str
   }
 
   if (writes.length === 0) return [];
-  // Multi-company: resync movements inherit the return's company.
   const res = await writeMovements(sb, writes, (header as { company_id?: number | null }).company_id ?? null);
-  /* Oversell retro-cost (0154) — a consignment return books goods back onto the
-     shelf (IN), so a prior "ship anyway" DO that went out at RM0 in this
-     warehouse can now be costed from the re-opened lots. Wired 2026-07-29;
-     before that only a GRN reconciled (COE §2). Best-effort. */
   if (res.ok) await reconcileUncostedAfterIn(sb, writes, performedBy);
   try {
     const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
@@ -441,57 +363,41 @@ function buildItemRow(
   };
 }
 
-// ── List ────────────────────────────────────────────────────────────────
 consignmentReturns.get('/', async (c) => {
   const sb = c.get('supabase');
   const status = c.req.query('status');
 
-  /* Opt-in server-side pagination + search + sort (mirrors useSuppliersPaged).
-     The PRESENCE of `page` switches paging on; when absent/empty the query is
-     BYTE-IDENTICAL to the historical behavior (return_date desc, limit 500,
-     status + company scope, `{ deliveryReturns }` shape) — so every existing
-     full-list caller is UNAFFECTED. */
   const pageRaw = c.req.query('page');
   const paginate = pageRaw !== undefined && pageRaw !== '';
 
   if (!paginate) {
-    /* --- LEGACY PATH (unchanged) --- */
     let q = sb.from('consignment_delivery_returns').select(HEADER).order('return_date', { ascending: false }).limit(500);
     if (status) q = q.eq('status', status);
-    q = scopeToCompany(q, c); // multi-company: isolate to the active company
+    q = scopeToCompany(q, c);
     const { data, error } = await q;
     if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
     gateCrnFinance(c, data ?? [], null);
     return c.json({ deliveryReturns: data ?? [] });
   }
 
-  /* --- PAGINATED PATH (opt-in via `page`) --- */
   const page = Math.max(0, Math.trunc(Number(pageRaw)) || 0);
   const psRaw = Number(c.req.query('pageSize'));
   const pageSize = Number.isFinite(psRaw) && psRaw > 0 ? Math.min(200, Math.max(1, Math.trunc(psRaw))) : 50;
 
-  /* Deterministic order + unique tiebreaker (id, in HEADER). Sort columns are
-     all already in the HEADER select (schema-drift safe). */
   const SORT_COLS = new Set(['return_date', 'return_number', 'debtor_name', 'status', 'local_total_sen']);
   const [rawCol, rawDir] = (c.req.query('sort') ?? 'return_date:desc').split(':');
   const sortCol = SORT_COLS.has(rawCol) ? rawCol : 'return_date';
   const sortAsc = rawDir === 'asc';
   let q = sb.from('consignment_delivery_returns').select(HEADER, { count: 'exact' }).order(sortCol, { ascending: sortAsc });
-  if (sortCol !== 'id') q = q.order('id', { ascending: true }); // unique tiebreaker
+  if (sortCol !== 'id') q = q.order('id', { ascending: true });
   if (status) q = q.eq('status', status);
-  /* Free-text search over the SAME columns already in HEADER + that the FE list
-     searches: return_number + debtor_name. */
   const qText = c.req.query('q');
   if (qText) { const s = escapeForOr(qText); if (s) q = q.or(`return_number.ilike.%${s}%,debtor_name.ilike.%${s}%`); }
-  q = scopeToCompany(q, c); // multi-company: isolate to the active company
+  q = scopeToCompany(q, c);
   q = q.range(page * pageSize, page * pageSize + pageSize - 1);
   const { data, error, count } = await q;
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
-  /* Full-set money KPIs — sum local_total_sen (Returned Value) / total_cost_sen
-     (Cost) / total_margin_sen (Margin) over the SAME status + search filters as
-     the page query, WITHOUT .range(). Mirrors the pre-pagination client KPI.
-     paginateAll pages past the 1000-row cap. All three columns are in HEADER. */
   const moneyRes = await paginateAll<{ local_total_sen: number | null; total_cost_sen: number | null; total_margin_sen: number | null }>((mfrom, mto) => {
     let mq = sb.from('consignment_delivery_returns').select('local_total_sen, total_cost_sen, total_margin_sen');
     if (status) mq = mq.eq('status', status);
@@ -518,23 +424,6 @@ consignmentReturns.get('/', async (c) => {
   return c.json({ deliveryReturns: data ?? [], total: count ?? (data?.length ?? 0), page, pageSize, aggregates });
 });
 
-// ── Returnable Consignment Note lines (From-Note multi-picker) ────────────
-// Every consignment_delivery_order_item, with remaining = delivered (qty) −
-// already-returned (sum of qty_returned across non-cancelled Consignment Returns
-// linked to that note line via consignment_do_item_id). Only remaining > 0 lines
-// are pickable. Mirrors the DO→DR /returnable-do-lines endpoint. MUST be
-// registered before /:id so 'returnable-note-lines' isn't read as an id.
-//
-// FINANCE-GATED (was not — see below). Each descriptor carries the source note
-// line's unitCostSen, so this picker shipped every delivered line's unit cost
-// to any caller who could reach it. It was left open deliberately, because
-// ConsignmentReturnFromNote / ConsignmentReturnNew fed the value straight back
-// into the create payload and buildItemRow trusted it — a strip alone would have
-// booked every converted return at cost 0. That echo is now dead: buildItemRow
-// re-reads the cost from the source consignment_delivery_order_items row and
-// ignores the client, so the strip is safe. camelCase is why no existing list
-// matched this — SO_ITEM_FINANCE_KEYS is snake_case PostgREST vocabulary, and
-// lib/finance-keys warns that a camelCasing surface must strip in its own.
 consignmentReturns.get('/returnable-note-lines', async (c) => {
   const sb = c.get('supabase');
   // Company scope (owner 2026-08-10 audit): sibling GET / was scoped, this
@@ -569,9 +458,6 @@ consignmentReturns.get('/returnable-note-lines', async (c) => {
   if (itemList.length === 0) return c.json({ lines: [] });
   const itemIds = itemList.map((it) => it.id as string);
 
-  // Already-returned per note line — only count non-cancelled returns.
-  // Paged + company-scoped + error bound (2026-08-21, audit A6): un-paged, the
-  // picker re-offered fully-returned lines once live returns passed 1000.
   const { data: relRows, error: relErr } = await paginateAll<{ id: string }>((from, to) => scopeToCompany(sb
     .from('consignment_delivery_returns')
     .select('id, status')
@@ -622,7 +508,6 @@ consignmentReturns.get('/returnable-note-lines', async (c) => {
   return c.json({ lines });
 });
 
-// ── Detail ──────────────────────────────────────────────────────────────
 consignmentReturns.get('/:id', async (c) => {
   const sb = c.get('supabase');
   const resolved = await resolveDocId(CONSIGNMENT_RETURN_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
@@ -643,21 +528,17 @@ consignmentReturns.get('/:id', async (c) => {
     return { ...it, warehouse_id: wid, warehouse_code: wid ? (codeMap.get(wid) ?? null) : null };
   });
   gateCrnFinance(c, h.data, items);
-  // Stamp each line's supplier fabric code so the on-screen line reads
-  // "BF-01 (PC151-01)" — same READ enrichment as the SO/PO/DO/SI details
-  // (owner 2026-07-24). ONE batched query; fail-soft.
   await enrichLinesWithFabricSupplierCode(sb, c, items);
   return c.json({ deliveryReturn: h.data, items });
 });
 
-/* Insert the return header from a client body. Shared by POST /. */
 async function insertHeader(sb: any, userId: string, body: Record<string, unknown>, c: any) {
   const phoneRaw = (body.phone as string | undefined) ?? null;
   const emPhoneRaw = (body.emergencyContactPhone as string | undefined) ?? null;
   return insertWithDocNoRetry<{ id: string; return_number: string }>(
     () => nextNum(sb, c),
     (returnNumber) => sb.from('consignment_delivery_returns').insert({
-    company_id: activeCompanyId(c), // multi-company: stamp the active company
+    company_id: activeCompanyId(c),
     return_number: returnNumber,
     do_doc_no: (body.doDocNo as string) ?? (body.cnDocNo as string) ?? null,
     consignment_do_id: (body.consignmentDoId as string) ?? (body.deliveryOrderId as string) ?? null,
@@ -690,9 +571,6 @@ async function insertHeader(sb: any, userId: string, body: Record<string, unknow
     emergency_contact_relationship: (body.emergencyContactRelationship as string) ?? null,
     warehouse_id: (body.warehouseId as string) ?? null,
     currency: (body.currency as string) ?? 'MYR',
-    /* A return = the loaner is RECEIVED back the moment it's created. Start at
-       RECEIVED and transfer it back to the shipping warehouse right after the
-       items insert. */
     status: 'RECEIVED',
     received_at: new Date().toISOString(),
     notes: (body.notes as string) ?? null,
@@ -701,11 +579,6 @@ async function insertHeader(sb: any, userId: string, body: Record<string, unknow
   );
 }
 
-// ── Create ──────────────────────────────────────────────────────────────
-// Accepts the full header + line items. A return is RECEIVED on creation → the
-// loaner is transferred back to the shipping warehouse immediately (idempotent).
-// "no DO, no return" is RELAXED — lines may reference a Consignment Note line
-// (consignmentDoItemId) OR be free-entry.
 /* OVER-RETURN GUARD — owner decision 2026-08-13, asked directly: "加上限,和兄弟
    单据一致".
 
@@ -730,9 +603,6 @@ async function insertHeader(sb: any, userId: string, body: Record<string, unknow
    `remaining` collapse to `delivered`, so a line already fully returned looks
    untouched and books stock IN a second time. Refusing a retryable operation is
    the cheaper error. */
-/* The refusal used when the guard could not be COMPUTED, as opposed to when it
-   was computed and failed. `lines: []` because there are no offending lines to
-   name — the check itself did not run. */
 const OVER_REMAINING_UNPROVEN = {
   error: 'over_remaining_uncheckable',
   message: 'Could not verify the remaining returnable quantity — the check could not read prior returns. Nothing was changed; please retry.',
@@ -741,10 +611,6 @@ const OVER_REMAINING_UNPROVEN = {
 
 async function checkCrOverRemaining(
   sb: any,
-  /* The Hono context, for scopeToCompany — added 2026-08-21 (audit A6): the
-     live-returns read below used to be company-blind, so the OTHER tenant's
-     returns consumed the 1000-row response budget and pushed this company's
-     rows past the truncation point. */
   c: any,
   items: Array<Record<string, unknown>>,
   excludeReturnItemId?: string,
@@ -752,7 +618,7 @@ async function checkCrOverRemaining(
   const wanted = new Map<string, number>();
   for (const it of items) {
     const noteItemId = ((it.noteItemId ?? it.consignmentDoItemId) as string | undefined) ?? null;
-    if (!noteItemId) continue; // free-entry line, nothing to bound it against
+    if (!noteItemId) continue;
     wanted.set(noteItemId, (wanted.get(noteItemId) ?? 0) + Number(it.qtyReturned ?? it.qty ?? 0));
   }
   if (wanted.size === 0) return null;
@@ -767,8 +633,6 @@ async function checkCrOverRemaining(
     ((srcRows ?? []) as Array<{ id: string; qty: number }>).map((r) => [r.id, Number(r.qty ?? 0)]),
   );
 
-  /* Already-returned, counting NON-CANCELLED returns only — the same filter the
-     picker uses, so the two never disagree. */
   /* FAIL CLOSED on these two, and the header above is wrong about them. An empty
      result here is not "nothing has been returned yet" — it makes `liveIds` and
      `returnedById` empty, so `remaining` collapses to `delivered` and a line that
@@ -806,7 +670,6 @@ async function checkCrOverRemaining(
   }>)) {
     if (!r.consignment_do_item_id) continue;
     if (!liveIds.has(r.consignment_delivery_return_id)) continue;
-    // An EDIT must not count its own current quantity against itself.
     if (excludeReturnItemId && r.id === excludeReturnItemId) continue;
     returnedById.set(
       r.consignment_do_item_id,
@@ -842,18 +705,11 @@ consignmentReturns.post('/', async (c) => {
 
   const sb = c.get('supabase'); const user = c.get('user');
 
-  /* itemCode catalog guard. */
   {
     const codeCheck = await validateItemCodes(sb, items.map((it) => it.itemCode as string | null | undefined), activeCompanyId(c));
     if (!codeCheck.ok) return c.json(unknownItemCodeResponse(codeCheck.unknown), 409);
   }
 
-  /* THE GROUP IS THE SKU'S, AND IT IS DECIDED ONCE — docs/bugs/0524.
-     `item_group` is not a label, it is the input to the stock bucket
-     (shared/variant-key.ts): the IN that brings the loaned goods back is keyed from the group
-     STORED on the line, so a client that sends a blank or wrong one picks the
-     bucket. Rewritten here, above every reader, so the value written and the
-     value later keyed from cannot differ. #2660 closed the inbound half. */
   items = await resolveItemGroups(sb, items, activeCompanyId(c) ?? null);
 
   /* CROSS-COMPANY SOURCE (2026-08-21, audit A3) — the note-line ids are
@@ -866,10 +722,6 @@ consignmentReturns.post('/', async (c) => {
     if (!xl.ok) return c.json(xl.body, xl.status);
   }
 
-  /* The "no DO, no Return" hard requirement is still DROPPED vs DR — a
-     consignment return may be free-entry. The over-return guard is NOT: it now
-     bounds every NOTE-LINKED line (owner 2026-08-13). Free-entry lines carry no
-     source to bound them against and pass through, exactly as before. */
   {
     const over = await checkCrOverRemaining(sb, c, items);
     if (over) return c.json(over, 409);
@@ -892,14 +744,11 @@ consignmentReturns.post('/', async (c) => {
   if (iErr) { await sb.from('consignment_delivery_returns').delete().eq('id', h.id); return c.json({ error: 'items_insert_failed', reason: iErr.message }, 500); }
   await recomputeTotals(sb, h.id);
 
-  /* The loaner comes back → book a plain IN to the destination warehouse.
-     Self-healing resync (idempotent + best-effort). */
   const movementErrors = await resyncReturnInventory(sb, h.id, user.id);
 
   return c.json({ id: h.id, returnNumber: h.return_number, movementErrors: movementErrors.length ? movementErrors : undefined }, 201);
 });
 
-// ── Header PATCH (editable fields) ─────────────────────────────────────────
 consignmentReturns.patch('/:id', async (c) => {
   const sb = c.get('supabase'); const id = c.req.param('id');
   const co = requireActiveCompanyId(c);
@@ -934,8 +783,6 @@ consignmentReturns.patch('/:id', async (c) => {
       updates[to] = body[from];
     }
   }
-  /* A cleared date input posts "" and this loop wrote it through to a date
-     column, which Postgres rejects and 500s the save. */
   coerceEmptyDates(updates);
   if (Object.keys(updates).length === 1) return c.json({ ok: true, changed: 0 });
 
@@ -945,7 +792,6 @@ consignmentReturns.patch('/:id', async (c) => {
   return c.json({ ok: true, id });
 });
 
-// ── Item CRUD ─────────────────────────────────────────────────────────────
 /* A REFUNDED / CREDIT_NOTED / CANCELLED return is terminal — lock line edits to
    ACTIVE returns (mirrors pcReturnLineLock on the purchase side). Editing a
    terminal return re-runs recomputeTotals + resyncReturnInventory, which would
@@ -984,26 +830,21 @@ consignmentReturns.post('/:id/items', async (c) => {
   if (!it.itemCode) return c.json({ error: 'item_code_required' }, 400);
   { const lock = await returnLineLock(sb, id); if (lock) return c.json(lock, 409); }
 
-  /* "no DO, no Return" stays dropped; the over-return bound does not. */
   {
     const over = await checkCrOverRemaining(sb, c, [it]);
     if (over) return c.json(over, 409);
   }
 
-  /* itemCode catalog guard. */
   {
     const codeCheck = await validateItemCodes(sb, [it.itemCode as string], activeCompanyId(c));
     if (!codeCheck.ok) return c.json(unknownItemCodeResponse(codeCheck.unknown), 409);
   }
 
-  /* SKU wins, decided once — docs/bugs/0524. Same rule as the create path: the
-     stored group is what the stock movement is keyed from. */
   it = (await resolveItemGroups(sb, [it], activeCompanyId(c) ?? null))[0]!;
 
   const { data: header } = await scopeToCompanyId(sb.from('consignment_delivery_returns').select('id').eq('id', id), co.companyId).maybeSingle();
   if (!header) return c.json(NOT_THIS_COMPANY, 404);
 
-  /* Same cross-company line guard as the create path (2026-08-21, audit A3). */
   {
     const xl = await assertSourceLinesInCompany(sb, c, 'consignment_delivery_order_items',
       [(it.doItemId ?? it.consignmentDoItemId ?? it.noteItemId) as string | undefined]);
@@ -1019,11 +860,6 @@ consignmentReturns.post('/:id/items', async (c) => {
      non-finance caller must not read it off the create response either. */
   gateCrnFinance(c, null, data);
   await recomputeTotals(sb, id);
-  /* Adding a return line books its IN too (self-healing resync). Best-effort. */
-  /* REPORTED, not discarded. The CREATE path returns this exact string[] as
-  movementErrors; these mutations threw it away, so a resync that failed to
-  book or drain stock returned a clean 200. writeMovements never throws, so
-  the catch caught nothing either. */
   let resyncErrs: string[] = [];
   try { resyncErrs = await resyncReturnInventory(sb, id, user?.id ?? null); }
   catch (e) { resyncErrs = [String((e as Error)?.message ?? 'resync threw')]; }
@@ -1038,7 +874,6 @@ consignmentReturns.patch('/:id/items/:itemId', async (c) => {
   try { it = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
   { const lock = await returnLineLock(sb, id); if (lock) return c.json(lock, 409); }
 
-  /* itemCode catalog guard (only when caller is changing it). */
   if (it.itemCode !== undefined) {
     const codeCheck = await validateItemCodes(sb, [it.itemCode as string], activeCompanyId(c));
     if (!codeCheck.ok) return c.json(unknownItemCodeResponse(codeCheck.unknown), 409);
@@ -1049,14 +884,6 @@ consignmentReturns.patch('/:id/items/:itemId', async (c) => {
     .eq('id', itemId), co.companyId).maybeSingle();
   if (!prev) return c.json(NOT_THIS_COMPANY, 404);
 
-  /* SKU wins on the EDIT half too — docs/bugs/0524. An edit that names a group,
-     or re-points the code, decides which bucket this line's stock resync moves;
-     the group stored is the SKU's. Every reader below takes
-     `it.itemGroup ?? prev.item_group`, so one assignment settles the stored
-     column, description2 and the resync's key together.
-     ONLY when the request touches identity. An edit that changes neither is
-     left exactly as it was: repairing rows this request did not touch is a
-     different, write-shaped job that needs the probe's count first (#2671). */
   if (it.itemGroup !== undefined || it.itemCode !== undefined) {
     const [resolved] = await resolveItemGroups(sb, [{
       itemCode: (it.itemCode ?? prev.item_code) as string | null,
@@ -1132,11 +959,6 @@ consignmentReturns.patch('/:id/items/:itemId', async (c) => {
   const { error } = await scopeToCompanyId(sb.from('consignment_delivery_return_items').update(updates).eq('id', itemId), co.companyId);
   if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
   await recomputeTotals(sb, id);
-  /* Adjust inventory by the qty/variant delta (self-healing resync). Best-effort. */
-  /* REPORTED, not discarded. The CREATE path returns this exact string[] as
-  movementErrors; these mutations threw it away, so a resync that failed to
-  book or drain stock returned a clean 200. writeMovements never throws, so
-  the catch caught nothing either. */
   let resyncErrs: string[] = [];
   try { resyncErrs = await resyncReturnInventory(sb, id, c.get('user')?.id ?? null); }
   catch (e) { resyncErrs = [String((e as Error)?.message ?? 'resync threw')]; }
@@ -1152,21 +974,12 @@ consignmentReturns.delete('/:id/items/:itemId', async (c) => {
   if (error) return c.json({ error: 'delete_failed', reason: error.message }, 500);
   if (!del) return c.json(NOT_THIS_COMPANY, 404);
   await recomputeTotals(sb, id);
-  /* Give the deleted line's stock back OUT (self-healing resync). Best-effort. */
-  /* REPORTED, not discarded. The CREATE path returns this exact string[] as
-  movementErrors; these mutations threw it away, so a resync that failed to
-  book or drain stock returned a clean 200. writeMovements never throws, so
-  the catch caught nothing either. */
   let resyncErrs: string[] = [];
   try { resyncErrs = await resyncReturnInventory(sb, id, c.get('user')?.id ?? null); }
   catch (e) { resyncErrs = [String((e as Error)?.message ?? 'resync threw')]; }
   return c.json({ ok: true, ...(resyncErrs.length ? { movementErrors: resyncErrs } : {}) });
 });
 
-// ── Status transition ──────────────────────────────────────────────────────
-// A return is RECEIVED on create (the loaner was transferred back already);
-// CANCELLED reverses that transfer (shipping warehouse → consignment warehouse).
-// Other statuses (INSPECTED / REFUNDED / …) stamp their timestamp.
 export const patchConsignmentReturnStatusHandler = async (c: any) => {
   const sb = c.get('supabase'); const id = c.req.param('id'); const user = c.get('user');
   const co = requireActiveCompanyId(c);
@@ -1175,23 +988,6 @@ export const patchConsignmentReturnStatusHandler = async (c: any) => {
   try { body = (await c.req.json()) as typeof body; } catch { return c.json({ error: 'invalid_json' }, 400); }
   if (!body.status) return c.json({ error: 'status_required' }, 400);
 
-  /* NORMALISE FIRST — same fix, same reason, as the sibling
-     patchConsignmentNoteStatusHandler (consignment-notes.ts), and as the Sales
-     Order / Delivery Order / Sales Invoice handlers that already did it. The
-     asymmetry was inside this file: `resyncReturnInventory` uppercases the
-     PERSISTED status before deciding `cancelled` (:278), while every gate below
-     compared the INCOMING status raw.
-
-     A lowercase 'cancelled' missed the already-cancelled echo, missed the atomic
-     `.neq('status','CANCELLED')` single-flight, fell into the plain `else`
-     write, and never called `resyncReturnInventory` — so the CS_DR inventory IN
-     was NEVER reversed while the return read as cancelled everywhere. Same
-     mechanism as the Sales Invoice revenue-reversal bug that produced
-     SI_STATUS_CANON, with stock in place of revenue.
-
-     No status whitelist here either: this document's vocabulary is not declared
-     in one place, and a guessed one would refuse a legitimate status. Written up
-     as a recommendation instead. */
   const toStatus = String(body.status).trim().toUpperCase();
 
   const { data: cur } = await scopeToCompanyId(sb.from('consignment_delivery_returns').select('status').eq('id', id), co.companyId).maybeSingle();
@@ -1232,16 +1028,8 @@ export const patchConsignmentReturnStatusHandler = async (c: any) => {
     data = updated as { id: string; status: string };
   }
 
-  /* Cancelling a Consignment Return REVERSES the return IN: target net is now 0
-     so the resync writes a balancing OUT per bucket. Idempotent + best-effort. */
-  // Hoisted: the response is OUTSIDE this block, so a block-scoped
-  // declaration would leave the cancel path unable to report.
   let resyncErrs: string[] = [];
   if (toStatus === 'CANCELLED') {
-    /* REPORTED, not discarded. The CREATE path returns this exact string[] as
-    movementErrors; these mutations threw it away, so a resync that failed to
-    book or drain stock returned a clean 200. writeMovements never throws, so
-    the catch caught nothing either. */
     resyncErrs = [];
     try { resyncErrs = await resyncReturnInventory(sb, id, user.id); }
     catch (e) { resyncErrs = [String((e as Error)?.message ?? 'resync threw')]; }

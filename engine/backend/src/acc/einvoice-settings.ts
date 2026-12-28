@@ -1,18 +1,3 @@
-// ----------------------------------------------------------------------------
-// E-invoice settings (finance, chew 30 Oct 2026; docs/superpowers/specs/
-// 2026-10-30-renovation-revenue-einvoice-design.md goal 7, 7.4, 7.7; plan
-// 2026-10-30-renovation-einvoice-ready.md Task 1).
-//
-// Renovation invoices and credit notes are prepared for LHDN e-invoice but
-// nothing is sent: `active` only changes what the screens say until a
-// connector exists (chew connects MyInvois later). Classification 022 and tax
-// type 06 (Not applicable) are the defaults chew's accountant can change. SST
-// is stored for later; switching it on is refused until its postings exist.
-// Dream Crafter and The Conts are one company, so one seller.
-//
-// Everything lives on scm.acc_company_settings; a save writes only these columns.
-// ----------------------------------------------------------------------------
-
 import { ACC_MASTERS_FALLBACK_COMPANY_ID } from './masters-company';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer */
@@ -31,22 +16,17 @@ export interface EInvoiceSettings {
   sstMode: 'EXCLUSIVE' | 'INCLUSIVE' | null;
   sstOutputAccount: string | null;
   renoDescriptionTemplate: string;
-  /** The same line on a The Conts-branded invoice (finance, 14 Dec 2026); renoDescriptionTemplate is Dream Crafter's. */
   renoDescriptionTemplateConts: string;
   seller: EInvoiceSeller;
 }
 
-/** chew's example, with its parts as placeholders (scm/lib/reno-invoice-description.ts renders it). */
 export const DEFAULT_RENO_DESCRIPTION =
   '{ordinal} Progress Billing for Interior Design & Renovation Works ({pct} {label} as per Sales Order, refer to attached breakdown)';
 
-/** The Conts-branded invoices' wording (finance, 14 Dec 2026): no "Interior Design", no "refer to attached breakdown". */
 export const DEFAULT_RENO_DESCRIPTION_CONTS = '{ordinal} Progress Billing for Renovation Works ({pct} {label} as per Sales Order)';
 
-/** Whether an invoice's branding is The Conts (project_brands name "The Conts"); anything else keeps the main wording. */
 export const isContsBranding = (branding: string | null | undefined): boolean => /^\s*the\s*conts\b/i.test(branding ?? '');
 
-/** LHDN tax types (MyInvois SDK code list). */
 export const TAX_TYPES: Record<string, string> = {
   '01': 'Sales Tax', '02': 'Service Tax', '03': 'Tourism Tax', '04': 'High-Value Goods Tax',
   '05': 'Sales Tax on Low Value Goods', '06': 'Not applicable', E: 'Tax exemption',
@@ -87,7 +67,6 @@ export function eInvoiceSettingsOf(row: Record<string, unknown> | null): EInvoic
   };
 }
 
-/** A failed read throws: e-invoice preparation is a step after posting and its caller logs and carries on. */
 export async function loadEInvoiceSettings(sb: Db, companyId: number | null): Promise<EInvoiceSettings> {
   const { data, error } = await sb.from('acc_company_settings').select(SELECT)
     .eq('company_id', companyId ?? ACC_MASTERS_FALLBACK_COMPANY_ID).maybeSingle();
@@ -95,7 +74,6 @@ export async function loadEInvoiceSettings(sb: Db, companyId: number | null): Pr
   return eInvoiceSettingsOf(data as Record<string, unknown> | null);
 }
 
-/** What the seller block still lacks, in the words the screens show. */
 export function sellerMissing(s: EInvoiceSettings): string[] {
   const x = s.seller;
   const out: string[] = [];
@@ -111,8 +89,6 @@ export function sellerMissing(s: EInvoiceSettings): string[] {
 
 type Check = { ok: true } | { ok: false; field: string; message: string };
 
-/* Loose on purpose (one or two letters, then digits): an unusual but real TIN (old SG/OG, TJ, the EI general TINs)
-   must not lock finance out. */
 const TIN_RE = /^[A-Z]{1,2}\d{8,12}$/;
 export const looksLikeTin = (tin: string): boolean => TIN_RE.test(tin.toUpperCase());
 

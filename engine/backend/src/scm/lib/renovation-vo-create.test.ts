@@ -6,7 +6,6 @@ import type { RenoActor } from './renovation-quotation';
 const actor = { companyId: 1, name: 'Tester' } as RenoActor;
 const SAVE_REACHED = 'save step reached';
 
-/** Answers the contract, the next number and the insert; stops at the first read of the new VO for saving. */
 class ScriptedDb implements RenoDb {
   readonly calls: Array<{ text: string; params: readonly unknown[] }> = [];
   async q<T>(text: string, params: readonly unknown[] = []): Promise<T[]> {

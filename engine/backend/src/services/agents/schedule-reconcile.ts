@@ -1,24 +1,8 @@
-// ----------------------------------------------------------------------------
-// schedule-reconcile.ts — PMS Roadshow Agent (Job A): compare an organizer's
-// latest schedule (OCR'd from a photo) against the org's projects and diff them.
-//
-// The owner forwards an organizer's newest itinerary photo; some venues are
-// postponed / date-changed / cancelled. This PURE core takes the extracted
-// schedule + the organizer's projects and classifies each row so the owner can
-// correct project dates/status. It writes NOTHING — the caller (route) OCRs the
-// photo (Claude vision, scan-payment.ts pattern) and applies approved changes via
-// the existing project PATCH. Pure => unit-tested with no DB.
-//
-// Dates: projects store DD/MM/YYYY (TEXT); the OCR is asked for YYYY-MM-DD. Both
-// are normalised to YYYY-MM-DD before comparison so a format difference never
-// reads as a change.
-// ----------------------------------------------------------------------------
-
 export interface SchedEvent {
   venue: string;
-  startDate: string | null; // any of YYYY-MM-DD / DD/MM/YYYY
+  startDate: string | null;
   endDate: string | null;
-  status?: string | null;   // e.g. "cancelled" / "postponed" if the sheet says so
+  status?: string | null;
 }
 export interface SchedExtract {
   organizer: string;
@@ -43,8 +27,6 @@ export interface ReconcileRow {
   project: ProjRow | null;
 }
 
-/** Normalise a date to YYYY-MM-DD. Accepts YYYY-MM-DD, DD/MM/YYYY, D/M/YY(YY).
- *  Returns null when unparseable / blank. Deterministic, no clock. */
 export function normDate(d: string | null | undefined): string | null {
   if (!d) return null;
   const s = String(d).trim();
@@ -61,8 +43,6 @@ export function normDate(d: string | null | undefined): string | null {
 const canon = (v: string | null | undefined): string =>
   String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
-/** Venue names match when one canonicalised name contains the other (photos and
- *  masters truncate/abbreviate differently). Empty never matches. */
 export function venueMatch(a: string | null | undefined, b: string | null | undefined): boolean {
   const x = canon(a), y = canon(b);
   if (!x || !y) return false;
@@ -71,13 +51,10 @@ export function venueMatch(a: string | null | undefined, b: string | null | unde
 
 const DONE_STAGES = new Set(["cancelled", "closed", "teardown"]);
 
-/** Diff an organizer's OCR'd schedule against its projects. `projects` must
- *  already be scoped to the same organizer + company by the caller. */
 export function reconcileSchedule(extract: SchedExtract, projects: readonly ProjRow[]): ReconcileRow[] {
   const used = new Set<number>();
   const rows: ReconcileRow[] = [];
 
-  // 1) Each schedule event -> matching project by venue.
   for (const ev of extract.events) {
     const sStart = normDate(ev.startDate);
     const sEnd = normDate(ev.endDate);
@@ -96,8 +73,6 @@ export function reconcileSchedule(extract: SchedExtract, projects: readonly Proj
     });
   }
 
-  // 2) Live organizer projects the latest schedule does NOT list -> MISSING
-  //    (a candidate for postponed/cancelled). Already-done/cancelled are skipped.
   for (const p of projects) {
     if (used.has(p.id)) continue;
     if (DONE_STAGES.has(String(p.stage).toLowerCase())) continue;

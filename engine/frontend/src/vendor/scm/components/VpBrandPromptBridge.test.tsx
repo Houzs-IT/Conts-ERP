@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
-/* The question as the operator meets it: the shell's pick-one dialog, raised
- * from the query layer after a save, with the linked booth's brand first and
- * Skip as the way out (owner 2026-09-27). */
-
 const { authedFetch } = vi.hoisted(() => ({ authedFetch: vi.fn() }));
 vi.mock('../lib/authed-fetch', () => ({ authedFetch }));
 vi.mock('../lib/dialog-service', () => ({ serviceNotify: vi.fn() }));

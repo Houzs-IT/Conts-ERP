@@ -22,22 +22,16 @@ import { statementActionToast } from '../lib/statementActions';
 import { useSession } from '../lib/session';
 import { mayWork } from '../lib/areaAccess';
 
-/** `/owners/statements/:id` (the old `/finance/statements/:id` redirects here) — one owner's statement on screen: each unit's month the way the Owner Income
- *  Report prints it (income, deductions, split, owner adjustments, payout), every line behind it with a link to
- *  its booking or expense, what to check before finalising, and the next step the statement's state allows. */
-
 interface UnitFigures {
   unitId: string; label: string; code: string; package: string | null; basis: 'share' | 'fixed_rent'; termsSource: 'contract' | 'unit' | 'default';
   incomeKind: IncomeKind; nights: number; days: number; grossIncome: number; deductions: number; netIncome: number; ownerPct: number | null; operatorShare: number;
   guarantee: number; topUp: number; fixedRent: number; payoutBeforeAdjustments: number; adjustments: number; netPayout: number; warnings: string[];
-  /** Stays counted at RM 0 with no money recorded; older statements leave it out. */
   unpaidStays?: Array<{ id: string; checkIn: string; checkOut: string; nights: number; guestName: string | null }>;
 }
 interface Line {
   id: string; unitId: string | null; unitLabel: string | null; type: 'gross' | 'expense' | 'management_fee' | 'adjustment'; category: string | null;
   description: string; occurredOn: string; amount: number; quantity: number | null; reference: string | null;
   reservationId: string | null; expenseId: string | null; adjustmentId: string | null;
-  /** The bill's receipt (photo or PDF), when one was attached. */
   receipt?: { id: string; name: string } | null;
   booking: { checkIn: string; checkOut: string; channel: string; ref: string | null } | null;
 }
@@ -57,7 +51,6 @@ export default function StatementDetailPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  // Make final is a power given one by one (owner statement close part 3); the server checks it too.
   const mayMakeFinal = mayWork(useSession().user, 'makeFinal');
   const { data, loading, error, reload } = useApi<{ data: Detail }>(`/statements/${encodeURIComponent(id)}`);
   const [busy, setBusy] = useState(false);
@@ -72,7 +65,6 @@ export default function StatementDetailPage() {
         if (s.payout) await api.patch('/payouts', { id: s.payout.id, state: 'paid' });
         toast({ tone: 'success', title: 'Marked as paid.' });
       } else {
-        // The server answers 200 with what it did and what it refused (a step still open, a draft out of date).
         const res = await api.post<{ finalised?: number; sent?: number; failed?: { id: string; reason: string }[] }>(kind === 'finalise' ? '/statements/finalise' : '/statements/send', { statementIds: [s.id] });
         toast(statementActionToast(kind, res));
       }
@@ -139,7 +131,6 @@ export default function StatementDetailPage() {
           <div className="text-[16px] font-semibold tracking-[-0.01em] mb-2">Check before marking final</div>
           <ul className="m-0 pl-[18px] flex flex-col gap-1 text-muted-ink">{warnings.map(w => <li key={w}>{w}</li>)}</ul>
           {unpaidStays.length > 0 && (
-            // Owner, 24 Nov 2026: enter the money of a stay counted at RM 0 straight from here, then generate again.
             <div className="mt-3 flex flex-col gap-1">
               <div className="text-meta font-medium text-ink">Stays with no income recorded</div>
               {unpaidStays.map(x => (
@@ -218,8 +209,6 @@ export default function StatementDetailPage() {
 
 const asTerm = (l: Line) => ({ line_type: l.type, category: l.category, description: l.description });
 
-/** Deductions under the report's row names (a month imported from the owner workbook carries one figure for cleaning
- *  and one for utilities, which keep their own names). */
 function groupDeductions(lines: Line[], unitId: string) {
   const out: Record<string, { n: number; amount: number }> = {};
   for (const l of lines) {
@@ -227,7 +216,6 @@ function groupDeductions(lines: Line[], unitId: string) {
     const k = deductionTerm(l.category, l.description);
     out[k] = { n: (out[k]?.n ?? 0) + 1, amount: (out[k]?.amount ?? 0) - l.amount };
   }
-  // In the order the report prints them.
   const order: string[] = DEDUCTION_TERMS.map(d => d[1]);
   const rank = (k: string) => { const i = order.indexOf(k); return i < 0 ? order.length : i; };
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => rank(a) - rank(b)));
@@ -242,14 +230,11 @@ function Row({ label, value, muted, strong, line }: { label: string; value: stri
   );
 }
 
-/** The report's term, then what the line was (the stay, the expense's own text), without the unit or the import's tag. */
 const lineText = (l: Line) => { const d = lineDetail({ ...asTerm(l), unitLabel: l.unitLabel }); return d ? `${lineTerm(asTerm(l))} · ${d}` : lineTerm(asTerm(l)); };
 const refOf = (l: Line) => (l.reference && !isSourceReference(l.reference) ? l.reference : null);
 
 const qtyText = (l: Line) => (l.quantity === null ? '' : l.type === 'gross' ? `${l.quantity} ${l.category === 'long_term_rent' || l.category === 'rent_fee' ? 'd' : 'n'}` : l.category === 'misc' ? `${(l.quantity * 100).toFixed(2)}%` : String(l.quantity));
 
-/** Every line behind the figures, folded away until asked for. A booking line links to the booking; an expense to Expenses.
- *  `id` keeps each unit's table apart in the URL (sort and filters), since a statement shows one per unit. */
 function LineList({ id, lines }: { id: string; lines: Line[] }) {
   const [open, setOpen] = useState(false);
   const columns = useMemo<Column<Line>[]>(() => [

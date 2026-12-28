@@ -22,8 +22,6 @@ export type ContractRevenueLine = RevenueLine & { itemCode: string };
 
 const BILLING_ROWS = new Set(['RENO-PROGRESS', 'RENO-CREDIT']);
 
-/** `total` shared over `weights` in proportion, floors first then one sen each to the largest remainders (ties: the
-    earlier). All weights 0 → equally by count. A negative total is shared as its size, then negated. */
 export function spreadByWeight(total: number, weights: number[]): number[] {
   if (weights.length === 0) return [];
   const sign = total < 0 ? -1n : 1n;
@@ -57,7 +55,6 @@ function nominalSen(l: DocLineRow): number {
   return Number(l.qty ?? 0) * price;
 }
 
-/** The contract's revenue lines (see the header). Throws when a read does not answer. */
 export async function contractRevenueLines(sb: Sb, soDocNo: string, companyId?: number): Promise<ContractRevenueLine[]> {
   const { data: soData, error: soErr } = await paginateAll((from, to) => {
     let q = sb.from('mfg_sales_order_items').select('id, item_code, total_sen, cancelled, line_no').eq('doc_no', soDocNo);
@@ -73,7 +70,6 @@ export async function contractRevenueLines(sb: Sb, soDocNo: string, companyId?: 
   const adjusts = rows.filter((r) => r.item_code === 'RENO-ADJUST');
   const discounts = rows.filter((r) => r.item_code === 'RENO-DISCOUNT');
 
-  /* Products: the group and sub-category of every work line. */
   const codes = [...new Set(work.map((r) => String(r.item_code ?? '')).filter(Boolean))];
   const product = new Map<string, { group: string; sub: string | null }>();
   if (codes.length > 0) {
@@ -90,7 +86,6 @@ export async function contractRevenueLines(sb: Sb, soDocNo: string, companyId?: 
 
   const amount = new Map<string, number>(work.map((r) => [r.id, Number(r.total_sen ?? 0)]));
 
-  /* Lump sums: spread over the live lines of the section whose so_item_id is the RENO-ADJUST row. */
   if (adjusts.length > 0) {
     const { data: secs, error: sErr } = await sb.from('reno_doc_sections').select('id, so_item_id').eq('so_doc_no', soDocNo).in('so_item_id', adjusts.map((a) => a.id));
     if (sErr) throw new Error(`The sections of ${soDocNo} could not be read: ${errText(sErr)}`);
@@ -113,15 +108,12 @@ export async function contractRevenueLines(sb: Sb, soDocNo: string, companyId?: 
     }
   }
 
-  /* The header discount: every line in proportion to its amount. */
   for (const d of discounts) {
     const keys = [...amount.keys()];
     const shares = spreadByWeight(Number(d.total_sen ?? 0), keys.map((k) => amount.get(k) ?? 0));
     keys.forEach((k, i) => amount.set(k, (amount.get(k) ?? 0) + shares[i]));
   }
 
-  /* A waived line is a negative rate. The waterfall fills lines with what they earn, so a negative one lowers the others
-     as the header discount does, and the lines still sum to exactly the contract. */
   for (const [key, sen] of [...amount]) {
     if (sen >= 0) continue;
     const others = [...amount.keys()].filter((k) => (amount.get(k) ?? 0) > 0);

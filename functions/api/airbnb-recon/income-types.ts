@@ -2,12 +2,6 @@ import { type Env, all, one, run, json, fail, nowIso, audit } from '../../_lib/d
 import { requireSession, hasColumn } from '../../_lib/auth';
 import { can } from '../../_lib/access';
 
-/* The kinds of company income on Airbnb reconciliation, kept by finance (chew, 11 Nov 2026: "这个我到时要能自己维护"):
-   types, and sub-types under a type (Additional charge: Early check-in / late checkout, Pickup, Others). The four with a
-   system_key are the ones the rules pick by themselves; any type can be renamed or made inactive ("也可以inactive 吗？"),
-   and is never deleted, so the income recorded with it keeps its name. match_words: words in Airbnb's Details that
-   pick the type ("reconciliation 认的字眼"). Migration 0259. */
-
 export interface IncomeType { id: string; parentId: string | null; name: string; systemKey: string | null; matchWords: string | null; active: boolean; sortOrder: number }
 interface Row { id: string; parent_id: string | null; name: string; system_key: string | null; match_words: string | null; active: boolean; sort_order: number }
 
@@ -17,7 +11,6 @@ export async function loadIncomeTypes(env: Env): Promise<IncomeType[]> {
   return rows.map(r => ({ id: r.id, parentId: r.parent_id, name: r.name, systemKey: r.system_key, matchWords: r.match_words, active: !!r.active, sortOrder: Number(r.sort_order) }));
 }
 
-/** GET /api/airbnb-recon/income-types — every type and sub-type, active or not. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -28,9 +21,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
 const clean = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, max) : '');
 
-/** POST /api/airbnb-recon/income-types { id?, parentId?, name, matchWords?, active? } — add a type or a sub-type (a
- *  type under a top-level type), or change one: its name, the words that pick it, active or not. A type's place never
- *  moves. Full access to Airbnb reconciliation only. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

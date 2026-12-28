@@ -1,7 +1,6 @@
 import { compareCalendarEvents } from "../../lib/calendarSort";
 import type { ProjectStage, ProjectStatus } from "./types";
 
-/** A venue's initials, so "sccc" finds Setia City Convention Centre (owner 2026-11-04). */
 export const initialsOf = (name: string | null | undefined): string =>
   (name ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map((w) => w[0]).join("");
 
@@ -17,15 +16,9 @@ export interface CalendarProject {
   end_date: string | null;
   venue: string | null;
   state: string | null;
-  // Section-driven stage (mig 050). Mirrors the list endpoint's
-  // active_section_name + sections_total.
   active_section_name?: string | null;
   sections_total?: number;
-  // Calendar masks the title to the composed default name for solo
-  // event types (backend returns event_type_name on the calendar feed).
   event_type_name?: string | null;
-  // Renovation projects (owner, 14 Oct 2026): dates computed by the server from created date to handover;
-  // end_estimated marks a default-length bar (no planned handover, no SLA).
   end_basis?: "completed" | "planned_handover" | "handed_over" | "sla" | "estimate";
   end_estimated?: boolean;
 }
@@ -40,7 +33,6 @@ export interface CalendarTask {
   title: string;
   due_date: string;
   status: string;
-  /** Parent project's status — drives the calendar tint. */
   project_status: ProjectStatus | null;
   required_perm: string | null;
   review_status: string | null;
@@ -133,11 +125,6 @@ export function buildCalendarWindow(
   };
 }
 
-/**
- * Pure calendar projection. Keeping this outside React makes hover/popover and
- * viewport-height renders O(1) with respect to project/task count: React only
- * rebuilds the model when its actual data/filter/window inputs change.
- */
 export function buildProjectsCalendarModel({
   allProjects,
   allTasks,
@@ -161,19 +148,13 @@ export function buildProjectsCalendarModel({
   brand: string;
   status: string;
   organizer: string;
-  /** Free-text search — matches venue/organizer/brand/project code/name/event
-   *  type. Empty string = no filter. Defaults to "" so callers pre-dating the
-   *  search box (tests) still pass. */
   q?: string;
   showTasks: boolean;
   expandAll: boolean;
 }) {
-  // Filter by project STATUS (owner 2026-07-28) — the calendar's old "section"
-  // dropdown is now confirmed / pending / cancelled.
   const matchesStatus = (project: CalendarProject): boolean =>
     !status || ((project.status as string | null) || "").toLowerCase() === status;
 
-  // Free-text search — case-insensitive over the visible/label fields.
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matchesQuery = (project: CalendarProject): boolean => {
     if (words.length === 0) return true;
@@ -203,8 +184,6 @@ export function buildProjectsCalendarModel({
     ? allTasks.filter((task) => {
         if (brand && task.brand !== brand) return false;
         if (organizer && (task.organizer || "") !== organizer) return false;
-        // With a search: only render tasks whose parent project passed the
-        // filter — keeps the view consistent (task chips beside their bar).
         if (words.length > 0 && !projectById.has(task.project_id)) return false;
         return !status || projectById.has(task.project_id);
       })

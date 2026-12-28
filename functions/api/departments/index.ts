@@ -3,7 +3,6 @@ import { requireSession } from '../../_lib/auth';
 import { isSide } from '../../_lib/access';
 import { cleanName, isRecord, isUniqueViolation, loadDepartment, loadDepartments } from '../../_lib/accessRules';
 
-/** GET /api/departments -> every department with its positions and head counts. Same gate as the permissions chart. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response;

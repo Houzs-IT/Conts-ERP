@@ -1,12 +1,9 @@
 import { rm, date } from './format';
 import type { BookingChannel, ReservationState } from './types';
 
-/** One plain sentence on where a reservation's money stands, for the drawer and the guest profile.
- *  It only words figures the server already worked out (functions/_lib/bookingMoney.ts); it computes none. */
 export interface MoneyState {
   channel: BookingChannel; state: ReservationState;
   expected: number; received: number; outstanding: number;
-  /** The day the last money arrived, when known. */
   paidOn: string | null;
 }
 
@@ -27,7 +24,6 @@ export function moneyStatus(m: MoneyState): { label: string; tone: 'success' | '
   return { label: `Not paid yet · ${rm(m.outstanding)} due`, tone: before ? 'neutral' : 'warning' };
 }
 
-/** The latest day money came in: a received payment's date, else the payout date the channel reported. */
 export function lastPaidOn(payments: { status: string; kind: string; receivedOn: string | null }[], payoutDate: string | null): string | null {
   const days = payments.filter(p => p.status === 'received' && p.kind !== 'refund' && p.receivedOn).map(p => p.receivedOn!.slice(0, 10)).sort();
   return days[days.length - 1] ?? (payoutDate ? payoutDate.slice(0, 10) : null);

@@ -1,5 +1,3 @@
-// Conts only (not part of Houzs's code): a float's receipts as an Excel sheet (finance, chew 28 Oct 2026: "按月份筛选和导出 Excel").
-// One row per receipt line, so a receipt split across a unit and a project keeps both; amounts in ringgit as numbers.
 import { DEPARTMENT, RECEIPT_STATUS, type Receipt } from "./claimsQueries";
 
 export const PETTY_CASH_HEADER = ["Date", "Receipt no.", "Handed in by", "Shop", "Description", "Department", "Unit / job / project", "Account", "Amount (RM)", "Status", "Receipts"];

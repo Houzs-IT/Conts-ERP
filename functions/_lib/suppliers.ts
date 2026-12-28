@@ -1,5 +1,3 @@
-/** Supplier master, ported from 2990's SCM. Money is integer sen. Conts is
- *  single-tenant, so 2990's per-company scoping is dropped. */
 import { checkEmail, checkInt, checkPhone, checkSen, type Fields } from './validate';
 
 export const SUPPLIER_STATUSES = ['ACTIVE', 'INACTIVE', 'BLOCKED'] as const;
@@ -21,7 +19,6 @@ export interface SupplierRow {
   tin_number: string | null; business_reg_no: string | null; rating: number; notes: string | null;
 }
 
-/** DB row → API payload (camelCase). */
 export function toSupplierPayload(r: SupplierRow) {
   return {
     id: r.id, code: r.code, name: r.name, status: r.status,
@@ -36,7 +33,6 @@ export function toSupplierPayload(r: SupplierRow) {
   };
 }
 
-/** Field checks for the number, money and phone fields of a create or edit body. Absent values pass. */
 export function checkSupplierFields(fields: Fields, b: Record<string, unknown>) {
   checkSen(fields, 'creditLimitSen', b.creditLimitSen, { label: 'Credit limit' });
   checkInt(fields, 'rating', b.rating, { label: 'Rating', min: 0, max: 5 });
@@ -46,7 +42,6 @@ export function checkSupplierFields(fields: Fields, b: Record<string, unknown>) 
   checkEmail(fields, 'email', b.email);
 }
 
-/** The first problem with a create body, or null. */
 export function invalidSupplier(b: { code?: unknown; name?: unknown }): { field: string; message: string } | null {
   if (typeof b.code !== 'string' || !b.code.trim()) return { field: 'code', message: 'Enter a supplier code.' };
   if (typeof b.name !== 'string' || !b.name.trim()) return { field: 'name', message: 'Enter a name.' };
@@ -63,8 +58,6 @@ export const intOrNull = (v: unknown): number | null => {
   return Number.isFinite(n) ? Math.round(n) : null;
 };
 
-/** Light phone normalisation (2990 stores E.164-ish): keep a leading +, strip
- *  spaces/dashes/parens. Not a validator — just tidies what the operator types. */
 export const normPhone = (v: unknown): string | null => {
   const s = typeof v === 'string' ? v.trim() : '';
   if (!s) return null;

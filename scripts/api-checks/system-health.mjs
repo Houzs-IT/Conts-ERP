@@ -1,6 +1,3 @@
-// System health: the live payload is measured on the request (database, storage, counts, one card per
-// integration), the audit feed follows its range and "sensitive only" switch, and only management,
-// finance and operations managers can see either. Read-only.
 import { call, callAsUser, check, done } from './harness.mjs';
 
 const staff = { userId: '11111111-1111-4111-8111-000000000004', email: 'weiwen@theconts.com', role: 'operations_staff' };

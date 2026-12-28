@@ -1,8 +1,3 @@
-/* Change a model's or a model-less SKU's category from the edit screens. Every
-   category can move to any other one (owner 2026-09-15: 「每一个 category 我都可以
-   换去不一样的 category」). The rule lives in shared/category-swap.ts; the server
-   enforces it too and moves a model's SKUs with it. Asks first, because the move
-   saves at once and orders already written keep their old category. */
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from '../lib/authed-fetch';
@@ -18,7 +13,6 @@ export function CategorySwapSelect({ kind, id, category }: {
   const qc = useQueryClient();
   const askConfirm = useConfirm();
   const [error, setError] = useState<string | null>(null);
-  // The edit dialogs hold a snapshot of the row, so the saved value is kept here.
   const [current, setCurrent] = useState(category.toUpperCase());
   const save = useMutation({
     mutationFn: (next: string) => authedFetch(`/${kind === 'model' ? 'product-models' : 'mfg-products'}/${id}`, {

@@ -72,7 +72,6 @@ export async function findServiceLineCodes(
   return { ok: true, codes: [...offenders] };
 }
 
-/** Canonical 409 body for SERVICE-on-Delivery-Return rejections. */
 export const serviceLinesNotReturnableResponse = (codes: string[]) => ({
   error: 'service_lines_not_returnable',
   message:
@@ -82,18 +81,12 @@ export const serviceLinesNotReturnableResponse = (codes: string[]) => ({
   serviceCodes: codes,
 });
 
-/** Canonical 409 body for "the catalog could not be consulted". Refuse rather
- *  than guess: an unchecked line is the one that writes phantom stock IN. */
 export const serviceGuardUnavailableResponse = (reason: string) => ({
   error: 'service_check_failed',
   message:
     `Could not check whether these lines are SERVICE lines, so the return was not saved — try again (${reason}).`,
 });
 
-/** The codes among `codes` whose SKU Master category is SERVICE (installation, cleaning ...). A Conts project's service
- *  line carries item_group RENOVATION, so the item-group test in isServiceLine misses it; a PO for it only tells the
- *  contractor to do the work, and its receipt must never move stock (owner, 28 Nov 2026: "inventory dont need to
- *  record"). Throws on a failed read: booking phantom stock is the direction a guess would take. */
 export async function catalogServiceCodes(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the scm PostgREST client is untyped, as in findServiceLineCodes
   sb: any,
@@ -109,8 +102,6 @@ export async function catalogServiceCodes(
   return new Set(((data ?? []) as Array<{ code: string; category: string | null }>).filter((p) => isServiceCategory(p.category)).map((p) => p.code));
 }
 
-/** The lines with each catalog-service line marked item_group 'service', so the stock guards and reversals that skip
- *  service lines skip it too and stay level with the receipt, which booked nothing for it. Only for stock decisions. */
 export function markCatalogService<T extends { item_code: string; item_group?: string | null }>(lines: readonly T[], service: ReadonlySet<string>): T[] {
   return lines.map((l) => (service.has(l.item_code) ? { ...l, item_group: 'service' } : l));
 }

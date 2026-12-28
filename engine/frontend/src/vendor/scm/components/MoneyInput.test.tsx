@@ -1,8 +1,3 @@
-/* MoneyInput at rest and under the caret (owner 2026-09-06: amount 这边我希望
-   显示千位数,和哪怕没有分都要显示 .00). Pinned: at rest the amount reads
-   1,800.00 / 3.56 / 0.00; focus shows the plain form so the caret meets no
-   comma; a typed comma is tolerated; blur commits sen and re-dresses. */
-
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import { MoneyInput, fmtMoneyAtRest } from './MoneyInput';

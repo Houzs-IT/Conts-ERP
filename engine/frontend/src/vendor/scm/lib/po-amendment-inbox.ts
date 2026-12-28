@@ -1,22 +1,7 @@
-// ----------------------------------------------------------------------------
-// The PO revision inbox — which rows the PO Amendments queue lists, from BOTH
-// flows, for the desktop queue (pages/scm-v2/PoAmendments.tsx) and the phone
-// queue (mobile/MobilePoAmendments.tsx) alike:
-//   · every direct po_amendments row (raised from a PO), and
-//   · every SO amendment that revises a BOUND PO (owner 2026-07-27, "这个应该
-//     出现在 PO Amendment") — once the SO side approves, purchasing must revise
-//     and re-send that PO, so the row belongs in purchasing's queue too.
-// The rule used to live inside the desktop page (#1347), so the phone queue
-// never got the second kind (docs/bugs/0924-the-phone-po-amendments-queue-left-out-every-so-amendment-th.md).
-// ----------------------------------------------------------------------------
-
 import type { PoAmendmentRow } from './po-amendment-queries';
 import type { AmendmentRow } from './so-amendment-queries';
 import { PO_AMENDMENT_APPROVER, soAmendmentApprover, type AmendmentApprover } from './amendment-approver';
 
-/* `id` belongs to the row's OWN table, so it opens in its own module; `key` is
-   unique across the merged set. `soDocNo` is the order an SO-driven row revises:
-   the phone opens that order, whose page hosts the amendment gates. */
 type InboxRowBase = {
   key: string;
   id: string;
@@ -55,16 +40,6 @@ export function buildPoAmendmentInbox(
     status: a.status,
     createdAt: a.created_at ?? null,
   }));
-  /* A bound PO is resolved by the list endpoint through
-     purchase_order_items.so_item_id; a pure-sales amendment (no purchase leg)
-     stays in the SO queue only.
-
-     The DELIVERY lane is left out: a delivery/customer-side change (schedule,
-     address, or a service line — disposal / storage / transport) never revises a
-     PO, even when its order has a bound PO for its product lines (owner
-     2026-09-11, docs/bugs/0816-a-bare-code-service-line-dispose-storage-transportation-char.md).
-     Legacy rows (lane null — before the two-lane rework) keep the old PO leg and
-     stay. */
   const soDriven = soAmendments
     .filter((a) => (a.bound_pos?.length ?? 0) > 0 && a.lane !== 'DELIVERY')
     .map((a): PoAmendmentInboxRow => ({

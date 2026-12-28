@@ -61,23 +61,13 @@ type DiRow = {
   invoice_date: string; amount_sen: number; status: string; credit_note_id: string | null;
 };
 
-/** One partial taker of a deposit invoice — a refund's note or a
-    conversion's — as the page and the close-out read it. */
 export type RefundNote = {
   id: string; noteNumber: string; diNumber: string; totalSen: number; status: string;
-  /** The refund voucher that raised it, or null for a conversion's note. */
   refundPvId: string | null;
-  /** The converted payment row that raised it, or null for a refund's note. */
   convertedPaymentId: string | null;
   noteDate: string;
 };
 
-/**
- * What has already been taken off each deposit invoice, by invoice number:
- * every non-cancelled CN that names the invoice AND carries a refund voucher
- * id or a converted payment id. The close-out note (sales_invoice_id set,
- * neither) and a note Finance raised by hand are not among them.
- */
 export async function refundedByInvoice(
   sb: Db, companyId: number, diNumbers: string[],
 ): Promise<{ ok: true; sen: Map<string, number>; notes: Map<string, RefundNote[]> } | { ok: false; reason: string }> {
@@ -107,9 +97,6 @@ export async function refundedByInvoice(
   return { ok: true, sen, notes };
 }
 
-/** The deposit invoices still standing on an order — no note has closed
-    them — and what is left on them after earlier refunds. What the refund
-    form says before the voucher is raised. */
 export async function standingDeposits(
   sb: Db, companyId: number, soDocNo: string,
 ): Promise<{ ok: true; deposits: { count: number; standingSen: number } } | { ok: false; reason: string }> {
@@ -129,7 +116,6 @@ export type RefundInput = {
   companyId: number;
   pvId: string;
   pvNumber: string;
-  /** The voucher's day — the notes are dated with it. */
   voucherDate: string;
   soDocNo: string;
   amountSen: number;
@@ -142,15 +128,12 @@ export type RefundResult =
   | { ok: true; raised: RaisedRefundNote[]; uncoveredSen: number }
   | { ok: false; reason: string };
 
-/** Who takes the money off the invoice: the refund voucher, or the converted
-    payment row that moved it to another order (docs/bugs/0927). */
 export type DepositTaker =
   | { kind: 'refund'; pvId: string; pvNumber: string }
   | { kind: 'convert'; paymentId: string; toDocNo: string };
 
 export type TakeInput = {
   companyId: number;
-  /** The day the notes are dated with — the voucher's day, or the day of the move. */
   noteDate: string;
   soDocNo: string;
   amountSen: number;
@@ -174,12 +157,6 @@ export async function refundDepositInvoices(sb: Db, p: RefundInput): Promise<Ref
   });
 }
 
-/**
- * The notes that take an amount off an order's deposit invoices — for a
- * refund voucher or for a conversion: oldest invoice first, each for what
- * still stands on it, until the amount is covered. Idempotent on (taker,
- * invoice). `uncoveredSen` is the part no deposit invoice answers for.
- */
 export async function takeFromDepositInvoices(sb: Db, p: TakeInput): Promise<RefundResult> {
   const amount = Number(p.amountSen);
   if (!Number.isInteger(amount) || amount <= 0) return { ok: true, raised: [], uncoveredSen: 0 };
@@ -193,7 +170,6 @@ export async function takeFromDepositInvoices(sb: Db, p: TakeInput): Promise<Ref
 
   const taken = await refundedByInvoice(sb, p.companyId, invoices.map((d) => d.di_number));
   if (!taken.ok) return taken;
-  /* This taker's own notes — the retry finds them rather than raising beside. */
   const mine = new Map<string, RefundNote>();
   for (const list of taken.notes.values()) for (const n of list) if (takerOf(n, p.taker)) mine.set(n.diNumber, n);
   const label = p.taker.kind === 'refund' ? `Refund ${p.taker.pvNumber}` : `Moved to ${p.taker.toDocNo}`;
@@ -207,8 +183,6 @@ export async function takeFromDepositInvoices(sb: Db, p: TakeInput): Promise<Ref
   for (const di of invoices) {
     if (left <= 0) break;
     const own = mine.get(di.di_number) ?? null;
-    /* Closed by another paper — the final invoice's note, or another refund's
-       — so nothing stands on it to refund. */
     if (di.credit_note_id && (!own || own.id !== di.credit_note_id)) continue;
     const byOthers = (taken.sen.get(di.di_number) ?? 0) - (own?.totalSen ?? 0);
     const remaining = Number(di.amount_sen) - byOthers;
@@ -243,10 +217,6 @@ export async function takeFromDepositInvoices(sb: Db, p: TakeInput): Promise<Ref
     }
     const posted = await postCreditNote(sb, { companyId: p.companyId, note, actor: p.actor });
     if (!posted.ok) log(`${label}: ${String(note.note_number)} raised for ${di.di_number} but not posted:`, posted.status, posted.reason);
-    /* Refunded in full: the note closes the invoice, the way the final
-       invoice's note would have. The link is written even when the posting
-       was refused, so the note is found (and posted from the notes page)
-       rather than raised a second time. */
     const closed = part >= remaining;
     if (closed && di.credit_note_id !== note.id) {
       const { error: linkErr } = await sb.from('acc_deposit_invoices')
@@ -271,8 +241,6 @@ export async function releaseRefundNotes(
   return releaseTakerNotes(sb, { companyId: p.companyId, actor: p.actor, entryDate: p.entryDate, taker: { kind: 'refund', pvId: p.pvId, pvNumber: '' } });
 }
 
-/** When a converted row is deleted (the money moved back; docs/bugs/0927):
-    the notes its move raised are cancelled by contra and the invoices stand again. */
 export async function releaseConversionNotes(
   sb: Db, p: { companyId: number; paymentId: string; actor: string | null; entryDate?: string },
 ): Promise<{ ok: true; released: string[] } | { ok: false; reason: string }> {
@@ -298,10 +266,6 @@ async function releaseTakerNotes(
   return { ok: true, released };
 }
 
-/* ── The hooks the voucher route calls (best-effort, never throw) ─────────── */
-
-/** After a refund voucher posts. `null` means there is nothing to credit —
-    an invoice refund, no document, no company — and is silent. */
 export async function refundDepositInvoicesBestEffort(sb: Db, p: RefundInput | null): Promise<void> {
   if (!p) return;
   try {
@@ -313,7 +277,6 @@ export async function refundDepositInvoicesBestEffort(sb: Db, p: RefundInput | n
   }
 }
 
-/** After a refund voucher is cancelled. */
 export async function releaseRefundNotesBestEffort(
   sb: Db, p: { companyId: number | null; pvId: string; pvNumber: string; actor: string | null },
 ): Promise<void> {

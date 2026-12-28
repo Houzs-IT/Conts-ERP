@@ -79,32 +79,10 @@ export const CAPABILITY_KEYS = [
 
 export type CapabilityKey = (typeof CAPABILITY_KEYS)[number];
 
-/**
- * True when this user's capability set could NOT be resolved — the server did
- * not send one. Distinct from "every capability is false", which is a legitimate
- * answer for a genuinely unprivileged user.
- *
- * In practice this means a new SPA shell is talking to a Worker that predates
- * the capabilities response (a cached PWA shell, or a Pages deploy that landed
- * ahead of the Worker deploy). Every gate reads false in that state, so the
- * failure mode is safe but LOUD is better than safe-and-silent: a caller that
- * can show a message should show one, and it should say "we could not load your
- * permissions", never "you do not have permission" — the two send an operator
- * to completely different people.
- */
 export function capabilitiesUnresolved(user: AuthUser | null | undefined): boolean {
   return !!user && !user.capabilities;
 }
 
-/**
- * Read ONE server-decided answer. Fails closed on every axis: no user, no
- * capability set, an absent key, or any value that is not literally `true`.
- *
- * The `=== true` is deliberate and is not paranoia about types. It is the
- * difference between "the server said no" and "the server said nothing", and it
- * makes the two behave identically at the call site so that no future edit can
- * accidentally let `undefined` mean yes.
- */
 export function capability(
   user: AuthUser | null | undefined,
   key: CapabilityKey,
@@ -115,13 +93,6 @@ export function capability(
   return caps[key] === true;
 }
 
-/**
- * Hook form — the ergonomic call site. `useCapability("scm.money.move")`.
- *
- * Deliberately returns a bare boolean rather than an object: a gate that has to
- * be destructured invites a caller to read only the half they remembered, and
- * the half people forget is always the denial.
- */
 export function useCapability(key: CapabilityKey): boolean {
   const { user } = useAuth();
   return capability(user, key);

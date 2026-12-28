@@ -1,8 +1,3 @@
-/* A renovation contract's revenue lines (plan 2026-10-30-renovation-revenue-ledger.md Task 5). Pinned: the group and
-   sub-category come from the product (ACTIVE first), a lump sum is spread over the lines inside its section by their
-   nominal amounts, the header discount lowers every line in proportion, billing rows and cancelled rows are left out,
-   and the lines always sum to the contract. */
-
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from './fake-postgrest';
 import { contractRevenueLines, spreadByWeight } from './reno-contract-lines';
@@ -40,7 +35,6 @@ describe('contract revenue lines', () => {
       ],
     });
     const lines = await contractRevenueLines(sb, SO, 2);
-    /* Nominal 100,000 and 200,000 (20 ft × 100.00): the lump sum goes 1:2. */
     expect(lines.map((l) => [l.key, l.amountSen])).toEqual([['i2', 333_333], ['i3', 666_667], ['i4', 300_000]]);
     expect(lines.reduce((s, l) => s + l.amountSen, 0)).toBe(1_300_000);
   });

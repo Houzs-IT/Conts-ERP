@@ -6,8 +6,6 @@ import { categoryAccessReady, notMigrated } from '../../_lib/categoryAccessReady
 
 interface LimitedDepartment extends CategoryChoice { departmentId: string }
 
-/** GET /api/departments/category-access -> the product category catalog and every department that is limited to some
- *  of it. A department with no rows has no limit and is not listed. Management only. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response;

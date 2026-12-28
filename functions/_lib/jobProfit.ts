@@ -9,7 +9,6 @@ import { cleanBilled } from '../../src/lib/cleanPayer';
  *  the job (expenses linked by invoice_maintenance_id / invoice_task_id, paid by The Conts, never on a statement), or,
  *  until one is submitted, an estimate: the items' internal cost (maintenance) or the cleaner's pay (cleaning). The
  *  actual cost is The Conts' figure; nothing here is shown to an owner. */
-/** Who sees a job's actual cost and profit: the roles that see repair amounts today. */
 
 export const hasJobInvoices = (env: Env) => hasColumn(env, 'expenses', 'invoice_task_id');
 
@@ -37,7 +36,6 @@ async function invoicesFor(env: Env, col: 'invoice_maintenance_id' | 'invoice_ta
   return out;
 }
 
-/** Maintenance jobs: items, billing (the expense charged once finished, else the quote), actual cost and profit. */
 export async function maintenanceMoney(env: Env, ids: string[]): Promise<Map<string, JobMoney>> {
   const out = new Map<string, JobMoney>();
   if (!ids.length) return out;
@@ -73,9 +71,6 @@ export async function maintenanceMoney(env: Env, ids: string[]): Promise<Map<str
   return out;
 }
 
-/** Cleaning jobs: billing (the owner charge on the statement once charged; nothing for a clean The Conts pays, its
- *  charge or the job's own choice before it is charged, migration 0455; else the job's amount or the list price: cleanBilled),
- *  actual cost (invoices, else the cleaner's pay) and profit. */
 export async function cleaningMoney(env: Env, ids: string[]): Promise<Map<string, JobMoney>> {
   const out = new Map<string, JobMoney>();
   if (!ids.length) return out;
@@ -86,7 +81,6 @@ export async function cleaningMoney(env: Env, ids: string[]): Promise<Map<string
   const [jobs, charged, invoices] = await Promise.all([
     all<any>(env, `SELECT t.id, t.kind, t.unit_id, COALESCE(t.cleaning_billed_sen, t.amount) AS amount, t.cleaner_pay, ${payer} AS charge_to, u.bedrooms, ${layout} AS layout_type, COALESCE(t.scheduled_for, t.due_at, t.created_at) AS day_at
       FROM tasks t LEFT JOIN units u ON u.id = t.unit_id WHERE t.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, json),
-    // The owner's charge, and whether The Conts pays one (its charge stays as the record, off the statement).
     all<any>(env, `SELECT task_id, SUM(amount) FILTER (WHERE charge_to = 'owner') AS amount, bool_or(charge_to = 'the_conts') AS company
       FROM expenses WHERE task_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND charge_to IN ('owner', 'the_conts') GROUP BY task_id`, json),
     ready ? invoicesFor(env, 'invoice_task_id', ids) : Promise.resolve(new Map<string, Invoice[]>()),

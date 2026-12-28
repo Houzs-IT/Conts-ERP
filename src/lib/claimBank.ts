@@ -6,8 +6,6 @@
  */
 export interface ClaimBank { bankName: string; accountNo: string; accountName: string }
 
-/** The first field that is wrong, in the order of the form, or null when the bank can be sent. The account number is
- *  digits only, 5 to 30 of them, once spaces and dashes are dropped. */
 export function bankProblem(b: Partial<ClaimBank> | null | undefined): keyof ClaimBank | null {
   const bankName = String(b?.bankName ?? '').trim();
   const accountNo = String(b?.accountNo ?? '').replace(/[\s-]/g, '');
@@ -28,8 +26,6 @@ export const paidBackBy = (picked: 'float' | 'finance' | null, namesPo: boolean)
 export interface Payee { userId: string; name: string; accountName: string | null }
 export const NOT_LISTED = 'not-listed';
 
-/** Who a transfer goes to, as the claim sends it (engine handInHandler), or what is still missing. `payees` empty: there
- *  is nobody to choose by name, so the account is typed. */
 export function paidTo(x: { someoneElse: boolean; payees: readonly Payee[]; payeeId: string; bank: ClaimBank }):
   { ok: true; send: { payeeUserId: string } | { bank: ClaimBank }; name: string } | { ok: false; wrong: keyof ClaimBank | 'payee' } {
   if (x.someoneElse && x.payees.length > 0 && x.payeeId !== NOT_LISTED) {

@@ -1,19 +1,3 @@
-/* GET /accounting/payment-corrections — the Finance report is a filtered read
- * of the SO audit log, and these cases pin the FILTER, which is the whole
- * design: the payment actions made on the right (`source = 'amend'`), the
- * three payment actions, only this company, only this month — plus, since
- * docs/bugs/0888, the untagged rows a role holding the key TODAY wrote before
- * the rule asked it why, and beside every row who first recorded the payment.
- * A same-day fix by a role without the key carries the default source and
- * must not appear (owner 2026-09-10: 靠权限改的来决定); a header edit in the
- * same month is not a payment action at all.
- *
- * Driven through the REAL handler on a bare app with the fake PostgREST client,
- * the way controlCheckPaymentDrift.test.ts does — the accounting router
- * carries supabaseAuth, which cannot run without Worker bindings. The holders
- * of the key come off the Houzs DB (roles / users / user_companies), stood in
- * for by a three-table fake that answers the SQL permissionHolders writes.
- */
 import { describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
@@ -40,22 +24,15 @@ const sb = fakeSb({
   mfg_so_audit_log: [
     row('in-month'),
     row('deleted', { action: 'DELETE_PAYMENT', so_doc_no: '2990-SO-2609-002', payment_id: 'pay-2', field_changes: [{ field: 'amountSen', from: 50_000, to: null }, { field: 'ledger', from: 'JE-2609-0040', to: null }], created_at: '2026-09-05T08:00:00Z' }),
-    /* An add on the right (docs/bugs/0888). */
     row('added', { action: 'ADD_PAYMENT', so_doc_no: '2990-SO-2609-003', payment_id: 'pay-3', note: 'Balance collected on delivery', field_changes: [{ field: 'paidAt', from: null, to: '2026-09-12' }, { field: 'method', from: null, to: 'cash' }, { field: 'amountSen', from: null, to: 150_000 }, { field: 'ledger', from: null, to: 'JE-2609-0070' }], created_at: '2026-09-12T01:00:00Z' }),
-    /* An untagged correction from before payments were tagged: its recorder is
-       read off the order's own ADD rows. */
     row('untagged', { so_doc_no: '2990-SO-2609-004', payment_id: null, created_at: '2026-09-08T01:00:00Z', field_changes: [{ field: 'amountSen', from: 30_000, to: 30_100 }] }),
-    /* The owner's add from BEFORE the rule: default source, by a name whose role
-       holds the key today. Listed, marked, no reason. */
     row('before-rule', { action: 'ADD_PAYMENT', so_doc_no: '2990-SO-2609-005', payment_id: 'pay-5', source: 'web', note: null, field_changes: [{ field: 'amountSen', from: null, to: 20_000 }], created_at: '2026-09-14T00:30:00Z' }),
-    /* The neighbours that must NOT appear. */
     row('same-day-fix-by-sales', { source: 'web', actor_name_snapshot: 'Rachael' }),
     row('automation-by-holder', { source: 'automation', action: 'ADD_PAYMENT' }),
     row('header-edit', { action: 'UPDATE_HEADER' }),
     row('other-company', { company_id: 2 }),
     row('last-month', { created_at: '2026-08-31T23:59:59Z' }),
     row('next-month', { created_at: '2026-10-01T00:00:00Z' }),
-    /* The ADD rows the recorder lookups read — these are not in the month. */
     row('add-of-pay-1', { action: 'ADD_PAYMENT', payment_id: 'pay-1', source: 'web', actor_name_snapshot: 'Rachael', note: null, field_changes: [{ field: 'amountSen', from: null, to: 199_000 }], created_at: '2026-08-29T06:00:00Z' }),
     row('add-of-pay-2-scan', { action: 'ADD_PAYMENT', so_doc_no: '2990-SO-2609-002', payment_id: 'pay-2', source: 'automation', actor_name_snapshot: null, note: 'Auto: payment recorded from scanned receipt (background scan job)', field_changes: [{ field: 'amountSen', from: null, to: 50_000 }], created_at: '2026-08-30T06:00:00Z' }),
     row('add-of-so-004', { action: 'ADD_PAYMENT', so_doc_no: '2990-SO-2609-004', payment_id: null, source: 'web', actor_name_snapshot: 'Zack', note: null, field_changes: [{ field: 'amountSen', from: null, to: 30_000 }], created_at: '2026-08-20T06:00:00Z' }),
@@ -82,10 +59,6 @@ const CALLER = {
   user_metadata: { name: 'Chew' }, aud: 'authenticated', created_at: '',
 } as unknown as User;
 
-/* The Houzs DB, as permissionHolders.ts and the route query it: roles (no
-   bind), then users by role, then user_companies by user, then names by id.
-   The Finance role grants the key literally; the Owner role carries only the
-   wildcard and must not count; Chew's own role carries both. */
 type HoldersDb = { roles: Array<{ id: number; permissions: string }>; users: Array<{ id: number; name: string; role_id: number; status: string }>; grants: Array<{ user_id: number; company_id: number }> };
 const HOLDERS: HoldersDb = {
   roles: [
@@ -161,11 +134,6 @@ describe('GET /accounting/payment-corrections', () => {
     expect(body.rows.find((r) => r.id === 'added')).toMatchObject({ kind: 'added', customer: 'Tan Ah Kow', amountToSen: 150_000, reason: 'Balance collected on delivery', jeNo: 'JE-2609-0070' });
   });
 
-  /* Who FIRST recorded the payment (owner 2026-09-14: 我就是要看原本是谁记录这一笔的):
-     the tagged edit follows its payment id to Rachael's ADD row; the tagged
-     delete's ADD row is the scan job's and names nobody, so the collector on
-     the payment row answers; the untagged edit reads its order's one earlier
-     add; the add names itself; the before-the-rule add names itself too. */
   it('names who first recorded each payment, by the ADD row, the collector, or the order\'s one earlier add', async () => {
     const body = await (await get('?month=2026-09')).json() as Report;
     const by = Object.fromEntries(body.rows.map((r) => [r.id, [r.recordedBy, r.recordedOn]]));
@@ -184,8 +152,6 @@ describe('GET /accounting/payment-corrections', () => {
   });
 
   it('the before-the-rule rows follow the roles that hold the key LITERALLY — a wildcard-only role is not a holder', async () => {
-    /* Same rows, but the only role naming the key is nobody's: Chew's row is
-       on the wildcard alone, so his untagged add is no longer listed. */
     const body = await (await get('?month=2026-09', {
       ...HOLDERS, roles: [{ id: 1, permissions: '["*"]' }, { id: 7, permissions: '["*"]' }, { id: 325, permissions: '["scm.so_payment.amend"]' }, { id: 8, permissions: '["sales.read"]' }],
     })).json() as Report;
@@ -211,8 +177,6 @@ describe('GET /accounting/payment-corrections', () => {
     expect((await get('?month=Sept')).status).toBe(400);
   });
 
-  /* A month with the before-the-rule rows silently missing would be a
-     different document from the one asked for. */
   it('refuses the report when the holders of the key cannot be read', async () => {
     const res = await get('?month=2026-09', new Error('D1 is away'));
     expect(res.status).toBe(500);

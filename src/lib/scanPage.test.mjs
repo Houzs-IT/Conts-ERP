@@ -1,6 +1,3 @@
-// node --test src/lib/scanPage.test.mjs (npm test). A photo picked on Scan bills is sent with its own image type: a PNG
-// labelled JPEG was refused by the reader (3 Nov 2026, the September TNB run). Images the reader cannot take, or too big
-// for it, are redrawn as a JPEG first.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pageFileName, needsJpeg } from './scanPage.ts';

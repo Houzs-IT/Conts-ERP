@@ -1,5 +1,3 @@
-// Mail Center per-person read state and "needs acknowledgement" (DEV-03 P2).
-// Shared by the desktop thread, the inbox sidebar and the phone.
 import { useState } from "react";
 import { CheckCheck, Eye, Loader2, MailCheck } from "lucide-react";
 import { api } from "../../api/client";
@@ -32,7 +30,6 @@ export async function acknowledgeMessage(messageId: string): Promise<void> {
   void queryClient.invalidateQueries({ queryKey: buildQueryKey(PENDING_KEY) });
 }
 
-/** "Read by 2 of 3" for the mailbox's people; names on hover. */
 export function ReadByLine({ readers }: { readers?: ThreadReaders | null }) {
   if (!readers || readers.members.length < 2) return null;
   const read = readers.members.filter((m) => m.readAt);
@@ -48,7 +45,6 @@ export function ReadByLine({ readers }: { readers?: ThreadReaders | null }) {
   );
 }
 
-/** Under a message: who acknowledged, who still owes it, and the caller's own button. */
 export function MessageAcks({
   acks,
   ackRequestId,
@@ -126,7 +122,6 @@ export function MessageAcks({
   );
 }
 
-/** "To acknowledge" in the inbox sidebar: what the caller still owes. */
 export function PendingAcks({ onOpen }: { onOpen: (threadId: string) => void }) {
   const { data } = useQuery<OwedAck[]>(PENDING_KEY, () => api.get(PENDING_KEY), []);
   const owed = data ?? [];

@@ -1,8 +1,3 @@
-// Conts only (not part of Houzs's code): /scm/petty-cash/:id — one department's float: the balance, and every receipt
-// handed in on it for a month, with photos (finance, chew 28 Oct 2026: 收据照片、按月份筛选和导出 Excel). Finance checks
-// each receipt (choosing the account), rejects with a reason, records money repaid or returned, writes off, tops the
-// float up, and exports the month to Excel. SOP 6; design §4.5, §4.7. A receipt that is no formal invoice is marked
-// so (No formal invoice): the person sends the formal invoice from My claims (chew, 18 Dec 2026; FormalInvoiceControl).
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { writeScmHandoff } from "../lib/scmHandoffStorage";
@@ -28,9 +23,7 @@ const ringgitToSen = (v: string): number | null => {
   const n = Number(v.replace(/[,\s]/g, "").replace(/^RM/i, ""));
   return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : null;
 };
-/** As ringgitToSen, but 0 (or blank) is allowed: the cash a keeper held at the start may be nothing. */
 const ringgitToSen0 = (v: string): number | null => (v.trim() === "" || Number(v.replace(/[,\s]/g, "").replace(/^RM/i, "")) === 0 ? 0 : ringgitToSen(v));
-/** What the lines say, each thing once: a claim for several POs often repeats itself. */
 const eachOnce = (said: (string | null | undefined)[]): string => [...new Set(said.filter(Boolean))].join("; ");
 
 export function PettyCashFloat() {
@@ -61,20 +54,15 @@ export function PettyCashFloat() {
 
   const f = q.data?.float;
   const receipts = q.data?.receipts ?? [];
-  /* A line's project by its name and code, on screen and in the export (finance, 9 Dec 2026: "project 315" said
-     nothing about which project it was). */
   const projects = useProjectOptions();
   const projectName = (id: number) => {
     const p = projects.data?.projects.find((x) => x.id === id);
     return p ? projectLabel(p) : `project ${id}`;
   };
-  /** A line's amount and the project it is for: a PO for two projects has a line for each, with the same words. */
   const lineAmount = (l: ClaimLine) => `RM ${fmtSenPlain(l.amountSen)}${l.projectId != null ? ` for ${projectName(l.projectId)}` : ""}`;
   const waiting = receipts.filter((r) => r.status === "HANDED_IN");
   const accountName = (code: string | null) => (code ? opts.data?.expenseAccounts.find((a) => a.code === code)?.name ?? code : "—");
 
-  /** An account for each of these lines, asked one by one; the first one chosen can go on the rest, as a claim for
-      several POs has a line for each (chew, 16 Dec 2026). Null when finance closes the list. */
   const askAccounts = async (lines: ClaimLine[], ask: (l: ClaimLine) => { title: string; body: string }): Promise<string[] | null> => {
     const options = (opts.data?.expenseAccounts ?? []).map((a) => ({ value: a.code, label: `${a.code} ${a.name}` }));
     const codes: string[] = [];
@@ -93,7 +81,6 @@ export function PettyCashFloat() {
     }
     return codes;
   };
-  /** Finance chooses the account for every line that has none, then the receipt is checked and booked. */
   const linesWithAccounts = async (r: Receipt) => {
     const open = r.lines.filter((l) => !l.accountCode);
     const codes = await askAccounts(open, (l) => ({
@@ -176,7 +163,6 @@ export function PettyCashFloat() {
         validate: (x) => (ringgitToSen0(x) == null ? "Enter an amount in RM, or 0." : null) });
       if (v != null) await run(`${pettyPath}/floats/${id}`, { openingSen: ringgitToSen0(v) }, "PATCH");
     } else if (how === "po") {
-      /* Finance only (finance, 11 Dec 2026): when on, each receipt offers "Issue PO". */
       const on = await choose({ title: "Issue purchase orders from this float's receipts?", body: "When on, finance sees Issue PO on each receipt: a new purchase order filled from the receipt, which then names it.",
         options: [{ value: "on", label: "On" }, { value: "off", label: "Off" }] });
       if (on) await run(`${pettyPath}/floats/${id}`, { canIssuePo: on === "on" }, "PATCH");
@@ -185,8 +171,6 @@ export function PettyCashFloat() {
     }
   };
 
-  /* Issue PO (finance, 11 Dec 2026): the receipt rides to the New purchase order page, which fills itself from it and,
-     once saved, has the receipt name the PO. */
   const issuePo = (r: Receipt) => {
     const ok = writeScmHandoff("poFromReceipt", {
       receiptId: r.id, receiptNo: r.receiptNo, keeperName: f?.keeperName ?? "", vendorName: r.vendorName, supplierId: r.supplierId ?? null, floatId: r.floatId, spendDate: r.spendDate,

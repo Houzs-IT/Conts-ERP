@@ -8,7 +8,6 @@ import Icon from './Icon';
 import { FieldNotificationBell } from './NotificationBell';
 import { jobTitle } from '../lib/vocabulary';
 
-/** The portal's bottom bar. */
 const TABS: { to: string; label: keyof PortalStrings['nav']; icon: string; match: (path: string) => boolean }[] = [
   { to: '/portal/today', label: 'jobs', icon: 'ClipboardList', match: p => !/^\/portal\/(clock|pay|me|receipts)/.test(p) },
   { to: '/portal/receipts', label: 'receipts', icon: 'Receipt', match: p => p.startsWith('/portal/receipts') },
@@ -16,11 +15,8 @@ const TABS: { to: string; label: keyof PortalStrings['nav']; icon: string; match
   { to: '/portal/pay', label: 'pay', icon: 'Wallet', match: p => p.startsWith('/portal/pay') },
   { to: '/portal/me', label: 'me', icon: 'CircleUser', match: p => p.startsWith('/portal/me') },
 ];
-/** Renovation staff have no jobs in the portal: their own receipts, clock, pay and leave. */
 const RENOVATION_TABS = TABS.filter(tab => tab.label === 'receipts' || tab.label === 'clock' || tab.label === 'pay' || tab.label === 'me');
 
-/** Housekeepers and technicians work on a phone, in a car park, one-handed.
- *  One column, 44px targets, and the whole page scrolls normally. */
 export default function FieldShell({ children }: { children: ReactNode }) {
   const { user } = useSession();
   const path = useLocation().pathname;
@@ -30,7 +26,6 @@ export default function FieldShell({ children }: { children: ReactNode }) {
   const home = isRenovator ? '/portal/clock' : '/portal/today';
   const lang = usePortalLang();
   const t = usePortalText();
-  // The page's language follows the portal's, so screen readers and fonts read Chinese and Burmese right.
   useEffect(() => {
     document.documentElement.lang = lang;
     return () => { document.documentElement.lang = 'en'; };
@@ -51,14 +46,12 @@ export default function FieldShell({ children }: { children: ReactNode }) {
           style={{ width: 44, height: 44, flex: 'none', display: 'grid', placeItems: 'center', borderRadius: radius.control, border: '1px solid rgba(255,255,255,0.14)', color: color.onDark }}>
           <Icon name={atAccount ? 'House' : 'Settings'} size="nav" />
         </Link>
-        {/* Log out sits at the bottom of Settings (AccountPage), never one mis-tap from the bell (owner, Oct 2026). */}
       </header>
 
       <main style={{ flex: 1, padding: atAccount ? '16px 16px 32px' : '16px 16px 96px', display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 560, width: '100%', boxSizing: 'border-box', margin: '0 auto' }}>
         {children}
       </main>
 
-      {/* Jobs, Clock, Pay and Me (HR phases 2 to 4). Hidden on Settings, which has its own way back. */}
       {!atAccount && (
         <nav aria-label={t.nav.portal} style={{
           position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 20, display: 'grid', gridTemplateColumns: `repeat(${tabs.length}, 1fr)`,

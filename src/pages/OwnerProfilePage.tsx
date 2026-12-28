@@ -40,18 +40,6 @@ import { areaOpen } from '../lib/navigation';
 import { mayInviteOwners, mayViewAsOwner, portalAction, portalBadge, portalOf } from './owners/portalAccess';
 import { go } from '../lib/go';
 
-/**
- * The OWNER PROFILE (`/owners/:id`): one card per unit with its revenue model and the month's Unit P&L (Gross Income,
- * each deduction, To Operator, what comes off after the split, Net Payout to Owner), worked out by the statement
- * engine (GET /api/owners?id=&month=), the month's totals, and the Owner Income Report by owner (all units combined)
- * or by unit, generated here when the month has no owner statement yet. Below: expenses by unit (Cleaning,
- * Maintenance repair, Utilities, Maintenance fee (condo), Other fees), payout details (edited here; they are the owner's, not a unit's) and the
- * statement history, each statement's make-up opening in place.
- *
- * Owner statements and owner payouts are run from here (owner, 11 Oct 2026): the month bar takes the statement's
- * next step (mark final, send, mark paid, add an adjustment) and Owner payouts lists every transfer to this owner.
- */
-
 type ReportView = 'owner' | 'unit';
 
 export default function OwnerProfilePage({ ownerId }: { ownerId: string }) {
@@ -62,7 +50,6 @@ export default function OwnerProfilePage({ ownerId }: { ownerId: string }) {
   const money = !!user && areaOpen(user.role, 'finance', user.access);
   const [params, setParams] = useSearchParams();
   const thisMonth = todayMyt().slice(0, 7);
-  // Opens on last month: the month whose statement is being prepared or was just sent.
   const month = /^\d{4}-\d{2}$/.test(params.get('month') ?? '') ? params.get('month')! : shiftMonth(thisMonth, -1);
   const view: ReportView = params.get('report') === 'unit' ? 'unit' : 'owner';
   const setParam = (k: string, v: string | null) => setParams(p => { const n = new URLSearchParams(p); if (v) n.set(k, v); else n.delete(k); return n; }, { replace: true });
@@ -98,8 +85,6 @@ export default function OwnerProfilePage({ ownerId }: { ownerId: string }) {
   const st = o.statement ?? null;
   const reportHref = st?.hasUnits ? `/finance/statements/${encodeURIComponent(st.id)}/report${view === 'owner' ? '?view=owner' : ''}` : null;
   const unitChoices = o.units.map(u => ({ id: u.unitId, label: u.unitLabel }));
-  // What the report button does for the month: open the report; for a month paid before Property OS (no unit figures),
-  // the statement as it was paid; otherwise build this owner's statement first (a draft, or a draft rebuilt).
   const reportAction: 'open' | 'legacy' | 'generate' = reportHref ? 'open' : st && st.state !== 'provisional' ? 'legacy' : 'generate';
 
   async function ownerReport() {
@@ -126,7 +111,6 @@ export default function OwnerProfilePage({ ownerId }: { ownerId: string }) {
     if (!o) return;
     try {
       await api.patch(`/units/${u.unitId}`, { ownerId: o.id });
-      // The unit's own contract with this owner, on the terms chosen when linking.
       await api.put(`/units/${u.unitId}/contract`, u.model === 'grr'
         ? { revenueModel: 'grr', monthlyRent: u.grrAmount ?? 0, startsOn: todayMyt() }
         : { revenueModel: 'management', ownerPct: 100 - (u.feePct ?? 25), managementPct: u.feePct ?? 25, agentPct: 0, startsOn: todayMyt() });
@@ -149,13 +133,11 @@ export default function OwnerProfilePage({ ownerId }: { ownerId: string }) {
       toast({ tone: 'critical', title: 'Default fee was not saved.', body: errorMessage(e, 'Try again in a moment.') });
     }
   }
-  // Invite, resend the invitation or email a reset link, whichever fits the login's state (owners/portalAccess.ts).
   const portal = mayInviteOwners(user) ? portalAction(o, {
     toast, confirm: setDialog,
     onDone: state => { patch({ portalInvited: true, portal: { ...portalOf(o), state, invitedAt: state === 'invited' ? new Date().toISOString() : portalOf(o).invitedAt } }); reload(); },
   }) : null;
   const badge = portalBadge(o);
-  // Management and Finance only, and only for an owner with a unit (their portal is empty otherwise).
   const viewAs = mayViewAsOwner(user) && o.units.length > 0;
   function deleteOwner() {
     if (!o) return;
@@ -192,7 +174,6 @@ export default function OwnerProfilePage({ ownerId }: { ownerId: string }) {
           </span>
         }
         actions={viewAs ? (
-          // View as owner moved here from Owner B (owner, 12 Nov 2026): the owner's real portal, read-only, under a band.
           <Button size="sm" variant="secondary" icon={<Icon name="Eye" size="sm" />} onClick={() => navigate(`/owners/${encodeURIComponent(o.id)}/portal`)}>View as owner</Button>
         ) : undefined}
         primary={portal ? <Button size="sm" variant="secondary" icon={<Icon name={portal.icon} size="sm" />} onClick={portal.run}>{portal.label}</Button> : undefined}
@@ -202,7 +183,6 @@ export default function OwnerProfilePage({ ownerId }: { ownerId: string }) {
 
       <OwnerDetails owner={o} ready={!!data?.detailsReady} canEdit onSaved={reload} />
 
-      {/* Month, report view and the report itself. */}
       <Card>
         <div className="flex flex-wrap items-center gap-3 py-3 px-4 max-md:flex-col max-md:items-stretch">
           <MonthStepper label={monthLabel(month)} onStep={by => setParam('month', shiftMonth(month, by) === shiftMonth(thisMonth, -1) ? null : shiftMonth(month, by))} />
@@ -291,7 +271,6 @@ export default function OwnerProfilePage({ ownerId }: { ownerId: string }) {
       {modal === 'link' && <LinkUnitModal owner={o.displayName} units={rosterUnits} onClose={() => setModal(null)} onSubmit={linkUnit} />}
       {modal === 'defaultFee' && <DefaultFeeModal current={o.defaultManagementFeePct} owner={o.displayName} onClose={() => setModal(null)} onSubmit={saveDefaultFee} />}
       <ConfirmDialog spec={dialog} busy={busy} onClose={() => { if (!busy) setDialog(null); }} />
-      {/* Phones (owner, Oct 2026): the two things done most on an owner, fixed above the tab bar. */}
       <div data-print-hide className="md:hidden fixed left-0 right-0 z-30 bottom-[calc(64px+env(safe-area-inset-bottom))] px-4 py-2.5 bg-card [border-top:1px_solid_var(--color-line)] flex gap-2.5">
         {o.phone
           ? <a href={`https://wa.me/${o.phone.replace(/[^0-9]/g, '')}`} target="_blank" rel="noreferrer"
@@ -313,7 +292,6 @@ export default function OwnerProfilePage({ ownerId }: { ownerId: string }) {
   );
 }
 
-/** By owner: one combined report across the owner's units, in the report's words, with each unit's part under it. */
 function OwnerCombined({ o, month }: { o: Owner; month: string }) {
   const units = o.units.filter(u => u.figures);
   if (!units.length) return <Card><div className="p-5 text-copy text-muted-ink">Figures are visible to finance and management.</div></Card>;
@@ -360,7 +338,6 @@ function OwnerCombined({ o, month }: { o: Owner; month: string }) {
   );
 }
 
-/** One unit's month, the way its revenue model pays the owner: its Unit P&L, which rolls up to the owner. */
 function UnitCard({ u, reportHref }: { u: UnitLine; reportHref: string | null }) {
   const types = useContractTypes();
   const f = u.figures;
@@ -429,7 +406,6 @@ function DefaultFeeModal({ current, owner, onClose, onSubmit }: { current: numbe
   );
 }
 
-/** The profile before it arrives: the month bar, then a unit card per column with its statement lines. */
 function ProfileSkeleton() {
   return (
     <div aria-hidden className="flex flex-col gap-5">

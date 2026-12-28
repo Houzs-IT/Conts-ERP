@@ -30,8 +30,6 @@ import { StatRow, StatTile } from '../components/Metric';
 import { ChoiceChips } from '../components/ChoiceChips';
 import { useBanks } from '../lib/banks';
 
-/** How the bank file splits an owner's payout into transfers, chosen at each download (chew, 13 Nov 2026;
- *  functions/api/payouts/export.ts). Every transfer goes to one account, so each grouping also splits by account. */
 type Grouping = 'building' | 'owner' | 'unit';
 const GROUPINGS: { value: Grouping; label: string; help: string }[] = [
   { value: 'building', label: 'Building', help: "An owner's units in the same building, paid to the same account, are one transfer. As before." },
@@ -48,7 +46,6 @@ const PAGE_SIZE = 100;
 const SIZES = [50, 100, 200, 500];
 export interface BankRow {
   units: string; ownerName: string; bankName: string | null; accountNumber: string; amount: number; payouts: number;
-  /** The unit split could not be made, so the row is not safe to transfer without a look. `note` says why. */
   checkByHand: boolean; note?: string;
 }
 const BANK_COLS: ExportColumn[] = [
@@ -66,25 +63,20 @@ const FALLBACK: Payload = {
   ],
 };
 
-/** Attention-first: failed rises to the top, paid settles to the bottom. */
 const GROUP_ORDER: PayoutState[] = ['failed', 'pending', 'processing', 'paid', 'cancelled'];
 const RANK: Record<PayoutState, number> = { failed: 0, pending: 1, processing: 2, paid: 3, cancelled: 4 };
 type Filter = 'all' | PayoutState;
 
 const destination = payoutDestination;
 
-/** `embedded`: shown as the Owners list's Payouts tab (owner, 11 Oct 2026), under the Owners title. */
 export default function PayoutsPage({ embedded = false }: { embedded?: boolean }) {
   const url = useUrlState();
   const { user } = useSession();
   const canAct = !!user && user.role !== 'owner';
-  useBanks(canAct); // the banks' names as kept on Owners > Banks, for the list and the Excel
+  useBanks(canAct);
   const filter: Filter = (GROUP_ORDER as string[]).includes(url.get('state')) ? url.get('state') as PayoutState : 'all';
   const setFilter = (f: Filter) => url.set({ state: f === 'all' ? null : f, page: null });
-  // The header and the run button speak for every payout, not for the search or month being looked at.
   const overall = useApi<Payload>('/payouts?pageSize=1');
-  // No month in the address opens on the newest statement month, so the list and the bank Excel start on one
-  // month (owner, 22 Oct 2026); "all" is the explicit pick of every month.
   const periodParam = url.get('period'), q = url.get('q');
   const period = periodParam === 'all' ? '' : periodParam || (overall.data?.periods?.[0] ?? '');
   const waitForMonth = !periodParam && !overall.data && overall.loading;
@@ -97,7 +89,6 @@ export default function PayoutsPage({ embedded = false }: { embedded?: boolean }
 
   const [confirm, setConfirm] = useState<{ payout: Payout; kind: 'retry' | 'paid' } | null>(null);
   const [bulkPaid, setBulkPaid] = useState<{ rows: Payout[]; clear: () => void } | null>(null);
-  // Export asks how to group the transfers first; `only` holds the ticked payouts, if any.
   const [exportAsk, setExportAsk] = useState<{ only?: Payout[] } | null>(null);
   const [grouping, setGrouping] = useState<Grouping>('building');
   const [exporting, setExporting] = useState(false);
@@ -113,7 +104,6 @@ export default function PayoutsPage({ embedded = false }: { embedded?: boolean }
 
   const allRows = useMemo(() => data?.data ?? [], [data]);
 
-  // Counts and the outstanding amount come from the server, so they cover every payout, not just this page.
   const counts = useMemo(() => {
     if (data?.counts) return data.counts;
     const c: Record<PayoutState, number> = { failed: 0, pending: 0, processing: 0, paid: 0, cancelled: 0 };
@@ -125,7 +115,6 @@ export default function PayoutsPage({ embedded = false }: { embedded?: boolean }
   const failed = allRows.filter(r => r.state === 'failed');
   const sum = overall.data?.counts && overall.data.outstanding !== undefined ? { counts: overall.data.counts, due: overall.data.outstanding } : null;
 
-  // The server already answers in attention order (failed, pending, processing, paid); the sample data does not.
   const visible = useMemo(() => {
     const rows = filter === 'all' ? allRows : allRows.filter(r => r.state === filter);
     return [...rows].sort((a, b) => RANK[a.state] - RANK[b.state]);
@@ -133,7 +122,6 @@ export default function PayoutsPage({ embedded = false }: { embedded?: boolean }
   const total = data?.total ?? visible.length;
   const filtered = filter !== 'all' || !!periodParam || !!q;
 
-  // The row changes only after the server has accepted the change.
   async function transition(p: Payout, kind: 'retry' | 'paid') {
     const next: PayoutState = kind === 'retry' ? 'processing' : 'paid';
     setBusy(true);
@@ -149,7 +137,6 @@ export default function PayoutsPage({ embedded = false }: { embedded?: boolean }
     } finally { setBusy(false); }
   }
 
-  // One PATCH per payout, so each keeps its own role check, audit line and owner email.
   async function markAllPaid() {
     if (!bulkPaid) return;
     const rows = bulkPaid.rows;
@@ -166,7 +153,6 @@ export default function PayoutsPage({ embedded = false }: { embedded?: boolean }
     });
   }
 
-  /** Export: a month (or ticked payouts) is needed first, then the grouping is asked (chew, 13 Nov 2026). */
   async function askExport(only?: Payout[]) {
     if (!only && !period) {
       toast({ tone: 'warning', title: 'Pick a statement month first.', body: 'Or tick the payouts to export. All months together would add up payouts already made.' });
@@ -176,8 +162,6 @@ export default function PayoutsPage({ embedded = false }: { embedded?: boolean }
     setExportAsk({ only });
   }
 
-  /** Download keeps the dialog open and busy until the file is made, so a second click cannot make a second file
-   *  (review M2). A failure leaves it open to try again. */
   async function download() {
     if (!exportAsk || exporting) return;
     setExporting(true);
@@ -197,7 +181,6 @@ export default function PayoutsPage({ embedded = false }: { embedded?: boolean }
   async function exportBank(only: Payout[] | undefined, group: Grouping) {
     const params: Record<string, string> = { ...(only ? { ids: only.map(r => r.id).join(',') } : { ...(filter !== 'all' ? { state: filter } : {}), ...(period ? { period } : {}), ...(q ? { q } : {}) }), group };
     const { data: list, capped, payouts } = await api.get<{ data: BankRow[]; capped: boolean; payouts?: number }>(`/payouts/export?${new URLSearchParams(params)}`);
-    // The extra column appears only when a row needs it, so an ordinary file is unchanged.
     const byHand = list.filter(r => r.checkByHand).length;
     downloadTable('xlsx', 'payouts', 'Payouts', byHand ? [...BANK_COLS, { label: 'Check by hand', kind: 'text' }] : BANK_COLS,
       list.map(r => [r.units, personName(r.ownerName), bankName(r.bankName) ?? '', r.accountNumber, r.amount, ...(byHand ? [r.checkByHand ? r.note ?? 'Check this row by hand.' : ''] : [])]));
@@ -273,7 +256,6 @@ export default function PayoutsPage({ embedded = false }: { embedded?: boolean }
 
       <ApprovalBanner items={runs.data?.data ?? []} onChanged={() => { runs.reload(); reload(); overall.reload(); void refreshNavCounts(); }} />
 
-      {/* Failed payouts are surfaced first, with the reason and the fix. */}
       {(filter === 'all' || filter === 'failed') && failed.map(p => (
         <Card key={p.id} style={{ borderColor: 'var(--color-critical-line)' }}>
           <div className="px-5 py-[15px] flex items-center gap-4 flex-wrap">

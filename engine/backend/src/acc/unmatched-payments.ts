@@ -40,19 +40,12 @@ import { resolveRoles } from './rules';
 
 export type PaymentSource = 'SOPAY' | 'SIPAY';
 
-/** Where an unmatched payment is stuck — the screen words each one. */
 export type UnmatchedState =
-  /** A card payment no merchant report line has claimed yet. */
   | 'CARD_NOT_REPORTED'
-  /** A merchant report line claims it; nobody has confirmed that line yet. */
   | 'CARD_TO_CONFIRM'
-  /** Cash or a transfer finance has not confirmed against the bank yet. */
   | 'WAITING_CONFIRMATION'
-  /** Confirmed, but there is no live entry for it in the books. */
   | 'CONFIRMED_NOT_POSTED'
-  /** Confirmed and booked; its bank's statement for the day is uploaded, no line matched to it. */
   | 'NOT_MATCHED'
-  /** Confirmed and booked; no statement of its bank reaching its day is uploaded yet. */
   | 'NO_STATEMENT';
 
 export type UnmatchedPayment = {
@@ -61,28 +54,21 @@ export type UnmatchedPayment = {
   docNo: string;
   customerName: string | null;
   salespersonName: string | null;
-  /** Who took the money — the payment's own collected_by. */
   collectedByName: string | null;
   paidOn: string;
   method: string;
   kind: 'card' | 'transfer' | 'cash';
-  /** card: the bank it was keyed with; transfer: its sub-type (TNG, Bank Transfer …). */
   channel: string | null;
   amountSen: number;
-  /** The approval code or transfer reference keyed with it. */
   reference: string | null;
-  /** The receipt's number (its draft number while it waits). */
   orNumber: string | null;
   ageDays: number;
   state: UnmatchedState;
-  /** Confirmed: the money account its entry debits, and the last day that account's statements reach. */
   bankAccountCode: string | null;
   statementUpTo: string | null;
-  /** Confirmed: its live entry's number. */
   jeNo: string | null;
 };
 
-/** One recorded payment, as the classifier needs it. */
 export type PaymentFact = {
   source: PaymentSource;
   id: string;
@@ -98,21 +84,13 @@ export type PaymentFact = {
   approvalCode: string | null;
 };
 
-/** What the confirmation and the two reconciliations have said, keyed `${source}:${id}`. */
 export type MatchFacts = {
-  /** Payments finance has confirmed: a FORMAL receipt, or a live entry from before confirmation existed. */
   confirmed: Set<string>;
-  /** Each payment's receipt number. */
   receiptNo: Map<string, string>;
-  /** The merchant report line claiming a card payment, and whether it is confirmed. */
   merchantClaims: Map<string, { confirmed: boolean }>;
-  /** A payment's live journal entry: its number and the money account it debits. */
   entries: Map<string, { jeNo: string; accountCode: string | null }>;
-  /** Entry numbers a POSTED bank statement line claims. */
   onTheBank: Set<string>;
-  /** Money account → the last day its uploaded statements cover. */
   statementUpTo: Map<string, string>;
-  /** The CASH role's account: no statement is ever uploaded for it. */
   cashAccount: string | null;
 };
 
@@ -129,7 +107,6 @@ const tagOf = (v: string | null | undefined): string | null => {
 const kindOf = (method: string): UnmatchedPayment['kind'] =>
   (CARD_METHODS.has(method) ? 'card' : method === 'cash' ? 'cash' : 'transfer');
 
-/** Every payment below that is not matched, oldest first — the one that has waited longest is the one to chase. */
 export function classifyUnmatched(payments: readonly PaymentFact[], facts: MatchFacts, today: string): UnmatchedPayment[] {
   const out: UnmatchedPayment[] = [];
   for (const p of payments) {
@@ -137,7 +114,6 @@ export function classifyUnmatched(payments: readonly PaymentFact[], facts: Match
     const key = `${p.source}:${p.id}`;
     const kind = kindOf(p.method);
     const claim = facts.merchantClaims.get(key);
-    /* A card the merchant report confirmed is matched; its payout is the bank's question. */
     if (kind === 'card' && claim?.confirmed) continue;
     const base = {
       source: p.source,
@@ -169,7 +145,6 @@ export function classifyUnmatched(payments: readonly PaymentFact[], facts: Match
       continue;
     }
     if (facts.onTheBank.has(entry.jeNo)) continue;
-    /* Booked on the cash account before confirmation existed: nothing to match it against. */
     if (entry.accountCode != null && entry.accountCode === facts.cashAccount) continue;
     const upTo = entry.accountCode ? (facts.statementUpTo.get(entry.accountCode) ?? null) : null;
     out.push({
@@ -183,15 +158,12 @@ export function classifyUnmatched(payments: readonly PaymentFact[], facts: Match
   return out.sort((a, b) => b.ageDays - a.ageDays || a.docNo.localeCompare(b.docNo));
 }
 
-/* ── The reads ──────────────────────────────────────────────────────────── */
-
 type Fail = { ok: false; reason: string };
 type Rows = Array<Record<string, any>>;
 
 const isoDay = (v: unknown): string => String(v ?? '').slice(0, 10);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Both payment tables, in the window — paged, so the row ceiling cannot quietly shorten the list. */
 async function readPayments(sb: any, companyId: number, from: string, to: string): Promise<{ ok: true; so: Rows; si: Rows } | Fail> {
   const cols = 'id, paid_at, amount_sen, approval_code, method, merchant_provider, online_type, collected_by';
   const so = await paginateAll<Record<string, any>>((lo, hi) => sb.from('mfg_sales_order_payments')
@@ -207,7 +179,6 @@ async function readPayments(sb: any, companyId: number, from: string, to: string
   return { ok: true, so: so.data ?? [], si: si.data ?? [] };
 }
 
-/** Whose sale each payment is, and the names of the salespeople and collectors. */
 async function readParties(sb: any, companyId: number, so: Rows, si: Rows): Promise<{
   ok: true; orders: Map<string, { customer: string | null; cancelled: boolean; salesperson: string | null }>;
   invoices: Map<string, { number: string | null; customer: string | null }>;
@@ -245,7 +216,6 @@ async function readParties(sb: any, companyId: number, so: Rows, si: Rows): Prom
   return { ok: true, orders, invoices, staffName: nameOf };
 }
 
-/** Each payment's receipt — FORMAL is confirmed — and its number. */
 async function readReceipts(sb: any, companyId: number, ids: string[]): Promise<{ ok: true; formal: Set<string>; receiptNo: Map<string, string> } | Fail> {
   const rows = await chunkIn<Record<string, any>>(ids, (batch, lo, hi) => sb.from('acc_official_receipts')
     .select('payment_source, payment_id, or_number, status')
@@ -261,7 +231,6 @@ async function readReceipts(sb: any, companyId: number, ids: string[]): Promise<
   return { ok: true, formal, receiptNo };
 }
 
-/** Which card payments a merchant report line claims, and whether that line is confirmed (its fee booked). */
 async function readMerchantClaims(sb: any, companyId: number, ids: string[]): Promise<{ ok: true; claims: MatchFacts['merchantClaims'] } | Fail> {
   const claims: MatchFacts['merchantClaims'] = new Map();
   if (ids.length === 0) return { ok: true, claims };
@@ -274,7 +243,6 @@ async function readMerchantClaims(sb: any, companyId: number, ids: string[]): Pr
     .select('id, confirmed_at, posted_je_no')
     .eq('company_id', companyId).in('id', batch).order('id').range(lo, hi));
   if (lines.error) return { ok: false, reason: `settlement lines: ${lines.error.message}` };
-  /* Confirmed = its fee booked — the test acc/payment-reconciled applies too. A link alone is the matcher's word. */
   const confirmedLine = new Set(lines.data.filter((r) => r.confirmed_at != null || r.posted_je_no != null).map((r) => Number(r.id)));
   for (const l of links.data) {
     const key = `${String(l.payment_source)}:${String(l.payment_id)}`;
@@ -284,8 +252,6 @@ async function readMerchantClaims(sb: any, companyId: number, ids: string[]): Pr
   return { ok: true, claims };
 }
 
-/** Each payment's live entry and money account, which entries a POSTED statement line claims, and how far each
-    account's statements reach. */
 async function readBankFacts(sb: any, companyId: number, ids: string[]): Promise<{
   ok: true; entries: MatchFacts['entries']; onTheBank: MatchFacts['onTheBank']; statementUpTo: MatchFacts['statementUpTo'];
 } | Fail> {
@@ -294,14 +260,12 @@ async function readBankFacts(sb: any, companyId: number, ids: string[]): Promise
     .eq('company_id', companyId).in('source_type', ['SOPAY', 'SIPAY']).in('source_doc_no', batch)
     .eq('posted', true).order('je_no').range(lo, hi));
   if (jeRows.error) return { ok: false, reason: `entries: ${jeRows.error.message}` };
-  /* `reversed` read here, not filtered in the query: the fake leaves it absent on a fresh row. */
   const live = jeRows.data.filter((r) => r.reversed !== true);
 
   const lineRows = await chunkIn<Record<string, any>>(live.map((r) => String(r.id)), (batch, lo, hi) => sb.from('journal_entry_lines')
     .select('journal_entry_id, account_code, debit_sen')
     .in('journal_entry_id', batch).order('journal_entry_id').range(lo, hi));
   if (lineRows.error) return { ok: false, reason: `entry lines: ${lineRows.error.message}` };
-  /* The MONEY leg is the debit — the credit is the customer's control, never a bank. */
   const moneyOf = new Map<string, string>();
   for (const l of lineRows.data) {
     const id = String(l.journal_entry_id);
@@ -343,7 +307,6 @@ async function readBankFacts(sb: any, companyId: number, ids: string[]): Promise
   return { ok: true, entries, onTheBank, statementUpTo };
 }
 
-/** Every customer payment dated in [from, to] that is not matched yet. */
 export async function loadUnmatchedPayments(
   sb: any,
   companyId: number,
@@ -360,7 +323,6 @@ export async function loadUnmatchedPayments(
   const take = (source: PaymentSource, r: Record<string, any>, docNo: string, customer: string | null, salesperson: string | null) => {
     const paidOn = isoDay(r.paid_at);
     if (!DAY.test(paidOn)) return;
-    /* Before the books start here: inside the opening balances, never booked or matched here. */
     if (isBeforeLedgerStart(paidOn, ls.settings)) return;
     facts.push({
       source, id: String(r.id), docNo, customerName: customer, salespersonName: salesperson,
@@ -391,7 +353,6 @@ export async function loadUnmatchedPayments(
   if (!receipts.ok) return receipts;
   if (!merchant.ok) return merchant;
   if (!bank.ok) return bank;
-  /* Confirmed: a FORMAL receipt, or a live entry from before confirmation existed (acc/receipts receiptConfirmation). */
   const confirmed = new Set(receipts.formal);
   for (const key of bank.entries.keys()) confirmed.add(key);
   const roles = await resolveRoles(sb, companyId);

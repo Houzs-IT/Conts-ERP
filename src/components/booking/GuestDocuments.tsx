@@ -7,7 +7,6 @@ import { api, errorMessage } from '../../lib/api';
 import { rm, date } from '../../lib/format';
 import { cx } from '../../lib/design-tokens';
 
-/** An invoice or official receipt issued for a booking (functions/_lib/guestDocuments.ts). */
 export interface GuestDocument {
   id: string; type: 'invoice' | 'receipt'; typeLabel: string; docNo: string; reservationId: string; paymentId: string | null;
   amount: number; issuedAt: string; issuedBy: string | null; voidedAt: string | null; voidedBy: string | null; voidReason: string | null;
@@ -18,10 +17,6 @@ interface PaymentLite { id: string; amount: number; receivedOn: string | null; s
 const failMessage = (e: unknown) => (errorMessage(e, 'Try again in a moment.'));
 const open = (d: GuestDocument) => window.open(d.pdf, '_blank', 'noopener');
 
-/**
- * The booking drawer's documents: Issue invoice, Issue receipt for each received guest payment, and every document
- * issued with View and Void. Voided ones stay, struck through, with the reason.
- */
 export function DocumentsSection({ reservationId, documents, payments, invoiceReason, onChanged }: {
   reservationId: string; documents: GuestDocument[]; payments: PaymentLite[]; invoiceReason: string | null; onChanged: () => void;
 }) {
@@ -87,7 +82,6 @@ export function DocumentsSection({ reservationId, documents, payments, invoiceRe
   );
 }
 
-/** Void with a reason. The number stays taken and is never issued again. */
 export function VoidDocumentDialog({ doc, onClose, onDone }: { doc: GuestDocument; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [reason, setReason] = useState('');

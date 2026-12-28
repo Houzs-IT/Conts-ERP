@@ -4,11 +4,6 @@ import { assignCleaners, rosterByIds, pickedCleanerIds } from '../../_lib/ops';
 
 const MAX = 200;
 
-/** POST /api/tasks/bulk-assign { taskIds?: string[], reservationIds?: string[], cleanerIds | cleanerId, force? }
- *  Gives one or more cleaners (all of them on every job) many cleans at once, from the Cleaning list's ticked rows or from ticked bookings (their open
- *  turnover cleans). Each task goes through the same assignCleaner as one at a time, so each is audited and the
- *  cleaner notified the same way (a finished clean is corrected quietly); a clean that clashes with the cleaner's other work is skipped
- *  with the reason unless force. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -24,7 +19,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!team?.length) return fail('VALIDATION', 'Pick a cleaner from the active roster.', 422, { cleanerId: 'Pick a cleaner.' });
   const names = team.map(c => c.full_name).join(', ');
 
-  // A booking's clean is its open turnover (or other clean) linked to it.
   const fromBookings = reservationIds.length ? await all<{ id: string; reservation_id: string }>(env, `
     SELECT t.id, t.reservation_id FROM tasks t
     WHERE t.reservation_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))

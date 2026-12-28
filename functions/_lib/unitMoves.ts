@@ -1,10 +1,3 @@
-/**
- * Reservations whose guest moved to another unit part-way through (reservation_unit_moves, migration 0450h; chew,
- * 8 Dec 2026). The reservation keeps the unit HostPlatform gave it; a move counts while its day falls inside the
- * reservation, so each unit has at least one night. Owner money is split in ownerStatement.ts splitMovedStay; the
- * calendar, the dashboards, Performance and the owner portal read the same split from here (chew, 8 Dec 2026:
- * "可以，照建议改"). Cleaning and the Airbnb reconciliation stay on the reservation itself.
- */
 import { type Env, all, one } from './db';
 
 /** `amount` split over `nights` (each part's nights, one or more of them 0): every part but the last that has nights
@@ -18,25 +11,14 @@ export function byNights(amount: number, nights: number[]): number[] {
 }
 
 let present = false;
-/** Whether migration 0450h has run on this database. Once it has, the answer is kept. */
 export async function movesReady(ask: (sql: string) => Promise<Array<{ ok: boolean }>>): Promise<boolean> {
   if (!present) present = !!(await ask(`SELECT to_regclass('reservation_unit_moves') IS NOT NULL AS ok`))[0]?.ok;
   return present;
 }
 export const movesReadyIn = (env: Env): Promise<boolean> => movesReady(sql => all<{ ok: boolean }>(env, sql));
 
-/** SQL: the move `mv` counts for the reservation `r` (its day inside the reservation), as splitMovedStay requires. */
 export const MOVE_INSIDE = `mv.moved_on::date > r.check_in::date AND mv.moved_on::date < r.check_out::date`;
 
-/**
- * Reservations by the unit their nights were spent in, for a FROM clause (alias it): one row per reservation on its own
- * unit, or for a moved one two rows, the unit left (check-in to the move day) and the unit moved to (the move day to
- * checkout). Each row has `cols` (more reservation columns), then unit_id, check_in and check_out of that part,
- * stay_in and stay_out of the whole reservation, and moved_on, moved_side ('from' | 'to') and moved_other (the other
- * unit's id), all null when the reservation was not moved. Money is the whole reservation's: share it by
- * (check_out - check_in) / (stay_out - stay_in). Without the moves table (or for Demo mode's tables) every reservation
- * is one row.
- */
 export function reservationParts(cols: string[], withMoves: boolean, table = 'reservations'): string {
   const head = cols.map(c => `r.${c}, `).join('');
   const whole = `SELECT ${head}r.unit_id, r.check_in, r.check_out, r.check_in AS stay_in, r.check_out AS stay_out,
@@ -50,8 +32,6 @@ export function reservationParts(cols: string[], withMoves: boolean, table = 're
 
 const dayNights = (from: string, to: string) => Math.max(0, Math.round((Date.parse(to.slice(0, 10)) - Date.parse(from.slice(0, 10))) / 864e5));
 
-/** One part's share of a moved reservation's money, the way the Unit report splits the host payout (byNights): the
- *  booking value and the site's fee each split by nights, so the part's host payout (value less fee) is its share. */
 export function partMoney(gross: number, fee: number, part: { side: 'from' | 'to'; movedOn: string; stayIn: string; stayOut: string }): { gross: number; fee: number } {
   const nights = [dayNights(part.stayIn, part.movedOn), dayNights(part.movedOn, part.stayOut)];
   const i = part.side === 'from' ? 0 : 1;
@@ -59,7 +39,6 @@ export function partMoney(gross: number, fee: number, part: { side: 'from' | 'to
   return { gross: byNights(payout, nights)[i] + feePart, fee: feePart };
 }
 
-/** The units that share each reservation's income: both units of a moved one. Reservations not moved are left out. */
 export async function movedUnits(env: Env, reservationIds: string[]): Promise<Map<string, string[]>> {
   const ids = [...new Set(reservationIds.filter(Boolean))];
   if (!ids.length || !(await movesReadyIn(env))) return new Map();
@@ -71,11 +50,9 @@ export async function movedUnits(env: Env, reservationIds: string[]): Promise<Ma
 
 export interface UnitMoveNote {
   movedOn: string; from: { building: string; unit: string }; to: { building: string; unit: string };
-  /** False when the reservation's dates changed since and the move day is no longer inside them: nothing is split. */
   counts: boolean;
 }
 
-/** The move recorded on one reservation, for the reservation drawer; null when there is none. */
 export async function unitMoveNote(env: Env, reservationId: string): Promise<UnitMoveNote | null> {
   if (!(await movesReadyIn(env))) return null;
   const m = await one<{ moved_on: string; from_building: string; from_unit: string; to_building: string; to_unit: string; counts: boolean }>(env, `

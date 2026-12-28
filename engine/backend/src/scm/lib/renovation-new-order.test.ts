@@ -1,6 +1,3 @@
-/* A renovation order is a contract from the moment it is confirmed. Pinned here, without a database: what a live order
-   must carry for that, that everything missing is said in one answer, and that a draft is asked for none of it. Signing
-   itself runs on a throwaway database in scripts/api-checks/renovation-turn-order.mjs. */
 import { describe, expect, test } from 'vitest';
 import { linesPriceSen, newOrderProblems } from './renovation-new-order';
 

@@ -2,23 +2,12 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { Button } from './Button';
 import Icon from './Icon';
 
-/**
- * Reason plus next action, always. Never a bare "No data".
- * Two different situations, never mixed up:
- *  - `kind="empty"` (default): nothing exists yet. Say why and offer the first action ("Start inspection").
- *  - `kind="filtered"`: records exist but none match. Offer "Clear filters" as a quiet link.
- * `bare` drops the card frame for use inside a card that already has one.
- */
-/** Whether this page's header already shows its primary action. The shell provides it; PageHeader turns it on.
- *  An empty list then gives only the reason, and the same "New ×××" is not repeated under it (owner, Oct 2026).
- *  `forceAction` keeps the button where the empty state is the only way in. */
 const PrimaryCtx = createContext<{ has: boolean; set: (v: boolean) => void; path?: string }>({ has: false, set: () => {} });
 export function PagePrimaryScope({ path, children }: { path: string; children: ReactNode }) {
   const [has, set] = useState(false);
   useEffect(() => { set(false); }, [path]);
   return <PrimaryCtx.Provider value={{ has, set, path }}>{children}</PrimaryCtx.Provider>;
 }
-/** The shell's current path, for PageHeader's eyebrow (the menu group). Undefined outside the app shell. */
 export function usePagePath(): string | undefined {
   return useContext(PrimaryCtx).path;
 }
@@ -64,7 +53,6 @@ export function EmptyState({ title, body, action, secondary, kind = 'empty', ico
   );
 }
 
-/** Skeletons only for predictable blocks. Never over a value already loaded. */
 export function Skeleton({ width = '100%', height = 14, radius = 4 }: { width?: number | string; height?: number; radius?: number }) {
   return <div className="skeleton" style={{ width, height, borderRadius: radius }} />;
 }
@@ -77,7 +65,6 @@ export function SkeletonRows({ rows = 5, height = 48 }: { rows?: number; height?
   );
 }
 
-/** Keep the content that loaded and name only what failed. */
 export function PartialFailure({ list }: { list: string[] }) {
   return (
     <div style={{
@@ -89,7 +76,6 @@ export function PartialFailure({ list }: { list: string[] }) {
   );
 }
 
-/** Visible but not editable. Restriction plus the route to get access. */
 export function PermissionNote({ children }: { children: ReactNode }) {
   return <span style={{ fontSize: 'var(--text-small)', color: 'var(--color-text-muted)' }}>{children}</span>;
 }

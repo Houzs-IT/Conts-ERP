@@ -3,7 +3,6 @@ import { requireSession, isFieldRole } from '../../../../_lib/auth';
 import { THREAD_COLUMNS, THREAD_FROM } from '../../../../_lib/messageThreads';
 import { aiConfigured, aiEnabled, draftMessageReply } from '../../../../_lib/aiDraft';
 
-/** How many of the latest messages the draft reads. */
 const RECENT = 12;
 
 /** POST /api/messages/threads/:id/draft — an AI draft of the reply to this conversation, for the reply box. Never sent:

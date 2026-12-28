@@ -1,9 +1,6 @@
-// All UI text is English, and nothing in the app uses emoji (icons come from lucide-react).
-// Scans code and comments alike: a Chinese note in a comment ends up pasted into a label sooner or later.
 import { runCheck, runIfMain, srcFiles, walk, read, lineHits } from './_lib.mjs';
 
 const CJK = /[぀-ヿ㐀-䶿一-鿿가-힯　-〿！-｠]/u;
-// Extended_Pictographic minus the plain typographic marks (c) (r) TM and the arrows, which are ordinary text.
 const EMOJI = /(?![©®™←-⇿])\p{Extended_Pictographic}|\u{FE0F}/u;
 
 export const cjk = {

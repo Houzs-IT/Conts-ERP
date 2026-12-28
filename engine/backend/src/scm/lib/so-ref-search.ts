@@ -1,19 +1,3 @@
-// ---------------------------------------------------------------------------
-// Find documents by their Sales Order's reference number (owner 2026-09-25:
-// "整个系统的search button都能搜到SO的ref number").
-//
-// The SO's reference lives on the SO (`ref`, with `customer_so_no` as the
-// fallback — frontend/src/lib/customer-ref.ts). DOs and SIs carry a COPY of
-// `ref`, but the copy is unreliable: on 2026-09-25, 205 / 474 DOs and 79 / 205
-// SIs had an empty copy while their SO had a ref, and a merged document's copy
-// reads "Merged from ...". POs carry no ref at all (the link is per line). So a
-// list searches the SO first and matches its own rows by the SO link instead of
-// trusting the copy.
-//
-// The match is capped: a term that hits more SOs than the cap is too generic to
-// be a reference number, and every id rides in the request URL (PostgREST
-// `.in`), which has a budget (paginate-all.ts URL_QUERY_BUDGET).
-// ---------------------------------------------------------------------------
 import type { Variables } from '../env';
 import { scopeToCompany, type CompanyScopeCtx } from './companyScope';
 import { chunkIn } from './paginate-all';
@@ -23,8 +7,6 @@ type Sb = Variables['supabase'];
 
 export const SO_REF_MATCH_CAP = 50;
 
-/** SO doc numbers in the caller's company whose `ref` or `customer_so_no`
- *  contains the term. Empty when the term is blank or nothing matches. */
 export async function soDocNosByRef(sb: Sb, c: CompanyScopeCtx, term: string | null): Promise<string[]> {
   const s = escapeForOr(term ?? '');
   if (!s) return [];
@@ -40,8 +22,6 @@ export async function soDocNosByRef(sb: Sb, c: CompanyScopeCtx, term: string | n
   return [...new Set(rows.map((r) => r.doc_no).filter((d): d is string => !!d))];
 }
 
-/** Projects (public.projects) whose name or code contains the term, for a list whose documents name a project of their
- *  own. The documents themselves stay company-scoped by the list. Capped like the reference match. */
 export async function projectIdsByText(sb: Sb, term: string | null): Promise<string[]> {
   const s = escapeForOr(term ?? '');
   if (s.length < 2) return [];
@@ -51,8 +31,6 @@ export async function projectIdsByText(sb: Sb, term: string | null): Promise<str
   return (data as Array<{ id: number }>).map((project) => String(project.id));
 }
 
-/** SO doc numbers in the caller's company whose project (public.projects) name or code contains the term (owner,
- *  24 Nov 2026: every list finds a document by the project it belongs to). Capped like the reference match. */
 export async function soDocNosByProject(sb: Sb, c: CompanyScopeCtx, term: string | null): Promise<string[]> {
   const projectIds = (await projectIdsByText(sb, term)).map(Number);
   if (projectIds.length === 0) return [];
@@ -65,13 +43,11 @@ export async function soDocNosByProject(sb: Sb, c: CompanyScopeCtx, term: string
   return [...new Set(orders.map((order) => order.doc_no).filter((docNo): docNo is string => !!docNo))];
 }
 
-/** The SOs a document list admits through its SO link: by the SO's reference, or by its project's name or code. */
 export async function soDocNosByRefOrProject(sb: Sb, c: CompanyScopeCtx, term: string | null): Promise<string[]> {
   const [byRef, byProject] = await Promise.all([soDocNosByRef(sb, c, term), soDocNosByProject(sb, c, term)]);
   return [...new Set([...byRef, ...byProject])];
 }
 
-/** Delivery order ids in the caller's company raised from these SOs, for a return list's SO-linked match. */
 export async function deliveryOrderIdsForSoDocNos(sb: Sb, c: CompanyScopeCtx, docNos: readonly string[]): Promise<string[]> {
   if (docNos.length === 0) return [];
   const { data, error } = await scopeToCompany(sb.from('delivery_orders').select('id').in('so_doc_no', [...docNos]), c)
@@ -80,8 +56,6 @@ export async function deliveryOrderIdsForSoDocNos(sb: Sb, c: CompanyScopeCtx, do
   return (data as Array<{ id: string | null }>).map((row) => row.id).filter((id): id is string => !!id);
 }
 
-/** "<code> <name>" of each SO's project, keyed by SO doc number, for lists that search the rows they hold. SOs with
- *  no project are left out. */
 export async function projectTextBySoDocNo(sb: Sb, c: CompanyScopeCtx, docNos: readonly string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const wanted = [...new Set(docNos.filter(Boolean))];
@@ -104,9 +78,6 @@ export async function projectTextBySoDocNo(sb: Sb, c: CompanyScopeCtx, docNos: r
   return out;
 }
 
-/** PO ids with a line bought for one of these SOs — the line's own SO link
- *  (purchase_order_items.so_item_id) or a split allocation of it
- *  (purchase_order_item_allocations, mig 0235). */
 export async function poIdsForSoDocNos(sb: Sb, docNos: readonly string[]): Promise<string[]> {
   if (docNos.length === 0) return [];
   const soItems = await chunkIn<{ id: string }>(docNos, (batch, from, to) =>
@@ -139,26 +110,17 @@ export async function poIdsForSoDocNos(sb: Sb, docNos: readonly string[]): Promi
   return [...poIds].slice(0, SO_REF_MATCH_CAP);
 }
 
-/** The `.or()` arm that adds "linked to one of these" to a list's free-text
- *  search, or nothing. Values are doc numbers / uuids, quoted so a comma or
- *  bracket in one cannot break the filter grammar. */
 export function inArm(col: string, values: readonly string[]): string[] {
   if (values.length === 0) return [];
   return [`${col}.in.(${values.map((v) => `"${v.replace(/"/g, '')}"`).join(',')})`];
 }
 
-/** A DO / SI list's filters with the SO-reference matches resolved. Every
- *  reader of the list (page, export, facets) goes through this, so all of
- *  them match the same rows. */
 export async function withSoRefDocNos<F extends { q: string | null; soRefDocNos: string[] }>(
   sb: Sb, c: CompanyScopeCtx, f: F,
 ): Promise<F> {
   return { ...f, soRefDocNos: await soDocNosByRefOrProject(sb, c, f.q) };
 }
 
-/** POs in the caller's company with a line whose item code, name, supplier SKU or
- *  description contains the term (TODO item 6: the PO list search matches line items).
- *  Capped like the reference match: a term on hundreds of lines is not a lookup. */
 export async function poIdsByLineText(sb: Sb, c: CompanyScopeCtx, term: string | null): Promise<string[]> {
   const s = escapeForOr(term ?? '');
   if (s.length < 2) return [];
@@ -172,8 +134,6 @@ export async function poIdsByLineText(sb: Sb, c: CompanyScopeCtx, term: string |
   return ids.slice(0, SO_REF_MATCH_CAP);
 }
 
-/** POs with a line for one of these projects, whichever way the line has it (scm.v_po_line_projects; chew, 16 Dec 2026:
- *  each line of a PO can name its own). Capped like the reference match. */
 async function poIdsByLineProject(sb: Sb, c: CompanyScopeCtx, projectIds: readonly string[]): Promise<string[]> {
   if (projectIds.length === 0) return [];
   const { data, error } = await scopeToCompany(sb.from('v_po_line_projects').select('purchase_order_id').in('project_id', projectIds.map(Number)), c)
@@ -182,8 +142,6 @@ async function poIdsByLineProject(sb: Sb, c: CompanyScopeCtx, projectIds: readon
   return [...new Set((data as Array<{ purchase_order_id: string }>).map((line) => line.purchase_order_id))].slice(0, SO_REF_MATCH_CAP);
 }
 
-/** The PO list's filters with the SO-reference and line-item matches resolved (see above), and the projects the term
- *  names: a PO raised by hand has no sales order and names its project itself (chew, 16 Dec 2026). */
 export async function withSoRefPoIds<F extends { q: string | null; soRefPoIds: string[]; supplierIds?: string[]; projectIds?: string[] }>(
   sb: Sb, c: CompanyScopeCtx, f: F,
 ): Promise<F> {
@@ -194,8 +152,6 @@ export async function withSoRefPoIds<F extends { q: string | null; soRefPoIds: s
   return { ...f, soRefPoIds: [...new Set([...byRef, ...byLine, ...byLineProject])], supplierIds, projectIds };
 }
 
-/** Suppliers whose name or code contains the term, so a PO search finds the supplier's POs (audit 20 Nov 2026: the
-    phone's receive-goods picker searches by supplier). The POs themselves stay company-scoped by the list. */
 export async function supplierIdsByName(sb: Sb, term: string | null): Promise<string[]> {
   const s = escapeForOr(term ?? '');
   if (s.length < 2) return [];

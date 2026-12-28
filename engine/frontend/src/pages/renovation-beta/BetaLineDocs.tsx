@@ -1,6 +1,3 @@
-/* The GR and DO cells the PO and Client PO tabs share (owner, 24 Oct 2026: the two tabs are twins): the goods receipt
-   or delivery order that carried a line, as a link to its row in the GR or DO tab, with its date. */
-
 import { useCallback, type CSSProperties, type ReactElement } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Check } from "lucide-react";
@@ -14,7 +11,6 @@ const ellipsis: CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", 
 
 export type DocTab = "do" | "gr";
 
-/** Opens the DO or GR tab on one document's row (BetaDocTabs.tsx reads ?do= / ?gr=). */
 export function useOpenDoc(): (tab: DocTab, no: string) => void {
   const [, setParams] = useSearchParams();
   return useCallback((tab: DocTab, no: string) => setParams((prev) => {
@@ -26,8 +22,6 @@ export function useOpenDoc(): (tab: DocTab, no: string) => void {
   }), [setParams]);
 }
 
-/** A GR or DO cell: the document that carried the line, as a link to it in its tab, and when; "Not yet" before one
-    exists; "-" where none is expected (a line the client buys has no GR). */
 export function DocCell({ docs, state, tab, open }: { docs: readonly LineDoc[]; state: "yes" | "part" | "no" | null; tab: DocTab; open: (tab: DocTab, no: string) => void }): ReactElement {
   const what = tab === "do" ? "Delivery order" : "Goods received";
   if (docs.length === 0) return state ? <span style={{ ...metaStyle, fontSize: 12 }}>Not yet</span> : <span style={metaStyle} aria-label={`${what}: not applicable`}>-</span>;

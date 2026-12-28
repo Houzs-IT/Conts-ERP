@@ -22,7 +22,6 @@ type Deps = {
 
 const allowedUntil = new Map<string, number>();
 
-/** Test hook: forget every kept answer. */
 export function forgetRechecks(): void {
   allowedUntil.clear();
 }

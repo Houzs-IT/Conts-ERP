@@ -1,7 +1,3 @@
-/* Calls for handover checklists, the checks walked from them and the defect queue (TODO item 17, migration 0296).
-   Shapes mirror engine/backend/src/routes/renovationBetaHandover.ts. Before 0296 is applied the reads answer
-   ready: false. */
-
 import { api } from "../../api/client";
 
 export interface TemplateItem { id?: number; area: string | null; item: string; criteria: string | null }

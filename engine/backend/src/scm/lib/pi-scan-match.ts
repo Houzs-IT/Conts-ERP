@@ -25,33 +25,24 @@
 
 import type { PiScanExtract, PiScanLine } from './pi-scan-extract';
 
-/** Normalize a document reference for comparison: uppercase, alphanumerics
- *  only. "PO-010070" and "HC-PO-010070" both become …"PO010070"-suffixed, so a
- *  supplier's bare number still anchors to our prefixed one. */
 export function normalizeDocRef(s: string | null | undefined): string {
   return (s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
-/** Does a scanned reference identify our document number? Exact after
- *  normalization, or one is a suffix of the other (our "HCPO010070" ends with
- *  the supplier's "PO010070"). Empty scanned ref never matches. */
 export function docRefMatches(scanned: string | null | undefined, ours: string | null | undefined): boolean {
   const a = normalizeDocRef(scanned);
   const b = normalizeDocRef(ours);
   if (a === '' || b === '') return false;
   if (a === b) return true;
-  // Guard against trivially-short suffixes matching by accident.
   const shorter = a.length <= b.length ? a : b;
   const longer = a.length <= b.length ? b : a;
   return shorter.length >= 5 && longer.endsWith(shorter);
 }
 
-/** Normalize an item code / article number for equality matching. */
 export function normalizeCode(s: string | null | undefined): string {
   return (s ?? '').toUpperCase().trim().replace(/\s+/g, ' ');
 }
 
-/** A candidate outstanding GRN line the matcher can bill. */
 export type PiMatchGrnLine = {
   grnItemId: string;
   grnNumber: string;
@@ -60,8 +51,6 @@ export type PiMatchGrnLine = {
   unitPriceSen: number;
 };
 
-/** One resolved pick, in the shape pi-from-grn-core wants (grnItemId + qty),
- *  plus provenance for the notice/audit. */
 export type PiMatchPick = {
   grnItemId: string;
   qty: number;
@@ -71,8 +60,6 @@ export type PiMatchPick = {
 
 export type PiMatchUnmatchedReason = 'no_qty' | 'no_code_match' | 'qty_short';
 
-/** An invoice line the matcher could not (fully) bill — surfaced to the
- *  operator so nothing is silently dropped. */
 export type PiMatchUnmatched = {
   invoiceLineIndex: number;
   itemCode: string | null;
@@ -86,28 +73,14 @@ export type PiMatchUnmatched = {
 export type PiLineMatchResult = {
   picks: PiMatchPick[];
   unmatched: PiMatchUnmatched[];
-  /** invoice lines that produced at least one pick. */
   matchedLineCount: number;
 };
 
-/**
- * Match invoice lines to GRN lines by item code, allocating each invoice line's
- * quantity against the matching GRN lines' remaining-to-bill (FIFO by GRN
- * number, then by line). `bindingBySku` maps a supplier's Article No
- * (normalized) to OUR item code, for suppliers whose printed code differs from
- * ours (supplier_material_bindings.supplier_sku -> item_code).
- *
- * PURE. The GRN lines passed in are already anchored to the invoice's DO/PO by
- * the caller — this function only distributes quantities, it does not decide
- * which GRN to bill.
- */
 export function matchInvoiceLinesToGrnLines(
   invoiceLines: PiScanLine[],
   grnLines: PiMatchGrnLine[],
   bindingBySku: Map<string, string>,
 ): PiLineMatchResult {
-  // Index candidate GRN lines by normalized item code. Stable FIFO order so the
-  // same invoice always allocates the same way (reproducible drafts).
   const byCode = new Map<string, PiMatchGrnLine[]>();
   const ordered = [...grnLines].sort((a, b) =>
     a.grnNumber !== b.grnNumber ? a.grnNumber.localeCompare(b.grnNumber) : a.grnItemId.localeCompare(b.grnItemId),
@@ -131,7 +104,6 @@ export function matchInvoiceLinesToGrnLines(
 
   invoiceLines.forEach((line, invoiceLineIndex) => {
     const wantRaw = line.qty;
-    // A line with no readable positive quantity cannot be billed.
     if (wantRaw == null || !(wantRaw > 0)) {
       unmatched.push({
         invoiceLineIndex, itemCode: line.itemCode, articleNo: line.articleNo,
@@ -140,8 +112,6 @@ export function matchInvoiceLinesToGrnLines(
       return;
     }
 
-    // Resolve the code(s) to look for: the printed item code, the article no,
-    // and the article no mapped through the supplier binding to our code.
     const candidateCodes = new Set<string>();
     for (const raw of [line.itemCode, line.articleNo]) {
       const c = normalizeCode(raw);
@@ -160,7 +130,6 @@ export function matchInvoiceLinesToGrnLines(
       return;
     }
 
-    // Allocate FIFO across the matching GRN lines' remaining.
     let want = Math.floor(wantRaw);
     if (want <= 0) want = 0;
     let billed = 0;

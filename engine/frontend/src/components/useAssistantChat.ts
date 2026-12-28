@@ -1,13 +1,3 @@
-// ---------------------------------------------------------------------------
-// useAssistantChat — the ONE Assistant chat logic layer behind every surface:
-// the desktop page, the desktop floating panel, and the mobile bottom sheet.
-// One send() path, one message model, one history browser, one file attach, so a
-// rule fixed on one surface can never be missed on another (owner rule: desktop
-// and mobile are one product, one shared logic layer — the surfaces differ only
-// in presentation). This hook is chrome-free; each host renders the msgs /
-// composer / history list / attach control in its own idiom.
-// ---------------------------------------------------------------------------
-
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 
@@ -30,8 +20,6 @@ export interface ConversationSummary {
 
 type ChatResponse = { answer: string; agents: AgentRef[]; degraded: boolean; conversationId?: string | null };
 
-/** Starter prompts shown on the empty state — shared so both surfaces suggest
- *  the same things. */
 export const ASSISTANT_SUGGESTIONS = [
   "Which orders are blocked and why?",
   "Who owes us the most right now?",
@@ -39,7 +27,6 @@ export const ASSISTANT_SUGGESTIONS = [
   "What stock shortages need a purchase order?",
 ];
 
-/** What the file-attach control accepts (image + PDF; video is not supported). */
 export const ASSISTANT_ACCEPT = "image/png,image/jpeg,image/webp,application/pdf";
 
 export interface AssistantChatController {
@@ -49,15 +36,10 @@ export interface AssistantChatController {
   busy: boolean;
   send: (text: string) => void;
   endRef: React.MutableRefObject<HTMLDivElement | null>;
-  /** A pending image/PDF to send with the next message (null = none). */
   attachment: File | null;
   setAttachment: (f: File | null) => void;
-  /** The thread these messages belong to (null = a brand-new, unsaved chat). */
   conversationId: string | null;
-  /** Clear the stream and start a fresh thread. */
   newChat: () => void;
-  // ── history browsing ──
-  /** Whether the host is showing the past-conversations list. */
   historyView: boolean;
   conversations: ConversationSummary[];
   loadingHistory: boolean;
@@ -93,7 +75,6 @@ export function useAssistantChat(): AssistantChatController {
     try {
       let d: ChatResponse;
       if (file) {
-        // Multipart: the message + the file, so the model can READ it.
         const form = new FormData();
         form.append("message", q);
         if (conversationId) form.append("conversationId", conversationId);
@@ -139,7 +120,6 @@ export function useAssistantChat(): AssistantChatController {
       );
       setConversations(res.data.conversations ?? []);
     } catch {
-      // A history read failing must not break the chat — show an empty list.
       setConversations([]);
     } finally {
       setLoadingHistory(false);

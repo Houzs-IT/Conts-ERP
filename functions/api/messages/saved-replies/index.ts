@@ -3,7 +3,6 @@ import { type Env, all, run, json, fail, audit, nowIso } from '../../../_lib/db'
 import { requireSession, isFieldRole } from '../../../_lib/auth';
 import { parseSavedReply } from '../../../_lib/savedReplies';
 
-/** GET /api/messages/saved-replies — every saved reply, by name. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -12,7 +11,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ data: rows.map(r => ({ id: r.id, title: r.title, body: r.body, updatedAt: r.updated_at, createdByName: r.created_by_name ?? null })) });
 };
 
-/** POST /api/messages/saved-replies { title, body } */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

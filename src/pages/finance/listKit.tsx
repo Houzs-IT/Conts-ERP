@@ -5,14 +5,6 @@ import { useSearchParams } from 'react-router-dom';
 import { cx } from '../../lib/design-tokens';
 import { useApi } from '../../lib/useApi';
 
-/**
- * Small pieces the finance and owner lists share so thousands of rows read the same way on every screen:
- * filters live in the URL, the previous page stays on screen while the next one loads, headers stick,
- * phones get cards.
- */
-
-/** Query-string state: `get` reads a key, `set` merges a patch (null or '' removes the key). Replaces the
- *  history entry, so stepping through filters does not fill the back button. */
 export function useUrlState() {
   const [params, setParams] = useSearchParams();
   const get = (key: string, fallback = '') => params.get(key) ?? fallback;
@@ -38,11 +30,8 @@ export function useMedia(query: string) {
   }, [query]);
   return on;
 }
-/** Same decision as AppShell's phone layout (src/lib/deviceClass.ts). */
 export const usePhone = () => useDevice().cls === 'phone';
 
-/** Card body wrapper whose header row can stick to the page while it scrolls. `overflow: clip` keeps the
- *  rounded corners without becoming a scroll container (which would stop the header sticking). */
 export function ListCard({ children, busy }: { children: ReactNode; busy?: boolean }) {
   return (
     <div className="relative bg-card border border-solid border-line rounded-card [overflow:clip] shrink-0">
@@ -52,7 +41,6 @@ export function ListCard({ children, busy }: { children: ReactNode; busy?: boole
   );
 }
 
-/** A thin bar along the top edge while a newer page is on its way; the rows below stay put. */
 export function BusyBar({ on }: { on: boolean }) {
   return (
     <div aria-hidden className={cx('absolute left-0 right-0 top-0 h-[2px] z-[3] overflow-hidden pointer-events-none transition-opacity duration-150', on ? 'opacity-100' : 'opacity-0')}>
@@ -62,13 +50,8 @@ export function BusyBar({ on }: { on: boolean }) {
   );
 }
 
-/** Classes for a header row that sticks to the top of the scrolling page. The page (AppShell's main) has
- *  24px top padding on desktop, and sticky offsets start inside it, so -24px puts the header flush with
- *  the top edge instead of letting rows show through above it. Phones use cards, not this header. */
-// items-center: a header that wraps to two lines ("Booking revenue, month") stays level with its one-line neighbours.
 export const STICKY_HEAD = 'items-center sticky -top-6 z-[2] bg-muted [border-bottom:1px_solid_var(--color-line)] text-meta font-semibold text-muted-ink';
 
-/** Search box that commits after a short pause, so each keystroke is not a request. */
 export function SearchBox({ value, onChange, placeholder, label, className }: {
   value: string; onChange: (v: string) => void; placeholder: string; label: string; className?: string;
 }) {
@@ -92,11 +75,9 @@ export function SearchBox({ value, onChange, placeholder, label, className }: {
   );
 }
 
-/** Native select styled like the rest of the filters. The first option is the "everything" choice. */
 export function FilterSelect({ label, value, onChange, all, options, className }: {
   label: string; value: string; onChange: (v: string) => void; all: string; options: { value: string; label: string }[]; className?: string;
 }) {
-  // Same face as the shared Select: no native arrow, one lucide chevron, "All ..." reads as a real choice.
   return (
     <label className={cx('relative flex items-center min-w-0', className)}>
       <span className="absolute w-px h-px overflow-hidden [clip:rect(0_0_0_0)]">{label}</span>
@@ -110,7 +91,6 @@ export function FilterSelect({ label, value, onChange, all, options, className }
   );
 }
 
-/** Previous / next month stepper. */
 export function MonthStepper({ label, onStep, note, nextDisabled = false }: { label: string; onStep: (by: number) => void; note?: string; nextDisabled?: boolean }) {
   return (
     <div className="flex items-center h-9 rounded-control border border-solid border-line bg-card shrink-0">
@@ -132,7 +112,6 @@ export interface FinanceFilters {
   units: { id: string; unitNumber: string; buildingId: string; ownerId: string | null }[];
   owners: { id: string; name: string }[];
 }
-/** Buildings, units and owners for filter menus, loaded once per screen. */
 export function useFinanceFilters() {
   return useApi<FinanceFilters>('/finance/filters').data;
 }

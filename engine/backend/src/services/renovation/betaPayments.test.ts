@@ -2,9 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { paymentsOf } from './beta';
 import { assembleView } from '../../scm/lib/renovation-billing';
 
-/* Click sweep F6 / F31 (21 Nov 2026): the project page read "0 of 4 received" and "Instalment 1 is billed, not paid"
-   while instalment 1's invoice was PAID by the deposit, and the four instalments added up to RM 10 more than the order
-   because the contract credit note was not taken off. */
 const insts = [1, 2, 3, 4].map((seq) => ({ id: `i${seq}`, seq, label: `${seq}`, pctBp: [3000, 3000, 3500, 500][seq - 1]!, description: '', stageCode: null, trigger: 'manual' }));
 
 describe('paymentsOf on a renovation contract', () => {
@@ -21,7 +18,6 @@ describe('paymentsOf on a renovation contract', () => {
     expect(p.receivedSen).toBe(835_000);
     const scheduled = p.instalments.reduce((s, i) => s + i.amountSen, 0);
     const toCollect = p.instalments.reduce((s, i) => s + Math.max(0, i.amountSen - i.paidSen), 0);
-    // what is left to collect on the schedule is exactly the order's balance
     expect(toCollect).toBe(1_722_000 - 835_000);
     expect(scheduled - 1_000).toBe(1_722_000);
   });

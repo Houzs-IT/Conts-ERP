@@ -1,11 +1,3 @@
-/* The phone PO Amendments queue listed only direct PO amendments. The desktop
-   queue has also listed every SO amendment that revises a bound PO since
-   2026-07-27, so a purchaser on the phone never saw those revisions
-   (docs/bugs/0924-the-phone-po-amendments-queue-left-out-every-so-amendment-th.md).
-
-   Both surfaces are rendered with only the data hooks faked; the assertions read
-   what the operator sees and where a tap goes. */
-
 import { fireEvent, render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -54,9 +46,6 @@ const cardFor = (poLabel: string) => {
   return card;
 };
 
-/* One order of each kind the desktop rule has to sort: a direct PO amendment, a
-   product-line SO amendment and a legacy one (both revise a bound PO), a
-   delivery-lane one (never revises a PO) and one with no purchase leg. */
 const seed = () => {
   poRows = [row('p', 14)];
   soRows = [

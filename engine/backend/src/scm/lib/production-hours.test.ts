@@ -1,4 +1,3 @@
-/* Worker actual hours (TODO item 16): the sums, the budget comparison, and the checks on a typed entry. */
 import { describe, expect, it } from 'vitest';
 import { checkEntryTimes, entryMinutes, hoursOf, MAX_ENTRY_MINUTES, overlaps, stopTimeFor, summarizeHours, type TimeEntry } from './production-hours';
 
@@ -22,9 +21,9 @@ describe('entryMinutes', () => {
 
 describe('summarizeHours — actual against the budget', () => {
   const entries = [
-    e('1', 'ali', '2026-11-09T01:00:00Z', '2026-11-09T09:00:00Z'), // 8 h
-    e('2', 'ali', '2026-11-10T09:00:00Z', null),                   // 1 h, running
-    e('3', 'mei', '2026-11-09T02:00:00Z', '2026-11-09T05:30:00Z'), // 3.5 h
+    e('1', 'ali', '2026-11-09T01:00:00Z', '2026-11-09T09:00:00Z'),
+    e('2', 'ali', '2026-11-10T09:00:00Z', null),
+    e('3', 'mei', '2026-11-09T02:00:00Z', '2026-11-09T05:30:00Z'),
   ];
   it('adds every entry, per person, and counts who is on the clock', () => {
     const s = summarizeHours(entries, 10, NOW);

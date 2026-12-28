@@ -1,16 +1,3 @@
-/**
- * useHighlightParam.ts: "show me where it is" (owner, 27 Nov 2026).
- *
- * When the address carries ?highlight=<label> (the AI Connector's how_to / where_is / explain_screen links do), find
- * the visible element whose text matches the label (retrying for about 3 s while the screen loads its data), scroll it
- * into view, draw a pulsing gold outline with a small "Here" tag over it for about 6 s, then drop the parameter from the
- * address with replaceState.
- *
- * Read-only by design: it never clicks, focuses or changes the element; the outline is a separate
- * pointer-events:none overlay. No parameter: does nothing. requestAnimationFrame only, no timers. On a supply chain
- * engine screen the button sits inside the engine's frame, which this cannot reach: nothing is found and the
- * parameter is dropped after the 3 s.
- */
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { findHighlightElement } from './highlightMatch';
@@ -30,7 +17,6 @@ function ensureStyle(doc: Document) {
   doc.head.appendChild(st);
 }
 
-/** Remove ?highlight from the address bar without a navigation (keeps router state). */
 function dropParam() {
   const url = new URL(window.location.href);
   if (!url.searchParams.has('highlight')) return;
@@ -66,7 +52,6 @@ export function useHighlightParam(): void {
     const tick = (now: number) => {
       if (stopped) return;
       if (!target) {
-        // The screen's own content first, so a menu entry with the same name is not outlined instead.
         const main = doc.querySelector('main') as Pick<ParentNode, 'querySelectorAll'> | null;
         target = (main && findHighlightElement(main, label)) || findHighlightElement(doc, label);
         if (target) {
@@ -97,7 +82,6 @@ export function useHighlightParam(): void {
   }, [search, pathname]);
 }
 
-/** Mount once inside the router: outlines the element named by ?highlight=<label>. Renders nothing. */
 export function HighlightFromUrl(): null {
   useHighlightParam();
   return null;

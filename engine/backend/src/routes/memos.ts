@@ -1,28 +1,3 @@
-// ---------------------------------------------------------------------------
-// Memo register (owner 2026-09-08, "每个部门自动生成 memo reference number" —
-// the register half of "两个都要"; mig 20260909T0500).
-//
-// A department writes a memo outside the ERP (Word / PDF) and needs the
-// official number: register it here — title, department, date, the file —
-// and the number is minted AT CREATION through the same mint the announcement
-// approval uses (services/documentRefs.ts, series <DEPT>-MEMO-<YYMM>), so a
-// memo registered here and a memo composed as a notice share ONE sequence per
-// department and month.
-//
-//   GET  /api/memos                 — the register (any signed-in user);
-//                                     ?departmentId=, ?includeVoided=1
-//   PUT  /api/memos/upload?ext=     — the file (two-step, like the notices)
-//   POST /api/memos                 — register + mint (own department, or any
-//                                     department for memos.manage / *)
-//   GET  /api/memos/:id/file        — stream the file (any signed-in user)
-//   POST /api/memos/:id/void        — { reason } (the registrar, or
-//                                     memos.manage / *); never DELETE
-//
-// Every route sits behind the /api/* auth middleware (src/index.ts). The
-// attachment policy is the MEMO row of document_types (Settings → Documents),
-// read by services/announcementFiles.ts exactly as the notices read theirs.
-// Prepared SQL only (d1-compat): no `--` comments inside a statement.
-// ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../types";
 import type { AuthUser } from "../services/auth";
@@ -31,10 +6,6 @@ import { mintDocumentRef, normaliseCode, voidDocumentRef } from "../services/doc
 import { ANNOUNCEMENT_DOC_TYPE, attachmentRequiredForType, resolveDocType } from "../services/announcementFiles";
 import { writeAudit } from "../services/audit";
 
-// The default family. Since mig 20260909T0800 (owner 2026-09-09: 每个 memo,
-// SOP, warning, notice 都按部门编号) a registration names its type — any ACTIVE
-// registry row but ANN (an announcement is composed, never registered) — and
-// the number is minted on that type's own department series.
 const MEMO_TYPE = "MEMO";
 const MEMO_ENTITY = "memo";
 export const MEMOS_MANAGE = "memos.manage";
@@ -50,7 +21,6 @@ const MIME_BY_EXT: Record<string, string> = {
   png: "image/png",
   webp: "image/webp",
 };
-/** Served inline: a PDF or a raster image; anything else downloads inertly. */
 function isInlineMime(mime: string): boolean {
   return mime === "application/pdf" || mime.startsWith("image/");
 }
@@ -67,7 +37,6 @@ function genId(): string {
   return `memo-${crypto.randomUUID().replace(/-/g, "").slice(0, 11)}`;
 }
 
-/** Today in Malaysia time as YYYY-MM-DD — the memo's default date. */
 function todayMyt(now = Date.now()): string {
   return new Date(now + 8 * 3_600_000).toISOString().slice(0, 10);
 }

@@ -1,7 +1,3 @@
-// The Sales Invoice over-quantity refusal must SAY which line, how much was
-// delivered, how much is already invoiced and how much was asked. Until 20 Nov
-// 2026 the body was { error: 'over_remaining', lines } with no sentence, so the
-// browser showed "That clashes with something already in the system".
 import { describe, expect, test } from 'vitest';
 import { checkSiOverRemaining, siOverRemainingSentence } from './do-line-remaining';
 
@@ -22,7 +18,6 @@ function fakeSb(tables: Record<string, Row[]>) {
   return { from: (t: string) => new Q(tables[t] ?? []) };
 }
 
-// Delivered 5 of SOFA-01 on DO-1; 3 already on another invoice -> 2 left.
 const LEDGER = (): Record<string, Row[]> => ({
   delivery_orders: [{ id: 'do-1', company_id: 1, do_number: 'DO-1', status: 'DISPATCHED', debtor_code: 'C1', debtor_name: 'Cust' }],
   delivery_order_items: [
@@ -54,7 +49,6 @@ describe('checkSiOverRemaining says what is wrong', () => {
   });
 
   test('editing an existing line leaves its own qty out of "already invoiced"', async () => {
-    // The 3 already invoiced IS the line being edited (exclude 3); asking 6 of 5 delivered.
     const r = await checkSiOverRemaining(fakeSb(LEDGER()), [{ doItemId: 'dl-1', itemCode: 'SOFA-01', qty: 6 }], new Map([['dl-1', 3]]));
     expect((r?.body as { message: string }).message)
       .toBe('SOFA-01 on DO-1: delivered 5, already invoiced 0, this invoice asks for 6. Only 5 left to invoice.');

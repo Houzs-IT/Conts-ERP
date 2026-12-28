@@ -29,11 +29,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 export type SkuUsage = { where: string; doc: string | null };
 
-/** Returned to callers when a usage probe could not be run. Callers refuse. */
 export const USAGE_CHECK_FAILED = 'usage_check_failed';
 
-/** "Used here", "provably unused", or "could not find out" — three states, never
- *  two. A caller cannot spend an unreadable probe as an absence. */
 export type UsageVerdict =
   | { ok: true; usage: SkuUsage | null }
   | { ok: false; reason: string };
@@ -54,32 +51,18 @@ const CHECKS: Array<{ table: string; col: string; label: string; docCol: string 
   { table: 'sku_compositions',                   col: 'material_code', label: "another SKU's composition",     docCol: 'sku_code' },
 ];
 
-/**
- * True only when a PostgREST error means the TABLE IS NOT THERE — a fresh
- * deployment that has not run every migration yet. Nothing can be recorded in a
- * table that does not exist, so this really is "no usage here". Every other
- * error (timeout, connection reset, RLS denial, column typo) means we did not
- * find out, and must not be read as an absence.
- *
- * PGRST205 = "Could not find the table ... in the schema cache".
- * 42P01     = Postgres undefined_table.
- */
 export function isMissingTable(err: { code?: string; message?: string } | null | undefined): boolean {
   if (!err) return false;
   if (err.code === 'PGRST205' || err.code === '42P01') return true;
   return /could not find the table|relation .* does not exist/i.test(err.message ?? '');
 }
 
-/** First place a SKU code is referenced by a real document, or the reason we
- *  could not tell. `{ ok: true, usage: null }` means provably unused. */
 export async function findSkuUsage(sb: SupabaseClient, code: string): Promise<UsageVerdict> {
   if (!code) return { ok: true, usage: null };
   for (const ch of CHECKS) {
     const sel = ch.docCol ?? ch.col;
     const { data, error } = await sb.from(ch.table).select(sel).eq(ch.col, code).limit(1);
     if (error) {
-      // Absent table on a fresh DB: genuinely nothing recorded there. Anything
-      // else is a probe that did not run, and the SKU stays undeletable.
       if (isMissingTable(error)) continue;
       return { ok: false, reason: `${ch.table}: ${error.message}` };
     }
@@ -91,20 +74,12 @@ export async function findSkuUsage(sb: SupabaseClient, code: string): Promise<Us
   return { ok: true, usage: null };
 }
 
-/** First used SKU under a Model (with the place it's used), or the reason we
- *  could not tell. `{ ok: true, usage: null }` means the whole Model is provably
- *  unused and therefore safe to delete. */
 export async function findModelUsage(
   sb: SupabaseClient,
   modelId: string,
 ): Promise<{ ok: true; usage: (SkuUsage & { code: string }) | null } | { ok: false; reason: string }> {
-  /* The SKU list itself gates the loop below: an unreadable list means ZERO
-     iterations, which returned "model unused" and let the delete through. */
   const { data: skus, error } = await sb.from('mfg_products').select('code').eq('model_id', modelId);
   if (error) return { ok: false, reason: `mfg_products: ${error.message}` };
-  /* No `?? []`: the early return above is what makes `skus` an array, and
-     folding a null back into an empty list here would rebuild the exact
-     "unreadable list reads as no SKUs" path the comment above describes. */
   for (const s of skus as Array<{ code: string }>) {
     const u = await findSkuUsage(sb, s.code);
     if (!u.ok) return u;
@@ -113,9 +88,6 @@ export async function findModelUsage(
   return { ok: true, usage: null };
 }
 
-/** The refusal body both delete routes return on an unreadable probe. A 409 the
- *  operator can retry is the right answer to "we could not check" — the same
- *  ruling downstream-lock.ts records for DOWNSTREAM_CHECK_FAILED. */
 export const usageCheckFailedBody = (what: string, reason: string) => ({
   error: USAGE_CHECK_FAILED,
   reason:

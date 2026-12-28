@@ -2,8 +2,6 @@ import { type Env, one, run, json, fail, audit, nowIso } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { bedSizesReady } from '../../_lib/bedSizes';
 
-/** PATCH /api/unit-bed-sizes/:key { label?, isActive? } — rename a bed size, or hide / show it. A hidden size is not
- *  offered for units any more, but the units that have it keep it. The key never changes: units.beds holds it. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

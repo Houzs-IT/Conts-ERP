@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { placePanel } from "./pickerPlace";
 
-// Where the picker's drop-down sits (chew 3 Nov 2026: "可能是往下显示", like AutoCount's Proj. No. list): under the
-// field when there is room, above it near the bottom of the screen, and always inside the window.
 describe("placePanel", () => {
   const view = { width: 1280, height: 800 };
 

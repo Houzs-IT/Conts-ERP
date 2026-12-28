@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { isProjectService, projectDemandLine, type DemandRow } from './mrp';
 
-/* Owner, 4 Nov 2026: "只要一有 delivery date，它就会排着出来". */
-
 const row = (so: Partial<NonNullable<DemandRow['so']>> = {}): DemandRow => ({
   id: 'L1', doc_no: 'TC-SO-1', item_code: 'RN-ELECTRICAL', description: null, item_group: 'RENOVATION', variants: null, qty: 1,
   warehouse_id: null, line_delivery_date: null, line_delivery_date_overridden: false, line_no: 1, created_at: null, cancelled: false,

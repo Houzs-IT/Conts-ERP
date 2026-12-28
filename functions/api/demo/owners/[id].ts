@@ -3,7 +3,6 @@ import { requireSession } from '../../../_lib/auth';
 import { demoAllowed } from '../../../_lib/demo';
 import { removeSampleOwner } from '../../../_lib/demoOwners';
 
-/** DELETE /api/demo/owners/:id — removes a sample owner, its sample units and the sample reservations and reviews on them. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

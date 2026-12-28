@@ -2,8 +2,6 @@ import { type Env, audit, fail, json } from '../../../_lib/db';
 import { actorOf, connectorGate } from '../../../_lib/aiConnector';
 import { revokeToken, revokeUserTokens } from '../../../_lib/mcpStore';
 
-/** POST /api/ai-connector/admin/revoke { tokenId } or { userId }: management disconnects one AI app, or every AI app
- *  of one person. Their access stays on (they can connect again); Remove on the allowed list takes it away. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const gate = await connectorGate(request, env, true);
   if (gate.response) return gate.response;

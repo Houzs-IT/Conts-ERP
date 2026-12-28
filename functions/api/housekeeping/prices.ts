@@ -6,15 +6,12 @@ import { hasServicePrices, serviceBook, writePrices } from '../../_lib/servicePr
 
 const amountOk = (v: unknown) => v === null || (Number.isInteger(v) && (v as number) >= 0);
 
-/** GET /api/housekeeping/prices — the cleaning price table: for each clean type and unit layout, the internal cost (what
- *  the cleaner is paid) and the external charge (what is charged for the clean), in sen; null = price not set. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (isFieldRole(session.role)) return fail('FORBIDDEN', 'Only the office sees cleaning prices.', 403);
   if (!maySeeCleanerPay(session)) return fail('FORBIDDEN', 'The cleaning price table shows cleaner pay, which is not in your access.', 403);
   if (!(await hasCleanPrices(env))) return json({ ready: false, kinds: PRICE_KINDS, layouts: LAYOUTS, rows: [], mayEdit: false });
-  // Since Service prices (0127): the cleaning item of each clean type, at its prices in force today.
   const book = (await hasServicePrices(env)) ? await serviceBook(env, []) : null;
   const rows = book ? PRICE_KINDS.flatMap(kind => LAYOUTS.map(layout => {
     const a = book.amounts(book.itemForKind(kind)?.id ?? null, null, layout, mytToday());
@@ -45,7 +42,6 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
     if (!amountOk(r.internalCost ?? null) || !amountOk(r.externalCharge ?? null)) return fail('VALIDATION', 'Amounts are sen, RM 0.00 or more, or empty.', 422);
   }
   if (await hasServicePrices(env)) {
-    // A change from today on the clean type's item in Service prices; the old table is no longer read.
     const book = await serviceBook(env, []);
     for (const kind of PRICE_KINDS) {
       const item = book.itemForKind(kind), rows = b.rows.filter((r: any) => r.kind === kind);

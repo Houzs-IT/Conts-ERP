@@ -2,8 +2,6 @@ import { mayWork } from '../../../_lib/access';
 import { type Env, one, json, fail } from '../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
 
-/** GET /api/messages/:id — one message of a guest conversation and whether it reached the guest (the AI Connector's
- *  "before" for sending a failed reply again). The same access as sending it again. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

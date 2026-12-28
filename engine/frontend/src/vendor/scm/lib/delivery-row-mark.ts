@@ -1,22 +1,9 @@
-// ----------------------------------------------------------------------------
-// delivery-row-mark — the Delivery Planning board's manual colour marks (owner
-// 2026-09-26: 色板标记). The palette (tint + swatch) lives here so the look can
-// change without a migration; the TOKENS must match the backend's
-// scm/lib/row-mark-colours.ts, which is the write route's allow-list.
-// ----------------------------------------------------------------------------
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { writeFailed } from './mutation-error';
 
 export type RowMarkColour = 'red' | 'orange' | 'yellow' | 'green' | 'cyan' | 'blue' | 'purple' | 'grey';
 
-/** One palette entry: the stored `token`, the operator-facing `label`, the soft
- *  row `tint`, and the solid `swatch` shown in the picker. The colours mirror the
- *  categories the HC Delivery sheet already uses (owner 2026-09-26): red = Fell
- *  Delivery, orange = Supplier Pickup, yellow = Lorry Service, green = SERVICE
- *  Delivery, cyan = Fair Setup/Dismantle, blue = SERVICE Inspection, purple =
- *  Transfer PG/SG + SERVICE Pickup, grey = No Outstation Delivery. */
 export const ROW_MARK_PALETTE: { token: RowMarkColour; label: string; tint: string; swatch: string }[] = [
   { token: 'red',    label: 'Red',    tint: '#fdeae8', swatch: '#e34b3f' },
   { token: 'orange', label: 'Orange', tint: '#fdefda', swatch: '#ef8a2b' },
@@ -30,16 +17,12 @@ export const ROW_MARK_PALETTE: { token: RowMarkColour; label: string; tint: stri
 
 const TINT = new Map(ROW_MARK_PALETTE.map((p) => [p.token, p.tint]));
 
-/** The row background for a mark token, or undefined for no / unknown mark (so a
- *  stale token from a future palette never paints a row an unreadable colour). */
 export function rowMarkTint(colour: string | null | undefined): string | undefined {
   return colour ? TINT.get(colour as RowMarkColour) : undefined;
 }
 
 type MarksResponse = { marks: { rowKey: string; colour: string }[] };
 
-/** Every painted row, as a Map<rowKey, colour token>. Its own query key, so the
- *  board's frequent `['delivery-planning']` invalidations don't refetch it. */
 export function useDeliveryRowMarks() {
   return useQuery({
     queryKey: ['delivery-row-marks'],
@@ -71,9 +54,6 @@ export function useClearRowMark() {
   });
 }
 
-/* Paint / clear MANY rows at once from the bulk bar (owner 2026-09-26: 勾选几行
-   → 点上方色块). Fans out to the single-row endpoints — a handful of selected
-   rows, not a mass import — and reports any failure through the shared onError. */
 export function useBulkSetRowMark() {
   const qc = useQueryClient();
   return useMutation({

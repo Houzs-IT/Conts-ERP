@@ -1,14 +1,3 @@
-// A clean whose type changes is priced as the new type (chew, 7 Dec 2026: "从dc变bs，从bs变dc，价钱也要跟着更新"):
-//   - a charged clean changed Basic -> Deep -> Basic in Cleaning > History: its charge to the unit, its wording and the
-//     cleaner's pay follow each time, with a line in the charge's history; the detail shows each type's figures first;
-//   - a month whose Cleaning is locked takes the change, and the answer says the locked month keeps the old amount;
-//   - a final owner statement refuses it, and nothing changes;
-//   - a clean not finished yet drops an amount typed for the old type: it is priced as the new type when finished;
-//   - a cleaner switching the type in the field app before finishing gets the new type's price-list item, and the clean
-//     is charged as that type when finished;
-//   - an external job keeps its own amount.
-// Needs a fresh local database (see harness.mjs) and DB_URL pointing at it, e.g.
-//   DB_URL=postgres://pos_app:local@127.0.0.1:55441/postgres API_BASE=http://localhost:8788 node scripts/api-checks/clean-type-price.mjs
 import postgres from 'postgres';
 import { call, check, done, cookieFor } from './harness.mjs';
 
@@ -19,13 +8,12 @@ const db = async (text, ...values) => {
   try { return await c.unsafe(text, values); } finally { await c.end({ timeout: 5 }); }
 };
 const BASE = process.env.API_BASE ?? 'http://localhost:8788';
-const NURUL = '11111111-1111-4111-8111-000000000005'; // the housekeeper login in the demo data
+const NURUL = '11111111-1111-4111-8111-000000000005';
 const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 const month = today.slice(0, 7);
 
 const [unit] = await db(`SELECT u.id, u.owner_id FROM units u WHERE u.owner_id IS NOT NULL ORDER BY u.id LIMIT 1`);
 check('a demo unit with an owner', !!unit, '');
-// The unit's own prices, from the start: Basic RM 80 (cleaner RM 70), Deep RM 138 (cleaner RM 128).
 for (const [kind, externalCharge, internalCost] of [['turnover', 8000, 7000], ['deep_clean', 13800, 12800]]) {
   const r = await call('PUT', '/api/housekeeping/unit-prices', { unitId: unit.id, kind, externalCharge, internalCost });
   check(`${kind} price set on the unit`, r.status < 300, r.text);
@@ -48,7 +36,6 @@ const newClean = async (kind) => {
 const jobRow = async (id) => (await db(`SELECT kind, amount, cleaner_pay, service_item_id FROM tasks WHERE id = $1`, id))[0];
 const chargeRow = async (id) => (await db(`SELECT id, amount, description FROM expenses WHERE task_id = $1`, id))[0];
 
-// 1. A charged Basic clean, changed to Deep and back.
 const a = await newClean('turnover');
 check('Basic clean added', !!a, '');
 const fin = await finish(a);
@@ -77,7 +64,6 @@ check('the job and its charge are Basic again', job.kind === 'turnover' && Numbe
 r = await call('PATCH', `/api/housekeeping/tasks/${a}`, { kind: 'turnover', title: 'Basic clean' });
 check('the same type again changes no money', r.status === 200 && r.json?.charge == null, r.text);
 
-// 2. The month's Cleaning locked for the unit: the change goes through and the answer says the month keeps the old amount.
 const lockId = `ctp-lock-${Date.now()}`;
 await db(`INSERT INTO owner_report_locks (id, month, unit_id, stage, frozen, locked_by, locked_by_name, locked_at) VALUES ($1, $2, $3, 'cleaning', '{}'::jsonb, 'check', 'Check', $4)`,
   lockId, month, unit.id, new Date().toISOString());
@@ -87,7 +73,6 @@ await db(`DELETE FROM owner_report_locks WHERE id = $1`, lockId);
 r = await call('PATCH', `/api/housekeeping/tasks/${a}`, { kind: 'turnover', title: 'Basic clean' });
 check('back to Basic once unlocked', r.status === 200 && r.json?.charge?.now === 8000 && r.json?.notice == null, r.text);
 
-// 3. A final owner statement for the month: refused, nothing changes.
 const stId = `ctp-st-${Date.now()}`;
 const [y, m] = month.split('-').map(Number);
 const last = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
@@ -99,7 +84,6 @@ job = await jobRow(a); ch = await chargeRow(a);
 check('nothing changed', job.kind === 'turnover' && Number(job.amount) === 8000 && Number(ch.amount) === 8000 && ch.description === 'Basic clean', JSON.stringify({ job, ch }));
 await db(`DELETE FROM owner_statements WHERE id = $1`, stId);
 
-// 4. Not finished yet: an amount typed for Basic goes with the type, and the clean is priced as Deep when finished.
 const b = await newClean('turnover');
 r = await call('PATCH', `/api/housekeeping/tasks/${b}`, { amount: 9900 });
 check('RM 99 typed on the Basic job', r.status === 200, r.text);
@@ -112,7 +96,6 @@ check('the detail shows the Deep price, not a typed one', d.json?.cost?.amount =
 const finB = await finish(b);
 check('finished: charged as Deep, RM 138', finB.json?.cost?.amount === 13800 && finB.json?.cost?.created === true, finB.text);
 
-// 5. A cleaner switches the type in the field app before finishing.
 const roster = await call('GET', '/api/housekeeping/cleaners?active=1');
 let nurul = roster.json?.data?.find(c => c.userId === NURUL)?.id;
 if (!nurul) nurul = (await call('POST', '/api/housekeeping/cleaners', { name: 'Nurul Huda', employmentType: 'internal', userId: NURUL })).json?.id;
@@ -128,7 +111,6 @@ check('finished: charged as Basic, RM 80', finC.json?.cost?.amount === 8000 && f
 r = await call('PATCH', `/api/field/tasks/${c}/kind`, { kind: 'deep_clean' }, 'housekeeper');
 check('a cleaner cannot change a finished job', r.status === 409, r.text);
 
-// 6. An external job keeps its own amount when its type changes.
 const ext = await call('POST', '/api/housekeeping/tasks', { external: { address: 'Type change street' }, date: today, kind: 'turnover', amount: 12300 });
 const e = ext.json?.id ?? ext.json?.task?.id;
 check('external job added', !!e, ext.text);

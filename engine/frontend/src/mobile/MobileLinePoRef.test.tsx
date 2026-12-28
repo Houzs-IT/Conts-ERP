@@ -1,7 +1,3 @@
-/* The phone twin of the desktop "PO" column on goods-receipt and
- * purchase-invoice lines (#26; owner 2026-09-12: 电脑版本有的，手机版本都要有).
- * Tapping the order opens it through the same flow navigation the Relationship
- * Map uses, and only when this user may open purchase orders. */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MobileLinePoRef, mobileLinePoRefFor } from "./MobileLinePoRef";

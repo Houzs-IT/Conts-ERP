@@ -1,16 +1,3 @@
-// ----------------------------------------------------------------------------
-// report-sheet — a Finance report AS THE SCREEN SHOWS IT, in one shape the
-// Excel and the PDF exports both draw (owner 2026-09-19: export 出来 excel pdf
-// 不好看，就应该和原本的一样 … 我这页显示什么就要 export 什么 … finance 这里的 report
-// 都是要这样). A sheet is a title, a subtitle, the letterhead's meta lines,
-// one or more tables — each a row of columns and rows of the kinds the
-// screen dresses (a block title, a category, an account row, an unassigned
-// row, a total, a subtotal) with their depth and RAW figures — and notes.
-// The pages build it from the SAME lines they render, folded to the same
-// level, in the same amounts-or-% mode, with the same columns, so paper,
-// workbook and screen can never disagree. Nothing is recomputed here.
-// ----------------------------------------------------------------------------
-
 import { fmtSenPlain } from '../../shared/format';
 import { flattenLaid, fmtPct, linesVisible, type LaidNode } from './report-layout';
 import type { FlatLine, MonthColumn, MonthlyLine } from './report-monthly';
@@ -21,64 +8,44 @@ export type SheetRowKind = 'block' | 'category' | 'row' | 'unassigned' | 'total'
 export type SheetColumn = {
   label: string;
   kind: 'amount' | 'pct' | 'text';
-  /** A % column that rides BESIDE the amount column before it (By month in
-      amounts mode): two cells in Excel, one printed cell on paper. */
   beside?: boolean;
-  /** The 累计 column — a rule after it, as on the screen. */
   edge?: boolean;
 };
-/** sen for an amount column, one-decimal % for a pct column, a string for text; null prints a dash. */
 export type SheetValue = number | string | null;
 export type SheetRow = { kind: SheetRowKind; depth: number; label: string; cells: SheetValue[] };
 export type SheetTable = {
   columns: SheetColumn[];
   rows: SheetRow[];
-  /** Conts: what the header says over the name column; blank when absent. */
   title?: string;
-  /** Conts: a small table that goes with the report's own. It never decides the paper. */
   side?: boolean;
 };
 export type ReportSheet = {
   title: string;
   subtitle: string;
-  /** The letterhead's right-hand lines (Period, Rows …); Printed is added on paper. */
   meta: Array<{ label: string; value: string }>;
   tables: SheetTable[];
   notes?: string[];
-  /** The report's money dress; fmtSenPlain when absent. */
   fmt?: (sen: number) => string;
 };
 
-/** A cell as the screen would print it. */
 export const sheetText = (col: SheetColumn, v: SheetValue, fmt: (sen: number) => string = fmtSenPlain): string =>
   (v === null ? '-' : typeof v === 'string' ? v : col.kind === 'pct' ? fmtPct(v) : fmt(v));
 
 export const AMOUNT_COLUMN = (label = 'Amount'): SheetColumn => ({ label, kind: 'amount' });
 export const PCT_COLUMN = (label: string): SheetColumn => ({ label, kind: 'pct' });
 
-/* ── The single-period statements (P&L, Balance Sheet) ───────────────────── */
-
-/** A statement's lines — pnlLines / balanceSheetLines, already folded to what
-    the screen shows — as rows of amount and %. A block title carries no figure. */
 export const statementRows = (lines: FlatLine[]): SheetRow[] =>
   lines.map((l) => ({ kind: l.kind, depth: l.depth, label: l.label, cells: l.kind === 'block' ? [] : [l.amountSen, l.pct] }));
 
 export const statementTable = (lines: FlatLine[], pctTitle: string): SheetTable =>
   ({ columns: [AMOUNT_COLUMN(), PCT_COLUMN(pctTitle)], rows: statementRows(lines) });
 
-/* ── The Cash Flow, one period ───────────────────────────────────────────── */
-
 export type CashFlowSheetOptions = {
-  /** The account columns ticked on the screen, before Total. */
   columns?: string[];
   level?: number | 'all';
   open?: Record<string, boolean>;
 };
 
-/** The Cash Flow's rows as the screen draws them: each top category as a
-    block with its tree folded to the level, its own subtotal name; a running
-    subtotal as a bold line; Cash Surplus, Balance b/f and c/f last. A zero in
-    an account column prints as a dash, as on the screen; the Total prints. */
 export function cashFlowTable(r: RpReport, opts: CashFlowSheetOptions = {}): SheetTable {
   const codes = opts.columns ?? [];
   const level = opts.level ?? 'all';
@@ -108,13 +75,8 @@ export function cashFlowTable(r: RpReport, opts: CashFlowSheetOptions = {}): She
   return { columns, rows };
 }
 
-/* ── The Performance P&L, one period ─────────────────────────────────────── */
-
 export type PerformanceSheetOptions = { level?: number | 'all'; open?: Record<string, boolean> };
 
-/** The two tables the screen draws: the groups (sales, cost, gross profit,
-    GP %) with their total, then the summary from gross profit to net on the
-    report's tree, folded to the level; the notes ride along. */
 export function performanceTables(r: PerformanceReport, opts: PerformanceSheetOptions = {}): { tables: SheetTable[]; notes: string[] } {
   const groups: SheetTable = {
     columns: [AMOUNT_COLUMN('Sales'), AMOUNT_COLUMN('Cost of sales'), AMOUNT_COLUMN('Gross profit'), PCT_COLUMN('GP %')],
@@ -131,10 +93,6 @@ export function performanceTables(r: PerformanceReport, opts: PerformanceSheetOp
   return { tables: [groups, summary], notes: performanceNotes(r) };
 }
 
-/* ── By month ────────────────────────────────────────────────────────────── */
-
-/** The monthly grid as shown: 累计 then the months, each an amount with its %
-    beside it — or the % alone on the % toggle; the lines folded to the level. */
 export function monthlyTable(columns: MonthColumn[], shown: MonthlyLine[], showPct: boolean): SheetTable {
   const cols: SheetColumn[] = columns.flatMap((c): SheetColumn[] => (showPct
     ? [{ label: c.label, kind: 'pct', edge: c.cumulative }]
@@ -150,10 +108,8 @@ export function monthlyTable(columns: MonthColumn[], shown: MonthlyLine[], showP
   return { columns: cols, rows };
 }
 
-/** Which lines of a laid block the screen shows at a level — the fold rule the pages use. */
 export const visibleLaid = (nodes: LaidNode[], level: number | 'all', open: Record<string, boolean>): Array<{ node: LaidNode; depth: number }> =>
   linesVisible(flattenLaid(nodes).map(({ node, depth }) => ({ id: node.id, depth, node })), level, open);
 
-/** A file name a report exports under: the report, the period, the extension. */
 export const exportFileName = (report: string, from: string, to: string, ext: 'xlsx' | 'pdf'): string =>
   `${report}-${from}${to && to !== from ? `-to-${to}` : ''}.${ext}`;

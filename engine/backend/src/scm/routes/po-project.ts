@@ -1,19 +1,3 @@
-/* The project of a purchase order raised by hand (chew, 16 Dec 2026: "开manual po的时候要可以连接project"), and of each of
- * its lines (chew, the same day: "per item line 可能多个project呢？"; lib/po-project.ts).
- *
- *   GET /mfg-purchase-orders/project-options               the projects to choose from
- *   GET /mfg-purchase-orders/:id/project                   the PO's project, the order its lines take it from, if any,
- *                                                          and the project each line is for
- *   PUT /mfg-purchase-orders/:id/project                   { projectId } chooses it, changes it, or null clears it
- *   PUT /mfg-purchase-orders/:id/items/:itemId/project     the same for one line; null has it follow the PO again
- *
- * A project can be changed at any time, received or not: the line editor closes once a goods receipt exists, and the
- * project of a purchase is often put right after that. The claims on the PO that nobody pays yet go with it
- * (conts/claims-follow-po.ts).
- *
- * Mounted on the /mfg-purchase-orders prefix, ahead of the main router's `/:id`, so it rides the Purchase Orders area
- * guard: the same list under /accounting needs the Ledger, which a purchaser does not hold. Its own file because the PO
- * router is at its size ceiling. */
 import { Hono, type Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { noteWithClaims, savePoWithClaims, type PoSave } from '../../conts/claims-follow-po';
@@ -31,7 +15,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type PoRow = { id: string; po_number: string; status: string; project_id: number | null };
 type Found = { ok: true; companyId: number; po: PoRow } | { ok: false; res: Response };
 
-/** The PO the request is about, when it is this company's. */
 async function findPo(c: Ctx): Promise<Found> {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return { ok: false, res: c.json(co.refusal, 409) };
@@ -80,8 +63,6 @@ poProject.get('/:id/project', async (c) => {
   const named = await projectsById(sb, [po.project_id, ...read.lines.map((l) => l.project_id)]);
   if (named.error) return c.json({ error: 'load_failed', reason: named.error }, 500);
   const projectOf = (id: number | null) => (id == null ? null : named.projects.get(Number(id)) ?? null);
-  /* A PO saved before its order had a project holds none yet: the page offers the choice, and the save only takes that
-     order's project. */
   return c.json({
     project: projectOf(po.project_id),
     from: po.project_id == null ? null : given.from,

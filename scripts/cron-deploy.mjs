@@ -27,7 +27,6 @@ function wrangler(args, { inherit = false } = {}) {
   return { ok: r.status === 0, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
 }
 
-// 1. the config
 const cron = fs.readFileSync(CONFIG, 'utf8');
 const pages = fs.readFileSync(path.join(ROOT, 'wrangler.toml'), 'utf8');
 if (!/^name = "theconts-cron"\r?$/m.test(cron)) stop('wrangler.cron.toml does not name the worker theconts-cron.');
@@ -36,7 +35,6 @@ const cronHyperdrive = cron.match(/\[\[hyperdrive\]\][^[]*?id = "([0-9a-f]+)"/)?
 if (!prodHyperdrive || cronHyperdrive !== prodHyperdrive) stop('wrangler.cron.toml does not use the production database of wrangler.toml.');
 say('1. wrangler.cron.toml: worker theconts-cron, production database. OK');
 
-// 2. the account
 const who = wrangler(['whoami']);
 if (!who.ok || /not authenticated/i.test(who.out)) stop('Not signed in to Cloudflare. Run: npx wrangler login');
 const projects = wrangler(['pages', 'project', 'list']);
@@ -46,12 +44,10 @@ if (!projects.ok || !/\btheconts-os\b/.test(projects.out)) {
 }
 say('2. Cloudflare account has theconts-os: it is the Conts ERP account. OK');
 
-// 3. typecheck
 const tsc = spawnSync(process.execPath, [path.join(ROOT, 'node_modules/typescript/bin/tsc'), '--noEmit', '-p', '.'], { cwd: ROOT, encoding: 'utf8' });
 if (tsc.status !== 0) stop(`The code does not typecheck:\n${tsc.stdout}${tsc.stderr}`);
 say('3. Typecheck. OK');
 
-// deploy
 say('\nDeploying theconts-cron ...');
 if (!wrangler(['deploy', '--config', 'wrangler.cron.toml'], { inherit: true }).ok) stop('wrangler deploy failed (see above).');
 
@@ -59,14 +55,12 @@ if (process.argv.includes('--secrets')) {
   say('\nCHANNEX_API_KEY: paste the production Channex key at the prompt (it is not shown).');
   wrangler(['secret', 'put', 'CHANNEX_API_KEY', '--config', 'wrangler.cron.toml'], { inherit: true });
 } else if (process.env.CRON_CHANNEX_API_KEY) {
-  // From GitHub (deploy-cron.yml): the key comes from the repository secret and is handed to wrangler on its input.
   const bin = path.join(ROOT, 'node_modules/wrangler/bin/wrangler.js');
   const r = spawnSync(process.execPath, [bin, 'secret', 'put', 'CHANNEX_API_KEY', '--config', 'wrangler.cron.toml'],
     { cwd: ROOT, encoding: 'utf8', input: process.env.CRON_CHANNEX_API_KEY });
   say(r.status === 0 ? '\nCHANNEX_API_KEY stored from the GitHub secret.' : '\nCHANNEX_API_KEY was NOT stored (wrangler refused).');
 }
 
-// The HostPlatform key comes the same way, from the repository secret HOSTPLATFORM_ACCESS_TOKEN (deploy-cron.yml).
 if (process.env.CRON_HOSTPLATFORM_ACCESS_TOKEN) {
   const bin = path.join(ROOT, 'node_modules/wrangler/bin/wrangler.js');
   const r = spawnSync(process.execPath, [bin, 'secret', 'put', 'HOSTPLATFORM_ACCESS_TOKEN', '--config', 'wrangler.cron.toml'],

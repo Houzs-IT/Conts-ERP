@@ -1,5 +1,3 @@
-/* The stock of a project's lines (owner, 4 Nov 2026): the same coverage query as the sales order page, so the two read the
-   same verdict and share the cache. */
 import { useMemo } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { authedFetch } from "../../vendor/scm/lib/authed-fetch";

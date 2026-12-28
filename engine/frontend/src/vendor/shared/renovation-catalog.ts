@@ -1,15 +1,3 @@
-/* The renovation catalog: category groups, sub-categories and units of measure.
-
-   ONE definition shared by the catalog (phase 1), the sales documents (phase 2)
-   and the project stages (phase 3). Mirrored byte-for-byte at
-   frontend/src/vendor/shared/renovation-catalog.ts; migration 0061 seeds the
-   same rows into scm.product_category_groups / scm.product_sub_categories and a
-   parity test compares them.
-
-   The group is stored in mfg_products.category (new enum values) for new SKUs.
-   Legacy Houzs categories are never renamed; LEGACY_GROUP maps them so every
-   reader can ask one question: which group, which sub-category. */
-
 import { isLiveCategory } from './product-categories';
 
 export type StageKey =
@@ -42,7 +30,6 @@ export const RENOVATION_GROUPS: readonly GroupDef[] = [
   { code: 'APPLIANCE', label: 'Appliances', stage: 'appliances' },
   { code: 'SOFT', label: 'Soft furnishing', stage: 'soft_furnishing' },
   { code: 'SERVICE', label: 'Service', stage: 'soft_furnishing' },
-  // Things only an Airbnb unit needs (kitchenware, cleaning, consumables, labels); owner, 26 Oct 2026, migration 0163.
   { code: 'AIRBNB', label: 'Airbnb supplies', stage: 'soft_furnishing' },
   { code: 'RAW', label: 'Raw material', stage: 'hardware' },
 ];
@@ -53,15 +40,9 @@ export interface SubCategoryDef {
   label: string;
   sort: number;
   legacy?: readonly string[];
-  /** false = hidden from pickers (Products > SKU Master > Sub-categories); existing SKUs keep it. */
   active?: boolean;
 }
 
-/* WORKS seed order follows the suggested site trade order (renovation-stages.ts TRADE_ORDER).
-   PARTITION, DOOR and FEATURE_WALL came with the Notion task categories (migration 0085).
-   AIRCON_INSTALL, CLEANING and PROJECT_MGMT were WORKS until the owner filed them
-   under Service (22 Oct 2026, migration 0141); they still act as site trades
-   (SITE_TRADE_SERVICES below). */
 export const SUB_CATEGORIES: readonly SubCategoryDef[] = [
   { group: 'WORKS', code: 'PROTECTION', label: 'Protection', sort: 10 },
   { group: 'WORKS', code: 'HACKING', label: 'Hacking', sort: 20 },
@@ -139,7 +120,6 @@ export const SUB_CATEGORIES: readonly SubCategoryDef[] = [
   { group: 'RAW', code: 'OTHER_RAW', label: 'Other raw material', sort: 90 },
 ];
 
-/* Legacy Houzs category -> group. SERVICE maps to itself with no sub-category. */
 const LEGACY_GROUP: Readonly<Record<string, CatalogGroup>> = {
   SOFA: 'FURNITURE',
   BEDFRAME: 'FURNITURE',
@@ -166,58 +146,40 @@ export function groupDef(group: CatalogGroup): GroupDef {
   return g;
 }
 
-/** The group a stored category belongs to; null for a value that is not a category. */
 export function categoryGroupOf(category: string | null | undefined): CatalogGroup | null {
   const c = String(category ?? '').toUpperCase();
   if (NEW_GROUPS.has(c)) return c as CatalogGroup;
   return LEGACY_GROUP[c] ?? (isLiveCategory(c) ? (c as CatalogGroup) : null);
 }
 
-/** The stored categories a filter on `category` must cover: a group takes its legacy categories along
-    (FURNITURE is also every SKU still stored as SOFA); anything else is itself. */
 export function categoriesInGroup(category: string): string[] {
   const c = category.toUpperCase();
   return [c, ...Object.keys(LEGACY_GROUP).filter((k) => k !== c && LEGACY_GROUP[k] === c)];
 }
 
-/** Whether a row's stored category falls under a filter value, a group or a single category. */
 export function categoryMatches(stored: string | null | undefined, filter: string): boolean {
   const s = String(stored ?? '').toUpperCase();
   const f = filter.toUpperCase();
   return s === f || categoryGroupOf(s) === f;
 }
 
-/* SUB_CATEGORIES above is the built-in seed. Sub-categories are edited at run time in
-   scm.product_sub_categories, so a caller holding the database list passes it as
-   `list`; without one the seed is used. A WORKS sub-category added there is a
-   new site trade: its task gets laid out after the TRADE_ORDER ones. */
-
-/* SERVICE sub-categories that are still site trades (owner, 22 Oct 2026: filed
-   under Service, worked like Works). Everything that decides site work - trade
-   tasks, the hardware stage and its auto-skip, a line's home stage, the reno-item
-   condition, owner-supplied lines still getting a PO, the site-receipt photo rule -
-   treats them as WORKS through siteGroupOf. They stay fixed in settings. */
 export const SITE_TRADE_SERVICES: readonly string[] = ['AIRCON_INSTALL', 'CLEANING', 'PROJECT_MGMT'];
 
-/** The group a line WORKS AS on site: WORKS for a site-trade service, else its own group. */
 export function siteGroupOf(group: CatalogGroup | null, sub: string | null | undefined): CatalogGroup | null {
   if (group === 'SERVICE' && SITE_TRADE_SERVICES.includes(String(sub ?? '').toUpperCase())) return 'WORKS';
   return group;
 }
 
-/** Whether a sub-category cannot be renamed, reordered or hidden in settings. */
 export function isFixedSub(group: CatalogGroup, code: string): boolean {
   return group === 'SERVICE' && SITE_TRADE_SERVICES.includes(code.toUpperCase());
 }
 
-/* The saved sub-categories as last read by this browser tab, for a pure print helper with no hook. Frontend only, like rememberCategories. */
 let liveSubCategories: readonly SubCategoryDef[] = SUB_CATEGORIES;
 
 export function rememberSubCategories(list: readonly SubCategoryDef[]): void {
   liveSubCategories = list;
 }
 
-/** A sub-category's saved name, else its code in words. */
 export function subCategoryLabelOf(group: string | null | undefined, code: string): string {
   return liveSubCategories.find((s) => s.group === group && s.code === code)?.label ?? code.replace(/_/g, ' ');
 }
@@ -226,7 +188,6 @@ export function subCategoriesOf(group: CatalogGroup, list: readonly SubCategoryD
   return list.filter((s) => s.group === group).sort((a, b) => a.sort - b.sort);
 }
 
-/** The sub-category a legacy category implies; null when it implies none. */
 export function legacySubOf(category: string | null | undefined): string | null {
   const c = String(category ?? '').toUpperCase();
   return SUB_CATEGORIES.find((s) => s.legacy?.includes(c))?.code ?? null;
@@ -240,7 +201,6 @@ export function validateCategoryPair(
   category: string | null | undefined,
   sub: string | null | undefined,
   list: readonly SubCategoryDef[] = SUB_CATEGORIES,
-  /** Group codes added at run time (loadCategoryGroups); a new one may have no sub-categories yet. */
   liveGroups: readonly string[] = [],
 ): CategoryPairResult {
   const c = String(category ?? '').toUpperCase();
@@ -253,15 +213,11 @@ export function validateCategoryPair(
   return { ok: true };
 }
 
-/** Default project stage of a line, from its product's stored category. */
 export function defaultStageOf(category: string | null | undefined): StageKey | null {
   const g = categoryGroupOf(category);
   return RENOVATION_GROUPS.find((d) => d.code === g)?.stage ?? null;
 }
 
-/* The eight built-in units. The live list is scm.product_uoms (migration 0118,
-   edited under Products > SKU Master > Units); these are its seed and the
-   fallback while it loads. Helpers take the live list when the caller has it. */
 export interface UomDef {
   code: string;
   label: string;
@@ -292,10 +248,6 @@ export function uomPrintLabel(code: string | null | undefined, uoms: readonly Uo
   return uoms.find((u) => u.code === c)?.printLabel ?? c;
 }
 
-/* Generic SKUs: one per WORKS and SERVICE sub-category (code RN-<SUB>), so every
-   priced line of a quotation or SO can pick a SKU and carry a free-text
-   description. Seeded by migration 0064; the trade of a line is still the SKU's
-   sub_category. Measured trades default to their measuring unit. */
 export const GENERIC_SKU_GROUPS: readonly CatalogGroup[] = ['WORKS', 'SERVICE'];
 
 const GENERIC_UOM: Readonly<Record<string, string>> = {
@@ -330,10 +282,6 @@ export function genericSkus(): GenericSkuDef[] {
   );
 }
 
-/* Read a sub-category / unit the way a person types it into an import sheet:
-   the code in any case ("plaster_ceiling", "Plaster ceiling") or its label; a
-   unit also by its print label ("LS"). null for blank or unreadable, so an
-   import can report what it could not read instead of dropping it. */
 const normWord = (s: string) => s.trim().toUpperCase().replace(/[\s\-/]+/g, ' ').replace(/_/g, ' ').replace(/\s+/g, ' ');
 
 export function parseSubCategory(input: string | null | undefined, list: readonly SubCategoryDef[] = SUB_CATEGORIES): string | null {
@@ -343,7 +291,6 @@ export function parseSubCategory(input: string | null | undefined, list: readonl
   return list.find((s) => normWord(s.code) === w || normWord(s.label) === w)?.code ?? null;
 }
 
-/** The code a new sub-category gets from its label: "Curtain install" -> CURTAIN_INSTALL. '' when nothing usable. */
 export function subCategoryCodeOf(label: string): string {
   return label.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
 }

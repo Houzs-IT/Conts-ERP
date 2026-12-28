@@ -1,5 +1,3 @@
-// node --test src/lib/laborCost.test.mjs. Labour cost of logged hours, functions/_lib/laborCostCalc.ts (Hookka's
-// labor-day-cost). November 2026 has 25 working days (Mon to Sat; the 1st is a Sunday).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -7,7 +5,7 @@ const { rowCosts, byDepartment, workingDaysInMonth } = await import('../../funct
 
 const person = { id: 'e1', payBasis: 'monthly', dailyRateSen: 0, workingHoursPerDay: 8, workingDaysPerMonth: 26, otMultiplier: 1.5, resignedAt: null };
 const people = new Map([['e1', person], ['d1', { ...person, id: 'd1', payBasis: 'daily', dailyRateSen: 12_000 }]]);
-const salary = () => 250_000; // RM 2,500: ordinary rate 2,500 / 25 / 8 = RM 12.50, overtime base 2,500 / 26 / 8
+const salary = () => 250_000;
 const rules = { sundayMultiplier: 2, holidayMultiplier: 3 };
 const none = new Set();
 

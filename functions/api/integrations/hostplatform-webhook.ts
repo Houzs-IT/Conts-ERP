@@ -16,7 +16,6 @@ import { type Db, importReservations } from '../../_lib/hostplatformImportDb';
  *  call that can never succeed (wrong payload version, unknown unit) still gets 200, and only a failure on our side
  *  (the database) answers 500 to be tried again. Writing is idempotent, so a repeat changes nothing. */
 
-// Every write of an import is recorded with source 'import' (runAsImport, db.ts).
 const dbFor = (env: Env): Db => ({
   all: (sql, ...args) => runAsImport(() => all(env, sql, ...args)) as never,
   run: (sql, ...args) => runAsImport(() => run(env, sql, ...args)),

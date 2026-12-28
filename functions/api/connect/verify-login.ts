@@ -48,7 +48,6 @@ function notForConnect(u: Account): Response | null {
 }
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  // The key is checked before anything about an account is said.
   const key = (env.CONNECT_LOGIN_KEY ?? '').trim();
   const given = (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
   if (!key || !given || !timingSafeEqualStr(given, key)) return fail('UNAUTHENTICATED', 'Not allowed.', 401);
@@ -71,7 +70,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return json(person(u), 200, { 'cache-control': 'no-store' });
   };
 
-  // Second step: the code.
   if (body?.challenge) {
     const userId = await readChallenge(env, body.challenge);
     const u = userId && totp ? await one<Account>(env, `SELECT ${columns} FROM users WHERE id = ?`, userId) : null;
@@ -105,7 +103,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return fail('INVALID_CODE', 'That code is not right. Enter the one showing now in your authenticator app, or a backup code.', 401);
   }
 
-  // First step: email and password.
   const address = String(body?.email ?? '').toLowerCase().trim();
   const password = String(body?.password ?? '');
   if (!address || !password) return fail('VALIDATION', 'Enter your email and password.', 422);

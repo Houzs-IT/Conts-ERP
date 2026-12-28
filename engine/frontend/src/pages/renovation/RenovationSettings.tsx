@@ -1,6 +1,3 @@
-// Payment-term templates (customer instalments and PO payment schedules) and
-// the brand letterheads printed on renovation documents.
-
 import { useEffect, useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { Navigate } from 'react-router-dom';
@@ -99,7 +96,6 @@ function BrandEditor({ brand, canEdit }: { brand: BrandProfile; canEdit: boolean
   );
 }
 
-/** Customer payment terms and PO payment schedules, in SO Maintenance. */
 export function PaymentTermsSection() {
   const terms = useTerms();
   const brands = useBrands();
@@ -130,7 +126,6 @@ export function PaymentTermsSection() {
   );
 }
 
-/** The brands' letterheads, in SO Maintenance. */
 export function LetterheadsSection() {
   const brands = useBrands();
   const { can } = useAuth();
@@ -142,7 +137,6 @@ export function LetterheadsSection() {
   );
 }
 
-/** The old address of these sections. */
 export function RenovationSettings() {
   return <Navigate to="/scm/sales-orders/maintenance?open=payment-terms,letterheads#payment-terms" replace />;
 }

@@ -1,35 +1,3 @@
-// ============================================================================
-// ⚠️  EXTERNAL CLIENT — no screen in THIS repo calls this route. That is
-//     expected, not evidence it is dead.
-//
-//     The consumer is the 2990 POS (pos.2990shome.com, repo wenwei4046/2990s),
-//     which has built against this API since the 2026-07-21 cutover. Neither
-//     repo compiles against the other, so a repo-wide "find usages" here
-//     returns nothing while the route is serving live tablet traffic.
-//
-//     Deleted as dead code on 2026-08-18 (#2422); the POS 404'd in production.
-//     Restored 2026-08-19 (#2459). Before removing it again, grep the POS repo.
-//     POS call sites: apps/pos/src/lib/personal-quick-picks.ts:43,61,73
-// ============================================================================
-// ----------------------------------------------------------------------------
-// /personal-quick-picks — a salesperson's PERSONAL Quick Pick layouts (WS1).
-//
-// Port of 2990's apps/api/src/routes/personal-quick-picks.ts. Personal saved
-// layouts follow the SALESPERSON across devices (they log in with their own
-// account on any tablet), so they live in the DB instead of POS localStorage.
-//
-//   GET    /personal-quick-picks?baseModel=  — list the caller's active picks
-//   POST   /personal-quick-picks             — save one of the caller's picks
-//   DELETE /personal-quick-picks/:id         — soft-delete one of the caller's picks
-//
-// NO role-gate (unlike /sofa-quick-picks, the admin-curated global layer): every
-// authenticated SCM user manages their OWN picks. Ownership is the REAL Houzs
-// caller (c.get('houzsUser').id) — NOT c.get('user').id, which the SCM auth
-// bridge pins to one shared system staff uuid for every request (that would
-// collapse all salespeople onto one row). Rows are also scoped to the active
-// company (multi-company merge). Both are enforced in every query.
-// ----------------------------------------------------------------------------
-
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import { activeCompanyId, scopeToCompany } from '../lib/companyScope';
@@ -48,7 +16,7 @@ type Row = {
   owner_user_id: number;
   base_model: string;
   label: string | null;
-  modules: ComboSlots;   // jsonb string[][]
+  modules: ComboSlots;
   depth: string;
   sort_order: number;
   deleted_at: string | null;
@@ -71,17 +39,11 @@ function rowToWire(r: Row) {
   };
 }
 
-/** The REAL Houzs caller's integer id, or null when unresolved. */
 function ownerId(c: AppContext): number | null {
   const id = c.get('houzsUser')?.id;
   return typeof id === 'number' && Number.isFinite(id) ? id : null;
 }
 
-/** Same validation/canonicalisation as sofa-quick-picks: accept string[][]
- *  (OR-set slots) or a legacy flat string[] (each code → a singleton slot).
- *  Returns null on a malformed payload. A Quick Pick is a LAYOUT — preserve the
- *  built left-to-right slot order (combos alphabetically sort, which moved a
- *  middle Console to the end on render). */
 function validateModules(v: unknown): ComboSlots | null {
   if (!Array.isArray(v) || v.length === 0) return null;
   for (const entry of v) {
@@ -94,8 +56,6 @@ function validateModules(v: unknown): ComboSlots | null {
   return canonicalizeLayoutModulesForStorage(v);
 }
 
-// ── GET / ──────────────────────────────────────────────────────────────
-// The caller's active picks for one base model, within the active company.
 personalQuickPicks.get('/', async (c) => {
   const uid = ownerId(c);
   if (uid == null) return c.json({ error: 'unauthorized' }, 401);
@@ -118,16 +78,10 @@ personalQuickPicks.get('/', async (c) => {
   return c.json({ picks: ((data ?? []) as unknown as Row[]).map(rowToWire) });
 });
 
-// ── POST / ─────────────────────────────────────────────────────────────
-// Save one of the caller's picks. body: { baseModel, modules, depth, label?, sortOrder? }.
 personalQuickPicks.post('/', async (c) => {
   const uid = ownerId(c);
   if (uid == null) return c.json({ error: 'unauthorized' }, 401);
 
-  // scm.personal_quick_picks.company_id is NOT NULL with NO default (mig 0102,
-  // created after the 0091 default backfill), so an insert with an unresolved
-  // company_id (Hyperdrive cold-start negative-cache, up to 30s) would 500 on the
-  // NOT NULL constraint. Guard up front with a clean 409 — mirrors sales-analysis.
   if (activeCompanyId(c) == null) {
     return c.json({ error: 'company_unresolved' }, 409);
   }
@@ -186,9 +140,6 @@ personalQuickPicks.post('/', async (c) => {
   return c.json(rowToWire(data as unknown as Row), 201);
 });
 
-// ── DELETE /:id ────────────────────────────────────────────────────────
-// Soft-delete one of the caller's picks. The owner_user_id + company filters
-// ensure a salesperson can only delete their own.
 personalQuickPicks.delete('/:id', async (c) => {
   const uid = ownerId(c);
   if (uid == null) return c.json({ error: 'unauthorized' }, 401);

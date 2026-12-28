@@ -32,8 +32,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     WHERE l.statement_id = ? ORDER BY l.sort_order, l.occurred_on`, st.id);
 
   const unitLabel = (l: any) => l.property_name ? `${l.property_name} ${l.unit_number}` : 'Unassigned';
-  // A stay line reads "<unit> · <guest> · 2026-08-31 to 2026-09-03 (2 nights in 2026-09)". Inside its unit's
-  // section the unit name is noise and ISO dates are hard to read on a phone: "<guest> · 31 Aug - 3 Sep (2 nights in Sep)".
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const stayLabel = (l: any) => {
     const unit = unitLabel(l);
@@ -43,7 +41,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
       .replace(/ in (\d{4})-(\d{2})\)/, (_m, _y, mo) => ` in ${MON[Number(mo) - 1]})`);
   };
 
-  // Bucket every line that carries a unit; the fee and owner-level adjustments are allocated after.
   const buckets = new Map<string, UnitBreak>();
   const bucket = (uid: string | null, label: string): UnitBreak => {
     const key = uid ?? '_owner';
@@ -62,7 +59,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     } else if (l.line_type === 'expense') {
       const u = bucket(l.unit_id, unitLabel(l));
       u.expenses -= amt;
-      // The report's own words ("Water Usage", "Additional Deduction") and the bill's text, with its receipt when there is one.
       const term = lineTerm(l), detail = lineDetail({ ...l, unitLabel: unitLabel(l) });
       u.lines.push({ label: detail ? `${term} · ${detail}` : term, amount: amt, type: 'expense', category: l.category ?? 'other', ...(l.reference ? { reference: l.reference } : {}), occurredOn: l.occurred_on,
         ...(l.receipt_id ? { receipt: { id: l.receipt_id, name: l.receipt_name } } : {}) });
@@ -80,7 +76,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   const units = [...buckets.values()].filter(u => u.id !== '_owner' || u.gross || u.expenses);
   const grossTotal = units.reduce((n, u) => n + u.gross, 0);
 
-  // Largest-remainder allocation of an owner-level pool across units by gross share.
   const allocate = (pool: number, assign: (u: UnitBreak, share: number) => void) => {
     if (!pool || units.length === 0) return;
     if (grossTotal === 0) { assign(units[0], pool); return; }

@@ -1,5 +1,3 @@
-/* What the Import SKUs window reads on the renovation SKU Master. The page's own
-   Export writes exactly these headings (renovationSkuColumns exportLabel). */
 export function RenovationImportHint() {
   return (
     <div className="space-y-2 text-[13px] text-ink-secondary">

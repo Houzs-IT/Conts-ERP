@@ -1,38 +1,12 @@
-/* A bank charge deducted from a day's payout, booked to the account Finance picks.
-
-   Owner, 2026-09-10, on a PBB advice whose 2026-06-06 day said RM 3,024.18
-   against a merchant report netting RM 3,348.18: 「我检查了好像是银行的卡机
-   application fees 来的，我该如何做」— then 「可以让我点了后选这笔 324 进什么
-   户口吗」. Until this, the advice screen reported the RM 324.00 difference and
-   stopped: a receipt books only what the bank credited, so nothing could book
-   the RM 324 and the acquirer's transit account would have stayed short by it
-   for ever (docs/bugs/0787).
-
-   The charge lives on the ADVICE DAY it was deducted from
-   (`acc_settlement_payout_batches`, migration 20260910T1200): `statusOfPayout`
-   reads those rows, and a day agrees when  report net = advice net + charge.
-   The journal is
-       Dr <the chosen expense account>   charge
-       Cr <the acquirer's transit>       charge
-   dated the SETTLEMENT day — the deduction happened then, not when the button
-   was pressed — source SETTLECHARGE keyed on the day row. Undo reverses it
-   through the engine and clears the row; nothing is deleted.
-
-   Every read fails closed: a charge booked on a guess about the difference is
-   money moved to the wrong place with a journal number on it. */
-
 import { postJournal, reverseJournal } from './engine';
 import { loadAcquirer } from './settlement';
 import { postSoPayment } from './payments';
 
-/* Borrowed from the poster rather than spelled out again — a new file's lint
-   ceiling is zero, and a second name for the same client would be worse. */
 type Db = Parameters<typeof postSoPayment>[0];
 type Row = Record<string, unknown>;
 
 export const CHARGE_SOURCE = 'SETTLECHARGE';
 
-/** The reason the account was refused — one sentence, shown as it is. */
 export type BadAccount = { ok: false; status: 'bad_account'; reason: string };
 
 /**
@@ -60,7 +34,6 @@ export async function checkExpenseLeaf(
 export type ChargeInput = {
   payoutId: number;
   settledOn: string;
-  /** Omitted = the whole difference. Must be > 0 and ≤ the difference. */
   amountSen?: number | null;
   accountCode: string;
   note: string;
@@ -174,9 +147,6 @@ export async function undoPayoutCharge(
   if (Number(day.charge_sen ?? 0) === 0) {
     return { ok: false, status: 'nothing_to_undo', reason: `No charge is booked on ${input.settledOn}.` };
   }
-  /* The contra sits on the same day as the charge — an undone deduction nets
-     to zero in the month it was booked, the same rule a corrected payment
-     follows (acc/payment-repost). */
   const undone = await reverseJournal(sb, {
     sourceType: CHARGE_SOURCE,
     sourceDocNo: `${CHARGE_SOURCE}-${Number(day.id)}`,

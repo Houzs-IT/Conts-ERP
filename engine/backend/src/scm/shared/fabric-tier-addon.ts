@@ -8,25 +8,17 @@ export type FabricTier = 'PRICE_1' | 'PRICE_2' | 'PRICE_3';
 export type FabricAddonCategory = 'SOFA' | 'BEDFRAME';
 
 export interface FabricTierAddonConfig {
-  sofaTier2Delta:     number; // whole MYR
+  sofaTier2Delta:     number;
   sofaTier3Delta:     number;
   bedframeTier2Delta: number;
   bedframeTier3Delta: number;
 }
 
-/** Per-Model override of the tier Δ (migration 0172). A value REPLACES the
- *  global Δ for that tier on that Model; null = inherit the global standard. An
- *  explicit 0 = free upgrade for that Model (distinct from null). The Model's
- *  category decides which global value the null-inherit falls back to. */
 export interface FabricTierModelOverride {
   tier2Delta: number | null;
   tier3Delta: number | null;
 }
 
-/** Flat selling add-on (whole MYR) for ONE configured item, from its fabric's
- *  per-context tier. PRICE_1 / null / undefined → 0. Negative config → 0. When
- *  `override` is given, its non-null tier value REPLACES the global; null/absent
- *  inherits the global (back-compatible — omitting `override` is the old fn). */
 export const fabricTierAddon = (
   category: FabricAddonCategory,
   tier: FabricTier | null | undefined,

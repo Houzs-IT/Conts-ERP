@@ -17,9 +17,6 @@ import { useToast } from '../components/Toast';
 import { useSession } from '../lib/session';
 import { CloseButton } from '../components/CloseButton';
 
-/** 3PL Companies — ported from 2990's SCM, drawn in Conts. Third-party logistics providers
- *  that drivers/vehicles can belong to. A master. */
-
 interface ThreePl {
   id: string; code: string; name: string; registrationNo: string; contactName: string; contactPhone: string;
   officePhone: string; email: string; address: string; isActive: boolean; notes: string;

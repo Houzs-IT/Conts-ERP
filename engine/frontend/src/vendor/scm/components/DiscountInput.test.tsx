@@ -1,16 +1,8 @@
-/* DiscountInput — ONE field, typed. Owner 2026-09-12: 「就是 1000 / 25% 这样不
-   需要特别去选」. The RM/% toggle (2026-09-11, docs/bugs/0803) is gone; what was
-   typed decides which unit it was. The commit is ALWAYS the resolved sen amount
-   — no percentage is persisted (owner ruling 2026-09-11, unchanged).
-
-   The decision itself is `readDiscountEntry`, tested directly: "amount or
-   percentage" is the feature, and a decision reachable only through a rendered
-   input is one nobody can enumerate the cases of. */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import { DiscountInput, readDiscountEntry } from './DiscountInput';
 
-const BASE = 1_000_00; // RM 1,000.00 line, so 25% is RM 250.00
+const BASE = 1_000_00;
 
 describe('readDiscountEntry — what did the operator mean', () => {
   test('a bare number is an AMOUNT in ringgit', () => {

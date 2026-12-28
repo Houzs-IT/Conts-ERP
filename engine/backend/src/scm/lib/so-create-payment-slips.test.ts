@@ -7,17 +7,6 @@ import {
   type PendingSlipRow,
 } from './so-create-payment-slips';
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   Owner 2026-08-13: "其实 SalesOrder 所有的付款都不强制 ... 如果我们用 OCR scan
-   的话,它就可以直接进。那如果是 manually 填写的话,基本上不需要强求."
-
-   THIS FILE PINS THE BOUNDARY FROM BOTH SIDES, because both sides are money:
-     · a payment with NO slip must SAVE      (the new rule)
-     · a payment WITH a slip must still ATTACH that exact key, and a slip that
-       is claimed but does not resolve must still be REFUSED   (the old rule,
-       which is not the same rule and did not go away)
-   ═══════════════════════════════════════════════════════════════════════════ */
-
 const row = (o: Record<string, unknown> = {}) => ({
   method: 'cash',
   amountSen: 50_00,
@@ -44,8 +33,6 @@ describe('the create payments[] schema', () => {
   });
 
   it('rejects an EMPTY-STRING session rather than treating it as slip-less', () => {
-    /* '' is a client forgetting to omit the field. Accepting it would make the
-       resolution step hunt for a session nobody claimed. */
     expect(soCreatePaymentSchema.safeParse(row({ uploadSessionId: '' })).success).toBe(false);
   });
 
@@ -85,9 +72,6 @@ describe('slip-less payments (the owner ruling)', () => {
   });
 
   it('two slip-less rows are not a duplicate-slip collision', () => {
-    /* The dedupe guard reads "two payments claiming one photo". Absent is not
-       a claim, so a cash + transfer split with no proof at all must not trip
-       it — this is the shape a hand-keyed split payment takes. */
     const plan = planCreatePaymentSlips([{}, {}, {}], new Map());
     expect(plan.ok).toBe(true);
   });
@@ -103,8 +87,6 @@ describe('a slip that IS supplied still attaches, positionally', () => {
   });
 
   it('keeps the pairing right in a MIXED create (this is the money detail)', () => {
-    /* slipKeys is consumed by index against posPayments. Get the alignment
-       wrong and a payment is booked with another payment's proof. */
     const plan = planCreatePaymentSlips(
       [{}, { uploadSessionId: 'sess-b' }, {}, { uploadSessionId: 'sess-d' }],
       new Map([['sess-b', uploaded('key-b')], ['sess-d', uploaded('key-d')]]),
@@ -152,8 +134,6 @@ describe('a slip that is CLAIMED but not real is still refused', () => {
   });
 
   it('refuses the WHOLE create, not just the bad row', () => {
-    /* All-or-nothing: the caller runs this before the header insert, so a
-       create is never left with half its proofs missing. */
     const plan = planCreatePaymentSlips(
       [{ uploadSessionId: 'good' }, { uploadSessionId: 'ghost' }],
       new Map([['good', uploaded('key-good')]]),

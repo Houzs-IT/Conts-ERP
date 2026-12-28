@@ -1,30 +1,3 @@
-/* ── The zero-cost receipt remedy, ON THE PHONE ──────────────────────────────
-   THE GAP THIS CLOSES. `PATCH /scm/grns/:id/post` refuses a receipt that would
-   open a zero-cost stock layer for a SKU the system has already seen carry
-   money, and the refusal is a good one: it names the offending lines, what each
-   item normally costs, and the two ways out — enter the unit price from the
-   supplier's goods-received document, or tick "Received free" on that line.
-   Desktop has both controls on `GoodsReceivedDetail`. Mobile had NEITHER: the
-   receipt screen offered "Post" and "Cancel", `zeroCostAck` appeared nowhere in
-   `frontend/src/mobile`, and the convert wizard's own copy of the message told
-   the receiver to "open the receipt on desktop". A receiver on the warehouse
-   floor got a correct, readable refusal naming two fixes and had to go find a
-   PC. The refusal itself already rendered fine on both surfaces — the gap was
-   the remedy.
-
-   WHAT IT DELIBERATELY IS NOT. There is no "waive this receipt" button. Every
-   line is its own decision, exactly as on desktop: a price, or a tick that
-   carries a reason. "One click waiving a whole receipt is the reflex the gate
-   exists to prevent" (docs/modules/grn.md, "How an operator clears the
-   refusal"), and it is why the escape hatch lives on the line and not on the
-   dialog.
-
-   The two writes are the SAME routes desktop uses — `PATCH /grns/:id/items/
-   :itemId` carries `unitPriceSen` and/or `zeroCostAck` + `zeroCostReason` (the
-   only route that clears the gate without inventing a price; the three ack
-   columns move together server-side through `zeroCostAckColumns`), then the
-   original `PATCH /grns/:id/post` runs again. Nothing about the RULE is
-   re-implemented here. */
 import { rmFromText } from "../lib/money";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
@@ -37,14 +10,10 @@ import {
   type ZeroCostRefusalLine,
 } from "../vendor/scm/lib/zero-cost-refusal";
 
-/** What the operator decided about ONE refused line. */
 type Decision = { price: string; ack: boolean; reason: string };
 
 const blank = (): Decision => ({ price: "", ack: false, reason: "" });
 
-/** A line is answered once it carries a real price OR an explicit "received
- *  free" tick. This mirrors the server's own condition, said one round-trip
- *  earlier — the same posture as the SO form's pre-checks. */
 export function lineIsAnswered(d: Decision): boolean {
   return d.ack || Math.round(rmFromText(d.price) * 100) > 0;
 }
@@ -65,10 +34,6 @@ const labelStyle: React.CSSProperties = {
   color: "#9aa093", marginBottom: 5, display: "block",
 };
 
-/**
- * The bottom sheet the refusal opens. One card per refused line; Post again
- * runs only once every line has been answered.
- */
 export function MobileGrnZeroCostSheet({ grnId, refusal, onClose, onPosted }: {
   grnId: string;
   refusal: ZeroCostRefusal;
@@ -83,9 +48,6 @@ export function MobileGrnZeroCostSheet({ grnId, refusal, onClose, onPosted }: {
   const patchDecision = (k: string, patch: Partial<Decision>) =>
     setDecisions((prev) => ({ ...prev, [k]: { ...(prev[k] ?? blank()), ...patch } }));
 
-  /* A line the server named but could not identify cannot be PATCHed from here.
-     It has never been observed (the guard reads grn_items.id), and saying so is
-     better than a control that silently writes nothing. */
   const unaddressable = refusal.lines.filter((l) => !l.id);
   const answerable = refusal.lines.filter((l) => l.id);
   const allAnswered =
@@ -111,9 +73,6 @@ export function MobileGrnZeroCostSheet({ grnId, refusal, onClose, onPosted }: {
           { method: "PATCH", body: JSON.stringify(body) },
         );
       }
-      /* Same call the footer's Post button makes. A second zero-cost refusal is
-         possible (a price typed as 0 on a line that was then not ticked) and it
-         surfaces here as its own sentence rather than as a dead end. */
       await authedFetch(`/grns/${encodeURIComponent(grnId)}/post`, { method: "PATCH" });
     },
     onSuccess: () => { onPosted(); onClose(); },
@@ -134,8 +93,6 @@ export function MobileGrnZeroCostSheet({ grnId, refusal, onClose, onPosted }: {
           <button onClick={onClose} style={{ border: "none", background: "transparent", fontSize: 15, fontWeight: 700, color: "var(--teal)", cursor: "pointer", fontFamily: "inherit" }}>Close</button>
         </div>
 
-        {/* The server's own words, unedited — the same sentence the desktop
-            Confirm shows, so the two surfaces cannot explain it differently. */}
         <p style={{ margin: "0 0 14px", fontSize: 12, lineHeight: 1.55, color: "#6b7280", whiteSpace: "pre-wrap" }}>
           {zeroCostRefusalText(refusal)}
         </p>
@@ -170,7 +127,6 @@ export function MobileGrnZeroCostSheet({ grnId, refusal, onClose, onPosted }: {
                 />
               </label>
 
-              {/* Per line, and it carries a reason — see the header note. */}
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--ink)" }}>
                 <input
                   type="checkbox"
@@ -218,13 +174,6 @@ export function MobileGrnZeroCostSheet({ grnId, refusal, onClose, onPosted }: {
   );
 }
 
-/**
- * Wire the remedy into a document screen without teaching that screen the rule.
- *
- * `capture(err)` returns true when the error IS a zero-cost refusal — the caller
- * then suppresses its own inline message, because the sheet says the same thing
- * and can act on it. Anything else returns false and is handled as before.
- */
 export function useGrnZeroCostRemedy({ grnId, onPosted }: { grnId: string; onPosted: () => void }) {
   const [refusal, setRefusal] = useState<ZeroCostRefusal | null>(null);
   return {

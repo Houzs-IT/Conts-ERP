@@ -2,8 +2,6 @@ import { type Env, one, run, json, fail, audit, nowIso } from '../../../../_lib/
 import { requireSession } from '../../../../_lib/auth';
 import { repairNotice } from '../../../../_lib/notices';
 
-/** POST /api/maintenance/issues/:id/approve { approved, quotedAmount }
- *  The owner's decision. The quote is echoed back so nobody approves a figure that changed after they saw it. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

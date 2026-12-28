@@ -17,21 +17,15 @@ import type { RosterUnit } from '../../lib/useUnitRoster';
 import { DateField, DateTimeField } from '../inputs';
 import { LinesEditor, linesPayload, type DraftLine } from './JobMoney';
 
-/* ---------- small pieces shared by Cleaning, Maintenance, Today and the field app ---------- */
-
-/** The status of one clean; its words and colour are entity "cleaning" in lib/status.ts. */
 export type CleanStatus = 'done' | 'cleaning' | 'ready' | 'guest_in' | 'unassigned' | 'waiting' | 'unplanned';
-/** Short clean types, as the cleaning team writes them (26 Oct 2026). Light is no longer offered; old jobs keep the word. */
 export const KIND_LABEL: Record<string, string> = { turnover: 'BC', light_clean: 'Light', deep_clean: 'DC' };
 
-/** "1 h 20 m" / "45 min". */
 export function minutesLabel(min: number): string {
   const m = Math.max(0, Math.round(min));
   if (m < 60) return `${m} min`;
   return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} m` : ''}`;
 }
 
-/** Time left until an instant. Red under two hours, struck through once past. */
 export function TimeLeft({ at, now, done }: { at: string | null | undefined; now: number; done?: boolean }) {
   if (!at || done) return <span className="text-faint">—</span>;
   const min = (Date.parse(at) - now) / 60000;
@@ -39,17 +33,11 @@ export function TimeLeft({ at, now, done }: { at: string | null | undefined; now
   return <span className={cx('[font-variant-numeric:tabular-nums]', min < 120 ? 'text-danger font-semibold' : 'text-ink')}>{minutesLabel(min)}</span>;
 }
 
-/** HH:MM in Malaysia from an ISO instant. */
 export const hm = (iso: string | null | undefined) => (iso ? time(iso) : '');
-/** "Sat 10 Oct" for a YYYY-MM-DD day. */
 export const dayLabel = (day: string) => weekdayDate(day);
-/** "10 Oct 14:00" from an ISO instant. */
 export const stamp = (iso: string | null | undefined) => (iso ? dateTimeShort(iso) : '');
-/** YYYY-MM-DD in Malaysia, offset by days. */
 export const mytDay = (offset = 0) => new Date(Date.now() + 8 * 3600e3 + offset * 864e5).toISOString().slice(0, 10);
 
-/** One row of choices that reads as tabs: [Today][Tomorrow][Pick date]. Drawn like Metric's Segmented pill switch,
- *  but kept as a tablist because these swap the whole view. */
 export function Segmented<T extends string>({ value, options, onChange, label, className }: {
   value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; label: string; className?: string;
 }) {
@@ -70,7 +58,6 @@ export function Segmented<T extends string>({ value, options, onChange, label, c
   );
 }
 
-/** Pill tabs with counts: Open 7 · Awaiting owner approval 1 · Done · History. */
 export function PillTabs<T extends string>({ value, tabs, onChange }: { value: T; tabs: { value: T; label: string; count?: number }[]; onChange: (v: T) => void }) {
   return (
     <div role="tablist" className="flex gap-2 overflow-x-auto [scrollbar-width:none] -mx-4 px-4 md:mx-0 md:px-0 md:flex-wrap">
@@ -85,16 +72,13 @@ export function PillTabs<T extends string>({ value, tabs, onChange }: { value: T
   );
 }
 
-/** A form dialog: title, body, and the buttons at the bottom right (secondary left of primary). */
 export function OpsModal({ title, sub, children, footer, onClose, busy, width = 480, size, eyebrow, aside, footNote }: {
   title: string; sub?: ReactNode; children: ReactNode; footer: ReactNode; onClose: () => void; busy?: boolean; width?: number;
-  /** The phase-1 kit: sm | md | lg width, a gold eyebrow, a right-hand summary panel and a quiet note left of the buttons. */
   size?: 'sm' | 'md' | 'lg'; eyebrow?: string; aside?: ReactNode; footNote?: ReactNode;
 }) {
   return <Modal title={title} sub={sub} onClose={onClose} busy={busy} width={width} size={size} eyebrow={eyebrow} aside={aside} footNote={footNote} footer={footer}>{children}</Modal>;
 }
 
-/** Label above a control, error under it. */
 export function FormRow({ label, children, error, hint }: { label: string; children: ReactNode; error?: string | null; hint?: string }) {
   return (
     <label className="flex flex-col gap-1.5 min-w-0">
@@ -107,15 +91,10 @@ export function FormRow({ label, children, error, hint }: { label: string; child
 export const INPUT = 'h-10 w-full box-border px-3 rounded-control border border-solid border-line bg-card text-copy text-ink';
 export const TEXTAREA = 'w-full box-border px-3 py-2 rounded-control border border-solid border-line bg-card text-copy text-ink min-h-[76px] resize-y';
 
-/** The X at the top of a detail panel (shown as a drawer on narrow screens): the shared drawer close button. */
 export { CloseButton } from '../CloseButton';
-
-/* ---------- proof photos and videos: drawn by components/Attachments ---------- */
 
 export type { MediaItem } from '../Attachments';
 
-/** Uploads one file to an endpoint as multipart `file` plus extra fields. With `stamp` (the unit), a photo first gets
- *  the unit and the date and time burnt into its corner (lib/photoStamp.ts). */
 export function uploadTo(path: string, extra: Record<string, string> = {}, stamp?: string) {
   return async (file: File) => {
     const fd = new FormData();
@@ -124,8 +103,6 @@ export function uploadTo(path: string, extra: Record<string, string> = {}, stamp
     return api.post(path, fd);
   };
 }
-
-/* ---------- checklist ---------- */
 
 export interface ChecklistItem { key: string; label: string; done: boolean; doneBy: string | null; custom: boolean }
 
@@ -168,23 +145,17 @@ export function Checklist({ taskId, items, readOnly, onChange }: { taskId: strin
   );
 }
 
-/* ---------- who does a repair ---------- */
-
 export interface Technician { name: string; kind: 'in_house' | 'contractor'; role: string | null; userId?: string | null }
 export const KIND_WORD: Record<'in_house' | 'contractor', string> = { in_house: 'In-house', contractor: 'Contractor' };
 export const PASS_KEY_URGENCY_HINT = 'Urgent by itself on the day before check-in, on the day and when missed.';
 
-/** Who can be given a job: the company's own people and every contractor used before (GET /maintenance/technicians).
- *  The kind (in-house or contractor) follows from who is picked; a contractor not on the list is typed once. */
 export function useTechnicians(on = true) {
   const r = useApi<{ data: Technician[] }>(on ? '/maintenance/technicians' : null);
   return r.data?.data ?? [];
 }
 
-/** A repair window's end once its start is picked: three hours on, the same day (local "YYYY-MM-DDTHH:MM"). */
 export const windowEndFor = (start: string) => `${start.slice(0, 11)}${String(Math.min(23, Number(start.slice(11, 13)) + 3)).padStart(2, '0')}${start.slice(13)}`;
 
-/** `contractors`: only contractors are listed (Arrange a contractor); with none on the list yet, a new one is typed. */
 export function AssigneePicker({ value, onChange, techs, autoFocus, contractors }: { value: string; onChange: (name: string) => void; techs: Technician[]; autoFocus?: boolean; contractors?: boolean }) {
   const list = contractors ? techs.filter(t => t.kind === 'contractor') : techs;
   const known = list.some(t => t.name === value);
@@ -213,8 +184,6 @@ export function AssigneePicker({ value, onChange, techs, autoFocus, contractors 
   );
 }
 
-/* ---------- damage report: opens a Maintenance job linked to the unit (and the clean) ---------- */
-
 export const CATEGORY: Record<string, string> = { plumbing: 'Plumbing', electrical: 'Electrical', aircon: 'Aircon', furniture: 'Furniture', appliance: 'Appliance', other: 'Other' };
 
 interface CatalogItem { id: string; code: string; name: string; category: string; active: boolean; defaultPrice?: number | null; internalCost?: number | null }
@@ -227,14 +196,10 @@ export const IN_BUILDING = { id: 'others', label: 'Others (not in a unit)' } as 
  *  window here (request M6); the quote and who pays are decided in the job. Cleaners and technicians see the problem
  *  fields only. */
 export function MaintenanceJobForm({ unit, units, unitId: firstUnitId, building: firstBuilding, taskId, onClose, onDone, onPassKey }: {
-  /** Fixed unit (from a clean or a unit page). Leave out to pick one. */
   unit?: { id: string; label: string };
-  /** Units to pick from when `unit` is not given. */
   units?: RosterUnit[];
-  /** The unit (or Others and its building) already picked, when Add maintenance job hands over to this form. */
   unitId?: string; building?: string;
   taskId?: string; onClose: () => void; onDone: (id: string) => void;
-  /** Opens the Pass key form instead: offered when this form stands in for Add maintenance job (pages/MaintenanceAddJob). */
   onPassKey?: () => void;
 }) {
   const { user } = useSession();
@@ -256,12 +221,9 @@ export function MaintenanceJobForm({ unit, units, unitId: firstUnitId, building:
   const inBuilding = f.unitId === IN_BUILDING.id;
   const buildings = [...new Map((units ?? []).flatMap(u => u.propertyId ? [[u.propertyId, buildingName(u.propertyName)] as const] : [])).entries()]
     .map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
-  // A cleaner's damage report can name several kinds of problem at once; each becomes its own job (Conts field app, Nov 2026).
   const multi = fromClean && !office;
   const set = (p: Partial<typeof f>) => setF(x => ({ ...x, ...p }));
 
-  /** The items picked (owner, 17 Oct 2026): the first one fills the kind of problem and, when nothing is written yet,
-   *  what is wrong; both can still be changed. Their total is the job's owner price. */
   function pickLines(next: DraftLine[]) {
     setLines(next);
     const s = items.find(x => x.id === next.find(l => l.itemId && l.itemId !== 'other')?.itemId);
@@ -271,7 +233,6 @@ export function MaintenanceJobForm({ unit, units, unitId: firstUnitId, building:
     }
   }
   async function submit() {
-    // A damage report may leave the kind empty when the cleaner is not sure: it goes in as Other for the office to sort.
     const kinds = multi ? (cats.length ? cats : ['other']) : f.category ? [f.category] : fromClean ? ['other'] : [];
     const bad = { unitId: f.unitId ? undefined : 'Pick the unit.', building: inBuilding && !f.building ? 'Pick the building.' : undefined,
       title: f.title.trim() ? undefined : 'Say what is wrong.', category: kinds.length ? undefined : 'Pick the kind of problem.',
@@ -285,7 +246,6 @@ export function MaintenanceJobForm({ unit, units, unitId: firstUnitId, building:
       for (const category of kinds) {
         const r = await api.post<{ id: string; overlaps?: unknown[] }>('/maintenance/issues', {
           ...(inBuilding ? { propertyId: f.building } : { unitId: f.unitId }), title: f.title.trim(), detail: f.detail.trim() || undefined, category,
-          // Job type (staff comment sheet): Pass key jobs have their own form; a cleaner reporting damage says Normal or Urgent.
           ...(office ? { jobType: f.jobType, severity: f.severity, ...(f.dueOn ? { dueOn: f.dueOn } : {}), ...(f.needsParts ? { needsParts: true } : {}) } : { urgency: f.jobType === 'urgent' ? 'urgent' : 'normal' }),
           reportSource: fromClean ? 'cleaner' : 'staff', sourceTaskId: taskId, source: 'web',
           ...(office && !inBuilding && lines.some(l => l.itemId) ? { items: linesPayload(lines), ...(lines.find(l => l.itemId && l.itemId !== 'other') ? { skuId: lines.find(l => l.itemId && l.itemId !== 'other')!.itemId } : {}) } : {}),
@@ -296,7 +256,6 @@ export function MaintenanceJobForm({ unit, units, unitId: firstUnitId, building:
         ids.push(r.id); overlaps = r.overlaps?.length ?? 0;
       }
     } catch (e) {
-      // Jobs already saved stay saved: name the kinds that were not, rather than lose the ones that were.
       if (ids.length) toast({ tone: 'warning', title: `${ids.length} of ${kinds.length} jobs added.`, body: `Not added: ${kinds.slice(ids.length).map(k => CATEGORY[k] ?? k).join(', ')}. ${errorMessage(e, 'Try again.')}` });
       else {
         const fields = e instanceof ApiFailure ? e.fields ?? {} : {};
@@ -307,7 +266,6 @@ export function MaintenanceJobForm({ unit, units, unitId: firstUnitId, building:
       }
     }
     if (overlaps) toast({ tone: 'warning', title: 'The repair window overlaps a reservation.', body: `It overlaps ${overlaps} ${overlaps === 1 ? 'reservation' : 'reservations'}. Make sure the guest agreed.` });
-    // The job is saved; a photo that fails is named, not a reason to undo it.
     if (picked.files.length) {
       setSending(true);
       const placeLabel = inBuilding ? buildings.find(b => b.id === f.building)?.name : (units ?? []).filter(u => u.id === f.unitId).map(u => `${buildingName(u.propertyName)} ${u.unitNumber}`)[0];
@@ -356,7 +314,6 @@ export function MaintenanceJobForm({ unit, units, unitId: firstUnitId, building:
           </div>
         </FormRow>
       )}
-      {/* Six kinds or fewer, two types, two severities: one-tap chips (the kit's ChoiceChips), not dropdowns. */}
       {!multi && (
         <div className="flex flex-col gap-1">
           <ChoiceChips<string> label={fromClean ? 'Problem category (optional)' : 'Problem category'} required={!fromClean} value={f.category}
@@ -423,7 +380,6 @@ export function MaintenanceJobForm({ unit, units, unitId: firstUnitId, building:
   );
 }
 
-/** Kept so existing callers (Cleaning, Field today) need no change: the same form with the unit fixed. */
 export function ReportDamageModal({ unitId, unitLabel, taskId, onClose, onDone }: {
   unitId: string; unitLabel: string; taskId?: string; onClose: () => void; onDone: (id: string) => void;
 }) {
@@ -434,8 +390,6 @@ const PASS_KEY_ACTION = { hand_over: 'Hand over', collect: 'Collect' } as const;
 type PassKeyAction = keyof typeof PASS_KEY_ACTION;
 const PHONE_INPUT = cx(INPUT, 'max-md:h-11 max-md:text-[16px]');
 
-/** One key hand-over or collection. Opened from Add maintenance job's Pass key (step 2 of the task flow), with the unit
- *  picked there (`unitId`) and Back to the other jobs (`onBack`). */
 export function PassKeyJobForm({ units, unitId: firstUnitId, onBack, onClose, onDone }: { units: RosterUnit[]; unitId?: string; onBack?: () => void; onClose: () => void; onDone: (id: string) => void }) {
   const [form, setForm] = useState({ unitId: firstUnitId ?? '', action: 'hand_over' as PassKeyAction, startsAt: `${mytDay(0)}T15:00`, guestName: '', assignee: '', note: '', urgentByHand: false });
   const [isBusy, setIsBusy] = useState(false);
@@ -496,11 +450,8 @@ export function PassKeyJobForm({ units, unitId: firstUnitId, onBack, onClose, on
   );
 }
 
-/* ---------- photos of the problem, picked before the job exists and sent once it does ---------- */
-
 export interface PickedMedia { key: string; file: File; preview: string | null; video: boolean; state: 'ready' | 'uploading' | 'done' | 'failed'; error?: string }
 
-/** The photos and videos picked in a create form. Previews are freed when the form closes. */
 export function usePickedMedia() {
   const [files, setFiles] = useState<PickedMedia[]>([]);
   const live = useRef(files);
@@ -512,8 +463,6 @@ export function usePickedMedia() {
     return Array.from(list).length - media.length;
   };
   const remove = (key: string) => setFiles(fs => { const f = fs.find(x => x.key === key); if (f?.preview) URL.revokeObjectURL(f.preview); return fs.filter(x => x.key !== key); });
-  /** Sends every picked file as a Before photo of each job, one request each, in order. Returns the names that failed;
-   *  the jobs themselves are already saved, so a failed photo never undoes them. */
   async function send(unitLabel: string, ...issueIds: string[]): Promise<string[]> {
     const failed: string[] = [];
     for (const f of live.current) {
@@ -532,8 +481,6 @@ export function usePickedMedia() {
   return { files, add, remove, send };
 }
 
-/** "Photos of the problem" in a create form: thumbnails of what was picked, a remove button on each, and an add tile.
- *  While sending, each tile shows waiting, uploading, added or not added. */
 export function ProblemPhotos({ picked, sending, label = 'Photos of the problem (optional)' }: { picked: ReturnType<typeof usePickedMedia>; sending: boolean; label?: string }) {
   const input = useRef<HTMLInputElement>(null);
   const cam = useRef<HTMLInputElement>(null);

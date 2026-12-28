@@ -7,30 +7,17 @@ import { useMedia } from '../lib/useMedia';
 import { count as fmtCount, date as fmtDate, dateRange, dateShort, todayMyt } from '../lib/format';
 import { DateField } from './inputs';
 
-/**
- * The one compact toolbar above a list or a report (redesign phase 2, the prototype's toolbar): search, then a Filters
- * button with a count that opens grouped choices (each with its count), a date button with presets, and whatever the
- * page keeps beside them (a month stepper, a view switch). What is narrowed shows underneath as small removable chips
- * with Clear all, and the list updates at once. Below 640px the panels open as bottom sheets.
- *
- * It only arranges the controls: every value stays in the page (its URL or state), so a page keeps its behaviour.
- */
-
-export interface ToolbarOption { value: string; label: string; count?: number; /** A channel mark or icon before the label. */ icon?: ReactNode }
+export interface ToolbarOption { value: string; label: string; count?: number; icon?: ReactNode }
 
 export interface ToolbarFilter {
   key: string;
-  /** Group title in the panel and the chip's prefix ("Building: Agile"). */
   label: string;
   value: string;
   onChange: (v: string) => void;
   options: ToolbarOption[];
-  /** The "everything" choice, listed first. Its value is `all` (default ''); picking it removes the chip. */
   allLabel?: string;
   all?: string;
-  /** Several values at once: `value` holds them comma-separated, each its own chip. */
   multi?: boolean;
-  /** The chip's prefix when it differs from the group title ("Hidden" for "Hide these statuses"). */
   chipLabel?: string;
 }
 
@@ -39,38 +26,26 @@ export interface ToolbarDate {
   value: string;
   onChange: (v: string) => void;
   presets: { value: string; label: string; sub?: string }[];
-  /** The preset that counts as "not narrowed"; when set, any other preset also shows as a chip. */
   def?: string;
-  /** A custom From / To under the presets (inclusive dates). */
   custom?: { from: string; to: string; onApply: (from: string, to: string) => void };
 }
 
-/** A chip the page builds itself (a range, a quick filter), removable on its own. */
 export interface ToolbarChip { key: string; label: string; onRemove: () => void }
 
 export function ListToolbar({ search, leading, filters = [], filtersLabel = 'Filters', panelExtra, chips: extraChips = [], date, after, right, below, count, bare, className, onClearAll }: {
   search?: { value: string; onChange: (v: string) => void; placeholder: string; label?: string; debounce?: boolean };
-  /** Controls before Filters, e.g. a unit picker. */
   leading?: ReactNode;
   filters?: ToolbarFilter[];
-  /** More inside the Filters panel (a range filter), under the groups. */
   panelExtra?: ReactNode;
   chips?: ToolbarChip[];
   date?: ToolbarDate;
-  /** Controls after the date, on the same row (a month stepper, Grouped / List). */
   after?: ReactNode;
-  /** Pushed to the right end of the row (Export, a view switch). */
   right?: ReactNode;
-  /** A second row inside the toolbar: the page's one either/or view switch (contract, status) with its counts. */
   below?: ReactNode;
-  /** "Showing 12 of 130", at the end of the chip row. */
   count?: ReactNode;
-  /** Inside another card: no card of its own. */
   bare?: boolean;
   className?: string;
-  /** The panel button's name when the table below already has its own Filters button (one group, e.g. "Department"). */
   filtersLabel?: string;
-  /** Extra resets for Clear all (the page's own chips); filters and search are cleared already. */
   onClearAll?: () => void;
 }) {
   const [panel, setPanel] = useState<null | 'filters' | 'date'>(null);
@@ -200,7 +175,6 @@ export function ListToolbar({ search, leading, filters = [], filtersLabel = 'Fil
   );
 }
 
-/** A toolbar button: icon, label, an optional caret; dark outline while it narrows the list. */
 export function TbButton({ icon, count = 0, children, on, expanded, onClick, label, caret, btnRef }: {
   icon: string; count?: number; children: ReactNode; on?: boolean; expanded?: boolean; onClick: () => void; label: string; caret?: boolean; btnRef?: RefObject<HTMLButtonElement>;
 }) {
@@ -241,7 +215,6 @@ export function ToolbarSearch({ value, onChange, placeholder, label, debounce = 
   );
 }
 
-/** A popover beside its button on a wide screen; a bottom sheet over a scrim below 640px. */
 function Panel({ open, anchor, onClose, label, width = 340, children }: {
   open: boolean; anchor: RefObject<HTMLButtonElement>; onClose: () => void; label: string; width?: number; children: ReactNode;
 }) {
@@ -294,10 +267,8 @@ function CustomRange({ from, to, onApply, onDone }: { from: string; to: string; 
 const shiftDay = (iso: string, days: number) => new Date(Date.parse(iso) + days * 864e5).toISOString().slice(0, 10);
 const monthStart = (iso: string, add = 0) => { const d = new Date(Date.parse(iso.slice(0, 7) + '-01T00:00:00Z')); d.setUTCMonth(d.getUTCMonth() + add); return d.toISOString().slice(0, 10); };
 
-/** A from / to preset (inclusive dates; '' is open). */
 export interface DatePreset { key: string; label: string; from: string; to: string }
 
-/** The usual presets: Today, Next 7 days, This month, Last month. */
 export function defaultDatePresets(today = todayMyt()): DatePreset[] {
   return [
     { key: 'today', label: 'Today', from: today, to: today },
@@ -307,7 +278,6 @@ export function defaultDatePresets(today = todayMyt()): DatePreset[] {
   ];
 }
 
-/** What a from / to filter says: the preset's name, else the range. */
 export function dateFilterLabel(from: string, to: string, presets: DatePreset[] = defaultDatePresets(), anyLabel = 'Any dates') {
   if (!from && !to) return anyLabel;
   const p = presets.find(x => x.from === from && x.to === to);
@@ -316,15 +286,9 @@ export function dateFilterLabel(from: string, to: string, presets: DatePreset[] 
   return from ? `From ${fmtDate(from)}` : `Until ${fmtDate(to)}`;
 }
 
-/**
- * The toolbar's date button for a page that keeps a from / to pair (URL keys or state): its presets, an
- * "any" choice (or the page's default range), and a custom From / To. Picking anything other than the default
- * shows a chip.
- */
 export function rangeDate({ label, from, to, onChange, presets = defaultDatePresets(), anyLabel = 'Any dates', def }: {
   label: string; from: string; to: string; onChange: (from: string, to: string) => void;
   presets?: DatePreset[]; anyLabel?: string;
-  /** The range that counts as "not narrowed" (default: no dates). */
   def?: { from: string; to: string };
 }): ToolbarDate {
   const key = (a: string, b: string) => (a || b ? `${a}|${b}` : '');
@@ -342,11 +306,6 @@ export function rangeDate({ label, from, to, onChange, presets = defaultDatePres
   };
 }
 
-/**
- * A phone card (the prototype's two-line card, about 64px): line 1 the name (a channel mark or icon before it)
- * with the key figure on the right; line 2 one muted line of context with the status pill on the right.
- * Use it as a DataTable `renderCard`.
- */
 export function PhoneCard({ lead, title, right, meta, badge, titleMuted }: {
   lead?: ReactNode; title: ReactNode; right?: ReactNode; meta?: ReactNode; badge?: ReactNode; titleMuted?: boolean;
 }) {
@@ -357,7 +316,6 @@ export function PhoneCard({ lead, title, right, meta, badge, titleMuted }: {
         <span className={cx('min-w-0 text-heading font-semibold whitespace-nowrap overflow-hidden text-ellipsis', titleMuted && 'text-muted-ink')}>{title}</span>
       </span>
       <span className="text-heading font-semibold text-right whitespace-nowrap tabular-nums">{right}</span>
-      {/* Line 2 is its own row, so a wide pill ("Repair finished") never narrows the name above it. */}
       <span className="col-span-2 flex items-center justify-between gap-2.5 min-w-0">
         <span className="min-w-0 text-copy text-muted-ink whitespace-nowrap overflow-hidden text-ellipsis">{meta}</span>
         {badge && <span className="flex-none">{badge}</span>}
@@ -366,7 +324,6 @@ export function PhoneCard({ lead, title, right, meta, badge, titleMuted }: {
   );
 }
 
-/** The date button alone, for a toolbar slot whose chips another part already draws (a DataTable's date column). */
 export function ToolbarDateButton({ date }: { date: ToolbarDate }) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);

@@ -1,5 +1,3 @@
-/* The PO tab's variant pickers are the SO line's: options from the master Maintenance lists, narrowed by the SKU
-   Model's allowed options; a bedframe height pick moves the total height in the same patch. */
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 
@@ -18,7 +16,6 @@ vi.mock("../lib/mfg-products-queries", async (importOriginal) => {
         },
       },
     }),
-    // The Model allows only 4" and 6" divans.
     useModelAllowedOptionsByCode: () => ({ data: { divan_heights: ['4"', '6"'] } }),
   };
 });

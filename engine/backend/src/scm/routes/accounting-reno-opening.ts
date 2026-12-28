@@ -32,13 +32,11 @@ async function readRows(c: any): Promise<{ ok: true; companyId: number; rows: Re
     rows: rows.map((r: any) => ({
       soDocNo: String(r?.soDocNo ?? ''), debtorCode: String(r?.debtorCode ?? ''), advanceAccountCode: String(r?.advanceAccountCode ?? ''),
       billedBeforeGoLiveSen: Number(r?.billedBeforeGoLiveSen),
-      /* Blank keeps what is saved; a figure (sen) is AutoCount's project cost before go-live. */
       costBeforeGoLiveSen: r?.costBeforeGoLiveSen == null || r?.costBeforeGoLiveSen === '' ? null : Number(r.costBeforeGoLiveSen),
     })),
   };
 }
 
-/* POST /accounting/renovation-opening/preview { rows } → { rows: [...each with its problems] } */
 export const renoOpeningPreview = async (c: any): Promise<Response> => {
   const b = await readRows(c);
   if (!b.ok) return b.res;
@@ -46,11 +44,9 @@ export const renoOpeningPreview = async (c: any): Promise<Response> => {
   return r.ok ? c.json(r) : c.json({ error: r.error }, 503);
 };
 
-/* POST /accounting/renovation-opening/apply { rows } → { ok, applied }; 409 with the rows when any has a problem. */
 export const renoOpeningApply = async (c: any): Promise<Response> => {
   const b = await readRows(c);
   if (!b.ok) return b.res;
-  /* Every row in one SQL transaction (the renovation routes' own): a failure on any row rolls back them all. */
   const sql = sqlFor(c.env ?? {});
   const runTx: RenoOpeningTx | null = sql ? (f) => inRenoTx(sql, (db) => f(db)) : null;
   const r = await applyRenoOpening(c.get('supabase'), b.companyId, b.rows, runTx);
@@ -59,9 +55,6 @@ export const renoOpeningApply = async (c: any): Promise<Response> => {
   return c.json({ error: r.error }, sql ? 500 : 503);
 };
 
-/* POST /accounting/renovation-opening/autocount-received { rows: [{ soDocNo, receivedSen | null }], dryRun? }
-   What AutoCount collected on each contract before go-live, from its AR collection list (acc/reno-autocount-received).
-   dryRun → { ok, rows } with each row's problems and what it holds now; else { ok, applied }, or 409 with the rows. */
 export const renoAutocountReceived = async (c: any): Promise<Response> => {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.post')) {
     return c.json({ error: "Only finance (the ledger's post permission) can set what AutoCount collected." }, 403);

@@ -1,48 +1,14 @@
-// ----------------------------------------------------------------------------
-// so-amendment-submit — what pressing the primary button on a PROCESSING-LOCKED
-// SO should actually do. PURE: no React, no I/O. Desktop SalesOrderDetail and
-// mobile MobileNewSO both classify through here so the answer cannot drift.
-//
-// WHY THIS EXISTS (2026-08-21). An edit on a locked SO has TWO halves
-// (so-amendment-header.ts): FREE fields save directly, CONTROLLED fields and
-// line changes ride an amendment. Both surfaces had ONE early-return covering
-// BOTH halves — it asked only "is there anything for the AMENDMENT?" and
-// answered "No changes to submit" when there was not. Neither surface asked
-// whether the DIRECT half had anything, so each got it wrong in its own way:
-//
-//   * Desktop returned BEFORE handle.save() ran, so a contact-only edit was
-//     silently DISCARDED — while the banner on the same screen promised those
-//     details "save straight away".
-//   * Mobile PATCHed the direct half BEFORE the check, so the edit landed and
-//     the operator was then told "No changes to submit". Saved, reported failed.
-//
-// Same missing question, opposite symptoms. The rule is one line: an amendment
-// is needed only for the approval half; the direct half is saved either way;
-// and "nothing to submit" is true only when BOTH halves are empty.
-// ----------------------------------------------------------------------------
-
 import { AMENDMENT_APPROVER_LABEL, soAmendmentApprover } from './amendment-approver';
 
-/** What the operator's in-flight edit adds up to. */
 export type AmendmentSubmitPlan =
-  /** Neither half has a change — the only case that is a genuine error. */
   | 'NOTHING'
-  /** Only FREE fields moved. Save them directly; raise no amendment. */
   | 'DIRECT_ONLY'
-  /** Lines and/or CONTROLLED header fields moved: direct half first, then the
-      amendment for approval. */
   | 'AMENDMENT';
 
 export type AmendmentSubmitInput = {
-  /** buildAmendmentLines() returned at least one ADD / EDIT / REMOVE. */
   hasLineChanges: boolean;
-  /** hasAmendmentHeaderChanges(getLockedHeaderChanges()) — CONTROLLED columns. */
   hasFrozenHeaderChanges: boolean;
-  /** The FREE half is dirty: customer name / phone / email / note — anything
-      the header PATCH still writes directly while the SO is locked. */
   hasDirectHeaderChanges: boolean;
-  /** Lines whose only change saves straight to the order (options, remark): a VO is a change of amount or an added
-      line (owner, 4 Nov 2026), so these raise none. */
   hasSaveOnlyLineChanges?: boolean;
   /** Mobile stages payments in the same form and posts them at the end of this
       same submit. A payment needs no approval, but it IS a change: without this
@@ -59,41 +25,22 @@ export function planAmendmentSubmit(input: AmendmentSubmitInput): AmendmentSubmi
   return 'NOTHING';
 }
 
-/** Shown only for 'NOTHING'. Names the things that need approval, because those
-    are what the button raises — the FREE half never gets this far. */
 export const AMENDMENT_NOTHING_TO_SUBMIT =
   'No changes to submit — edit a line, a date or the delivery address first, then submit the VO.';
 
-/** Shown when a confirmed order is saved with nothing that needs a VO. Photos and files saved as they were added. */
 export const NO_VO_NEEDED_TITLE = 'Saved';
 export const NO_VO_NEEDED_BODY = 'Nothing here changes what the customer pays, so no VO was needed. Photos are already on the order.';
 
-/** The reason prompt's validation message, shared by both surfaces (owner
-    2026-09-15: the reason is REQUIRED; the server refuses 400 reason_required
-    without one). */
 export const AMENDMENT_REASON_REQUIRED =
   'A reason is required — the approver reads it before the changes.';
 
-/** Shown for 'DIRECT_ONLY'. Says the work landed AND why no approval appeared,
-    so the absent amendment does not read as a failure. Deliberately does not
-    enumerate the fields: desktop reaches this with contact details, mobile can
-    reach it with a payment, and one wrong noun here is how the banner this PR
-    also fixes went stale. */
 export const AMENDMENT_DIRECT_ONLY_SAVED_TITLE = 'Saved without an amendment';
 export const AMENDMENT_DIRECT_ONLY_SAVED_BODY =
   'Those changes save straight to the order, so nothing needed approval.';
 
-/** What to tell the operator once the submit lands. Takes the RAW create
-    response so the cast lives here rather than at both call sites.
-
-    Shared because desktop and mobile each had their own copy of the two-lane
-    message and the copies had already drifted — one said a split amendment
-    applies "as soon as its approver signs", the other "when its approver
-    signs". Same drift as the banner below, one screen over. */
 export function amendmentSubmittedNotice(
   plan: AmendmentSubmitPlan,
   createdRes: unknown,
-  /** Conts: the order is confirmed, so the change was recorded as a VO that applies on raise. */
   opts: { vo?: boolean } = {},
 ): { title: string; body: string } {
   if (plan === 'DIRECT_ONLY') {
@@ -104,12 +51,6 @@ export function amendmentSubmittedNotice(
     autoApplied?: number;
   } | null | undefined;
   const created = res?.amendments ?? [];
-  /* Applied on the spot, no signature waiting (owner 2026-09-24): the Logistic
-     desk changing a delivery date / customer detail on a locked order. Say it
-     APPLIED — 'submitted, waiting for Logistic' would send them looking for a
-     queue row that is already signed. A partial (one half applied, the other
-     still with its desk) falls through to the split message below, which names
-     both halves and is true of it. */
   const applied = res?.autoApplied ?? 0;
   if (applied > 0 && applied === created.length && opts.vo) {
     const nos = created.map((a) => a.amendment_no).filter(Boolean).join(', ');
@@ -139,20 +80,11 @@ export function amendmentSubmittedNotice(
   return { title: 'VO submitted', body: 'It now needs approval before the order is revised.' };
 }
 
-/** The amendment-mode banner, in ONE place because it was wrong in two.
-    Addresses joined the CONTROLLED set on 2026-07-27 (two-lane phase 2,
-    so-field-policy) and both banners still told the operator that address lines
-    "save straight away" — the exact opposite of what the server now does.
-    Customer name / phone / email made the same move on 2026-08-21 and the
-    banner kept promising they saved directly for three weeks (HC-SO-013497).
-    The list of what saves straight away is the FREE set in so-field-policy —
-    keep it in step with that table, not with memory. */
 /** Conts: on a confirmed order only a change of amount or lines is a VO (owner, 4 Nov 2026 and 6 Nov 2026). */
 export const VO_MODE_BANNER =
   'This sales order is confirmed. Adding or removing a line, or changing its SKU, qty or price, is recorded as a VO '
   + 'and applies straight away. Photos, options, remarks, dates and the address just save, with no VO.';
 
-/** A renovation contract: only a change of amount or an added line is a VO (owner, 4 Nov 2026). */
 export const CONTRACT_MODE_BANNER =
   'Edit the lines here and press Save. Options, remarks and dates just save. Adding or removing a line or changing its SKU, '
   + 'qty or price changes what the customer pays, so that is recorded as a VO. The customer, address and dates just save, and go to the project too.';

@@ -41,32 +41,13 @@ const SELECT =
   'id, entity_type, entity_id, entity_doc_no, action, actor_id, actor_name_snapshot, ' +
   'field_changes, status_snapshot, source, note, created_at';
 
-/* An unbounded history read is the mistake nobody notices until the book is
-   large. A stock take with 500 lines can produce many UPDATE rows, so the read
-   is capped well under PostgREST's silent 1000-row ceiling rather than paging:
-   a History drawer shows recent activity, and a caller that needs everything
-   should ask for it explicitly once something needs it. */
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 500;
 
-/**
- * GET /entity-audit-log/:entityType/:entityId — one document's history, newest
- * first.
- *
- * Returns { entries: [{ id, entity_type, entity_id, entity_doc_no, action,
- *   actor_id, actor_name_snapshot, field_changes, status_snapshot, source,
- *   note, created_at }] }.
- */
-/* Exported so a test can mount it on a bare app: the router carries supabaseAuth, which cannot run without Worker
-   bindings. */
 export const entityAuditLogHandler = async (c: Context<{ Bindings: Env; Variables: Variables }>): Promise<Response> => {
   const entityType = c.req.param('entityType');
   const entityId = c.req.param('entityId');
 
-  /* Rejected rather than passed through to an empty result: an unknown type is
-     a caller bug (a typo, a module that was never wired up), and answering it
-     with `{ entries: [] }` reads as "this document has no history" — the single
-     most misleading answer an audit endpoint can give. */
   if (!isEntityType(entityType)) {
     return c.json({ error: 'unknown_entity_type', message: `No audit trail is kept for "${entityType}".` }, 400);
   }
@@ -96,9 +77,6 @@ export const entityAuditLogHandler = async (c: Context<{ Bindings: Env; Variable
   const { data, error } = await q;
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
-  /* Cast through unknown: the scm client is SupabaseClient<any>, so a .select()
-     built from a concatenated string infers as GenericStringError[] rather than
-     the row shape (same reason payment-audit-log.ts casts its own read). */
   const entries = (data ?? []) as unknown as Array<Record<string, unknown>>;
   if (!canViewScmFinance(c)) stripAuditFinance(entries);
   return c.json({ entries });

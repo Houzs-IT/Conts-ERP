@@ -2,8 +2,6 @@ import { type Env, json, fail } from '../../../../_lib/db';
 import { requireSession } from '../../../../_lib/auth';
 import { hubFor, askHub, auditSent, REQUEST_CODE } from '../../../../_lib/itHub';
 
-/** POST /api/it-support/tickets/:code/confirm — the signed-in person (session.userId) confirms that IT's fix
- *  worked, which closes their request. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

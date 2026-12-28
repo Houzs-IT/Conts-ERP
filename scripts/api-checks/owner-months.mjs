@@ -1,11 +1,3 @@
-// The Dashboard's owner figures (functions/_lib/ownerEstimate.ts ownerMonths) against the way they were worked out
-// before Oct 2026: withYearToDate once per month, which loaded and worked out a yearly-guarantee unit's earlier months
-// again for every month that closes its contract year. Both run on the same data: a throwaway database
-// (scripts/dev-pglite.mjs: every migration and the demo data) plus three yearly-guarantee units added here, one of
-// them on an earlier contract kept in the unit's history, with stays and owner costs across a year boundary. Every
-// unit's month must come out identical, to the sen, for 1, 3 and 12 months. It also counts the database queries.
-//
-// Run: node scripts/api-checks/owner-months.mjs           (PORT defaults to 55478)
 import { spawn } from 'node:child_process';
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -33,7 +25,6 @@ const tmp = mkdtempSync(join(tmpdir(), 'owner-months-'));
 writeFileSync(join(tmp, 'm.mjs'), out.outputFiles[0].text);
 const M = await import(pathToFileURL(join(tmp, 'm.mjs')).href);
 
-// As functions/_lib/db.ts reads the database: `?` numbered, int8 and numeric as numbers. Every query is counted.
 const sql = postgres(url, { max: 1, prepare: false, fetch_types: false,
   types: { number: { to: 20, from: [20, 1700], serialize: x => String(x), parse: x => Number(x) } } });
 let queries = 0;
@@ -42,7 +33,6 @@ const q = (text, ...args) => { queries++; let i = 0; return sql.unsafe(text.repl
 let fails = 0;
 const check = (name, ok, more = '') => { if (!ok) fails++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${more ? ` :: ${more}` : ''}`); };
 
-/* ---------- Data: three yearly-guarantee units on the demo owners ---------- */
 const U1 = '55555555-5555-4555-8555-000000000001', U2 = '55555555-5555-4555-8555-000000000002', U3 = '55555555-5555-4555-8555-000000000003';
 const units = await sql`select id, owner_id from units order by id`;
 const ownerOf = Object.fromEntries(units.map(u => [u.id, u.owner_id]));
@@ -53,12 +43,9 @@ const contract = (id, unit, over) => sql`insert into owner_contracts ${sql({
 })}`;
 const addMonths = (m, n) => { const t = Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1 + n; return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`; };
 
-// Unit 1: the contract year Nov 2025 to Oct 2026 closes in Oct 2026, the last month of every window checked.
 await contract('chk-y1', U1, { starts_on: '2025-11-01', minimum_guarantee_annual: 3600000, misc_charges: 1 });
 await sql`update units set contract_id = 'chk-y1' where id = ${U1}`;
 
-// Stays (a few nights a month, odd amounts so the night split rounds) and owner costs, May 2025 to Oct 2026, kept
-// clear of the demo's own Aug and Sep 2026 stays; plus stays across month ends, the window starts among them.
 let n = 0;
 const stay = (unit, ci, co, amount) => sql`insert into reservations ${sql({
   id: `chk-r-${++n}`, unit_id: unit, channel: n % 2 ? 'airbnb' : 'booking_com', state: 'checked_out', check_in: ci, check_out: co,
@@ -80,17 +67,14 @@ await trade(U1, 0);
 await stay(U1, '2026-07-27', '2026-08-01', 123457);
 await stay(U1, '2026-09-28', '2026-10-02', 98765);
 
-/* ---------- Query counts, 12 months, before and after ---------- */
 const months = (last, count) => Array.from({ length: count }, (_, i) => addMonths(last, i - count + 1));
 
-// ownerMonths as it was before Oct 2026 (ownerEstimate.ts), on the engine's still-exported functions.
 async function oldOwnerMonths(list) {
   const sorted = [...list].sort();
   const [settings, inputs] = await Promise.all([M.statementSettings(q), M.loadInputs(q, `${sorted[0]}-01`, M.monthEndExclusive(sorted[sorted.length - 1]))]);
   const inputsByMonth = await Promise.all(sorted.map(month => M.withYearToDate(q, inputs, month, settings)));
   return new Map(sorted.map((month, i) => [month, M.computeMonth(month, inputsByMonth[i], settings, 'dated')]));
 }
-// The new path, with every unit's month (ownerMonthsFor keeps only the totals).
 async function newRows(list) {
   const sorted = [...list].sort();
   const [settings, inputs] = await Promise.all([M.statementSettings(q), M.loadInputs(q, `${sorted[0]}-01`, M.monthEndExclusive(sorted[sorted.length - 1]))]);
@@ -101,20 +85,15 @@ const trend = months('2026-10', 12);
 const counts = [];
 counts.push([1, await counted(() => oldOwnerMonths(trend)), await counted(() => M.ownerMonthsFor(q, trend))]);
 
-// Unit 2: a contract from 15 Sep 2024, so its year Sep 2025 to Aug 2026 closes inside the window and starts before it.
 await contract('chk-y2', U2, { starts_on: '2024-09-15', minimum_guarantee_annual: 2400000, management_fee_pct: 20 });
 await sql`update units set contract_id = 'chk-y2' where id = ${U2}`;
 await trade(U2, 4);
 await stay(U2, '2025-10-28', '2025-11-03', 87654);
-// A long stay paid in monthly instalments (booking_payments, the owner workbook's payout lines).
 await stay(U2, '2026-01-10', '2026-03-10', 0);
 for (const [i, [a, b, amt]] of [['2026-01-10', '2026-02-10', 310001], ['2026-02-10', '2026-03-10', 280003]].entries()) {
   await sql`insert into booking_payments ${sql({ id: `chk-bp-${i}`, reservation_id: `chk-r-${n}`, amount: amt, status: 'received', kind: 'ota_payout', source: 'owner_workbook', note: `Payout line for ${a} to ${b}`, created_at: now })}`;
 }
-// Unit 3: an earlier yearly contract, Jun 2025 to May 2026 (ended early, so the guarantee is prorated), kept in the
-// unit's history; the current contract is a plain management share from Jun 2026.
 await contract('chk-y3-old', U3, { starts_on: '2025-06-01', ends_on: '2026-05-31', minimum_guarantee_annual: 3000000, created_at: '2025-05-01T00:00:00Z' });
-// A short contract inside that year (Aug and Sep 2025): those months are under it, so the true-up leaves them out.
 await contract('chk-y3-mid', U3, { starts_on: '2025-08-01', ends_on: '2025-09-30', revenue_model: 'management', management_fee_pct: 10, created_at: '2025-07-01T00:00:00Z' });
 await contract('chk-y3', U3, { starts_on: '2026-06-01', revenue_model: 'management', management_fee_pct: 30 });
 await sql`update units set contract_id = 'chk-y3' where id = ${U3}`;
@@ -123,10 +102,8 @@ counts.push([3, await counted(() => oldOwnerMonths(trend)), await counted(() => 
 
 console.log('Database queries for the Dashboard trend, 12 months (Nov 2025 to Oct 2026):');
 for (const [k, before, after] of counts) console.log(`  ${k} yearly-guarantee ${k === 1 ? 'unit' : 'units'}: before ${before}, after ${after}`);
-// After: the usual 2 (settings and one loadInputs), plus one more loadInputs when a contract year starts before the window.
 check('fewer queries after, never more than 13', counts.every(([, b, a]) => a < b && a <= 13), JSON.stringify(counts));
 
-/* ---------- Same figures, to the sen ---------- */
 const totals = rows => rows.reduce((t, m) => ({ income: t.income + m.gross, ownerCosts: t.ownerCosts + m.deductions, operatorShare: t.operatorShare + m.operatorShare, netPayout: t.netPayout + m.netPayout }),
   { income: 0, ownerCosts: 0, operatorShare: 0, netPayout: 0 });
 for (const count of [1, 3, 12]) {
@@ -137,8 +114,6 @@ for (const count of [1, 3, 12]) {
     sameTotals ? '' : list.map(m => `${m} before ${JSON.stringify(totals(before.get(m)))} after ${JSON.stringify(after.get(m))}`).join('; '));
   const diff = list.flatMap(m => before.get(m).map((r, i) => [m, r, rows.get(m)[i]]).filter(([, a, b]) => JSON.stringify(a) !== JSON.stringify(b)));
   check(`${count} ${count === 1 ? 'month' : 'months'}: every unit's month identical`, !diff.length, diff.slice(0, 2).map(([m, a]) => `${m} ${a.unitId}`).join(', '));
-  // Package D (9 Dec 2026): every month of a contract year knows what the owner had before it, so the guarantee earned
-  // so far is topped up at once (grrTracker.ts).
   const yearly = [...rows.values()].flat().filter(r => r.yearly);
   check(`${count} ${count === 1 ? 'month' : 'months'}: every yearly-guarantee month knows what the owner had before it (${yearly.filter(r => r.topUp).map(r => `${r.month} top-up RM ${(r.topUp / 100).toFixed(2)}`).join(', ')})`,
     yearly.length > 0 && yearly.every(r => r.yearly.lastTotal !== null));
@@ -147,14 +122,11 @@ const twelve = await newRows(trend);
 check('12 months: unit 2 is on its yearly guarantee in Aug 2026 and unit 3 (earlier contract) in May 2026, not in Jun 2026',
   !!twelve.get('2026-08').find(r => r.unitId === U2)?.yearly && !!twelve.get('2026-05').find(r => r.unitId === U3)?.yearly && !twelve.get('2026-06').find(r => r.unitId === U3)?.yearly);
 
-/* ---------- loadInputs in one statement, against the six it used to send (Oct 2026) ---------- */
-// Owner adjustments too (the demo has none): one with no unit, one held (left out), one before the window.
 for (const [i, [unit, kind, amount, on, state]] of [[U1, 'credit', 12345, '2026-03-15', 'open'], [null, 'charge', 6789, '2026-09-02', 'open'],
   [U2, 'credit', 5000, '2026-08-20', 'held'], [U3, 'opening_debt', 40000, '2025-10-01', 'settled']].entries()) {
   await sql`insert into owner_adjustments ${sql({ id: `chk-a-${i}`, owner_id: ownerOf[unit ?? U1], unit_id: unit, kind, amount, description: `Check ${i}`,
     occurred_on: on, state, created_at: now, updated_at: now })}`;
 }
-// loadInputs as it was before: the units first, then four lists by their ids, then the payments by the stays' ids.
 async function sixQueries(from, toExclusive, scope = {}) {
   const unitWhere = scope.unitId ? 'WHERE u.id = ?' : scope.unitIds ? 'WHERE u.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))'
     : scope.ownerIds ? 'WHERE u.owner_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))' : '';
@@ -179,7 +151,6 @@ async function sixQueries(from, toExclusive, scope = {}) {
   const historyOf = of(history, 'unit_id'), piecesOf = of(pieces, 'reservation_id');
   return {
     units: units.map(u => (historyOf.get(u.id) ? { ...u, history: historyOf.get(u.id) } : { ...u })),
-    // The new statement lists stays by check-in, then id (the old one in whatever order the database read them).
     stays: stays.map(s => {
       const row = { ...s, check_in: s.check_in.slice(0, 10), check_out: s.check_out.slice(0, 10), collected_revenue: Number(s.collected_revenue), host_payout: Number(s.host_payout) };
       const parts = M.stayParts(row, piecesOf.get(s.id) ?? []);
@@ -189,8 +160,6 @@ async function sixQueries(from, toExclusive, scope = {}) {
     adjustments: adjustments.map(a => ({ ...a, amount: Number(a.amount) })),
   };
 }
-// The four lists the six queries read (the locks and the owners' own stays came into loadInputs later). Costs come in no
-// set order, before or after.
 const costsById = ({ units, stays, costs, adjustments }) => ({ units, stays, adjustments, costs: [...costs].sort((a, b) => (a.id < b.id ? -1 : 1)) });
 for (const [label, scope] of [['every unit', {}], ['one owner', { ownerIds: [ownerOf[U2]] }], ['two units', { unitIds: [U1, U3] }], ['one unit', { unitId: U2 }]]) {
   for (const [from, toEx] of [['2025-11-01', '2026-11-01'], ['2026-02-01', '2026-03-01']]) {

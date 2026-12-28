@@ -1,23 +1,3 @@
-// ----------------------------------------------------------------------------
-// acc/receipt-confirm — what follows finance confirming a customer payment.
-//
-// Conts (chew, 29 Oct 2026; SOP 4.2/4.5): "Salesperson 在系统更新收款 → 财务核对
-// 银行确实收到 → 才算已收，项目额度才增加". The salesperson records the payment
-// as before; it stays a DRAFT receipt and posts nothing. Finance checks the bank
-// statement and confirms it — the receipt turns FORMAL on the bank it landed in
-// (the manual confirm), or on the acquirer's payout bank (card settlement, and
-// the receipts backfill that replays it). Only then is the money received:
-//   • the payment posts (Dr that bank, or the card clearing account / Cr the
-//     customer's control) — acc/payments posts only a confirmed payment;
-//   • an order payment's deposit invoice issues;
-//   • the project limit counts it (conts/project-limit reads FORMAL receipts).
-//
-// Best-effort from the confirmer's point of view, like every hook after the
-// money: the receipt is formal either way; a posting refusal is returned to
-// the manual confirm, logged elsewhere, and healed by the customer-payment
-// backfill (Self-check), which posts every confirmed payment it finds.
-// ----------------------------------------------------------------------------
-
 import { postSiPayment, postSoPayment, type PostPaymentResult, type SiPaymentRow, type SoPaymentRow } from './payments';
 import { formaliseReceiptsForSettlement, receiptConfirmation } from './receipts';
 import { issueDepositInvoiceBestEffort } from './deposit-invoices';
@@ -29,8 +9,6 @@ import { instalmentPreview } from '../scm/shared/renovation-money';
 import { billedBeforeGoLiveOf, paidBeforeGoLiveOf } from './reno-paid-before-golive';
 import { linkReceiptInvoiceBestEffort } from './receipt-invoice';
 
-/* The untyped client the poster takes, borrowed rather than spelled out again
-   (a new file's lint ceiling is zero — payout-charge.ts's reason). */
 type Db = Parameters<typeof postSoPayment>[0];
 
 const log = (...args: unknown[]): void => {
@@ -40,10 +18,6 @@ const log = (...args: unknown[]): void => {
 
 type Fail = { ok: false; status: string; reason: string };
 
-/** The payment's live posted entry when it debits a money account OTHER than
-    `bank` — a cash / transfer payment posted before confirmation existed, on the
-    old rule's account (cash CASH, transfer BANK_DEFAULT). Null when there is no
-    live entry or it already sits on `bank`. */
 async function entryOnAnotherBank(
   sb: Db,
   source: 'SOPAY' | 'SIPAY',
@@ -123,9 +97,6 @@ async function alignToConfirmedBank(
   return { ok: true };
 }
 
-/** Post one confirmed payment, by its source, from the row as stored — and
-    issue an order payment's deposit invoice. Idempotent: a posted payment
-    answers already_posted, a standing invoice already_issued. */
 export async function postConfirmedPayment(
   sb: Db,
   source: 'SOPAY' | 'SIPAY',
@@ -153,11 +124,7 @@ export async function postConfirmedPayment(
   const aligned = await alignToConfirmedBank(sb, 'SOPAY', paymentId, companyId, String((data as SoPaymentRow).method));
   if (!aligned.ok) return aligned;
   const posted = await postSoPayment(sb, data as SoPaymentRow);
-  /* The deposit invoice stands on the confirmation, not on the posting: a
-     posting refusal (a customer with no account yet) is healed separately. */
   await issueDepositInvoiceBestEffort(sb, data as Record<string, unknown>, 'confirm');
-  /* A cancelled order credited the money confirmed when it was cancelled;
-     money confirmed since joins the customer's credit (idempotent per payment). */
   if (!opts.newlyConfirmed) return posted;
   const row = data as SoPaymentRow;
   const credited = await creditConfirmedPaymentOfCancelledSo(sb, {
@@ -167,10 +134,6 @@ export async function postConfirmedPayment(
   return posted;
 }
 
-/** Settlement's confirm (and the receipts backfill replaying it): the card
-    receipts turn FORMAL on the payout bank, and each confirmed payment posts
-    (an already-formal one too: a retry after a refused post heals, and a posted
-    one echoes). Never throws; the outcomes are formaliseReceiptsForSettlement's. */
 export async function confirmReceiptsForSettlement(
   sb: Db,
   companyId: number,
@@ -183,7 +146,6 @@ export async function confirmReceiptsForSettlement(
   for (const o of outcomes) {
     if (o.outcome !== 'formalised' && o.outcome !== 'already_formal') continue;
     const source = payments.find((p) => p.id === o.paymentId)?.source === 'SIPAY' ? 'SIPAY' : 'SOPAY';
-    /* A renovation order payment's receipt names its invoice as at the confirm (acc/receipt-invoice). */
     if (source === 'SOPAY' && o.outcome === 'formalised') await linkReceiptInvoiceBestEffort(sb, { orderPaymentId: o.paymentId }, { includeFormal: true });
     try {
       const r = await postConfirmedPayment(sb, source, o.paymentId, companyId, { newlyConfirmed: o.outcome === 'formalised' });
@@ -195,18 +157,14 @@ export async function confirmReceiptsForSettlement(
   return outcomes;
 }
 
-/* ── Payment before its invoice (renovation; spec 7.6, plan 2026-10-30-renovation-revenue-ledger.md Task 9) ──────── */
-
 export type BillNextOffer = {
   soDocNo: string; instalmentId: string; seq: number; label: string;
-  /** What the bill route expects (`expectedAmountSen`), worked out as billInstalment does. */
   amountSen: number;
   receivedSen: number; billedSen: number;
 };
 
 const RENO_LIVE = ['RENO_CONFIRMED', 'RENO_IN_PROGRESS', 'RENO_COMPLETED'];
 
-/** The SO a payment belongs to: an order payment's own, an invoice payment's invoice's. */
 export async function soOfPayment(sb: Db, source: 'SOPAY' | 'SIPAY', paymentId: string, companyId: number): Promise<string | null> {
   if (source === 'SOPAY') {
     const { data } = await sb.from('mfg_sales_order_payments').select('so_doc_no').eq('id', paymentId).eq('company_id', companyId).maybeSingle();
@@ -245,7 +203,6 @@ export async function nextInstalmentOffer(sb: Db, companyId: number, soDocNo: st
     const billRows = (bills.data ?? []) as Bill[];
     const creditRows = (credits.data ?? []) as Array<{ credit_note_id: string | null; amount_sen: number }>;
 
-    /* Cancelled credit notes lower nothing. */
     const noteIds = [...new Set([...creditRows.map((c) => c.credit_note_id), ...billRows.map((b) => b.credit_note_id)].filter((x): x is string => !!x))];
     const cancelledNotes = new Set<string>();
     if (noteIds.length > 0) {
@@ -265,7 +222,6 @@ export async function nextInstalmentOffer(sb: Db, companyId: number, soDocNo: st
       - creditedSen
       - billRows.filter((b) => b.kind === 'CREDIT_NOTE' && live(b.credit_note_id)).reduce((s, b) => s - Number(b.amount_sen), 0);
 
-    /* Confirmed money: the FORMAL receipts of the order's payments and of its invoices' payments. */
     const soPayIds = ((soPays.data ?? []) as Array<{ id: string }>).map((p) => String(p.id));
     let siPayIds: string[] = [];
     if (siRows.length > 0) {
@@ -286,10 +242,8 @@ export async function nextInstalmentOffer(sb: Db, companyId: number, soDocNo: st
     if (billedBeforeSen > 0 || Number(atGoLive?.golive_contract_sen ?? 0) > 0) receivedSen += (await paidBeforeGoLiveOf(sb, companyId, [soDocNo])).get(soDocNo) ?? 0;
     if (receivedSen <= netBilledSen) return null;
 
-    /* The next instalment at billInstalment's amount: the schedule as billingView reads it. */
     const schedule = ((insts.data ?? []) as Array<{ id: string; seq: number; label: string | null; pct_bp: number }>)
       .map((i) => ({ ...i, seq: Number(i.seq), pct_bp: Number(i.pct_bp) })).sort((a, b) => a.seq - b.seq);
-    /* A cancelled invoice or credit note billed nothing: its instalment is due again (billingView's rule). */
     const cancelledSis = new Set(siRows.filter((s) => String(s.status).toUpperCase() === 'CANCELLED').map((s) => String(s.id)));
     const billedBySeq = new Map<number, number>();
     for (const b of billRows.filter((x) => !(x.sales_invoice_id && cancelledSis.has(String(x.sales_invoice_id))) && live(x.credit_note_id))) {
@@ -298,7 +252,6 @@ export async function nextInstalmentOffer(sb: Db, companyId: number, soDocNo: st
     }
     const revisedSen = ((items.data ?? []) as Array<{ total_sen: number | null; cancelled: boolean | null }>)
       .filter((r) => r.cancelled !== true).reduce((s, r) => s + Number(r.total_sen ?? 0), 0);
-    /* What AutoCount invoiced before go-live counts as billed, and the instalments it covers are skipped. */
     const preview = instalmentPreview(schedule.map((i) => ({ seq: i.seq, pctBp: i.pct_bp })), revisedSen, billedBySeq, creditedSen, billedBeforeSen);
     const nextSeq = preview.find((x) => !x.billed && !x.beforeGoLive)?.seq;
     const next = schedule.find((i) => i.seq === nextSeq);

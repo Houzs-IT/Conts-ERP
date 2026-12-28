@@ -4,17 +4,11 @@ import { requireSession, isFieldRole } from '../../_lib/auth';
 import { hasEmployeeIds } from '../../_lib/fieldPin';
 import { hasTechnicianList, TECH_LOGIN_ROLES } from '../../_lib/maintenance';
 
-const MANAGE = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
+const MANAGE = ['management'];
 const EMPLOYMENT = ['internal', 'outsourced'] as const;
 type Employment = (typeof EMPLOYMENT)[number];
 const isEmployment = (v: unknown): v is Employment => EMPLOYMENT.includes(v as Employment);
 
-/**
- * GET /api/maintenance/technicians — who a job can be given to ("who fixes it"): the active entries of the technician
- *   list (HR > Employees, migration 0144), in-house people first, then contractors. Without the list: the
- *   company's own people and every contractor name already used on a job, as before.
- * GET ?all=1     the whole list for the roster, switched-off entries too, with each one's open jobs.
- */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -52,7 +46,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** The "who fixes it" list before migration 0144: staff accounts plus every contractor name used on a job. */
 async function namesBeforeTheList(env: Env) {
   const [staff, contractors] = await Promise.all([
     all<{ id: string; full_name: string; role: string }>(env, `
@@ -67,13 +60,10 @@ async function namesBeforeTheList(env: Env) {
   const staffNames = new Set(staff.map(s => s.full_name.trim().toLowerCase()));
   return [
     ...staff.map(s => ({ name: s.full_name, kind: 'in_house' as const, role: s.role, userId: s.id })),
-    // A name that is now a staff account is listed once, as in-house.
     ...contractors.filter(c => !staffNames.has(c.name.trim().toLowerCase())).map(c => ({ name: c.name.trim(), kind: 'contractor' as const, role: null, userId: null, jobs: Number(c.jobs) })),
   ];
 }
 
-/** POST /api/maintenance/technicians { name, employmentType, vendorName?, phone?, userId? } — add someone to the list.
- *  In-house people may be linked to an existing field or operations login; contractors carry their company name. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

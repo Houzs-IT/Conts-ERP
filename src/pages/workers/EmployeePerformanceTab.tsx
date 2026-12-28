@@ -9,14 +9,6 @@ import type { TechnicianJobs, RepairJob } from '../../../functions/_lib/technici
 import type { JobTotals } from '../../../functions/_lib/jobEfficiency';
 import { useRange, RangeControls } from './LaborCostTab';
 
-/* ------------------------------------------------------------------ *
- * HR > Employees > Employee Performance: Hookka's job cards. Each repair
- * an in-house technician finished, and each Basic and Deep clean an
- * in-house cleaner finished, against the card's standard minutes (HR >
- * Employees > Standard Times). The time taken is Start to Done on the job,
- * so the office sees who finishes early or late.
- * ------------------------------------------------------------------ */
-
 const NONE = <span className="text-muted-ink">—</span>;
 
 function earlyOrLate(minutesOverCard: number | null): string | null {

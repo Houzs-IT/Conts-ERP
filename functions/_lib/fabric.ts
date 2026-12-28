@@ -1,5 +1,3 @@
-/** Fabric library, ported from 2990's SCM. Furniture upholstery catalogue. Surcharge sen. */
-
 export interface FabricRow {
   id: string; fabric_code: string | null; label: string; tier: string; default_surcharge_sen: number;
   sofa_tier: string | null; bedframe_tier: string | null; swatch_key: string | null; active: number; sort_order: number;

@@ -3,9 +3,6 @@ import { cx } from '../lib/design-tokens';
 import { holdUnsavedWork } from '../lib/unsavedWork';
 import { useConfirm } from './ConfirmDialog';
 
-/** The wheel over a side drawer's dimmed strip scrolls the list under it, as the owner expects when he reads down the
- *  reservations with one open. The strip is position: fixed, so the browser would hand that scroll to the window (which
- *  never scrolls) rather than to the list. Finds the scroll box under the pointer and moves it, innermost first. */
 function scrollUnder(e: WheelEvent<HTMLDivElement>) {
   const strip = e.currentTarget;
   const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1;
@@ -24,12 +21,8 @@ function scrollUnder(e: WheelEvent<HTMLDivElement>) {
   }
 }
 
-/** Lets a part of a drawer (a notes box, an inline edit) say it holds unsaved typing: the drawer then asks before
- *  Escape or the dimmed strip closes it. */
 const DrawerDirtyContext = createContext<(() => () => void) | null>(null);
 
-/** Inside a Drawer: while `dirty`, Escape and a click on the dimmed strip ask "Discard your changes?" first, and a
- *  deploy does not reload the tab by itself (lib/unsavedWork.ts). */
 export function useDrawerDirty(dirty: boolean): void {
   const hold = useContext(DrawerDirtyContext);
   useEffect(() => {
@@ -40,17 +33,8 @@ export function useDrawerDirty(dirty: boolean): void {
   }, [dirty, hold]);
 }
 
-/** Conts DS v2 drawer widths: md for a record, lg for anything with a table or two columns, xl for a wide sheet. */
 const DRAWER_SIZE = { md: 520, lg: 780, xl: 1040 } as const;
 
-/** Confirmations live in ConfirmDialog.tsx; this file keeps the side drawer.
- *  `size` picks one of the three widths (`width` still works and is used when no size is given). On a phone the
- *  drawer fills the screen.
- *  The same guard as Modal (Houzs 9eaab30bc, f2d20982e): Escape closes only the layer on top, and a drawer holding
- *  unsaved typing asks "Discard your changes?" before Escape or the dimmed strip closes it. Its own close button still
- *  closes at once: a deliberate choice. `dirty`: true or false when the caller knows; 'typed' guesses from typing in
- *  the drawer, as Modal does (for a create or edit form that closes on save). A part of the drawer can also say so
- *  with useDrawerDirty. */
 export function Drawer({ open, onClose, children, width = 480, size, labelledBy, dirty }: { open: boolean; onClose: () => void; children: ReactNode; width?: number; size?: keyof typeof DRAWER_SIZE; labelledBy?: string; dirty?: boolean | 'typed' }) {
   const panel = useRef<HTMLDivElement>(null);
   const typed = useRef(false);
@@ -63,7 +47,6 @@ export function Drawer({ open, onClose, children, width = 480, size, labelledBy,
     let done = false;
     return () => { if (!done) { done = true; held.current--; } };
   }, []);
-  // No labelledBy given: the drawer is named by its first heading, so a screen reader does not announce a nameless dialog.
   useEffect(() => {
     const p = panel.current;
     if (!open || !p || labelledBy) return;
@@ -80,7 +63,6 @@ export function Drawer({ open, onClose, children, width = 480, size, labelledBy,
     }
     state.current.onClose();
   }, [ask]);
-  // 'typed': the first change in the drawer marks it, as DialogFrame does; it also keeps a deploy from reloading the tab.
   useEffect(() => {
     if (!open || dirty !== 'typed') return;
     const p = panel.current;
@@ -95,10 +77,7 @@ export function Drawer({ open, onClose, children, width = 480, size, labelledBy,
     p.addEventListener('change', mark);
     return () => { p.removeEventListener('input', mark); p.removeEventListener('change', mark); release?.(); typed.current = false; };
   }, [open, dirty]);
-  // A caller that knows (dirty true) holds the tab's unsaved work too.
   useEffect(() => (open && dirty === true ? holdUnsavedWork() : undefined), [open, dirty]);
-  // Focus goes into the drawer when it opens (unless a field inside already took it) and back to what opened it on close,
-  // so a keyboard user is never left on the list hidden behind it.
   useEffect(() => {
     if (!open) return;
     const returnTo = document.activeElement as HTMLElement | null;
@@ -109,11 +88,9 @@ export function Drawer({ open, onClose, children, width = 480, size, labelledBy,
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.key !== 'Escape' && e.key !== 'Tab') || e.defaultPrevented) return;
-      // A dialog opened over the drawer (record payment, a confirmation) closes first; the drawer only on the next Escape.
       const dialogs = [...document.querySelectorAll('[role=dialog], [role=alertdialog]')];
       if (dialogs.length && dialogs[dialogs.length - 1] !== panel.current) return;
       if (e.key === 'Escape') { e.preventDefault(); void requestClose(); return; }
-      // Tab wraps inside the drawer: the list behind it is covered, so focus there would be invisible.
       const items = [...panel.current!.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
         .filter(el => el.offsetParent !== null);
       if (!items.length) return;
@@ -152,8 +129,6 @@ export function Drawer({ open, onClose, children, width = 480, size, labelledBy,
   );
 }
 
-/** A drawer's own tabs (Overview / Money / Messages / History): one line under the header with a gold underline,
- *  scrolling sideways when they do not fit, 44px tall on a touch screen. */
 export function DrawerTabs<K extends string>({ tabs, value, onChange, label, className }: {
   tabs: readonly { key: K; label: string }[]; value: K; onChange: (k: K) => void; label: string; className?: string;
 }) {

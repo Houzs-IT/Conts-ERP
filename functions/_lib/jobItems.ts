@@ -4,8 +4,6 @@ import { layoutKey } from './cleaningPrices';
 
 export interface Line { item_id: string | null; name: string; qty: number; owner_price: number; internal_cost: number | null }
 
-/** A maintenance job's items as sent ([{ itemId, qty }] or Other: [{ itemId: null, name, qty, ownerPrice, internalCost? }]),
- *  priced from Service prices in force today at the unit's layout. Returns the lines or the failure to send back. */
 export async function priceLines(env: Env, unitId: string, items: unknown): Promise<{ lines: Line[] } | { error: Response }> {
   if (!Array.isArray(items) || items.length > 50) return { error: fail('VALIDATION', 'Send the items.', 422, { items: 'Pick the items.' }) };
   const unit = await one<{ layout_type: string | null; bedrooms: number | null }>(env, 'SELECT * FROM units WHERE id = ?', unitId);
@@ -31,10 +29,8 @@ export async function priceLines(env: Env, unitId: string, items: unknown): Prom
   return { lines };
 }
 
-/** The owner price of the lines: their sum, to the sen. */
 export const linesTotal = (lines: Line[]) => Math.round(lines.reduce((s, l) => s + l.owner_price * l.qty, 0));
 
-/** Replaces a job's lines. */
 export async function writeLines(env: Env, issueId: string, lines: Line[], userId: string) {
   await run(env, 'DELETE FROM maintenance_job_items WHERE issue_id = ?', issueId);
   if (lines.length) await run(env, `INSERT INTO maintenance_job_items (id, issue_id, item_id, name, qty, owner_price, internal_cost, sort_order, created_at, created_by)

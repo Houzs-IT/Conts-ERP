@@ -1,4 +1,3 @@
-/* Mark complete on short stock: the fetch layer every screen shares asks Ship anyway, and only a yes sends the flag. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { AUTH_TOKEN_KEY } from "../lib/authToken";

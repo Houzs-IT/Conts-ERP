@@ -3,25 +3,19 @@ import { TONE, cx } from '../lib/design-tokens';
 import { count } from '../lib/format';
 import type { Tone } from '../lib/types';
 
-/* Shared figure pieces for Dashboard, Portfolio and Performance, so the three read as one set. */
-
-/** Small uppercase label above a figure or a section. */
 export function Eyebrow({ children, className }: { children: ReactNode; className?: string }) {
-  // cx only joins classes, so a colour passed in would lose to the default grey on CSS order; the grey applies only when none is given.
   const coloured = /(^|\s)text-(?!caption|meta|copy|heading|title|headline|\[)[a-z]/.test(className ?? '');
   return <span className={cx('text-caption font-semibold uppercase tracking-[0.12em]', !coloured && 'text-muted-ink', className)}>{children}</span>;
 }
 
 const UNIT = 'font-medium text-muted-ink [.dash-hero_&]:text-[color:var(--color-text-on-dark-muted)]';
 
-/** "RM 12,450" and "86.2%" with the unit set smaller than the number, so the eye lands on the figure. */
 export function Figure({ value, className }: { value: string; className?: string }) {
   let unit: string | null = null, num = value, after = false;
   if (value.startsWith('RM ')) { unit = 'RM'; num = value.slice(3); }
   else if (value.endsWith('%')) { unit = '%'; num = value.slice(0, -1); after = true; }
   return (
     <span className={cx('inline-flex items-baseline whitespace-nowrap tabular-nums', className)} title={value}>
-      {/* Never under the 12px meta step, and quiet by the muted token (the on-dark one on a hero card), not by opacity. */}
       {unit && !after && <span className={cx(UNIT, 'text-[length:max(var(--text-meta),0.5em)] mr-[0.28em] tracking-normal')}>{unit}</span>}
       <span>{num}</span>
       {unit && after && <span className={cx(UNIT, 'text-[length:max(var(--text-meta),0.55em)] ml-[0.12em]')}>{unit}</span>}
@@ -29,11 +23,6 @@ export function Figure({ value, className }: { value: string; className?: string
   );
 }
 
-/** One KPI, the single summary tile every page uses.
- *  `hero` is the dark statement card, once per page, for the figure that matters most. It always leads its row
- *  (Conts DS v2), and spans the row on a phone.
- *  `tone` colours the figure only, when the number itself is the alert: the tile stays white (prototype, polish 1).
- *  `onClick` makes it a filter or a link; `active` marks the filter that is on. `value` undefined shows a skeleton. */
 export function StatTile({ label, value, hint, hintTone, tone, loading, hero, onClick, active, className }: {
   label: string; value: string | undefined; hint?: ReactNode; hintTone?: Tone; tone?: Tone;
   loading?: boolean; hero?: boolean; onClick?: () => void; active?: boolean; className?: string;
@@ -43,7 +32,6 @@ export function StatTile({ label, value, hint, hintTone, tone, loading, hero, on
     <Tag type={onClick ? 'button' : undefined} onClick={onClick} aria-pressed={onClick && active !== undefined ? active : undefined}
       className={cx(
         '@container relative rounded-card px-4 py-3.5 max-sm:px-3 max-sm:py-[11px] flex flex-col gap-[5px] min-w-0 overflow-hidden text-left',
-        // The hero keeps its edge on the near-black dark page through .dash-hero (theme-dark.css).
         hero ? 'dash-hero order-first max-sm:col-span-full bg-black text-white border border-solid border-black'
           : cx('border border-solid shadow-[var(--shadow-card)] bg-card',
             active ? 'border-primary shadow-[0_0_0_1px_var(--color-primary)]' : 'border-line-soft'),
@@ -52,11 +40,9 @@ export function StatTile({ label, value, hint, hintTone, tone, loading, hero, on
       )}>
       <Eyebrow className={hero ? 'text-gold' : undefined}>{label}</Eyebrow>
       {loading || value === undefined
-        // The block is the figure's own height (leading-none at the same clamp), so the tile does not grow when it lands.
         ? <div className={cx('skeleton w-3/4 h-[clamp(16px,11cqi,24px)]', hero && 'skeleton-on-dark')} />
         : <Figure value={value} className={cx(
             'leading-[1.15] font-bold tracking-[-0.01em]',
-            // Sized to the tile, so five across on a laptop never clips "RM 121,900.00".
             'text-[clamp(16px,11cqi,24px)]',
             hero ? '' : tone && tone !== 'neutral' ? TONE[tone].text : 'text-ink',
           )} />}
@@ -65,13 +51,11 @@ export function StatTile({ label, value, hint, hintTone, tone, loading, hero, on
   );
 }
 
-/** A row of StatTiles: two across on phones, up to `cols` across on wide screens. */
 export function StatRow({ children, cols = 4 }: { children: ReactNode; cols?: 2 | 3 | 4 | 5 }) {
   const wide = { 2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3', 4: 'xl:grid-cols-4', 5: 'xl:grid-cols-5' }[cols];
   return <div className={cx('ds-tiles grid grid-cols-2 gap-2 sm:gap-3', wide)}>{children}</div>;
 }
 
-/** Section heading inside a page: an eyebrow-sized title, an optional count and a right-hand action. */
 export function SectionTitle({ title, count, right }: { title: string; count?: number; right?: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3">
@@ -84,26 +68,16 @@ export function SectionTitle({ title, count, right }: { title: string; count?: n
   );
 }
 
-/** One choice in a Segmented switch. `count` shows as a quiet number beside the label; `tone` marks a count
- *  that needs attention with a small dot instead of colouring the whole option. */
 export interface SegmentOption<K extends string> {
   key: K; label: ReactNode; count?: number; tone?: 'danger' | 'warning';
-  /** Shorter label used only when the full labels would not fit in one line ("Arriving" for "Arriving today"). */
   short?: string;
 }
 
-/** Segmented switch (range, metric, a list's main views): a white track, the chosen option on the black slab
- *  (Conts DS v2). Never wraps: on a narrow screen the
- *  options scroll sideways inside the track. `value` may be a key that is not offered (a filter chosen
- *  elsewhere), and then no option is lit. */
-/** Phones only: past this many options the row becomes one picker button instead of a sideways scroll
- *  (owner, Oct 2026: status tabs running off the screen on most list pages). Desktop is unchanged. */
 const PHONE_MAX_OPTIONS = 4;
 type SegmentedProps<K extends string> = { label: string; options: SegmentOption<K>[]; value: K | ''; onChange: (k: K) => void; className?: string; };
 
 export function Segmented<K extends string>(props: SegmentedProps<K>) {
   const narrow = useNarrow();
-  // A choice of view, never an action: usable while a saved snapshot is shown (lib/snapshotView.ts).
   return <span data-live className="contents">{narrow && props.options.length > PHONE_MAX_OPTIONS ? <SegmentedPicker {...props} /> : <SegmentedRow {...props} />}</span>;
 }
 
@@ -119,7 +93,6 @@ function useNarrow() {
   return on;
 }
 
-/** Full-width button with the chosen option and its count; opens a bottom sheet listing every option. */
 function SegmentedPicker<K extends string>({ label, options, value, onChange, className }: SegmentedProps<K>) {
   const [open, setOpen] = useState(false);
   const cur = options.find(o => o.key === value);
@@ -161,9 +134,6 @@ function SegmentedRow<K extends string>({ label, options, value, onChange, class
 }) {
   const track = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
-  // Try the full labels; if they overflow, fall back to the short ones. The fallback is undone only when the
-  // space around the track grows past the width it was taken at, so a parent that shrinks with its content
-  // cannot flip it back and forth.
   const hasShort = options.some(o => o.short);
   const [compact, setCompact] = useState(false);
   const compactAt = useRef(0);
@@ -192,14 +162,12 @@ function SegmentedRow<K extends string>({ label, options, value, onChange, class
     ro?.observe(el);
     return () => { el.removeEventListener('scroll', read); ro?.disconnect(); };
   }, [options.length]);
-  // The chosen option is never left scrolled out of sight. scrollIntoView would also move the page, so only the track moves.
   useEffect(() => {
     const el = track.current, on = el?.querySelector<HTMLElement>('[aria-pressed="true"]');
     if (!el || !on) return;
     if (on.offsetLeft < el.scrollLeft) el.scrollLeft = on.offsetLeft - 3;
     else if (on.offsetLeft + on.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = on.offsetLeft + on.offsetWidth - el.clientWidth + 3;
   }, [value]);
-  // A soft fade on the side that has more options, so a clipped row reads as "scroll for more", not as cut off.
   const fade = edges.left || edges.right
     ? `linear-gradient(to right, ${edges.left ? 'transparent, black 28px' : 'black'}, ${edges.right ? 'black calc(100% - 28px), transparent' : 'black'})`
     : undefined;
@@ -209,7 +177,6 @@ function SegmentedRow<K extends string>({ label, options, value, onChange, class
       {options.map(o => {
         const on = o.key === value;
         const short = compact && o.short;
-        // A zero stays a normal, clickable option; only its number goes quiet.
         const empty = o.count === 0 && !on;
         const flagged = !!o.tone && !!o.count;
         return (
@@ -236,24 +203,16 @@ function SegmentedRow<K extends string>({ label, options, value, onChange, class
 
 export interface TrendBar {
   key: string;
-  /** Under the bar: "Sep". */
   label: string;
-  /** Second line under the label, e.g. the year where it changes. */
   sub?: string;
   value: number;
-  /** Above the bar: "122k". */
   display: string;
-  /** Tooltip body. */
   title: string;
   current?: boolean;
-  /** Third line under the label in gold, e.g. that month's occupancy. */
   lineDisplay?: string;
-  /** Fourth line under the label, e.g. that month's income per active unit. */
   line2Display?: string;
 }
 
-/** Bar chart in HTML rather than a scaled SVG, so its text stays at real pixel sizes on a phone.
- *  The current period is Conts green, the rest soft tan (--color-chart-now / --color-chart-bar, both themes). */
 export function BarTrend({ bars, height = 200, lineLabel, line2Label }: { bars: TrendBar[]; height?: number; lineLabel?: string; line2Label?: string }) {
   const max = Math.max(1, ...bars.map(b => b.value));
   const many = bars.length > 6;
@@ -269,7 +228,6 @@ export function BarTrend({ bars, height = 200, lineLabel, line2Label }: { bars: 
         <div className={cx('absolute inset-0 flex items-end', many ? 'gap-1 sm:gap-2' : 'gap-3 sm:gap-6')}>
           {bars.map((b, i) => {
             const key = b.current || b.value === max;
-            // The card clips overflow, so the tooltips of the outer bars open inwards.
             const edge = i < 2 ? 'left-0' : i >= bars.length - 2 ? 'right-0' : 'left-1/2 -translate-x-1/2';
             const h = b.value > 0 ? Math.max(2, (b.value / max) * 82) : 0.5;
             return (
@@ -318,7 +276,6 @@ export function BarTrend({ bars, height = 200, lineLabel, line2Label }: { bars: 
   );
 }
 
-/** The four statement totals under a chart: distinct definitions, never merged. */
 export function TotalsRow({ items }: { items: { label: string; value: string }[] }) {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-4 pt-4 [border-top:1px_solid_var(--color-line-soft)]">

@@ -45,7 +45,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   return json({ months: out });
 };
 
-/** Each unit's place on the page in each month, by month and unit id. */
 async function unitPlaces(env: Env, months: string[]): Promise<Record<string, Record<string, UnitPlace>>> {
   const groups = await unitGroups(env, months);
   return Object.fromEntries(Object.entries(groups).map(([m, of]) => [m, Object.fromEntries(Object.entries(of).map(([id, g]) => [id, PLACE_OF[g]]))]));
@@ -56,8 +55,6 @@ async function monthSplit(env: Env, month: string): Promise<RentalSplit> {
   const costs = months.flatMap(m => figuresOf(m).stageCosts.additional.map(c => ({ id: c.id, unitId: m.unitId, amount: Number(c.amount) })));
   const o2: OwnerItem[] = months.flatMap(m => m.lines.flatMap(l => (l.type === 'adjustment' && l.adjustmentId
     ? [{ id: l.adjustmentId, unitId: m.unitId, amount: l.amount, description: l.description, reference: l.reference }] : [])));
-  // Which of them came from a utility bill, and which locked month a late change is of: the unit may have been on
-  // another kind of contract then.
   const [bills, locks] = await Promise.all([
     all<{ id: string }>(env, `SELECT id FROM owner_adjustments WHERE expense_id IS NOT NULL
       AND id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, JSON.stringify(o2.map(a => a.id))),

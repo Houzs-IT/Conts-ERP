@@ -1,5 +1,3 @@
-/* On-site receipts and deliveries raise each other (backend scm/routes/onsite-twin.ts). The confirm has already landed
-   when this runs, so a failure here is told, never thrown back over it. */
 import { useQuery } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { serviceNotify } from './dialog-service';
@@ -15,8 +13,6 @@ export const useOnsiteTwin = (kind: 'grn' | 'do', id: string | null) => useQuery
 export const syncOnsiteTwin = (kind: 'grn' | 'do', id: string) =>
   authedFetch<{ raised?: string[] }>(`/onsite-twin/${kind}/${id}`, { method: 'POST' });
 
-/** The phone runs a document's next step through one generic action; these two are an on-site confirm. Cancelling or a
-    later step on another module raises no partner. */
 export function onsiteConfirmKind(moduleKey: string, actionKey: string): 'grn' | 'do' | null {
   if (moduleKey === 'delivery-orders-mfg' && actionKey === 'next') return 'do';
   if (moduleKey === 'grns' && actionKey === 'post') return 'grn';

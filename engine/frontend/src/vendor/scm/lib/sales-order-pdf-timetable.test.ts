@@ -1,5 +1,3 @@
-/* The project's Export timetable (owner, 17 and 18 Nov 2026): the sales order's PDF with each line's processing and
- * delivery dates, and nothing about money and no signatures. The assertion is on what the generator drew. */
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { DEFAULT_BRANDING, clearBrandingLogoCache, setBrandingCache } from '../../../lib/branding';
@@ -57,7 +55,6 @@ describe('sales order PDF: the timetable', () => {
     const drawn = await printed(true);
     expect(drawn).toContain('Starting');
     expect(drawn).toContain('Ending');
-    // A line with neither date is not on the schedule (owner, 2 Dec 2026).
     expect(drawn.filter((t) => t.includes('Works - Wiring'))).toEqual([]);
     expect(drawn).toContain('09/11/2026');
     expect(drawn).toContain('20/11/2026');

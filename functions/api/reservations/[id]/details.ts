@@ -7,9 +7,6 @@ import { can } from '../../../_lib/access';
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-/** PATCH /api/reservations/:id/details { checkInTime?, checkOutTime?, staffNotes?, selfCheckIn? }
- *  An early check-in or late check-out (Cleaning reads these times from the booking to plan the turnover), and the booking's
- *  internal notes. Times are ours to set on any booking, a booking site's too: they do not change the nights. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -42,8 +39,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     const current = await one<{ self_check_in: boolean }>(env, 'SELECT self_check_in FROM reservations WHERE id = ?', id);
     if (current?.self_check_in !== b.selfCheckIn) { set.push('self_check_in = ?'); args.push(b.selfCheckIn); before.selfCheckIn = current?.self_check_in ?? false; after.selfCheckIn = b.selfCheckIn; }
   }
-  // The cleaning job before this arrival carries its own next-guest time (HostPlatform's, or one set before): it follows the
-  // time set here, so the card, its time left and when the job turns overdue all read the new check-in (owner, 2 Nov 2026).
   const synced = b.checkInTime !== undefined && cur.unit_id && cur.check_in
     ? await all<{ id: string }>(env, `
         UPDATE tasks t SET next_guest_at = ?, updated_at = ?

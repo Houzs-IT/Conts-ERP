@@ -1,7 +1,3 @@
-/* The formal aging's rules (owner 2026-10-02): columns by the invoice's month
-   as at a date, or by days; money not tied to a bill stays 未冲 (B3a); inside a
-   group the money knocks off the bills oldest first; every row's balance is the
-   sum of what it holds. */
 import { describe, expect, test } from 'vitest';
 import { ageEntries, agingColumn, agingTotals, splitLine, type AgingEntry } from './aging';
 

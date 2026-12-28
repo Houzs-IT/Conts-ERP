@@ -4,7 +4,6 @@ import { count } from '../lib/format';
 
 const n = count;
 
-/** "1–50 of 4,150" with previous/next and an optional rows-per-page picker, for server-paged lists. */
 export function PageControls({ page, pageSize, total, onPage, onSize, sizes = [25, 50, 100], noun = 'rows', className }: {
   page: number; pageSize: number; total: number;
   onPage: (page: number) => void;

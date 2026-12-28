@@ -1,51 +1,3 @@
-/* Renovation demo data: CLEANUP (browser snippet, also run by renovation-demo-cleanup.mjs).
- *
- * Reads the manifest written by renovation-demo-seed and undoes it in reverse dependency order, using
- * only the engine's own API (the same cancel / delete actions the screens offer). It never deletes
- * anything the manifest does not name, and it can be run again safely (a second run finds everything
- * already cancelled and changes nothing).
- *
- * WHAT IT REMOVES OR CANCELS, per project (last project first):
- *   1. customer payments on the demo invoices          deleted   (DELETE sales-invoices/:id/payments/:pid)
- *   2. progress invoices                               cancelled (status CANCELLED; the engine reverses
- *                                                                 their revenue journal)
- *   3. site receipts (GRNs)                            cancelled (no stock was booked, so none is reversed;
- *                                                                 the PO goes back to not received)
- *   4. purchase orders                                 cancelled
- *   5. variation orders still in draft / sent          cancelled
- *   6. sales order (contract)                          cancelled ONLY if it was never billed
- *   7. quotations not converted                        rejected
- *   8. the project                                     archived  (leaves the board and the calendar)
- * and then, once for the batch:
- *   9. the package template                            made inactive
- *  10. DEMO SKUs the seed created                      deleted when unused, otherwise made INACTIVE;
- *                                                      their supplier binding is deleted with them
- *      DEMO SKUs it switched back on (earlier batch)   made INACTIVE again
- *  11. DEMO suppliers it created or switched back on   made INACTIVE
- *
- * WHAT IT CANNOT REMOVE (the API has no delete for these; they stay, cancelled or archived):
- *   - Projects: archived, not deleted (no delete route). Their stages, checklist ticks, trade tasks,
- *     snags, handover record and activity log stay with the archived project.
- *   - Sales orders that were billed: the engine refuses to cancel a billed contract ("issue credit notes
- *     instead"), even after its invoices are cancelled. They stay at their status under the archived
- *     project. Approved variation orders stay applied to them.
- *   - Cancelled invoices, cancelled site receipts and cancelled POs stay as CANCELLED documents with
- *     their numbers used. Journal entries are reversed by new entries, not deleted, so the ledger keeps
- *     both. Audit / history rows stay.
- *   - Quotations and their revisions stay (rejected, or locked once converted).
- *   - SKUs that appear on a sales order or PO cannot be deleted (the engine locks used SKUs); they are
- *     made INACTIVE. Their product model row stays. Suppliers have no delete; they are made INACTIVE.
- *   - Uploaded files (placeholder photos, signatures) stay in storage: there is no delete route for
- *     project files. SKU photos of a deleted SKU are removed with it.
- *   - Document number counters are not wound back.
- * Everything that stays is listed at the end under "remaining".
- *
- * HOW TO RUN IT ON THE LIVE SITE (browser mode): same place as the seed (the engine frame or the engine
- * tab, see renovation-demo-seed.browser.js). It reads the manifest from localStorage
- * ('renovation-demo-manifest'); to use a downloaded manifest file instead, first run
- *   window.RENO_DEMO_MANIFEST = <paste the JSON here>;
- * then paste this file. It asks for confirmation before changing anything.
- */
 (async () => {
   'use strict';
   const HOST = globalThis.RENO_DEMO_HOST || null;
@@ -80,7 +32,6 @@
   }
   const short = (r) => `${r.status} ${typeof r.json === 'string' ? r.json.slice(0, 200) : JSON.stringify(r.json).slice(0, 300)}`;
 
-  /* ---------------- manifest ---------------- */
   let M = HOST?.manifest ?? globalThis.RENO_DEMO_MANIFEST ?? null;
   if (!M && !HOST) { try { M = JSON.parse(localStorage.getItem(MANIFEST_KEY) || 'null'); } catch { M = null; } }
   if (!M || M.kind !== 'renovation-demo-manifest') { log('No renovation demo manifest found. Nothing was changed.'); return { stopped: 'no_manifest' }; }
@@ -177,7 +128,6 @@
   const bindingOf = (code) => (M.bindings ?? []).find((b) => b.itemCode === code);
   for (const prod of M.products ?? []) {
     if (!prod.created && !prod.activated) continue;
-    // A SKU an earlier batch created and this batch only switched back on: switch it off again, never delete it.
     const r = prod.created ? await api('DELETE', `/api/scm/mfg-products/${prod.id}`) : { status: 409 };
     if (r.status === 204 || r.status === 200) {
       did(`SKU ${prod.code} deleted`);

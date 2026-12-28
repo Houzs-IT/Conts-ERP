@@ -5,7 +5,7 @@ import { notifyUsers } from '../../../_lib/notify';
 import { hasPayroll, NOT_MIGRATED, periodEnded, toPayslip, missingSlips, type PayslipRow } from '../../../_lib/payroll';
 import { hasPenalties, PENALTY_SUM_SQL, postPenalties, unpostPenalties } from '../../../_lib/penalties';
 
-const MANAGE = ['management']; // everyone else needs Full on HR (functions/_lib/access.ts)
+const MANAGE = ['management'];
 const MOVES: Record<string, { from: string; to: 'draft' | 'approved' | 'paid' }> = {
   approve: { from: 'draft', to: 'approved' },
   pay: { from: 'approved', to: 'paid' },
@@ -13,12 +13,6 @@ const MOVES: Record<string, { from: string; to: 'draft' | 'approved' | 'paid' }>
 };
 const DONE: Record<string, string> = { approve: 'approved', pay: 'marked paid', reopen: 'reopened' };
 
-/**
- * POST /api/payroll/:id/status { action: approve | pay | reopen } — a slip's life after the run.
- *  approve  once the month has ended; settles the month's advances (they are now taken back) and tells the person.
- *  pay      the money has gone out.
- *  reopen   an approved slip back to draft to fix it; its advances are open again. A paid slip is final.
- */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

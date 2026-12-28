@@ -17,23 +17,6 @@ import { api } from "../api/client";
 import { queryClient } from "../lib/queryClient";
 import { cn } from "../lib/utils";
 
-/**
- * Generic CRUD card for a "lookup" table — slug + name + active +
- * sort_order, with drag-and-arrow reordering, plus an optional extra
- * numeric column (e.g. SLA hours for ASSR priorities, level for
- * Sales Team positions, rate for commission tiers).
- *
- * Originally lived inline in ServiceSettings.tsx; hoisted on
- * 2026-05-08 so the Sales Team Maintenance page can reuse it.
- *
- * URL contract: the component talks to a back-end that exposes:
- *    GET    {apiPath}?include_inactive=1    → { data: LookupRow[] }
- *    POST   {apiPath}                       → 200 OK (body: { name, sort_order, [extra.key] })
- *    PATCH  {apiPath}/:id                   → 200 OK
- *    DELETE {apiPath}/:id                   → 200 OK (soft delete sets active=0)
- *    PUT    {apiPath}/reorder               → 200 OK (body: { ids: number[] })
- */
-
 export interface LookupRow {
   id: number;
   slug: string;
@@ -44,52 +27,30 @@ export interface LookupRow {
 }
 
 export interface LookupExtraField {
-  /** Column key on the row (e.g. "sla_hours", "level", "rate"). */
   key: string;
-  /** Placeholder + title for the add input + each row's input. */
   addLabel: string;
   rowTitle?: string;
-  /** Default value (for placeholder when blank). */
   placeholder?: string;
-  /** Step / min for the numeric input. */
   step?: string;
   min?: number;
-  /** Width class for the input. */
   width?: string;
 }
 
 interface Props {
-  /** Full base URL, e.g. "/api/assr/lookups/issue-categories" */
   apiPath: string;
   title: string;
   description: string;
-  /** Optional single extra numeric column. Add multiple later if needed. */
   extra?: LookupExtraField;
 }
 
 export function LookupManager({ apiPath, title, description, extra }: Props) {
   const toast = useToast();
   const dialog = useDialog();
-  // `apiPath` MUST be in deps. useQuery keys on `fetcher.toString()` — the
-  // arrow function's SOURCE TEXT — and `apiPath` is closed over, so it does not
-  // appear there. Every LookupManager on the page therefore produced a
-  // byte-identical key and they all shared one cache entry: Service Settings
-  // mounts five (ServiceSettings.tsx:87,92,97,103,108) and all five rendered
-  // whichever list resolved first, under five different headings. The bug is
-  // invisible to the component — it renders exactly what it was handed.
   const q = useQuery<{ data: LookupRow[] }>("lookup-manager-options",
     () => api.get(`${apiPath}?include_inactive=1`),
     [apiPath],
   );
 
-  /* An edit here has to reach the FORMS that consume the list, not just this
-     panel. They are different cache entries on purpose: this manager keys on
-     "lookup-manager-options" (see the comment above — five managers on one page
-     collided when they shared a key), while the intake and detail forms in
-     ServiceCases key on the endpoint path itself. So q.reload() refreshes this
-     table and nothing else, and an open form kept serving the pre-edit list.
-     Invalidation ignores staleTime and forces an active refetch, which is also
-     what lets those consumers hold a long staleTime safely. */
   function refreshShared() {
     q.reload();
     void queryClient.invalidateQueries({ queryKey: ["uq", apiPath] });
@@ -142,14 +103,6 @@ export function LookupManager({ apiPath, title, description, extra }: Props) {
     }
   }
 
-  // Owner 2026-07-23: dropped the "Hide from picker" menu item entirely —
-  // the Active/Hidden toggle above already covers soft-hide, and having two
-  // controls that both marked active=0 was the confusion (owner thought
-  // Hide would delete). The remaining destructive control is a real
-  // DELETE. Existing records that referenced this value by name keep the
-  // text (columns like mfg_products.branding are free-text, not FK) — the
-  // BrandingInput surfaces it as "(legacy)" until an operator re-picks a
-  // canonical value.
   async function removePermanently(row: LookupRow) {
     if (
       !(await dialog.confirm({
@@ -231,11 +184,6 @@ export function LookupManager({ apiPath, title, description, extra }: Props) {
               {...handlers}
               className={cn(
                 "flex flex-wrap items-center gap-2 px-3 py-2 transition-colors",
-                // Owner 2026-07-23: 50% opacity on hidden rows made the
-                // 3-dots button look disabled — nobody could tell they could
-                // re-show the row. Softer fade (75% opacity) keeps the
-                // "not-in-picker" visual cue while leaving controls clearly
-                // clickable.
                 !active && "opacity-75",
                 isDragging && "opacity-40",
                 isDropTarget && "bg-accent-soft/40",
@@ -279,10 +227,6 @@ export function LookupManager({ apiPath, title, description, extra }: Props) {
                 }}
                 className="flex-1 min-w-[140px] h-8 rounded-md border border-transparent bg-transparent px-2 text-[13px] font-medium text-ink hover:border-border focus:border-primary focus:bg-surface focus:ring-1 focus:ring-primary/20 focus:outline-none"
               />
-              {/* Slug hidden (Houzs 2026-06-24) — owner: the tiny gray machine
-                  code next to each name (e.g. product_defect, missing__short_items)
-                  is unnecessary clutter + misaligned. The slug stays the stable
-                  machine value on the row; it's just no longer shown in the UI. */}
               {extra && (
                 <input
                   type="number"
@@ -314,10 +258,6 @@ export function LookupManager({ apiPath, title, description, extra }: Props) {
               <RowActionsMenu
                 indicator={!active}
                 items={[
-                  // Owner 2026-07-23: hidden rows were 50% opacity + a "Hidden"
-                  // label that read as status, not an action — nobody could tell
-                  // the row could be re-shown. Label swapped to action verbs
-                  // ("Hide" / "Show in picker") so the menu reads as buttons.
                   {
                     type: "toggle",
                     icon: active ? Eye : EyeOff,

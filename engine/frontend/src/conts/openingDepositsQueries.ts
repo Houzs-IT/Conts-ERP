@@ -40,14 +40,12 @@ export function parseOpeningDepositsGrid(grid: unknown[][]): ParsedSheet<Opening
   return { rows, error: g.error };
 }
 
-/** An empty workbook with the sheet's columns. */
 export function downloadOpeningDepositsTemplate(): void {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[...OPENING_DEPOSIT_COLUMNS]]), "Deposits");
   XLSX.writeFile(wb, "opening-deposits.xlsx");
 }
 
-/** The server's problems, from a refused call's body (409). */
 export function refusedProblems(e: unknown): DepositProblem[] | null {
   const body = (e as { body?: unknown } | null)?.body;
   if (typeof body !== "string") return null;

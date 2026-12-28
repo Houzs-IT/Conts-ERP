@@ -25,19 +25,14 @@ if (n === 0) {
   for (const f of ['demo-data-1.sql', 'demo-data-2.sql']) await sql.unsafe(readFileSync(`scripts/${f}`, 'utf8'));
   console.log('base demo data loaded');
 }
-// The owner seed defines its own August statement for the same owners; drop the base
-// ones first (SQLite used to replace them silently, Postgres rightly refuses a duplicate).
 await sql`delete from payouts where id like 'demo-pay-%'`;
 await sql`delete from statement_lines where id like 'demo-line-%'`;
 await sql`delete from owner_statements where id like 'demo-stmt-%'`;
-await sql`delete from maintenance_issues where id like 'demo-mnt-%'`; // the owner seed has its own pending quote
+await sql`delete from maintenance_issues where id like 'demo-mnt-%'`;
 await sql.unsafe(readFileSync('scripts/seed-owner-demo.sql', 'utf8').replaceAll('REPLACE_WITH_HASH', hash));
-// A technician for the field app's repair screens (the base seed has none).
 await sql`insert into users (id, email, full_name, phone, password_hash, role, must_change_password, created_at, updated_at)
   values ('11111111-1111-4111-8111-000000000006', 'hafiz@theconts.com', 'Hafiz Rahman', '+60123456706', ${hash}, 'technician', 0, '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z')
   on conflict (id) do nothing`;
-// The demo accounts arrive after every migration ran, so 0146 never placed them: run it again (each step only touches
-// accounts with no department, or roles not yet retired) to give them a department and position.
 await sql.begin(tx => tx.unsafe(readFileSync('migrations-pg/0146_retire_office_roles.sql', 'utf8')));
 await sql`update users set password_hash = ${hash}`;
 console.log(`demo logins ready, password: ${PW}`);

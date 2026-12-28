@@ -22,31 +22,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 
-/** The two documents a cancellation REQUEST can sit on — the ones with
- *  `/cancel-request` routes, so the only types the hooks below accept. */
 export type CancelDocType = 'so' | 'po';
 
-/** Every document a cancellation ROW can name. The Delivery Order joined on
- *  2026-09-14 (「DO cancel need pop out window for reason」) as a reason-only
- *  document like the Purchase Order: its rows are the EXECUTED record of a
- *  cancel that already ran, and it has NO request routes — which is why it is in
- *  this type and not in CancelDocType, so no hook can be pointed at one. */
 export type CancelRowDocType = CancelDocType | 'do';
 
-/** Mirrors scm.document_cancel_requests (mig 20260908T1400; 'DO' allowed since
- *  mig 20260914T1800). */
 export type CancelRequestRow = {
   id: string;
   company_id: number;
   doc_type: 'SO' | 'PO' | 'DO';
-  /** `doc_no` for the Sales Order, `id` for the Purchase Order and the Delivery Order. */
   doc_key: string;
   doc_number: string;
   doc_status_at_request: string | null;
-  /* The Sales Order's own customer reference, RAW — resolved for display by
-     customerRefOf, the rule the SO list and the amendment queue already use.
-     Sent for SO rows and for a DO's source order (a PO has no single order),
-     null when the order carries neither. */
   doc_ref?: string | null;
   doc_customer_so_no?: string | null;
   status: 'REQUESTED' | 'L1_APPROVED' | 'APPROVED' | 'EXECUTED' | 'REJECTED' | 'WITHDRAWN';
@@ -96,7 +82,6 @@ export const CANCEL_APPROVE_KEY: Record<CancelRowDocType, Partial<Record<Approva
   do: {},
 };
 
-/** Every key that may sign or refuse on this document type. */
 export const approveKeysFor = (docType: CancelRowDocType): string[] =>
   Object.values(CANCEL_APPROVE_KEY[docType]).filter((k): k is string => typeof k === 'string');
 
@@ -105,11 +90,9 @@ const BASE: Record<CancelDocType, string> = { so: 'mfg-sales-orders', po: 'mfg-p
 export const docTypeOfRow = (row: Pick<CancelRequestRow, 'doc_type'>): CancelRowDocType =>
   row.doc_type === 'PO' ? 'po' : row.doc_type === 'DO' ? 'do' : 'so';
 
-/** Which signature the request is waiting for; null when none. */
 export const pendingLevel = (status: string | null | undefined): ApprovalLevel | null =>
   status === 'REQUESTED' ? 1 : status === 'L1_APPROVED' ? 2 : null;
 
-/** True when a signature at `level` is the document's last one. */
 export const isFinalLevel = (docType: CancelRowDocType, level: ApprovalLevel): boolean => level >= levelsFor(docType);
 
 export const signaturesGiven = (docType: CancelRowDocType, status: string | null | undefined): number =>
@@ -118,7 +101,6 @@ export const signaturesGiven = (docType: CancelRowDocType, status: string | null
 export const isOpenCancelStatus = (status: string | null | undefined): boolean =>
   status === 'REQUESTED' || status === 'L1_APPROVED' || status === 'APPROVED';
 
-/** One sentence for the request's state, the same on every screen. */
 export function cancelRequestLine(row: Pick<CancelRequestRow, 'status' | 'doc_type'>): string {
   const docType = docTypeOfRow(row);
   const total = levelsFor(docType);
@@ -134,7 +116,6 @@ export function cancelRequestLine(row: Pick<CancelRequestRow, 'status' | 'doc_ty
   }
 }
 
-/** The approve button's words: names the level only where there are two. */
 export function approveLabel(docType: CancelRowDocType, level: ApprovalLevel): string {
   if (levelsFor(docType) <= 1) return 'Approve & cancel';
   return level === 2 ? 'Approve & cancel (level 2)' : 'Approve (level 1)';
@@ -146,7 +127,6 @@ const INBOX_KEY = 'document-cancel-requests';
 const path = (docType: CancelDocType, key: string, tail = '') =>
   `/${BASE[docType]}/${encodeURIComponent(key)}/cancel-request${tail}`;
 
-/** The document's open request (if any) and its history. */
 export function useCancelRequest(docType: CancelDocType, key: string | null) {
   return useQuery({
     queryKey: detailKey(docType, key),
@@ -156,7 +136,6 @@ export function useCancelRequest(docType: CancelDocType, key: string | null) {
   });
 }
 
-/** The inbox — both documents, this company. */
 export function useCancelRequests(scope: 'open' | 'all') {
   return useQuery({
     queryKey: [INBOX_KEY, scope],
@@ -173,7 +152,6 @@ function useInvalidate(docType: CancelDocType) {
   };
 }
 
-/** Raise a request — the reason is mandatory (the server refuses < 5 chars). */
 export function useRaiseCancelRequest(docType: CancelDocType) {
   const invalidate = useInvalidate(docType);
   return useMutation({
@@ -183,8 +161,6 @@ export function useRaiseCancelRequest(docType: CancelDocType) {
   });
 }
 
-/** Sign the level the request is waiting for. `execute` is true after the
- *  document's final signature: the caller must then run its own cancel. */
 export function useApproveCancelRequest(docType: CancelDocType) {
   const invalidate = useInvalidate(docType);
   return useMutation({
@@ -211,8 +187,6 @@ export function useWithdrawCancelRequest(docType: CancelDocType) {
     onSuccess: (_d, v) => invalidate(v.key),
   });
 }
-
-/* ── Who may press which button (display only; the server decides) ──────── */
 
 export type CancelViewer = { userId: number | null | undefined; can: (perm: string) => boolean };
 

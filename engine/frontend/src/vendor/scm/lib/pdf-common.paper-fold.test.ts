@@ -1,9 +1,3 @@
-/* BUG-28 — a line remark "AEON RAWANG March 24, 2026 → March 29, 2026" on
-   HC-PO-2609-266 refused the whole PO PDF ("a character we cannot print yet"):
-   the glyph pre-check scanned the raw "→", which neither Noto subset carries,
-   although paperText already folds it to "->" for paper. The check now scans
-   the folded text, and the doc folds the same symbols wherever it paints or
-   measures, autotable cells included. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';

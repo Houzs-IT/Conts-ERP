@@ -8,11 +8,9 @@
 
 import { isMissingRelation, type Db } from "./load";
 
-/** Anything made on the project. `doc` counts the documents, not their lines. */
 export const DELETE_BLOCKERS: ReadonlyArray<{ table: string; doc: string; label: string }> = [
   { table: "scm.reno_quotations", doc: "id", label: "quotation" },
   { table: "scm.mfg_sales_orders", doc: "doc_no", label: "sales order" },
-  // A PO can buy for a project on one line only (chew, 16 Dec 2026).
   { table: "(SELECT id, project_id FROM scm.purchase_orders UNION SELECT purchase_order_id, project_id FROM scm.purchase_order_items) po", doc: "id", label: "purchase order" },
   { table: "scm.production_orders", doc: "id", label: "production order" },
   { table: "scm.grns", doc: "id", label: "goods receipt" },
@@ -38,10 +36,8 @@ export const DELETE_BLOCKERS: ReadonlyArray<{ table: string; doc: string; label:
 
 export interface DeleteBlocker { label: string; count: number }
 
-/** What is on the project, one entry per kind of document. A table this database does not have counts as empty. */
 export async function deleteBlockers(db: Db, projectId: number): Promise<DeleteBlocker[]> {
   const found = new Map<string, number>();
-  // One at a time: a burst of reads fills the database pool (3 Nov 2026), and this runs only when someone deletes.
   for (const b of DELETE_BLOCKERS) {
     let n = 0;
     try {
@@ -58,14 +54,12 @@ export async function deleteBlockers(db: Db, projectId: number): Promise<DeleteB
 const plural = (label: string): string => (/[^aeiou]y$/.test(label) ? `${label.slice(0, -1)}ies` : `${label}s`);
 const counted = (b: DeleteBlocker): string => (b.count === 1 ? `a ${b.label}`.replace(/^a (?=[aeiou])/, "an ") : `${b.count} ${plural(b.label)}`);
 
-/** "RN-2611-015 already has a quotation and 2 purchase orders, so it cannot be deleted." */
 export function blockedText(name: string, blockers: readonly DeleteBlocker[]): string {
   const parts = blockers.map(counted);
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : (parts[0] ?? "documents");
   return `${name} already has ${list}, so it cannot be deleted. Only a project with nothing made on it can be deleted.`;
 }
 
-/** The project's own rows with no foreign key to it; every other table follows the project by ON DELETE CASCADE. */
 export const OWN_ROWS: readonly string[] = [
   "DELETE FROM project_checklist_attachments WHERE item_id IN (SELECT id FROM project_checklist WHERE project_id = ?)",
   "DELETE FROM project_checklist WHERE project_id = ?",
@@ -80,7 +74,6 @@ export const OWN_ROWS: readonly string[] = [
   "DELETE FROM project_team WHERE project_id = ?",
 ];
 
-/** Deletes the project and its own rows in one transaction. Check deleteBlockers first. */
 export async function deleteProjectRows(db: Db, projectId: number, companyId: number): Promise<void> {
   if (!db.batch) throw new Error("deleteProjectRows needs a database that runs a batch in one transaction");
   await db.batch([

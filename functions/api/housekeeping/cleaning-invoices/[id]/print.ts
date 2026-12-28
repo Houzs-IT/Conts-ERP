@@ -14,10 +14,6 @@ interface Invoice {
 }
 const METHOD: Record<string, string> = { cash: 'Cash', transfer: 'Bank transfer' };
 
-/** GET /api/housekeeping/cleaning-invoices/:id/print            the client's invoice, print-ready (Save as PDF)
- *  GET /api/housekeeping/cleaning-invoices/:id/print?payment=…  the receipt of one payment: DRAFT until finance confirms
- *  the money, then the official receipt with its OR number. The figures are the engine's.
- *  GET /api/housekeeping/cleaning-invoices/:id/print?format=pdf  the invoice as a PDF file to download (cleaningInvoicePdfFile.ts) */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -38,7 +34,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
 
   const sp = new URL(request.url).searchParams;
   if (sp.get('format') === 'pdf' && !sp.get('payment')) {
-    // The logo as the printed invoice shows it; the PDF goes without it rather than fail if it cannot be read.
     const logoUrl = new URL(company.logo || '/brand/the-conts-logo.png', request.url).toString();
     const logoRes = await (env.ASSETS ? env.ASSETS.fetch(new Request(logoUrl)) : fetch(logoUrl)).catch(() => null);
     const logo = logoRes?.ok && (logoRes.headers.get('content-type') ?? '').includes('png') ? new Uint8Array(await logoRes.arrayBuffer()) : null;

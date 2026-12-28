@@ -1,14 +1,3 @@
-/* Editing an event on the phone must expose EVERY field at once and actually
- * save the DATES — the bug it fixes (owner 2026-09-21) was a six-prompt flow
- * that ended the moment any one prompt was dismissed, so the operator edited the
- * title, skipped a field, and never reached the date prompts.
- *
- * FAILS ON THE PRE-FIX CODE — the sheet did not exist; the date lived behind a
- * dismissible prompt that the flow never guaranteed reaching.
- *
- * Drives the REAL sheet and the REAL DateField. Nothing is faked: the sheet is
- * pure props (an onSave spy is the assertion).
- */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EditProjectSheet, type EditableProject } from "./MobileEditProjectSheet";
@@ -40,7 +29,6 @@ describe("EditProjectSheet — every event field is editable at once", () => {
     expect(field("Booth number").value).toBe("A01-A04");
     expect(field("Venue").value).toBe("SETIA SPICE CONVENTION CENTRE");
     expect(field("Organizer").value).toBe("HOMELOVE");
-    // DateField shows the canonical ISO as dd/mm/yyyy.
     expect(field("Start date").value).toBe("04/09/2026");
     expect(field("End date").value).toBe("06/09/2026");
   });
@@ -92,9 +80,6 @@ describe("EditProjectSheet — every event field is editable at once", () => {
   });
 
   it("hides name + organizer when the solo organizer is masked, and never sends them", () => {
-    // A user who may not see a solo event's organizer (owner 2026-09-18): the
-    // composed name embeds the organizer, so both fields are withheld — but the
-    // dates, venue and booth stay editable.
     const onSave = vi.fn().mockResolvedValue(true);
     render(<EditProjectSheet project={PROJECT} hideNameOrganizer onClose={vi.fn()} onSave={onSave} />);
     expect(screen.queryByLabelText("Event name")).toBeNull();

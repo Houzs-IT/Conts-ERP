@@ -71,7 +71,7 @@ export function findOverDeliveredUnlinkedItems(
   const over: string[] = [];
   for (const [rawCode, qty] of unlinkedByItemCode) {
     const code = itemCodeKey(rawCode);
-    if (!code || !open.has(code)) continue; // SO never ordered it -> ad-hoc, allowed
+    if (!code || !open.has(code)) continue;
     if (qty > (open.get(code) as number)) over.push(rawCode);
   }
   return over;

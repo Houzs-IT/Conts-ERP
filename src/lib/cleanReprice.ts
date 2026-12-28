@@ -10,23 +10,15 @@ import { date, monthLabel, plural, rm } from './format';
  *  - a charge that would change on a month whose Cleaning is locked (Unit report) stops the whole change: unlock first;
  *  - the cleaner's pay of a finished clean is never changed. */
 
-/** One charged clean as the server reads it: its charge, its job and the owner price the list gives it now (null: none). */
 export interface RepriceCandidate { expenseId: string; taskId: string; day: string; deductMonth: string; amount: number; taskAmount: number | null; price: number | null }
-/** A charge that changes (or would, were its month not final): `was` and `now` in sen. */
 export interface RepriceLine { expenseId: string; taskId: string; day: string; deductMonth: string; was: number; now: number }
 export interface RepricePlan {
   change: RepriceLine[];
-  /** Charges left as they are: their owner statement is final. */
   final: RepriceLine[];
-  /** Months (YYYY-MM) whose Cleaning is locked and would change: the change is refused until they are unlocked. */
   locked: string[];
-  /** Cleans the price list gives no owner price: they keep their charge. */
   noPrice: number;
-  /** Jobs whose charge is already the new price but whose own amount is not: the job is set to it, no money moves. */
   jobsOnly: { taskId: string; now: number }[];
 }
-/** What the preview (and the save) answers: the plan, the day, and the unit's own prices it replaces (dated after the
- *  day, up to today). */
 export interface RepricePreview extends RepricePlan { effectiveFrom: string; replaces: string[] }
 
 export function planReprice(candidates: readonly RepriceCandidate[], finalMonths: ReadonlySet<string>, lockedMonths: ReadonlySet<string>): RepricePlan {
@@ -55,7 +47,6 @@ const months = (lines: readonly RepriceLine[]): [string, number][] => {
 const listed = (words: string[]) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`);
 const one = (values: number[]) => (new Set(values).size === 1 ? values[0] : null);
 
-/** The change in words, for the confirm step and the toast: `lines` to show, `blocked` when it cannot be saved. */
 export function repriceSummary(p: RepricePreview): { lines: string[]; blocked: string | null; difference: number } {
   const lines: string[] = [];
   const difference = p.change.reduce((n, l) => n + l.now - l.was, 0);

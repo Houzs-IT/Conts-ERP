@@ -5,12 +5,7 @@ import { bankAccountsReady } from '../../_lib/ownerBank';
 const STATES = ['failed', 'pending', 'processing', 'paid', 'cancelled'];
 const CAP = 5000;
 const HAND_NOTE = 'Could not split this payout by account. It is the whole payout under the main account, but some units of this owner pay to other accounts. Check each unit.';
-// Neutral on purpose: a whole row comes from a unit at zero or below, lines that do not add up, or a line with no unit
-// (review M1), so the note does not name one reason.
 const UNIT_NOTE = 'Could not split this payout by unit, so it is one transfer for the whole payout. Check its units by hand.';
-/** How the file groups an owner's payout into transfers (chew, 13 Nov 2026: chosen at each download, "每次下载时选"):
- *  building, as before (one per owner, building and account); owner (one per owner and account, whatever the building);
- *  unit (one per unit and account). A transfer always goes to one account, so every grouping splits by account. */
 const GROUPS = ['building', 'owner', 'unit'] as const;
 type Group = typeof GROUPS[number];
 
@@ -61,7 +56,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const ready = await bankAccountsReady(env);
   const acct = ready ? "COALESCE(u.bank_account_id, '')" : "''";
   const byHand = ready ? 'EXISTS (SELECT 1 FROM units k WHERE k.owner_id = y.owner_id AND k.bank_account_id IS NOT NULL)' : 'false';
-  // The group a unit's share falls in: its building, nothing (the owner's whole payout), or the unit itself.
   const bucket = group === 'building' ? 'u.property_id::text' : group === 'unit' ? 'u.id' : "''";
   const bucketBy = group === 'owner' ? '' : `, ${bucket}`;
   const unitHand = group === 'unit' ? '(SELECT count(*) FROM units k WHERE k.owner_id = y.owner_id) > 1' : 'false';
@@ -108,7 +102,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     after: { rows: Math.min(rows.length, CAP), group, filter: ids.length ? { ticked: ids.length } : { state: state ?? 'all', period: period ?? 'all', q: q ?? '' } },
   });
 
-  // The file's payouts, each counted once however many transfers it was split into (review M3).
   const kept = rows.slice(0, CAP);
   const payouts = new Set(kept.flatMap(r => (r.payout_ids ?? '').split(',').filter(Boolean))).size;
   return json({

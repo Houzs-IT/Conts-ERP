@@ -1,24 +1,3 @@
-// ----------------------------------------------------------------------------
-// /threepl-companies — WS4a: the 3PL carrier COMPANY master (migration 0210).
-// Owner-maintained: a 3PL is a company that owns several lorries; register the
-// company here, then attach its lorries (scm.lorries.threepl_company_id) and,
-// in WS4b, price by company instead of per-lorry. A solo operator is a one-lorry
-// company.
-//
-// Per-company (tenant) scoped exactly like /delivery-residence-rules:
-// scopeToCompany on reads, scopeToCompanyId on writes, stamp the active company
-// on INSERT. The natural key is (company_id, name) (migration 0210).
-//
-// Endpoints:
-//   GET    /      — list this tenant's 3PL companies (+ lorry counts), sorted
-//   POST   /      — create a 3PL company
-//   PATCH  /:id   — patch a company (name, contact, active, notes)
-//   DELETE /:id   — delete a company (its lorries are DETACHED, not deleted)
-//
-// Mounted at '/threepl-companies' in scm/index.ts, gated by
-// scmAreaGuard('scm.transportation.drivers') — same area as the rest of TMS.
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
@@ -77,11 +56,9 @@ function rowOut(r: Row, counts: FleetCounts = NO_FLEET) {
   };
 }
 
-/* The carrier-link column, whichever casing the pg driver hands back. */
 const carrierIdOf = (r: Record<string, unknown>): string =>
   String((r.threeplCompanyId ?? r.threepl_company_id) ?? '');
 
-// ── GET / — list this tenant's 3PL companies, with a per-company lorry count.
 threeplCompanies.get('/', async (c) => {
   const sb = c.get('supabase');
   const { data, error } = await paginateAll<Row>((from, to) =>
@@ -91,9 +68,6 @@ threeplCompanies.get('/', async (c) => {
   if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
   const companies = data ?? [];
 
-  // Fleet counts per company — lorries AND crew (mig 0237 linked drivers and
-  // helpers the same way 0210 linked lorries). Three tolerant reads; a failing
-  // one leaves that count at 0 rather than sinking the list.
   const counts = new Map<string, FleetCounts>();
   const bump = (id: string, key: keyof FleetCounts) => {
     if (!id) return;
@@ -117,9 +91,6 @@ threeplCompanies.get('/', async (c) => {
   return c.json({ companies: companies.map((r) => rowOut(r, counts.get(r.id) ?? NO_FLEET)) });
 });
 
-// ── GET /:id/fleet — the carrier's own crew and lorries, for the company drawer.
-//    Read-only: the rows are created and edited through /drivers, /helpers and
-//    /lorries, which own the outsource rule (scm/lib/threepl-link.ts).
 threeplCompanies.get('/:id/fleet', async (c) => {
   const id = c.req.param('id');
   const co = requireActiveCompanyId(c);
@@ -146,15 +117,6 @@ threeplCompanies.get('/:id/fleet', async (c) => {
   });
 });
 
-/* Owner, 2026-08-02: "我们填入的资料...应该都是 formatted 的". These were bare
-   length caps, so `email` accepted "not an email" and both phones were stored
-   byte-for-byte as typed — while the DRIVER phone in the same drawer was being
-   reshaped to E.164. One form, two behaviours.
-
-   PHONES ARE NORMALISED HERE, NOT MERELY CHECKED. A company office phone is a
-   LANDLINE (03-xxxx xxxx), so the mobile-only isValidMalaysianPhone would have
-   refused every legitimate one; normalizePhone reshapes both landline and
-   mobile and returns null only for something that is not a number at all. */
 const optionalPhone = (label: string) =>
   z.string().trim().max(40).nullable().optional().superRefine((v, ctx) => {
     if (v == null || v === '') return;
@@ -167,7 +129,6 @@ const companyFields = {
   contactPhone: optionalPhone('Contact phone'),
   registrationNo: z.string().trim().max(60).nullable().optional(),
   officePhone:  optionalPhone('Office phone'),
-  /* Was max(160) and nothing else, so "ops at carrier dot com" saved happily. */
   email:        z.string().trim().max(160).email('That is not a valid email address.').nullable().optional()
                  .or(z.literal('').transform(() => null)),
   address:      z.string().trim().max(500).nullable().optional(),
@@ -177,10 +138,8 @@ const companyFields = {
 
 const createSchema = z.object(companyFields);
 
-/** Store the E.164 form, not what was typed — see the note above. */
 const asPhone = (v: string | null | undefined): string | null => (v ? normalizePhone(v) : null);
 
-// ── POST / — create a 3PL company. (company_id, name) is UNIQUE -> 409 on dup.
 threeplCompanies.post('/', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -207,10 +166,6 @@ threeplCompanies.post('/', async (c) => {
     updated_by:    user?.id ?? null,
   };
 
-  /* Codes are minted per COMPANY here — unlike drivers/helpers, this table is
-     company-scoped (UNIQUE (company_id, name), and 0242's index is on
-     (company_id, code)). Retry the mint only; a duplicate NAME or SSM is the
-     caller's problem and retrying would spin forever. */
   let data: unknown = null;
   let error: { code?: string; message?: string } | null = null;
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -220,7 +175,7 @@ threeplCompanies.post('/', async (c) => {
     data = res.data; error = res.error;
     if (!error) break;
     if (error.code !== '23505') break;
-    if (!/threepl_companies_code/i.test(error.message ?? '')) break; // name / SSM clash — real, do not retry
+    if (!/threepl_companies_code/i.test(error.message ?? '')) break;
   }
   if (error) {
     if (error.code === '23505') {
@@ -243,10 +198,6 @@ threeplCompanies.post('/', async (c) => {
   return c.json({ company: rowOut(data as Row) }, 201);
 });
 
-/* The SAME rules as create, with the name optional. Sharing the field map is
-   the point: a format enforced on create and not on edit is enforced nowhere,
-   which is exactly how the driver phone ended up normalised on one path and
-   stored raw on the other. `code` is deliberately absent — it is minted. */
 const patchSchema = z.object({ ...companyFields, name: companyFields.name.optional() });
 
 // ── PATCH /:id — STRICT company scope (a blind-id WHERE would let tenant A edit
@@ -295,9 +246,6 @@ threeplCompanies.patch('/:id', async (c) => {
   return c.json({ company: rowOut(data as Row) });
 });
 
-// ── DELETE /:id — STRICT company scope. Its lorries are DETACHED (the FK is ON
-//    DELETE SET NULL), never deleted — a carrier leaving should not erase lorry
-//    history.
 threeplCompanies.delete('/:id', async (c) => {
   const id = c.req.param('id');
   const co = requireActiveCompanyId(c);

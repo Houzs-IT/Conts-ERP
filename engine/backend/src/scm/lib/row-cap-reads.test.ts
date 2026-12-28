@@ -1,6 +1,3 @@
-/* Reads that used to stop at PostgREST's 1,000-row response cap (21 Nov 2026 sweep, after PR #1118). Each test feeds
-   more than 1,000 rows through the shared fake with its server ceiling switched on (maxRows = 1000), so a read that
-   is not paged gets 1,000 rows and no error, exactly as production does. */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb } from './fake-postgrest';
@@ -62,7 +59,6 @@ describe('Journal page', () => {
 
 describe('General ledger, one account picked', () => {
   test('the other side of every entry is found when the entries hold more than 1,000 lines', async () => {
-    /* 150 entries (one CHUNK) of 8 lines: one line on the picked bank account, seven on the expense side. */
     const gl: Array<Record<string, unknown>> = [];
     for (let e = 0; e < 150; e++) {
       for (let n = 0; n < 8; n++) {

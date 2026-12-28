@@ -15,9 +15,6 @@ import { reverseJournal } from './engine';
 import { ledgerEditSide } from './ledger-settings';
 import { postSoPayment, type PostPaymentResult, type SoPaymentRow } from './payments';
 
-/* The untyped Supabase client this module is handed, borrowed from the poster
-   rather than spelled out again — a new file's lint ceiling is zero, and
-   inventing a second name for the same client would be worse than borrowing. */
 type Db = Parameters<typeof postSoPayment>[0];
 
 /** The FOUR fields of a payment that reach the ledger, and nothing else:
@@ -34,7 +31,6 @@ export type LedgerField = 'amount' | 'date' | 'method' | 'acquirer';
 
 export type PaymentLedgerFacts = {
   amountSen: number;
-  /** The payment's own date. A full timestamp is accepted — only the day counts. */
   paidOn: string;
   method: string;
   merchantProvider: string | null;
@@ -42,23 +38,12 @@ export type PaymentLedgerFacts = {
 
 export type RepostResult =
   | { ok: true; status: 'unchanged'; moved: LedgerField[] }
-  /** `originalJeNo` is the entry that was voided and `contraJeNo` the contra
-      that voided it — both null when the payment had never booked, so there
-      was nothing to reverse. The original's number is the one a reader
-      recognises; the contra's alone was read as "the entry that was reversed"
-      (docs/bugs/0786). */
   | { ok: true; status: 'reposted'; moved: LedgerField[]; jeNo: string; originalJeNo: string | null; contraJeNo: string | null }
-  /** The gate declined to book it at all — an `imported` row AutoCount carries,
-      or a zero amount. Nothing was reversed either. */
   | { ok: true; status: 'not_booked'; moved: LedgerField[]; reason: string }
   | { ok: false; status: 'reverse_failed' | 'repost_failed'; moved: LedgerField[]; reason: string };
 
 const dayOf = (v: string | null | undefined): string => String(v ?? '').slice(0, 10);
 
-/** merchant and installment are the two methods that resolve an acquirer; for
-    every other method the provider never reaches `transitFor`, and the route
-    nulls it out on the way in. A blank provider and an absent one are the same
-    acquirer — neither names one. */
 const acquirerOf = (f: PaymentLedgerFacts): string | null => {
   if (f.method !== 'merchant' && f.method !== 'installment') return null;
   const name = String(f.merchantProvider ?? '').trim();
@@ -70,13 +55,10 @@ export function ledgerBearingChange(before: PaymentLedgerFacts, after: PaymentLe
   if (before.amountSen !== after.amountSen) moved.push('amount');
   if (dayOf(before.paidOn) !== dayOf(after.paidOn)) moved.push('date');
   if (before.method !== after.method) moved.push('method');
-  /* Only when the method itself did not move: a cash→card correction is one
-     change to report, not two, and the method already implies the account. */
   else if (acquirerOf(before) !== acquirerOf(after)) moved.push('acquirer');
   return moved;
 }
 
-/** The facts a payment ROW carries, whichever shape it arrives in. */
 export const ledgerFactsOf = (row: {
   amount_sen?: number | null; paid_at?: string | null; method?: string | null; merchant_provider?: string | null;
 }): PaymentLedgerFacts => ({
@@ -163,9 +145,6 @@ export async function repostSoPaymentEdit(
        carried up rather than swallowed, which is why it is not an `ok`. */
     return { ok: false, status: 'repost_failed', moved, reason: `${rebooked.status}${rebooked.reason ? `: ${rebooked.reason}` : ''}` };
   }
-  /* Answered POSITIVELY rather than by eliminating the others: the result
-     union also carries `would_post`, which this call cannot produce (it passes
-     no dryRun) — and a fallthrough would report a re-post that never happened. */
   if (rebooked.status === 'posted' || rebooked.status === 'already_posted') {
     return { ok: true, status: 'reposted', moved, jeNo: rebooked.jeNo, originalJeNo, contraJeNo };
   }

@@ -40,9 +40,6 @@ import { DateField } from "../../vendor/scm/components/DateField";
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
-/* What each charging unit means, in the operator's terms. The positional tiers
-   run DOWN this unit — so "Customer" is what makes the second delivery to the
-   same doorstep cheaper, and "Trip" is a flat price that ignores the load. */
 const AGGREGATION_HINT: Record<RateAggregation, string> = {
   UNIT: 'Tiers run down the goods — 1st, 2nd, 3rd item on the trip.',
   DROP: 'Tiers run down the delivery orders. Five DOs is five charges, whatever each contains.',
@@ -56,25 +53,6 @@ const rmToSen = (v: string): number | null => {
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null;
 };
 
-/* Labels, categories and their order now come from the SHARED taxonomy, which
-   `npm run audit:job-types` keeps in step with the backend, the rule_type CHECK
-   and scm.trip_stop_type. The local copy that used to live here had no
-   SUPPLIER_PICKUP and no notion of grouping. */
-
-/* The 3PL entry point, owner 2026-08-01: "用户在 Rate Card 页面进行点选时，数据需要从
-   3PL Company 那边读取，因此 Rate Card 的右上角需要新增一个可以 Create 3PL Company
-   的功能", and 2026-08-02 on where it belongs: "3PL 的入口在rates 的右上角 点开".
-   A rate card is priced PER CARRIER, so the carrier list here IS the 3PL master —
-   an empty list used to be answerable only by leaving the page. It opens as a
-   DRAWER over this page rather than as a second collapsible below it, because
-   the owner rejected folds on this screen ("carriers 根本都不需要dropdown").
-
-   The drawer renders the SAME ThreePLCompanies component its own route renders,
-   so there is no second copy of the create form to drift. */
-/* The carrier list on this page comes from /delivery-rate-cards/meta, a DIFFERENT
-   query from the one useCreateThreePLCompany invalidates — and it holds for five
-   minutes. Without this, registering a carrier in the drawer and then trying to
-   price it would show a list that does not contain it. */
 const COMPANY_LIST_KEY = ['delivery-rate-card-meta'];
 export const DeliveryRateCards = ({ embedded = false }: {
   embedded?: boolean;
@@ -125,8 +103,6 @@ export const DeliveryRateCards = ({ embedded = false }: {
             {t === 'cards' ? 'Rate Cards' : 'Reconciliation'}
           </button>
         ))}
-        {/* Embedded there is no PageHeader, so the tab strip carries the actions
-            — this row IS the top-right of the screen in that layout. */}
         {embedded && tab === 'cards' && (
           <div className="ml-auto flex items-center gap-2 pb-1.5">
             <Button variant="secondary" size="sm" onClick={onCreateCompany}>
@@ -171,12 +147,6 @@ export const DeliveryRateCards = ({ embedded = false }: {
   );
 };
 
-// ── 3PL companies drawer ──────────────────────────────────────────────────────
-/* The 3PL master, opened from the top right of this page. It is the standalone
-   ThreePLCompanies screen verbatim (`embedded` only drops its PageHeader, which
-   the drawer header replaces), so registering a carrier here and registering it
-   at /scm/threepl-companies are the same code path. Closing invalidates the
-   carrier list — see COMPANY_LIST_KEY above for why that is not automatic. */
 const ThreePLDrawer = ({ onClose }: { onClose: () => void }) => (
   <>
     <div className={styles.backdrop} onClick={onClose} />
@@ -192,12 +162,6 @@ const ThreePLDrawer = ({ onClose }: { onClose: () => void }) => (
   </>
 );
 
-// ── Carrier list ────────────────────────────────────────────────
-// Owner's flow (2026-08-01): register the 3PL companies first, then come here to
-// see what each one charges. So the list IS the carrier list — every registered
-// 3PL appears, whether or not it has a card yet, and a carrier with no card is a
-// one-click create rather than something you have to know to add. Own-fleet cost
-// structures keep their own group below.
 const CardList = ({ cards, companies, isLoading, selectedId, onSelect, onCreateFor, onCreateCompany }: {
   cards: RateCard[];
   companies: Array<{ id: string; name: string }>;
@@ -279,7 +243,6 @@ const CardList = ({ cards, companies, isLoading, selectedId, onSelect, onCreateF
   );
 };
 
-// ── Card editor (fields + rules + calculator) ────────────────────────────────
 const CardEditor = ({ cardId, onDeleted }: { cardId: string; onDeleted: () => void }) => {
   const detail = useRateCard(cardId);
   const meta = useRateCardMeta();
@@ -303,7 +266,6 @@ const CardEditor = ({ cardId, onDeleted }: { cardId: string; onDeleted: () => vo
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* Card-level dimensions */}
       <section style={{ border: '1px solid var(--border, rgba(0,0,0,0.1))', borderRadius: 8, padding: 16 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
           <h3 style={{ margin: 0, fontSize: 'var(--fs-15)' }}>{card.name}</h3>
@@ -312,9 +274,6 @@ const CardEditor = ({ cardId, onDeleted }: { cardId: string; onDeleted: () => vo
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
           <SelectField label="Charging basis" value={card.basis} onChange={(v) => patch({ basis: v })}
             options={[['SET', 'By set (frame+mattress)'], ['ITEM', 'By item']]} />
-          {/* WIRED since mig 0244 — this is what the tier ladder counts. It was
-              stored, shown and never read for its whole life; every card said
-              "per drop" while the calculator counted sets. */}
           <div>
             <SelectField label="Charge per" value={card.aggregation} onChange={(v) => patch({ aggregation: v })}
               options={[
@@ -327,13 +286,6 @@ const CardEditor = ({ cardId, onDeleted }: { cardId: string; onDeleted: () => vo
               {AGGREGATION_HINT[card.aggregation] ?? AGGREGATION_HINT.UNIT}
             </p>
           </div>
-          {/* WHO the card belongs to is a FACT here, not a control. Owner,
-              2026-08-02: "我都开着这一间公司了，你还给我 3PL company 那边给我去选，
-              那不是有问题吗?" — you reached this card by clicking that carrier in
-              the list beside it, so re-picking it could only ever make the
-              editor disagree with its own heading. The old "Own-fleet card"
-              checkbox was the same mistake twice: own-fleet IS "no carrier", and
-              it is now derived server-side (mig 0246). */}
           <label className={styles.field}>
             <span className={styles.fieldLabel}>Carrier</span>
             <span style={{ display: 'block', padding: '7px 0', fontSize: 'var(--fs-13)' }}>
@@ -362,7 +314,6 @@ const CardEditor = ({ cardId, onDeleted }: { cardId: string; onDeleted: () => vo
   );
 };
 
-// ── Rules editor ──────────────────────────────────────────────────────────────
 const RulesEditor = ({ cardId, rules, zones }: { cardId: string; rules: RateRule[]; zones: string[] }) => {
   const create = useCreateRateRule(cardId);
   const del = useDeleteRateRule(cardId);
@@ -401,17 +352,10 @@ const RulesEditor = ({ cardId, rules, zones }: { cardId: string; rules: RateRule
     return 'each occurrence';
   };
 
-  /* Grouped by CATEGORY, not sorted alphabetically. The old ordering put
-     DISMANTLE, DISPOSE, INSPECTION, OUTSTATION, OVERAGE, PICKUP,
-     POSITIONAL_TIER... in one flat run, so the three rules that price a
-     delivery sat apart from each other and outstation sat between a sofa
-     bracket and a service call. */
   const grouped = useMemo(() => {
     const order = new Map<RateRuleCategory, number>(RATE_RULE_CATEGORIES.map((cat, i) => [cat, i]));
     const byCat = new Map<RateRuleCategory, RateRule[]>();
     for (const r of rules) {
-      /* An unknown rule type falls into Delivery rather than vanishing — a rule
-         the operator can see and delete beats one that silently disappears. */
       const cat: RateRuleCategory = RULE_CATEGORY[r.ruleType as keyof typeof RULE_CATEGORY] ?? 'DELIVERY';
       (byCat.get(cat) ?? byCat.set(cat, []).get(cat)!).push(r);
     }
@@ -472,8 +416,6 @@ const RulesEditor = ({ cardId, rules, zones }: { cardId: string; rules: RateRule
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end', marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--border, rgba(0,0,0,0.1))' }}>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <span style={{ fontSize: 'var(--fs-11)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--fg-muted)' }}>Rule type</span>
-          {/* optgroup, so a twelve-item flat list stops making the operator
-              read every option to find the one for the job they are pricing. */}
           <select value={form.ruleType} onChange={(e) => set('ruleType', e.target.value as RateRuleType)}
             style={{ padding: '6px 8px', fontSize: 'var(--fs-13)', borderRadius: 6, border: '1px solid var(--border, rgba(0,0,0,0.15))', background: 'var(--bg, #fff)', color: 'var(--fg, #111)' }}>
             {rulesByCategory().map(({ category, types }) => (
@@ -494,10 +436,6 @@ const RulesEditor = ({ cardId, rules, zones }: { cardId: string; rules: RateRule
   );
 };
 
-/* Which calculator input feeds which rule, in the same four groups as the rules
-   table. `rule: null` means the input is not gated on one rule — the set/item
-   count feeds the tier ladder and the zone feeds both outstation kinds, so
-   dimming either on a single rule's absence would be wrong. */
 type CalcKey = 'count' | 'sofa' | 'zone' | 'dispose' | 'setup' | 'dismantle' | 'service' | 'pickup' | 'inspection' | 'transfer';
 const CALC_GROUPS: Array<{ category: RateRuleCategory; fields: Array<{ key: CalcKey; label: string; rule: RateRuleTypeT | null }> }> = [
   { category: 'DELIVERY', fields: [
@@ -520,7 +458,6 @@ const CALC_GROUPS: Array<{ category: RateRuleCategory; fields: Array<{ key: Calc
   ] },
 ];
 
-// ── Cost calculator (live) ────────────────────────────────────────────────────
 const CalculatorPanel = ({ cardId, basis, zones, rules }: { cardId: string; basis: string; zones: string[]; rules: RateRule[] }) => {
   const compute = useComputeCost(cardId);
   const [facts, setFacts] = useState<{ count: string; sofa: string; zone: string; dispose: string; setup: string; dismantle: string; service: string; pickup: string; inspection: string; transfer: string }>(
@@ -541,7 +478,6 @@ const CalculatorPanel = ({ cardId, basis, zones, rules }: { cardId: string; basi
     compute.mutate(body);
   };
 
-  /* Which rule types this card actually carries — drives the dimming. */
   const present = useMemo(() => new Set(rules.map((r) => r.ruleType as string)), [rules]);
 
   const breakdown = compute.data?.breakdown;
@@ -552,11 +488,6 @@ const CalculatorPanel = ({ cardId, basis, zones, rules }: { cardId: string; basi
       <p style={{ margin: '0 0 12px', fontSize: 'var(--fs-11)', color: 'var(--fg-muted)' }}>
         Price a drop against this card. Sofas are priced by their compartment bracket (comma-separated per sofa), separately from the {basis === 'ITEM' ? 'item' : 'set'} tiers.
       </p>
-      {/* Grouped by the SAME categories as the rules above, and an input whose
-          rule this card does not carry is DIMMED with the reason. Ten
-          equal-weight boxes gave no clue that typing in one of them would
-          change nothing — the card has no rule to price it, so the figure comes
-          back identical and the operator has no way to know why. */}
       {CALC_GROUPS.map(({ category, fields }) => {
         const anyPriced = fields.some((f) => f.rule === null || present.has(f.rule));
         return (
@@ -605,7 +536,6 @@ const CalculatorPanel = ({ cardId, basis, zones, rules }: { cardId: string; basi
   );
 };
 
-// ── Reconciliation view ────────────────────────────────────────────────────────
 const muted = { color: 'var(--fg-muted)' };
 const reconStatus = (r: ReconcileRow): string => (!r.matched ? 'unmatched' : r.flagged ? 'mismatch' : 'match');
 const RECON_COLUMNS: Column<ReconcileRow>[] = [
@@ -674,7 +604,6 @@ const ReconcileView = () => {
   );
 };
 
-// ── Create-card drawer ─────────────────────────────────────────────────────────
 const CreateCardDrawer = ({ initialCarrierCompanyId, onClose, onCreated }: {
   initialCarrierCompanyId: string | null;
   onClose: () => void;
@@ -687,8 +616,6 @@ const CreateCardDrawer = ({ initialCarrierCompanyId, onClose, onCreated }: {
   const set = <K extends keyof typeof form>(k: K, v: typeof form[K]) => setForm((s) => ({ ...s, [k]: v }));
 
   const submit = () => {
-    /* A carrier card is NAMED BY ITS COMPANY (server-side), so the name is only
-       asked for — and only required — when there is no company to name it. */
     if (!form.carrierCompanyId && !form.name.trim()) {
       notify({ title: 'Pick a 3PL company, or name the card.', tone: 'error' }); return;
     }
@@ -732,10 +659,6 @@ const CreateCardDrawer = ({ initialCarrierCompanyId, onClose, onCreated }: {
                 <option value="SET">By set</option><option value="ITEM">By item</option>
               </select>
             </label>
-            {/* All four, matching the editor. This offered only DROP/CUSTOMER
-                and defaulted to DROP, so every card created here started on a
-                setting the calculator does not price the way the label reads —
-                mig 0244 made UNIT the default for exactly that reason. */}
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Charge per</span>
               <select className={styles.fieldInput} value={form.aggregation} onChange={(e) => set('aggregation', e.target.value as RateAggregation)}>
@@ -759,7 +682,6 @@ const CreateCardDrawer = ({ initialCarrierCompanyId, onClose, onCreated }: {
   );
 };
 
-// ── Small field helpers ────────────────────────────────────────────────────────
 const SelectField = ({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: [string, string][] }) => (
   <label className={styles.field}>
     <span className={styles.fieldLabel}>{label}</span>

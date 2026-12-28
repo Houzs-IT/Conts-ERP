@@ -1,8 +1,3 @@
-/* Opening a renovation project at one of its sections (the Project List's step track links to
-   /projects/:id#reno-design and the like, owner 15 Oct 2026). The page renders after its data loads, so the
-   browser's own jump to the #id finds nothing; this waits for the section to appear, scrolls to it and
-   outlines it for a moment. Only #reno-* hashes are handled. */
-
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 

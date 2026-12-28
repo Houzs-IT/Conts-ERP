@@ -3,7 +3,6 @@ import { requireSession } from '../../_lib/auth';
 import { strOrNull, intOrNull, flag } from '../../_lib/scm-util';
 import { checkInt, invalid, type Fields } from '../../_lib/validate';
 
-/** PATCH /api/categories/:id — id is immutable; label/icon/tbc/hero/sort change. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -32,7 +31,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   return json({ id });
 };
 
-/** DELETE /api/categories/:id */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

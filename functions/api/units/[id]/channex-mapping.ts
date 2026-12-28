@@ -2,10 +2,6 @@ import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db'
 import { requireSession } from '../../../_lib/auth';
 import { purposeOf, NOT_ON_CHANNELS } from '../../../_lib/unitPurpose';
 
-/** PATCH /api/units/:id/channex-mapping
- *    { channexPropertyId, channexRoomTypeId, channexRatePlanId } — link the unit to a Channex listing.
- *    { clear: true } — unlink it.
- *  All three ids are required together; a unit is either fully mapped or not mapped at all. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

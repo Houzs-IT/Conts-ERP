@@ -1,31 +1,3 @@
-// ----------------------------------------------------------------------------
-// so-money-routes — the money panel on a Sales Order (cancelled or live since
-// 2026-09-16) and its two exits (owner 2026-09-15; docs/bugs/0927). Rules in
-// lib/so-money.ts; these are the doors. Registered from
-// routes/mfg-sales-orders.ts behind its per-order guard
-// (selfScopedSalesBlocked), which is private to that file.
-//
-//   GET  /:docNo/money             what it collected, what left by refund
-//                                  or conversion, what is left, what a live
-//                                  order must keep — and this customer's
-//                                  other orders with money, for the Convert
-//                                  tick list
-//   POST /:docNo/money/refund      { amountSen, note? } — a Customer Refund
-//                                  voucher DRAFT for Finance, on the
-//                                  salesperson's behalf
-//   GET  /:docNo/convert-sources   the orders THIS order may draw on
-//                                  (?also=SO-a,SO-b names orders outright)
-//   GET  /cancelled-with-money     Finance's list: cancelled orders still
-//                                  holding money (?phone= narrows it to one
-//                                  customer's, for a page with no order yet)
-//   GET  /with-money               the same for orders of ANY status — the
-//                                  Sales Orders list's bar, the New SO page
-//
-// The CONVERSION itself is not a door here: it is a payment row with method
-// `converted` on the new order, through POST /:docNo/payments and the
-// order's create — the same writers every payment uses.
-// ----------------------------------------------------------------------------
-
 import { requireActiveCompanyId } from '../lib/companyScope';
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { convertSources, orderMoney, ordersWithMoney, refundDraftBody } from '../lib/so-money';
@@ -41,8 +13,6 @@ export const soMoneyHandler = async (c: Ctx): Promise<Response> => {
   const sb = c.get('supabase');
   const m = await orderMoney(sb, co.companyId, c.req.param('docNo'));
   if (!m.ok) return c.json({ error: m.error, message: m.message }, m.status);
-  /* The customer's other orders with money — what the Convert button lists
-     beside this one. Only an order with money asks. */
   let others: Awaited<ReturnType<typeof convertSources>> = { ok: true, sources: [] };
   if (m.money.open) {
     others = await convertSources(sb, co.companyId, { customerId: m.money.customer.customerId, debtorCode: m.money.customer.debtorCode, phone: m.money.customer.phone, exclude: m.money.docNo });
@@ -72,8 +42,6 @@ export const soMoneyRefundHandler = async (c: Ctx): Promise<Response> => {
   }
   const who = c.get('houzsUser') as { name?: string | null } | undefined;
   const draft = await refundDraftBody(sb, co.companyId, m.money, amountSen, typeof body.note === 'string' && body.note.trim() ? body.note.trim() : null, who?.name ?? null);
-  /* The voucher door's own core: the refund guard (headroom against the
-     ledger, the one Dr AR line), the money-account rule, the audit. */
   return createPaymentVoucherCore(c, draft);
 };
 

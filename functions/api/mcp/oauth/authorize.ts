@@ -6,12 +6,6 @@ import { originOf } from '../../../_lib/mcpDiscovery';
 const plain = (msg: string, status = 400) =>
   new Response(`${msg}\n`, { status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
 
-/**
- * GET /api/mcp/oauth/authorize: the AI app sends the person's browser here. The request is checked (a registered
- * client, its own return address, response_type=code, PKCE S256), kept for 10 minutes, and the browser goes on to the
- * app's /ai-connect screen, which signs the person in if needed and asks Allow or Cancel (api/ai-connector/consent).
- * Nothing is granted here.
- */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (!(await mcpReady(env))) return plain('The AI Connector is not set up on this system yet.', 503);
   const q = new URL(request.url).searchParams;

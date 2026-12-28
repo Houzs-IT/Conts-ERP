@@ -1,12 +1,3 @@
-// Cleaning and Maintenance APIs, end to end, against a local server on real-sized data.
-//
-//   BIGDATA_PORT=55490 node scripts/api-checks/hostplatform-import.mjs <data folder> --serve      (one terminal)
-//   npx vite build && WRANGLER_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgres://postgres:local@127.0.0.1:55490/postgres \
-//     npx wrangler pages dev --port 8820                                                              (another)
-//   OPS_BASE=http://localhost:8820 OPS_DB=postgres://postgres:local@127.0.0.1:55490/postgres node scripts/api-checks/ops.mjs
-//
-// Local only: it signs its own sessions with SESSION_SECRET from .dev.vars, adds a test housekeeper (no password)
-// and a test cleaner (switched off again at the end), and puts back what it changed (bookings, settings, its own rows).
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import postgres from 'postgres';
@@ -16,8 +7,6 @@ const DB = process.env.OPS_DB ?? 'postgres://postgres:local@127.0.0.1:55490/post
 if (!/@(127\.0\.0\.1|localhost)[:/]/.test(DB) || !/localhost|127\.0\.0\.1/.test(BASE)) { console.error('Local databases and servers only.'); process.exit(1); }
 const SECRET = process.env.SESSION_SECRET ?? readFileSync(new URL('../../.dev.vars', import.meta.url), 'utf8').match(/^SESSION_SECRET=(.+)$/m)?.[1]?.trim();
 if (!SECRET) { console.error('No SESSION_SECRET (env or .dev.vars).'); process.exit(1); }
-// The local PGlite server takes one connection at a time and the app needs it for every request: each query here
-// opens its own connection and closes it straight after, so the server is never left waiting.
 async function sql(strings, ...values) {
   const db = postgres(DB, { max: 1, onnotice: () => {} });
   try { return await db(strings, ...values); } finally { await db.end({ timeout: 1 }); }
@@ -42,7 +31,6 @@ const file = (name, type, bytes = 64) => { const fd = new FormData(); fd.append(
 const myt = (o = 0) => new Date(Date.now() + 8 * 3600e3 + o * 864e5).toISOString().slice(0, 10);
 const today = myt(0);
 
-// ---- setup: a housekeeper login linked to a roster cleaner (local test rows) ----
 const now = new Date().toISOString();
 await sql`insert into users (id, email, full_name, password_hash, role, must_change_password, failed_attempts, locale, is_active, created_at, updated_at)
           values (${HK.userId}, ${HK.email}, ${HK.fullName}, 'no-password', 'housekeeper', 0, 0, 'en-MY', 1, ${now}, ${now}) on conflict (id) do update set is_active = 1`;
@@ -52,7 +40,6 @@ const made = { tasks: [], issues: [] };
 const restore = [];
 
 try {
-  // ---- board ----
   let r = await call('GET', `/api/housekeeping/board?date=${today}`);
   check('board answers rows, departures, repairs', r.status === 200 && Array.isArray(r.json.rows) && Array.isArray(r.json.departures) && Array.isArray(r.json.repairs), r.text.slice(0, 300));
   check('board rows carry status, previous, next, checklist', r.json.rows.every(x => x.status && 'previous' in x && 'next' in x && x.checklist), '');
@@ -65,7 +52,6 @@ try {
   const before = (await sql`select state from reservations where id = ${dep.reservationId}`)[0].state;
   restore.push(() => sql`update reservations set state = ${before} where id = ${dep.reservationId}`);
 
-  // ---- late check-out / early check-in come from the booking ----
   const nextRes = (await sql`select id, check_in_time from reservations where unit_id = ${dep.unitId} and check_in = ${today} and id <> ${dep.reservationId} and state not in ('cancelled','no_show','inquiry') and channel <> 'maintenance_block' limit 1`)[0];
   const outBefore = (await sql`select check_out_time from reservations where id = ${dep.reservationId}`)[0].check_out_time;
   await sql`update reservations set check_out_time = '13:00' where id = ${dep.reservationId}`;
@@ -75,7 +61,6 @@ try {
     restore.push(() => sql`update reservations set check_in_time = ${nextRes.check_in_time} where id = ${nextRes.id}`);
   }
 
-  // ---- guest left on a departure with no clean: creates the clean, shows it ready ----
   r = await call('POST', '/api/housekeeping/guest-left', { reservationId: dep.reservationId });
   check('guest left creates the clean', r.status === 200 && r.json.cleanCreated === true && !!r.json.taskId, r.text);
   const taskId = r.json.taskId; made.tasks.push(taskId);
@@ -88,7 +73,6 @@ try {
   check('the departure left the "no clean" list', !r.json.departures.some(d => d.reservationId === dep.reservationId), '');
   r = await call('POST', '/api/housekeeping/guest-left', { taskId, undo: true }, HK); check('field role cannot undo guest left (403)', r.status === 403, r.text);
 
-  // ---- assign the whole building ----
   r = await call('POST', '/api/housekeeping/assign-building', { buildingId: dep.buildingId, date: today, cleanerId: 'ops-check-cleaner' });
   check('assign whole building', r.status === 200 && r.json.assigned >= 1, r.text);
   r = await call('POST', '/api/housekeeping/assign-building', { buildingId: dep.buildingId, date: today, cleanerId: 'nobody' }); check('assign building to unknown cleaner 404', r.status === 404, r.text);
@@ -96,7 +80,6 @@ try {
   row = (await call('GET', `/api/housekeeping/board?date=${today}`)).json.rows.find(x => x.id === taskId);
   check('board shows the cleaner', row?.cleanerId === 'ops-check-cleaner' && row.assigneeName === 'Ops Check Cleaner', JSON.stringify(row));
 
-  // ---- the cleaner's phone ----
   r = await call('GET', `/api/field/tasks?date=${today}`, undefined, HK);
   const job = r.json?.rows?.find(x => x.id === taskId);
   check('field list has the job with guests and checklist', r.status === 200 && job && job.guestOut === true && job.checklist.total >= 5 && 'next' in job, r.text.slice(0, 300));
@@ -107,7 +90,6 @@ try {
   check('detail for the office has the cost', r.status === 200 && r.json.cost && r.json.cost.amount > 0 && r.json.cost.charged === false, r.text.slice(0, 300));
   console.log('   clean cost:', r.json.cost);
 
-  // ---- checklist ----
   r = await call('POST', `/api/housekeeping/tasks/${taskId}/checklist`, { key: 'std-1', done: true }, HK);
   check('tick a checklist item', r.status === 200 && r.json.data.find(i => i.key === 'std-1')?.done === true, r.text);
   r = await call('POST', `/api/housekeeping/tasks/${taskId}/checklist`, { label: 'Replace kettle' }, HK);
@@ -116,7 +98,6 @@ try {
   row = (await call('GET', `/api/housekeeping/board?date=${today}`)).json.rows.find(x => x.id === taskId);
   check('board counts the tick', row?.checklist.done === 1 && row.checklist.total >= 6, JSON.stringify(row?.checklist));
 
-  // ---- proof: photos AND videos, refused without ----
   r = await call('POST', `/api/tasks/${taskId}/complete`, {}, HK); check('complete without proof refused (PHOTO_REQUIRED)', r.status === 422 && r.json?.error?.code === 'PHOTO_REQUIRED', r.text);
   r = await call('POST', `/api/tasks/${taskId}/photos`, file('room.jpg', 'image/jpeg'), HK); check('upload a photo', r.status === 201 && r.json.kind === 'photo', r.text);
   r = await call('POST', `/api/tasks/${taskId}/photos`, file('walkthrough.mp4', 'video/mp4', 2048), HK); check('upload a video', r.status === 201 && r.json.kind === 'video', r.text);
@@ -126,13 +107,11 @@ try {
   const dl = await fetch(BASE + vid.url, { headers: { cookie: cookieFor(ADMIN) } });
   check('the video downloads with its type', dl.status === 200 && dl.headers.get('content-type') === 'video/mp4', `${dl.status} ${dl.headers.get('content-type')}`);
 
-  // ---- report damage from the clean ----
   r = await call('POST', '/api/maintenance/issues', { unitId: dep.unitId, title: 'Ops check: shower leaking', category: 'plumbing', urgency: 'urgent', reportSource: 'cleaner', sourceTaskId: taskId }, HK);
   check('cleaner reports damage: a maintenance job on the unit', r.status === 201 && !!r.json.id, r.text);
   const damageId = r.json?.id; made.issues.push(damageId);
   r = await call('GET', `/api/housekeeping/tasks/${taskId}`); check('the clean lists the damage', r.json.damage.some(d => d.id === damageId), '');
 
-  // ---- start, complete, charge ----
   r = await call('POST', `/api/housekeeping/tasks/${taskId}/start`, {}, HK); check('start', r.status === 200, r.text);
   r = await call('POST', `/api/tasks/${taskId}/complete`, {}, HK);
   check('complete with proof, charged to the unit', r.status === 200 && r.json.cost && (r.json.cost.created || r.json.cost.reason), r.text);
@@ -143,7 +122,6 @@ try {
   row = (await call('GET', `/api/housekeeping/board?date=${today}`)).json.rows.find(x => x.id === taskId);
   check('board shows done with 2 files', row?.status === 'done' && row.photoCount + row.videoCount === 2, JSON.stringify(row));
 
-  // ---- maintenance: approval (only when the office sends it, owner 11 Oct), windows, payer, expense ----
   r = await call('GET', '/api/maintenance/issues'); check('jobs list has the new fields', r.status === 200 && r.json.data.every(x => x.category && x.urgency && Array.isArray(x.windows)), r.text.slice(0, 300));
   r = await call('PATCH', `/api/maintenance/issues/${damageId}`, { quotedAmount: 45000 }); check('a large quote alone does not wait for the owner', r.status === 200 && r.json.state !== 'waiting', r.text);
   r = await call('POST', `/api/maintenance/issues/${damageId}/request-approval`, {}); check('sent to the owner for approval', r.status === 200, r.text);
@@ -152,7 +130,6 @@ try {
   r = await call('POST', `/api/maintenance/issues/${damageId}/approve`, { approved: true, quotedAmount: 45000 }); check('management records the owner approval', r.status === 200, r.text);
   r = await call('PATCH', `/api/maintenance/issues/${damageId}`, { assigneeName: 'Ops Check Plumbing', assigneeKind: 'contractor' }); check('assign a contractor', r.status === 200, r.text);
 
-  // A window inside a stay that is coming (a guest arriving tomorrow) is saved with a warning; one in an empty gap is clean.
   const stay = (await sql`select check_in, check_out from reservations where unit_id = ${dep.unitId} and check_in >= ${myt(1)} and state in ('confirmed','pending') and channel <> 'maintenance_block' order by check_in limit 1`)[0];
   if (stay) {
     r = await call('POST', `/api/maintenance/issues/${damageId}/windows`, { startsAt: `${stay.check_in}T20:00`, endsAt: `${stay.check_in}T21:00`, note: 'guest agreed' });
@@ -186,7 +163,6 @@ try {
   check('a quote at creation goes straight to work', r.status === 201 && r.json.state !== 'waiting' && r.json.ownerApprovalRequired === false, r.text);
   r = await call('POST', '/api/maintenance/issues', { unitId: dep.unitId, title: 'x', category: 'roof' }); check('unknown category 422', r.status === 422, r.text);
 
-  // ---- the old threshold setting is still accepted but no longer sends anything to the owner ----
   r = await call('PUT', '/api/settings', { operations: { maintenanceApprovalThreshold: 100 } }); check('old threshold setting still saves', r.status === 200, r.text);
   restore.push(() => sql`delete from settings where key = 'operations.maintenanceApprovalThreshold'`);
   r = await call('POST', '/api/maintenance/issues', { unitId: dep.unitId, title: 'Ops check: over the old threshold', quotedAmount: 90000, category: 'other' });
@@ -195,7 +171,6 @@ try {
 } catch (e) {
   check('run finished', false, e.stack ?? e);
 } finally {
-  // ---- put everything back ----
   const ids = made.tasks.filter(Boolean), iss = made.issues.filter(Boolean);
   if (ids.length || iss.length) {
     await sql`delete from expenses where task_id = any(${ids}::text[]) or maintenance_id = any(${iss}::text[])`;
@@ -205,7 +180,6 @@ try {
   }
   for (const f of restore.reverse()) await f();
   await sql`update tasks set cleaner_id = null, assignee_id = null where cleaner_id = 'ops-check-cleaner'`;
-  // The audit trail keeps naming the test account, so it is switched off rather than deleted.
   await sql`update cleaners set is_active = 0 where id = 'ops-check-cleaner'`;
   await sql`update users set is_active = 0 where id = ${HK.userId}`;
 }

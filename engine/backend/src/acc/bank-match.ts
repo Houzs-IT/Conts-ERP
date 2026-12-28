@@ -1,87 +1,15 @@
-// ----------------------------------------------------------------------------
-// acc/bank-match — deciding what a line on the BANK statement is.
-//
-// Layer 4, phase 4. The bank prints one flat list; this turns it into answers:
-// which lines are an acquirer paying out a statement we have already
-// reconciled, which acquirer, which trading day, and which of our batches it
-// settles. Everything else is handed on untouched — a bank statement is full of
-// money that has nothing to do with cards.
-//
-// Two things here are load-bearing and neither is obvious.
-//
-// ── 1. A payout can arrive as TWO lines, and only one shape of pair is safe
-//       to join. ──
-// Owner, 2026-08-19: 据我所知 mbb merchant 偶尔会在 bank statement 显示进全额然后
-// 扣. In the real Maybank export that is:
-//     2026-08-09  +875.00  DR/CARD SALES M/N 2259020 …   ref D90200808
-//     2026-08-09    -3.94  DR/CARD SALES M/N 2259020 …   ref D90200808
-// One payout of RM 871.06, written as a credit and its charge.
-//
-// The tempting rule — "join lines sharing a reference" — is WRONG, and the same
-// file proves it: three separate AEON payouts of RM 3,262.46, RM 6,619.48 and
-// RM 10,114.61 all carry `MA458030163361` on 2026-08-03, and half the retail
-// credits use the literal reference "Fund Transfer". Joining those would invent
-// a RM 19,996.55 payout that never happened.
-//
-// So the rule is narrow on purpose: a group is ONE credit and the DEBITS that
-// share its reference and its date. Two credits are never joined, whatever they
-// share. That is exactly the gross-and-fee shape and nothing else.
-//
-// And the credit must be a payout (owner 2026-11-09): Hong Leong prints the other
-// party's name as the reference, so 2990's own transfers — 40,000 in from its
-// Maybank and 33,000 out to its Alliance, both "2990 HOME SDN. BHD. Transfer" on
-// 05/11 — were one credit and one debit sharing a reference, and read as a
-// 7,000 payout less a 33,000 charge. With rules, only a credit a rule recognises
-// takes a charge back, and never more than a tenth of it (MAX_CHARGE_SHARE).
-//
-// Maybank's statement PDF prints NO reference (owner 2026-10-15, 2990's
-// September: 这一笔RM4048.00是要扣RM18.22的 … 转full amount给我们再扣):
-//     2026-09-07  +4,048.00  DR/CARD SALES M/N 2649949 D 9
-//     2026-09-07     -18.22  DR/CARD SALES M/N 2649949 D 9
-// — one report's gross and its fee. Lines without a reference join on what the
-// ACQUIRER RULE proves about them instead: the same acquirer, the same merchant
-// number, the same words, the same day. A line no rule recognises, or whose rule
-// names no merchant, never joins, so "Fund Transfer" in and "Fund Transfer" out
-// stay two movements.
-//
-// ── 2. Which acquirer a line belongs to is CONFIG, not code. ──
-// The brief is explicit that every acquirer's "how do I recognise this money on
-// the bank statement" rule must exist the moment the acquirer does — 系统3 had
-// four acquirers and two rules, so two acquirers' money read as 永远收不到
-// forever. The rules live in a table; this file only applies them. The real
-// shapes they encode are recorded in docs/acquirer-statement-formats.md:
-//
-//   MBB   CR/CARD SALES MN <merchant> DATED <DDMMYYYY>   (net credited)
-//         DR/CARD SALES M/N <merchant> DATED <DDMMYYYY>  (gross, fee separate)
-//   PBB   03999061714  PBB-PBCS AC 3
-//   AEON  Book Transfer Third AEON CREDIT SERVICE
-//   HLB   blank sender, CA Credit Advice, ref …MERCHANT <YYYYMMDD>
-// ----------------------------------------------------------------------------
-
 import type { BankLine } from './bank-parse';
 import { toIsoDate } from './settlement-parse';
 
-/* ── What the bank actually moved ─────────────────────────────────────────── */
-
 export type BankMovement = {
-  /** The line(s) it is made of: one, or a credit and the charge(s) taken back
-      against it. Kept, because a reconciliation has to be able to point at the
-      rows on the statement the operator is holding. */
   lines: BankLine[];
   bookedOn: string;
   description: string;
   reference: string | null;
-  /** The NET of its lines — what the account moved by. Positive is money in. */
   amountSen: number;
-  /** What was taken back out of a credit, when the bank split it. 0 otherwise,
-      so "was this split?" is a number nobody has to infer from the line count. */
   chargeSen: number;
 };
 
-/** What two lines must share to be read as one movement — null when nothing a
-    line carries can be shared safely (see the header). A reference and the day
-    when there is a reference; otherwise the acquirer, merchant, words and day
-    the recognition rules prove. */
 function joinKey(l: BankLine, rules: BankRecognitionRule[]): string | null {
   if (l.reference) return `ref|${l.reference}|${l.bookedOn}`;
   if (rules.length === 0) return null;
@@ -91,13 +19,6 @@ function joinKey(l: BankLine, rules: BankRecognitionRule[]): string | null {
   return `mn|${seen.acquirerCode}|${seen.merchantNo}|${words}|${l.bookedOn}`;
 }
 
-/**
- * The most a bank takes back from a card payout as its fee, as a share of the credit.
- * Merchant discount runs about 0.5–3 % and an instalment plan's a few per cent more; a
- * debit bigger than this beside a credit is some other movement. Owner 2026-11-09:
- * 2990's Hong Leong November statement read "2990 HOME SDN. BHD. Transfer" 40,000 in and
- * 33,000 out on one day as a payout of 7,000 less a 33,000 charge.
- */
 export const MAX_CHARGE_SHARE = 0.1;
 
 /**
@@ -158,35 +79,23 @@ export function groupBankMovements(lines: BankLine[], rules: BankRecognitionRule
   }
 
   for (const l of lines) if (!joined.has(l)) out.push(single(l));
-  /* Statement order, so the screen reads down the page the operator is holding. */
   return out.sort((a, b) => (a.lines[0]!.lineNo - b.lines[0]!.lineNo));
 }
 
-/* ── Which acquirer, from config ──────────────────────────────────────────── */
-
 export type BankRecognitionRule = {
   acquirerCode: string;
-  /** Regex source. From the config table — never a literal in this file. */
   pattern: string;
-  /** Where to look. Default searches the description and the reference. */
   field?: 'description' | 'reference' | 'both' | null;
-  /** Regex whose FIRST capture group is the trading day being settled, e.g.
-      `DATED\s*(\d{8})` for Maybank or `MERCHANT\s+(\d{8})` for Hong Leong.
-      The trading day, not the payout day: they differ by design. */
   tradingDatePattern?: string | null;
-  /** Regex whose first capture group is the merchant/terminal number. */
   merchantPattern?: string | null;
 };
 
 export type Recognised = {
   acquirerCode: string;
-  /** YYYY-MM-DD, or null when the rule does not carry one. */
   tradingDate: string | null;
   merchantNo: string | null;
 };
 
-/** A rule with a broken regex must name ITSELF, not throw somewhere downstream
-    with a stack trace the operator cannot act on (§2.14). */
 const compile = (src: string, who: string): RegExp => {
   try {
     return new RegExp(src, 'i');
@@ -209,9 +118,6 @@ export function recogniseAcquirer(
     let tradingDate: string | null = null;
     if (rule.tradingDatePattern) {
       const m = compile(rule.tradingDatePattern, rule.acquirerCode).exec(hay);
-      /* toIsoDate already tells 17062026 from 20260617 by asking whether the
-         leading four digits can be a year — the same reader the acquirer side
-         uses, so the two sides can never disagree about a date. */
       if (m?.[1]) tradingDate = toIsoDate(m[1]);
     }
     let merchantNo: string | null = null;
@@ -224,46 +130,30 @@ export function recogniseAcquirer(
   return null;
 }
 
-/* ── Which of our statements it settles ───────────────────────────────────── */
-
-/** A reconciled merchant statement, waiting for its money. */
 export type PayableBatch = {
   id: number;
   acquirerCode: string;
   fileName?: string;
   periodFrom: string;
   periodTo: string;
-  /** What the statement should pay in total. */
   payableSen: number;
-  /** What is still to come — a statement can be paid in several credits. */
   outstandingSen: number;
 };
 
-/** An uploaded payment advice, as matching needs it: the acquirer's own written
-    list of which settlement days one credit pays (acc/payout-advice). */
 export type PayoutAdviceForMatch = {
   id: number;
   acquirerCode: string;
   fileName: string | null;
-  /** The advice's own date — usually the day the credit appears. */
   adviceDate: string | null;
-  /** What the bank statement will show as ONE credit. */
   netSen: number;
   days: Array<{ settledOn: string; netSen: number }>;
 };
 
 export type BankMatchKind =
-  /** One statement, exactly this amount. A button. */
   | 'PAYOUT'
-  /** SEVERAL statements that add up to it exactly, and only one way to do it.
-      Public Bank's real shape: one advice of 10 Aug paying for trading on the
-      7th, 8th and 9th. Still a button, because there is nothing to choose. */
   | 'PAYOUT_SPLIT'
-  /** Recognised as a payout, but which statement is a judgement. */
   | 'PAYOUT_UNSURE'
-  /** Recognised as a payout, and no reconciled statement expects it. */
   | 'PAYOUT_NO_BATCH'
-  /** Not an acquirer's money at all — a supplier, a salary, a deposit. */
   | 'OTHER';
 
 export type BankDecision = {
@@ -272,14 +162,9 @@ export type BankDecision = {
   acquirerCode: string | null;
   tradingDate: string | null;
   merchantNo: string | null;
-  /** Set only for PAYOUT: the one statement this settles. */
   batchId: number | null;
-  /** Set only for PAYOUT_SPLIT: the statements that add up to it, and what
-      each one takes. Ordered oldest first, the way an advice pays. */
   split: Array<{ batchId: number; amountSen: number }>;
-  /** What a person would have to choose between. */
   candidates: PayableBatch[];
-  /** One sentence saying why, in the operator's terms. Never a stack trace. */
   clue: string | null;
   /** The acquirer's own payment advice said what this credit pays — the payer's
       answer, not an inference (owner 2026-11-17: a split it spells out matches
@@ -315,20 +200,15 @@ const covers = (b: PayableBatch, day: string) => day >= b.periodFrom && day <= b
 export function exactCombination(batches: PayableBatch[], targetSen: number): PayableBatch[] {
   const MAX_POOL = 12;
   const MAX_PICK = 4;
-  /* Oldest first: an advice pays the oldest trading days it covers, and the
-     order decides which single answer is reported when several are equal. */
   const pool = [...batches].sort((a, b) => a.periodFrom.localeCompare(b.periodFrom)).slice(0, MAX_POOL);
 
   const found: PayableBatch[][] = [];
   const walk = (from: number, picked: PayableBatch[], sum: number) => {
-    if (found.length > 1) return;                 // already ambiguous, stop
+    if (found.length > 1) return;
     if (sum === targetSen && picked.length > 1) { found.push([...picked]); return; }
     if (picked.length >= MAX_PICK || from >= pool.length) return;
     for (let i = from; i < pool.length; i += 1) {
       const b = pool[i]!;
-      /* Outstanding amounts can be negative (an acquirer clawing a payout
-         back), so overshoot is not a safe reason to prune. Depth and pool size
-         are what bound this, not the arithmetic. */
       picked.push(b);
       walk(i + 1, picked, sum + b.outstandingSen);
       picked.pop();
@@ -368,7 +248,6 @@ function adviceAllocation(
   /* Day rows that do not reach the advice's own total are a partial record —
      an allocation built from them would book less than the credit. */
   if (parts.reduce((s, p) => s + p.amountSen, 0) !== advice.netSen) return null;
-  /* Oldest first, the way an advice pays. */
   return parts.sort((a, b) => a.batch.periodFrom.localeCompare(b.batch.periodFrom));
 }
 
@@ -385,8 +264,6 @@ export function matchBankMovements(input: {
   movements: BankMovement[];
   rules: BankRecognitionRule[];
   batches: PayableBatch[];
-  /** Uploaded payment advices — the payer's own answers. Optional because only
-      Public Bank sends one; every other acquirer is matched by inference. */
   payouts?: PayoutAdviceForMatch[];
 }): BankDecision[] {
   const { movements, rules, batches, payouts } = input;
@@ -454,8 +331,6 @@ export function matchBankMovements(input: {
       };
     }
 
-    /* The trading day the bank names is the strongest evidence there is — it
-       comes off the statement itself, not from a resemblance between amounts. */
     const onDay = seen.tradingDate ? mine.filter((b) => covers(b, seen.tradingDate!)) : [];
     const pool = onDay.length > 0 ? onDay : mine;
     const exact = pool.filter((b) => b.outstandingSen === movement.amountSen);
@@ -476,11 +351,6 @@ export function matchBankMovements(input: {
       };
     }
 
-    /* No single statement is owed this, so ask whether SEVERAL of them are —
-       one advice for three trading days is Public Bank's ordinary behaviour,
-       not an exception. Tried against every outstanding statement of the
-       acquirer rather than only those covering the named day, because an
-       advice's own date names one day and pays for several. */
     const together = exactCombination(mine, movement.amountSen);
     if (together.length > 0) {
       return {
@@ -498,9 +368,6 @@ export function matchBankMovements(input: {
       const b = onDay[0]!;
       return {
         ...named, kind: 'PAYOUT_UNSURE', candidates: [b],
-        /* Both numbers, always. A difference the operator can see is a
-           difference he can explain — a chargeback, a second credit still to
-           come — and one he cannot see is one he approves blind. */
         clue: `The bank names ${seen.tradingDate}, which is ${b.fileName ?? `report ${b.id}`}`
           + `, but that report is owed ${rm(b.outstandingSen)} and this credit is ${rm(movement.amountSen)}. Check before recording it.`,
       };
@@ -531,18 +398,14 @@ export function matchBankMovements(input: {
 
 export type QrReportForMatch = {
   batchId: number; fileName: string | null; acquirerCode: string; periodFrom: string; periodTo: string;
-  /** The report's QR lines, and whether a person has linked each to its sale. */
   lines: Array<{ lineNo: number; txnDate: string; grossSen: number; linked: boolean }>;
-  /** The sales they are linked to: each one's live entry, and the accounts that entry debits. */
   sales: Array<{ docNo: string | null; amountSen: number; jeNo: string | null; accounts: string[] }>;
 };
 
 export type QrSales = {
   batchId: number; fileName: string | null; tradingDate: string | null;
   sales: Array<{ docNo: string | null; amountSen: number; jeNo: string | null }>;
-  /** QR lines nobody has linked to a sale yet. */
   waiting: Array<{ lineNo: number; txnDate: string; grossSen: number }>;
-  /** The entries to match the movement to — only when ready. */
   jeNos: string[];
   ready: boolean;
   clue: string;
@@ -552,9 +415,7 @@ export function qrSalesFor(
   movement: { amountSen: number; description: string; reference: string | null },
   rules: BankRecognitionRule[],
   reports: QrReportForMatch[],
-  /** Every entry a POSTED bank line already holds. */
   claimed: ReadonlySet<string>,
-  /** The bank account this movement is on. */
   accountCode: string,
 ): QrSales | null {
   if (movement.amountSen <= 0) return null;
@@ -598,40 +459,6 @@ export function qrSalesFor(
   };
 }
 
-/* ── WHICH LEDGER ENTRY IS THIS MOVEMENT? ─────────────────────────────────────
-   Owner, 2026-09-09, looking at a RM 3,000 transfer on the statement and the
-   RM 3,000 receipt sitting in the books beside it, with no button that says
-   they are the same money.
-
-   Everything above this line is about ACQUIRER money — a payout the system can
-   recognise and book. Most of a bank statement is not that: a customer's
-   transfer, a bank charge, a deposit. Those are already in the books, posted by
-   whatever document created them, and reconciling one means SAYING WHICH ENTRY
-   IT IS. That has always been possible (POST /bank/lines/:id/match) and has
-   never had a way to choose.
-
-   This is the choosing, and it is deliberately narrow. The operator is agreeing
-   that two records are one fact, so the list he is offered must be short enough
-   to read and must never quietly include a near-miss:
-
-     • the AMOUNT must agree to the sen, signed the same way. Money into the
-       bank is a debit on the bank account, so the ledger movement's
-       debit − credit must EQUAL the statement's amount. A tolerance here would
-       be an invitation to reconcile RM 3,000.00 against RM 3,000.50 and never
-       find the fifty sen again;
-     • the DATE may differ, because a cheque banked on Friday clears on Monday,
-       but only within a window, and the closer one is offered first;
-     • an entry ALREADY claimed by another movement is not offered at all — one
-       entry cannot account for two, which the database enforces anyway; being
-       refused after choosing is a worse way to learn it.
-
-   Ranked, never auto-applied. The matcher above books money because a payout
-   has a batch to prove it; this one only proposes, because "these are the same
-   thing" is a judgement about the business and the person holding the statement
-   is the one who can make it. */
-
-/** One posted entry on the bank account, as far as offering it as a match
-    cares. The same shape acc/bank-reconcile reads. */
 export type EntryCandidateSource = {
   jeNo: string;
   entryDate: string;
@@ -639,26 +466,18 @@ export type EntryCandidateSource = {
   sourceDocNo: string | null;
   debitSen: number;
   creditSen: number;
-  /** Who was paid / who paid, and the entry's own note — what the bank's text
-      is read against (docs/bugs/0814). */
   partyName?: string | null;
   notes?: string | null;
 };
 
 export type EntryCandidate = EntryCandidateSource & {
-  /** Signed the way the statement signs it: positive is money in. */
   amountSen: number;
-  /** Days between the entry and the movement. 0 is the same day. */
   daysApart: number;
   /** Outside the week: a voucher written long before the bank paid it. Only
       ever offered for a person to choose, never matched without asking. */
   late?: boolean;
 };
 
-/** How far apart a bank movement and its entry may be and still be offered.
-    A week covers a cheque banked on Friday and cleared on Monday, a payment
-    keyed the day after it left, and a weekend either side. Beyond that the
-    coincidence of an equal amount stops being evidence. */
 export const ENTRY_MATCH_WINDOW_DAYS = 7;
 
 /** How long a payment voucher may wait for the bank and still be offered
@@ -703,34 +522,15 @@ export function entryCandidatesFor(
     if (!/^\d{4}-\d{2}-\d{2}$/.test(e.entryDate)) continue;
     const daysApart = daysBetween(e.entryDate, movement.bookedOn);
     if (daysApart <= ENTRY_MATCH_WINDOW_DAYS) { out.push({ ...e, amountSen, daysApart }); continue; }
-    /* Past the week: only a payment's voucher, written before the bank paid it. */
     if (e.entryDate < movement.bookedOn && daysApart <= paidLater) out.push({ ...e, amountSen, daysApart, late: true });
   }
 
-  /* Closest day first, then oldest, then by entry number — which is posting
-     order, so two entries on one day are offered in the order they were made.
-     The last term is what makes this deterministic: without it the tie falls to
-     insertion order, which is whatever the database happened to return, and the
-     same screen could offer the same two entries in either order. */
   return out.sort((a, b) =>
     a.daysApart - b.daysApart
     || a.entryDate.localeCompare(b.entryDate)
     || a.jeNo.localeCompare(b.jeNo));
 }
 
-/**
- * The payment vouchers a month's outstanding list does not show but a bank line
- * of the month may still be: money out, dated in the `days` before the month,
- * claimed by no bank line, and not already in the list (`shown`). Newest first.
- *
- * The list hides everything older than the account's first statement — before
- * it nothing was reconciled here — and a single movement is offered such a
- * voucher only when the amounts are equal. A voucher paid as two movements
- * (owner 2026-12-18: HPV-2610-360, RM 144.20 for October and November's wifi,
- * paid as two RM 72.10 lines) or two vouchers paid as one movement had no way
- * to be ticked. This is that way; the match itself is the group match, which
- * still checks the totals and every claim on the server.
- */
 export function olderPaymentsWaiting<T extends EntryCandidateSource>(
   ledger: T[],
   opts: { periodFrom: string; shown: ReadonlySet<string>; claimed: ReadonlySet<string>; days: number },
@@ -747,33 +547,16 @@ export function olderPaymentsWaiting<T extends EntryCandidateSource>(
   return out.sort((a, b) => b.entryDate.localeCompare(a.entryDate) || a.jeNo.localeCompare(b.jeNo));
 }
 
-/** The long numbers in a text — an account number, a bill number — six digits
-    or more, each once. A run that opens on a date ("20261105HLBBMYKL…", a
-    DuitNow reference) is the day it was sent, shared by every payment that
-    day, and is no one's account. */
 const STARTS_WITH_DATE = /^20[2-3]\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])/;
 const longNumbersIn = (text: string): string[] =>
   [...new Set((String(text).match(/\d{6,}/g) ?? []).filter((n) => !STARTS_WITH_DATE.test(n)))];
 
-/**
- * Does the bank's text carry the number the entry was written for? Telcos
- * print the account (TM's 7038429614, TIME's 29495918072317 — the account
- * 294959180723 with two digits after it), and the ERP's utility vouchers name
- * it ("Internet 2026-11 7038429614"). Twenty RM 94.35 bills a month are one
- * amount; the account number is what tells them apart (owner 2026-12-15 —
- * line 9's D3807 payment was matched to A1811's bill).
- */
 export function numbersAgree(bankText: string, entryText: string | null | undefined): boolean {
   const bank = longNumbersIn(bankText);
   const entry = longNumbersIn(entryText ?? '');
   return entry.some((n) => bank.some((b) => b === n || (n.length >= 8 && b.startsWith(n))));
 }
 
-/**
- * The candidates with what each entry was FOR (`detail` — the other leg's
- * line, "SKYLINE A-18-11 WIFI NOV 26"), the ones whose number the bank's text
- * carries first, the order otherwise kept.
- */
 export function withDetail<T extends EntryCandidate>(
   candidates: T[], bankText: string, detailOf: ReadonlyMap<string, string>,
 ): Array<T & { detail: string | null; numberAgrees: boolean }> {
@@ -798,8 +581,6 @@ export function withDetail<T extends EntryCandidate>(
    candidate, is what a person would have pressed without thinking. Days apart
    do not matter — a cheque clears when it clears. */
 
-/** Words that name nobody: company boilerplate, the bank's own vocabulary,
-    the words every transfer carries. */
 const NAME_STOP = new Set([
   'SDN', 'BHD', 'BERHAD', 'SDNBHD', 'ENTERPRISE', 'TRADING', 'HOLDING', 'HOLDINGS', 'PLT', 'LTD', 'LIMITED',
   'THE', 'AND', 'FOR', 'FROM', 'TO', 'AT', 'OF', 'MR', 'MRS', 'MS', 'MDM', 'MALAYSIA',
@@ -807,16 +588,10 @@ const NAME_STOP = new Set([
   'RENTAL', 'REFUND', 'BILL', 'JOMPAY', 'GIRO', 'ADV', 'CREDIT', 'DEBIT', 'ADVICE', 'RECEIVED',
 ]);
 
-/** The words of a name or a bank line that could name somebody. */
 export const nameTokens = (text: string): string[] =>
   String(text).toUpperCase().replace(/[^A-Z0-9]+/g, ' ').split(' ')
     .filter((t) => t.length >= 3 && !NAME_STOP.has(t) && !/^\d+$/.test(t));
 
-/**
- * Does the bank's text for a movement name the entry's party? A word in
- * common — or, because Hong Leong cuts names short ("PENGURUSAN AIR SELANGO"),
- * one word being the start of the other at five letters or more.
- */
 export function namesAgree(bankText: string, partyName: string | null | undefined): boolean {
   const bank = nameTokens(bankText);
   const party = nameTokens(partyName ?? '');
@@ -825,11 +600,6 @@ export function namesAgree(bankText: string, partyName: string | null | undefine
     b === p || (p.length >= 5 && b.length >= 5 && (b.startsWith(p) || p.startsWith(b)))));
 }
 
-/**
- * The entry a movement obviously is — or null, in which case a person
- * decides. `claimed` is every je_no already accounted for (other statements'
- * and this pass's), so the one candidate cannot be one somebody already took.
- */
 export function obviousEntryFor(
   movement: { bookedOn: string; amountSen: number; description: string; reference: string | null },
   ledger: EntryCandidateSource[],
@@ -842,58 +612,28 @@ export function obviousEntryFor(
   return namesAgree(text, only.partyName ?? only.notes ?? null) ? only : null;
 }
 
-/* ── The voucher a bank line names (owner 2026-11-10) ─────────────────────────
-   「银行单上写着 PV 号码的，直接配那张 PV，不管差几天」. 2990's Hong Leong
-   October: five payments printed their voucher's number — four the formal one
-   (2990-HPV-2610-018), one the Draft number it went out under before it was
-   checked (2990-Draft-2610-006, now 2990-HPV-2610-009) — dated 12 to 24 days
-   after the voucher, past the week an equal amount is offered in, so each sat
-   under "No entry found" with its voucher under "Not on the bank yet".
-
-   The number and the amount together name one entry, and the days do not
-   matter: a voucher paid a fortnight after it was written is still that
-   voucher. Only a voucher's own entry answers (source PV, its number), only
-   money going out takes one, only an entry no other line holds, and only when
-   exactly one does — a line naming two vouchers of its amount is a person's. A
-   number the line names with a different amount (a short transfer, a typed
-   number) names nothing here. Maybank prints the number without the company's
-   prefix (MPV-2609-012 for HC-MPV-2609-012); that is read as the company's own,
-   the only vouchers this ledger holds. */
-
-/** A voucher number as a bank line's words carry it: formal ({co}-{letter}PV-YYMM-NNN,
-    {co}-{letter}RF-…, with or without the company prefix) or Draft ({co}-Draft-YYMM-NNN). */
 const VOUCHER_NO = /\b(?:[A-Z0-9]+-)?(?:[A-Z]{0,2}PV|[A-Z]{1,2}RF|DRAFT)-\d{4}-\d{2,5}\b/g;
 
-/** The voucher numbers in a bank line's words, upper case, each once. */
 export function voucherNumbersIn(text: string): string[] {
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- a bank line's words come off a parsed file; the type promises more than the file does
   return [...new Set(String(text ?? '').toUpperCase().match(VOUCHER_NO) ?? [])];
 }
 
-/** A voucher number without its company prefix: HC-MPV-2609-012 → MPV-2609-012. */
 export const withoutCompanyPrefix = (no: string): string =>
   String(no).toUpperCase().replace(/^[A-Z0-9]+-(?=(?:[A-Z]{0,2}PV|[A-Z]{1,2}RF|DRAFT)-\d{4}-)/, '');
 
-/**
- * The entry of the voucher a movement's words name — or null, in which case
- * the other rules, or a person, decide. `formerNumbers` reads a Draft number
- * (upper case, with or without the company prefix) through to the formal
- * number(s) the voucher took at Checked — the audit trail's record of it.
- */
 export function voucherEntryFor(
   movement: { bookedOn: string; amountSen: number; description: string; reference: string | null },
   ledger: EntryCandidateSource[],
   claimed: ReadonlySet<string>,
   formerNumbers: ReadonlyMap<string, readonly string[]> = new Map(),
 ): EntryCandidate | null {
-  /* A voucher pays money out; a movement in never takes one. */
   if (!(movement.amountSen < 0)) return null;
   const named = voucherNumbersIn(`${movement.description} ${movement.reference ?? ''}`);
   if (named.length === 0) return null;
   const wanted = new Set<string>();
   for (const no of named) {
     for (const formal of formerNumbers.get(no) ?? formerNumbers.get(withoutCompanyPrefix(no)) ?? []) wanted.add(String(formal).toUpperCase());
-    /* A formal number names itself; a Draft number only through what it became. */
     if (!/(^|-)DRAFT-/.test(no)) wanted.add(no);
   }
   const hits = ledger.filter((e) => e.sourceType === 'PV' && e.sourceDocNo != null && !claimed.has(e.jeNo)
@@ -926,8 +666,6 @@ export type ReversalSource = {
 export type ReversalPair<T> = { original: T; reversal: T };
 
 const isBankReversal = (description: string): boolean => /\breversal\b/i.test(description);
-/* The reference as the bank wrote it, with only the spacing and the case
-   forgiven; blank is not a reference two lines can share. */
 const referenceKey = (reference: string | null): string | null => {
   const key = String(reference ?? '').replace(/\s+/g, ' ').trim().toUpperCase();
   return key.length > 0 ? key : null;

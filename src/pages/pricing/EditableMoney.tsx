@@ -7,8 +7,6 @@ import { TONE, cx } from '../../lib/design-tokens';
 
 const INPUT_CLASS = 'box-border h-[34px] px-[10px] py-0 text-ink bg-card border border-solid rounded-control outline-none [font-family:inherit] [font-size:inherit] [font-variant-numeric:tabular-nums]';
 
-/** Click-to-edit money value. Commits on Enter or blur, discards on Escape. Money is integer sen; the input only
- *  handles RM at the very edge. With `clearable`, an emptied field (or RM 0) commits null: the level then falls back. */
 export function EditableMoney({ sen, onCommit, ariaLabel, tone, minSen = 0, clearable = false, muted = false, emptyLabel }: {
   sen: number | null; onCommit: (sen: number | null) => void; ariaLabel: string; tone?: 'floor' | 'warn'; minSen?: number;
   clearable?: boolean; muted?: boolean; emptyLabel?: string;
@@ -19,7 +17,6 @@ export function EditableMoney({ sen, onCommit, ariaLabel, tone, minSen = 0, clea
   const tooLow = !clearing && draft != null && draft < minSen;
 
   function begin() { setDraft(sen); setEditing(true); }
-  // Enter on a value below the minimum keeps the field open with its message; blur or Escape discards it.
   function commit(keepOpenIfBad: boolean) {
     if (clearing) { if (sen != null) onCommit(null); setEditing(false); return; }
     if (draft == null || tooLow) { if (!keepOpenIfBad) setEditing(false); return; }

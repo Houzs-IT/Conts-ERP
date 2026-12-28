@@ -1,5 +1,3 @@
-/* Conts: confirming a renovation draft makes it its project's contract, for good (owner, 21 Dec 2026): it is asked about
-   first, on the order and on the list, and a draft without a project offers the card that opens one. */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";

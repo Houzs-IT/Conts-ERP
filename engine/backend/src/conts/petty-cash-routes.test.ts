@@ -1,9 +1,3 @@
-/* Finance's petty cash (Conts; SOP 6; design 2026-10-28 §4.5). Pinned:
-     · the overview balance follows the float's events and receipts; a department or keeper has one active float;
-     · checking a float receipt posts one CLM journal; a receipt finance pays back posts none at check;
-     · a rejection needs a reason; a write-off needs full access; a repayment adds the cash back once;
-     · a top-up drafts a voucher of float − balance on the float; paying a person back needs their bank details;
-     · each float books to its own cash-in-hand account (chew 29 Oct 2026), one float per account. */
 import { Hono } from 'hono';
 import { afterEach, describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
@@ -111,17 +105,17 @@ describe('the overview', () => {
     const listed = (await (await app(sb, []).request('/floats')).json() as any).floats.find((f: any) => f.id === id);
     expect(listed).toMatchObject({ balanceSen: 165000, openingSen: 165000, openingOn: '2026-11-01' });
     expect(await (await post(app(sb, [FULL_KEY]), `/floats/${id}/top-up`, { bankAccountCode: '310-0010' })).json()).toMatchObject({ amountSen: 35000 });
-    expect(sb.tables.journal_entries).toHaveLength(0); // the account's balance comes in with the opening balances, not from here
+    expect(sb.tables.journal_entries).toHaveLength(0);
   });
   test('the starting cash is checked, and can be corrected only before anything happens on the float', async () => {
     const sb = world();
     const a = app(sb, [FULL_KEY]);
     expect((await post(a, '/floats', { departmentId: 'reno', keeperUserId: 'u-x', floatSen: 1000, accountCode: '315-0100', openingSen: -5 })).status).toBe(422);
     const patch = (body: unknown) => a.request('/floats/F1', { method: 'PATCH', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
-    expect(await (await patch({ openingSen: 50000 })).json()).toMatchObject({ error: 'opening_locked' }); // F1 has money paid in and a receipt
+    expect(await (await patch({ openingSen: 50000 })).json()).toMatchObject({ error: 'opening_locked' });
     sb.tables.petty_cash_events.length = 0;
     sb.tables.staff_receipts.splice(0, 1);
-    sb.tables.payment_vouchers.push({ id: 'PV9', company_id: CO, status: 'DRAFT', petty_cash_float_id: 'F1' }); // a top-up drafted from the balance
+    sb.tables.payment_vouchers.push({ id: 'PV9', company_id: CO, status: 'DRAFT', petty_cash_float_id: 'F1' });
     expect(await (await patch({ openingSen: 50000 })).json()).toMatchObject({ error: 'opening_locked' });
     sb.tables.payment_vouchers[0].status = 'CANCELLED';
     expect((await patch({ openingSen: 50000, openingOn: '2026-02-30' })).status).toBe(422);
@@ -246,12 +240,12 @@ describe('rejecting, repaying, writing off', () => {
     rows.find(r => r.id === 'R2')!.status = 'CHECKED';
     rows.find(r => r.id === 'R1')!.status = 'CHECKED';
     const a = app(sb, [EDIT_KEY]);
-    expect((await post(a, '/receipts/R1/reject', { reason: 'Paid by top-up' })).status).toBe(409); // a float's: its check posted a journal
+    expect((await post(a, '/receipts/R1/reject', { reason: 'Paid by top-up' })).status).toBe(409);
     rows.find(r => r.id === 'R2')!.payback_pv_id = 'PV1';
-    expect((await post(a, '/receipts/R2/reject', { reason: 'Paid already' })).status).toBe(409); // a voucher pays it
+    expect((await post(a, '/receipts/R2/reject', { reason: 'Paid already' })).status).toBe(409);
     rows.find(r => r.id === 'R2')!.payback_pv_id = null;
     (sb as any).tables.staff_receipt_recoveries.push({ receipt_id: 'R2', unit_id: 'U1', amount_sen: 3000, adjustment_id: 'ADJ1' });
-    expect((await post(a, '/receipts/R2/reject', { reason: 'Paid already' })).status).toBe(409); // an owner is charged
+    expect((await post(a, '/receipts/R2/reject', { reason: 'Paid already' })).status).toBe(409);
     (sb as any).tables.staff_receipt_recoveries.length = 0;
     expect((await post(a, '/receipts/R2/reject', { reason: 'Paid by the float top-up' })).status).toBe(200);
     expect(rows.find(r => r.id === 'R2')).toMatchObject({ status: 'REJECTED', reject_reason: 'Paid by the float top-up' });
@@ -314,8 +308,6 @@ describe('money out', () => {
     expect((await post(a, '/receipts/R1/voucher', { bankAccountCode: '310-0010' })).status).toBe(409);
   });
 
-  /* Final review: a sub-department retired since the receipt was checked still pays it back — the voucher line takes
-     the receipt line's own after it is made, as a request's does, never through the new-line check. */
   test('a pay-back voucher line keeps the receipt line’s sub-department, even a retired one', async () => {
     const sb = world();
     fakeVoucher(sb);
@@ -329,8 +321,6 @@ describe('money out', () => {
   });
 });
 
-/* Direct Claim to Me (chew, 12 Nov 2026): the person confirms the bank on the claim, and finance pays to it. Finance
-   sees when it is not the account on file. The saved records are only read ("不要碰我这里保存的银行记录"). */
 describe('the bank given on a claim', () => {
   const SAVED = { company_id: CO, user_id: 'u-ops', bank_name: 'Maybank', account_no: '1234567890', account_name: 'Wei Wen' };
   const onClaim = (sb: ReturnType<typeof world>, over: Record<string, unknown>) =>
@@ -372,17 +362,14 @@ describe('the bank given on a claim', () => {
     expect(await bankOf()).toEqual({ bankName: 'Maybank', accountNo: '1234567890', accountName: 'WEI WEN', fromClaim: true, differsFromSaved: false });
     onClaim(sb, {});
     expect(await bankOf()).toEqual({ bankName: 'CIMB Bank', accountNo: '8000111222', accountName: 'WEI WEN', fromClaim: true, differsFromSaved: true });
-    // HR's record, written with dashes, is the same account.
     sb.tables.staff_bank_details.length = 0;
     sb.tables.conts_employee_bank.push({ user_id: 'u-ops', bank_name: 'CIMB', bank_account: '8000-111-222' });
     expect(await bankOf()).toMatchObject({ fromClaim: true, differsFromSaved: false });
-    // Nothing saved: the claim's own, flagged so finance looks twice.
     sb.tables.conts_employee_bank.length = 0;
     expect(await bankOf()).toMatchObject({ accountNo: '8000111222', fromClaim: true, differsFromSaved: true });
   });
 });
 
-/* chew, 16 Dec 2026: KENG hands claims in for others, so the money goes to another person's account. */
 describe('a claim handed in for someone else', () => {
   const give = (sb: ReturnType<typeof world>, accountName: string, over: Record<string, unknown> = {}) =>
     Object.assign(sb.tables.staff_receipts.find((r) => r.id === 'R2')!, { payee_bank_name: 'CIMB Bank', payee_account_no: '8000111222', payee_account_name: accountName, ...over });
@@ -415,7 +402,6 @@ describe('a claim handed in for someone else', () => {
     expect(await listed(sb)).toMatchObject({ bankSavedFor: null, bank: { differsFromSaved: true } });
     sb.tables.staff_bank_details.push({ company_id: CO, user_id: 'u-boss', bank_name: 'CIMB Bank', account_no: '8000 111 222', account_name: 'William' });
     expect(await listed(sb)).toMatchObject({ bankSavedFor: 'William', payTo: 'LIM WEI LIANG', bank: { differsFromSaved: true } });
-    // The person's own saved account needs no name.
     sb.tables.staff_bank_details.push({ company_id: CO, user_id: 'u-ops', bank_name: 'CIMB Bank', account_no: '8000111222', account_name: 'Wei Wen' });
     expect((await listed(sb)).bankSavedFor).toBeNull();
   });
@@ -448,7 +434,7 @@ describe('what a receipt may book to', () => {
   test('a failed journal leaves the receipt waiting, not checked', async () => {
     const sb = world();
     sb.tables.acc_company_settings[0].ledger_start_date = null;
-    sb.tables.petty_cash_floats[0].account_code = null; // a float without its account: nothing is booked
+    sb.tables.petty_cash_floats[0].account_code = null;
     const res = await (await post(app(sb, [EDIT_KEY]), '/receipts/check', { items: [{ id: 'R1' }] })).json() as any;
     expect(res.results[0]).toMatchObject({ ok: false, error: 'journal_failed' });
     expect(sb.tables.staff_receipts[0].status).toBe('HANDED_IN');
@@ -489,7 +475,7 @@ describe('what the owner pays back on a claim (chew, 23 Nov 2026; 0363)', () => 
     expect((await put(app(sb, []), 'R2', { unitId: 'U1', amountSen: 500 })).status).toBe(403);
     expect((await put(a, 'R2', { unitId: 'U1', amountSen: 2500 })).status).toBe(422);
     expect((await put(a, 'R2', { unitId: 'U9', amountSen: 500 })).status).toBe(422);
-    expect((await put(a, 'R1', { unitId: 'UNIT-A01', amountSen: 500 })).status).toBe(422);   // R1's only line is a job's
+    expect((await put(a, 'R1', { unitId: 'UNIT-A01', amountSen: 500 })).status).toBe(422);
     expect((await put(a, 'R2', { unitId: 'U1', amountSen: 1500 })).status).toBe(200);
     expect((await put(a, 'R2', { unitId: 'U1', amountSen: 2000 })).status).toBe(200);
     expect(sb.tables.staff_receipt_recoveries).toEqual([expect.objectContaining({ receipt_id: 'R2', unit_id: 'U1', amount_sen: 2000 })]);
@@ -524,7 +510,6 @@ describe('what the owner pays back on a claim (chew, 23 Nov 2026; 0363)', () => 
   });
 });
 
-/* A claim to me from someone who keeps a float (finance, 7 Dec 2026: CLM-2611-008 claimed what TC-HPV-2611-195 paid). */
 describe('a claim from a float keeper', () => {
   test("carries the keeper's float and its last top-up while it waits to be paid; others carry nothing", async () => {
     const sb = world();

@@ -1,9 +1,3 @@
-/* Unit settings for the renovation SKU Master: add, rename, reorder, hide and
-   delete units of measure. The short code is what prints and what an import
-   sheet names, and "measured" makes a quotation line ask for a length or area,
-   so both are fixed once added. Built-in units can only be hidden; an added one
-   can be deleted while nothing uses it. Rules are checked server-side
-   (backend scm/routes/renovation-catalog-settings.ts). */
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, EyeOff, Plus, Trash2, X } from 'lucide-react';
 import { Button } from '../../../components/Button';

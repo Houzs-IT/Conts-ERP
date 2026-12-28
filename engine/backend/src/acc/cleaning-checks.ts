@@ -1,20 +1,3 @@
-// ----------------------------------------------------------------------------
-// What finance checks beside Profit and loss · Cleaning, for a period. They were the Cleaning P&L page's Checks (chew,
-// 2 Dec 2026); chew agreed on 22 Dec 2026 that the page goes and its Checks move to the Cleaning view. None of it is in
-// the figures; it is what may be missing from them:
-//
-//   GET /accounting/reports/cleaning-checks?from=YYYY-MM-DD&to=YYYY-MM-DD
-//
-//   · noPrice: finished cleans of the period (their own day, as acc/cleaning-charge.ts counts them) with no price, so
-//     nobody can be charged for them;
-//   · notCharged: cleans on a unit that are priced and not charged to the owner yet. A clean after an owner's own stay
-//     is not one of them: that owner pays for it on its own (chew, 22 Dec 2026);
-//   · elsewhere: the period's costs on a cleaning or laundry account left under Rental (general). Tagged to Cleaning on
-//     the voucher, they count in its figures. Costs tagged to another team, or on the renovation side, are not listed.
-//
-// Cleans with no internal cost come with the cleans themselves (acc/cleaning-charge.ts, noCost).
-// ----------------------------------------------------------------------------
-
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { canReadBooks } from '../scm/lib/houzs-perms';
 import { paginateAll } from '../scm/lib/paginate-all';
@@ -27,10 +10,8 @@ import { pnlTypes } from './sub-department-spend';
 type Ctx = any;
 type Row = Record<string, any>;
 
-/** An account whose name says cleaning or laundry. */
 export const CLEANING_ACCOUNT = /clean|laundr|linen/i;
 
-/** A finished clean as public.conts_cleaning_jobs gives it. Money in sen. */
 export type CheckedJob = {
   unit_id: string | null; stay_channel: string | null;
   amount: number | string | null; billed_sen: number | string | null; owner_charged: number | string | null;
@@ -45,8 +26,6 @@ export type CleaningChecks = {
 
 const sen = (v: number | string | null): number | null => (v == null || v === '' ? null : Number(v));
 
-/** The cleans' part. A clean's price is what the owner was charged, else what an outside client's invoice bills it at,
- *  else its own. Pure. */
 export function checkCleans(jobs: readonly CheckedJob[]): Pick<CleaningChecks, 'noPrice' | 'notCharged'> {
   let noPrice = 0;
   const notCharged = { cleans: 0, amountSen: 0 };
@@ -59,7 +38,6 @@ export function checkCleans(jobs: readonly CheckedJob[]): Pick<CleaningChecks, '
   return { noPrice, notCharged };
 }
 
-/** The finished cleans whose own day is in [from, to]. */
 async function cleansIn(sb: any, from: string, to: string): Promise<CheckedJob[]> {
   const r = await paginateAll((f: number, t: number) => sb.schema('public').from('conts_cleaning_jobs')
     .select('id, unit_id, stay_channel, amount, billed_sen, owner_charged')
@@ -68,7 +46,6 @@ async function cleansIn(sb: any, from: string, to: string): Promise<CheckedJob[]
   return (r.data ?? []) as CheckedJob[];
 }
 
-/** The period's cleaning and laundry costs left under Rental (general), oldest first. */
 async function leftUnderGeneral(sb: any, companyId: number, from: string, to: string): Promise<CleaningChecks['elsewhere']> {
   const [loaded, types] = await Promise.all([loadSubDepartments(sb, companyId), pnlTypes(sb, companyId)]);
   if (!loaded.ok) throw new Error(`cleaning checks: ${loaded.error}`);
@@ -98,7 +75,6 @@ export async function cleaningChecks(sb: any, companyId: number, from: string, t
 }
 
 export const cleaningChecksHandler = async (c: Ctx): Promise<Response> => {
-  /* A P&L figure: the statements' own key, as the P&L. */
   if (!canReadBooks(c)) return c.json({ error: "You don't have permission to read the financial statements." }, 403);
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);

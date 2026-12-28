@@ -1,17 +1,3 @@
-/* Customer + property information on the renovation project (owner, 14 Oct 2026;
-   migration 0112). Mounted inside routes/renovation.ts at /api/renovation, before
-   its /:id routes.
-
-     GET   /property-lists              property types + layouts, ready flag
-     POST  /property-types              add a property type          (projects.manage)
-     PATCH /property-types/:listId      rename / reorder / switch off (projects.manage)
-     POST  /layouts                     add a layout                 (projects.manage)
-     PATCH /layouts/:listId             change a layout              (projects.manage)
-     GET   /:id/customer-info           the project's shared fields and its linked SOs
-     PATCH /:id/customer-info           save them; open linked SOs follow (projects.write)
-
-   The two-way rule lives in scm/shared/renovation-property.ts. */
-
 import { Hono, type Context } from "hono";
 import type { Env } from "../types";
 import { requireAnyAccess, requirePageAccess, requirePermission } from "../middleware/auth";
@@ -159,7 +145,6 @@ app.patch("/:id/customer-info", requirePermission("projects.write"), async (c) =
   if (!(await propertyColumnsReady(db(c)))) return c.json(NOT_READY, 409);
   const before = await readProjectShared(db(c), id, coSql(c, "p.company_id"));
   if (!before) return c.json({ error: "not_found" }, 404);
-  /* The same fields and the same required rules as the renovation sales order (owner, 14 Oct 2026). */
   const { value, problems } = await readProjectCustomerInfo(db(c), await body(c), false);
   if (problems.length) return c.json({ error: "validation_failed", problems }, 422);
   await writeProjectShared(db(c), id, value);

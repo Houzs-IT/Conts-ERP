@@ -1,8 +1,3 @@
-// Contract types kept on Units > Unit settings (migration 0206, PLAN-unit-settings.md): the contract-types API, a contract saved
-// against a type, and the screens' fallback to the raw code for a type they do not know.
-// Throwaway database only; it calls the handlers directly, so no dev server is needed:
-//   1. PORT=55461 node scripts/dev-pglite.mjs            (leave it running; it applies every migration and seeds the demo users)
-//   2. node scripts/api-checks/contract-types.mjs [postgres://pos_app:local@127.0.0.1:55461/postgres]
 import { build } from 'esbuild';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -29,7 +24,6 @@ const { one, run } = M.db;
 const tag = Date.now().toString(36);
 const now = new Date().toISOString();
 
-/** One handler call as a signed-in role: { status, json, text }. */
 async function call(mod, method, path, { params = {}, body, role = 'management' } = {}) {
   const request = new Request('http://local.test' + path, { method, headers: { cookie: cookieFor(role), 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   const handler = mod[`onRequest${method[0]}${method.slice(1).toLowerCase()}`];
@@ -42,7 +36,6 @@ const addType = body => call(M.types, 'POST', '/api/contract-types', { body });
 const patchType = (code, body, role) => call(M.type, 'PATCH', `/api/contract-types/${encodeURIComponent(code)}`, { params: { code }, body, role });
 const listTypes = async () => (await call(M.types, 'GET', '/api/contract-types')).json?.data ?? [];
 
-/* ---------- the pure pieces: an unknown or hidden code never crashes a row ---------- */
 {
   const hidden = { code: 'OLD', label: 'Old type', package: null, revenueModel: 'long_term', blurb: null, isDefaultForModel: false, sortOrder: 99, isActive: false };
   const types = [...M.lib.BUILT_IN_CONTRACT_TYPES, hidden];
@@ -61,12 +54,10 @@ const listTypes = async () => (await call(M.types, 'GET', '/api/contract-types')
   check('screens: a hidden type is not offered, its own unit still gets it', !M.screens.offeredTypes(types).some(t => t.code === 'OLD') && M.screens.offeredTypes(types, 'OLD').some(t => t.code === 'OLD'));
 }
 
-/* ---------- the list ---------- */
 let r = await call(M.types, 'GET', '/api/contract-types');
 check('list: the six seeded types, no GRR', r.status === 200 && r.json?.ready === true && r.json.data.length >= 6 && !r.json.data.some(t => t.code === 'GRR'), r.text);
 check('list: any desk role can read it', (await call(M.types, 'GET', '/api/contract-types', { role: 'operations_staff' })).status === 200);
 
-/* ---------- adding a type ---------- */
 const CODE = `TC ${tag.toUpperCase()}`.slice(0, 20);
 r = await addType({ code: CODE, label: 'Check type', revenueModel: 'bogus' });
 check('add: an unknown income model is refused', r.status === 422 && !!r.json?.error?.fields?.revenueModel, r.text);
@@ -85,7 +76,6 @@ check('add: the same code twice is refused', r.status === 409, r.text);
 const added = (await listTypes()).find(t => t.code === CODE);
 check('add: it is listed last, active, with its package, and is not a default', !!added && added.isActive && added.package === 'Package Z' && !added.isDefaultForModel && added.contracts === 0, JSON.stringify(added));
 
-/* ---------- changing a type ---------- */
 r = await patchType(CODE, { code: 'OTHER' });
 check('change: the code cannot change', r.status === 422 && !!r.json?.error?.fields?.code, r.text);
 r = await patchType(CODE, { revenueModel: 'bogus' });
@@ -100,7 +90,6 @@ check('change: the income model moves while no contract uses the type', r.status
 r = await patchType(CODE, { revenueModel: 'management' });
 check('change: and back', r.status === 200, r.text);
 
-/* ---------- options ---------- */
 {
   const seeded = Object.fromEntries((await listTypes()).map(t => [t.code, t]));
   check('options: MANAGE has the fixed owner amount, RTR the rent-out grid, LT no operator share, PS the agent share',
@@ -124,7 +113,6 @@ check('change: and back', r.status === 200, r.text);
   await patchType(OWN, { revenueModel: 'management', hasFixedOwnerAmount: true });
 }
 
-/* ---------- one default per income model ---------- */
 check('add: guaranteed rent is refused', (await addType({ code: `${CODE} R`.slice(0, 20), label: 'Check', revenueModel: 'grr' })).status === 422);
 const before = (await listTypes()).find(t => t.revenueModel === 'long_term' && t.isDefaultForModel);
 r = await addType({ code: `${CODE} G`.slice(0, 20), label: 'Check long term', revenueModel: 'long_term', isDefaultForModel: true });
@@ -137,7 +125,6 @@ if (before) await patchType(before.code, { isDefaultForModel: true });
 lt = (await listTypes()).filter(t => t.revenueModel === 'long_term' && t.isDefaultForModel);
 check('default: handing it back leaves exactly one again', lt.length === 1 && lt[0].code === before?.code, JSON.stringify(lt.map(t => t.code)));
 
-/* ---------- a contract saved against a type ---------- */
 const ownerId = `t-own-${tag}`, propId = `t-prop-${tag}`, unitId = `t-unit-${tag}`, unit2 = `t-unit2-${tag}`;
 await run(env, 'INSERT INTO owners (id, display_name, email, created_at, updated_at) VALUES (?, ?, ?, ?, ?)', ownerId, `Owner ${tag}`, `${ownerId}@example.com`, now, now);
 await run(env, 'INSERT INTO properties (id, name, address_line, city, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)', propId, `Tower ${tag}`, 'Jalan 1', 'KL', 'WP', now, now);

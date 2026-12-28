@@ -22,18 +22,14 @@ import grid from './MerchantRecon.module.css';
 export type LineTab = 'to-match' | 'to-choose' | 'no-entry' | 'not-on-bank' | 'matched' | 'set-aside';
 type LineOnlyTab = Exclude<LineTab, 'not-on-bank'>;
 
-/** Which tab a bank line sits in — what the matcher decided, in the redesign's words.
-    `chooseAnyway` holds the lines a person pressed "Not this" on: they leave To match for To choose. */
 export function bankLineTab(l: BankLine, chooseAnyway: ReadonlySet<number>): LineOnlyTab {
   if (l.state === 'POSTED') return 'matched';
   if (l.state === 'IGNORED') return 'set-aside';
   if (chooseAnyway.has(l.id)) return 'to-choose';
-  /* A day's DuitNow QR money (owner 2026-11-09): ready to match to its sales, or still waiting on a link. */
   if (l.kind === 'QR') return l.qr_sales?.ready ? 'to-match' : 'to-choose';
   if (certainAllocation(l) != null) return 'to-match';
   /* One entry in the week. A voucher from months before is a person's to choose (owner 2026-12-15). */
   if (l.kind === 'OTHER' && l.entryCandidates.length === 1 && l.entryCandidates[0]?.late !== true) return 'to-match';
-  /* Money in that a receipt waiting for the bank could be: a person picks it (finance, 21 Dec 2026). */
   if ((l.kind === 'OTHER' || l.kind === 'PAYOUT_NO_BATCH') && l.entryCandidates.length === 0 && l.candidates.length === 0
     && (l.receiptCandidates ?? []).length === 0) return 'no-entry';
   return 'to-choose';
@@ -51,7 +47,6 @@ const HINT: Record<LineTab, string> = {
   matched: 'Lines you match here can be undone until the month is locked.',
   'set-aside': 'Kept on the statement with a note. Nothing posted.',
 };
-/* What an empty tab says — what it looked for, never a verdict on the month (the empty-state rule). */
 const EMPTY: Record<LineTab, string> = {
   'to-match': 'No line waiting to be matched.', 'to-choose': 'Nothing to choose.', 'no-entry': 'No line without an entry.',
   'not-on-bank': 'No ledger entry waiting for the bank.', matched: 'Nothing matched yet.', 'set-aside': 'Nothing set aside.',
@@ -67,7 +62,6 @@ export function tabCounts(lines: BankLine[], entries: LedgerEntry[], chooseAnywa
   return out;
 }
 
-/** The tab a month opens on: the one asked for, else the first with lines to work, else Matched. */
 export const openingTab = (asked: string | null, counts: TabCounts): LineTab =>
   (ORDER as string[]).includes(asked ?? '') ? asked as LineTab : OPEN_TABS.find((t) => counts[t] > 0) ?? 'matched';
 export const firstOpenTab = (counts: TabCounts): LineTab => OPEN_TABS.find((t) => counts[t] > 0) ?? 'matched';
@@ -93,8 +87,6 @@ export function LineTabs({ tab, counts, locked, onTab }: { tab: LineTab; counts:
     </div>
   );
 }
-
-/* ── To match: one entry, or one report owed exactly this ─────────────────── */
 
 function ToMatchRow({ line, locked, onNotThis }: { line: BankLine; locked: boolean; onNotThis: () => void }) {
   const book = useBookBankReceipt();
@@ -136,8 +128,6 @@ function ToMatchRow({ line, locked, onNotThis }: { line: BankLine; locked: boole
   );
 }
 
-/* ── Not on the bank yet: what the ledger holds that the bank has not shown ── */
-
 function entryState(e: LedgerEntry, open: BankLine[], chooseAnyway: ReadonlySet<number>, periodTo: string): string | null {
   const offered = open.find((l) => l.entryCandidates.some((c) => c.jeNo === e.jeNo));
   if (offered) return `Offered under ${LINE_TAB_LABEL[bankLineTab(offered, chooseAnyway)]}`;
@@ -147,8 +137,6 @@ function entryState(e: LedgerEntry, open: BankLine[], chooseAnyway: ReadonlySet<
 }
 
 function NotOnBankYet({ entries, older, open, chooseAnyway, periodTo }: { entries: LedgerEntry[]; older: LedgerEntry[]; open: BankLine[]; chooseAnyway: ReadonlySet<number>; periodTo: string }) {
-  /* The tick matches entries to the lines ticked under To choose / No entry
-     found; the bar at the foot carries the totals (bank-reconcile-pick). */
   const pick = useReconcilePick();
   return (
     <div className={look.section}>
@@ -179,16 +167,6 @@ function NotOnBankYet({ entries, older, open, chooseAnyway, periodTo }: { entrie
   );
 }
 
-/* ── Older vouchers: paid in parts, or several paid as one ──────────────────
-   Owner 2026-12-18: HPV-2610-360 is RM 144.20 for C10-13's October and
-   November wifi, and the bank paid it as two RM 72.10 lines on 02/11. The list
-   above starts at the first statement, so the voucher was nowhere to tick. These
-   are the payment vouchers of the half year before the month that no bank line
-   has taken: searched, not listed (there are hundreds), and ticked like the
-   rows above — the bar at the foot checks that the two sides agree. */
-
-/** Every word typed is somewhere in the voucher: its numbers, payee, what it
-    was for, or its amount ("144.20"). */
 export const olderVoucherMatches = (e: LedgerEntry, query: string): boolean => {
   const words = query.toUpperCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return false;
@@ -247,25 +225,19 @@ function OlderVouchers({ older }: { older: LedgerEntry[] }) {
   );
 }
 
-/* ── The tab's body ──────────────────────────────────────────────────────── */
-
 type TabBodyProps = {
   tab: LineTab; lines: BankLine[]; entries: LedgerEntry[]; locked: boolean; periodTo: string;
-  /** Payment vouchers from before the month that no line has taken (owner 2026-12-18). */
   older?: LedgerEntry[];
   chooseAnyway: ReadonlySet<number>; onNotThis: (lineId: number) => void;
 };
 
-/* Houzs records a journal from a "No entry found" line here; The Conts has not brought that over yet (its journal form differs). */
 export function LineTabBody({ accountCode: _accountCode, ...body }: TabBodyProps & {
-  /** The bank account the month is of — its ledger code. */
   accountCode?: string;
 }) {
   return <TabBody {...body} onRecord={null} />;
 }
 
 function TabBody({ tab, lines, entries, older = [], locked, periodTo, chooseAnyway, onNotThis, onRecord }: TabBodyProps & {
-  /** Record journal on a No entry found line; null where it is not offered. */
   onRecord: ((line: BankLine) => void) | null;
 }) {
   const pick = useReconcilePick();
@@ -276,7 +248,6 @@ function TabBody({ tab, lines, entries, older = [], locked, periodTo, chooseAnyw
   if (tab === 'to-match') {
     return (
       <div className={look.section}>
-        {/* Every certain payout in one press — the rows' own door, one by one (docs/bugs/0868). */}
         {!locked && <BookAllMatched lines={inTab} />}
         <table className={grid.grid}>
           <thead>
@@ -303,7 +274,6 @@ function TabBody({ tab, lines, entries, older = [], locked, periodTo, chooseAnyw
           </tr>
         </thead>
         <tbody>
-          {/* KEYED ON THE DECISION (docs/bugs/0870): a changed decision remounts the row. */}
           {inTab.map((l) => (
             <OpenLine key={decisionKey(l)} line={l} isPicked={pick.pickedLines.includes(l.id)} onPick={() => pick.toggleLine(l.id)}
               onRecordJournal={tab === 'no-entry' && onRecord ? () => onRecord(l) : undefined} />

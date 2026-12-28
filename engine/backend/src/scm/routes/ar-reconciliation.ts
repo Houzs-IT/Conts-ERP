@@ -1,27 +1,3 @@
-// ---------------------------------------------------------------------------
-// ar-reconciliation.ts — the AR-005 receivables PREVIEW.
-//
-// Owner 2026-07-18: the bank receipt feed "还没做好的，所以你可以先 preview，可是
-// 之后我们再来补它的细节功能". So this is the half that CAN be built truthfully
-// today — reconciling each order against the payment ledger we already own — and
-// the foundation the bank-feed matching lands on later.
-//
-// Per open order it answers the three AR questions (spec §7.2): what is due, what
-// was actually paid, and may it be released. Plus the one thing only a
-// reconciliation can see:
-//
-//   DRIFT — the SO header's `paid_sen` stamp disagreeing with the SUM of its
-//   payment ledger rows. The header is a stamp; the ledger is the record. When
-//   they differ, one of the two screens in this ERP is lying about money, and
-//   which one you happen to be looking at decides what you believe. Surfacing it
-//   is the point — this file NEVER writes, so it cannot "fix" a drift by
-//   overwriting either side (that is a human's call with the receipts in hand).
-//
-// READ-ONLY. No migration, no write, no agent — a page/endpoint the office reads.
-// Receipt→bank matching is deliberately ABSENT until the feed exists; inventing a
-// match with no bank data would be the confident lie this codebase keeps logging.
-// ---------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import type { Env, Variables } from '../env';
 import { paginateAll } from '../lib/paginate-all';
@@ -33,17 +9,8 @@ import { supabaseAuth } from '../middleware/auth';
 
 export const arReconciliation = new Hono<{ Bindings: Env; Variables: Variables }>();
 
-// Attach the scm-scoped supabase-js client (c.get('supabase')) the handler reads.
-// This router is mounted in scm/index.ts WITHOUT the usual `scm.use(prefix,
-// scmAreaGuard(...))` line (it rides the coarse scm.access umbrella as a read-only
-// preview) and shipped without its own supabaseAuth too — so `c.get('supabase')`
-// was undefined and the first `sb.from('mfg_sales_orders')` threw a TypeError,
-// 500-ing the AR reconciliation preview for everyone. Same `.use('*', supabaseAuth)`
-// every other scm sub-router carries.
 arReconciliation.use('*', supabaseAuth);
 
-/** Orders still in play for receivables — a draft has no money story yet and a
- *  cancelled one is closed. */
 const AR_STATUSES = ['CONFIRMED', 'IN_PRODUCTION', 'READY_TO_SHIP', 'SHIPPED', 'DELIVERED', 'INVOICED'];
 
 interface SoRow {
@@ -61,7 +28,6 @@ const n = (v: unknown): number => {
   return Number.isFinite(x) ? x : 0;
 };
 
-/* GET /api/scm/ar/reconciliation — per-order AR truth + the release gate. */
 arReconciliation.get('/reconciliation', async (c) => {
   const sb = c.get('supabase');
   const onlyDrift = c.req.query('drift') === 'true';
@@ -125,7 +91,6 @@ arReconciliation.get('/reconciliation', async (c) => {
       paid_ledger_sen: paidLedgerSen,
       paid_header_sen: paidHeaderSen,
       remaining_sen: remainingSen,
-      /* The header stamp vs the ledger. Reported, never reconciled here. */
       drift_sen: paidHeaderSen - paidLedgerSen,
       has_drift: paidHeaderSen !== paidLedgerSen,
       release_gate: {
@@ -145,8 +110,6 @@ arReconciliation.get('/reconciliation', async (c) => {
     withDrift: filtered.filter((r) => r.has_drift).length,
     held: filtered.filter((r) => r.release_gate.decision === 'HOLD').length,
     collectOnDeliverySen: filtered.reduce((s, r) => s + r.release_gate.collect_on_delivery_sen, 0),
-    // Named so nobody reads this preview as full AR-005: bank-receipt matching
-    // needs a feed that does not exist yet.
     receiptMatching: 'not available — no bank receipt feed is connected yet',
   };
 

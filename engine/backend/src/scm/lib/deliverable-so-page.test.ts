@@ -49,7 +49,6 @@ describe('mergeCandidateDocs: header and line matches merged by keyset', () => {
   });
 });
 
-/* A recording stand-in for the PostgREST builder: every call is logged, and the read answers `rows[table]`. */
 function fakeSb(rows: Record<string, Array<{ doc_no: string }>>) {
   const log: string[] = [];
   const builder = (table: string): unknown => {

@@ -1,9 +1,7 @@
-/** Design sample data. useApi shows it only in a dev build (src/lib/useApi.ts); production shows nothing rather than invented figures. */
 import { BANKS, type Expense, type Unit, type PropertiesPayload, type UnitDetail } from './shared';
 
 const ex = (id: string, category: string, amount: number, note = ''): Expense => ({ id, category, amount, note });
 
-/** A blank or sample unit. Also used to build the new unit sent by Add unit / Add sub-unit. */
 export const mkUnit = (id: string, buildingId: string, listingName: string, unitCode: string, state: string, address: string, owner: Partial<Unit>): Unit => ({
   id, buildingId, parentUnitId: owner.parentUnitId ?? null, listingName, unitCode, state, address,
   ownerId: owner.ownerId, ownerName: owner.ownerName ?? '', ic: owner.ic ?? '', bankName: owner.bankName ?? BANKS[1], bankAccount: owner.bankAccount ?? '', accountHolder: owner.accountHolder ?? owner.ownerName ?? '',

@@ -3,8 +3,6 @@ import { connectorGate, connectorUrl } from '../../_lib/aiConnector';
 import { appNameFor, redirectList } from '../../_lib/mcpAccess';
 import { hasMcpAccess, isMcpAdmin, LEAK_CLIENT_ID, tokenRedirectSql } from '../../_lib/mcpStore';
 
-/** GET /api/ai-connector/me: the signed-in person's own AI Connector: whether it is on for them, a request waiting,
- *  the connector address and the AI apps they have connected. Only their own rows (session.userId). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const gate = await connectorGate(request, env, false);
   if (gate.response) return gate.response;

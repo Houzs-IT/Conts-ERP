@@ -1,17 +1,3 @@
-/* Every list that merges several documents into one PDF goes through the Print
- * preview first.
- *
- * The owner's rule since 2026-08-06 (components/scm-v2/PrintPreviewModal.tsx):
- * 「全部打印的时候都需要有这个」. It was rolled out list by list, and on
- * 2026-09-14 the owner found the Purchase Order list's "Print all" still going
- * straight to a combined-or-separate prompt and a download (「PO打印没有这个」).
- * The Sales Invoice list had the same gap. Six lists had the preview and two did
- * not: a rule written at N call sites and present at N-2.
- *
- * So the population is found, not listed: any source file outside the PDF
- * generators that calls a generateCombined...Pdf function is a batch print, and
- * each one must open the preview and ask combined-or-separate only on Download.
- */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,7 +16,6 @@ const walk = (dir: string, out: string[] = []): string[] => {
 
 const rel = (p: string) => relative(SRC, p).replace(/\\/g, "/");
 const COMBINED_CALL = /\bgenerateCombined\w*Pdf\(/;
-/* The generators DEFINE these functions; they are not a place a person prints from. */
 const isGenerator = (p: string) => /^vendor\/scm\/lib\/[\w-]+-pdf\.ts$/.test(rel(p));
 
 const batchPrinters = walk(SRC)

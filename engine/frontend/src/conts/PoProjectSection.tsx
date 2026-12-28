@@ -1,6 +1,3 @@
-// Conts only (not part of Houzs's code): the Project section of a saved purchase order (chew, 16 Dec 2026). A PO raised
-// by hand names its project here, received or not, and so does each of its lines; what comes from a sales order or a
-// production order keeps that order's (backend scm/routes/po-project.ts).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { fmtMoneySen } from "@2990s/shared";
@@ -14,7 +11,6 @@ import { fromOrder, poProjectName, projectShares, usePoProject, useSavePoProject
 
 const ACTION = "h-7 px-2.5 text-[12px] max-sm:h-9";
 
-/** What the PO buys for each project. */
 function Shares({ shares, currency }: { shares: ReturnType<typeof projectShares>; currency: string }) {
   return (
     <ul className="col-span-full divide-y divide-border" aria-label="Amount by project">
@@ -31,7 +27,6 @@ function Shares({ shares, currency }: { shares: ReturnType<typeof projectShares>
   );
 }
 
-/** One row of the choices: what it is for on the left, its project on the right. */
 function Choice({ name, children }: { name: ReactNode; children: ReactNode }) {
   return (
     <div className="grid gap-1 py-1.5 sm:grid-cols-2 sm:items-center sm:gap-4">
@@ -43,9 +38,7 @@ function Choice({ name, children }: { name: ReactNode; children: ReactNode }) {
 
 export function PoProjectSection({ poId, reno, nameOfLine, currency, mayChange, onSaved }: {
   poId: string;
-  /** What the page read of the PO's project, sales orders and category; null when there was nothing to show. */
   reno: RenoDocInfo | null;
-  /** How the page names a line. */
   nameOfLine: (itemId: string) => string;
   currency: string;
   mayChange: boolean;
@@ -57,9 +50,7 @@ export function PoProjectSection({ poId, reno, nameOfLine, currency, mayChange, 
   const field = useRef<HTMLDivElement>(null);
   const { project = null, from = null, lines = [] } = named.data ?? {};
   const ownLines = lines.some((l) => l.from === "line");
-  /* With one line the PO's project says it all, unless that line names its own. */
   const byLine = lines.some((l) => !fromOrder(l)) && (lines.length > 1 || ownLines);
-  /* One thing to choose opens its list at once: focus is what opens the picker. */
   useEffect(() => { if (choosing && !byLine) field.current?.querySelector("input")?.focus(); }, [choosing, byLine]);
 
   if (!named.data) return reno ? <Section title="Project"><RenovationDocBlock data={reno} kind="po" /></Section> : null;
@@ -68,7 +59,6 @@ export function PoProjectSection({ poId, reno, nameOfLine, currency, mayChange, 
   const change = (projectId: number | null, itemId?: string) => save.mutate({ projectId, itemId }, {
     onSuccess: () => {
       onSaved();
-      /* Lines that name their own may still be for the old one: the choices stay open. */
       if (!itemId && !ownLines) setChoosing(false);
     },
   });

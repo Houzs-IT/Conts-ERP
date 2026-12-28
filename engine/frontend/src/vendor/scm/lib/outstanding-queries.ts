@@ -1,8 +1,3 @@
-// Vendored SLICE of apps/backend/src/lib/flow-queries.ts — the Outstanding
-// surface (the unified outstanding filter across all 8 modules) the
-// Outstanding page reads. Copied verbatim; all reads go through the vendored
-// authedFetch (→ /api/scm/outstanding…). The `baseQuery` factory is inlined.
-
 import { useQuery } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
@@ -44,12 +39,6 @@ export const useOutstanding = (
   );
 };
 
-/* LINE-LEVEL PO chasing list (GET /outstanding/po-lines). Unlike useOutstanding
-   this is a dedicated cross-company hook: the backend widens to the caller's
-   granted companies and tags each row with company_code, so HOUZS + 2990 arrive
-   in one list with a company column. Same outstanding/from/to contract. Rolling
-   sofa components up into "set" rows is done client-side — see
-   po-outstanding-rollup.ts. */
 export const useOutstandingPoLines = (
   opts?: { mode?: OutstandingFilterMode; from?: string; to?: string },
 ) => {

@@ -24,46 +24,33 @@ export interface FlowStepRow {
   label: string;
   sort_order: number;
   active: boolean;
-  /** days a project may stay in this step (Project Maintenance, migration 0121); null = no SLA */
   sla_days?: number | null;
 }
 
 export interface FlowFacts {
-  /** A live sales order is linked to the project. */
   hasSo: boolean;
-  /** Any money recorded on the sales order, whether finance has confirmed it yet or not (chew, 18 Dec 2026). */
   firstPaymentReceived: boolean;
-  /** Money is recorded on the sales order, but finance has not confirmed any of it yet. */
   paymentWaitingFinance?: boolean;
-  /** Every Design step is done. */
   designDone: boolean;
-  /** The sales order has a variation order that is not cancelled. */
   hasVo: boolean;
-  /** Every category the sales order uses is complete. */
   renovationDone: boolean;
   handedOver: boolean;
-  /** revised contract sum (SO lines incl. VOs), sen; null when unreadable */
   contractSen: number | null;
   receivedSen: number;
-  /** Close pressed */
   closedAt: string | null;
 }
 
 export interface ManualStep {
   step: FlowStepKey | null;
-  /** the derived step when the manual step was set; null reads as the manual step itself */
   base: FlowStepKey | null;
 }
 
-/** The owner's order of the stages (19 Nov 2026): Sales order first. */
 export const FLOW_STAGE_ORDER: readonly FlowStepKey[] = ["signed", "design", "ordering", "renovation", "handover", "closed"];
 
 export const DEFAULT_FLOW_STEPS: readonly FlowStepRow[] = FLOW_STAGE_ORDER.map((k, i) => ({
   step_key: k, label: FLOW_STEP_DEFAULT_LABEL[k], sort_order: (i + 1) * 10, active: true,
 }));
 
-/** Active steps in the company's order, design always kept (every project is at least there). Sales order is put just
-    before Design when the stored order has it after: Design waits on the sales order's first payment. */
 export function activeSteps(steps: readonly FlowStepRow[]): FlowStepRow[] {
   const list = (steps.length ? steps : DEFAULT_FLOW_STEPS).filter((s) => s.active || s.step_key === "design");
   const sorted = [...list].sort((a, b) => a.sort_order - b.sort_order || FLOW_STEP_KEYS.indexOf(a.step_key) - FLOW_STEP_KEYS.indexOf(b.step_key));
@@ -77,7 +64,6 @@ export function isFullyPaid(contractSen: number | null, receivedSen: number): bo
   return contractSen != null && contractSen > 0 && receivedSen >= contractSen;
 }
 
-/** Whether a stage's own rule is met. Sales order is complete on the link alone; the first payment is the gate out of it. */
 export function stageComplete(key: FlowStepKey, f: FlowFacts): boolean {
   switch (key) {
     case "signed": return f.hasSo;
@@ -89,13 +75,10 @@ export function stageComplete(key: FlowStepKey, f: FlowFacts): boolean {
   }
 }
 
-/** Linked to a sales order but no payment recorded on it: complete, yet the project waits on this stage. */
 export function waitingFirstPayment(f: FlowFacts): boolean {
   return f.hasSo && !f.firstPaymentReceived;
 }
 
-/** The first active stage that is not complete (Sales order also holds while it waits for the first payment); the
-    last stage when every one is complete. */
 export function derivedFlowStep(steps: readonly FlowStepRow[], f: FlowFacts): FlowStepKey {
   const list = activeSteps(steps);
   for (const s of list) {
@@ -135,22 +118,16 @@ export function effectiveFlowStep(steps: readonly FlowStepRow[], derived: FlowSt
   };
 }
 
-/** One stage as the project page draws it: whether its rule is met, a short state text, and for Design and Renovation
-    the second layer (designSteps / categories). */
 export interface FlowStageStatus {
   key: FlowStepKey;
   label: string;
   complete: boolean;
-  /** Complete but the project still waits here: Sales order linked, no payment recorded on it yet. */
   waiting: boolean;
   state: string;
-  /** Design only: each Design step, in order. */
   designSteps?: DesignStepStatus[];
-  /** Renovation only: every catalog category, on the project or not. */
   categories?: RenovationCategoryStatus[];
 }
 
-/** The flow with each stage's status. */
 export interface ProjectFlow extends FlowView {
   stages: FlowStageStatus[];
 }
@@ -183,7 +160,6 @@ function stageState(key: FlowStepKey, f: FlowFacts, design: readonly DesignStepS
   }
 }
 
-/** Every active stage, in order, with its status. */
 export function flowStages(
   steps: readonly FlowStepRow[], f: FlowFacts, design: readonly DesignStepStatus[], cats: readonly RenovationCategoryStatus[],
 ): FlowStageStatus[] {
@@ -198,8 +174,6 @@ export function flowStages(
   }));
 }
 
-/** The stages' second layer as the project detail sends it (GET /api/renovation/:id `stageLayers`): every active stage's
-    complete flag and state, every catalog category (catalog order) for Renovation, and the Design steps. */
 export interface StageLayers {
   stages: Array<{ key: FlowStepKey; label: string; complete: boolean; waiting: boolean; state: string }>;
   renovation: { categories: RenovationCategoryStatus[] };

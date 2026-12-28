@@ -1,18 +1,3 @@
-/* The SO Amendment queue carries cancellation requests since owner 2026-09-24
-   (「当有 SO request cancel bill - 需要在 SO amendment 出现」). What is asserted
-   here is what makes that merge SAFE rather than pretty:
-
-     · a cancellation's own statuses bucket correctly — a WITHDRAWN request must
-       not read as something still on a desk, which is exactly what the
-       amendment table (amendmentBucketOf) would have said about it;
-     · only SALES ORDER cancellations join this queue — a PO / DO cancellation
-       belongs to its own inbox and has nothing to do with these desks;
-     · the queue's one order (action first, newest first) holds across BOTH
-       kinds of row, so an old amendment cannot hide a cancellation raised today.
-
-   Both surfaces build their rows here, so a surface cannot disagree with the
-   other about any of it. */
-
 import { describe, expect, it } from 'vitest';
 import { buildAmendmentQueueRows, cancelApproverLabel, cancelBucketOf } from './amendment-queue-rows';
 import type { AmendmentRow } from './so-amendment-queries';
@@ -113,10 +98,10 @@ describe('buildAmendmentQueueRows', () => {
       ],
     );
     expect(rows.map((r) => r.key)).toEqual([
-      'cancel:new-open',      // Requested, newest
-      'amendment:old-open',   // Requested, older
-      'amendment:approved',   // Approved
-      'cancel:withdrawn',     // closed
+      'cancel:new-open',
+      'amendment:old-open',
+      'amendment:approved',
+      'cancel:withdrawn',
     ]);
   });
 
@@ -150,10 +135,6 @@ describe('buildAmendmentQueueRows', () => {
     });
   });
 
-  /* Owner 2026-09-24: 「为什么 ref 不会出现?每个 SO 都会有的」 — the column was
-     blank on every cancellation row. It now resolves through customerRefOf, the
-     SAME rule the amendment rows and the Sales Order list use, so one order
-     cannot show two references. */
   it("shows the Sales Order's reference, by the Sales Order list's own rule", () => {
     const [withRef] = build([], [cancel({ doc_ref: 'MR TAN / SUNWAY', doc_customer_so_no: 'IGNORED' })]);
     expect(withRef!.reference).toBe('MR TAN / SUNWAY');

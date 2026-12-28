@@ -7,9 +7,6 @@ import { useApi } from '../lib/useApi';
 import { rm } from '../lib/format';
 import { TONE, cx } from '../lib/design-tokens';
 
-/** Unbilled deliveries — ported from 2990's SCM, drawn in Conts. Read-only AR report:
- *  delivery orders dispatched but not yet billed (no active sales invoice). Money sen. */
-
 interface Row { id: string; doNumber: string; customerName: string; doDate: string; status: string; soDocNo: string; totalSen: number; lineCount: number }
 interface Payload { data: Row[]; totalSen: number; generatedAt: string }
 

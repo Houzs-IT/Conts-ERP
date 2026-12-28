@@ -1,28 +1,9 @@
-/**
- * The HC Delivery sheet's Outstanding PO feed — phase 3 of the ERP cutover
- * (owner 2026-09-16: 「第三期换 Outstanding PO」).
- *
- * `reference/PO_Outstanding.gs` used to pull AutoCount's
- * `GET /PurchaseOrder/getOutstanding` into the "Outstanding PO" tab (header at
- * row 11, rows 1–10 kept for the team) and push the three "Supplier Delivery
- * Date" columns back with `PUT /PurchaseOrder/update-udf-dates` — the book's
- * header UDFs `EDate / EDate2 / EDate3`, which the ERP already maps to
- * `supplier_delivery_date_2 / 3 / 4` (services/autocount-po-supplier-dates.ts).
- * This module emits the AutoCount field NAMES the script keys on, so the sheet
- * side only changes its URL.
- *
- * Kept free of Hono so the SQL runs in tests-pg against real Postgres.
- */
 import { PO_STATUS_BUCKETS } from "../scm/lib/po-status-buckets";
 
-/** Raised but not received in full — the PO list's own `outstanding` roll-up,
- *  the single home of that decision (audit:duplicated-decisions). A held PO
- *  is still outstanding; RECEIVED, CANCELLED and DRAFT are not. */
 export const PO_OUTSTANDING_STATUSES: readonly string[] = PO_STATUS_BUCKETS.outstanding!;
 
 const inList = (xs: Iterable<string>) => [...xs].sort().map((s) => `'${s}'`).join(", ");
 
-/** One outstanding PO LINE, as the feed SQL returns it (dates as `::text`). */
 export type PoFeedRow = {
   po_id: string;
   po_number: string;
@@ -46,7 +27,6 @@ export type PoFeedRow = {
   supplier_delivery_date_4: string | null;
 };
 
-/** The record the sheet's writer reads — AutoCount's field names, on purpose. */
 export type OutstandingPoRecord = {
   DocNo: string;
   ErpDocNo: string;
@@ -68,15 +48,6 @@ export type OutstandingPoRecord = {
   OnHold: boolean;
 };
 
-/**
- * Binds: ?1 company_id. Every line with quantity still to receive on a PO the
- * list calls outstanding, this company only, oldest PO first and lines in
- * their stored order. Location is the line's warehouse, else the header's
- * (the same effective-warehouse rule as the GRN picker); Delivery Date is the
- * line's own, else the header's expected date; the three supplier dates are
- * HEADER slots 2/3/4, which is what the book's UDFs hold. SO Doc No. is the
- * book's number for the line's source order, when the line has one.
- */
 export const FEED_OUTSTANDING_PO_SQL = `
 SELECT po.id::text AS po_id,
        po.po_number,
@@ -116,7 +87,6 @@ const blankToNull = (v: string | null | undefined): string | null => {
 
 export function toOutstandingPoRecord(r: PoFeedRow): OutstandingPoRecord {
   return {
-    // The book's number when the PO has one, so the sheet's key does not change.
     DocNo: r.linked_ac_docno ?? r.po_number,
     ErpDocNo: r.po_number,
     SODocNo: r.so_ac_docno ?? r.so_doc_no ?? null,
@@ -138,15 +108,12 @@ export function toOutstandingPoRecord(r: PoFeedRow): OutstandingPoRecord {
   };
 }
 
-/** The sheet's three date columns → the ERP's header slots. Slot 1 of the ERP
- *  is the base date (`expected_at`), so the sheet's 1/2/3 are slots 2/3/4. */
 export const SHEET_PO_DATE_SLOTS = [
   ["SupplierDeliveryDate1", 2],
   ["SupplierDeliveryDate2", 3],
   ["SupplierDeliveryDate3", 4],
 ] as const;
 
-/** One PO header as the write leg reads it before deciding what moved. */
 export type PoHeadForSheet = {
   id: string;
   po_number: string;

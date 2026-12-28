@@ -34,13 +34,10 @@ describe('stock take Excel export', () => {
     expect(rows[0]).toEqual(['HC-STK-2610-005']);
     expect(rows[3]).toEqual(['SKU', 'Name', 'Variant', 'System Qty', 'Counted Qty', 'Rack', 'Notes', 'Variance', 'Value (RM)', 'Counted By']);
     expect(rows[4]).toEqual(['MATT-A', 'Mattress A', undefined, 4, 6, 'Rack L5.1', undefined, 2, 1000, 'Adrian']);
-    /* Uncounted: no count, no variance, no value, nobody — the row ends at System Qty. */
     expect(rows[5]).toEqual(['MATT-B', 'Mattress A', 'Size Q', 3]);
     expect(ws.I5!.z).toBe(AMOUNT_FORMAT);
   });
 
-  /* The stored variance column is written by nothing (it arrives null): the export works it out as
-     counted − system, as the screen does, so Variance and the RM gain/loss are never blank. */
   it('computes variance and RM from counted and system, not the unwritten variance column', async () => {
     const { rows } = await grid([line({ variance: null, system_qty: 10, counted_qty: 7 })]);
     expect(rows[4]).toEqual(['MATT-A', 'Mattress A', undefined, 10, 7, 'Rack L5.1', undefined, -3, -1500, 'Adrian']);

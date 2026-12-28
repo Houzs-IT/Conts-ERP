@@ -1,36 +1,12 @@
-// ----------------------------------------------------------------------------
-// acc/payout-advice — the document that says which reports one credit pays.
-//
-// Owner, 2026-08-20: for pbb 就是几份 excel 对一份 pdf.
-//
-// Public Bank sends a transaction file per settlement date and, when it pays,
-// ONE IBG advice covering several of them. This stores that advice and lines it
-// up against the reports already uploaded, so three questions get answers:
-//
-//   · does each day agree?   the advice's figure for a day against that day's
-//                            report — a difference is the finding
-//   · what is missing?       a day the advice names whose report is not here
-//   · what will the bank show? one credit, the advice's own total
-//
-// Reading the PDF is acc/pbb-advice. This file only stores and compares.
-// ----------------------------------------------------------------------------
-
 import type { PbbAdvice } from './pbb-advice';
 
-/** One settlement date of a payout, against the report for that date. */
 export type PayoutDay = {
   settledOn: string;
-  /** What the advice says that day came to. */
   adviceNetSen: number;
   batchId: number | null;
   fileName: string | null;
-  /** What the uploaded report itself nets, when there is one. */
   reportNetSen: number | null;
-  /** report − (advice + charge). Zero is agreement; anything else is the finding. */
   differenceSen: number | null;
-  /** What the bank deducted from this day's payout and where it was booked
-      (docs/bugs/0787) — 0 / null when nothing was. Counted as paid: the money
-      left the acquirer's transit, just not into the bank. */
   chargeSen: number;
   chargeAccountCode: string | null;
   chargeNote: string | null;
@@ -44,19 +20,15 @@ export type PayoutDay = {
 export type PayoutStatus = {
   netSen: number;
   days: PayoutDay[];
-  /** Every day has a report, they all agree, and every report is reconciled. */
   readyToReceive: boolean;
-  /** One sentence saying what is in the way, or null when nothing is. */
   blockedBy: string | null;
 };
 
-/** A merchant report as this comparison needs it. */
 export type ReportForPayout = {
   id: number;
   fileName: string;
   periodFrom: string;
   periodTo: string;
-  /** stated net when the file states one, else the sum of its lines. */
   payableSen: number;
   openLines: number;
 };
@@ -73,8 +45,6 @@ const rm = (sen: number) =>
  * Bank's files are one day each, and the check below would catch anything else
  * as a difference rather than silently double-counting.
  */
-/** A day as the advice (or its stored day row) hands it over. The charge
-    fields ride on the STORED row — a freshly read advice carries none. */
 export type AdviceDayInput = {
   settledOn: string;
   netSen: number;
@@ -94,7 +64,6 @@ export function statusOfPayout(
   for (const b of advice.batches) {
     const at = byDate.get(b.settledOn) ?? { netSen: 0, charge: {} };
     at.netSen += b.netSen;
-    /* One charge per day row, and one day row per settled_on. */
     if (b.chargeSen != null && b.chargeSen > 0) at.charge = b;
     byDate.set(b.settledOn, at);
   }
@@ -134,10 +103,6 @@ export function statusOfPayout(
     };
   });
 
-  /* ONE sentence, naming the first thing in the way — and the order is the
-     order they have to be dealt with in: a missing report cannot be checked, a
-     report that disagrees cannot be reconciled past, and a reconciled report is
-     the last gate. Listing all three at once would be a wall nobody reads. */
   const missing = days.filter((d) => d.state === 'REPORT_MISSING');
   const differs = days.filter((d) => d.state === 'DIFFERS');
   const open = days.filter((d) => d.state === 'REPORT_NOT_RECONCILED');

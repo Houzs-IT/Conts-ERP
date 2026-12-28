@@ -1,32 +1,3 @@
-// ----------------------------------------------------------------------------
-// card-in-bank — how much of a card payment the acquirer has paid into a bank
-// by a given day (owner 2026-11-05: card money is Cash In on the swipe date),
-// and whether the merchant's report has matched the rest (owner 2026-11-06:
-// 分多一个 condition).
-//
-// The chain is the settlement module's own: the payment row (the SOPAY / SIPAY
-// journal's source_doc_no) → acc_settlement_matches → its settlement line →
-// that line's statement (batch) → the statement's bank credits
-// (acc_settlement_receipts). A statement pays out as one or more credits, so a
-// payment is in the bank in the proportion its statement has been received
-// (credits plus what the bank kept off them, against what the statement said
-// it would pay), capped at all of it. A payment no statement claims is not in
-// the bank.
-//
-// What the bank kept is booked in one of two places: on the credit itself
-// (acc_settlement_receipts.charge_sen), or on the payout's ADVICE DAY
-// (acc_settlement_payout_batches.charge_sen, acc/payout-charge — PBB's 06/06
-// "Offset Amount" of RM 324 he booked on 2026-09-10). Both count, the advice
-// day's once its report has a credit in the bank: kept off that payout, it
-// settles with it (owner 2026-11-10: 应该是324，那时说了是手续费不是？ — the
-// report had read "the bank has paid 90%").
-//
-// Merchant matched is its own answer, never "in the bank": the acquirer has said
-// it will pay, and it does, usually within 3 days, but at a month end that money
-// can be a third of the month's swipes (2990 on 31/08), and the report's bank
-// columns agree with the bank statements.
-// ----------------------------------------------------------------------------
-
 import { paginateAll } from '../scm/lib/paginate-all';
 import type { resolveRoles } from './rules';
 
@@ -35,13 +6,11 @@ export type CardPayoutFacts = {
   rows: Array<{ id: number; batch_id: number; confirmed_at: string | null }>;
   batches: Array<{ id: number; stated_net_sen: number | null; net_sen: number | null }>;
   receipts: Array<{ batch_id: number; received_on: string; amount_sen: number; charge_sen: number | null; je_no: string | null }>;
-  /** What the bank kept off a payout, booked on its advice day; a caller that reads no advice days passes none. */
   dayCharges?: Array<{ batch_id: number; charge_sen: number | null; charge_je_no: string | null }>;
 };
 
 export const paymentKey = (source: string, paymentId: string): string => `${source.replace(/_REVERSAL$/, '')}:${paymentId}`;
 
-/** Each claimed payment's share (0..1) that reached a bank on or before `asOf`, keyed by paymentKey. */
 export function inBankShares(facts: CardPayoutFacts, asOf: string): Map<string, number> {
   const payable = new Map<number, number>();
   for (const b of facts.batches) payable.set(Number(b.id), Number(b.stated_net_sen ?? b.net_sen ?? 0));
@@ -89,10 +58,8 @@ export function merchantMatched(facts: CardPayoutFacts): Set<string> {
   return out;
 }
 
-/* The PostgREST client is untyped throughout the acc layer; borrow its type rather than write any. */
 type Sb = Parameters<typeof resolveRoles>[0];
 
-/** The company's whole settlement history — five small tables, read once. */
 export async function loadCardPayoutFacts(sb: Sb, companyId: number): Promise<{ ok: true; facts: CardPayoutFacts } | { ok: false; reason: string }> {
   const read = <T>(table: string, cols: string) => paginateAll<T>((f, t) => sb.from(table).select(cols).eq('company_id', companyId).order('id').range(f, t));
   const [matches, rows, batches, receipts, dayCharges] = await Promise.all([

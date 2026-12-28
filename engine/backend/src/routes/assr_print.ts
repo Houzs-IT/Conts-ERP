@@ -18,29 +18,10 @@ import { fmtDate, fmtDateTime } from "../scm/shared/format";
 import { assrStageLabel } from "../scm/shared/assr-stage-labels";
 import { assrSubStatusLabelOf } from "../scm/shared/assr-sub-statuses";
 
-// Formal service-case document modeled on a standard Malaysian business
-// invoice/service report:
-//   · Letterhead with company name, registration no., and address
-//   · Plain document title + reference metadata
-//   · Two-column labeled customer / service details (no boxes)
-//   · Minimal itemised list separated by horizontal rules
-//   · Plain numbered sections
-//   · Black & white, light use of a single accent rule
-// No coloured backgrounds, no pills, no zebra rows, no decorative blocks.
-//
-// Three variants share the same chrome; differ in which sections they
-// include and what extras (tracker SVG, QR code, acknowledgement) ride
-// along. Variant chosen via `?variant=customer|supplier|office`.
-// Default `office` preserves the legacy single-template behaviour.
-
 const app = new Hono<{ Bindings: Env }>();
 
 type Variant = "office" | "customer" | "supplier";
 
-/* Sign-off panels and footer contact name the entity on the letterhead, not
-   the case's company — a 2990 case printed on Houzs paper used to say
-   "2990 HOME Representative" under a Houzs Century heading. `both` heads with
-   Houzs, so Houzs signs. */
 export function signoffCompanyCode(entity: string, companyCode: string): string {
   const caseEntity = companyCode === HOUZS_COMPANY_CODE ? "houzs" : "2990";
   if (entity === caseEntity) return companyCode;
@@ -56,22 +37,8 @@ function esc(s: unknown): string {
     .replace(/"/g, "&quot;");
 }
 
-// All printed dates/timestamps render in Malaysia wall-clock time
-// (UTC+8). The Worker runs in UTC and the old getUTC* formatting
-// printed instants 8 hours behind the office clock (Nick 2026-07-14:
-// the printed "Generated" stamp read 8h early). Date-only strings (YYYY-MM-DD)
-// parse as UTC midnight, so the +8h shift never moves their calendar day.
 const MYT_OFFSET_MS = 8 * 60 * 60 * 1000;
 
-// fmtDate / fmtDateTime come from scm/shared/format — the one date rule. The
-// hand-rolled +8h copies that used to live here produced the same DD/MM/YYYY,
-// which is exactly why they survived: agreeing today is not the same as being
-// one rule, and the ASSR copy of fmtDateTime had ALREADY drifted (it lacked the
-// naive-wall-clock branch the Projects copy grew on 2026-08-12, so a crew time
-// typed as 11:00 printed as 19:00).
-
-// "Printed 30/07/2026 11:05 PM" — the sign-off footer's print stamp
-// (Nico 2026-07-30: date [hh:mm @AM/PM]; day first since YH, 11 Nov 2026). MYT like fmtDateTime.
 function printedStamp(): string {
   const d = new Date(Date.now() + MYT_OFFSET_MS);
   const yyyy = d.getUTCFullYear();
@@ -84,17 +51,6 @@ function printedStamp(): string {
   return `${dd}/${mm}/${yyyy} ${h12}:${min} ${ampm}`;
 }
 
-/* The stage wording moved to scm/shared/assr-stage-labels.ts (assrStageLabel).
-   This map was one of FIVE hand-written copies, and the note below — written
-   when RESOLUTION_LABEL was unified — applied word for word to the map that
-   used to sit right here and was not applied to it. The customer portal's copy
-   had no `voided` arm at all and printed the raw slug, while this one printed
-   "Voided — Not Valid". */
-
-/* Owner-approved wording (2026-08-11). Kept identical in all three
-   copies of this map — backend print, desktop StatusDot, mobile — because
-   the document and the app showing the same case different words is what
-   sent us looking in the first place. */
 const RESOLUTION_LABEL: Record<string, string> = {
   replace_unit: "Replace Unit",
   supplier_repair: "Supplier Service",
@@ -128,12 +84,6 @@ async function fetchAsDataUri(env: Env, key: string, fallbackMime = "image/png")
   }
 }
 
-/**
- * Compute the on-paper "Target Completion" for the supplier variant.
- * Uses `stage_entered_at + stage_target_days` for the case's CURRENT
- * stage — i.e. the supplier sees how long they've got from now to
- * the next handoff, not the case's e2e deadline.
- */
 function supplierTargetDateIso(stageEnteredAt: string | null, stageTargetDays: number | null | undefined): string | null {
   if (!stageEnteredAt || !stageTargetDays) return null;
   const iso = stageEnteredAt.endsWith("Z") ? stageEnteredAt : stageEnteredAt + "Z";
@@ -227,7 +177,6 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
       issue_category: string | null;
       stage: string;
     }>);
-  // Fallback so the section always renders at least this case (no/blank name).
   if (!relatedCases.some((r) => r.assr_no === cs.assr_no)) {
     relatedCases.push({
       assr_no: cs.assr_no,
@@ -238,11 +187,6 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
     });
   }
 
-  // ── Company identity (per-company branding) ─────────────────
-  // Letterhead / footer / inline labels come from the DOCUMENT's company —
-  // the case row's company_id (a 2990 case must print 2990's identity no
-  // matter which company the operator has active). Fallback: the request's
-  // active company, then HOUZS.
   const companyCode = await resolveCompanyCode(
     c.env,
     (cs as any).company_id ?? c.get("companyCode"),
@@ -250,11 +194,6 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
   const branding = await getBrandingForCompany(c.env, companyCode);
   const coAddressLines = brandingAddressLines(composeBrandingAddress(branding));
 
-  // Uploaded per-company letterhead logo wins; the bundled Houzs wordmark is
-  // HOUZS-only (it must never head another company's paper); otherwise the
-  // text fallback renders the company name.
-  // letterheadLogoKey: the dedicated print logo when one is uploaded, else the
-  // on-screen one (the app chrome is dark, paper is white — see Branding).
   const printLogoKey = letterheadLogoKey(branding);
   const logoUri = printLogoKey
     ? await fetchAsDataUri(c.env, printLogoKey)
@@ -262,15 +201,6 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
       ? await fetchAsDataUri(c.env, "static/logo-wordmark.png")
       : null;
 
-  /* ── Letterhead subject (owner 2026-08-11) ────────────────────────────────
-     Which company's paper this prints on is now the OPERATOR's choice, not a
-     consequence of which company owns the record. The two entities share a
-     service operation, so a case raised under one is routinely handed to the
-     customer on the other's letterhead — and `both` names them separately when
-     the distinction matters.
-
-     Default is the case's own company, so every existing link and bookmark
-     prints exactly what it printed before. */
   type PrintEntity = "houzs" | "2990" | "both";
   const caseEntity: PrintEntity = companyCode === HOUZS_COMPANY_CODE ? "houzs" : "2990";
   const rawEntity = (c.req.query("entity") || "").toLowerCase();
@@ -279,9 +209,6 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
       ? (rawEntity as PrintEntity)
       : caseEntity;
 
-  /* One entity's letterhead facts. Everything comes from the Branding config
-     (Settings → Branding) — the identity is edited in one place and every
-     document follows, which is the whole point of that record. */
   type EntityProfile = {
     name: string;
     reg: string | null;
@@ -289,7 +216,6 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
     tel: string | null;
     email: string | null;
     logo: string | null;
-    /** Square mark vs wide wordmark — drives the logo's fit, not its width. */
     square: boolean;
   };
   const loadEntityProfile = async (code: string): Promise<EntityProfile> => {
@@ -300,10 +226,6 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
       : code === HOUZS_COMPANY_CODE
         ? await fetchAsDataUri(c.env, "static/logo-wordmark.png")
         : null;
-    /* The contact row is driven by the CS contact fields, not by a hardcoded
-       company check: Houzs carries csPhone/csEmail (the numbers a customer
-       should actually call), 2990 carries neither, so 2990's letterhead comes
-       out contact-free without this code naming either of them. */
     const csTel = (b as { csPhone?: string | null }).csPhone || null;
     const csMail = (b as { csEmail?: string | null }).csEmail || null;
     return {
@@ -322,8 +244,6 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
   const homeProfile = entity === "2990" || entity === "both"
     ? await loadEntityProfile("2990")
     : null;
-  // `both` heads the paper with Houzs (the service provider) and names 2990 in
-  // the band below; the single-entity modes head with whoever was picked.
   const headProfile = (entity === "2990" ? homeProfile : houzsProfile) ?? {
     name: branding.companyName,
     reg: branding.registrationNo || null,
@@ -339,9 +259,6 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
     ? branding
     : await getBrandingForCompany(c.env, signCode);
   const coShort = shortCompanyName(signBranding.companyName);
-  // Warehouse/CS contact line: the historical HOUZS CS number is not part of
-  // the Branding config, so HOUZS keeps its literal (unchanged output); other
-  // companies show their branding phone (blank → line renders without one).
   const csPhone = signCode === HOUZS_COMPANY_CODE ? "011-6155 6133" : signBranding.phone;
 
   const imageAttachments = attachments.filter((a: any) =>
@@ -350,17 +267,10 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
   const otherAttachments = attachments.filter(
     (a: any) => !(a.content_type || "").startsWith("image/")
   );
-  // Customer print hides only attachments staff EXPLICITLY marked
-  // internal (visible_to_customer = 0). The column's D1-era default was
-  // 1 (show), but the Postgres cut-over dropped that default so every
-  // upload since lands as NULL — treating NULL as hidden silently
-  // stripped all photos from the customer copy. NULL/undefined now
-  // means "not hidden" → visible, matching the original intent.
-  // Supplier print shows everything; office sees the lot.
   const showImage = (a: any): boolean => {
     if (isOffice) return true;
     if (isCustomer) return a.visible_to_customer !== 0 && a.visible_to_customer !== false;
-    return true; // supplier
+    return true;
   };
   const inlinedImages: Array<{ category: string; file_name: string | null; data_url: string }> = [];
   for (const att of imageAttachments as any[]) {
@@ -374,30 +284,16 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
     });
   }
 
-  // Nick 2026-07-03: customer print follows the boxed ASSR Form too —
-  // all three sheets share the strict-B&W boxed design, so the colour
-  // tracker, QR panel, and notice layout are gone from print. Customers
-  // reach the portal via the track-link message instead.
-
-  // Supplier variant — derive the target-completion date for the
-  // current stage from the snapshotted `stage_target_days`.
   const supplierTargetIso = isSupplier
     ? supplierTargetDateIso((cs as any).stage_entered_at, (cs as any).stage_target_days)
     : null;
 
-  /* One factory trip's own paper (owner 2026-09-24): ?round=<trip id> on the
-     supplier copy prints that trip as a Supplier Return Note headed by its
-     SVC-RTN number, so three trips of one case are three distinct documents. */
   const roundId = isSupplier ? parseInt(c.req.query("round") || "", 10) : NaN;
   const trip = Number.isFinite(roundId)
     ? ((detail as any).supplier_returns ?? []).find((r: any) => Number(r.id) === roundId) ?? null
     : null;
   if (Number.isFinite(roundId) && !trip) return c.text("Not found", 404);
 
-  /* The Supplier Service Order (supplier copy, no explicit ?round=) still shows
-     the case's CURRENT supplier-return number before the ASSR No (owner
-     2026-09-28), so the paper the supplier receives is traceable to its return
-     document. Per-trip Return Notes (?round=) keep their own number. */
   const currentReturn = trip || !isSupplier
     ? null
     : ((detail as any).supplier_returns ?? [])
@@ -414,35 +310,13 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
     : isSupplier ? "Supplier Copy — for acknowledgement"
     : "";
 
-  // Status pills (design: two outlined pills top-right). SERVICE maps
-  // the resolution method to a service-location bucket; STATUS is the
-  // workflow stage. Both render static — change in-app and reprint.
-  /* The REAL resolution method, worded exactly as the app words it (owner
-     2026-08-11). This used to collapse the five methods into three buckets —
-     "At Customer" / "Return to Supplier" / "Internal (own team)" — which threw
-     away the distinction the reader cares about most: Replace Unit and Supplier
-     Service both printed "Return to Supplier", so a customer could not tell
-     from the paper whether they were waiting on a new unit or a repair. Same
-     for the two on-site methods, which hid whether we or the supplier turns up. */
   const servicePillLabel = cs.resolution_method
     ? RESOLUTION_LABEL[cs.resolution_method] || cs.resolution_method
     : "—";
   const statusPillLabel = assrStageLabel(cs.stage);
-  // Void reason prints beneath the status when the case is voided
-  // (Nico 2026-07-29) so the recipient sees why it was rejected.
   const voidReason = cs.stage === "voided" && (cs as any).void_reason
     ? String((cs as any).void_reason)
     : null;
-  /* Switchable sub-status (mig 0116) — where inside the stage the case sits.
-     The comment here used to say "the supplier copy shows it", but the render
-     never gated on the variant, so it has always printed on the CUSTOMER copy
-     too. Owner 2026-08-07 kept it there and asked that it say who is holding
-     the case: "Pending Inspection" alone reads as though the customer's sofa is
-     waiting on the supplier when it is in fact sitting with us. The two
-     supplier states already name the supplier; the two internal ones named
-     nobody. Only those two print differently from the screens; the rest come
-     from the shared list, which is how Pending Customer Pickup reaches the
-     report (docs/bugs/0890). */
   const PRINT_SUB_STATUS_LABEL: Record<string, string> = {
     pending_inspection: "Pending Inspection — our team",
     qc_issue_result: "QC Issue Result — our team",
@@ -450,12 +324,6 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
   const subKey = String((cs as any).sub_status ?? "");
   const subStatusLabel = PRINT_SUB_STATUS_LABEL[subKey] ?? assrSubStatusLabelOf(subKey);
 
-  // Warehouse — auto-detected from the case's delivery area (location
-  // code) via the SCM State-to-Warehouse mapping (scm.state_warehouse_
-  // mappings, company-scoped, configurable in SCM settings), so the
-  // supplier copy shows which warehouse the item moves through. Falls
-  // back to the legacy public.warehouses code table, then em-dash.
-  // Wrapped in try/catch: the D1 test mirror has no scm schema.
   const LOCATION_STATE: Record<string, string> = {
     KL: "Kuala Lumpur",
     PG: "Pulau Pinang",
@@ -1065,8 +933,6 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
     </div>` : ""}
 
     ${!isSupplier ? (() => {
-      // ── ASSR Form (design handoff) — boxed meta grid, black section
-      // bars, fixed items table, 3-up photo grid, dual sign-off. ──
       const officeItems = (items as any[]).map((it, i) => `
         <div class="itable" style="grid-template-columns: 10mm 1fr 12mm 12mm 1.4fr;">
           <span class="td">${i + 1}</span>
@@ -1082,13 +948,6 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
           <span class="td blank"></span><span class="td blank"></span><span class="td blank"></span><span class="td blank"></span><span class="td blank"></span>
         </div>`);
       }
-      // Split the case photos into the two panels ops asked for on the
-      // customer copy: the reported defect ("Service Issue") vs the
-      // post-return quality shots ("QC Approved"). Categories mirror the
-      // case-page grouping. Completion / sign-off / delivery images
-      // belong to the sign-off block, not the reference grids, so they
-      // are excluded from both; anything else (incl. uncategorised
-      // legacy photos) falls under Service Issue so none is dropped.
       const qcCats = new Set(["inspection_report", "receipt_evidence"]);
       const skipCats = new Set(["completion", "delivery_pod", "sign_off", "signature"]);
       const qcPhotos = inlinedImages.filter((a) => qcCats.has(a.category));
@@ -1180,7 +1039,6 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
     })() : ""}
 
     ${isSupplier ? (() => {
-      // ── Supplier Service Order (design handoff). ──
       const supItems = (items as any[]).map((it, i) => `
         <div class="itable" style="grid-template-columns: 10mm 1fr 12mm 12mm 1.4fr;">
           <span class="td">${i + 1}</span>
@@ -1201,11 +1059,6 @@ app.get("/:id", requirePermission("service_cases.read"), async (c) => {
     </div>
 
     ${(() => {
-      // Return trip + its key dates — on BOTH the per-trip Return Note (?round=)
-      // and the Supplier Service Order (uses the current trip). Owner 2026-09-28:
-      // the supplier's paper carries sent-to-supplier and back-from-supplier
-      // dates. Return ref (SVC-RTN) already appears in the header ref line, and
-      // Cust. Pickup is the same date as Sent to Supplier in practice — both dropped.
       const t: any = trip || currentReturn;
       if (!t) return "";
       return `

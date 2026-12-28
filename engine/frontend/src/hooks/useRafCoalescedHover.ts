@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-/**
- * Keeps hover entry/exit immediate while limiting pointer-move state updates to
- * one per animation frame. The latest move wins, and pending work is cancelled
- * when the pointer leaves or the consumer unmounts.
- */
 export function useRafCoalescedHover<T>() {
   const [hover, setHover] = useState<T | null>(null);
   const frameRef = useRef<number | null>(null);

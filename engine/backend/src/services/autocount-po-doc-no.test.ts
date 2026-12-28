@@ -1,12 +1,3 @@
-// The order's reference goes to AutoCount's Ref, never to its "PO Doc No.", and
-// a purchase order names the sales orders it was made from the way the office
-// plug-in does (docs/bugs/0926).
-//
-// Measured on the live book on 2026-09-15:
-//   - ERP edits changed "UDF PO Doc No." from a PO number to the reference on 92
-//     orders and from blank to the reference on 376;
-//   - plug-in purchase orders carry the order's number in UDF_SONo on 908 of 910
-//     pairs, and the order's reference in Ref on 897.
 import { describe, expect, test } from 'vitest';
 import {
   clearedAcKeys,

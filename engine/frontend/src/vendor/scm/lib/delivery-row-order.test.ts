@@ -8,7 +8,6 @@ describe('orderComparator', () => {
     expect(by(['c', 'a', 'b'], ['a', 'b', 'c'])).toEqual(['c', 'a', 'b']);
   });
   it('keeps unlisted keys after the listed ones, in their input order', () => {
-    // b,d unlisted → after a,c (a before c per the order), keeping b before d.
     expect(by(['a', 'c'], ['b', 'a', 'd', 'c'])).toEqual(['a', 'c', 'b', 'd']);
   });
   it('an empty order leaves everything in its natural order', () => {

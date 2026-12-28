@@ -1,9 +1,3 @@
-/* A utility bill's cost, booked against its accrual when the bill is sent, in the month it is for (chew, 22 Dec 2026). Pinned:
-     · sent: one entry per day, Dr the kind's expense / Cr its accrual, each line with its unit; another account left alone;
-     · paid, or its payment cancelled: nothing more and nothing less; synced again: nothing more;
-     · rejected or withdrawn: reversed on its own day; sent again: booked again; a bill changed: that day's entry again;
-     · the day: the bill's date in the month it is for, else that month's last day (wifi's period into the next month);
-     · a kind whose expense account the chart lacks is skipped; a day before the ledger start is booked on the start. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { settleRequest } from './claims-voucher-hooks';

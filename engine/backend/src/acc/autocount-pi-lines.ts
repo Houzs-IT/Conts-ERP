@@ -1,8 +1,3 @@
-// Conts only: what AutoCount's purchase invoices said, line by line, view only (chew, 18 + 24 Nov 2026; migration 0370).
-// The ACJ journal of an AutoCount PI (acc/autocount-journals.ts) kept its accounts; AutoCount's Purchase journal listing
-// also has each line's description and project, and the supplier's own invoice number (Ref 2). Those lines are kept
-// here as AutoCount printed them and post nothing. An opening bill (purchase_invoices.opening_balance) is the open
-// balance of one such PI: it is linked to it by its supplier and invoice number, so the bill's page can show the lines.
 import { paginateAll } from '../scm/lib/paginate-all';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as everywhere in acc/ */
@@ -24,23 +19,17 @@ const text = (v: unknown): string => (typeof v === 'string' || typeof v === 'num
 const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
 const isSen = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
-/** The invoice number as compared: spaces and case do not count ("JY5030 PI" is "jy5030pi"). */
 export const refKey = (v: string | null | undefined): string => String(v ?? '').replace(/\s+/g, '').toUpperCase();
 
-/** The keys an opening bill is found under. A bill AutoCount gave no number of its own, or one its supplier repeats,
- *  was opened as "<ref> <supplier> <day>" ("1 400-P002 2026-10-31", "NO NO 400-C010 2026-04-17"): it is that ref on
- *  that day. Any other is its number alone. */
 export function openingBillKey(invoiceNumber: string, supplierCode: string): string {
   const m = /^(.*\S)\s+(\S+)\s+(\d{4}-\d{2}-\d{2})$/.exec(invoiceNumber.trim());
   if (m && m[2].toUpperCase() === supplierCode.toUpperCase()) return `${supplierCode}|${refKey(m[1])}|${m[3]}`;
   return `${supplierCode}|${refKey(invoiceNumber)}`;
 }
 
-/** The keys an AutoCount PI answers to: its ref alone, and its ref on its day. */
 export const piKeys = (supplierCode: string, supplierRef: string, date: string): string[] =>
   [`${supplierCode}|${refKey(supplierRef)}`, `${supplierCode}|${refKey(supplierRef)}|${date}`];
 
-/** Pairs opening bills with PIs. A key two PIs answer to links nothing: which one it is, is for a person to say. */
 export function matchOpeningBills(
   bills: { id: string; invoiceNumber: string; supplierCode: string }[],
   pis: { piNo: string; supplierCode: string; supplierRef: string | null; date: string }[],
@@ -77,7 +66,6 @@ function checkPi(raw: AutocountPiIn): string | null {
   return null;
 }
 
-/** Keeps the PIs' lines (each PI's replaced whole), then links every opening bill it can to its PI. */
 export async function importAutocountPiLines(sb: Db, companyId: number, pis: AutocountPiIn[], dryRun: boolean): Promise<AutocountPiResult | { ok: false; error: string }> {
   const out: AutocountPiResult = { stored: 0, lines: 0, errors: [], linked: [], ambiguous: [], unlinked: 0 };
   const good: AutocountPiIn[] = [];
@@ -104,7 +92,6 @@ export async function importAutocountPiLines(sb: Db, companyId: number, pis: Aut
     out.lines = rows.length;
   }
 
-  // Every PI kept so far (this call's too, on a dry run), against every opening bill.
   const kept = await paginateAll<{ pi_no: string; supplier_code: string; supplier_ref: string | null; doc_date: string }>((from, to) =>
     sb.from('acc_autocount_pi_lines').select('pi_no, supplier_code, supplier_ref, doc_date').eq('company_id', companyId).eq('line_no', 1)
       .order('pi_no').range(from, to));
@@ -140,8 +127,6 @@ export interface AutocountPiView {
   totalSen: number;
 }
 
-/** An AutoCount PI as its bill's page shows it: the lines off the supplier's account (what was bought, where it was
- *  charged), each debit less credit, and the total the supplier was credited. */
 export function piView(rows: { pi_no: string; doc_date: string; supplier_code: string; supplier_ref: string | null; account_code: string; account_desc: string | null; project: string | null; description: string | null; debit_sen: number; credit_sen: number; line_no: number }[]): AutocountPiView | null {
   if (!rows.length) return null;
   const sorted = [...rows].sort((a, b) => a.line_no - b.line_no);
@@ -155,7 +140,6 @@ export function piView(rows: { pi_no: string; doc_date: string; supplier_code: s
   return { piNo: head.pi_no, date: String(head.doc_date).slice(0, 10), supplierRef: head.supplier_ref, lines, totalSen };
 }
 
-/** The AutoCount PI behind an opening bill, or null. Fail-soft: a read that fails shows no lines rather than no bill. */
 export async function autocountPiFor(sb: Db, companyId: number, piNo: string | null | undefined): Promise<AutocountPiView | null> {
   if (!piNo) return null;
   const { data, error } = await sb.from('acc_autocount_pi_lines')

@@ -1,7 +1,3 @@
-// node --test src/lib/mcpActions.test.mjs. AI Connector actions, document flow and PDF links (owner, 26 Nov 2026):
-// the write fence (a plain connector token can never write), the single-use permit, the pending-action lifecycle on
-// real SQL (PGlite, the 0380 migration), meeting and email checks, flow shaping and the signed download links
-// (functions/_lib/mcpActions.ts, mcpInner.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -13,8 +9,7 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 const A = await import('../../functions/_lib/mcpActions.ts');
 const { grantActionPermit, takeActionPermit } = await import('../../functions/_lib/mcpInner.ts');
 
-const NOW = Date.parse('2026-11-26T02:00:00Z'); // 10:00 Malaysia time
-// The engine session entry (its named action), not Meetings: every Meetings write is never offered (review of #1765).
+const NOW = Date.parse('2026-11-26T02:00:00Z');
 const okPermit = { userId: 'u1', entryId: 'supply_chain_engine_session', method: 'POST', path: '/api/supply-chain/engine-session', exp: NOW + 60_000 };
 const base = { method: 'POST', path: '/api/supply-chain/engine-session', innerOk: true, actionId: 'mcpx_aaaaaaaaaaaaaaaaaaaa', permit: okPermit, userId: 'u1', now: NOW };
 
@@ -29,7 +24,6 @@ test('write fence: reads from the tool runner pass; a write needs the action id,
   assert.equal(A.connectorDecision({ ...base, method: 'GET', innerOk: false }), 'refuse');
   assert.equal(A.connectorDecision(base), 'write');
   assert.equal(A.connectorDecision({ ...base, path: '/api/supply-chain/engine-session/' }), 'write');
-  // A Meetings booking with its own permit: allowed again (owner, 22 Dec 2026), and only ever armed by an Approve.
   const meet = { ...okPermit, entryId: 'meeting_book', path: '/api/meetings/meetings' };
   assert.equal(A.connectorDecision({ ...base, path: meet.path, permit: meet }), 'write');
   assert.equal(A.connectorDecision({ ...base, actionId: '' }), 'refuse');
@@ -37,7 +31,6 @@ test('write fence: reads from the tool runner pass; a write needs the action id,
   assert.equal(A.connectorDecision({ ...base, permit: { ...okPermit, userId: 'u2' } }), 'refuse', 'another person');
   assert.equal(A.connectorDecision({ ...base, permit: { ...okPermit, exp: NOW } }), 'refuse', 'expired');
   assert.equal(A.connectorDecision({ ...base, method: 'PATCH' }), 'refuse', 'other method');
-  // A permit for the engine session entry opens no other route, even with a matching address in the permit.
   assert.equal(A.connectorDecision({ ...base, path: '/api/meetings/meetings' }), 'refuse');
   for (const p of ['/api/reservations', '/api/statements/finalise', '/api/payouts', '/api/meetings/meetings/1/cancel', '/api/users']) {
     assert.equal(A.connectorDecision({ ...base, path: p, permit: { ...okPermit, path: p } }), 'refuse', p);
@@ -46,7 +39,6 @@ test('write fence: reads from the tool runner pass; a write needs the action id,
 
 test('the named actions write through their catalog entries', () => {
   assert.deepEqual(A.NAMED_ENTRY, { meeting: 'meeting_book', engine_session: 'supply_chain_engine_session', reservation_note: 'reservation_details', cleaning_note: 'cleaning_job_update' });
-  // The Mail Center sign-on is excluded from propose_change, but its named actions may still use it.
   const eng = { userId: 'u1', entryId: 'supply_chain_engine_session', method: 'POST', path: '/api/supply-chain/engine-session', exp: NOW + 60_000 };
   assert.equal(A.connectorDecision({ ...base, path: '/api/supply-chain/engine-session', permit: eng }), 'write');
   assert.equal(A.connectorDecision({ ...base, path: '/api/supply-chain/engine-session', permit: { ...eng, entryId: 'nope' } }), 'refuse', 'unknown entry');

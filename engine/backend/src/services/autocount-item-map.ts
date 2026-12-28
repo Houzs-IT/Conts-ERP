@@ -1,12 +1,3 @@
-// GENERATED FILE — do not edit by hand.
-// Source: backend/scripts/data/autocount-erp-mapping-1561.csv
-// Regenerate: node scripts/gen-autocount-item-map.mjs
-// CI guard:   node scripts/gen-autocount-item-map.mjs --check
-//
-// One record per line: ac_code <TAB> erp_code <TAB> category <TAB> supplier.
-// The supplier column is the AutoCount CREDITOR code (400-A004 and friends),
-// which is also scm.suppliers.code — that is what makes it usable as the
-// disambiguator when one ERP code was opened from several AutoCount items.
 export const AC_ITEM_MAP_ROWS = 1577;
 export const AC_ITEM_MAP_TSV = `AERO-DIVAN ONLY	DIVAN ONLY	BEDFRAME	400-A001
 AERO-DIVAN ONLY (K)	DIVAN ONLY-(K)	BEDFRAME	400-A001

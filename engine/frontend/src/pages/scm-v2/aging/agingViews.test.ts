@@ -1,6 +1,3 @@
-/* What the aging screen works out from its report (ported from Houzs on 21 Nov 2026): days overdue and the buckets,
-   the By invoice lines, the tiles' counts and what a tile picks. */
-
 import { describe, expect, test } from 'vitest';
 import type { AgingRow } from '../../../vendor/scm/lib/aging-queries';
 import { agingInvoiceLines, agingPartyCounts, bucketLabel, daysBetween, linesIn, overdueBucket, partiesIn } from './agingViews';

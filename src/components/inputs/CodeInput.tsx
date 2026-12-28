@@ -6,7 +6,6 @@ export interface CodeInputProps {
   value: string;
   onChange: (digits: string) => void;
   label?: string;
-  /** Digits in the code. 6 for an authenticator app. */
   length?: number;
   help?: ReactNode;
   error?: string;
@@ -15,8 +14,6 @@ export interface CodeInputProps {
   required?: boolean;
 }
 
-/** A one-time sign-in code. No maxLength on the element: a pasted "123 456" or "123-456" would be cut to "123 45"
- *  before the spaces were dropped; instead the digits are kept and then trimmed to the length. */
 export function CodeInput({ value, onChange, length = 6, label = `${length}-digit code`, help, error, ...rest }: CodeInputProps) {
   const id = useId();
   return (

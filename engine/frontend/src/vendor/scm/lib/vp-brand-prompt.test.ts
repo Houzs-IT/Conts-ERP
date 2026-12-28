@@ -1,11 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChoiceOpts } from '../components/ChoiceDialog';
 
-/* "Which brand is this bill for?" (owner 2026-09-27) -- asked after a save whose
- * products name no brand, answered for the Venture Portal only. These pin what
- * the operator sees and what is written: the suggestion first, Skip writes
- * nothing, and a failed write is shown and asked again rather than lost. */
-
 const { authedFetch, serviceNotify } = vi.hoisted(() => ({
   authedFetch: vi.fn(),
   serviceNotify: vi.fn(),

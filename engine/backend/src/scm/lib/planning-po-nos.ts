@@ -1,16 +1,3 @@
-// ----------------------------------------------------------------------------
-// planning-po-nos — the purchase orders RAISED from each Sales Order, for the
-// Delivery Planning board's "PO No." column (owner 2026-09-15, asked for
-// beside "Reference"). Same walk as the SO list's muted raised-PO chips
-// (so-converted-po.ts); this file only adapts it to the board.
-//
-// The board is the SHARED cross-company queue, and soConvertedPoNumbers scopes
-// ONE company per walk — that predicate is the only thing keeping the other
-// company's PO off a doc_no both books carry — so the rows are grouped by
-// company_id and walked once per company. A row with no company_id is skipped
-// rather than walked unscoped. Best-effort like the walk it wraps: a failed
-// read leaves the column blank, it never 500s the board.
-// ----------------------------------------------------------------------------
 import { soConvertedPoNumbers } from './so-converted-po';
 
 export type PlanningPoRow = { doc_no: string | null; company_id: number | string | null };

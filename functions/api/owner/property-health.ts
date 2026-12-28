@@ -2,8 +2,6 @@ import { type Env, all, json } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { ownerFor } from '../../_lib/ownerScope';
 
-/** GET /api/owner/property-health — maintenance on the owner's units: everything open, plus what was finished in the last 90 days.
- *  Factual, owner-safe wording only. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -29,10 +29,6 @@ export async function checkCrossCategorySource(
     .select('doc_no, status, phone, debtor_name, customer_id')
     .eq('doc_no', docNo), c)
     .maybeSingle();
-  /* Loo 2026-06-06 (SO-2606-025 incident) — a FAILED query is not a missing
-     order. This used to swallow the error and report "Order was not found"
-     for a real SO when the CF Workers free-plan subrequest cap killed this
-     exact fetch (#51 of 50). Surface it as retryable instead. */
   if (srcErr) {
     console.error('[mfg-so] cross-category source lookup failed:', srcErr.message ?? srcErr);
     return { eligible: false, reason: 'lookup_failed' };
@@ -40,10 +36,6 @@ export async function checkCrossCategorySource(
   const src = srcRow as { doc_no: string; status: string; phone: string | null; debtor_name: string | null; customer_id: string | null } | null;
   if (!src) return { eligible: false, reason: 'not_found' };
   if (src.status === 'CANCELLED') return { eligible: false, reason: 'cancelled' };
-  /* "Same customer" — prefer the real customer_id link (exact) now that every
-     new SO resolves one (migration 0144). Fall back to normalised phone only
-     when the SOURCE is a legacy row with no customer_id; the NEW order always
-     carries both a compulsory phone and a resolved customer_id. */
   if (src.customer_id && newCustomerId) {
     if (src.customer_id !== newCustomerId) return { eligible: false, reason: 'different_customer' };
   } else {

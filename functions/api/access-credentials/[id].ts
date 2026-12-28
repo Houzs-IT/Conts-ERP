@@ -58,7 +58,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   return json({ ok: true });
 };
 
-/** DELETE /api/access-credentials/:id — nothing else refers to a credential, so it goes alone, and the removal is audited. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

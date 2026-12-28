@@ -1,33 +1,10 @@
-// Payment Voucher PDF — the money-out document, printed WITH its evidence.
-//
-// The owner (2026-09-03): 我发现没有办法 print pv? 我希望可以 print pv include
-// ocr 的文件一起 — so this generator does two things no other one does:
-//   1. the voucher page itself, with the FOUR-LAYER strip printed as the
-//      signature block (Prepared / Checked / Approved carry the recorded name
-//      and date; Received by stays blank for the payee's pen);
-//   2. the voucher's stored files appended AFTER it (pdf-attach.ts) — the PV
-//      page first, then its bills in sort_no order, one PDF out.
-//
-// Layout follows the unified "Hookka-tidy" family (PI/PO/DO/SI): letterhead
-// drawHeader, drawInfoColumns info block, plain B&W table, footer with
-// doc no · portal · page n of m. A4 portrait. Layout is my draft on the
-// owner's 就你做吧 — he adjusts later.
-//
-// renderPaymentVoucherInto draws into a shared doc (same contract as
-// renderPurchaseInvoiceInto) so the batch screen can put several vouchers in
-// ONE file; generatePaymentVoucherPdf finalizes a single voucher, merging its
-// attachments when given any.
-
 import {
   COMPANY, DOC_TABLE_HEAD_STYLES, DOC_TABLE_STYLES, amountInWordsMyr,
   deliverPdf, deliverPdfBlob, drawHeader, drawInfoColumns, ensurePdfCjkFont,
   fmtDocDate, fmtRm, safeName, type PdfAction,
 } from './pdf-common';
-/* The status WORD comes from the one home for it (POSTED prints "Approved" —
-   the four-layer vocabulary, docs/modules/document-status-vocabulary.md). */
 import { statusLabel } from './status-pill';
 import { fetchPvPrintBundle } from './payment-voucher-queries';
-/* Conts prints no "The Conts ERP · date" footer (owner, 17 Nov 2026). */
 import { CONTS_LINES_BY_NAME } from '../../../conts/flowRules';
 import { stampWatermark } from '../../../lib/renovation/doc-watermark';
 
@@ -37,41 +14,27 @@ export type PvPdfHeader = {
   currency?: string | null; exchange_rate?: string | number | null;
   credit_account_code: string; total_sen?: number | null;
   supplier?: { code: string; name: string } | null;
-  /* A Customer Refund (§14) prints its kind and the document it refunds. */
   purpose?: string | null;
   refund_source_type?: string | null;
   refund_source_doc_no?: string | null;
-  /* The four layers — names as recorded by the approval routes. */
   submitted_at?: string | null; submitted_by?: string | null;
   checked_at?: string | null;   checked_by?: string | null;
   approved_at?: string | null;  approved_by?: string | null;
 };
-/** The printed status: a DRAFT says how far it has been signed, Prepared or Checked (finance, 22 Dec 2026: a checked
-    voucher still printed "Draft"); every other status prints its own word. */
 export const pvStageLabel = (h: Pick<PvPdfHeader, 'status' | 'submitted_at' | 'checked_at'>): string => {
   if (h.status !== 'DRAFT') return statusLabel('pv', h.status);
   if (h.checked_at) return 'Checked';
   return h.submitted_at ? 'Prepared' : statusLabel('pv', h.status);
 };
 
-/** `target_label`: the unit or project the line names, printed small and grey under its description (finance, 11 Dec 2026). */
 export type PvPdfLine = { description?: string | null; debit_account_code: string; amount_sen: number; target_label?: string | null };
 
-/** A voucher's lines with the unit or project of each (the detail's lineTargets, by line id). */
 export const withLineTargets = <L extends Record<string, unknown>>(lines: L[], targets: Record<string, string> | undefined): Array<L & { target_label: string | null }> =>
   lines.map((l) => ({ ...l, target_label: targets?.[String(l.id ?? '')] ?? null }));
 export type PvPdfAllocation = { invoiceNumber: string | null; supplierInvoiceRef: string | null; amountSen: number };
 
-/* account code -> its NAME, from whatever account list the caller has (null
-   when the chart doesn't know it). The table prints code and name in their
-   OWN columns (owner 2026-09-04: account code 和 account name 各一个
-   header); where one string is wanted (Paid From) the generator joins them
-   itself. An unknown code still prints as itself — it IS the GL address. */
 export type AccountNamer = (code: string) => string | null;
 
-/* The four-layer strip: one dashed box per layer, the recorded name + date
-   INSIDE the box where a wet signature would go. drawSignatureBoxes is the
-   two-box shape; the voucher needs four, so it is drawn here. */
 function drawFourLayerStrip(doc: import('jspdf').jsPDF, startY: number, h: PvPdfHeader): number {
   const pageW = doc.internal.pageSize.getWidth();
   const margin = 14;
@@ -102,10 +65,6 @@ function drawFourLayerStrip(doc: import('jspdf').jsPDF, startY: number, h: PvPdf
   return ty + 32;
 }
 
-/* Draw ONE voucher's content into `doc`. Does NOT make the doc or deliver it —
-   the caller finalizes ONCE, so the batch screen can put several vouchers (and
-   each one's files) into one combined file. Footer pages run from `startPage`
-   for the same reason renderPurchaseInvoiceInto's do. */
 export async function renderPaymentVoucherInto(
   doc: import('jspdf').jsPDF,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- autotable fn loosely typed (matches the PI generator)
@@ -125,11 +84,6 @@ export async function renderPaymentVoucherInto(
   const rate = Number(header.exchange_rate ?? 1) || 1;
   const totalSen = Number(header.total_sen ?? 0) || lines.reduce((s, l) => s + Number(l.amount_sen), 0);
 
-  /* An AP Payment IS a payment voucher wearing its settlement — the owner's
-     AutoCount vocabulary keeps both under one printed title. An INTERNAL
-     TRANSFER (GL redesign item 10) is the same paper moving our own money,
-     and says so: the payee the transfer form derives is the marker, so the
-     batch printer re-titles without any new parameter. */
   let y = drawHeader(doc, {
     docTitle: header.purpose === 'CUSTOMER_REFUND' ? 'CUSTOMER REFUND'
       : String(header.payee_name).startsWith('Internal transfer to ') ? 'TRANSFER VOUCHER' : 'PAYMENT VOUCHER',
@@ -169,11 +123,6 @@ export async function renderPaymentVoucherInto(
     },
   );
 
-  /* Column order is the owner's (2026-09-04): the GL address first — code
-     and name in their own columns — then what the money was for. */
-  /* A refund's one line debits the AR control: the customer it is for prints
-     beside the account name, as the party rides the journal line (owner
-     2026-09-08: 看不到是谁 → 可以). */
   const refund = header.purpose === 'CUSTOMER_REFUND' && String(header.payee_name).trim() !== '';
   const rows = lines.map((l, idx) => [
     String(idx + 1),
@@ -182,9 +131,6 @@ export async function renderPaymentVoucherInto(
     l.description?.trim() ? l.description : '—',
     fmtRm(Number(l.amount_sen), currency),
   ]);
-  /* Option A (finance, 11 Dec 2026): a line's unit or project prints under its description, smaller and grey, with no
-     column of its own. The cell is laid out with the label's lines in it, so the row is tall enough; they are drawn
-     apart after the description. */
   const LABEL_PT = 7.5;
   const labelOf = (idx: number): string | null => (lines[idx]?.target_label ?? '').trim() || null;
   const labelLines = new Map<number, string[]>();
@@ -282,9 +228,6 @@ export async function renderPaymentVoucherInto(
   }
 }
 
-/* jsPDF output → base64, chunked: fromCharCode over one spread stack-overflows
-   on a multi-page voucher, and the payload here is the RENDERED page (small),
-   not the bills — those never leave the server. */
 export function pdfBytesToBase64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
   let bin = '';
@@ -294,10 +237,6 @@ export function pdfBytesToBase64(buf: ArrayBuffer): string {
   return btoa(bin);
 }
 
-/* Single voucher → its own file. `withFilesOf` = the pv id whose STORED files
-   should follow the page: the merge happens on the Worker (print-bundle —
-   the files live there; see fetchPvPrintBundle), and the finished PDF comes
-   back for the same three exits. */
 export async function generatePaymentVoucherPdf(
   header: PvPdfHeader,
   lines: PvPdfLine[],

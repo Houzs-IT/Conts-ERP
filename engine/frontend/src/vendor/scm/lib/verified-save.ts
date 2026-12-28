@@ -27,8 +27,6 @@
 //     readback → compare → honest result, friendly messages) is verbatim.
 // ---------------------------------------------------------------------------
 
-// See authed-fetch.ts's import note: the token may be in sessionStorage, so the
-// read must come from the shared accessor, never an inlined localStorage hit.
 import { readAuthToken } from '../../../lib/authToken';
 import {
   consumeCorrelated,
@@ -38,8 +36,6 @@ import {
 } from '../../../lib/requestCorrelation';
 import { companyHeader } from '../../../lib/activeCompany';
 
-// PROD fallback is same-origin (Pages Function proxies /api/*); see
-// authed-fetch.ts for the rationale.
 const API_URL =
   (import.meta.env.VITE_API_URL ||
     (import.meta.env.PROD ? '' : 'https://conts-scm-engine.invalid')) +
@@ -60,26 +56,18 @@ export type SaveResult<T> =
   | { ok: false; reason: 'network'; details: string; requestId?: string }
   | { ok: false; reason: 'mismatch'; diffs: SaveDiff[]; data: T };
 
-/** Mutation transport — injectable so tests don't touch the network/auth. */
 export type Fetcher = (path: string, init: RequestInit) => Promise<Response>;
 
 export type VerifiedSaveArgs<T> = {
   endpoint: string;
   method?: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
-  /** Re-reads the resource AFTER the write, bypassing any FE cache. */
   readback: () => Promise<T | null>;
-  /** field → expected value. Each field is compared against the readback. */
   expect: Record<string, unknown>;
-  /** How to pull a field's value from the readback (default: data[field]). */
   accessor?: (data: T, field: string) => unknown;
-  /** Injectable transport for the mutation (default: authed fetch). */
   fetcher?: Fetcher;
 };
 
-/** Pure comparison — exported for tests. Returns the fields whose persisted
- *  value differs from what we asked to write. Uses SameValueZero-ish equality
- *  (===) after JSON-normalising objects/arrays so {a:1} === {a:1}. */
 export function computeSaveDiffs<T>(
   data: T,
   expect: Record<string, unknown>,
@@ -102,13 +90,6 @@ function valuesEqual(a: unknown, b: unknown): boolean {
   return false;
 }
 
-/** JSON.stringify with every object's keys emitted in sorted order, so the
- *  compare in valuesEqual is key-order-insensitive: {a:1,b:2} equals {b:2,a:1}.
- *  Without this, a saved object field (address, variants) whose readback
- *  serialises its keys in a different order than `expect` was reported a
- *  spurious 'save did not stick'. Array order is PRESERVED — element order is
- *  meaningful, so a reordered array stays a real change. Nested objects are
- *  handled because the replacer re-runs on each re-keyed object's values. */
 function stableStringify(value: unknown): string {
   return JSON.stringify(value, (_key, val) =>
     val && typeof val === 'object' && !Array.isArray(val)
@@ -122,11 +103,8 @@ function stableStringify(value: unknown): string {
   );
 }
 
-/** Authenticated fetch to the API (same auth as authed-fetch). */
 const authedFetcher: Fetcher = async (path, init) => {
   const token = readAuthToken();
-  /* Lands in the 'network' result's `details` (not user-facing today), but keep
-     it a sentence so any future surfacing of details is already plain. */
   if (!token) throw new Error('Your session has expired — please sign in again.');
   return correlatedFetch(`${API_URL}${path}`, {
     ...init,
@@ -139,7 +117,6 @@ const authedFetcher: Fetcher = async (path, init) => {
   });
 };
 
-/** Cache-busting authed GET — the canonical `readback` for verifiedSave. */
 export async function readbackGet<T>(path: string): Promise<T | null> {
   const token = readAuthToken();
   if (!token) return null;
@@ -152,8 +129,6 @@ export async function readbackGet<T>(path: string): Promise<T | null> {
   return consumeCorrelated(res, () => res.json() as Promise<T>);
 }
 
-/** Turn a FAILED save into an operator-friendly, plain-language sentence — no
- *  HTTP status codes, no raw response bodies, no database column names. */
 export function friendlySaveMessage(
   result: Exclude<SaveResult<unknown>, { ok: true }>,
   opts: { noun: string; fieldNames?: Record<string, string>; fmt?: (v: unknown) => string },
@@ -169,24 +144,16 @@ export function friendlySaveMessage(
   if (result.reason === 'network') {
     return `Couldn't confirm the ${opts.noun} saved — the connection may have dropped. Please check and press Save again.`;
   }
-  // http — only surface the server's reason if it's already a plain sentence
-  // (hide raw JSON / SQL / error codes from the operator).
   const reason = extractPlainReason(result.body);
   return reason
     ? `${Noun} not saved — ${reason}`
     : `The ${opts.noun} couldn't be saved. Please try again — if it keeps happening, let IT know.`;
 }
 
-/** Pull a human-readable reason out of an API error body, or null if the body
- *  is raw/technical (JSON, SQL, error codes) that an operator shouldn't see. */
 function extractPlainReason(body: string): string | null {
   try {
     const j = JSON.parse(body) as { reason?: unknown; message?: unknown };
     const r = (typeof j.reason === 'string' ? j.reason : typeof j.message === 'string' ? j.message : '') as string;
-    /* Third copy of the hygiene gate (api/client.ts + authed-fetch.ts carry the
-       other two, both hardened this branch): a snake_case CODE echoed into
-       `message` is short and passes every keyword test, and would be printed
-       verbatim inside "<Noun> not saved — <code>". Never user-facing text. */
     const isErrorCode = /^[a-z][a-z0-9_]*$/.test(r.trim());
     if (r && !isErrorCode && r.length < 200 && !/violates|constraint|null value|column|relation|syntax|PGRST|\b\d{5}\b/i.test(r)) {
       return r;
@@ -198,7 +165,6 @@ function extractPlainReason(body: string): string | null {
 export async function verifiedSave<T>(args: VerifiedSaveArgs<T>): Promise<SaveResult<T>> {
   const fetcher = args.fetcher ?? authedFetcher;
 
-  // 1. Send the mutation.
   let res: Response;
   try {
     res = await fetcher(args.endpoint, {
@@ -219,7 +185,6 @@ export async function verifiedSave<T>(args: VerifiedSaveArgs<T>): Promise<SaveRe
     return { ok: false, reason: 'http', status: res.status, body, requestId: requestIdFromResponse(res) };
   }
 
-  // 2. Read back (cache-bypassing) and 3. compare.
   let data: T | null;
   try {
     data = await args.readback();
@@ -238,6 +203,5 @@ export async function verifiedSave<T>(args: VerifiedSaveArgs<T>): Promise<SaveRe
   const diffs = computeSaveDiffs(data, args.expect, args.accessor);
   if (diffs.length > 0) return { ok: false, reason: 'mismatch', diffs, data };
 
-  // 4. Honest success.
   return { ok: true, data };
 }

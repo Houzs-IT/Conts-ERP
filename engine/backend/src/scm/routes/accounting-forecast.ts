@@ -1,24 +1,3 @@
-// ----------------------------------------------------------------------------
-// accounting-forecast — the Forecast P&L's doors (owner 2026-09-21: 我也需要这
-// 个功能 — the Hookka Forecast P&L, trading edition; 做).
-//
-//   GET /accounting/forecast                       the grid, the P&L accounts a line may name
-//                                                  (active leaves, sectioned as the statement
-//                                                  sections them) and the P&L layout tree the
-//                                                  page lays the rows on
-//   PUT /accounting/forecast  { months }           the WHOLE grid: validated cell by cell (the
-//                                                  first bad cell is named, nothing is kept), months
-//                                                  absent from the body are removed
-//   GET /accounting/forecast/figures?from&to       each month's figures — the Dashboard's forecast
-//                                                  side, the same arithmetic the page shows
-//
-// scm.acc_forecast_pnl is a planning table, one row per month per company;
-// nothing here posts. The rules — one of amount / percent, a sales line an
-// amount, the blocks' totals — live in scm/shared/forecast-pnl.ts, vendored
-// byte-identical to the page. Reading takes the statements' key, writing the
-// vouchers' write key.
-// ----------------------------------------------------------------------------
-
 import { canReadBooks, hasHouzsPerm } from '../lib/houzs-perms';
 import { requireActiveCompanyId } from '../lib/companyScope';
 import { defaultSectionFor } from '../lib/account-sections';
@@ -36,9 +15,6 @@ const NO_READ = { error: "You don't have permission to read the forecast." };
 const NO_WRITE = { error: "You don't have permission to change the forecast." };
 const who = (c: Ctx): string => String((c.get('houzsUser') as { name?: string } | undefined)?.name ?? (c.get('user') as { id?: string } | undefined)?.id ?? '');
 
-/** The P&L's own accounts a forecast line may name: active leaves of the five
-    blocks, sectioned as the statement sections them (the stored section, else
-    the default shelf for the type — the P&L's own rule). */
 export async function loadForecastAccounts(sb: any, companyId: number): Promise<{ ok: true; accounts: ForecastAccount[] } | { ok: false; reason: string }> {
   const { data, error } = await sb.from('accounts')
     .select('account_code, account_name, account_type, parent_code, section, is_active')

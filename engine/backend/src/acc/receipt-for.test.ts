@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { assembleView } from '../scm/lib/renovation-billing';
 import { instalmentOfInvoice, instalmentsOfPayment, instalmentText } from './receipt-for';
 
-/* chew, 30 Nov 2026: an OR's description says which payment, and what percentage, the money is. */
 const insts = [1, 2, 3, 4].map((seq) => ({ id: `i${seq}`, seq, label: ['1ST PAYMENT', '2ND PAYMENT', '3RD PAYMENT', '4TH PAYMENT'][seq - 1]!, pctBp: [1500, 5000, 3000, 500][seq - 1]!, description: '', stageCode: null, trigger: 'manual' }));
 const pay = (id: string, amountSen: number, paidAt: string) => ({ id, amountSen, paidAt, createdAt: `${paidAt}T00:00:00Z` });
 

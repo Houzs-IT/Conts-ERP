@@ -1,21 +1,3 @@
-// ---------------------------------------------------------------------------
-// pi-scan-extract — the supplier-INVOICE OCR: one Claude vision call that reads
-// a supplier's printed invoice into the fields the matcher needs to find our
-// OPEN Goods Receipt(s) and convert them into a DRAFT Purchase Invoice.
-//
-// The MIRROR of the SO scanner's callClaudeSlipExtract (routes/scan-so.ts),
-// but invoice-shaped instead of sale-slip-shaped, and far smaller: an invoice
-// is computer-generated clean text (the samples are DIGLANT invoices), so there
-// is no catalog to inject and no handwriting to distil — the whole prompt is
-// static except the few-shot pool of PREVIOUSLY-CONFIRMED reads (the same
-// so_scan_samples table, partitioned document_type='PI'), which is how the
-// reader self-improves.
-//
-// SAFETY: this only READS. It moves no money and creates nothing. Its output is
-// data for pi-scan-match.ts, which finds the GRN; the DRAFT PI is raised by
-// pi-from-grn-core.ts. temperature=0 for deterministic, reproducible OCR.
-// ---------------------------------------------------------------------------
-
 import type { SupabaseClient as SupabaseClientGeneric } from '@supabase/supabase-js';
 import {
   CLAUDE_MODEL, anthropicFetchWithRetry, stripJsonFences, type ContentBlock,
@@ -40,13 +22,11 @@ export type PiScanLine = {
   lineTotal: number | null;
 };
 
-/** The whole invoice, normalized. `docNo` / `poNo` are the matcher's primary
- *  keys (our grns.delivery_note_ref and purchase_orders.po_number). */
 export type PiScanExtract = {
   supplierName: string | null;
   supplierCode: string | null;
   invoiceNumber: string | null;
-  invoiceDate: string | null; // YYYY-MM-DD or null
+  invoiceDate: string | null;
   poNo: string | null;
   doNo: string | null;
   lines: PiScanLine[];
@@ -73,7 +53,6 @@ const str = (v: unknown): string | null => {
 const num = (v: unknown): number | null => {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
   if (typeof v === 'string') {
-    // Strip currency symbols, thousands separators and spaces: "RM 1,234.50".
     const cleaned = v.replace(/[^0-9.\-]/g, '');
     if (cleaned === '' || cleaned === '-' || cleaned === '.') return null;
     const n = Number(cleaned);
@@ -82,9 +61,6 @@ const num = (v: unknown): number | null => {
   return null;
 };
 
-// YYYY-MM-DD if the model produced something date-shaped; else null. The DRAFT
-// PI's invoice_date defaults to today when this is null (pi-from-grn-core), so a
-// mis-read date never blocks the draft.
 function coerceDate(v: unknown): string | null {
   const s = str(v);
   if (!s) return null;
@@ -92,8 +68,6 @@ function coerceDate(v: unknown): string | null {
   return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
 }
 
-/** Coerce the model's JSON into PiScanExtract shape. Never throws — a malformed
- *  blob degrades to a mostly-null extract the matcher will fail to review. */
 export function normalizePiExtract(raw: unknown): PiScanExtract {
   const o = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
   const rawLines = Array.isArray(o.lines) ? o.lines : [];
@@ -150,12 +124,6 @@ const PI_SCAN_PROMPT =
   '- One object per invoice line item. Ignore subtotal / tax / grand-total summary rows — those are not lines.\n' +
   '- Prices are plain numbers in Ringgit (strip any "RM", commas or spaces).';
 
-/**
- * Read a supplier invoice into PiScanExtract. ONE Claude vision call
- * (temperature 0), with the confirmed-read few-shot pool injected after a
- * cached static prefix. Best-effort: any transport / parse failure returns
- * `parsed: null` and the caller lands a needs-review outcome.
- */
 export async function callClaudePiExtract(
   apiKey: string,
   fewShotText: string,
@@ -184,11 +152,7 @@ export async function callClaudePiExtract(
           {
             role: 'user',
             content: [
-              // Static instructions cached for 1h — reused across back-to-back
-              // invoice scans exactly like the SO catalog prefix.
               { type: 'text', text: PI_SCAN_PROMPT, cache_control: { type: 'ephemeral', ttl: '1h' } },
-              // Confirmed-read examples live AFTER the cache boundary (they grow
-              // as operators confirm drafts) so they never bust the prefix.
               ...(fewShotText ? [{ type: 'text', text: fewShotText }] : []),
               ...fileBlocks,
               {
@@ -236,12 +200,6 @@ export async function callClaudePiExtract(
   return { parsed, errorMsg, timedOut, claudeText };
 }
 
-/**
- * The few-shot pool: recent CONFIRMED / ACCEPTED PI reads (so_scan_samples,
- * document_type='PI'). Each is a supplier invoice the operator already accepted
- * as read correctly, so it is ground truth for the next scan. Best-effort — a
- * missing table / column just yields no examples and the reader still runs.
- */
 export async function loadPiFewShot(svc: SupabaseClient, limit = 5): Promise<string> {
   try {
     const { data, error } = await svc
@@ -251,8 +209,6 @@ export async function loadPiFewShot(svc: SupabaseClient, limit = 5): Promise<str
       .in('status', ['ACCEPTED', 'CONFIRMED'])
       .order('created_at', { ascending: false })
       .limit(limit);
-    // Best-effort: a read failure means "no examples this time", never a false
-    // empty pool asserted as ground truth. The reader still runs without them.
     if (error) return '';
     const rows = (data as Array<{ corrected?: unknown; extracted?: unknown }> | null) ?? [];
     const examples = rows

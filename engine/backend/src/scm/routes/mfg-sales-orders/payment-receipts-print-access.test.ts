@@ -4,8 +4,6 @@ import type { Env, Variables } from '../../env';
 import { scmAreaGuard } from '../../middleware/area-guard';
 import { soReceiptPrintBypass } from './payment-receipts';
 
-/* finance, 7 Dec 2026: Anson (Finance, Sales Orders at `view`) could not print a sales order receipt: the Sales Orders
-   guard read the print's POST as an edit and refused "needs edit access to scm.sales.orders". */
 const appFor = (level: string) => {
   const app = new Hono<{ Bindings: Env; Variables: Variables }>();
   app.use('*', async (c, next) => {

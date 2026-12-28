@@ -18,15 +18,6 @@ const queryClient = () => {
 };
 
 describe('standalone SO versioned mutation coordinator', () => {
-  /* BRACES, not a concise arrow. `mockReset()` returns the mock, and vitest
-     calls a function returned from beforeEach as that test's TEARDOWN — so
-     `beforeEach(() => mockedFetch.mockReset())` makes vitest invoke authedFetch
-     once after every test in this file. It is harmless here only because every
-     test arms `...Once` implementations, which its own calls consume, so the
-     teardown call finds an empty mock and returns undefined. Arm a plain
-     `mockRejectedValue` and the teardown's rejection fails the test with an
-     error thrown from nowhere the test can see. Proven 2026-08-15 while writing
-     autoCountSync.test.tsx; see BUG-HISTORY. */
   beforeEach(() => { mockedFetch.mockReset(); });
 
   test('reserves from the loaded version, sends the action under that lease, then releases', async () => {
@@ -65,15 +56,6 @@ describe('standalone SO versioned mutation coordinator', () => {
     expect(mockedFetch).toHaveBeenCalledTimes(1);
   });
 
-  /* Owner 2026-08-31: 「但我 edit 了之后，我 upload 的一些照片好像都会出现这样子的
-     问题」 — the second photo of a batch answered "Someone else updated this
-     order while you were editing" with nobody else involved.
-
-     The reservation ITSELF advances the version (the header CAS bumps it), and
-     the detail cache is only INVALIDATED afterwards — invalidation marks the
-     entry, it does not erase it, so the next upload read the same number back
-     and reserved against a version the server had already left behind. The
-     order's own edits had done the same thing one step earlier. */
   test('a second line mutation reserves from the version the first one advanced to', async () => {
     const qc = queryClient();
     mockedFetch

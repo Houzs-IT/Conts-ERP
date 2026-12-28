@@ -1,20 +1,9 @@
-// System-level bug classes the sister ERPs (Houzs, Hookka) already hit, proven against a running server
-// (docs/audits/system-from-sister-erps.md): double booking under simultaneous requests, a status moved twice at once,
-// statement generation clicked twice, unbounded text, spreadsheet formulas in CSV exports, uploaded files served as
-// runnable pages, import rows that are not real dates, and "today" taken from a UTC clock.
-//
-// Run against a local server on the real-size data (hostplatform-import.mjs --serve), signed in as its seeded
-// management account:
-//   SESSION_SECRET=<.dev.vars secret> API_BASE=http://127.0.0.1:8808 USER_ID=dev-admin node scripts/api-checks/system-correctness.mjs
-// The upload checks need the server started with a local R2 bucket (wrangler pages dev ... --r2=MEDIA); without it
-// they are reported as skipped.
 import { callAsUser, check, done } from './harness.mjs';
 
 const U = { userId: process.env.USER_ID ?? 'dev-admin', email: 'dev@local.test', role: 'management', fullName: 'Audit Bot' };
 const c = (m, p, b) => callAsUser(U, m, p, b);
 const BASE = process.env.API_BASE ?? 'http://localhost:8788';
 const mytDay = (offset = 0) => new Date(Date.now() + 8 * 3600e3 + offset * 864e5).toISOString().slice(0, 10);
-// Far-future nights, different each run, so a re-run on the same database never collides with the last one.
 const BASE_DAY = Date.UTC(2031, 0, 1) + ((Date.now() / 1000 | 0) % 2000) * 50 * 864e5;
 const runDay = (n) => new Date(BASE_DAY + n * 864e5).toISOString().slice(0, 10);
 
@@ -23,7 +12,6 @@ const unitId = units.json?.data?.[0]?.id;
 const unitId2 = units.json?.data?.[1]?.id;
 check('a unit to book exists', !!unitId && !!unitId2, units.text.slice(0, 200));
 
-// 1. Ten simultaneous bookings for the same nights: exactly one is saved.
 {
   const body = (i) => ({ unitId, checkIn: runDay(0), checkOut: runDay(2), channel: 'direct', guestsCount: 2, grossBookingValue: 50000, guest: { fullName: `Race guest ${i}` } });
   const rs = await Promise.all(Array.from({ length: 10 }, (_, i) => c('POST', '/api/reservations', body(i))));
@@ -32,15 +20,12 @@ check('a unit to book exists', !!unitId && !!unitId2, units.text.slice(0, 200));
   check('the other 9 are told the dates are taken', clash === 9, rs.map(r => r.status).join(','));
 }
 
-// 2. Five simultaneous blocks on the same nights: exactly one.
 {
   const rs = await Promise.all(Array.from({ length: 5 }, () => c('POST', '/api/blocks', { unitId, from: runDay(4), to: runDay(6), kind: 'maintenance' })));
   check('5 simultaneous blocks on the same nights: exactly 1 saved', rs.filter(r => r.status === 201).length === 1, rs.map(r => r.status).join(','));
 }
 
-// 3. A booking checked out three times at once moves once; the other two are told it changed.
 {
-  // The first unit free tonight.
   const many = await c('GET', '/api/units?pageSize=60');
   let made = { status: 0, json: null };
   for (const u of many.json?.data ?? []) {
@@ -53,8 +38,6 @@ check('a unit to book exists', !!unitId && !!unitId2, units.text.slice(0, 200));
     const inn = await c('PATCH', `/api/reservations/${id}`, { state: 'checked_in' });
     check('check-in works', inn.status === 200, inn.text.slice(0, 200));
     const rs = await Promise.all([1, 2, 3].map(() => c('PATCH', `/api/reservations/${id}`, { state: 'checked_out' })));
-    // A repeat that arrives after the first finished is a harmless no-op (200, no effects); one that raced it is refused
-    // (409). Either way the move and its side effects happen once.
     const applied = rs.filter(r => r.status === 200 && r.json?.effects?.readiness === 'dirty').length;
     check('3 simultaneous check-outs: the move and its side effects applied exactly once', applied === 1, rs.map(r => r.status + ' ' + JSON.stringify(r.json?.effects ?? r.json?.error?.code)).join(' | '));
     check('the others are a no-op or 409 CONFLICT', rs.every(r => r.status === 200 || (r.status === 409 && r.json?.error?.code === 'CONFLICT')), rs.map(r => r.status).join(','));
@@ -64,7 +47,6 @@ check('a unit to book exists', !!unitId && !!unitId2, units.text.slice(0, 200));
   }
 }
 
-// 4. A cancelled booking cannot be reinstated over a stay made on its nights since.
 {
   const a = await c('POST', '/api/reservations', { unitId: unitId2, checkIn: runDay(10), checkOut: runDay(12), channel: 'direct', guestsCount: 1, grossBookingValue: 10000, guest: { fullName: 'Reinstate A' } });
   await c('PATCH', `/api/reservations/${a.json?.id}`, { state: 'cancelled', reason: 'Audit check' });
@@ -74,7 +56,6 @@ check('a unit to book exists', !!unitId && !!unitId2, units.text.slice(0, 200));
   check('reinstating the cancelled one over it is refused', back.status === 409 && back.json?.error?.code === 'DATE_CONFLICT', back.text.slice(0, 200));
 }
 
-// 5. Statements generated twice at once: both finish, one statement per owner, every statement whole.
 {
   const period = mytDay(0).slice(0, 7);
   const rs = await Promise.all([1, 2].map(() => c('POST', '/api/statements/generate', { period })));
@@ -83,7 +64,6 @@ check('a unit to book exists', !!unitId && !!unitId2, units.text.slice(0, 200));
   if (ok === 2) check('both report the same number of statements', rs[0].json.count === rs[1].json.count, `${rs[0].json.count} vs ${rs[1].json.count}`);
 }
 
-// 6. Text limits: a 500,000-character name is refused with the field named; a long note still fits.
 {
   const big = 'A'.repeat(500000);
   const r = await c('POST', '/api/reservations', { unitId, checkIn: runDay(20), checkOut: runDay(21), channel: 'direct', guestsCount: 1, guest: { fullName: big } });
@@ -94,7 +74,6 @@ check('a unit to book exists', !!unitId && !!unitId2, units.text.slice(0, 200));
   check('a 1,900-character note is accepted', n.status === 201, n.status + ' ' + n.text.slice(0, 200));
 }
 
-// 7. A guest named like a formula comes out of the CSV export as text.
 {
   const evil = '=HYPERLINK("http://example.test","Click")';
   const r = await c('POST', '/api/reservations', { unitId, checkIn: runDay(30), checkOut: runDay(31), channel: 'direct', guestsCount: 1, grossBookingValue: 10000, guest: { fullName: evil } });
@@ -106,7 +85,6 @@ check('a unit to book exists', !!unitId && !!unitId2, units.text.slice(0, 200));
   check('money and phone cells are left as they are', !neg.includes(`"'-`) && !neg.includes(`"'+6`), neg.slice(0, 200));
 }
 
-// 8. Uploaded files: a page or SVG downloads instead of opening as part of the app; a photo still shows inline.
 {
   const up = async (name, type, content) => {
     const fd = new FormData();
@@ -135,7 +113,6 @@ check('a unit to book exists', !!unitId && !!unitId2, units.text.slice(0, 200));
   }
 }
 
-// 9. Reservation import: a row whose dates are not real dates is refused, not stored as text.
 {
   const unitNumber = units.json?.data?.[0]?.unitNumber;
   const r = await c('POST', '/api/reservations/import', { rows: [
@@ -146,13 +123,11 @@ check('a unit to book exists', !!unitId && !!unitId2, units.text.slice(0, 200));
   check('both bad rows refused, none created', r.json?.created === 0 && r.json?.failed?.length === 2, JSON.stringify(r.json));
 }
 
-// 10. The dashboard opens on this month in Kuala Lumpur.
 {
   const k = await c('GET', '/api/dashboard/kpis');
   check('dashboard period is the MYT month', k.json?.period === mytDay(0).slice(0, 7), `${k.json?.period} vs ${mytDay(0).slice(0, 7)}`);
 }
 
-// 12. Markup in a guest's name or a payment reference prints as text on the guest invoice and receipt.
 {
   const r = await c('POST', '/api/reservations', { unitId, checkIn: runDay(50), checkOut: runDay(52), channel: 'direct', guestsCount: 1, grossBookingValue: 30000, guest: { fullName: '<script>alert(1)</script> Tan' } });
   check('booking for a guest named <script>', r.status === 201, r.text.slice(0, 200));

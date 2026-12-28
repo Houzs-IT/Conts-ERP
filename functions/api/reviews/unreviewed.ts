@@ -6,11 +6,6 @@ import { REVIEW_WINDOW_DAYS, daysSince, windowClosed } from '../../../src/lib/re
 const CHANNELS = ['airbnb', 'booking_com', 'agoda', 'direct'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** GET /api/reviews/unreviewed — finished stays that have not left a review yet, newest checkout first.
- *    ?from=yyyy-mm-dd&to=yyyy-mm-dd   checkout between (default: the last 90 days up to yesterday)
- *    &channel=...  &unitId=...  &propertyId=<building>  &window=open|closed  &page=1&pageSize=50
- *  `totals` counts the stays checked out in the same range and filters: how many left a review and the review rate.
- *  A channel stay past the channel's review window (src/lib/reviewWindow.ts) is "Window closed". */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -20,7 +15,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const day = (n: number) => new Date(Date.parse(`${today}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
   const fromQ = url.searchParams.get('from'), toQ = url.searchParams.get('to');
   const from = fromQ && DATE.test(fromQ) ? fromQ : day(-90);
-  // A stay that checks out today has not finished yet, so the range ends yesterday at the latest.
   const to = toQ && DATE.test(toQ) && toQ < today ? toQ : day(-1);
   const page = Math.max(1, Math.floor(Number(url.searchParams.get('page')) || 1));
   const pageSize = Math.min(200, Math.max(1, Math.floor(Number(url.searchParams.get('pageSize')) || 50)));
@@ -36,7 +30,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     WHERE ${where.join(' AND ')}`;
   const noReview = 'NOT EXISTS (SELECT 1 FROM reviews v WHERE v.reservation_id = r.id)';
 
-  // Window open / closed, worked out in SQL from the same constant the screen uses.
   const windowCase = `CASE r.channel ${Object.entries(REVIEW_WINDOW_DAYS).map(([c, d]) => `WHEN '${c}' THEN ${Number(d)}`).join(' ')} ELSE NULL END`;
   const closedSql = `(${windowCase} IS NOT NULL AND (?::date - r.check_out::date) > ${windowCase})`;
   const win = url.searchParams.get('window');
@@ -55,7 +48,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         count(*) FILTER (WHERE ${noReview} AND ${closedSql})::int AS closed
       ${base}`, today, ...args),
     one<{ n: number }>(env, `SELECT count(*)::int AS n ${base} AND ${noReview}${winCond}`, ...args, ...winArgs),
-    // Stays without a review per unit, in the same range and filters, for the grouping on the screen.
     all<any>(env, `
       SELECT u.id AS unit_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.id AS property_id, p.name AS property_name, count(*)::int AS n,
         count(*) FILTER (WHERE NOT ${closedSql})::int AS open

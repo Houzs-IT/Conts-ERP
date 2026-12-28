@@ -7,8 +7,6 @@ import { useCleaners } from '../lib/useCleaners';
 import { api, notifyFailure } from '../lib/api';
 import { plural } from '../lib/format';
 
-/** One or more cleaners (all of them on every job) for many cleans: ticked cleaning tasks, or the open turnover cleans of ticked bookings
- *  (POST /api/tasks/bulk-assign). A clean that clashes with the cleaner's other work is skipped unless "anyway". */
 export function BulkAssignCleaner({ taskIds, reservationIds, onClose, onDone }: {
   taskIds?: string[]; reservationIds?: string[]; onClose: () => void; onDone: () => void;
 }) {
@@ -25,7 +23,6 @@ export function BulkAssignCleaner({ taskIds, reservationIds, onClose, onDone }: 
     setBusy(true);
     try {
       const r = await api.post<{ assigned: number; skipped: { id: string; reason: string }[]; cleaner: string }>('/tasks/bulk-assign', { taskIds, reservationIds, cleanerIds, force });
-      // The API's clash reason ends with a question meant for a single assign; here the checkbox is the answer.
       const reasons = [...new Set(r.skipped.map(s => s.reason.replace(/\s*Assign anyway\?$/, '').replace(/\.$/, '')))].slice(0, 2).join('; ');
       const overlapHint = r.skipped.some(s => /overlapping/.test(s.reason)) ? ' Tick "Assign even where it overlaps" to give them anyway.' : '';
       toast({

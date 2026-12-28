@@ -1,7 +1,3 @@
-/* Extra limit for a project (Conts, finance phase 1.5; SOP 3.4). Pinned:
-     · a request needs a reason; a customer project asks for an amount or a percentage, an internal one for budget;
-     · the person who asked cannot approve it; someone with the key can;
-     · an approved percentage becomes the project's own share; a decided request cannot be decided again. */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';

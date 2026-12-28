@@ -1,14 +1,3 @@
-/* A printed Sales Order names each section by the category's NAME, not its code.
- *
- * HC-SO-2609-071 (owner 2026-09-15, 「为什么是 show fabric accessory 呢？不是 sofa
- * accessory？」): five pillow / cushion lines in `fabric_accessory` printed under
- * the heading FABRIC_ACCESSORY, the raw stored group, while every screen calls
- * the category Sofa Accessory (vendor/shared/product-categories.ts).
- *
- * The assertion is on what the generator DREW (`doc.text`, which
- * jspdf-autotable paints through), the technique pdf-status-label.test.ts uses,
- * so a generator that goes back to printing the code fails here whatever helper
- * it imports. */
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { DEFAULT_BRANDING, clearBrandingLogoCache, setBrandingCache } from '../../../lib/branding';
@@ -33,7 +22,6 @@ afterEach(() => {
 });
 
 async function printedText(groups: string[]): Promise<string[]> {
-  /* Plain ASCII, no variants, no logo: no font fetch and no network. */
   setBrandingCache({ ...DEFAULT_BRANDING, logoR2Key: '' }, 'HOUZS');
   const [{ jsPDF }, { default: autoTable }, { renderSalesOrderInto }] = await Promise.all([
     import('jspdf'),

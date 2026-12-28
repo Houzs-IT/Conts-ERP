@@ -13,7 +13,6 @@ import { paginateAll } from './paginate-all';
 
 type Res<T> = { data: T[] | null | undefined; error?: { message?: string | null } | null };
 
-/** RAW_STATUS (upper case) -> summed money, from a grouped aggregate or raw rows. */
 export function sumByStatus<T extends { status?: string | null }>(rows: readonly T[], amount: (r: T) => number): Record<string, number> {
   const out: Record<string, number> = {};
   for (const r of rows) {
@@ -23,9 +22,6 @@ export function sumByStatus<T extends { status?: string | null }>(rows: readonly
   return out;
 }
 
-/** Fold RAW_STATUS sums into the list's tab buckets, plus `all`. Bucket members
- *  are compared upper case, as the status column is stored. `all` leaves out the
- *  `cancelled` bucket's money: a cancelled document is worth nothing. */
 export function foldMoney(byStatus: Record<string, number>, buckets: Record<string, readonly string[]>): Record<string, number> {
   const dead = new Set((buckets.cancelled ?? []).map((m) => m.toUpperCase()));
   const out: Record<string, number> = { all: Object.entries(byStatus).reduce((s, [k, n]) => (dead.has(k) ? s : s + n), 0) };

@@ -1,13 +1,3 @@
-/* The Other Debtor bill print (owner 2026-09-18: 需要打印功能) — what it
-   DRAWS, captured off `doc.text` the way deposit-invoice-pdf.test.ts does.
-   Pinned: the title, the number and date, the debtor, the lines as
-   description and amount (a blank description falls back to the account's
-   name, the account code itself never prints), the debtor's address,
-   attention, email and TIN in BILL TO (2026-09-21), the total, received and the
-   balance due, the amount in words, the note, the status word, and a
-   cancelled bill's watermark. Ordinary ASCII in the fixture: no CJK font
-   fetch, no logo fetch, no network. */
-
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { DEFAULT_BRANDING, clearBrandingLogoCache, setBrandingCache, type Branding } from '../../../lib/branding';
 import { billStatusWord, type DebtorBillPdfData } from './debtor-bill-pdf';
@@ -40,7 +30,6 @@ const BILL: DebtorBillPdfData = {
     lines: [
       { id: 'l1', line_no: 1, description: 'Sublet of showroom corner', credit_account_code: '570-0020', amount_sen: 45000 },
       { id: 'l2', line_no: 2, description: null, credit_account_code: '599-0006', amount_sen: 5000 },
-      /* A text line (owner 2026-09-21): the description alone, no number, no amount. */
       { id: 'l3', line_no: 3, description: 'Ground floor, unit 3A', credit_account_code: null, amount_sen: 0 },
     ],
   },
@@ -69,7 +58,6 @@ describe('the Other Debtor bill sheet', () => {
     expect(has(draws, '03/09/2026')).toBe(true);
     expect(has(draws, 'AHMAD BIN ALI')).toBe(true);
     expect(has(draws, '012-345 6789')).toBe(true);
-    /* BILL TO carries the party's address as the registry holds it (owner 2026-09-21). */
     expect(has(draws, '12, JALAN SATU')).toBe(true);
     expect(has(draws, 'TAMAN DUA')).toBe(true);
     expect(has(draws, '47810 PETALING JAYA')).toBe(true);
@@ -79,9 +67,7 @@ describe('the Other Debtor bill sheet', () => {
     expect(has(draws, 'IG12345678090')).toBe(true);
     expect(has(draws, 'Sublet of showroom corner')).toBe(true);
     expect(has(draws, 'RM 450.00')).toBe(true);
-    /* A blank description prints the account's name — never the code. */
     expect(has(draws, 'WATER & ELECTRICITY INCOME - OFFICE')).toBe(true);
-    /* The text line prints its words and nothing else: no RM 0.00, no third number. */
     expect(has(draws, 'Ground floor, unit 3A')).toBe(true);
     expect(has(draws, 'RM 0.00')).toBe(false);
     expect(draws.some((d) => d.text === '3')).toBe(false);
@@ -128,7 +114,6 @@ HOUZS CENTURY SDN BHD`,
     expect(has(draws, 'TERMS & CONDITIONS')).toBe(true);
     expect(has(draws, '1. Payment within 14 days of the invoice date.')).toBe(true);
     expect(has(draws, '2. Cheques payable to HOUZS CENTURY SDN BHD.')).toBe(true);
-    /* The blocks sit above the signature boxes. */
     const y = (needle: string) => draws.find((d) => d.text.includes(needle))!.y;
     expect(y('PAYMENT DETAILS')).toBeLessThan(y('TERMS & CONDITIONS'));
     expect(y('TERMS & CONDITIONS')).toBeLessThan(y('Issued by'));

@@ -25,18 +25,15 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const today = mytToday();
   const asked = new URL(request.url).searchParams.get('date');
   const date = isDay(asked) ? asked : today;
-  // Unfinished jobs from earlier days show on today only, so Tomorrow lists tomorrow's own jobs.
   const carry = date === today;
   const when = MYT_DATE('COALESCE(t.scheduled_for, t.due_at, t.created_at)');
   const ready = await taskCleanersReady(env);
   const layoutSql = await unitLayoutSql(env);
   const usedBy = await usedBySql(env, 'c', 'cleaner');
   const mattressSql = await unitMattressesSql(env);
-  // A requested late checkout holds the unit until its time, as on the office's board (lib/lateCheckout).
   const prevOut = await cleaningCheckoutSql(env, 'prev');
   const ext = (await hasCleanPrices(env)) ? 't.external_address, t.external_client, t.external_phone' : 'NULL::text AS external_address, NULL::text AS external_client, NULL::text AS external_phone';
   const mayPick = session.role === 'housekeeper';
-  // shortcut: others' unfinished cleans from earlier days only count back 14 days, so stale imports never flood All; widen if the office wants older ones offered.
   const leftoverFrom = new Date(Date.parse(`${today}T00:00:00Z`) - LEFTOVER_DAYS * 864e5).toISOString().slice(0, 10);
 
   const rows = await all<any>(env, `
@@ -81,18 +78,15 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       const scope: JobScope = isMine ? 'mine' : isFree ? 'open' : cleaners.some(c => !c.outsourced) ? 'team' : 'outsourced';
       const sameDay = r.next_guest_at && r.due_at && r.next_guest_at.slice(0, 10) === r.due_at.slice(0, 10);
       const guestOut = !!r.guest_left_at || r.prev_state === 'checked_out';
-      // The next guest's real check-in, as on the office's board (src/lib/cleanOverdue.ts).
       const cin = r.next_guest ? nextCheckIn({ day: r.day, reservationTime: r.next_time ?? '', taskNextGuestAt: r.next_guest_at, standard: stdIn }) : null;
       return { scope, job: {
         id: r.id, unitId: r.unit_id, kind: r.kind, state: r.state,
-        // An external clean has an address and maybe a client instead of a unit (owner, 17 Oct 2026).
         unit: r.unit_id ? { unitNumber: r.unit_number, propertyName: r.property_name, size: unitLayout(r).size, layout: unitLayout(r).layout }
           : { unitNumber: r.external_address, propertyName: 'External', size: null, layout: null },
         buildingId: r.property_id ?? 'external',
         external: r.unit_id ? null : { address: r.external_address, clientName: r.external_client ?? null, clientPhone: r.external_phone ?? null },
         addressLine: String(r.unit_id ? r.address_line ?? '' : r.external_address ?? '').replace(/[\s,]+$/, ''), accessInstruction: isMine ? r.access_instruction ?? null : null,
         work: r.title, instructions: r.instructions ?? null, day: r.day, dueAt: r.due_at, nextGuestAt: r.next_guest_at, startedAt: r.started_at ?? null, completedAt: r.completed_at ?? null,
-        // Who else is on the job with this cleaner (owner, 11 Oct 2026: several cleaners per clean).
         team: cleaners.filter(c => c.userId !== session.userId).map(c => c.name),
         readiness: r.readiness, done: r.state === 'resolved', flag: sameDay ? 'Same-day turnaround' : null,
         requiresPhoto: !!r.requires_photo, photoCount: Number(r.photo_count), afterCount: Number(r.after_count),

@@ -1,23 +1,3 @@
-// ----------------------------------------------------------------------------
-// AP invoice attachments — the supplier's bill LIVES with the AP invoice, the
-// way the scanned bill lives with its voucher (owner 2026-09-06, told the AP
-// invoice had neither OCR nor files: 做,附件也一起做,bundle 也带上).
-//
-//   POST   /ap-invoices/:id/files          {fileName, mime, dataBase64}
-//   GET    /ap-invoices/:id/files          the index rows
-//   GET    /ap-invoices/:id/files/:fileId  streams the bytes from R2
-//   DELETE /ap-invoices/:id/files/:fileId  while DRAFT — a POSTED bill's
-//          evidence stays (the PV locks at CHECKED; an AP invoice has no
-//          check layer, so the ledger is its lock). A CANCELLED bill takes
-//          no more evidence; a posted one may still receive its scan.
-//
-// Keys: ap-invoice-files/<company>/<invoice>/<uuid>.<ext> in the SLIPS R2
-// bucket; index scm.acc_ap_invoice_files (20260906T2100). The AP Payment's
-// print bundle (routes/pv-files.ts) appends these after the voucher's own
-// files, one paid bill after another. Handlers come from the shared factory
-// (lib/doc-files.ts) — only this spec is the AP invoice's.
-// ----------------------------------------------------------------------------
-
 import { scopeToCompany } from '../lib/companyScope';
 import { makeDocFileHandlers, type DocFilesSpec } from '../lib/doc-files';
 
@@ -27,7 +7,6 @@ export const AP_INVOICE_FILES: DocFilesSpec = {
   table: 'acc_ap_invoice_files',
   fkColumn: 'ap_invoice_id',
   keyPrefix: 'ap-invoice-files',
-  /* The keys that raise the bill (routes/ap-invoices.ts create) attach to it. */
   writePerms: ['scm.payment_voucher.create', 'scm.payment_voucher.write'],
   load: async (c: any) => {
     const sb = c.get('supabase');

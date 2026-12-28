@@ -11,7 +11,6 @@ const HEADER_SQL = `
   LEFT JOIN goods_receipts g ON g.id = pi.grn_id
   LEFT JOIN purchase_orders po ON po.id = pi.purchase_order_id WHERE pi.id = ?`;
 
-/** GET /api/purchase-invoices/:id — header + lines. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -22,7 +21,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   return json({ data: { ...toPiHeaderPayload(header), lines: lines.map(toPiLinePayload) } });
 };
 
-/** PATCH /api/purchase-invoices/:id — cancel (reverses the GRN invoiced_qty). */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

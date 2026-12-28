@@ -44,8 +44,6 @@ export type UnlinkedPoOffender = {
   poNumber: string;
 };
 
-/** Every item_code the named Purchase Order orders. Empty when the GRN has
- *  no parent PO, which is the legitimate free-receipt case. */
 export function poMaterialCodesOf(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sb: any,
@@ -60,14 +58,6 @@ export function poMaterialCodesOf(
   });
 }
 
-/**
- * Which posted GRN lines receive one of the named PO's own materials while
- * carrying no purchase_order_item_id?
- *
- * `poNumber` is carried only for the message — the lookup is by id, because the
- * GRN header holds a real foreign key rather than the free text the delivery
- * side has to live with.
- */
 export async function findUnlinkedPoLines(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sb: any,
@@ -76,11 +66,8 @@ export async function findUnlinkedPoLines(
   lines: UnlinkedCandidate[],
 ): Promise<UnlinkedScan<UnlinkedPoOffender>> {
   if (!String(purchaseOrderId ?? '').trim()) return { ok: true, offenders: [] };
-  // nothing unlinked — skip the read
   if (!lines.some((l) => !l.soItemId)) return { ok: true, offenders: [] };
 
-  /* The number is fetched only on this path, and only when a line is actually
-     unlinked — a receipt whose lines are all linked pays for neither query. */
   const [codes, fetchedNo] = await Promise.all([
     poMaterialCodesOf(sb, purchaseOrderId),
     String(poNumber ?? '').trim()

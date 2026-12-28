@@ -1,22 +1,3 @@
-// ----------------------------------------------------------------------------
-// Delivery Planning Regions — the owner-maintained MASTER for the Delivery
-// Planning board's region tabs (migration 0053 / route
-// delivery-planning-regions.ts). One simple master editor: list the region
-// buckets (Code · Name · Sort · Active) with create / edit-in-place / delete.
-//
-// The live buckets are the owner-maintained geographic regions (KL/SEL /
-// Northern / Southern / East Coast / East Malaysia); the owner adds more here and
-// they show up automatically as tabs on Delivery Planning (the board reads this
-// master).
-// Per-state → region(s) assignment lives in SO Maintenance (the multi-select),
-// not here — this page only owns the bucket list itself.
-//
-// Mirrors the Fleet master pattern: a header (title + count + "New Region"),
-// the master's DataGrid, and a create drawer. Delete guards the 409
-// region_in_use (a state still maps to it) via the in-app NotifyDialog.
-// Dual-read camelCase throughout (the pg driver camelCases result cols).
-// ----------------------------------------------------------------------------
-
 import { useMemo, useState } from 'react';
 import { Plus, X, Trash2, Save } from 'lucide-react';
 import { Button } from '@2990s/design-system';
@@ -47,11 +28,6 @@ export const DeliveryPlanningRegions = ({ embedded = false }: { embedded?: boole
   const askConfirm = useConfirm();
   const updateMutate = update.mutate;
 
-  /* Read-only "Areas" column: which states fall under each region, derived LIVE
-     from the state→region mapping (state_delivery_regions) — so it can never
-     drift from the actual routing. Spelling variants (WP KL, Melaka/Malacca,
-     Penang/Pulau Pinang, WP Labuan) collapse to one human label so the cell reads
-     cleanly. The mapping itself is edited in SO Maintenance, not here. */
   const stateRegions = useStateDeliveryRegions();
   const areasByCode = useMemo<Record<string, string[]>>(() => {
     const AREA_LABEL: Record<string, string> = {
@@ -75,10 +51,6 @@ export const DeliveryPlanningRegions = ({ embedded = false }: { embedded?: boole
     return out;
   }, [stateRegions.data]);
 
-  /* Per-row uncommitted edits (name / sort_order), keyed by id — committed on
-     blur / Enter / the Save affordance (matches the SO Maintenance dropdown
-     edit-buffer pattern). Code is the unique key + drives the SG dashed style on
-     the board, so it's edited inline too. */
   const [edits, setEdits] = useState<Record<string, Partial<{ code: string; name: string; sortOrder: number }>>>({});
 
   const commitRow = (row: RegionMasterRow) => {
@@ -105,7 +77,6 @@ export const DeliveryPlanningRegions = ({ embedded = false }: { embedded?: boole
       danger: true,
     }))) return;
     del.mutate(row.id, {
-      // The route returns 409 region_in_use with a plain-language reason — surface it.
       onError: (err) => notify({ title: 'Cannot delete region', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
     });
   };
@@ -240,7 +211,6 @@ export const DeliveryPlanningRegions = ({ embedded = false }: { embedded?: boole
         );
       },
     },
-  // edits drives the inline buffers; updateMutate/del.isPending the controls.
   ], [edits, areasByCode, updateMutate, update.isPending, del.isPending]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (

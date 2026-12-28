@@ -1,34 +1,3 @@
-// ----------------------------------------------------------------------------
-// DeliveryReturnFromDo — LINE-LEVEL, QUANTITY-BASED Delivery Order → Delivery
-// Return picker.
-//
-// Commander 2026-05-30 (Phase B) rewrite: partial-return model, mirroring the
-// SO→DO line-level picker (DeliveryOrderFromSo.tsx) + the new SI from-DO picker.
-// Instead of ticking a whole Delivery Order, the operator picks individual DO
-// LINES, each with a return qty 1..remaining (and a condition). A DO line can be
-// returned across SEVERAL Delivery Returns until its remaining (delivered −
-// returned, derived LIVE by the server) reaches 0:
-//   - Still returnable (remaining > 0) → the line is pickable.
-//   - Fully returned (remaining == 0) → the line drops out.
-//   - Cancelling a return RAISES remaining again automatically.
-//
-// Returnability is INDEPENDENT of invoicing (owner 2026-09-20): a fully-invoiced
-// — even fully-paid — DO line still appears here and can be returned; only prior
-// returns and the delivered qty cap it. (A return moves stock only; the money
-// side of returning invoiced goods is a separate, deferred phase.)
-//
-// A customer-lock keeps the merge clean: once one line is ticked, lines of a
-// DIFFERENT customer grey out — a return is for ONE customer.
-//
-// Continue stashes the picked lines (carrying each line's doItemId + condition)
-// and opens the normal New Delivery Return form prefilled for review. No stock
-// moves back IN until the operator clicks Create there — that POST increases
-// stock and caps each line at its live remaining-to-return via the same guard
-// the old auto-convert used.
-//
-// Routing: /delivery-returns/from-do.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { writeScmHandoff } from '../../lib/scmHandoffStorage';
@@ -54,7 +23,6 @@ const STORAGE_KEY = 'pr-g.dr-from-do-lines.layout.v1';
 
 const CONDITIONS = ['NEW', 'OPENED', 'DAMAGED', 'DEFECTIVE'] as const;
 
-/* Compact pill input — mirrors the SO→DO picker's qty input. */
 const QTY_INPUT: CSSProperties = {
   height: 28,
   border: '1px solid var(--line)',
@@ -65,8 +33,6 @@ const QTY_INPUT: CSSProperties = {
   color: 'var(--c-ink)',
 };
 
-/* One distinct customer key per DO line — match the server's same-customer rule:
-   debtor_code when present, else fall back to debtor_name. */
 const custKey = (l: DoRemainingLine): string =>
   (l.debtorCode && l.debtorCode.trim())
     ? `code:${l.debtorCode.trim().toUpperCase()}`
@@ -78,19 +44,12 @@ export const DeliveryReturnFromDo = () => {
   const navigate = useNavigate();
   const linesQ = useReturnableDoLines();
 
-  /* WHICH delivery order the operator came FROM, if any — the same mechanism
-     the SI picker uses, so the Delivery Order list's "Transfer to Delivery
-     Return" lands on the note that was right-clicked instead of on every
-     returnable delivery in the company. No parameter → the full picker, which
-     is what the Delivery Returns list toolbar's own button wants. */
   const [searchParams] = useSearchParams();
   const scope = useMemo(
     () => readConvertScope('doToDr', searchParams, []),
     [searchParams],
   );
 
-  // Map<doItemId, { picked, qty, condition }>. Defaults: picked = false; when
-  // ticked, qty defaults to the line's remaining, condition to NEW.
   const [picks, setPicks] = useState<Record<string, Pick>>({});
   const [dialog, setDialog] = useState<{ title: string; body: string } | null>(null);
 
@@ -108,11 +67,6 @@ export const DeliveryReturnFromDo = () => {
     return m;
   }, [rows]);
 
-  /* A scoped entry pre-ticks the note's returnable lines at their full remaining
-     quantity, so the screen is a ready-to-review draft rather than a filtered
-     list to re-tick by hand — same as the SI picker. Nothing is returned here
-     and no stock moves back IN; Continue only carries the picks to the New
-     Delivery Return form. */
   const prefilled = useRef(false);
   useEffect(() => {
     if (prefilled.current) return;
@@ -123,8 +77,6 @@ export const DeliveryReturnFromDo = () => {
     const first = mine[0];
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- mine[0] is typed non-optional without noUncheckedIndexedAccess; an empty scope match is real
     if (!first) return;
-    // Honour the one-customer-per-return lock: tick only the first line's
-    // customer, even if the scope somehow spans two.
     const lockTo = custKey(first);
     setPicks(() => {
       const next: Record<string, Pick> = {};
@@ -319,9 +271,6 @@ export const DeliveryReturnFromDo = () => {
       setDialog({ title: 'Nothing picked', body: 'Tick at least one Delivery Order line to return first.' });
       return;
     }
-    // Stash the picked lines (qty + condition) and open the normal New Delivery
-    // Return form prefilled for review. No stock moves back IN until the operator
-    // clicks Create on that screen.
     const stash = picked
       .map(([doItemId, v]) => {
         const r = rowById.get(doItemId);
@@ -353,7 +302,6 @@ export const DeliveryReturnFromDo = () => {
       setDialog({ title: 'Unable to continue', body: 'This browser could not safely store your picked lines. Your selection is still here; free some browser storage and try again.' });
       return;
     }
-    /* Click sweep G18: opened from the returns list (no doId), the save opens the new return instead of the DO. */
     const fromList = !searchParams.get('doId');
     navigate(`/scm/delivery-returns/new?fromDo=${encodeURIComponent(firstDoId)}&fromPicks=1${fromList ? '&fromList=1' : ''}`);
   };
@@ -436,22 +384,6 @@ export const DeliveryReturnFromDo = () => {
         toolbar={toolbar}
         groupBanner={false}
         isLoading={linesQ.isLoading}
-        /* A failed read must NEVER render as the sentence below. "We couldn't
-           load the lines" and "there are no lines left to do" are opposite
-           facts, and the operator acts on the second one by walking away from
-           work that is still outstanding.
-
-           NEITHER MAY AN EMPTY ONE (owner 2026-08-17). This screen used to
-           report an empty result as a finished job — "every line has been
-           fully ...". An empty result is only ever evidence that THE QUERY
-           FOUND NOTHING: the read is scoped to the active company and
-           scopeToCompany FAILS CLOSED (scm/lib/companyScope.ts ->
-           .in('company_id', []) returns [] with error: null), PostgREST
-           truncates at db-max-rows without saying so, and a swallowed read
-           error is shaped identically to an empty one. The same claim was
-           removed from the from-PO picker in #2367 and reintroduced five
-           commits later, which is why backend/scripts/check-empty-state-claims.mjs
-           now gates it instead of a comment asking nicely. */
         emptyMessage={linesQ.isError
           ? "We couldn't load the outstanding lines, so this list is incomplete. That is not the same as there being none left — please refresh and try again."
           : "This search came back with no returnable Delivery Order lines. That is not the same as everything having been returned or invoiced — the list only covers the company you are working in, and lines it cannot see look identical to lines that are done. Open the delivery order and check its balance before treating this as nothing left to return."}

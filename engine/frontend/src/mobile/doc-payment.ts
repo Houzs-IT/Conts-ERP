@@ -17,7 +17,6 @@ import { piAwaitsPayment, PI_PAYMENT_ROUTE_HINT, type PayablePi } from "../vendo
 
 type DocHeader = Record<string, unknown> | null | undefined;
 
-/** true when total minus paid still leaves a balance. */
 function hasBalance(h: DocHeader): boolean {
   const total = Number(h?.total_sen ?? h?.local_total_sen ?? 0);
   const paid = Number(h?.paid_sen ?? 0);
@@ -26,7 +25,6 @@ function hasBalance(h: DocHeader): boolean {
   return t > 0 && t - p > 0;
 }
 
-/** Is the Record Payment sheet offered? Sales invoices only, confirmed and still owed. */
 export function offersRecordPayment(moduleKey: string, header: DocHeader): boolean {
   if (moduleKey !== "sales-invoices") return false;
   const st = typeof header?.status === "string" ? header.status.toUpperCase() : "";
@@ -34,7 +32,6 @@ export function offersRecordPayment(moduleKey: string, header: DocHeader): boole
   return hasBalance(header);
 }
 
-/** The sentence a purchase invoice's footer shows while the invoice still awaits payment. */
 export function piPaymentHint(moduleKey: string, header: DocHeader): string | null {
   if (moduleKey !== "purchase-invoices" || !header) return null;
   return piAwaitsPayment(header as PayablePi) ? PI_PAYMENT_ROUTE_HINT : null;

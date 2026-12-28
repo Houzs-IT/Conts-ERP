@@ -9,17 +9,14 @@
 // resolved inside its company (getMailScope + activeCompanySql), or on the
 // caller's own user id.
 
-/** Unread for the person bound as `r.user_id` in the LEFT JOIN below. */
 export const MY_UNREAD_SQL = `CASE
     WHEN r.user_id IS NULL THEN t.unread
     WHEN r.read_at IS NULL THEN 1
     WHEN t.last_inbound_at IS NOT NULL AND t.last_inbound_at > r.read_at THEN 1
     ELSE 0 END`;
 
-/** Bind the person's user id first, before the WHERE binds. */
 export const MY_READ_JOIN = "LEFT JOIN email_thread_reads r ON r.thread_id = t.id AND r.user_id = ?";
 
-/** read_at null = this person marked the thread unread. */
 export async function setThreadRead(
   db: D1Database,
   threadId: string,
@@ -35,7 +32,6 @@ export async function setThreadRead(
     .run();
 }
 
-/** This person's unread state for one thread. */
 export async function isThreadUnreadFor(db: D1Database, threadId: string, userId: number): Promise<boolean> {
   const row = await db
     .prepare(`SELECT ${MY_UNREAD_SQL} AS my_unread FROM email_threads t ${MY_READ_JOIN} WHERE t.id = ?`)
@@ -47,10 +43,6 @@ export async function isThreadUnreadFor(db: D1Database, threadId: string, userId
 export type Reader = { userId: number; name: string; readAt: string | null };
 export type ThreadReaders = { members: Reader[]; others: Reader[] };
 
-/** Who has read the newest inbound mail on this thread. `members` are the
- *  mailbox's owner and the people granted it (the "of 5"); `others` read it
- *  through a department or company view. A member's readAt is null until they
- *  have read the latest inbound message. */
 export async function threadReaders(
   db: D1Database,
   thread: { id: string; mailbox_address: string | null; last_inbound_at?: string | null },

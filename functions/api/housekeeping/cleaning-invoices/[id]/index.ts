@@ -4,8 +4,6 @@ import { requireSession, isFieldRole } from '../../../../_lib/auth';
 import { forwardClaims } from '../../../../_lib/claimsForward';
 import { knownInvoice } from '../../../../_lib/cleaningBilling';
 
-/** GET /api/housekeeping/cleaning-invoices/:id — one cleaning invoice as the engine keeps it, with the jobs billed on it
- *  (the AI Connector's "before" for adding a job or changing the total). The same access as changing it. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

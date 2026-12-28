@@ -39,17 +39,14 @@
 // hand.
 // ----------------------------------------------------------------------------
 
-/** The SO header columns a Delivery Order snapshots. Shared select list. */
 export const SO_CONVERT_HEADER =
   'doc_no, company_id, debtor_code, debtor_name, agent, salesperson_id, ' +
   'address1, address2, address3, address4, city, customer_state, postcode, phone, ' +
   'email, customer_type, building_type, branding, venue, venue_id, ref, sales_location, ' +
   'customer_country, customer_delivery_date, customer_so_no, ' +
   'emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, currency, ' +
-  /* Renovation property (mig 0112): a Conts DO's venue and building type come from these. */
   'project_id, building, unit_no, property_type';
 
-/** Trim to null — an all-whitespace column is absent, not present-and-empty. */
 function str(v: unknown): string | null {
   if (v == null) return null;
   const s = String(v).trim();
@@ -86,18 +83,6 @@ export interface SoConversionSource {
   currency: string;
 }
 
-/**
- * Map a raw `mfg_sales_orders` header row to the DO form's field names.
- *
- * The derivations mirror what POST /from-sos writes onto the DO row, so what the
- * form previews is what the commit would store:
- *   · address2 falls back to address3 + address4 joined (the DO has two address
- *     lines, the SO has four).
- *   · salesperson prefers the human `agent` label and falls back to the id.
- *   · customerSoRef prefers the customer's own SO number over the generic ref.
- * `currency` is the one field with a default, and it is the SAME default the
- * commit applies ('MYR') — not a cover for an unread value.
- */
 export function soHeaderToDoSource(head: Record<string, unknown>): SoConversionSource {
   return {
     soDocNo: str(head.doc_no),
@@ -130,8 +115,6 @@ export function soHeaderToDoSource(head: Record<string, unknown>): SoConversionS
   };
 }
 
-/** The fields the Create-DO form shows as its own inputs, in form order. The
- *  labels are what the form prints, so they read as the user's field names. */
 const REPORTED_FIELDS: ReadonlyArray<readonly [keyof SoConversionSource, string]> = [
   ['customerName', 'Customer Name'],
   ['phone', 'Phone'],
@@ -144,18 +127,9 @@ const REPORTED_FIELDS: ReadonlyArray<readonly [keyof SoConversionSource, string]
   ['city', 'City'],
   ['postcode', 'Postcode'],
   ['salesLocation', 'Sales Location'],
-  /* Seeded into the form since 2026-09-08 (docs/bugs/0723); before that a DO
-     raised from the form carried no customer date unless the operator retyped it. */
   ['customerDeliveryDate', 'Delivery Date'],
 ];
 
-/**
- * Which of the form's fields the SOURCE ORDER genuinely does not carry.
- *
- * This is the difference the owner needs on screen: "we could not read the sales
- * order" and "the sales order has no email address" produce the same blank box
- * otherwise, and only one of them is a bug.
- */
 export function missingSourceFields(source: SoConversionSource): string[] {
   return REPORTED_FIELDS.filter(([key]) => source[key] == null).map(([, label]) => label);
 }

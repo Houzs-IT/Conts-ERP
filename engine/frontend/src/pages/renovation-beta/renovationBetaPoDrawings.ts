@@ -1,5 +1,3 @@
-/* The approved 2D set behind a Built-in PO's PDF (owner, 5 Nov 2026): one copy per PO, drawn after its last page. */
-
 import { api } from "../../api/client";
 import { getBrandingCache } from "../../lib/branding";
 import type { DesignFile } from "../projects/renovation/simpleApi";
@@ -19,7 +17,6 @@ export const builtinPos = (projectId: number): Promise<{ pos: BuiltinPo[] }> => 
 
 export interface ApprovedSheets { projectId: number; version: number; approvedOn: string; sheets: Array<{ key: string; name: string; fileName: string }> }
 
-/** The set as sheets with a stored file; null with nothing approved, or for a PO that is not Built-in. */
 export function approvedSheets(d: Pick<PoDrawings, "projectId" | "files" | "approved">, sheets: BetaSheet[]): ApprovedSheets | null {
   const { projectId, approved } = d;
   if (!projectId || !approved) return null;
@@ -34,7 +31,6 @@ async function withSheets(d: PoDrawings): Promise<ApprovedSheets | null> {
 export const poApprovedSheets = async (poId: string): Promise<ApprovedSheets | null> => withSheets(await api.get<PoDrawings>(`${B}/po-drawings/${encodeURIComponent(poId)}`));
 export const projectApprovedSheets = async (projectId: number): Promise<ApprovedSheets | null> => withSheets(await api.get<PoDrawings>(`${B}/projects/${projectId}/approved-2d`));
 
-/** What to draw after the PO's last page, or null when this PO has no approved drawings to carry. */
 export async function poDrawingsAppender(poId: string): Promise<((doc: Parameters<typeof appendPartsToPdf>[0]) => Promise<void>) | null> {
   const d = await api.get<PoDrawings>(`${B}/po-drawings/${encodeURIComponent(poId)}`);
   const { projectId, approved } = d;

@@ -1,18 +1,3 @@
-/* COMPANY-1 BOUND GROUPS NEVER LIGHT FROM THE POOL (owner, ruled three times:
- * 2026-08-10 "Houzs 的 BEDFRAME 可以用 Convert To…代表这个 PO 是 assign 给这个
- * SalesOrder 的"; 2026-08-29 the (SP) extension; 2026-08-30 "他明明都没有 PO,
- * 怎么会 ready 呢…它一定是根据 PO…Company 1 跟 Company 2 机制是不一样的").
- *
- * The engine's bound pass lit dedicated receipts first but let an un-receipted
- * bound line FALL THROUGH to the pooled walk — dormant while variant buckets
- * mismatched, and FIRING the moment both sides are blank: production census
- * 2026-08-30 (run 33287776781) caught HC-SO-013253 JAGER-(Q), blank variant,
- * READY with no PO at all, matched against blank-variant migrated stock.
- *
- * The first test FAILS pre-fix (that exact shape read READY); the guards pin
- * that the fix touches nothing else: a received dedication still lights C1,
- * company 2 still pools, and a C1 STANDARD mattress still pools.
- */
 import { describe, expect, test } from 'vitest';
 import { recomputeSoStockAllocation } from './so-stock-allocation';
 
@@ -101,9 +86,6 @@ const lineOf = (sb: any) => sb.tables['mfg_sales_order_items'][0];
 
 describe('company-1 hard binding: the pool is never a bound line\'s evidence', () => {
   test('a C1 bedframe with NO PO stays PENDING even with matching pooled stock (HC-SO-013253)', async () => {
-    /* Blank variants on BOTH sides — the exact production shape the census
-       caught: the line's blank key met the migrated stock's blank key and the
-       pooled walk lit it with no purchase order anywhere. */
     const sb = world({ company: 1, group: 'bedframe', code: 'JAGER-(Q)', pooledQty: 5 });
     const res = await recomputeSoStockAllocation(sb);
     expect(res.ok).toBe(true);
@@ -135,12 +117,6 @@ describe('company-1 hard binding: the pool is never a bound line\'s evidence', (
   });
 });
 
-/* CUSTOM PILLOWS JOIN HARD BINDING (owner 2026-09-14, 「因为它是 accessories，你也是
-   still 要根据它的规格来分配的」). A SQUARE PILLOW / LONG PILLOW is sewn in the
-   colour the customer chose, so pooled stock of the same SKU is somebody else's
-   colour. Production 2026-09-14: HC-SO-011160's four single SQUARE PILLOWs
-   (B0315-7/8/9/12) read READY off pooled KL stock while their own HC-PO-010150
-   had received nothing. */
 describe('company-1 custom pillows are bound to their own purchase order', () => {
   test('a C1 SQUARE PILLOW with a colour and NO receipt of its own stays PENDING despite pooled stock', async () => {
     const sb = world({

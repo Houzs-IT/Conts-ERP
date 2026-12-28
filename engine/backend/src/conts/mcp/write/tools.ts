@@ -1,5 +1,3 @@
-// The write tools as MCP tools: definitions (with readOnlyHint / destructiveHint / openWorldHint on every one) and one
-// dispatcher. The quick-action wrappers come from the adapter and are thin calls into propose_change.
 import { cancelAction, confirmAction, entryById, listWriteActions, proposeChange, type FlowAnswer } from "./flow";
 import type { WriteAdapter, WriteCaller, WritePerson, WrapperSpec } from "./types";
 
@@ -73,12 +71,10 @@ function wrapperDef(ad: Pick<WriteAdapter, "catalog">, w: WrapperSpec): ToolDef 
     title: `${w.title} (proposes; nothing changes yet)`,
     description: `${w.description} Proposes the change (propose_change ${w.actionId}${high ? ", high risk: the person approves it inside the app itself, never from the chat" : ""}) and answers before -> after and a confirmationId; nothing changes until confirm_action.`,
     inputSchema: { type: "object", properties, required, additionalProperties: false },
-    // A proposal writes nothing; destructive marks what the confirmed change would be.
     annotations: { readOnlyHint: false, destructiveHint: high, openWorldHint: !!w.openWorld },
   };
 }
 
-/** A wrapper's arguments -> propose_change's (target from path params, changes from body keys and fixed values). */
 export function wrapperArgs(w: WrapperSpec, args: Record<string, unknown>): { action_id: string; target: Record<string, unknown>; changes: Record<string, unknown> } {
   const target: Record<string, unknown> = {};
   const changes: Record<string, unknown> = { ...(w.fixed ?? {}) };
@@ -94,7 +90,6 @@ export function wrapperArgs(w: WrapperSpec, args: Record<string, unknown>): { ac
 export const isWriteTool = (ad: Pick<WriteAdapter, "wrappers">, name: string): boolean =>
   (WRITE_CORE_TOOL_NAMES as readonly string[]).includes(name) || ad.wrappers.some((w) => w.name === name);
 
-/** Runs one write tool. */
 export async function callWriteTool<P extends WritePerson>(ad: WriteAdapter<P>, caller: WriteCaller<P>, name: string, args: Record<string, unknown>): Promise<FlowAnswer> {
   if (name === "list_write_actions") return listWriteActions(ad, caller, args.module);
   if (name === "propose_change") return proposeChange(ad, caller, args);

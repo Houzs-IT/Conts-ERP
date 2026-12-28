@@ -43,14 +43,7 @@ export function PosPinCard({
   userId: number;
   memberName: string;
   canManage: boolean;
-  /** True when the 2990 + Sales combination is only in the unsaved draft. The
-   *  PIN endpoints read the SAVED row, so the card explains itself rather than
-   *  failing a write the admin cannot diagnose. */
   pendingSave: boolean;
-  /** Open the entry box on mount. The profile passes this straight after a save
-   *  that made this member POS-eligible with no PIN on file, so issuing one is
-   *  the thing already in front of the admin instead of a step they must know
-   *  about. */
   autoOpen: boolean;
 }) {
   const toast = useToast();
@@ -61,8 +54,6 @@ export function PosPinCard({
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  // Fires once per member, and only once the status says there is no PIN —
-  // otherwise a re-render would keep reopening a box the admin just closed.
   const autoOpened = useRef(false);
 
   async function refresh() {

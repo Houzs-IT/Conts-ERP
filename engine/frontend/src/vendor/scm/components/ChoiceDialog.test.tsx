@@ -1,7 +1,3 @@
-// ChoiceDialog — the pick-one modal. What is pinned:
-//   • a short list keeps its buttons, no search box (the batch download chooser and the like);
-//   • a long list fits the screen (chew 10 Nov 2026: a petty cash float's keeper list ran off it as a wall of black
-//     buttons): the card is capped at the screen's height, the list scrolls inside it, and a search box narrows it.
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { ChoiceDialog } from './ChoiceDialog';

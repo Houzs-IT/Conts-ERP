@@ -1,6 +1,3 @@
-// A CSV opened in Excel or Google Sheets runs any cell that starts with = + - @ as a formula. Guest names, notes and
-// references come from booking sites and guests themselves, so every CSV writer passes text cells through the guard:
-// toCsv / csvSafe (src/lib/export.ts) in the app, csvCell / csvSafe (functions/_lib/csv.ts) on the server.
 import { runCheck, runIfMain, walk, stripComments } from './_lib.mjs';
 
 const WRITES_CSV = /new Blob\(.{0,200}?text\/csv|['"]content-type['"]\s*:\s*['"]text\/csv/i;

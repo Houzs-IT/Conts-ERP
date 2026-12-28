@@ -40,16 +40,11 @@ import type { Env } from '../env';
 import type { AmendAction } from '../shared';
 
 export interface BridgeCommandConfig {
-  // GoTrue host — the same Supabase project URL bridge-2990.ts reads. The token
-  // exchange hits ${supabaseUrl}/auth/v1/token.
   supabaseUrl: string;
   // The project anon key, used as supabase-js's key for signInWithPassword. This
   // is NOT the service-role key: it grants no identity of its own; the identity
   // comes from the email/password sign-in.
   anonKey: string;
-  // 2990's API base — the origin (and any /api prefix) that reaches the Hono
-  // soAmendments router. The dispatcher appends `/so-amendments/:id/:action`.
-  // Kept as a whole base so it is deployment-agnostic (custom domain vs *.workers.dev).
   apiBase: string;
   email: string;
   password: string;
@@ -131,14 +126,9 @@ async function getToken(cfg: BridgeCommandConfig, forceRefresh = false): Promise
 
 export interface BridgeResponse {
   status: number;
-  // The parsed JSON body when the response was JSON, else null.
   body: Record<string, unknown> | null;
 }
 
-// One PATCH to a 2990 amendment gate, with refresh-on-401 (§3.2). Returns the
-// raw status + parsed body so the dispatcher — not this transport — owns the
-// 409-converged decision. A network throw becomes a 502 so the caller treats it
-// as retryable (the command stays PENDING) rather than as 2990's own refusal.
 export async function patchAmendmentGate(
   cfg: BridgeCommandConfig,
   amendmentId: string,
@@ -160,8 +150,6 @@ export async function patchAmendmentGate(
   let res: Response;
   try {
     res = await call(await getToken(cfg));
-    // Refresh-on-401: the isolate-cached token may have expired. Sign in once
-    // more and retry a single time before giving up.
     if (res.status === 401) {
       res = await call(await getToken(cfg, true));
     }
@@ -179,12 +167,6 @@ export async function patchAmendmentGate(
   return { status: res.status, body: parsed };
 }
 
-// Read-only end-to-end probe for the diagnostic route (§ "dry-run / diagnostic
-// path"). Proves the two things that can only be verified once the bridge
-// account exists: (1) the email/password sign-in yields a JWT, and (2) that JWT
-// is accepted by 2990's API. Uses GET /so-amendments — a plain authed list that
-// mutates NOTHING — so the owner can run it safely any number of times. Forces a
-// fresh sign-in so a stale isolate token cannot mask a broken credential.
 export async function probeBridge(cfg: BridgeCommandConfig): Promise<{
   signIn: boolean;
   api: { ok: boolean; status: number; count?: number };
@@ -209,10 +191,6 @@ export async function probeBridge(cfg: BridgeCommandConfig): Promise<{
   }
 }
 
-// Read one amendment's current status back from 2990 (the 409-converged
-// read-back, §3.2). Uses GET /so-amendments/:id, which needs only a valid JWT
-// (no role gate) and mutates nothing. Returns null when the row/status can't be
-// read, so the caller keeps the command retryable rather than guessing.
 export async function fetchAmendmentStatus(
   cfg: BridgeCommandConfig,
   amendmentId: string,

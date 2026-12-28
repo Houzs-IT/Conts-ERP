@@ -1,22 +1,3 @@
-// ----------------------------------------------------------------------------
-// LorryDetail — the drawer behind a row click on Fleet's Lorries section.
-// Owner-approved mockup: a COMPLIANCE strip (road tax / insurance / Puspakom /
-// next service) over the purchase record and the service/repair history.
-//
-// All thresholds, cadence labels and the next-service rules come from
-// vendor/shared/lorry-compliance.ts — the single logic layer, so a phone screen
-// added later cannot disagree with this one about when a tile turns red.
-//
-// THE ONE RULE THIS FILE MUST NOT BREAK: the odometer is only as fresh as the
-// last service (readings are entered per-service, owner option A), so nothing
-// here renders a current-mileage or "due in N km" figure. The Next Service tile
-// takes its colour from the DATE alone and states the km target as the workshop
-// set it, next to the reading it was measured against and how old that reading
-// is. See the header of lorry-compliance.ts for why a confident km countdown
-// would be the same bug as the costing card that reported a green 100% margin
-// off an empty cost table.
-// ----------------------------------------------------------------------------
-
 import { rmFromText } from "../../lib/money";
 import { useMemo, useState } from 'react';
 import { Plus, X, Paperclip, Trash2 } from 'lucide-react';
@@ -59,8 +40,6 @@ import { warehouseLabel } from "../../vendor/scm/lib/warehouse-label";
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
-// WS3: box capacity (m3) from L x W x H (ft). Mirrors the backend derivation
-// (lorries.ts boxCapacityM3) so the live preview matches what gets stored.
 const FT3_TO_M3 = 0.0283168;
 const numOrNull = (v: number | string | null | undefined): number | null => {
   if (v == null || v === '') return null;
@@ -70,10 +49,6 @@ const numOrNull = (v: number | string | null | undefined): number | null => {
 const boxM3 = (l: number | null, w: number | null, h: number | null): number | null =>
   l != null && w != null && h != null ? Math.round(l * w * h * FT3_TO_M3 * 100) / 100 : null;
 
-/* Tone → the design-system tokens. Kept as a map rather than inline ternaries
-   so the four tiles and the history rows can never drift apart on what "red"
-   means. 'none' (nothing recorded) is deliberately NOT green — an unrecorded
-   expiry is an open question, not a pass. */
 const TONE_STYLE: Record<ComplianceTone, { fg: string; bg: string; border: string }> = {
   expired:  { fg: 'var(--c-error)',   bg: 'var(--c-error-bg)',   border: 'var(--c-error)' },
   critical: { fg: 'var(--c-error)',   bg: 'var(--c-error-bg)',   border: 'var(--c-error)' },
@@ -85,9 +60,7 @@ const TONE_STYLE: Record<ComplianceTone, { fg: string; bg: string; border: strin
 const lorryExpiry = (l: LorryRow, k: ComplianceKind): string | null =>
   (k === 'roadTax' ? l.road_tax_expiry : k === 'insurance' ? l.insurance_expiry : l.puspakom_expiry) ?? null;
 
-// ─────────────────────────────────────────────────────────────────────────────
-
-export /** A date column the LorryRow type does not declare yet (mig 0245). */
+export
 const fmtDateField = (l: unknown, col: string): string => {
   const v = (l as Record<string, unknown>)[col];
   return typeof v === 'string' && v ? formatDate(v) : '—';
@@ -155,8 +128,6 @@ export const LorryDetail = ({ lorry, onClose }: { lorry: LorryRow; onClose: () =
   );
 };
 
-// ── the compliance strip ─────────────────────────────────────────────────────
-
 const ComplianceStrip = ({ lorry, next }: { lorry: LorryRow; next: ReturnType<typeof nextServiceView> }) => {
   const kmLine = nextServiceKmPhrase(next);
   const stale = odometerStalenessNote(next);
@@ -180,7 +151,6 @@ const ComplianceStrip = ({ lorry, next }: { lorry: LorryRow; next: ReturnType<ty
           );
         })}
 
-        {/* Next service. Colour comes from the DATE only — see the file header. */}
         <Tile
           title="Next service"
           cadence="Set by the workshop"
@@ -214,9 +184,6 @@ const Tile = ({
     display: 'flex', flexDirection: 'column', gap: 2,
   }}>
     <span style={{ fontSize: 'var(--fs-12)', fontWeight: 600, color: 'var(--c-ink)' }}>{title}</span>
-    {/* The cadence rides on the tile, not in a date formula — the renewal
-        interval is the thing the operator needs to know and the system
-        deliberately never computes the next date from it. */}
     <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-soft)' }}>{cadence}</span>
     <span style={{ fontSize: 'var(--fs-15)', fontWeight: 700, color: tone.fg, marginTop: 4 }}>{date}</span>
     <span style={{ fontSize: 'var(--fs-12)', color: tone.fg }}>{phrase}</span>
@@ -225,10 +192,6 @@ const Tile = ({
   </div>
 );
 
-// ── purchase ─────────────────────────────────────────────────────────────────
-
-// Fleet A1 — the per-lorry delivery capacity ceilings the auto-propose packer
-// reads. Blank max_* => the packer uses its config default (10 sets / RM30k).
 const CapacitySection = ({ lorry }: { lorry: LorryRow }) => {
   const update = useUpdateLorry();
   const warehouses = useWarehouses();
@@ -258,7 +221,6 @@ const CapacitySection = ({ lorry }: { lorry: LorryRow }) => {
     return m;
   }, [companies.data]);
 
-  // Live preview of the derived capacity (edit) / stored value (view).
   const formM3 = boxM3(numOrNull(form.lengthFt), numOrNull(form.widthFt), numOrNull(form.heightFt));
   const viewM3 = numOrNull(lorry.capacity_m3 ?? null);
 
@@ -296,8 +258,6 @@ const CapacitySection = ({ lorry }: { lorry: LorryRow }) => {
           <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>Edit</Button>
         </div>
         <dl style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--space-3)', margin: 0 }}>
-          {/* WS3: region gates which trips can pick this lorry. "Any region" =
-              warehouse_id NULL, i.e. selectable from any depot until pinned. */}
           <Fact label="Region (home warehouse)" value={lorry.warehouse_id ? (whName.get(lorry.warehouse_id) ?? '—') : 'Any region'} />
           <Fact label="3PL company" value={lorry.threepl_company_id ? (coName.get(lorry.threepl_company_id) ?? '—') : 'Own fleet'} />
           <Fact label="Box (L x W x H)" value={box} />
@@ -363,9 +323,6 @@ const PurchaseSection = ({ lorry }: { lorry: LorryRow }) => {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({
     model: lorry.model ?? '',
-    /* Mig 0245 — four DIFFERENT dates. A reconditioned import is registered
-       here years after it was built, and a lorry can start work before its
-       transfer paperwork clears, so none of them can be inferred from another. */
     manufactureDate: (lorry as Record<string, unknown>).manufacture_date as string ?? '',
     registrationDate: (lorry as Record<string, unknown>).registration_date as string ?? '',
     inServiceDate: (lorry as Record<string, unknown>).in_service_date as string ?? '',
@@ -377,7 +334,6 @@ const PurchaseSection = ({ lorry }: { lorry: LorryRow }) => {
   });
   const set = <K extends keyof typeof form>(k: K, v: string) => setForm((s) => ({ ...s, [k]: v }));
 
-  // Edit → Save, never a naked edit: nothing is written until Save is pressed.
   const save = () => {
     const rm = form.price.trim();
     if (rm && !Number.isFinite(Number(rm))) { notify({ title: 'Purchase price must be a number.', tone: 'error' }); return; }
@@ -431,8 +387,6 @@ const PurchaseSection = ({ lorry }: { lorry: LorryRow }) => {
         <Field label="First day in service" type="date" value={form.inServiceDate} onChange={(v) => set('inServiceDate', v)} />
         <Field label="Purchase date" type="date" value={form.purchaseDate} onChange={(v) => set('purchaseDate', v)} />
         <Field label="Purchase price (RM)" value={form.price} onChange={(v) => set('price', v)} placeholder="e.g. 128000" />
-        {/* The expiry dates are typed from the document, never computed from the
-            cadence — see vendor/shared/lorry-compliance.ts. */}
         <Field label="Road tax expiry" type="date" value={form.roadTaxExpiry} onChange={(v) => set('roadTaxExpiry', v)} />
         <Field label="Insurance expiry" type="date" value={form.insuranceExpiry} onChange={(v) => set('insuranceExpiry', v)} />
         <Field label="Puspakom expiry" type="date" value={form.puspakomExpiry} onChange={(v) => set('puspakomExpiry', v)} />
@@ -454,8 +408,6 @@ const Fact = ({ label, value }: { label: string; value: string }) => (
   </div>
 );
 
-// ── one history row ──────────────────────────────────────────────────────────
-
 const ServiceRow = ({ record, lorryId }: { record: LorryServiceRecord; lorryId: string }) => {
   const upload = useUploadServiceInvoice(lorryId);
   const del = useDeleteLorryServiceRecord(lorryId);
@@ -471,7 +423,6 @@ const ServiceRow = ({ record, lorryId }: { record: LorryServiceRecord; lorryId: 
     }
   };
 
-  // Destructive → in-app confirm, never a naked delete.
   const remove = async () => {
     const ok = await confirm({
       title: 'Delete this service record?',
@@ -493,8 +444,6 @@ const ServiceRow = ({ record, lorryId }: { record: LorryServiceRecord; lorryId: 
           <div style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
             {formatDate(record.service_date)}
             {record.workshop ? ` · ${record.workshop}` : ''}
-            {/* 0 km is treated as "not recorded" rather than a real reading —
-                the table allows 0 but nobody services a lorry at 0 km. */}
             {record.odometer_km ? ` · ${record.odometer_km.toLocaleString()} km` : ''}
           </div>
           {record.notes ? (
@@ -527,7 +476,6 @@ const ServiceRow = ({ record, lorryId }: { record: LorryServiceRecord; lorryId: 
                 upload.mutate({ id: record.id, file }, {
                   onError: (err: unknown) => notify({ title: (err as Error)?.message ?? 'Upload failed.', tone: 'error' }),
                 });
-                // Reset so re-picking the same file after a failure re-fires.
                 e.target.value = '';
               }}
             />
@@ -541,8 +489,6 @@ const ServiceRow = ({ record, lorryId }: { record: LorryServiceRecord; lorryId: 
     </div>
   );
 };
-
-// ── add ──────────────────────────────────────────────────────────────────────
 
 const AddServiceRecord = ({ lorryId, onClose }: { lorryId: string; onClose: () => void }) => {
   const create = useCreateLorryServiceRecord();
@@ -620,10 +566,6 @@ const Field = ({
 }) => (
   <label className={styles.field}>
     <span className={styles.fieldLabel}>{label}</span>
-    {/* type="date" routes to DateField, not to a native date input: the native
-           one renders in the OPERATING SYSTEM's locale, so the same field read
-           DD/MM/YYYY on one machine and MM/DD/YYYY on another. Same ISO contract
-           in and out. */}
     {type === 'date' ? (
       <DateField className={styles.fieldInput} value={value} placeholder={placeholder} onChange={onChange} fullWidth/>
     ) : (

@@ -1,7 +1,3 @@
-// Saved table views (functions/api/table-layouts, migration 0094): own views, company views, defaults, role checks,
-// validation and the audit trail. Runs against the seeded local server (harness defaults), or any local server:
-//   API_BASE=http://127.0.0.1:8792 API_EMAIL=dev@local.test API_PASSWORD=... SESSION_SECRET=<that server's> node scripts/api-checks/table-layouts.mjs
-// SESSION_SECRET is needed to act as a second, non-management account the script invites. Local only.
 import { createHmac } from 'node:crypto';
 import { check, done } from './harness.mjs';
 
@@ -64,7 +60,6 @@ check('renaming onto another view\'s name is refused', r.status === 409, r.text)
 r = await M('PATCH', `/api/table-layouts/${second.id}`, { name: 'Renamed', isDefault: false });
 check('rename and drop the default', r.status === 200 && r.json.name === 'Renamed' && !r.json.isDefault, r.text);
 
-// A second account without a management role.
 const email = `views-${Date.now().toString(36)}@local.test`;
 r = await M('POST', '/api/users', { email, fullName: 'Views Check Staff', role: 'operations_staff' });
 check('invite an operations staff account to test with', r.status === 201, r.text);
@@ -94,7 +89,6 @@ r = await M('GET', '/api/system/health/audit-feed?range=24h&limit=200');
 const feed = JSON.stringify(r.json ?? {});
 check('changes are in the audit trail', r.status === 200 && /table_view\.(create|update|delete)/.test(feed), feed.slice(0, 300));
 
-// Export mode of the paged lists: one request can carry up to 1,000 rows, so the table's Export reads every row.
 r = await M('GET', '/api/reservations?view=all&size=25');
 const allBookings = r.json.total;
 r = await M('GET', '/api/reservations?view=all&export=1&size=1000');
@@ -106,10 +100,8 @@ check('guest total filter (RM) keeps only bookings at or above it', r.status ===
 r = await M('GET', '/api/guests?export=1&size=1000');
 check('guests export mode: pages of 1,000', r.status === 200 && r.json.pageSize === 1000, String(r.json?.pageSize));
 
-// Bulk assign: one cleaner, many cleans; field roles refused; a clash is skipped with a reason.
 let tasks = (await M('GET', '/api/tasks?state=active&kind=cleaning&pageSize=3')).json?.data ?? [];
 if (!tasks.length) {
-  // Imported data has every clean finished: open two by hand (local database only).
   const unit = (await M('GET', '/api/units')).json?.data?.[0];
   for (const time of ['09:00', '13:00']) if (unit) await M('POST', '/api/housekeeping/tasks', { unitId: unit.id, kind: 'deep_clean', scheduledFor: time, dueAt: time.replace(/^(\d+)/, h => String(Number(h) + 2).padStart(2, '0')) });
   tasks = (await M('GET', '/api/tasks?state=active&kind=cleaning&pageSize=3')).json?.data ?? [];
@@ -136,7 +128,6 @@ check('field roles have no saved views', r.status === 403, r.text);
 for (const v of [mine, company]) await M('DELETE', `/api/table-layouts/${v.id}`);
 await S('DELETE', `/api/table-layouts/${staffView.id}`);
 
-// Ready-made company views (functions/_lib/tableLayoutSeeds.ts): there on first look, never overwritten.
 r = await M('GET', '/api/table-layouts?table=bookings');
 const seeded = (r.json?.company ?? []).filter(v => v.id.startsWith('seed.bookings.'));
 check('reservations come with 7 company views', seeded.length === 7, JSON.stringify(seeded.map(v => v.name)));

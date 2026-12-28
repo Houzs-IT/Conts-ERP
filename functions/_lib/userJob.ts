@@ -1,14 +1,10 @@
 import { type Env } from './db';
 import { hasColumn } from './auth';
 
-/** Migration 0113: a staff account's department and position, free text. The renovation pickers in the engine show
- *  them after the name ("Alex · Project PIC · Renovation"). Before the migration runs both are simply absent. */
 export const userJobReady = (env: Env) => hasColumn(env, 'users', 'department');
 
 export const JOB_MAX = 80;
 
-/** Department and position from a request body: trimmed, blank as null, only the keys that were sent.
- *  Problems go into `fields` under the same key. */
 export function cleanJob(b: Record<string, unknown> | null | undefined, fields: Record<string, string>): { department?: string | null; position?: string | null } {
   const out: { department?: string | null; position?: string | null } = {};
   for (const k of ['department', 'position'] as const) {

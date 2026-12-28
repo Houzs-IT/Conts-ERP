@@ -45,8 +45,6 @@ const joinedAddress = (r: DpOrderRow): string =>
   [r.address1, r.address2, r.address3, r.address4, r.city, r.postcode, r.state]
     .filter(Boolean).join(', ');
 
-/* Provenance, humanised. party_name already carries the resolved party, so the
-   supplier/project/case refs only need to say WHERE the snapshot came from. */
 const sourceRef = (r: DpOrderRow): string => {
   if (r.so_doc_no) return r.so_doc_no;
   if (r.project_id != null) return r.project_label || `Project #${r.project_id}`;
@@ -55,8 +53,6 @@ const sourceRef = (r: DpOrderRow): string => {
   return 'Manual';
 };
 
-/* The drawer reads a board-row subset; synthesize it from the raw registry row.
-   `DP:<id>` mirrors how the board stamps the DP id onto so_doc_no. */
 const asScheduleTarget = (r: DpOrderRow): ScheduleDpOrderTarget => ({
   so_doc_no: `DP:${r.id}`,
   dp_job_type: r.job_type,
@@ -66,7 +62,6 @@ const asScheduleTarget = (r: DpOrderRow): ScheduleDpOrderTarget => ({
   customer_delivery_date: null,
 });
 
-/* A DP order is always a job on the run: its panel shows the timeline and POD. */
 const dpPanel = (r: DpOrderRow): JobPanelTarget => ({ kind: 'job', ref: { sourceType: 'dp', sourceId: r.id, leg: r.job_type }, title: r.party_name });
 
 export const DpOrders = () => {
@@ -75,8 +70,6 @@ export const DpOrders = () => {
   const cancelDp = useCancelDpOrder();
   const notify = useNotify();
   const askConfirm = useConfirm();
-  /* Salesperson column — the source SO's agent/salesperson_id resolved against
-     the staff roster, same helper as the SO list (never a raw UUID). */
   const { nameOf: salespersonNameOf } = useStaffLookup();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -113,9 +106,6 @@ export const DpOrders = () => {
             tone: 'error',
           });
         } else if (res?.lorryUnblocked?.failed) {
-          // The mirror of the stop-left-behind case: a cancelled service that
-          // kept its availability window holds a perfectly free lorry off the
-          // board, and nothing else would ever say so.
           notify({
             title: 'Cancelled, but the lorry is still blocked',
             body: `Clear its unavailable window in Fleet Maintenance: ${res.lorryUnblocked.reason ?? 'unknown error'}.`,
@@ -166,9 +156,6 @@ export const DpOrders = () => {
       getValue: (r) => r.contact_phone ?? '',
       render: (r) => r.contact_phone ?? '—',
     },
-    /* Sales context off the SOURCE SO (owner 2026-08-19, parity with the
-       planning board): only SO-sourced jobs carry it; manual / supplier /
-       project / case rows render a dash. */
     {
       key: 'salesperson', label: 'Salesperson', width: '140px',
       getValue: (r) => (r.so_doc_no ? salespersonNameOf(r.so_agent, r.so_salesperson_id, '') : ''),
@@ -195,8 +182,6 @@ export const DpOrders = () => {
       render: (r) => sourceRef(r),
     },
     {
-      /* The source SO's grand total — n/a on non-SO rows (a job has no order
-         value; RM 0.00 would read as a paid-up order). */
       key: 'total_amount', label: 'Total Amount', width: '130px', align: 'right',
       getValue: (r) => (r.so_total_sen == null ? '' : r.so_total_sen / 100),
       render: (r) => (r.so_total_sen == null

@@ -16,8 +16,6 @@ import { ItDetails } from './ItDetails';
 interface Call { kind: string; calledAt: string; status: number; taskId: string | null; rows: number; fullSync: boolean; unit: string | null }
 interface Status { notifications?: { secretSet: boolean; registered: boolean | null } | null; configured: boolean; restricted?: boolean; linkedUnits: number; queued: number; failed: number; oldestQueuedAt: string | null; recentCalls: Call[]; callsTotal?: number }
 
-/** Channex sync health: units linked, updates waiting or failed, the last calls with Channex's task
- *  ids, and a full sync (500 days, two calls) for going live or recovering after an outage. */
 export type ChannexState = 'connected' | 'not_connected' | 'attention';
 
 export default function ChannexSyncPanel({ onState }: { onState?: (state: ChannexState | null) => void } = {}) {
@@ -56,7 +54,6 @@ export default function ChannexSyncPanel({ onState }: { onState?: (state: Channe
     } catch (e) { notifyFailure(e); } finally { setBusy(false); }
   }
 
-  // Channex tells Conts about new, changed and cancelled bookings through one registered address per site.
   async function turnOnNotifications() {
     setHookBusy(true);
     try {

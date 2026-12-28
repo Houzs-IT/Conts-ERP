@@ -3,8 +3,6 @@ import { render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 
-// Spending by department (SOP 1.1; chew 4 Nov 2026): each department's cost against the period before, then each
-// department's sub-departments adding up to it, then a team's costs with no unit.
 const SPEND = {
   from: "2026-11-01", to: "2026-11-30", previous: { from: "2026-10-02", to: "2026-10-31" },
   departments: [

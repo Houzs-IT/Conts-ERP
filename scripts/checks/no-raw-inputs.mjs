@@ -1,6 +1,3 @@
-// Number, money, date and time fields go through src/components/inputs, never a raw <input type="number|date|time">.
-// A raw type="number" lets the mouse wheel change money, snaps an emptied field back to 0 and refuses "1,234.50";
-// raw date/time inputs drift in height, label and range messages. Run alone: node scripts/checks/no-raw-inputs.mjs
 import { runCheck, runIfMain, srcFiles, stripComments, lineHits } from './_lib.mjs';
 
 const KINDS = 'number|date|time|datetime-local|month|week';
@@ -17,7 +14,6 @@ export const def = {
   files: () => srcFiles().filter(rel => !rel.startsWith('src/components/inputs/') && !isRenovation(rel)),
   scan: (text) => {
     const hits = lineHits(stripComments(text), PATTERNS);
-    // Both patterns can match one line; report it once.
     return hits.filter((h, i) => hits.findIndex(x => x.line === h.line) === i);
   },
   selfTest: {

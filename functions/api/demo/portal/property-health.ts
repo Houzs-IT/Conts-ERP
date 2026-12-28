@@ -3,8 +3,6 @@ import { requireSession } from '../../../_lib/auth';
 import { demoAllowed } from '../../../_lib/demo';
 import { sampleOwnerFor } from '../../../_lib/demoPortal';
 
-/** GET /api/demo/portal/property-health?ownerId=demo-... — Unit health for a sample owner. Repairs are not sample data, so
- *  it is always empty (the portal then says there is no maintenance). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -2,46 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import { MoreVertical, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/utils";
 
-/**
- * Generic ellipsis menu for table rows / chips. Collapses arbitrary
- * per-row controls into a single trigger so admin tables and inline
- * row-affordances share one visual language.
- *
- * Used by Project Maintenance (checklist items, brands, event types,
- * venues, organizers) and per-task attachment chips. Click-outside
- * and Esc close.
- */
-
 export interface MenuItem {
-  /** "toggle" shows an ON chip + filled icon plate when active.
-   *  "action" fires the click without state. Defaults to "action". */
   type?: "toggle" | "action";
   icon: LucideIcon;
   label: string;
   onClick: () => void;
-  /** For toggles: current value drives the plate fill. */
   active?: boolean;
-  /** Renders the row in `err` colour with an err-tinted icon plate. */
   danger?: boolean;
 }
 
-/** Menu width in px. Must match the `w-44` on the panel below — the flip
- *  measurement needs the number, and Tailwind only gives it as a class. */
 const MENU_W = 176;
 
-/**
- * Left edge of the nearest ancestor that CLIPS horizontally, in viewport px.
- *
- * `Layout`'s <main> carries `overflow-x-hidden`, so a right-aligned panel on a
- * trigger near the content's left edge is cut in half rather than overflowing
- * visibly — Project Maintenance's picker rows sit ~85px in, and this panel is
- * wider than that (owner 2026-09-04, screenshot: "once i click three dot it
- * will open on left side and cant see fully").
- *
- * Walks to the real clipper rather than assuming the viewport, because the
- * viewport is NOT the boundary here — the sidebar occupies everything to the
- * left of <main>. Same ancestor-walk shape as PullToRefresh.findScrollAncestor.
- */
 function clippingLeftEdge(el: HTMLElement | null): number {
   let node = el?.parentElement ?? null;
   while (node) {
@@ -61,21 +32,14 @@ export function RowActionsMenu({
   size = 28,
 }: {
   items: MenuItem[];
-  /** Tiny brass dot on the trigger to flag a state worth noticing
-   *  (e.g. "this template item needs management review") without
-   *  having to open every menu. */
   indicator?: boolean;
   title?: string;
-  /** Trigger square size in px. Default 28 (h-7 w-7). */
   size?: number;
 }) {
   const [open, setOpen] = useState(false);
-  /** Open RIGHTWARD when the default right-aligned panel would be clipped. */
   const [flipRight, setFlipRight] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
-  // Measure at OPEN, not at render: the row can be scrolled or the sidebar
-  // collapsed between mounts, and a stale side is exactly the bug being fixed.
   useEffect(() => {
     if (!open || !wrapRef.current) return;
     const trigger = wrapRef.current.getBoundingClientRect();

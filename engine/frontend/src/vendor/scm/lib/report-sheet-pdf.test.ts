@@ -1,9 +1,3 @@
-/* The PDF a Finance report exports prints the sheet the screen shows (owner
-   2026-09-19: pdf 不好看，就应该和原本的一样) — pure here: the printed columns
-   (a % beside its amount merges into one cell — the amount as the cell's
-   text, the % drawn beside it, never under it: owner 2026-09-20 百分比应该在
-   数字旁边而不是下面), the head and body as text, each row kind's dress, the
-   page a sheet prints on. */
 import { describe, expect, it } from 'vitest';
 import type { ReportSheet, SheetTable } from './report-sheet';
 import { columnRoom, isLandscape, pageFor, printedColumns, printedStyle, printedTable, sideFit } from './report-sheet-pdf';
@@ -64,15 +58,12 @@ describe('the printed table', () => {
     expect(pageFor({ ...base, tables: [cols(4)] })).toEqual({ format: 'a4', orientation: 'portrait', fontSize: 8.5, labelW: 62 });
     expect(pageFor({ ...base, tables: [cols(5)] })).toEqual({ format: 'a4', orientation: 'landscape', fontSize: 7, labelW: 80 });
     expect(pageFor({ ...base, tables: [cols(7)] })).toEqual({ format: 'a4', orientation: 'landscape', fontSize: 7, labelW: 80 });
-    /* 累计 and twelve months: thirteen printed columns, each an amount with its % beside. */
     expect(pageFor({ ...base, tables: [cols(13)] })).toEqual({ format: 'a3', orientation: 'landscape', fontSize: 6.5, labelW: 70 });
     expect(isLandscape({ ...base, tables: [cols(4)] })).toBe(false);
     expect(isLandscape({ ...base, tables: [cols(5)] })).toBe(true);
-    /* Two months with a % beside each still print as two columns — upright. */
     expect(isLandscape({ ...base, tables: [monthly] })).toBe(false);
   });
 
-  /* Conts: the fiscal year to date prints any number of months from one to twelve, a % beside each amount. */
   it('takes the wider paper from eight columns with a % beside each', () => {
     const months = (n: number): ReportSheet => ({
       title: 'P&L', subtitle: '', meta: [], tables: [{ columns: Array.from({ length: n }, () => [monthly.columns[2]!, monthly.columns[3]!]).flat(), rows: [] }],
@@ -91,7 +82,6 @@ describe('the printed table', () => {
     expect(columnRoom(sideways, 269, [20, 20, 28, 20, 20, 20, 20])).toEqual({ labelW: 73, figureW: 28 });
   });
 
-  /* Conts: a one-month P&L with By department under it (six figures a row) stays an upright statement. */
   it('leaves the paper to the report\'s own table, and fits a side table on it with its title over the names', () => {
     const cols = (n: number): SheetTable => ({ side: true, title: 'By department', columns: Array.from({ length: n }, (_, i) => ({ label: `c${i}`, kind: 'amount' as const })), rows: [] });
     const sheet: ReportSheet = { title: 'P&L', subtitle: '', meta: [], tables: [monthly, cols(6)] };

@@ -1,29 +1,3 @@
-// ----------------------------------------------------------------------------
-// /delivery-residence-rules — CONFIG for the TMS scheduler's per-residence
-// delivery rules (migration 0196). Owner-maintained: each residence / building
-// type (Condo / Landed / Apartment / Office / Shop / Other — the SO's
-// building_type UDF values) carries a service duration (minutes to unload +
-// carry up) and optional delivery-access rules (no-delivery time windows,
-// service-lift booking, gated-community registration).
-//
-// The Phase 3 scheduler will READ this table (service duration + access windows
-// per residence type). This router is the config + CRUD only; nothing here wires
-// a scheduler.
-//
-// Per-company scoped exactly like /delivery-planning-regions: scopeToCompany on
-// reads, scopeToCompanyId on writes, stamp the active company on INSERT. The
-// natural key is (company_id, building_type) (migration 0196).
-//
-// Endpoints:
-//   GET    /            — list this company's rules (active + inactive, sorted)
-//   POST   /            — create a rule for a custom building_type
-//   PATCH  /:id         — patch a rule (duration, windows, flags, notes, active)
-//   DELETE /:id         — delete a rule (for a custom type the owner added)
-//
-// Mounted at '/delivery-residence-rules' in scm/index.ts, gated by
-// scmAreaGuard('scm.transportation.drivers') — same area as the rest of TMS.
-// ----------------------------------------------------------------------------
-
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
@@ -42,8 +16,6 @@ deliveryResidenceRules.use('*', supabaseAuth);
 
 const RULE_COLS = 'id, building_type, service_duration_minutes, earliest_delivery_time, latest_delivery_time, requires_lift_booking, requires_registration, notes, is_active, created_at, updated_at';
 
-/* Shape a rule row out (dual-read camelCase — the pg/PostgREST layer may surface
-   either snake_case or camelCase depending on the path). */
 type RuleRow = {
   id: string;
   building_type?: string | null;               buildingType?: string | null;
@@ -58,7 +30,6 @@ type RuleRow = {
   updated_at?: string | null;                   updatedAt?: string | null;
 };
 
-/** Normalise a TIME value to HH:MM (Postgres returns HH:MM:SS). null stays null. */
 function timeOut(v: string | null | undefined): string | null {
   if (v == null || v === '') return null;
   const m = /^(\d{2}):(\d{2})/.exec(String(v));
@@ -81,14 +52,12 @@ function ruleOut(r: RuleRow) {
   };
 }
 
-// A HH:MM (24h) time string, or null to clear. Accepts HH:MM or HH:MM:SS.
 const timeField = z
   .string()
   .trim()
   .regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, 'Time must be HH:MM (24-hour)')
   .nullable();
 
-// ── GET / — list this company's residence rules, sorted by building_type.
 deliveryResidenceRules.get('/', async (c) => {
   const sb = c.get('supabase');
   const { data, error } = await paginateAll<RuleRow>((from, to) =>
@@ -112,8 +81,6 @@ const ruleCreateSchema = z.object({
   isActive:               z.boolean().optional(),
 });
 
-// ── POST / — create a rule for a custom building_type. (company_id, building_type)
-//    is UNIQUE per company (migration 0196), so a duplicate type is a 409.
 deliveryResidenceRules.post('/', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);

@@ -1,18 +1,3 @@
-/* Beta workspace > PO (owner, 24 Oct 2026): the project's line manager. Every current line of its sales order(s),
-   after VOs, by category: SKU, description, variants, qty, amount, when to order, when to deliver, and whether the goods
-   were received (GR) and delivered (DO).
-
-   The tab reads as plain text until Edit is pressed (owner, 24 Oct 2026). In edit mode the pale yellow fields change
-   the line, and "Save & post to VO" applies every change to the sales order at once and keeps it as one VO per order
-   (no approval: renovationBetaLines.ts postVo). The dates are not VOs and save as they are set: on a line a PO holds
-   they change the PO itself; before that they are the plan. A category band sets the date of every line in it through
-   the same per-line paths, and the lines show the new date at once (owner, 3 Nov 2026: a band date seemed not to reach
-   its lines); a line whose date cannot move from here says why. The lines sit straight under their category: no
-   sub-category bands (owner, 3 Nov 2026). The SKU and qty are read-only here, a VO changes them, and the supplier is
-   chosen in MRP (owner, 5 Nov 2026). A document's own fields are changed in its editor, not here: the PO number opens the
-   PO and the GR and DO links their tabs (owner, 4 Nov 2026). A PO a VO changed is flagged until purchasing confirms the
-   PO change. */
-
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { Link } from "react-router-dom";
 import { ProductionOrderChips } from "../scm-v2/ProductionOrderChips";
@@ -54,8 +39,6 @@ import { applyHandOrder, bandParts, MIN_COLUMN_PCT, moveCategory, moveColumn, so
 const EDIT_BG = TONES.amber.soft;
 const EDIT_LINE = TONES.amber.line;
 const editInput: CSSProperties = { ...inputStyle, minHeight: 30, height: 30, fontSize: 12.5, background: EDIT_BG, borderColor: EDIT_LINE, padding: "0 6px" };
-/* Below this width of the tab the table becomes stacked row cards: every column fits from here up (1280-1600px
-   screens, 80% zoom included), and nothing is ever hidden or scrolled sideways. */
 const TABLE_MIN = 1040;
 const ellipsis: CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 };
 const cellStyle: CSSProperties = { padding: "6px 6px", fontSize: 13, borderBottom: `1px solid ${WS.rowLine}`, verticalAlign: "middle", overflow: "hidden" };
@@ -63,13 +46,11 @@ const headStyle: CSSProperties = { ...thStyle, padding: "8px 6px", fontSize: 11.
 
 const COLUMN_HEAD: Record<PoColumn, { label: string; title?: string; right?: boolean }> = {
   sku: { label: "SKU" }, desc: { label: "Description" }, variants: { label: "Variants" }, qty: { label: "Qty", right: true }, amount: { label: "Amount", right: true },
-  /* Starting and Ending on the project, not Processing and Delivery (owner, 2 Dec 2026). */
   orderOn: { label: "Starting", title: "Starting date" }, deliverOn: { label: "Ending", title: "Ending date" },
   supplier: { label: "Supplier", title: "Who the line is bought from; MRP and Create PO start from it" }, warehouse: { label: "Receive at", title: "The warehouse the goods are received at; MRP and the PO follow it" },
   stock: { label: "Stock", title: "Same verdict as the sales order page" }, po: { label: "PO" }, gr: { label: "GR" }, do: { label: "DO" },
 };
 
-/** The tab's own width, so the layout follows the space it has (inside Property OS it is not the window's). */
 function useWidth(): [(el: HTMLDivElement | null) => void, number] {
   const [w, setW] = useState(0);
   const ro = useRef<ResizeObserver | null>(null);
@@ -88,8 +69,6 @@ type PlanDate = "orderOn" | "deliverOn";
 export function BetaPoTab(p: BetaTabProps): ReactElement {
   const q = useQuery(["renovation-beta", "lines", p.projectId], () => linesApi.lines(p.projectId), [p.projectId]);
   const queryClient = useQueryClient();
-  /* A saved date or supplier shows on its lines at once, before the reload answers: under load the reload can be slow,
-     and the band then looked as if it had not reached its lines. */
   const patchLines = (ids: ReadonlySet<string>, fn: (l: ManagedLine) => ManagedLine): void => {
     queryClient.setQueryData<LinesAnswer>(buildQueryKey(["renovation-beta", "lines", p.projectId], [p.projectId]),
       (old) => (old ? { ...old, lines: old.lines.map((l) => (ids.has(l.id) ? fn(l) : l)) } : old));
@@ -102,7 +81,6 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
   const { order, moved, setOrder } = usePoColumns();
   const { widths, widthOf, setWidths } = usePoColumnWidths();
   const tableRef = useRef<HTMLTableElement | null>(null);
-  /* Dragging a column's right edge sets its width; the next column gives or takes the same amount. */
   const startResize = (ev: ReactPointerEvent, c: PoColumn): void => {
     ev.preventDefault(); ev.stopPropagation();
     const tableW = tableRef.current?.getBoundingClientRect().width ?? 0;
@@ -128,15 +106,12 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
   const shownWidth = (c: PoColumn): number => liveWidths?.[c] ?? widthOf(c, d.finance);
   const [dragging, setDragging] = useState<PoColumn | null>(null);
   const [dropOn, setDropOn] = useState<PoColumn | null>(null);
-  /* Categories, subcategories and lines sort by date; a dragged one keeps its place (owner, 17 Nov 2026). */
   const hand = useHandOrder(p.projectId);
   const [dragItem, setDragItem] = useState<{ level: "cat" | "sub" | "line"; key: string; parent: string; label: string } | null>(null);
-  /* Where the pointer is while dragging: the dragged item's card follows it (owner, 18 Nov 2026). */
   const [ghostAt, setGhostAt] = useState<{ x: number; y: number } | null>(null);
   const [dropKey, setDropKey] = useState<string | null>(null);
   useEffect(() => {
     if (!dragItem) return;
-    /* Let go anywhere: a row that takes the drop has already handled it. */
     const up = (): void => { window.setTimeout(() => { setDragItem(null); setDropKey(null); setGhostAt(null); }, 0); };
     const move = (e: PointerEvent): void => setGhostAt({ x: e.clientX, y: e.clientY });
     window.addEventListener("pointerup", up);
@@ -146,7 +121,6 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
   const { can } = useAuth();
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [edits, setEdits] = useState<Record<string, LineEdit>>({});
-  /* The variants dialog of one line, at the tab's level like the SKU picker: inside the table row a cell clips it. */
   const [varying, setVarying] = useState<ManagedLine | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -161,10 +135,8 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
   const lines = q.data?.lines ?? [];
   const [view, setView] = useState<"category" | "area">("category");
   const baseTree = useMemo(() => (view === "area" ? byAreaBlocks(lines) : byCategory(lines)), [lines, view]);
-  /* A category keeps its colour wherever it moves to. */
   const bandOf = useMemo(() => new Map(baseTree.map((c, i) => [c.key, BANDS[i % BANDS.length]])), [baseTree]);
   const tree = useMemo(() => applyHandOrder(sortByDates(baseTree), hand.hand), [baseTree, hand.hand]);
-  /* What a draggable band or line needs: siblings move among themselves only. */
   const dragProps = (level: "cat" | "sub" | "line", key: string, parent: string, siblings: readonly string[], label: string): BandDrag | undefined => {
     if (siblings.length < 2) return undefined;
     const mine = !!dragItem && dragItem.level === level && dragItem.parent === parent;
@@ -195,7 +167,6 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
   if (!q.data) return <BetaLoading label="Loading PO" />;
   const d = q.data;
   const editable = p.canWrite && editing;
-  /* The description is enough: no SKU column (owner, 17 Nov 2026). */
   const columns = (d.finance ? order : order.filter((c) => c !== "amount")).filter((c) => c !== "sku");
   const toggle = (key: string): void => setClosed((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; });
   const setEdit = (id: string, patch: Partial<LineEdit>): void => setEdits((e) => ({ ...e, [id]: { ...e[id], ...patch } }));
@@ -227,7 +198,6 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
     const refused: Record<string, string> = {};
     for (const r of posted) if (r.refusal) refused[r.docNo] = r.refusal;
     setRefusals(refused);
-    // Keep the edits of an order that refused, so they can be fixed; drop the applied ones.
     setEdits((e) => Object.fromEntries(Object.entries(e).filter(([id]) => refused[lines.find((l) => l.id === id)?.soDocNo ?? ""])));
     if (Object.keys(refused).length === 0) setEditing(false);
     setResult(posted);
@@ -235,8 +205,6 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
     vo.reload();
   };
 
-  /* Starting and Ending go together, both or neither (owner, 2 Dec 2026): setting one on a line without the other gives
-     it the same date to adjust, and clearing one clears the other. */
   const saveDate = async (l: ManagedLine, which: PlanDate, value: string): Promise<void> => {
     const other: PlanDate = which === "orderOn" ? "deliverOn" : "orderOn";
     const had = lineDates(l)[other] ?? null;
@@ -266,12 +234,10 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
     }
   };
 
-  /** One date for every line of a band, and the other date on the lines that lack it (or had it, when clearing). */
   const saveGroupDate = async (key: string, label: string, group: readonly ManagedLine[], which: PlanDate, value: string): Promise<void> => {
     const other: PlanDate = which === "orderOn" ? "deliverOn" : "orderOn";
     const v = value || null;
     const partners = group.filter((l) => (v ? !lineDates(l)[other] : !!lineDates(l)[other]) && dateSettable(l, other, d.plansReady));
-    // One refresh after both saves: a refresh between them answered with the first date only (2 Dec 2026).
     const first = await saveGroupOneDate(key, label, group, which, value);
     const second = partners.length ? await saveGroupOneDate(key, label, partners.map((l) => withDate(l, which, v)), other, value) : null;
     const said = [first, second].filter((x): x is { ok: boolean; text: string } => x !== null);
@@ -281,11 +247,9 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
     else { q.reload(); p.onError(text); }
   };
 
-  /** One date for every line of a band, through each line's own save path; a refusal on one line does not stop the rest. */
   const saveGroupOneDate = async (key: string, label: string, group: readonly ManagedLine[], which: PlanDate, value: string): Promise<{ ok: boolean; text: string } | null> => {
     const v = value || null;
     const targets = groupDateTargets(group, which, v, d.plansReady);
-    // Lines whose date cannot move from here, and differ from the new one: named in the result with the reason.
     const fixed = group.filter((l) => !dateSettable(l, which, d.plansReady) && (lineDates(l)[which] ?? null) !== v);
     const what = which === "orderOn" ? "Starting date" : "Ending date";
     const fixedText = fixed.length ? ` Not changed here: ${fixed.map((l) => `${l.itemCode} (${dateFixedReason(l, which, d.plansReady)})`).join("; ")}.` : "";
@@ -294,7 +258,6 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
     const refusedLines: string[] = [];
     const saved = new Set<string>();
     let firstReason: string | null = null;
-    // The lines show the new date at once; a refused line comes back with the reload below.
     patchLines(new Set(targets.map((l) => l.id)), (x) => withDate(x, which, v));
     const onPo = which === "deliverOn" ? targets.filter((l) => lineDates(l).fromPo) : [];
     const planned = targets.filter((l) => !onPo.includes(l));
@@ -321,19 +284,15 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
         }
       }
     };
-    // Two at a time: each PO line is its own request, and the database pool is small (3 Nov 2026).
     await Promise.all([worker(), worker()]);
     setBusyKey(null);
     const done = saved.size;
-    // The caller says it once both dates are saved; onDone refreshes every Beta query, this list included.
     if (refusedLines.length === 0 && fixed.length === 0) return { ok: true, text: `${what} ${v ? dayMonthYear(v) : "cleared"} on ${done} line${done === 1 ? "" : "s"} of ${label}.` };
     const refusedText = refusedLines.length ? ` Not set on ${refusedLines.join(", ")}: ${firstReason}` : "";
     return { ok: false, text: `${what} ${v ? dayMonthYear(v) : "cleared"} on ${done} of ${group.length} lines of ${label}.${refusedText}${fixedText}` };
   };
 
 
-  /* The supplier and receiving warehouse of a line still waiting for its PO (owner, 17 Nov 2026: picked here again, MRP
-     follows). They save as they are picked, like the dates. */
   const saveSupplier = async (l: ManagedLine, supplierId: string): Promise<void> => {
     if (!supplierId || supplierId === l.supplierId) return;
     setBusyKey(`${l.id}:supplier`);
@@ -357,9 +316,6 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
     finally { setBusyKey(null); }
   };
 
-  /* The sales order's own PDF, one file per order of the project, laid out as the tab shows it: by category or by area,
-     in the order the bands were dragged to (owner, 17 Nov 2026). The timetable is the same PDF with each line's
-     processing and delivery dates where the unit price and discount go. */
   const shownRooms = (): SoPrintRooms => ({
     order: tree.map((c) => c.label),
     byItem: Object.fromEntries(tree.flatMap((c) => c.subs.flatMap((sub) => sub.items.map((l) => [l.id, c.label])))),
@@ -571,7 +527,6 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
           {changedCount > 0
             ? <button type="button" style={btnStyle("outline", "md")} onClick={() => { setEdits({}); setRefusals({}); setEditing(false); }}>Discard</button>
             : <button type="button" style={btnStyle("outline", "md")} onClick={() => { setRefusals({}); setEditing(false); }}>Done</button>}
-          {/* One way out at a time (owner, 11 Nov 2026): nothing changed is Done; a change is Save or Discard. */}
           {changedCount > 0 && (
             <button type="button" style={btnStyle("teal", "md")} disabled={problems.length > 0} onClick={() => setConfirming(true)}>
               {saveLabel}{voBatchesShown.length > 0 ? ` (${voBatchesShown.map((_, i) => voLabel(i)).join(", ")})` : ""}
@@ -643,7 +598,6 @@ function catHint(items: readonly ManagedLine[], finance: boolean): string {
   return [`${items.length} line${items.length === 1 ? "" : "s"}`, `${onPo} on PO`, finance ? money(total) : null].filter(Boolean).join(" · ");
 }
 
-/** What a band needs to show and set its lines' dates. */
 interface BandDates {
   lines: readonly ManagedLine[];
   editable: boolean;
@@ -653,11 +607,9 @@ interface BandDates {
   save: (which: PlanDate, value: string) => void;
 }
 
-/** A band's date: the one its lines share or "Mixed"; in edit mode a control that sets every line's date. */
 function GroupDate({ g, which }: { g: BandDates; which: PlanDate }): ReactElement | null {
   const v = groupDate(g.lines, which);
   const what = which === "orderOn" ? "Starting date" : "Ending date";
-  /* Lines with different dates show their span ("24 Oct - 2 Nov"), not a bare "Mixed" (owner, 24 Oct 2026). */
   const r = groupRange(g.lines, which);
   const span = r.from && r.to ? (r.from === r.to ? dayMonth(r.from) : `${dayMonth(r.from)} - ${dayMonth(r.to)}`) : null;
   const spanText = span ? `${span}${r.unset > 0 ? `, ${r.unset} not set` : ""}` : "Not set";
@@ -674,9 +626,7 @@ function GroupDate({ g, which }: { g: BandDates; which: PlanDate }): ReactElemen
 
 interface BandDrag {
   dragging: boolean;
-  /** The band the dragged one would land on. */
   target: boolean;
-  /** Some band is being dragged. */
   active: boolean;
   onStart: () => void;
   onEnter: () => void;
@@ -714,12 +664,10 @@ function Band({ band, label, hint, open, onToggle, columns, dates, drag }: { ban
 
 interface RowCtx {
   projectId?: number;
-  /** By area: the band already names the area, so the line does not repeat it (owner, 17 Nov 2026). */
   hideArea?: boolean;
   l: ManagedLine;
   edit: LineEdit | undefined;
   editable: boolean;
-  /** A renovation contract's line: a SKU or qty change raises a contract VO, and keeps the line's price. */
   contract: boolean;
   finance: boolean;
   today: string;
@@ -750,7 +698,6 @@ function SkuCell(r: RowCtx): ReactElement {
   return <span title={r.l.itemCode} style={{ display: "block", fontFamily: "ui-monospace, monospace", fontSize: 12, ...ellipsis }}>{r.l.itemCode}</span>;
 }
 
-/** The remark as one line of text (click to edit), or "+ remark"; an input only while editing. */
 function RemarkControl(r: RowCtx): ReactElement | null {
   const [open, setOpen] = useState(false);
   const value = r.edit?.remark ?? r.l.remark ?? "";
@@ -797,7 +744,6 @@ function DescCell(r: RowCtx): ReactElement {
   );
 }
 
-/** The line's raw materials, opened from its row: how many it has, or a way to add some while editing. */
 function MaterialsLink({ r }: { r: RowCtx }): ReactElement | null {
   const n = r.l.materials?.length ?? 0;
   if (n === 0 && !(r.editable && !livePo(r.l))) return null;
@@ -809,10 +755,6 @@ function MaterialsLink({ r }: { r: RowCtx }): ReactElement | null {
   );
 }
 
-/* The variants the SO line carries. In Edit mode a sofa's or bedframe's are picked with the SO line's own dropdowns,
-   from the Maintenance master lists and the SKU's allowed options (owner, 2 Nov 2026); a line whose category has no
-   variant options has nothing to pick and uses its remark. A renovation contract saves them on the line (a line a live
-   PO buys is replaced by a contract VO); any other order raises its VO. */
 function VariantCell(r: RowCtx): ReactElement {
   const e = changed(r);
   const cat = r.l.variantCategory ?? "";
@@ -828,7 +770,6 @@ function VariantCell(r: RowCtx): ReactElement {
   );
 }
 
-/** The SO line's variant pickers for this line; each pick goes into the line's edit, Done closes. */
 function VariantDialog(r: RowCtx & { onClose: () => void }): ReactElement {
   const onPo = livePo(r.l);
   return (
@@ -866,15 +807,10 @@ function AmountCell(r: RowCtx): ReactElement {
   );
 }
 
-/* The native date input lies, transparent, over the compact date text, and its picker button is stretched over the
-   whole input: a real click anywhere opens the browser's own picker. That works inside Property OS's frame too, where
-   a script may not open the picker (showPicker is refused in a cross-origin frame). */
 const DATE_CSS = `.bpo-date::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:auto;height:auto;margin:0;padding:0;opacity:0;cursor:pointer}`;
 
-/** A whole calendar date (a typed year is complete only at four digits starting 19 or 20). */
 const fullDate = (v: string): boolean => /^(19|20)\d\d-\d\d-\d\d$/.test(v);
 
-/** A date as compact text in a yellow edit field; clicking it opens the browser's date picker, and picking or clearing saves it. */
 function DateControl({ value, label, title, placeholder = "Set date", busy, late = false, onSave }: {
   value: string | null; label: string; title?: string; placeholder?: string; busy: boolean; late?: boolean; onSave: (v: string) => void;
 }): ReactElement {
@@ -900,7 +836,6 @@ function DateText({ value, late, title }: { value: string | null; late: boolean;
   return <span title={title} style={{ display: "block", fontSize: 12.5, fontVariantNumeric: "tabular-nums", ...(late ? { color: WS.red, fontWeight: 600 } : value ? {} : { color: BETA.muted }), ...ellipsis }}>{value ? dayMonthYear(value) : "-"}</span>;
 }
 
-/** When to place the order: the line's own date, before and after a PO exists. */
 function ProcessingCell({ r }: { r: RowCtx }): ReactElement {
   const d = lineDates(r.l);
   const late = lineLate(r.l, r.today) === "order";
@@ -908,8 +843,6 @@ function ProcessingCell({ r }: { r: RowCtx }): ReactElement {
   return <FixedDate r={r} which="orderOn" value={d.orderOn} late={late} />;
 }
 
-/** When to deliver: the PO line's effective delivery date once a PO holds the line (changed on the PO), else the
-    line's own. A date a supplier revised is shown but changed on the PO itself. */
 function DeliveryCell({ r }: { r: RowCtx }): ReactElement {
   const d = lineDates(r.l);
   const late = lineLate(r.l, r.today) === "deliver";
@@ -920,7 +853,6 @@ function DeliveryCell({ r }: { r: RowCtx }): ReactElement {
   return <FixedDate r={r} which="deliverOn" value={d.deliverOn} late={late} title={revised ?? (d.fromPo ? `Ending date (delivery on ${d.fromPo.poNumber})` : undefined)} />;
 }
 
-/** A date that cannot be set here. In Edit mode it says why under the date, so a band that skipped it is understood. */
 function FixedDate({ r, which, value, late, title }: { r: RowCtx; which: PlanDate; value: string | null; late: boolean; title?: string }): ReactElement {
   const why = r.editable ? dateFixedReason(r.l, which, r.plansReady) : null;
   if (!why) return <DateText value={value} late={late} title={title} />;
@@ -932,8 +864,6 @@ function FixedDate({ r, which, value, late, title }: { r: RowCtx; which: PlanDat
   );
 }
 
-/** The PO number with its date under it, as the GR and DO cells beside it: changed in the PO's own editor, which the number
-    opens from Edit mode. No PO yet: "-" (and, in edit mode, whether the line needs one). */
 function PoCell({ r }: { r: RowCtx }): ReactElement {
   const po = livePo(r.l);
   if (po) {
@@ -966,7 +896,6 @@ function grState(l: ManagedLine): "yes" | "part" | "no" | null {
   return l.goesTo !== "po" && l.pos.length === 0 ? null : l.gr;
 }
 
-/** The line's stock, from the same coverage and the same pill as the sales order page. */
 function StockCell({ r }: { r: RowCtx }): ReactElement {
   const c = r.stock;
   const inFull = r.l.do === "yes";
@@ -1006,14 +935,12 @@ function LineRow(r: RowCtx & { columns: readonly PoColumn[]; drag?: BandDrag }):
   );
 }
 
-/** Who the line is bought from: in Edit mode a dropdown until a PO holds the line, then the PO's supplier as text. */
 function SupplierCell({ r }: { r: RowCtx }): ReactElement {
   if (r.editable && r.plansReady && picksSupplier(r.l)) return <SupplierPick r={r} />;
   const name = supplierOf(r.l);
   return name ? <span title={name} style={{ display: "block", fontSize: 12.5, ...ellipsis }}>{name}</span> : <span style={metaStyle}>-</span>;
 }
 
-/** The SKU's bound suppliers, main first and starred, then every other supplier; picking one of those binds it. */
 function SupplierPick({ r }: { r: RowCtx }): ReactElement {
   const choices = r.l.supplierChoices ?? [];
   const others = r.suppliers.filter((s) => !choices.some((c) => c.id === s.id));
@@ -1030,7 +957,6 @@ function SupplierPick({ r }: { r: RowCtx }): ReactElement {
   );
 }
 
-/** Where the goods are received: in Edit mode a dropdown until a PO holds the line, then text. */
 function WarehouseCell({ r }: { r: RowCtx }): ReactElement {
   const name = r.l.warehouseName ?? null;
   if (r.editable && r.plansReady && picksSupplier(r.l) && r.warehouses.length > 0) {
@@ -1047,7 +973,6 @@ function WarehouseCell({ r }: { r: RowCtx }): ReactElement {
   return name ? <span title={name} style={{ display: "block", fontSize: 12.5, ...ellipsis }}>{name}</span> : <span style={metaStyle}>-</span>;
 }
 
-/** The handle a band, subcategory or line is dragged by. */
 function Grip({ label, drag, color }: { label: string; drag: BandDrag; color: string }): ReactElement {
   return (
     <span role="button" aria-label={`Drag ${label} up or down`} title="Drag to move up or down"
@@ -1058,8 +983,6 @@ function Grip({ label, drag, color }: { label: string; drag: BandDrag; color: st
   );
 }
 
-/** A subcategory's heading under its category band, one step in; its date cells set every line of the subcategory
-    the way the band's set every line of the category (owner, 2 Dec 2026). */
 function SubRow({ label, count, columns, band, dates, drag }: { label: string; count: number; columns: readonly PoColumn[]; band: readonly [string, string, string]; dates: BandDates; drag?: BandDrag }): ReactElement {
   const td: CSSProperties = { padding: "0 6px", borderBottom: `1px solid ${WS.rowLine}`, background: BETA.surface, verticalAlign: "middle", overflow: "hidden" };
   return (
@@ -1080,7 +1003,6 @@ function SubRow({ label, count, columns, band, dates, drag }: { label: string; c
   );
 }
 
-/** One line as a stacked card, when the tab is narrower than the table needs. */
 function LineCard(r: RowCtx): ReactElement {
   const touched = changed(r) !== null;
   const field = (label: string, child: ReactElement): ReactElement => (

@@ -1,11 +1,3 @@
-/* The screen that settles a fair link a person has to decide.
- *
- * What these cases pin is mostly what the screen REFUSES to do: it never offers
- * a fair at a place the order does not record, it never offers one that was not
- * running on the order's own date, and it keeps the three reasons apart instead
- * of showing one undifferentiated pile — "waiting for the fair" needs nobody,
- * "pick one" needs a person, and they must not look the same.
- */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type {
@@ -56,9 +48,6 @@ describe('FairPending', () => {
   });
 
   it('offers NOTHING for an order whose place has no fair that day', () => {
-    /* The Sunway order is the real 2026-09-13 case: a venue whose last fair
-       ended on the 6th. Offering the MID VALLEY row here would be inventing an
-       attribution, so the control is disabled and says why. */
     render(<FairPending />);
     const sel = screen.getByLabelText('Fair for HC-SO-2609-065') as HTMLSelectElement;
     expect(sel.disabled).toBe(true);

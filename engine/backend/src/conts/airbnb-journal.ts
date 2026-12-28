@@ -26,14 +26,13 @@ export const AIRBNB_SOURCE = 'ABNB';
 const DOC_NO = /^ABNB-\d{4}-\d{2}-\d{2}-[0-9a-f]{8,16}$/;
 const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const CODE = /^[0-9A-Z][0-9A-Z-]{1,19}$/;
-const UNIT = /^[A-Za-z0-9_-]{1,64}$/; // a Property OS units.id, as accounting-ledger.ts reads one
+const UNIT = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_LINES = 400;
 
 const text = (v: unknown, max: number): string => String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, max);
 
 export type AirbnbJournal = { docNo: string; entryDate: string; narration: string; lines: RuleLine[] };
 
-/** The entry as sent, or why it cannot be posted. Every line one side only, in whole sen; the two sides agree. */
 export function airbnbJournalOf(raw: unknown): { ok: true; journal: AirbnbJournal } | { ok: false; message: string } {
   const b = (raw ?? {}) as Record<string, unknown>;
   const docNo = text(b.docNo, 40);
@@ -60,7 +59,6 @@ export function airbnbJournalOf(raw: unknown): { ok: true; journal: AirbnbJourna
   return { ok: true, journal: { docNo, entryDate, narration: narration || `Airbnb payout ${entryDate}`, lines } };
 }
 
-/** The units the lines name that the system does not hold, or the read's error. */
 async function unknownUnits(sb: any, lines: readonly RuleLine[]): Promise<{ missing: string[] } | { error: string }> {
   const ids = [...new Set(lines.map(l => l.unitId).filter((u): u is string => !!u))];
   const known = new Set<string>();

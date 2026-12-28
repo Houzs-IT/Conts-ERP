@@ -1,6 +1,3 @@
-/* Bank reconciliation reads the account's whole ledger (finance phase 1, gap G13). PostgREST hands back at most
-   its max-rows per response and drops the rest WITHOUT an error, so a bank account with more posted lines than
-   that lost its oldest movements from the reconciliation. Pinned against fakeSb's own ceiling. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { loadAccountLedger, loadClaimedElsewhere } from './bank';
@@ -25,8 +22,6 @@ describe('loadAccountLedger', () => {
   });
 });
 
-/* What earlier statements already reconciled: a busy account passes 1,000 statement lines within months, and an
-   entry dropped here comes back as "still waiting" on the next statement. */
 describe('loadClaimedElsewhere', () => {
   test('reads every reconciled line and match past 1,000', async () => {
     const statementLines = Array.from({ length: 1500 }, (_, i) => ({

@@ -1,7 +1,3 @@
-/* An Airbnb payout's journal entry (finance, 18 Dec 2026). Pinned:
-     · posted at once, on the payout date, source ABNB with the payout's key, every line on the rental side;
-     · sent twice, it is the same entry;
-     · refused: field staff, lines that do not agree, a line on both sides, an account not in the chart. */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
@@ -28,7 +24,6 @@ const appFor = (sb: ReturnType<typeof world>, staff: Staff) => {
 const post = (a: Hono<any>, body: unknown) =>
   a.request('/airbnb-journals', { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }, {});
 
-// 8 Nov 2026: RM 5,111.52 = a host cancellation fee of RM 241.20 and the quarterly rebate (RM 5,352.72).
 const ENTRY = {
   docNo: 'ABNB-2026-11-08-0123abcd', entryDate: '2026-11-08', narration: 'Airbnb payout 2026-11-08',
   lines: [
@@ -70,7 +65,6 @@ describe('an Airbnb payout journal entry', () => {
     expect(sb.tables.journal_entries).toHaveLength(0);
   });
 
-  // Finance, 21 Dec 2026: the entry is made "with units", each booking's line naming the unit it was spent in.
   test('a booking line keeps the unit it names; the bank line names none; a unit not held or not an id is refused', async () => {
     const UNIT_A = 'unit-test-one', UNIT_B = 'unit-test-two';
     const withUnits = {

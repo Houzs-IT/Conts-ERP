@@ -17,8 +17,6 @@ type Page = typeof PAGES[number][0];
 const FILTERED: Page[] = ['rev', 'occ', 'lead'];
 const RANGES = [['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last 12 months']] as const;
 
-/** Owner Showcase (CONTS-0006): a full-screen presentation sales staff open in front of a prospective owner, with
- *  live figures from the reservations, reviews and listings. Showcase control was removed (owner, 2 Nov 2026). */
 export default function OwnerShowcasePage() {
   const [params, setParams] = useSearchParams();
   const page = (PAGES.some(p => p[0] === params.get('page')) ? params.get('page') : 'today') as Page;
@@ -38,13 +36,11 @@ export default function OwnerShowcasePage() {
   const one = prop !== 'all';
   const ins = useApi<Insights>(FILTERED.includes(page) ? `/showcase/insights?from=${from}&to=${to}${one ? `&unitId=${prop}` : ''}` : null);
   const { poll } = main;
-  // The curtain names the one sample owner, so nobody mistakes the Owner view for a real owner's account.
   const sw = useSwitch('/performance/showcase/owner', { from: 'Portfolio', to: 'Owner', sub: `${OWNER.name} · sample owner · ${UNITS.length} units · sample data` });
   useDisplayFont();
 
   useEffect(() => {
     document.title = 'Owner Showcase · The Conts';
-    // Only while the tab is looked at, and never on top of a read still on its way.
     const t = window.setInterval(() => { if (document.visibilityState === 'visible') poll(); }, 120_000);
     return () => window.clearInterval(t);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -56,7 +52,6 @@ export default function OwnerShowcasePage() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  // The figures for the range on screen: the portfolio's own over the chosen dates, where the insights are loaded.
   const live: Live | null = useMemo(() => {
     if (!data) return null;
     const i = !one && ins.data ? ins.data : null;

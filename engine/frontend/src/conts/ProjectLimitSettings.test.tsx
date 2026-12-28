@@ -1,11 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-// Ledger setup → Project limit (SOP 3.4; chew 4 Nov 2026): finance switches the check off while customer payments
-// are not all in, and keeps the share every customer project without its own uses. Saving asks first.
 const saveAsync = vi.fn(async (b: unknown) => b);
 const confirmFn = vi.fn(async (_: { title: string; body: string }) => true);
-/* One object, as React Query keeps it: the form re-opens on what is saved only when that changes. */
 const saved = { checked: true, pctBp: 7000 };
 vi.mock("./projectLimitQueries", () => ({
   useLimitSettings: () => ({ data: saved, isSuccess: true, isError: false }),

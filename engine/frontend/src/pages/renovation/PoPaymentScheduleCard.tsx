@@ -1,8 +1,3 @@
-// Payment schedule of a purchase order raised for renovation work: the
-// instalments (default Mobilise 30 / Completion 65 / Retention 5), whether each
-// is payable now, what was paid against it, and the release of retention.
-// Shown on the Purchase Order page; a PO with no schedule can take the default.
-
 import { useState } from 'react';
 import { Wallet } from 'lucide-react';
 import { Button } from '../../components/Button';
@@ -49,7 +44,7 @@ export function PoPaymentScheduleCard({ poId, offerDefault = false }: { poId: st
   const act = useRenoMutation(async (fn: () => Promise<unknown>) => fn());
   const run = async (fn: () => Promise<unknown>) => { setError(null); try { await act.mutateAsync(fn); } catch (e) { setError(refusalOf(e).message); } };
   if (s.isLoading) return null;
-  if (s.error) return null; // a non-renovation engine without the schedule tables: no card
+  if (s.error) return null;
   const data = s.data!;
   if (data.instalments.length === 0) {
     if (!offerDefault || !can('scm.renovation.po_split')) return null;

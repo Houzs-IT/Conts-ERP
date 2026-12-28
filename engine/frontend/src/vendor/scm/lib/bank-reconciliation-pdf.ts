@@ -1,41 +1,3 @@
-// ----------------------------------------------------------------------------
-// bank-reconciliation-pdf — the BANK RECONCILIATION STATEMENT, on paper.
-//
-// Owner, 2026-09-08, having asked for the month first: 然后就是match 完了我要
-// report.
-//
-// This is the report an accountant and an auditor both mean by that phrase: it
-// starts at the balance the BANK says, walks to the balance the BOOKS say, and
-// every step of the walk is an item somebody can go and look at. Nothing else
-// on this screen is a report — a difference on a screen is a reading, and a
-// reading cannot be filed.
-//
-// The walk is the identity acc/bank-reconcile checks, written out as lines:
-//
-//     balance per bank statement
-//   − on the bank, not in the books
-//   + in the books, not on the bank
-//   ± outstanding items, ± what is on the bank and not in the books
-//   = balance per the books
-//
-// It TIES BY CONSTRUCTION, because the last line is computed by doing that
-// arithmetic and then checked against the ledger balance the server sent. If
-// the two disagree the report says so on its face and prints no statement:
-// a reconciliation that publishes a walk which does not arrive is worse than
-// none, because it looks filed.
-//
-// Two more refusals, for the same reason:
-//   • no closing balance on the file (plenty of daily exports print none) —
-//     there is nothing to walk FROM, and the report says that rather than
-//     starting from a zero;
-//   • a month with a day missing — the walk is arithmetically fine and about
-//     the wrong month, so the gap is printed above the statement, not after it.
-//
-// The building is pure and the drawing is not, deliberately: every figure and
-// every line of this report is decided in `reconciliationStatement` and read
-// back by its test without rendering a PDF.
-// ----------------------------------------------------------------------------
-
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
@@ -43,11 +5,6 @@ import {
   fmtDocDate, fmtDocStamp, fmtRm, safeName, type PdfAction,
 } from './pdf-common';
 import { PDF_COMPRESS } from './pdf-options';
-
-/* ── What the month endpoint hands over, structurally ──────────────────────
-   Named here rather than imported from the page's query module: this file is
-   the report, and a report that cannot be built without a React screen cannot
-   be tested without one either. */
 
 export type ReconInput = {
   periodFrom: string;
@@ -60,7 +17,6 @@ export type ReconInput = {
   differenceSen: number | null;
   bankNotInBooks: { count: number; sen: number };
   booksNotOnBank: { count: number; sen: number };
-  /** The owner's form (docs/bugs/0806): books ± outstanding items = bank. */
   outstandingPayments: { count: number; sen: number };
   outstandingReceipts: { count: number; sen: number };
   computedClosingSen: number;
@@ -71,13 +27,10 @@ export type ReconInput = {
   reconciled: boolean;
 };
 
-/** Where a figure came from: the file, or — when no file printed one — the
-    person who typed it off the bank's own statement (docs/bugs/0858). */
 export type FigureSource = {
   fileName: string | null;
   on: string;
   typed?: { month: string; by: string | null; at: string; note: string | null };
-  /** An opening carried from the previous month's printed closing: the month that closed there. */
   carried?: { month: string };
 };
 
@@ -127,23 +80,15 @@ export type ReconReportInput = {
   unmatchedEntries: ReconLedgerEntry[];
 };
 
-/* ── The report ───────────────────────────────────────────────────────────── */
-
-/** One step of the walk from the bank's balance to the books'. */
 export type StatementStep = {
   label: string;
-  /** Signed as it acts on the running figure, so the column adds up as read. */
   sen: number;
-  /** A sub-total or the final figure rather than a movement. */
   rule?: 'total' | 'grand';
-  /** How many items are behind it, where it stands for a list below. */
   count?: number;
 };
 
 export type ReconSection = {
   title: string;
-  /** Said under the title when the section is empty, or when it needs a
-      sentence of its own. Never a bare empty table. */
   note?: string;
   head: string[];
   body: string[][];
@@ -154,23 +99,14 @@ export type ReconReport = {
   month: string;
   periodFrom: string;
   periodTo: string;
-  /** Sentences that must be read BEFORE the figures. Empty means the month is
-      whole and the numbers account for themselves. */
   warnings: string[];
-  /** The walk. Empty when it cannot honestly be drawn — `warnings` then says
-      why, and there is no statement to file. */
   steps: StatementStep[];
-  /** Where each end of the walk came from, for a reader who wants to check. */
   provenance: string[];
-  /** True only when the walk arrives at the ledger balance AND the month is
-      whole AND the server's own consistency check held. */
   filable: boolean;
   sections: ReconSection[];
 };
 
 const money = (sen: number): string => fmtRm(sen);
-/** A deduction reads as a bracket, the way every other statement in this
-    system prints one. */
 const signed = (sen: number): string => (sen < 0 ? `(${fmtRm(-sen)})` : fmtRm(sen));
 
 const sourceOf = (e: ReconLedgerEntry): string =>
@@ -180,10 +116,6 @@ export function reconciliationStatement(input: ReconReportInput): ReconReport {
   const { accountCode, month, assembly, reconciliation: r, lines, unmatchedEntries } = input;
 
   const warnings: string[] = [];
-  /* ORDER MATTERS. The month being incomplete comes first: it makes every
-     figure below about a different month, which no arithmetic check can
-     detect. The server's own inconsistency comes second, because it means the
-     figures disagree with each other. */
   if (!assembly.complete) {
     warnings.push(
       'This month is not covered end to end by the statements uploaded, so the figures below'
@@ -193,9 +125,6 @@ export function reconciliationStatement(input: ReconReportInput): ReconReport {
   }
   if (!r.consistent && r.inconsistency) warnings.push(r.inconsistency);
 
-  /* A figure nobody's file printed is named as TYPED, with who and when: on
-     paper an auditor relies on, a number with no author is a number nobody
-     can check. */
   const sourceOfFigure = (what: 'Opening' | 'Closing', sen: number | null, src: FigureSource): string => (src.typed
     ? `${what} ${money(sen ?? 0)} as typed for the end of ${src.typed.month} by ${src.typed.by ?? 'somebody'}`
       + ` on ${fmtDocDate(src.typed.at.slice(0, 10))}${src.typed.note ? ` (“${src.typed.note}”)` : ''}`
@@ -207,11 +136,6 @@ export function reconciliationStatement(input: ReconReportInput): ReconReport {
   if (assembly.openingFrom) provenance.push(sourceOfFigure('Opening', assembly.statementOpeningSen, assembly.openingFrom));
   if (assembly.closingFrom) provenance.push(sourceOfFigure('Closing', assembly.statementClosingSen, assembly.closingFrom));
 
-  /* THE WALK, or the reason there is none. The owner's form (2026-09-11,
-     docs/bugs/0806): balance per the books, plus the payments the bank has
-     not paid, less the receipts it has not credited, plus or minus what is on
-     the bank and not in the books, equals the balance per the bank statement
-     — and the report says whether it does. */
   const steps: StatementStep[] = [];
   let filable = false;
 
@@ -266,10 +190,6 @@ export function reconciliationStatement(input: ReconReportInput): ReconReport {
     }
   }
 
-  /* ── The items behind each step ─────────────────────────────────────────
-     Every line of the walk that is not a total stands for a list, and the list
-     is here. A figure with no list behind it is a number nobody can chase. */
-
   const open = lines.filter((l) => l.state === 'OPEN');
   const ignored = lines.filter((l) => l.state === 'IGNORED');
   const posted = lines.filter((l) => l.state === 'POSTED');
@@ -287,8 +207,6 @@ export function reconciliationStatement(input: ReconReportInput): ReconReport {
       ]),
     },
     {
-      /* ONE TABLE, this month's and the earlier months' alike (owner: 全部就是
-         outstanding items，一张表列完). */
       title: `Outstanding items — in the books, not yet on the bank (${unmatchedEntries.length})`,
       note: unmatchedEntries.length === 0
         ? 'Nothing — every entry in the books appears on a statement.'
@@ -300,9 +218,6 @@ export function reconciliationStatement(input: ReconReportInput): ReconReport {
       ]),
     },
     {
-      /* THE AUDIT SECTION. An ignored movement leaves the difference for ever,
-         and the sentence beside it is the only account anybody will ever have
-         of why. It is printed whether or not the month reconciles. */
       title: `Left out of the reconciliation (${ignored.length})`,
       note: ignored.length === 0
         ? 'Nothing has been left out.'
@@ -340,9 +255,6 @@ export function reconciliationStatement(input: ReconReportInput): ReconReport {
   };
 }
 
-/* ── Drawing it ───────────────────────────────────────────────────────────── */
-
-/** 2026-09 → 09/2026, the same numeric month the screen shows. */
 const monthText = (month: string): string => {
   const m = /^(\d{4})-(\d{2})$/.exec(month);
   return m ? `${m[2]}/${m[1]}` : month;
@@ -365,9 +277,6 @@ export async function generateBankReconciliationPdf(
     ],
   });
 
-  /* Warnings FIRST, and in red, because everything under them is conditional
-     on them. A reader who takes the figures and misses the sentence has been
-     misled by the layout, not by the numbers. */
   if (report.warnings.length > 0) {
     doc.setFontSize(9);
     doc.setTextColor(170, 30, 30);
@@ -391,9 +300,6 @@ export async function generateBankReconciliationPdf(
       styles: { ...DOC_TABLE_STYLES, fontSize: 10 },
       columnStyles: { 0: { cellWidth: 130 }, 1: { halign: 'right' } },
       didParseCell: (data) => {
-        /* BODY ONLY. autoTable fires this for head and foot rows too, and their
-           row index starts at 0 as well — without this gate a head row would be
-           dressed as whichever step happens to sit first in the walk. */
         if (data.section !== 'body') return;
         const step = report.steps[data.row.index];
         if (step.rule === 'grand') {
@@ -420,8 +326,6 @@ export async function generateBankReconciliationPdf(
   for (const section of report.sections) {
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
-    /* A section title that would land at the foot of a page takes the next one
-       with its table, rather than heading an empty strip of paper. */
     if (y > 250) { doc.addPage(); y = 20; }
     doc.text(section.title, 15, y + 8);
     doc.setFont('helvetica', 'normal');

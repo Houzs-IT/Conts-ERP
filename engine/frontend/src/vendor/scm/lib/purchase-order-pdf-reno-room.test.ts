@@ -1,4 +1,3 @@
-// A renovation PO line prints its category but not its room (owner, 24 Nov 2026), and its project when the PO is for several.
 import { expect, it, vi } from 'vitest';
 import { writeFileSync } from 'node:fs';
 import type { RenoDocInfo } from './renovation-doc-print';
@@ -7,8 +6,6 @@ vi.mock('./sales-order-queries', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   loadSofaCompartmentArtForPrint: async () => new Map(),
 }));
-// Delivery is not what this test checks: without this mock jsdom's doc.save wrote a PDF file into the working folder
-// and the printed-copy archive posted it to /api/doc-pdfs. A test never writes files or calls the server.
 vi.mock('./pdf-common', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   deliverPdf: vi.fn(),
@@ -52,7 +49,6 @@ it('prints the line category and no Room on a renovation PO', async () => {
   expect(pdf).not.toContain('Delivery: ');
 });
 
-// chew, 16 Dec 2026: "per item line 可能多个project呢？"
 it('names each line’s project when the PO is for several, and the PO’s once when it is for one', async () => {
   const info = { projectId: 7, projectCode: 'RN-2612-007', projectName: 'BLOSSOM', building: '', unitNo: '', soDocNos: [], poNumbers: [] };
   const line = (id: number, code: string, name: string) => ({ room: '', categoryGroup: '', subCategory: '', project: { id, code, name } });

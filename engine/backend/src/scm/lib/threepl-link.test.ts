@@ -11,7 +11,6 @@ describe('resolveCarrierLink — attaching a carrier forces outsource', () => {
   });
 
   it('a caller claiming in-house while attaching a carrier is overridden', () => {
-    // The form cannot make a 3PL's lorry ours by ticking a box.
     expect(resolveCarrierLink({ threeplCompanyId: CARRIER, ownFlag: true }))
       .toEqual({ carrierId: CARRIER, ownFlag: false });
   });
@@ -19,7 +18,6 @@ describe('resolveCarrierLink — attaching a carrier forces outsource', () => {
 
 describe('resolveCarrierLink — detaching', () => {
   it('explicit null clears the link and leaves the flag alone when none was sent', () => {
-    // A detached row is not automatically ours again — a human decides.
     expect(resolveCarrierLink({ threeplCompanyId: null })).toEqual({ carrierId: null });
   });
 
@@ -60,7 +58,6 @@ describe('carrierLinkForInsert — both fields always resolve', () => {
   });
 
   it('no carrier but an explicit outsource claim is honoured', () => {
-    // The pre-3PL way of marking an outsourced row still works, unlinked.
     expect(carrierLinkForInsert({ ownFlag: false })).toEqual({ carrierId: null, ownFlag: false });
   });
 
@@ -69,19 +66,6 @@ describe('carrierLinkForInsert — both fields always resolve', () => {
   });
 });
 
-/**
- * The Fleet grid's Outsource tick-box.
- *
- * That control posts `{ id, inHouse }` and nothing else, so threeplCompanyId is
- * `undefined` and the old rule simply flipped the flag — leaving a driver with
- * in_house = true while threepl_company_id still pointed at MSJ TRANSPORT. The
- * 3PL screen's own footer promises this cannot happen; the promise was only
- * kept on the paths that also sent the carrier id.
- *
- * Owner, 2026-08-02. Refuse rather than auto-detach: silently clearing the link
- * would drop a driver off a carrier's roster because someone ticked a box in a
- * grid, with nothing on screen saying so.
- */
 describe('resolveCarrierLink — marking a linked row as ours', () => {
   it('refuses to mark it ours while a carrier still owns it', () => {
     expect(resolveCarrierLink({ ownFlag: true, currentCarrierId: CARRIER }))

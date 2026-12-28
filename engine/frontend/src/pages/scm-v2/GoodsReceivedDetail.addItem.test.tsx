@@ -1,20 +1,3 @@
-/**
- * GRN detail — "Add manual item" affordance (owner 2026-09-10: 从 PO 转换后要能加行).
- *
- * Pins the contract of the manual-line add on GoodsReceivedDetail:
- *   1. On an editable GRN (POSTED, no downstream PI/PR), Edit mode shows an
- *      "Add manual item" affordance, and adding commits via useAddGrnItem with
- *      purchase_order_item_id = null — a genuinely free receipt (no PO rollup),
- *      carrying item_code / unit_price_sen (the current field names).
- *   2. On a locked GRN (CANCELLED, or POSTED-with-children) the affordance is
- *      absent — line CRUD is closed (isLocked).
- *   3. The server's unlinked-PO refusal (receiving a PO's own material by hand)
- *      surfaces inline instead of vanishing.
- *
- * The vendored data hooks are mocked so the real component logic runs without a
- * network or a QueryClient; the two in-app dialog hooks throw without their
- * provider, so they are stubbed too.
- */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -60,7 +43,6 @@ vi.mock('../../vendor/scm/lib/mfg-products-queries', () => ({
   useMfgProducts: () => ({ data: [] }),
 }));
 
-// useConfirm / useNotify read a context and throw outside their provider.
 vi.mock('../../vendor/scm/components/ConfirmDialog', () => ({
   useConfirm: () => async () => true,
 }));

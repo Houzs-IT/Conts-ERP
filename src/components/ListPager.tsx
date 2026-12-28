@@ -2,7 +2,6 @@ import Icon from './Icon';
 import { cx } from '../lib/design-tokens';
 import { count } from '../lib/format';
 
-/** "21–40 of 312" with previous / next. Sits under a paged list; renders nothing for a single page. */
 export function ListPager({ page, pageSize, total, onPage, busy, noun = 'rows' }: {
   page: number; pageSize: number; total: number; onPage: (p: number) => void; busy?: boolean; noun?: string;
 }) {

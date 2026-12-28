@@ -1,9 +1,3 @@
-/** The management agreement generator (staff sheet UNIT, 17 Oct 2026: "our template agreement, fill in the details,
- *  contract auto-generated"). The template text lives in agreement_templates (migration 0125), one row per saved
- *  version, edited by management in Settings > Agreement template. {{placeholders}} are filled from the unit, its
- *  owner and the contract in force, and the result is a print-ready page (letterhead.ts) saved as PDF from the browser.
- *  A placeholder the template uses but the records do not have yet is reported as missing, and nothing is generated
- *  until it is filled in where it belongs (owner page, unit Details, Contract tab). */
 import { type Env, one, all } from './db';
 import { contractView } from './unitContract';
 import { statementSettings, type Query } from './ownerStatement';
@@ -15,7 +9,6 @@ import { hasColumn } from './auth';
 
 export interface Placeholder { key: string; label: string; where: string; optional?: boolean }
 
-/** Every placeholder a template may use; Settings lists them. `where` says where a missing value is filled in. */
 export const PLACEHOLDERS: Placeholder[] = [
   { key: 'today', label: 'Date generated', where: '' },
   { key: 'company_name', label: 'Company legal name', where: 'Settings > Company details' },
@@ -60,7 +53,6 @@ export async function currentTemplate(env: Env): Promise<Template | null> {
   return r ? { id: r.id, version: Number(r.version), title: r.title, body: r.body, createdAt: r.created_at, createdBy: r.created_by_label ?? null } : null;
 }
 
-/** The values for one unit's agreement, and the placeholders the template uses that have no value yet. */
 export async function agreementValues(env: Env, unitId: string, body: string): Promise<{ values: Record<string, string>; missing: { key: string; label: string; where: string }[]; contractId: string | null } | null> {
   const q: Query = (sql, ...args) => all(env, sql, ...args);
   const ownerAddr = await hasColumn(env, 'owners', 'address_lines');
@@ -99,7 +91,6 @@ export async function agreementValues(env: Env, unitId: string, body: string): P
     agent_pct: v ? (share && v.agentPct ? pct(v.agentPct) : NOT_APPLICABLE) : '',
     guarantee: !v ? '' : v.revenueModel === 'management_guarantee' ? (v.minimumGuarantee ? `${ringgit(v.minimumGuarantee)} a month` : '')
       : v.revenueModel === 'management_yearly_guarantee' ? (v.yearlyGuarantee ? `${ringgit(v.yearlyGuarantee)} for each contract year` : '') : NOT_APPLICABLE,
-    // A managed unit's rent is its tenant's (ownerAmount); any other share has none.
     monthly_rent: !v ? '' : share && !v.rentCollectedBy ? NOT_APPLICABLE : rent ? `${ringgit(rent)} a month` : '',
     deposit: v?.deposit ? ringgit(v.deposit) : NOT_APPLICABLE,
     start_date: v?.startsOn ? longDate(String(v.startsOn).slice(0, 10)) : '',
@@ -113,8 +104,6 @@ export async function agreementValues(env: Env, unitId: string, body: string): P
   return { values, missing, contractId: u.c_id ?? null };
 }
 
-/** The template as print-ready markup: "# " lines are headings, blank lines split paragraphs, placeholders filled.
- *  Every value is escaped; an unknown placeholder is left visible so it is noticed. */
 export function renderAgreement(body: string, values: Record<string, string>): string {
   const fill = (line: string) => esc(line).replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (m, k: string) => (k in values ? `<strong>${esc(values[k])}</strong>` : m));
   return body.replace(/\r\n/g, '\n').split(/\n{2,}/).map(block => {

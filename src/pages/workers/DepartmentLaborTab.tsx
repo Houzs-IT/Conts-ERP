@@ -6,14 +6,6 @@ import type { LaborCostPayload } from '../../../functions/_lib/laborCost';
 import { DEPARTMENT_LABEL } from '../../../functions/_lib/hrFields';
 import { useRange, RangeControls } from './LaborCostTab';
 
-/* ------------------------------------------------------------------ *
- * HR > Employees > Department Labor: Hookka's Department Labor. Hours,
- * people and labour cost per department (Cleaning, Maintenance); for one
- * finished month with payroll run, the cost with employer statutory and
- * the part of pay no logged hour accounts for. Hookka's Sofa / Bedframe /
- * Accessory columns and department QR poster are factory-only.
- * ------------------------------------------------------------------ */
-
 export default function DepartmentLaborTab() {
   const { from, to, set } = useRange();
   const { data, loading, error, reload } = useApi<LaborCostPayload>(`/labor-cost?from=${from}&to=${to}`);

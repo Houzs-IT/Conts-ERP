@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-// The project on a payment voucher (finance phase 1.5; SOP 3.4): the limit left shows beside it; a voucher over it
-// offers a request for the difference.
 const mutateAsync = vi.fn(async () => ({ request: {} }));
 let checked = true;
 vi.mock("./projectLimitQueries", () => ({

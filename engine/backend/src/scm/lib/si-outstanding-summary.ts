@@ -27,42 +27,16 @@ import { chunkSizeForUrl, PAGE } from './paginate-all';
 import { stampOrderDeposit } from './si-order-deposit';
 import { creditNotesBySi } from './si-credit-notes';
 
-/**
- * How many outstanding invoices this will read before it stops trying.
- *
- * Sized in ROUND TRIPS, because that is the limit that bites on this platform:
- * Workers cap subrequests per request, and this repo has blown that cap twice
- * from per-line reads (the "subrequest diet" comments in
- * `mfg-pricing-recompute.ts` and `allowed-options-check.ts`, where ONE MRP load
- * already spends ~350). At this cap the SI module costs at most
- * `4 scan pages + 3 reads per batch of <=200 distinct orders` = **<=64
- * subrequests**, against a summary that spends 7 today.
- *
- * HOW MANY OUTSTANDING INVOICES A BUSY TENANT ACTUALLY HAS IS **UNKNOWN** here
- * and is deliberately not guessed. What is known without asking production:
- * `GET /outstanding/si` already pages through this same row set with no cap at
- * all, and the Outstanding page issues it the moment anyone opens the SI tab —
- * so this scan is not a new class of cost, it is the cost the page one click
- * later already pays. The number itself is one field on that response
- * (`rows.length`) and Finance can read it off the page.
- */
 export const SI_SUMMARY_ROW_CAP = 4 * PAGE;
 
-/** Only the columns the summary reduces over — narrower than the row list's
- *  `select('*')`, because nothing here renders. `so_doc_no` and `id` are what
- *  the deposit stamp keys on. */
 export const SI_SUMMARY_COLS = 'id, so_doc_no, total_sen, outstanding_sen';
 
 export interface SiSummaryEntry {
   count: number;
   total_sen: number;
   total_outstanding_sen: number;
-  /** True only when EVERY counted invoice had its order's deposit resolved. */
   deposit_applied: boolean;
-  /** Plain-language why, when `deposit_applied` is false. Null when it is true. */
   deposit_note: string | null;
-  /** The read failed outright. The numbers above are meaningless and the screen
-   *  must not print them — see the note on `unavailableSiSummary`. */
   unavailable?: true;
 }
 
@@ -89,17 +63,6 @@ export function unavailableSiSummary(reason: string): SiSummaryEntry {
   };
 }
 
-/**
- * Subtract the order deposits from an SI outstanding total the SQL aggregate
- * already produced.
- *
- * `aggregate` is `null` when the aggregate itself failed — the scan then has to
- * supply the numbers on its own, and if it cannot, the caller gets
- * `unavailable`.
- *
- * `readPage` must return ONE page of the same filtered rows the aggregate
- * counted, selecting `SI_SUMMARY_COLS`.
- */
 export async function summariseSiOutstanding(
   sb: any,
   readPage: (from: number, to: number) => PromiseLike<PageResult>,
@@ -116,16 +79,10 @@ export async function summariseSiOutstanding(
     if (error) { scanError = error.message; break; }
     const got = data ?? [];
     rows.push(...got);
-    /* A short page is the last page. This is the same stop condition
-       `paginateAll` uses and it rests on the same assumption about PostgREST's
-       row ceiling, documented in that file. */
     if (got.length < PAGE) { complete = true; break; }
   }
 
   if (scanError !== null) {
-    /* The aggregate, if we have one, is a real number that is merely too big.
-       Keeping it beats reporting nothing — but it must not claim the deposits
-       were applied. */
     if (!aggregate) return unavailableSiSummary(scanError);
     return {
       ...aggregate,
@@ -151,15 +108,7 @@ export async function summariseSiOutstanding(
     };
   }
 
-  /* Batch by DISTINCT ORDER, not by row: the stamp's sibling read carries the
-     order numbers in the request URI, and an unbounded `.in()` list is a
-     rejected request, not a slow one (paginate-all.ts, URL_QUERY_BUDGET). */
   const docNos = [...new Set(rows.map((r) => (r.so_doc_no as string | null) ?? '').filter(Boolean))];
-  /* An invoice with no order behind it has a REAL zero deposit, and it is never
-     in any batch below — so it must be answered here or it would fall through
-     as "unresolved" and drag a whole page's figure back up to the ceiling on
-     the strength of manual invoices that were never in question. Its credit
-     notes (si-credit-notes.ts) are read here for the same reason. */
   const manual = rows.filter((r) => !r.so_doc_no);
   for (const r of manual) { r.so_deposit_applied_sen = 0; r.credit_notes_sen = null; }
   if (manual.length > 0 && companyId != null) {
@@ -185,8 +134,6 @@ export async function summariseSiOutstanding(
     totalSen += Number(r.total_sen ?? 0);
     const raw = Math.max(0, Number(r.outstanding_sen ?? 0));
     const dep = r.so_deposit_applied_sen;
-    /* The credit notes knocked off it come off like the deposit; unread, they
-       are subtracted as nothing and the answer says the figure may be too high. */
     const cn = r.credit_notes_sen;
     if (cn === null || cn === undefined) creditsUnread += 1;
     const credit = cn === null || cn === undefined ? 0 : Math.max(0, Number(cn));

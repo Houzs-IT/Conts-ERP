@@ -17,19 +17,16 @@ import { rm, amount, date as dayText } from '../lib/format';
 import { csvObjects, readXlsx, sheetObjects, type SheetRow } from '../lib/sheets';
 import { Modal, LabeledField, INPUT_CX, LABEL_CX } from './MaintenanceCatalog';
 
-/* GET /api/operations/service-prices (functions/api/operations/service-prices). Amounts in sen; null = not set. */
 type Domain = 'cleaning' | 'maintenance';
 interface Cell { ownerPrice: number | null; internalCost: number | null; effectiveFrom: string | null }
 export interface ServiceItem {
   id: string; code: string; name: string; domain: Domain; category: string; uom: string; cleanKind: string | null; byLayout: boolean; byBed?: boolean;
-  /** How an item priced by beds reads them: each bed size's price added up, or one price per number of beds. */
   bedPricing?: 'size' | 'count' | null; bedPricesStarted?: boolean; layouts?: string[];
   active: boolean; notes: string; trackStock: boolean; stockOnHand: number;
   current: Record<string, Cell>; next: { effectiveFrom: string; rows: Record<string, Cell> } | null;
 }
 interface ListPayload {
   ready: boolean; mayEdit: boolean; mayPrice: boolean; today: string; layouts: string[]; uoms: string[]; cleanTypes: string[];
-  /** The unit Types' names, staff-kept since 0161 (functions/_lib/layoutTypes.ts). */
   layoutLabels?: Record<string, string>;
   categories: Record<Domain, string[]>; items: ServiceItem[];
 }
@@ -58,7 +55,6 @@ const pricedByText = (i: { byLayout: boolean; byBed?: boolean; bedPricing?: stri
 const gridHeading = (i: { byBed?: boolean; bedPricing?: string | null }, rows: number) =>
   (rows > 1 ? (i.byBed ? (byBedCount(i) ? 'Beds' : 'Bed size') : 'Layout') : '');
 const priced = (cells: Cell[]) => cells.filter(c => c.ownerPrice != null || c.internalCost != null);
-/** "RM 80.00" or "RM 80.00 – 200.00" across the layouts that have a figure. */
 function range(cells: (number | null)[]): string | null {
   const v = cells.filter((x): x is number => x != null);
   if (!v.length) return null;
@@ -72,9 +68,6 @@ const marginText = (o: number | null, i: number | null) => {
   return o ? `${rm(m)} · ${Math.round((m / o) * 100)}%` : rm(m);
 };
 
-/** Service prices: one list of the cleaning and maintenance services we sell (Houzs product maintenance shape), each with
- *  the owner price and the internal cost, effective-dated. `domain` scopes it for Cleaning > Prices and Maintenance >
- *  Item catalog; Settings shows both. */
 export function ServicePrices({ domain, above, onChanged }: { domain?: Domain; above?: ReactNode; onChanged?: () => void }) {
   const list = useApi<ListPayload>(`/operations/service-prices${domain ? `?domain=${domain}` : ''}`);
   const changed = () => { list.reload(); onChanged?.(); };
@@ -85,8 +78,6 @@ export function ServicePrices({ domain, above, onChanged }: { domain?: Domain; a
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
   const d = list.data;
-  // Types staff added on the Units screen are named by the server. The fixed names only ever gain keys, so every
-  // component that reads LAYOUT_LABEL sees them. 'all' keeps its own name here.
   if (d?.layoutLabels) for (const [k, v] of Object.entries(d.layoutLabels)) if (k !== 'all') LAYOUT_LABEL[k] = v;
   const items = useMemo(() => (d?.items ?? []).filter(i => (showRetired || i.active) && (domain || type === 'all' || i.domain === type)), [d, showRetired, type, domain]);
   const layouts = d?.layouts ?? [];
@@ -165,8 +156,6 @@ export function ServicePrices({ domain, above, onChanged }: { domain?: Domain; a
     </div>
   );
 }
-
-/* ---- One item: details, prices in force, a dated change, the history ---------------------------------------------- */
 
 function ItemDrawer({ id, list, onClose, onChanged }: { id: string; list: ListPayload; onClose: () => void; onChanged: () => void }) {
   const q = useApi<Detail>(`/operations/service-prices/${id}`);
@@ -347,7 +336,6 @@ function ItemDetails({ item, list, onSaved }: { item: Detail; list: ListPayload;
     try {
       const body = extra ?? delta;
       if (Object.keys(body).length) await api.patch(`/operations/service-prices/${item.id}`, body);
-      // The parts stock stays where the maintenance store keeps it (the maintenance catalog endpoint).
       if (!extra && Object.keys(stockDelta).length) await api.patch(`/maintenance/skus/${item.id}`, stockDelta);
       toast({ tone: 'success', title: extra ? (extra.active ? 'Item restored.' : 'Item retired.') : 'Item saved.' });
       onSaved();
@@ -389,8 +377,6 @@ function ItemDetails({ item, list, onSaved }: { item: Detail; list: ListPayload;
     </section>
   );
 }
-
-/* ---- New item -------------------------------------------------------------------------------------------------- */
 
 function NewItemModal({ list, domain, onClose, onSaved }: { list: ListPayload; domain?: Domain; onClose: () => void; onSaved: (id: string) => void }) {
   const [kind, setKind] = useState<Domain>(domain ?? 'cleaning');
@@ -457,8 +443,6 @@ function NewItemModal({ list, domain, onClose, onSaved }: { list: ListPayload; d
     </Modal>
   );
 }
-
-/* ---- Import from a spreadsheet ------------------------------------------------------------------------------------ */
 
 interface ImportResult { ok: boolean; dryRun?: boolean; effectiveFrom: string; created: number; updated: number; priceChanges: number; unchanged: number; errors: { line: number; message: string }[]; changes: { code: string; action: string; detail: string }[] }
 

@@ -15,7 +15,6 @@ const shift = (ym: string, by: number) => {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 };
 
-/** The month the Financials tab shows (?fmonth=, this month by default), with a stepper and a month picker. */
 export function useFinancialMonth(): [string, (m: string) => void] {
   const [params, setParams] = useSearchParams();
   const now = todayMyt().slice(0, 7);
@@ -38,7 +37,6 @@ export function MonthStepper({ month, onChange }: { month: string; onChange: (m:
   );
 }
 
-/** The unit's owner statement and The Conts' P and L for the picked month (GET /api/units/financials). */
 export default function FinancialsTab({ unitId, month }: { unitId: string; month: string }) {
   const q = useApi<Payload>(`/units/financials?unitId=${encodeURIComponent(unitId)}&month=${month}`);
   const d = q.data && q.data.month === month ? q.data : null;

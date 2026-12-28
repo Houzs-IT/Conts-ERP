@@ -36,7 +36,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if ((unit.bank_account_id ?? null) === accountId && unit.bank_account_chosen) return json({ ok: true, changed: false });
 
   const from = unit.bank_account_id ? await one<AccountTail>(env, 'SELECT id, bank_name, account_last4 FROM owner_bank_accounts WHERE id = ?', unit.bank_account_id) : null;
-  // The owner must still be the one checked above, so an account of the old owner can never land on the unit.
   const done = await all<{ id: string }>(env,
     'UPDATE units SET bank_account_id = ?, bank_account_chosen = true, updated_at = ? WHERE id = ? AND owner_id = ? RETURNING id',
     accountId, nowIso(), id, unit.owner_id);

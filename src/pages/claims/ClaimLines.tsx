@@ -11,10 +11,7 @@ import { cx } from '../../lib/design-tokens';
 import { DEPARTMENT, type LineDepartment, type LineSubDepartment, type NewLine } from '../../lib/claims';
 import { TWO_COLUMN_GRID, ReadOnlyValue, RowHelp, SPAN_ALL } from './FormLayout';
 
-/* subDepartmentId: '' starts the line on the person's own department (the engine fills it); else the one chosen (SOP 1.1, the department
-   starts as the person's and may be changed; chew 16 Nov 2026). */
 export type LineDraft = { where: 'none' | 'unit' | 'job' | 'project'; unitId: string; jobId: string; projectId: string; amountSen: number | null; description: string; subDepartmentId: string;
-  /** A line for a unit whose owner pays it back (a payment request, chew 20 Nov 2026; a claim, 23 Nov): the whole line unless an amount is typed. */
   recover?: boolean; recoverSen?: number | null };
 
 export const blankLine = (): LineDraft => ({ where: 'none', unitId: '', jobId: '', projectId: '', amountSen: null, description: '', subDepartmentId: '' });
@@ -23,15 +20,12 @@ type LineProject = { id: number; code: string | null; name: string; side?: LineD
 interface LineTargets {
   unitOptions: SelectOption[];
   jobOptions: SelectOption[];
-  /** The projects that fit a sub-department, as the payment voucher offers them: its side, and a Renovation one's brand. */
   projectsFor: (sub: LineSubDepartment | null) => SelectOption[];
   subs: LineSubDepartment[];
-  /** The sub-departments, grouped by department, and the person's own (the one a line starts on). */
   subOptions: SelectOption[];
   mineSub: LineSubDepartment | null;
 }
 
-/** What a line can be for (units grouped by building, jobs with their unit, projects). */
 export function useLineTargets(): LineTargets {
   const units = useApi<{ units: { id: string; building: string; unitNumber: string }[] }>('/claims/units');
   const jobs = useApi<{ jobs: { id: string; unitId: string; title: string }[] }>('/claims/jobs');
@@ -52,7 +46,6 @@ export function useLineTargets(): LineTargets {
   }, [units.data, jobs.data, projects.data, subs.data]);
 }
 
-/** The lines as the engine takes them (no department, no account: the engine and finance set those); a message when something is missing. */
 export function toLines(lines: LineDraft[], totalSen: number): { ok: true; lines: NewLine[] } | { ok: false; message: string } {
   const out: NewLine[] = [];
   for (const l of lines) {
@@ -76,13 +69,6 @@ export function toLines(lines: LineDraft[], totalSen: number): { ok: true; lines
 }
 
 
-/** The cost lines, as the payment voucher takes them (chew, 17 Nov 2026): the department first (the person's own to start
- *  with, which they may change; SOP 1.1), then what it brings: a Rental line's unit or Rental project (and a Maintenance
- *  line's job), a Renovation line's project of its brand (optional), nothing for the Company. Finance sets the account. */
-/** What a line's department brings, as on the payment voucher: Rental its unit or a Rental project (Maintenance also a job),
- *  Renovation a project of its brand (optional), the Company nothing. One of them at a time. */
-/* What a Rental line is for: its unit, a maintenance job (Maintenance only) or the company's own Rental project (none
-   open, no chip: chew, 17 Nov 2026). With two or three, chips pick one and its box shows; with only the unit, just the box. */
 type RentalFor = Exclude<LineDraft['where'], 'none'>;
 const FOR_LABEL: Record<RentalFor, string> = { unit: 'Unit', job: 'Maintenance job', project: 'Project' };
 
@@ -101,8 +87,6 @@ function LineForFields({ line: l, sub, targets, onPick }: { line: LineDraft; sub
       placeholder={`No project: ${sub.name}'s own cost`} options={projects} />;
   }
   const choices = rentalChoices(sub, targets);
-  /* The chip last tapped, else the line's target, else Unit. Tapping a chip only shows its box: the line keeps what it has
-     until something is picked there, as when every box showed at once. An empty line saves as a Rental general cost. */
   const shown: RentalFor = chosen && choices.includes(chosen) ? chosen : l.where !== 'none' ? l.where : 'unit';
   const choose = (kind: RentalFor) => setChosen(kind);
   const savedOptions: Record<RentalFor, SelectOption[]> = { unit: targets.unitOptions, job: targets.jobOptions, project: projects };
@@ -131,8 +115,6 @@ function LineForFields({ line: l, sub, targets, onPick }: { line: LineDraft; sub
 }
 
 export function LinesEditor({ lines, setLines, totalSen, department, recoverOn = null }: { lines: LineDraft[]; setLines: (l: LineDraft[]) => void; totalSen: number | null; department: LineDepartment;
-  /** A line for a unit can be paid back by the unit's owner, charged once finance pays the request ('paid') or checks the
-   *  claim ('checked'; chew, 23 Nov 2026). None: no tick. */
   recoverOn?: 'paid' | 'checked' | null }) {
   const targets = useLineTargets();
   const { subOptions, mineSub, subs } = targets;

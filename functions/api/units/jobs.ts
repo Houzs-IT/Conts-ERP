@@ -5,13 +5,11 @@ import { taskCleanersReady, cleanerListSql, parseCleaners, rosterIdSql } from '.
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
-/** A clean in the words of the Cleaning board (STATUS_VOCAB.cleaning). */
 function cleaningStatus(t: { state: string }, cleaners: number) {
   if (t.state === 'resolved') return 'done';
   if (t.state === 'in_progress') return 'cleaning';
   return cleaners ? 'waiting' : 'unassigned';
 }
-/** A repair in the words of the Maintenance screen (STATUS_VOCAB.maintenance, MaintenancePage statusOf). */
 function repairStatus(m: any) {
   if (m.state === 'resolved') return 'done';
   if (m.owner_approval_required && !m.owner_approved_at && m.charge_to === 'owner') return 'awaiting_owner';
@@ -19,11 +17,6 @@ function repairStatus(m: any) {
   return m.vendor_name ? 'assigned' : 'new';
 }
 
-/**
- * GET /api/units/jobs?unitId=&from=&to= — every cleaning job and maintenance job on the unit for the unit record's
- * Jobs tab, not just the latest few the record carries. from/to (YYYY-MM-DD, Malaysian days) keep the jobs dated in
- * the range: a clean by its due (or done) day, a repair by the day it was reported. Without a range: everything.
- */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -65,11 +58,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({
     generatedAt: new Date().toISOString(), from, to,
     cleaning: tasks.map(t => {
-      // Every cleaner on the job (migration 0122), not only the first one the old columns name.
       const cleaners = parseCleaners(t.cleaner_list, { cleanerId: t.roster_id, userId: t.assignee_id, name: t.assignee_name || null });
       return {
         id: t.id, title: t.title, kind: t.kind, state: t.state, status: cleaningStatus(t, cleaners.length),
-        // The day the clean is for (done day once finished), so a row always carries a date.
         day: t.day, dueAt: t.due_at, completedAt: t.completed_at,
         assigneeName: cleaners.map(c => c.name).filter(Boolean).join(', ') || null, cleaners: cleaners.map(c => c.name),
       };

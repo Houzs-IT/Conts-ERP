@@ -21,7 +21,6 @@ const mapOnly = process.argv.includes('--map-only');
 const serve = process.argv.includes('--serve');
 const PORT = Number(process.env.BIGDATA_PORT ?? 55433);
 
-// The Worker code imports without file extensions; bundle it once so Node can load it.
 const out = await build({
   stdin: {
     contents: `export * from './functions/_lib/hostplatformImport.ts'; export * from './functions/_lib/hostplatformImportDb.ts'; export * from './src/lib/sheets.ts';`,
@@ -38,7 +37,6 @@ const check = (name, ok, detail = '') => { if (!ok) fails++; console.log(`${ok ?
 const count = (xs, f) => xs.reduce((m, x) => { const k = f(x); m[k] = (m[k] ?? 0) + 1; return m; }, {});
 const rm = n => `RM ${(n / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-/* ---------- read the files exactly as the browser does ---------- */
 const files = readdirSync(dir);
 const listing = M.pick(M.csvObjects(readFileSync(join(dir, 'listing.csv'), 'utf8')).rows, M.LISTING_COLUMNS);
 const resFiles = files.filter(f => /^res.*\.csv$/i.test(f)).sort();
@@ -48,12 +46,8 @@ const S = M.WORKBOOK_SHEETS;
 const wb = xlsxName ? await M.readXlsx(readFileSync(join(dir, xlsxName)), Object.values(S)) : null;
 const sheet = name => !wb ? [] : M.pick(name === S.pool ? M.poolSheetRows(wb.sheets[name] ?? []) : M.sheetObjects(wb.sheets[name] ?? [], M.WORKBOOK_HEADER_ROW[name] ?? 1, name), M.WORKBOOK_COLUMNS[name]);
 const W = Object.fromEntries(Object.entries(S).map(([k, name]) => [k, sheet(name)]));
-// Airbnb pays a stay of 28 nights or more in monthly instalments, one earnings line each, all under the same code.
-// The export here has none, so the longest Airbnb stay is split into two lines (the second not paid out yet, 待处理)
-// whose money adds up to the original line: the import must give back the original booking, with both instalments.
 let split = null;
 if (W.airbnb.length) {
-  // A stay HostPlatform also has, like the 58-night HMF4323EHS that showed the bug, so the matched-booking path is the one tested.
   const onHp = new Set(reservations.flatMap(r => String(r['Confirmation Code'] ?? '').match(/HM[A-Z0-9]{6,}/g) ?? []));
   const ok = r => /^HM/.test(String(r['确认码'])) && Number(r['晚数']) >= 40 && typeof r['金额(Amount)'] === 'number' && typeof r['入住日期'] === 'number' && typeof r['总收入(Gross earnings)'] === 'number';
   let i = W.airbnb.findIndex(r => ok(r) && onHp.has(String(r['确认码'])));
@@ -73,7 +67,6 @@ if (W.airbnb.length) {
 console.log(`files: listing ${listing.length} rows, reservations ${reservations.length} rows from ${resFiles.length} files, workbook ${xlsxName ? 'yes' : 'no'}`);
 if (wb) console.log('workbook rows read:', Object.fromEntries(Object.entries(W).map(([k, v]) => [k, v.length])), '| login sheet read:', Object.keys(wb.sheets).includes('用户管理'));
 
-/* ---------- mapping, no database ---------- */
 const today = M.todayInKL();
 const L = M.mapListing(listing);
 const R = M.mapReservations(reservations, today);
@@ -99,7 +92,6 @@ if (wb) {
   WE = M.mapWorkbookExpenses([...W.water, ...W.electricity, ...W.internet, ...W.sewerage, ...W.misc]);
   console.log(`\nworkbook units -> ${WU.units.length} units (${WU.errors.length} refused); contracts ${WU.units.filter(u => u.contract).length}; split ${JSON.stringify(count(WU.units, u => u.split ?? 'none'))}`);
   for (const n of WU.notes) console.log('   note:', n);
-  // Match rate against the HostPlatform units, before anything is written.
   const known = L.units.map(u => ({ id: u.id, unitNumber: u.unitNumber, propertyId: u.propertyId, propertyName: u.building }));
   const hits = new Set(); let matched = 0;
   for (const u of WU.units) { const h = M.matchWorkbookUnit(u.workbookId, known); if (h) { matched++; hits.add(h.id); } }
@@ -117,7 +109,6 @@ if (wb) {
   for (const x of WP.skipped) console.log('   skipped:', x.reason);
   check('workbook units: Package D mapped', WU.units.some(u => u.pkg === 'Package D'));
 }
-// Rough CPU cost of the JavaScript side of one 500-row request (mapping + unit matching + JSON), without the database.
 {
   const t = (f) => { const a = performance.now(); for (let i = 0; i < 5; i++) f(); return ((performance.now() - a) / 5).toFixed(1); };
   const c = reservations.slice(0, 500);
@@ -130,7 +121,6 @@ JS time per 500-row request on this machine (no database): reservations ${msRes}
 }
 if (mapOnly) { console.log(fails ? `\n${fails} FAILED` : '\nall ok'); process.exit(fails ? 1 : 0); }
 
-/* ---------- the real SQL on PGlite ---------- */
 const { PGlite } = await import('@electric-sql/pglite');
 const pg = new PGlite();
 await pg.exec(`do $$ begin if not exists (select 1 from pg_roles where rolname = 'pos_app') then create role pos_app login; end if; end $$;`);
@@ -142,7 +132,6 @@ for (const f of migrations) {
 }
 console.log(`\nPGlite: applied ${migrations.length - skipped.length} of ${migrations.length} migrations${skipped.length ? `; skipped ${skipped.join('; ')}` : ''}`);
 await pg.exec('set search_path = pos');
-// Production already has one building and the Channex pilot unit; stand in for both so the merge rules run.
 const now0 = new Date().toISOString();
 await pg.exec(`
   insert into owners (id, display_name, email, created_at, updated_at) values ('pilot-owner', 'Pilot owner', '', '${now0}', '${now0}');
@@ -154,9 +143,6 @@ if (regalia) {
 }
 
 const numbered = sql => { let i = 0; return sql.replace(/\?/g, () => `$${++i}`); };
-// Queries go through postgres.js over the wire with functions/_lib/db.ts's options, not pg.query():
-// PGlite's own client typed a bare ?::jsonb parameter differently from the production driver, so the
-// first live import failed on a query this check had passed (8 Oct 2026).
 const { PGLiteSocketServer } = await import('@electric-sql/pglite-socket');
 const { default: postgres } = await import('postgres');
 const server = new PGLiteSocketServer({ db: pg, port: PORT });
@@ -185,7 +171,6 @@ async function runAll(label) {
     console.log(`  ${name.padEnd(18)} created ${r.created}, updated ${r.updated}, skipped ${r.skipped} (errors ${r.errors}) ${JSON.stringify(r.tables)}${Object.keys(r.stats).length ? ' ' + JSON.stringify(r.stats) : ''}`);
   };
   console.log(`\n== ${label} ==`);
-  // Same order and part sizes (200 rows) as the screen.
   await step('listing', [await M.importListing(db, M.mapListing(listing), now)]);
   if (wb) await step('workbook units', [await M.importWorkbookUnits(db, M.mapWorkbookUnits(W.units, W.splits, W.pool, today).units, now, today)]);
   const rr = [];
@@ -201,7 +186,6 @@ async function runAll(label) {
     const er = [];
     for (const c of chunks([...W.water, ...W.electricity, ...W.internet, ...W.sewerage, ...W.misc], 200)) { const m = M.mapWorkbookExpenses(c); const x = await M.importExpenses(db, m.expenses, now, m.credits); x.skipped += m.skipped.length + m.errors.length; er.push(x); }
     await step('workbook expenses', er);
-    // The whole OWNER PAYOUT sheet in one request, as the screen sends it.
     const pm = M.mapPayoutHistory(W.payouts, W.report, today);
     await step('workbook payouts', [await M.importPayoutHistory(db, pm.months, now)]);
   }
@@ -215,8 +199,6 @@ async function runAll(label) {
 
 const first = await runAll('run 1');
 
-// Before 10 Oct 2026 every nameless booking of a channel shared one guest ("Airbnb guest"). Put production's state
-// back on this copy, then run the one-off split from the import page, twice.
 {
   const nameless = await pg.query(`select r.id, r.channel, g.id gid from reservations r join guests g on g.id = r.guest_id where g.full_name ~ ' guest [A-Za-z0-9_-]+$' and r.channel = 'airbnb'`);
   const n = nameless.rows.length;
@@ -225,7 +207,6 @@ const first = await runAll('run 1');
     await pg.query(`insert into guests (id, full_name, created_at) values ($1, 'Airbnb guest', now()::text) on conflict (id) do nothing`, [old]);
     await pg.query(`update reservations set guest_id = $1 where id = any($2::text[])`, [old, nameless.rows.map(r => r.id)]);
     await pg.query(`delete from guests g where g.full_name ~ ' guest [A-Za-z0-9_-]+$' and not exists (select 1 from reservations r where r.guest_id = g.id)`);
-    // --serve leaves the collapsed state in place, so the split can be run from the import page.
     if (serve) console.log(`
 put ${n} nameless Airbnb bookings under one "Airbnb guest", as production has them`);
   }
@@ -244,9 +225,7 @@ split collapsed guests: ${n} nameless Airbnb bookings put under one "Airbnb gues
   if (!n) console.log('split collapsed guests: no nameless Airbnb booking in these files');
 }
 if (serve) {
-  // The app's role has search_path = pos; the wire connection here is the superuser, so set it on the database.
   await pg.exec(`alter database postgres set search_path = pos, public`);
-  // PGlite serves one wire connection at a time; free ours or the app's connections queue forever.
   await wire.end();
   const { webcrypto: wc } = await import('node:crypto');
   const hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -376,7 +355,6 @@ if (wb) {
   console.log(`  as this import writes them: ${imported.states} states ${JSON.stringify(imported.state_list)}, ${imported.cities} cities ${JSON.stringify(imported.city_list)}`);
   const ownStates = (await q(`select distinct state from properties where id like 'hp-%' or id like 'wb-%'`)).map(r => r.state);
   check('the import writes only canonical state names on its own buildings (a hand-made one is left to the fix step)', ownStates.every(s => M.MY_STATES.includes(s)), JSON.stringify(ownStates));
-  // Put back what the first production import wrote (listing text as exported, blank on workbook-made buildings, 'WP' typed by hand), then run the fix.
   const raw = new Map(listing.map(r => [M.buildingName(r['Property Name']).toLowerCase(), r]));
   const props = await q(`select id, name from properties`);
   for (const p of props) {

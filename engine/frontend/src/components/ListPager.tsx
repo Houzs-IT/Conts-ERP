@@ -2,39 +2,16 @@ import { useEffect } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "../lib/utils";
 
-/**
- * ListPager — a 0-based server-pagination footer with a per-page selector.
- *
- * Renders IDENTICALLY to the shared components/Pagination (the Service Cases
- * pager): "1–50 of 795 · SHOW [50] PER PAGE · ‹ 1/16 ›". Owner 2026-07-24:
- * "每个 list 的下面都要和 Service case list 的一样". The ONLY difference is the
- * interface is 0-based, matching how every SCM list holds `page`; Pagination
- * is 1-based and stays for the non-SCM pages already on it. Keep the two in
- * visual lockstep — if Pagination's chrome changes, change it here too.
- *
- * Replaced the ten hand-rolled inline PaginationFooter copies across the SCM
- * lists (#1201). Left-aligned in one row so the pager clears the floating
- * action buttons that used to cover a far-right Next.
- */
-
 const DEFAULT_PER_PAGE = [25, 50, 100];
 
 interface Props {
-  /** 0-based page index. */
   page: number;
   pageSize: number;
   total: number;
-  /** Called with the new 0-based page. */
   onPageChange: (page: number) => void;
-  /** When provided, the per-page selector shows. Callers reset to page 0. */
   onPageSizeChange?: (size: number) => void;
-  /** Page-size options. Default 25 / 50 / 100 (the SCM list routes cap at 100). */
   perPageOptions?: number[];
-  /** Adds an "All" choice that asks for this many rows a page (the route's cap); past it the pager still pages. */
   allSize?: number;
-  /** Accepted for call-site compatibility only — NOT rendered. The pager
-   *  matches Pagination exactly, which shows no noun ("1–50 of 795", not
-   *  "Showing 1–50 of 795 orders"). Kept so the ten call sites need no edit. */
   noun?: string;
 }
 
@@ -57,7 +34,6 @@ export function ListPager({
   const current = Math.min(page + 1, totalPages);
 
   return (
-    // Mirrors components/Pagination's markup exactly (bar the 0-based math).
     <div className="mt-4 flex flex-wrap items-center gap-3 text-[11px] font-medium text-ink-secondary">
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-1.5">

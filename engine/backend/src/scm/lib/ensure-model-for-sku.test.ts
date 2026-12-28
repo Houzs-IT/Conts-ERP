@@ -2,18 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { fakeSb, type Row } from './fake-postgrest';
 import { ensureModelForSku, modelCodeForSku } from './ensure-model-for-sku';
 
-/* ---------------------------------------------------------------------------
- * Every SKU on mfg_products must belong to a product_models row, or it never
- * shows on the MODULAR page. ensureModelForSku is the one find-or-create step
- * the bare create and the batch import share (owner 2026-09-18: the SKU-create
- * paths should be identical). These tests pin its rule:
- *   - modelCode = base_model when set, else the SKU's own code;
- *   - an existing model is LINKED, never duplicated (idempotent);
- *   - a flat product (base_model null) is its own 1:1 model;
- *   - it is company-scoped on the natural key;
- *   - a read that cannot run FAILS CLOSED — no insert.
- * ------------------------------------------------------------------------- */
-
 describe('modelCodeForSku — the key rule', () => {
   it('a variant (base_model set) keys on the base_model', () => {
     expect(modelCodeForSku('5530', '5530-1A(LHF)')).toBe('5530');
@@ -63,7 +51,6 @@ describe('ensureModelForSku — find-or-create', () => {
     expect(first.modelId).toBe('model-existing');
     expect(tables.product_models).toHaveLength(1);
 
-    // A SECOND SKU of the same base_model links to the SAME model — no dup.
     const second = await ensureModelForSku(sb as never, {
       companyId: 1, code: '5530-2S(RHF)', name: 'SOFA 5530', category: 'SOFA', baseModel: '5530',
     });
@@ -110,9 +97,6 @@ describe('ensureModelForSku — find-or-create', () => {
 
   it('a read error FAILS CLOSED — no insert', async () => {
     const tables: Record<string, Row[]> = { product_models: [] };
-    // `missing` makes selecting product_models.id fail with 42703, the way a
-    // real read error arrives. The helper must abort, not treat it as "no model"
-    // and insert a duplicate.
     const sb = fakeSb(tables, { product_models: ['id'] });
     const r = await ensureModelForSku(sb as never, {
       companyId: 1, code: 'ACC-PILLOW-01', name: 'DECOR PILLOW', category: 'ACCESSORY', baseModel: null,

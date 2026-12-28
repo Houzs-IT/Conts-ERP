@@ -66,10 +66,6 @@ function callerId(c: { get: (k: string) => unknown }): string | null {
 }
 
 app.post("/chat", async (c) => {
-  /* Two body shapes: JSON { message, conversationId? } as before, OR
-     multipart/form-data with a `message` field + one-or-more `file` parts (image
-     / PDF the assistant reads). Files are validated + encoded here; a bad type or
-     oversize file is a 400 BEFORE the model call. */
   const contentType = c.req.header("content-type") || "";
   let message = "";
   let conversationId: string | undefined;
@@ -120,9 +116,6 @@ app.post("/chat", async (c) => {
   const scope = scopeForUser(user, (i) => resolvePositionPolicy(i, user?.position_policy ?? null));
   const userId = callerId(c);
 
-  /* Resolve the conversation this turn belongs to. A supplied id that is not the
-     caller's live conversation is a 404 (never reveal another user's thread). No
-     id → a fresh thread, titled from the first message. */
   let convId: string | null = null;
   if (userId) {
     const conv = await resolveOrCreateConversation(c.env, userId, conversationId, message).catch(() => undefined);
@@ -132,16 +125,8 @@ app.post("/chat", async (c) => {
     convId = conv?.id ?? null;
   }
 
-  /* Pass the request context so the answer path can run the tool-loop (search_erp),
-     company-scoped to this caller. `c` satisfies CompanyScopeCtx structurally — the
-     same handle every companyScope helper already takes. */
   const res = await askAssistant(c.env, message, undefined, scope, contentBlocks, c);
 
-  /* Build the turn's final answer. The router may read the message as teaching an
-     agent a standing rule — that steers the agent for EVERYONE on its next run, so
-     who may record it is gated by canTeachAgents (open to all Assistant staff for
-     now — owner 2026-07-26; narrow to specific staff by editing that one function).
-     The write happens HERE, audited with the actor. */
   let data: AnswerData;
   if (res.teach) {
     if (!canTeachAgents(user)) {
@@ -180,7 +165,6 @@ app.post("/chat", async (c) => {
     data = { answer: res.answer, agents: res.agents, degraded: res.degraded };
   }
 
-  /* Persist the turn — best-effort, so a history failure never fails the chat. */
   if (userId && convId) {
     await appendExchange(c.env, {
       conversationId: convId,

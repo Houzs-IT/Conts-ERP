@@ -1,10 +1,3 @@
-/* Renovation project board (owner decisions 11 Oct 2026, replaces the Notion
-   "Project" table): Building, Project, SO no., Sales, Contract total, Received
-   (%), Status (step + IN DEFECT / ON HOLD), Furniture and Reno-item arrival, Key
-   holder, VO and Handover date. Everything is read from its own module: money
-   from the sales order, arrival from POs and receipts, the key from the key log.
-   Table on desktop, cards on a phone. */
-
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AlertTriangle, CalendarDays, Plus } from "lucide-react";
@@ -16,7 +9,6 @@ import { money, shortDate, supplyLabel, supplyTone } from "./renovationModel";
 import { Pill, inputClass } from "./renovationUi";
 import { CreateRenovationPanel } from "./CreateRenovationPanel";
 
-/** Search words over building, unit, project, customer, SO and sales; step filter by key; "hold" = flagged only. */
 export function matchesBoardFilter(r: Pick<BoardRowV2, "code" | "name" | "building" | "unitNo" | "customerName" | "soDocNo" | "sales" | "step" | "hold">, q: string, step: string): boolean {
   if (step === "hold") { if (!r.hold) return false; }
   else if (step && r.step.key !== step) return false;

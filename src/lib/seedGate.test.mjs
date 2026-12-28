@@ -1,10 +1,7 @@
-// node --test src/lib/seedGate.test.mjs. An edit form is filled once per record, not on every answer useApi hands it
-// (the kept copy, the fresh copy, each timed re-read), so a refetch never wipes what is being typed (Hookka 96ed60fbd).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SeedGate } from './seedGate.ts';
 
-/** Plays answers through the gate the way useSeedOnce does, returning the form after each. */
 function play(steps) {
   const gate = new SeedGate();
   let form = null;

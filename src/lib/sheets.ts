@@ -26,10 +26,8 @@ export function parseCsv(text: string): string[][] {
   return rows.filter(r => r.some(c => c.trim() !== ''));
 }
 
-/** CSV text to one object per record, keyed by the header. `_row` is the record's number counting the header as 1. */
 export function csvObjects(text: string): { header: string[]; rows: SheetRow[] } {
   const grid = parseCsv(text);
-  // Headers are kept exactly as exported: HostPlatform's ' of Bed Rooms' really starts with a space.
   const header = grid[0] ?? [];
   const rows = grid.slice(1).map((cols, i) => {
     const o: SheetRow = { _row: i + 2 };
@@ -38,10 +36,6 @@ export function csvObjects(text: string): { header: string[]; rows: SheetRow[] }
   });
   return { header, rows };
 }
-
-/* ------------------------------------------------------------------ */
-/* xlsx                                                                */
-/* ------------------------------------------------------------------ */
 
 interface ZipEntry { name: string; method: number; size: number; offset: number }
 
@@ -83,14 +77,11 @@ const decode = (s: string) => s
   .replace(/&amp;/g, '&')
   .replace(/_x([0-9A-Fa-f]{4})_/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
 
-/** Text of an <si> or <is>: every <t> run, without phonetic hints. */
 const runs = (xml: string) => [...xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '').matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(m => decode(m[1])).join('');
 
 const colIndex = (ref: string) => { let n = 0; for (const ch of ref.replace(/\d+$/, '')) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
 const attr = (attrs: string, name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(attrs)?.[1];
 
-/** Reads only the named sheets of an .xlsx: { sheetName: rows }, each row a sparse array with its 1-based row number.
- *  Numbers stay numbers (dates are Excel serial numbers; the mapping converts the columns it knows are dates). */
 export async function readXlsx(data: ArrayBuffer | Uint8Array, wanted: string[]): Promise<{ sheets: Record<string, { row: number; cells: unknown[] }[]>; names: string[] }> {
   const buf = data instanceof Uint8Array ? data : new Uint8Array(data);
   const zip = zipEntries(buf);
@@ -131,7 +122,6 @@ export async function readXlsx(data: ArrayBuffer | Uint8Array, wanted: string[])
   return { sheets, names: sheetsInBook.map(s => s.name) };
 }
 
-/** Sheet rows to objects keyed by the header row. Blank rows are dropped; `_row` is the sheet row number. */
 export function sheetObjects(rows: { row: number; cells: unknown[] }[], headerRow = 1, sheet?: string): SheetRow[] {
   const head = rows.find(r => r.row === headerRow);
   if (!head) return [];

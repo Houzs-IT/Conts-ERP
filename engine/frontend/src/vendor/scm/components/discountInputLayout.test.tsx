@@ -1,17 +1,3 @@
-/* THE DISCOUNT CELL MUST NOT BE TALLER THAN THE CELLS BESIDE IT.
- *
- * Owner, 2026-09-13, looking at a sales-order line: 「怎么不是整齐一点呢？」 —
- * the hint ("Set a unit price first", "= RM 250.00") rendered as a BLOCK under
- * the field, on every row, at rest. That made the Discount column about 14px
- * taller than Unit Price and Delivery Date beside it, so the whole line read
- * ragged, and on a phone it spent a permanent strip of the row on a sentence
- * nobody reads while scanning.
- *
- * The reading is worth having WHILE TYPING and worthless at rest, so it now
- * floats (absolute, out of flow) and is only visible while the field has focus.
- * At rest the same text is still on the input's `title`, and it is still
- * announced to a screen reader.
- */
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { DiscountInput } from './DiscountInput';

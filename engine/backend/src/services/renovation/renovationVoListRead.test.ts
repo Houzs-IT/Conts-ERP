@@ -52,8 +52,6 @@ describe("voListLines", () => {
     expect(out[0]).toMatchObject({ change: "Changed", amountSen: -5000 });
   });
 
-  /* The owner's rule for imported VOs: show what exists, never invent it. The SO line's qty is the AFTER, so falling
-     back to it would print the new quantity in the Before column. */
   test("no snapshot means no before and no amount, not the SO line's current values", () => {
     const out = voListLines(
       [line({ id: "1", change_type: "MODIFY", sales_order_item_id: "s1", new_qty: 2, new_unit_price_sen: 5000 })],

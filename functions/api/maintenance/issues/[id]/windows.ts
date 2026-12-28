@@ -4,9 +4,6 @@ import { toInstant } from '../../../../_lib/maintenance';
 import { staysOverlapping } from '../../../../_lib/cleaning';
 import { repairNotice, when } from '../../../../_lib/notices';
 
-/** POST /api/maintenance/issues/:id/windows { startsAt, endsAt, note? } — a time the technician may enter the unit
- *  (between guests, or a slot the guest agreed). Times are Malaysian ("2026-10-10T14:00") or ISO. It is saved even
- *  when it overlaps a stay (the guest may have agreed); the answer lists the stays it overlaps so the screen warns. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

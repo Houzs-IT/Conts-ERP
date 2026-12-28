@@ -13,8 +13,6 @@ const ID_TYPES = ['mykad', 'passport', 'other'];
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v));
 
-/** GET /api/guests/:id — one guest's profile: lifetime figures (upcoming stays included), tags, registration details
- *  (the ID number masked to its last four), internal notes, stay history and today/tomorrow movement. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -24,14 +22,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
 
   const g = await one<any>(env, `SELECT id, full_name, email, phone, country_code, created_at${cols ? ', tags, language, id_type, id_number, date_of_birth, notes, merged_into' : ''} FROM guests WHERE id = ?`, String(params.id));
   if (!g) return fail('NOT_FOUND', 'That guest does not exist.', 404);
-  // A merged duplicate opens as the guest it was merged into.
   if (g.merged_into) return json({ redirectTo: g.merged_into }, 200);
 
   const { today, tomorrow } = todayAndTomorrow();
   const schema = await moneySchema(env);
   const m = moneySql(schema);
-  // When the guest actually arrived and left: the last time someone moved the reservation to Currently hosting or Past.
-  // The nightly automatic checkout (source 'system') is not a time the guest left, so it is not counted.
   const moved = (state: string) => `(SELECT MAX(a.occurred_at) FROM audit_log a WHERE a.entity_table = 'reservations' AND a.entity_id = r.id
              AND a.action IN ('reservation.status', 'reservation.cancel') AND a.source <> 'system' AND a.after_state LIKE '%"state":"${state}"%')`;
   const mine = await all<any>(env, `
@@ -91,12 +86,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     stays: mine.length, upcoming: upcoming.length,
     nights: mine.reduce((n, s) => n + nightsBetween(s.check_in, s.check_out), 0),
     lifetimeValue: mine.reduce((n, s) => n + Number(s.gross_booking_value), 0),
-    // Direct guests pay us; a channel guest pays the channel, which pays us out. Both are what has come in for their stays.
     received: mine.reduce((n, s) => n + Number(s.received ?? 0), 0),
     outstanding: mine.reduce((n, s) => n + Number(s.outstanding ?? 0), 0),
     ratingScore: ratings.length ? Number((ratings.reduce((a, b) => a + b, 0) / ratings.length).toFixed(1)) : null,
     registration: { ...reg, missing, required: live },
-    // Where the guest is from: the stored nationality, else the country of their phone.
     country: where?.iso ? { code: where.iso, name: countryName(where.iso), from: where.src } : null,
     notes: contact && cols ? g.notes ?? null : null,
     can: { edit: contact && cols, reveal: !!session.manage && cols, merge: contact && cols },

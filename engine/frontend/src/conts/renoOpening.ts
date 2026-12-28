@@ -8,11 +8,9 @@ import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { readGrid, toSen, type Parsed, type ParsedSheet } from "./opening";
 
 export const RENO_OPENING_COLUMNS = ["SO doc no", "Customer account", "Advance account", "Invoiced before go-live (RM)"] as const;
-/** Optional: what AutoCount's project expense record shows spent before go-live (chew, 31 Oct 2026). Blank = not given. */
 export const RENO_OPENING_COST_COLUMN = "Cost before go-live (RM)";
 
 export type RenoOpeningRow = { soDocNo: string; debtorCode: string; advanceAccountCode: string; billedBeforeGoLiveSen: number; costBeforeGoLiveSen?: number | null };
-/** The server's preview of one row (backend acc/reno-opening RenoOpeningPreviewRow). */
 export type RenoOpeningPreviewRow = RenoOpeningRow & {
   problems: string[];
   contractSen: number | null;
@@ -41,7 +39,6 @@ export function parseRenoOpeningGrid(grid: unknown[][]): ParsedSheet<RenoOpening
   return { rows, error: g.error };
 }
 
-/** An empty workbook with the sheet's columns. */
 export function downloadRenoOpeningTemplate(): void {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[...RENO_OPENING_COLUMNS, RENO_OPENING_COST_COLUMN]]), "Renovation");
@@ -53,7 +50,6 @@ export const useRenoOpeningPreview = () => useMutation({
     authedFetch<{ ok: true; rows: RenoOpeningPreviewRow[] }>("/accounting/renovation-opening/preview", { method: "POST", body: JSON.stringify({ rows }) }),
 });
 
-/** Apply writes the contracts' accounts; the contract screens read again. */
 export const useRenoOpeningApply = () => {
   const qc = useQueryClient();
   return useMutation({

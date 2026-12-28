@@ -1,8 +1,3 @@
-/* PiBackfillCard — the owner-pressed door on the item-3 backfill: dry run
-   first, the write loop drains `remaining`, and a pass that completes
-   NOTHING stops the loop with the failures on screen (no spinning on a
-   wall of unbound groups). Server half: tests/piPeriodicBackfill.test.ts. */
-
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 
@@ -48,7 +43,6 @@ describe('the backfill card', () => {
     fireEvent.click(screen.getByText('Write (2)'));
     await waitFor(() => expect(screen.getByText(/Up to date/)).toBeTruthy());
     expect(screen.getByText(/Result:/)).toBeTruthy();
-    /* dry + two write passes + the refresh. */
     expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(fetchMock.mock.calls[1]?.[0]).toBe('/accounting/backfill/pi-periodic?limit=25');
   });
@@ -64,7 +58,6 @@ describe('the backfill card', () => {
     fireEvent.click(screen.getByText('Write (2)'));
     await waitFor(() => expect(screen.getByText(/1 failed/)).toBeTruthy());
     expect(screen.getByText(/group_unbound: SOFA/)).toBeTruthy();
-    /* dry + ONE write pass (stall guard) + the refresh — never a second write. */
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });

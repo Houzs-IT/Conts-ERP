@@ -1,9 +1,3 @@
-/* A renovation document turned into printable rows: section banners, item
-   lines numbered straight through the document, unnumbered add-on and
-   dimension lines, the text each column shows for the chosen format, and the
-   money each row contributes to its page. Pure: print-layout.ts paginates it,
-   renovation-doc-pdf.ts draws it. */
-
 import { formatMeasure, formatRm, lineAmounts, qtyLabel, type RenoLineKind } from '../../vendor/shared/renovation-money';
 import { uomPrintLabel } from '../../vendor/shared/renovation-catalog';
 import { PRINT_FORMATS, type ColumnKey, type PrintFormat } from './print-formats';
@@ -11,7 +5,6 @@ import { PRINT_FORMATS, type ColumnKey, type PrintFormat } from './print-formats
 export type DocKind = 'QUOTATION' | 'SALES_ORDER' | 'VARIATION_ORDER';
 
 export interface PrintLineInput {
-  /** Line id and SKU, for the sales order's item, area or category layouts. */
   id?: string;
   itemCode?: string | null;
   kind: RenoLineKind;
@@ -29,9 +22,7 @@ export interface PrintLineInput {
   highlight?: 'NONE' | 'GREY' | 'PINK';
   pageBreakBefore?: boolean;
   parentId?: string | null;
-  /** VO only: omitted lines print negative. */
   voChange?: 'ADD' | 'OMIT' | null;
-  /** VO omit lines carry their signed amount from the server. */
   netSenOverride?: number | null;
   omitted?: boolean;
 }
@@ -69,10 +60,8 @@ export interface PrintDoc {
     docDate: string | null;
     lastAmended: string | null;
     intro?: string | null;
-    /** Quotation customer + property block (mig 0116); blank prints nothing. */
     customerPhone?: string;
     siteAddress?: string;
-    /** "Condo · 3 bed 2 bath · 1,100 sq ft". */
     property?: string;
   };
   sections: PrintSectionInput[];
@@ -80,7 +69,6 @@ export interface PrintDoc {
   docDiscountLabel: string;
   promoLines: Array<{ text: string; color?: string | null }>;
   instalments: Array<{ seq: number; label: string; pctBp: number; description: string }>;
-  /** VO: the contract it varies. */
   reference?: string | null;
 }
 
@@ -95,7 +83,6 @@ export const DOC_TITLE: Record<DocKind, string> = { QUOTATION: 'QUOTATION', SALE
 
 export const BANNER_COLOR = '#DCE8F5';
 
-/** Ringgit grouped with two decimals ("1,995.00"). */
 export const rmGrouped = (sen: number): string => formatRm(sen);
 
 const squashed = (text: string): string => text.replace(/\s+/g, '').toUpperCase();
@@ -132,7 +119,6 @@ function isOnlyNames(part: string, names: string[]): boolean {
   return !/[A-Za-z0-9]/.test(rest);
 }
 
-/** Building and unit print in their own rows, so an address part that is only those is left out. */
 export function clientContactLine(h: Pick<PrintDoc['header'], 'customerPhone' | 'siteAddress' | 'building' | 'unitNo'>): string {
   const names = [h.unitNo, h.building].map((name) => name.trim()).filter(Boolean);
   const address = (h.siteAddress ?? '').split(/\r?\n|,/).map((part) => part.trim())
@@ -178,8 +164,6 @@ export function buildRows(doc: Pick<PrintDoc, 'sections' | 'format'>): PrintRow[
       const netSen = lump || !priced ? 0 : (l.netSenOverride ?? a.netSen * sign);
       const listSen = lump || !priced ? 0 : a.baseSen * sign;
       const numbered = l.kind === 'ITEM' || (lump && l.kind === 'DETAIL' && !l.parentId);
-      // A blank row between item groups that carry add-ons or dimensions (the samples' rhythm);
-      // a run of single-line items (a wiring list) stays tight.
       if (l.kind === 'ITEM' && seenItem && groupHasSub && !lump) rows.push({ type: 'spacer' });
       if (l.kind === 'ITEM') { seenItem = true; groupHasSub = false; } else groupHasSub = true;
       const { title, dimensions } = splitDimensions(withoutHeading(l.description, s.heading));
@@ -228,7 +212,6 @@ export interface DocSummary {
   netSen: number;
   docDiscountSen: number;
   finalSen: number;
-  /** list - final (format 3's DISCOUNT row). */
   discountSen: number;
 }
 

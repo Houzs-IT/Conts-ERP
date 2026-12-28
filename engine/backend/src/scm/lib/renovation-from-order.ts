@@ -1,28 +1,3 @@
-/* An ordinary sales order turned into a renovation contract, in place (owner, 19 Dec 2026).
-
-   Renovation jobs were entered as ordinary sales orders. Such an order has no customer account and no advance account of
-   its own, so its payments could not be booked, or were booked to the customer of the order it was copied from, and no
-   instalment could be invoiced. This makes it the contract it should have been. Its number, lines, purchase orders,
-   payments and payment terms stay as they are; it gains what a contract has:
-     - the project's own customer account and advance account: new ones, or AutoCount's where AutoCount had the job;
-     - the contract record, with the order's lines by area, and the contract status;
-     - where AutoCount booked the job before go-live, what it booked as the baseline, so the ledger posts only the
-       difference (acc/reno-ledger), and what it collected.
-
-   What AutoCount booked is not typed in. It is what AutoCount collected plus what its customer still owed at go-live
-   (the opening invoices less the opening credits); what AutoCount already took to income is that less the balance left
-   on its advance account. Only the two accounts and the amount collected are chosen.
-
-   An order signed before go-live that AutoCount never booked takes a baseline of 0: the ledger would otherwise wait for
-   AutoCount's figures for ever, and the whole contract posts on the go-live day.
-
-   The ledger follows after the commit: the order's payments move to the contract's customer (acc/reno-order-payments)
-   and the contract posts.
-
-   Since 21 Dec 2026 a renovation order confirmed from New Sales Order takes the same step by itself
-   (lib/renovation-new-order): new accounts, no AutoCount figures. This stays finance's button for the orders entered
-   before that, and for a job AutoCount may already have booked. */
-
 import { auditSo, refuse, type RenoDb } from './renovation-db';
 import { insertSections, readInstalments } from './renovation-doc-lines';
 import { contractBrand, fillProjectBrand, recomputeSoHeader, type ContractBrand } from './renovation-so';
@@ -35,20 +10,14 @@ import { lineAmounts, MEASURE_SCALE, roundDiv } from '../shared/renovation-money
 import { cleanRoomName, cleanRoomSections } from '../shared/renovation-property';
 import { fmtSen } from '../shared/format';
 
-/** The order's History row that says it was turned: running the tool again on such an order only finishes the books. */
 export const TURNED_ACTION = 'turned_into_contract';
-/** What an order that is not a contract yet reads as: confirmed, or confirmed with all its goods already in stock. */
 const CONFIRMED_STATUSES: ReadonlySet<string> = new Set(['CONFIRMED', 'READY_TO_SHIP']);
-/** Lines that name no area, as the order's own print heads them. */
 export const NO_AREA_HEADING = 'Other items';
 
 export interface TurnInput {
   soDocNo: string;
-  /** The customer account AutoCount keeps the job under; null opens the project's own. */
   customerCode: string | null;
-  /** AutoCount's advance account (480 / 481) of the job; null opens the project's own. */
   advanceAccountCode: string | null;
-  /** What AutoCount collected on the job; null takes the figure finance already gave on the order. */
   receivedSen: number | null;
 }
 
@@ -57,43 +26,32 @@ export interface OrderLine {
   qty: number; unitPriceSen: number; totalSen: number; unitCostSen: number; lineCostSen: number;
   measureMilli: number | null; measureUom: string | null; measureRateSen: number | null;
   supplierId: string | null;
-  /** Its product is in the catalog. */
   known: boolean;
 }
 
 export interface TurnPayment {
   id: string; paidOn: string; amountSen: number; method: string; receiptNo: string | null;
-  /** Finance confirmed it (a formal receipt). */
   confirmed: boolean;
-  /** Its journal that still counts, and the customer it names. */
   jeNo: string | null; partyCode: string | null; partyName: string | null;
-  /** The customer finance has since merged that one into (acc/debtor-merge): its balance is there. */
   mergedInto: string | null;
-  /** A bank statement line is matched to that journal: it follows the payment. */
   bankMatched: boolean;
-  /** That journal's month is closed on its bank: nothing in it may move. */
   monthClosed: boolean;
 }
 
 export interface CustomerFact { code: string; name: string; control: string; active: boolean; usedBy: string | null; owedSen: number }
 export interface AdvanceFact {
   code: string; name: string; parent: string; grandParent: string; active: boolean; hasChildren: boolean; usedBy: string | null;
-  /** Its balance before go-live: what AutoCount had booked and not yet taken to income. */
   balanceSen: number;
-  /** What moved on it since. */
   movedSinceSen: number;
 }
 
-/** Everything the checks and the preview read about the order. */
 export interface TurnFacts {
   soDocNo: string; soKind: string; status: string; soDate: string; version: number;
-  /** It became a contract through this tool. */
   turned: boolean;
   customerName: string; phone: string | null; email: string | null; building: string; unitNo: string; agent: string; branding: string;
   projectId: number | null; projectName: string; projectCustomerId: string | null;
   account: { code: string; name: string | null } | null;
   brand: ContractBrand | null; kind: AdvanceKind;
-  /** The control account this kind's customers sit under (scm.acc_debtor_control_map). */
   control: string | null;
   goLiveDay: string | null;
   roomSections: string[]; lines: OrderLine[]; instalments: NormInstalment[];
@@ -103,10 +61,8 @@ export interface TurnFacts {
   customer: CustomerFact | null; advance: AdvanceFact | null;
 }
 
-/** What AutoCount had on the job at go-live (see the header). */
 export interface AutocountFigures { receivedSen: number; owedSen: number; bookedSen: number; advanceSen: number; incomeSen: number }
 
-/** The contract's own posting: signed whole, only the difference from what AutoCount booked, or nothing at all. */
 export interface ContractPosts { how: 'signed' | 'difference' | 'nothing'; amountSen: number; date: string }
 
 export type PaymentStep = 'kept' | 'move' | 'book' | 'waiting';
@@ -115,19 +71,14 @@ export interface TurnPreview {
   soDocNo: string; version: number; soDate: string; turned: boolean;
   customerName: string; building: string; unitNo: string; projectName: string;
   kind: AdvanceKind; brand: string | null;
-  /** Where its two accounts sit: the control its customer is under, and the parent of its advance account. */
   control: string | null; advanceParent: string;
   contractSen: number; areas: Array<{ heading: string; lines: number }>;
   instalments: Array<{ label: string; pctBp: number }>;
-  /** The customer account on the order today. */
   account: { code: string; name: string | null } | null;
-  /** The accounts the contract takes; a null code is opened with it. */
   customer: { code: string | null; name: string }; advance: { code: string | null; name: string };
-  /** Accounts whose names carry the unit number and the building, and that no live order uses. */
   suggestions: { customers: Array<{ code: string; name: string }>; advances: Array<{ code: string; name: string }> };
   recordedReceivedSen: number | null;
   autocount: AutocountFigures | null;
-  /** What the ledger posts for the contract; null once it is a contract (its own page shows that). */
   posts: ContractPosts | null;
   payments: Array<TurnPayment & { step: PaymentStep }>;
   problems: string[];
@@ -138,7 +89,6 @@ const text = (v: unknown): string => String(v ?? '').trim();
 const kindLabel = (k: AdvanceKind): string => ADVANCE_PARENT[k].label;
 export const contractSenOf = (lines: readonly OrderLine[]): number => lines.reduce((s, l) => s + l.totalSen, 0);
 
-/** Whether an account's name carries this unit number: "VISTA A-10-5" names A-10-5, not A-10-50 nor BA-10-5. */
 export function namesUnit(name: string, unitNo: string): boolean {
   const unit = unitNo.trim().toUpperCase();
   if (!unit) return false;
@@ -153,8 +103,6 @@ export function namesUnit(name: string, unitNo: string): boolean {
 const squash = (s: string): string => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
 const words = (s: string): string[] => s.toUpperCase().split(/[^A-Z0-9]+/);
 
-/** Whether an account's name can be this building's: unit numbers repeat from one building to the next. AutoCount
-    shortens a building's name ("VISTA" for VISTA TWO), so one word of it is enough. */
 export function namesBuilding(name: string, building: string): boolean {
   const whole = squash(building);
   if (!whole || squash(name).includes(whole)) return true;
@@ -179,8 +127,6 @@ function contractLine(l: OrderLine, sortOrder: number): NormLine {
   return lineAmounts(line).netSen === l.totalSen ? line : { ...line, amountOverrideSen: l.totalSen };
 }
 
-/** The order's lines by area, in the order's own area order; an area with no line is left out, and lines that name no
-    area come last. Two spellings of one area (letter case, spaces) are one. */
 export function sectionsFromOrder(roomSections: readonly string[], lines: readonly OrderLine[]): NormSection[] {
   const headings = cleanRoomSections([...roomSections, ...lines.map((l) => l.room)]);
   const byArea = new Map<string, OrderLine[]>();
@@ -196,7 +142,6 @@ export function sectionsFromOrder(roomSections: readonly string[], lines: readon
   }));
 }
 
-/** AutoCount's figures for the accounts chosen; null when AutoCount had nothing on the job. */
 export function autocountFigures(f: Pick<TurnFacts, 'recordedReceivedSen' | 'customer' | 'advance'>, input: Pick<TurnInput, 'receivedSen'>): AutocountFigures | null {
   const receivedSen = input.receivedSen ?? f.recordedReceivedSen ?? 0;
   const owedSen = f.customer?.owedSen ?? 0;
@@ -206,7 +151,6 @@ export function autocountFigures(f: Pick<TurnFacts, 'recordedReceivedSen' | 'cus
   return { receivedSen, owedSen, bookedSen, advanceSen, incomeSen: bookedSen - advanceSen };
 }
 
-/** The contract record's figures from AutoCount's. */
 export function contractSeed(ac: AutocountFigures | null, soDate: string, goLiveDay: string | null): {
   goliveContractSen: number | null; billedBeforeGoliveSen: number; autocountReceivedSen: number | null;
 } {
@@ -219,21 +163,17 @@ export function contractSeed(ac: AutocountFigures | null, soDate: string, goLive
   };
 }
 
-/** What the ledger will post for the contract itself (acc/reno-ledger postContractChange). */
 export function contractPosts(contractSen: number, seed: { goliveContractSen: number | null }, soDate: string, goLiveDay: string | null): ContractPosts {
   if (seed.goliveContractSen === null) return { how: 'signed', amountSen: contractSen, date: soDate };
   const amountSen = contractSen - seed.goliveContractSen;
   return { how: amountSen === 0 ? 'nothing' : 'difference', amountSen, date: goLiveDay !== null && soDate < goLiveDay ? goLiveDay : soDate };
 }
 
-/** What happens to a payment: booked to another customer (or to none) it moves; confirmed and not booked it is booked;
-    not confirmed yet it waits for finance as before. One whose customer was merged into the contract's is there already. */
 export function paymentStep(p: Pick<TurnPayment, 'jeNo' | 'partyCode' | 'mergedInto' | 'confirmed'>, customerCode: string | null): PaymentStep {
   if (p.jeNo !== null) return customerCode !== null && (p.partyCode === customerCode || p.mergedInto === customerCode) ? 'kept' : 'move';
   return p.confirmed ? 'book' : 'waiting';
 }
 
-/** What stops the order from becoming a contract. Pure: the facts come from readTurnFacts. */
 export function turnProblems(f: TurnFacts, input: TurnInput): string[] {
   const doc = f.soDocNo;
   if (f.turned) return f.status === 'CANCELLED' ? [`${doc} is cancelled.`] : [];
@@ -291,7 +231,6 @@ export function turnProblems(f: TurnFacts, input: TurnInput): string[] {
   return p;
 }
 
-/** The preview finance sees. `suggestions` are read beside the facts. */
 export function turnPreview(f: TurnFacts, input: TurnInput, suggestions: TurnPreview['suggestions']): TurnPreview {
   const contractSen = contractSenOf(f.lines);
   const unitLabel = [f.building, f.unitNo].filter(Boolean).join(' ');
@@ -299,7 +238,6 @@ export function turnPreview(f: TurnFacts, input: TurnInput, suggestions: TurnPre
   const advance = text(input.advanceAccountCode) || null;
   const autocount = f.turned ? null : autocountFigures(f, input);
   const accountName = unitLabel ? `${f.customerName} (${unitLabel})` : f.customerName;
-  /* Once turned, the contract's own account is the one its payments belong on. */
   const payTo = f.turned ? f.account?.code ?? null : code;
   return {
     soDocNo: f.soDocNo, version: f.version, soDate: f.soDate, turned: f.turned,
@@ -316,8 +254,6 @@ export function turnPreview(f: TurnFacts, input: TurnInput, suggestions: TurnPre
     problems: turnProblems(f, input),
   };
 }
-
-/* ── Reading ────────────────────────────────────────────────────────────── */
 
 interface HeaderRow {
   so_kind: string | null; status: string; so_date: string; version: number; debtor_name: string | null; debtor_code: string | null; account_name: string | null;
@@ -383,7 +319,6 @@ async function readPayments(db: RenoDb, companyId: number, docNo: string): Promi
   }));
 }
 
-/** A customer account, what it owed at go-live (its opening invoices less its opening credits) and the order using it. */
 async function readCustomer(db: RenoDb, companyId: number, code: string, docNo: string): Promise<CustomerFact | null> {
   const [r]: Array<CustomerRow | undefined> = await db.q(
     `select d.code, d.name, d.control_account, d.is_active,
@@ -397,7 +332,6 @@ async function readCustomer(db: RenoDb, companyId: number, code: string, docNo: 
   return r ? { code: r.code, name: r.name, control: r.control_account, active: r.is_active !== false, usedBy: r.used_by, owedSen: num(r.owed_sen) } : null;
 }
 
-/** An advance account: where it sits, its balance before go-live, what moved on it since, and the contract using it. */
 async function readAdvance(db: RenoDb, companyId: number, code: string, docNo: string, goLiveDay: string | null): Promise<AdvanceFact | null> {
   const [r]: Array<AdvanceRow | undefined> = await db.q(
     `select a.account_code as code, a.account_name as name, a.parent_code as parent, p.parent_code as grand_parent, a.is_active,
@@ -417,7 +351,6 @@ async function readAdvance(db: RenoDb, companyId: number, code: string, docNo: s
   } : null;
 }
 
-/** The order and everything the checks need. `lock` takes the order FOR UPDATE, inside the transaction that turns it. */
 export async function readTurnFacts(db: RenoDb, companyId: number, input: TurnInput, lock = false): Promise<TurnFacts> {
   const docNo = input.soDocNo;
   const [h]: Array<HeaderRow | undefined> = await db.q(
@@ -482,12 +415,8 @@ export async function suggestAccounts(
   return { customers: named(customers), advances: named(advances) };
 }
 
-/* ── Turning it ─────────────────────────────────────────────────────────── */
-
 export interface Turned { docNo: string; soDate: string; contractSen: number; customerCode: string; advanceAccountCode: string }
 
-/** The whole change, inside the caller's transaction. The facts are read again with the order locked. `version` is the
-    order finance checked; null takes it as it stands, for the save that has just confirmed it. */
 export async function turnOrderIntoContract(db: RenoDb, actor: RenoActor, input: TurnInput, version: number | null): Promise<Turned> {
   const { companyId } = actor;
   const docNo = input.soDocNo;
@@ -498,8 +427,6 @@ export async function turnOrderIntoContract(db: RenoDb, actor: RenoActor, input:
   if (problems.length) throw refuse(409, 'order_not_ready', `Nothing was changed: ${problems.join(' ')}`, { problems });
 
   const unitLabel = [f.building, f.unitNo].filter(Boolean).join(' ');
-  /* The project's own customer, when it has one: the order's customer record is found by phone, and a placeholder number
-     put several projects on one record. */
   const customerCode = text(input.customerCode) || await ensureDebtorSql(db, companyId, {
     name: f.customerName, phone: f.phone, email: f.email, customerId: f.projectCustomerId, orderKind: f.kind, perProject: true, unitLabel,
   });
@@ -510,7 +437,6 @@ export async function turnOrderIntoContract(db: RenoDb, actor: RenoActor, input:
   const ac = autocountFigures(f, input);
   const seed = contractSeed(ac, f.soDate, f.goLiveDay);
 
-  /* An ordinary order keeps its money under each goods group; a contract keeps it as one figure (recomputeSoHeader). */
   await db.q(
     `update scm.mfg_sales_orders set so_kind = 'RENOVATION', status = 'RENO_CONFIRMED', debtor_code = $3, branding = coalesce(nullif(btrim(branding), ''), $4),
         mattress_sofa_sen = 0, bedframe_sen = 0, accessories_sen = 0, service_sen = 0,
@@ -526,7 +452,6 @@ export async function turnOrderIntoContract(db: RenoDb, actor: RenoActor, input:
      values ($1, $2, $3, $4, 'AMOUNT', $5, $5, $6, $7, $8, $9::date, $10, $11, $12, $13, $14, $15)`,
     [docNo, companyId, f.projectId, f.brand?.id ?? null, f.customerName, f.building, f.unitNo, f.agent, f.soDate, contractSen, actor.name, advanceAccountCode,
       seed.goliveContractSen, seed.billedBeforeGoliveSen, seed.autocountReceivedSen]);
-  /* The contract holds what AutoCount collected from now on; left on the order it would count twice. */
   await db.q('delete from scm.so_autocount_received where so_doc_no = $1', [docNo]);
   await db.q(
     `insert into scm.mfg_so_status_changes (doc_no, from_status, to_status, changed_by, notes, company_id) values ($1, $5, 'RENO_CONFIRMED', $2, $3, $4)`,

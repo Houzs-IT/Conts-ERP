@@ -3,11 +3,6 @@ import { resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { PO_LINE_IMPORT_FIELDS } from './po-line-import';
 
-/* The PO line import (owner ruling 2026-09-15) has ONE column mapping and two
- * copies: backend/src/scm/lib/po-line-import.ts is what the server classifies
- * and writes by, and this one is what the import dialog reads the file with. If
- * they drift, the dialog reads a column the server ignores, or parses a date the
- * server then refuses. Same shape as do-header-lock.canonical.test.ts. */
 describe('the two copies of po-line-import are the same file', () => {
   const norm = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8').replace(/\r\n/g, '\n');
 

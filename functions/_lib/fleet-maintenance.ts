@@ -1,5 +1,3 @@
-/** Fleet Health, ported from 2990's SCM fleet-maintenance (core). Per-vehicle service log. */
-
 export const FLEET_RECORD_TYPES = ['SERVICE', 'REPAIR', 'INSPECTION', 'TYRE', 'ROAD_TAX', 'INSURANCE', 'OTHER'] as const;
 export const isFleetRecordType = (v: unknown): v is typeof FLEET_RECORD_TYPES[number] => typeof v === 'string' && (FLEET_RECORD_TYPES as readonly string[]).includes(v);
 

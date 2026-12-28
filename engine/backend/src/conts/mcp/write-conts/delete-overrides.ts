@@ -1,21 +1,5 @@
-// Conts only (Dream Crafter AI Connector writes). The AI connector never deletes anything (owner rule, 15 Dec 2026). A
-// write route whose handler, or a helper it calls, deletes rows (scripts/mcp-delete-scan.ts: DELETE FROM, a Supabase
-// .delete(), a stored file, or a soft delete) is excluded from the catalog unless EVERY place it deletes is named here
-// with the reason. Only two kinds of reason count:
-//
-//   own lines           the record's own child lines inside a whole-record edit (or the lines of the new record a create
-//                       makes: a fresh id, nothing to drop);
-//   internal recompute  rows the code itself derives and rebuilds, or a compensating delete of a row the same request
-//                       inserted a moment before and could not finish: no record anyone keeps is removed.
-//
-// Neither list can lift the rule itself: an HTTP DELETE, or a route whose address says delete, remove, destroy, purge,
-// trash, hide or archive, is never, whatever is written here (../write/classify.ts isDeleteRoute, checked before any
-// override). Mirrors Houzs-IT/hookka-erp-testing src/api/lib/mcp-write-overrides.json (allowDelete). Changing a line
-// here changes the catalog: run `npm run gen:mcp-write-catalog` and commit the result.
 import type { DeleteAllow } from "../write/classify";
 
-/** A helper reviewed once ("file#function", from the scan): allowed wherever it is called, because its delete removes
- *  nothing anyone keeps in ANY caller. A helper whose delete depends on the caller is never listed here. */
 export const DELETE_PLACE_ALLOW: Readonly<Record<string, DeleteAllow>> = {
   "acc/engine.ts#postJournal": {
     tables: ["journal_entries"],
@@ -111,7 +95,6 @@ export const DELETE_ROUTE_ALLOW: Readonly<Record<string, DeleteAllow>> = {
     why: "own lines",
     reason: "The site measure record's own list of people, replaced by the list sent: no record or person is removed.",
   },
-  // Assign and unassign: who is on it changes, nobody and nothing is removed.
   "PATCH /api/renovation/:id/people": {
     tables: ["project_attendees"],
     why: "own lines",
@@ -122,7 +105,6 @@ export const DELETE_ROUTE_ALLOW: Readonly<Record<string, DeleteAllow>> = {
     why: "own lines",
     reason: "Assign or unassign: the production order's assigned people are replaced by the ones sent; whoever pressed Start stays. No order or person is removed.",
   },
-  // Adding a line: the only delete is of the line this request inserted a moment before, when it would take more than is left.
   ...Object.fromEntries((
     [
       ["grns", "grn_items", "goods received note"],
@@ -136,7 +118,6 @@ export const DELETE_ROUTE_ALLOW: Readonly<Record<string, DeleteAllow>> = {
     why: "internal recompute",
     reason: `Adds a line to the ${label}; the only delete takes back the line this request inserted a moment before, when it would take more than is left. No line anyone kept is removed.`,
   }])),
-  // Sales order lines: the free-gift lines are derived from what the order holds, and redrawn when a line changes.
   "POST /api/scm/mfg-sales-orders/:docNo/items": {
     tables: ["mfg_sales_order_items"],
     why: "internal recompute",
@@ -147,7 +128,6 @@ export const DELETE_ROUTE_ALLOW: Readonly<Record<string, DeleteAllow>> = {
     why: "internal recompute",
     reason: "Changes a line; the free-gift lines the promotions no longer grant are redrawn (a gift line already on a delivery order or invoice stays). A line a person typed is never removed.",
   },
-  // Sales invoice lines: the invoice's journal is reversed and posted again, and its renovation revenue allocation redrawn.
   ...Object.fromEntries(["POST /api/scm/sales-invoices/:id/items", "PATCH /api/scm/sales-invoices/:id/items/:itemId", "POST /api/scm/sales-invoices/:id/items/from-do/:doId"].map((k): [string, DeleteAllow] => [k, {
     tables: ["journal_entries", "reno_revenue_allocations"],
     why: "internal recompute",
@@ -155,7 +135,6 @@ export const DELETE_ROUTE_ALLOW: Readonly<Record<string, DeleteAllow>> = {
       ? "Adds the delivery order's lines to the invoice; the invoice's journal is reversed (kept) and posted again, and its renovation revenue allocation, derived from that journal, is drawn again. No line or document is removed."
       : "Adds or changes a line; the invoice's journal is reversed (kept) and posted again, and its renovation revenue allocation, derived from that journal, is drawn again. No line or document is removed.",
   }])),
-  // Whole-record edits: every line the record has now must be sent again (keepLines), never fewer.
   "PUT /api/scm/accounting/journal-entries/:id": {
     tables: ["journal_entries", "journal_entry_lines"],
     why: "own lines",
@@ -179,15 +158,12 @@ export const DELETE_ROUTE_ALLOW: Readonly<Record<string, DeleteAllow>> = {
     tables: ["acc_credit_note_allocations"],
     why: "own lines",
     reason: "The note's knock-off picture, set whole: every document it knocks off now is sent again (an amount may change; a posted note's old take is given back before the new one is taken, never dropped).",
-    // required: the handler reads a missing targets as none and clears the plan (review of #1768).
     keepLines: [{ body: "targets", before: "allocations", match: "keys", keys: ["id"], beforeKeys: ["docId"], required: true }],
   },
   "PATCH /api/scm/payment-vouchers/:id": {
     tables: ["payment_voucher_lines", "pv_allocations", "payment_request_lines", "staff_receipt_lines"],
     why: "own lines",
     reason: "The voucher's own lines and the bills it pays, replaced by the ones sent (never fewer lines, every bill it pays now sent again); the lines of its payment requests and staff receipts are redrawn to follow (what was asked is kept).",
-    // pinned: the handler carries a line's request / receipt link over by line number, so lines keep their places;
-    // nonZero: an allocation of 0 is skipped by the handler (review of #1768).
     keepLines: [
       { body: "lines", before: "lines", match: "position", pinned: { keys: ["id"] } },
       { body: "allocations", before: "allocations", match: "keys", keys: ["piId", "apInvoiceId"], nonZero: "amountSen" },

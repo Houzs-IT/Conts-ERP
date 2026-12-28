@@ -18,19 +18,11 @@ import { pdfToJpegs, photoForReader } from '../../lib/pdfPages';
 import { pageFileName } from '../../lib/scanPage';
 import { nextToRead, pagesToSkip } from '../../lib/scanPages';
 
-/** Scan bills (finance, chew 2 Nov 2026; plan docs/superpowers/plans/2026-11-02-utility-bill-scan.md Task 5): pick a
- *  month's PDFs or photos; every page is read (three at a time, no time limit) and shown as it finishes, with the unit
- *  it is for and how sure that is. Everything can be changed by hand. "Record" saves the ticked rows in one go
- *  (functions/_lib/utilityScan.ts): a period crossing the contract start or end is split by days, "Owner paid this
- *  bill" gives the bill back to the owner, and the bills the company pays go to finance as one payment request per
- *  provider. */
 type Kind = 'electricity' | 'water' | 'internet' | 'sewerage';
 type Read = {
   kind: string; provider: string | null; billMonth: string | null; periodFrom: string | null; periodTo: string | null;
-  /** The day to pay by, as printed (chew, 18 Nov 2026). */
   dueDate?: string | null;
   amountDueSen: number | null; currentChargesSen: number | null; accountNoVisible: string | null; accountNoFull: string | null; confidenceNotes: string | null;
-  /** "Page 1 of 5" as printed (chew, 16 Nov 2026): a bill's later pages are not read. */
   pageNo?: number | null; pageCount?: number | null;
 };
 type Match = { colour: 'green' | 'amber' | 'red'; accountId: string | null; alreadyRecorded: boolean; reasons: string[] };
@@ -40,15 +32,10 @@ type Row = {
   state: 'waiting' | 'reading' | 'done' | 'failed' | 'recorded' | 'skipped'; problem?: string;
   scan?: ScanAnswer;
   kind: Kind | ''; billMonth: string; periodFrom: string; periodTo: string; dueDate: string; amountSen: number | null; unitId: string;
-  /** The account the page matched, kept while its unit is the one proposed (a unit can have two meters of a kind). */
   accountId: string | null;
   ownerPaid: boolean; tick: boolean;
-  /** The owner's own part typed by hand (chew, 19 Nov 2026: scanned bills must still take a hand edit); left blank, the days outside the
-   *  contract as worked out. */
   ownerPartSen?: number | null;
-  /** Unticked: the company bears this unit's part, nothing is deducted from its owner (charge_to the_conts). */
   deductOwner?: boolean;
-  /** The bill split with other units, an amount typed for each (chew, 25 Nov 2026); this row's unit keeps the rest. */
   shares?: Share[];
 };
 type Share = { key: string; unitId: string; amountSen: number | null; deductOwner: boolean; ownerPaid: boolean };
@@ -63,7 +50,6 @@ const AT_ONCE = 3;
 const COLOUR: Record<Match['colour'], { tone: 'success' | 'warning' | 'danger'; label: string }> = {
   green: { tone: 'success', label: 'Matched' }, amber: { tone: 'warning', label: 'Check' }, red: { tone: 'danger', label: 'Pick the unit' },
 };
-/** The bill month: the last 18 months and next month, and whatever the page says if it is outside them. */
 const monthOptions = (current: string) => {
   const [y, m] = todayMyt().slice(0, 7).split('-').map(Number);
   const list = Array.from({ length: 20 }, (_, i) => new Date(Date.UTC(y, m - i, 1)).toISOString().slice(0, 7));
@@ -86,15 +72,11 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
   const stopped = useRef(false);
   const running = useRef(0);
   const part = useRef(0);
-  /* The rows live here and every change goes through it first, so a page added while others are being read never
-     overwrites their results (the screen state is only a copy for drawing). */
   const rowsRef = useRef<Row[]>([]);
   useEffect(() => () => rowsRef.current.forEach(r => URL.revokeObjectURL(r.thumb)), []);
   const commit = (next: Row[]) => { rowsRef.current = next; setRows(next); };
   const patch = (key: string, p: Partial<Row>) => commit(rowsRef.current.map(r => (r.key === key ? { ...r, ...p } : r)));
 
-  /* Three pages at a time; a slow page holds up only its own slot. A page waits for the page before it in its PDF, so a
-     bill's later pages are known before they are read, and not read (lib/scanPages.ts). */
   function pump() {
     while (!stopped.current && running.current < AT_ONCE) {
       const next = nextToRead(rowsRef.current);
@@ -105,7 +87,6 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
     }
   }
 
-  /* The row's fields as the reader saw them. */
   const fromScan = (s: ScanAnswer): Partial<Row> => {
     const kind = (KINDS.some(k => k.value === s.read.kind) ? s.read.kind : '') as Kind | '';
     return {
@@ -115,18 +96,14 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
     };
   };
 
-  /* A page taken for a later page of a bill is opened as a bill of its own (chew, 19 Nov 2026: the page count the reader
-     sees is not to lock anyone out): read now if it was never read, and nothing else is skipped because of it. */
   async function ownBill(row: Row) {
     if (row.scan) { patch(row.key, fromScan(row.scan)); return; }
     patch(row.key, { state: 'reading', problem: undefined });
     await readOne(row, true);
   }
 
-  /* One page uploaded and read. `peek` keeps nothing: only what the reader saw comes back. */
   async function readPage(row: Row, peek = false) {
     const fd = new FormData();
-    /* Sent as the type it really is: a PNG labelled JPEG is refused by the reader. */
     const page = await (await fetch(row.thumb)).blob();
     const type = page.type || 'image/jpeg';
     fd.append('file', new File([page], pageFileName(row.fileName, row.pageNo, type), { type }));
@@ -135,11 +112,6 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
     return api.post<ScanAnswer>('/expenses/utilities/scan', { documentId: doc.id, batchId, ...(peek ? { peek: true } : {}) });
   }
 
-  /* The pages taken for page 1's later pages are not taken on trust (chew, 19 Nov 2026: one unit's PDF often holds
-     several bills; a page count read wrong would hide the next bill). Each is read for a look, nothing kept: the first
-     gives page 1 its period when page 1 prints none (a Unifi bill prints it beside the plan on page 2); a page that is
-     the first page of a bill, or prints no page number but a bill's amount and account, starts the next bill, and it
-     and the pages after it are read as usual. */
   async function checkFollowing(row: Row, s: ScanAnswer, keys: string[]) {
     const later = keys.map(k => rowsRef.current.find(r => r.key === k)).filter((r): r is Row => !!r).sort((x, y) => x.pageNo - y.pageNo);
     for (const [i, r] of later.entries()) {
@@ -164,7 +136,6 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
   async function readOne(row: Row, own = false) {
     try {
       const s = await readPage(row);
-      /* A later page of a bill, or page 1 of a bill of several: those other pages are not read nor recorded. */
       const skip = new Set(own ? [] : pagesToSkip(row, s.read, rowsRef.current));
       if (skip.has(row.key)) {
         patch(row.key, { state: 'skipped', scan: s, tick: false, problem: `Page ${s.read.pageNo} of the bill: not recorded on its own` });
@@ -175,7 +146,6 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
         commit(rowsRef.current.map(r => (taken.includes(r.key)
           ? { ...r, state: 'skipped', tick: false, problem: `Page ${r.pageNo - row.pageNo + 1} of the bill on page ${row.pageNo}: checking` } : r)));
       }
-      /* A page with no amount read is no bill's first page (a detail page of a bill that prints no page number). */
       if (!own && s.read.currentChargesSen == null && s.read.amountDueSen == null) {
         patch(row.key, { state: 'skipped', scan: s, tick: false, problem: 'No bill amount on this page: not recorded on its own' });
         return;
@@ -193,7 +163,6 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
     const files = Array.from(list);
     setSplitting(n => n + files.length);
     for (const file of files) {
-      /* Each page joins the queue as soon as it is drawn, so reading starts while the rest of the PDF is still drawn. */
       const add = (b: Blob, pageNo: number) => {
         commit([...rowsRef.current, {
           key: crypto.randomUUID(), file, fileName: file.name, pageNo, thumb: URL.createObjectURL(b), state: 'waiting',
@@ -215,7 +184,6 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
     }
   }
 
-  /* Stop: no more pages are drawn or read; the pages being read finish. Each stopped or failed page can be read again. */
   function stop() {
     stopped.current = true;
     commit(rowsRef.current.map(r => (r.state === 'waiting' ? { ...r, state: 'failed', problem: 'Stopped' } : r)));
@@ -226,7 +194,6 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
     pump();
   }
 
-  /* This row's unit's part: the bill less what is split to other units. */
   const sharedOf = (r: Row) => (r.shares ?? []).reduce((n, x) => n + (x.amountSen ?? 0), 0);
   const partOf = (r: Row) => (r.amountSen ?? 0) - sharedOf(r);
   const sharesProblem = (r: Row): string | null => {
@@ -279,7 +246,6 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
     }
   }
 
-  /* One payment request per provider and save; the PDFs and photos its bills came from go with it when small enough. */
   async function sendToFinance(groups: Group[], n: number) {
     const out: Sent[] = [];
     for (const g of groups) {
@@ -298,21 +264,17 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
     }
     setToPay(prev => [...prev, ...out]);
   }
-  /* Only the requests that failed, each with its own save number (so one that went through is never sent again). */
   async function sendAgain() {
     const failed = toPay.filter(t => t.failed);
     setToPay(prev => prev.filter(t => !t.failed));
     for (const f of failed) await sendToFinance([f], f.part);
   }
 
-  /* The owner's own part as worked out: the days outside the contract (null when the bill is not split). */
   const autoPart = (r: Row): number | null => {
     if (!r.unitId || !r.periodFrom || !r.periodTo || !r.amountSen) return null;
     const s = contractSplit({ from: r.periodFrom, to: r.periodTo }, partOf(r), contractsOf.get(r.unitId) ?? []);
     return s.kind === 'split' ? s.outsideSen : null;
   };
-  /* What the row saves (functions/_lib/utilityScan.ts): a typed part is the owner's whole, and the rest of the bill is
-     still split by days at the contract (chew, 19 Nov 2026). */
   const splitText = (r: Row) => {
     const typed = r.ownerPartSen != null && !r.ownerPaid ? r.ownerPartSen : 0;
     if (!r.amountSen || typed > partOf(r)) return null;
@@ -387,7 +349,6 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
                               placeholder={autoPart(r) != null ? (autoPart(r)! / 100).toFixed(2) : '0.00'}
                               onChangeSen={v => patch(r.key, { ownerPartSen: v })} disabled={!editable}
                               error={r.ownerPartSen != null && r.amountSen != null && r.ownerPartSen > r.amountSen
-                                // The read amount can leave out a previous balance (chew, 19 Nov 2026): say what to put in Amount.
                                 ? `More than the bill. If it has a previous balance, put the whole bill in Amount (${rm(r.amountSen + r.ownerPartSen)} with both).`
                                 : undefined} />
                           )}
@@ -398,8 +359,6 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
                         <div className="flex flex-col gap-2">
                           <UnitPicker label="Unit" units={roster} value={r.unitId} disabled={!editable}
                             onChange={id => patch(r.key, { unitId: id, accountId: id && id === r.scan?.unitId ? r.scan.match.accountId : null, tick: r.tick || !!id })} />
-                          {/* Only on a bill split across units (chew, 26 Nov 2026): a bill on one unit is the owner's
-                              share, as before the split came in; split, each part says whether its owner shares it. */}
                           {(r.shares ?? []).length > 0 && (
                             <label className="flex items-center gap-2">
                               <input type="checkbox" aria-label="Deduct from this unit's owner" checked={r.deductOwner !== false} disabled={!editable}
@@ -407,8 +366,6 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
                               Deduct from owner
                             </label>
                           )}
-                          {/* One bill for two or more units (chew, 25 Nov 2026): an amount typed for each other unit, each
-                              deducted from its owner or not and paid back to its owner or not; this unit keeps the rest. */}
                           {(r.shares ?? []).length > 0 && (
                             <span className="text-[var(--color-text-muted)]">This unit's part {rm(Math.max(0, partOf(r)))}</span>
                           )}
@@ -419,7 +376,6 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
                                 <Button size="sm" variant="ghost" disabled={!editable} aria-label={`Remove part ${i + 2}`}
                                   onClick={() => {
                                     const shares = (r.shares ?? []).filter(y => y.key !== x.key);
-                                    /* Back to one unit: the bill is the owner's share again, with no box left to say otherwise. */
                                     patch(r.key, shares.length ? { shares } : { shares, deductOwner: true });
                                   }}>Remove</Button>
                               </div>

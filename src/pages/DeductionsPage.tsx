@@ -18,10 +18,6 @@ import { statusOf, statusLabel } from '../lib/status';
 import { useUrlState, SearchBox, MonthStepper, shiftMonth } from './finance/listKit';
 import { DeductionPanel, type DeductionType } from './units/DeductionPanel';
 
-/** Unit report > Deductions (PLAN-deduction-panel.md): the owner workbook's misc deductions sheet for one month. Additional
- *  deductions (owner-paid costs before the operator's share) and owner adjustments (O2, after it), as the statement
- *  takes them (GET /api/finance/deductions). "Add deduction" opens the side panel. Pill words: src/lib/status.ts. */
-
 type Status = 'open' | 'held' | 'settled' | 'final';
 export interface DeductionLine {
   id: string; type: DeductionType; unitId: string | null; unitLabel: string | null; ownerId: string | null; ownerName: string | null;
@@ -103,7 +99,6 @@ export default function DeductionsPage(): JSX.Element {
         <StatTile label="Owner adjustments (O2)" value={money(data ? sum(o2) : undefined)} loading={loading && !data} hint="After the operator's share" />
         <StatTile label="Effect on payouts" value={money(data ? sum(rows) : undefined)} loading={loading && !data} hint={`${monthLabel(month)}, all owners`} />
       </StatRow>
-      {/* The month's Cleaning, Add. ded., Misc and O2 locks (Unit report locks; the Unit report locks them unit by unit). */}
       <LockBars month={month} stages={['cleaning', 'additional', 'misc', 'o2']} onChange={reload} />
       <DataTable<DeductionLine> id="deductions" columns={columns} rows={data ? visible : null} rowKey={r => `${r.type}-${r.id}`} loading={loading} error={error} onRetry={reload}
         onRowClick={r => { if (r.ownerId) navigate(`/owners/${encodeURIComponent(r.ownerId)}`); }}

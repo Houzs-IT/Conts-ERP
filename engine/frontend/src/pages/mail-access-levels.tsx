@@ -45,7 +45,6 @@ export const LEVELS: { value: LevelGroup; short: string; name: string; help: str
   { value: "company", short: "L3", name: "Company", help: "Every mailbox in the company. Nothing to tick." },
 ];
 
-/** 'personal' is the older own-only setting; it shows as L1. */
 export function levelGroup(level: MailScopeLevel): LevelGroup {
   return level === "personal" ? "department" : level;
 }
@@ -55,7 +54,6 @@ export function levelLabel(level: MailScopeLevel): string {
   return `${l.short} · ${l.name}`;
 }
 
-/** L1 choices: own mailboxes of colleagues who share a department with `u`. */
 export function colleagueMailboxes(u: TeamMember, users: TeamMember[], addresses: MailAddress[]): MailAddress[] {
   const mine = new Set(departmentIdsOf(u));
   const mates = new Set(
@@ -64,13 +62,11 @@ export function colleagueMailboxes(u: TeamMember, users: TeamMember[], addresses
   return addresses.filter((a) => a.active && a.assignedUserId != null && mates.has(a.assignedUserId));
 }
 
-/** Their own departments' shared mailboxes: at L1 each is a tick (owner 2026-11-23), at L2 included. */
 export function ownDepartmentMailboxes(u: TeamMember, addresses: MailAddress[]): MailAddress[] {
   const mine = new Set(departmentIdsOf(u));
   return addresses.filter((a) => a.active && a.assignedUserId == null && a.departmentId != null && mine.has(a.departmentId));
 }
 
-/** A grant the person has anyway: their own mailbox. A department mailbox grant now matters (the L1 tick). */
 export function isRedundantGrant(a: MailAddress, u: TeamMember): boolean {
   return a.assignedUserId === u.id;
 }
@@ -84,7 +80,6 @@ export type AccessPlan = {
   departments: number[] | null;
 };
 
-/** What Save must send: only the differences, and an L2 tick list cleared when leaving L2. */
 export function planAccessSave(before: AccessDraft, after: AccessDraft): AccessPlan {
   const sameGroup = levelGroup(before.level) === levelGroup(after.level);
   const level = sameGroup ? null : after.level;

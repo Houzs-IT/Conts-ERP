@@ -1,20 +1,6 @@
-// ----------------------------------------------------------------------------
-// Drop / paste upload plumbing for attachment slots.
-//
-// A detail view can render several upload targets at once (e.g. the service
-// case's Photos card plus one milestone slot per stage row), so pasted files
-// must be ROUTED rather than grabbed document-wide: the zone under the
-// pointer claims the clipboard files; everywhere else the paste is left
-// alone so a caller can show a hint instead of silently dropping it in a
-// surprising category. Drag & drop is per-zone naturally.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "./utils";
 
-/** Extract pasted file blobs, synthesizing a name for nameless clipboard
- *  files (e.g. a Windows/macOS screenshot paste) so downstream extension
- *  checks work. Returns [] for text pastes. */
 export function clipboardFiles(e: ClipboardEvent): File[] {
   if (!e.clipboardData) return [];
   const files: File[] = [];
@@ -33,10 +19,6 @@ export function clipboardFiles(e: ClipboardEvent): File[] {
   return files;
 }
 
-/** Mirror of the attachment inputs' accept list (image/*, mp4/mov/webm
- *  video, PDF) — drops and pastes bypass the file picker's filter, so
- *  re-check here. Size limits stay server-enforced, exactly like picker
- *  uploads. Rejected files are reported through `toast.error`. */
 export function acceptedUploadFiles(
   files: File[],
   toast: { error: (m: string) => void },
@@ -53,15 +35,8 @@ export function acceptedUploadFiles(
   });
 }
 
-// Zones currently under the pointer. A view's fallback paste listener
-// consults this to know whether a zone is about to claim the paste —
-// listener order between parent and children isn't stable across
-// re-mounts, so a shared registry beats event ordering.
 export const hoveredUploadZones = new Set<object>();
 
-/** Wraps an upload target so files can be dropped onto it, or pasted
- *  (Ctrl+V) while the pointer hovers it. Purely additive — the wrapped
- *  file-input flow keeps working unchanged. */
 export function UploadDropZone({
   onFiles,
   disabled,
@@ -82,7 +57,6 @@ export function UploadDropZone({
   useEffect(() => {
     const id = zoneId.current;
     const onPaste = (e: ClipboardEvent) => {
-      // defaultPrevented = another zone (nested/overlap) already took it.
       if (latest.current.disabled || e.defaultPrevented) return;
       if (!hoveredUploadZones.has(id)) return;
       const files = clipboardFiles(e);
@@ -109,7 +83,6 @@ export function UploadDropZone({
         }
       }}
       onDragLeave={(e) => {
-        // Ignore leave events triggered by entering a child node.
         if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
         setDragActive(false);
       }}
@@ -131,8 +104,6 @@ export function UploadDropZone({
   );
 }
 
-/** While mounted, stop a file drop that misses an upload zone from
- *  navigating the SPA away to the dropped file. */
 export function useStrayFileDropGuard() {
   useEffect(() => {
     const block = (e: DragEvent) => {

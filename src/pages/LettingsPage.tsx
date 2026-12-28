@@ -16,9 +16,6 @@ import { useUrlState, SearchBox } from './finance/listKit';
 import { LettingModal, LETTING_STATUS, leftText, type Letting, type LettingsPayload } from './units/LettingTab';
 import { mayEditUnits } from './units/shared';
 
-/** Agent to let (staff sheet UNIT, 17 Oct 2026): every unit we are finding a long-term tenant for, on the owner's
- *  behalf. Rented ones whose agreement ends within 90 days come first, flagged, so they are let again for next year. */
-
 type Filter = 'all' | 'looking' | 'rented' | 'soon' | 'closed';
 
 export default function LettingsPage() {
@@ -39,7 +36,6 @@ export default function LettingsPage() {
   }), [rows]);
   const visible = useMemo(() => rows.filter(r => (filter === 'all' || (filter === 'soon' ? r.remind : r.status === filter))
     && (!q || [r.unitLabel, r.ownerName, r.tenantName ?? ''].some(s => s.toLowerCase().includes(q))))
-    // Until a column is sorted: due to be let again first, then looking, then the rest.
     .sort((a, b) => Number(b.remind) - Number(a.remind) || (a.remind ? (a.daysLeft ?? 0) - (b.daysLeft ?? 0) : 0) || Number(b.status === 'looking') - Number(a.status === 'looking')), [rows, filter, q]);
   const days = data?.remindDays ?? 90;
 
@@ -74,7 +70,6 @@ export default function LettingsPage() {
     <>
       <PageHeader title="Agent to let" sub={data ? `${plural(counts.all, 'unit')} we are letting for owners · ${counts.soon} ending within ${days} days` : 'Loading…'}
         primary={canEdit && data?.ready !== false ? <Button size="sm" variant="primary" icon={<Icon name="Plus" size="sm" />} onClick={() => setModal({ letting: null })}>Record a unit to let</Button> : undefined} />
-      {/* Each tile is the count and the filter (StatTile, Conts DS v2); the third spans the row on a phone. */}
       <StatRow cols={3}>
         {tiles.map((t, i) => {
           const n = data ? counts[t.key] : undefined, on = filter === t.key;

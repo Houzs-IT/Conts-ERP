@@ -1,6 +1,3 @@
-// The SKU price sheet writes ringgit with two decimals (owner 2026-09-15: every
-// amount reads the way AutoCount prints it) — never sen, never a bare "1535".
-// docs/bugs/0928-datagrid-export-wrote-money-as-rm-text-or-blank-cells-and-ha.md
 import { describe, expect, test } from 'vitest';
 import { priceSheetRinggit } from './Products';
 

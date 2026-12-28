@@ -30,27 +30,18 @@ import { fmtSen } from '../../shared/format';
 
 export const ZERO_COST_RECEIPT_ERROR = 'zero_cost_receipt';
 
-/** The fallback sentence, shown when the body cannot be parsed at all. It says
- *  only what is true without the body: which lines, and what they cost, are
- *  exactly what we then do not know. */
 export const ZERO_COST_FALLBACK_MESSAGE =
   'These lines would receive stock at zero cost, but the item has been bought at a real price before.';
 
-/** One receipt line the guard refused, as the 409 carries it. `id` is the
- *  `grn_items` row — the thing `PATCH /grns/:id/items/:itemId` addresses. */
 export type ZeroCostRefusalLine = {
   id: string | null;
   itemCode: string;
   qtyAccepted: number;
-  /** What this SKU is KNOWN to have cost before — the evidence that the zero is
-   *  a missing price rather than a free unit. Shown, never written. */
   knownUnitCostSen: number;
 };
 
 export type ZeroCostRefusal = {
-  /** The server's own sentence; null when it sent none. */
   message: string | null;
-  /** The two ways out, in the operator's vocabulary, from the server. */
   remedy: string[];
   lines: ZeroCostRefusalLine[];
 };
@@ -60,12 +51,6 @@ const num = (v: unknown): number => {
   return Number.isFinite(n) ? n : 0;
 };
 
-/**
- * Parse a raw response body into the refusal, or null when it is not one.
- *
- * Tolerates a preamble before the JSON (`text.indexOf('{')`), which is the
- * tolerance authed-fetch already had and some proxies still need.
- */
 export function parseZeroCostRefusal(raw: string | null | undefined): ZeroCostRefusal | null {
   const text = raw ?? '';
   if (!text.includes(`"${ZERO_COST_RECEIPT_ERROR}"`)) return null;
@@ -75,9 +60,6 @@ export function parseZeroCostRefusal(raw: string | null | undefined): ZeroCostRe
   } catch {
     return null;
   }
-  /* `unknown`, not a cast to an object type: JSON.parse('null') and
-     JSON.parse('7') both succeed, and a cast that promises an object would make
-     the property read below a runtime throw inside an error path. */
   if (!parsed || typeof parsed !== 'object') return null;
   const body = parsed as Record<string, unknown>;
   if (body.error !== ZERO_COST_RECEIPT_ERROR) return null;
@@ -96,8 +78,6 @@ export function parseZeroCostRefusal(raw: string | null | undefined): ZeroCostRe
   };
 }
 
-/** Recover the refusal from an error thrown by `authedFetch` (which stashes the
- *  raw body on `err.body`). Any other error — including another 409 — is null. */
 export function zeroCostRefusalFrom(err: unknown): ZeroCostRefusal | null {
   if (!err || typeof err !== 'object') return null;
   const e = err as { status?: unknown; body?: unknown };
@@ -105,10 +85,6 @@ export function zeroCostRefusalFrom(err: unknown): ZeroCostRefusal | null {
   return typeof e.body === 'string' ? parseZeroCostRefusal(e.body) : null;
 }
 
-/**
- * The operator's sentence: WHICH lines, what each item normally costs, and both
- * ways out. Moved verbatim from authed-fetch so every surface says it the same.
- */
 export function zeroCostRefusalText(refusal: ZeroCostRefusal | null): string {
   if (!refusal) return ZERO_COST_FALLBACK_MESSAGE;
   const lines = refusal.lines

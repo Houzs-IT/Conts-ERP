@@ -1,7 +1,3 @@
-// node --test src/lib/mcpShowMe.test.mjs. show_me screenshots (owner, 27 Nov 2026): freshness without running a browser
-// (every boxed label must still exist in the frontend, every picture must exist and the set stays small; if this fails
-// the UI changed: re-capture screenshots with `node scripts/capture-help-shots.mjs`), how a request picks its box,
-// and the annotated picture.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, statSync } from 'node:fs';

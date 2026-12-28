@@ -1,6 +1,3 @@
-/* chew, 7 Dec 2026: search Payment vouchers, open a voucher, press Back, and the search was gone. The search box now
-   keeps its text for the visit, like the column funnels: a remount (opening a row and coming back) finds the same search
-   and the same rows; a fresh page load opens clean; a table whose filters never persist keeps none. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DataTable, type Column } from "./DataTable";

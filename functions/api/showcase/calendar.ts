@@ -4,8 +4,6 @@ import { showcaseUnits, calendar } from '../../_lib/showcase';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** GET /api/showcase/calendar?from=YYYY-MM-DD&days=21&unitId= — the Owner Showcase calendar: stays and nightly
- *  Airbnb prices of every listed unit (timeline) or one (month view). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

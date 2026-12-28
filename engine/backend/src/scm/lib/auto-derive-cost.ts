@@ -1,27 +1,3 @@
-// ─────────────────────────────────────────────────────────────────────────
-// auto-derive-cost.ts — the recompute hook (auto-derive stage 2b).
-//
-// When a supplier's price/binding for a SKU changes, recompute that ONE SKU's
-// derived cost (whole-set max supplier, `deriveProductCostFromSuppliers`) and
-// write it onto mfg_products. This REPLACES the near-unused is_cost_anchor
-// mirror (1 SKU in production): the suppliers are the source, the product cost
-// is derived from them.
-//
-// GATED, INERT BY DEFAULT. `autoDeriveEnabled` reads an app_config flag that
-// defaults OFF (row absent = off), mirroring write-freeze. While OFF the routes
-// keep today's behaviour exactly (the old is_cost_anchor mirror); only when the
-// owner turns it ON does the recompute drive the product cost. A read failure
-// fails CLOSED (returns false) so a blip cannot silently flip the mechanism.
-//
-// PERFORMANCE. The recompute is per-SKU: one product read + one binding read
-// (indexed by idx_smb_material on (material_kind, item_code)) + one product
-// update. No catalogue scan, and it runs only on a supplier-price WRITE — the
-// read paths (Products list, Sales Report, SO form) are unchanged column reads.
-//
-// BACKEND-ONLY. Nothing here touches the frontend; the product cost column the
-// UI already reads is simply kept fresh by the backend.
-// ─────────────────────────────────────────────────────────────────────────
-
 import {
   deriveProductCostFromSuppliers,
   type DerivedProductCost,
@@ -30,11 +6,8 @@ import {
 import { readMfgProductBindings } from './supplier-bindings';
 import { todayMyt } from './my-time';
 
-/** app_config key holding the on/off switch. Row absent / any non-on value =
- *  OFF (today's behaviour). */
 export const AUTO_DERIVE_FLAG_KEY = 'scm.auto_derive_product_cost';
 
-// The SCM routes carry an untyped supabase-js client.
 type Sb = { from: (t: string) => any }; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /**
@@ -131,20 +104,14 @@ export function mergeRetailOntoDerivedSeatGrid(stored: unknown, derived: unknown
   return merged;
 }
 
-/** The I/O this recompute needs, as a seam so the orchestrator can be unit
- *  tested without a database. `makeSupabaseDerivedCostIO` is the real one. */
 export type DerivedCostIO = {
   loadProduct(companyId: number | null | undefined, code: string): Promise<{ id: string; category: string | null } | null>;
   loadBindings(companyId: number | null | undefined, code: string): Promise<SupplierBindingCost[]>;
   writeProductCost(productId: string, patch: DerivedProductCost): Promise<void>;
-  /** The latest derived-cost history row for (company, code), for dedup — so an
-   *  unchanged recompute does not append a redundant row. */
   latestCostHistory(
     companyId: number | null | undefined,
     code: string,
   ): Promise<{ base_price_sen: number | null; price1_sen: number | null; seat_height_prices: unknown } | null>;
-  /** Append a derived-cost history row effective `effectiveFrom` (YYYY-MM-DD) —
-   *  the as-of timeline the SO recompute reads (stage 3c). */
   appendCostHistory(
     companyId: number | null | undefined,
     code: string,
@@ -154,9 +121,6 @@ export type DerivedCostIO = {
   ): Promise<void>;
 };
 
-/** Does the derived patch differ from the latest history row? Compares the three
- *  cost lanes; a missing history row always counts as changed. Seat grids are
- *  compared order-independently. */
 function costHistoryChanged(
   latest: { base_price_sen: number | null; price1_sen: number | null; seat_height_prices: unknown } | null,
   patch: DerivedProductCost,
@@ -227,16 +191,12 @@ export async function recomputeDerivedProductCost(
   return { written: true, chosenSupplierId: derived.chosenSupplierId };
 }
 
-/** The real IO over a supabase-js client. */
 export function makeSupabaseDerivedCostIO(sb: Sb): DerivedCostIO {
   return {
     async loadProduct(companyId, code) {
       let q = sb.from('mfg_products').select('id, category').eq('code', code);
       if (companyId != null) q = q.eq('company_id', companyId);
       const { data, error } = await q.maybeSingle();
-      // Bind the error: a failed read must not masquerade as "product not found"
-      // (which would silently skip the recompute). Throw — the best-effort
-      // caller logs it, same as loadBindings.
       if (error) throw new Error(`product read failed for ${code}: ${error.message}`);
       return (data as { id: string; category: string | null } | null) ?? null;
     },
@@ -292,8 +252,6 @@ export function makeSupabaseDerivedCostIO(sb: Sb): DerivedCostIO {
           patch.seat_height_prices,
         );
       }
-      // Keyed by the product's own id (PK) — the loadProduct read already scoped
-      // to the active company, so the id belongs to this company.
       await sb.from('mfg_products').update(update).eq('id', productId);
     },
     async latestCostHistory(companyId, code) {
@@ -326,13 +284,6 @@ export function makeSupabaseDerivedCostIO(sb: Sb): DerivedCostIO {
   };
 }
 
-/**
- * Best-effort recompute for the ON path of a route. Assumes the caller has
- * already checked `autoDeriveEnabled`. Never throws — a recompute failure must
- * not fail the supplier-price write that triggered it (the binding is the
- * source of truth; a stale projection is repaired by the next write or the
- * backfill), exactly as the is_cost_anchor mirror it replaces was best-effort.
- */
 export async function recomputeDerivedProductCostSafe(
   sb: Sb,
   companyId: number | null | undefined,
@@ -345,14 +296,6 @@ export async function recomputeDerivedProductCostSafe(
   }
 }
 
-/**
- * Snapshot ONE supplier's price for a SKU into supplier_binding_price_history —
- * the source timeline (stage 3b-supplier: "a supplier price keeps its prior
- * value"). Deduped: appends only when the price differs from the latest row for
- * that (company, supplier, code), so a no-op re-save adds nothing. Best-effort —
- * a failure never blocks the binding write (the flat binding is the source of
- * truth); the read/write errors are bound and thrown internally, then logged.
- */
 export async function recordSupplierPriceHistorySafe(
   sb: Sb,
   args: {
@@ -387,7 +330,7 @@ export async function recordSupplierPriceHistorySafe(
       Number(prev.unit_price_sen ?? 0) === Number(args.unitPriceSen ?? 0) &&
       JSON.stringify(prev.price_matrix ?? null) === JSON.stringify(args.priceMatrix ?? null)
     ) {
-      return; // unchanged — do not pile up an identical history row
+      return;
     }
     const { error: insErr } = await sb.from('supplier_binding_price_history').insert({
       company_id: args.companyId,

@@ -1,7 +1,3 @@
-// The header of a line table (PV, AP invoice, journal): one heading row whose columns each person drags into the order
-// they like and to the width they like (chew, 25 Nov 2026: header 我要可以 drag 来安排位置，根据 user). The arrangement is
-// kept per person, on their account (lib/tableLayouts readMyLineLayout / saveMyLineLayout), so it follows them to another
-// computer. The table lays out fixed at the sum of the widths, so dragging one edge moves only that column.
 import { useCallback, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { readMyLineLayout, saveMyLineLayout } from '../../../lib/tableLayouts';
 
@@ -9,8 +5,6 @@ const MIN_W = 48;
 
 export interface LineColumn { key: string; label: ReactNode; width: number; align?: 'left' | 'right' }
 
-/** The columns in this person's order and widths, with the moves that change them. Columns added to the code later
-    join at the end; columns dropped from it are forgotten. */
 export function useLineColumns(tableKey: string, defaults: readonly LineColumn[]) {
   const byKey = useMemo(() => new Map(defaults.map((c) => [c.key, c])), [defaults]);
   const [state, setState] = useState(() => {
@@ -32,7 +26,6 @@ export function useLineColumns(tableKey: string, defaults: readonly LineColumn[]
       return { ...s, order };
     });
   }, [tableKey]);
-  /* While an edge is dragged the width changes on screen only; it is kept when the drag ends. */
   const resize = useCallback((key: string, w: number) => setState((s) => ({ ...s, widths: { ...s.widths, [key]: Math.max(MIN_W, Math.round(w)) } })), []);
   const commit = useCallback(() => setState((s) => { saveMyLineLayout(tableKey, s.order, s.widths); return s; }), [tableKey]);
   const reset = useCallback(() => {
@@ -44,8 +37,6 @@ export function useLineColumns(tableKey: string, defaults: readonly LineColumn[]
   return { cols, move, resize, commit, reset, total };
 }
 
-/** The heading row: drag a heading onto another to move it there; drag its right edge to resize; double-click an
-    edge to put every column back. `extra` is the width of the trailing actions column (no heading). */
 export function LineTableHead({ columns, thStyle, extra }: {
   columns: ReturnType<typeof useLineColumns>; thStyle: CSSProperties; extra: number;
 }) {

@@ -2,12 +2,6 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { requirePermissionOrSalesView } from "../middleware/auth";
 
-/**
- * Retained headless after the strip-to-core cutover ONLY for the Projects
- * Setup/Dismantle + Logistics crew pickers, which call GET /api/fleet/staff.
- * The rest of the Fleet module (clock, salary, inspections, lorry maintenance/
- * incidents, compliance) was deleted — do not re-add it here.
- */
 const app = new Hono<{ Bindings: Env }>();
 
 // List drivers / helpers / storekeepers for the Projects crew dropdowns.

@@ -1,21 +1,3 @@
-/* ---------------------------------------------------------------------------
- * do-header-form.ts — the Delivery Order HEADER edit, as data: what a loaded DO
- * seeds into the form, and the PATCH body the form sends.
- *
- * ONE LAYER, TWO SCREENS. Owner 2026-09-12: the phone gets FULL desktop parity
- * with the same permissions. The desktop's edit mode (DeliveryOrderNewV2
- * ?edit=<id>) and the phone's MobileDoHeaderEdit both call seedDoHeaderForm and
- * buildDoHeaderBody, and both send the result through the SAME hook,
- * useUpdateMfgDeliveryOrderHeader — so the phone cannot send a body the desktop
- * would not.
- *
- * THE LOCK. Which fields may not change once a live Sales Invoice / Delivery
- * Return exists (owner ruling 2026-09-14) is vendor/shared/do-header-lock.ts, a
- * byte-identical copy of the module the server's PATCH reads. buildDoHeaderBody
- * drops the locked keys when the DO is locked: the screens disable those
- * fields, so they cannot have changed, and re-sending a stored value in an older
- * format would only invite a false refusal.
- * ------------------------------------------------------------------------- */
 import { stripLockedDoHeaderKeys } from '../../shared/do-header-lock';
 
 export interface DoHeaderForm {
@@ -49,8 +31,6 @@ export interface DoHeaderForm {
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 const day = (v: unknown): string => str(v).slice(0, 10);
 
-/** The form a loaded DO seeds — `deliveryOrder` is GET /delivery-orders-mfg/:id's
-    `deliveryOrder`. `today` fills a DO with no date (the desktop always did). */
 export function seedDoHeaderForm(doo: Record<string, unknown>, today: string): DoHeaderForm {
   return {
     customerName: str(doo.debtor_name),
@@ -81,8 +61,6 @@ export function seedDoHeaderForm(doo: Record<string, unknown>, today: string): D
   };
 }
 
-/** The header PATCH body (and the header half of the create body). `salesStaff`
-    derives the legacy `agent` name from the picked salesperson — never typed. */
 export function buildDoHeaderBody(
   f: DoHeaderForm,
   salesStaff: ReadonlyArray<{ id: string; name: string }>,
@@ -119,7 +97,6 @@ export function buildDoHeaderBody(
   return stripLockedDoHeaderKeys(body, opts.locked);
 }
 
-/** The explanation a locked DO shows above its form. */
 export const DO_HEADER_LOCKED_NOTICE =
   'A Sales Invoice or Delivery Return already exists for this delivery order, so the customer, '
   + 'address, contact, dates and notes are locked. Driver, vehicle, expected delivery date and '

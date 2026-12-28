@@ -1,8 +1,3 @@
-/* The official receipt of a receipt raised on the Receipts page (chew, 4 Dec 2026): the customer's official receipt
-   without the address, the sales order or a Ref No. column. Pinned: OFFICIAL RECEIPT with its number and date; the
-   payer under RECEIVED FROM; paid on and the account it went into under PAYMENT DETAILS; one row per line; AMOUNT
-   RECEIVED and the words; the computer-generated note; a void receipt prints CANCELLED. */
-
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { DEFAULT_BRANDING, clearBrandingLogoCache, setBrandingCache } from '../../../lib/branding';
 import type { GeneralReceiptPdfData } from './general-receipt-pdf';

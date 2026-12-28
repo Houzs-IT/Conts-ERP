@@ -14,18 +14,11 @@ import { isStaged, stagedToast } from '../../lib/approvals';
 import { refreshNavCounts } from '../../lib/navBadges';
 import { monthLabel, rm, todayMyt } from '../../lib/format';
 
-/** "Add deduction" (PLAN-deduction-panel.md): one line of the owner workbook's misc deductions sheet typed in by hand.
- *    Additional deduction  an owner-paid cost taken off before the operator's share: POST /api/expenses, category
- *                          'other'; the receipt is optional (owner, 4 Nov 2026; src/lib/receipts.ts)
- *    Owner adjustment (O2) money off or back to the owner after the operator's share: POST /api/owners/:id/adjustments
- *  Both keep their own approval and locked-month rules; the panel shows what the server says. */
-
 export type DeductionType = 'additional' | 'o2';
 type Direction = 'charge' | 'credit';
 
 export interface DeductionPanelProps {
   month: string;
-  /** May add owner adjustments (management, finance edit). Without it only Additional deduction is offered. */
   canAddO2: boolean;
   onClose: () => void;
   onSaved: () => void;
@@ -79,7 +72,6 @@ export function DeductionPanel({ month, canAddO2, onClose, onSaved }: DeductionP
       }
       if (isStaged(res)) { toast(stagedToast(res)); void refreshNavCounts(); }
       else {
-        // Dated in a month whose deductions or O2 are locked, it goes to the next open month: the notice says where.
         const notice = (res as { notice?: string | null } | null)?.notice;
         if (notice) toast({ tone: 'info', title: `${TYPE_LABEL[type]} added.`, body: notice });
         else toast({ tone: 'success', title: `${TYPE_LABEL[type]} added.`, body: o2

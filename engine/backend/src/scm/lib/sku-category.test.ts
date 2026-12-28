@@ -1,8 +1,3 @@
-// ----------------------------------------------------------------------------
-// sku-category — the group is the SKU's, and a group that ignores the line's
-// own attributes is a contradiction worth saying out loud.
-// ----------------------------------------------------------------------------
-
 import { describe, expect, test } from 'vitest';
 import { lineItemGroup, attributesTheGroupWillIgnore, resolveItemGroups, skuUomResolver } from './sku-category';
 import { parsePgrestInList } from './pgrest-in-list';
@@ -16,7 +11,6 @@ describe('lineItemGroup — the product master wins', () => {
     expect(lineItemGroup(bySku, { itemCode: '2376-1A(LHF)', itemGroup: 'others' })).toBe('sofa');
   });
 
-  /* THE REGRESSION: the caller sent nothing at all. */
   test('the SKU fills a blank the caller left', () => {
     expect(lineItemGroup(bySku, { itemCode: '2376-1A(LHF)' })).toBe('sofa');
     expect(lineItemGroup(bySku, { itemCode: '2376-1A(LHF)', itemGroup: null })).toBe('sofa');
@@ -37,7 +31,6 @@ describe('lineItemGroup — the product master wins', () => {
 });
 
 describe('attributesTheGroupWillIgnore — the contradiction', () => {
-  /* Exactly the shape that made HC-GRN-2608-003 invisible. */
   test('a blank group on a line carrying fabric + seat is reported', () => {
     expect(attributesTheGroupWillIgnore(null, SOFA).sort())
       .toEqual(['fabricCode', 'legHeight', 'seatHeight']);
@@ -57,8 +50,6 @@ describe('attributesTheGroupWillIgnore — the contradiction', () => {
     expect(attributesTheGroupWillIgnore('accessory', {})).toEqual([]);
   });
 
-  /* Blank strings are not attributes — a line that merely HAS the keys, empty,
-     must not be reported or the signal drowns. */
   test('empty attribute values are not reported', () => {
     expect(attributesTheGroupWillIgnore(null, { fabricCode: '', seatHeight: '   ' })).toEqual([]);
   });
@@ -69,11 +60,6 @@ describe('attributesTheGroupWillIgnore — the contradiction', () => {
   });
 });
 
-/* ── resolveItemGroups — the OUTBOUND rewrite (docs/bugs/0524) ────────────────
-   The inbound helpers above hand a route a lookup it calls where it writes. A
-   delivery order reads the group in three places (stock check, commitment
-   planner, stored row) and the stored one is what the OUT movement is keyed
-   from later, so the rewrite is the guarantee that all three say one thing. */
 const fakeSb = (rows: Array<{ code: string; category: string | null }> | null) => ({
   from: () => ({
     select: () => ({
@@ -95,8 +81,6 @@ describe('resolveItemGroups — one value, before any reader', () => {
       { itemCode: 'BF-KING-01', qty: 2 },
     ], 1);
     expect(out.map((l) => l.itemGroup)).toEqual(['bedframe', 'bedframe']);
-    /* Everything else on the line rides through untouched — the routes pass
-       these same objects on to the row builder. */
     expect(out[1]!.qty).toBe(2);
   });
 
@@ -111,22 +95,12 @@ describe('resolveItemGroups — one value, before any reader', () => {
     expect(input[0]!.itemGroup).toBe('others');
   });
 
-  /* FAIL SOFT — a product read that blipped must never be the reason a delivery
-     cannot be saved. Same contract skuCategoryMap states. */
   test('a failed catalogue read leaves every line exactly as it arrived', async () => {
     const out = await resolveItemGroups(fakeSb(null), [{ itemCode: 'BF-KING-01', itemGroup: 'others' }], 1);
     expect(out[0]!.itemGroup).toBe('others');
   });
 });
 
-/* ── docs/bugs/0819 — the by-code sweep, at a representative site ─────────────
-   Model the WIRE, not a convenient stand-in. postgrest-js `.in()` quotes `[,()]`
-   but never ESCAPES, so a code carrying `"` (inch mark) closes its own quoted
-   value early and the first `)` after it closes the whole `in.(` list — the code
-   AND every code after it in the batch silently read as absent, request still
-   200. `.filter(_, 'in', pgrestInList(...))` sends the escaped payload that
-   survives. This fake reproduces both, so a revert of skuCategoryMap to
-   `.in('code', …)` fails these. */
 const wireIn = (vs: readonly unknown[]): unknown[] =>
   vs.some((v) => typeof v === 'string' && /["\\]/.test(v))
     ? parsePgrestInList(`(${[...new Set(vs)].map((s) => (typeof s === 'string' && /[,()]/.test(s) ? `"${s}"` : `${s}`)).join(',')})`)
@@ -160,7 +134,7 @@ describe('skuCategoryMap — an inch-mark code, and every code after it, still r
   const INCH = 'DUNLOPILLO GENERASI 5" MATT (SS)';
   const catalogue = [
     { code: INCH, category: 'MATTRESS', company_id: 1 },
-    { code: '9058-1NA', category: 'SOFA', company_id: 1 }, // in the same batch, AFTER the inch mark
+    { code: '9058-1NA', category: 'SOFA', company_id: 1 },
   ];
 
   test('the escaped read resolves both categories', async () => {
@@ -173,8 +147,6 @@ describe('skuCategoryMap — an inch-mark code, and every code after it, still r
   });
 
   test('proof the wire model bites — a raw .in() drops the inch mark and the code after it', () => {
-    // What the raw library emits, read back the way PostgREST parses it: one
-    // garbled value, and 9058-1NA gone entirely.
     expect(wireIn([INCH, '9058-1NA'])).toEqual(['DUNLOPILLO GENERASI 5 MATT (SS']);
   });
 });

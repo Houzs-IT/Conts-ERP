@@ -24,7 +24,7 @@
 // ----------------------------------------------------------------------------
 
 export const DEFAULT_VARIANCE_QTY_LIMIT = 5;
-export const DEFAULT_VARIANCE_VALUE_LIMIT_SEN = 50_000; // RM500
+export const DEFAULT_VARIANCE_VALUE_LIMIT_SEN = 50_000;
 
 export type VarianceThresholds = {
   qtyLimit: number;
@@ -43,7 +43,6 @@ const parseLimit = (raw: string | undefined, fallback: number): number => {
   return Math.floor(n);
 };
 
-/** Absent / unparseable / negative → the shipped default. Never throws. */
 export function parseVarianceThresholds(
   env: VarianceThresholdEnv | null | undefined,
 ): VarianceThresholds {
@@ -55,17 +54,10 @@ export function parseVarianceThresholds(
 
 export type VarianceLine = {
   itemCode: string;
-  /** SIGNED qty delta this line will post (counted − live). */
   adjustment: number;
-  /** Best-known unit cost in SEN, or null when no basis exists (value rule skipped). */
   unitCostSen: number | null;
 };
 
-/**
- * The pure fold: which product codes breach the posting threshold?
- * Returns UNIQUE codes in first-seen order — the refusal names SKUs, and one
- * SKU with two variant buckets over the line is still one conversation.
- */
 export function findVarianceBreaches(
   lines: ReadonlyArray<VarianceLine>,
   t: VarianceThresholds,
@@ -86,12 +78,6 @@ export function findVarianceBreaches(
   return out;
 }
 
-/**
- * The operator-facing refusal. Constraints inherited from the client filter
- * (humanApiError, frontend authed-fetch.ts): stay under 200 characters, no
- * braces, no bare five-digit numbers — so the value limit is stated in whole
- * RINGGIT and the SKU list is capped. Shape asserted in the route tests.
- */
 export function formatVarianceRefusal(codes: ReadonlyArray<string>, t: VarianceThresholds): string {
   const shown = codes.slice(0, 3).join(', ') + (codes.length > 3 ? ` and ${codes.length - 3} more` : '');
   const rm = Math.round(t.valueLimitSen / 100);

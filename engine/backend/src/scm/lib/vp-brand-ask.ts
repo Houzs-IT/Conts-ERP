@@ -1,14 +1,3 @@
-// ----------------------------------------------------------------------------
-// vp-brand-ask -- the reads behind "which brand is this bill for?"
-// (owner 2026-09-27). The rule is in vp-brand.ts; this file only fetches.
-//
-// Called after a save that makes a live order -- a create that is not a draft,
-// a draft confirmed -- and the answer rides back on that save's response for
-// the form to ask. It NEVER throws and never costs anybody their save: any
-// failure is "do not ask", because the question is optional and the order is
-// already committed by the time it runs.
-// ----------------------------------------------------------------------------
-
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isFeedEnabled } from './venture-portal-feed-flag';
 import { scopeToCompanyIdOrOpen } from './companyScope';
@@ -17,19 +6,14 @@ import { parseVpBrands, vpBrandAsk, vpBrandOptions, type VpBrandAsk } from './vp
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM PostgREST client is untyped throughout this tree
 type ScmClient = SupabaseClient<any, any, any>;
 
-/** The slice of c.env.DB these reads use. */
 export type VpBrandDb = {
   prepare(sql: string): {
     bind(...vals: unknown[]): { all<T>(): Promise<{ results?: T[] }> };
   };
 };
 
-/** The scm.sync_config key naming the brands the portal pays a margin ladder
- *  on -- comma-separated, beside the feed's vp.url / vp.secret / vp.since.
- *  Seeded by migration 20260927T2100; unset means nothing is asked. */
 export const VP_BRANDS_KEY = 'vp.brands';
 
-/** The brands a bill can belong to: this company's list, cut to the portal's. */
 export async function loadVpBrandOptions(deps: { sb: ScmClient; db: VpBrandDb; companySql: string }): Promise<string[]> {
   const [{ data: setting }, rows] = await Promise.all([
     deps.sb.from('sync_config').select('v').eq('k', VP_BRANDS_KEY).maybeSingle(),
@@ -44,13 +28,6 @@ export async function loadVpBrandOptions(deps: { sb: ScmClient; db: VpBrandDb; c
   );
 }
 
-/**
- * Whether the order form should ask which brand `docNo` is for, and with what
- * choices. Null -- do not ask -- for a draft (it is asked when confirmed), a
- * company whose Venture Portal feed is off (nobody downstream reads the
- * answer), a bill whose header OR any line names a brand, one already
- * answered, and on any failure.
- */
 export async function loadVpBrandAsk(deps: {
   sb: ScmClient;
   db: VpBrandDb;

@@ -1,14 +1,3 @@
-// Renovation project Timeline (owner, 15 Oct 2026) through a local engine's HTTP API: a new project starts with
-// "Project created"; the step, the hold flag, a key pass, an Onsite visit, a 3D submission and a 2D amendment request
-// each show up as a System entry, and so does moving it to Closed (Project completed); a typed note is added (Customer, Design, Supplier, Site, Sales), listed newest first
-// under its type and archived; bad input and a view-only user are refused.
-//
-// Runs against a local engine (wrangler dev in engine/backend) with its CONTS_SSO_SECRET from engine/backend/.dev.vars,
-// like renovation-project.mjs. It WRITES one project, two people and their records, named "TEST TL <run>", in whatever
-// database that local engine is pointed at (it needs migration 0118). Never point it at production. Refuses any ENGINE
-// that is not localhost.
-//
-// Run: ENGINE=http://127.0.0.1:8790 node scripts/api-checks/reno-timeline.mjs
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
@@ -48,7 +37,6 @@ async function call(method, path, payload, as = token) {
 const R = '/api/renovation';
 const timeline = async (id) => (await call('GET', `${R}/${id}/timeline`)).json;
 
-/* ---------- a new project ---------- */
 const types = await call('GET', `${R}/types`);
 const type = types.json?.data?.find((t) => t.slug === 'full_renovation');
 if (!check('the Full renovation project type exists', !!type, show(types))) stop('no project type');
@@ -59,7 +47,6 @@ let t = await timeline(id);
 check('the timeline answers, with notes switched on (migration 0118)', t?.notesReady === true, JSON.stringify(t).slice(0, 200));
 check('a new project starts with "Project created"', t.entries?.some((e) => e.title === 'Project created' && e.category === 'system'), JSON.stringify(t.entries));
 
-/* ---------- System entries from the project's own history ---------- */
 const people = [];
 for (const name of [`TEST TL Office ${run}`, `TEST TL Seng ${run}`]) {
   r = await call('POST', `${R}/people`, { name, roles: ['reno_pic'] });
@@ -87,7 +74,6 @@ const key = t.entries.find((e) => e.title?.startsWith('Key passed'));
 check('a key pass typed on another day shows its own date only', key?.dateOnly === true && key.at.startsWith('2026-10-01'), JSON.stringify(key));
 check('every System entry says who did it', t.entries.filter((e) => e.category === 'system' && e.title !== 'Project created').every((e) => e.by), JSON.stringify(t.entries.map((e) => [e.title, e.by])));
 
-/* ---------- typed notes ---------- */
 r = await call('POST', `${R}/${id}/timeline/notes`, { type: 'system', note: 'x' });
 check('a note typed System is refused (400 type_invalid)', r.status === 400 && r.json?.error === 'type_invalid', show(r));
 r = await call('POST', `${R}/${id}/timeline/notes`, { type: 'site', note: '   ' });
@@ -115,13 +101,11 @@ check('a note has no title (its text is the headline) and says who wrote it', no
 const ats = t.entries.map((e) => e.at);
 check('the whole timeline is newest first', JSON.stringify([...ats].sort().reverse()) === JSON.stringify(ats), ats.join(','));
 
-/* ---------- completed ---------- */
 r = await call('POST', `${R}/${id}/step`, { step: 'closed', reason: 'handed over and paid' });
 check('move the project to Closed', r.status === 200, show(r));
 t = await timeline(id);
 check('Closed shows "Step changed to Closed" and "Project completed"', t.entries.some((e) => e.title === 'Step changed to Closed') && t.entries.some((e) => e.title === 'Project completed'), t.entries.map((e) => e.title).join(' | '));
 
-/* ---------- archive ---------- */
 if (viewer) {
   r = await call('POST', `${R}/timeline/notes/${noteIds.site}/archive`, {}, viewer);
   check('a view-only user cannot archive a note (403)', r.status === 403, show(r));

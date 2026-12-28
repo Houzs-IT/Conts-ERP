@@ -9,18 +9,10 @@ import {
 import { PodPhotoAlbum } from "./PodPhotoAlbum";
 import { DoProofOfDeliveryCard, type DoPodFields } from "../../pages/scm-v2/DoProofOfDeliveryCard";
 
-/* The right-hand panel a single click opens on Delivery Planning, DP Orders,
-   Date / Time Arrangement and Last Mile (owner, 2026-10-08): what the job is,
-   who runs it, the On the way / Arrived / Completed timeline with who tapped,
-   every POD photo, and a way to the job's own document. The office can also
-   upload the POD for a crew that could not (complete on behalf, or add photos).
-   A double-click on the row still goes straight to the document. */
-
 export type JobPanelTarget =
   | { kind: "job"; ref: JobRef; title: string | null }
   | { kind: "so"; soDocNo: string; doId: string | null; title: string | null };
 
-/** What a board row opens: its job, or its sales order + latest DO. */
 export function panelTargetOf(o: {
   row_type?: string | null; so_doc_no: string; dp_job_type?: string | null; assr_id?: number | null;
   job_kind?: string | null; debtor_name?: string | null; delivery_orders?: Array<{ id: string }> | null;
@@ -31,7 +23,6 @@ export function panelTargetOf(o: {
   return { kind: "so", soDocNo: o.so_doc_no, doId: dos.length ? dos[dos.length - 1]!.id : null, title: o.debtor_name ?? null };
 }
 
-/** Where a board row's double-click goes: its document, or null (open the panel). */
 export function rowDocumentPath(o: Parameters<typeof panelTargetOf>[0]): string | null {
   const ref = jobRefOf(o);
   return ref ? jobDocumentPath(ref, null) : `/scm/sales-orders/${o.so_doc_no}`;
@@ -40,7 +31,6 @@ export function rowDocumentPath(o: Parameters<typeof panelTargetOf>[0]): string 
 const jobApiPath = (r: JobRef) =>
   `/delivery-jobs/${r.sourceType}/${encodeURIComponent(r.sourceId)}/${encodeURIComponent(r.leg)}`;
 
-/** The document a job belongs to, for "Open document" and the row double-click. */
 export function jobDocumentPath(r: JobRef, ctx?: Record<string, unknown> | null): string | null {
   if (r.sourceType === "project") return `/projects/${r.sourceId}`;
   if (r.sourceType === "assr") return `/assr/${r.sourceId}`;

@@ -3,8 +3,6 @@ import { requireSession } from '../../_lib/auth';
 import { maySee } from '../../_lib/access';
 import { PLACEHOLDERS, templatesReady, currentTemplate, usedKeys } from '../../_lib/agreement';
 
-/** GET /api/settings/agreement-template — the template in use, its earlier versions and the placeholders it can use.
- *  POST { title, body } — saves a new version (management only); earlier versions are kept, never changed. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

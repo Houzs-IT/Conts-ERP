@@ -3,7 +3,6 @@ import { dateShort, todayMyt } from '../../lib/format';
 import { type CalendarData, type Listing } from './model';
 import { stayStatus, UNITS, type SampleStay, type SampleCase, type ChatMessage } from './sampleOwner';
 
-/** "22/10 09:12" from a sample timestamp (docs/DATE-FORMAT.md). */
 export const at = (stamp: string) => `${dateShort(stamp.slice(0, 10))} ${stamp.slice(11, 16)}`;
 export const toListing = (u: typeof UNITS[number]): Listing => ({
   id: u.id, name: u.name, unit: u.unit, city: 'Kuala Lumpur', photoId: null, rating: u.rating, reviews: u.reviews,

@@ -27,15 +27,12 @@ const VIEWS: { key: View; label: string }[] = [{ key: 'departments', label: 'Dep
 interface DepartmentRow { id: string; name: string; side: string; headCount: number; limit: LimitedDepartment | null }
 interface PersonRow {
   id: string; fullName: string; department: string | null; position: string | null; isActive: boolean;
-  /** Their own list. Null: they follow their department. */
   limit: LimitedPerson | null;
-  /** What their department limits them to when they have no list of their own. */
   inherited: { name: string; limit: LimitedDepartment } | null;
 }
 
 const jobOf = (r: Pick<PersonRow, 'department' | 'position'>): string => [r.position, r.department].filter(Boolean).join(' · ');
 
-/** Badge and text for a limit: Limited to ..., or sees everything. */
 function LimitCell({ catalog, limit, from }: { catalog: CategoryTreeGroup[]; limit: CategoryChoice | null; from?: string }) {
   if (!limit) return <span className="text-copy text-muted-ink">Sees everything</span>;
   const text = describeLimit(catalog, limit);
@@ -62,7 +59,6 @@ export default function CategoryAccessPage() {
 
   const departmentRows = useMemo<DepartmentRow[] | null>(() => {
     if (!departments.data || !departmentAccess.data) return null;
-    // The cleaning and maintenance departments use the field app only, so there is nothing to limit for them.
     return departments.data.departments.filter(d => !isFieldKind(d.kind)).map(d => ({
       id: d.id, name: d.name, side: sideLabel(d.side), headCount: d.headCount, limit: deptLimits.get(d.id) ?? null,
     }));
@@ -72,7 +68,6 @@ export default function CategoryAccessPage() {
     if (!people.data || !personAccess.data || !departments.data) return null;
     const own = new Map(personAccess.data.limited.map(l => [l.userId, l]));
     const names = new Map(departments.data.departments.map(d => [d.id, d.name]));
-    // Owner accounts only use the owner portal, so there is nothing to limit for them.
     return people.data.data.filter(u => u.role !== 'owner').map(u => {
       const fromDept = u.departmentId ? deptLimits.get(u.departmentId) ?? null : null;
       return {

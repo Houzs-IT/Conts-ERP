@@ -1,8 +1,3 @@
-/* The Forecast P&L's rules (owner 2026-09-21). Pinned: a cell is an amount OR
-   a percent, a sales line an amount; the first bad cell is named; a percent
-   line's amount is sales × bp / 10000 and an amount line's share is
-   amount / sales; totals follow the P&L's blocks; a new month inherits the
-   percentages and not the amounts. */
 import { describe, expect, it } from 'vitest';
 import {
   FORECAST_BLOCKS, blockOfSection, forecastSalesSen, inheritMonth, monthFigures, nextMonth, sortedMonths, validateGrid,
@@ -56,11 +51,11 @@ describe('validateGrid', () => {
 
 describe('monthFigures', () => {
   const OCT = {
-    '500-0003': { amtSen: 8_000_000 }, '500-0001': { amtSen: 2_000_000 }, '520-0000': { amtSen: -50_000 },   // sales 99,500.00
-    '601-0003': { bp: 5500 }, '601-0001': { amtSen: 900_000 },                                                // 54,725.00 + 9,000.00
-    '590-0000': { bp: 100 },                                                                                  // 995.00
-    '900-S100': { bp: 1200 }, '900-T003': { amtSen: 120_000 },                                                // 11,940.00 + 1,200.00
-    '950-0000': { bp: 300 },                                                                                  // 2,985.00
+    '500-0003': { amtSen: 8_000_000 }, '500-0001': { amtSen: 2_000_000 }, '520-0000': { amtSen: -50_000 },
+    '601-0003': { bp: 5500 }, '601-0001': { amtSen: 900_000 },
+    '590-0000': { bp: 100 },
+    '900-S100': { bp: 1200 }, '900-T003': { amtSen: 120_000 },
+    '950-0000': { bp: 300 },
   };
 
   it('a percent line takes sales × bp / 10000, an amount line its share of sales; totals follow the P&L', () => {
@@ -69,8 +64,8 @@ describe('monthFigures', () => {
     expect(forecastSalesSen(OCT, ACCOUNTS)).toBe(9_950_000);
     const by = new Map(f.lines.map((l) => [l.code, l]));
     expect(by.get('601-0003')).toMatchObject({ amountSen: 5_472_500, bp: 5500, keyed: 'percent', block: 'costOfSales' });
-    expect(by.get('601-0001')).toMatchObject({ amountSen: 900_000, bp: 905, keyed: 'amount' });      // 9,000 / 99,500 = 9.05%
-    expect(by.get('900-T003')).toMatchObject({ amountSen: 120_000, bp: 121 });                         // 1.21%
+    expect(by.get('601-0001')).toMatchObject({ amountSen: 900_000, bp: 905, keyed: 'amount' });
+    expect(by.get('900-T003')).toMatchObject({ amountSen: 120_000, bp: 121 });
     expect(by.get('520-0000')).toMatchObject({ amountSen: -50_000, bp: -50, block: 'tradingIncome' });
     expect(f.totals).toEqual({
       tradingIncomeSen: 9_950_000,
@@ -82,7 +77,6 @@ describe('monthFigures', () => {
       taxationSen: 298_500,
       netProfitSen: 2_064_500,
     });
-    /* Lines come in the accounts' order; a line not keyed is not a line. */
     expect(f.lines.map((l) => l.code)).toEqual(['500-0003', '500-0001', '520-0000', '601-0003', '601-0001', '590-0000', '900-S100', '900-T003', '950-0000']);
   });
 

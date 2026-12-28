@@ -1,9 +1,3 @@
-// Conts only (not part of Houzs's code): finance keeps the sub-department list (SOP 1.1; chew 4 Nov 2026). Mounted
-// under /accounting, behind the Ledger guard.
-//   GET  /accounting/sub-departments        the list, retired ones included
-//   POST /accounting/sub-departments        { department, name, staffDepartmentId? } — needs the ledger post key
-//   PUT  /accounting/sub-departments/:id    { name?, staffDepartmentId?, active?, sort?, renoReview? } — the same key
-//   GET  /accounting/staff-departments      Property OS's staff departments a sub-department can map to
 import { hasHouzsPerm } from '../scm/lib/houzs-perms';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { isDepartment, type Department } from '../acc/rules';
@@ -92,7 +86,6 @@ export const updateSubDepartmentHandler = async (c: Ctx): Promise<Response> => {
   return c.json({ subDepartment: data });
 };
 
-/** Property OS's staff departments (public.conts_departments), for each sub-department's mapping. */
 export const listStaffDepartmentsHandler = async (c: Ctx): Promise<Response> => {
   const { data, error } = await c.get('supabase').schema('public').from('conts_departments').select('id, name');
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);

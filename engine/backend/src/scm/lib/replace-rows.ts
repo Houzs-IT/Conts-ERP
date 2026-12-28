@@ -1,8 +1,5 @@
 import { runScmPgCommand } from './pg-supabase-transaction';
 
-/** Replace a record's own rows (delete the ones matching `match`, insert `rows`) in ONE transaction: either the new
- *  rows are there or the old ones still are, never neither (review of #1768, 15 Dec 2026). Before, the delete and the
- *  insert ran on their own, and an insert that failed left the record with no lines at all. */
 export async function replaceRowsInOneTransaction(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   c: any,

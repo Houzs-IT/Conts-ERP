@@ -2,9 +2,6 @@ import { describe, expect, test, vi } from 'vitest';
 
 import { parseCsv, parseWorkbook, importErrorDetail, triggerDownload, withBom } from './fabric-csv';
 
-// Build an .xlsx workbook buffer in memory from an array-of-arrays, so the test
-// exercises the real SheetJS read path parseWorkbook uses (no committed binary
-// fixture). Mirrors dependencySecurity.test.ts's producer.
 async function xlsxBufferFromAoa(aoa: unknown[][]): Promise<ArrayBuffer> {
   const XLSX = await import('../../../lib/xlsx-runtime');
   const sheet = XLSX.utils.aoa_to_sheet(aoa);
@@ -16,10 +13,9 @@ async function xlsxBufferFromAoa(aoa: unknown[][]): Promise<ArrayBuffer> {
 describe('parseWorkbook — Excel imports the same shape as CSV', () => {
   test('an .xlsx buffer parses to the expected rows', async () => {
     const buf = await xlsxBufferFromAoa([
-      // header row uses spaces + mixed case — must map like the snake_case export
       ['Fabric Code', 'Fabric Description', 'Sofa Price Tier', 'price_sen', 'lead_time_days'],
       ['AVANI 09', 'IVORY', 'PRICE_1', 1500, 30],
-      ['BF-01', '', 'PRICE_2', '', ''],  // blank cells -> null
+      ['BF-01', '', 'PRICE_2', '', ''],
     ]);
 
     const { rows, errors } = await parseWorkbook(buf);
@@ -118,7 +114,6 @@ describe('triggerDownload — CSV files Excel reads in Chinese', () => {
       URL.revokeObjectURL = saved.revoke;
     }
     expect(blobs).toHaveLength(2);
-    // jsdom's Blob has no arrayBuffer(); FileReader gives the raw bytes.
     const read = (b: Blob) => new Promise<number[]>((resolve) => {
       const r = new FileReader();
       r.onload = () => resolve([...new Uint8Array(r.result as ArrayBuffer)]);

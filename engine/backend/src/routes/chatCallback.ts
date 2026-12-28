@@ -1,51 +1,3 @@
-// ---------------------------------------------------------------------------
-// chatCallback.ts — Houzs Chat (Connect) → ERP delivery callback.
-//
-// Nico 2026-09-02, while moving the delivery-notification pipeline off
-// Seampify onto chat.houzscentury.com.
-//
-// THE OUTBOUND HALF ALREADY EXISTS. The Delivery Planning board's "Send
-// Message" (scm/routes/delivery-messages.ts) posts one WhatsApp per customer
-// phone and logs one row per doc into scm.wa_message_log (mig 0185). What the
-// customer TAPS BACK, however, has never reached the ERP: the Seampify flow's
-// `Call REST API` steps point at two Google Apps Script deployments, the answer
-// lands in a spreadsheet, and staff work off the sheet. This route is the
-// missing return leg — chat's `Call REST API` step posts the customer's answer
-// here and it lands in the SAME table the board already reads, tagged
-// source='chat-callback'.
-//
-// WHAT IT DELIBERATELY DOES NOT DO ─────────────────────────────────────────
-// It does not write the customer's chosen date onto the Sales Order. A date a
-// customer tapped is a REQUEST, not a schedule: the board owns delivery dates,
-// MRP pools off them, and a silent write here would let a customer move a date
-// a trip has already been planned around. The callback RECORDS; a human (or a
-// later, explicit approve step) decides. That is also exactly what the flow
-// promises the customer in its own words — "our team will review and plan
-// according to our current delivery schedule."
-//
-// AUTH. Shared secret in the X-Chat-Key header against the CHAT_CALLBACK_KEY
-// worker secret. No session: chat's servers call this. It is therefore mounted
-// PRE-AUTH, ABOVE app.use("/api/*", auth) — mounting it below the gate would
-// 401 every call before the route's own key check ever ran, which is the
-// mistake /api/assr-form-intake documents having made.
-//
-// COMPANY. By the 2026-08-18 rule a shared secret speaks for exactly ONE
-// company and opens nothing else. CHAT_CALLBACK_KEY is a Houzs Century
-// artifact — the WhatsApp number it calls back about is Houzs's — so it
-// resolves HOUZS and REFUSES any doc_no that is not Houzs's. A future 2990
-// chat number gets its own key and its own row in the table below; it must
-// never be handed this one.
-//
-// PAYLOAD (chat's `Call REST API` body):
-//   { callback_id?: string,          // idempotency; chat's own step id
-//     event: "confirm" | "amend",
-//     ref: string,                   // the SO doc_no the message was about
-//     phone?: string,
-//     delivery_date?: string,        // amend only — what the customer asked for
-//     reason?: string,               // amend only — Renovation Delay / Date Unavailable
-//     note?: string }                // free text, optional
-// ---------------------------------------------------------------------------
-
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { timingSafeEqualStr } from "../services/auth";
@@ -54,7 +6,6 @@ import { getSupabaseService, isSupabaseConfigured } from "../db/supabase";
 
 const app = new Hono<{ Bindings: Env }>();
 
-/** The one company CHAT_CALLBACK_KEY speaks for. See the COMPANY note above. */
 const CHAT_KEY_COMPANY = "HOUZS";
 
 /** Shared-secret guard. Constant-time compare (the key should be 48 random
@@ -97,8 +48,6 @@ async function chatCompany(
   }
 }
 
-/** Digits-only then '+'-prefixed, matching delivery-messages.normalizePhone so
- *  a callback's phone is comparable to the one the send logged. */
 function normalizePhone(raw: unknown): string | null {
   const digits = String(raw ?? "").replace(/\D/g, "");
   return digits.length >= 8 ? `+${digits}` : null;
@@ -132,11 +81,6 @@ app.post("/", async (c) => {
     return c.json({ error: "not_configured", reason: "Supabase is not configured" }, 503);
   }
 
-  // try/catch rather than `.catch(() => null)`: the same house pattern
-  // scm/routes/delivery-messages.ts uses, and the one check-swallowed-reads
-  // wants — a discarded rejection cannot tell a malformed body from a body
-  // that never arrived. Here both answers really are 400, but the shape has to
-  // be the one that CAN tell, or the next reader copies the one that cannot.
   let body: {
     callback_id?: string;
     event?: string;
@@ -164,10 +108,6 @@ app.post("/", async (c) => {
 
   const callbackId = safeId(body.callback_id);
   const phone = normalizePhone(body.phone);
-  // Dates ride through as the customer's REQUEST, never as a schedule. Kept as
-  // the raw string the flow sent: this row is evidence of what was asked for,
-  // and reformatting it here would quietly lose "2026-09-30" vs "2026/09/30"
-  // information that helps when a mismatch is being chased.
   const requestedDate = String(body.delivery_date ?? "").trim().slice(0, 32) || null;
   const reason = String(body.reason ?? "").trim().slice(0, 200) || null;
   const note = String(body.note ?? "").trim().slice(0, 500) || null;
@@ -187,11 +127,6 @@ app.post("/", async (c) => {
     );
   }
 
-  // ── Idempotency ─────────────────────────────────────────────────────────
-  // A webhook can fire twice for one tap. The id is matched against the exact
-  // JSON fragment it was written as, scoped to this company, and only among
-  // this route's own rows — so neither another tenant's row nor a
-  // delivery-planning send can be mistaken for a duplicate callback.
   if (callbackId) {
     let dupeQuery = sb
       .from("wa_message_log")
@@ -226,13 +161,6 @@ app.post("/", async (c) => {
     return c.json({ error: "unknown_ref", reason: `no ${CHAT_KEY_COMPANY} order ${docNo}` }, 404);
   }
 
-  // ── Record ──────────────────────────────────────────────────────────────
-  // Reuses scm.wa_message_log rather than a new table: the board already reads
-  // it per doc, and one timeline of "what we sent / what they answered" beats
-  // two. `success` is TRUE here in the sense the row means — the callback was
-  // received and understood; `http_code` stays null because nothing was sent.
-  // delivery-messages./statuses filters to source='delivery-planning' so these
-  // rows cannot displace the board's send-status column.
   const payload = JSON.stringify({
     callback_id: callbackId,
     event,
@@ -261,11 +189,6 @@ app.post("/", async (c) => {
     .limit(1);
 
   if (insErr) {
-    // NOT best-effort, unlike the send path's log. There the WhatsApp had
-    // already left and a log failure must not report a delivered message as an
-    // error; here the row IS the delivery. Swallowing it would answer 200 to
-    // chat, which would then never retry, and the customer's answer would be
-    // gone for good.
     return c.json({ error: "log_failed", reason: insErr.message }, 500);
   }
 

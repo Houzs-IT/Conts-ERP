@@ -6,8 +6,6 @@ import {
 } from '../../_lib/holidays';
 import { requeueForHolidays } from '../../_lib/holidayQueue';
 
-/** GET /api/holidays[?year=YYYY] — the company's public holiday list (Pricing > Public holidays, HR > Workers > Leave),
- *  with the states a holiday can belong to, how many units each state has, and whether the caller may change it. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -20,7 +18,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     all<{ state: string | null; units: number }>(env, `SELECT p.state, count(u.id)::int AS units FROM properties p JOIN units u ON u.property_id = p.id GROUP BY p.state`),
     all<{ y: string }>(env, `SELECT DISTINCT substr(holiday_date, 1, 4) AS y FROM public_holidays ORDER BY 1`),
   ]);
-  // Units per state as the list matches them; a building whose state is not recognised follows only all-state holidays.
   const unitsByState: Record<string, number> = {};
   let unmatched = 0;
   for (const b of buildings) { const st = normalizeState(b.state); if (st) unitsByState[st] = (unitsByState[st] ?? 0) + b.units; else unmatched += b.units; }
@@ -31,8 +28,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   });
 };
 
-/** POST /api/holidays { date, name, state (null: all states), staffDayOff? } — adds one holiday. The prices of that
- *  night go to Channex again for every unit it applies to. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

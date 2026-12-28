@@ -1,17 +1,3 @@
-// ----------------------------------------------------------------------------
-// bank-statement-open — how much of each bank statement is still OPEN, for the
-// statements list (GET /accounting/bank/statements).
-//
-// This used to be one unpaged PostgREST read of every statement line the
-// company holds, tallied here. PostgREST answers at most `db-max-rows` (1,000,
-// lib/paginate-all.ts) per response with no error, so past 1,000 lines the
-// "still to decide" count and amount came out too low, silently.
-//
-// Now: one grouped SQL statement (company-scoped, OPEN only) over Hyperdrive;
-// when SQL is unavailable, the same rows read through PostgREST in full pages.
-// A read that fails, or stops before the end, is an error — never a 0.
-// ----------------------------------------------------------------------------
-
 import { paginateAll, type PageResult } from '../scm/lib/paginate-all';
 import { trySql } from '../scm/lib/list-sql';
 
@@ -20,7 +6,6 @@ export type OpenTallyRead =
   | { ok: true; byStatement: Map<number, OpenTally> }
   | { ok: false; error: { message: string; code?: string } };
 
-/** One statement's OPEN lines, grouped. `sen` arrives as text (a bigint sum). */
 export type OpenTallyRow = { statement_id: number | string; count: number | string; sen: number | string | null; payouts: number | string };
 
 type OpenLine = { statement_id: number | string; kind: string | null; amount_sen: number | string | null };
@@ -28,9 +13,6 @@ type OpenLine = { statement_id: number | string; kind: string | null; amount_sen
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a supabase client or the test fake; the read is built here
 type Sb = { from: (table: string) => any };
 
-/** The grouped read, through the repo's SQL door. Null = take the paged fallback.
- *  `env` is undefined when a route runs without Worker bindings (the route
- *  tests' `app.request`), which means the same as no database URL. */
 export function openTallySql(
   env: { HYPERDRIVE?: { connectionString: string }; DATABASE_URL?: string } | undefined,
   companyId: number,
@@ -70,11 +52,6 @@ function fromLines(lines: readonly OpenLine[]): Map<number, OpenTally> {
   return out;
 }
 
-/**
- * Every statement's OPEN tally for one company. `readSql` is the grouped
- * statement (`() => openTallySql(c.env, companyId)` in the route); null from it
- * means SQL is unavailable and the lines are read through PostgREST in full.
- */
 export async function loadOpenTallies(
   sb: Sb,
   companyId: number,
@@ -83,7 +60,6 @@ export async function loadOpenTallies(
   const grouped = await readSql();
   if (grouped) return { ok: true, byStatement: fromGrouped(grouped) };
 
-  /* Ordered by id: unordered `.range()` pages can repeat and skip rows. */
   const paged = await paginateAll<OpenLine>((lo, hi) => sb.from('acc_bank_statement_lines')
     .select('statement_id, kind, amount_sen')
     .eq('company_id', companyId)
@@ -91,7 +67,6 @@ export async function loadOpenTallies(
     .order('id', { ascending: true })
     .range(lo, hi) as PromiseLike<PageResult<OpenLine>>);
   if (paged.error || !paged.data) return { ok: false, error: paged.error ?? { message: 'no rows and no error' } };
-  /* The Conts' paginateAll stops quietly at 50 pages of 1,000; a read that full may have stopped early. */
   if (paged.data.length >= 50_000) return { ok: false, error: { message: 'open statement lines: the paged read stopped before the end' } };
   return { ok: true, byStatement: fromLines(paged.data) };
 }

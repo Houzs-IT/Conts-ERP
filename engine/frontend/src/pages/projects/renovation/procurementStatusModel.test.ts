@@ -21,18 +21,12 @@ describe("procurement details: ordered -> received -> delivered", () => {
 
   test("Ready only when every line is delivered, stock lines included, and every PO line is received (owner, 15 Oct)", () => {
     const done = line({ orderedQty: 1, receivedQty: 1, deliveredQty: 1 });
-    // The Electrical case: one PO line in and delivered, two stock lines not yet delivered -> not Ready.
     expect(stageOf([done, line({}), line({})]).ready).toBe(false);
-    // The stock lines delivered by their DO -> Ready.
     expect(stageOf([done, line({ deliveredQty: 1 }), line({ deliveredQty: 1 })]).ready).toBe(true);
-    // Stock-only rows: Ready once delivered, with nothing to receive.
     const stock = stageOf([line({ deliveredQty: 1 })]);
     expect([stock.toReceive, stock.ready]).toEqual([0, true]);
-    // A PO line delivered but its goods receipt not in yet -> not Ready.
     expect(stageOf([line({ orderedQty: 1, deliveredQty: 1 })]).ready).toBe(false);
-    // Received but not delivered -> not Ready.
     expect(stageOf([line({ orderedQty: 1, receivedQty: 1 })]).ready).toBe(false);
-    // Partly ordered, partly from stock: waits only for the ordered quantity to be received.
     expect(stageOf([line({ qty: 3, orderedQty: 1, receivedQty: 1, deliveredQty: 3 })]).ready).toBe(true);
     expect(stageOf([]).ready).toBe(false);
   });

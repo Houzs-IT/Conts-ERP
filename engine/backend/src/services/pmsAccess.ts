@@ -22,14 +22,10 @@ import type { PositionPolicyRow } from "./positionPolicyRows";
  * the name lists and regexes only for a Title with no row. The row is what
  * Roles & Permissions › Titles edits; the names stay as the transition rule. */
 
-/** The Title's row, when the caller carries one. Tolerant of the partial user
- *  shapes the SCM bridge and the capability adapter build. */
 function policyOf(user: { position_policy?: PositionPolicyRow | null } | null | undefined): PositionPolicyRow | null {
   return user?.position_policy ?? null;
 }
 
-/** Director tier by ROW: owner tier, a management / finance duty, or the Sales
- *  Director profile. Mirrors DIRECTOR_POSITION_NAMES by intent. */
 function rowIsDirector(row: PositionPolicyRow): boolean {
   if (row.cohort === "god") return true;
   if (row.duty === "management" || row.duty === "finance") return true;
@@ -37,29 +33,29 @@ function rowIsDirector(row: PositionPolicyRow): boolean {
 }
 
 export type PmsRole =
-  | "DIRECTOR" // owner/IT (*), Super Admin, Sales Director, Finance — full incl. financials
-  | "PIC" // sales person who is this project's PIC — most of it, no financials
-  | "SALES" // sales person who can see it but isn't the PIC
+  | "DIRECTOR"
+  | "PIC"
+  | "SALES"
   | "PURCHASING"
   | "LOGISTIC"
-  | "DRIVER" // Driver / Helper — use the driver portal, not this page
-  | "OTHER" // Ops / HQ non-admin — view-only, no financials
+  | "DRIVER"
+  | "OTHER"
   | "NONE";
 
 export type PmsSection =
   | "EDIT"
-  | "FINANCIAL" // sales / cost / profit snapshot
-  | "RENTAL" // rental amount
-  | "PAYMENT" // payment status / proof
+  | "FINANCIAL"
+  | "RENTAL"
+  | "PAYMENT"
   | "PROJECT_STAGE"
   | "PM_WORKFLOW"
-  | "WF_SENSITIVE" // agreement/quotation + security deposit
+  | "WF_SENSITIVE"
   | "BOOTH_LAYOUT"
   | "SETUP_DISMANTLE"
   | "EXPO_MAP"
   | "EVENT_CHAT"
   | "INTEGRATIONS"
-  | "ACTIONS"; // delete project
+  | "ACTIONS";
 
 const SECTIONS_BY_ROLE: Record<PmsRole, PmsSection[]> = {
   DIRECTOR: [
@@ -84,7 +80,7 @@ const SECTIONS_BY_ROLE: Record<PmsRole, PmsSection[]> = {
     "EDIT", "PROJECT_STAGE", "PM_WORKFLOW",
     "BOOTH_LAYOUT", "SETUP_DISMANTLE", "EXPO_MAP", "INTEGRATIONS",
   ],
-  SALES: ["SETUP_DISMANTLE", "EXPO_MAP", "EVENT_CHAT"], // view-only S&D restored (owner 2026-07-17)
+  SALES: ["SETUP_DISMANTLE", "EXPO_MAP", "EVENT_CHAT"],
   PURCHASING: ["BOOTH_LAYOUT", "SETUP_DISMANTLE"],
   DRIVER: ["BOOTH_LAYOUT", "SETUP_DISMANTLE", "PM_WORKFLOW"],
   OTHER: [
@@ -94,9 +90,6 @@ const SECTIONS_BY_ROLE: Record<PmsRole, PmsSection[]> = {
   NONE: [],
 };
 
-// Lower-case + collapse internal whitespace + trim. Tolerant to casing/spacing
-// drift ONLY — never to substring matching. Mirrors positionPolicy.normalisePosition
-// and the FE salesAccess mirror so all three classify a name identically.
 function normalisePosition(name: string | null | undefined): string {
   return (name ?? "").toLowerCase().replace(/\s+/g, " ").trim();
 }
@@ -149,13 +142,6 @@ export function isSalesDirectorUser(user: AuthUser | null | undefined): boolean 
   return SALES_DIRECTOR_POSITION_NAMES.has(normalisePosition(user.position_name));
 }
 
-// Sales staff — a position whose title starts with "sales" (Sales Executive,
-// Sales Coordinator, Salesperson, Sales-Executive, …) OR membership of the Sales
-// department. Prod names the department "Sales Department" while the seed is
-// "Sales", so match any dept name containing "sales" (same rule
-// salesTeam.syncSalesRepFromUser uses). Aligned with the FE salesAccess.ts
-// (/^sales/i) — the old /^Sales /i required a trailing space and so missed
-// "Salesperson" / "Sales-Executive", disagreeing with the frontend.
 const SALES_POSITION = /^sales/i;
 
 /**
@@ -260,20 +246,17 @@ export function getPmsRole(user: AuthUser | null | undefined, project: ProjectLi
   }
   const pos = (user.position_name ?? "").trim();
 
-  // A director/finance position (no row — name rule) → full.
   if (isDirectorPositionName(pos)) return "DIRECTOR";
 
   if (/^(Driver|Helper)$/i.test(pos)) return "DRIVER";
   if (/^Purchasing$/i.test(pos)) return "PURCHASING";
   if (/^Logistics?$/i.test(pos)) return "LOGISTIC";
 
-  // Sales staff are assignment-gated: PIC of this project vs merely able to see it.
   if (/^Sales /i.test(pos)) {
     if (project.pic_id != null && project.pic_id === user.id) return "PIC";
     return "SALES";
   }
 
-  // Ops / HQ non-admin who can open the project → view-only, no financials.
   return "OTHER";
 }
 
@@ -283,14 +266,8 @@ export interface PmsAccess {
   canEdit: boolean;
   canFinancial: boolean;
   canRental: boolean;
-  /** Payment status / proof (mig 090 rental-payment pill). */
   canPayment: boolean;
-  /** Agreement / quotation / security deposit (WF_SENSITIVE). */
   canSensitive: boolean;
-  /** Setup & Dismantle (logistics crew-per-lorry editor + the "SETUP &
-   *  DISMANTLE DOCUMENTS" checklist rows). Owner 2026-07-15: hidden from
-   *  every non-director Sales user, even the project's own PIC. Directors /
-   *  Logistics / Drivers / Purchasing keep it. */
   canSetupDismantle: boolean;
   sections: PmsSection[];
 }
@@ -357,7 +334,6 @@ export const SENSITIVE_CHECKLIST_TITLES: ReadonlySet<string> = new Set([
   "Agreement / Quotation",
 ]);
 
-/** True when a checklist row is one of the WF_SENSITIVE (quotation/agreement) items. */
 export function isSensitiveChecklistItem(
   item: { title?: string | null } | null | undefined,
 ): boolean {
@@ -379,7 +355,6 @@ export const SETUP_DISMANTLE_SECTION_NAMES: ReadonlySet<string> = new Set([
   "setup & dismantle documents",
 ]);
 
-/** True when a checklist SECTION is the SETUP_DISMANTLE (documents) section. */
 export function isSetupDismantleSection(
   section: { name?: string | null } | null | undefined,
 ): boolean {

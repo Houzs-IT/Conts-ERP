@@ -1,8 +1,3 @@
-// Conts only (Dream Crafter AI Connector writes): quick-action tools for the things staff do most in the engine, each a
-// thin call into propose_change with a friendly schema (../write/tools.ts wrapperArgs). Their catalog entries take
-// ONLY the keys below (strict): the generator reads WRAPPER_BODIES, so a quick action can never carry another field.
-// Body keys are the ones each route's own handler reads (routes/assr.ts, routes/renovation*.ts, scm/lib/document-hold.ts,
-// scm/routes/delivery-orders-mfg.ts).
 import type { WrapperSpec } from "../write/types";
 
 const id = (d: string) => ({ type: "string" as const, description: d, required: true });
@@ -27,7 +22,6 @@ export const CONTS_WRAPPERS: readonly WrapperSpec[] = [
     params: {
       case_id: { ...id("The service case id"), pathParam: "id" },
       note: { type: "string", description: "The note", required: true, bodyKey: "note" },
-      // No "customer": a customer note shows on the customer's tracking page (re-review of c86e7181).
       category: { type: "string", description: "Who the note is for (internal: service, supplier or sales)", enum: ["service", "supplier", "sales"], bodyKey: "category" },
     },
   },
@@ -131,7 +125,6 @@ export const CONTS_WRAPPERS: readonly WrapperSpec[] = [
   },
 ];
 
-/** The keys each quick action's catalog entry takes (strict), from the specs above plus their fixed values. */
 export const WRAPPER_BODIES: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
   CONTS_WRAPPERS.map((w) => [
     w.actionId,

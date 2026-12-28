@@ -1,8 +1,3 @@
-// Unit tests for soConvertedPoNumbers — the SO doc_no → system PO numbers
-// resolver behind the Sales Orders list "PO No." column. Route-level coverage
-// isn't possible in this harness (scm rides Supabase Postgres, the harness
-// rebuilds only the D1 side), so these pin the pure resolution rules through a
-// minimal fake PostgREST client (same shape as dropship-batch.test.ts).
 import { describe, expect, test } from 'vitest';
 import { soConvertedPoNumbers, soConvertedPos, soLineBoundPoNumbers } from './so-converted-po';
 
@@ -39,7 +34,6 @@ function fakeSb(tables: Record<string, Row[]>, { failEmbeddedRead = false } = {}
     window: [number, number] | null = null;
     range(from: number, to: number) { this.window = [from, to]; return this; }
     then<T>(onFulfilled: (v: { data: Row[] | null; error: { message: string } | null }) => T, onRejected?: (e: unknown) => T) {
-      /* Like PostgREST: one response carries at most 1,000 rows, ranged or not. */
       if (failEmbeddedRead && this.selected.includes('so_line')) {
         return Promise.resolve({ data: null, error: { message: 'relationship not found' } }).then(onFulfilled, onRejected);
       }
@@ -104,9 +98,9 @@ describe('soConvertedPoNumbers', () => {
     const sb = fakeSb({
       mfg_sales_order_items: [soItem('si-1', 'SO-1'), soItem('si-2', 'SO-1'), soItem('si-3', 'SO-1')],
       purchase_order_items: [
-        poItem('si-1', 'po-2'),   // PO-2607-014
-        poItem('si-2', 'po-1'),   // PO-2607-013
-        poItem('si-3', 'po-1'),   // same PO again — must de-dupe
+        poItem('si-1', 'po-2'),
+        poItem('si-2', 'po-1'),
+        poItem('si-3', 'po-1'),
       ],
       purchase_orders: [
         po('po-1', 'PO-2607-013', 'SUBMITTED'),
@@ -114,7 +108,6 @@ describe('soConvertedPoNumbers', () => {
       ],
     });
     const out = await soConvertedPoNumbers(sb, ['SO-1'], null);
-    // numeric-aware sort keeps 013 before 014, and the duplicate collapses.
     expect(out.get('SO-1')).toEqual(['PO-2607-013', 'PO-2607-014']);
   });
 
@@ -128,7 +121,6 @@ describe('soConvertedPoNumbers', () => {
       ],
     });
     const out = await soConvertedPoNumbers(sb, ['SO-1'], null);
-    // CANCELLED is misleading (no live conversion); DRAFT is a real raised PO.
     expect(out.get('SO-1')).toEqual(['PO-2607-002']);
   });
 
@@ -183,8 +175,8 @@ describe('soConvertedPoNumbers', () => {
     const sb = fakeSb({
       purchase_order_items: [
         poItem('si-1', 'po-2'),
-        poItem('si-1', 'po-1'),    // same line, a second PO
-        poItem('si-1', 'po-dead'), // cancelled -> dropped
+        poItem('si-1', 'po-1'),
+        poItem('si-1', 'po-dead'),
         poItem('si-2', 'po-1'),
       ],
       purchase_orders: [
@@ -199,8 +191,6 @@ describe('soConvertedPoNumbers', () => {
   });
 
   test("the owner's case: a line resolves to its OWN PO, never another line's PO", async () => {
-    // 010095 is raised against ANOTHER SO's line; it must not appear on this one,
-    // even though the goods physically shipped from its batch (that lives on the DO).
     const sb = fakeSb({
       purchase_order_items: [
         poItem('hilton-013160', 'po-own'),
@@ -225,9 +215,6 @@ describe('soConvertedPoNumbers', () => {
   });
 
   test('a company id puts company_id = <id> on the three reads', async () => {
-    // Both companies carry an "SO-1" whose line raised a PO. With company 2
-    // named, only company 2's line, PO line and PO may answer — a row of
-    // company 1 leaking through any ONE of the three reads adds a PO-1-*.
     const sb = fakeSb({
       mfg_sales_order_items: [
         { id: 'si-a', doc_no: 'SO-1', company_id: 1 },
@@ -253,7 +240,6 @@ describe('soConvertedPoNumbers', () => {
 
 describe('soConvertedPos past the 1,000-row response cap', () => {
   test('an order whose lines sort after the 1,000th line still gets its PO', async () => {
-    /* 150 orders x 10 lines = 1,500 lines in ONE batch of doc numbers: an unpaged read returned only the first 1,000. */
     const lines: Row[] = [];
     for (let d = 0; d < 150; d++) for (let l = 0; l < 10; l++) lines.push(soItem(`si-${String(d).padStart(3, '0')}-${l}`, `SO-${d}`));
     const sb = fakeSb({

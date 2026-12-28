@@ -1,23 +1,9 @@
-/* How a LINE column looks on a grid that shows one row per DOCUMENT (owner
- * 2026-09-15). Every list that adopts DataTable `exportLines` renders its line
- * columns through here, so they read the same everywhere:
- *
- *   one distinct value      -> the value
- *   several distinct values -> the first value, then "+N" (N more), every value
- *                              in the cell's tooltip
- *   no value                -> "—"
- *
- * `lineTextColumn` builds the whole column (compact cell, the funnel over every
- * line's value, the per-line export cell); `lineSumColumn` shows a quantity or an
- * amount as the SUM over the document's lines. */
-
 import type { ReactNode } from "react";
 import type { Column } from "./DataTable";
 import type { ExportCell, ExportFormat } from "./dataTableLineExport";
 
 export type LineCellValue = string | number | null | undefined;
 
-/** Distinct, non-blank values in line order. */
 export function distinctLineValues(values: readonly LineCellValue[]): string[] {
   const out: string[] = [];
   for (const v of values) {
@@ -40,7 +26,6 @@ export function LineValuesCell({
   mono,
 }: {
   values: readonly LineCellValue[];
-  /** Display form of one value (a date shown dd/mm/yyyy, money with RM). */
   format?: (v: string) => ReactNode;
   mono?: boolean;
 }) {
@@ -60,7 +45,6 @@ export function LineValuesCell({
 
 type LineColumnBase = { key: string; label: string; width?: string; defaultHidden?: boolean; group?: string };
 
-/** A text / date / code line column: compact on screen, one cell per line in the file. */
 export function lineTextColumn<T, L>(
   spec: LineColumnBase & {
     linesOf: (row: T) => readonly L[];
@@ -86,8 +70,6 @@ export function lineTextColumn<T, L>(
   };
 }
 
-/** A quantity or amount line column: the row shows the SUM over its lines; the
- *  file carries each line's own value (`toExport` converts, e.g. sen to ringgit). */
 export function lineSumColumn<T, L>(
   spec: LineColumnBase & {
     linesOf: (row: T) => readonly L[];

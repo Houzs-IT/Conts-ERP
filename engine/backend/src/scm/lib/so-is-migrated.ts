@@ -63,42 +63,11 @@
    --------------------------------------------------------------------------- */
 
 export type SoNumberShape =
-  /** No AutoCount number at all — the ERP made it and nothing has pushed it. */
   | 'no-book-number'
-  /** `doc_no` IS the book number: the book took OUR number, so we made it. */
   | 'equal'
-  /** `doc_no` is a prefix + the book number: the cutover import built it. */
   | 'prefixed'
-  /** Fits neither. Cannot come from the import; see `soIsMigratedShape`. */
   | 'neither';
 
-/**
- * WHICH of the four shapes this pair of numbers has — the whole rule, pure, so
- * the tests can pin it without a database.
- *
- * `acDocNo` is `scm.mfg_sales_orders.linked_ac_docno`; `docNo` is the ERP
- * document number on the same row.
- *
- * Exported alongside the boolean because the read-only census
- * (`backend/scripts/check-so-migrated-shape.mjs`) reports the DISTRIBUTION and
- * must not carry its own copy of the rule — one home is the whole point of this
- * module, and the census is where a second copy would be hardest to notice.
- *
- * Trimmed and case-folded, matching `frontend/src/lib/autocountRegister.ts`,
- * which computes the same test for the AutoCount register's column: a document
- * number travels as text through two systems and a difference of case or a
- * trailing space is not a different document.
- *
- * THE PREFIX MUST END AT A SEPARATOR. That is the trap the register's comment
- * records and it is why this is not `endsWith` alone: `SO-013361` ends with
- * `13361`, and treating a bare suffix as "the same document without its prefix"
- * would quietly excuse a book number that really is a different, shorter
- * document. A real prefix ends in `-`.
- *
- * DERIVED FROM THE PAIR, never from a hard-coded list of prefixes. `HC-` is the
- * only one in use today (measured: 2,882 of 2,882) and the next company is a
- * migration away; a rule that named it would be wrong the day one is added.
- */
 export function soNumberShape(
   docNo: string | null | undefined,
   acDocNo: string | null | undefined,
@@ -115,42 +84,21 @@ export function soNumberShape(
   return 'neither';
 }
 
-/** Did this sales order come FROM AutoCount? The answer every caller wants. */
 export function soIsMigratedShape(
   docNo: string | null | undefined,
   acDocNo: string | null | undefined,
 ): boolean {
-  /* `neither` LOCKS, with `prefixed`. See the header: it cannot be produced by
-     the cutover import, but `renumber-sales-orders.mjs` can give a migrated
-     order a new doc_no, and reading that as "the ERP made this" would open a
-     document the owner ruled shut. */
   const shape = soNumberShape(docNo, acDocNo);
   return shape === 'prefixed' || shape === 'neither';
 }
 
-/* The reader, not the client. Typing the supabase client structurally here made
-   the compiler unroll its generics at the line-PATCH call site (TS2589,
-   "excessively deep"); the header PATCH's identical shape compiles, so the
-   difference is the surrounding inference and not this file. Taking a FUNCTION
-   sidesteps it and is the better boundary anyway — this module needs one answer,
-   not a database client. */
 export type MigratedReader = (docNo: string) => PromiseLike<{ data: unknown; error: unknown }>;
 
-/**
- * Ask the database. The reader must select BOTH `doc_no` and `linked_ac_docno`:
- * the rule is about the two numbers together, and a select that forgot one
- * would answer from half the fact.
- *
- * Both spellings of the column are accepted for the reason `amendmentSoDocNo`
- * gives one door along: this repo has been caught by a PostgREST read coming
- * back camelCase where the code expected snake_case, and here that mistake
- * would read as "no book number" — open, not shut.
- */
 export async function soIsMigrated(read: MigratedReader, docNo: string): Promise<boolean> {
   const { data, error } = await read(docNo);
   if (error) throw new Error(`soIsMigrated: ${(error as { message?: string }).message ?? 'read failed'}`);
   const row = data as { doc_no?: unknown; docNo?: unknown; linked_ac_docno?: unknown; linkedAcDocno?: unknown } | null;
-  if (row == null) return false; // no such order — the handler will 404
+  if (row == null) return false;
   const rowDocNo = row.doc_no ?? row.docNo;
   const link = row.linked_ac_docno ?? row.linkedAcDocno;
   return soIsMigratedShape(

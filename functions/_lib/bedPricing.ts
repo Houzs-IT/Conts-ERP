@@ -1,11 +1,6 @@
 export const NO_BEDS = 'no_beds';
 export const bedKey = (size: string): string => `bed:${size}`;
 
-/** How a clean priced by beds reads a unit's beds (settings 'cleaning.bedPricing', servicePrices.bedPricingMode):
- *  - 'size': each bed size has a price, times its quantity, added up (owner, 6 Nov 2026). Rows 'bed:<size>'.
- *  - 'count': one price per NUMBER of beds (chew, 10 Nov 2026: YJ's pay "根据床来算"). Rows 'beds:1' to 'beds:6', the
- *    last for six or more.
- *  Either way a unit with no beds takes the 'no_beds' row. */
 export type BedPricing = 'size' | 'count';
 export const BED_COUNT_ROWS = 6;
 export const bedCountKey = (n: number): string => `beds:${Math.min(Math.max(1, Math.floor(n)), BED_COUNT_ROWS)}`;
@@ -18,12 +13,10 @@ export const isBedGridKey = (key: string, mode: BedPricing = 'size'): boolean =>
 export const NOT_COUNTED: ReadonlySet<string> = new Set(['single_floor_mattress', 'sofa_bed']);
 
 export interface BedCount { size: string; quantity: number }
-/** A price row: what the owner is charged, the cleaner's pay, and (migration 0257) what a guest is charged. */
 export interface DatedFigures { owner_price: number | null; internal_cost: number | null; guest_price?: number | null; effective_from: string }
 
 export const countedBeds = (beds: readonly BedCount[]): number => beds.reduce((n, bed) => n + (NOT_COUNTED.has(bed.size) ? 0 : bed.quantity), 0);
 
-/** The price grid's rows when priced by number of beds: '1 bed' to '6 or more beds', then 'No beds recorded'. */
 export function bedCountRows(): { keys: string[]; labels: Record<string, string> } {
   const keys = Array.from({ length: BED_COUNT_ROWS }, (_, n) => bedCountKey(n + 1));
   const label = (n: number) => (n === 1 ? '1 bed' : n === BED_COUNT_ROWS ? `${n} or more beds` : `${n} beds`);
@@ -63,7 +56,6 @@ export function priceFromBeds(beds: readonly BedCount[], priceOf: (size: string)
   };
 }
 
-/** A unit's price from the bed grid. `priceOf` answers a grid row ('bed:queen', 'beds:2', 'no_beds') on the job's day. */
 export function priceByBeds(mode: BedPricing, beds: readonly BedCount[], priceOf: (key: string) => DatedFigures | null): DatedFigures | null {
   if (mode === 'count') {
     const n = countedBeds(beds);

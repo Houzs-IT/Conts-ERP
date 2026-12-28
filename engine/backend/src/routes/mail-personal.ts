@@ -1,11 +1,3 @@
-// Mail Center personal mail (DEV-03 / PRD T-011 P3). Mounted at
-// /api/mail-center next to the main router.
-//   GET  /visibility              what the caller may read and send from (R12)
-//   GET  /mail-host/pending       personal addresses not yet added at the mail host (R2; Conts: Cloudflare Email Routing)
-//   POST /mail-host/:id/confirm   an admin marks one as added
-//   GET  /directory               the org-chart recipient picker (P4, A5)
-//   GET  /recipients/history      addresses the caller's mailboxes used (HC-0247)
-//   Claiming an address lives in mail-claim.ts.
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { activeCompanyId, activeCompanySql, requireActiveCompanyId } from "../scm/lib/companyScope";
@@ -28,8 +20,6 @@ type DirectoryEntry = {
   department: string;
 };
 
-// Same roster and reporting line as the org chart and announcements, so the
-// picker never disagrees with them about who reports to whom.
 app.get("/directory", async (c) => {
   const user = c.get("user");
   if (!hasPermission(user.permissions_set, "mail_center.read")) {
@@ -110,7 +100,6 @@ app.get("/directory", async (c) => {
         });
       }
     }
-    // My team: everyone under me, plus the people who share my manager.
     const teamIds = new Set(await subtreeUserIds(c.env, me));
     if (self.managerId != null) {
       for (const u of roster) if (u.managerId === self.managerId) teamIds.add(u.id);
@@ -205,8 +194,6 @@ app.get("/mail-host/pending", async (c) => {
       name: r.assigned_user_name ?? r.label ?? "",
       createdAt: r.created_at,
       userId: r.assigned_user_id,
-      // Only while the person still has no department: once someone sets one,
-      // the request is moot.
       requestedDepartment:
         r.requested_department_id != null && r.user_department_id == null
           ? { id: Number(r.requested_department_id), name: r.requested_department_name ?? "" }

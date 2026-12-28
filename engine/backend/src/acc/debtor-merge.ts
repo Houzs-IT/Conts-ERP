@@ -1,9 +1,3 @@
-// Conts only (not part of Houzs's code): one customer filed under two codes, merged into one (chew, 17 Nov 2026:
-// MR WAYNE as 301-M144 in AutoCount and 301-M299 opened with his order). What the old code has on the ledger moves to
-// the kept one in a single journal (source DMERGE, dated the day asked), each control by its own net, so every control
-// stays as it was and only the party on it changes; manual journals may not touch a control, which is why this is its
-// own door. Then the old code's orders, invoices and credits are pointed at the kept one and the old code is switched
-// off. A dry run says what would move and changes nothing.
 import { postJournal } from './engine';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { countsInTheBooks, type PairFlags } from './reversal-pairs';
@@ -14,8 +8,6 @@ type Db = any;
 
 export const MERGE_SOURCE = 'DMERGE';
 
-/** Which code each merged customer goes by now: the old code → the code kept. `merges` are the journals' document numbers
-    ("old>kept") in the order they were made: a customer merged twice goes by the last code kept, one merged back by its own. */
 export function keptCodes(merges: ReadonlyArray<string | null>): Map<string, string> {
   const into = new Map<string, string>();
   for (const doc of merges) {
@@ -28,8 +20,6 @@ export function keptCodes(merges: ReadonlyArray<string | null>): Map<string, str
   return into;
 }
 
-/** The company's merged customers, for a report that names one by its paper: old code → code kept. A reversed merge is none.
-    There is no date to cut it to: a merge points the old code's orders, invoices and credits at the kept one for good. */
 export async function loadKeptCodes(sb: Db, companyId: number): Promise<{ ok: true; into: Map<string, string> } | { ok: false; reason: string }> {
   const { data, error } = await paginateAll((f, t) => sb.from('journal_entries')
     .select('id, source_doc_no, posted, reversed, reversed_by_je, created_at')
@@ -41,7 +31,6 @@ export async function loadKeptCodes(sb: Db, companyId: number): Promise<{ ok: tr
 
 export type DebtorMerge = {
   from: string; to: string; date: string;
-  /** Each account the old code has a balance on, Dr positive: it moves to the kept code. */
   moves: { accountCode: string; balanceSen: number }[];
   orders: string[]; invoices: string[]; credits: number;
   done: boolean; jeNo?: string | null;

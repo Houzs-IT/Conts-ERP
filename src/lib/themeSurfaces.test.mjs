@@ -1,4 +1,3 @@
-// node --test src/lib/themeSurfaces.test.mjs. Token pairs in src/styles/tokens.css and theme-dark.css that must stay apart.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';

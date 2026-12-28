@@ -1,9 +1,3 @@
-/* The report sheet — a Finance report as the screen shows it, the one shape
-   Excel and PDF draw (owner 2026-09-19: 我这页显示什么就要 export 什么). Pinned:
-   a statement's lines as rows of amount and %; the Cash Flow with the ticked
-   columns, folded to the level, a zero in an account column a dash; the
-   Performance P&L's two tables and notes; the monthly grid in amounts mode
-   (a % beside each amount) and in % mode; a cell's text. */
 import { describe, expect, it } from 'vitest';
 import type { LaidNode } from './report-layout';
 import type { FlatLine, MonthColumn, MonthlyLine } from './report-monthly';
@@ -90,7 +84,6 @@ describe('the Cash Flow as a table', () => {
     expect(t.rows.map((r) => r.label)).toEqual(['CASH IN', 'Sales & trade receipts', 'Total Cash In', 'OPERATIONS OUTFLOWS', '900-S100 · SALARIES', 'Total operations outflows', 'Net operation surplus / (deficit)', 'Cash Surplus / (Deficit)', 'Balance b/f', 'Balance c/f']);
     expect(t.rows[1]!.cells).toEqual([50000, null, 50000, 100]);
     expect(t.rows[8]!.cells).toEqual([-10000, null, -10000, null]);
-    /* A hand-opened category shows its rows past the level, as on the screen. */
     expect(cashFlowTable(rp, { level: 1, open: { 'cf:in:sales': true } }).rows.map((r) => r.label)).toContain('300-0000 · AR');
   });
 });

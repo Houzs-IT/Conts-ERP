@@ -1,29 +1,3 @@
-/* The Merchant charges report (owner 2026-09-12: 我需要知道 merchant charge 多少
-   %，就是 charge / received amount，每个月的然后每个 merchant … 每个不同 merchant
-   都要能看到，我指的是 gross … 每个月全部 merchant 加起来的%). Per month, per
-   acquirer: the gross the merchant reports carry, the fee they took, the net,
-   the fee as a % of gross; the bank's own charge on a payout day (docs/bugs/0787)
-   beside it, and the two together as a % of gross; a total line per month
-   across acquirers, and a grand total. Each month-and-acquirer opens to the
-   reports (files) behind it. GET /accounting/reports/merchant-charges; see
-   accounting.md (docs/bugs/0826).
-
-   CASH AND ONLINE ARE ROWS TOO (owner 2026-09-14, docs/bugs/0900: 这个 merchant
-   charge 其实会包括 cash online，只是 % 是 0 percent). The question the report
-   answers is "of the money received, what did each channel cost" — and cash
-   at the counter and online transfers are channels that cost nothing. No
-   merchant carries them, so they are read where they live: the payments keyed
-   on sales orders (`mfg_sales_order_payments`, method cash / transfer), by the
-   day the payment was made, a cancelled order's money left out. They stand
-   under each month as CASH and ONLINE, at 0.0%, opening to the payments
-   themselves rather than to report files, and they count in the month's line
-   and the grand total — so Charge % reads against everything received. The
-   confirmed-only tick does not reach them: a keyed payment has nothing to
-   confirm. Two sources, two calendars: a merchant row is dated by the
-   report's trading day, a keyed payment by its own date, so a month's card
-   figure and the ledger's card total can differ by a report that straddles
-   the month end. */
-
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { hasHouzsPerm } from '../lib/houzs-perms';
@@ -35,14 +9,9 @@ const requirePerm = (c: Ctx): boolean => hasHouzsPerm(c, 'scm.payment_voucher.po
 const NO_PERM = { error: "You don't have permission to read the financial statements." };
 const MONTH = /^\d{4}-\d{2}$/;
 
-/** The two channels no merchant carries, as the rows name them. */
 export const CASH_CHANNEL = 'CASH';
 export const ONLINE_CHANNEL = 'ONLINE';
-/** Payment methods behind each channel — `transfer` is every online kind
-    (DuitNow, TNG, bank transfer …); `merchant` and `installment` ride the
-    acquirers' reports and are never counted here. */
 const CHANNEL_METHODS: Record<string, string> = { cash: CASH_CHANNEL, transfer: ONLINE_CHANNEL };
-/** Acquirers first, alphabetically; then cash, then online. */
 const channelRank = (acquirer: string): number => (acquirer === CASH_CHANNEL ? 1 : acquirer === ONLINE_CHANNEL ? 2 : 0);
 
 type LineRow = { batch_id: number | null; acquirer_code: string | null; txn_date: string; gross_sen: number | null; fee_sen: number | null; net_sen: number | null; confirmed_at: string | null };
@@ -55,8 +24,6 @@ export type ChargeFigures = {
   bankChargeSen: number; chargeSen: number; chargePct: number;
 };
 export type ChargeReport = ChargeFigures & { batchId: number; fileName: string | null; periodFrom: string | null; periodTo: string | null };
-/** A payment keyed on a sales order that no merchant carried — listed under
-    the CASH / ONLINE rows in place of report files. */
 export type ChargePayment = { id: string; docNo: string; paidOn: string; amountSen: number; subType: string | null };
 export type ChargeAcquirer = ChargeFigures & { month: string; acquirer: string; reports: ChargeReport[]; payments?: ChargePayment[] };
 export type ChargeMonth = ChargeFigures & { month: string; acquirers: ChargeAcquirer[] };
@@ -76,7 +43,6 @@ const finish = <T extends ChargeFigures>(f: T): T => {
 const addLine = (f: ChargeFigures, l: LineRow) => {
   f.lines += 1; f.grossSen += Number(l.gross_sen ?? 0); f.feeSen += Number(l.fee_sen ?? 0); f.netSen += Number(l.net_sen ?? 0);
 };
-/** A keyed payment costs nothing: gross and net are the amount, no fee. */
 const addPayment = (f: ChargeFigures, p: ChargePayment) => {
   f.lines += 1; f.grossSen += p.amountSen; f.netSen += p.amountSen;
 };
@@ -109,7 +75,6 @@ export const merchantChargesReport = async (c: Ctx): Promise<Response> => {
     .filter((l) => !confirmedOnly || l.confirmed_at != null)
     .filter((l) => onlyAcquirer == null || String(l.acquirer_code ?? '').toUpperCase() === onlyAcquirer);
 
-  /* The bank's own charge on a payout day, by the day the payout landed. */
   const payouts = await paginateAll<PayoutRow>((f, t) =>
     sb.from('acc_settlement_payout_batches')
       .select('batch_id, settled_on, charge_sen')
@@ -128,10 +93,6 @@ export const merchantChargesReport = async (c: Ctx): Promise<Response> => {
     for (const b of (Array.isArray(data) ? data : []) as BatchRow[]) batches.set(Number(b.id), b);
   }
 
-  /* The channels no merchant carries: the payments keyed on sales orders, by
-     the day they were paid. Read only when the caller wants them — a merchant
-     filter names one acquirer, and cash is not it. A cancelled order's money
-     is not a collection (docs/bugs/0837) and is left out. */
   const wantedChannels = new Set(
     Object.values(CHANNEL_METHODS).filter((ch) => onlyAcquirer == null || onlyAcquirer === ch),
   );
@@ -159,7 +120,6 @@ export const merchantChargesReport = async (c: Ctx): Promise<Response> => {
     keyed = keyed.filter((p) => !cancelled.has(p.so_doc_no));
   }
 
-  /* month → acquirer → report. */
   const months = new Map<string, Map<string, Map<number, ChargeReport>>>();
   const at = (month: string, acquirer: string, batchId: number): ChargeReport => {
     const byAcq = months.get(month) ?? new Map<string, Map<number, ChargeReport>>();
@@ -183,7 +143,6 @@ export const merchantChargesReport = async (c: Ctx): Promise<Response> => {
     at(String(p.settled_on).slice(0, 7), acquirer, Number(p.batch_id)).bankChargeSen += Number(p.charge_sen ?? 0);
   }
 
-  /* month → channel → the payments. */
   const channels = new Map<string, Map<string, ChargePayment[]>>();
   for (const p of keyed) {
     const channel = CHANNEL_METHODS[String(p.method)];

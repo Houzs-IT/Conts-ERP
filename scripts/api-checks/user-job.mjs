@@ -1,7 +1,3 @@
-// Department and position on user accounts (migration 0113): invite with them, edit them, clear them, read them back
-// in the list, and the limits. Only management may change them; operations managers read them.
-//   node scripts/api-checks/user-job.mjs                 migration 0113 applied
-//   EXPECT_NO_JOB=1 node scripts/api-checks/user-job.mjs  0113 not applied: the list says so and a save ignores them
 import { call, check, done } from './harness.mjs';
 
 const noJob = !!process.env.EXPECT_NO_JOB;
@@ -40,6 +36,5 @@ check('operations manager cannot change it', r.status === 403, r.text);
 r = await call('GET', '/api/users', undefined, 'operations_manager');
 check('operations manager reads it', r.status === 200 && (noJob || r.json?.data?.find(x => x.id === id)?.position === 'Project PIC'), r.text.slice(0, 200));
 
-// Switch the test account off so it does not linger as an active account.
 await call('PATCH', `/api/users/${id}`, { isActive: false });
 done();

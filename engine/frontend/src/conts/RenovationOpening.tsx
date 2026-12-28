@@ -21,7 +21,6 @@ const cell: React.CSSProperties = { padding: "4px 8px" };
 const rm = (sen: number): string => (sen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
 
-/** The rows of an Apply refused with 409 (the server checked again and found problems), from the error's body. */
 function refusedRows(e: unknown): RenoOpeningPreviewRow[] | null {
   const body = (e as { body?: unknown } | null)?.body;
   if (typeof body !== "string") return null;
@@ -33,7 +32,6 @@ function refusedRows(e: unknown): RenoOpeningPreviewRow[] | null {
   }
 }
 
-/** What a row changes, against what the contract holds now. */
 const changed = (now: string | null | undefined, next: string): string => (now && now !== next ? ` (was ${now})` : "");
 
 export function RenovationOpening({ canSave, ledgerStartDate }: { canSave: boolean; ledgerStartDate: string | null }) {
@@ -86,7 +84,6 @@ export function RenovationOpening({ canSave, ledgerStartDate }: { canSave: boole
       setNote({ ok: true, text: `${r.applied} contract${r.applied === 1 ? "" : "s"} seeded.` });
       reset();
     } catch (e) {
-      /* A 409 carries every row with what is wrong with it now (a posting since the preview): show them. */
       const refused = refusedRows(e);
       if (refused) setChecked(refused);
       setNote({ ok: false, text: errText(e, "Nothing was applied.") });

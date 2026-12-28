@@ -1,6 +1,3 @@
-/* The knock-off table's ticks (CreditNoteKnockOff.tsx, ported from Houzs): what
-   the server's table already holds becomes the ticks, an untick (0) drops out of
-   what is sent, and the sum is what the note gives away. */
 import { describe, expect, test } from 'vitest';
 import { pickFromRows, pickSen, pickTargets } from './CreditNoteKnockOff';
 import type { KnockOffRow } from '../../vendor/scm/lib/credit-note-queries';

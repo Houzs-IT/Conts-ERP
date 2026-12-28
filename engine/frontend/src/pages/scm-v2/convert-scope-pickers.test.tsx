@@ -1,14 +1,3 @@
-/* The "Transfer to X" buttons that navigated and scoped nothing (2026-08-16).
- *
- * These are not "does the page call useSearchParams" assertions — each test
- * MOUNTS the real picker under a real router at the real URL its real caller
- * builds (via convertToLink, the same function the button uses), with only the
- * data hook faked, and asserts what the operator SEES: the document they came
- * from, and not the other one that was sitting next to it in the global list.
- *
- * Revert any one of the three source fixes and the matching test fails on the
- * stranger's row still being on screen.
- */
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -21,7 +10,6 @@ const { invoiceableDoLines, deliverableSoLines, outstandingGrnItems, returnableD
   returnableDoLines: vi.fn(),
 }));
 
-// The Stock & orders column reads its own query; these tests are about which lines a picker offers.
 vi.mock("./SoLineStatus", () => ({ useSoLineStatus: () => ({}), SoLineStatusCell: () => null, soLineStatusText: () => "" }));
 vi.mock("../../vendor/scm/lib/sales-invoice-queries", () => ({
   useInvoiceableDoLines: invoiceableDoLines,
@@ -29,8 +17,6 @@ vi.mock("../../vendor/scm/lib/sales-invoice-queries", () => ({
 vi.mock("../../vendor/scm/lib/delivery-return-queries", () => ({
   useReturnableDoLines: returnableDoLines,
 }));
-/* The picker reads one order through ?docNos= when scoped, and pages otherwise (audit 20 Nov 2026); both mocks serve
-   the lines `deliverableSoLines` returns, the scoped one keeping only the asked orders as the server does. */
 const pagedCalls: Array<{ q: string; enabled: boolean | undefined }> = [];
 const forDocsCalls: string[][] = [];
 vi.mock("../../vendor/scm/lib/delivery-order-queries", () => ({
@@ -49,8 +35,6 @@ vi.mock("../../vendor/scm/lib/delivery-order-queries", () => ({
     };
   },
 }));
-/* The scoped read and the paged read both stand in for the server: the scoped one answers only the notes it was asked
-   for (?grnIds=), the paged one every note. */
 vi.mock("../../vendor/scm/lib/suppliers-queries", () => ({
   useOutstandingGrnItems: (opts: { grnIds?: string[]; enabled?: boolean } = {}) => {
     const r = outstandingGrnItems() as { data: { items: Array<{ grnId: string }>; truncated: boolean } };
@@ -81,8 +65,6 @@ const at = (url: string, node: React.ReactNode) =>
 
 const loaded = <T,>(data: T) => ({ data, isLoading: false, isError: false });
 
-/* ── DO → SI ─────────────────────────────────────────────────────────────── */
-
 const doLine = (over: Record<string, unknown>) => ({
   doItemId: "x", deliveryOrderId: "do-1", doNumber: "HC-DO-0001",
   debtorCode: "C1", debtorName: "Ada", itemCode: "MAT-1", itemGroup: "mattress",
@@ -92,9 +74,6 @@ const doLine = (over: Record<string, unknown>) => ({
   ...over,
 });
 
-/* Both notes belong to the SAME customer on purpose: the customer lock would
-   otherwise do the narrowing for us and the assertions could not tell a scoped
-   picker from an unscoped one. */
 const TWO_DOS = [
   doLine({ doItemId: "i-1", deliveryOrderId: "do-1", doNumber: "HC-DO-0001" }),
   doLine({ doItemId: "i-2", deliveryOrderId: "do-2", doNumber: "HC-DO-0002" }),
@@ -126,17 +105,9 @@ describe('DO → SI: "Transfer to Sales Invoice" lands on the note you came from
     invoiceableDoLines.mockReturnValue(loaded(TWO_DOS));
     at("/scm/sales-invoices/from-do?do=do-1", <SalesInvoiceFromDo />);
     expect(screen.getByRole("alert").textContent).toContain('"do"');
-    // and it did NOT quietly scope on the unrecognised name
     expect(screen.getAllByText("HC-DO-0002").length).toBeGreaterThan(0);
   });
 });
-
-/* ── DO → DR ─────────────────────────────────────────────────────────────────
-   Added 2026-08-22 with the Delivery Order row menu's "Transfer to Delivery
-   Return" entry (owner: 「我的 DO 也应该有右键 Transfer to Delivery Return，对
-   吧？」). The picker existed and read NO parameter, so the new menu entry would
-   have opened every returnable delivery in the company — the exact defect the
-   suite above was written for, one document later. */
 
 describe('DO → DR: "Transfer to Delivery Return" lands on the note you came from', () => {
   it("shows only the scoped Delivery Order, not the whole company's", () => {
@@ -168,8 +139,6 @@ describe('DO → DR: "Transfer to Delivery Return" lands on the note you came fr
   });
 });
 
-/* ── SO → DO ─────────────────────────────────────────────────────────────── */
-
 const soLine = (over: Record<string, unknown>) => ({
   soItemId: "x", docNo: "HC-SO-0001", debtorCode: "C1", debtorName: "Ada",
   itemCode: "MAT-1", itemGroup: "mattress", description: "Mattress", description2: null,
@@ -178,7 +147,6 @@ const soLine = (over: Record<string, unknown>) => ({
   ...over,
 });
 
-// Same customer on both orders — see the note on TWO_DOS.
 const TWO_SOS = [
   soLine({ soItemId: "s-1", docNo: "HC-SO-0001" }),
   soLine({ soItemId: "s-2", docNo: "HC-SO-0002" }),
@@ -198,7 +166,6 @@ describe('SO → DO: "Deliver" lands on the order you came from', () => {
     expect(screen.getByText(/Continue with 1 line/)).toBeTruthy();
   });
 
-  /* Conts shows stock in its own "Stock & orders" column; the reason is said by the warning on Create. */
   it("leaves a line that is not READY unticked (BUG-59)", () => {
     deliverableSoLines.mockReturnValue(loaded([
       soLine({ soItemId: "s-1", notReady: null }),
@@ -237,8 +204,6 @@ describe('SO → DO: "Deliver" lands on the order you came from', () => {
   });
 });
 
-/* ── GRN → PI ────────────────────────────────────────────────────────────── */
-
 const grnLine = (over: Record<string, unknown>) => ({
   grnItemId: "x", grnId: "grn-1", grnDocNo: "HC-GR-0001",
   supplierId: "sup-1", supplierName: "Acme", supplierCode: "ACME", poDocNo: null,
@@ -248,8 +213,6 @@ const grnLine = (over: Record<string, unknown>) => ({
   ...over,
 });
 
-// Same supplier + currency on both notes — see the note on TWO_DOS. The
-// supplier lock must not be what narrows the screen.
 const TWO_GRNS = [
   grnLine({ grnItemId: "g-1", grnId: "grn-1", grnDocNo: "HC-GR-0001" }),
   grnLine({ grnItemId: "g-2", grnId: "grn-2", grnDocNo: "HC-GR-0002" }),

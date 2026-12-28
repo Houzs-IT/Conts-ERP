@@ -1,5 +1,3 @@
-// npm run check: every standards check in one go (docs/UI-STANDARDS.md). Exits 1 if any fails.
-// CHECK_QUIET=1 prints only the per-check totals.
 import { runCheck } from './_lib.mjs';
 import { def as formatting } from './formatting.mjs';
 import { def as colours } from './colours.mjs';

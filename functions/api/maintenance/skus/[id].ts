@@ -5,10 +5,8 @@ import { hasServicePrices, setPriceToday } from '../../../_lib/servicePrices';
 
 const CATEGORIES = ['plumbing', 'electrical', 'aircon', 'furniture', 'appliance', 'cleaning', 'general', 'other'];
 const UNIT_LABELS = ['job', 'unit', 'hour'];
-const WRITE_ROLES = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
+const WRITE_ROLES = ['management'];
 
-/** PATCH /api/maintenance/skus/:id { name?, category?, unitLabel?, defaultPrice?, active?, notes? }
- *  Edit a catalog item or retire it (active:false). Retiring keeps the history on past jobs. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

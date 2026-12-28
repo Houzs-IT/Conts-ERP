@@ -8,25 +8,15 @@ import { maintenanceMoney, cleaningMoney } from './jobProfit';
 import { MYT_DATE } from './ops';
 import { rowCosts, byDepartment, type CostPerson, type HoursRow, type DepartmentCost } from './laborCostCalc';
 
-/**
- * Labour cost against what the jobs were charged (HR > Employees > Labor Cost, Department Labor), as Hookka's Labor
- * Cost tab: hours per person, day and department from the Working Hours grid (the punch where nothing is saved, as
- * payroll reads them), costed by laborCostCalc.ts; revenue is what the cleaning and repair jobs finished in the range
- * were billed (jobProfit.ts, as Profit by job); for one finished month, the payroll reconciliation against the payslips.
- */
-
 export interface RevenueRow { date: string; kind: 'cleaning' | 'repair'; ref: string; billedSen: number }
 export interface DepartmentLine extends DepartmentCost {
-  /** Billed for the department's jobs: cleaning jobs to Cleaning, repairs to Maintenance. Null for those not shown money. */
   revenueSen: number | null;
-  /** For one finished month with payslips: payroll paid beyond the logged hours (leave, absences paid, statutory, allowances). */
   underRecordedSen: number | null;
 }
 export interface Reconciliation { loggedSen: number; underRecordedSen: number; payrollSen: number; payslips: number }
 export interface Docked { name: string; hours: number; sen: number }
 export interface LaborCostPayload {
   from: string; to: string; today: string;
-  /** The month when the range is exactly one calendar month that has ended: the reconciliation needs one. */
   closedMonth: string | null;
   showRevenue: boolean;
   departments: DepartmentLine[];
@@ -35,8 +25,6 @@ export interface LaborCostPayload {
   revenue: RevenueRow[] | null;
 }
 
-/** Hours per person, day and department: saved grid rows, and the punch (on their home department) for the days
- *  nobody saved. */
 async function hoursRows(env: Env, people: Employee[], from: string, to: string): Promise<HoursRow[]> {
   const today = mytToday();
   const [entries, punches, rules] = await Promise.all([
@@ -53,7 +41,6 @@ async function hoursRows(env: Env, people: Employee[], from: string, to: string)
   return rows;
 }
 
-/** The basic in force each month, from salary history (the record's own salary before any history). */
 async function salaries(env: Env, people: Employee[], to: string, payroll: boolean): Promise<(employeeId: string, month: string) => number> {
   const ids = people.map(p => p.id).filter((x): x is string => !!x);
   const rows = ids.length && payroll ? await all<{ employee_id: string; basic_salary_sen: number; effective_from: string }>(env, `
@@ -67,7 +54,6 @@ async function salaries(env: Env, people: Employee[], to: string, payroll: boole
   };
 }
 
-/** Cleaning and repair jobs finished in the range, with what each was billed. */
 async function revenueRows(env: Env, from: string, to: string): Promise<RevenueRow[]> {
   const [cleans, repairs] = await Promise.all([
     all<{ id: string; day: string; ref: string }>(env, `
@@ -87,7 +73,6 @@ async function revenueRows(env: Env, from: string, to: string): Promise<RevenueR
   ].sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/** One calendar month that has ended, when the range is exactly that. */
 export function closedMonth(from: string, to: string, today: string): string | null {
   if (from.slice(0, 7) !== to.slice(0, 7) || !from.endsWith('-01')) return null;
   const last = `${to.slice(0, 7)}-${String(new Date(Date.UTC(Number(to.slice(0, 4)), Number(to.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0')}`;
@@ -104,7 +89,6 @@ export async function laborCost(env: Env, from: string, to: string, showRevenue:
     id: p.id, payBasis: p.payBasis, dailyRateSen: p.dailyRateSen, workingHoursPerDay: p.workingHoursPerDay, workingDaysPerMonth: p.workingDaysPerMonth,
     otMultiplier: p.otMultiplier, resignedAt: p.status === 'resigned' ? p.resignedAt : null,
   }]));
-  // Costs are worked out on every row of the day (a split day shares its overtime), then filtered.
   const allCosts = rowCosts(allRows, costPeople, salaryOn, new Set(holidays.map(h => h.date)), rules);
   const costs = department ? allCosts.filter((_, i) => allRows[i].department === department) : allCosts;
   const departments = byDepartment(rows, costs);
@@ -126,7 +110,6 @@ export async function laborCost(env: Env, from: string, to: string, showRevenue:
         const paid = Number(s.gross_sen) + Number(s.epf_employer_sen) + Number(s.socso_employer_sen) + Number(s.eis_employer_sen);
         const mine = loggedBy.get(s.employee_id) ?? 0;
         payroll += paid; logged += mine;
-        // The part of their pay no logged hour accounts for goes to their home department (Hookka's under-recorded gap).
         const person = people.find(p => p.id === s.employee_id);
         const home = person ? homeDepartment(person) : 'cleaning';
         under.set(home, (under.get(home) ?? 0) + (paid - mine));

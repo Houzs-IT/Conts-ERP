@@ -7,7 +7,6 @@ import { isUnitBoundCategory, loadUnitBoundCodes, NO_UNIT_BOUND_CODES } from './
 const works = { item_group: 'works', item_code: 'RN-HACKING' };
 const bound = new Set(['RN-HACKING']);
 
-/* Answers each table once; every chained call returns the same object. */
 function fakeSb(tables: Record<string, unknown[]>, failing?: string) {
   const reads: string[] = [];
   return {

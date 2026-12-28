@@ -1,5 +1,3 @@
-/* The renovation units as saved under SKU Master > Units (migration 0118).
-   A hidden unit is offered only to the SKU that already has it (`keep`). */
 import { useRenovationCatalog } from '../../../vendor/scm/lib/renovation-catalog-queries';
 import styles from '../Products.module.css';
 

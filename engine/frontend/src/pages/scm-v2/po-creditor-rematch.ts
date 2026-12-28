@@ -29,7 +29,6 @@ export function rematchLinesToCreditor<L extends RematchableLine>(
     const code = line.itemCode.trim();
     if (!code) { kept.push(line); continue; }
     const followsOther = Boolean(line.mainSupplierCode) && line.mainSupplierCode !== nextSupplierCode;
-    // Same rule as the picker: a binding on an active SKU wins over one on a retired SKU (HC-0153).
     const binding = followsOther ? undefined
       : pickable.find((b) => b.item_code === code) ?? nextBindings.find((b) => b.item_code === code);
     if (!binding) { removed.push(line); continue; }

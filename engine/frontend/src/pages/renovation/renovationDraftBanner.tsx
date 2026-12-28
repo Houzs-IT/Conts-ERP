@@ -4,7 +4,6 @@ const when = (ts: number) => new Date(ts).toLocaleString('en-MY', {
   timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
 });
 
-/** "Restore your draft?" for a form that left unsaved changes in this browser. */
 export function RenovationDraftBanner({ savedAt, stale, onRestore, onDiscard }: {
   savedAt: number; stale: boolean; onRestore: () => void; onDiscard: () => void;
 }) {

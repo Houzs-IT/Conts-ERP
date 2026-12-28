@@ -1,6 +1,3 @@
-/* Raw materials on a production order (owner, 4 Nov 2026): what the job needs, each with when to order it and when it
-   must arrive. A material with a delivery date shows in MRP's Raw material tab; its status here reads the same plan. */
-
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Plus, Trash2 } from "lucide-react";
@@ -20,7 +17,6 @@ import { RawMaterialAddPanel, type RawPick } from "./RawMaterialAddPanel";
 import { fmtNeed, issuedNote, materialCalculation } from "./renovationProductionDays";
 import { RequestMoreDialog, ReturnStockDialog } from "./renovationProductionParts";
 
-/* Stock status in the words of the board: Ready, the arrival date, or No PO yet, with the PO and the quantity under it. */
 export function StockCell({ status, needed, uom }: { status: MaterialStatus | undefined; needed: number; uom: string }) {
   if (!status) return <span className="text-[12px] text-ink-muted">Checking…</span>;
   const po = status.poNumber
@@ -64,12 +60,9 @@ const TH = "px-2.5 py-2 text-[12px] font-semibold text-ink-secondary";
 
 export function ProductionMaterialsSection({ orderId, canEdit, started = false, canAct = canEdit, finished = false, works = [] }: {
   orderId: string;
-  /** May change the list itself: before Start, on an open order. */
   canEdit: boolean;
   started?: boolean;
-  /** May press Request more and Return stock. */
   canAct?: boolean;
-  /** Finished: leftovers can still go back, nothing more can be asked for. */
   finished?: boolean;
   works?: ReadonlyArray<{ qty: number; uom?: string | null }>;
 }) {
@@ -89,14 +82,12 @@ export function ProductionMaterialsSection({ orderId, canEdit, started = false, 
   const [adding, setAdding] = useState(false);
   const rows = materials.data ?? [];
   const empty = materials.isSuccess && rows.length === 0;
-  /* An order with no materials opens the form: there is nothing else to do here yet. */
   useEffect(() => { if (empty && canEdit && !started) setAdding(true); }, [empty, canEdit, started]);
   const noSkus = canEdit && skus.isSuccess && skus.data.total === 0;
   const refused = (title: string) => (e: unknown) => notify({ title, body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
 
   const addPicks = async (picks: RawPick[]) => {
     for (const p of picks) {
-      /* The same material for the same dates adds to its line, so the job does not list one material twice. */
       const same = remark.trim() ? undefined : rows.find((m) => m.item_code === p.code && (m.processing_date ?? "") === processingDate && (m.delivery_date ?? "") === deliveryDate && !m.notes);
       if (same) await update.mutateAsync({ id: same.id, qtyNeeded: Number(same.qty_needed) + p.qty });
       else await add.mutateAsync({ itemCode: p.code, qtyNeeded: p.qty, processingDate: processingDate || null, deliveryDate: deliveryDate || null, notes: remark.trim() || null });

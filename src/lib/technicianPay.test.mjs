@@ -1,6 +1,3 @@
-// node --test src/lib/technicianPay.test.mjs. Technician pay (src/lib/technicianPay.ts; stage 6 of chew's task flow,
-// 9-10 Dec 2026): a job pays its kind's technician pay on the day it was finished, a helper job is split in two, and the
-// problems a technician hands to the office pay one Check item per unit per day.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -46,7 +43,6 @@ test('a job pays its kind on the finish day; a helper job is split; no kind and 
   assert.equal(by['job:b1:zul'].helped, true);
   assert.equal(by['job:n1:irfan'].status, 'no_kind');
   assert.equal(by['job:n1:irfan'].pay, null);
-  // The kind has a department charge but no technician pay that day.
   assert.equal(by['job:d1:irfan'].status, 'no_price');
   assert.equal(by['job:d1:irfan'].kindName, 'Deep clean aircon');
   assert.equal(lines.length, 5, 'a job nobody finished pays no one');

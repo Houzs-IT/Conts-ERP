@@ -6,10 +6,8 @@ import { strOrNull, intOrNull, genId } from '../../_lib/scm-util';
 import { checkDate, checkInt, checkSen, invalid, type Fields } from '../../_lib/validate';
 
 
-/** GET /api/purchase-invoices?status=&supplierId=&search= — headers, newest first. */
 export const onRequestGet: PagesFunction<Env> = ({ request, env }) => respondWithEngineList(request, env, PURCHASE_INVOICES_LIST);
 
-/** POST /api/purchase-invoices { grnId?, supplierId?, supplierInvoiceRef?, invoiceDate?, dueDate?, notes?, taxSen?, lines[] } */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -55,8 +53,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const now = nowIso();
   const invoiceDate = strOrNull(b.invoiceDate) ?? mytToday();
 
-  // The number is the highest so far plus one, so two made at once can pick the same one: the second header insert
-  // then hits the unique number before anything is written, and simply takes the next number (isNumberClash).
   for (let attempt = 1; ; attempt++) {
     invoiceNumber = await nextInvoiceNumber(env);
     try {

@@ -16,7 +16,6 @@ import { NOT_THIS_COMPANY, requireActiveCompanyId, scopeToCompanyId } from "../s
 import { beforeLedgerStartMessage, isBeforeLedgerStart, loadLedgerSettings } from "../acc/ledger-settings";
 import { resolveRoles } from "../acc/rules";
 
-/** The Supabase client the auth middleware puts on the context; the engine's own helpers take it untyped. */
 type Db = Parameters<typeof loadLedgerSettings>[0];
 type Ctx = Context<{ Variables: { supabase: Db } }>;
 
@@ -27,9 +26,7 @@ type Voucher = {
   submitted_at: string | null; checked_at: string | null;
 };
 
-/** What would refuse this voucher later, asked before any step runs; null when nothing would. */
 async function preflight(c: Ctx, sb: Db, companyId: number, pv: Voucher): Promise<Response | null> {
-  // A posted or cancelled voucher: the first door says so in its own words.
   if (pv.status !== "DRAFT") return null;
   const settings = await loadLedgerSettings(sb, companyId);
   if (!settings.ok) return c.json({ error: "load_failed", reason: "ledger settings" }, 500);
@@ -39,8 +36,6 @@ async function preflight(c: Ctx, sb: Db, companyId: number, pv: Voucher): Promis
   const lines = await sb.from("payment_voucher_lines").select("pv_id").eq("pv_id", c.req.param("id")).limit(1);
   if (lines.error) return c.json({ error: "load_failed", reason: lines.error.message }, 500);
   if ((lines.data ?? []).length === 0) return c.json({ error: "no_lines", message: "Voucher has no lines to post" }, 400);
-  // The check mints the formal number from the bank's letter (payment-vouchers.ts mintFormalPvNo); the cash drawer
-  // has a fixed one, and a voucher already numbered keeps its number.
   if (!pv.checked_at && /-Draft-/.test(String(pv.pv_number ?? ""))) {
     const code = String(pv.credit_account_code ?? "");
     const roles = await resolveRoles(sb, companyId);
@@ -58,7 +53,6 @@ async function preflight(c: Ctx, sb: Db, companyId: number, pv: Voucher): Promis
   return null;
 }
 
-/** POST /payment-vouchers/:id/post-now — prepare, check, approve and post, skipping the steps already done. */
 export async function postNowHandler(c: Ctx): Promise<Response> {
   if (!KEYS.every((k) => hasHouzsPerm(c, k))) {
     return c.json({ error: "Post now needs the prepare, check and approve permissions together." }, 403);

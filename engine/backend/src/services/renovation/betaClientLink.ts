@@ -36,7 +36,6 @@ export async function signClientLink(secret: string, claim: LinkClaim): Promise<
   return `${body}.${b64url(sig)}`;
 }
 
-/** The claim of a genuine, unexpired token; null for anything else. */
 export async function readClientLink(secret: string, token: string, now = Date.now()): Promise<LinkClaim | null> {
   if (!TOKEN_SHAPE.test(token)) return null;
   const [body, sigText] = token.split(".");

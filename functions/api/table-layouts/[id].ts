@@ -12,7 +12,6 @@ async function load(env: Env, id: string, userId: string, who: Session): Promise
   return row;
 }
 
-/** PATCH /api/table-layouts/:id { name?, layout?, isDefault? } */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -28,7 +27,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (b.name !== undefined) {
     const name = cleanName(b.name);
     if (!name || name.length > 80) return fail('VALIDATION', 'Give the view a name of up to 80 characters.', 422, { name: 'Give the view a name of up to 80 characters.' });
-    // Kept for rows like a person's own column order (tableLayouts.ts WORKING_NAME).
     if (isReservedName(name)) return fail('VALIDATION', 'A view name cannot start with two underscores.', 422, { name: 'A view name cannot start with two underscores.' });
     const clash = await one(env, `SELECT 1 AS x FROM table_layouts WHERE table_key = ? AND user_id IS NOT DISTINCT FROM ? AND lower(btrim(name)) = lower(?) AND id <> ?`,
       row.table_key, row.user_id, name, row.id);
@@ -56,7 +54,6 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   return json(toView(fresh!, session.userId));
 };
 
-/** DELETE /api/table-layouts/:id — a saved view is only a preference; nothing else depends on it. */
 export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

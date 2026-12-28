@@ -2,9 +2,6 @@ import { describe, expect, it } from "vitest";
 import { missingTarget, projectFits, purposeOfNew, purposeOfSaved, purposePayload, repurpose, type PurposeDraft, type SideOf } from "./VoucherLineFor";
 import type { SubDepartment } from "./subDepartmentQueries";
 
-// A voucher line names its sub-department (SOP 1.1; chew 4 Nov 2026): Rental (general), Maintenance, Cleaning under
-// Rental; Renovation (Dream Crafter) and In-house Reno (The Conts) under Renovation; Company. A renovation one may name
-// one of its brand's projects, or none (the brand's own cost); a Rental one a unit, or the company's own Rental project.
 const S = (id: string, department: SubDepartment["department"], name: string, fixedKey: SubDepartment["fixedKey"] = null): SubDepartment =>
   ({ id, department, name, fixedKey, staffDepartmentId: null, active: true, sort: 0, renoReview: false });
 const SUBS = [

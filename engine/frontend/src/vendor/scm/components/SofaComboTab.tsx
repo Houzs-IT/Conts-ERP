@@ -1,27 +1,3 @@
-// ----------------------------------------------------------------------------
-// SofaComboTab — Sofa Combo Pricing UI.
-//
-// Commander 2026-05-28 ("去查看 hookka 的 combo module 把整个 copy 过来").
-// Ported from HOOKKA's combo module spec — built fresh from the UI screenshot
-// + commander's pricing-role + height-tier decisions.
-//
-// 2026-05-28 update — commander dropped customer scoping for 2990's B2C model
-// ("2990 是不需要的。因为是 B2C 直接 apply 给全顾客的"). Removed:
-//   · Copy-to-customer button + modal + API endpoint
-//   · Customer filter dropdown
-//   · Customer picker in New Combo modal (always null = applies to all)
-//   · Customer chip on combo cards
-// The DB column `customer_id` stays for future optionality but the UI never
-// writes to it; every combo persists with customer_id = null.
-//
-// Layout:
-//   header   — "Sofa Combo Pricing" + subtitle + "+ New Combo"
-//   filters  — Base model dropdown + "N rules"
-//   list     — grouped by base model; each combo card has the module
-//              composition + tier + per-seat-height prices + Effective date
-//              + Edit/History/Delete actions.
-// ----------------------------------------------------------------------------
-
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Plus, Pencil, Trash2, History, X, CheckSquare, Square } from 'lucide-react';
 import { Button } from '@2990s/design-system';
@@ -44,9 +20,6 @@ import { EffectiveDatedHistory } from './EffectiveDatedHistory';
 import { sortByText, sortByNumeric } from '../lib/sort-options';
 import { todayMyt } from '../lib/dates';
 
-// Seat-height columns mirror the live Maintenance pool (Products → Maintenance
-// → Sofa → Sizes; config key `sofaSizes`). This fallback only shows if that
-// config fails to load — same default the rest of the app uses.
 const HEIGHTS_FALLBACK = ['24', '26', '28', '30', '32', '35'];
 const TIERS: SofaPriceTier[] = ['PRICE_1', 'PRICE_2', 'PRICE_3'];
 
@@ -55,17 +28,11 @@ const ICON_PROPS = { size: 14, strokeWidth: 1.75 } as const;
 const fmtRm = (centi: number | null | undefined): string => fmtSen(centi);
 
 
-// Malaysia calendar date — the UTC version returned YESTERDAY before 08:00 MYT.
 const todayIso = (): string => todayMyt();
 
 const ALL_MODULE_CODES = SOFA_MODULES.map((m) => m.id).sort();
 
 type ComboTabProps = {
-  /**
-   * Supplier scope. When set, the tab reads + writes combos scoped to this
-   * supplier's purchasing side (customer_id stays null). When unset, it keeps
-   * the original sales-side / master behaviour the Products page uses.
-   */
   supplierId?: string;
 };
 
@@ -85,8 +52,6 @@ export const SofaComboTab = ({ supplierId }: ComboTabProps) => {
       return next;
     });
   };
-  // Reset selection whenever the scope changes (base-model filter or supplier),
-  // so a checkbox can't carry over to a different set of combos.
   useEffect(() => {
     setSelectedIds(new Set());
     setBatchOpen(false);
@@ -102,12 +67,7 @@ export const SofaComboTab = ({ supplierId }: ComboTabProps) => {
     supplierId,
   });
   const productsQ = useMfgProducts({ category: 'SOFA' });
-  // Seat-height columns = the live Maintenance Sizes pool (single source of
-  // truth, master scope), so a size added in Maintenance shows up here
-  // automatically — even on the supplier-scoped purchasing view.
   const heightsCfgQ = useMaintenanceConfig('master');
-  // ALL values (not just active) — existing combos may be priced on a
-  // deactivated height and those columns must keep rendering.
   const heights = heightsCfgQ.data?.data?.sofaSizes
     ? maintValues(heightsCfgQ.data.data.sofaSizes)
     : HEIGHTS_FALLBACK;
@@ -122,17 +82,6 @@ export const SofaComboTab = ({ supplierId }: ComboTabProps) => {
     return [...set].sort();
   }, [productsQ.data, combosQ.data]);
 
-  // Per-base-model module codes sourced from the real sofa SKUs — mirrors
-  // HOOKKA's `sizesByBaseModel` (src/pages/maintenance/sofa-combos.tsx:336)
-  // which maps each baseModel → the distinct sizeCodes its SKUs carry. 2990's
-  // sofa SKU encodes the compartment in its code suffix (commander's
-  // sofaCodeFormat = '{model_code}-{compartment}'), so we slice the part after
-  // the first '-'. The suffix, the chips, the stored combo `modules` and
-  // SOFA_MODULES ids all share the ONE canonical parens vocabulary
-  // ('1A(LHF)', 2026-06-04) — normalizeCompartmentCode only spell-checks a
-  // stray legacy dash entry. The New Combo dialog's slot picker offers exactly
-  // the compartments the chosen base model actually has in SKU master — no
-  // more, no less — instead of the global ALL_MODULE_CODES list.
   const modulesByBaseModel = useMemo(() => {
     const m: Record<string, string[]> = {};
     for (const p of productsQ.data ?? []) {
@@ -141,7 +90,7 @@ export const SofaComboTab = ({ supplierId }: ComboTabProps) => {
       const code = row.code ?? '';
       if (!bm || !code) continue;
       const dashAt = code.indexOf('-');
-      if (dashAt <= 0) continue; // orphan SKU with no compartment suffix
+      if (dashAt <= 0) continue;
       const compartment = normalizeCompartmentCode(code.slice(dashAt + 1));
       if (!compartment) continue;
       const arr = (m[bm] ??= []);
@@ -151,25 +100,15 @@ export const SofaComboTab = ({ supplierId }: ComboTabProps) => {
     return m;
   }, [productsQ.data]);
 
-  // Supplier-scoped only: derive base_model → the supplier's OWN model code so
-  // each combo card can show "Booqit · 5539" — the code Hookka recognises on
-  // their side. Source = this supplier's bindings (supplier_material_bindings).
-  // A binding's item_code equals the product code (see PurchaseOrderDetail
-  // pickProduct: itemCode = p.code), so we resolve base_model via products,
-  // then take the supplier_sku's leading code ("5539-2A(LHF)" → "5539"; bare
-  // "5539" stays "5539"). When a base_model carries several supplier codes we
-  // pick the most common one. Empty/unmapped → card just shows base_model.
   const supplierDetailQ = useSupplierDetail(supplierId ?? null);
 
   const supplierCodeByBaseModel = useMemo(() => {
     if (!supplierId) return {} as Record<string, string>;
-    // code (SKU) → base_model, from the SOFA products already in hand.
     const baseModelByCode = new Map<string, string>();
     for (const p of productsQ.data ?? []) {
       const row = p as unknown as { base_model?: string | null; code?: string | null };
       if (row.code && row.base_model) baseModelByCode.set(row.code, row.base_model);
     }
-    // base_model → { supplierCode → count } so we can pick the most common.
     const tally: Record<string, Record<string, number>> = {};
     for (const b of supplierDetailQ.data?.bindings ?? []) {
       const bm = baseModelByCode.get(b.item_code);
@@ -208,9 +147,6 @@ export const SofaComboTab = ({ supplierId }: ComboTabProps) => {
   const deleteM = useDeleteSofaCombo();
   const askConfirm = useConfirm();
 
-  // Bulk soft-delete the selected combos (commander 2026-06-20: "不能
-  // multiselect 删掉的吗?"). Same selection that feeds Batch price edit; each id
-  // is soft-deleted (History still shows it) so it's reversible.
   const bulkDelete = async () => {
     if (selectedIds.size === 0) return;
     const n = selectedIds.size;
@@ -227,7 +163,6 @@ export const SofaComboTab = ({ supplierId }: ComboTabProps) => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, padding: '8px 0' }}>
-      {/* Header */}
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
         <div>
           <h2 style={{
@@ -274,7 +209,6 @@ export const SofaComboTab = ({ supplierId }: ComboTabProps) => {
         </div>
       </div>
 
-      {/* Filters */}
       <div style={{
         display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px',
         background: 'var(--c-paper)', borderRadius: 'var(--radius-md)',
@@ -296,7 +230,6 @@ export const SofaComboTab = ({ supplierId }: ComboTabProps) => {
         </span>
       </div>
 
-      {/* List */}
       {combosQ.isLoading ? (
         <p style={{ color: 'var(--fg-muted)' }}>Loading…</p>
       ) : grouped.length === 0 ? (
@@ -375,11 +308,6 @@ export const SofaComboTab = ({ supplierId }: ComboTabProps) => {
             setSelectedIds(new Set());
             setBatchOpen(false);
           }}
-          // Per-row "Edit composition…" jump from inside the batch grid
-          // (commander 2026-06-20: "Compartment edit 不到的"). Closes the batch
-          // modal and opens the single-combo Composer for that row — the ONLY
-          // place modules/compartments may change (append-only identity stays
-          // intact; selection is preserved so batch can be re-opened after).
           onEditComposition={(r) => {
             setBatchOpen(false);
             setComposer({ open: true, editing: r });
@@ -390,17 +318,12 @@ export const SofaComboTab = ({ supplierId }: ComboTabProps) => {
   );
 };
 
-// ─── Combo card ────────────────────────────────────────────────────────
-
 function ComboCard({
   rule, heights, supplierCode, selected, onToggleSelect, onEdit, onHistory, onDelete,
 }: {
   rule: SofaComboRule;
   heights: string[];
-  /** Supplier's own model code for this base model (e.g. "5539"), shown next
-      to our internal name on the supplier-scoped page. Undefined elsewhere. */
   supplierCode?: string;
-  /** Batch-edit selection state for this card. */
   selected: boolean;
   onToggleSelect: () => void;
   onEdit: () => void;
@@ -409,9 +332,6 @@ function ComboCard({
 }) {
   const label = rule.label || buildComboLabel(rule.modules);
   const isActive = rule.effectiveFrom <= todayIso();
-  // Whole card is the select target (job-card behaviour, commander T8). The
-  // inner action buttons stopPropagation so Edit / History / Delete don't also
-  // toggle selection. The CheckSquare/Square icon stays as an affordance.
   return (
     <div
       onClick={onToggleSelect}
@@ -421,8 +341,6 @@ function ComboCard({
         border: selected
           ? '2px solid var(--c-orange, #c47b2f)'
           : '1px solid var(--line)',
-        // Keep the box the same size selected vs not — compensate the extra 1px
-        // of border with 1px less padding so cards don't jump in the grid.
         borderRadius: 'var(--radius-md)',
         padding: selected ? 11 : 12,
         display: 'flex',
@@ -460,8 +378,6 @@ function ComboCard({
         }}>
           {label}
         </span>
-        {/* Friendly tier label — the raw enum ("PRICE_1") read as a bug to the
-            owner. Same vocabulary, human face. */}
         {rule.tier && (
           <span style={chipStyleSoft}>
             {rule.tier.replace(/^PRICE_(\d+)$/, 'Fabric Tier $1')}
@@ -477,22 +393,10 @@ function ComboCard({
         </button>
       </div>
 
-      {/* A1 — COST derive-status (master view only; backend sets it under the
-          auto-derive flag): which supplier the cost is anchored to, or a red
-          "missing supplier price" gap, or manual. */}
       {!rule.supplierId && rule.costSource && <DeriveStatusRow rule={rule} />}
 
-      {/* Height tiers — wrap into roomy cells instead of cramming every size
-          into one tight row (Commander 2026-06-15: "字那么小怎么看"). Cells now
-          auto-fill at a comfortable min-width and the size + price font is bumped. */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(68px, 1fr))', gap: 6 }}>
         {sortByNumeric(heights).map((h) => {
-          /* Owner 2026-07-24 ("爆掉了"): the master card used to read ONLY the
-             COST map (prices_by_height), which the backend explicitly allows
-             to be all-null — so combos whose prices live in the SELLING map
-             rendered an all-dash grid. Master view now shows selling first,
-             cost as fallback; a supplier-scoped row (supplierId set) is the
-             purchasing/PO-benchmark card and keeps showing cost. */
           const v = rule.supplierId
             ? rule.pricesByHeight?.[h]
             : (rule.sellingPricesByHeight?.[h] ?? rule.pricesByHeight?.[h]);
@@ -519,7 +423,6 @@ function ComboCard({
         })}
       </div>
 
-      {/* Footer */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-12)', color: 'var(--fg-soft)' }}>
           Effective {fmtDate(rule.effectiveFrom)}
@@ -528,8 +431,6 @@ function ComboCard({
           {isActive ? 'Active' : 'Pending'}
         </span>
         <div style={{ flex: 1 }} />
-        {/* Composition editing is Composer-only (never batch) — this opens the
-            single-combo Composer where modules/slots can change. */}
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); onEdit(); }}
@@ -550,7 +451,6 @@ function ComboCard({
   );
 }
 
-// A1 — the COST derive-status line under a master combo card.
 function DeriveStatusRow({ rule }: { rule: SofaComboRule }) {
   const base: CSSProperties = {
     display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
@@ -579,15 +479,12 @@ function DeriveStatusRow({ rule }: { rule: SofaComboRule }) {
   );
 }
 
-// ─── Composer modal (New / Edit) ──────────────────────────────────────
-
 function ComposerModal({
   editing, modulesByBaseModel, supplierCodeByBaseModel, supplierId, heights, onClose,
 }: {
   editing?: SofaComboRule;
   heights: string[];
   modulesByBaseModel: Record<string, string[]>;
-  /** base_model → supplier's own model code (supplier-scoped page only). */
   supplierCodeByBaseModel: Record<string, string>;
   supplierId?: string;
   onClose: () => void;
@@ -598,31 +495,15 @@ function ComposerModal({
 
   const [baseModel, setBaseModel] = useState(editing?.baseModel ?? '');
 
-  // Slot picker chips follow the SELECTED base model's actual SKU
-  // compartments (HOOKKA parity — combo options = that model's own size codes,
-  // not a global list). Falls back to the global ALL_MODULE_CODES only when
-  // the base model is unknown / has no SKUs, so the dialog never renders an
-  // empty chip set. Recomputes whenever the operator changes BASE MODEL.
   const slotCodes = useMemo(() => {
     const own = modulesByBaseModel[baseModel];
     return own && own.length > 0 ? own : ALL_MODULE_CODES;
   }, [modulesByBaseModel, baseModel]);
-  // Base-model options (New AND Edit). Sourced from the SAME map that drives
-  // the Module-slot chip filter (`modulesByBaseModel`) so every selectable
-  // model reliably re-renders chips on pick — and a chosen value can never be
-  // a free-typed string the chip filter wouldn't recognise (the old
-  // <input list> footgun the commander hit: "选了 model 就不能 drop 掉了吗").
-  // The leading blank option lets the operator clear / re-pick. When editing a
-  // combo whose base model no longer has SKUs in master, keep it selectable so
-  // the prefilled value doesn't render as a phantom blank.
   const baseModelOptions = useMemo(() => {
     const set = new Set(Object.keys(modulesByBaseModel));
     if (editing?.baseModel) set.add(editing.baseModel);
     return [...set].sort();
   }, [modulesByBaseModel, editing?.baseModel]);
-  // OR-set per slot (PR combo-or-per-slot): ordered slots, each a SET of
-  // alternative codes joined by OR. e.g. [['2A(LHF)','2A(RHF)'],['L(LHF)','L(RHF)']].
-  // Deep-copied when editing so chip toggles never mutate the cached rule.
   const [modules, setModules] = useState<string[][]>(
     () => (editing?.modules ?? []).map((slot) => [...slot]),
   );
@@ -639,12 +520,6 @@ function ComposerModal({
   });
   const [notes, setNotes] = useState(editing?.notes ?? '');
 
-  // Composition identity — order-independent canonical key (matching is
-  // order-independent; codes within a slot are an OR-set). Used only to tell
-  // the operator when an edit re-points to a DIFFERENT logical combo: same
-  // key → PUT (new effective row on the same rule, PWP carried forward);
-  // different key / base model → POST (a brand-new rule; old one stays in
-  // history untouched).
   const compositionChanged = useMemo(() => {
     if (!editing) return false;
     const key = (slots: string[][]): string =>
@@ -657,12 +532,6 @@ function ComposerModal({
     return baseModel !== editing.baseModel || key(modules) !== key(editing.modules);
   }, [editing, baseModel, modules]);
 
-  // Ordered positional slots (Hookka-style), each an OR-set of codes. A slot
-  // toggles codes on/off — the built sofa matches if each module fills a
-  // DISTINCT slot whose set contains it (set-cover, exact count). The same
-  // code may appear in multiple slots (a combo can have 2× the same piece).
-  // Order = position = array index; matching is order-independent. Empty slots
-  // are filtered out on save.
   const toggleSlotCode = (idx: number, code: string) => {
     setModules((cur) =>
       cur.map((slot, i) =>
@@ -679,7 +548,6 @@ function ComposerModal({
 
   const submit = async () => {
     if (!baseModel) { notify({ title: 'Base model is required.', tone: 'error' }); return; }
-    // Drop empty slots + de-dupe codes within each slot.
     const orderedModules = modules
       .map((slot) => [...new Set(slot.map((c) => c.trim()).filter(Boolean))])
       .filter((slot) => slot.length > 0);
@@ -696,9 +564,6 @@ function ComposerModal({
       }
     }
 
-    // Label auto-derives from modules when blank. If the field still holds the
-    // OLD composition's auto label and the modules changed, drop it so the new
-    // row re-derives — a label the user actually typed is kept as-is.
     const trimmedLabel = label.trim();
     const finalLabel =
       !trimmedLabel
@@ -708,8 +573,6 @@ function ComposerModal({
 
     try {
       if (editing && !compositionChanged) {
-        // Same composition → PUT keeps the original tuple (and carries the
-        // POS-side PWP prices forward on the new effective row).
         await update.mutateAsync({
           id: editing.id,
           pricesByHeight,
@@ -718,12 +581,10 @@ function ComposerModal({
           notes: notes || null,
         });
       } else if (editing) {
-        // Composition changed → append a brand-new rule for the edited
-        // module set / base model. The old rule's rows stay in history.
         await create.mutateAsync({
           baseModel,
           modules: orderedModules,
-          tier: editing.tier,           // tier is locked in edit mode
+          tier: editing.tier,
           customerId: editing.customerId,
           supplierId: supplierId ?? editing.supplierId ?? null,
           pricesByHeight,
@@ -736,8 +597,8 @@ function ComposerModal({
           baseModel,
           modules: orderedModules,
           tier: tier || null,
-          customerId: null,  // B2C: always null = applies to all customers
-          supplierId: supplierId ?? null,  // supplier scope when set, else sales-side
+          customerId: null,
+          supplierId: supplierId ?? null,
           pricesByHeight,
           label: finalLabel,
           effectiveFrom,
@@ -746,9 +607,6 @@ function ComposerModal({
       }
       onClose();
     } catch (e) {
-      /* String(e) printed "Error: <msg>" — the only surface in the tree that
-         kept the constructor-name prefix. authedFetch already humanized the
-         message itself. */
       notify({ title: "Couldn't save this combo", body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
     }
   };
@@ -757,9 +615,6 @@ function ComposerModal({
     <ModalShell title={editing ? 'Edit combo' : 'New combo'} onClose={onClose}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <Field label="Base model">
-          {/* Editable in BOTH modes (commander 2026-06-12: edit must allow
-              changing the composition). Picking a different model reloads the
-              compartment chip pool via `slotCodes`. */}
           <select
             value={baseModel}
             onChange={(e) => setBaseModel(e.target.value)}
@@ -775,8 +630,6 @@ function ComposerModal({
         </Field>
 
         <Field label={`Modules (${modules.filter((s) => s.some((c) => c.trim())).length} slot${modules.length === 1 ? '' : 's'})`}>
-          {/* SAME slot picker for New and Edit (commander 2026-06-12). Edit
-              prefills from the combo's stored slots; add/remove/re-tick away. */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{
               fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-11)',
@@ -907,8 +760,6 @@ function ComposerModal({
           />
         </Field>
 
-        {/* A1 — the combo's effective-dated history now lives inside the Edit
-            modal (past effective rows), not a separate dialog. */}
         {editing && (
           <Field label="History — past effective rows for this combo">
             <ComposerHistory rule={editing} supplierId={supplierId} heights={heights} />
@@ -926,9 +777,6 @@ function ComposerModal({
   );
 }
 
-// A1 — the combo history timeline, rendered INSIDE the Edit modal (was a
-// standalone HistoryModal). Same effective-dated list as before, minus the
-// modal chrome.
 function ComposerHistory({ rule, supplierId, heights }: { rule: SofaComboRule; supplierId?: string; heights: string[] }) {
   const historyQ = useSofaComboHistory({
     baseModel: rule.baseModel,
@@ -982,8 +830,6 @@ function ComposerHistory({ rule, supplierId, heights }: { rule: SofaComboRule; s
 
 type BatchMode = 'percent' | 'set' | 'grid';
 
-/** Compute the adjusted pricesByHeight for one combo. Keys are unchanged; only
- *  non-null values are touched. Returns integer-centi values. */
 function adjustPrices(
   pricesByHeight: Record<string, number | null>,
   mode: BatchMode,
@@ -1008,8 +854,6 @@ function BatchEditModal({
   heights: string[];
   onClose: () => void;
   onDone: () => void;
-  /** Jump to the single-combo Composer for one row (composition editing is
-      never done in batch — append-only identity). Closes batch + opens it. */
   onEditComposition: (rule: SofaComboRule) => void;
 }) {
   const notify = useNotify();
@@ -1021,10 +865,6 @@ function BatchEditModal({
   const [setRmStr, setSetRmStr] = useState('');
   const [applying, setApplying] = useState(false);
 
-  // Per-combo × per-height grid (mode === 'grid'). Seeded from each combo's
-  // current pricesByHeight as RM strings ('' = leave that height null). Keyed
-  // by combo id then height. Empty inputs persist as null — same convention as
-  // the single-combo Composer.
   const [grid, setGrid] = useState<Record<string, Record<string, string>>>(() => {
     const seed: Record<string, Record<string, string>> = {};
     for (const r of rules) {
@@ -1044,13 +884,9 @@ function BatchEditModal({
   const pct = Number(pctStr);
   const setRm = Number(setRmStr);
   const setSen = Math.round((Number.isFinite(setRm) ? setRm : 0) * 100);
-  // Build one combo's pricesByHeight from its grid row: parse each cell to
-  // centi, blank → null. Returns null when any cell is a non-empty bad number
-  // so apply can reject before POSTing.
   const gridMapFor = (r: SofaComboRule): Record<string, number | null> | null => {
     const row = grid[r.id] ?? {};
     const out: Record<string, number | null> = {};
-    // Carry any legacy height keys the heights list doesn't cover, untouched.
     for (const [h, v] of Object.entries(r.pricesByHeight ?? {})) {
       if (!heights.includes(h)) out[h] = v;
     }
@@ -1072,12 +908,10 @@ function BatchEditModal({
         ? Number.isFinite(setRm) && setRm >= 0 && setRmStr.trim() !== ''
         : gridValid;
 
-  // The first representative non-null height for a combo (preview anchor).
   const firstPricedHeight = (r: SofaComboRule): string | null => {
     for (const h of heights) {
       if (r.pricesByHeight?.[h] != null) return h;
     }
-    // Fall back to any key (heights list may not cover legacy keys).
     for (const [h, v] of Object.entries(r.pricesByHeight ?? {})) {
       if (v != null) return h;
     }
@@ -1098,7 +932,7 @@ function BatchEditModal({
         mode === 'grid'
           ? gridMapFor(r)
           : adjustPrices(r.pricesByHeight ?? {}, mode, pct, setSen);
-      if (pricesByHeight == null) { fail += 1; continue; } // bad grid cell
+      if (pricesByHeight == null) { fail += 1; continue; }
       const newCombo: NewSofaCombo = {
         baseModel: r.baseModel,
         modules: r.modules,
@@ -1198,10 +1032,6 @@ function BatchEditModal({
 
         {mode === 'grid' ? (
           <Field label="Per-combo prices by seat height (RM) — blank leaves that height empty">
-            {/* Per-combo × per-height grid (job-card edit). Reuses the
-                Composer's height-input markup; each combo's map is rebuilt from
-                its own row on apply. Composition is shown read-only — it is NOT
-                editable here (append-only identity stays intact). */}
             <div style={{ overflowX: 'auto' }}>
               <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 360 }}>
                 <thead>
@@ -1219,15 +1049,10 @@ function BatchEditModal({
                     <tr key={r.id}>
                       <td style={gridLabelCellStyle}>
                         <div style={{ fontWeight: 600, color: 'var(--c-ink)' }}>{r.baseModel}</div>
-                        {/* Full composition — wraps instead of truncating so the
-                            compartment makeup is always readable (commander
-                            2026-06-20: "被遮着了"). */}
                         <div style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-soft)', lineHeight: 1.35 }}>
                           {r.label || buildComboLabel(r.modules)}
                           {r.tier ? ` · ${r.tier}` : ''}
                         </div>
-                        {/* Compartment editing lives in the Composer (append-only
-                            identity). This jumps straight there for THIS combo. */}
                         <button
                           type="button"
                           onClick={() => onEditComposition(r)}
@@ -1305,8 +1130,6 @@ function BatchEditModal({
     </ModalShell>
   );
 }
-
-// ─── Small primitives ─────────────────────────────────────────────────
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -1386,8 +1209,6 @@ const chipStyleStrong: CSSProperties = {
   border: '1px solid var(--line-strong)',
 };
 
-// Supplier's own model code chip — tinted so it reads as a distinct, second
-// identity next to our internal base-model chip ("Booqit · 5539").
 const chipStyleSupplierCode: CSSProperties = {
   fontFamily: 'var(--font-mono)',
   fontSize: 'var(--fs-12)',
@@ -1482,10 +1303,7 @@ const moduleChipOff: CSSProperties = {
   border: '1px solid var(--line-strong)',
 };
 
-// Batch per-height grid (mode === 'grid') ─────────────────────────────
 const gridHeadCellStyle: CSSProperties = {
-  // Batch 3 theme skin — the SO-sample DataTable header spec (sans 10px/700,
-  // tracking-brand, surface-dim fill, ink) on the combo grid's head row.
   fontFamily: 'var(--font-sans)',
   fontSize: 10,
   fontWeight: 700,
@@ -1510,8 +1328,6 @@ const gridLabelCellStyle: CSSProperties = {
   fontSize: 'var(--fs-12)',
   padding: '6px 10px 6px 0',
   verticalAlign: 'top',
-  // Wrap the composition instead of clipping it (commander 2026-06-20). Cap the
-  // width so the height columns still get room; the text flows onto 2–3 lines.
   whiteSpace: 'normal',
   maxWidth: 200,
   minWidth: 140,

@@ -1,7 +1,3 @@
-// Owner details (owner page card): edit name, legal name, phone, email, notes, address and alternate contact, read
-// them back, see each change in the History, and check field roles are refused.
-//   node scripts/api-checks/owner-details.mjs            migration 0110 applied: address saved and read back
-//   EXPECT_NO_ADDRESS=1 node scripts/api-checks/...       0110 not applied: address keys ignored, the rest still saves
 import { call, check, done } from './harness.mjs';
 
 const noAddress = !!process.env.EXPECT_NO_ADDRESS;
@@ -62,7 +58,6 @@ check('housekeeper cannot read owner records (403)', r.status === 403, r.text);
 r = await call('GET', `/api/owners?id=${id}`);
 check('refused edits left the phone alone', r.json?.data?.[0]?.phone === edit.phone, JSON.stringify(r.json?.data?.[0]?.phone));
 
-// Unit page owner block: contact for management, not for a housekeeper.
 const unitId = target.units[0]?.unitId;
 if (unitId) {
   r = await call('GET', `/api/units/detail?unitId=${unitId}`);
@@ -73,7 +68,6 @@ if (unitId) {
   check('unit page hides owner contact from a housekeeper', r.status !== 200 || (!hk?.phone && !hk?.email && !hk?.address), JSON.stringify(hk));
 }
 
-// Put the shown fields back so other checks see the seed values.
 await call('PATCH', `/api/owners/${id}`, { displayName: before.displayName, email: before.email ?? '', phone: before.phone ?? '' });
 await call('PATCH', `/api/owners/${other.id}`, { email: other.email ?? '' });
 done();

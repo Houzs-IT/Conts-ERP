@@ -1,6 +1,3 @@
-// node --test src/lib/claimBank.test.mjs. The bank a Direct Claim to Me is paid to (chew, 12 Nov 2026): the engine's
-// rules (engine/backend/src/conts/my-claims-routes.ts claimBank), checked first on the forms and in the job's documents
-// route, so a person hears which field is wrong before anything is sent.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

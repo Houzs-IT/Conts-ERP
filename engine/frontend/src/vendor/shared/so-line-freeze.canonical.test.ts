@@ -4,12 +4,6 @@ import { describe, expect, test } from 'vitest';
 import { SO_LINE_FROZEN_REFUSAL, soDownstreamHardLocked, soItemFrozen } from './so-line-freeze';
 import { SO_IDENTITY_LOCK_COLS } from './so-identity-lock';
 
-/* The Sales Order per-line freeze (owner ruling 2026-09-15) and the header
- * identity lock each have ONE rule and two copies: the backend copy is what the
- * SO line routes and the header PATCH refuse on, this copy is what the desktop
- * editor and the phone editor grey out. If they drift, a screen offers a line or
- * a field the server refuses (a refusal after typing), or greys out one the
- * server would take. Same shape as do-header-lock.canonical.test.ts. */
 describe('the two copies of the SO freeze rules are the same files', () => {
   const norm = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8').replace(/\r\n/g, '\n');
 
@@ -17,7 +11,6 @@ describe('the two copies of the SO freeze rules are the same files', () => {
     expect(norm('../backend/src/scm/shared/so-line-freeze.ts')).toBe(norm('src/vendor/shared/so-line-freeze.ts'));
   });
 
-  // Known failure: also fails on main; the two copies have drifted (see PR 1693 body).
   test.skip('backend/src/scm/shared/so-identity-lock.ts is byte-identical to this one', () => {
     expect(norm('../backend/src/scm/shared/so-identity-lock.ts')).toBe(norm('src/vendor/shared/so-identity-lock.ts'));
   });

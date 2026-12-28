@@ -96,19 +96,12 @@ function parseId(x: string | undefined): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-// ── Simplified project (owner decisions 11 Oct 2026): own file, mounted before the /:id routes ──
 app.route("/", renovationProject);
-// Project Monitor hub (GET /monitor), also before /:id
 app.route("/", renovationMonitor);
-// Customer + property information and its pick lists (mig 0112), also before /:id
 app.route("/", renovationProperty);
-// Every transaction document of a project (mig 0116), also before /:id
 app.route("/", renovationDocuments);
 app.route("/", renovationDocumentFiles);
-// The project Timeline: system entries from the existing history plus hand-written notes (mig 0118), also before /:id
 app.route("/", renovationTimeline);
-
-// ── Mode: which Projects screens this install shows (app_settings projects_mode, mig 0082) ──
 
 app.get("/mode", requireAnyAccess(["projects.list", "projects.maintenance"]), async (c) => {
   try {
@@ -119,8 +112,6 @@ app.get("/mode", requireAnyAccess(["projects.list", "projects.maintenance"]), as
     return c.json({ mode: "exhibition", error: "mode_unreadable" });
   }
 });
-
-// ── Project types ────────────────────────────────────────────────────────
 
 app.get("/types", requireAnyAccess(["projects.list", "projects.maintenance"]), async (c) => {
   const res = await db(c).prepare(
@@ -166,8 +157,6 @@ app.patch("/types/:id", requirePageAccess("projects.maintenance", "full"), async
   return c.json({ ok: true });
 });
 
-// ── Board ────────────────────────────────────────────────────────────────
-
 app.get("/", requirePageAccess("projects.list"), failClosed(async (c) => {
   const rows = await loadProjectRows(db(c), coSql(c, "p.company_id") + brandVisibleSql(await loadBrandSide(db(c), c.get("user"))), { includeArchived: c.req.query("archived") === "1" });
   const facts = await loadRenovationFacts(db(c), rows, { checklistKeys: BOARD_CHECKLIST_KEYS });
@@ -211,11 +200,7 @@ app.post("/", requirePermission("projects.write"), async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const body = await c.req.json<Partial<CreateRenovationInput>>().catch(() => ({} as Partial<CreateRenovationInput>));
-  /* Owner, 14 Oct 2026: the form no longer asks "Customer is" (an outside customer unless a caller says
-     otherwise) nor a free name: the name is Building + Unit, else the customer's name. */
   if (body.customerKind == null) body.customerKind = "customer";
-  /* The New project form sends `customerInfo`: the same fields and required rules as the sales order
-     (owner, 14 Oct 2026), checked before anything is written and saved with the project. */
   const raw = (body as { customerInfo?: unknown }).customerInfo;
   const info = raw && typeof raw === "object" && (await propertyColumnsReady(db(c)))
     ? await readProjectCustomerInfo(db(c), raw as Record<string, unknown>, true) : null;
@@ -227,20 +212,15 @@ app.post("/", requirePermission("projects.write"), async (c) => {
       building: v.building || null, unitNo: v.unitNo || null,
     });
   }
-  /* chew, 10 Nov 2026: the brand is chosen when the project opens (Dream Crafter or The Conts) and brings its finance
-     type; an older caller that sends only a finance type gets that type's brand. */
   const picked = await projectBrandFrom(db(c), body as Record<string, unknown>, co.companyId);
   if (!picked.ok) return c.json({ error: picked.error, message: picked.message }, 400);
   if (picked.brand && (body as Record<string, unknown>).financeKind == null) (body as Record<string, unknown>).financeKind = picked.brand.financeKind;
-  /* Conts (finance phase 1.5; SOP 3.4): an internal project — the company's own money — has a department and a budget,
-     and no customer of its own. */
   const fund = fundingFrom(body as Record<string, unknown>);
   if (!fund.ok) return c.json({ error: fund.error }, 400);
   if (fund.funding === "internal" && !String(body.customerName ?? "").trim() && !body.customerId) body.customerName = "INTERNAL";
   if (!String(body.name ?? "").trim()) body.name = projectNameFrom(body.building, body.unitNo, body.customerName);
   const refusal = validateCreate(body);
   if (refusal) return c.json({ error: refusal }, 400);
-  /* A customer project and an internal Renovation one carry the brand; an internal Rental one has none (SOP 1.1). */
   const branded = fund.funding === "customer" || fund.department === "supply";
   const created = await createRenovationProject(db(c), {
     ...(body as CreateRenovationInput),
@@ -250,16 +230,12 @@ app.post("/", requirePermission("projects.write"), async (c) => {
   if (!created) return c.json({ error: "type_not_found" }, 400);
   if (info) await writeProjectShared(db(c), created.id, info.value);
   if (fund.funding === "internal") {
-    /* Its brand too (SOP 1.1): an internal Renovation project's finance_kind; a Rental one keeps none. */
     await db(c).prepare("UPDATE projects SET funding = 'internal', internal_department = ?, budget_sen = ?, finance_kind = COALESCE(?, finance_kind) WHERE id = ?").bind(fund.department, fund.budgetSen, fund.financeKind, created.id).run();
-    /* Said, not assumed: an internal project saved as a customer one would have a limit of nothing. */
     const saved = await db(c).prepare("SELECT funding FROM projects WHERE id = ?").bind(created.id).first<{ funding: string }>();
     if (saved?.funding !== "internal") return c.json({ error: "funding_not_saved", message: `${created.code} was created, but not as an internal project: set it again on the project.`, ...created }, 500);
   }
   return c.json(created, 201);
 });
-
-// ── Calendar (cross-project tasks by planned dates) ─────────────────────
 
 app.get("/calendar", requirePageAccess("projects.list"), async (c) => {
   const from = c.req.query("from") ?? todayMyt(-14);
@@ -316,8 +292,6 @@ app.get("/calendar", requirePageAccess("projects.list"), async (c) => {
   return c.json({ from, to, data, contractors: contractors.results ?? [], crew: crew.results ?? [] });
 });
 
-// ── Checklist skip (with reason) ─────────────────────────────────────────
-
 async function checklistItem(c: Ctx, itemId: number) {
   return db(c).prepare(
     `SELECT ck.id::int AS id, ck.project_id::int AS project_id, ck.item_key, ck.skippable, ck.status, ck.skip_reason
@@ -352,8 +326,6 @@ app.post("/checklist/:itemId/unskip", requirePermission("projects.write"), async
   await logActivity(c, item.project_id, "checklist_unskipped", item.item_key, "pending", null);
   return c.json({ ok: true });
 });
-
-// ── Trade and template tasks ─────────────────────────────────────────────
 
 async function taskWithProject(c: Ctx, taskId: number) {
   return db(c).prepare(
@@ -406,7 +378,6 @@ app.post("/trade-tasks/:taskId/complete", requirePermission("projects.write"), a
   const task = await taskWithProject(c, taskId);
   if (!task) return c.json({ error: "not_found" }, 404);
   if (task.fulfilment_kind === "po") {
-    /* A PO task with PO lines completes on receipt; one added by hand with no PO line (e.g. curtain by a contractor) is ticked. */
     const linked = await db(c).prepare(`SELECT 1 AS x FROM project_trade_task_lines WHERE task_id = ? AND purchase_order_item_id IS NOT NULL LIMIT 1`).bind(taskId).first();
     if (linked) return c.json({ error: "po_task_completes_on_receipt", message: "A subcontracted task completes when its purchase order is received on site." }, 409);
   }
@@ -449,8 +420,6 @@ app.post("/trade-tasks/:taskId/unskip", requirePermission("projects.write"), asy
   return c.json({ ok: true });
 });
 
-// ── Snags ────────────────────────────────────────────────────────────────
-
 app.post("/snags/:defectId/close", requirePermission("projects.write"), async (c) => {
   const id = parseId(c.req.param("defectId"));
   if (!id) return c.json({ error: "invalid_id" }, 400);
@@ -462,13 +431,9 @@ app.post("/snags/:defectId/close", requirePermission("projects.write"), async (c
   return c.json({ ok: true });
 });
 
-// ── One project ──────────────────────────────────────────────────────────
-
 app.get("/:id", requirePageAccess("projects.list"), failClosed(async (c) => {
   const id = parseId(c.req.param("id"));
   if (!id) return c.json({ error: "invalid_id" }, 400);
-  /* The service cases, receipts and attendees need only the id, so they are read alongside the project's facts
-     instead of one after another once those are in. */
   const [one, cases, grns, attending] = await Promise.all([
     loadOne(c, id),
     db(c).prepare(
@@ -527,12 +492,9 @@ app.get("/:id", requirePageAccess("projects.list"), failClosed(async (c) => {
     keyHolder: v.keyHolder,
     vo: v.vo,
     people: {
-      /* The salesperson picked on the project or its SO (salesperson_staff_id, name kept in salesperson_name) when no
-         project person is set: the card showed "-" for a project whose salesperson was chosen (owner run, 1 Nov 2026). */
       sales: { id: f.project.sales_person_id ?? null, name: f.project.sales_person_name ?? f.project.salesperson_name ?? null },
       designer: { id: f.project.designer_person_id ?? null, name: f.project.designer_person_name ?? null },
       renoPic: { id: f.project.reno_pic_person_id ?? null, name: f.project.reno_pic_person_name ?? null },
-      // Owner, 14 Oct 2026: the screen shows Project PIC (reno_pic_person_id) and Attending (project_attendees).
       pic: { id: f.project.reno_pic_person_id ?? null, name: f.project.reno_pic_person_name ?? null },
       attending: attending.results ?? [],
     },
@@ -646,12 +608,9 @@ app.patch("/:id", requirePermission("projects.write"), async (c) => {
     sets.push(col === "planned_handover_date" ? `${col} = ?::date` : `${col} = ?`);
     args.push(val);
   }
-  /* Conts (finance phase 1.5): renovation or inhouse renovation — the control its customer is opened under when the
-     quotation becomes the contract; blank follows the quotation's brand. */
   if ("financeKind" in b) {
     const kind = financeKindFrom(b.financeKind);
     if (!kind.ok) return c.json({ error: "finance_kind_invalid" }, 400);
-    /* Settled with the contract: its customer is already opened under a control (move it on Debtors instead). */
     const contract = await db(c).prepare(
       `SELECT doc_no FROM scm.mfg_sales_orders WHERE project_id = ? AND so_kind = 'RENOVATION' AND status <> 'CANCELLED' LIMIT 1`,
     ).bind(id).first<{ doc_no: string }>();
@@ -659,8 +618,6 @@ app.patch("/:id", requirePermission("projects.write"), async (c) => {
     sets.push("finance_kind = ?");
     args.push(kind.value);
   }
-  /* The project and its sales order carry one brand, each way (owner, 10 Nov 2026); on a contract it is also the
-     letterhead. A brand the company keeps, by id. */
   let brandName: string | null = null;
   let brandId: number | null = null;
   if ("brandId" in b) {
@@ -684,9 +641,7 @@ app.patch("/:id", requirePermission("projects.write"), async (c) => {
   }
   await db(c).prepare(`UPDATE projects SET ${sets.join(", ")}, updated_at = to_char(timezone('UTC', now()), 'YYYY-MM-DD"T"HH24:MI:SS"Z"') WHERE id = ?`)
     .bind(...args, id).run();
-  /* The name follows Building + Unit (owner, 14 Oct 2026) unless this edit names the project itself. */
   if (!("name" in b) && ["building", "unitNo", "customerName"].some((k) => k in b)) await regenerateProjectName(db(c), id);
-  /* The project is the master of the customer fields (mig 0112): its open sales orders follow. */
   const shared = ["building", "unitNo", "siteAddress", "customerName", "customerPhone", "customerEmail"].some((k) => k in b);
   if (shared && (await propertyColumnsReady(db(c)).catch(() => false))) {
     const pushed = await pushProjectToOpenSos(db(c), id);
@@ -695,8 +650,6 @@ app.patch("/:id", requirePermission("projects.write"), async (c) => {
   return c.json({ ok: true });
 });
 
-/* Delete a project opened by mistake (chew, 10 Nov 2026). Refused once anything is made on it; the rule and what goes
-   with it are in services/renovation/deleteProject.ts. Who deleted which project stays on the entity audit log. */
 app.delete("/:id", requirePermission("projects.manage"), async (c) => {
   const id = parseId(c.req.param("id"));
   if (!id) return c.json({ error: "invalid_id" }, 400);
@@ -706,7 +659,6 @@ app.delete("/:id", requirePermission("projects.manage"), async (c) => {
   const label = p.code || p.name;
   try {
     const blockers = await deleteBlockers(db(c), id);
-    // Named `documents`, not `blockers`: the page's errorText reads a `blockers` list as stage-gate keys.
     if (blockers.length > 0) return c.json({ error: "project_has_documents", message: blockedText(label, blockers), documents: blockers }, 409);
     await deleteProjectRows(db(c), id, Number(p.company_id));
   } catch (e) {
@@ -784,10 +736,6 @@ app.post("/:id/handover", requirePermission("projects.write"), failClosed(async 
   return c.json({ ok: true }, 201);
 }));
 
-// ── Files (R2 renovation/{projectId}/...) ───────────────────────────────
-
-/* Photos, short phone videos (owner, 24 Oct 2026: photos and videos everywhere in Beta) and PDFs. A video goes
-   straight from the request into storage; the size comes from Content-Length and is checked first. */
 const FILE_TYPES: Record<string, string> = { ...MEDIA_TYPES, "application/pdf": "pdf" };
 const FILE_MAX = 10 * 1024 * 1024;
 
@@ -818,8 +766,6 @@ app.get("/:id/files", requirePageAccess("projects.list"), async (c) => {
   const id = parseId(c.req.param("id"));
   const key = c.req.query("key") ?? "";
   if (!id || !key || key.includes("..")) return c.json({ error: "invalid_key" }, 400);
-  /* A drawing copied from another project keeps its file, so the key can carry that project's id (owner, 4 Nov 2026:
-     test projects with their source's drawings). Such a key opens only when this project's own rows name it. */
   if (!key.startsWith(`renovation/${id}/`)) {
     const named = await db(c).prepare(
       `SELECT 1 AS ok FROM project_design_files WHERE project_id = ? AND r2_key = ?
@@ -831,7 +777,6 @@ app.get("/:id/files", requirePageAccess("projects.list"), async (c) => {
   if (!(await projectInCompany(c, id))) return c.json({ error: "not_found" }, 404);
   const range = c.req.header("range");
   if (range) {
-    /* A video plays in the browser only when the player can ask for a part of it. */
     const head = await c.env.POD_BUCKET.head(key);
     if (!head) return c.json({ error: "not_found" }, 404);
     const part = await streamObject(c.env.POD_BUCKET, key, head.httpMetadata?.contentType || "application/octet-stream", key.split("/").pop() ?? "file", range);
@@ -845,8 +790,6 @@ app.get("/:id/files", requirePageAccess("projects.list"), async (c) => {
   headers.set("accept-ranges", "bytes");
   return new Response(obj.body, { headers });
 });
-
-// ── POD: evidence by room, and a printable delivery / completion note ────
 
 async function loadPod(c: Ctx, id: number) {
   const photos = await db(c).prepare(

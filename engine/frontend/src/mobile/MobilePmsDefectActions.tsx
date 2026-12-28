@@ -1,18 +1,7 @@
-/* Defect-file action timeline — the phone half of the defect review loop.
- *
- * Lifted out of MobilePMS.tsx so the save path can be rendered and driven by
- * a test on its own; that file is one of the largest in the repo and importing
- * it into a test drags in the whole PMS surface.
- */
 import { createContext, useContext, useState } from "react";
 import { api } from "../api/client";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
 
-// ── Defect-file ACTION TIMELINE (owner 2026-07-29) ──────────────
-// Append-only Ongoing / Done log the purchaser (Sim) + BD stamp on each
-// defect-list upload — every save ADDS an entry (status · name · time +
-// optional remark); history is never overwritten. Mirrors the desktop
-// TaskAttachmentRow timeline; provided by ProjectDetailView.
 export type AttachmentAction = {
   id: number;
   attachment_id: number;
@@ -36,9 +25,6 @@ export function DefectFileActions({ att }: { att: { id: number } }) {
   const notify = useNotify();
   if (!ctx) return null;
   const list = ctx.actions.filter((x) => x.attachment_id === att.id);
-  // Latest timeline entry drives the state machine: fresh (no action / legacy
-  // 'ongoing') awaits the reviewer; 'replace' awaits the purchaser; 'done' is
-  // resolved. Mirrors desktop TaskAttachmentRow.
   const latest = list.length ? list.reduce((m, a) => (a.id > m.id ? a : m)) : null;
   const isFresh = !latest || (latest.status !== "done" && latest.status !== "replace");
   const isEscalated = latest?.status === "replace";
@@ -51,13 +37,6 @@ export function DefectFileActions({ att }: { att: { id: number } }) {
       setRemark("");
       ctx.reload();
     } catch (e) {
-      // The draft is still kept for the retry — but the operator is TOLD.
-      // Swallowing this meant someone could stamp a defect photo "Done", have
-      // the server refuse it, watch the spinner stop, and walk away believing
-      // the defect was closed. The buttons that reach here are gated on a
-      // client-side regex over position_name / role_name with no backend
-      // capability behind it, so a refusal is a REACHABLE state here, not a
-      // theoretical one.
       await notify({
         title: "Not saved",
         body: e instanceof Error ? e.message : "Please try again.",

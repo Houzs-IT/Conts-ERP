@@ -36,6 +36,5 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     before: { month, unchargedCleans: unchargedCleans.length },
     after: { month, charged: charged.length, amount: charged.reduce((n, c) => n + c.amount, 0), skipped: skipped.length },
   });
-  // rolled: charges whose month's deductions are locked, so they go on a later statement (late bill).
   return json({ charged, skipped, rolled: charged.filter(c => c.rolledTo).length }, charged.length ? 201 : 200);
 };

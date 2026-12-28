@@ -1,9 +1,3 @@
-// The server half of docs/UI-STANDARDS.md, on a running local app (any data set):
-//   API_BASE=http://127.0.0.1:8791 API_EMAIL=dev@local.test API_PASSWORD=... node scripts/api-checks/standards.mjs
-// - every failure comes back in the { error: { code, message } } envelope, never a platform page or a stack trace;
-// - an endpoint that throws is answered INTERNAL with a plain sentence (functions/api/_middleware.ts);
-// - Airbnb / Booking.com / Agoda bookings cannot have their dates changed here (the drawer hides the button);
-// - the client wording: friendlyMessage() never shows a status number, SQL or a stack trace.
 import { check, done } from './harness.mjs';
 import { build } from 'esbuild';
 import { mkdtempSync } from 'node:fs';
@@ -32,7 +26,6 @@ check('signed out: JSON 401 envelope in plain words', r.status === 401 && r.json
 r = await call('POST', '/api/auth/login', undefined, { anon: true, raw: '{not json' });
 check('a handler that throws: INTERNAL envelope, plain sentence, no stack', r.status === 500 && r.json?.error?.code === 'INTERNAL' && plain(r.json.error.message), r.text.slice(0, 300));
 
-// An OTA booking: no date change from Conts, with the reason in words.
 r = await call('GET', '/api/reservations?view=all&size=100');
 const ota = (r.json?.data ?? []).find(b => ['airbnb', 'booking_com', 'agoda'].includes(b.channel) && !['cancelled', 'no_show', 'checked_out'].includes(b.state))
   ?? (r.json?.data ?? []).find(b => ['airbnb', 'booking_com', 'agoda'].includes(b.channel));
@@ -44,7 +37,6 @@ if (ota) {
   check('OTA booking: a date change is refused (409) in words', p.status === 409 && plain(p.json?.error?.message), p.text.slice(0, 200));
 }
 
-// The client's wording rules, run on the real src/lib/api.ts.
 const tmp = mkdtempSync(join(tmpdir(), 'std-'));
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 await build({ entryPoints: [join(root, 'src/lib/api.ts')], bundle: true, format: 'esm', platform: 'node', outfile: join(tmp, 'api.mjs'), logLevel: 'silent' });

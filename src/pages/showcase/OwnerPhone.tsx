@@ -24,7 +24,6 @@ const Svg = ({ d, size = 22 }: { d: string; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
 );
 
-/** The owner app on a phone, iOS or Android, with its own state (CONTS-0006 part 2, sample owner). */
 export function OwnerPhone({ platform, data, today }: { platform: 'ios' | 'android'; data: Sample; today: string }) {
   const ios = platform === 'ios';
   const [tab, setTab] = useState<Tab>('home');
@@ -47,7 +46,6 @@ export function OwnerPhone({ platform, data, today }: { platform: 'ios' | 'andro
 
   const go = (t: Tab) => { setTab(t); setSub(null); };
   const u = UNITS[unit];
-  // Owners see only Final owner statements; the month being prepared shows only as the next payout date.
   const finals = data.statements.filter(s => !s.processing);
   const preparing = data.statements.find(s => s.processing);
   const latest = finals[0];
@@ -287,7 +285,6 @@ function StayPage({ s, today }: { s: SampleStay; today: string }) {
   );
 }
 
-/** One month of a unit's stays as continuous bars per week row, like Airbnb's host app. */
 function PhoneMonth({ month, unitId, base, stays, today, onOpen }: { month: string; unitId: string; base: number; stays: SampleStay[]; today: string; onOpen: (s: SampleStay) => void }) {
   const first = `${month}-01`;
   const [y, m] = month.split('-').map(Number);

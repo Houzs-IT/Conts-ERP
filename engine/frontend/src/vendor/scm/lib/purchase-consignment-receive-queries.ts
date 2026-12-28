@@ -1,24 +1,3 @@
-// ----------------------------------------------------------------------------
-// Purchase Consignment Receive query hooks — a faithful clone of the GRN hooks
-// in flow-queries.ts, repointed at the parallel backend route mounted at
-// `/purchase-consignment-receives` (which mirrors `/grns` 1:1: same create body,
-// same detail shape, same header + line item endpoints).
-//
-// Numbering on the backend is `PCR-…`. The request/response shapes are kept
-// identical to the GRN hooks so the cloned PurchaseConsignmentReceiveNew /
-// PurchaseConsignmentReceiveDetail / PurchaseConsignmentReceives pages render
-// exactly like the GRN ones with only the endpoint + query key swapped.
-//
-// Query key namespace: ['pc-receive'] (+ '-detail') so purchase-consignment
-// cache invalidation never collides with the GRN cache.
-//
-// ── HOUZS VENDOR NOTES ──────────────────────────────────────────────────────
-//   - All reads/writes route through the vendored authedFetch (→ /api/scm/...),
-//     NOT 2990's supabase REST. The supabase import is dropped (it was unused by
-//     these hooks anyway — every call already went through authedFetch).
-//   - serviceNotify is the vendored dialog bridge (in-app notify, no window.*).
-// ----------------------------------------------------------------------------
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { serviceNotify } from './dialog-service';
 import { authedFetch } from './authed-fetch';
@@ -27,7 +6,6 @@ import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
-/* ── List ────────────────────────────────────────────────────────────── */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const usePurchaseConsignmentReceives = (status?: string) => useQuery({
   queryKey: ['pc-receive', 'list', status ?? 'all'],
@@ -37,7 +15,6 @@ export const usePurchaseConsignmentReceives = (status?: string) => useQuery({
   retryDelay: 800,
 });
 
-/* ── Detail ──────────────────────────────────────────────────────────── */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type PurchaseConsignmentReceiveDetail = { grn: any; items: any[] };
 export const PURCHASE_CONSIGNMENT_RECEIVE_REF: DocRefSpec<PurchaseConsignmentReceiveDetail> = {
@@ -50,7 +27,6 @@ export const PURCHASE_CONSIGNMENT_RECEIVE_REF: DocRefSpec<PurchaseConsignmentRec
 };
 export const usePurchaseConsignmentReceiveDetail = (ref: string | null) => useDocByRef(PURCHASE_CONSIGNMENT_RECEIVE_REF, ref);
 
-/* ── Outstanding PC Order lines (From-Order multi-picker) ─────────────── */
 export type OutstandingPcOrderLine = {
   orderItemId: string;
   purchaseConsignmentOrderId: string;
@@ -80,7 +56,6 @@ export const useOutstandingPcOrderLines = () => useQuery({
   retry: retryUnlessClientError,
 });
 
-/* ── Create + post ───────────────────────────────────────────────────── */
 /* `idempotencyKey` is OPTIONAL and must be destructured OUT of the body — the
    rest-spread would otherwise post it as a receive field. Pass one per receive
    intent (see lib/idempotency.ts): the middleware replays the first response —
@@ -104,7 +79,6 @@ export const usePostPurchaseConsignmentReceive = () => {
   });
 };
 
-/* ── Header update ───────────────────────────────────────────────────── */
 export const useUpdatePurchaseConsignmentReceiveHeader = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -122,7 +96,6 @@ export const useUpdatePurchaseConsignmentReceiveHeader = () => {
   });
 };
 
-/* ── Line items ──────────────────────────────────────────────────────── */
 export const useAddPurchaseConsignmentReceiveItem = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -166,7 +139,6 @@ export const useDeletePurchaseConsignmentReceiveItem = () => {
   });
 };
 
-/* ── Cancel (mirror GRN) ─────────────────────────────────────────────── */
 export const useCancelPurchaseConsignmentReceive = () => {
   const qc = useQueryClient();
   return useMutation({

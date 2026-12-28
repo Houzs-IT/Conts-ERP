@@ -1,7 +1,3 @@
-// The General Ledger's pure helpers (docs/bugs/0924): the query string the
-// server is asked with, the money dress, the other-side label, and the CSV
-// and the printed table — both exactly the rows the screen shows, each line's
-// unit and project included (chew, 4 Dec 2026).
 import { describe, expect, test } from 'vitest';
 import { counterLabel, fmtLedger, fmtSide, journalLabel, ledgerCsv, ledgerQuery, type LedgerReport } from './ledger-queries';
 import { ledgerTable } from './ledger-pdf';
@@ -29,7 +25,6 @@ describe('ledgerQuery', () => {
   });
 });
 
-/* Conts (finance phase 1, spec 3.5): one department's ledger when one is chosen. */
 describe('ledgerQuery by department', () => {
   test('the department rides along when chosen, and only then', () => {
     expect(ledgerQuery({ from: '2026-08-01', to: '2026-08-31', department: 'rental' })).toBe('from=2026-08-01&to=2026-08-31&department=rental');
@@ -55,7 +50,6 @@ describe('ledgerCsv — the rows the screen shows', () => {
     expect(rows[0]).toBe('Account,Date,Entry,Journal,Other side,Ref. 1,Ref. 2,Description,Unit,Project,Debit,Credit,Balance,Reversal');
     expect(rows[1]).toBe('310-0010 CASH AT BANK - MAYBANK,,,,,,,BALANCE B/F,,,,,"1,000.00",');
     expect(rows[2]).toBe('310-0010,10/08/2026,2990-JE-2608-0002,Bank,900-A001 ADVERTISEMENT,2990-HPV-2608-017,,"Facebook ads, ""August"" — LOO WEN WEI",M VERTICA D-18-03,B-22-03A renovation,,300.00,700.00,');
-    /* A line that names no unit or project (or an older engine that sends neither) leaves both cells empty. */
     expect(rows[3]).toBe('310-0010,20/08/2026,2990-JE-2608-0004,Bank,300-0000 ACCOUNT RECEIVEABLE +2,2990-SO-2608-004,,keyed twice,,,"1,610.00",,700.00,reversed');
     expect(rows[4]).toBe('310-0010,,,,,,,TOTAL,,,0.00,300.00,700.00,');
     expect(rows[5]).toBe(',,,,,,,GRAND TOTAL,,,0.00,300.00,,');
