@@ -41,6 +41,9 @@ export type MobileRoute =
   | { t: "so-detail"; docNo: string }
   /** Deep link to one production order. */
   | { t: "production-detail"; id: string }
+  | { t: "record-detail"; list: string; label: string; id: string }
+  | { t: "project"; projectId: number }
+  | { t: "service-case"; caseId: number }
   /** A real destination that this user's position may not open. */
   | { t: "locked"; label: string }
   /** No phone screen of its own: the computer page, behind its own guard, inside the phone's frame. */
@@ -49,6 +52,51 @@ export type MobileRoute =
   | { t: "not-found"; path: string };
 
 export type MobileDestination = { to: string; label: string };
+
+export type RenovationPageAccess = { area: string; label: string };
+
+const RENOVATION_PAGE_ACCESS: Readonly<Record<string, RenovationPageAccess>> = {
+  quotations: { area: "scm.sales.quotations", label: "Quotations" },
+  templates: { area: "scm.sales.quotations", label: "Quotations" },
+  packages: { area: "scm.sales.packages", label: "Packages" },
+  "variation-orders": { area: "scm.sales.amendments", label: "Variation orders" },
+  contracts: { area: "scm.sales.orders", label: "Sales Orders" },
+  settings: { area: "scm.sales.orders", label: "SO Maintenance" },
+};
+
+export function renovationPageAccess(pathname: string): RenovationPageAccess | null {
+  const section = /^\/scm\/renovation\/([^/]+)/.exec(pathname)?.[1];
+  if (section === undefined) return null;
+  return RENOVATION_PAGE_ACCESS[section] ?? RENOVATION_PAGE_ACCESS.quotations;
+}
+
+const RECORD_PATH = /^(\/scm\/(?:purchase-orders|grns|delivery-orders|sales-invoices))\/([0-9a-f-]{36})$/;
+const PROJECT_PATH = /^\/(?:renovation\/)?projects\/(\d+)$/;
+const SERVICE_CASE_PATH = /^\/assr\/(\d+)$/;
+
+function resolveRecordRoute(
+  path: string,
+  visible: readonly MobileDestination[],
+  allKnown: readonly MobileDestination[],
+): MobileRoute | null {
+  const openWhenListIsVisible = (list: string, open: (label: string) => MobileRoute): MobileRoute | null => {
+    const namesList = (destination: MobileDestination): boolean => mobileDestinationMatches(list, destination.to);
+    const visibleList = visible.find(namesList);
+    if (visibleList) return open(visibleList.label);
+    const knownList = allKnown.find(namesList);
+    return knownList ? { t: "locked", label: knownList.label } : null;
+  };
+  const record = RECORD_PATH.exec(path);
+  if (record) {
+    const [, list, id] = record;
+    return openWhenListIsVisible(list, (label) => ({ t: "record-detail", list, label, id }));
+  }
+  const project = PROJECT_PATH.exec(path);
+  if (project) return openWhenListIsVisible("/projects", () => ({ t: "project", projectId: Number(project[1]) }));
+  const serviceCase = SERVICE_CASE_PATH.exec(path);
+  if (serviceCase) return openWhenListIsVisible("/assr", () => ({ t: "service-case", caseId: Number(serviceCase[1]) }));
+  return null;
+}
 
 /** Views of a page that only the computer page draws, at an address the phone otherwise has a screen for. */
 const COMPUTER_VIEWS: Partial<Record<string, readonly string[]>> = {
@@ -179,6 +227,9 @@ export function resolveMobileRoute(
       return { t: "not-found", path };
     }
   }
+
+  const recordRoute = resolveRecordRoute(path, visible, allKnown);
+  if (recordRoute) return recordRoute;
 
   return isKnownStaffLocation(path)
     ? { t: "staff-page", to: canonical }
