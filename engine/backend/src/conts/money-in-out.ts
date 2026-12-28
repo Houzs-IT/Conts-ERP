@@ -22,7 +22,10 @@
 // does a payment of a bill older than the ledger.
 //
 // Rows are grouped by what the other account is; income and costs keep the Profit and loss's own headings. Loans and
-// related parties are a group of their own on both sides, so the page can also say the net without them.
+// related parties are a group of their own on both sides, so the page can also say the net without them. Two accounts hold
+// a unit's rent by its contract (scm/shared/unit-money.ts), and neither is on the Profit and loss: what is kept for the
+// owner of a unit we only manage is a group of its own, coming in and going out; rent that waits for the month's entry to
+// make it income is rent received, and prints beside the rest of it.
 // ----------------------------------------------------------------------------
 import { periodProblem } from '../acc/cleaning-charge';
 import { addMonths, monthsBetween } from '../acc/dashboard';
@@ -37,6 +40,7 @@ import { canReadBooks } from '../scm/lib/houzs-perms';
 import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
 import { allowedIds, resolveLayout } from '../scm/routes/accounting-report-layouts';
 import { readWindows } from '../scm/routes/accounting-reports';
+import { FOR_OWNERS, RENT, RENT_AHEAD } from '../scm/shared/unit-money';
 import { cleaningTeam, loadSubDepartments, maintenanceTeam } from './sub-departments';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped throughout the acc layer */
@@ -51,7 +55,7 @@ export type Part = (typeof PARTS)[number];
 /* ── What an account is ────────────────────────────────────────────────── */
 
 type Kind = 'customers' | 'tradingIncome' | 'costOfSales' | 'otherIncome' | 'expenses' | 'taxation'
-  | 'accruals' | 'utilities' | 'suppliers' | 'deposits' | 'assets' | 'loans' | 'other';
+  | 'accruals' | 'utilities' | 'suppliers' | 'owners' | 'deposits' | 'assets' | 'loans' | 'other';
 
 /** The balance sheet's accounts by their code in the accountant's chart; the longest start that fits decides. */
 const KIND_BY_CODE: Record<string, Kind> = {
@@ -59,6 +63,7 @@ const KIND_BY_CODE: Record<string, Kind> = {
   '33': 'deposits', '34': 'deposits', '35': 'deposits', '44': 'deposits', '47': 'deposits',
   '400-': 'suppliers', '405-': 'suppliers', '410-': 'accruals', '420-': 'utilities',
   '20': 'assets', '320-': 'assets', '43': 'taxation', '49': 'taxation',
+  [FOR_OWNERS]: 'owners', [RENT_AHEAD]: 'tradingIncome',
   /* Money lent and borrowed: capital, related companies, directors, the people the company owes, banks, hire purchase. */
   '1': 'loans', '305-H001': 'loans', '36': 'loans', '405-0001': 'loans', '405-0002': 'loans', '420-1': 'loans', '45': 'loans', '46': 'loans', '495-': 'loans',
 };
@@ -77,6 +82,7 @@ const GROUPS: ReadonlyArray<{ id: string; side: Side; label: string; pnl?: strin
   { id: 'in:customers', side: 'in', label: 'Customers' },
   { id: 'in:tradingIncome', side: 'in', label: 'Trading income', pnl: 'tradingIncome' },
   { id: 'in:otherIncome', side: 'in', label: 'Other income', pnl: 'otherIncome' },
+  { id: 'in:owners', side: 'in', label: 'Rent collected for owners' },
   { id: 'in:deposits', side: 'in', label: 'Deposits and advances' },
   { id: 'in:costs', side: 'in', label: 'Costs paid back' },
   { id: 'in:fees', side: 'in', label: 'Taken off before the money came in' },
@@ -89,6 +95,7 @@ const GROUPS: ReadonlyArray<{ id: string; side: Side; label: string; pnl?: strin
   { id: 'out:utilities', side: 'out', label: "Units' utilities" },
   { id: 'out:suppliers', side: 'out', label: 'Suppliers, not split by cost' },
   { id: 'out:income', side: 'out', label: 'Income paid back or passed on' },
+  { id: 'out:owners', side: 'out', label: 'Rent passed on to owners' },
   { id: 'out:customers', side: 'out', label: 'Paid back to customers' },
   { id: 'out:deposits', side: 'out', label: 'Deposits and advances' },
   { id: 'out:assets', side: 'out', label: 'Assets bought' },
@@ -337,8 +344,11 @@ export type MoneyInOut = {
 
 const rowId = (group: string, key: string): string => `${group}/${key}`;
 
+/** Rent that waits for its month has no place on the Profit and loss: here it is beside the rent. */
+const besideRent = (items: LayoutItem[]): LayoutItem[] => items.flatMap((it): LayoutItem[] => (
+  it.kind === 'category' ? [{ ...it, children: besideRent(it.children) }] : it.kind === 'account' && it.code === RENT ? [it, { kind: 'account', code: RENT_AHEAD }] : [it]));
 /** A Profit and loss block's headings without the layer that only names the chart's section. */
-const headings = (items: LayoutItem[]): LayoutItem[] => items.flatMap((it) => (it.kind === 'category' && it.id.startsWith('sec:') ? it.children : [it]));
+const headings = (items: LayoutItem[]): LayoutItem[] => besideRent(items.flatMap((it) => (it.kind === 'category' && it.id.startsWith('sec:') ? it.children : [it])));
 
 /** The rows that have a figure, under their groups and headings, in print order. */
 function rowsOf(books: Books, companyId: number, side: Side): MoneyRow[] {

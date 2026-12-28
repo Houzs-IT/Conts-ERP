@@ -6,6 +6,8 @@
        sen; what has no bill yet, or a bill whose lines are not here, is said as that;
      · what a receipt had taken off, a cost paid back, and income paid back have groups of their own;
      · loans and related parties are a group on both sides; an account the chart files nowhere else is not lost;
+     · rent kept for the owner of a unit we only manage is a group on both sides, no supplier's; rent that waits for its
+       month is beside the rent;
      · the departments add up to the whole; drafts, reversal pairs and other companies are not here;
      · a figure's own lines add up to it; both are read with the statements' key. */
 import { Hono } from 'hono';
@@ -218,6 +220,39 @@ describe('receipts and payments', () => {
     // Every figure has its row, and every row but the headings its figure.
     const ids = new Set([...own.receipts, ...own.payments].filter((x) => x.kind === 'row').map((x) => x.id));
     expect(new Set(Object.keys(figures(own)))).toEqual(ids);
+  });
+
+  test("rent kept for a unit's owner is a group of its own, and rent that waits for its month is beside the rent", async () => {
+    const sales = (code: string, name: string, over: Row = {}): Row => account(code, name, 'INCOME', 'SALES', { parent_code: '550-0000', ...over });
+    const plain = await report();
+    const r = await report(world({
+      accounts: [...ACCOUNTS, sales('550-0000', 'RENTALS', { parent_code: null }), sales('550-0010', 'NIGHTS'), sales('550-0060', 'RENT'), sales('550-0070', 'LAUNDRY'),
+        account('405-0004', 'KEPT FOR OWNERS', ...OWED), account('471-0000', 'RENT AHEAD', ...OWED)],
+      v_gl_entries: [...LINES,
+        ...entry('JE-30', '2026-11-03', 'RCT R-30', [['310-0010', 200_000], ['405-0004', -200_000, RENTAL]]),
+        ...entry('JE-31', '2026-11-04', 'RCT R-31', [['310-0010', 270_000], ['471-0000', -150_000, RENTAL], ['550-0060', -80_000, RENTAL], ['550-0070', -10_000, RENTAL], ['550-0010', -30_000, RENTAL]]),
+        // The month's entry makes the rent income: no money moves.
+        ...entry('JE-32', '2026-11-30', 'R2R 2026-11', [['471-0000', 150_000, RENTAL], ['550-0060', -150_000, RENTAL]]),
+        // The owner is paid by a voucher with no bill, and a tenant gets back rent paid ahead.
+        ...entry('JE-33', '2026-12-04', 'PV PV-33', [['405-0004', 180_000, RENTAL], ['310-0010', -180_000, { party_name: 'OWNER ONE' }]]),
+        ...entry('JE-34', '2026-12-05', 'PV PV-34', [['471-0000', 50_000, RENTAL], ['310-0010', -50_000]]),
+      ],
+    }));
+    expect(figures(r)).toEqual({
+      ...figures(plain), 'in:owners/405-0004': 200_000, 'out:owners/405-0004': 180_000, 'out:income/471-0000': 50_000,
+      'in:tradingIncome/471-0000': 150_000, 'in:tradingIncome/550-0060': 80_000, 'in:tradingIncome/550-0070': 10_000, 'in:tradingIncome/550-0010': 30_000,
+    });
+    const labels = (rows: MoneyInOut['receipts'], from: string, to: string) => {
+      const all = rows.map((x) => `${'  '.repeat(x.depth - 1)}${x.label}`);
+      return all.slice(all.indexOf(from), all.indexOf(to));
+    };
+    expect(labels(r.receipts, 'Trading income', 'Costs paid back')).toEqual([
+      'Trading income', '  RENTALS', '    550-0010 · NIGHTS', '    550-0060 · RENT', '    471-0000 · RENT AHEAD', '    550-0070 · LAUNDRY', '  551-0001 · STAYS',
+      'Rent collected for owners', '  405-0004 · KEPT FOR OWNERS',
+    ]);
+    expect(labels(r.payments, 'Income paid back or passed on', 'Deposits and advances')).toEqual([
+      'Income paid back or passed on', '  471-0000 · RENT AHEAD', '  551-0001 · STAYS', 'Rent passed on to owners', '  405-0004 · KEPT FOR OWNERS',
+    ]);
   });
 });
 
