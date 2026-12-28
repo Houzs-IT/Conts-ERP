@@ -4,7 +4,8 @@
      · part paid when one is paid, paid when both are;
      · one cancelled: the request keeps the other and its amount, and the missing one can be made again; both cancelled:
        the request is what was first asked;
-     · every reader finds the request from either bill, and either bill from the request. */
+     · every reader finds the request from either bill, and either bill from the request;
+     · a half that was not kept leaves who made it and why it went. */
 import { Hono } from 'hono';
 import { describe, expect, test, vi } from 'vitest';
 import { fakeRunScmPgCommand } from './lib/fake-scm-command';
@@ -43,7 +44,7 @@ function world(request: Row = {}) {
   app.use('*', async (c, next) => {
     const set = (k: string, v: unknown) => c.set(k as never, v as never);
     set('supabase', sb); set('companyId', CO); set('user', { id: SCM_SYSTEM_STAFF_ID }); set('allowedCompanyIds', [CO]); set('companies', [{ id: CO, code: 'HC' }]); set('companyCode', 'HC');
-    set('houzsUser', { name: 'Chew', permissions_set: ['create', 'write', 'post', 'cancel'].map((k) => `scm.payment_voucher.${k}`) });
+    set('houzsUser', { name: 'Aina', permissions_set: ['create', 'write', 'post', 'cancel'].map((k) => `scm.payment_voucher.${k}`) });
     await next();
   });
   app.route('/ap-invoices', apInvoices);
@@ -55,6 +56,7 @@ const half = (ref: string, amountSen: number, fileIds: string[], over: Row = {})
   lines: [{ description: ref, debitAccountCode: '900-A001', amountSen, department: 'supply', projectId: 7, ...over }] });
 const split = (a = half('A-1', 50_000, ['F1'], { sourceRequestLineId: '11111111-1111-4111-8111-111111111111' }), b = half('A-2', 47_000, ['F2'])) =>
   ({ supplierId: 'S1', paymentRequestId: 'Q1', splitBills: [a, b] });
+const kept = (w: ReturnType<typeof world>) => (w.sb.tables.entity_audit_log ?? []).map((r) => [r.actor_name_snapshot, r.action, String(r.entity_doc_no).slice(-3), r.note]);
 const linesOf = (w: ReturnType<typeof world>) => w.sb.tables.payment_request_lines.slice().sort((a, b) => a.sort - b.sort).map((l) => [l.description, l.amount_sen]);
 
 describe('splitting', () => {
@@ -80,7 +82,20 @@ describe('splitting', () => {
       expect(((await res.json()) as { message: string }).message).toMatch(/^Invoice 2: /);
       expect([w.sb.tables.ap_invoices, w.sb.tables.ap_invoice_lines].map((t) => t.length)).toEqual([0, 0]);
       expect(w.req()).toMatchObject({ ap_invoice_id: null, amount_sen: 97_000 });
+      expect(kept(w)).toEqual([['Aina', 'CREATE', '001', 'Made from a payment request'], ['Aina', 'DELETE', '001', 'The other invoice of the split was not saved']]);
     }
+  });
+  test('the request is given an invoice while both are being made: both are cancelled, and say why', async () => {
+    const w = world();
+    const from = w.sb.from;
+    w.sb.from = (t: string) => {
+      if (t === 'ap_invoice_lines' && w.sb.tables.ap_invoices.length === 2) w.sb.tables.payment_requests[0] = { ...w.req(), ap_invoice_id: 'made-elsewhere' };
+      return from(t);
+    };
+    expect((await w.send('', split())).status).toBe(409);
+    expect(w.sb.tables.ap_invoices.map((b) => b.status)).toEqual(['CANCELLED', 'CANCELLED']);
+    const why = 'The payment request already had an AP invoice';
+    expect(kept(w).slice(2)).toEqual([['Aina', 'CANCEL', '001', why], ['Aina', 'CANCEL', '002', why]]);
   });
   test('two halves exactly; a deposit is not split', async () => {
     expect((await world().send('', { ...split(), splitBills: [half('A-1', 1, [])] })).status).toBe(400);

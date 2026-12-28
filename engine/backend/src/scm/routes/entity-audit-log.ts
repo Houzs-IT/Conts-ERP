@@ -71,9 +71,9 @@ export const entityAuditLogHandler = async (c: Context<{ Bindings: Env; Variable
     return c.json({ error: 'unknown_entity_type', message: `No audit trail is kept for "${entityType}".` }, 400);
   }
   if (!entityId) return c.json({ error: 'entity_id_required' }, 400);
-  /* Conts: the ledger settings' history is the Ledger's, like the settings themselves. The real caller is houzsUser:
-     supabaseAuth pins 'user' to the system staff row, which holds no keys. */
-  if (entityType === 'LEDGER_SETTINGS' && !holdsLedger(c.get('houzsUser'))) return c.json({ error: 'Your role cannot open the accounts.' }, 403);
+  /* Conts: the ledger settings' and a journal's history is the Ledger's, like the settings and the journal themselves.
+     The real caller is houzsUser: supabaseAuth pins 'user' to the system staff row, which holds no keys. */
+  if ((entityType === 'LEDGER_SETTINGS' || entityType === 'JOURNAL_ENTRY') && !holdsLedger(c.get('houzsUser'))) return c.json({ error: 'Your role cannot open the accounts.' }, 403);
 
   const rawLimit = Number(c.req.query('limit'));
   const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, MAX_LIMIT) : DEFAULT_LIMIT;

@@ -76,6 +76,7 @@ function harness(
   app.use('*', async (c, next) => {
     c.set('supabase' as never, {
       from: (t: string) => new FakeQuery((tables[t] ||= []), log),
+      rpc: async () => ({ data: true, error: null }), // can the history be written? (conts/books-history.ts)
     } as never);
     c.set('companyId' as never, companyId as never);
     c.set('houzsUser' as never, { permissions_set: perms } as never);

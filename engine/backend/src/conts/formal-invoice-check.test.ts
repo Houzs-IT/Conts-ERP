@@ -1,6 +1,7 @@
 /* The Check button on the Formal invoices tab (finance, 28 Dec 2026; formal-invoice-check.ts). Pinned:
      · one press turns the quotation into the formal invoice: its number and date, the ledger re-posted on that date, the
-       request off the list, the invoice's papers on the bill and the quotation's copy off it, the request's own kept;
+       request off the list, the invoice's papers on the bill and the quotation's copy off it, the request's own kept; the
+       AP invoice's history says who pressed it;
      · a paper attached to the bill by hand stays, and nothing comes off when the invoice could not be copied;
      · refused when the total differs, the paper is not an invoice, it was read from other papers, or by who may not edit;
      · each paper is read once; trouble at the reader keeps nothing;
@@ -83,6 +84,10 @@ describe('Check', () => {
     expect([bucket.has('k/F-quo'), t.payment_request_files!.length]).toEqual([true, 2]);
     expect(t.journal_entries!.some(j => j.entry_date === '2026-12-11')).toBe(true);
     expect((await post('/Q1/replace', press)).status).toBe(409);
+    expect(t.entity_audit_log!.map(h => [h.actor_name_snapshot, h.entity_type, h.entity_doc_no, h.action])).toEqual([['Finance', 'AP_INVOICE', 'TC-API-1', 'UPDATE']]);
+    expect(t.entity_audit_log![0]!.field_changes).toEqual(expect.arrayContaining([
+      { field: 'kind', from: 'Quotation', to: 'Formal invoice' }, { field: 'supplierInvoiceRef', from: null, to: 'INV-9' }, { field: 'invoiceDate', from: '2026-12-07', to: '2026-12-11' },
+    ]));
   });
   test('replaced on the AP invoice itself: its papers follow by their own call, not while it is a quotation', async () => {
     const { t, post } = world();

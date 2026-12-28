@@ -50,6 +50,7 @@ import { SplitApInvoiceForm, splitHalves, type SplitBillInput, type SplitHalf } 
 import { takePvFiles } from '../../vendor/scm/lib/pv-file-handoff';
 import { generateApListingPdf } from '../../vendor/scm/lib/ap-invoice-listing-pdf';
 import { DocFilesCard } from '../../vendor/scm/components/DocFilesCard';
+import { DocumentHistoryButton } from './DocumentHistoryDrawer';
 import { LineFilesButton } from '../../components/doc-attachments/DocAttachments';
 import { Modal } from '../../vendor/scm/components/Modal';
 import { SearchCombo } from '../../vendor/scm/components/SearchCombo';
@@ -652,6 +653,7 @@ export const ApInvoices = () => {
           actions={(
             <>
               <span style={soft}>{humaniseStatusKey(detail.invoice.status)}</span>
+              <DocumentHistoryButton doc="AP_INVOICE" id={detail.invoice.id} label={detail.invoice.invoice_number} record={detail.invoice} />
               {canCreate && byHand && detail.invoice.status !== 'CANCELLED' && (
                 <Button variant="secondary" size="sm" onClick={() => openEdit(detail)}>Edit</Button>
               )}

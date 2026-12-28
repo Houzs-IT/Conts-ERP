@@ -109,4 +109,38 @@ describe('the document vocabularies match what their routes write', () => {
       expect(missing).toEqual([]);
     });
   }
+
+  /* Conts: an AP invoice and a journal are read before and after instead (backend conts/books-history.ts): the record's
+     own fields, and each line's under its number. */
+  it('AP_INVOICE and JOURNAL_ENTRY label every field books-history.ts writes, and read its money as money', () => {
+    const src = repoFile('backend/src/conts/books-history.ts');
+    const keysIn = (block: string | undefined): string[] => [...(block ?? '').matchAll(/(\w+): /g)].map((m) => m[1]!);
+    const heads = [...src.matchAll(/head: \{([\s\S]*?)\},\n/g)].map((m) => keysIn(m[1]));
+    const line = keysIn(/const shown = [\s\S]*?=> \(\{([\s\S]*?)\n\}\);/.exec(src)?.[1]);
+    expect(heads.map((h) => h.length)).toEqual([6, 4]);
+    expect(line).toHaveLength(10);
+    const written: Array<[HistoryDocType, string[], string[]]> = [
+      ['AP_INVOICE', [...heads[0]!, 'supplier', 'jeNo'], ['debitSen', 'creditSen']], ['JOURNAL_ENTRY', heads[1]!, ['amountSen']],
+    ];
+    for (const [doc, head, notItsOwn] of written) {
+      const { fields, fallbackFieldLabel, moneyFields } = DOCS[doc].labels;
+      for (const key of [...head, 'status', 'lineCount', 'reversalJeNo']) expect(fields[key], `${doc} ${key}`).toBeTruthy();
+      for (const key of line) expect(fallbackFieldLabel?.(`line3.${key}`), `${doc} ${key}`).toMatch(/^Line 3 [a-z ]+$/);
+      for (const key of [...head, ...line].filter((k) => k.endsWith('Sen') && !notItsOwn.includes(k))) expect(moneyFields?.has(key), `${doc} ${key}`).toBe(true);
+      expect(fallbackFieldLabel?.('anything')).toBeUndefined();
+    }
+  });
+});
+
+describe('where the drawer lies', () => {
+  /* It opens from a page and from a pop-out alike. jsdom paints nothing, so the layers are read from their sources. */
+  it('over the pop-out a record opens in, under the "are you sure?"', () => {
+    const layer = (rel: string, at: RegExp): number => Number(at.exec(repoFile(rel))?.[1]);
+    const css = 'frontend/src/components/audit/AuditHistoryPanel.module.css';
+    const popOut = layer('frontend/src/vendor/scm/components/Modal.tsx', /zIndex: (\d+)/);
+    const beside = layer(css, /\.historyBackdrop \{[^}]*z-index: (\d+)/), drawer = layer(css, /\.historyPanel \{[^}]*z-index: (\d+)/);
+    const sure = layer('frontend/src/vendor/scm/components/ConfirmDialog.tsx', /zIndex: (\d+)/);
+    expect([popOut, beside, drawer, sure]).toEqual([...[popOut, beside, drawer, sure]].sort((a, b) => a - b));
+    expect(new Set([popOut, beside, drawer, sure]).size).toBe(4);
+  });
 });

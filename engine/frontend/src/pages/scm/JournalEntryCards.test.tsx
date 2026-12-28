@@ -8,7 +8,8 @@
      · the account is typed to, every word matching the code or the name;
      · Edit (owner 2026-09-15: 我无法 edit) opens the form on the entry's own
        date, number and lines — the parties kept — and Save goes to the edit,
-       "Save & post" on a posted entry, never to a create. */
+       "Save & post" on a posted entry, never to a create;
+     · History, on a manual journal, says who entered it (owner, 28 Dec 2026). */
 
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
@@ -60,6 +61,11 @@ vi.mock('./accounting-phase1-queries', () => ({
   useReverseJournalEntry: () => ({ mutate: reverseMutate, isPending: false }),
   useEditJournalEntry: () => ({ mutate: editMutate, isPending: false }),
 }));
+const historyAsked = vi.fn((_type: string, _id: string | null) => undefined);
+vi.mock('../../vendor/scm/lib/entity-audit-queries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../vendor/scm/lib/entity-audit-queries')>()),
+  useEntityAuditLog: (type: string, id: string | null) => { historyAsked(type, id); return { data: [], isLoading: false, error: null }; },
+}));
 
 import { JeDetailCard, NewJournalForm, jeSourceWord, journalSaveProblems, seedFromEntry, editSeedFromEntry, senToRm, type DraftLine, type DraftSeed, type EditSeed } from './JournalEntryCards';
 
@@ -104,6 +110,27 @@ describe('an entry opened', () => {
     detail = { journalEntry: { ...JE, id: 'je-9', source_type: 'SOPAY' }, lines: LINES };
     renderCard(<JeDetailCard id="je-9" onClose={() => {}} onCopy={onCopy} />);
     expect(screen.getAllByText('Copy')).toHaveLength(1);
+    detail = { journalEntry: JE, lines: LINES };
+  });
+});
+
+describe("an entry's history", () => {
+  test("a manual journal's own; one from before it was kept says when it was entered and that no name was", () => {
+    detail = { journalEntry: { ...JE, created_at: '2026-06-30T01:15:00Z' }, lines: LINES };
+    renderCard(<JeDetailCard id="je-163" onClose={() => {}} />);
+    expect(historyAsked).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('History'));
+    expect(historyAsked).toHaveBeenCalledWith('JOURNAL_ENTRY', 'je-163');
+    const drawer = screen.getByRole('dialog', { name: 'Journal history' });
+    expect(within(drawer).getByText('Entered on 30/06/2026 09:15. Who entered it was not recorded.')).toBeTruthy();
+    expect(within(drawer).getByText('Posted on 01/07/2026 08:00. Who posted it was not recorded.')).toBeTruthy();
+    detail = { journalEntry: JE, lines: LINES };
+  });
+
+  test("a document's entry has none here: its document says who", () => {
+    detail = { journalEntry: { ...JE, id: 'je-9', source_type: 'SOPAY' }, lines: LINES };
+    renderCard(<JeDetailCard id="je-9" onClose={() => {}} />);
+    expect(screen.queryByText('History')).toBeNull();
     detail = { journalEntry: JE, lines: LINES };
   });
 });

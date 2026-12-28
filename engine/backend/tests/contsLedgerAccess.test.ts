@@ -257,7 +257,7 @@ describe('the real mounts', () => {
   });
 });
 
-describe('the ledger settings history is the Ledger\'s', () => {
+describe('the ledger settings history and a journal\'s are the Ledger\'s', () => {
   test('holdsLedger takes the key, never the wildcard', async () => {
     const { holdsLedger } = await import('../src/conts/ledger-access');
     expect(holdsLedger({ permissions_set: new Set(['*']) })).toBe(false);
@@ -267,10 +267,10 @@ describe('the ledger settings history is the Ledger\'s', () => {
 
   /* Through the real handler, the way supabaseAuth leaves the context: 'user' is the pinned system staff row with no
      keys, the caller is houzsUser. */
-  test('the change history route gives LEDGER_SETTINGS to the Ledger only, reading the real caller', async () => {
+  test.each(['LEDGER_SETTINGS', 'JOURNAL_ENTRY'])('the change history route gives %s to the Ledger only, reading the real caller', async (kind) => {
     const { entityAuditLogHandler } = await import('../src/scm/routes/entity-audit-log');
     const { fakeSb } = await import('../src/scm/lib/fake-postgrest');
-    const sb = fakeSb({ entity_audit_log: [{ id: 1, entity_type: 'LEDGER_SETTINGS', entity_id: '1', company_id: 1, action: 'UPDATE', created_at: '2026-10-22' }] });
+    const sb = fakeSb({ entity_audit_log: [{ id: 1, entity_type: kind, entity_id: '1', company_id: 1, action: 'UPDATE', created_at: '2026-10-22' }] });
     const call = async (perms: string[]) => {
       const app = new Hono<{ Variables: { supabase: unknown; companyId: number; user: unknown; houzsUser: unknown } }>();
       app.use('*', async (c, next) => {
@@ -282,7 +282,7 @@ describe('the ledger settings history is the Ledger\'s', () => {
       });
       type Ctx = Parameters<typeof entityAuditLogHandler>[0];
       app.get('/:entityType/:entityId', (c) => entityAuditLogHandler(c as unknown as Ctx));
-      return app.request('/LEDGER_SETTINGS/1');
+      return app.request(`/${kind}/1`);
     };
     expect((await call(['*'])).status).toBe(403);
     const ok = await call([LEDGER_KEY]);

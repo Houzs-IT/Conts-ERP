@@ -16,7 +16,7 @@ import { addressLines, type OwnerAddress, type Owner } from '../owners/shared';
 import { SearchSelect } from '../../components/Select';
 import { useApi } from '../../lib/useApi';
 import { masked as maskTail } from '../../lib/format';
-import { MODEL, codeName, codeLabel, PURPOSES, USED_BY } from '../../lib/revenueModel';
+import { MODEL, codeName, codeLabel, PURPOSES, USED_BY, usedByHelp } from '../../lib/revenueModel';
 import { useContractTypes } from '../../lib/useContractTypes';
 import { BedsEditor, BaysEditor, bedsText, baysText } from './UnitExtras';
 import { UnitCleaning, missingCleanPrice, type UnitPriceData } from './UnitCleaning';
@@ -134,7 +134,7 @@ export function DetailsForm({ u, owner, buildings, canEdit, onChange, onOpenCont
           <Select label="Purpose" value={u.purpose ?? 'rental'} onChange={v => onChange({ purpose: v as NonNullable<Unit['purpose']> })}
             options={PURPOSES.map(p => ({ value: p.value, label: p.label }))} />
         </Labeled>
-        <Labeled label="Used by" help="Optional: which business uses the unit.">
+        <Labeled label="Used by" help={usedByHelp(u.purpose)}>
           <Select label="Used by" value={u.usedBy ?? ''} onChange={v => onChange({ usedBy: v || null })}
             options={[{ value: '', label: 'Not set' }, ...USED_BY]} />
         </Labeled>

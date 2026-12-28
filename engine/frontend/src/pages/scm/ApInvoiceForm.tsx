@@ -429,7 +429,7 @@ export const ApInvoiceForm = ({
         <tbody>
           {v.lines.map((l, lineIndex) => {
             const position = lineIndex + 1;
-            const note = noteOf({ account: l.debitAccountCode, words: l.description, unitId: l.unitId ?? null }, v.invoiceDate);
+            const note = noteOf({ account: l.debitAccountCode, words: l.description, unitId: l.unitId ?? null, department: l.department, subDepartmentId: l.subDepartmentId }, v.invoiceDate);
             const cell: Record<string, React.ReactNode> = {
               account: <><div ref={markWrongBox(l.rid, 'account')} style={{ display: 'contents' }}><AccountSelect accounts={lineAccounts} value={l.debitAccountCode} className={styles.fieldInput}
                 onChange={(code) => patchLine(l.rid, { debitAccountCode: code })} placeholder="— account this line charges —" /></div><LineNote words={note} /></>,

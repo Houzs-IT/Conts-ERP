@@ -49,6 +49,7 @@ export type ApInvoiceHeader = {
   id: string; invoice_number: string; supplier_id: string; supplier_invoice_ref: string | null;
   invoice_date: string; due_date: string | null; currency: string; total_sen: number; paid_sen: number;
   status: string; notes: string | null; posted_at: string | null; posted_by: string | null;
+  created_at?: string | null; cancelled_at?: string | null; cancelled_by?: string | null;
   /** Conts (chew, 15 Nov 2026): the payment request it was made from, and a quotation not yet replaced by its formal invoice. */
   payment_request_id?: string | null; provisional?: boolean;
   /** Conts: the month whose Make final this bill to owners is kept in line with; changed and paid on the Unit report. */

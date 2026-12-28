@@ -7,7 +7,9 @@
      · made final again, the invoice keeps its number and the month moves by the difference; what waits keeps its line;
      · the rent of the units we rent to let on is income in the month, from what their tenants paid ahead (471-0000);
      · of a unit we only manage, our fee is income and the bills we paid come back, from what we hold for its owner (405-0004);
-     · refused: a total below what is paid, the same bill keyed by hand, field staff, two calls at once. */
+     · of a unit a renovation team uses, all of it is that team's, and what was moved to the team since stays where it is;
+     · refused: a total below what is paid, the same bill keyed by hand, field staff, two calls at once;
+     · each invoice keeps who had it recorded, changed or cancelled. */
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fakeRunScmPgCommand } from '../../tests/lib/fake-scm-command';
@@ -35,12 +37,12 @@ function world(over: Record<string, Row[]> = {}) {
     suppliers: [{ id: 's-ps', company_id: CO, code: '400-P002', name: 'PROFIT SHARING', control_account: '400-0000' }, { id: 's-lt', company_id: CO, code: '400-L002', name: 'LONG TERM RENTAL', control_account: '400-0000' }],
     acc_sub_departments: [sub('sub-general', 'Rental (general)', 0, 'rental_general'), sub('sub-clean', 'Cleaning', 1), sub('sub-maint', 'Maintenance', 2)],
     conts_units: [1, 2, 3, 4, 5].map(unit),
-    ap_invoices: [], ap_invoice_lines: [], journal_entries: [], journal_entry_lines: [], acc_account_roles: [],
+    ap_invoices: [], ap_invoice_lines: [], journal_entries: [], journal_entry_lines: [], acc_account_roles: [], entity_audit_log: [],
     acc_company_settings: [{ company_id: CO, ledger_start_date: '2026-09-01', fiscal_year_end_month: 8 }],
     v_gl_entries: [{ line_id: 'l-1', company_id: CO, account_code: '650-0120', debit_sen: 30_000, credit_sen: 0, department: 'rental', sub_department_id: 'sub-general', project_id: null }],
     ledger_owner_charges: [{ line_id: 'l-1', unit_id: 'u-1', adjustment_id: 'fee' }], payment_request_recoveries: [], payment_request_lines: [], staff_receipt_recoveries: [], staff_receipt_lines: [],
     ...over,
-  }), ['conts_staff', 'conts_units']);
+  }), ['conts_staff', 'conts_units', 'conts_own_use_units']);
   sb.rpcHandlers.pg_try_advisory_lock = () => true;
   return sb;
 }
@@ -263,10 +265,71 @@ describe("a month's Make final", () => {
     expect(inv(sb, 'PS')[0]!.total_sen).toBe(121_000);
   });
 
+  test('each invoice keeps who had it recorded, changed or cancelled; asked how it stands, or sent again, nothing', async () => {
+    const sb = world();
+    const AI_LING: Staff = { ...FIN, userId: 'u-fin2', name: 'Ai Ling' };
+    const kept = () => sb.tables.entity_audit_log.map((r) => [r.actor_name_snapshot, r.action, String(r.entity_doc_no).slice(-8), r.note]);
+    const why = 'Follows the Unit report of 2026-11';
+    await call(sb, 'month', { ...NOV, check: true });
+    expect(kept()).toEqual([]);
+    await call(sb, 'month', NOV);
+    await call(sb, 'month', NOV, AI_LING);
+    expect(kept()).toEqual([['Mei', 'CREATE', '2611-001', why], ['Mei', 'CREATE', '2612-001', why]]);
+    await call(sb, 'month', { ...NOV, lines: [line(1, 80_000), line(4, 25_000)] }, AI_LING);
+    expect(kept().slice(2)).toEqual([['Ai Ling', 'UPDATE', '2611-001', why], ['Ai Ling', 'CANCEL', '2612-001', why]]);
+    const changed = sb.tables.entity_audit_log[2]!.field_changes as Array<{ field: string; from: unknown; to: unknown }>;
+    expect(changed.map((f) => [f.field, f.from, f.to])).toEqual(expect.arrayContaining([['totalSen', 147_370, 105_000], ['lineCount', 3, 2], ['line1.amountSen', 70_000, 80_000]]));
+  });
+
+  test('when who it was cannot be kept, or the month is refused whole, nothing is recorded', async () => {
+    const sb = world();
+    sb.rpcHandlers.entity_audit_writable = () => false;
+    expect((await call(sb, 'month', NOV)).status).toBe(409);
+    expect([sb.tables.ap_invoices, sb.tables.journal_entries].map((t) => t.length)).toEqual([0, 0]);
+    sb.rpcHandlers.entity_audit_writable = () => true;
+    sb.tables.accounts.find((a) => a.account_code === '651-0000')!.is_active = false; // the second invoice's, after the first is made
+    expect((await call(sb, 'month', NOV)).status).toBe(409);
+    expect([sb.tables.ap_invoices, sb.tables.entity_audit_log].map((t) => t.length)).toEqual([0, 0]);
+  });
+
   test('the same bill keyed by hand: refused, so the month is owed once', async () => {
     const sb = world({ ap_invoices: [{ id: 'by-hand', company_id: CO, invoice_number: 'X-1', supplier_id: 's-ps', supplier_invoice_ref: 'ps nov 26', status: 'POSTED', provisional: false, paid_sen: 0 }] });
     expect(await json(call(sb, 'month', NOV))).toMatchObject({ kinds: [{ state: 'refused', message: expect.stringContaining('X-1 was keyed by hand') }, { state: 'recorded' }] });
     expect(books(sb).map((b) => b.day)).toEqual(['2026-12-01', '2026-12-01']);
+  });
+
+  /* chew agreed, 22 Dec 2026: what a showroom or a warehouse costs is the cost of the team that uses it. A-03 is one. */
+  describe('a unit a renovation team uses', () => {
+    const TEAMS = [sub('sub-general', 'Rental (general)', 0, 'rental_general'), { ...sub('sub-inhouse', 'In-house Reno', 3, 'theconts'), department: 'supply' }];
+    const USED = [{ id: 'u-3', used_by: 'inhouse_reno' }];
+    const water = { credits: [{ id: 'paid', unitId: 'u-3', amountSen: 3_610, on: '2026-10-31', text: 'WATER 2026-10', bill: 'water' }] };
+    const record = async (sb: World) => { for (const [path, body] of [['bills', water], ['month', NOV]] as const) expect((await call(sb, path, body)).status).toBe(200); };
+    const its = (sb: World) => books(sb).flatMap((b) => b.lines).filter((l) => l.includes('u-3'));
+    const ITS = ['650-0010 dr 3610', '405-0005 cr 3610', '651-0000 dr 169200', '400-0000 cr 169200', '651-0000 dr 5800', '650-0020 cr 5800'].map((l) => `${l} u-3 sub-inhouse`);
+
+    test("its rent, its O2 and a bill its owner paid are the team's, on the same accounts; the invoice stays Rental's paper", async () => {
+      const sb = world({ conts_own_use_units: USED, acc_sub_departments: TEAMS });
+      await record(sb);
+      expect(its(sb)).toEqual(ITS);
+      expect(new Set(sb.tables.journal_entry_lines.map((l) => `${l.unit_id === 'u-3'} ${l.department}`))).toEqual(new Set(['true supply', 'false rental']));
+      expect(new Set(sb.tables.ap_invoice_lines.map((l) => l.department))).toEqual(new Set(['rental']));
+      const before = sb.tables.journal_entries.length;
+      await record(sb);
+      expect(sb.tables.journal_entries).toHaveLength(before);
+    });
+
+    test('booked before it was theirs: moved to the team since, it is left as it is; not moved, its O2 and its bill are booked again', async () => {
+      for (const moveIt of [true, false]) {
+        const sb = world({ acc_sub_departments: TEAMS });
+        await record(sb);
+        const before = sb.tables.journal_entries.length;
+        sb.tables.conts_own_use_units = USED;
+        if (moveIt) for (const l of sb.tables.journal_entry_lines) if (l.unit_id === 'u-3') Object.assign(l, { department: 'supply', sub_department_id: 'sub-inhouse' });
+        await record(sb);
+        expect(sb.tables.journal_entries.length - before).toBe(moveIt ? 0 : 4);
+        expect([...its(sb)].sort()).toEqual((moveIt ? ITS : ITS.map((l) => (/169200/.test(l) ? l.replace(' sub-inhouse', '') : l))).sort());
+      }
+    });
   });
 
   /* chew agreed, 22 Dec 2026: a tenant's rent counts in the month it is for, not on the day it comes in. */
