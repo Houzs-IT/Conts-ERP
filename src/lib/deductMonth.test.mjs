@@ -38,3 +38,44 @@ test('the month a bill is recorded is the Malaysian month', () => {
   assert.equal(mytMonth(Date.parse('2026-11-30T15:59:59Z')), '2026-11');
   assert.equal(mytMonth(Date.parse('2026-11-30T16:00:00Z')), '2026-12');
 });
+
+// A bill for a month before the unit's contract is deducted from the month the contract starts (chew agreed on
+// 28 Dec 2026): that is the owner's first statement, so a share put in a month before it was on none.
+import { fromContract, waitsForContract } from './deductMonth.ts';
+const from = (startsOn, endsOn = null) => ({ startsOn, endsOn });
+test("a bill for a month before the unit's contract goes to the month the contract starts", () => {
+  assert.equal(fromContract('2026-11', [from('2026-12-14')]), '2026-12');
+  assert.equal(fromContract('2026-09', [from('2026-12-01', '2027-11-30')]), '2026-12');
+  assert.equal(fromContract('2025-12', [from('2026-02-10')]), '2026-02');
+});
+test('a bill for a month the contract has a day in stays in its month', () => {
+  assert.equal(fromContract('2026-12', [from('2026-12-31')]), '2026-12');
+  assert.equal(fromContract('2026-12', [from('2026-01-01', '2026-12-01')]), '2026-12');
+  assert.equal(fromContract('2027-05', [from('2026-12-14')]), '2027-05');
+});
+test('with several contracts, the first to start after the bill; one that covers the month wins', () => {
+  const contracts = [from('2027-03-01'), from('2026-01-01', '2026-06-30'), from('2026-10-15', '2027-02-28')];
+  assert.equal(fromContract('2026-08', contracts), '2026-10');
+  assert.equal(fromContract('2026-11', contracts), '2026-11');
+  assert.equal(fromContract('2025-12', contracts), '2026-01');
+});
+test('no contract on file, or none that starts later, leaves the bill in its month', () => {
+  assert.equal(fromContract('2026-11', []), '2026-11');
+  assert.equal(fromContract('2026-11', [from('2026-01-01', '2026-08-31')]), '2026-11');
+});
+test('the months closed are looked at from the month the contract starts', () => {
+  const contracts = [from('2026-12-14')], month = fromContract('2026-11', contracts);
+  assert.equal(chargeMonth(month, '2026-12', none, '2026-11'), '2026-12');
+  assert.equal(chargeMonth(month, '2027-01', none, '2026-11'), '2026-12'); // scanned later, December still open
+  assert.equal(chargeMonth(month, '2027-01', new Set(['2026-12'])), '2027-01');
+  assert.equal(firstOpenMonth(month, new Set(['2026-11'])), '2026-12'); // November closed for the owner's other units
+  assert.equal(firstOpenMonth(month, new Set(['2026-12'])), '2027-01');
+});
+test('a bill that only waits for the contract is not a late one', () => {
+  const contracts = [from('2026-12-14')];
+  assert.equal(waitsForContract('2026-11', '2026-12', contracts), true);
+  assert.equal(waitsForContract('2026-11', '2027-01', contracts), false); // December was closed: late
+  assert.equal(waitsForContract('2026-12', '2027-01', contracts), false);
+  assert.equal(waitsForContract('2026-11', '2026-11', contracts), false); // recorded before this rule
+  assert.equal(waitsForContract('2026-11', '2026-12', [from('2026-01-01', '2026-11-30'), from('2026-12-01')]), false);
+});

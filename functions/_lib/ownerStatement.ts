@@ -44,6 +44,8 @@ import { modelOf, isTenancy, type RevenueModel } from './revenueModel';
 import { DEDUCTION_TERMS, type IncomeKind } from '../../src/lib/statementTerms';
 import { MANAGED_RENT_FROM, isRentBy, tenantBillsOf, type RentBy, type TenantBill } from '../../src/lib/managedRent';
 import type { StayPiece } from '../../src/lib/ownerOverall';
+import { waitsForContract } from '../../src/lib/deductMonth';
+import { isUtility } from './expenses';
 import { COST_STAGES, costStageOf, type CostStage, type Stage } from './stageLocks';
 import { byNights, movesReady } from './unitMoves';
 import { contractYearOf, grrEarned, grrRows, shareOfPaid, addMonth as nextMonth, type ContractYear, type GrrMonth } from './grrTracker';
@@ -147,7 +149,8 @@ export interface KeptDeductions {
 /** What an O2 lock keeps of a unit's month: the owner adjustments its statement took. */
 export interface FrozenO2 { adjustments: AdjustmentRow[] }
 /** An owner-charged expense. incurred_on is the bill's own date; deduct_month (YYYY-MM) the statement that takes it, a later
- *  month when the bill came after its own month was final (rolled: the line says so). */
+ *  month when the bill came after its own month was final (rolled: the line says so), or when it is from before the unit's
+ *  contract (waitsForContract: not rolled here, as it is no late bill). */
 export interface CostRow { id: string; unit_id: string; category: string; description: string; amount: number; incurred_on: string; deduct_month?: string; rolled?: boolean; reference: string | null; task_kind: string | null }
 export interface AdjustmentRow { id: string; owner_id: string; unit_id: string | null; kind: string; amount: number; description: string; occurred_on: string; reference: string | null; state: string; statement_id: string | null }
 
@@ -359,7 +362,12 @@ function daysCovered(month: string, from: string | null, to: string | null) {
 /** The statement month that takes a cost: its deduction month, or the month of its date for a cost built without one. */
 export const deductMonthOf = (c: Pick<CostRow, 'deduct_month' | 'incurred_on'>) => c.deduct_month ?? c.incurred_on.slice(0, 7);
 
-/** A cost's statement line: its description, and "(late bill)" when it is deducted after its own month. */
+/** Is a cost deducted later than its own month a late bill? Not a utility bill that only waits for the unit's contract. */
+export const isLate = (c: Pick<CostRow, 'category' | 'incurred_on' | 'deduct_month' | 'rolled'>, contracts: readonly ContractRow[] = []): boolean =>
+  !!c.rolled && !(isUtility(c.category) && waitsForContract(c.incurred_on.slice(0, 7), deductMonthOf(c),
+    contracts.flatMap(x => (x.starts_on ? [{ startsOn: x.starts_on, endsOn: x.ends_on }] : []))));
+
+/** A cost's statement line: its description, and "(late bill)" when it is one (isLate). */
 export function costLabel(c: Pick<CostRow, 'description' | 'category' | 'rolled'>): string {
   const text = c.description || c.category;
   return c.rolled ? `${text} (late bill)` : text;
@@ -940,7 +948,7 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
       // A moved booking: each unit loaded takes its own nights, if any fall in the period.
       return move ? splitMovedStay(stay, move).filter(x => loadedUnits.has(x.unit_id) && x.check_in < toExclusive && x.check_out > from) : [stay];
     }),
-    costs: costs.map(c => ({ ...c, incurred_on: ymd(c.incurred_on), amount: Number(c.amount) })),
+    costs: costs.map(c => ({ ...c, incurred_on: ymd(c.incurred_on), amount: Number(c.amount), rolled: isLate(c, historyOf.get(c.unit_id)) })),
     adjustments: adjustments.map(a => ({ ...a, amount: Number(a.amount) })),
     frozen, deductions, o2, keptElsewhere: new Set(loaded.kept_elsewhere ?? []),
     ownerStays: (loaded.owner_stays ?? []).map(s => ({ unit_id: s.unit_id, check_in: ymd(s.check_in), check_out: ymd(s.check_out) })),

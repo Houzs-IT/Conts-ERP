@@ -1,6 +1,7 @@
 // Late utility bills (owner, 27 Oct 2026; spec docs/superpowers/specs/2026-10-27-utility-bills-design.md §3). A bill keeps
 // the month on it; when that month's owner statement is already final, the next statement that is not takes it, once,
-// with "(late bill)" on its line, and the final statement does not change. A record-only bill is on no statement.
+// with "(late bill)" on its line, and the final statement does not change. A record-only bill is on no statement. A bill for
+// a month before the unit's contract goes on the statement of the month the contract starts, and is no late bill.
 // Needs a fresh local database (see harness.mjs) and DB_URL pointing at it, e.g.
 //   DB_URL=postgres://postgres@127.0.0.1:55441/postgres API_BASE=http://localhost:8891 node scripts/api-checks/late-bills.mjs
 import postgres from 'postgres';
@@ -123,4 +124,45 @@ r = await call('PATCH', `/api/expenses/${moved}`, { category: 'other' });
 check('a rolled bill can change category while its statement is open', r.status === 200, r.text);
 r = await call('PATCH', `/api/expenses/${moved}`, { amount: 5100 });
 check('and is still editable after that', r.status === 200, r.text);
+
+// ── A bill for a month before the unit's contract (chew agreed on 28 Dec 2026) ──
+// A new unit whose contract starts in the second month: the first month's bills go on the owner's first statement, the
+// second month's, whichever way they are entered.
+const [{ property_id: building }] = await db(`SELECT property_id FROM units WHERE id = $1`, unit.id);
+const [newOwner, newUnit, contract] = [randomUUID(), randomUUID(), randomUUID()];
+await db(`INSERT INTO owners (id, display_name, email, created_at, updated_at) VALUES ($1, 'New unit owner', $2, now()::text, now()::text)`, newOwner, `${newOwner.slice(0, 8)}@example.com`);
+await db(`INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, created_at, updated_at) VALUES ($1, $2, $3, $4, 0, now()::text, now()::text)`, newUnit, building, newOwner, `NEW-${newUnit.slice(0, 4)}`);
+await db(`INSERT INTO owner_contracts (id, owner_id, unit_id, management_fee_pct, model, revenue_model, starts_on, created_at) VALUES ($1, $2, $3, 30, 'management', 'management', $4, now()::text)`, contract, newOwner, newUnit, `${m2}-14`);
+await db(`UPDATE units SET contract_id = $1 WHERE id = $2`, contract, newUnit);
+const billOf = async category => (await db(`SELECT id, incurred_on, deduct_month, rolled FROM expenses WHERE unit_id = $1 AND category = $2`, newUnit, category))[0];
+r = await call('GET', `/api/expenses/utilities?month=${m1}&unitId=${newUnit}`);
+check("the bills screen says a month before the contract is deducted when it starts", r.json?.rollsTo?.[newUnit] === m2 && r.json?.rollsWhy?.[newUnit] === 'contract', JSON.stringify([r.json?.rollsTo, r.json?.rollsWhy]));
+r = await call('GET', `/api/expenses/utilities?month=${m2}&unitId=${newUnit}`);
+check('and nothing about the month it starts in', r.status === 200 && !r.json?.rollsTo?.[newUnit], JSON.stringify(r.json?.rollsTo));
+r = await call('POST', '/api/expenses/utilities', { month: m1, rows: [{ unitId: newUnit, kind: 'water', amount: 4500, receiptDocumentId: await receipt('new-water.pdf') }] });
+let first = await billOf('water');
+check("a bill for the month before the contract keeps its month and is deducted when the contract starts", r.status === 201 && first?.incurred_on.startsWith(m1) && first.deduct_month === m2 && first.rolled === true, `${r.text} ${JSON.stringify(first)}`);
+r = await call('POST', '/api/expenses', { unitId: newUnit, category: 'internet', amount: 9900, incurredOn: `${m1}-20`, chargeTo: 'owner', description: 'Wi-Fi', receiptDocumentId: await receipt('new-wifi.pdf') });
+first = await billOf('internet');
+check('so is one from Add expense, and the answer says why', r.status === 201 && first?.deduct_month === m2 && first.rolled === true && /^The contract of .+ starts in .+\. This cost goes on the .+ statement\.$/.test(r.json?.notice ?? ''), `${r.text} ${JSON.stringify(first)}`);
+r = await call('PATCH', `/api/expenses/${first?.id}`, { incurredOn: `${m2}-20` });
+check('its date moved into the contract: its own month', r.status === 200 && (await billOf('internet')).rolled === false, r.text);
+r = await call('PATCH', `/api/expenses/${first?.id}`, { incurredOn: `${m1}-21` });
+first = await billOf('internet');
+check('and moved back: when the contract starts again', r.status === 200 && first.deduct_month === m2 && first.rolled === true, `${r.text} ${JSON.stringify(first)}`);
+const onReport = async month => (await call('GET', `/api/portfolio/owner-report?month=${month}`)).json?.rows?.find(x => x.unitId === newUnit)?.utilities ?? null;
+check('the unit is not on the Unit report of the month before its contract', (await onReport(m1)) === null, String(await onReport(m1)));
+check('and has both bills on that of the month it starts', (await onReport(m2)) === 14400, String(await onReport(m2)));
+const newLines = async month => db(`SELECT l.description FROM statement_lines l JOIN owner_statements s ON s.id = l.statement_id WHERE s.owner_id = $1 AND s.period_start = $2 AND l.line_type = 'expense'`, newOwner, `${month}-01`);
+for (const m of [m1, m2]) await call('POST', '/api/statements/generate', { period: m, ownerIds: [newOwner] });
+check('no statement is made for the month before the contract', (await db(`SELECT 1 FROM owner_statements WHERE owner_id = $1 AND period_start = $2`, newOwner, `${m1}-01`)).length === 0);
+const waited = await newLines(m2);
+check("the owner's first statement deducts them, not as late bills", waited.length === 2 && waited.every(l => !/late bill/i.test(l.description)), JSON.stringify(waited));
+// That month final: a bill of the month before the contract is a late one from there.
+await db(`UPDATE owner_statements SET state = 'finalised', finalised_at = now()::text WHERE owner_id = $1 AND period_start = $2`, newOwner, `${m2}-01`);
+r = await call('POST', '/api/expenses/utilities', { month: m1, rows: [{ unitId: newUnit, kind: 'sewerage', amount: 800, receiptDocumentId: await receipt('new-iwk.pdf') }] });
+first = await billOf('sewerage');
+await call('POST', '/api/statements/generate', { period: m3, ownerIds: [newOwner] });
+const after = await newLines(m3);
+check('one that comes when that month is final is a late bill on the next', r.status === 201 && first?.deduct_month === m3 && after.length === 1 && /\(late bill\)$/.test(after[0].description), `${r.text} ${JSON.stringify([first, after])}`);
 done();

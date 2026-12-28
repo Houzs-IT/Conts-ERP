@@ -1,8 +1,8 @@
 import { type Env, all, one, run, json, fail, audit, nowIso, transaction } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
-import { CHARGE_TO, finalMonthsFor } from '../../_lib/expenses';
+import { CHARGE_TO, contractDaysFor, finalMonthsFor } from '../../_lib/expenses';
 import { closedMonthsFor } from '../../_lib/ownerLocks';
-import { firstOpenMonth } from '../../../src/lib/deductMonth';
+import { firstOpenMonth, fromContract } from '../../../src/lib/deductMonth';
 import { receiptRequired, RECEIPT_REQUIRED } from '../../../src/lib/receipts';
 import { billsToRequest, ownerPaidCredit, RETURNED } from '../../_lib/utilityRequests';
 
@@ -18,8 +18,9 @@ const nextMonth = (ym: string) => { const [y, m] = ym.split('-').map(Number); re
 
 /** GET /api/expenses/utilities?month=YYYY-MM[&ownerId=|&unitId=]
  *  Also lists the units in scope with no account number on file at all, so the screen can offer to add one, and
- *  `rollsTo`: for each unit whose owner statement for the month is already final, or whose deductions for it are locked
- *  (owner statement close), the month a new bill will be deducted in instead; `rollsWhy` says which. */
+ *  `rollsTo`: for each unit whose contract starts after the month, whose owner statement for it is already final, or whose
+ *  deductions for it are locked (owner statement close), the month a new bill will be deducted in instead; `rollsWhy`
+ *  says which. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -54,9 +55,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       AND category IN ('electricity','water','internet','sewerage') AND incurred_on >= ? AND incurred_on < ?
     ORDER BY created_at`, JSON.stringify(bare.map(u => u.id)), `${month}-01`, `${nextMonth(month)}-01`) : [];
   const inScope = [...new Set([...rows.map(r => r.unit_id as string), ...bare.map(u => u.id as string)])];
-  const [finals, closed] = await Promise.all([finalMonthsFor(env, inScope, month), closedMonthsFor(env, inScope, month, 'utilities')]);
-  const rollsTo = Object.fromEntries([...closed].map(([unit, set]) => [unit, firstOpenMonth(month, set)]).filter(([, m]) => m !== month));
-  const rollsWhy = Object.fromEntries(Object.keys(rollsTo).map(unit => [unit, finals.get(unit)?.has(month) ? 'final' : 'locked']));
+  const [finals, closed, contracts] = await Promise.all([finalMonthsFor(env, inScope, month), closedMonthsFor(env, inScope, month, 'utilities'), contractDaysFor(env, inScope)]);
+  const startsFrom = (unit: string) => fromContract(month, contracts.get(unit) ?? []);
+  const rollsTo = Object.fromEntries(inScope.map(unit => [unit, firstOpenMonth(startsFrom(unit), closed.get(unit) ?? new Set())]).filter(([, m]) => m !== month));
+  const rollsWhy = Object.fromEntries(Object.keys(rollsTo).map(unit => [unit, startsFrom(unit) !== month ? 'contract' : finals.get(unit)?.has(month) ? 'final' : 'locked']));
   return json({
     generatedAt: nowIso(), month, rollsTo, rollsWhy,
     unitsWithoutAccount: bare.map(u => ({
@@ -87,7 +89,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
  *  Records each bill as an expense on the account's unit, dated the given day (default the month's last day), with
  *  the account number as its reference. A bill already recorded for that account and month is replaced, not doubled.
  *  A row with no amount is skipped. A bill for a month whose owner statement is already final is still recorded in that
- *  month and deducted on the next statement that is not (listed in `rolled` with that month); only replacing a bill
+ *  month and deducted on the next statement that is not (listed in `rolled` with that month), and one for a month before
+ *  the unit's contract on the statement of the month it starts (deductMonth.ts fromContract); only replacing a bill
  *  that is already on a final statement is refused row by row (`locked`). A bill the owner pays needs its receipt: a
  *  new one, or the one already on the bill it replaces; without it nothing is saved. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
@@ -127,8 +130,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const given = [...new Set([...picked.map(x => x.r.receiptDocumentId), ...unitBills.map(r => r.receiptDocumentId)].filter((x): x is string => typeof x === 'string' && !!x))];
   // Read once what each row is checked against: final months, bills recorded without an account number, receipts,
   // and for unit-only bills any bill of that kind already in the month.
-  const [finals, blankRows, onFile, known, anyRows, current] = await Promise.all([
+  const [finals, contracts, blankRows, onFile, known, anyRows, current] = await Promise.all([
     closedMonthsFor(env, unitIds, month, 'utilities'),
+    contractDaysFor(env, unitIds),
     unitIds.length ? all<{ unit_id: string; category: string }>(env, `
       SELECT DISTINCT unit_id, category FROM expenses WHERE unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))
         AND (reference IS NULL OR reference = '') AND incurred_on >= ? AND incurred_on < ?`, JSON.stringify(unitIds), from, to) : Promise.resolve([]),
@@ -150,7 +154,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       WHERE e.unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND e.incurred_on >= ? AND e.incurred_on < ?`, JSON.stringify(unitIds), from, to) : Promise.resolve([]),
   ]);
   const finalFor = (unitId: string) => finals.get(unitId) ?? new Set<string>();
-  const deduction = (unitId: string) => { const deductMonth = firstOpenMonth(month, finalFor(unitId)); return { deduct_month: deductMonth, rolled: deductMonth !== month }; };
+  const deduction = (unitId: string) => { const deductMonth = firstOpenMonth(fromContract(month, contracts.get(unitId) ?? []), finalFor(unitId)); return { deduct_month: deductMonth, rolled: deductMonth !== month }; };
   const onFinal = new Set(current.filter(x => finalFor(x.unit_id).has(x.deduct_month)).map(x => `${x.unit_id}|${x.category}|${x.reference}`));
   // A bill whose owner line an O2 lock keeps (owner statement close) is not replaced either: replacing deletes the line,
   // and the locked month's statement would print a line with nothing behind it.

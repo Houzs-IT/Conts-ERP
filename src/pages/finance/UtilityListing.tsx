@@ -62,15 +62,15 @@ const notAddedText = (c: Cell | undefined, mode: Mode) => {
   return n ? `${n === 1 ? '1 record-only bill' : `${n} record-only bills`} not added` : '';
 };
 /** A by-bill-month cell's parts (cellParts) in words, for its hint and the export: "RM 42.13 Charged to owner, RM 15.32
- *  Not charged yet (a late bill, on the Nov 2026 statement)". */
+ *  Not charged yet (on the Nov 2026 statement)". */
 const partsText = (parts: CellPart[]) => parts.map(p => {
   const state = statusLabel(ENTITY.bill, p.state);
-  const on = p.deductMonth ? ` (${p.late ? 'a late bill, ' : ''}on the ${monthLabel(p.deductMonth)} statement)` : '';
+  const on = p.deductMonth ? ` (on the ${monthLabel(p.deductMonth)} statement)` : '';
   return `${rm(p.amount)} ${state}${on}`;
 }).join(', ');
 
-/** A cell whose bills are told apart (chew, 4 Dec 2026): each part on its own line in its own colour, a late part with
- *  the month whose statement deducts it ("→ Nov"); with `labels`, each part's state under its amount. */
+/** A cell whose bills are told apart (chew, 4 Dec 2026): each part on its own line in its own colour, one deducted later
+ *  than its own month with that month ("→ Nov"); with `labels`, each part's state under its amount. */
 function CellParts({ parts, labels = false }: { parts: CellPart[]; labels?: boolean }) {
   return (
     <span className="flex flex-col items-end gap-0.5">
@@ -298,7 +298,7 @@ function AllBills({ units, months, kinds, cells, nights, loading, filtered, mode
         </table>
       </div>
       <p className="m-0 text-meta text-muted-ink">{byBill
-        ? 'Amounts in RM. A bill sits in the month it is for; its colour follows the owner statement that deducts it. A month whose bills are not all charged the same way shows each part, a late bill with the month whose statement deducts it (→ Nov). Average per night leaves out months with no nights booked.'
+        ? 'Amounts in RM. A bill sits in the month it is for; its colour follows the owner statement that deducts it. A month whose bills are not all charged the same way shows each part, one deducted on a later statement with that month (→ Nov). Average per night leaves out months with no nights booked.'
         : 'Amounts in RM, as asked for on the payment request (a bill split at the contract start goes at its whole bill). A bill sits in the month its payment request was made; its colour follows that request. Bills with no payment request are not shown here.'}</p>
     </div>
   );
@@ -474,7 +474,7 @@ function MoveUnit({ bill, onSaved }: { bill: GridBill; onSaved: () => void }) {
       toast({ tone: 'success', title: `Bill moved to ${u ? u.unitCode || u.unitNumber : 'the other unit'}.`, body: [
         r.ownerLines ? 'Its owner lines went with it, to that unit\'s owner.' : '',
         r.request ? `${r.request} now names that unit.` : '',
-        r.rolled ? `Deducted on the ${monthLabel(r.deductMonth)} statement (late bill).` : '',
+        r.rolled ? `Deducted on the ${monthLabel(r.deductMonth)} statement.` : '',
         r.notice ?? ''].filter(Boolean).join(' ') || undefined });
       onSaved();
     } catch (e) {
@@ -596,7 +596,7 @@ function BillPanel({ unit, month, kind, cell, mode = 'bill', onClose, onSaved }:
             {b.request?.reason && returnedLabel(b.request) && <Row label="Why">{b.request.reason}</Row>}
             {mode === 'request' && b.request?.amount != null && b.request.amount !== b.amount && <Row label="On the owner statement">{rm(b.amount)} (days inside the contract)</Row>}
             <Row label="Bill month">{monthLabel(b.billMonth)}</Row>
-            <Row label="Deducted on">{monthLabel(b.deductMonth)} statement{b.rolled ? ' (late bill)' : ''}</Row>
+            <Row label="Deducted on">{monthLabel(b.deductMonth)} statement{b.waits ? ", the month the unit's contract starts" : b.rolled ? ' (late bill)' : ''}</Row>
             <Row label="Who pays">{PAYER_LABEL[b.chargeTo] ?? b.chargeTo}</Row>
             {/* What an owner-paid bill comes to (chew, 4 Dec 2026): deducted, then the whole bill given back, so the owner
                 pays nothing for it on the statement. */}
