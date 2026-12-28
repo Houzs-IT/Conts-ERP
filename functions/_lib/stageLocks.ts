@@ -177,6 +177,9 @@ export const lockedText = (stage: Stage, unitLabel: string, label: string): stri
 /** A new cost dated in a closed month goes on the next open statement. */
 export const rolledText = (unitLabel: string, fromLabel: string, toLabel: string, why: 'locked' | 'final', stage: CostStage): string =>
   `${why === 'locked' ? lockedText(stage, unitLabel, fromLabel) : `The ${fromLabel} statement is final for ${unitLabel}.`} This cost goes on the ${toLabel} statement.`;
+/** A utility bill for a month before the unit's contract goes on the statement of the month the contract starts. */
+export const beforeContractText = (unitLabel: string, toLabel: string): string =>
+  `The contract of ${unitLabel} starts in ${toLabel}. This cost goes on the ${toLabel} statement.`;
 /** A cost changed on a month whose category is locked: the month keeps it as locked, the difference moves on. */
 export const editedText = (unitLabel: string, label: string, stage: CostStage): string =>
   `${lockedText(stage, unitLabel, label)} The ${label} statement keeps the old amount; the difference goes to the next open month as an owner adjustment.`;

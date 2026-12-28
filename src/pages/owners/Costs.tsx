@@ -181,7 +181,7 @@ export function BillModal({ units, defaultUnitId, ownerId, canAdjust, month, onC
     <Modal title="Add a bill" width={520} onClose={onClose}
       sub={fee
             ? 'The condo\'s maintenance fee, paid for the owner. The owner statement deducts it after the operator\'s share.'
-            : 'A bill or cost on the unit. The bill date decides its month; a bill for a month whose deductions are locked, or a utility bill for a month whose statement is already final, goes on the next open statement.'}
+            : 'A bill or cost on the unit. The bill date decides its month; a bill for a month whose deductions are locked, or a utility bill for a month whose statement is already final, goes on the next open statement. A utility bill for a month before the unit\'s contract goes on the statement of the month the contract starts.'}
       footer={<>
           <Button size="sm" variant="secondary" onClick={onClose}>Cancel</Button>
           <Button size="sm" variant="primary" loading={busy} disabled={!ok} disabledReason={needsReceipt && !receipt && amount && validDay ? 'Attach the receipt: the owner pays this bill' : paidAlready && !paidOnOk && amount && validDay ? 'Pick the day it was paid: today or before' : 'Pick the bill and enter the amount and bill date'} onClick={() => void save()}>Add bill</Button>

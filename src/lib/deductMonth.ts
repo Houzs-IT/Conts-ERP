@@ -10,7 +10,26 @@ export function firstOpenMonth(billMonth: string, finalMonths: ReadonlySet<strin
   return m;
 }
 
-/** The month a scanned utility bill is charged to its owner.
+/** A contract's first and last day (YYYY-MM-DD; no last day: it runs on). */
+export interface ContractDays { startsOn: string; endsOn: string | null }
+
+/** The month a utility bill for `billMonth` is deducted from: its own, or, when none of the unit's contracts has a day in
+ *  that month and one starts later, the month that contract starts (chew agreed on 28 Dec 2026, on new units whose first
+ *  bills are for the months before their contract). An owner's first statement is the one for the month the contract
+ *  starts, so the share of a bill put in a month before it was on none of them, and the bill put the unit on the Unit
+ *  report of a month before it was ours. A unit with no contract on file, or none that starts later, keeps the bill's
+ *  month. The months final or locked come after this one: firstOpenMonth and chargeMonth start from it. */
+export function fromContract(billMonth: string, contracts: readonly ContractDays[]): string {
+  const first = (c: ContractDays) => c.startsOn.slice(0, 7);
+  if (contracts.some(c => first(c) <= billMonth && (!c.endsOn || c.endsOn.slice(0, 7) >= billMonth))) return billMonth;
+  return contracts.map(first).filter(m => m > billMonth).sort()[0] ?? billMonth;
+}
+/** A bill deducted in the month its unit's contract starts because it is from before it (fromContract). It is not a late
+ *  bill: no month it belonged to was closed. */
+export const waitsForContract = (billMonth: string, deductMonth: string, contracts: readonly ContractDays[]): boolean =>
+  deductMonth > billMonth && deductMonth === fromContract(billMonth, contracts);
+
+/** The month a scanned utility bill is charged to its owner (`billMonth`: from fromContract).
  *  - Its own month while that month is not closed for the unit, that is, not final and its Utilities not locked on the
  *    Unit report, even when it is scanned later (chew, 4 Dec 2026: while the report is not closed, it goes in its month).
  *  - A bill whose own month is closed is a late bill: charged in the month it is scanned, as the owner workbook charged

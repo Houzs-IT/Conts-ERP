@@ -23,7 +23,7 @@ import { can } from './access';
 import { forwardClaims } from './claimsForward';
 import { auditMany } from './history';
 import { unitLabel } from './lockGuards';
-import { classifyCost, costLabel, loadUnits, tenancyRentFor, termsFor, unitForMonth, type Terms, type UnitRow } from './ownerStatement';
+import { classifyCost, costLabel, isLate, loadUnits, tenancyRentFor, termsFor, unitForMonth, type Terms, type UnitRow } from './ownerStatement';
 import { ownersOwed, type PaidBy } from './ownersOwed';
 import { scmEngineConfigured, writeAsPerson } from './scmEngine';
 import { isRented, leaseRents, nonRentalUnits, rentOutIncome, secondListings } from './unitReport';
@@ -145,16 +145,16 @@ const CARRIED_SQL = `(l.category IN ('carried', 'other_unit') OR COALESCE(l.refe
 const ENTERED_SQL = `(a.amount > 0 AND a.state = 'open' AND a.unit_id IS NOT NULL AND a.occurred_on >= '${OWNERS_OWED_FROM}-01' AND NOT ${LATE_SQL})`;
 
 /** What there is of the units we only manage beside their O2 (ManagedLine), for the month. */
-async function managedLinesOf(env: Env, month: string, unitIds: readonly string[]): Promise<ManagedLine[]> {
-  if (!unitIds.length) return [];
-  const ids = JSON.stringify(unitIds);
-  const rows = await all<{ statement_id: string | null; unit_id: string; rent: boolean; category: string; description: string | null; amount: number | string; task_kind: string | null; rolled: boolean }>(env, `
-    SELECT l.id, l.statement_id, l.unit_id, l.line_type = 'gross' AS rent, l.category, l.description, abs(l.amount) AS amount, NULL AS task_kind, false AS rolled
+async function managedLinesOf(env: Env, month: string, units: readonly UnitRow[]): Promise<ManagedLine[]> {
+  if (!units.length) return [];
+  const ids = JSON.stringify(units.map(u => u.id)), contractsBy = new Map(units.map(u => [u.id, u.history]));
+  const rows = await all<{ statement_id: string | null; unit_id: string; rent: boolean; category: string; description: string | null; amount: number | string; task_kind: string | null; rolled: boolean; incurred_on: string; deduct_month: string }>(env, `
+    SELECT l.id, l.statement_id, l.unit_id, l.line_type = 'gross' AS rent, l.category, l.description, abs(l.amount) AS amount, NULL AS task_kind, false AS rolled, '' AS incurred_on, '' AS deduct_month
     FROM statement_lines l JOIN owner_statements s ON s.id = l.statement_id
     WHERE s.period_start = ? AND s.state <> 'provisional' AND l.unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))
       AND (l.line_type = 'expense' OR (l.line_type = 'gross' AND l.category IN ('long_term_rent', 'rent_fee')))
     UNION ALL
-    SELECT e.id, NULL, e.unit_id, false, e.category, e.description, e.amount, t.kind, e.rolled
+    SELECT e.id, NULL, e.unit_id, false, e.category, e.description, e.amount, t.kind, e.rolled, e.incurred_on, e.deduct_month
     FROM expenses e LEFT JOIN tasks t ON t.id = e.task_id
     WHERE e.deduct_month = ? AND e.charge_to = 'owner' AND NOT e.record_only AND e.unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))
       AND NOT EXISTS (SELECT 1 FROM statement_lines l JOIN owner_statements s ON s.id = l.statement_id WHERE l.expense_id = e.id AND s.state <> 'provisional')
@@ -163,7 +163,7 @@ async function managedLinesOf(env: Env, month: string, unitIds: readonly string[
     /* On a statement the kind is the deduction's, off it the bill's own. */
     const kind = r.statement_id ? r.category : classifyCost({ category: r.category, description: r.description ?? '', task_kind: r.task_kind });
     return { statementId: r.statement_id, unitId: r.unit_id, rent: r.rent === true, kind: kind.startsWith('cleaning') ? 'cleaning' : kind, amountSen: Number(r.amount),
-      text: r.statement_id ? r.description : costLabel({ category: r.category, description: r.description ?? '', rolled: r.rolled === true }) };
+      text: r.statement_id ? r.description : costLabel({ category: r.category, description: r.description ?? '', rolled: isLate(r, contractsBy.get(r.unit_id)) }) };
   });
 }
 
@@ -188,7 +188,7 @@ export async function ownersMonth(env: Env, month: string, known: Promise<Contra
     const t = managedTerms(contracts, u, month);
     return t ? [[u.id, { let: tenancyRentFor(month, t).tenancyDays > 0, tenantPays: t.tenantPays ?? [] }] as const] : [];
   }));
-  const [mainOf, managedLines] = await Promise.all([secondListings(env, units), managedLinesOf(env, month, [...managed.keys()])]);
+  const [mainOf, managedLines] = await Promise.all([secondListings(env, units), managedLinesOf(env, month, units.filter(u => managed.has(u.id)))]);
   return ownersMonthOf(month,
     rows.map(r => ({ statementId: r.statement_id, state: r.state, unitId: r.unit_id, model: r.revenue_model, payout: Number(r.net_payout), ours: Number(r.operator_share) })),
     o2.map(l => ({ statementId: l.statement_id, unitId: l.unit_id, id: l.id, amountSen: Number(l.amount), text: l.description, bill: l.bill, late: l.late === true, carried: l.carried === true })),

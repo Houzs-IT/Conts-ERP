@@ -3,7 +3,8 @@
 // Pinned: a page becomes an expense with its period and its page as the receipt; a period crossing the contract start is
 // split by days (the SOP example: RM 310 -> RM 40 shared, RM 270 the owner's alone); "Owner paid" gives the full bill
 // back; the account learns its marks; a page or a unit/kind/month already recorded is refused; the payment request
-// lists only the bills the company pays, at the full bill; a bill scanned after its month stays in it until it is closed.
+// lists only the bills the company pays, at the full bill; a bill scanned after its month stays in it until it is closed;
+// a bill for a month before the unit's contract is deducted, owner line and all, the month the contract starts.
 //
 // Run: node scripts/api-checks/utility-scan.mjs           (PORT defaults to 55479)
 import { spawn } from 'node:child_process';
@@ -108,7 +109,9 @@ check('no amount is refused before anything is written', !bad.ok && bad.status =
 const s4 = await scan({ ...READ, billMonth: '2027-08' });
 const r4 = await M.recordScannedBills(env, session, BATCH, [{ scanId: s4, unitId: A.id, kind: 'electricity', billMonth: '2027-08', periodFrom: '2027-07-15', periodTo: '2027-08-14', amountSen: 9000 }]);
 const [e4] = await sql`select e.* from expenses e join utility_bill_scans s on s.expense_id = e.id where s.id = ${s4}`;
-const adj4 = await sql`select amount from owner_adjustments where expense_id = ${e4?.id}`;
+const adj4 = await sql`select amount, occurred_on from owner_adjustments where expense_id = ${e4?.id}`;
+check("wholly before the contract: it stays August's bill, and September, the contract's first month, deducts it", r4.ok && r4.rolled.length === 1 && r4.rolled[0].deductMonth === '2027-09'
+  && e4?.incurred_on === '2027-08-31' && e4?.deduct_month === '2027-09' && e4?.rolled === true && adj4[0]?.occurred_on === '2027-09-01', { r4, e4, adj4 });
 check('wholly before the contract: record-only, the whole RM 90 an O2 charge', r4.ok && e4?.record_only === true && adj4.length === 1 && adj4[0].amount === -9000, { r4, e4, adj4 });
 
 // The payment request: only the bills the company pays, at the full bill.
@@ -217,6 +220,22 @@ const late = await M.recordScannedBills(env, session, BATCH, [{ scanId: si, unit
 const [eL] = await sql`select e.* from expenses e join utility_bill_scans s on s.expense_id = e.id where s.id = ${si}`;
 check('one scanned after its month, with that month locked, is charged in the month it is scanned, as a late bill', late.ok && late.rolled.length === 1
   && String(eL?.incurred_on ?? '').startsWith(pastMonth) && String(eL?.deduct_month ?? '') >= nowMonth && eL?.rolled === true, { late, eL });
+
+// A bill named for the month before the contract whose printed period runs into it (chew agreed on 28 Dec 2026): the days
+// inside are shared and the rest is the owner's alone, both on the statement of the month the contract starts. The
+// next month's bill is its own month's.
+const sc = await scan({ ...READ, kind: 'water', provider: 'Air Selangor', billMonth: '2027-08', accountNoVisible: '3300229911XX44', depositSen: null, meterCurrent: null });
+const sd = await scan({ ...READ, kind: 'water', provider: 'Air Selangor', billMonth: '2027-09', accountNoVisible: '3300229911XX44', depositSen: null, meterCurrent: null });
+const early = await M.recordScannedBills(env, session, BATCH, [
+  { scanId: sc, unitId: A.id, kind: 'water', billMonth: '2027-08', periodFrom: '2027-08-12', periodTo: '2027-09-12', amountSen: 3200 },
+  { scanId: sd, unitId: A.id, kind: 'water', billMonth: '2027-09', periodFrom: '2027-09-13', periodTo: '2027-10-12', amountSen: 3000 }]);
+const [eC] = await sql`select e.* from expenses e join utility_bill_scans s on s.expense_id = e.id where s.id = ${sc}`;
+const [eD] = await sql`select e.* from expenses e join utility_bill_scans s on s.expense_id = e.id where s.id = ${sd}`;
+const adjC = await sql`select * from owner_adjustments where expense_id = ${eC?.id ?? ''}`;
+check("a bill for the month before the contract: its 2 days inside are shared on the statement of the contract's first month", early.ok && eC?.amount === 200 && !eC.record_only
+  && eC.incurred_on === '2027-08-31' && eC.deduct_month === '2027-09' && eC.rolled === true, { early, eC });
+check("and its 30 days before it are the owner's alone, on the same statement", adjC.length === 1 && adjC[0].amount === -3000 && adjC[0].occurred_on === '2027-09-01' && adjC[0].state === 'open', adjC);
+check("the contract's first month's own bill stays in it", eD?.deduct_month === '2027-09' && eD?.rolled === false && early.ok && early.rolled.length === 1, { early, eD });
 
 await sql.end();
 db.kill();
