@@ -32,7 +32,7 @@ const FIELD_WORDS: Readonly<Record<string, string>> = {
   si: 'sales invoice', pv: 'payment voucher', doc: 'document', no: 'number', qty: 'quantity', desc: 'description',
 };
 const UNIT_SUFFIXES: ReadonlySet<string> = new Set(['sen', 'rm', 'id']);
-const FIELD_KEY = /(?<![\w@./-])[a-z]{2,}(?:_[a-z0-9]+|[A-Z][a-z0-9]*)+(?![\w@/-]|\.\w)/g;
+const FIELD_KEY = /(^|[^\w@./-])([a-z]{2,}(?:_[a-z0-9]+|[A-Z][a-z0-9]*)+)(?![\w@/-]|\.\w)/g;
 
 function wordsForFieldKey(fieldKey: string): string {
   const parts = fieldKey.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split('_');
@@ -43,8 +43,8 @@ function wordsForFieldKey(fieldKey: string): string {
 export function plainFieldWords(sentence: string): string {
   const plain = sentence
     .replace(/\s*\(got (?:undefined|null|NaN)\)/g, '')
-    .replace(FIELD_KEY, wordsForFieldKey)
-    .replace(/(?<![\w-])qty(?![\w-])/g, 'quantity');
+    .replace(FIELD_KEY, (_match, before: string, fieldKey: string) => `${before}${wordsForFieldKey(fieldKey)}`)
+    .replace(/(^|[^\w-])qty(?![\w-])/g, '$1quantity');
   return plain === sentence ? sentence : plain.charAt(0).toUpperCase() + plain.slice(1);
 }
 

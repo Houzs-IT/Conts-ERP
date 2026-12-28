@@ -122,7 +122,7 @@ describe('the AP split guard — wrong control refuses, right control saves', ()
     expect(res.status).toBe(400);
     const body = await res.json() as { error: string; message: string };
     expect(body.error).toBe('wrong_ap_control');
-    expect(body.message).toMatch(/405-Z002 books to 405-0000/);
+    expect(body.message).toMatch(/405-Z002 is set up under 405-0000/);
   });
 
   test('a trade supplier debiting 405-0000 is refused the mirror way', async () => {
@@ -212,6 +212,6 @@ describe("a supplier's own control on its record", () => {
     expect(res.status).toBe(400);
     const body = await res.json() as { error: string; message: string };
     expect(body.error).toBe('wrong_ap_control');
-    expect(body.message).toMatch(/400-K001 books to 405-0000/);
+    expect(body.message).toMatch(/400-K001 is set up under 405-0000/);
   });
 });
