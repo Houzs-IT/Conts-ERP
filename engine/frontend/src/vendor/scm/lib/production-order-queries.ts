@@ -40,7 +40,7 @@ export function useProductionOrders(opts?: { status?: PoStatus; supplierId?: str
 //
 // `outstanding` is OPTIONAL on the wire: a worker deployed before the roll-up
 // bucket landed omits it, and Pages/Worker deploy independently. Callers derive
-// open + partial when it's absent (exact, not a guess) — see ProductionOrdersListV2.
+// open + partial when it's absent (exact, not a guess) - see ProductionOrdersList.
 export type PoStatusCounts = {
   all: number;
   draft: number;

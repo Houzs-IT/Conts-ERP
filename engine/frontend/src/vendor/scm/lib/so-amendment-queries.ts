@@ -9,7 +9,7 @@
 //                                    it can reuse that file's SO guards).
 //
 // Every gate mutation invalidates the amendment list + detail AND the SO/PO
-// list + detail queries the SalesOrderDetail / PurchaseOrderDetail pages read
+// list + detail queries the SalesOrderDetail / PurchaseOrderEdit pages read
 // (invalidateSoLists — BOTH SO list keys — + ['mfg-sales-order-detail'] +
 // ['mfg-purchase-orders'] + ['mfg-purchase-order-detail']) — an approve re-derives
 // the SO and/or the bound PO server-side, so those pages must refetch to show the
@@ -172,7 +172,7 @@ export type CreateAmendmentLine = {
 /* Shared invalidation for every gate mutation. An approve re-derives the SO
    header/lines and/or the bound PO(s) server-side, so the SO list + SO detail +
    PO list + PO detail queries (the exact keys SalesOrderDetail /
-   PurchaseOrderDetail read via the vendored queries) must all refetch alongside
+   PurchaseOrderEdit read via the vendored queries) must all refetch alongside
    the amendment list + detail. Broad (no id) invalidation is intentional — a
    gate can touch any bound PO and the row only carries the SO doc_no. */
 const invalidateAmendmentSideEffects = (

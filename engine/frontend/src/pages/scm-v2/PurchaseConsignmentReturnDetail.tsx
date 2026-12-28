@@ -2,7 +2,7 @@
 // PurchaseConsignmentReturnDetail — full-page route at
 // /scm/purchase-consignment-returns/:id.
 //
-// Faithful clone of PurchaseReturnDetail.tsx: a draft-style View → Edit →
+// Faithful clone of PurchaseReturnEdit.tsx: a draft-style View → Edit →
 // Save/Back machine. It reuses the SAME shared components UNCHANGED —
 // MoneyInput, the supplier picker + supplier data hooks. Only the queries are
 // repointed at `/purchase-consignment-returns` (the pc-return hooks) and links

@@ -1087,7 +1087,7 @@ export function AutoCountSync() {
 
                 z-[5] keeps this BELOW the page header (z-10, lg:z-20) — the
                 tie that put a page-local strip on top of frozen chrome is
-                written up in MfgSalesOrdersListV2. */}
+                written up in MfgSalesOrdersList. */}
             <div
               className="sticky z-[5] -mx-3 space-y-2 border-b border-border bg-bg px-3 pb-0 pt-1 sm:-mx-4 sm:px-4"
               style={{ top: "var(--page-header-offset, 7rem)" }}

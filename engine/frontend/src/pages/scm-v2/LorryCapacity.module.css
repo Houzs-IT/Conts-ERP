@@ -2,7 +2,7 @@
    Lorry Capacity — design-system reskin (2026-07-16)
 
    The page frame is now FULL-BLEED and matches the PO/SO V2 pages
-   (PurchaseOrdersListV2 / SalesOrderMaintenance / SalesOrderDetailListing):
+   (PurchaseOrdersList / SalesOrderMaintenance / SalesOrderDetailListing):
    the header is the shared <PageHeader> (with the date-range + fleet
    segmented controls as its `actions`), the summary metrics are <StatCard>
    tiles, and the table card is a plain Tailwind token slab — all inline

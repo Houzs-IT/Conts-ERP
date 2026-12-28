@@ -3,7 +3,7 @@
  * `PATCH /scm/grns/:id/post` refuses a receipt that would open a zero-cost stock
  * layer and NAMES the two ways out: enter the unit price from the supplier's
  * goods-received document, or tick "Received free" on the line. Desktop has both
- * controls (`GoodsReceivedDetail`). Mobile had NEITHER — the receipt screen
+ * controls (`GoodsReceivedEdit`). Mobile had NEITHER - the receipt screen
  * offered "Post" and "Cancel", `zeroCostAck` appeared nowhere in
  * `frontend/src/mobile`, and the convert wizard's copy of the message told the
  * receiver to open the receipt on desktop. A receiver on the warehouse floor had

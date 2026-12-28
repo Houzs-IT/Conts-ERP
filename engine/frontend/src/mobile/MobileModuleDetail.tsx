@@ -276,7 +276,7 @@ function LineItem({ name, sub, remark, qty, unitSen, amountSen, assigned, source
             const stock = !a.so_doc_no;
             /* Slices are procurement provenance (soft-until-DO Decision,
                docs/modules/purchase-order.md 2026-08-06) — muted like the
-               desktop PurchaseOrderDetailV2 twin, "bought for", never
+               desktop PurchaseOrderDetail twin, "bought for", never
                "assigned". Stock slices keep the dashed look. */
             return (
               <span
@@ -1251,7 +1251,7 @@ function DocActionFooter({ moduleKey, id, header, invalidate, onPOD, onDeleted }
 
   const mayOperate = useMayOperateDoc(moduleKey);
   /* POD confirms a delivery (stock + SO sync) → an operate action, gated on the
-     SAME helper as the status actions (mirrors DeliveryOrderDetailV2's
+     SAME helper as the status actions (mirrors DeliveryOrderDetail's
      canWriteDo). MobileApp already withholds onPOD for a view-only user; this is
      defence-in-depth so the button, the early-return, the error offset and the
      scroll padding all agree. */
@@ -1627,7 +1627,7 @@ function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, o
         )}
         {!!id && moduleKey === PURCHASE_ORDER_MODULE_KEY && <PoAmendmentHistory poId={id} onOpen={onOpenPoAmendment} />}
       </div>
-      {/* Collected on the ORDER — desktop parity (DeliveryOrderDetailV2's aside
+      {/* Collected on the ORDER - desktop parity (DeliveryOrderDetail's aside
           card). Read-only on both surfaces: the order is the one place a
           payment is taken. */}
       {moduleKey === "delivery-orders-mfg" && s(header?.so_doc_no) && (

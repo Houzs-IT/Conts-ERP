@@ -2,7 +2,7 @@
  * MobileDoHeaderEdit — edit a Delivery Order's HEADER on the phone.
  *
  * Owner 2026-09-12: mobile = FULL desktop parity, same permissions. Until this
- * screen the phone opened a DO read-only; the desktop's DeliveryOrderNewV2
+ * screen the phone opened a DO read-only; the desktop's DeliveryOrderNew
  * (?edit=<id>) let staff change the customer, contact, address, emergency
  * contact, dates, driver / vehicle, note and sales location.
  *

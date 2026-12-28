@@ -1,4 +1,4 @@
-/* The sales order's Print preview, one for every screen that prints an SO: the read page (SalesOrderDetailV2) and
+/* The sales order's Print preview, one for every screen that prints an SO: the read page (SalesOrderDetail) and
    the editor (SalesOrderDetail, ?edit=1 and Submit VO) open the same dialog, with the same summary card and, for an
    order with rooms, the same "PDF layout" picker (By item / By area / By category). Owner, 3 Nov 2026: some screens
    showed the picker and others did not, and the card changed size from one screen to the next. */

@@ -2,7 +2,7 @@
    ProductModels — design-system reskin (2026-07-16)
 
    The page frame is now FULL-BLEED and matches the shipped V2 pages
-   (Inventory / Mrp / PurchaseOrdersListV2): the header is the shared
+   (Inventory / Mrp / PurchaseOrdersList): the header is the shared
    <PageHeader> (the search pill rides in its actions slot, "+ New Model"
    in primaryAction, the live model count in description), the bulk-select
    toolbar, the four "Failed to load" banners and the Model detail drawer

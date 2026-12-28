@@ -10,7 +10,7 @@
 // SIMPLIFIED model: the status filter is just Requested / Approved / Rejected / All.
 //
 // Double-clicking a row opens its job card: a direct amendment opens
-// PoAmendmentDetailV2 (/scm/po-amendments/:id); an SO-driven row opens the SO
+// PoAmendmentDetail (/scm/po-amendments/:id); an SO-driven row opens the SO
 // amendment job card (/scm/amendments/:id) — the before/after diff + revision
 // stepper + "Revise the bound PO" gate the owner pointed at. A SINGLE click opens
 // the quick view drawer (AmendmentQuickView) for the same row, like the Sales

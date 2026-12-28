@@ -1189,7 +1189,7 @@ export const patchConsignmentNoteStatusHandler = async (c: any) => {
      'cancelled' slipped past the `status === 'CANCELLED'` gate and skipped the
      revenue reversal") reproduced on this document with stock instead of
      revenue. No live caller sends lowercase HERE today — but
-     SalesOrderDetailV2 sends `"cancelled"` and SalesInvoicesListV2 sends
+     SalesOrderDetail sends `"cancelled"` and SalesInvoicesList sends
      `"paid"`, so the assumption that callers send canonical case has already
      been broken twice on sibling documents.
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TimelineEntry } from "../projects/renovation/renovationTimelineModel";
-import type { DesignFile, SiteMeasure, TaskViewV2 } from "../projects/renovation/simpleApi";
+import type { DesignFile, SiteMeasure, RenovationTaskView } from "../projects/renovation/simpleApi";
 import { buildModel } from "./renovationBetaBoard";
 import type { BetaBoard, BetaBoardProject } from "./renovationBetaBoardApi";
 import type { BetaDefect, BetaReview, BetaWorkspace } from "./renovationBetaApi";
@@ -199,8 +199,8 @@ describe("todoList", () => {
 });
 
 describe("site progress", () => {
-  const task = (id: number, status: TaskViewV2["status"], planned_start: string | null = null): TaskViewV2 =>
-    ({ id, status, planned_start, label: `t${id}` }) as TaskViewV2;
+  const task = (id: number, status: RenovationTaskView["status"], planned_start: string | null = null): RenovationTaskView =>
+    ({ id, status, planned_start, label: `t${id}` }) as RenovationTaskView;
   it("handles no tasks", () => {
     expect(siteProgress([])).toEqual({ total: 0, done: 0, pct: 0, late: 0, open: [] });
   });
@@ -354,8 +354,8 @@ describe("nextStep", () => {
 });
 
 describe("site timeline", () => {
-  const task = (id: number, status: TaskViewV2["status"], d: Partial<TaskViewV2> = {}): TaskViewV2 =>
-    ({ id, seq: id, status, label: `t${id}`, planned_start: null, planned_end: null, actual_start: null, actual_end: null, ...d }) as TaskViewV2;
+  const task = (id: number, status: RenovationTaskView["status"], d: Partial<RenovationTaskView> = {}): RenovationTaskView =>
+    ({ id, seq: id, status, label: `t${id}`, planned_start: null, planned_end: null, actual_start: null, actual_end: null, ...d }) as RenovationTaskView;
   const tasks = [
     task(1, "done", { planned_start: "2026-10-12", planned_end: "2026-10-14", actual_end: "2026-10-15" }),
     task(2, "in_progress", { planned_start: "2026-10-20", planned_end: "2026-10-25", actual_start: "2026-10-20" }),
@@ -391,7 +391,7 @@ describe("site timeline", () => {
 
 describe("stepperItems", () => {
   const steps = [{ key: "design", label: "Design" }, { key: "signed", label: "Signed" }, { key: "ordering", label: "Ordering" }, { key: "renovation", label: "Renovation" }, { key: "handover", label: "Handover" }, { key: "closed", label: "Closed" }];
-  const tasks = [{ status: "in_progress", planned_start: "2026-10-12", planned_end: "2026-11-05", actual_start: null, actual_end: null }] as unknown as TaskViewV2[];
+  const tasks = [{ status: "in_progress", planned_start: "2026-10-12", planned_end: "2026-11-05", actual_start: null, actual_end: null }] as unknown as RenovationTaskView[];
   const at = (currentKey: string, over: Partial<Parameters<typeof stepperItems>[0]> = {}) =>
     stepperItems({ steps, currentKey, currentIndex: steps.findIndex((s) => s.key === currentKey), soDate: "2026-08-10", handoverOn: "2026-11-15", tasks, today: TODAY, ...over });
   it("draws the mockup's order and words each step as the mockup does", () => {

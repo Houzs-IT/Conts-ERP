@@ -79,7 +79,7 @@ describe('canOpenApPayment — the doors ScmGuard opens for the AP Payment route
    route that refuses anything but a positive amount. Both buttons now lead to the
    AP Payment, or are gone. */
 describe('the desktop purchase invoice screens pay through the AP Payment', () => {
-  for (const file of ['PurchaseInvoiceDetailV2.tsx', 'PurchaseInvoicesListV2.tsx']) {
+  for (const file of ['PurchaseInvoiceDetailV2.tsx', 'PurchaseInvoicesList.tsx']) {
     it(`${file}: Record payment opens the AP Payment, and nothing records a payment in place`, () => {
       const src = stripComments(readFileSync(resolve(PAGES, file), 'utf8'));
       expect(src).toMatch(/navigate\(apPaymentHrefFor\(/);

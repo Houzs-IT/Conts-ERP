@@ -15,7 +15,7 @@
    click is this sentence, so it is a decision, not boilerplate, and it does not
    belong inlined in a 2,300-line screen where a reword goes unreviewed.
 
-   IT ALSO KEEPS THE LIST UNDER ITS SIZE CEILING. `MfgSalesOrdersListV2.tsx` sits
+   IT ALSO KEEPS THE LIST UNDER ITS SIZE CEILING. `MfgSalesOrdersList.tsx` sits
    on `scripts/file-size-ceilings.json` with single-digit headroom, and this
    repo's rule is that new code moves into a module rather than a ceiling moving
    up.

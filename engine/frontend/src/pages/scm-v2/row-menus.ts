@@ -18,7 +18,7 @@
    whole tree and FAILS on any site that hand-writes a query onto a convert path.
    A menu entry structurally cannot go somewhere the button would not.
 
-   WHY THEY LIVE TOGETHER. `MfgSalesOrdersListV2.tsx` had ONE line of headroom
+   WHY THEY LIVE TOGETHER. `MfgSalesOrdersList.tsx` had ONE line of headroom
    under its size ceiling and the delivery-order list had eleven, so the menus
    could not go inline in the two lists that need them most. Putting all five in
    one file is the better answer anyway: the shape is supposed to be identical
@@ -210,7 +210,7 @@ export function salesOrderRowMenu<R extends StatusRow & SoChainRow & MigratedRow
   transferToDo: (r: R) => void;
   setStatus: (r: R, status: string) => void;
   /** Stop chasing the remainder. Its own handler, not a setStatus, because the
-   *  confirmation wording is the point — see MfgSalesOrdersListV2. */
+   *  confirmation wording is the point - see MfgSalesOrdersList. */
   close: (r: R) => void;
   /** Put the mig-0324 hold marker on, or take it off. NEVER a status write. */
   setHold: (r: R, onHold: boolean) => void;

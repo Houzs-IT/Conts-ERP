@@ -26,7 +26,7 @@
    bucket is reachable from no tab at all.
 
    The Sales Order list is the one that DOES have a catch-all. Its handler
-   computes `other = allCount - known` and MfgSalesOrdersListV2 renders an
+   computes `other = allCount - known` and MfgSalesOrdersList renders an
    "Other" tab whenever that count is non-zero, so a status outside this map is
    still reachable. That is why RETURNED — a legal label in scm.mfg_so_status
    that no column ever stores — needs no entry here, and why registering this map

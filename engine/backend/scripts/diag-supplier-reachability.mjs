@@ -24,7 +24,7 @@
 //       is DISCOVERED from information_schema so a new table is covered
 //       automatically).
 //   (4) the 20 most-referenced orphan supplier_ids, with the doc types pointing
-//       at them — the ids a child-row link (e.g. GoodsReceivedDetail's
+//       at them - the ids a child-row link (e.g. GoodsReceivedEdit's
 //       useSupplierDetail(grn.supplier_id)) would send /suppliers/:id and get a
 //       404 for.
 //

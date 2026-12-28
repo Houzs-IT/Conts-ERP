@@ -27,14 +27,14 @@
 //
 // Before this module the same rule existed as four hand-written copies with
 // three different behaviours (SalesOrderNew, ConsignmentOrderNew, MobileNewSO,
-// and DeliveryOrderNewV2 — which had no cascade at all). That is the bug class
+// and DeliveryOrderNew - which had no cascade at all). That is the bug class
 // CLAUDE.md calls out: desktop and mobile are one product, with ONE shared
 // logic layer.
 //
 // The first version of this header claimed all four had been converted. Two
 // had: SalesOrderNew and MobileNewSO. ConsignmentOrderNew was converted on
 // 2026-08-21, one merge later, still carrying all three drifts. **DeliveryOrder
-// NewV2 is STILL not on this module** — it seeds a line's variants at pick time
+// New is STILL not on this module** - it seeds a line's variants at pick time
 // and never follows afterwards. Whether a delivery-order line should follow
 // line 1 at all is an owner decision, not a defect to fix quietly, so it is
 // named here rather than assumed.

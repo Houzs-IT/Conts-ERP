@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { TaskViewV2 } from "../projects/renovation/simpleApi";
+import type { RenovationTaskView } from "../projects/renovation/simpleApi";
 import type { BetaPayments } from "./renovationBetaApi";
 import type { SiteStep } from "./renovationBetaModel";
 import type { DefectTicket, SiteDelivery } from "./renovationBetaSiteApi";
@@ -65,7 +65,7 @@ describe("Defect pipeline", () => {
 });
 
 describe("Site progress", () => {
-  const task = (id: number, stage: string, po: string | null): TaskViewV2 => ({ id, stage_key: stage, purchase_order_id: po } as unknown as TaskViewV2);
+  const task = (id: number, stage: string, po: string | null): RenovationTaskView => ({ id, stage_key: stage, purchase_order_id: po } as unknown as RenovationTaskView);
   const steps: SiteStep[] = [
     { id: "task-1", state: "done", date: "2026-10-01", label: "Hacking", sub: "Done" },
     { id: "task-2", state: "current", date: "2026-10-24", label: "Cabinets", sub: null },

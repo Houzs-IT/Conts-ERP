@@ -1,4 +1,4 @@
-// The Total box on a PO line, typed into as a person would, in the PO editor's line card wired as PurchaseOrderDetail
+// The Total box on a PO line, typed into as a person would, in the PO editor's line card wired as PurchaseOrderEdit
 // wires it: every change of the card goes through withTotal (chew, 17 Dec 2026: "我可以填 Qty 和 Total Amount，然后你算
 // per unit 的价钱").
 import { cleanup, render, screen } from "@testing-library/react";

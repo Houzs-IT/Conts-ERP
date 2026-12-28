@@ -7,7 +7,7 @@ import { instalmentState } from "../../vendor/shared/renovation-payment-stage";
 import { CATEGORY_LABEL, type TimelineDoc, type TimelineEntry } from "../projects/renovation/renovationTimelineModel";
 import type { BetaTabKey } from "./renovationBetaTabs";
 import { daysBetween, money, shortDate } from "../projects/renovation/renovationModel";
-import type { DesignFile, SiteMeasure, TaskViewV2 } from "../projects/renovation/simpleApi";
+import type { DesignFile, SiteMeasure, RenovationTaskView } from "../projects/renovation/simpleApi";
 import type { BetaDefect, BetaInstalment, BetaPayments, BetaReview, BetaWorkspace, ReminderKind } from "./renovationBetaApi";
 import {
   APPT_LABEL, apptLeftText, apptWithDefault, dayWord, deadlineGroups, diff, ds, leftText, ord, todoText,
@@ -142,12 +142,12 @@ export function stageReach(stageCode: string | null, currentStage: string): "rea
 
 /* ---------- Site progress (Overview) ---------- */
 
-export interface SiteProgress { total: number; done: number; pct: number; late: number; open: TaskViewV2[] }
+export interface SiteProgress { total: number; done: number; pct: number; late: number; open: RenovationTaskView[] }
 
 const TASK_RANK: Record<string, number> = { overdue: 0, late_start: 0, in_progress: 1, planned: 2, unscheduled: 3 };
 
 /** Skipped tasks are left out. open = what is still to do, late ones first, then by planned start. */
-export function siteProgress(tasks: readonly TaskViewV2[]): SiteProgress {
+export function siteProgress(tasks: readonly RenovationTaskView[]): SiteProgress {
   const live = tasks.filter((t) => t.status !== "skipped");
   const done = live.filter((t) => t.status === "done").length;
   const open = live
@@ -603,7 +603,7 @@ export function nextStep(rows: readonly TodoRow[]): { next: TodoRow | null; rest
     bar said Renovation while To do still suggested "Book carpentry measure"). */
 const PAST_DESIGN = ["ordering", "renovation", "handover"] as const;
 
-type FlowTask = Pick<TaskViewV2, "id" | "label" | "status" | "planned_start" | "planned_end" | "actual_start">;
+type FlowTask = Pick<RenovationTaskView, "id" | "label" | "status" | "planned_start" | "planned_end" | "actual_start">;
 
 /** The To do row for the project's step once it is past design, or null while it is still in design (or closed). */
 export function flowStepRow(flow: { current: string; currentLabel: string }, tasks: readonly FlowTask[], today: string, poCount = 0): TodoRow | null {
@@ -635,7 +635,7 @@ export function flowStepRow(flow: { current: string; currentLabel: string }, tas
 
 export interface RenovationDays { day: number; total: number; start: string }
 
-type TaskDates = Pick<TaskViewV2, "status" | "planned_start" | "planned_end" | "actual_start" | "actual_end">;
+type TaskDates = Pick<RenovationTaskView, "status" | "planned_start" | "planned_end" | "actual_start" | "actual_end">;
 
 /** "Day N of M": from the earliest start to the latest end of the live site tasks. null when the tasks have no dates. day is 0 before the start. */
 export function renovationDays(tasks: readonly TaskDates[], today: string): RenovationDays | null {
@@ -656,7 +656,7 @@ export interface SiteStep { id: string; state: SiteStepState; date: string | nul
 
 const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-function siteStepOf(t: TaskViewV2, today: string): SiteStep {
+function siteStepOf(t: RenovationTaskView, today: string): SiteStep {
   const state: SiteStepState = t.status === "done" ? "done" : t.status === "in_progress" ? "current" : t.status === "overdue" || t.status === "late_start" ? "late" : "later";
   const raw = state === "done" ? (t.actual_end ?? t.planned_end ?? t.planned_start)
     : state === "current" ? today
@@ -673,7 +673,7 @@ function siteStepOf(t: TaskViewV2, today: string): SiteStep {
 }
 
 /** Live (not skipped) site tasks in date order, then the handover. The current rows are the tasks in progress, dated today. */
-export function siteTimeline(tasks: readonly TaskViewV2[], today: string, handoverOn: string | null): SiteStep[] {
+export function siteTimeline(tasks: readonly RenovationTaskView[], today: string, handoverOn: string | null): SiteStep[] {
   const rows = tasks
     .filter((t) => t.status !== "skipped")
     .map((t) => ({ t, step: siteStepOf(t, today) }))
@@ -722,7 +722,7 @@ export function slaDayText(sla: StepSlaDays | null | undefined, today: string): 
 export interface StepperItem { key: string; label: string; state: "done" | "current" | "later"; sub: string }
 
 export interface StepperInput {
-  /** The project's flow steps (ProjectDetailV2.flow), for their labels and for which steps exist. */
+  /* The project's flow steps (RenovationProjectDetail.flow), for their labels and for which steps exist. */
   steps: ReadonlyArray<{ key: string; label: string }>;
   /** The flow's current step key. */
   currentKey: string;
@@ -733,7 +733,7 @@ export interface StepperInput {
   handoverOn: string | null;
   tasks: readonly TaskDates[];
   today: string;
-  /** The current step against its SLA (ProjectDetailV2.stepSla), the same day count the project list shows. */
+  /* The current step against its SLA (RenovationProjectDetail.stepSla), the same day count the project list shows. */
   sla?: (StepSlaDays & { stepKey: string }) | null;
   /** The Design steps (the row under Design, the same ones Calendar's Progress shows): Design is ticked only when all are done. */
   design?: { done: number; total: number };

@@ -273,7 +273,7 @@ export type PaymentDraft = {
      Do NOT derive this from the payload; see lib/idempotency.ts for why that
      silently swallows the second of two identical payments.
      OPTIONAL because a draft built as a read-only VIEW of an already-persisted
-     row (SalesInvoiceDetailV2.apiToDraft) is never posted and needs no key. */
+     row (SalesInvoiceDetail.apiToDraft) is never posted and needs no key. */
   idempotencyKey?:          string;
 };
 

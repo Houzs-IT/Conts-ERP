@@ -8,7 +8,7 @@
  *     scm-v2/renovationQuotationChrome.tsx (Mark sent / Accepted / Convert to sales order)
  *   engine/frontend/src/pages/renovation/RenovationSalesOrder.tsx (Progress billing, Bill, New VO) +
  *     renovation/VariationOrderEditor.tsx (VO)
- *   engine/frontend/src/pages/scm-v2/{Suppliers,PurchaseOrderNew,PurchaseOrdersListV2,PurchaseInvoicesListV2,
+ *   engine/frontend/src/pages/scm-v2/{Suppliers,PurchaseOrderNew,PurchaseOrdersList,PurchaseInvoicesList,
  *     PaymentVouchers,PaymentVoucherNew,SalesOrderDetail}.tsx, vendor/scm/components/PaymentsTable.tsx
  *   engine/frontend/src/conts/Commission.tsx (Commission, My commission)
  * and the engine's rules (engine/backend/src/services/renovation/flow.ts stages, projectBrand.ts brands,

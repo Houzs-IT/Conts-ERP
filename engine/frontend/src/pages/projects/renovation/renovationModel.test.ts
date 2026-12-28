@@ -6,7 +6,7 @@ import { toggleStage } from "./ProjectTypeManager";
 import { doerText, groupByContractor } from "./RenovationCalendar";
 import { matchesBoardFilter } from "./RenovationBoard";
 import type { CalendarTask } from "./renovationApi";
-import type { BoardRowV2 } from "./simpleApi";
+import type { RenovationBoardRow } from "./simpleApi";
 
 describe("renovation model", () => {
   it("labels and tones for the derived supply conditions", () => {
@@ -84,7 +84,7 @@ describe("calendar grouping and board filter", () => {
   });
   it("board search matches every word across building, unit, customer, SO", () => {
     const r = { code: "RN-2610-001", name: "Skyline A-12-3", building: "Skyline", unitNo: "A-12-3", customerName: "Ms Lim", soDocNo: "SO-1",
-      sales: { personId: 1, name: "Ali" }, step: { key: "renovation" }, hold: null } as unknown as BoardRowV2;
+      sales: { personId: 1, name: "Ali" }, step: { key: "renovation" }, hold: null } as unknown as RenovationBoardRow;
     expect(matchesBoardFilter(r, "skyline lim", "")).toBe(true);
     expect(matchesBoardFilter(r, "skyline ali", "")).toBe(true);
     expect(matchesBoardFilter(r, "skyline tan", "")).toBe(false);

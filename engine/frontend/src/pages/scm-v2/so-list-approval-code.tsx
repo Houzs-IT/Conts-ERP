@@ -1,6 +1,6 @@
 /* The Sales Order list's Approval Code column (owner 2026-09-15,
    docs/bugs/0909: 我要的就是这个 payment 的 approval code). A module of its own
-   because MfgSalesOrdersListV2.tsx is over its size ceiling and may only
+   because MfgSalesOrdersList.tsx is over its size ceiling and may only
    shrink.
 
    The value is the server's per-payment summary (`approval_codes_summary`:

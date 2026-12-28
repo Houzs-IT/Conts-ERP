@@ -1,6 +1,6 @@
 // SoSourceChips — the ONE renderer for a Sales-Order line's "Incoming PO" /
-// source cell, shared by the SO list drill-down (MfgSalesOrdersListV2), the SO
-// detail page (SalesOrderDetailV2) and the ?edit=1 editor (SalesOrderDetail).
+// source cell, shared by the SO list drill-down (MfgSalesOrdersList), the SO
+// detail page (SalesOrderDetail), in view and in edit.
 // Owner 2026-08-01: SO / DO / SI / GRN must show IDENTICAL source-PO data for
 // the same order — the backend resolves through one lib (source-po-trace.ts),
 // and this component is the one place the SO side turns that payload into

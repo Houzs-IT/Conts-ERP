@@ -4,7 +4,7 @@
 // Owner 2026-06-19: "PO Edit 也要像 Create 那样可以整行编辑" — Edit mode must
 // restore the full Create line editor. Extracted verbatim from
 // PurchaseOrderNew's inline line card (the §lines.map block, PR #126/#129) so
-// BOTH PurchaseOrderNew (Create) and PurchaseOrderDetail (Edit) render the SAME
+// BOTH PurchaseOrderNew (Create) and PurchaseOrderEdit (Edit) render the SAME
 // rich editor. Mirrors the SoLineCard pattern (one component reused by
 // SalesOrderNew + SalesOrderDetail Edit mode).
 //
@@ -29,7 +29,7 @@
 // @2990s/shared import is verbatim, and the SalesOrderDetail.module.css resolves
 // to pages/scm-v2/ (same path PcVariantEditor uses). The Supplier Date 2/3/4
 // inputs (Houzs mig 0026) write through the line draft; PurchaseOrderNew +
-// PurchaseOrderDetail now seed them from supplier_delivery_date_2/3/4 and send
+// PurchaseOrderEdit now seed them from supplier_delivery_date_2/3/4 and send
 // supplierDeliveryDate2/3/4 on create + item add/update.
 // ----------------------------------------------------------------------------
 
@@ -217,7 +217,7 @@ export const PoLineCard = ({
   /** Source-SO-line picker. Pass the candidate SO lines for THIS line's SKU and
       the picker renders; omit it entirely and the card behaves exactly as
       before (Create + the PI reuse do not offer it). The parent owns candidate
-      selection so the card never fetches — see PurchaseOrderDetail, which reads
+      selection so the card never fetches - see PurchaseOrderEdit, which reads
       the SAME /outstanding-so-items shortage view the From-SO picker and the
       mobile convert wizard use, rather than inventing a second query. */
   soLinkOptions?: Array<{ value: string; label: string }>;

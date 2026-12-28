@@ -76,7 +76,7 @@ const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => fm
 /* Commander 2026-05-29 — "PO 那边根据 Category 会叫我填写我的 Variant，这个
    (GRN) 怎么没有？" Manual GRN lines whose product is a bedframe/sofa now get
    the SAME per-category variant editor as New PO / the PO Edit modal. Small
-   local copy of PurchaseOrderDetail's VariantSelect (not exported there). */
+   local copy of PurchaseOrderEdit's VariantSelect (not exported there). */
 const VariantSelect = ({
   label, options, value, onChange,
 }: {

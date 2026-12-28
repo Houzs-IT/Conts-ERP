@@ -2,7 +2,7 @@
    Sales Order Detail — design-system reskin (2026-07-16)
 
    FULL-BLEED on the app background, matching SalesOrderMaintenance +
-   PurchaseOrdersListV2. The old grey framed .page wrapper (the
+   PurchaseOrdersList. The old grey framed .page wrapper (the
    `#eef0ec` canvas + the `.page` token-override cascade + the sticky
    .headerRow / .title / .subtitle / .actions / .totalRail chrome) is
    GONE — the page header is now the shared <PageHeader> component and

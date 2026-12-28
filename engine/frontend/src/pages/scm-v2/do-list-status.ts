@@ -1,7 +1,7 @@
 /* ----------------------------------------------------------------------------
    do-list-status — the Delivery Order list's TAB vocabulary and its status pills.
 
-   Lifted out of MfgDeliveryOrdersListV2.tsx on 2026-08-21, which was one line
+   Lifted out of MfgDeliveryOrdersList.tsx on 2026-08-21, which was one line
    over its size ceiling when the right-click menu arrived. Same move the Sales
    Order list made the same day, and the same move the buckets made server-side
    into scm/lib/do-status-buckets.ts — the three now sit at the same altitude.

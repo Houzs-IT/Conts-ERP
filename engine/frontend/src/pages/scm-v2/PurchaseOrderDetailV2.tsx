@@ -1,10 +1,10 @@
-// PurchaseOrderDetailV2 — Theme C redesign of the Purchase Order detail
+// PurchaseOrderDetail - Theme C redesign of the Purchase Order detail
 // page. Twin of the sales-side detail V2 template, pivoted for procurement:
 // money moves OUT to a supplier, receipt progresses through DRAFT → SUBMITTED
 // → PARTIALLY_RECEIVED → RECEIVED. No customer, no delivery address; the
 // relationship IS with the supplier.
 //
-// Route: /scm/purchase-orders/:id (App.tsx flips ScmPurchaseOrderDetailV2 here).
+// Route: /scm/purchase-orders/:id (App.tsx flips ScmPurchaseOrderDetail here).
 // Data: usePurchaseOrderDetail / useCancelPurchaseOrder /
 //       useConfirmPurchaseOrder / useReopenPurchaseOrder
 //       (vendored suppliers-queries slice).
@@ -406,12 +406,12 @@ function HeroLine({
 // ─── Legacy inline editor (lazy) ───────────────────────────────────────────
 // V2 is READ-ONLY by design. The full inline editor — which also hosts the
 // SO-amendment "Revision ready" banner (Approve PO + Send) + Revisions tab —
-// lives in ./PurchaseOrderDetail. We forward to it whenever ?edit=1 lands on
+// lives in ./PurchaseOrderEdit. We forward to it whenever ?edit=1 lands on
 // this route so the Edit button (and the Amendments queue's PO rows) actually
-// open editable fields + the amendment banner. Mirrors SalesOrderDetailV2's
+// open editable fields + the amendment banner. Mirrors SalesOrderDetail's
 // forward. Lazy-loaded so the editor bundle only ships when someone edits.
 const PurchaseOrderDetailInlineEditor = lazy(() =>
-  import("./PurchaseOrderDetail").then((m) => ({ default: m.PurchaseOrderDetail })),
+  import("./PurchaseOrderEdit").then((page) => ({ default: page.PurchaseOrderEdit })),
 );
 
 // ─── Main page ─────────────────────────────────────────────────────────────
@@ -420,7 +420,7 @@ const PurchaseOrderDetailInlineEditor = lazy(() =>
    at the top) so Rules of Hooks are respected when
    the ?edit=1 flip swaps between the read-only body and the lazy inline editor
    (the two children have different hook counts). */
-export function PurchaseOrderDetailV2() {
+export function PurchaseOrderDetail() {
   const [params] = useSearchParams();
   const location = useLocation();
   if (params.get("edit") === "1") {
@@ -437,10 +437,10 @@ export function PurchaseOrderDetailV2() {
       </LazySlot>
     );
   }
-  return <PurchaseOrderDetailV2ReadOnly />;
+  return <PurchaseOrderDetailReadOnly />;
 }
 
-function PurchaseOrderDetailV2ReadOnly() {
+function PurchaseOrderDetailReadOnly() {
   const [moreOpen, setMoreOpen] = useState(false);
   const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
@@ -591,7 +591,7 @@ function PurchaseOrderDetailV2ReadOnly() {
      missing (docs/bugs/0853). */
   const goAddLine = () => docRef && navigate(addLineHref(PURCHASE_ORDER_REF.pagePath(docRef)));
   // Render + download the PO PDF via the shared jspdf generator (client-side),
-  // mirroring the V1 PurchaseOrderDetail handler. The old `?print=1` navigation
+  // mirroring the V1 PurchaseOrderEdit handler. The old `?print=1` navigation
   // was dead — nothing consumed that param — so the button did nothing.
   const deliverPrintPdf = (action: PdfAction) => {
     if (!purchaseOrder) return;
@@ -834,7 +834,7 @@ function PurchaseOrderDetailV2ReadOnly() {
        renders under the item above, where it is read. This column exists so the
        remark is SEARCHABLE, filterable and lands in the CSV export: a `render`
        has no getValue, so without it the text is invisible to every one of
-       those. Exact twin of SalesOrderDetailV2's Remark column. */
+       those. Exact twin of SalesOrderDetail's Remark column. */
     {
       key: "remark",
       label: "Remark",
@@ -1754,4 +1754,4 @@ function Divider() {
   );
 }
 
-export default PurchaseOrderDetailV2;
+export default PurchaseOrderDetail;

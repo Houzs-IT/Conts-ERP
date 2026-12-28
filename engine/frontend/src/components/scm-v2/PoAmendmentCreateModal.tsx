@@ -10,7 +10,7 @@
 // diffs the edits against the loaded PO and submits only the genuine changes — so
 // the "N changes" the approver sees is honest.
 //
-// Kept OUT of the big PO editor (PurchaseOrderDetail.tsx) on purpose: that file is
+// Kept OUT of the big PO editor (PurchaseOrderEdit.tsx) on purpose: that file is
 // large and under concurrent edit, and the amendment create needs none of its
 // pricing / line-add machinery. Adding a brand-new line and changing the supplier
 // are backend-supported but deferred here (they need the product / supplier

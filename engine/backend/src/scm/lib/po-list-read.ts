@@ -51,7 +51,7 @@ export const PO_LIST_SELECT = `${PO_HEADER_COLS}, supplier:suppliers(id, code, n
  *  `creditorNames`/`creditorCodes`/`currencies` are the SERVER-FILTERABLE column
  *  funnels the Purchase Orders grid pushes down so pagination runs over the
  *  filtered set (owner 2026-09-16). Line-level and MRP-derived funnels are not
- *  here — they stay client-side on the loaded page (see PurchaseOrdersListV2). */
+ *  here - they stay client-side on the loaded page (see PurchaseOrdersList). */
 export type PoListFilters = {
   status: string | null;
   supplierId: string | null;

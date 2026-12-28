@@ -1,6 +1,6 @@
 // ----------------------------------------------------------------------------
 // po-amendment-diff-card — one PO amendment line as WAS / REQUESTING, the card
-// the PO amendment job card (PoAmendmentDetailV2) renders per line. Its own
+// the PO amendment job card (PoAmendmentDetail) renders per line. Its own
 // module for the same reason as so-amendment-diff-card: the PO queue's quick
 // view shows the same card, without the job card's PDF generator.
 // ----------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-// PurchaseReturnDetailV2 — Theme C redesign of the Purchase Return detail
+// PurchaseReturnDetail - Theme C redesign of the Purchase Return detail
 // page. Procurement-side mirror of DR (Delivery Return): the biz sends goods
 // BACK to the supplier and expects a credit (money-in framing). Aside hero =
 // Credit expected (synced/green because it's money coming back).
@@ -243,20 +243,20 @@ function HeroLine({ k, v, strong }: { k: string; v: string; strong?: boolean }) 
 // ─── Legacy inline editor (lazy) ───────────────────────────────────────────
 // V2 is READ-ONLY by design. The draft editor (editable supplier / return date /
 // reason / credit-note ref / notes + inline Qty / Unit price per line, and the
-// T12 variant editor on non-GRN lines) lives in the legacy ./PurchaseReturnDetail
+// T12 variant editor on non-GRN lines) lives in the legacy ./PurchaseReturnEdit
 // page — we forward to it whenever ?edit=1 lands on this route so the Edit
-// button actually opens editable fields. Mirrors how PurchaseInvoiceDetailV2 /
-// GoodsReceivedDetailV2 / PurchaseOrderDetailV2 forward ?edit=1 to their legacy
+// button actually opens editable fields. Mirrors how PurchaseInvoiceDetail /
+// GoodsReceivedDetail / PurchaseOrderDetail forward ?edit=1 to their legacy
 // editor. Lazy-loaded so the editor bundle only ships when someone clicks Edit.
 const PurchaseReturnDetailInlineEditor = lazy(() =>
-  import("./PurchaseReturnDetail").then((m) => ({ default: m.PurchaseReturnDetail })),
+  import("./PurchaseReturnEdit").then((page) => ({ default: page.PurchaseReturnEdit })),
 );
 
 /* Thin router — the only hooks it calls are useSearchParams and useLocation
    (both unconditional, at the top), so Rules of Hooks are respected when the
    ?edit=1 flip swaps between the read-only body and the lazy inline editor
    (the two children have different hook counts). */
-export function PurchaseReturnDetailV2() {
+export function PurchaseReturnDetail() {
   const [params] = useSearchParams();
   const location = useLocation();
   if (params.get("edit") === "1") {
@@ -272,10 +272,10 @@ export function PurchaseReturnDetailV2() {
       </LazySlot>
     );
   }
-  return <PurchaseReturnDetailV2ReadOnly />;
+  return <PurchaseReturnDetailReadOnly />;
 }
 
-function PurchaseReturnDetailV2ReadOnly() {
+function PurchaseReturnDetailReadOnly() {
   const [moreOpen, setMoreOpen] = useState(false);
   const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
@@ -318,7 +318,7 @@ function PurchaseReturnDetailV2ReadOnly() {
   const goEdit = () => docRef && navigate(`${PURCHASE_RETURN_REF.pagePath(docRef)}?edit=1`);
   const goHistory = () => docRef && navigate(`${PURCHASE_RETURN_REF.pagePath(docRef)}?tab=history`);
   // Render + download the PR PDF via the shared jspdf generator (client-side),
-  // mirroring the V1 PurchaseReturnDetail handler. The old `?print=1`
+  // mirroring the V1 PurchaseReturnEdit handler. The old `?print=1`
   // navigation was dead — nothing consumed that param — so the button did nothing.
   const deliverPrintPdf = (action: PdfAction) => {
     if (!purchaseReturn) return;
@@ -705,4 +705,4 @@ function Divider() {
   );
 }
 
-export default PurchaseReturnDetailV2;
+export default PurchaseReturnDetail;

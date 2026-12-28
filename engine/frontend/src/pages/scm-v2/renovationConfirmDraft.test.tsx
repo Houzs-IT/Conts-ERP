@@ -62,7 +62,7 @@ vi.mock("../../vendor/scm/lib/auth", async (orig) => ({
 
 import { EMPTY_CUSTOMER_PROPERTY } from "../projects/renovation/customerPropertyModel";
 import { SalesOrderDetail } from "./SalesOrderDetail";
-import { MfgSalesOrdersListV2 } from "./MfgSalesOrdersListV2";
+import { MfgSalesOrdersList } from "./MfgSalesOrdersList";
 import { ToastProvider } from "../../hooks/useToast";
 import type { PromptOpts } from "../../vendor/scm/components/PromptDialog";
 
@@ -76,7 +76,7 @@ const mount = (path = `/scm/sales-orders/${DOC}`, client = new QueryClient({ def
     <MemoryRouter initialEntries={[path]}>
       <ToastProvider>
         <Routes>
-          <Route path="/scm/sales-orders" element={<MfgSalesOrdersListV2 />} />
+          <Route path="/scm/sales-orders" element={<MfgSalesOrdersList />} />
           <Route path="/scm/sales-orders/:docNo" element={<SalesOrderDetail />} />
           <Route path="*" element={null} />
         </Routes>

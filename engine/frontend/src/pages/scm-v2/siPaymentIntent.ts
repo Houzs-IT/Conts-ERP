@@ -7,7 +7,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 // WHY A SHARED MODULE FOR ONE QUERY PARAM. Because the last one was written on
 // only one side and nobody could tell. The list navigated to
 // `?tab=payments&record=1` and NOTHING in the app ever read `tab` or `record` on
-// a sales invoice — `SalesInvoiceDetailV2` calls `useSearchParams()` and never
+// a sales invoice - `SalesInvoiceDetail` calls `useSearchParams()` and never
 // calls `.get()` at all. So "Record payment" on the list opened the invoice and
 // then sat there: the button did nothing, which is the single worst shape a bug
 // takes here (CLAUDE.md: a failure that reaches nobody). A param written by one
@@ -70,7 +70,7 @@ export function stripSiPaymentIntent(search: string): string {
 /**
  * Act on the intent in the URL, exactly once per invoice, then strip it.
  *
- * Lives here rather than in the page for two reasons: `SalesInvoiceDetailV2` is
+ * Lives here rather than in the page for two reasons: `SalesInvoiceDetail` is
  * a few lines under the 2,000-line cap and may not grow into it, and — the one
  * that matters — the WRITER and the READER of this param are now the same
  * module, so a test can hold both ends. The param this replaces was written in

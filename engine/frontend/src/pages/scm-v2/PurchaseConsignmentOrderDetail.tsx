@@ -1,13 +1,13 @@
 // ----------------------------------------------------------------------------
 // PurchaseConsignmentOrderDetail — full-page route at /scm/purchase-consignment-orders/:id.
 //
-// Faithful clone of PurchaseOrderDetail.tsx: a draft-style View → Edit →
+// Faithful clone of PurchaseOrderEdit.tsx: a draft-style View → Edit →
 // Save/Back machine. It reuses the SAME shared components UNCHANGED —
 // MoneyInput, the supplier picker + supplier / warehouse data hooks — and (T12)
 // the SAME rich line editor as Create via the shared PcLineCard.
 //
 // T12 (owner 2026-06-19) — Edit mode now drives one PcLineCard per line, the SAME
-// rich editor as Create (mirrors PurchaseOrderDetail). PCO is the free-entry head
+// rich editor as Create (mirrors PurchaseOrderEdit). PCO is the free-entry head
 // of the consignment family, so Edit gets a "+ add item" too. The single top Save
 // diffs each draft and add/update/deletes via the pc-order item hooks. PcLineCard
 // wraps the shared PcVariantEditor (never PoLineCard — that's reserved for PO/PI).

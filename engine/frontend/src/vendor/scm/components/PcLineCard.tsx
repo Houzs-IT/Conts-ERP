@@ -6,7 +6,7 @@
 // PurchaseConsignmentOrderNew's inline line card (the §lines.map block) so BOTH
 // PurchaseConsignmentOrderNew (Create) and PurchaseConsignmentOrderDetail (Edit)
 // render the SAME rich editor. Mirrors the PoLineCard pattern (one component
-// reused by PurchaseOrderNew + PurchaseOrderDetail Edit mode).
+// reused by PurchaseOrderNew + PurchaseOrderEdit Edit mode).
 //
 // It WRAPS the shared PcVariantEditor (the single, never-drift consignment-family
 // variant editor) — never PoLineCard, which is reserved for PO + PI. Owns, per

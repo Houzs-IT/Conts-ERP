@@ -73,7 +73,7 @@ import {
   type AmendmentLine,
 } from "../vendor/scm/lib/so-amendment-queries";
 /* Printable amendment document — the SAME shared client-side jsPDF template the
-   desktop AmendmentDetailV2 and the PO mobile detail use (one logic layer). Gives
+   desktop AmendmentDetail and the PO mobile detail use (one logic layer). Gives
    the mobile SO-amendment surface the "Print amendment" the desktop already had,
    closing the desktop/mobile parity gap. */
 import { generateAmendmentPdf } from "../vendor/scm/lib/amendment-pdf";
@@ -339,7 +339,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
   const houzsAuth = useHouzsAuth();
   const h = detail.data?.salesOrder as SoHeader | undefined;
   /* Cancelled lines are dropped here for the SAME reason desktop V2 drops them
-     (SalesOrderDetailV2.tsx `.filter((l) => !l.cancelled)`): GET /:docNo returns
+     (SalesOrderDetail.tsx `.filter((l) => !l.cancelled)`): GET /:docNo returns
      an SO's retired lines along with its live ones, and this screen's `items`
      feeds both the Line items card and generateSalesOrderPdf. Desktop filtered
      and mobile did not — the one-shared-rule divergence this repo keeps paying
@@ -516,7 +516,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
   const canSupplierConfirm = houzsAuth.can("scm.amendment.supplier_confirm");
   const canApproveSo = houzsAuth.can("scm.amendment.approve_so");
 
-  /* Reject / Withdraw (desktop AmendmentDetailV2 parity) — the two escape hatches
+  /* Reject / Withdraw (desktop AmendmentDetail parity) - the two escape hatches
      the pending banner was missing. Without them the person who raised a mistaken
      amendment could neither reject nor pull it back, so their only move was to
      raise ANOTHER one — the competing-documents problem (Owner 2026-07-19).
@@ -669,7 +669,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
      app has no PO editor, so the gate lives on this banner. The PO's line items
      are not loaded here, so a `received_floor` 409 names no specific line — the
      plain-language "raise a Purchase Return first" is still exact. Mirrors desktop
-     PurchaseOrderDetail.handleApprovePo. */
+     PurchaseOrderEdit.handleApprovePo. */
   const handleApprovePo = async () => {
     if (!openAmendment || approvePo.isPending) return;
     if (!(await confirm({
@@ -709,7 +709,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
   /* Send gate (PO_APPROVED -> SENT) — marks the amendment SENT. There is no server
      email (Houzs mirrors 2990): the operator opens the bound PO on desktop to
      download the Revised PO and sends it to the supplier themselves. Mirrors
-     desktop PurchaseOrderDetail.handleSendAmendment. */
+     desktop PurchaseOrderEdit.handleSendAmendment. */
   const handleSendAmendment = async () => {
     if (!openAmendment || sendAmendment.isPending) return;
     if (!(await confirm({
@@ -882,7 +882,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                 the current user is permitted across BOTH gates — record supplier
                 confirmation (REQUESTED) / approve SO revision (SUPPLIER_PENDING) /
                 approve the bound PO (SO_APPROVED) / send to supplier (PO_APPROVED)
-                — mirroring the desktop SalesOrderDetail + PurchaseOrderDetail
+                - mirroring the desktop SalesOrderDetail + PurchaseOrderEdit
                 amendment banners so mobile can finish + send the amendment. */}
             <CancelRequestPanel compact docType="so" docKey={docNo} docNumber={docNo} onExecute={() => setStatus("CANCELLED")} executing={busy} />
             {hasOpenAmendment && openAmendment && (
@@ -1051,7 +1051,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
               <div style={{ display: "flex", gap: 9 }}><div style={{ flex: 1, minWidth: 0 }}><RoField label="Processing Date" value={dl(h.processing_date)} mono /></div><div style={{ flex: 1, minWidth: 0 }}><RoField label="Delivery Date" value={dl(h.customer_delivery_date)} mono /></div></div>
               <RoField label="Sales location" value={val(h.sales_location ?? h.customer_state)} />
               {/* Note — a non-empty note is emphasised as an amber callout (desktop
-                  SalesOrderDetailV2 parity), reusing THIS screen's own amber family
+                  SalesOrderDetail parity), reusing THIS screen's own amber family
                   (the --amber-bg / --amber / #e0cf9e / #6d5626 tokens the Draft
                   banner above already uses) and the card's own field font sizes
                   (9px label / 12.5px value). An empty note keeps the plain field. */}
@@ -1112,7 +1112,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                   description: it.description,
                   variant: buildVariantSummary(it.item_group, it.variants) || (it.description2 ?? ""),
                 });
-                /* FOC + discount markers (desktop SalesOrderDetailV2 "Disc"
+                /* FOC + discount markers (desktop SalesOrderDetail "Disc"
                    column). FOC = zero unit price AND zero line total; otherwise a
                    positive discount_sen renders under the unit price. Without
                    these the row hid the discount and an FOC line looked like a
@@ -1912,7 +1912,7 @@ function AmendmentDiffSheet({ amendmentId, onClose }: { amendmentId: string; onC
   ];
 
   /* Print amendment — reuse the shared jsPDF template + soAmendmentToPdfInput,
-     EXACTLY as desktop AmendmentDetailV2 and MobilePoAmendmentDetail. Status
+     EXACTLY as desktop AmendmentDetail and MobilePoAmendmentDetail. Status
      label collapses the multi-gate backend states to the SIMPLIFIED
      Requested / Approved on the document (SO revision is live from SO_APPROVED
      on). All lines are handed to the mapper (it filters no-op rows itself). */

@@ -7,10 +7,10 @@
 // booked. Both shipped with an `onSuccess` and NO `onError`, so a refused
 // PATCH reached nobody:
 //
-//   * `GoodsReceivedDetailV2.doPost` confirms "Inventory will be received into
+//   * `GoodsReceivedDetail.doPost` confirms "Inventory will be received into
 //     the warehouse" and then calls `postGrn.mutate(grn.id)` with no options.
-//   * `GoodsReceivedListV2.doPost` passes `{ onSuccess }` only.
-//   * `PurchaseInvoiceDetailV2.doPost` calls `postPi.mutate(id)` with no options.
+//   * `GoodsReceivedList.doPost` passes `{ onSuccess }` only.
+//   * `PurchaseInvoiceDetail.doPost` calls `postPi.mutate(id)` with no options.
 //   * The global MutationCache (`lib/queryClient.ts`) carries only `onSuccess`.
 //
 // `check-silent-mutations.mjs` reports 0 SILENT and is not wrong within its own

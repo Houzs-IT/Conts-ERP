@@ -7,7 +7,7 @@ import { Link } from "react-router-dom";
 import { ArrowLeft, MessageCircle, Pencil } from "lucide-react";
 import { motion, type Transition } from "motion/react";
 import { usePeople } from "../projects/renovation/PersonSelect";
-import type { ProjectDetailV2 } from "../projects/renovation/simpleApi";
+import type { RenovationProjectDetail } from "../projects/renovation/simpleApi";
 import type { AssignRole, BetaDialog } from "./BetaForms";
 import { WS, WsAvatar, WsBadge, WsBtn, WsCheck, btnStyle, TONE_WAIT } from "./BetaWsUi";
 import { personInfo, type BoardPerson, type DesignProject, type PersonRef, type VariantPending } from "./renovationBetaBoard";
@@ -15,7 +15,7 @@ import { dayMonthYear, initials, whatsappLink, type StepperItem } from "./renova
 import { BETA, GLASS } from "./renovationBetaTheme";
 
 interface HeaderProps {
-  d: ProjectDetailV2;
+  d: RenovationProjectDetail;
   /** The project as Home and Calendar see it: the people on the chips come from here. */
   p: DesignProject;
   /** Every person of the company (board), for each chip's position and department. */

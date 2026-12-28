@@ -795,7 +795,7 @@ export function usePurchaseOrders(opts?: { status?: PoStatus; supplierId?: strin
 //
 // `outstanding` is OPTIONAL on the wire: a worker deployed before the roll-up
 // bucket landed omits it, and Pages/Worker deploy independently. Callers derive
-// open + partial when it's absent (exact, not a guess) — see PurchaseOrdersListV2.
+// open + partial when it's absent (exact, not a guess) - see PurchaseOrdersList.
 export type PoStatusCounts = {
   all: number;
   draft: number;

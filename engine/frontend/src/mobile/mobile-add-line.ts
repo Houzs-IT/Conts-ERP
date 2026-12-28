@@ -135,14 +135,14 @@ export function addLinePayload(
   const itemGroup = draft.itemGroup || undefined;
   switch (doc) {
     case "po":
-      /* PurchaseOrderDetail's new-line insert. */
+      /* PurchaseOrderEdit's new-line insert. */
       return { poId: docId, materialKind: "mfg_product", itemCode, materialName, qty: draft.qty, unitPriceSen, itemGroup, soItemId: null };
     case "grn":
-      /* GoodsReceivedDetail's manual add — `qty`, not qtyReceived, and no PO
+      /* GoodsReceivedEdit's manual add - `qty`, not qtyReceived, and no PO
          item behind it. */
       return { grnId: docId, purchaseOrderItemId: null, materialKind: "mfg_product", itemCode, materialName, itemGroup, qty: draft.qty, unitPriceSen, deliveryDate: receivedOn ?? undefined };
     case "pi":
-      /* PurchaseInvoiceDetail's free-entry line (grnItemId null). */
+      /* PurchaseInvoiceEdit's free-entry line (grnItemId null). */
       return { id: docId, materialKind: "mfg_product", itemCode, materialName, qty: draft.qty, unitPriceSen, discountSen: 0, itemGroup };
     case "si":
       /* SalesInvoiceAddLine's submit. */

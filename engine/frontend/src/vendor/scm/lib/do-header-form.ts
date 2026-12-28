@@ -3,7 +3,7 @@
  * seeds into the form, and the PATCH body the form sends.
  *
  * ONE LAYER, TWO SCREENS. Owner 2026-09-12: the phone gets FULL desktop parity
- * with the same permissions. The desktop's edit mode (DeliveryOrderNewV2
+ * with the same permissions. The desktop's edit mode (DeliveryOrderNew
  * ?edit=<id>) and the phone's MobileDoHeaderEdit both call seedDoHeaderForm and
  * buildDoHeaderBody, and both send the result through the SAME hook,
  * useUpdateMfgDeliveryOrderHeader — so the phone cannot send a body the desktop

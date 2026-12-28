@@ -269,7 +269,7 @@ export const FULL_SCREENS: ScreenEntry[] = [
     actions: [{ label: 'New Supplier', kind: 'button', does: 'Opens the New supplier panel.', permission: 'area:scProcurement:edit' }],
   },
   {
-    // engine/frontend/src/pages/scm-v2/PurchaseOrdersListV2.tsx
+    // engine/frontend/src/pages/scm-v2/PurchaseOrdersList.tsx
     path: '/procurement/purchase-orders', title: 'Purchase orders', company: 'dream_crafter', detail: 'full',
     purpose: 'Purchase orders to suppliers and contractors, their delivery and receipt status.',
     sidebar: 'SUPPLY CHAIN > Procurement > Purchase orders',

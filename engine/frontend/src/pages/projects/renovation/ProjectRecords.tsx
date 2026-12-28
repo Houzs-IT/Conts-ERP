@@ -10,7 +10,7 @@ import { useDialog } from "../../../hooks/useDialog";
 import { cn } from "../../../lib/utils";
 import { Button } from "../../../components/Button";
 import { useQuery } from "../../../hooks/useQuery";
-import { simpleApi, type AttendingPerson, type KeyMove, type ProjectDetailV2 } from "./simpleApi";
+import { simpleApi, type AttendingPerson, type KeyMove, type RenovationProjectDetail } from "./simpleApi";
 import { errorText, money, shortDate } from "./renovationModel";
 import { Dialog, Field, inputClass, smallBtn, smallInput } from "./renovationUi";
 import { NO_PEOPLE_TEXT, PersonSelect, isOffered, personLabel, personPosition, usePeople } from "./PersonSelect";
@@ -33,7 +33,7 @@ export function Card({ title, icon, children, actions, id }: { title: string; ic
   );
 }
 
-export function ContractCard({ d, canWrite, onDone, onError }: { d: ProjectDetailV2; canWrite: boolean; onDone: OnDone; onError: OnError }) {
+export function ContractCard({ d, canWrite, onDone, onError }: { d: RenovationProjectDetail; canWrite: boolean; onDone: OnDone; onError: OnError }) {
   const [linking, setLinking] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
   const id = d.project.id;
@@ -109,7 +109,7 @@ function LinkSoDialog({ projectId, onClose, onLinked }: { projectId: number; onC
 }
 
 /** Project PIC (one person) and Attending (several), both from the people master (owner, 14 Oct 2026). */
-export function PeopleCard({ d, canWrite, onDone, onError }: { d: ProjectDetailV2; canWrite: boolean; onDone: OnDone; onError: OnError }) {
+export function PeopleCard({ d, canWrite, onDone, onError }: { d: RenovationProjectDetail; canWrite: boolean; onDone: OnDone; onError: OnError }) {
   const id = d.project.id;
   const save = async (b: Parameters<typeof simpleApi.setPeople>[1], text: string) => {
     try { await simpleApi.setPeople(id, b); onDone(text); } catch (e) { onError(errorText(e)); }
@@ -221,7 +221,7 @@ export function AttendingPicker({ attending, canWrite, onSave }: {
     and "+ Record key pass", a one-row form (Date / Passed by / Received by) with Passed by prefilled with the
     current holder. Messages show inside the card: the page banner sits above the fold when this card is in view,
     which is why a refused Add used to look like nothing happened. */
-export function KeyCard({ d, canWrite, onDone }: { d: ProjectDetailV2; canWrite: boolean; onDone: OnDone; onError?: OnError }) {
+export function KeyCard({ d, canWrite, onDone }: { d: RenovationProjectDetail; canWrite: boolean; onDone: OnDone; onError?: OnError }) {
   const id = d.project.id;
   const q = useQuery(["renovation", "keys", id], () => simpleApi.keyLog(id), [id]);
   const dialog = useDialog();

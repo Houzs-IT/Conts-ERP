@@ -10,7 +10,7 @@ import { useQuery } from "../../../hooks/useQuery";
 import { cn, formatDate } from "../../../lib/utils";
 import type { FlowStepKey } from "../../../vendor/shared/renovation-stages";
 import type { ProjectRow } from "../types";
-import { simpleApi, type BoardRowV2 } from "./simpleApi";
+import { simpleApi, type RenovationBoardRow } from "./simpleApi";
 import { activeSteps, listFlags, projectHref, stepCounts, type StepDef } from "./renovationListModel";
 
 /** Board rows (renovation facts per project) and the company's steps; fetches nothing when `enabled` is false. */
@@ -92,7 +92,7 @@ export function RenovationStepTrack({ steps, current, onPick, size = "card" }: {
   );
 }
 
-export function RenovationFlagPills({ board, today }: { board: BoardRowV2 | undefined; today: string }) {
+export function RenovationFlagPills({ board, today }: { board: RenovationBoardRow | undefined; today: string }) {
   if (!board) return null;
   const f = listFlags(board, today);
   const pill = (cls: string, icon: ReactNode, text: string, title: string) => (
@@ -111,7 +111,7 @@ export function RenovationFlagPills({ board, today }: { board: BoardRowV2 | unde
   );
 }
 
-function handoverText(board: BoardRowV2 | undefined): { label: string; value: string } {
+function handoverText(board: RenovationBoardRow | undefined): { label: string; value: string } {
   if (board?.handoverDate) return { label: "Handed over", value: formatDate(board.handoverDate) };
   /* A Closed project without a recorded handover: "Planned handover: Not set" says nothing useful there. */
   if (board?.step.key === "closed") return { label: "Closed", value: board.endDate ? formatDate(board.endDate) : "Closed" };
@@ -121,7 +121,7 @@ function handoverText(board: BoardRowV2 | undefined): { label: string; value: st
 
 export function RenovationProjectCard({ row, board, steps, today, onOpen }: {
   row: ProjectRow;
-  board: BoardRowV2 | undefined;
+  board: RenovationBoardRow | undefined;
   steps: StepDef[];
   today: string;
   onOpen: (href: string) => void;
@@ -183,7 +183,7 @@ export function RenovationProjectCard({ row, board, steps, today, onOpen }: {
 /** The Table view in renovation mode: the same facts as the cards, one column each. Only Code and Project sort on
     the server; the rest sort the loaded page. */
 export function renovationColumns({ byId, steps, today, onOpen }: {
-  byId: Map<number, BoardRowV2>;
+  byId: Map<number, RenovationBoardRow>;
   steps: StepDef[];
   today: string;
   onOpen: (href: string) => void;
@@ -271,7 +271,7 @@ export function renovationColumns({ byId, steps, today, onOpen }: {
 }
 
 /** Right rail of the card view: the filtered total and the next planned handovers (not yet handed over). */
-export function RenovationListAside({ total, board, today, onOpen }: { total: number | null; board: readonly BoardRowV2[]; today: string; onOpen: (href: string) => void }) {
+export function RenovationListAside({ total, board, today, onOpen }: { total: number | null; board: readonly RenovationBoardRow[]; today: string; onOpen: (href: string) => void }) {
   const next = board
     .filter((r) => !r.handoverDate && r.plannedHandoverDate && r.step.key !== "closed" && !r.archived)
     .sort((a, b) => String(a.plannedHandoverDate).localeCompare(String(b.plannedHandoverDate)))

@@ -30,7 +30,7 @@
  *
  * BYTE-IDENTICAL COPIES: backend/src/scm/shared/do-header-lock.ts (the server's
  * PATCH /delivery-orders-mfg/:id) and frontend/src/vendor/shared/do-header-lock.ts
- * (DeliveryOrderNewV2 edit mode + the phone's MobileDoHeaderEdit). Refereed by
+ * (DeliveryOrderNew edit mode + the phone's MobileDoHeaderEdit). Refereed by
  * frontend/src/vendor/shared/do-header-lock.canonical.test.ts. Edit both or
  * neither. */
 import { normalizePhone } from './phone';

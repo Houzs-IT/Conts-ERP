@@ -22,7 +22,7 @@
 // Meanwhile /confirm — the handler that actually writes DRAFT → SUBMITTED,
 // stamps submitted_at and advances the source SO quota — was reachable from the
 // EDIT view and from the phone, but not from the page the route lands on
-// (App.tsx:616 mounts PurchaseOrderDetailV2 for /scm/purchase-orders/:id). Four
+// (App.tsx:616 mounts PurchaseOrderDetail for /scm/purchase-orders/:id). Four
 // controls advanced a draft PO; three used /confirm and the fourth, the one the
 // operator actually meets, used the dead one. That is "我又不是两套系统" in its
 // most literal form — the same system, refusing on one screen what it performs

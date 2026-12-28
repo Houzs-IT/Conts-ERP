@@ -10,8 +10,8 @@
 // a real link.
 //
 // Why it exists: the chain + its click handling were written twice — once in
-// SalesOrderDetailV2 (the read-only page) and once in SalesOrderDetail (the
-// ?edit=1 editor) — and immediately drifted. #600 taught the V2 copy to resolve
+// the read-only sales order page and once in its ?edit=1 editor, and
+// immediately drifted. #600 taught the read-only copy to resolve
 // the real downstream DO / SI and navigate to them; the editor copy was left with
 // a hard-coded "Not created" chain and `onNodeClick={(n) => void n}`, so on the
 // page the owner actually sits on while amending an order, EVERY node was dead

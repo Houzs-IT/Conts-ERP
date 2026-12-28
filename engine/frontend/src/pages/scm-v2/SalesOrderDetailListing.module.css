@@ -2,7 +2,7 @@
    Sales Order Detail Listing — design-system reskin (2026-07-16)
 
    The page frame is now FULL-BLEED and matches the PO/SO V2 pages
-   (PurchaseOrdersListV2 / SalesOrderMaintenance): the header is the
+   (PurchaseOrdersList / SalesOrderMaintenance): the header is the
    shared <PageHeader>, the KPI tiles are <StatCard>, and the DataGrid
    wrapper is a plain Tailwind token slab — all inline in the TSX.
 

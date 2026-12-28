@@ -8,7 +8,7 @@
 //   useInventoryLots(itemCode, { warehouseId?, includeClosed? })
 //   useInventoryProductBreakdown(itemCode) — per-warehouse balances
 //
-// Layout (full page, PurchaseOrderDetail chrome):
+// Layout (full page, PurchaseOrderEdit chrome):
 //   1. Header + back link
 //   2. Stats: Total Qty · Warehouses · Last Movement · Owned Value
 //      (owned = consignment excluded from VALUE, shown as quantity beside it)

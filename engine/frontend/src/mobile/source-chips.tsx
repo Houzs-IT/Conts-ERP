@@ -117,7 +117,7 @@ export function SourcePosRowMobile({
      INTO (`converted_po_nos`). Procurement provenance, NOT a goods source — so
      it wears the muted dress, exactly like the "bought for" chips on the
      purchase-doc rows. Desktop twin: the PO No. column's muted chip in
-     pages/scm-v2/MfgSalesOrdersListV2.tsx — keep the two in lockstep. */
+     pages/scm-v2/MfgSalesOrdersList.tsx - keep the two in lockstep. */
   raised?: string[];
   label?: string;
   /* SO lines: the MRP incoming-PO coverage for an un-arrived remainder
@@ -210,7 +210,7 @@ export function CommittedBatchRowMobile({ poNo }: { poNo?: string | null }) {
    dispatch. Amber, and it says WHY rather than only flagging: the row carries no
    so_item_id on purpose (which ordered line it replaces is a human decision), so
    the order's outstanding quantity has deliberately NOT moved. Desktop twin: the
-   Badge on DeliveryOrderDetailV2's Item cell — one rule, two surfaces.
+   Badge on DeliveryOrderDetail's Item cell - one rule, two surfaces.
    docs/modules/delivery-order.md, docs/bugs/0674-*. */
 const substitutedChip: CSSProperties = {
   fontSize: 10, fontWeight: 700, color: "var(--badge-substituted-fg, #8a5a00)",

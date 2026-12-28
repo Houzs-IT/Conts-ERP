@@ -1,6 +1,6 @@
 // ----------------------------------------------------------------------------
 // so-amendment-line-diff — PURE display logic for the LINE half of an SO
-// amendment. NO React, no I/O. The approver's job card (AmendmentDetailV2), the
+// amendment. NO React, no I/O. The approver's job card (AmendmentDetail), the
 // desktop SO-detail diff modal and the mobile "View changes" sheet all render
 // the same rows, so "is this line actually a change, and WHICH field moved"
 // lives ONCE — the header half's mirror of so-amendment-header.ts.

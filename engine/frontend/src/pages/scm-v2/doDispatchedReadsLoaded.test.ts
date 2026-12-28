@@ -96,7 +96,7 @@ describe("no surface still calls the delivery order's DISPATCHED 'Shipped'", () 
      freely, so `Dispatch` with a lower-case tail cannot match it. */
   it("no line names DISPATCHED beside a Shipped / Dispatch-shaped label", () => {
     /* Comments are stripped first. This file, status-pill.ts, row-menus.ts and
-       DeliveryOrderDetailV2.tsx all EXPLAIN the old word in prose, and
+       DeliveryOrderDetail.tsx all EXPLAIN the old word in prose, and
        documentation of a correction must not read as the defect — the same
        reason do-status-evidence.test.tsx strips before scanning. */
     const offenders = productionSources().flatMap((path) => {

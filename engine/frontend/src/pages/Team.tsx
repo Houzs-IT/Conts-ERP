@@ -38,10 +38,10 @@ import type { TeamMember, Invitation, Role, Department, Position } from "../type
 import { MemberOrgPerformance } from "./team/MemberOrgPerformance";
 import { TeamDirectory } from "./team/TeamDirectory";
 import { useMemberSignIn } from "./team/useMemberSignIn";
-import { TeamOrgChartV2 } from "./team/TeamOrgChartV2";
-import { TeamDepartmentsV2 } from "./team/TeamDepartmentsV2";
-import { TeamMailboxesV2 } from "./team/TeamMailboxesV2";
-import { TeamRolesV2 } from "./team/TeamRolesV2";
+import { TeamOrgChart } from "./team/TeamOrgChart";
+import { TeamDepartments } from "./team/TeamDepartments";
+import { TeamMailboxes } from "./team/TeamMailboxes";
+import { TeamRoles } from "./team/TeamRoles";
 import { EditMemberField, editMemberOffers, editMemberPatchFor } from "./team/editMemberScope";
 import { Forbidden } from "./Forbidden";
 import { RolesTab } from "./Roles";
@@ -505,15 +505,15 @@ export function Team() {
           salesDirScoped={salesDirScoped}
         />
       )}
-      {active === "orgchart2" && canSeeMembers && <TeamOrgChartV2 />}
+      {active === "orgchart2" && canSeeMembers && <TeamOrgChart />}
       {active === "departments2" && canSeeMembers && (
-        <TeamDepartmentsV2
+        <TeamDepartments
           creating={creatingDept}
           onCloseCreate={() => setCreatingDept(false)}
         />
       )}
-      {active === "mail2" && canManageMail && <TeamMailboxesV2 />}
-      {active === "permissions" && canRoles && <TeamRolesV2 />}
+      {active === "mail2" && canManageMail && <TeamMailboxes />}
+      {active === "permissions" && canRoles && <TeamRoles />}
       {active === "members" && canSeeMembers && (
         <MembersTab
           inviteOpen={inviteOpen}

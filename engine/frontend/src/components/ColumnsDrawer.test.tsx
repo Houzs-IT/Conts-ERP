@@ -321,7 +321,7 @@ describe("columns drawer", () => {
 describe("Sales Orders column groups", () => {
   it("puts every declared column in a group, and none in the fallback", async () => {
     const source = await import("node:fs").then((fs) =>
-      fs.readFileSync("src/pages/scm-v2/MfgSalesOrdersListV2.tsx", "utf8"),
+      fs.readFileSync("src/pages/scm-v2/MfgSalesOrdersList.tsx", "utf8"),
     );
     const start = source.indexOf("const columns: Column<SoRow, SoListLine>[] = [");
     expect(start).toBeGreaterThan(0);

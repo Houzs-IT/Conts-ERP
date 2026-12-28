@@ -100,7 +100,7 @@ export const soHeaderFieldKind = (
 /** Only the CHANGED keys are present; a value of null clears the column. */
 export type SoAmendmentHeaderChanges = Partial<Record<AmendableHeaderKey, string | null>>;
 
-/** Human labels for the before/after diff (desktop AmendmentDetailV2 + the
+/* Human labels for the before/after diff (desktop AmendmentDetail + the
     mobile "View changes" sheet render these, so the wording lives once). */
 export const AMENDABLE_HEADER_LABELS: Record<AmendableHeaderKey, string> = {
   processingDate:       'Processing Date',
@@ -179,7 +179,7 @@ export type AmendmentHeaderDiffRow = {
 
 /**
  * Render-ready before/after rows for an amendment's HEADER half. Used by the
- * approver's job card (AmendmentDetailV2), the desktop SO-detail diff modal and
+ * approver's job card (AmendmentDetail), the desktop SO-detail diff modal and
  * the mobile "View changes" sheet — all three previously rendered LINE diffs
  * only, so a header-only amendment (e.g. a Delivery Date change) showed as an
  * empty request and an approver would have been approving something invisible.

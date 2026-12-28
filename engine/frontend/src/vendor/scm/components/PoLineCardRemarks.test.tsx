@@ -9,8 +9,8 @@
 // could show it. Owner, 2026-09-04: 「SO line 和 PO line 的 remarks」.
 //
 // The second test is the one that will actually catch a regression. The box is
-// OPT-IN because this card is reused by PurchaseInvoiceDetail,
-// PurchaseInvoiceDetailV2 and PurchaseConsignmentOrderDetail, and each of those
+// OPT-IN because this card is reused by PurchaseInvoiceEdit,
+// PurchaseInvoiceDetail and PurchaseConsignmentOrderDetail, and each of those
 // parents ENUMERATES the fields it sends on add/update. Flipping the default to
 // on would give those screens a box that accepts typing and silently discards it
 // on save — worse than no box. So "off unless the parent asked" is a contract,

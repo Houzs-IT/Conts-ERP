@@ -29,7 +29,7 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
    Both desktop entry points to the DO→Sales-Invoice transfer gated the button
    on a hand-typed ["signed","delivered"] — a THIRD spelling of "this delivery
    has shipped", and the narrowest of the three. The server picker and the
-   mobile wizard both used a wider predicate, and DeliveryOrderDetailV2 itself
+   mobile wizard both used a wider predicate, and DeliveryOrderDetail itself
    used the correct five-state list SIXTEEN LINES BELOW to lock a shipped DO's
    lines from editing. So one file knew a DISPATCHED delivery had shipped and
    refused to offer its transfer.
@@ -41,8 +41,8 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
    WHAT IS PINNED: the two files IMPORT the declaration and do not re-type it.
    A literal cannot drift from a constant it does not contain. */
 const DO_TRANSFER_SURFACES = [
-  "frontend/src/pages/scm-v2/DeliveryOrderDetailV2.tsx",
-  "frontend/src/pages/scm-v2/MfgDeliveryOrdersListV2.tsx",
+  "frontend/src/pages/scm-v2/DeliveryOrderDetail.tsx",
+  "frontend/src/pages/scm-v2/MfgDeliveryOrdersList.tsx",
 ];
 
 /* Comments in both files QUOTE the old literal in order to explain it, and that
@@ -137,7 +137,7 @@ describe("the DO→Sales-Invoice transfer is offered from ONE declaration", () =
      if/else-if where a DISPATCHED row matches "Mark signed" and returns so the
      transfer is never rendered at all. */
   test("the list drawer asks do-next-step for both answers, independently", () => {
-    const src = read("frontend/src/pages/scm-v2/MfgDeliveryOrdersListV2.tsx");
+    const src = read("frontend/src/pages/scm-v2/MfgDeliveryOrdersList.tsx");
     expect(src, "the drawer no longer imports both decisions")
       .toMatch(/import\s*\{[^}]*doAdvanceStep[^}]*siTransferBlockReason[^}]*\}|import\s*\{[^}]*siTransferBlockReason[^}]*doAdvanceStep[^}]*\}/s);
     const code = stripComments(src);

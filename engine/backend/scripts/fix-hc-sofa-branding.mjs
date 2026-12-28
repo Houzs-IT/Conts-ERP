@@ -71,7 +71,7 @@
 // when the dropdown has no such row we fall back to the literal 'Zanotti'
 // (title case, the catalog's own style — 'Houzs', 'Akemi', '2990s Sofa') and
 // say so. The SO list badge uppercases for display either way
-// (MfgSalesOrdersListV2.tsx), so casing here is about catalog hygiene.
+// (MfgSalesOrdersList.tsx), so casing here is about catalog hygiene.
 //
 // APPLY re-stamps ONLY rows whose current branding is 'Houzs'
 // (case-insensitive) or blank. A deliberately different manual value (a third

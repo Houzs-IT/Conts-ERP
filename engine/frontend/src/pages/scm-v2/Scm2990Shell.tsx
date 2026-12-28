@@ -1,6 +1,6 @@
 // Scm2990Shell — the shared app-shell wrapper for every VENDORED 2990's SCM
 // page mounted at a parallel /scm/* route. Extracted from the original
-// SuppliersV2Route so the PO pages (and future domains) can reuse the exact
+// SuppliersRoute so the PO pages (and future domains) can reuse the exact
 // same provider setup instead of each re-declaring it.
 //
 // The vendored page tree expects three things from its host that 2990's
