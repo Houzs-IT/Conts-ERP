@@ -1,8 +1,9 @@
 // Conts only (not part of Houzs's code): Receipts and payments — the money that came in, less the money that went out
 // (owner, 28 Dec 2026) — as the page prints it. The backend (conts/money-in-out.ts) answers the whole period once: the rows in
 // print order, and what came to each by department, month and the names it goes by (a customer, a supplier, a unit, a
-// project). A name, a building, a row, a department, a month and the period are added up here, so they always agree with one
-// another. The views are Profit and loss's own (profitAndLossData.ts), a department each.
+// project). A name, a building, a row, a running total, a department, a month and the period are added up here, so they always
+// agree with one another. Money out is below zero. The views are Profit and loss's own (profitAndLossData.ts), a department
+// each.
 import { PNL_VIEWS, pctOf, periodColumns, type PnlView, type SideColumn } from "./profitAndLossData";
 import type { StatementColumn, StatementLine } from "./statementParts";
 import { ledgerHref } from "../vendor/scm/lib/report-layout";
@@ -13,11 +14,12 @@ import { fmtDate } from "../vendor/shared/format";
 /* ── What the backend answers ──────────────────────────────────────────── */
 
 export type MoneyPart = Exclude<PnlView, "overall">;
-/** `depth` 1 is a group, its parent the heading a row is under. A heading has no figure of its own. */
-export type MoneyRow = { id: string; parent: string | null; depth: number; kind: "category" | "row" | "unassigned"; label: string };
-/** What came to a row in a month (YYYY-MM) under one name, or under one name and what is under that; in sen, positive on the
-    row's own side. */
-export type MoneyFigure = { part: MoneyPart; month: string; row: string; names: string[]; sen: number };
+/** `depth` 0 is a running total, 1 a group, and `parent` the heading a row is under. A heading's figure is its rows', a running
+    total's that of every group above it. */
+export type MoneyRow = { id: string; parent: string | null; depth: number; kind: "category" | "row" | "total"; label: string };
+/** What came to a row in a month (YYYY-MM) under one name, or under one name and what is under that: in sen, money out below
+    zero. `side`: whether it was on a receipt or a payment. */
+export type MoneyFigure = { part: MoneyPart; month: string; side: "in" | "out"; row: string; names: string[]; sen: number };
 type MoneyMonth = { openingSen: number; inSen: number; outSen: number; betweenSen: number; closingSen: number };
 /** What a bank or cash account held, and what came in, went out and moved between the company's own, in each month. */
 export type MoneyAccount = { code: string; name: string; months: Partial<Record<string, MoneyMonth>> };
@@ -27,17 +29,19 @@ export type MoneyInOut = {
   months: string[];
   /** The departments there are: a team only when the ledger has it. */
   parts: MoneyPart[];
-  receipts: MoneyRow[]; payments: MoneyRow[];
+  rows: MoneyRow[];
   figures: MoneyFigure[];
   /** The building each unit and project there may be among the names is in, by its name. */
   buildings: Partial<Record<string, string>>;
-  /** The two groups of loans and related parties. */
-  loans: { in: string; out: string };
+  /** Some of the rows, by their ids: the group the others are a share of, the loans' two, the total before them and the last. */
+  revenue: string; loans: string[]; beforeLoans: string; net: string;
   accounts: MoneyAccount[];
   cardSen: number;
+  /** The months with payments AutoCount made, which do not name their bills. */
+  autocount: string[];
 };
 /** One line of an account. `names`: what it goes by under its row; `who`: whom it came from or went to, unless its names say
-    so; `place`: the unit or project it was for; `bank`: the bank or cash account it moved. */
+    so; `place`: the unit or project it was for; `bank`: the bank or cash account it moved; `amountSen`: money out below zero. */
 export type MoneyEntry = {
   jeNo: string; entryDate: string; sourceType: string | null; sourceDocNo: string | null; reference: string | null;
   names: string[]; who: string | null; place: string | null; note: string | null; bank: string; amountSen: number;
@@ -56,30 +60,33 @@ const heldAt = (d: MoneyInOut, month: string | undefined, at: "openingSen" | "cl
 /** The lines a figure counts on: its row's, then its names', each under the one before. */
 const lineIds = (f: MoneyFigure): string[] => f.names.reduce((ids, name) => [...ids, `${ids.at(-1)!}/${name}`], [f.row]);
 
-/** Each row's and each name's figure in some months for some departments; a heading's is its rows' together. None where
-    nothing was booked. */
+/** Each row's and each name's figure in some months for some departments: a heading's is its rows' together, a running total's
+    the groups' above it. None where nothing was booked, but on a running total. */
 function figuresOf(d: MoneyInOut, parts: readonly MoneyPart[], months: readonly string[]): Map<string, number> {
   const out = new Map<string, number>();
   const add = (id: string, sen: number) => out.set(id, (out.get(id) ?? 0) + sen);
   for (const f of d.figures) if (parts.includes(f.part) && months.includes(f.month)) for (const id of lineIds(f)) add(id, f.sen);
   /* A row prints after its heading, so from the last row up each one is whole before it is added to the one above it. */
-  for (const r of [...d.receipts, ...d.payments].reverse()) {
+  for (const r of [...d.rows].reverse()) {
     const sen = out.get(r.id);
     if (r.parent !== null && sen !== undefined) add(r.parent, sen);
+  }
+  let running = 0;
+  for (const r of d.rows) {
+    if (r.kind === "total") out.set(r.id, running);
+    else if (r.parent === null) running += out.get(r.id) ?? 0;
   }
   return out;
 }
 
-export type MoneyTotals = { inSen: number; outSen: number; netSen: number; loansSen: number; withoutLoansSen: number };
-function totalsFrom(d: MoneyInOut, figures: ReadonlyMap<string, number>): MoneyTotals {
-  const side = (rows: readonly MoneyRow[]): number => rows.reduce((s, r) => (r.parent === null ? s + (figures.get(r.id) ?? 0) : s), 0);
-  const inSen = side(d.receipts);
-  const outSen = side(d.payments);
-  const loansSen = (figures.get(d.loans.in) ?? 0) - (figures.get(d.loans.out) ?? 0);
-  return { inSen, outSen, netSen: inSen - outSen, loansSen, withoutLoansSen: inSen - outSen - loansSen };
+/** What came in and what went out, each above zero, what is left, and what is left of it before the loans. */
+export type MoneyTotals = { inSen: number; outSen: number; netSen: number; beforeLoansSen: number };
+function totalsIn(d: MoneyInOut, parts: readonly MoneyPart[], months: readonly string[], figures = figuresOf(d, parts, months)): MoneyTotals {
+  const side = (which: MoneyFigure["side"]): number => sum(d.figures.filter((f) => f.side === which && parts.includes(f.part) && months.includes(f.month)).map((f) => f.sen));
+  return { inSen: side("in"), outSen: 0 - side("out"), netSen: figures.get(d.net) ?? 0, beforeLoansSen: figures.get(d.beforeLoans) ?? 0 };
 }
 /** A period's totals. */
-export const totalsOf = (d: MoneyInOut, view: PnlView, period: MonthColumn): MoneyTotals => totalsFrom(d, figuresOf(d, partsOf(d, view), monthsIn(d, period)));
+export const totalsOf = (d: MoneyInOut, view: PnlView, period: MonthColumn): MoneyTotals => totalsIn(d, partsOf(d, view), monthsIn(d, period));
 /** What the bank and cash accounts held together at the end of a period. */
 export const closingOf = (d: MoneyInOut, period: MonthColumn): number => heldAt(d, monthsIn(d, period).at(-1), "closingSen");
 
@@ -91,28 +98,32 @@ const cell = (amountSen: number): MonthlyCell => ({ amountSen, pct: null });
 export const monthBeside = (columns: readonly MonthColumn[], start: string | null): MonthColumn | undefined =>
   (columns.length > 1 ? undefined : periodColumns(columns[0]!.key, 2, start)[2]);
 
-/** The statement's columns. A month alone has the one before it beside it, what changed, and each line's share of what came in
-    (owner, 28 Dec 2026); no share where hardly anything did, as with a team that only spends. */
+/** The statement's columns. A month alone has the one before it beside it, what changed, and each line's share of the revenue
+    (owner, 28 Dec 2026); no share where there is hardly any, as with a team that only spends. */
 export function moneyColumns(d: MoneyInOut, view: PnlView, columns: readonly MonthColumn[], before: MonthColumn | undefined): StatementColumn[] {
   if (columns.length > 1) return [...columns];
   const now = columns[0]!;
-  const { inSen, outSen } = totalsOf(d, view, now);
+  const [parts, months] = [partsOf(d, view), monthsIn(d, now)];
+  const figures = figuresOf(d, parts, months);
+  const revenueSen = figures.get(d.revenue) ?? 0;
+  const { outSen } = totalsIn(d, parts, months, figures);
   const beside: StatementColumn[] = before ? [{ ...before, beside: "before" }, { ...now, key: "change", label: "+/-", beside: "change" }] : [];
-  return [now, ...beside, ...(inSen > 0 && inSen * 10 >= outSen ? [{ ...now, key: "share", label: "% of receipts", beside: "share" as const }] : [])];
+  return [now, ...beside, ...(revenueSen > 0 && revenueSen * 10 >= outSen ? [{ ...now, key: "share", label: "% of revenue", beside: "share" as const }] : [])];
 }
 
 /** A line of the statement. `name`: under an account, the row it is under and the names down to it, none on a building. */
 export type MoneyLine = StatementLine & { name?: { row: MoneyRow; path: string[] } };
 
-/** The statement's lines: receipts, payments, the one less the other, and what loans had to do with it; on Overall, the
-    bank and cash accounts at the start and the end. Under each account are the names its money goes by, the largest first, a
-    building's units and projects together (owner, 28 Dec 2026), and under a name the ones below it when there are several.
-    A row the department has nothing on is left out; a month a row has nothing in is blank. */
+/** The statement's lines: revenue, what was paid and the other money, with the running totals between them, down to receipts
+    less payments and the two it is made of; on Overall, the bank and cash accounts at the start and the end. Under each account
+    are the names its money goes by, the largest first, a building's units and projects together (owner, 28 Dec 2026), and under
+    a name the ones below it when there are several. A row the department has nothing on is left out, and a running total with
+    nothing new above it; a month a row has nothing in is blank. */
 export function moneyLines(d: MoneyInOut, view: PnlView, columns: readonly StatementColumn[]): MoneyLine[] {
   const per = columns.filter((c) => !c.beside || c.beside === "before").map((c) => {
     const months = monthsIn(d, c);
     const figures = figuresOf(d, partsOf(d, view), months);
-    return { key: c.key, months, figures, totals: totalsFrom(d, figures) };
+    return { key: c.key, months, figures, totals: totalsIn(d, partsOf(d, view), months, figures) };
   });
   type Column = (typeof per)[number];
   const [now, before] = [per[0]!, per.at(1)];
@@ -121,11 +132,11 @@ export function moneyLines(d: MoneyInOut, view: PnlView, columns: readonly State
     const cells: MonthlyLine["cells"] = {};
     for (const c of per) { const n = sen(c); if (n !== undefined) cells[c.key] = cell(n); }
     if (before && has("change") && Object.keys(cells).length > 0) cells.change = cell((sen(now) ?? 0) - (sen(before) ?? 0));
-    return { id, label, kind, depth, cells, ...(id.startsWith("out:") || id === "tot:out" ? { spent: true } : {}) };
+    return { id, label, kind, depth, cells };
   };
   const withShare = (l: MoneyLine): MoneyLine => {
     const own = l.cells[now.key];
-    return own && has("share") ? { ...l, cells: { ...l.cells, share: { ...own, pct: pctOf(own.amountSen, now.totals.inSen) } } } : l;
+    return own && has("share") ? { ...l, cells: { ...l.cells, share: { ...own, pct: pctOf(own.amountSen, now.figures.get(d.revenue)!) } } } : l;
   };
   /* The names right under each row and each name. */
   const under = new Map<string, Map<string, string[]>>();
@@ -159,21 +170,20 @@ export function moneyLines(d: MoneyInOut, view: PnlView, columns: readonly State
       ]];
     }).sort((a, b) => bySize(a[0]!, b[0]!)).flat();
   };
-  const rows = (list: readonly MoneyRow[]) => list.filter((r) => per.some((c) => c.figures.has(r.id)))
-    .flatMap((r) => [withShare(line(r.id, r.label, r.kind, r.depth, (c) => c.figures.get(r.id))), ...names(r, r.id, r.depth + 1)]);
-  const loans = per.some((c) => c.figures.has(d.loans.in) || c.figures.has(d.loans.out));
+  /* A running total says something when a group since the one before it does; the last one always, and the one before the loans
+     whenever there are loans. */
+  const booked = (id: string): boolean => per.some((c) => c.figures.has(id));
+  let more = false;
+  const rows = d.rows.filter((r) => {
+    if (r.kind !== "total") { const own = booked(r.id); more ||= own; return own; }
+    const says = r.id === d.net || (r.id === d.beforeLoans ? d.loans.some(booked) : more);
+    more = false;
+    return says;
+  });
   return [
-    line("blk:in", "Receipts", "block", 0, () => undefined),
-    ...rows(d.receipts),
-    withShare(line("tot:in", "Total receipts", "total", 0, (c) => c.totals.inSen)),
-    line("blk:out", "Payments", "block", 0, () => undefined),
-    ...rows(d.payments),
-    withShare(line("tot:out", "Total payments", "total", 0, (c) => c.totals.outSen)),
-    withShare(line("net:all", "Receipts less payments", "net", 0, (c) => c.totals.netSen)),
-    ...(loans ? [
-      line("net:loans", "Loans and related parties", "row", 1, (c) => c.totals.loansSen),
-      line("net:rest", "Without loans and related parties", "row", 1, (c) => c.totals.withoutLoansSen),
-    ] : []),
+    ...rows.flatMap((r) => [withShare(line(r.id, r.label, r.kind === "total" ? "net" : r.kind, r.depth, (c) => c.figures.get(r.id))), ...names(r, r.id, r.depth + 1)]),
+    line("net:in", "Receipts", "row", 1, (c) => c.totals.inSen),
+    line("net:out", "Payments", "row", 1, (c) => 0 - c.totals.outSen),
     ...(view === "overall" ? [
       line("bal:start", "Bank and cash at the start", "total", 0, (c) => heldAt(d, c.months[0], "openingSen")),
       line("bal:end", "Bank and cash at the end", "net", 0, (c) => heldAt(d, c.months.at(-1), "closingSen")),
@@ -206,23 +216,20 @@ export function ledgerOf(l: MoneyLine, entries: readonly MoneyEntry[]): { said: 
   const says = (c: Said): boolean => own.some((e) => { const text = c.of(e); return Boolean(text) && !above.some((name) => name.includes(text!)); });
   return { said: SAID.filter((c) => !c.spare || says(c)), own };
 }
-/** An amount as the account's own ledger has it: money out is a debit, money in a credit, what goes against its line the other. */
-export const sidesOf = (l: MoneyLine, sen: number): { debitSen: number; creditSen: number } => {
-  const debit = l.id.startsWith("out:") ? sen : -sen;
-  return { debitSen: Math.max(debit, 0), creditSen: Math.max(-debit, 0) };
-};
+/** An amount as the account's own ledger has it: money out is a debit, money in a credit. */
+export const sidesOf = (sen: number): { debitSen: number; creditSen: number } => ({ debitSen: Math.max(0 - sen, 0), creditSen: Math.max(sen, 0) });
 
 /* ── The tables beside it ──────────────────────────────────────────────── */
 
 const PART_COLUMNS: SideColumn[] = [
   { key: "in", label: "Receipts" }, { key: "out", label: "Payments" },
-  { key: "net", label: "Receipts less payments", profit: true }, { key: "rest", label: "Without loans", profit: true },
+  { key: "net", label: "Receipts less payments", profit: true }, { key: "rest", label: "Before loans", profit: true },
 ];
 /** Each department's totals for the period, then the company's. `view`: the page a department's name opens. */
 export function partRows(d: MoneyInOut, period: MonthColumn): { columns: SideColumn[]; rows: Array<MonthlyLine & { view?: PnlView }> } {
   const row = (view: PnlView, label: string, kind: MonthlyLine["kind"]): MonthlyLine => {
     const t = totalsOf(d, view, period);
-    return { id: `part:${view}`, label, kind, depth: 0, cells: { in: cell(t.inSen), out: cell(t.outSen), net: cell(t.netSen), rest: cell(t.withoutLoansSen) } };
+    return { id: `part:${view}`, label, kind, depth: 0, cells: { in: cell(t.inSen), out: cell(t.outSen), net: cell(t.netSen), rest: cell(t.beforeLoansSen) } };
   };
   return {
     columns: PART_COLUMNS,
@@ -266,7 +273,7 @@ export function moneySheet(columns: readonly StatementColumn[], shown: readonly 
     const { said, own } = ledgerOf(l, openUnder(l));
     const at = (c: StatementColumn): SheetValue => { const figure = l.cells[c.key]; return (c.beside === "share" ? figure?.pct : figure?.amountSen) ?? ""; };
     return [
-      { kind: l.kind, depth: l.depth, label: l.hint ? `${l.label} (${l.hint})` : l.label, cells: l.kind === "block" ? [] : columns.map(at) },
+      { kind: l.kind, depth: l.depth, label: l.hint ? `${l.label} (${l.hint})` : l.label, cells: columns.map(at) },
       ...own.map((e): SheetRow => ({
         kind: "row", depth: l.depth + 1, label: said.map((c) => c.of(e)).filter(Boolean).join(" · "),
         cells: columns.map((c) => (c.cumulative || (!c.beside && e.entryDate.startsWith(c.key)) ? e.amountSen : "")),

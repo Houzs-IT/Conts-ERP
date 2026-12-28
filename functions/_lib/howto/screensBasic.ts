@@ -141,7 +141,7 @@ export const LEDGER_PURPOSE: Record<string, string> = {
   'profit-and-loss-maintenance': "Profit and loss of the Maintenance team: its jobs at their department charge and the repairs charged to owners with the team's costs, and what to check (Records), or the ledger alone (Ledger).",
   'profit-and-loss-renovation': 'Profit and loss of the Renovation department.',
   'profit-and-loss-company': "Profit and loss of the company's own lines, which no department carries.",
-  'receipts-and-payments': "Money that came into the bank and cash accounts less money that went out, by department, for a month, the months before it or the year to date. Every line opens where it is, down to the entries behind it: an account to its buildings, customers, suppliers or projects, a building to its units. A month alone has the month before and the change beside it.",
+  'receipts-and-payments': "Money that came into the bank and cash accounts less money that went out, by department, for a month, the months before it or the year to date. What customers paid less the cost of sales is the gross profit; then come staff, other expenses, directors, deposits and loans, with what is left after each. Money out is in parentheses. Every line opens where it is, down to the entries behind it: an account to its buildings, customers, suppliers or projects, a building to its units. A month alone has the month before and the change beside it.",
   'balance-sheet': 'The balance sheet.',
   'debtor-ageing': 'What customers owe, aged.',
   'creditor-ageing': 'What the company owes suppliers, aged.',
