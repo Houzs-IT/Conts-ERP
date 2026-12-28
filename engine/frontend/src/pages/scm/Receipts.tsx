@@ -529,7 +529,7 @@ export const Receipts = () => {
                   )}
                 </span>
                 {editing && (l.id ? <LineFilesButton docType="receipt" docId={editing.id} lineId={l.id} canEdit={canEdit} /> : <span />)}
-                <LineNote words={noteOf({ account: l.creditAccountCode, words: l.description, unitId: l.department === 'rental' ? l.unitId : null }, receiptDate)} />
+                <LineNote words={noteOf({ account: l.creditAccountCode, words: l.description, unitId: l.department === 'rental' ? l.unitId : null, department: l.department, subDepartmentId: l.subDepartmentId }, receiptDate)} />
               </div>
             ))}
             <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>

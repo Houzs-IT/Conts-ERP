@@ -4,8 +4,9 @@
 // account, Cr petty cash. A rejected receipt the person never repays is written off to an account finance picks.
 // Each float books to its own account in the chart (chew 29 Oct 2026), e.g. 315-0101 PETTY CASH - AMIN for Maintenance.
 import { postJournal, type PostJournalResult } from '../acc/engine';
-import { type RuleLine } from '../acc/rules';
+import { bookedTags, type RuleLine } from '../acc/rules';
 import { loadLedgerSettings } from '../acc/ledger-settings';
+import { ownUseOf } from './own-use';
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in acc/engine.ts */
 
 export interface ReceiptLineForJournal {
@@ -30,9 +31,10 @@ export async function postReceiptJournal(sb: any, companyId: number,
   r: { receiptNo: string; spendDate: string; floatAccountCode: string | null; lines: ReceiptLineForJournal[] }): Promise<PostJournalResult> {
   if (!r.floatAccountCode) return NOT_SET;
   const total = r.lines.reduce((n, l) => n + l.amountSen, 0);
+  const own = await ownUseOf(sb, companyId, r.lines.map(l => l.unitId));
   const lines: RuleLine[] = [
-    ...r.lines.map(l => ({ accountCode: l.accountCode, debitSen: l.amountSen, creditSen: 0, department: dept(l.department), notes: l.description ?? undefined, projectId: l.projectId ?? null,
-      subDepartmentId: l.subDepartmentId ?? null, unitId: dept(l.department) === 'rental' ? l.unitId ?? null : null })),
+    ...r.lines.map(l => ({ accountCode: l.accountCode, debitSen: l.amountSen, creditSen: 0, notes: l.description ?? undefined, projectId: l.projectId ?? null,
+      ...bookedTags({ department: dept(l.department), unitId: l.unitId, subDepartmentId: l.subDepartmentId }, own) })),
     { accountCode: r.floatAccountCode, debitSen: 0, creditSen: total },
   ];
   return postJournal(sb, {

@@ -9,8 +9,9 @@ export type PickProject = {
   planned_handover_date: string | null; handed_over_at: string | null; created_at: string | null; done: boolean;
   funding?: string | null; internal_department?: string | null;
 };
-/** `contracts`: of the units whose money is kept by their contract (vendor/shared/unit-money.ts). */
-export type PickUnit = { id: string; building: string; unitNumber: string; contracts?: UnitContract[] };
+/** `contracts`: of the units whose money is kept by their contract (vendor/shared/unit-money.ts). `team`: the renovation
+    team that uses a showroom or warehouse, whose costs its are (backend conts/own-use.ts). */
+export type PickUnit = { id: string; building: string; unitNumber: string; contracts?: UnitContract[]; team?: string };
 
 /** The project's name without the "SO - " some names start with. */
 export const cleanProjectName = (name: string): string => name.replace(/^\s*SO\s*-\s*/i, "").trim();

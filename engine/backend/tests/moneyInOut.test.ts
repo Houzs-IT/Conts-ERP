@@ -9,6 +9,7 @@
      · rent kept for the owner of a unit we only manage is a group on both sides, no supplier's; rent that waits for its
        month is beside the rent;
      · the departments add up to the whole; drafts, reversal pairs and other companies are not here;
+     · a bill's line for a unit a renovation team uses is Renovation's, as the bill's own entry has it;
      · a row's money goes by the customer or supplier and, under them, the unit or project, or by the unit or project alone,
        else by whom it went to, the words on it or its document; an identity number after a name is left out;
      · an account's own lines add up to its figure, name by name, each with the bank or cash account it moved; both are read
@@ -206,6 +207,16 @@ describe('receipts and payments', () => {
     const two = await report(world({ acc_sub_departments: SUBS.filter((s) => s.id !== MAINTENANCE) }));
     expect(two.parts).toEqual(['rental', 'cleaning', 'renovation', 'company']);
     expect(figures(two, 'rental')['out:costOfSales/651-0001']).toBe(3_333);
+  });
+
+  test('a bill for a unit a renovation team uses is Renovation’s, its line still Rental’s on paper', async () => {
+    const used = await report(world({
+      conts_own_use_units: [{ id: 'u-2', used_by: 'inhouse_reno' }], acc_sub_departments: [...SUBS, sub('sub-inhouse', 'In-house Reno', 0, { department: 'supply', fixed_key: 'theconts' })],
+    }));
+    const r = await report(), SOFTWARE = 'out:expenses/901-0001'; // B-1's 400.00 is for u-2
+    expect(figures(used, 'rental')[SOFTWARE] ?? 0).toBe(figures(r, 'rental')[SOFTWARE]! - 40_000);
+    expect(figures(used, 'renovation')[SOFTWARE]).toBe((figures(r, 'renovation')[SOFTWARE] ?? 0) + 40_000);
+    expect(figures(used)).toEqual(figures(r));
   });
 
   test("groups in order, income and costs under the Profit and loss's own headings", async () => {

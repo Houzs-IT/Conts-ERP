@@ -53,7 +53,7 @@ import { docMonthTag, mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-
 import { isDocumentHeld } from '../lib/document-hold';
 import { dateOrNull } from '../lib/date-coerce';
 import { postJournal, reverseJournal, validateJournal } from '../../acc/engine';
-import { apControlOf, pvLines, customerRefundLines, resolveRoles, settlementDepartments, DEFAULT_DEPARTMENT, isDepartment, type Department } from '../../acc/rules';
+import { apControlOf, bookedTags, pvLines, customerRefundLines, resolveRoles, settlementDepartments, DEFAULT_DEPARTMENT, isDepartment, type Department } from '../../acc/rules';
 import { resolveDebtorRoles } from '../../conts/parties';
 import { customerPartyCode } from '../../acc/payments';
 import { refundSourceHandler, refundCreateGuard, refundOwnControl, bookRefundCredit, refundHookInput } from '../lib/pv-refund';
@@ -74,6 +74,7 @@ import { checkClaimLinks, checkClaimsOnVoucher, lineSources, linkClaimsToVoucher
 import { copyPapers, toVoucher } from "../../conts/copy-papers";
 import { syncFromVoucherBestEffort } from "../../conts/voucher-sync";
 import { recoveriesOf } from "../../conts/owner-recovery";
+import { ownUseOf } from "../../conts/own-use";
 import { keepPaid } from "../../conts/unit-money";
 import { carryOwnerCharges, type ChargeMove } from "../../conts/owner-charges-carry";
 import { ownersBillRefusal } from "../../conts/owner-vouchers";
@@ -231,12 +232,15 @@ async function settledDepartmentLegs<L extends DebitLeg>(
   const ids = [...new Set(apAllocs.map((a) => String(a.ap_invoice_id)))];
   const linesOf = new Map<string, Array<{ department: Department; sen: number }>>();
   if (ids.length > 0) {
-    let q = sb.from('ap_invoice_lines').select('invoice_id, amount_sen, department').in('invoice_id', ids);
+    let q = sb.from('ap_invoice_lines').select('invoice_id, amount_sen, department, unit_id, sub_department_id').in('invoice_id', ids);
     if (companyId != null) q = q.eq('company_id', companyId);
-    const { data: rows } = await q;
-    for (const l of (rows ?? []) as Array<{ invoice_id: string; amount_sen: number; department?: string | null }>) {
+    const { data } = await q;
+    const rows = (data ?? []) as Array<{ invoice_id: string; amount_sen: number; department?: string | null; unit_id?: string | null; sub_department_id?: string | null }>;
+    const own = await ownUseOf(sb, companyId, rows.map((l) => l.unit_id));
+    for (const l of rows) {
       const at = linesOf.get(String(l.invoice_id)) ?? [];
-      at.push({ department: isDepartment(l.department) ? l.department : DEFAULT_DEPARTMENT, sen: Number(l.amount_sen ?? 0) });
+      const { department } = bookedTags({ department: isDepartment(l.department) ? l.department : DEFAULT_DEPARTMENT, unitId: l.unit_id, subDepartmentId: l.sub_department_id }, own);
+      at.push({ department, sen: Number(l.amount_sen ?? 0) });
       linesOf.set(String(l.invoice_id), at);
     }
   }
@@ -1779,7 +1783,8 @@ export const updatePvLinesHandler = async (c: any) => {
     const supplier = pv.supplier ?? { code: null, name: null };
     const companyId = pv.company_id ?? null;
     const apControlCode = purpose === 'SUPPLIER_PAYMENT' && supplier.code ? apControlOf(await resolveRoles(sb, companyId), supplier) : null;
-    const rule = pvLines(pv, apControlCode && !pv.owner_month ? await settledDepartmentLegs(sb, companyId, id, debitLegs, apControlCode, rate) : debitLegs, supplier, apControlCode);
+    const rule = pvLines(pv, apControlCode && !pv.owner_month ? await settledDepartmentLegs(sb, companyId, id, debitLegs, apControlCode, rate) : debitLegs, supplier, apControlCode,
+      await ownUseOf(sb, companyId, debitLegs.map((l) => l.unit_id)));
     const checked = await validateJournal(sb, { companyId, entryDate: pv.voucher_date, sourceType: 'PV', sourceDocNo: pv.pv_number, narration: '', lines: rule });
     if (!checked.ok) return c.json({ error: 'journal_invalid', message: `The journal entry would not balance or names an account it cannot: ${checked.reason ?? checked.status}` }, 400);
     if (Number(je.total_debit_sen ?? checked.totalSen) !== checked.totalSen) {
@@ -1991,7 +1996,8 @@ export const postPaymentVoucherHandler = async (c: any) => {
     narration: isRefund(pv.purpose) ? `Customer refund ${pv.pv_number} — ${pv.payee_name} (${refundPv.refund_source_doc_no ?? '?'})` : `Payment voucher ${pv.pv_number} — ${pv.payee_name}`,
     lines: isRefund(pv.purpose)
       ? customerRefundLines({ ...pv, refund_source_doc_no: refundPv.refund_source_doc_no ?? null }, refundArControl, { code: refundParty, name: pv.payee_name }, totalSen)
-      : pvLines(pv, apControlCode && !pv.owner_month ? await settledDepartmentLegs(sb, companyId, id, debitLegs, apControlCode, rate) : debitLegs, supplier, apControlCode),
+      : pvLines(pv, apControlCode && !pv.owner_month ? await settledDepartmentLegs(sb, companyId, id, debitLegs, apControlCode, rate) : debitLegs, supplier, apControlCode,
+        await ownUseOf(sb, companyId, debitLegs.map((l) => l.unit_id))),
   });
   if (!r.ok) {
     if (r.status === 'before_ledger_start') return c.json({ error: r.reason }, 409);
