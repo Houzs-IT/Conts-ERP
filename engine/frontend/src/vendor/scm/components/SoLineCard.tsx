@@ -1219,17 +1219,16 @@ const SoLineCardInner = ({
           onChange={(e) => onChange({ remark: e.target.value })}
         />
 
-        {/* 4. Qty: a small count, so it gets up/down arrows; the Unit Price
+        {/* 4. Qty: a small count, so ArrowUp/ArrowDown step it; the Unit Price
              beside it is typed (Houzs DEV-62). */}
         {/* The unit sits beside the qty so "2.5" reads as 2.5 FT, not 2.5 pieces (staff list, 24 Dec 2026). */}
         <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
         <NumberInput
           sign="unsigned"
           decimal={qtyTakesDecimal || keepTypedQty}
           step={1}
           min={1}
-          className={styles.numericInput}
+          unit={(draft.uom || skuUomNow || '').toUpperCase()}
           style={qtyNotWhole ? { borderColor: 'var(--c-festive-b)', color: 'var(--c-festive-b)' } : undefined}
           aria-label={`Qty for line ${index + 1}`}
           value={draft.qty === 0 ? null : draft.qty}
@@ -1245,8 +1244,6 @@ const SoLineCardInner = ({
             tone: 'info',
           })}
         />
-        <span title="UOM" style={{ flex: 'none', maxWidth: 38, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 11, fontWeight: 600, color: 'var(--c-ink)', opacity: 0.6 }}>{(draft.uom || skuUomNow || '').toUpperCase()}</span>
-        </span>
         {qtyNotWhole && <span role="alert" style={{ fontSize: 11, lineHeight: 1.3, color: 'var(--c-festive-b)' }}>{wholeQtyWords(draft.uom || skuUomNow)}</span>}
         </span>
 

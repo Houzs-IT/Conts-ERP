@@ -86,3 +86,15 @@ describe('the qty box on a PCS item', () => {
     expect(wholeQtyWords('')).toBe('UNIT items take whole numbers.');
   });
 });
+
+describe('the qty box with a long unit', () => {
+  it('shows PANELSET beside 120.5 on a line that takes decimals', () => {
+    render(
+      <SoLineCard index={0} draft={{ ...pouf, uom: 'PANELSET', qty: 120.5 }} onChange={() => {}}
+        onRemove={() => {}} canRemove isEditing variantsRequired={false} seedSofaLegDefault={false} keepTypedQty decimalQty />,
+    );
+    expect(qtyBox().value).toBe('120.5');
+    expect(screen.getByTitle('PANELSET').textContent).toBe('PANELSET');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

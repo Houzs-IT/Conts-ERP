@@ -19,7 +19,7 @@
     22px                  /* No */
     minmax(134px, 2fr)    /* Item */
     minmax(72px, 1fr)     /* Remarks */
-    88px                  /* Qty + its unit */
+    118px                 /* Qty + its unit */
     84px                  /* Unit price */
     86px                  /* Disc */
     106px                 /* Processing */
@@ -44,7 +44,7 @@
 
 .row > input,
 .row > :nth-child(2) > input,
-.row > :nth-child(4) input,
+.row > :nth-child(4) > [data-unit-box],
 .row > :nth-child(6) input,
 .row > :nth-child(7),
 .row > :nth-child(8) {
@@ -63,10 +63,6 @@
 .row > :nth-child(7),
 .row > :nth-child(8) { padding: 0 4px 0 8px; }
 
-/* Qty and its unit share one cell (staff list, 24 Dec 2026: "2.5" must read as 2.5 FT). The number keeps a width
-   that can be clicked and typed in, and a long unit (SQFT, METER) is shortened instead of squeezing it to nothing. */
-.row > :nth-child(4) input { min-width: 44px; }
-
 .row > :nth-child(2) > button {
   min-height: 34px;
   border-color: var(--line-strong);
@@ -78,7 +74,7 @@
 
 .row > input:focus,
 .row > :nth-child(2) > input:focus,
-.row > :nth-child(4) input:focus,
+.row > :nth-child(4) > [data-unit-box]:focus-within,
 .row > :nth-child(6) input:focus,
 .row > :nth-child(7):focus-within,
 .row > :nth-child(8):focus-within {
@@ -89,19 +85,21 @@
 
 .row > input:disabled,
 .row > :nth-child(2) > input:disabled,
-.row > :nth-child(4) input:disabled,
+.row > :nth-child(4) > [data-unit-box]:has(input:disabled),
 .row > :nth-child(6) input:disabled {
   background: var(--c-cream);
   color: var(--fg-muted);
 }
 
 :global(html[data-beta-skin="night"]) .row > :nth-child(2) > button,
+:global(html[data-beta-skin="night"]) .row > :nth-child(4) > [data-unit-box],
 :global(html[data-beta-skin="night"]) .row > :nth-child(7),
 :global(html[data-beta-skin="night"]) .row > :nth-child(8) {
   background: var(--input-bg);
   border-color: var(--input-border);
 }
 
+:global(html[data-beta-skin="night"]) .row > :nth-child(4) > [data-unit-box]:has(input:disabled),
 :global(html[data-beta-skin="night"]) .row > :nth-child(7):has(input:disabled),
 :global(html[data-beta-skin="night"]) .row > :nth-child(8):has(input:disabled) {
   background: var(--input-bg-locked);
@@ -218,7 +216,7 @@
 }
 
 /* A narrow list (a phone, or a window beside a menu): each line stacks into labelled rows. */
-@container (max-width: 939px) {
+@container (max-width: 991px) {
   .head { display: none; }
   .row {
     grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1fr) 64px;
@@ -284,7 +282,7 @@
   .card { padding: 10px 4px; }
   .row > input,
   .row > :nth-child(2) > input,
-  .row > :nth-child(4) input,
+  .row > :nth-child(4) > [data-unit-box],
   .row > :nth-child(6) input,
   .row > :nth-child(7),
   .row > :nth-child(8) { height: 44px; }

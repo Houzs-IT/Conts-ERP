@@ -44,6 +44,12 @@ describe("grid column widths", () => {
     expect(save).toHaveBeenCalledExactlyOnceWith("grid-t", [], { c0: 22, c1: 320, c2: 60 });
   });
 
+  it("widens a saved column that is narrower than its least width", () => {
+    kept.widths = { c0: 22, c1: 320, c2: 40 };
+    draw();
+    expect(shown()).toBe("22px minmax(100px, 320fr) minmax(60px, 60px)");
+  });
+
   it("shows the saved widths, and a double click brings the usual ones back", () => {
     kept.widths = { c0: 40, c1: 320, c2: 60 };
     const grip = draw();

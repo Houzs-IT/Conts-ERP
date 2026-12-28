@@ -22,7 +22,7 @@ export function qtyForAmount(amountSen: number, unitPriceSen: number, discountSe
 const LINE_TABLE: GridTable = {
   name: 'so-lines',
   columns: [
-    { least: 22, px: 22 }, { least: 134 }, { least: 72 }, { least: 72, px: 88 }, { least: 64, px: 84 }, { least: 72, px: 86 },
+    { least: 22, px: 22 }, { least: 134 }, { least: 72 }, { least: 104, px: 118 }, { least: 64, px: 84 }, { least: 72, px: 86 },
     { least: 100, px: 106 }, { least: 100, px: 106 }, { least: 72, px: 88 }, { least: 32, px: 32 }, { least: 60, px: 60 },
   ],
 };
@@ -34,7 +34,7 @@ export function RenovationLineHead() {
       <span className={styles.center}>#</span>
       <span>Item<GridColumnGrip table={LINE_TABLE} i={1} /></span>
       <span>Remarks<GridColumnGrip table={LINE_TABLE} i={2} /></span>
-      <span className={styles.right}>Qty<GridColumnGrip table={LINE_TABLE} i={3} /></span>
+      <span>Qty<GridColumnGrip table={LINE_TABLE} i={3} /></span>
       <span className={styles.right}>Unit price<GridColumnGrip table={LINE_TABLE} i={4} /></span>
       <span className={styles.right}>Disc<GridColumnGrip table={LINE_TABLE} i={5} /></span>
       <span>Processing<GridColumnGrip table={LINE_TABLE} i={6} /></span>
