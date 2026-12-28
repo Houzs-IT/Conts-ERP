@@ -11,7 +11,8 @@
      · the departments add up to the whole; drafts, reversal pairs and other companies are not here;
      · a row's money goes by the customer or supplier and, under them, the unit or project, or by the unit or project alone,
        else by whom it went to, the words on it or its document; an identity number after a name is left out;
-     · a figure's own lines add up to it; both are read with the statements' key. */
+     · an account's own lines add up to its figure, name by name, each with the bank or cash account it moved; both are read
+       with the statements' key. */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../src/scm/lib/fake-postgrest';
@@ -102,7 +103,7 @@ const TABLES: Record<string, Row[]> = {
     paid('id-PV-7', { pi_id: 'pi-2', amount_sen: 15_000, applied_sen: 15_000 }),
   ],
   conts_units: [{ id: 'u-1', building: 'TOWER', unit_code: 'A-1', unit_number: null }, { id: 'u-2', building: 'TOWER', unit_code: null, unit_number: 'A-2' }],
-  projects: [{ id: 7, company_id: CO, code: 'P-7', name: 'HOUSE SEVEN' }],
+  projects: [{ id: 7, company_id: CO, code: 'P-7', name: 'HOUSE SEVEN', building: 'HOUSE ' }],
   // B-1 is for two teams. B-2 is 300.00: 100.00 of it is a third of each line, 33.33 over three, the last sen on the largest.
   ap_invoice_lines: [
     bill('B-1', 1, '901-0001', 40_000, UNIT_2), bill('B-1', 2, '651-0001', 20_000, { sub_department_id: CLEANING, description: 'Mops' }),
@@ -146,30 +147,35 @@ describe('receipts and payments', () => {
 
   test("opening, less what went out, plus what came in, is the ledger's balance", async () => {
     const r = await report();
+    const held = (month: string, at: 'openingSen' | 'closingSen'): number => r.accounts.reduce((s, a) => s + a.months[month]![at], 0);
     let balance = ledgerBalance('2026-10-31');
     for (const [month, end] of [['2026-11', '2026-11-30'], ['2026-12', '2026-12-31']] as const) {
-      expect(r.balances[month]!.openingSen).toBe(balance);
+      expect(held(month, 'openingSen')).toBe(balance);
       const f = figures(r, undefined, month);
       balance += side(f, 'in') - side(f, 'out');
-      expect([r.balances[month]!.closingSen, ledgerBalance(end)]).toEqual([balance, balance]);
+      expect([held(month, 'closingSen'), ledgerBalance(end)]).toEqual([balance, balance]);
     }
-    expect(Object.keys(r.balances)).toEqual(['2026-11', '2026-12']);
+    expect(r.months).toEqual(['2026-11', '2026-12']);
     // Card payments the bank has not received: the one before the period arrived, the last one has not.
     expect(r.cardSen).toBe(7_700);
   });
 
-  test('every bank and cash account: in, out, and moved between them', async () => {
+  test('every bank and cash account, month by month: in, out, and moved between them', async () => {
     const r = await report();
     const at = Object.fromEntries(r.accounts.map((a) => [a.code, a]));
     // A retired account is still money; one never used is not listed.
     expect(Object.keys(at)).toEqual(['310-0010', '310-0020', '315-0010']);
-    expect(at['315-0010']).toMatchObject({ name: 'PETTY CASH', openingSen: 50_000, inSen: 0, outSen: 12_345, betweenSen: 30_000, closingSen: 67_655 });
-    expect(at['310-0020']).toMatchObject({ openingSen: 0, inSen: 5_000_000, outSen: 0, betweenSen: 100_000, closingSen: 5_100_000 });
-    expect(at['310-0010']!.betweenSen).toBe(-130_000);
-    const f = figures(r);
-    expect(r.accounts.reduce((s, a) => s + a.inSen, 0)).toBe(side(f, 'in'));
-    expect(r.accounts.reduce((s, a) => s + a.outSen, 0)).toBe(side(f, 'out'));
-    expect(r.accounts.reduce((s, a) => s + a.closingSen, 0)).toBe(ledgerBalance('2026-12-31'));
+    expect(at['315-0010']).toEqual({ code: '315-0010', name: 'PETTY CASH', months: {
+      '2026-11': { openingSen: 50_000, inSen: 0, outSen: 12_345, betweenSen: 30_000, closingSen: 67_655 },
+      '2026-12': { openingSen: 67_655, inSen: 0, outSen: 0, betweenSen: 0, closingSen: 67_655 },
+    } });
+    expect(at['310-0020']!.months['2026-11']).toEqual({ openingSen: 0, inSen: 5_000_000, outSen: 0, betweenSen: 100_000, closingSen: 5_100_000 });
+    expect(at['310-0010']!.months['2026-11']!.betweenSen).toBe(-130_000);
+    for (const month of r.months) {
+      const f = figures(r, undefined, month);
+      const sum = (key: 'inSen' | 'outSen'): number => r.accounts.reduce((s, a) => s + a.months[month]![key], 0);
+      expect([sum('inSen'), sum('outSen')]).toEqual([side(f, 'in'), side(f, 'out')]);
+    }
   });
 
   test('a correction posted as REV-<a document> on its own day shows neither, whoever it was tagged to', async () => {
@@ -281,6 +287,7 @@ describe('the names under a row', () => {
   test('the unit or project on any other, else whom it went to, the words, the document', async () => {
     const r = await report();
     expect(names(r, 'in:tradingIncome/551-0001')).toEqual({ 'TOWER A-1': 200_000 });
+    expect(r.buildings).toEqual({ 'TOWER A-1': 'TOWER', 'TOWER A-2': 'TOWER', 'HOUSE SEVEN': 'HOUSE' });
     expect(names(r, 'out:income/551-0001')).toEqual({ 'TOWER A-2': 60_000 });
     expect(names(r, 'out:accruals/410-0010')).toEqual({ STAFF: 700_000 });
     expect(names(r, 'in:fees/901-0002')).toEqual({ Fee: -9_000, 'S-1': -200 });
@@ -309,35 +316,35 @@ describe('the arithmetic', () => {
   });
 });
 
-describe("a figure's own lines", () => {
+describe("an account's own lines", () => {
   const entries = (row: string, part: Part | null = null, from = '2026-11-01', to = '2026-12-31') => moneyEntries(world(), CO, [CO], from, to, part, row);
 
-  test("an account's, a heading's and a group's, in one department or every one, add up to the figure", async () => {
-    const mops = await entries('out:costOfSales/651-0001', 'cleaning');
-    expect(mops).toEqual([
-      { jeNo: 'JE-11', entryDate: '2026-11-10', sourceType: 'CLM', sourceDocNo: 'C-1', reference: 'C-1', who: null, place: null, note: null, account: '651-0001 · CLEANING COSTS', names: ['C-1'], amountSen: 12_345 },
-      { jeNo: 'JE-12', entryDate: '2026-11-11', sourceType: 'PV', sourceDocNo: 'PV-3', reference: 'PV-3', who: 'SUPPLIER ONE', place: null, note: 'Mops', account: '651-0001 · CLEANING COSTS', names: ['SUPPLIER ONE'], amountSen: 20_000 },
+  test('say when, what for, whose, and which bank or cash account moved', async () => {
+    expect(await entries('out:costOfSales/651-0001', 'cleaning')).toEqual([
+      { jeNo: 'JE-11', entryDate: '2026-11-10', sourceType: 'CLM', sourceDocNo: 'C-1', reference: 'C-1', names: ['C-1'], who: null, place: null, note: null, bank: 'PETTY CASH', amountSen: 12_345 },
+      { jeNo: 'JE-12', entryDate: '2026-11-11', sourceType: 'PV', sourceDocNo: 'PV-3', reference: 'PV-3', names: ['SUPPLIER ONE'], who: null, place: null, note: 'Mops', bank: 'BANK ONE', amountSen: 20_000 },
     ]);
-    const r = await report();
-    const f = figures(r);
-    for (const g of [...r.receipts, ...r.payments].filter((x) => x.depth === 1)) {
-      const own = Object.entries(f).reduce((s, [id, sen]) => (id.startsWith(`${g.id}/`) ? s + sen : s), 0);
-      expect((await entries(g.id)).reduce((s, e) => s + e.amountSen, 0), g.label).toBe(own);
-    }
-    expect((await entries('in:customers/301-0000'))[0]).toMatchObject({ reference: 'OR-7 · SO-7', who: 'MR ONE' });
-    // Whom a payment went to is on its bank line when the line itself does not say.
-    expect((await entries('out:accruals'))[0]).toMatchObject({ who: 'STAFF', amountSen: 700_000 });
+    expect((await entries('in:customers/301-0000'))[0]).toMatchObject({ reference: 'OR-7 · SO-7', names: ['MR ONE', 'No unit or project'], who: null });
+    // Whom a payment went to is on its bank line when the line itself does not say; a name that says it already is enough.
+    expect((await entries('out:accruals/410-0010'))[0]).toMatchObject({ names: ['STAFF'], who: null, amountSen: 700_000 });
+    expect((await entries('out:deposits/330-0001'))[0]).toMatchObject({ names: ['STAFF'], place: null });
+    expect((await entries('out:expenses/901-0001'))[0]).toMatchObject({ names: ['TOWER A-2'], who: 'SUPPLIER ONE', place: 'TOWER A-2' });
     // AutoCount's is in the bank line's words, less the identity number; its own line only names the bank.
-    expect((await entries('out:suppliers/400-0000')).at(-1)).toMatchObject({ jeNo: 'JE-15', who: 'Supplier  Two.', place: 'TOWER A-1', note: null, names: ['SUPPLIER TWO', 'TOWER A-1'] });
-    // Each name's entries add up to it.
-    const under = new Map<string, number>();
-    for (const g of ['in', 'out'].flatMap((s) => [...r.receipts, ...r.payments].filter((x) => x.kind === 'row' && x.id.startsWith(`${s}:`)))) {
-      for (const e of await entries(g.id)) under.set(JSON.stringify([g.id, e.names]), (under.get(JSON.stringify([g.id, e.names])) ?? 0) + e.amountSen);
-    }
-    for (const f of r.figures) under.set(JSON.stringify([f.row, f.names]), (under.get(JSON.stringify([f.row, f.names])) ?? 0) - f.sen);
-    expect([...under].filter(([, sen]) => sen !== 0)).toEqual([]);
-    expect(await entries('out:suppliers/ahead')).toMatchObject([{ jeNo: 'JE-13', account: 'Paid ahead, no bill yet', who: 'SUPPLIER TWO', amountSen: 5_000 }]);
+    expect((await entries('out:suppliers/400-0000')).at(-1)).toMatchObject({ jeNo: 'JE-15', names: ['SUPPLIER TWO', 'TOWER A-1'], place: 'TOWER A-1', note: null });
+    // A charge on a move between two accounts left the one that paid it.
+    expect((await entries('out:expenses/901-0002'))[0]).toMatchObject({ jeNo: 'JE-06', bank: 'BANK ONE', amountSen: 100 });
+    expect(await entries('out:suppliers/ahead')).toMatchObject([{ jeNo: 'JE-13', names: ['SUPPLIER TWO', 'No unit or project'], amountSen: 5_000 }]);
     expect(await entries('out:suppliers/ahead', null, '2026-11-01', '2026-11-30')).toEqual([]);
+  });
+
+  test("add up to the account's figure, name by name", async () => {
+    const r = await report();
+    const left = new Map<string, number>();
+    const add = (row: string, names: string[], sen: number) => { const id = JSON.stringify([row, names]); left.set(id, (left.get(id) ?? 0) + sen); };
+    for (const { id } of [...r.receipts, ...r.payments].filter((x) => x.kind === 'row')) for (const e of await entries(id)) add(id, e.names, e.amountSen);
+    expect(left.size).toBeGreaterThan(20);
+    for (const f of r.figures) add(f.row, f.names, -f.sen);
+    expect([...left].filter(([, sen]) => sen !== 0)).toEqual([]);
   });
 });
 
@@ -358,20 +365,20 @@ describe('who reads it', () => {
   const BOOKS = ['scm.payment_voucher.post'];
   const PERIOD = 'from=2026-11-01&to=2026-11-30';
 
-  test("the statements' key, a period of whole days, and a row of the report", async () => {
+  test("the statements' key, a period of whole days, and an account of the report", async () => {
     for (const path of ['/r', '/e']) {
       expect((await app([])(`${path}?${PERIOD}`))[0]).toBe(403);
       expect((await app(BOOKS)(`${path}?from=2026-11&to=2026-11-30`))[0]).toBe(400);
     }
     const [status, body] = await app(BOOKS)(`/r?${PERIOD}`);
     expect([status, (body as unknown as MoneyInOut).parts.length]).toEqual([200, 5]);
-    expect((await app(BOOKS)(`/e?${PERIOD}&view=overall&row=out:taxation`))[1]).toMatchObject({ entries: [{ jeNo: 'JE-08', amountSen: 5_000 }] });
-    expect((await app(BOOKS)(`/e?${PERIOD}&view=rental&row=out:taxation`))[1]).toEqual({ entries: [] });
+    expect((await app(BOOKS)(`/e?${PERIOD}&view=overall&row=out:taxation/491-0001`))[1]).toMatchObject({ entries: [{ jeNo: 'JE-08', amountSen: 5_000 }] });
+    expect((await app(BOOKS)(`/e?${PERIOD}&view=rental&row=out:taxation/491-0001`))[1]).toEqual({ entries: [] });
     for (const query of ['view=overall', 'view=nowhere&row=out:taxation']) expect((await app(BOOKS)(`/e?${PERIOD}&${query}`))[0]).toBe(400);
   });
 
   test('a read that fails is said, never a smaller figure', async () => {
-    for (const missing of [{ v_gl_entries: ['department'] }, { ap_invoice_lines: ['sub_department_id'] }, { pv_allocations: ['applied_sen'] }, { accounts: ['acc_money'] }, { conts_units: ['building'] }, { projects: ['name'] }]) {
+    for (const missing of [{ v_gl_entries: ['department'] }, { ap_invoice_lines: ['sub_department_id'] }, { pv_allocations: ['applied_sen'] }, { accounts: ['acc_money'] }, { conts_units: ['building'] }, { projects: ['building'] }]) {
       const [status, body] = await app(BOOKS, missing)(`/r?${PERIOD}`);
       expect([status, String(body.message)]).toEqual([500, expect.stringMatching(/^Receipts and payments could not be read: /)]);
     }

@@ -7,7 +7,7 @@
 //   · SideTable          — a small table beside the statement;
 //   · StatementTable     — one column for one month, or the months together first and then each month, newest first.
 // A figure is the positive amount it is; only one below zero prints in parentheses (fmtSenPlain, as every Finance report).
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ChevronDown, ChevronLeft, ChevronRight, Download, Printer } from "lucide-react";
 import { fmtSenPlain } from "../vendor/shared/format";
@@ -17,12 +17,13 @@ import { downloadReportXlsx } from "../vendor/scm/lib/report-sheet-xlsx";
 import { generateReportPdf } from "../vendor/scm/lib/report-sheet-pdf";
 import { fiscalYearStart, useLedgerSettings } from "./ledgerSettings";
 import { shiftMonth, thisMonth } from "./months";
+import { VisibleWidth } from "./VisibleWidth";
 import { LEVELS, MONTH_NAMES, SPANS, cellOf, monthWords, periodColumns, spanLabel, spanMonths, type SideColumn, type Span } from "./profitAndLossData";
 
 /* The design's look, on the engine's own colours, so night mode follows. */
 export const C = {
   ink: "rgb(var(--eng-ink))", muted: "rgb(var(--eng-ink-muted))", surface: "rgb(var(--eng-surface))", band: "rgb(var(--eng-surface-2))",
-  shade: "rgb(var(--eng-surface-dim))", border: "rgb(var(--eng-border))", rule: "rgb(var(--eng-border-subtle))", bad: "var(--c-error)",
+  shade: "rgb(var(--eng-surface-dim))", border: "rgb(var(--eng-border))", rule: "rgb(var(--eng-border-subtle))", bad: "var(--c-error)", good: "var(--c-success)",
 };
 const box: CSSProperties = { display: "flex", alignItems: "center", border: `1px solid ${C.border}`, borderRadius: 8, background: C.surface };
 const seg = (on: boolean): CSSProperties => ({
@@ -39,12 +40,13 @@ export const td: CSSProperties = { fontSize: 13, borderBottom: `1px solid ${C.ru
 const pctTd: CSSProperties = { ...td, padding: "8px 12px 8px 4px", fontSize: 11, color: C.muted };
 
 export const card: CSSProperties = { overflowX: "auto", scrollbarWidth: "thin", paddingBottom: 4, background: C.surface, borderRadius: 14, boxShadow: "0 1px 2px rgba(18,23,20,.06)" };
-const indent = (depth: number): string => `8px 12px 8px ${14 + Math.max(0, depth - 1) * 16 + (depth > 0 ? 16 : 0)}px`;
+const nameLeft = (depth: number): number => 14 + Math.max(0, depth - 1) * 16 + (depth > 0 ? 16 : 0);
+const indent = (depth: number): string => `8px 12px 8px ${nameLeft(depth)}px`;
 
 /** How a line is dressed: headings bold, totals banded, the profits shaded with their % beside. */
-const rowLook = (l: MonthlyLine): { bg: string; weight: number } => {
+const rowLook = (l: StatementLine): { bg: string; weight: number } => {
   if (l.kind === "net") return { bg: C.shade, weight: 700 };
-  if (l.kind === "total") return { bg: C.band, weight: 600 };
+  if (l.kind === "total" || l.hint) return { bg: C.band, weight: 600 };
   if (l.kind === "block") return { bg: C.surface, weight: 700 };
   if (l.kind === "category") return { bg: C.surface, weight: 600 };
   return { bg: C.surface, weight: 400 };
@@ -228,24 +230,39 @@ export function SideTable({ title, columns, rows }: { title: string; columns: re
   );
 }
 
-export type StatementColumn = MonthColumn & { sub?: string };
+/** A column of the statement. `beside`: what stands beside a month alone: the month before it, what changed from that one, or
+    each line's share. */
+export type StatementColumn = MonthColumn & { sub?: string; beside?: "before" | "change" | "share" };
+/** A line of the statement. `hint`: a word after its name, on a subtotal among the names; `spent`: more of it is worse. */
+export type StatementLine = MonthlyLine & { hint?: string; spent?: boolean };
 
 /** The names stay put while the months scroll, so on a phone they leave room for a figure beside them. */
 const NAMES_WIDTH = "min(240px, 45vw)";
 
-/** What a click on a line's name does. `open`: whether the lines under it show, with an arrow that says so; null when it has
-    none under it. */
-export type NameClick = { open: boolean | null; act: () => void };
-const plainBtn: CSSProperties = { border: 0, background: "none", padding: 0, font: "inherit", color: "inherit", cursor: "pointer" };
-function LineName({ label, click }: { label: string; click: NameClick | null }) {
-  if (!click) return <>{label}</>;
+/** What a click on a line's name does. `open`: whether what is under it shows, with an arrow that says so. */
+export type NameClick = { open: boolean; act: () => void };
+const ARROW = 14, ARROW_GAP = 6;
+function LineName({ line, click }: { line: StatementLine; click: NameClick | null }) {
+  const name = <>{line.label}{line.hint && <span style={{ fontSize: 11, fontWeight: 400, color: C.muted, whiteSpace: "nowrap" }}>{" "}{line.hint}</span>}</>;
+  if (!click) return name;
   const Arrow = click.open ? ChevronDown : ChevronRight;
   return (
-    <button type="button" className="hover:underline" aria-expanded={click.open ?? undefined} onClick={click.act} style={{ ...plainBtn, display: "flex", gap: 6, width: "100%", textAlign: "left" }}>
-      <span aria-hidden style={{ flex: "none", width: 14, paddingTop: 2, color: C.muted }}>{click.open !== null && <Arrow size={14} strokeWidth={2.5} />}</span>
-      <span>{label}</span>
+    <button type="button" className="hover:underline" aria-expanded={click.open} onClick={click.act}
+      style={{ border: 0, background: "none", padding: 0, font: "inherit", color: "inherit", cursor: "pointer", display: "flex", gap: ARROW_GAP, width: "100%", textAlign: "left" }}>
+      <span aria-hidden style={{ flex: "none", width: ARROW, paddingTop: 2, color: C.muted }}><Arrow size={ARROW} strokeWidth={2.5} /></span>
+      <span>{name}</span>
     </button>
   );
+}
+
+/** What a column beside a month alone says of a line, and in which colour: more is better, unless it is money spent. */
+function besideText(l: StatementLine, c: StatementColumn): { shown: string; color: string } {
+  const own = l.cells[c.key];
+  if (!own) return { shown: "", color: C.muted };
+  if (c.beside === "share") return { shown: own.pct === null ? "" : `${own.pct.toFixed(1)}%`, color: C.muted };
+  const up = own.amountSen > 0;
+  if (c.beside === "before" || own.amountSen === 0) return { shown: fmtSenPlain(own.amountSen), color: C.muted };
+  return { shown: `${up ? "+" : ""}${fmtSenPlain(own.amountSen)}`, color: up === Boolean(l.spent) ? C.bad : C.good };
 }
 
 /** Whether a table is no wider than the box it is in, so that the box needs no sideways scroll. */
@@ -264,13 +281,13 @@ function useFits(watch: boolean) {
   return { box, table, fits };
 }
 
-/** The statement. `pct`: a % beside each amount (the P&L's profits). `opens`: which lines' figures can be opened, and what
-    opening one does. `names`: what a click on a line's name does, null where nothing. `pinHead`: a long one keeps its months
-    at the top of the page while its lines go by, where it is not wider than the page. */
-export function StatementTable<L extends MonthlyLine>({ title, heading, columns, lines, pct: withPct = false, opens, names, pinHead = false }: {
+/** The statement. `pct`: a % beside each amount (the P&L's profits). `names`: what a click on a line's name does, null where
+    nothing. `under`: what is open right under a line, as wide as can be seen, starting where its name does. `pinHead`: a long
+    one keeps its months at the top of the page while its lines go by, where it is not wider than the page. */
+export function StatementTable<L extends StatementLine>({ title, heading, columns, lines, pct: withPct = false, names, under, pinHead = false }: {
   title: string; heading: string; columns: readonly StatementColumn[]; lines: readonly L[]; pct?: boolean;
-  opens?: { can: (line: L) => boolean; open: (line: L, column: StatementColumn) => void };
   names?: (line: L) => NameClick | null;
+  under?: (line: L) => ReactNode;
   pinHead?: boolean;
 }) {
   const { box: scroller, table, fits } = useFits(pinHead);
@@ -294,22 +311,32 @@ export function StatementTable<L extends MonthlyLine>({ title, heading, columns,
         <tbody>
           {lines.map((l) => {
             const look = rowLook(l);
+            const below = under?.(l);
             return (
-              <tr key={l.id} style={{ background: look.bg }}>
-                <td style={{ ...td, textAlign: "left", padding: indent(l.depth), fontWeight: look.weight, position: "sticky", left: 0, zIndex: 1, background: look.bg, boxShadow: `1px 0 0 ${C.rule}`, whiteSpace: "normal", minWidth: NAMES_WIDTH }}><LineName label={l.label} click={names?.(l) ?? null} /></td>
-                {columns.map((c) => {
-                  const { amountSen, text, pct } = cellOf(l, c.key);
-                  const band = c.cumulative && l.kind !== "net" && l.kind !== "total" ? { background: C.band } : {};
-                  const shown = amountSen === null ? text : fmtSenPlain(amountSen);
-                  const amount = opens && amountSen !== null && opens.can(l)
-                    ? <button type="button" className="hover:underline" style={plainBtn} onClick={() => opens.open(l, c)}>{shown}</button>
-                    : shown;
-                  return [
-                    <td key={`${c.key}-v`} style={{ ...td, ...(withPct ? {} : { paddingRight: 12 }), fontWeight: look.weight, borderLeft: `1px solid ${C.rule}`, ...band, color: (amountSen ?? 0) < 0 && l.kind === "net" ? C.bad : "inherit" }}>{amount}</td>,
-                    ...(withPct ? [<td key={`${c.key}-p`} style={{ ...pctTd, ...band }}>{pct === null ? "" : `${pct.toFixed(1)}%`}</td>] : []),
-                  ];
-                })}
-              </tr>
+              <Fragment key={l.id}>
+                <tr style={{ background: look.bg }}>
+                  <td style={{ ...td, textAlign: "left", padding: indent(l.depth), fontWeight: look.weight, position: "sticky", left: 0, zIndex: 1, background: look.bg, boxShadow: `1px 0 0 ${C.rule}`, whiteSpace: "normal", minWidth: NAMES_WIDTH }}><LineName line={l} click={names?.(l) ?? null} /></td>
+                  {columns.map((c) => {
+                    const own: CSSProperties = { ...td, ...(withPct ? {} : { paddingRight: 12 }), borderLeft: `1px solid ${C.rule}` };
+                    if (c.beside) { const { shown, color } = besideText(l, c); return <td key={c.key} style={{ ...own, color }}>{shown}</td>; }
+                    const { amountSen, text, pct } = cellOf(l, c.key);
+                    const band = c.cumulative && l.kind !== "net" && l.kind !== "total" ? { background: C.band } : {};
+                    return [
+                      <td key={`${c.key}-v`} style={{ ...own, ...band, fontWeight: look.weight, color: (amountSen ?? 0) < 0 && l.kind === "net" ? C.bad : "inherit" }}>{amountSen === null ? text : fmtSenPlain(amountSen)}</td>,
+                      ...(withPct ? [<td key={`${c.key}-p`} style={{ ...pctTd, ...band }}>{pct === null ? "" : `${pct.toFixed(1)}%`}</td>] : []),
+                    ];
+                  })}
+                </tr>
+                {below && (
+                  <tr>
+                    <td colSpan={1 + columns.length * (withPct ? 2 : 1)} style={{ borderBottom: `1px solid ${C.rule}`, padding: "6px 12px 14px", background: C.surface }}>
+                      <VisibleWidth scrollRef={scroller}>
+                        <div style={{ overflowX: "auto", scrollbarWidth: "thin", marginLeft: `min(${nameLeft(l.depth) + ARROW + ARROW_GAP - 12}px, max(12px, 100vw - 600px))` }}>{below}</div>
+                      </VisibleWidth>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             );
           })}
         </tbody>

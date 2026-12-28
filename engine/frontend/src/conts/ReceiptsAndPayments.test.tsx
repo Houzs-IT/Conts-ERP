@@ -2,19 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { MONEY, monthOf } from "./receiptsAndPayments.fixture";
+import { MONEY } from "./receiptsAndPayments.fixture";
 import type { MoneyEntry } from "./receiptsAndPaymentsData";
 
 // Receipts and payments (owner, 28 Dec 2026). The page is opened on 28 Dec 2026, so it starts on November.
 const fetched: string[] = [];
 let down = false;
 let entriesDown = false;
-const TILES: MoneyEntry = { jeNo: "JE-1", entryDate: "2026-11-05", sourceType: "PV", sourceDocNo: "PV-1", reference: "PV-1", who: "SUPPLIER ONE", place: "HOUSE SEVEN", note: "Floor tiles", account: "600-0001 · TILES", names: ["HOUSE SEVEN"], amountSen: 30_000 };
-const PAINT: MoneyEntry = { jeNo: "JE-2", entryDate: "2026-11-09", sourceType: "CLM", sourceDocNo: "C-1", reference: "C-1", who: null, place: "HOUSE SEVEN", note: "Paint", account: "600-0002 · PAINT", names: ["HOUSE SEVEN"], amountSen: 5_000 };
-const paidTo = (jeNo: string, who: string, place: string, amountSen: number): MoneyEntry => ({ ...TILES, jeNo, entryDate: "2026-10-07", sourceType: "ACJ", sourceDocNo: jeNo, reference: jeNo, who, place, note: null, account: "400-0000 · TRADE CREDITORS", names: [who, place], amountSen });
-/* By the row they are asked for. */
+const stay = (jeNo: string, entryDate: string, unit: string, note: string, amountSen: number): MoneyEntry =>
+  ({ jeNo, entryDate, sourceType: "ABNB", sourceDocNo: `PAYOUT-${jeNo}`, reference: null, names: [unit], who: null, place: unit, note, bank: "BANK ONE", amountSen });
+const TILES: MoneyEntry = { jeNo: "JE-1", entryDate: "2026-11-05", sourceType: "PV", sourceDocNo: "PV-1", reference: "PV-1", names: ["HOUSE SEVEN"], who: "SUPPLIER ONE", place: "HOUSE SEVEN", note: "Floor tiles", bank: "BANK ONE", amountSen: 30_000 };
+const paidTo = (jeNo: string, who: string, place: string, amountSen: number): MoneyEntry =>
+  ({ ...TILES, jeNo, entryDate: "2026-10-07", sourceType: "ACJ", sourceDocNo: jeNo, reference: jeNo, names: [who, place], who: null, place, note: null, amountSen });
+/* By the account they are asked for. */
 const ENTRIES: Record<string, MoneyEntry[]> = {
-  "out:costOfSales/materials": [TILES, PAINT],
+  "in:tradingIncome/550-0010": [stay("JE-6", "2026-11-02", "TOWER A-2", "STAY-1", 65_000), stay("JE-7", "2026-11-03", "TOWER A-1", "STAY-2", 30_000), stay("JE-8", "2026-11-20", "TOWER A-2", "STAY-1", -5_000)],
   "out:costOfSales/600-0001": [TILES],
   "out:suppliers/400-0000": [paidTo("JE-3", "SUPPLIER ONE", "HOUSE SEVEN", 30_000), paidTo("JE-4", "SUPPLIER ONE", "HOUSE EIGHT", 20_000), paidTo("JE-5", "SUPPLIER TWO", "HOUSE SEVEN", 10_000)],
 };
@@ -22,9 +24,9 @@ vi.mock("../vendor/scm/lib/authed-fetch", () => ({
   authedFetch: vi.fn(async (url: string) => {
     fetched.push(url);
     if (url === "/accounting/settings/ledger") return { ledgerStartDate: "2026-10-01", fiscalYearEndMonth: 8 };
-    if (url.startsWith("/accounting/reports/money-in-out/entries")) { if (entriesDown) throw new Error("The ledger is busy."); return { entries: ENTRIES[new URLSearchParams(url.split("?")[1]).get("row")!] }; }
+    if (url.startsWith("/accounting/reports/money-in-out/entries")) { if (entriesDown) throw new Error("The ledger is busy."); return { entries: ENTRIES[new URLSearchParams(url.split("?")[1]).get("row")!] ?? [] }; }
     if (down) throw new Error("The ledger is busy.");
-    return url.includes("from=2026-10-01") ? MONEY : monthOf(MONEY, "2026-11");
+    return MONEY;
   }),
 }));
 const saved = vi.hoisted(() => ({ sheets: [] as unknown[] }));
@@ -47,18 +49,31 @@ const draw = (view?: string) => render(
   </QueryClientProvider>,
 );
 const tile = (name: string) => screen.getByRole("group", { name }).children[1]!.textContent;
-const cells = (table: HTMLElement) => within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
+const texts = (row: HTMLElement) => within(row).getAllByRole("cell").map((c) => c.textContent);
+const cells = (table: HTMLElement) => within(table).getAllByRole("row").slice(1).map(texts);
+const heads = (table: HTMLElement) => within(table).getAllByRole("columnheader").map((h) => h.textContent);
+/** The statement's lines by their names, as a person opens them. */
+const lines = (table: HTMLElement) => {
+  const line = (name: string) => within(table).queryByRole("button", { name });
+  return { line, row: (name: string) => line(name)!.closest("tr")!, click: (name: string) => fireEvent.click(line(name)!), isOpen: (name: string) => line(name)!.getAttribute("aria-expanded") };
+};
+const entriesAsked = () => fetched.filter((u) => u.includes("/entries?"));
 
 describe("the Receipts and payments page", () => {
   it("opens on the whole company last month: what came in less what went out, and what the bank holds", async () => {
     draw();
     const table = await screen.findByRole("table", { name: "Receipts and payments · Overall (whole company)" });
-    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Overall", "Nov 2026"]);
+    // The month before is beside it, with what changed: more received is good, more paid is not.
+    expect(heads(table)).toEqual(["Overall", "Nov 2026", "Oct 2026", "+/-", "% of receipts"]);
     const row = (label: string) => within(table).getByText(label).closest("tr")!;
-    expect(within(row("Total receipts")).getByText("1,500.00")).toBeTruthy();
-    expect(within(row("Total payments")).getByText("550.00")).toBeTruthy();
-    expect(within(row("Receipts less payments")).getByText("950.00")).toBeTruthy();
-    expect(within(row("Bank and cash at the start")).getByText("2,300.00")).toBeTruthy();
+    expect(texts(row("Trading income"))).toEqual(["Trading income", "1,000.00", "800.00", "+200.00", "66.7%"]);
+    expect(texts(row("Suppliers, not split by cost"))).toEqual(["Suppliers, not split by cost", "", "600.00", "(600.00)", ""]);
+    expect(texts(row("Total payments"))).toEqual(["Total payments", "550.00", "600.00", "(50.00)", "36.7%"]);
+    expect(texts(row("Receipts less payments"))).toEqual(["Receipts less payments", "950.00", "2,200.00", "(1,250.00)", "63.3%"]);
+    expect(texts(row("Bank and cash at the start"))).toEqual(["Bank and cash at the start", "2,300.00", "100.00", "+2,200.00", ""]);
+    const colour = (label: string) => within(row(label)).getAllByRole("cell")[3]!.style.color;
+    expect(["Trading income", "Total receipts", "Cost of sales", "Total payments"].map(colour)).toEqual(["var(--c-success)", "var(--c-error)", "var(--c-error)", "var(--c-success)"]);
+    // The figures on top and the tables beside it are the month's alone.
     expect([tile("Receipts less payments"), tile("Receipts"), tile("Payments"), tile("Bank and cash at the end")]).toEqual(["RM 950.00", "RM 1,500.00", "RM 550.00", "RM 3,250.00"]);
     expect(cells(screen.getByRole("table", { name: "By department" }))).toEqual([
       ["Rental", "1,000.00", "0.00", "1,000.00", "1,000.00"],
@@ -70,9 +85,7 @@ describe("the Receipts and payments page", () => {
     expect(within(screen.getByRole("table", { name: "By department" })).getByRole("link", { name: "Cleaning" }).getAttribute("href")).toBe("/scm/receipts-and-payments?view=cleaning");
     expect(within(screen.getByRole("table", { name: "Bank and cash accounts" })).getByRole("link", { name: "310-0010 · BANK ONE" }).getAttribute("href")).toBe("/scm/accounting?tab=gl&accounts=310-0010&from=2026-11-01&to=2026-11-30");
     expect(screen.getByText(/Card and online payments of RM 123\.45 had not reached the bank/)).toBeTruthy();
-    // Nothing here is AutoCount's, so its note is not either.
-    expect(screen.queryByText(/brought in from AutoCount/)).toBeNull();
-    expect(fetched).toEqual(["/accounting/settings/ledger", "/accounting/reports/money-in-out?from=2026-11-01&to=2026-11-30"]);
+    expect(fetched).toEqual(["/accounting/settings/ledger", "/accounting/reports/money-in-out?from=2026-10-01&to=2026-11-30"]);
   });
 
   it("shows a department on the same figures when it is picked, a missing team being no choice", async () => {
@@ -82,11 +95,15 @@ describe("the Receipts and payments page", () => {
     expect(switcher.getAllByRole("button").map((b) => b.textContent)).toEqual(["Overall", "Rental", "Cleaning", "Renovation", "Company"]);
     fireEvent.click(switcher.getByRole("button", { name: "Cleaning" }));
     const table = await screen.findByRole("table", { name: "Receipts and payments · Airbnb › Cleaning" });
-    expect(within(within(table).getByText("Receipts less payments").closest("tr")!).getByText("(200.00)")).toBeTruthy();
+    // It only spends, so there is no share of its receipts.
+    expect(heads(table)).toEqual(["Cleaning", "Nov 2026", "Oct 2026", "+/-"]);
+    expect(within(within(table).getByText("Receipts less payments").closest("tr")!).getAllByText("(200.00)")).toHaveLength(2);
     expect(within(table).queryByText("Bank and cash at the end")).toBeNull();
     expect(tile("Without loans")).toBe("RM (200.00)");
     expect(screen.queryByRole("table", { name: "By department" })).toBeNull();
     expect(screen.queryByRole("table", { name: "Bank and cash accounts" })).toBeNull();
+    // Nothing here is AutoCount's, so its note is not either.
+    expect(screen.queryByText(/brought in from AutoCount/)).toBeNull();
     expect(screen.queryByText(/had not reached the bank/)).toBeNull();
     expect(fetched.filter((u) => u.startsWith("/accounting/reports/"))).toHaveLength(1);
   });
@@ -101,80 +118,82 @@ describe("the Receipts and payments page", () => {
     draw("renovation");
     fireEvent.click(screen.getByRole("button", { name: "3 months" }));
     const table = await screen.findByRole("table", { name: "Receipts and payments · Renovation" });
-    await waitFor(() => expect(within(table).getAllByRole("columnheader").slice(1).map((h) => h.textContent)).toEqual(["Total Oct–Nov 2026", "Nov 2026", "Oct 2026"]));
+    await waitFor(() => expect(heads(table).slice(1)).toEqual(["Total Oct–Nov 2026", "Nov 2026", "Oct 2026"]));
     expect(screen.getByRole("note").textContent).toBe("The books start in Oct 2026, so earlier months are not shown.");
-    expect(within(within(table).getByText("Total payments").closest("tr")!).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Total payments", "950.00", "350.00", "600.00"]);
+    expect(texts(within(table).getByText("Total payments").closest("tr")!)).toEqual(["Total payments", "950.00", "350.00", "600.00"]);
     expect(screen.getByText(/brought in from AutoCount do not say which bill/)).toBeTruthy();
     expect(fetched).toContain("/accounting/reports/money-in-out?from=2026-10-01&to=2026-11-30");
   });
 
-  it("opens a line where it is, down to the units or projects of a supplier, and a name's entries", async () => {
+  it("opens where it is: an account to its buildings, a building to its units, a unit to its entries right under it", async () => {
+    draw("rental");
+    const table = await screen.findByRole("table", { name: "Receipts and payments · Airbnb › Rental" });
+    const { line, row, click, isOpen } = lines(table);
+    expect([isOpen("Trading income"), isOpen("550-0010 · AIRBNB")]).toEqual(["true", "false"]);
+    click("550-0010 · AIRBNB");
+    expect(texts(row("TOWER 2 units"))).toEqual(["TOWER 2 units", "900.00", "750.00", "+150.00", ""]);
+    expect([isOpen("TOWER 2 units"), isOpen("GARDEN 1-2"), line("A-2")]).toEqual(["false", "false", null]);
+    click("TOWER 2 units");
+    expect(entriesAsked()).toEqual([]);
+    click("A-2");
+    const ledger = await within(table).findByRole("table", { name: "550-0010 · AIRBNB · TOWER A-2 · Nov 2026" });
+    expect([isOpen("A-2"), row("A-2").nextElementSibling!.contains(ledger)]).toEqual(["true", true]);
+    // Money in is a credit; what was taken back, a debit. The two give the unit's figure.
+    expect(heads(ledger)).toEqual(["Date", "Description", "Bank or cash", "Ref", "DR", "CR"]);
+    expect(cells(ledger)).toEqual([
+      ["02/11/2026", "STAY-1", "BANK ONE", "PAYOUT-JE-6", "", "650.00"],
+      ["20/11/2026", "STAY-1", "BANK ONE", "PAYOUT-JE-8", "50.00", ""],
+      ["2 entries", "50.00", "650.00"],
+    ]);
+    expect(within(ledger).getByRole("link", { name: "PAYOUT-JE-6" }).getAttribute("href")).toContain("entry=JE-6");
+    // The next unit is out of the same read, beside the one that is open; it is the month's, not the one before's.
+    click("A-1");
+    expect(cells(await within(table).findByRole("table", { name: "550-0010 · AIRBNB · TOWER A-1 · Nov 2026" })).at(-1)).toEqual(["1 entry", "", "300.00"]);
+    expect(entriesAsked()).toEqual(["/accounting/reports/money-in-out/entries?from=2026-11-01&to=2026-11-30&view=rental&row=in%3AtradingIncome%2F550-0010"]);
+    click("GARDEN 1-2");
+    expect(row("GARDEN 1-2").nextElementSibling!.textContent).toBe("Nothing in Nov 2026.");
+    click("A-2");
+    expect(within(table).queryByRole("table", { name: /TOWER A-2/ })).toBeNull();
+    // A total has nothing of its own to open.
+    expect(within(within(table).getByText("Total receipts").closest("tr")!).queryByRole("button")).toBeNull();
+  });
+
+  it("opens a supplier to the units or projects it was paid for, over the months together", async () => {
     draw("renovation");
     fireEvent.click(screen.getByRole("button", { name: "3 months" }));
     const table = await screen.findByRole("table", { name: "Receipts and payments · Renovation" });
     await waitFor(() => expect(within(table).getAllByRole("columnheader")).toHaveLength(4));
-    const line = (name: string) => within(table).queryByRole("button", { name });
-    const click = (name: string) => fireEvent.click(line(name)!);
-    // The accounts show, and none of their names.
-    expect([line("Cost of sales"), line("400-0000 · TRADE CREDITORS")].map((b) => b!.getAttribute("aria-expanded"))).toEqual(["true", "false"]);
-    expect(line("SUPPLIER ONE")).toBeNull();
+    const { line, row, click, isOpen } = lines(table);
     click("400-0000 · TRADE CREDITORS");
-    expect(line("400-0000 · TRADE CREDITORS")!.getAttribute("aria-expanded")).toBe("true");
-    expect(within(line("SUPPLIER ONE")!.closest("tr")!).getAllByRole("cell").map((c) => c.textContent)).toEqual(["SUPPLIER ONE", "500.00", "", "500.00"]);
-    expect(line("HOUSE EIGHT")).toBeNull();
+    expect(texts(row("SUPPLIER ONE"))).toEqual(["SUPPLIER ONE", "500.00", "", "500.00"]);
     click("SUPPLIER ONE");
-    // The last name has nothing under it: a click opens its entries, read with the rest of the account's. Nothing says what
-    // they were for, so there is no such column.
-    expect(line("HOUSE EIGHT")!.hasAttribute("aria-expanded")).toBe(false);
     click("HOUSE EIGHT");
-    const title = "400-0000 · TRADE CREDITORS · SUPPLIER ONE · HOUSE EIGHT · Oct–Nov 2026";
-    const list = await screen.findByRole("table", { name: title });
-    expect(cells(list)).toEqual([["07/10/2026", "JE-4", "JE-4", "SUPPLIER ONE", "HOUSE EIGHT", "200.00"], ["1 entry", "200.00"]]);
-    expect(fetched).toContain("/accounting/reports/money-in-out/entries?from=2026-10-01&to=2026-11-30&view=renovation&row=out%3Asuppliers%2F400-0000");
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    // A supplier's figure has all of its own, from the same read.
-    fireEvent.click(within(line("SUPPLIER ONE")!.closest("tr")!).getAllByRole("button", { name: "500.00" })[0]!);
-    expect(cells(await screen.findByRole("table", { name: "400-0000 · TRADE CREDITORS · SUPPLIER ONE · Oct–Nov 2026" })).at(-1)).toEqual(["2 entries", "500.00"]);
-    expect(fetched.filter((u) => u.includes("/entries?"))).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    const ledger = await within(table).findByRole("table", { name: "400-0000 · TRADE CREDITORS · SUPPLIER ONE · HOUSE EIGHT · Oct–Nov 2026" });
+    expect(cells(ledger)).toEqual([["07/10/2026", "BANK ONE", "JE-4", "200.00", ""], ["1 entry", "200.00", ""]]);
+    expect(entriesAsked()).toEqual(["/accounting/reports/money-in-out/entries?from=2026-10-01&to=2026-11-30&view=renovation&row=out%3Asuppliers%2F400-0000"]);
+    // One with a single project opens to its entries at once, which say which project it was.
+    click("SUPPLIER TWO");
+    expect(cells(await within(table).findByRole("table", { name: "400-0000 · TRADE CREDITORS · SUPPLIER TWO · Oct–Nov 2026" }))[0]).toEqual(["07/10/2026", "HOUSE SEVEN", "BANK ONE", "JE-5", "100.00", ""]);
     // A heading closes over what is open under it, and a level starts afresh.
     click("Suppliers, not split by cost");
-    expect([line("400-0000 · TRADE CREDITORS"), line("SUPPLIER ONE")]).toEqual([null, null]);
+    expect([line("400-0000 · TRADE CREDITORS"), line("SUPPLIER ONE"), within(table).queryByRole("table")]).toEqual([null, null, null]);
     fireEvent.click(screen.getByRole("button", { name: "Level 5" }));
-    expect(line("400-0000 · TRADE CREDITORS")!.getAttribute("aria-expanded")).toBe("false");
-  });
-
-  it("opens the entries behind a figure, each with a way to its document", async () => {
-    draw("renovation");
-    const table = await screen.findByRole("table", { name: "Receipts and payments · Renovation" });
-    fireEvent.click(within(within(table).getByText("Materials").closest("tr")!).getByRole("button", { name: "350.00" }));
-    const dialog = await screen.findByRole("dialog", { name: "Materials · Nov 2026" });
-    const list = await within(dialog).findByRole("table", { name: "Materials · Nov 2026" });
-    expect(cells(list)).toEqual([
-      ["05/11/2026", "JE-1", "PV-1", "SUPPLIER ONE", "HOUSE SEVEN", "Floor tiles", "600-0001 · TILES", "300.00"],
-      ["09/11/2026", "JE-2", "C-1", "", "HOUSE SEVEN", "Paint", "600-0002 · PAINT", "50.00"],
-      ["2 entries", "350.00"],
-    ]);
-    expect(within(list).getByRole("link", { name: "PV-1" }).getAttribute("href")).toContain("/scm/payment-vouchers/PV-1");
-    expect(within(list).getByRole("link", { name: "JE-2" }).getAttribute("href")).toContain("entry=JE-2");
-    expect(fetched).toContain("/accounting/reports/money-in-out/entries?from=2026-11-01&to=2026-11-30&view=renovation&row=out%3AcostOfSales%2Fmaterials");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    // A total has nothing of its own to open.
-    expect(within(within(table).getByText("Total payments").closest("tr")!).queryByRole("button")).toBeNull();
+    expect(isOpen("400-0000 · TRADE CREDITORS")).toBe("false");
   });
 
   it("says why the entries did not load, and tries again", async () => {
     entriesDown = true;
     draw("renovation");
     const table = await screen.findByRole("table", { name: "Receipts and payments · Renovation" });
-    fireEvent.click(within(within(table).getByText("600-0001 · TILES").closest("tr")!).getByRole("button", { name: "300.00" }));
+    const { click } = lines(table);
+    click("600-0001 · TILES");
+    click("HOUSE SEVEN");
     expect((await screen.findByRole("alert")).textContent).toContain("The entries did not load (The ledger is busy.).");
     entriesDown = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    const list = await screen.findByRole("table", { name: "600-0001 · TILES · Nov 2026" });
-    // An account's entries are all on it, so it has no column of its own.
-    expect(within(list).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Date", "Entry", "Document", "Who", "Unit or project", "For", "Amount"]);
+    const ledger = await screen.findByRole("table", { name: "600-0001 · TILES · HOUSE SEVEN · Nov 2026" });
+    expect(cells(ledger)[0]).toEqual(["05/11/2026", "Floor tiles", "SUPPLIER ONE", "BANK ONE", "PV-1", "300.00", ""]);
+    expect(within(ledger).getByRole("link", { name: "PV-1" }).getAttribute("href")).toContain("/scm/payment-vouchers/PV-1");
   });
 
   it("keeps the months in sight while the lines go by, unless the table is wider than the page", async () => {
@@ -187,11 +206,11 @@ describe("the Receipts and payments page", () => {
     const kept = () => within(table).getAllByRole("columnheader").map((h) => h.classList.contains("sticky"));
     const measure = () => act(() => told.forEach((tell) => tell()));
     measure();
-    expect(kept()).toEqual([true, true]);
+    expect(kept()).toEqual([true, true, true, true, true]);
     expect(table.parentElement!.style.overflowX).toBe("clip");
     wide.mockReturnValue(1200);
     measure();
-    expect(kept()).toEqual([false, false]);
+    expect(kept()).toEqual([false, false, false, false, false]);
     expect(table.parentElement!.style.overflowX).toBe("auto");
   });
 
@@ -207,28 +226,34 @@ describe("the Receipts and payments page", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("exports what the page shows", async () => {
+  it("exports what the page shows, the entries that are open with it", async () => {
     draw();
     await screen.findByRole("table", { name: "By department" });
+    const table = screen.getByRole("table", { name: "Receipts and payments · Overall (whole company)" });
+    type Saved = { sheet: import("../vendor/scm/lib/report-sheet").ReportSheet; fileName: string };
+    const save = (): Saved => { fireEvent.click(screen.getByRole("button", { name: "Export" })); fireEvent.click(screen.getByRole("menuitem", { name: "Excel" })); return saved.sheets.at(-1) as Saved; };
+    const labels = ({ sheet }: Saved) => sheet.tables[0]!.rows.map((r) => r.label);
     fireEvent.click(screen.getByRole("button", { name: "Level 1" }));
-    fireEvent.click(screen.getByRole("button", { name: "Export" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Excel" }));
-    const { sheet, fileName } = saved.sheets[0] as { sheet: import("../vendor/scm/lib/report-sheet").ReportSheet; fileName: string };
-    expect(fileName).toBe("receipts-and-payments-overall-2026-11-to-2026-11.xlsx");
-    expect([sheet.title, sheet.subtitle]).toEqual(["Receipts and payments · Overall (whole company)", "Nov 2026 · level 1"]);
-    expect(sheet.tables.map((t) => t.title)).toEqual([undefined, "By department", "Bank and cash accounts"]);
-    const labels = (n: number) => (saved.sheets[n] as { sheet: import("../vendor/scm/lib/report-sheet").ReportSheet }).sheet.tables[0]!.rows.map((r) => r.label);
-    expect(labels(0)).not.toContain("550-0010 · AIRBNB");
-    expect(sheet.notes!.at(-1)).toContain("had not reached the bank");
-    // Every name at once, whatever the level was; and back to the accounts.
+    const first = save();
+    expect(first.fileName).toBe("receipts-and-payments-overall-2026-11-to-2026-11.xlsx");
+    expect([first.sheet.title, first.sheet.subtitle]).toEqual(["Receipts and payments · Overall (whole company)", "Nov 2026 · level 1"]);
+    expect(first.sheet.tables.map((t) => t.title)).toEqual([undefined, "By department", "Bank and cash accounts"]);
+    expect(first.sheet.tables[0]!.columns.map((c) => c.label)).toEqual(["Nov 2026", "Oct 2026", "+/-", "% of receipts"]);
+    expect(labels(first)).not.toContain("550-0010 · AIRBNB");
+    expect(first.sheet.notes!.at(-1)).toContain("had not reached the bank");
+    // Every name at once, whatever the level was, but no entries until a name is clicked.
     const detail = within(screen.getByRole("group", { name: "Detail" }));
-    const save = () => { fireEvent.click(screen.getByRole("button", { name: "Export" })); fireEvent.click(screen.getByRole("menuitem", { name: "Excel" })); };
     fireEvent.click(detail.getByRole("button", { name: "Every name" }));
-    save();
-    expect(labels(1).slice(3, 7)).toEqual(["MR ONE", "Trading income", "550-0010 · AIRBNB", "TOWER A-2"]);
+    expect(labels(save()).slice(3, 10)).toEqual(["MR ONE", "Trading income", "550-0010 · AIRBNB", "TOWER (2 units)", "A-2", "A-1", "GARDEN 1-2"]);
+    expect(entriesAsked()).toEqual([]);
+    const { click, isOpen } = lines(table);
+    expect([isOpen("TOWER 2 units"), isOpen("A-2")]).toEqual(["true", "false"]);
+    click("A-2");
+    await within(table).findByRole("table", { name: /TOWER A-2/ });
+    expect(labels(save()).slice(7, 11)).toEqual(["A-2", "02/11/2026 · STAY-1 · BANK ONE · PAYOUT-JE-6", "20/11/2026 · STAY-1 · BANK ONE · PAYOUT-JE-8", "A-1"]);
+    // Back to the accounts.
     fireEvent.click(detail.getByRole("button", { name: "Accounts" }));
-    save();
-    expect(labels(2)).toContain("550-0010 · AIRBNB");
-    expect(labels(2)).not.toContain("TOWER A-2");
+    const last = labels(save());
+    expect([last.includes("550-0010 · AIRBNB"), last.includes("TOWER (2 units)")]).toEqual([true, false]);
   });
 });

@@ -69,15 +69,17 @@ export const printedStyle = (kind: SheetRowKind): PrintedStyle => {
     A4 once a table prints more than four figure columns, landscape A3 past
     eight — the paper grows, the type stays readable. Conts: past seven where a
     % rides beside the amounts (a fiscal year to its seventh month prints
-    eight): the two do not fit an eighth of A4. */
+    eight): the two do not fit an eighth of A4; and long names turn even a
+    narrow statement sideways, for the room they get there. */
 export type PrintedPage = { format: 'a4' | 'a3'; orientation: 'portrait' | 'landscape'; fontSize: number; labelW: number };
 export const pageFor = (sheet: ReportSheet): PrintedPage => {
   const own = sheet.tables.filter((t) => !t.side);
   const widest = Math.max(0, ...own.map((t) => printedColumns(t).length));
   const most = own.some((t) => t.columns.some((c) => c.beside)) ? 7 : 8;
-  if (widest <= 4) return { format: 'a4', orientation: 'portrait', fontSize: 8.5, labelW: Math.max(55, Math.min(110, 182 - widest * 30)) };
-  if (widest <= most) return { format: 'a4', orientation: 'landscape', fontSize: 7, labelW: 80 };
-  return { format: 'a3', orientation: 'landscape', fontSize: 6.5, labelW: 70 };
+  const long = own.some((t) => t.longNames);
+  if (widest <= 4 && !long) return { format: 'a4', orientation: 'portrait', fontSize: 8.5, labelW: Math.max(55, Math.min(110, 182 - widest * 30)) };
+  if (widest <= most) return { format: 'a4', orientation: 'landscape', fontSize: 7, labelW: long ? Math.max(80, 269 - widest * 30) : 80 };
+  return { format: 'a3', orientation: 'landscape', fontSize: 6.5, labelW: long ? Math.max(70, 392 - widest * 20) : 70 };
 };
 export const isLandscape = (sheet: ReportSheet): boolean => pageFor(sheet).orientation === 'landscape';
 

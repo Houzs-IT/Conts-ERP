@@ -4,7 +4,7 @@ const figure = (part: MoneyPart, month: string, row: string, sen: number, ...nam
 
 /* October and November 2026 of a made-up company, as the backend answers them (conts/money-in-out.ts). */
 export const MONEY: MoneyInOut = {
-  from: "2026-10-01", to: "2026-11-30",
+  from: "2026-10-01", to: "2026-11-30", months: ["2026-10", "2026-11"],
   parts: ["rental", "cleaning", "renovation", "company"],
   receipts: [
     { id: "in:customers", parent: null, depth: 1, kind: "category", label: "Customers" },
@@ -26,9 +26,11 @@ export const MONEY: MoneyInOut = {
   ],
   figures: [
     figure("rental", "2026-10", "in:tradingIncome/550-0010", 50_000, "TOWER A-1"),
-    figure("rental", "2026-10", "in:tradingIncome/550-0010", 30_000, "TOWER A-2"),
+    figure("rental", "2026-10", "in:tradingIncome/550-0010", 25_000, "TOWER A-2"),
+    figure("rental", "2026-10", "in:tradingIncome/550-0010", 5_000, "GARDEN 1-2"),
     figure("rental", "2026-11", "in:tradingIncome/550-0010", 30_000, "TOWER A-1"),
-    figure("rental", "2026-11", "in:tradingIncome/550-0010", 70_000, "TOWER A-2"),
+    figure("rental", "2026-11", "in:tradingIncome/550-0010", 60_000, "TOWER A-2"),
+    figure("rental", "2026-11", "in:tradingIncome/550-0010", 10_000, "GARDEN 1-2"),
     figure("cleaning", "2026-11", "out:expenses/651-0001", 20_000, "MR THREE"),
     figure("renovation", "2026-10", "out:suppliers/400-0000", 10_000, "SUPPLIER TWO", "HOUSE SEVEN"),
     figure("renovation", "2026-10", "out:suppliers/400-0000", 20_000, "SUPPLIER ONE", "HOUSE EIGHT"),
@@ -39,22 +41,20 @@ export const MONEY: MoneyInOut = {
     figure("company", "2026-10", "in:loans/460-0001", 200_000, "BANK TWO"),
   ],
   loans: { in: "in:loans", out: "out:loans" },
-  balances: { "2026-10": { openingSen: 10_000, closingSen: 230_000 }, "2026-11": { openingSen: 230_000, closingSen: 325_000 } },
+  buildings: { "TOWER A-1": "TOWER", "TOWER A-2": "TOWER", "GARDEN 1-2": "GARDEN", "GARDEN 1-3": "GARDEN" },
   accounts: [
-    { code: "310-0010", name: "BANK ONE", openingSen: 10_000, inSen: 430_000, outSen: 95_000, betweenSen: -30_000, closingSen: 315_000 },
-    { code: "315-0000", name: "PETTY CASH", openingSen: 0, inSen: 0, outSen: 20_000, betweenSen: 30_000, closingSen: 10_000 },
+    { code: "310-0010", name: "BANK ONE", months: {
+      "2026-10": { openingSen: 9_500, inSen: 280_000, outSen: 60_000, betweenSen: -9_500, closingSen: 220_000 },
+      "2026-11": { openingSen: 220_000, inSen: 150_000, outSen: 35_000, betweenSen: -20_000, closingSen: 315_000 },
+    } },
+    { code: "315-0000", name: "PETTY CASH", months: {
+      "2026-10": { openingSen: 0, inSen: 0, outSen: 0, betweenSen: 10_000, closingSen: 10_000 },
+      "2026-11": { openingSen: 10_000, inSen: 0, outSen: 20_000, betweenSen: 20_000, closingSen: 10_000 },
+    } },
+    { code: "316-0000", name: "OLD CASH", months: {
+      "2026-10": { openingSen: 500, inSen: 0, outSen: 0, betweenSen: -500, closingSen: 0 },
+      "2026-11": { openingSen: 0, inSen: 0, outSen: 0, betweenSen: 0, closingSen: 0 },
+    } },
   ],
   cardSen: 12_345,
 };
-
-/** One month of it, as the page asks for a month alone. */
-export function monthOf(d: MoneyInOut, month: string): MoneyInOut {
-  const { openingSen, closingSen } = d.balances[month]!;
-  const figures = d.figures.filter((f) => f.month === month);
-  const booked = new Set(figures.map((f) => f.row));
-  const holds = (id: string): boolean => booked.has(id) || [...d.receipts, ...d.payments].some((r) => r.parent === id && holds(r.id));
-  return {
-    ...d, from: `${month}-01`, to: `${month}-30`, figures, balances: { [month]: { openingSen, closingSen } },
-    receipts: d.receipts.filter((r) => holds(r.id)), payments: d.payments.filter((r) => holds(r.id)),
-  };
-}

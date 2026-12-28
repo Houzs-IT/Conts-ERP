@@ -30,7 +30,8 @@
 // A row opens to the names its money goes by (owner, 28 Dec 2026: more detail, and rows that open): on a customers' or a
 // suppliers' account whose it is, and under each the units or projects it was for (AutoCount pays every owner's share under
 // one creditor, so only the unit tells them apart); on any other account the unit or project, and where the line has
-// neither, whom it came from or went to. Money with none of these goes by the words on it, or by its document's number.
+// neither, whom it came from or went to. Money with none of these goes by the words on it, or by its document's number. A
+// name opens to its entries, each with the bank or cash account it moved.
 // ----------------------------------------------------------------------------
 import { periodProblem } from '../acc/cleaning-charge';
 import { addMonths, monthsBetween } from '../acc/dashboard';
@@ -197,15 +198,18 @@ async function billsPaidBy(sb: Db, companyId: number, vouchers: readonly string[
 /* ── What an entry did ─────────────────────────────────────────────────── */
 
 /** One amount of a receipt or a payment: how much, on which row, whose. `sen` is positive on its own side; `who` is whom it
-    came from or went to, `place` the unit or project it was for, `names` what it goes by under its row, one under the other. */
+    came from or went to, `place` the unit or project it was for, `bank` the bank or cash account it moved, `names` what it
+    goes by under its row, one under the other. */
 type Amount = {
   side: Side; group: string; key: string; code: string | null; account: string; sen: number; part: Part;
-  line: GlLine; who: string | null; place: string | null; note: string | null; names: string[];
+  line: GlLine; who: string | null; place: string | null; note: string | null; bank: string; names: string[];
 };
 type Moved = { outsideSen: number; betweenSen: number };
 type Books = {
   accounts: Map<string, Account>; layout: Layout; parts: Part[];
   amounts: Amount[];
+  /** The building each unit and project is in, by its name. */
+  buildings: Record<string, string>;
   /** Each money account's balance the day before the period, and what each entry in it did to the account. */
   opening: Map<string, number>; moves: Array<{ code: string; month: string } & Moved>;
   cardSen: number;
@@ -312,9 +316,11 @@ async function readBooks(sb: Db, companyId: number, layoutIds: number[], from: s
     for (const l of lines.filter(isMoney)) nets.set(l.account_code, (nets.get(l.account_code) ?? 0) + netSen(l));
     if (nets.size === 0) continue;
     const month = lines[0]!.entry_date.slice(0, 7);
-    for (const [code, moved] of movesOf(nets)) moves.push({ code, month, ...moved });
+    const moved = movesOf(nets);
+    for (const [code, m] of moved) moves.push({ code, month, ...m });
     const net = [...nets.values()].reduce((s, n) => s + n, 0);
     if (net === 0) continue;
+    const bank = accounts.get([...moved].find(([, m]) => m.outsideSen !== 0)![0])!.name;
     const side: Side = net > 0 ? 'in' : 'out';
     const way = side === 'in' ? -1 : 1;
     const payee = payeeOf(lines, isMoney);
@@ -329,7 +335,7 @@ async function readBooks(sb: Db, companyId: number, layoutIds: number[], from: s
       const names = who && (is === 'customers' || is === 'suppliers') ? [oneName(who), place ?? NO_PLACE] : [place ?? (who ? oneName(who) : note || line.source_doc_no || line.je_no)];
       amounts.push({
         side, group: groupOf(side, is, sen), key: code ?? AHEAD.key, code, account: code === null ? AHEAD.name : accounts.get(code)?.name ?? code, sen, part: partOf(tags),
-        line, who, place, note, names,
+        line, who, place, note, bank, names,
       });
     };
     const bySupplier = settles(lines);
@@ -343,7 +349,7 @@ async function readBooks(sb: Db, companyId: number, layoutIds: number[], from: s
     add(plain, null, creditors.reduce((s, l) => s + netSen(l), 0) - sumOf(read), plain);
   }
   const parts = PARTS.filter((p) => (p !== 'cleaning' || cleaning) && (p !== 'maintenance' || maintenance));
-  return { accounts, layout: layout.layout, parts, amounts, opening, moves, cardSen };
+  return { accounts, layout: layout.layout, parts, amounts, buildings: Object.fromEntries(labels.value.building), opening, moves, cardSen };
 }
 
 /* ── The report ────────────────────────────────────────────────────────── */
@@ -353,16 +359,20 @@ export type MoneyRow = { id: string; parent: string | null; depth: number; kind:
 /** What came to a row in a month (YYYY-MM) under one name, or under one name and what is under that; in sen, positive on the
     row's own side. */
 export type MoneyFigure = { part: Part; month: string; row: string; names: string[]; sen: number };
-export type MoneyAccount = { code: string; name: string; openingSen: number; inSen: number; outSen: number; betweenSen: number; closingSen: number };
+/** What a bank or cash account held, and what came in, went out and moved between the company's own, in each month. */
+export type MoneyAccount = { code: string; name: string; months: Record<string, { openingSen: number; inSen: number; outSen: number; betweenSen: number; closingSen: number }> };
 export type MoneyInOut = {
   from: string; to: string;
+  /** Every month of the period (YYYY-MM), oldest first. */
+  months: string[];
   /** The departments there are: a team only when the ledger has it. */
   parts: Part[];
   receipts: MoneyRow[]; payments: MoneyRow[];
   figures: MoneyFigure[];
+  /** The building each unit and project there may be among the names is in, by its name. */
+  buildings: Record<string, string>;
   loans: Record<Side, string>;
-  /** Every bank and cash account together, month by month. */
-  balances: Record<string, { openingSen: number; closingSen: number }>;
+  /** Every bank and cash account that held or moved anything in the period. */
   accounts: MoneyAccount[];
   /** Card and online payments customers made that the bank had not received at the end of the period. */
   cardSen: number;
@@ -409,50 +419,46 @@ export async function moneyInOut(sb: Db, companyId: number, layoutIds: number[],
     const id = JSON.stringify(at);
     figures.set(id, { ...at, sen: (figures.get(id)?.sen ?? 0) + a.sen });
   }
-  const balances: MoneyInOut['balances'] = {};
-  let balance = [...books.opening.values()].reduce((s, n) => s + n, 0);
-  for (let i = 0; i < monthsBetween(from.slice(0, 7), to.slice(0, 7)); i += 1) {
-    const month = addMonths(from.slice(0, 7), i);
-    const openingSen = balance;
-    balance += books.moves.reduce((s, m) => (m.month === month ? s + m.outsideSen : s), 0);
-    balances[month] = { openingSen, closingSen: balance };
-  }
+  const months = Array.from({ length: monthsBetween(from.slice(0, 7), to.slice(0, 7)) }, (_, i) => addMonths(from.slice(0, 7), i));
   const accounts = [...books.accounts].filter(([, a]) => a.money).map(([code, { name }]): MoneyAccount => {
-    const openingSen = books.opening.get(code) ?? 0;
-    const own = books.moves.filter((m) => m.code === code);
-    const inSen = own.reduce((s, m) => s + Math.max(m.outsideSen, 0), 0);
-    const outSen = own.reduce((s, m) => s + Math.max(-m.outsideSen, 0), 0);
-    const betweenSen = own.reduce((s, m) => s + m.betweenSen, 0);
-    return { code, name, openingSen, inSen, outSen, betweenSen, closingSen: openingSen + inSen - outSen + betweenSen };
-  }).filter((a) => a.openingSen !== 0 || a.closingSen !== 0 || a.inSen !== 0 || a.outSen !== 0 || a.betweenSen !== 0);
+    let held = books.opening.get(code) ?? 0;
+    return { code, name, months: Object.fromEntries(months.map((month) => {
+      const own = books.moves.filter((m) => m.code === code && m.month === month);
+      const openingSen = held;
+      const inSen = own.reduce((s, m) => s + Math.max(m.outsideSen, 0), 0);
+      const outSen = own.reduce((s, m) => s + Math.max(-m.outsideSen, 0), 0);
+      const betweenSen = own.reduce((s, m) => s + m.betweenSen, 0);
+      held += inSen - outSen + betweenSen;
+      return [month, { openingSen, inSen, outSen, betweenSen, closingSen: held }];
+    })) };
+  }).filter((a) => Object.values(a.months).some((m) => Object.values(m).some((sen) => sen !== 0)));
   return {
-    from, to, parts: books.parts, receipts: rowsOf(books, companyId, 'in'), payments: rowsOf(books, companyId, 'out'),
-    figures: [...figures.values()], loans: LOAN_GROUPS, balances, accounts, cardSen: books.cardSen,
+    from, to, months, parts: books.parts, receipts: rowsOf(books, companyId, 'in'), payments: rowsOf(books, companyId, 'out'),
+    figures: [...figures.values()], buildings: books.buildings, loans: LOAN_GROUPS, accounts, cardSen: books.cardSen,
   };
 }
 
-/** One line behind a figure. `reference`: its document as people know it (acc/journal-refs.ts), as the bank page has it;
-    `place`: the unit or project it was for; `names`: what it goes by under its row. */
+/** One line of an account's figure. `reference`: its document as people know it (acc/journal-refs.ts), as the bank page has
+    it; `names`: what it goes by under its row; `who`: whom it came from or went to, unless its names say so; `place`: the unit
+    or project it was for; `bank`: the bank or cash account it moved. */
 export type MoneyEntry = {
   jeNo: string; entryDate: string; sourceType: string | null; sourceDocNo: string | null; reference: string | null;
-  who: string | null; place: string | null; note: string | null; account: string; names: string[]; amountSen: number;
+  names: string[]; who: string | null; place: string | null; note: string | null; bank: string; amountSen: number;
 };
 
-/** What a row's figure is made of, oldest first: an account's own lines, a heading's or a group's rows' together. */
+/** What an account's figure is made of, oldest first. */
 export async function moneyEntries(sb: Db, companyId: number, layoutIds: number[], from: string, to: string, part: Part | null, row: string): Promise<MoneyEntry[]> {
   const books = await readBooks(sb, companyId, layoutIds, from, to);
-  const under = new Set([row]);
-  /* A row prints after its heading, so one pass takes everything under it. */
-  for (const r of [...rowsOf(books, companyId, 'in'), ...rowsOf(books, companyId, 'out')]) if (r.parent !== null && under.has(r.parent)) under.add(r.id);
-  const own = books.amounts.filter((a) => under.has(rowId(a.group, a.key)) && (part === null || a.part === part));
+  const own = books.amounts.filter((a) => rowId(a.group, a.key) === row && (part === null || a.part === part));
   const named = await resolveJournalRefs(sb, companyId, own.map(({ line }) => ({ jeNo: line.je_no, sourceType: line.source_type, sourceDocNo: line.source_doc_no })));
   if (!named.ok) throw new Error(named.reason);
   return own
-    .map(({ line, who, place, note, code, account, names, sen }): MoneyEntry => {
+    .map(({ line, names, who, place, note, bank, sen }): MoneyEntry => {
       const ref = named.refs.get(line.je_no);
+      const whom = who ?? ref?.who ?? null;
       return {
         jeNo: line.je_no, entryDate: line.entry_date.slice(0, 10), sourceType: line.source_type, sourceDocNo: line.source_doc_no,
-        reference: ref?.reference ?? null, who: who ?? ref?.who ?? null, place, note, account: code ? `${code} · ${account}` : account, names, amountSen: sen,
+        reference: ref?.reference ?? null, names, who: whom && names.includes(oneName(whom)) ? null : whom, place, note, bank, amountSen: sen,
       };
     })
     .sort((a, b) => a.entryDate.localeCompare(b.entryDate) || a.jeNo.localeCompare(b.jeNo));
