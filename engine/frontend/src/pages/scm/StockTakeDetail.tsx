@@ -1201,9 +1201,9 @@ function AddFoundLine({ takeId, dirty, onAdded }: { takeId: string; dirty: boole
     <div style={{
       marginTop: 'var(--space-3)', padding: 'var(--space-3)',
       border: '1px dashed var(--line)', borderRadius: 'var(--radius-md)',
-      display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)', alignItems: 'flex-end',
+      display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)', alignItems: 'flex-start',
     }}>
-      <label className={styles.field} style={{ flex: '1 1 220px' }}>
+      <label className={styles.field} style={{ flex: '1 1 250px' }}>
         <span className={styles.fieldLabel}>Add line — SKU found, not on the sheet</span>
         <input className={styles.fieldInput} list="stk-add-skus" value={code} placeholder="Type or pick a SKU code…"
           onChange={(e) => { setCode(e.target.value); setVariantKey(''); }} style={{ fontFamily: 'var(--font-mono)' }} />
@@ -1211,7 +1211,7 @@ function AddFoundLine({ takeId, dirty, onAdded }: { takeId: string; dirty: boole
           {(products.data ?? []).map((p) => <option key={p.id} value={p.code}>{p.name}</option>)}
         </datalist>
       </label>
-      <label className={styles.field} style={{ flex: '2 1 280px' }}>
+      <label className={styles.field} style={{ flex: '2 1 250px' }}>
         <span className={styles.fieldLabel}>Variant</span>
         <select className={styles.fieldSelect} value={variantKey} onChange={(e) => setVariantKey(e.target.value)}
           disabled={!known || options.isLoading}>
