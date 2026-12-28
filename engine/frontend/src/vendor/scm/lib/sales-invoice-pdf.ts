@@ -28,10 +28,6 @@ import { stampWatermark } from '../../../lib/renovation/doc-watermark';
 import { billToBlock } from './pdf-party-blocks';
 import { stripBookText } from './book-text';
 import { docVariantLine, loadCustomerFabricMaps } from './supplier-doc-data';
-/* The status WORD comes from the one home for it, never from a caser here:
-   what this document prints and what the screen shows must be the same word.
-   docs/modules/document-status-vocabulary.md §1. */
-import { statusLabel } from './status-pill';
 import { renoDetailRows, renoLineNote, type RenoDocInfo } from './renovation-doc-print';
 import { brandPrintFor, customerPaymentText } from '../../../lib/renovation/brand-print';
 import { PDF_COMPRESS } from './pdf-options';
@@ -181,7 +177,6 @@ export async function renderSalesInvoiceInto(
     .map((s) => (typeof s === 'string' ? s.trim() : ''))
     .filter(Boolean)
     .join(', ');
-  const statusText = statusLabel('si', header.status);
   /* An invoice with no address is not a document that stands alone — it cannot
      be posted, filed or matched to a customer record on its own. Row order +
      labels mirror the SO/DO BILL TO block via the shared billToBlock. */
@@ -207,7 +202,6 @@ export async function renderSalesInvoiceInto(
         ['Date', fmtDocDate(header.invoice_date)],
         ['Delivery Date', header.customer_delivery_date ? fmtDocDate(header.customer_delivery_date) : null],
         ['Due', header.due_date ? fmtDocDate(header.due_date) : null],
-        ['Status', statusText],
       ],
     },
   );
@@ -293,16 +287,12 @@ export async function renderSalesInvoiceInto(
   if (credited > 0) { drawRow('Credit notes', `-${fmtRm(credited, header.currency)}`, ty + 4); ty += 5.5; }
   drawRow('Outstanding',
           fmtRm(header.total_sen - header.paid_sen - siDeposit - credited, header.currency), ty + 4, true);
-  /* Signature boxes removed (owner 2026-09-20): the invoice ends on the Terms
-     line right under the totals — no dangling gap where the two boxes were. */
+  /* Signature boxes removed (owner 2026-09-20): the invoice ends on where to
+     pay, right under the totals. No Terms line and no status: finance, 28 Dec 2026. */
   ty += 10;
 
   /* Where the customer pays: the brand's bank line, else the CUSTOMER set from Settings › Branding; blank prints nothing. */
-  ty = drawPaymentDetails(doc, ty, customerPaymentText(brand), margin);
-
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(110);
-  doc.text('Terms: Payment due as per invoice. Late payments may incur a service charge.', margin, ty);
-  doc.setTextColor(0);
+  drawPaymentDetails(doc, ty, customerPaymentText(brand), margin);
 
   /* Footer: doc no · page n of m on every page of THIS invoice. The centred
      "<portal> · <date>" line was removed (owner 2026-09-20). */

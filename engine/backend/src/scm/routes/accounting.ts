@@ -104,6 +104,7 @@ import { projectsOfPurchaseInvoice } from '../../conts/project-limit';
 import { spreadOverProjects } from '../lib/po-project';
 import * as pettyCash from '../../conts/petty-cash-routes';
 import * as formalInvoice from '../../conts/formal-invoice-routes';
+import { readFormalInvoiceHandler, replaceQuotationHandler } from '../../conts/formal-invoice-check';
 import { listStaffEmailsHandler, putStaffEmailHandler } from '../../conts/staff-emails';
 import { financeTodoCountHandler, financeTodoHandler, todoSettingsGetHandler, todoSettingsPutHandler } from '../../conts/finance-todo-routes';
 import * as paymentRequests from '../../conts/payment-request-routes';
@@ -342,6 +343,9 @@ accounting.put('/petty-cash/receipts/:id/recoveries', pettyCash.setReceiptRecove
 accounting.get('/formal-invoices', formalInvoice.financeFormalInvoicesHandler);
 accounting.post('/petty-cash/receipts/:id/formal-invoice', formalInvoice.receiptFormalInvoiceHandler);
 accounting.post('/payment-requests/:id/formal-invoice', formalInvoice.requestFormalInvoiceHandler);
+/* The Check button: what the invoice sent says, and the quotation replaced with it (conts/formal-invoice-check.ts). */
+accounting.post('/payment-requests/:id/formal-invoice/read', readFormalInvoiceHandler);
+accounting.post('/payment-requests/:id/formal-invoice/replace', replaceQuotationHandler);
 accounting.get('/petty-cash/overrides', pettyCash.listOverridesHandler);
 accounting.put('/petty-cash/overrides', pettyCash.putOverridesHandler);
 accounting.get('/staff-banks', pettyCash.listStaffBanksHandler);

@@ -9,12 +9,14 @@ import { Timer } from "lucide-react";
 import { Button } from "../../../components/Button";
 import { useQuery } from "../../../hooks/useQuery";
 import { cn } from "../../../lib/utils";
+import { NumberInput } from "../../../vendor/scm/components/NumberInput";
 import { simpleApi, type FlowStepKey, type FlowStepRow, type StepSlaView } from "./simpleApi";
 import { errorText, shortDate } from "./renovationModel";
 import { Dialog } from "./renovationUi";
 
 /* inputClass is full width (and cn does not merge classes), so the days box has its own. */
 const dayInput = "w-24 shrink-0 rounded-md border border-border bg-surface px-3 py-2 text-sm";
+const toDays = (typedDays: string): number | null => (typedDays.trim() === "" ? null : Number(typedDays));
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 /** "12 days in Design · 14 days allowed", "Overdue by 5 days", or nothing to say. Pure, for the line and its test. */
@@ -51,8 +53,7 @@ function StepSlaDialog({ projectId, sla, onClose, onSaved }: { projectId: number
     try {
       const changed = sla.steps.filter((s) => (vals[s.key] ?? "") !== (s.days == null ? "" : String(s.days)));
       for (const s of changed) {
-        const raw = (vals[s.key] ?? "").trim();
-        await simpleApi.setStepSla(projectId, s.key, { days: raw === "" ? null : Number(raw) });
+        await simpleApi.setStepSla(projectId, s.key, { days: toDays(vals[s.key] ?? "") });
       }
       onSaved(changed.length ? "Time allowed saved." : "Nothing changed.");
     } catch (e) {
@@ -80,8 +81,8 @@ function StepSlaDialog({ projectId, sla, onClose, onSaved }: { projectId: number
         {sla.steps.map((s) => (
           <li key={s.key} className="flex flex-wrap items-center gap-2">
             <span className={cn("w-28 shrink-0 text-sm", s.key === sla.stepKey ? "font-semibold text-ink" : "text-ink")}>{s.label}{s.key === sla.stepKey ? " (now)" : ""}</span>
-            <input className={dayInput} inputMode="numeric" aria-label={`Days allowed in ${s.label}`} placeholder="No limit"
-              value={vals[s.key] ?? ""} disabled={busy} onChange={(e) => setVals((v) => ({ ...v, [s.key]: e.target.value.replace(/[^\d]/g, "") }))} />
+            <NumberInput className={dayInput} sign="unsigned" decimal={false} aria-label={`Days allowed in ${s.label}`} placeholder="No limit"
+              value={toDays(vals[s.key] ?? "")} disabled={busy} onValueChange={(days) => setVals((daysByStep) => ({ ...daysByStep, [s.key]: String(days ?? "") }))} />
             <span className="text-xs text-ink-secondary">days</span>
             <span className="text-[11px] text-ink-secondary">
               {s.source === "project" ? "this project's own" : "default"}
@@ -135,13 +136,13 @@ function SlaRow({ s, disabled, onSave }: { s: FlowStepRow; disabled: boolean; on
   return (
     <li className={cn("flex min-w-0 flex-col gap-2 rounded-md border border-border-subtle bg-surface-2 p-3", !s.active && "opacity-60")}>
       <span className="text-sm font-semibold text-ink">{s.label}{!s.active && <span className="ml-1 text-[11px] font-normal text-ink-secondary">off</span>}</span>
-      <span className="flex items-center gap-1.5">
-        <input className={cn(dayInput, "!w-full min-w-0 flex-1 text-right")} inputMode="numeric" aria-label={`Days allowed in ${s.label}`} placeholder="No limit" value={v}
-          disabled={disabled || busy} onChange={(e) => setV(e.target.value.replace(/[^\d]/g, ""))} />
+      <span className="flex flex-wrap items-center gap-1.5">
+        <NumberInput className={cn(dayInput, "!w-full min-w-0 flex-1 text-right")} sign="unsigned" decimal={false} aria-label={`Days allowed in ${s.label}`} placeholder="No limit" value={toDays(v)}
+          disabled={disabled || busy} onValueChange={(days) => setV(String(days ?? ""))} />
         <span className="text-xs text-ink-secondary">days</span>
       </span>
       {dirty && (
-        <Button variant="secondary" disabled={busy || disabled} onClick={async () => { setBusy(true); await onSave(v === "" ? null : Number(v)); setBusy(false); }}>
+        <Button variant="secondary" disabled={busy || disabled} onClick={async () => { setBusy(true); await onSave(toDays(v)); setBusy(false); }}>
           {busy ? "Saving..." : "Save"}
         </Button>
       )}

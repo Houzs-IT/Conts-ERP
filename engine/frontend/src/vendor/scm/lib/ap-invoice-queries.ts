@@ -187,9 +187,15 @@ export const useCreateApInvoice = () => {
 export const useUpdateApInvoice = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, body }: { id: string; body: Partial<{ supplierId: string; supplierInvoiceRef: string | null; invoiceDate: string; dueDate: string | null; notes: string | null; provisional: boolean; lines: ApInvoiceLineInput[] }> }) =>
-      authedFetch<{ ok: boolean; invoice: ApInvoiceHeader; reposted?: boolean; jeNo?: string }>(`/ap-invoices/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-    onSuccess: () => invalidate(qc),
+    /* `replaced` (Conts): its quotation was replaced by the formal invoice, whose papers then take the quotation's place;
+       the bill is saved by then, so trouble there only leaves its papers as they were. */
+    mutationFn: async ({ id, body, replaced }: { id: string; replaced?: boolean; body: Partial<{ supplierId: string; supplierInvoiceRef: string | null; invoiceDate: string; dueDate: string | null; notes: string | null; provisional: boolean; lines: ApInvoiceLineInput[] }> }) => {
+      const saved = await authedFetch<{ ok: boolean; invoice: ApInvoiceHeader; reposted?: boolean; jeNo?: string }>(`/ap-invoices/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+      if (replaced) await authedFetch(`/ap-invoices/${id}/formal-invoice-papers`, { method: 'POST', body: '{}' }).catch(() => undefined);
+      return saved;
+    },
+    /* Conts: a quotation replaced here takes its request off the Formal invoices tab, and its papers change. */
+    onSuccess: () => { invalidate(qc); for (const k of ['ap-invoice-files', 'formal-invoices', 'payment-requests']) void qc.invalidateQueries({ queryKey: [k] }); },
   });
 };
 

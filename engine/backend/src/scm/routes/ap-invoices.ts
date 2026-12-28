@@ -59,6 +59,7 @@ import { addableRequest, afterBillSavedBestEffort, billableRequest, linkBillToRe
 import { copyPapers, toBill } from '../../conts/copy-papers';
 import { requestOfParts } from '../../conts/request-bills';
 import { formalInvoiceBookedBestEffort } from '../../conts/formal-invoice';
+import { formalInvoicePapersHandler } from '../../conts/formal-invoice-files';
 import { flagBillsNotInLedger } from '../../conts/bills-not-in-ledger';
 import { paidFrom } from '../../conts/unit-money';
 
@@ -704,14 +705,19 @@ export async function createApInvoiceCore(c: any, body: any, from: { paymentRequ
    history left in. Three guards: money already paid caps the new total, a
    bill with money on it keeps its supplier, a cancelled bill is left alone. */
 export const updateApInvoiceHandler = async (c: any): Promise<Response> => {
+  let body: unknown;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
+  return updateApInvoice(c, c.req.param('id'), body);
+};
+
+/** The edit itself; also the Check button of the Formal invoices tab (conts/formal-invoice-check.ts). */
+export const updateApInvoice = async (c: Parameters<typeof updateApInvoiceHandler>[0], id: string, body: any): Promise<Response> => {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.create') && !hasHouzsPerm(c, 'scm.payment_voucher.write')) {
     return c.json(NO_PERM('edit an AP invoice'), 403);
   }
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
-  let body: any;
-  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
-  const found = await loadInvoice(c, c.req.param('id'));
+  const found = await loadInvoice(c, id);
   if ('resp' in found) return found.resp;
   const inv = found.inv;
   if (inv.status === 'CANCELLED') {
@@ -942,6 +948,8 @@ apInvoices.delete('/:id/files/:fileId', deleteApInvoiceFileHandler);
 apInvoices.put('/:id/files/order', reorderApInvoiceFilesHandler);
 apInvoices.get('/:id', apInvoiceDetailHandler);
 apInvoices.patch('/:id', updateApInvoiceHandler);
+/* Conts: the formal invoice's papers in place of the quotation's, once it was replaced (conts/formal-invoice-files.ts). */
+apInvoices.post('/:id/formal-invoice-papers', formalInvoicePapersHandler);
 apInvoices.post('/:id/post', postApInvoiceHandler);
 apInvoices.post('/:id/cancel', cancelApInvoiceHandler);
 

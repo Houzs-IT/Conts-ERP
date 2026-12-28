@@ -10,6 +10,9 @@ export type LineDepartment = "rental" | "supply" | "shared";
  *  OWED finance marked it, with what is wanted (`note`), or `auto` on a quotation paid in full; RECEIVED the person sent
  *  it from My claims; CHECKED finance accepted it. `at` and `by` are the last change. */
 export type FormalInvoice = { state: "OWED" | "RECEIVED" | "CHECKED"; note: string | null; at: string | null; by: string | null; auto: boolean };
+/** The Formal invoices list only: what the invoice sent for a quotation says; `problem` when a person has to look (engine
+ *  conts/formal-invoice-check.ts). */
+export type FormalRead = { number: string | null; date: string | null; totalSen: number | null; problem: string | null };
 /** A file handed in, or sent later as the formal invoice (`officialDoc`). */
 export type ClaimFile = { id: string; fileName: string; mime: string; officialDoc?: boolean };
 export type ReceiptStatus = "RENO_REVIEW" | "HANDED_IN" | "CHECKED" | "TOPPED_UP" | "PAID_BACK" | "REJECTED" | "REPAID" | "WRITTEN_OFF" | "REPLACED";
@@ -61,6 +64,7 @@ export type PaymentRequest = {
   renoReviewedBy?: string | null; renoReviewedAt?: string | null;
   lines: ClaimLine[]; files: ClaimFile[]; vouchers: { id: string; pvNumber: string; status: string }[];
   formalInvoice?: FormalInvoice | null;
+  formalRead?: FormalRead | null;
   /** What each unit's owner pays back (0352): charged to the owner as O2 once the request is paid (`charged`). */
   recoveries?: { unitId: string; amountSen: number; charged: boolean }[];
   /** Conts (chew, 15 Nov 2026): the AP invoice it is paid through (then paid on the Payment voucher page, against the
@@ -143,7 +147,7 @@ export const useFinanceAction = () => {
     mutationFn: ({ path, method = "POST", body = {} }: { path: string; method?: "POST" | "PATCH" | "PUT"; body?: unknown }) =>
       authedFetch<Record<string, unknown>>(path, { method, body: JSON.stringify(body) }),
     onSuccess: () => {
-      for (const key of ["petty-floats", "petty-float", "petty-finance", "petty-overrides", "payment-requests", "formal-invoices"]) void qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["petty-floats", "petty-float", "petty-finance", "petty-overrides", "payment-requests", "formal-invoices", "ap-invoices", "ap-invoice", "ap-invoice-files"]) void qc.invalidateQueries({ queryKey: [key] });
     },
   });
 };

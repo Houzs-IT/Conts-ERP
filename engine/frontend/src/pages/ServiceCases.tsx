@@ -3021,7 +3021,7 @@ function CreatePanel({
                     // line qty). Click/keys stay in the input — never toggle
                     // the row's checkbox.
                     <span
-                      className="ml-auto flex flex-none items-center gap-1"
+                      className="ml-auto flex flex-none flex-wrap items-center gap-1"
                       onClick={(e) => e.preventDefault()}
                     >
                       <span className="text-[10px] uppercase tracking-brand text-ink-muted">Qty</span>
@@ -8516,7 +8516,7 @@ function ItemQtyStepper({ caseId, item, disabled, onSaved, toast }: {
     return <span className="text-[11px] text-ink-muted">&times;{qty}</span>;
   }
   return (
-    <div className="flex items-center gap-0.5 rounded border border-border bg-bg/50">
+    <div className="flex flex-wrap items-center gap-0.5 rounded border border-border bg-bg/50">
       <button
         type="button"
         onClick={() => set(qty - 1)}
@@ -8576,7 +8576,7 @@ function ItemCartonStepper({ caseId, item, disabled, onSaved, toast }: {
     return <span className="text-[11px] text-ink-muted">&times;{qtyCarton}</span>;
   }
   return (
-    <div className="flex items-center gap-0.5 rounded border border-border bg-bg/50">
+    <div className="flex flex-wrap items-center gap-0.5 rounded border border-border bg-bg/50">
       <button
         type="button"
         onClick={() => set(qtyCarton - 1)}
