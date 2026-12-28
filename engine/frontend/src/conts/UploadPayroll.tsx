@@ -51,7 +51,7 @@ const useNetPayRecorded = (month: string) => useQuery({
   },
 });
 
-export function PayrollJournal({ read, onClose }: { read: PayrollRead; onClose: () => void }) {
+export function PayrollJournal({ read, onClose, onSaved }: { read: PayrollRead; onClose: () => void; onSaved: (entryId: string) => void }) {
   const months = useMemo(() => payrollMonths(read.payrolls), [read]);
   const [month, setMonth] = useState(months[0] ?? "");
   const teams = useSubDepartments();
@@ -84,7 +84,7 @@ export function PayrollJournal({ read, onClose }: { read: PayrollRead; onClose: 
           </ul>
         )}
       </div>
-      {draft && <NewJournalForm key={month} initial={draft.seed} onDone={onClose} />}
+      {draft && <NewJournalForm key={month} initial={draft.seed} onDone={onSaved} />}
     </div>
   );
 }
