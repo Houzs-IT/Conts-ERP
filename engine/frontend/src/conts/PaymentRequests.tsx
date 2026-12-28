@@ -29,6 +29,7 @@ import {
   useFormalInvoices, usePaymentRequests, type PaymentRequest, type Receipt,
 } from "./claimsQueries";
 import { FormalInvoiceControl, fiDay, formalInvoiceLine } from "./FormalInvoiceControl";
+import { FormalCheckButtons, FormalReadCell, quotationOf, useFormalReads } from "./FormalInvoiceCheck";
 import { FileButtons, Money, useChooseBank, usePettyOptions } from "./ClaimsParts";
 import { recoveryOpen, recoveryUnits } from "./ownerRecovery";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
@@ -456,6 +457,7 @@ export function PaymentRequests() {
   ], [full, edit, act.isPending, opening, deptLabel, tab, banks.data]);
   /* The Formal invoices tab: what it is, who sent it, the supplier or shop the invoice comes from, and where it stands;
      double-click to accept it or ask again (FormalInvoiceControl, in the detail). */
+  const reads = useFormalReads(tab === "formal" ? fiQ.data?.requests : undefined, edit);
   const formalColumns = useMemo<Column<Row>[]>(() => [
     {
       key: "no", label: "Request / claim", getValue: no,
@@ -496,7 +498,18 @@ export function PaymentRequests() {
         );
       },
     },
-  ], []);
+    {
+      key: "read", label: "Read from the invoice",
+      getValue: (r) => { const x = reads[r.id]; return x && typeof x === "object" ? x.number ?? "" : ""; },
+      render: (r) => <FormalReadCell read={reads[r.id]} />,
+    },
+    ...(edit ? [{
+      key: "check", label: "Check", getValue: () => "",
+      render: (r: Row) => (fiClosed(r) ? null
+        : <FormalCheckButtons kind={r.kind === "request" ? "request" : "receipt"} id={r.kind === "request" ? r.q.id : r.c.id} no={no(r)} formalInvoice={fiOf(r)}
+            quotation={r.kind === "request" ? quotationOf(r.q) : null} read={reads[r.id]} />),
+    }] : []),
+  ], [reads, edit]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
