@@ -145,6 +145,22 @@ describe('批量 tick yes', () => {
     const said = JSON.stringify(notifyFn.mock.calls[0]![0]);
     expect(said).toMatch(/0 of 1 checked/);
     expect(said).toMatch(/PV-2609-002: This voucher is already checked/);
+    expect(said).not.toMatch(/Set it now/);
+  });
+
+  /* Walk W5-17 (owner, 26 Dec 2026): the refusal named a page no menu had, with no way there. */
+  test('a refusal for a bank with no voucher letter offers Set it now, opening Bank and voucher numbering', async () => {
+    checkAsync.mockClear(); notifyFn.mockClear(); confirmFn.mockClear();
+    const sentence = '310-0020 has no voucher letter yet, so the voucher was not checked. Set its letter on Bank and voucher numbering, then check again.';
+    checkAsync.mockRejectedValueOnce(Object.assign(new Error(sentence), { status: 409, body: JSON.stringify({ error: 'bank_letter_missing', message: sentence }) }));
+    draw();
+    const boxes = screen.getAllByLabelText('Select row') as HTMLInputElement[];
+    fireEvent.click(boxes[1]!); // prepared — the one Check target
+    fireEvent.click(screen.getByText('Check 1'));
+    await waitFor(() => expect(notifyFn).toHaveBeenCalled());
+    expect(notifyFn.mock.calls[0]![0]).toMatchObject({
+      title: '0 of 1 checked', body: `PV-2609-002: ${sentence}`, tone: 'error', link: { label: 'Set it now', to: '/scm/settlement-setup' },
+    });
   });
 });
 

@@ -158,10 +158,20 @@ async function unitLabels(sb: Db, ids: Array<string | null | undefined>): Promis
 /** The charges on some lines; `ready` false before 0440. */
 async function chargesOf(sb: Db, lineIds: string[]): Promise<{ ready: boolean; byLine: Map<string, ChargeRow[]> }> {
   const byLine = new Map<string, ChargeRow[]>();
-  for (let i = 0; i < Math.max(lineIds.length, 1); i += 150) {
+  /* With no line, one read still says whether 0440 is in, and it names no line id at all: line_id is a uuid, and '-'
+     standing for "none" made Postgres refuse the read, so Maintenance spend failed to open for any month in which
+     finance paid nothing itself (experience walk, 26 Dec 2026). */
+  if (!lineIds.length) {
+    const probe = await sb.from('ledger_owner_charges').select('line_id').limit(1);
+    if (probe.error) {
+      if (notThere(probe.error)) return { ready: false, byLine };
+      throw new Error(`finance payments: charges: ${(probe.error as { message?: string }).message ?? 'failed'}`);
+    }
+    return { ready: true, byLine };
+  }
+  for (let i = 0; i < lineIds.length; i += 150) {
     const part = lineIds.slice(i, i + 150);
-    /* One read even with no line: it says whether 0440 is in. */
-    const r = await paginateAll<ChargeRow>((f, t) => sb.from('ledger_owner_charges').select(CHARGE_COLS).in('line_id', part.length ? part : ['-'])
+    const r = await paginateAll<ChargeRow>((f, t) => sb.from('ledger_owner_charges').select(CHARGE_COLS).in('line_id', part)
       .order('line_id').order('unit_id').range(f, t));
     if (r.error) {
       if (notThere(r.error)) return { ready: false, byLine: new Map() };

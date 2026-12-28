@@ -57,8 +57,8 @@ const openProceedDialog = () => {
   if (tab) fireEvent.click(tab);
   const row = screen.getByText('MT-SHORT').closest('tr[data-vrow]') as HTMLElement;
   fireEvent.click(within(row).getByRole('checkbox'));
-  fireEvent.click(screen.getByRole('button', { name: /^Proceed PO/ }));
-  return screen.getByRole('heading', { name: 'Proceed PO' }).parentElement as HTMLElement;
+  fireEvent.click(screen.getByRole('button', { name: /^Make PO/ }));
+  return screen.getByRole('heading', { name: 'Make PO' }).parentElement as HTMLElement;
 };
 
 beforeEach(() => { createPos.mockClear(); });

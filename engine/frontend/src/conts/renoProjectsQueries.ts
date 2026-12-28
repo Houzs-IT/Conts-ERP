@@ -28,6 +28,11 @@ export const useRenoProjects = (asOf: string) => useQuery({
   staleTime: 60_000,
 });
 
+/** Completion % as the table shows it: none while the expected cost is 0, since there is nothing to measure the work
+ *  against (walk W6-21, 26 Dec 2026: a project still in design read 100.0%). Earned is not changed by this. */
+export const completionShown = (r: Pick<RenoProjectRow, "completionBp" | "expectedCostSen">): number | null =>
+  (r.expectedCostSen > 0 ? r.completionBp : null);
+
 /** What is left of the expected cost: below zero, more is spent than expected (owner, 21 Dec 2026). */
 export const costLeftSen = (r: RenoProjectRow): number => r.expectedCostSen - r.costSpentSen;
 /** The two margins in RM, beside their percentages expectedGpBp and gpToDateBp, and null where those are: before anything

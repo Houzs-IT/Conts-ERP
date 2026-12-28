@@ -91,8 +91,8 @@ describe('AmendmentQuickView — a Sales Order amendment', () => {
   it('says who asked, why, who signs, and shows the line with the job card\'s own card', () => {
     soQ = { data: soData(), isLoading: false, error: null };
     mount({ kind: 'so', id: 'amd-1', label: 'HC-SO-012757/A1' });
-    expect(screen.getByRole('dialog', { name: 'Amendment HC-SO-012757/A1' })).toBeTruthy();
-    expect(screen.getByText('VO')).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Variation order HC-SO-012757/A1' })).toBeTruthy();
+    expect(screen.getByText('Variation order')).toBeTruthy();
     expect(screen.getByText('HC-SO-012757')).toBeTruthy();
     expect(screen.getByText('Logistic')).toBeTruthy();
     expect(screen.getByText('Syasya')).toBeTruthy();

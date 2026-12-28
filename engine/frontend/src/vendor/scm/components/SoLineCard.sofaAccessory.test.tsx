@@ -22,6 +22,7 @@ vi.mock('../lib/mfg-products-queries', async (orig) => ({
   // What GET /mfg-products/by-code answers for AR01 on production.
   useSkuCategoryByCode: () => ({ data: 'FABRIC_ACCESSORY' }),
   useSkuPhotoThumbByCode: () => ({ data: null }),
+  useSkuUomByCode: () => ({ data: null }),
 }));
 vi.mock('../lib/fabric-queries', async (orig) => ({
   ...(await orig<typeof import('../lib/fabric-queries')>()),

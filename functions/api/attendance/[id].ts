@@ -24,7 +24,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   if (!(await hasAttendance(env))) return fail('NOT_MIGRATED', NOT_MIGRATED, 503);
   const row = await one<AttendanceRow>(env, `SELECT ${ROW_COLS} FROM attendance WHERE id = ?`, String(params.id));
   if (!row) return fail('NOT_FOUND', 'That day is not on record.', 404);
-  return json({ data: toView(row) });
+  // The fix form's own fields too (HH:MM, Malaysia time), so an AI approval card shows the times before the change.
+  const myt = (at: string | null) => (at ? new Date(Date.parse(at) + 8 * 3600_000).toISOString() : null);
+  const inAt = myt(row.clock_in_at), outAt = myt(row.clock_out_at);
+  return json({ data: { ...toView(row), clockIn: inAt?.slice(11, 16) ?? null, clockOut: outAt?.slice(11, 16) ?? null, outNextDay: !!outAt && outAt.slice(0, 10) !== row.work_date } });
 };
 
 /** PATCH /api/attendance/:id { clockIn, clockOut, outNextDay?, note } — the office fixes a punch's times (a forgotten

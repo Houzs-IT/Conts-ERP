@@ -127,6 +127,21 @@ describe('what finance paid on 650-0120', () => {
     expect((await financePayments(world(), CO, '2026-12')).rows.map((x) => x.docNo)).toEqual(['HPV-2612-001']);
   });
 
+  test('a month with no payment opens, and asks the database for no made-up line id (experience walk, 26 Dec 2026)', async () => {
+    /* line_id is a uuid: a real database refuses '-' for it, where this fake only compares text. So the test watches
+       what is asked of ledger_owner_charges instead. */
+    const asked: string[] = [];
+    const base = world();
+    const sb = { ...base, from: (t: string) => {
+      const b = base.from(t) as { in: (c: string, v: unknown[]) => unknown };
+      if (t === 'ledger_owner_charges') { const inner = b.in.bind(b); b.in = (c, v) => { asked.push(...v.map(String)); return inner(c, v); }; }
+      return b;
+    } } as typeof base;
+    const r = await financePayments(sb, CO, '2027-01');
+    expect(r).toMatchObject({ ready: true, rows: [] });
+    expect(asked.filter((v) => !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v))).toEqual([]);
+  });
+
   test('before 0440: listed, and nothing can be charged', async () => {
     const r = await financePayments(world({ before0440: true }), CO, '2026-11');
     expect(r.ready).toBe(false);

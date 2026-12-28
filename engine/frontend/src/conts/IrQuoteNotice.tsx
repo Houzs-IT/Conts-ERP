@@ -2,6 +2,12 @@
 import { Link } from 'react-router-dom';
 import type { IrQuoteAnswer } from './irQuote';
 
+/** Under an item of the quotation that has no product here yet, in red, until one is picked (user, 24 Dec 2026:
+ *  "转去SO就有红色remarks"). `quoted` is what the quotation said: its name, quantity and price. */
+export function NoSkuNote({ quoted }: { quoted: string }) {
+  return <p className="m-0 px-1 text-[13px] font-semibold text-err">No SKU in the ERP: {quoted}. Pick a product for it.</p>;
+}
+
 const tone = { info: 'border-border bg-primary-soft text-ink', warn: 'border-warning-text/30 bg-warning-bg text-warning-text' };
 
 export function IrQuoteNotice({ answer, failed, left, onRetry }: { answer: IrQuoteAnswer | undefined; failed: string | null; left: number; onRetry: () => void }) {

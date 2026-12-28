@@ -72,7 +72,7 @@ export const OrdersToSignCard = () => {
         )}
       </div>
       <div style={{ fontSize: 'var(--fs-12)', color: 'var(--c-ink-soft)' }}>
-        A confirmed sales order on a renovation project becomes its contract when it is saved with its payment terms. These are the ones that are not yet, and why.
+        A confirmed sales order on a renovation project becomes its contract when it is saved with its payment schedule. These are the ones that are not yet, and why.
       </div>
       {run.isError && <div style={{ fontSize: 'var(--fs-13)', color: bad }}>Nothing more was turned: {run.error instanceof Error ? run.error.message : String(run.error)}</div>}
       {results && results.length > 0 && (

@@ -6,6 +6,9 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
+import { Button } from '../../components/Button';
+import { Skeleton } from '../../components/Skeleton';
 import { useAuth } from '../../auth/AuthContext';
 import { useStaffLookup } from '../../hooks/useStaffLookup';
 import { DocAttachments } from '../../components/doc-attachments/DocAttachments';
@@ -15,7 +18,7 @@ import { DetailAside, DetailGrid, DetailMain, Section } from '../../components/D
 import { refusalOf, useBrands, useQuotation, useQuotationNumberInAddress, type QuotationView } from '../../lib/renovation/api';
 import { DATA_TABLE_LAYOUT_FAMILIES } from '../../components/dataTableLayoutFamilies';
 import { categoryRooms, roomOrdered } from '../../vendor/scm/lib/so-print-rooms';
-import { useMfgProducts } from '../../vendor/scm/lib/mfg-products-queries';
+import { useMfgProductsByCodes } from '../../vendor/scm/lib/mfg-products-queries';
 import { useRenovationCatalog } from '../../vendor/scm/lib/renovation-catalog-queries';
 import { soInfoApi } from '../projects/renovation/customerPropertyApi';
 import { fmtDate } from '../renovation/shared';
@@ -24,18 +27,23 @@ import { blockFromQuote, quotationLines, type QuotationLine } from './renovation
 import { RenovationOrderInfoCells } from './RenovationSoOrderInfo';
 import { SoAreaLines, SoLinesViewToggle, type SoLinesView } from './renovationSoAreaLines';
 import { SoInstalments } from './renovationSoInstalments';
+import { instalmentPreview } from '../../vendor/shared/renovation-money';
+import { lineDiscountNote, quotationTotals } from '../renovation/DocParts';
 import {
   AsideCard, Field, fmtMoney, initialsOf, KeyDateRow, OrderTotalCard, PersonRow, soLineColumns, SoAddressFields, SoCustomerFields, SoDetailHeader,
 } from './soDetailParts';
 import { SalesOrderNew } from './SalesOrderNew';
+import { withStatusLabels } from '../../vendor/scm/lib/status-pill';
 
-const STATUS: Record<string, { tone: 'success' | 'warning' | 'error' | 'neutral'; label: string; blurb: string }> = {
-  DRAFT: { tone: 'neutral', label: 'Draft', blurb: 'Draft, not sent' },
-  SENT: { tone: 'warning', label: 'Sent', blurb: 'Sent, waiting on the customer' },
-  ACCEPTED: { tone: 'success', label: 'Accepted', blurb: 'Accepted by the customer' },
-  REJECTED: { tone: 'error', label: 'Rejected', blurb: 'Rejected' },
-  EXPIRED: { tone: 'error', label: 'Expired', blurb: 'Expired' },
-};
+/* The word comes from status-pill.ts, the one status dictionary; this page keeps only its tone and blurb. */
+const STATUS = withStatusLabels('renovation', {
+  DRAFT: { tone: 'neutral', blurb: 'Draft, not sent' },
+  SENT: { tone: 'warning', blurb: 'Sent, waiting on the customer' },
+  ACCEPTED: { tone: 'success', blurb: 'Accepted by the customer' },
+  REJECTED: { tone: 'error', blurb: 'Rejected' },
+  EXPIRED: { tone: 'error', blurb: 'Expired' },
+  CANCELLED: { tone: 'error', blurb: 'Cancelled' },
+} satisfies Record<string, { tone: 'success' | 'warning' | 'error' | 'neutral'; blurb: string }>);
 const LINE_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total', 'photos'];
 const AREA_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total'];
 
@@ -50,14 +58,20 @@ function QuotationView_({ view }: { view: QuotationView }) {
   const [tab, setTab] = useState<'quotation' | 'revisions'>('quotation');
   const [linesView, setLinesView] = useState<SoLinesView>('item');
   const { rows, rooms } = useMemo(() => quotationLines(revision.sections), [revision.sections]);
-  /* By category, built as the sales order builds it; by area until the catalog has loaded. */
-  const catalogQ = useMfgProducts({ enabled: true });
+  /* By category, built as the sales order builds it; by area until the lines' SKUs have been read. Only the SKUs on
+     this quotation are asked for (27 Dec 2026: it used to download the whole SKU list), in any status, so a line whose
+     SKU was made inactive since still falls under its category. */
+  const lineCodes = useMemo(() => rows.map((r) => r.item_code).filter(Boolean), [rows]);
+  const lineSkus = useMfgProductsByCodes(lineCodes, { anyStatus: true });
   const catalogNames = useRenovationCatalog();
   const categoryView = useMemo(() => {
-    if (!catalogQ.data) return undefined;
-    const products = new Map(catalogQ.data.map((p) => [p.code, { group: p.category_group || p.category, sub: p.sub_category }]));
-    return categoryRooms(rows as never, (code) => products.get(code), { groups: catalogNames.groups, subs: catalogNames.all });
-  }, [catalogQ.data, rows, catalogNames.groups, catalogNames.all]);
+    if (lineCodes.length > 0 && !lineSkus.data) return undefined;
+    const productOf = (code: string) => {
+      const p = lineSkus.byCode.get(code);
+      return p ? { group: p.category_group || p.category, sub: p.sub_category } : undefined;
+    };
+    return categoryRooms(rows as never, productOf, { groups: catalogNames.groups, subs: catalogNames.all });
+  }, [lineCodes.length, lineSkus.data, lineSkus.byCode, rows, catalogNames.groups, catalogNames.all]);
   const project = useQuery({
     queryKey: ['reno', 'so-info', 'project', quotation.projectId],
     queryFn: () => soInfoApi.project(quotation.projectId!),
@@ -70,6 +84,8 @@ function QuotationView_({ view }: { view: QuotationView }) {
   const brandName = brands.data?.brands.find((b) => b.brandId === quotation.brandId)?.name ?? null;
   const status = STATUS[quotation.status] ?? STATUS.DRAFT;
   const totals = revision.totals;
+  /* The figures every quotation screen shows and the PDF prints (DocParts quotationTotals). */
+  const shown = quotationTotals(revision.sections, header.docDiscountSen);
   const money = (sen: number) => fmtMoney(sen, 'MYR');
   const columns = soLineColumns<QuotationLine>({ docNo: revision.docNo, docId: undefined, photoSource: 'reno', currency: 'MYR', status: quotation.status, coverage: coverageStateOf({ isLoading: false }) });
   const lineColumns = columns.filter((c) => LINE_COLUMNS.includes(c.key));
@@ -118,8 +134,8 @@ function QuotationView_({ view }: { view: QuotationView }) {
           <div className="space-y-3">
             <DetailGrid>
               <DetailMain>
-                <Section title="Order info">
-                  <RenovationOrderInfoCells info={info} project={project.data?.project ?? null} payment={null} brand={brandName} />
+                <Section title="Quotation info">
+                  <RenovationOrderInfoCells info={info} project={project.data?.project ?? null} brand={brandName} />
                 </Section>
                 <div className="grid grid-cols-1 items-stretch gap-3 lg:grid-cols-2 [&>section]:h-full">
                   <Section title="Customer">
@@ -134,7 +150,8 @@ function QuotationView_({ view }: { view: QuotationView }) {
               <DetailAside>
                 <div className="hidden space-y-3 md:block lg:sticky lg:top-[124px]">
                   <OrderTotalCard header={{ currency: 'MYR', status: quotation.status }} title="Quotation total" statusShown={status}
-                    subtotalSen={totals.netSen} discountSen={totals.docDiscountSen} totalSen={totals.finalSen} />
+                    subtotalSen={shown.subtotalSen} discountSen={shown.totalDiscountSen} totalDiscountSen={shown.totalDiscountSen} totalSen={shown.totalSen}
+                    subtotalNote={lineDiscountNote(shown.lineDiscountSen)} />
                   <AsideCard title="Key dates">
                     <KeyDateRow k="Quotation date" v={fmtDate(header.docDate)} />
                     <KeyDateRow k="Valid until" v={header.validUntil ? fmtDate(header.validUntil) : 'Not set'} muted={!header.validUntil} />
@@ -167,14 +184,18 @@ function QuotationView_({ view }: { view: QuotationView }) {
             <DocAttachments docType="quotation" docId={quotation.id} canEdit={canQuote} />
 
             <Section title="Payment schedule">
-              <SoInstalments money={money} rows={revision.instalments.map((i) => ({ seq: i.seq, label: i.label, pctBp: i.pctBp, amountSen: Math.round((totals.finalSen * i.pctBp) / 10000), paidSen: 0 }))} />
+              {/* As the bills will be: the last payment takes the remainder, so the four add up to the total to the sen. */}
+              <SoInstalments money={money} rows={(() => {
+                const bills = new Map(instalmentPreview(revision.instalments, totals.finalSen, new Map()).map((b) => [b.seq, b.amountSen]));
+                return revision.instalments.map((i) => ({ seq: i.seq, label: i.label, pctBp: i.pctBp, amountSen: bills.get(i.seq) ?? 0, paidSen: 0 }));
+              })()} />
             </Section>
 
             <Section title="Quotation details">
               <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-3">
                 <Field label="Attention" value={header.attention || '—'} muted={!header.attention} />
                 <Field label="Prepared by" value={header.preparedBy || '—'} muted={!header.preparedBy} />
-                {header.docDiscountSen > 0 && <Field label={header.docDiscountLabel || 'Discount'} value={money(header.docDiscountSen)} />}
+                {header.docDiscountSen > 0 && <Field label={header.docDiscountLabel || 'Total discount'} value={money(header.docDiscountSen)} />}
                 {header.intro && <Field label="Intro sentence" value={header.intro} />}
               </div>
             </Section>
@@ -185,13 +206,43 @@ function QuotationView_({ view }: { view: QuotationView }) {
   );
 }
 
+/** The page's frame while the quotation is on its way: the way back and the shape of the page, never a bare
+ *  "Loading quotation…" (walk W1-16). A refusal says why, with one Retry. */
+export function QuotationLoading({ error, onRetry, onBack }: { error: string | null; onRetry: () => void; onBack: () => void }) {
+  return (
+    <div className="space-y-3 pt-1" aria-busy={error ? undefined : true}>
+      <div className="flex items-center gap-3">
+        <button type="button" onClick={onBack} aria-label="Back to quotations"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-ink-secondary hover:border-primary/50 hover:text-primary">
+          <ArrowLeft size={16} />
+        </button>
+        {error ? <span className="text-[15px] font-semibold text-ink">Quotation</span> : <Skeleton className="h-6 w-56" />}
+      </div>
+      {error ? (
+        <div role="alert" className="rounded-lg border border-border bg-surface px-4 py-6 text-center text-[13px] text-ink-muted">
+          <div>{error}</div>
+          <Button variant="secondary" className="mt-3" onClick={onRetry}>Retry</Button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_300px]">
+          <div className="space-y-3"><Skeleton className="h-40 w-full" /><Skeleton className="h-64 w-full" /></div>
+          <Skeleton className="hidden h-56 w-full lg:block" />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function RenovationQuotationDetail() {
   const { id } = useParams();
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const rev = params.get('rev') ? Number(params.get('rev')) : undefined;
   const q = useQuotation(id, rev);
   useQuotationNumberInAddress(id, rev, q.data);
   if (params.get('edit') === '1') return <SalesOrderNew asQuotation />;
-  if (!q.data) return <div className="p-8 text-center text-[13px] text-ink-muted">{q.error ? refusalOf(q.error).message : 'Loading quotation…'}</div>;
+  if (!q.data) {
+    return <QuotationLoading error={q.error ? refusalOf(q.error).message : null} onRetry={() => void q.refetch()} onBack={() => navigate('/scm/renovation/quotations')} />;
+  }
   return <QuotationView_ view={q.data} />;
 }

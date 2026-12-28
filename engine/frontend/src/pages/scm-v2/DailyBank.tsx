@@ -11,7 +11,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Calendar, Camera, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useDailyBank, useDailyClose, useSaveDailyClose, useConfirmDailyClose, type DailyBankBoard } from './accounting-phase1-queries';
-import { fmtSen } from '../../vendor/shared/format';
+import { fmtDate, fmtSen } from '../../vendor/shared/format';
+import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import styles from './Suppliers.module.css';
 import { PageHeader } from '../../components/Layout';
 import { DateField } from "../../vendor/scm/components/DateField";
@@ -122,7 +123,7 @@ export const DailyBank = () => {
           display: 'flex', gap: 'var(--space-5)', flexWrap: 'wrap',
         }}>
           <div>
-            <div className={styles.subtitle}>Can actually move ({totals.date})</div>
+            <div className={styles.subtitle}>Can actually move ({fmtDate(totals.date)})</div>
             <div style={{ fontSize: 'var(--fs-24, 24px)', fontWeight: 900, color: 'var(--c-secondary-a, #2F5D4F)' }}>{fmt(totals.availableSen)}</div>
           </div>
           <div>
@@ -177,7 +178,7 @@ export const DailyBank = () => {
           border: '1px dashed var(--c-line, rgba(34,31,32,0.3))',
           borderRadius: 'var(--radius-md)',
         }} className="space-y-1">
-          <b>Settlement in transit (by acquirer)</b>
+          <b>Card money not paid in yet</b>
           {board.transit.map((t) => (
             <div key={t.accountCode} style={{ fontSize: 'var(--fs-13)', display: 'flex', gap: 'var(--space-3)' }}>
               <span className={styles.codeChip}>{t.acquirerCode}</span>
@@ -223,7 +224,7 @@ const drawBoard = (b: DailyBankBoard): HTMLCanvasElement => {
   };
   const nl = (n = 1) => { y += lineH * n; };
 
-  text(`DAILY BANK — ${b.date}`, P, { bold: true, size: 20 });
+  text(`DAILY BANK — ${fmtDate(b.date)}`, P, { bold: true, size: 20 });
   nl(1.5);
   text(`Can actually move: ${fmtSen(b.availableSen)}`, P, { bold: true, size: 17, color: '#2F5D4F' });
   nl();
@@ -246,7 +247,7 @@ const drawBoard = (b: DailyBankBoard): HTMLCanvasElement => {
   }
 
   if (b.transit.length > 0) {
-    text('Settlement in transit (by acquirer):', P, { bold: true, size: 14 });
+    text('Card money not paid in yet:', P, { bold: true, size: 14 });
     nl();
     for (const t of b.transit) {
       text(`${t.acquirerCode}  ${t.accountName}`, P + 14, { size: 13 });
@@ -261,6 +262,15 @@ const drawBoard = (b: DailyBankBoard): HTMLCanvasElement => {
 };
 
 /* ── The daily close (cashup) — count the drawer against the system ────────── */
+
+/* What each row of the close is, in words: cash, transfer, or a card company's code (experience walk W6-4: the
+   table printed the stored bucket, "cash", under a column headed "Bucket"). */
+const closeRowWord = (bucket: string): string =>
+  (bucket === 'cash' ? 'Cash' : bucket === 'transfer' ? 'Transfer' : `Card (${humaniseStatusKey(bucket)})`);
+
+/* Where a row stands, in words; it printed the stored DRAFT / CONFIRMED. */
+const closeStatusWord = (r: { status: string; countedSen: number | null }): string =>
+  (r.status === 'CONFIRMED' ? 'Confirmed' : r.countedSen == null ? 'Not counted yet' : 'Counted, not confirmed');
 
 const DailyCloseView = ({ date }: { date: string }) => {
   const q = useDailyClose(date);
@@ -295,13 +305,13 @@ const DailyCloseView = ({ date }: { date: string }) => {
   return (
     <div className="space-y-3">
       <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-ink-soft, #666)' }}>
-        Count what is actually in hand for {date}. Confirming posts the CASH difference into Cash Over/Short the
-        same day; card and transfer differences are settlement timing and are settled by the acquirer reconciliation.
+        Count the money in hand for {fmtDate(date)}. Confirming books any cash difference to Cash Over/Short the same
+        day; a card or transfer difference clears when the bank or the card company pays the money in.
       </div>
       <table style={{ width: '100%', fontSize: 'var(--fs-13)', borderCollapse: 'collapse', maxWidth: 720 }}>
         <thead>
           <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--c-line, rgba(34,31,32,0.12))' }}>
-            <th style={{ padding: '6px 8px' }}>Bucket</th>
+            <th style={{ padding: '6px 8px' }}>Type</th>
             <th style={{ padding: '6px 8px', textAlign: 'right' }}>System</th>
             <th style={{ padding: '6px 8px', textAlign: 'right' }}>Counted (RM)</th>
             <th style={{ padding: '6px 8px', textAlign: 'right' }}>Difference</th>
@@ -314,7 +324,7 @@ const DailyCloseView = ({ date }: { date: string }) => {
             const diff = counted == null ? null : counted - r.systemSen;
             return (
               <tr key={r.bucket} style={{ borderBottom: '1px solid var(--c-line, rgba(34,31,32,0.06))' }}>
-                <td style={{ padding: '6px 8px', fontWeight: r.bucket === 'cash' ? 700 : 400 }}>{r.bucket}</td>
+                <td style={{ padding: '6px 8px', fontWeight: r.bucket === 'cash' ? 700 : 400 }}>{closeRowWord(r.bucket)}</td>
                 <td style={{ padding: '6px 8px', textAlign: 'right' }}>{fmt(r.systemSen)}</td>
                 <td style={{ padding: '6px 8px', textAlign: 'right' }}>
                   <input
@@ -329,7 +339,7 @@ const DailyCloseView = ({ date }: { date: string }) => {
                   {diff == null ? '—' : fmt(diff)}
                 </td>
                 <td style={{ padding: '6px 8px' }}>
-                  <span className={`${styles.statusPill} ${r.status === 'CONFIRMED' ? styles.statusActive : styles.statusInactive}`}>{r.status}</span>
+                  <span className={`${styles.statusPill} ${r.status === 'CONFIRMED' ? styles.statusActive : styles.statusInactive}`}>{closeStatusWord(r)}</span>
                 </td>
               </tr>
             );

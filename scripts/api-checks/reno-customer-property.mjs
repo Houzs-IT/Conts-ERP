@@ -126,7 +126,7 @@ const line = { itemGroup: product.category ?? 'RENOVATION', itemCode: product.co
 const thin = { projectId, building: '', unitNo: '', propertyType: '', layoutLabel: '', bedrooms: '', bathrooms: '', builtUpSqft: '' };
 r = await call('POST', `${SO}/validate`, { debtorName: 'X', phone: '012', items: [line], asDraft: false, hasSalesperson: true, renovation: thin, noFair: true });
 const vFields = (r.json?.problems ?? []).map((x) => x.field);
-check('validate names the missing renovation fields (same names as the project)', r.status === 200 && ['Address line 1', 'Property type', 'Layout', 'Built-up sq ft'].every((f) => vFields.includes(f)), show(r));
+check('validate names the missing renovation fields (same names as the project)', r.status === 200 && ['Address line 1', 'Unit', 'Property type', 'Layout'].every((f) => vFields.includes(f)), show(r));
 check('and does not ask for a venue or a fair', !vFields.includes('Venue') && !vFields.includes('Fair'), show(r));
 r = await call('POST', SO, { debtorName: `TEST CP SO ${run}`, phone: '+60123456789', items: [line], renovation: thin, noFair: true });
 check('the create refuses the same (422 validation_failed, nothing written)', r.status === 422 && r.json?.error === 'validation_failed', show(r));
@@ -225,8 +225,10 @@ r = await call('POST', SO, { debtorName: `TEST CP Name ${run}`, phone: '+6012333
 check('an SO saved under it with another building and unit renames it too', r.status === 201 && (await info(nameProjectId))?.name === 'TEST Seri Ampang D-1-9', show(r));
 
 /* ---------- edit form PUT ---------- */
+r = await call('PUT', `${SI}/${encodeURIComponent(docNo)}`, { ...block, propertyType: 'Commercial', unitNo: '' });
+check('the edit form refuses a blank unit (422)', r.status === 422 && r.json?.problems?.some((x) => x.field === 'Unit'), show(r));
 r = await call('PUT', `${SI}/${encodeURIComponent(docNo)}`, { ...block, propertyType: 'Commercial', builtUpSqft: '' });
-check('the edit form refuses a blank sq ft (422)', r.status === 422 && r.json?.problems?.some((x) => x.field === 'Built-up sq ft'), show(r));
+check('the edit form saves a blank sq ft', r.status === 200, show(r));
 r = await call('PUT', `${SI}/${encodeURIComponent(docNo)}`, { ...block, propertyType: 'Commercial', builtUpSqft: '990.5' });
 check('the edit form saves the order information', r.status === 200, show(r));
 check('and writes it back to the project', (await info(projectId))?.propertyType === 'Commercial' && (await info(projectId))?.builtUpSqft === 990.5);

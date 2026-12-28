@@ -23,7 +23,7 @@ import {
 } from "../services/email";
 import { syncSalesRepFromUser } from "../services/salesTeam";
 import { isPosPin, isPosPinPosition, setPosPinForUser } from "../services/posPin";
-import { audit } from "../services/audit";
+import { audit, auditRowForReader } from "../services/audit";
 import { getBrandingForCompany, resolveCompanyCode } from "../services/branding";
 
 // Invite/reset emails carry the ACTIVE company's identity (the admin's top-bar
@@ -39,6 +39,7 @@ async function activeCompanyEmailIdentity(
 }
 import { getDb } from "../db/client";
 import { allowedCompanyIds } from "../scm/lib/companyScope";  import { targetWithinActorCompanies } from "./lib/actor-company-gate";
+import { ROLE_BEYOND_YOU, companiesNotTheirs, roleBeyond, roleGrows, roleWouldGrow } from "./lib/invite-guard";
 import {
   departments,
   invitations,
@@ -51,6 +52,9 @@ import {
   user_departments,
   users,
 } from "../db/schema";
+import { revokeUserTokens } from "../conts/mcp/store";
+import { clearLoginLock } from "../services/login-lock";
+import { storedTokenKey } from "../services/token-hash";
 import { SIGN_IN_THROUGH_PROPERTY_OS, isContsSsoAccount, statusReasonPatch } from "../conts/sso-account";
 import { alias } from "drizzle-orm/pg-core";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -225,6 +229,10 @@ app.get("/", requirePermissionOrSalesDirector("users.read"), async (c) => {
       last_login_at: users.last_login_at,
       created_at: users.created_at,
       profile_pic_r2_key: users.profile_pic_r2_key,
+      // 1 when two-step sign-in is on, so an admin is offered "Reset two-step sign-in".
+      totp_enabled: sql<number | null>`(SELECT t.totp_enabled FROM users t WHERE t.id = ${users.id})`,
+      // "conts" when Property OS owns the account: its password is reset there, so no reset link is offered here.
+      sso_source: users.sso_source,
       phone: users.phone,
       email_alias: users.email_alias,
       // GROUP_CONCAT joins the user's brand allow-list in one round-trip.
@@ -522,7 +530,7 @@ app.get("/:id/activity", requirePermission("users.read"), async (c) => {
     )
       .bind(id, String(id), limit)
       .all();
-    return c.json({ activity: rows.results });
+    return c.json({ activity: rows.results.map(auditRowForReader) });
   } catch {
     // Ledger absent or unreadable — degrade to empty rather than 500.
     return c.json({ activity: [] });
@@ -644,11 +652,49 @@ app.put("/:id/profile-pic", requirePermission("users.manage"), async (c) => {
   return c.json({ ok: true, profile_pic_r2_key: key });
 });
 
+/** The raw link leaves the server only when the mail did not: then the admin passes it on. */
+const linkIfNotSent = (status: string, invite_url: string) => (status === "sent" ? {} : { invite_url });
+
+async function reissueInvitation(
+  c: Context<{ Bindings: Env }>,
+  inv: { id: number; email: string; role_name: string },
+) {
+  const me = c.get("user");
+  const token = generateToken();
+  await getDb(c.env)
+    .update(invitations)
+    .set({ token: await storedTokenKey(token), expires_at: isoIn(INVITE_TTL_SECONDS) })
+    .where(eq(invitations.id, inv.id));
+  const identity = await activeCompanyEmailIdentity(c.env, c.get("companyCode"));
+  const invite_url = publicUrl(c.env, `/invite/${token}`, identity.companyCode);
+  const sendResult = await sendEmail(c.env, {
+    to: inv.email,
+    subject: `You're invited to ${identity.productName}`,
+    html: inviteEmailHtml({
+      link: invite_url,
+      roleName: inv.role_name,
+      inviterName: me?.name || me?.email || "Your admin",
+      expiresIn: "14 days",
+      productName: identity.productName,
+    }),
+    purpose: "member_invite",
+    refType: "invitation",
+    refId: inv.id,
+    companyCode: identity.companyCode,
+  });
+  return {
+    ok: true,
+    ...linkIfNotSent(sendResult.status, invite_url),
+    email_sent: sendResult.status === "sent",
+    email_status: sendResult.status,
+  };
+}
+
 /**
  * POST /api/users/invite
  * Body: { email, role_id }
  * Creates a placeholder user (status='invited') and a fresh invitation
- * token. Returns the token so the caller can copy it into a chat / email.
+ * link. The link is in the reply only when it could not be emailed.
  */
 app.post("/invite", requirePermissionOrSalesDirector("users.manage"), async (c) => {
   const me = c.get("user");
@@ -732,12 +778,33 @@ app.post("/invite", requirePermissionOrSalesDirector("users.manage"), async (c) 
   }
   const activate = !!passwordHash;
 
+  const existing = await db
+    .select({
+      id: users.id,
+      status: users.status,
+      sso_source: users.sso_source,
+      role_id: users.role_id,
+      password_hash: users.password_hash,
+      joined_at: users.joined_at,
+    })
+    .from(users)
+    .where(eq(users.email, email))
+    .limit(1);
+
+  // Someone who has already signed in once keeps what they have: inviting them again never adds to it.
+  const rejoining = existing.length > 0 && !!(existing[0].joined_at || existing[0].password_hash);
+  if (rejoining && inviteScope.scoped) body.role_id = existing[0].role_id;
+
   const role = await db
-    .select({ id: roles.id, name: roles.name })
+    .select({ id: roles.id, name: roles.name, permissions: roles.permissions })
     .from(roles)
     .where(eq(roles.id, body.role_id))
     .limit(1);
   if (role.length === 0) return c.json({ error: "Role not found" }, 404);
+  const keepsRole = rejoining && existing[0].role_id === body.role_id;
+  if (!inviteScope.scoped && !keepsRole && roleBeyond(me, role[0].permissions)) {
+    return c.json({ error: ROLE_BEYOND_YOU }, 403);
+  }
 
   // Org dimensions (mig 094). If a position is given, validate it and default
   // the department from it when the department wasn't passed explicitly.
@@ -786,14 +853,39 @@ app.post("/invite", requirePermissionOrSalesDirector("users.manage"), async (c) 
     }
   }
 
-  const existing = await db
-    .select({ id: users.id, status: users.status })
-    .from(users)
-    .where(eq(users.email, email))
-    .limit(1);
-
   if (existing.length > 0 && existing[0].status === "active") {
     return c.json({ error: "A user with that email already exists" }, 409);
+  }
+  // Property OS owns this account: it is switched on and given its role there, never by an invitation here.
+  if (existing.length > 0 && isContsSsoAccount(existing[0])) {
+    return c.json({ error: SIGN_IN_THROUGH_PROPERTY_OS }, 409);
+  }
+  if (existing.length > 0) {
+    const gate = await targetWithinActorCompanies(c, existing[0].id);
+    if (!gate.ok) return c.json(gate.body, 403);
+  }
+
+  let keepCompanies = false;
+  if (rejoining) {
+    if (!keepsRole) {
+      const held = await db
+        .select({ name: roles.name, permissions: roles.permissions })
+        .from(roles)
+        .where(eq(roles.id, existing[0].role_id))
+        .limit(1);
+      if (held.length && roleGrows(held[0].permissions, role[0].permissions)) {
+        return c.json({ error: roleWouldGrow(held[0].name) }, 409);
+      }
+    }
+    const grants = await c.env.DB.prepare(`SELECT company_id FROM user_companies WHERE user_id = ?`)
+      .bind(existing[0].id)
+      .all<{ company_id: number | string }>();
+    const theirs = new Set((grants.results ?? []).map((r) => Number(r.company_id)));
+    if (theirs.size) {
+      const picked = !inviteScope.scoped && Array.isArray(body.company_ids) ? body.company_ids : [];
+      if (picked.some((id) => !theirs.has(Number(id)))) return c.json({ error: companiesNotTheirs }, 409);
+      keepCompanies = picked.length === 0;
+    }
   }
 
   const requestedAlias = body.email_alias?.trim().toLowerCase() || undefined;
@@ -880,7 +972,8 @@ app.post("/invite", requirePermissionOrSalesDirector("users.manage"), async (c) 
     : Array.isArray(body.company_ids) && body.company_ids.length > 0
       ? body.company_ids
       : [1];
-  if (userId) await setUserCompanies(c, userId, inviteCompanyIds);
+  if (userId && !keepCompanies) await setUserCompanies(c, userId, inviteCompanyIds);
+  if (userId && activate) await clearLoginLock(c.env, userId);
 
   // The account is already committed; a mailbox failure is reported, not fatal.
   let emailAlias: string | null = null;
@@ -945,7 +1038,7 @@ app.post("/invite", requirePermissionOrSalesDirector("users.manage"), async (c) 
     .values({
       email,
       role_id: body.role_id,
-      token,
+      token: await storedTokenKey(token),
       invited_by: me.id || 0,
       expires_at: expires,
       department_id: departmentId,
@@ -995,10 +1088,9 @@ app.post("/invite", requirePermissionOrSalesDirector("users.manage"), async (c) 
   });
 
   return c.json({
-    token,
     expires_at: expires,
     email,
-    invite_url,
+    ...linkIfNotSent(sendResult.status, invite_url),
     email_sent: sendResult.status === "sent",
     email_status: sendResult.status,
     email_alias: emailAlias,
@@ -1008,9 +1100,8 @@ app.post("/invite", requirePermissionOrSalesDirector("users.manage"), async (c) 
 
 /**
  * POST /api/users/invitations/:id/resend
- * Re-send the invitation email for a still-pending invite. Keeps the
- * same token (the link already shared stays valid); only the email is
- * fired again.
+ * Re-send the invitation email for a still-pending invite, with a new link
+ * (only its fingerprint is stored, so an earlier one stops working).
  */
 app.post(
   "/invitations/:id/resend",
@@ -1025,7 +1116,6 @@ app.post(
       .select({
         id: invitations.id,
         email: invitations.email,
-        token: invitations.token,
         expires_at: invitations.expires_at,
         accepted_at: invitations.accepted_at,
         role_name: roles.name,
@@ -1036,6 +1126,11 @@ app.post(
       .limit(1);
     if (rows.length === 0) return c.json({ error: "Invitation not found" }, 404);
     const inv = rows[0];
+    const invited = await db.select({ id: users.id }).from(users).where(eq(users.email, inv.email)).limit(1);
+    if (invited.length > 0) {
+      const gate = await targetWithinActorCompanies(c, invited[0].id);
+      if (!gate.ok) return c.json(gate.body, 403);
+    }
     if (inv.accepted_at) {
       return c.json({ error: "Invitation was already accepted" }, 409);
     }
@@ -1046,30 +1141,7 @@ app.post(
       );
     }
 
-    const identity = await activeCompanyEmailIdentity(c.env, c.get("companyCode"));
-    const invite_url = publicUrl(c.env, `/invite/${inv.token}`, identity.companyCode);
-    const sendResult = await sendEmail(c.env, {
-      to: inv.email,
-      subject: `You're invited to ${identity.productName}`,
-      html: inviteEmailHtml({
-        link: invite_url,
-        roleName: inv.role_name,
-        inviterName: me?.name || me?.email || "Your admin",
-        expiresIn: "14 days",
-        productName: identity.productName,
-      }),
-      purpose: "member_invite",
-      refType: "invitation",
-      refId: inv.id,
-      companyCode: identity.companyCode,
-    });
-
-    return c.json({
-      ok: true,
-      invite_url,
-      email_sent: sendResult.status === "sent",
-      email_status: sendResult.status,
-    });
+    return c.json(await reissueInvitation(c, inv));
   }
 );
 
@@ -1078,8 +1150,8 @@ app.post(
  * Re-send the pending invitation email for a member who hasn't joined
  * yet, keyed by the member's USER id (the Members grid works with user
  * ids, not invitation ids). Resolves the member's still-pending
- * invitation by email and reuses the same token + email path as
- * /invitations/:id/resend — no new token, no new email system.
+ * invitation by email and sends a new link the same way
+ * /invitations/:id/resend does.
  */
 app.post("/:id/resend-invite", requirePermission("users.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
@@ -1093,18 +1165,18 @@ app.post("/:id/resend-invite", requirePermission("users.manage"), async (c) => {
     .where(eq(users.id, id))
     .limit(1);
   if (urows.length === 0) return c.json({ error: "Member not found" }, 404);
+  const gate = await targetWithinActorCompanies(c, id);
+  if (!gate.ok) return c.json(gate.body, 403);
   const member = urows[0];
   if (member.status === "active") {
     return c.json({ error: "This member has already joined" }, 409);
   }
 
-  // Newest still-pending invitation for this member's email (same token
-  // stays valid — we only re-fire the email).
+  // Newest still-pending invitation for this member's email.
   const rows = await db
     .select({
       id: invitations.id,
       email: invitations.email,
-      token: invitations.token,
       expires_at: invitations.expires_at,
       role_name: roles.name,
     })
@@ -1124,30 +1196,7 @@ app.post("/:id/resend-invite", requirePermission("users.manage"), async (c) => {
     );
   }
 
-  const identity = await activeCompanyEmailIdentity(c.env, c.get("companyCode"));
-  const invite_url = publicUrl(c.env, `/invite/${inv.token}`, identity.companyCode);
-  const sendResult = await sendEmail(c.env, {
-    to: inv.email,
-    subject: `You're invited to ${identity.productName}`,
-    html: inviteEmailHtml({
-      link: invite_url,
-      roleName: inv.role_name,
-      inviterName: me?.name || me?.email || "Your admin",
-      expiresIn: "14 days",
-      productName: identity.productName,
-    }),
-    purpose: "member_invite",
-    refType: "invitation",
-    refId: inv.id,
-    companyCode: identity.companyCode,
-  });
-
-  return c.json({
-    ok: true,
-    invite_url,
-    email_sent: sendResult.status === "sent",
-    email_status: sendResult.status,
-  });
+  return c.json(await reissueInvitation(c, inv));
 });
 
 /**
@@ -1198,6 +1247,7 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
       name: users.name,
       department_id: users.department_id,
       status: users.status,
+      role_id: users.role_id,
     })
     .from(users)
     .where(eq(users.id, id))
@@ -1257,11 +1307,14 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
 
   if (body.role_id != null) {
     const role = await db
-      .select({ id: roles.id })
+      .select({ id: roles.id, permissions: roles.permissions })
       .from(roles)
       .where(eq(roles.id, body.role_id))
       .limit(1);
     if (role.length === 0) return c.json({ error: "Role not found" }, 404);
+    if (body.role_id !== current[0].role_id && roleBeyond(me, role[0].permissions)) {
+      return c.json({ error: ROLE_BEYOND_YOU }, 403);
+    }
     set.role_id = body.role_id;
   }
 
@@ -1286,6 +1339,8 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
   if (body.password) {
     const strength = validatePasswordStrength(body.password, current[0].email);
     if (!strength.ok) return c.json({ error: strength.error }, 400);
+    const gate = await targetWithinActorCompanies(c, id);
+    if (!gate.ok) return c.json(gate.body, 403);
     set.password_hash = await hashPassword(body.password);
   }
 
@@ -1381,6 +1436,10 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
       .limit(1);
     if (clash.length && clash[0].id !== id) {
       return c.json({ error: "A user with that email already exists" }, 409);
+    }
+    if (em !== current[0].email) {
+      const gate = await targetWithinActorCompanies(c, id);
+      if (!gate.ok) return c.json(gate.body, 403);
     }
     set.email = em;
   }
@@ -1503,11 +1562,24 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
     await bustUserSessions(c.env, id);
     await db.delete(sessions).where(eq(sessions.user_id, id));
     await closePersonalMailOnDisable(c.env.DB, id);
+  } else if (set.password_hash) {
+    // A new password ends whoever was signed in with the old one, as a reset link does (auth.ts), AI apps included.
+    await bustUserSessions(c.env, id);
+    await db.delete(sessions).where(eq(sessions.user_id, id));
+    await revokeUserTokens(c.env.DB, id);
   } else if (set.role_id != null) {
     // Role change keeps the sessions alive but leaves the cached AuthUser's
     // permissions stale for up to 60s. Bust the caches so the next request
     // re-hydrates the new role/permissions.
     await bustUserSessions(c.env, id);
+  }
+  if (set.password_hash) await clearLoginLock(c.env, id);
+  // A link sent before a new password or a new sign-in email does not open the account afterwards.
+  if (set.password_hash || (set.email && set.email !== current[0].email)) {
+    await db
+      .update(password_resets)
+      .set({ consumed_at: sql`to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS')` as unknown as string })
+      .where(and(eq(password_resets.user_id, id), isNull(password_resets.consumed_at)));
   }
   if (body.status === "active" && current[0].status === "disabled") {
     await reopenPersonalMailbox(c.env.DB, id);
@@ -1731,7 +1803,6 @@ app.get("/invitations", requirePermissionOrSalesDirector("users.read"), async (c
       email: invitations.email,
       role_id: invitations.role_id,
       role_name: roles.name,
-      token: invitations.token,
       expires_at: invitations.expires_at,
       created_at: invitations.created_at,
       accepted_at: invitations.accepted_at,
@@ -1755,12 +1826,7 @@ app.get("/invitations", requirePermissionOrSalesDirector("users.read"), async (c
     .leftJoin(inviter, eq(inviter.id, invitations.invited_by))
     .where(and(...inviteConds))
     .orderBy(desc(invitations.created_at));
-  return c.json({
-    invitations: rows.map((r) => ({
-      ...r,
-      invite_url: publicUrl(c.env, `/invite/${r.token}`),
-    })),
-  });
+  return c.json({ invitations: rows });
 });
 
 /**
@@ -1824,7 +1890,7 @@ app.post("/:id/impersonate", requirePermission("users.manage"), async (c) => {
   await c.env.DB.prepare(
     `INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)`
   )
-    .bind(token, id, expires)
+    .bind(await storedTokenKey(token), id, expires)
     .run();
 
   await audit(c, {
@@ -1847,7 +1913,7 @@ app.post("/:id/impersonate", requirePermission("users.manage"), async (c) => {
 /**
  * POST /api/users/:id/reset-password
  * Admin-triggered "send reset link". THE ACCOUNT IS NOT TOUCHED — no hash, no
- * status, no session change; only redeeming the link changes anything. It must
+ * status, no session change (a sign-in lock from wrong passwords is cleared); only redeeming the link changes anything. It must
  * NOT return the token either: the link is a credential and goes to the
  * mailbox, never to the admin who pressed the button. Both of those are
  * deliberate removals, not omissions — the full reasoning, the owner's wording
@@ -1901,11 +1967,12 @@ app.post("/:id/reset-password", requirePermission("users.manage"), async (c) => 
       and(eq(password_resets.user_id, id), isNull(password_resets.consumed_at))
     );
 
+  await clearLoginLock(c.env, id);
   const token = generateToken();
   const expiresAt = isoIn(RESET_TTL_SECONDS);
   await db.insert(password_resets).values({
     user_id: id,
-    token,
+    token: await storedTokenKey(token),
     requested_by: me?.id || null,
     expires_at: expiresAt,
   });

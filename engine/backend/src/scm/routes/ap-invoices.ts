@@ -55,8 +55,11 @@ import { supabaseAuth } from '../middleware/auth';
 import { fmtSen } from '../shared/format';
 import { duplicateBillRefusal, findDuplicateSupplierBill } from '../lib/duplicate-supplier-bill';
 import { listDuplicateSupplierBillsHandler } from './ap-duplicate-bills';
-import { afterBillSavedBestEffort, billableRequest, linkBillToRequest, releaseRequestsOfBillBestEffort } from '../../conts/request-ap-invoice';
+import { addableRequest, afterBillSavedBestEffort, billableRequest, linkBillToRequest, releaseRequestsOfBillBestEffort } from '../../conts/request-ap-invoice';
+import { copyPapers, toBill } from '../../conts/copy-papers';
+import { requestOfParts } from '../../conts/request-bills';
 import { formalInvoiceBookedBestEffort } from '../../conts/formal-invoice';
+import { flagBillsNotInLedger } from '../../conts/bills-not-in-ledger';
 
 const isUniqueClash = (e: { code?: string; message?: string } | null | undefined) => !!e && (e.code === '23505' || /duplicate key/i.test(String(e.message ?? '')));
 
@@ -183,7 +186,7 @@ export const listApInvoicesHandler = async (c: any): Promise<Response> => {
        the Finance side sees a supplier's whole debt. */
     const { data, error } = await scopeToCompany(
       sb.from('purchase_invoices')
-        .select('id, invoice_number, supplier_invoice_ref, supplier_id, invoice_date, due_date, currency, total_sen, paid_sen, status, notes, supplier:suppliers(id, code, name)')
+        .select(PI_LIST_SELECT)
         .in('status', ['POSTED', 'PARTIALLY_PAID', 'PAID', 'ON_HOLD']), c,
     ).order('invoice_date', { ascending: false }).limit(500);
     if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
@@ -192,6 +195,8 @@ export const listApInvoicesHandler = async (c: any): Promise<Response> => {
   rows.sort(compareApListRows);
   const tagged = await withTags(sb, co.companyId, rows);
   if ('error' in tagged) return c.json({ error: 'load_failed', reason: tagged.error }, 500);
+  const flagged = await flagBillsNotInLedger(sb, co.companyId, rows);
+  if ('error' in flagged) return c.json({ error: 'load_failed', reason: flagged.error }, 500);
   return c.json({ rows });
 };
 
@@ -255,7 +260,7 @@ const compareApListRows = (a: Row, b: Row): number =>
   String(b.invoiceDate ?? '').localeCompare(String(a.invoiceDate ?? '')) || String(b.invoiceNumber).localeCompare(String(a.invoiceNumber));
 
 const PI_LIST_STATUSES = ['POSTED', 'PARTIALLY_PAID', 'PAID', 'ON_HOLD'];
-const PI_LIST_SELECT = 'id, invoice_number, supplier_invoice_ref, supplier_id, invoice_date, due_date, currency, total_sen, paid_sen, status, notes, supplier:suppliers(id, code, name)';
+const PI_LIST_SELECT = 'id, invoice_number, supplier_invoice_ref, supplier_id, invoice_date, due_date, currency, total_sen, paid_sen, status, notes, migrated_no_stock, opening_balance, supplier:suppliers(id, code, name)';
 const DEFAULT_AP_PAGE_SIZE = 50;
 const MAX_AP_PAGE_SIZE = 100;
 const MAX_SEARCH_SUPPLIER_IDS = 200;
@@ -349,6 +354,8 @@ async function listApInvoicesPaged(c: ApCtx, sb: ApSupabase, companyId: number, 
   const rows = merged.slice(page * pageSize, (page + 1) * pageSize);
   const tagged = await withTags(sb, companyId, rows);
   if ('error' in tagged) return c.json({ error: 'load_failed', reason: tagged.error }, 500);
+  const flagged = await flagBillsNotInLedger(sb, companyId, rows);
+  if ('error' in flagged) return c.json({ error: 'load_failed', reason: flagged.error }, 500);
   return c.json({ rows, total, page, pageSize });
 }
 
@@ -430,6 +437,9 @@ function shape(kind: 'API' | 'PI', r: Row): Row {
     provisional: r.provisional === true,
     /* What a month's Make final owes owners, kept as the Unit report has it (Conts; conts/owner-invoices.ts). */
     ownerMonth: r.owner_month ?? null,
+    /* Conts (conts/bills-not-in-ledger.ts): what decides whether a posted bill is in the ledger. */
+    migratedNoStock: r.migrated_no_stock === true,
+    openingBalance: r.opening_balance === true,
   };
 }
 
@@ -445,8 +455,17 @@ export const apInvoiceDetailHandler = async (c: any): Promise<Response> => {
   if (lines.error) return c.json({ error: 'load_failed', reason: lines.error.message }, 500);
   if (sup.error) return c.json({ error: 'load_failed', reason: sup.error.message }, 500);
   /* The payment requests paid through it: the one it was made from, and a deposit's balance (chew, 15 Nov 2026). */
-  const { data: reqs } = await sb.from('payment_requests').select('id, request_no, type, status, amount_sen, parent_request_id')
+  let { data: reqs } = await sb.from('payment_requests').select('id, request_no, type, status, amount_sen, parent_request_id')
     .eq('company_id', found.inv.company_id).eq('ap_invoice_id', found.inv.id);
+  /* The other half of a request split into two bills (finance, 24 Dec 2026): the request's ap_invoice_id is on one of them. */
+  if ((reqs ?? []).length === 0 && found.inv.status !== 'CANCELLED') {
+    const partOf = (await requestOfParts(sb, [String(found.inv.id)]).catch(() => new Map<string, string>())).get(String(found.inv.id));
+    if (partOf) {
+      const { data: split } = await sb.from('payment_requests').select('id, request_no, type, status, amount_sen, parent_request_id')
+        .eq('company_id', found.inv.company_id).eq('id', partOf);
+      reqs = split;
+    }
+  }
   const requests = ((reqs ?? []) as Row[]).map((r) => ({ id: r.id, requestNo: r.request_no, type: r.type, status: r.status, amountSen: Number(r.amount_sen), balance: !!r.parent_request_id }));
   /* What the bill is for (finance, 15 Dec 2026): each line's project and unit by name, and the bill's own list of
      them for its header, as the list's Project / unit column shows them. */
@@ -503,6 +522,8 @@ export const createApInvoiceHandler = async (c: any): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
+  if (Array.isArray(body.splitBills)) return createSplitBills(c, sb, co.companyId, requestId, body);
+  if (body.secondBill === true) return createSecondBill(c, sb, co.companyId, requestId, body);
   const got = await billableRequest(c, sb, co.companyId, requestId);
   if (!got.ok) return got.res;
   const made = await createApInvoiceCore(c, body, { paymentRequestId: requestId });
@@ -515,9 +536,64 @@ export const createApInvoiceHandler = async (c: any): Promise<Response> => {
   return made;
 };
 
+type Ctx = Parameters<typeof vouchersPaying>[0];
+type Db = Parameters<typeof vouchersPaying>[1];
+
+/** The request's papers this half of a split takes; every one when the form names none. */
+const fileIdsOf = (raw: unknown): string[] | undefined => (Array.isArray(raw) ? raw.map(String) : undefined);
+
+/** A payment request booked as two bills at once (finance, 24 Dec 2026): two invoices came under one request. `splitBills`
+ *  holds each one's own fields; the supplier is the body's, the same for both. Both are made or neither is. A deposit's
+ *  quotation is one bill, so a deposit is not split. */
+async function createSplitBills(c: Ctx, sb: Db, companyId: number, requestId: string, body: Row): Promise<Response> {
+  const bills = body.splitBills as Array<Row | null>;
+  if (bills.length !== 2 || bills.some((b) => b === null || typeof b !== 'object')) {
+    return c.json({ error: 'two_bills', message: 'Splitting makes two AP invoices: fill in both.' }, 400);
+  }
+  const got = await billableRequest(c, sb, companyId, requestId);
+  if (!got.ok) return got.res;
+  if (got.r.type !== 'PAYMENT') return c.json({ error: 'deposit', message: `${got.r.request_no} is a deposit: its quotation is one AP invoice.` }, 409);
+  const made: Array<{ id: string; invoice_number: string; supplier_id: string; total_sen: number }> = [];
+  for (const [i, b] of bills.entries()) {
+    const res = await createApInvoiceCore(c, { ...b, supplierId: body.supplierId, provisional: false }, { paymentRequestId: requestId, requestPart: i === 0 ? 1 : 2 });
+    if (res.status !== 201) {
+      /* The second was refused (a bill number used before, an account): the first, still a draft nothing names, goes. */
+      for (const m of made) {
+        await sb.from('ap_invoice_lines').delete().eq('company_id', companyId).eq('invoice_id', m.id);
+        await sb.from('ap_invoices').delete().eq('company_id', companyId).eq('id', m.id).eq('status', 'DRAFT');
+      }
+      const why = (await res.json()) as { message?: string; error?: string };
+      return c.json({ ...why, message: `Invoice ${i + 1}: ${why.message ?? why.error ?? 'not saved'}` }, res.status as 400);
+    }
+    made.push(((await res.json()) as { invoice: (typeof made)[number] }).invoice);
+  }
+  const [first, second] = made as [(typeof made)[number], (typeof made)[number]];
+  const refused = await linkBillToRequest(c, sb, companyId, got.r, first, fileIdsOf(bills[0]?.fileIds));
+  if (refused) {
+    await sb.from('ap_invoices').update({ status: 'CANCELLED', cancelled_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+      .eq('company_id', companyId).eq('id', second.id).eq('status', 'DRAFT');
+    return refused;
+  }
+  await copyPapers(c, sb, companyId, { requestIds: [requestId], fileIds: fileIdsOf(bills[1]?.fileIds) }, toBill(second.id));
+  await afterBillSavedBestEffort(sb, first.id);
+  return c.json({ ok: true, invoice: first, invoices: made }, 201);
+}
+
+/** The second bill of a split request made again, after one of the two was cancelled. Its supplier is the request's. */
+async function createSecondBill(c: Ctx, sb: Db, companyId: number, requestId: string, body: Row): Promise<Response> {
+  const got = await addableRequest(c, sb, companyId, requestId);
+  if (!got.ok) return got.res;
+  const res = await createApInvoiceCore(c, { ...body, supplierId: got.r.supplier_id ?? body.supplierId, provisional: false }, { paymentRequestId: requestId, requestPart: got.part });
+  if (res.status !== 201) return res;
+  const inv = ((await res.clone().json()) as { invoice: { id: string } }).invoice;
+  await copyPapers(c, sb, companyId, { requestIds: [requestId], fileIds: fileIdsOf(body.fileIds) }, toBill(inv.id));
+  await afterBillSavedBestEffort(sb, inv.id);
+  return res;
+}
+
 /** Raise a DRAFT bill from `body` (the POST / fields). `from` is set only by the engine itself: a bill made from a
     payment request (conts/request-ap-invoice.ts) names it, and takes as many lines as the request has. */
-export async function createApInvoiceCore(c: any, body: any, from: { paymentRequestId?: string } = {}): Promise<Response> {
+export async function createApInvoiceCore(c: any, body: any, from: { paymentRequestId?: string; requestPart?: 1 | 2 } = {}): Promise<Response> {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.create') && !hasHouzsPerm(c, 'scm.payment_voucher.write')) {
     return c.json(NO_PERM('raise an AP invoice'), 403);
   }
@@ -574,6 +650,7 @@ export async function createApInvoiceCore(c: any, body: any, from: { paymentRequ
     created_by: String(c.get('user')?.id ?? ''),
     provisional: body.provisional === true,
     ...(from.paymentRequestId ? { payment_request_id: from.paymentRequestId } : {}),
+    ...(from.requestPart ? { request_part: from.requestPart } : {}),
   }).select(HEADER).single();
   if (insErr && from.paymentRequestId && isUniqueClash(insErr)) {
     return c.json({ error: 'bill_exists', message: 'This request already has an AP invoice.' }, 409);

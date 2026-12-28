@@ -98,7 +98,7 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!maySetServicePrices(session)) return fail('FORBIDDEN', 'Setting prices is not in your access.', 403);
-  if (!(await hasCleanPrices(env))) return fail('NOT_CONFIGURED', 'Cleaning prices need a database update (migration 0126) that is not applied yet.', 501);
+  if (!(await hasCleanPrices(env))) return fail('NOT_CONFIGURED', 'Cleaning prices need a system update from IT.', 501);
   const b = await request.json<any>().catch(() => null);
   const byItem = typeof b?.itemId === 'string' && !!b.itemId;
   if (!byItem && !(PRICE_KINDS as readonly string[]).includes(b?.kind)) return fail('VALIDATION', 'Pick the clean type.', 422, { kind: 'Pick the clean type.' });
@@ -114,7 +114,7 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   const begun = isDayStr(from) && from <= today;
   const dryRun = b.dryRun === true;
   const dated = await hasDatedUnitPrices(env);
-  if ((from != null || byItem) && !dated) return fail('NOT_CONFIGURED', 'Dated unit prices need a database update (migration 0186) that is not applied yet.', 501);
+  if ((from != null || byItem) && !dated) return fail('NOT_CONFIGURED', 'Dated unit prices need a system update from IT.', 501);
   // Nothing already charged changes from a day still to come (or with no day): the preview is empty.
   if (dryRun && !begun) return json({ dryRun: true, effectiveFrom: isDayStr(from) ? from : null, ...planReprice([], new Set(), new Set()), replaces: [] });
   if (await hasServicePrices(env)) {
@@ -167,7 +167,7 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!maySetServicePrices(session)) return fail('FORBIDDEN', 'Setting prices is not in your access.', 403);
-  if (!(await hasDatedUnitPrices(env))) return fail('NOT_CONFIGURED', 'Dated unit prices need a database update (migration 0186) that is not applied yet.', 501);
+  if (!(await hasDatedUnitPrices(env))) return fail('NOT_CONFIGURED', 'Dated unit prices need a system update from IT.', 501);
   const q = new URL(request.url).searchParams;
   const unitId = q.get('unitId') ?? '', itemId = q.get('itemId') ?? '', from = q.get('effectiveFrom') ?? '';
   if (!isDayStr(from) || from <= mytToday()) return fail('VALIDATION', 'That price is already in force, so it cannot be cancelled.', 422);

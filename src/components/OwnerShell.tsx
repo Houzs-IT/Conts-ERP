@@ -34,7 +34,7 @@ export default function OwnerShell({ children }: { children: ReactNode }) {
         </Link>
         <Button variant="secondary" size="touch" onClick={logout} icon={<Icon name="LogOut" size="nav" />} style={{ flex: 'none' }}>
           {/* On a phone the word gives way to the owner's own name; the icon and the button's name stay. */}
-          <span className="max-[479px]:sr-only">Log out</span>
+          <span className="max-[479px]:sr-only">Sign out</span>
         </Button>
       </header>
       <main className="flex-1 w-full max-w-[1240px] min-[1700px]:max-w-[1560px] mx-auto box-border p-[clamp(16px,3vw,32px)]">

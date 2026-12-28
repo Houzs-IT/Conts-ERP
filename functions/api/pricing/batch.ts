@@ -41,7 +41,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const r = applyOps(before, ops, holidayEve);
     const base = { unitId: u.id, unitNumber: u.unit_number, propertyName: u.property_name, before: gridOf(before), holidayEveBefore: before.levels.holidayEve };
     if ('error' in r) return { ...base, error: r.error, after: null, changes: null, settings: null as null | { before: typeof before; after: typeof before } };
-    if (!ready && needsLevels(r.next)) return { ...base, error: 'Holiday prices, % and fixed channel prices need a database update (migration 0202) first.', after: null, changes: null, settings: null };
+    if (!ready && needsLevels(r.next)) return { ...base, error: 'Holiday prices, % and fixed channel prices need a system update from IT first.', after: null, changes: null, settings: null };
     return { ...base, error: null as string | null, after: gridOf(r.next), holidayEveAfter: r.next.levels.holidayEve, changes: diffSettings(before, r.next), settings: { before, after: r.next } };
   });
   const changed = results.filter(r => r.changes && (r.changes.prices.length || r.changes.rules.length || r.changes.eve));

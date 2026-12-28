@@ -31,15 +31,17 @@
  *               names: its method, the exact address, the body keys and query keys the entry lists
  *               (mcpActions.ts connectorDecision). The route then runs its own permission and company checks as
  *               the person, as from their browser.
- *   limits      one rule for every confirmed action: DAILY_LIMITS per person per 24 hours, normal and high counted apart.
+ *   limits      no daily ceiling on confirmed actions (owner 25 Dec 2026). Only the per-minute and per-day LOOKUP
+ *               guard in mcpMore.ts, which is the runaway-loop guard.
  *
  * Pure: unit-tested in src/lib/mcpCatalog.test.mjs.
  */
 import { CATALOG as RAW_CATALOG } from './mcpCatalogData';
 import { DELETE_SCAN } from './mcpDeleteScanData';
 import { WRITE_OVERRIDES, type OwnLines } from './mcpWriteOverrides';
-import { ANY_FIELDS_REASON, NO_RECORD_PAGE_REASON, UNCARDED_DELETE_REASON, isAccountRule, mustNeverOpen, openRuleFor, type RemovalRule, type SecretRule } from './mcpOpenActions';
+import { ANY_FIELDS_REASON, NO_RECORD_PAGE_REASON, UNCARDED_DELETE_REASON, isAccountRule, mustNeverOpen, neverFields, openRuleFor, type RemovalRule, type SecretRule } from './mcpOpenActions';
 import { classifyPath, pathIsCanonical } from './mcpAccess';
+import { fieldLabel } from './mcpWords';
 
 export type Tier = 'normal' | 'high' | 'excluded';
 export type WriteMethod = 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -75,6 +77,13 @@ export interface CatalogEntry {
   readonly query?: readonly string[];
   readonly highWhen?: Readonly<Record<string, readonly unknown[] | 'any'>>;
   readonly read?: string | null;
+  /** Which row of a list read is the record, where it is not "the row whose id is the address's last :name" (drill, 25
+   *  Dec 2026: leave, penalties, banks and others were always "not found"). list: the list's key in the answer; param:
+   *  the :name that identifies the row (an :action never does); match: the row's own field it equals, dots going down; body: the
+   *  field of the changes that holds the reference, for a route with none in its address. */
+  readonly row?: { readonly list?: string; readonly param?: string; readonly match?: string; readonly body?: string };
+  /** The only values the route takes for a field, so the AI is told them and a wrong one is refused before it is proposed. */
+  readonly values?: Readonly<Record<string, readonly string[]>>;
   readonly internal?: readonly string[];
   readonly reason?: string;
   /** Body keys that carry addresses something is sent or invited to: any address outside the company makes the
@@ -107,7 +116,21 @@ export interface CatalogEntry {
   /** An open route with no single record to read before it (a run, an import, a new list): the card shows exactly what
    *  will be sent, and nothing else. */
   readonly showsSentOnly?: true;
+  /** Set by applyWriteRules from PREVIEWED: the card also lists every record the action changes, worked out by a dry
+   *  run of its own route that is rolled back (mcpPreview.ts). */
+  readonly preview?: true;
 }
+
+/** Opened actions with nothing to read before them whose handler works out what it writes: each is tried first in a
+ *  dry run, so the card shows the records and not only what was sent. This opens nothing: the flag only reaches an
+ *  entry that is open already. Where a dry run cannot be done, the card says so and shows what is sent, as before. */
+export const PREVIEWED: ReadonlySet<string> = new Set([
+  'housekeeping_plan', 'housekeeping_price_raise', 'housekeeping_prices_set', 'housekeeping_unit_prices_set',
+  'airbnb_recon_income_types_create', 'expenses_create', 'expenses_clean_charges', 'finance_payables_create',
+  'finance_unit_pnl_limits_set', 'owner_close_lock', 'payouts_create', 'statements_finalise',
+  'payroll_generate', 'operations_service_prices_create', 'contracts_create', 'blocks', 'reservations_create',
+  'reservations_mark_paid_out', 'payment_vouchers_create', 'purchase_invoices_create',
+]);
 
 /* ---------- removals, accounts, messages, sign-off, money and imports: opened route by route (owner, 22 Dec 2026) ----------
  * Everything not opened in mcpOpenActions.ts keeps the 15 Dec 2026 rule below: it is never offered. */
@@ -198,7 +221,9 @@ export function deletesRowsUnallowed(method: string, path: string): boolean {
  *      override is excluded (never), with the reason, and no named tool may use it inside its own step (`internal`
  *      dropped).
  */
-export function applyWriteRules(e: CatalogEntry): CatalogEntry {
+export function applyWriteRules(raw: CatalogEntry): CatalogEntry {
+  const shut = neverFields(raw.method, raw.path);
+  const e: CatalogEntry = shut.length && Array.isArray(raw.body) ? { ...raw, body: raw.body.filter(k => !shut.includes(k)) } : raw;
   const { internal: _internal, ...rest } = e;
   const key = `${e.method} ${e.path}`;
   const never = mustNeverOpen(e.path);
@@ -227,6 +252,7 @@ export function applyWriteRules(e: CatalogEntry): CatalogEntry {
     return {
       ...open, tier: 'high', open: true, why: rule.why,
       ...(nothingToRead && !rule.removal ? { showsSentOnly: true as const } : {}),
+      ...(nothingToRead && !rule.removal && PREVIEWED.has(e.id) ? { preview: true as const } : {}),
       ...(rule.removal ? { removal: rule.removal } : {}),
       ...(rule.secret ? { secret: rule.secret } : {}),
       ...(rule.replySecret ? { replySecret: rule.replySecret } : {}),
@@ -350,6 +376,7 @@ export function bodyAllowed(e: CatalogEntry, body: unknown): boolean {
   if (body === undefined) return true;
   if (e.body === 'list') return Array.isArray(body);
   if (!isObj(body)) return false;
+  if (neverFields(e.method, e.path).some(k => k in body)) return false;
   if (e.body === 'any') return true;
   const keys = e.body;
   return Object.keys(body).every(k => keys.includes(k));
@@ -410,15 +437,9 @@ export const fenceAdmits = (e: CatalogEntry) => !mustNeverOpen(e.path)
 
 /* ---------- limits ---------- */
 
-/** Confirmed actions per person in any 24 hours: normal (every named action and normal-tier change) and high, counted
- *  apart. The one daily rule of the connector. */
-export const DAILY_LIMITS = { normal: 30, high: 10 } as const;
-
-export function dailyLimitRefusal(tier: 'normal' | 'high', done: { normal: number; high: number }): string | null {
-  const max = DAILY_LIMITS[tier];
-  if (done[tier] < max) return null;
-  return `Not done: the limit of ${max} ${tier === 'high' ? 'high-risk ' : ''}AI actions in 24 hours is reached. Do it in the ERP instead.`;
-}
+/* No ceiling on how many actions a person may confirm in a day (owner, 25 Dec 2026; it was 30 normal and 10 high-risk
+ * per 24 hours). Every action still needs its own yes or its own Approve, once, before it lapses. The per-minute guard
+ * against a runaway loop is a different rule and stays: mcpMore.ts RATE_PER_MINUTE. */
 
 /* ---------- the switches, said plainly ---------- */
 
@@ -461,9 +482,11 @@ export function normaliseBreaks<T>(v: T): T {
 export const hasUnsafeText = (t: string) => UNSAFE_TEXT.test(t);
 /** The first unsafe character's code (for the reason), as U+XXXX. */
 const unsafeCode = (t: string) => { const m = UNSAFE_TEXT.exec(t); return m ? `U+${m[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}` : ''; };
+/** A field's path as words; a phrase ("The value") stays as it is. */
+const keyWords = (key: string) => (/\s/.test(key) ? key : fieldLabel(key));
 /** Null when a text can be shown as it is; else why not. */
 export function textRefusal(t: string, key: string): string | null {
-  return hasUnsafeText(t) ? `${key} contains a hidden or control character (${unsafeCode(t)}) that could make it look like something else. Write it without one.` : null;
+  return hasUnsafeText(t) ? `${keyWords(key)} contains a hidden or control character (${unsafeCode(t)}) that could make it look like something else. Write it without one.` : null;
 }
 
 /** Null when no text anywhere in a named action's payload (email, meeting, reply) carries a hidden or control
@@ -471,10 +494,10 @@ export function textRefusal(t: string, key: string): string | null {
 export function payloadTextRefusal(payload: unknown): string | null {
   const ONE_LINE = new Set(['subject', 'title', 'to', 'cc', 'bcc', 'guestEmails', 'recipients', 'fromAddress', 'mailbox', 'organizer', 'attendees', 'videoUrl', 'roomId']);
   const walk = (v: unknown, key: string, line: boolean, depth: number): string | null => {
-    if (depth > 20) return `${key} is nested too deeply to show.`;
+    if (depth > 20) return `${keyWords(key)} is nested too deeply to show.`;
     if (typeof v === 'string') {
       if (hasUnsafeText(v)) return textRefusal(v, key);
-      if (line && /[\r\n\t]/.test(v)) return `${key} must be on one line.`;
+      if (line && /[\r\n\t]/.test(v)) return `${keyWords(key)} must be on one line.`;
       return null;
     }
     if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) { const r = walk(v[i], key, line, depth + 1); if (r) return r; } return null; }
@@ -493,7 +516,7 @@ export function payloadTextRefusal(payload: unknown): string | null {
 export function valueRefusal(values: Record<string, unknown> | unknown[] | unknown): string | null {
   const walk = (v: unknown, key: string, depth: number): string | null => {
     if (v === null || v === undefined || typeof v === 'number' || typeof v === 'boolean') return null;
-    if (depth > 20) return `${key} is nested too deeply to show. Do it in the ERP.`;
+    if (depth > 20) return `${keyWords(key)} is nested too deeply to show. Do it in the ERP.`;
     if (typeof v === 'string') {
       if (hasUnsafeText(v)) return textRefusal(v, key);
     } else if (Array.isArray(v)) {
@@ -505,7 +528,7 @@ export function valueRefusal(values: Record<string, unknown> | unknown[] | unkno
       }
     }
     const t = typeof v === 'string' ? v : JSON.stringify(v);
-    if (t.length > MAX_VALUE_CHARS) return `${key} is ${t.length} characters long: over the ${MAX_VALUE_CHARS} a proposal can show in full. Do it in the ERP, or split it into smaller changes.`;
+    if (t.length > MAX_VALUE_CHARS) return `${keyWords(key)} is ${t.length} characters long: over the ${MAX_VALUE_CHARS} that can be shown in full. Do it in the ERP, or split it into smaller changes.`;
     return null;
   };
   if (Array.isArray(values)) return walk(values, 'The list', 0);

@@ -248,7 +248,7 @@ export const SofaComboTab = ({ supplierId }: ComboTabProps) => {
             Module-set combo deals with optional same-fabric-tier discount.
             Append-only history; edits = a new row with a fresher effective date.
             {supplierId
-              ? ' These combos are scoped to this supplier and used for purchasing (PO auto-pricing).'
+              ? ' These combos belong to this supplier and used for purchasing (PO auto-pricing).'
               : ' All combos apply to every customer (2990 B2C model).'}
           </p>
         </div>
@@ -1130,7 +1130,7 @@ function BatchEditModal({
           color: 'var(--fg-soft)', margin: 0,
         }}>
           Appends a new effective-dated row for each selected combo with the new
-          prices. Existing rows stay in history; composition, scope, label, and
+          prices. Existing rows stay in history; composition, what they cover, label, and
           notes are preserved — only the seat-height prices change. To change a
           combo's modules, use <strong>Edit composition…</strong> on the card.
         </p>

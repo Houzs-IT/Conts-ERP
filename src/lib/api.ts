@@ -1,5 +1,6 @@
 import type { ApiError } from './types';
 import { clearSnapshots, saveSnapshot } from './snapshots';
+import { requestStarted } from './pageSpeedStart';
 
 // Fields written out rather than as constructor parameter properties, so Node can load this file for tests (type
 // stripping does not support those).
@@ -64,7 +65,11 @@ export function friendlyMessage(status: number, code: string | undefined, messag
     .replace(/\s*\((?:status|HTTP|code)?\s*\d{3}\)/gi, '')
     .replace(/\s*\b(?:status|HTTP)\s*\d{3}\b/gi, '')
     .trim();
-  if (cleaned && !TECHNICAL.test(cleaned) && cleaned.length <= 400) return cleaned;
+  // One word with no space, or a permission's own name, is a code and not a sentence.
+  const isCode = !!cleaned && (!/\s/.test(cleaned) || /\b[a-z]+:[A-Za-z]+(:[a-z]+)?\b/.test(cleaned));
+  if (cleaned && !isCode && !TECHNICAL.test(cleaned) && cleaned.length <= 400) return cleaned;
+  const known = code && CODE_MESSAGE[code];
+  if (isCode && !known) return `${statusMessage(status)} If it keeps happening, tell IT. (Code: ${code && code !== 'UNKNOWN' ? code : cleaned})`;
   return (code && CODE_MESSAGE[code]) || statusMessage(status);
 }
 
@@ -150,6 +155,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const isRead = !init?.method || init.method === 'GET';
   if (!isRead && LAYOUT_ONLY.test(path.split('?')[0])) return requestOnce<T>(path, init, isRead);
   if (!isRead) {
+    takeEarly('/auth/session');
     wrote();
     try { return await requestOnce<T>(path, init, isRead); } finally { wrote(); }
   }
@@ -160,7 +166,31 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
  *  on after the gateway gave up. "Try again" would invite a second copy, so it says to check first. */
 const MAYBE_SAVED = 'No answer came back from the server in time, so this change may still have been saved. Refresh the page and check before trying again.';
 
+/** For lib/errorReporter.ts: a 5xx, a request never answered in time, or a slow one. A quick failure with no answer
+ *  is the person's own connection, and a file upload is slow by nature. */
+function requestProblem(path: string, status: number | undefined, ms: number, upload: boolean) {
+  const kind = status === 408 || status === 504 || status === 524 || (!status && ms >= 30_000) ? 'timeout'
+    : status && status >= 500 ? '5xx' : status && ms >= 5_000 && !upload ? 'slow' : null;
+  if (kind && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('conts:request-problem', { detail: { kind, api: path, status } }));
+}
+
+/** One request, counted in the time of the page it was made for (lib/pageSpeedStart.ts). */
 async function requestOnce<T>(path: string, init: RequestInit | undefined, isRead: boolean): Promise<T> {
+  const answered = requestStarted();
+  try { return await sendAndRead<T>(path, init, isRead); } finally { answered(); }
+}
+
+/** index.html asks who is signed in before this code has arrived. Its answer is used for the first such read only: a
+ *  later one (after a sign-in, a sign-out or a new password) must ask again. */
+function takeEarly(path: string): Promise<Response> | undefined {
+  if (path !== '/auth/session' || typeof window === 'undefined') return undefined;
+  const w = window as Window & { __contsSession?: Promise<Response> };
+  const early = w.__contsSession;
+  delete w.__contsSession;
+  return early;
+}
+
+async function sendAndRead<T>(path: string, init: RequestInit | undefined, isRead: boolean): Promise<T> {
   const content = !isRead && init?.method !== 'DELETE' && ONCE.test(path.split('?')[0]) ? contentOf(init?.body) : null;
   const intent = content !== null ? `${init?.method} ${path} ${content}` : null;
   const key = intent ? writeKeys.get(intent) ?? crypto.randomUUID() : null;
@@ -177,10 +207,11 @@ async function requestOnce<T>(path: string, init: RequestInit | undefined, isRea
   // Writes are never retried, not even after a 503: the first attempt may have been applied. (One carrying an
   // Idempotency-Key could be, since the server would hand back the first answer; nothing replays them yet.)
   let res: Response | undefined;
+  const sentAt = Date.now();
   for (let attempt = 0; attempt < (isRead ? 2 : 1); attempt++) {
     if (attempt > 0) await new Promise((r) => setTimeout(r, 300));
     try {
-      res = await send();
+      res = await (takeEarly(path) ?? send());
     } catch (e) {
       // A cancelled request is passed on as it is (useApi ignores it); it is not "could not reach the server".
       if (isAbort(e) || init?.signal?.aborted) throw e;
@@ -195,6 +226,7 @@ async function requestOnce<T>(path: string, init: RequestInit | undefined, isRea
     if (answered) writeKeys.delete(intent);
     else setTimeout(() => { if (writeKeys.get(intent) === key) writeKeys.delete(intent); }, KEEP_UNANSWERED_MS);
   }
+  requestProblem(path, res?.status, Date.now() - sentAt, init?.body instanceof FormData);
   if (!res) throw new ApiFailure(0, 'NETWORK', isRead ? CODE_MESSAGE.NETWORK : MAYBE_SAVED);
 
   if (isRead) {
@@ -211,6 +243,8 @@ async function requestOnce<T>(path: string, init: RequestInit | undefined, isRea
     const code = e.error?.code ?? (res.status >= 500 ? 'INTERNAL' : 'UNKNOWN');
     // The account is on a temporary password: the session re-reads itself and the app shows "Set a new password".
     if (code === 'PASSWORD_CHANGE_REQUIRED') window.dispatchEvent(new Event('conts:password-change-required'));
+    // The sign-in ended while the app was open: the session re-reads itself and the sign-in screen shows.
+    if (res.status === 401 && code === 'UNAUTHENTICATED' && !path.startsWith('/auth/')) window.dispatchEvent(new Event('conts:signed-out'));
     // A gateway error on a write: the platform's answer, not our server's, so it says nothing about whether it saved.
     if (!isRead && RETRY_STATUS.has(res.status) && !e.error?.message) throw new ApiFailure(res.status, code, MAYBE_SAVED, undefined, body);
     throw new ApiFailure(res.status, code, friendlyMessage(res.status, code, e.error?.message), e.error?.fields, body);
@@ -256,9 +290,11 @@ export const api = {
  */
 export const CONFIRMATION_REQUIRED = 428;
 
-/** Shows a red "Not saved" message for a change the server refused. Used where a screen updates itself first and sends the change after. */
+/** Shows a red "Not saved" message for a change the server refused. Used where a screen updates itself first and sends the change after.
+ *  On a long form the field with the problem can be scrolled away, so its own sentence is said too. */
 export function notifyFailure(e: unknown) {
-  const message = errorMessage(e, 'Try again in a moment.');
+  const field = e instanceof ApiFailure ? Object.values(e.fields ?? {}).find(m => /[a-z]\.$/.test(m)) : undefined;
+  const message = [errorMessage(e, 'Try again in a moment.'), field].filter(Boolean).join(' ');
   window.dispatchEvent(new CustomEvent('conts:save-failed', { detail: message }));
 }
 

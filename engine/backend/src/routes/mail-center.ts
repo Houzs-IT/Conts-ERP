@@ -47,6 +47,7 @@ import {
 import { deliveryStatus } from "../lib/mail-delivery";
 import { MY_READ_JOIN, MY_UNREAD_SQL, isThreadUnreadFor, setThreadRead, threadReaders } from "../lib/mail-reads";
 import { maskLoginLinks } from "./lib/mail-outbox-mask";
+import { mayReadSignInLinks } from "./lib/sign-in-links";
 import { acksForMessages, myOwedOnThread, requestAcks, staffRecipients } from "../lib/mail-acks";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -1156,8 +1157,8 @@ app.get("/outbox", async (c) => {
       .bind(...binds, limit, offset)
       .all<OutboxRow>();
 
-    // Sign-in links (invite / reset) only for a Mail Center admin (lib/mail-outbox-mask.ts).
-    const admin = isMailAdmin(c.get("user"));
+    // Sign-in links (invite / reset) only for someone who manages accounts (lib/sign-in-links.ts).
+    const canReadLinks = mayReadSignInLinks(c.get("user"));
     const rows = (res.results ?? []).map((r) => ({
       id: r.id,
       toAddress: r.to_address ?? "",
@@ -1167,7 +1168,7 @@ app.get("/outbox", async (c) => {
       lastError: r.last_error ?? null,
       sentAt: r.sent_at ?? null,
       createdAt: r.created_at ?? "",
-      snippet: admin ? outboxSnippet(r.body_text, r.body_html) : maskLoginLinks(outboxSnippet(r.body_text, r.body_html)),
+      snippet: canReadLinks ? outboxSnippet(r.body_text, r.body_html) : maskLoginLinks(outboxSnippet(r.body_text, r.body_html)),
       attachmentNames: [] as string[],
     }));
 
@@ -1216,8 +1217,8 @@ app.get("/outbox/:id", async (c) => {
       lastError: r.last_error ?? null,
       sentAt: r.sent_at ?? null,
       createdAt: r.created_at ?? "",
-      bodyText: isMailAdmin(c.get("user")) ? r.body_text ?? "" : maskLoginLinks(r.body_text),
-      bodyHtml: isMailAdmin(c.get("user")) ? r.body_html ?? "" : maskLoginLinks(r.body_html),
+      bodyText: mayReadSignInLinks(c.get("user")) ? r.body_text ?? "" : maskLoginLinks(r.body_text),
+      bodyHtml: mayReadSignInLinks(c.get("user")) ? r.body_html ?? "" : maskLoginLinks(r.body_html),
       attachmentNames: [] as string[],
     });
   } catch (e) {

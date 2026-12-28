@@ -23,7 +23,7 @@ export interface Send {
   /** Rendered subject and body. Copy lives in copy.md, not here. */
   subject?: string;
   body: string;
-  /** Optional HTML part for an email (AI Connector morning brief / alerts). Sent with the plain-text body when the send
+  /** Optional HTML part for an email (account invitations). Sent with the plain-text body when the send
    *  happens now; it is not stored, so a retry by the scheduled job sends the plain text only. */
   html?: string;
   entityTable?: string;
@@ -52,9 +52,9 @@ function nextSendTime(now = new Date()) {
   return myt.toISOString();
 }
 
-/** {template, entity, hour} — a retry of the same event never double-sends. */
+/** {template, entity, person, hour} — a retry of the same event never double-sends. */
 async function key(s: Send) {
-  const raw = s.idempotencyKey ?? `${s.template}|${s.entityId ?? s.recipient}|${new Date().toISOString().slice(0, 13)}`;
+  const raw = s.idempotencyKey ?? `${s.template}|${s.entityId ?? ''}|${s.recipient}|${new Date().toISOString().slice(0, 13)}`;
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
 }
@@ -66,7 +66,7 @@ export async function notify(env: Env, s: Send): Promise<{ state: 'sent' | 'queu
 
   const existing = await one<{ state: string }>(env,
     'SELECT state FROM notification_log WHERE idempotency_key = ?', idem);
-  if (existing) return { state: existing.state as 'sent' | 'queued' | 'failed', reason: 'already recorded' };
+  if (existing) return { state: existing.state as 'sent' | 'queued' | 'failed', reason: 'The same message was already recorded in the last hour' };
 
   const id = crypto.randomUUID();
   const queued = !s.urgent && inQuietHours();
@@ -92,6 +92,7 @@ export async function notify(env: Env, s: Send): Promise<{ state: 'sent' | 'queu
     const providerId = await deliver(env, s);
     await run(env, `UPDATE notification_log SET state = 'sent', sent_at = ?, provider_message_id = ?${lease ? ', sending_until = NULL' : ''} WHERE id = ?`,
       nowIso(), providerId, id);
+    if (SECRET_TEMPLATES.includes(s.template)) await forgetSecretText(env, id);
     return { state: 'sent', id };
   } catch (e) {
     const reason = e instanceof Error ? e.message : 'Unknown delivery error';
@@ -101,6 +102,20 @@ export async function notify(env: Env, s: Send): Promise<{ state: 'sent' | 'queu
     await run(env, 'UPDATE notification_log SET attempts = 1, next_attempt_at = ? WHERE id = ?', retryAt(1), id).catch(() => {});
     return { state: 'failed', reason, id };
   }
+}
+
+/** Messages that carry a way into an account. Their text is needed only until they are sent. */
+const SECRET_TEMPLATES = ['account.password_reset', 'account.invited'];
+export const SECRET_TEXT_REMOVED = 'Removed after sending: it held a sign-in link or a temporary password.';
+
+/** Takes the text out of messages that carried a sign-in link or a temporary password, once sent or given up on. One
+ *  message, or every one of them for the scheduled job. Never fails the send. */
+export async function forgetSecretText(env: Env, id?: string): Promise<void> {
+  try {
+    await run(env, `UPDATE notification_log SET body = ? WHERE template IN (?, ?) AND body IS DISTINCT FROM ?
+      AND (state = 'sent' OR (state = 'failed' AND next_attempt_at IS NULL))${id ? ' AND id = ?' : ''}`,
+      SECRET_TEXT_REMOVED, ...SECRET_TEMPLATES, SECRET_TEXT_REMOVED, ...(id ? [id] : []));
+  } catch { /* a database without migration 0095: the next run after it is applied does this */ }
 }
 
 /** How long a run holds a message it is sending (migration 0103, notification_log.sending_until). Longer than any
@@ -120,7 +135,10 @@ export function retryAt(attempts: number, now = Date.now()) {
  *  (worker/scheduled.ts) resending a queued row later — the drainer must never just flip a
  *  row's state to 'sent' without going through this, or the message never really goes out. */
 export async function deliver(env: Env, s: Send): Promise<string> {
-  if (s.channel === 'in_app' || s.channel === 'push') {
+  // No phone push service exists, so a push is never reported as sent.
+  if (s.channel === 'push') throw new Error('Phone alerts are not set up. The person sees it when they open the app.');
+
+  if (s.channel === 'in_app') {
     // In-app lands in notification_log itself; the client polls /api/notifications.
     return 'internal';
   }
@@ -240,19 +258,19 @@ export async function notifyUsers(env: Env, target: NotifyTarget, n: UserNotice)
       id: crypto.randomUUID(), user_id: p.id, kind: n.kind, title: n.title.slice(0, 200), body: n.body ? n.body.slice(0, 1000) : null,
       link: n.link ?? null, entity_table: n.entityTable ?? null, entity_id: n.entityId ?? null, dedupe_key: n.dedupeKey ?? null, created_at: now,
     }));
-    const made = await all<{ user_id: string }>(env, `
+    const made = await all<{ id: string; user_id: string }>(env, `
       INSERT INTO user_notifications (id, user_id, kind, title, body, link, entity_table, entity_id, dedupe_key, created_at)
       SELECT x.id, x.user_id, x.kind, x.title, x.body, x.link, x.entity_table, x.entity_id, x.dedupe_key, x.created_at
       FROM jsonb_to_recordset(?::text::jsonb) AS x(id text, user_id text, kind text, title text, body text, link text, entity_table text, entity_id text, dedupe_key text, created_at text)
       ON CONFLICT (user_id, dedupe_key) DO NOTHING
-      RETURNING user_id`, JSON.stringify(rows));
+      RETURNING id, user_id`, JSON.stringify(rows));
 
     if (n.email && (env as any).MAIL_API_KEY && made.length) {
-      const fresh = new Set(made.map(m => m.user_id));
+      const fresh = new Map(made.map(m => [m.user_id, m.id]));
       for (const p of people) {
         if (!fresh.has(p.id) || !p.email) continue;
         try {
-          await notify(env, { template: `staff.${n.kind}`, recipient: p.email, channel: 'email', subject: n.title, body: [n.body, n.link ? `Open: ${n.link}` : null].filter(Boolean).join('\n\n'), entityTable: n.entityTable, entityId: n.entityId });
+          await notify(env, { template: `staff.${n.kind}`, recipient: p.email, channel: 'email', subject: n.title, body: [n.body, n.link ? `Open: ${n.link}` : null].filter(Boolean).join('\n\n'), entityTable: n.entityTable, entityId: n.entityId, idempotencyKey: `notice:${fresh.get(p.id)}` });
         } catch { /* recorded in notification_log by notify(); the notice above already landed */ }
       }
     }

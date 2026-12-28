@@ -97,7 +97,8 @@ describe("AI action switches: the page rows", () => {
     expect(state.list.filter((r) => r.isHighRisk)).toHaveLength(1);
     expect(state.list.every((r) => r.name && r.changes && r.needs)).toBe(true);
     expect(state.list.some((r) => r.key === MAIN_SWITCH)).toBe(false);
-    expect([state.perDay, state.perDayHigh, state.confirmMinutes]).toEqual([30, 10, 10]);
+    expect(state.confirmMinutes).toBe(10);
+    expect("perDay" in state || "perDayHigh" in state).toBe(false); // no daily limit to state (owner, 25 Dec 2026)
     expect(SWITCH_KEYS[0]).toBe(MAIN_SWITCH);
     expect(moduleNeedsText("renovation").length).toBeGreaterThan(0);
   });

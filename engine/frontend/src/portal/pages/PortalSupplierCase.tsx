@@ -32,6 +32,7 @@ import { PrintPreviewModal, usePrintPreview } from "../../components/scm-v2/Prin
 import type { PortalStatusColor } from "../types";
 import { fmtDate } from "../../vendor/shared/format";
 import { formatCurrency } from "../../lib/utils";
+import { humaniseStatusKey } from "../../vendor/scm/lib/status-pill";
 
 const ALLOWED_EXT = ["jpg", "jpeg", "png", "webp"];
 const MAX_SIZE = 10 * 1024 * 1024;
@@ -347,7 +348,7 @@ export function PortalSupplierCasePage() {
   if (!data) return null;
 
   const cs = data.case;
-  const stageLabel = STAGE_LABEL[cs.stage] || cs.stage;
+  const stageLabel = STAGE_LABEL[cs.stage] || humaniseStatusKey(cs.stage);
 
   const stageColor = STAGE_COLOR[cs.stage] ?? "grey";
   const currentStep = supplierStepFor(cs);

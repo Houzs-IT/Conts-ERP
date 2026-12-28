@@ -32,7 +32,8 @@ export function RenovationSoOrderInfo({ docNo, payment, splitProject = false }: 
 export function RenovationOrderInfoCells({ info, project, payment, splitProject = false, brand }: {
   info: Pick<CustomerPropertyValue, "building" | "unitNo" | "propertyType" | "layoutLabel" | "bedrooms" | "bathrooms" | "builtUpSqft" | "landAreaSqft" | "landSize">;
   project: ProjectShared | null;
-  payment: string | null;
+  /** Absent on a quotation, which takes no payment: no Payment cell (experience walk W1-9: an empty "Payment -"). */
+  payment?: string | null;
   /** Project ID and name in two cells, as the PO prints them. */
   splitProject?: boolean;
   /** The order's brand, shown when the order has one (owner, 10 Nov 2026). */
@@ -62,13 +63,13 @@ export function RenovationOrderInfoCells({ info, project, payment, splitProject 
       <Cell label="Start date" value={dates.start} muted={!dates.startSet} />
       <Cell label="End date" value={dates.end} muted={!dates.endSet} />
       <Cell label="Building" span value={info.building || "—"} muted={!info.building} />
-      <Cell label="Unit" value={info.unitNo || "—"} muted={!info.unitNo} />
+      <Cell label="Unit No." value={info.unitNo || "—"} muted={!info.unitNo} />
       <Cell label="Property type" value={info.propertyType || "—"} muted={!info.propertyType} />
       <Cell label="Layout" span value={layout ? `${layout}${layoutCounts}` : "—"} muted={!layout} />
       <Cell label="Built-up" value={info.builtUpSqft ? `${Number(info.builtUpSqft).toLocaleString("en-MY")} sq ft` : "—"} muted={!info.builtUpSqft} />
       {isLanded(info.propertyType) && <Cell label="Land area" value={info.landAreaSqft ? `${Number(info.landAreaSqft).toLocaleString("en-MY")} sq ft` : "—"} muted={!info.landAreaSqft} />}
       {isLanded(info.propertyType) && <Cell label="Land size" value={info.landSize || "—"} muted={!info.landSize} />}
-      <Cell label="Payment" value={payment || "—"} muted={!payment} />
+      {payment !== undefined && <Cell label="Payment" value={payment || "—"} muted={!payment} />}
     </div>
   );
 }

@@ -20,6 +20,7 @@ import { authedFetch } from './authed-fetch';
 import { piListParams } from './pi-list-export';
 import { idempotentInit } from '../../../lib/idempotency';
 import { serviceNotify } from './dialog-service';
+import { ledgerSkipSentence } from './ledger-skip-words';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 import { applyPiListMrpEnrichment, type EnrichablePiRow, type PiListMrpEnrichment } from '../../../lib/piListEnrichment';
@@ -160,7 +161,7 @@ export const usePurchaseInvoiceDetail = (ref: string | null) => useDocByRef(PURC
 export function piNotBookedProblem(res: unknown): string | null {
   const ledger = (res as { ledger?: { posted?: boolean; status?: string; reason?: string | null } } | null | undefined)?.ledger;
   if (!ledger || ledger.posted !== false) return null;
-  return `confirmed, but not booked to payables (${ledger.reason || ledger.status || 'no reason given'})`;
+  return `confirmed, but not booked to payables: ${ledgerSkipSentence(ledger.status, ledger.reason).replace(/\.$/, '')}`;
 }
 
 /** `reportNotBooked: false` for a caller that tells the operator itself (New PI). */

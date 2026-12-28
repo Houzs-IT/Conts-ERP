@@ -33,13 +33,13 @@ const sheet: ReportSheet = {
 describe('sheetMatrix', () => {
   it('lays the title, the subtitle, a blank, the header, then every row in the screen\'s dress', () => {
     const m = sheetMatrix(sheet);
-    expect(m[0]).toEqual([{ value: 'P&L', type: String, fontWeight: 'bold', fontSize: 14, span: 3 }]);
-    expect(m[1]![0]).toMatchObject({ value: sheet.subtitle, span: 3 });
+    expect(m[0]).toEqual([{ value: 'P&L', type: String, fontWeight: 'bold', fontSize: 14, columnSpan: 3 }]);
+    expect(m[1]![0]).toMatchObject({ value: sheet.subtitle, columnSpan: 3 });
     expect(m[2]).toEqual([]);
     expect(m[3]!.map((c) => c?.value)).toEqual(['', 'Amount', '% of sales']);
     expect(m[3]![1]).toMatchObject({ fontWeight: 'bold', align: 'right', bottomBorderStyle: 'thin' });
     /* A block title spans the row, bold; nothing to add up. */
-    expect(m[4]).toEqual([{ value: 'Expenses', type: String, indent: 0, fontWeight: 'bold', fontSize: 11, span: 3 }]);
+    expect(m[4]).toEqual([{ value: 'Expenses', type: String, indent: 0, fontWeight: 'bold', fontSize: 11, columnSpan: 3 }]);
     /* A category is bold and indented one; an account row two. */
     expect(m[5]![0]).toMatchObject({ value: 'General expense', indent: 1, fontWeight: 'bold' });
     expect(m[5]![1]).toMatchObject({ value: 173_358.06, type: Number, format: AMOUNT_FORMAT, align: 'right', fontWeight: 'bold' });
@@ -57,7 +57,7 @@ describe('sheetMatrix', () => {
     expect(m[10]![1]).toMatchObject({ value: -415 });
     /* The notes at the foot. */
     expect(m[11]).toEqual([]);
-    expect(m[12]![0]).toMatchObject({ value: 'Expenses as booked.', span: 3 });
+    expect(m[12]![0]).toMatchObject({ value: 'Expenses as booked.', columnSpan: 3 });
   });
 
   it('sizes the columns — the name wide, an amount, a % narrow — and names the sheet within Excel\'s rules', () => {
@@ -92,8 +92,8 @@ describe('sheetMatrix', () => {
   });
 
   it('writes a workbook Excel reads back — the values in their cells, the amounts as numbers', async () => {
-    const writeXlsxFile = (await import('write-excel-file')).default;
-    const blob = await writeXlsxFile(sheetMatrix(sheet), { sheet: sheetName(sheet.title), columns: columnWidths(sheet), stickyRowsCount: 4, stickyColumnsCount: 1 });
+    const writeXlsxFile = (await import('write-excel-file/browser')).default;
+    const blob = await writeXlsxFile(sheetMatrix(sheet), { sheet: sheetName(sheet.title), columns: columnWidths(sheet), stickyRowsCount: 4, stickyColumnsCount: 1 }).toBlob();
     const wb = read(new Uint8Array(await blob.arrayBuffer()), { type: 'array', cellNF: true });
     expect(wb.SheetNames).toEqual(['P&L']);
     const ws = wb.Sheets['P&L']!;

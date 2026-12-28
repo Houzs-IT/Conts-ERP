@@ -10,20 +10,23 @@
 // write is one PostgreSQL transaction (lib/renovation-db.ts); revenue and
 // credit-note journals post after commit and never fail the bill.
 // ----------------------------------------------------------------------------
+import { callerCompanySide } from '../lib/sku-company-side';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
 import { scmAreaAllows } from '../middleware/area-guard';
 import { canViewAllSales, canViewScmProductCost, hasHouzsPerm } from '../lib/houzs-perms';
 import { keepLineCosts, previousLines, stripLineCosts } from '../lib/renovation-cost-guard';
-import { soDocOutOfScope } from '../lib/salesScope';
+import { resolveSalesScopeIds, soDocOutOfScope, soRowInScope, SO_SCOPE_COLS, type SoScopeRow } from '../lib/salesScope';
+import { quotationVisibleTo, visibleQuotationIds } from '../lib/renovation-quotation-scope';
+import { UUID_RE } from '../lib/doc-ref';
 import { activeCompanyId, companyDocPrefix } from '../lib/companyScope';
 import type { Env, Variables } from '../env';
 import { isConnFailure } from '../../db/retryingSql';
 import { inRenoTx, qtyCapRefusalOf, renoDbOf, RenoError, sqlFor, type RenoDb } from '../lib/renovation-db';
 import {
-  createQuotation, createTemplate, getQuotation, getTemplate, listQuotations, listTemplates, newRevision, saveRevision, saveTemplate,
-  setQuotationStatus, type QuotationStatus, type RenoActor,
+  createQuotation, createTemplate, getQuotation, getTemplate, listQuotations, listTemplates, newRevision, QUOTATION_LIST_MAX, restoreQuotation, saveRevision,
+  saveTemplate, setQuotationStatus, type QuotationStatus, type RenoActor,
 } from '../lib/renovation-quotation';
 import { convertQuotationToSo, patchContract, readContract, setContractStatus, type RenoSoStatus } from '../lib/renovation-so';
 import { readTurnFacts, suggestAccounts, turnOrderIntoContract, turnPreview, type TurnInput } from '../lib/renovation-from-order';
@@ -131,16 +134,48 @@ const docIn = async (c: C, db: RenoDb, sections: NormSection[] | undefined, befo
     ? sections
     : keepLineCosts(db, sections, actorOf(c).companyId, before ? previousLines(await before()) : []);
 
+/* ── Sales scope (owner, 26 Dec 2026, decision 2 option A: a salesperson sees their own whole chain) ────────────── */
+
+/** The caller's sales scope (lib/salesScope.ts): their own staff ids and their reports', or null for view-all. */
+const salesScopeOf = (c: C): Promise<string[] | null> =>
+  resolveSalesScopeIds(c.get('supabase'), c.env, c.get('houzsUser')?.id, canViewAllSales(c));
+
+/** A quotation the caller may not see answers as one that does not exist, whatever is asked of it. */
+async function refuseQuotationOutOfScope(c: C, idOrQuoteNo: string): Promise<void> {
+  if (!(await quotationVisibleTo(c.get('supabase'), actorOf(c).companyId, await salesScopeOf(c), idOrQuoteNo))) {
+    throw new RenoError(404, 'quotation_not_found', 'That quotation does not exist.');
+  }
+}
+
+/** A variation order belongs to its sales order: one on an order the caller may not see answers as missing. */
+async function refuseVoOutOfScope(c: C, idOrVoNo: string): Promise<void> {
+  const scope = await salesScopeOf(c);
+  if (scope === null) return;
+  const sb = c.get('supabase');
+  const vo = await sb.from('reno_variation_orders').select('so_doc_no')
+    .eq(UUID_RE.test(idOrVoNo) ? 'id' : 'vo_no', idOrVoNo).eq('company_id', actorOf(c).companyId).maybeSingle();
+  if (vo.error) throw new RenoError(503, 'database_busy', 'The variation order could not be read just now. Please try again.');
+  const soDocNo = (vo.data as { so_doc_no: string } | null)?.so_doc_no;
+  if (soDocNo === undefined) return; // the read itself answers that it does not exist
+  const so = await sb.from('mfg_sales_orders').select(SO_SCOPE_COLS).eq('doc_no', soDocNo).maybeSingle();
+  if (so.error) throw new RenoError(503, 'database_busy', 'The variation order could not be read just now. Please try again.');
+  if (!so.data || !soRowInScope(so.data as SoScopeRow, scope)) {
+    throw new RenoError(404, 'vo_not_found', 'That variation order does not exist.');
+  }
+}
+
 /* ── Quotations ─────────────────────────────────────────────────────────── */
 
 renovation.get('/quotations', handle(null, async (c, { sqlRead }) => {
   const projectId = c.req.query('projectId');
-  const rows = await listQuotations(sqlRead, actorOf(c).companyId, {
+  const companyId = actorOf(c).companyId;
+  const rows = await listQuotations(sqlRead, companyId, {
     projectId: projectId ? intParam(projectId, 'projectId') : null,
     status: c.req.query('status') || null,
     q: c.req.query('q') || null,
+    ids: await visibleQuotationIds(c.get('supabase'), companyId, await salesScopeOf(c)),
   });
-  return c.json({ quotations: rows });
+  return c.json({ quotations: rows, cutAt: rows.length >= QUOTATION_LIST_MAX ? QUOTATION_LIST_MAX : null });
 }));
 
 renovation.post('/quotations', handle(PERM.quote, async (c, { tx, sqlRead }) => {
@@ -155,11 +190,13 @@ renovation.post('/quotations', handle(PERM.quote, async (c, { tx, sqlRead }) => 
 }));
 
 renovation.get('/quotations/:id', handle(null, async (c, { sqlRead }) => {
+  await refuseQuotationOutOfScope(c, param(c, 'id'));
   const rev = c.req.query('rev');
   return c.json(docOut(c, await getQuotation(sqlRead, param(c, 'id'), actorOf(c).companyId, rev ? intParam(rev, 'rev') : undefined)));
 }));
 
 renovation.put('/quotations/:id', handle(PERM.quote, async (c, { tx, sqlRead }) => {
+  await refuseQuotationOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   const body = {
     version: intParam(b.version, 'version'),
@@ -173,22 +210,40 @@ renovation.put('/quotations/:id', handle(PERM.quote, async (c, { tx, sqlRead }) 
 }));
 
 renovation.post('/quotations/:id/revisions', handle(PERM.quote, async (c, { tx }) => {
+  await refuseQuotationOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   return c.json(await tx((db) => newRevision(db, actorOf(c), param(c, 'id'), intParam(b.version, 'version'))), 201);
 }));
 
 renovation.post('/quotations/:id/status', handle(PERM.quote, async (c, { tx }) => {
+  await refuseQuotationOutOfScope(c, param(c, 'id'));
   const b = await json(c);
-  const status = z.enum(['DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED']).safeParse(b.status);
+  const status = z.enum(['DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED']).safeParse(b.status);
   if (!status.success) throw new RenoError(400, 'invalid_status', 'Unknown quotation status.');
-  return c.json(await tx((db) => setQuotationStatus(db, actorOf(c), param(c, 'id'), status.data as QuotationStatus, intParam(b.version, 'version'))));
+  const reason = z.string().trim().max(500).nullish().safeParse(b.reason);
+  if (!reason.success) throw new RenoError(400, 'invalid_reason', 'Keep the reason to 500 characters or fewer.');
+  return c.json(await tx((db) => setQuotationStatus(db, actorOf(c), param(c, 'id'), status.data as QuotationStatus, intParam(b.version, 'version'), reason.data || null)));
+}));
+
+/* Restore takes the same permission as the cancel it undoes; the status it goes back to is read from the cancel's own
+   audit row, never sent by the screen (owner, 27 Dec 2026). */
+renovation.post('/quotations/:id/restore', handle(PERM.quote, async (c, { tx }) => {
+  await refuseQuotationOutOfScope(c, param(c, 'id'));
+  const b = await json(c);
+  return c.json(await tx((db) => restoreQuotation(db, actorOf(c), param(c, 'id'), intParam(b.version, 'version'))));
 }));
 
 renovation.post('/quotations/:id/convert', handle(PERM.quote, async (c, { tx, sqlRead }) => {
+  await refuseQuotationOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   const actor = actorOf(c);
-  const customer = z.object({ customerName: z.string().max(200).optional(), customerPhone: z.string().max(50).optional() }).safeParse(b);
-  if (!customer.success) throw new RenoError(400, 'invalid_customer', 'Check the customer name and phone.');
+  const customer = z.object({
+    customerName: z.string().max(200).optional(), customerPhone: z.string().max(50).optional(), unitNo: z.string().max(50).optional(),
+    deliveryAddress: z.object({
+      address1: z.string().max(200), address2: z.string().max(200), state: z.string().max(100), city: z.string().max(100), postcode: z.string().max(20), country: z.string().max(100),
+    }).partial().optional(),
+  }).safeParse(b);
+  if (!customer.success) throw new RenoError(400, 'invalid_customer', 'Check the customer name, phone, unit and delivery address.');
   const out = await tx((db) => convertQuotationToSo(db, actor, param(c, 'id'), { version: intParam(b.version, 'version'), soDate: b.soDate ?? null, ...customer.data }));
   await onRenovationSoLinesChanged(out.docNo, sqlRead);
   const posting = await postContractAfterCommit(c, actor, out.docNo, out.soDate);
@@ -249,6 +304,7 @@ export async function bookNewContract(c: C, actor: RenoActor, soDocNo: string, s
 }
 
 renovation.post('/quotations/:id/save-as-template', handle(PERM.quote, async (c, { tx, sqlRead }) => {
+  await refuseQuotationOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   const q = await getQuotation(sqlRead, param(c, 'id'), actorOf(c).companyId, b.revNo ? intParam(b.revNo, 'revNo') : undefined);
   return c.json(await tx((db) => createTemplate(db, actorOf(c), { name: String(b.name ?? ''), description: b.description, fromRevisionId: q.revision.id })), 201);
@@ -328,9 +384,10 @@ renovation.get('/lookups/products', handle(null, async (c, { sqlRead }) => {
        left join scm.suppliers s on s.id = b.supplier_id
       where p.company_id = $1 and p.status = 'ACTIVE' and p.code not like 'RENO-%'
         and ($2 = '' or p.code ilike '%' || $2 || '%' or p.name ilike '%' || $2 || '%')
+        and ($3::text is null or p.company_side is null or p.company_side = $3::text)
       order by lower(p.code) = lower($2) desc, (p.code ilike 'RN-%') desc, p.code
       limit 50`,
-    [actorOf(c).companyId, q],
+    [actorOf(c).companyId, q, await callerCompanySide(c).catch(() => null)],
   );
   return c.json({
     products: rows.map((r) => ({
@@ -604,9 +661,13 @@ renovation.post('/sales-orders/:docNo/variation-orders', handle(PERM.quote, asyn
   return c.json(await tx((db) => createVoWithEdits(db, actorOf(c), param(c, 'docNo'), s.data)), 201);
 }));
 
-renovation.get('/variation-orders/:id', handle(null, async (c, { sqlRead }) => c.json(docOut(c, await readVo(sqlRead, param(c, 'id'), actorOf(c).companyId)))));
+renovation.get('/variation-orders/:id', handle(null, async (c, { sqlRead }) => {
+  await refuseVoOutOfScope(c, param(c, 'id'));
+  return c.json(docOut(c, await readVo(sqlRead, param(c, 'id'), actorOf(c).companyId)));
+}));
 
 renovation.put('/variation-orders/:id', handle(PERM.quote, async (c, { tx, sqlRead }) => {
+  await refuseVoOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   const uoms = await loadUomsSql(sqlRead);
   const sections = await docIn(c, sqlRead, b.sections !== undefined ? need(normaliseSections(b.sections, 'vo', uoms)) : undefined,
@@ -618,7 +679,7 @@ renovation.put('/variation-orders/:id', handle(PERM.quote, async (c, { tx, sqlRe
 }));
 
 const lineEditSchema = z.object({
-  soItemId: z.string().uuid(), qty: z.number().int().min(1).optional(), measure: z.number().positive().max(1_000_000).nullable().optional(),
+  soItemId: z.guid(), qty: z.number().int().min(1).optional(), measure: z.number().positive().max(1_000_000).nullable().optional(),
   itemCode: z.string().max(80).optional(), unitPriceSen: z.number().int().min(0).optional(),
   remove: z.boolean().optional(), variants: z.record(z.string(), z.unknown()).optional(), remark: z.string().max(500).optional(),
   label: z.string().max(300).optional(),
@@ -626,7 +687,7 @@ const lineEditSchema = z.object({
 const lineAddSchema = z.object({
   room: z.string().max(120), itemCode: z.string().min(1).max(80), qty: z.number().int().min(1), measure: z.number().positive().max(1_000_000).nullable().optional(),
   unitPriceSen: z.number().int().min(0),
-  variants: z.record(z.string(), z.unknown()).optional(), remark: z.string().max(500).optional(), fromPackageId: z.string().uuid().nullable().optional(),
+  variants: z.record(z.string(), z.unknown()).optional(), remark: z.string().max(500).optional(), fromPackageId: z.guid().nullable().optional(),
   label: z.string().max(300).optional(),
 });
 
@@ -636,6 +697,7 @@ const voFirstSaveSchema = z.object({
 });
 
 renovation.put('/variation-orders/:id/edits', handle(PERM.quote, async (c, { tx }) => {
+  await refuseVoOutOfScope(c, param(c, 'id'));
   const s = z.object({
     version: z.number().int(), title: z.string().max(200).optional(), docDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     edits: voEditsSchema,
@@ -646,6 +708,7 @@ renovation.put('/variation-orders/:id/edits', handle(PERM.quote, async (c, { tx 
 }));
 
 renovation.post('/variation-orders/:id/status', handle(PERM.quote, async (c, { tx }) => {
+  await refuseVoOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   const s = z.enum(['DRAFT', 'SENT', 'CANCELLED']).safeParse(b.status);
   if (!s.success) throw new RenoError(400, 'invalid_status', 'Use the approve action to approve a variation order.');
@@ -653,6 +716,7 @@ renovation.post('/variation-orders/:id/status', handle(PERM.quote, async (c, { t
 }));
 
 renovation.post('/variation-orders/:id/approve', handle(PERM.voApply, async (c, { tx, sqlRead }) => {
+  await refuseVoOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   const actor = actorOf(c);
   const out = await tx((db) => approveVo(db, actor, param(c, 'id'), {
@@ -758,6 +822,17 @@ async function runQuickVo(
 
 renovation.get('/sales-orders/:docNo/po-flags', handle(null, async (c, { sqlRead }) => c.json({ flags: await listPoFlags(sqlRead, param(c, 'docNo')) })));
 
+/* One flag as it is now, this company only (AI connector gap brief, 16 Dec 2026: shown before "resolve" and checked again
+   at approval). The same open read as the order's flag list above. */
+renovation.get('/po-flags/:id', handle(null, async (c, { sqlRead }) => {
+  const flag = (await sqlRead.q(
+    `select id, action, new_qty, status, note, created_at::text as created_at, resolved_at::text as resolved_at, resolved_by
+       from scm.reno_po_line_flags where id = $1 and company_id = $2`,
+    [param(c, 'id'), actorOf(c).companyId],
+  )).at(0);
+  return flag ? c.json({ flag }) : c.json({ error: 'flag_not_found', message: 'That flag does not exist.' }, 404);
+}));
+
 renovation.post('/po-flags/:id/resolve', handle(PERM.poSplit, async (c, { tx }) => {
   await tx((db) => resolvePoFlag(db, actorOf(c), param(c, 'id')));
   return c.json({ ok: true });
@@ -778,6 +853,19 @@ renovation.put('/purchase-orders/:poId/schedule', handle(PERM.poSplit, async (c,
 renovation.post('/purchase-orders/:poId/schedule/default', handle(PERM.poSplit, async (c, { tx }) => {
   await tx((db) => applyDefaultPoSchedule(db, actorOf(c), param(c, 'poId')));
   return c.json({ ok: true }, 201);
+}));
+
+/* One instalment as the PO's schedule shows it now, with its PO (AI connector gap brief, 16 Dec 2026: shown before
+   "release" or "record a payment" and checked again at approval). The same read, permission and company as the
+   schedule above; an instalment of another company is not found. */
+renovation.get('/po-instalments/:id', handle(null, async (c, { sqlRead }) => {
+  const companyId = actorOf(c).companyId;
+  const inst = (await sqlRead.q<{ purchase_order_id: string }>(
+    `select purchase_order_id from scm.reno_po_instalments where id = $1 and company_id = $2`, [param(c, 'id'), companyId])).at(0);
+  if (!inst) return c.json({ error: 'instalment_not_found', message: 'That instalment does not exist.' }, 404);
+  const view = await readPoSchedule(sqlRead, inst.purchase_order_id, companyId);
+  const instalment = view.instalments.find((i) => i.id === param(c, 'id'));
+  return instalment ? c.json({ po: view.po, instalment }) : c.json({ error: 'instalment_not_found', message: 'That instalment does not exist.' }, 404);
 }));
 
 renovation.post('/po-instalments/:id/release', handle(PERM.bill, async (c, { tx }) => {

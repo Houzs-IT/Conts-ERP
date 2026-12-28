@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./kit";
 import { DAY, monthGrid, startOfDay, startOfWeek, type Bootstrap, type CalView, type Meeting } from "../../lib/meetings";
 import { errorMessage } from "./use-toast";
+import { MeetingsApiError } from "./kit-api";
 
 const POLL_MS = 60_000;
 
@@ -17,6 +18,8 @@ function rangeFor(view: CalView, anchor: number, isPhone: boolean): [number, num
 export type MeetingsData = {
   boot: Bootstrap | null;
   bootError: string | null;
+  /** Meetings is not connected on this system (the server's 501): a setting, not a failed read, so the page says it calmly. */
+  bootOff: string | null;
   meetings: Meeting[];
   calError: string | null;
   hasLoadedCalendar: boolean;
@@ -28,6 +31,7 @@ export type MeetingsData = {
 export function useMeetingsData(view: CalView, anchor: number, isPhone: boolean): MeetingsData {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [bootOff, setBootOff] = useState<string | null>(null);
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [calError, setCalError] = useState<string | null>(null);
   const [hasLoadedCalendar, setHasLoadedCalendar] = useState(false);
@@ -38,7 +42,13 @@ export function useMeetingsData(view: CalView, anchor: number, isPhone: boolean)
 
   useEffect(() => {
     let live = true;
-    api.get<Bootstrap>("/api/meetings/bootstrap").then((b) => { if (live) { setBoot(b); setBootError(null); } }).catch((error) => live && setBootError(errorMessage(error)));
+    api.get<Bootstrap>("/api/meetings/bootstrap")
+      .then((b) => { if (live) { setBoot(b); setBootError(null); setBootOff(null); } })
+      .catch((error) => {
+        if (!live) return;
+        setBootError(errorMessage(error));
+        setBootOff(error instanceof MeetingsApiError && error.status === 501 ? errorMessage(error) : null);
+      });
     return () => { live = false; };
   }, [tick]);
 
@@ -50,5 +60,5 @@ export function useMeetingsData(view: CalView, anchor: number, isPhone: boolean)
     return () => { live = false; };
   }, [from, to, tick]);
 
-  return { boot, bootError, meetings, calError, hasLoadedCalendar, now, tick, reload };
+  return { boot, bootError, bootOff, meetings, calError, hasLoadedCalendar, now, tick, reload };
 }

@@ -506,7 +506,7 @@ describe('the two bands', () => {
     const cells = [...row.querySelectorAll('td')].map((td) => td.textContent);
     expect(cells).toContain('SO-2608-050');
     expect(cells).toContain('114220');
-    expect(cells).toContain('2026-08-03');
+    expect(cells).toContain('03/08/2026');
   });
 });
 

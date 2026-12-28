@@ -922,7 +922,7 @@ function EditGuestModal({ g, onClose, onSaved }: { g: Guest; onClose: () => void
         <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3">
           <NativeSelect id="eg-idtype" label="ID type" value={idType} onChange={setIdType} options={Object.entries(ID_TYPES).map(([value, label]) => ({ value, label }))} placeholder="Not given" />
           <Field label="ID number" value={idNumber} onChange={e => setIdNumber(e.target.value)} autoComplete="off"
-            placeholder={r.hasIdNumber ? `${r.idNumberMasked} on file` : 'e.g. 900101-14-5678'} help={r.hasIdNumber ? 'Leave empty to keep the one on file.' : undefined} />
+            placeholder={r.hasIdNumber ? `${r.idNumberMasked} on file` : 'e.g. 800101-14-0022'} help={r.hasIdNumber ? 'Leave empty to keep the one on file.' : undefined} />
           <DateField label="Date of birth" value={dob} min="1900-01-01" max={todayMyt()} onChange={setDob} error={errors.dateOfBirth} />
         </div>
         <ModalActions>

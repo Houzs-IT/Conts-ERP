@@ -22,7 +22,7 @@ Approve in the ERP:
 | What | Examples |
 | --- | --- |
 | Removals | an expense, a utility bill split, a cleaning job's price, a maintenance job, an owner and their adjustments, a saved reply, a guest merge, a unit, a building, a department, a meeting |
-| Accounts, roles and access | create and change a user, access and category access, the org chart, invites and reset links, a door code or pass key, a cleaner's or technician's field access |
+| Accounts, roles and access | create and change a user, access and category access, the org chart, invites, a door code or pass key |
 | Messages to guests and owners | sending an owner statement, a guest review request, an IT support ticket and its replies, every Meetings write (the hub emails everyone invited) |
 | Job sign-off | completing a maintenance job and setting the items on it |
 | Money | payouts, statements, the Airbnb reconciliation, expenses and utility bills, payables, payment vouchers, purchase invoices, payroll, penalties, holidays, working hours, cleaning prices and invoices, pricing and rates, an owner's payout bank account |
@@ -65,7 +65,8 @@ A route that names ONE record and touches an account, its access, its password o
 page reads that record back, so the person sees whose account it is before they approve. The check is in the catalog
 itself (`applyWriteRules`, `NO_RECORD_PAGE_REASON`), not in the data file, so it cannot be lifted by adding an entry:
 giving a renovation worker app access or a new PIN, and changing a position inside a department, are shut for exactly
-this reason, because no page lists those rows.
+this reason, because no page lists those rows. A cleaner's or technician's new PIN and a user's reset link are shut too:
+they are shown only on the ERP screen, so made through an AI app they would reach nobody.
 
 The same rule decides which row a removal card shows: the one the address names LAST. A visit window on a maintenance
 job is its own row with no page of its own, so that removal is shut too, rather than showing the job above it.
@@ -212,8 +213,47 @@ over the whole catalogue rather than for these three by name.
 
 Nothing is on until management turns it on, in System > AI Connector: one switch per module
 (`mcp.write.<module>`), plus `mcp.write.high` for every high action, plus the main "Allow AI actions". A high action
-needs both its module and the high switch, at proposal and again at Approve. Each person has a daily limit of 30
-normal and 10 high actions.
+needs both its module and the high switch, at proposal and again at Approve.
+
+### How many rows one lookup reads
+
+A lookup with `all_pages` stops at 5,000 rows or 50 pages and says so when it stopped early. The Dream Crafter connector
+stops at 2,000 rows or 40 pages.
+
+### No daily ceiling on actions (25 Dec 2026)
+
+There is no limit on how many actions a person may confirm in a day, normal or high-risk. It was 30 normal and 10
+high-risk per person per 24 hours; the owner asked for it to go. It is removed, not set to a very high number.
+
+What still holds each action back:
+
+- the person's yes in the chat, every time; Approve in the ERP for every high-risk action and anything sent outside
+- each yes or Approve does one action, once; a proposal lapses after 10 minutes, an approval after 24 hours
+- the switches, the closed actions, the removal cards and the red line
+
+Lookups have no daily limit either (it was 3,000 in 24 hours). One limit stays: 60 connector calls a minute per person
+(`mcpMore.ts`), against a runaway loop. Proposing and confirming are connector calls too, so they count toward it.
+The Dream Crafter connector is separate and follows the same rule (`DREAM-CRAFTER-AI-CONNECTOR.md`).
+
+## Bulk actions list the records first (25 Dec 2026)
+
+Some opened actions work out for themselves what they write (a payout, a payroll run, a cleaning plan, a new price for
+many units), so their card could only say what was sent. For 20 of them (`PREVIEWED`, `functions/_lib/mcpCatalog.ts`)
+the connector now does a trial run first: the action's own handler runs as the person, inside one database transaction
+that is always rolled back, and the card lists every record it would change, before and after, in the chat and on the
+approval page. At Approve it is worked out again, and the real run is kept only when it changes exactly those records.
+
+- It opens nothing. An action that was shut stays shut.
+- During a trial run nothing can leave: calls to other systems, storage, emails and messages are refused.
+- Where the list cannot be made (the action reaches another system or sends something, or it changes more than 200
+  records) the card says why and shows what is sent, as before.
+- If the ERP refuses, or nothing would change, or rows would be deleted that nobody vetted, it is not proposed.
+- Amounts, bank numbers and guest contacts in the list are masked for the person's role, as in every reading.
+
+`get_file` also gives the screens' own exports (`report:reservations`, `report:expenses_report`, `report:statement`)
+to a person whose role sees the amounts and guest contacts in them. The payouts bank file is blocked.
+
+Checked by `src/lib/mcpPreview.test.mjs` and, on a throwaway database, `scripts/api-checks/mcp-preview.mjs`.
 
 ## Where the code is
 
@@ -227,3 +267,61 @@ normal and 10 high actions.
 | `functions/_lib/mcpChange.ts` | propose, confirm, approve, run |
 | `functions/api/ai-connector/approvals/` | the approval page's own routes |
 | `src/pages/AiApprovals.tsx` | the approval page, on the desk and on the phone |
+
+## Reporting a wrong number (`report_wrong_answer`)
+
+When a number a person sees in the ERP disagrees with the number the AI gave, the AI calls `report_wrong_answer` with the
+question and both numbers. It files one IT Support request and changes nothing in the ERP, so it has no confirm step.
+Who reported it comes from the sign-in, never from the AI. The same report twice in a Malaysia day returns the first
+request; a person may file 20 in 24 hours. Without the hub settings (`IT_HUB_URL`, `IT_HUB_API_KEY`) it says IT must set
+the hub key and records the attempt.
+
+Migration 0536 adds `mcp_feedback` (one row per report) and four call-log fields: `question_redacted`, `metric_ids`,
+`error_class` and `client_version`. Tokens, emails, IC, phone and account numbers and amounts are removed from the
+question before it is stored; a name typed into a question or search is not. The text is cleared after 180 days by the
+daily job. Until 0536 is applied the log is written as before and the tool says it is not set up yet.
+
+## The drill (26 Dec 2026)
+
+`src/lib/mcpDrillMatrix.test.mjs` (The Conts) and `engine/backend/tests/mcpDrillMatrix.test.ts` (Dream Crafter) take
+every open action from the catalogue through each way it can go wrong: no permission, a switched-off part, a record that
+is gone or was changed meanwhile, a second yes, a late yes, a refusal by the ERP, a failure half-way, wrong or missing
+fields. A stand-in answers; nothing real is read, written or sent. An action added later is drilled at once, and one the
+test cannot drive fails it: give it a sample in `SAMPLES` rather than leaving it out.
+
+A whole-list replace (`removal.set`) names its list with `list`, the rows it is asked to remove with `named`, and what it
+saves with `saves`. The card shows both what goes and what is saved, and refuses a row it cannot show.
+
+## Security review (26 Dec 2026)
+
+Each line is the class of problem and the rule that closes it. A new route, tool or file kind has to keep to them.
+
+| Class | Rule now | Where |
+|---|---|---|
+| A field that decides who can sign in was changeable | The email an account signs in with is on the red line, field by field; no switch or approval opens it. The rest of the account stays open | `NEVER_FIELDS` in `mcpOpenActions.ts` |
+| Record text was marked by field name, so a new name went unmarked | Text is marked by where it sits in the answer: everything between ⟦ and ⟧ is from a record. Only a tool's own sentences at the top of its own answer are not | `markQuoted` in `mcpRedact.ts` |
+| Ending sessions left connected AI apps alive | `revokeSessions` ends AI connections too, so every caller does. A person changing their own password ends everything but the browser they are on | `auth.ts` (`keepOnlyThisSession`) |
+| A file was opened by the area it hangs on, whatever it was | The kind of file decides together with what it is attached to; lists use the same rule | `fileAccess.ts` |
+| Heavy reading was invisible | Management gets a notice, once per person a day. Nothing is limited (the daily limits stay removed) | `mcpReadAlarm.ts`, migration 0538 |
+| How long a refusal took depended on the account | The same work is done with or without an account | `verifyPassword` |
+| Password work factor | New passwords and PINs take six rounds. Old ones keep working and are strengthened when next changed | `hashPassword` |
+| Wrong PINs punished the worker, not whoever typed them | The connection is stopped first; the account only after four times as many, and never for a connection its owner has used | `pinLock.ts` |
+
+Taking the release back: a password or PIN set after it cannot be read by the code before it. Those people would need a
+reset; everyone else is unaffected, because old ones are not rewritten at sign-in.
+
+## Words on the card
+
+What a person reads (chat card, approval page, refusals, results) is written in the screens' own words: field labels, status
+words, money as RM, dates as the screens show them, names instead of ids where the record can be read. The words are in
+`functions/_lib/mcpWords.ts`; codes (action ids, field keys) travel in separate fields of the answer.
+`src/lib/mcpWords.test.mjs` walks every open action and fails on a code in a card.
+
+## What a figure means (`metric_definition`)
+
+One read tool, open to every connected person, that says for each figure of the quick answers what it means, how it is
+worked out, where it is read from, how fresh it is and who looks after it: occupancy, earnings, money owed to
+us, what we owe, vacancy, reservation pace, cancellations, channel mix and the owner statement. The entries are in
+`functions/_lib/mcpMetrics.ts`, each naming the code it was written from (`computedIn`); change the calculation and
+change the entry in the same request. A figure that is not listed answers "not defined", and the question is kept with
+the unanswered help questions under System, AI Connector.

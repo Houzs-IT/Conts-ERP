@@ -17,6 +17,7 @@ import { RenovationDocTrail } from "./RenovationDocTrail";
 import { PoPaymentScheduleCard } from "../renovation/PoPaymentScheduleCard";
 import { LazySlot } from "../../components/LazySlot";
 import { ProductionOrderChips, useProductionOrderLinks } from "./ProductionOrderChips";
+import { IN_HOUSE_RECEIPT_REASON, inHouseReceipt } from "./inHousePo";
 import { PoApprovedDrawings } from "../renovation-beta/BetaApprovedDrawings";
 import { AmendmentHistorySection } from "./amendment-history-section";
 import { poAmendmentHistoryRowOf } from "../../vendor/scm/lib/amendment-history-rows";
@@ -38,6 +39,7 @@ import {
   CheckCircle2,
   RotateCcw,
   Package,
+  Factory,
   FilePenLine,
   Share2,
   Split,
@@ -162,7 +164,7 @@ const EFFECTIVE_TONE: Record<
   /* ON_HOLD (mig 0318). A held PO is not receivable — grns.ts filters
      receivable POs through an allow-list — and it is REVERSIBLE, which is
      the whole reason it exists beside CANCELLED. */
-  on_hold: { tone: "warning", label: "On Hold", blurb: "On hold · receiving paused, reversible" },
+  on_hold: { tone: "warning", label: "On hold", blurb: "On hold · receiving paused, reversible" },
 };
 
 const STAGE_LABEL: Record<string, string> = {
@@ -174,7 +176,7 @@ const STAGE_LABEL: Record<string, string> = {
   /* A status with no label here renders as nothing, or as its raw slug. ASSR
      paid for that when `voided` reached the customer portal as the word
      "voided", so every value the column can hold gets a word. */
-  ON_HOLD: "On Hold",
+  ON_HOLD: "On hold",
 };
 
 const initialsOf = (name: string | null | undefined): string => {
@@ -713,7 +715,7 @@ function PurchaseOrderDetailV2ReadOnly() {
     if (!id) return;
     if (await confirm({
       title: "Confirm this PO?",
-      body: "It becomes live supply and its sales-order lines leave the From-SO picker.",
+      body: "From now on it counts as on order, and its sales order lines no longer show under Transfer from Sales Order.",
       confirmLabel: "Confirm PO",
     })) {
       confirmPo.mutate(id);
@@ -955,8 +957,8 @@ function PurchaseOrderDetailV2ReadOnly() {
     },
     {
       key: "eta",
-      label: "ETA",
-      width: "96px",
+      label: "Delivery date",
+      width: "132px",
       align: "right",
       getValue: (l) => l.delivery_date ?? "",
       render: (l) => (
@@ -1141,11 +1143,14 @@ function PurchaseOrderDetailV2ReadOnly() {
   const confirmReason = poConfirmBlockReason(purchaseOrder.status);
   const canConfirm = confirmReason === null;
   /* The in-house team has no delivery to receive: its PO closes when its production order is completed (owner, 6 Nov 2026).
-     A Built-in PO has no production order and is received like any other. */
-  const grnReason = purchaseOrder.supplier?.code === "INHOUSE" && (productionLinks.data?.length ?? 1) > 0
-    ? "An in-house PO is received by completing its production order."
-    : grnTransferBlockReason(purchaseOrder.status);
+     A Built-in PO has no production order and is received like any other. Its next-step slot opens the production order
+     instead of a goods receipt the server refuses three screens later (experience walk W3-21). No order yet while the
+     links are read again (right after Confirm) counts as still loading, not as "none". */
+  const viaProduction = inHouseReceipt(purchaseOrder.supplier?.code,
+    productionLinks.isFetching && !productionLinks.data?.length ? undefined : productionLinks.data);
+  const grnReason = viaProduction ? IN_HOUSE_RECEIPT_REASON : grnTransferBlockReason(purchaseOrder.status);
   const canConvertToGrn = grnReason === null;
+  const openProductionOrder = () => { if (viaProduction?.order) navigate(`/scm/production-orders/${viaProduction.order.id}`); };
   const canCancel = rawStatus !== "CANCELLED" && rawStatus !== "RECEIVED";
   const canReopen = rawStatus === "CANCELLED";
   const isCancelled = rawStatus === "CANCELLED";
@@ -1224,7 +1229,7 @@ function PurchaseOrderDetailV2ReadOnly() {
                 {(purchaseOrder.expected_asap || purchaseOrder.expected_at) && (
                   <>
                     <Divider />
-                    <span>Expected {purchaseOrder.expected_asap ? "ASAP" : fmtDate(purchaseOrder.expected_at)}</span>
+                    <span>Delivery date {purchaseOrder.expected_asap ? "ASAP" : fmtDate(purchaseOrder.expected_at)}</span>
                   </>
                 )}
                 <Divider />
@@ -1285,16 +1290,28 @@ function PurchaseOrderDetailV2ReadOnly() {
             >
               Confirm PO
             </Button>
-            <Button
-              variant="secondary"
-              icon={<Package size={14} />}
-              onClick={goGrnFromPo}
-              disabled={!canConvertToGrn}
-              title={grnReason ?? undefined}
-              aria-describedby={grnReason ? "po-grn-reason" : undefined}
-            >
-              {transferToLabel('grn')}
-            </Button>
+            {viaProduction ? (
+              <Button
+                variant="secondary"
+                icon={<Factory size={14} />}
+                onClick={openProductionOrder}
+                disabled={!viaProduction.order}
+                aria-describedby="po-grn-reason"
+              >
+                Open production order
+              </Button>
+            ) : (
+              <Button
+                variant="secondary"
+                icon={<Package size={14} />}
+                onClick={goGrnFromPo}
+                disabled={!canConvertToGrn}
+                title={grnReason ?? undefined}
+                aria-describedby={grnReason ? "po-grn-reason" : undefined}
+              >
+                {transferToLabel('grn')}
+              </Button>
+            )}
             {/* Raise amendment — a live (confirmed, non-cancelled) PO can be
                 revised through the single-approver amendment flow. The backend
                 one-open guard 409s a second request; the modal surfaces that. */}
@@ -1413,7 +1430,7 @@ function PurchaseOrderDetailV2ReadOnly() {
               <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-4">
                 <Field label="PO date" value={fmtDate(purchaseOrder.po_date)} />
                 <Field
-                  label="Expected"
+                  label="Delivery date"
                   value={
                     purchaseOrder.expected_asap
                       ? "ASAP"
@@ -1452,7 +1469,7 @@ function PurchaseOrderDetailV2ReadOnly() {
               {purchaseOrder.notes && (
                 <div className="mt-4 rounded-lg border border-warning-text/25 bg-warning-bg px-4 py-3">
                   <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">
-                    Note
+                    Remarks
                   </div>
                   <p className="mt-1.5 text-[13px] leading-relaxed text-warning-text">
                     {purchaseOrder.notes}
@@ -1475,7 +1492,7 @@ function PurchaseOrderDetailV2ReadOnly() {
                     {driftCount > 0 ? (
                       <>
                         <strong>{driftCount}</strong> line{driftCount === 1 ? "'s" : "s"} source SO changed after this
-                        PO was raised — check the red notes below, sync the specs, then <strong>re-send to the supplier</strong>.
+                        PO was raised — check the red notes below, copy the new details across, then <strong>re-send to the supplier</strong>.
                       </>
                     ) : (
                       <>
@@ -1524,7 +1541,7 @@ function PurchaseOrderDetailV2ReadOnly() {
               <AsideCard title="Key dates">
                 <KeyDateRow k="PO date" v={fmtDate(purchaseOrder.po_date)} />
                 <KeyDateRow
-                  k="Expected"
+                  k="Delivery date"
                   v={purchaseOrder.expected_asap ? "ASAP" : purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set"}
                   muted={!purchaseOrder.expected_asap && !purchaseOrder.expected_at}
                 />
@@ -1630,12 +1647,12 @@ function PurchaseOrderDetailV2ReadOnly() {
           </button>
           <button
             type="button"
-            onClick={goGrnFromPo}
-            disabled={!canConvertToGrn}
+            onClick={viaProduction ? openProductionOrder : goGrnFromPo}
+            disabled={viaProduction ? !viaProduction.order : !canConvertToGrn}
             aria-describedby={grnReason ? "po-grn-reason-phone" : undefined}
             className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary text-[13.5px] font-bold text-white shadow-sm hover:bg-primary-ink disabled:bg-primary/40"
           >
-            <Package size={16} /> {transferToLabel('grn')}
+            {viaProduction ? <><Factory size={16} /> Open production order</> : <><Package size={16} /> {transferToLabel('grn')}</>}
           </button>
         </div>
         <div className="flex items-center gap-2">
@@ -1714,7 +1731,7 @@ function PurchaseOrderDetailV2ReadOnly() {
           { label: "Supplier", value: supplierNameOf(purchaseOrder) },
           { label: "PO date", value: fmtDate(purchaseOrder.po_date) },
           {
-            label: "Expected",
+            label: "Delivery date",
             value: purchaseOrder.expected_asap ? "ASAP" : purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set",
           },
           { label: "Items", value: `${items.length} line${items.length === 1 ? "" : "s"}` },

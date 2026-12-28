@@ -11,6 +11,9 @@ on:
       - 'src/**'
       - 'functions/**'
       - 'engine/frontend/src/vendor/shared/format.ts'
+      - 'engine/frontend/src/conts/page-speed.ts'
+      - 'engine/frontend/src/lib/columnResize.ts'
+      - 'engine/frontend/src/lib/dragX.ts'
       - 'public/**'
       - 'index.html'
       - 'vite.config.ts'
@@ -27,8 +30,8 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm

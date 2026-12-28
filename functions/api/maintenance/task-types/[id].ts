@@ -10,7 +10,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!mayEditJobList(session)) return fail('FORBIDDEN', 'Your access does not include the Maintenance job list.', 403);
-  if (!(await hasTaskTypes(env))) return fail('NOT_CONFIGURED', 'The job list needs a database update (migration 0459) that is not applied yet.', 501);
+  if (!(await hasTaskTypes(env))) return fail('NOT_CONFIGURED', 'The job list needs a system update from IT.', 501);
 
   const id = String(params.id);
   const [before] = await loadTaskTypes(env, mytToday(), id);

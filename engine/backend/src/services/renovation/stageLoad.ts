@@ -6,6 +6,7 @@
 import { pendingVariants } from "./variantPending";
 import type { BillingView } from "../../scm/lib/renovation-billing";
 import { isMissingRelation, type Db, type ProjectRow } from "./load";
+import { countStepMoney } from "./beta";
 import { PROJECT_SO_SQL, projectPayments, type ProjectSoRow } from "./projectPayments";
 import type { StageAppointment, StageFile, StageInputs, StageLine, StageNote, StageReview, StageWork } from "./stageRules";
 import { listWorkTypes, type WorkType } from "./workTypes";
@@ -112,9 +113,10 @@ async function companyPayments(db: Db, companyId: number, pids: readonly number[
     if (pre === null && sos.some((s) => s.kind === "RENOVATION")) return { sos: [], pay };
     for (const [id, p] of await projectPayments(db, companyId, sos, pre ?? undefined)) {
       if (p.state !== "ok") continue;
+      const money = countStepMoney(p.instalments);
       pay.set(id, {
         contractSen: p.contractSen, receivedSen: p.receivedSen, waitingSen: p.waitingSen ?? 0,
-        paidInstalments: p.instalments.filter((x) => x.status === "paid" && x.amountSen > 0).length,
+        paidInstalments: money.received, recordedInstalments: money.recorded,
       });
     }
     return { sos, pay };

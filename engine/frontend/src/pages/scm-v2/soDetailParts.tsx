@@ -26,6 +26,7 @@ import { getBrandingCompanyCode } from "../../lib/branding";
 import { customerRefOf } from "../../lib/customer-ref";
 import { cn } from "../../lib/utils";
 import { SO_AUDIT_LABELS } from "./so-audit-labels";
+import { auditActionTitle } from "../../components/audit/audit-labels";
 import { soRowStatus } from "./so-list-status";
 import { simplifiedAmendmentPill } from "../../vendor/scm/lib/status-pill";
 
@@ -309,17 +310,25 @@ export function OrderTotalCard({
   header,
   subtotalSen,
   discountSen,
+  totalDiscountSen,
   totalSen,
   title = "Order total",
   statusShown,
+  subtotalNote,
 }: {
   header: SoTotalHeader;
   subtotalSen: number;
+  /** Every discount the total takes off: the lines' own and the whole-document one. */
   discountSen: number;
+  /** The whole-document part of `discountSen`. The card prints it as "Total discount" and the rest, the lines', as
+      "Discount" (owner's words, 25 Dec 2026); one "Discount" row showing both read as a line discount. */
+  totalDiscountSen: number;
   totalSen: number;
   /** A quotation's words and status; a sales order uses its own. */
   title?: string;
   statusShown?: { tone: "success" | "warning" | "error" | "neutral"; blurb: string };
+  /** A muted line under Subtotal (a quotation's "Includes line discounts of RM 175.00"). */
+  subtotalNote?: string | null;
 }) {
   /* The auto-derived delivery fee is inside `totalSen` but was not itemised,
      so an all-FOC order read "Subtotal 0 → Total 250" with nothing explaining
@@ -354,7 +363,12 @@ export function OrderTotalCard({
 
       <div className="mt-4 space-y-2 border-t border-border-subtle pt-4">
         <TotalLine k="Subtotal" v={fmtMoney(subtotalSen, header.currency)} />
-        <TotalLine k="Discount" v={fmtMoney(discountSen, header.currency)} />
+        {subtotalNote && <div className="-mt-1 text-[11.5px] text-ink-muted">{subtotalNote}</div>}
+        {discountSen !== totalDiscountSen && (
+          <TotalLine k="Discount" v={fmtMoney(discountSen - totalDiscountSen, header.currency)} />
+        )}
+        {/* `|| 0`: a sum negated from nothing is -0, which printed as "RM -0.00". */}
+        <TotalLine k="Total discount" v={fmtMoney(totalDiscountSen || 0, header.currency)} />
         {feeSen > 0 && (
           <TotalLine k="Delivery fee" v={fmtMoney(feeSen, header.currency)} />
         )}
@@ -508,7 +522,7 @@ export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency,
     },
     {
       key: "disc",
-      label: "Disc",
+      label: "Discount",
       width: "88px",
       align: "right",
       getValue: (l) => l.discount_sen,
@@ -634,10 +648,11 @@ export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency,
 // ─── Aside ─────────────────────────────────────────────────────────────────
 
 /** The right-hand cards, the same in view and in edit. */
-export function SoDetailAsideCards({ header, subtotalSen, discountSen, totalSen, slipImageKey, renoMode, nameOf }: {
+export function SoDetailAsideCards({ header, subtotalSen, discountSen, totalDiscountSen, totalSen, slipImageKey, renoMode, nameOf }: {
   header: SoAsideHeader;
   subtotalSen: number;
   discountSen: number;
+  totalDiscountSen: number;
   totalSen: number;
   slipImageKey: string | null;
   renoMode: boolean;
@@ -649,6 +664,7 @@ export function SoDetailAsideCards({ header, subtotalSen, discountSen, totalSen,
             header={header}
             subtotalSen={subtotalSen}
             discountSen={discountSen}
+            totalDiscountSen={totalDiscountSen}
             totalSen={totalSen}
           />
 
@@ -656,7 +672,7 @@ export function SoDetailAsideCards({ header, subtotalSen, discountSen, totalSen,
               is removed from the SO document view for EVERYONE — costing
               moves to the separate Finance "Fulfillment Costing" module.
               The customer-facing OrderTotalCard above (Subtotal / Discount /
-              Total) stays; only cost/margin is gone. */}
+              Total discount / Total) stays; only cost/margin is gone. */}
 
           {/* The customer's handwritten slip, photographed on the phone.
               It lives on the order (slip_image_key, mig 0033) and until
@@ -771,7 +787,7 @@ export function SoRecentActivityCard({ header, auditEntries, lineCount }: {
             auditEntries.slice(0, 4).map((e, i, shown) => (
               <ActivityRow
                 key={e.id}
-                title={SO_AUDIT_LABELS.actions[e.action] ?? e.action.replace(/_/g, " ")}
+                title={auditActionTitle(e.action, SO_AUDIT_LABELS)}
                 meta={`${fmtDateTime(e.created_at)}${
                   e.actor_name_snapshot ? ` · ${e.actor_name_snapshot}` : ""
                 }`}

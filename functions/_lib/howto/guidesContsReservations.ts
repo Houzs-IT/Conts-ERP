@@ -19,8 +19,8 @@ export const GUIDES: HowToGuide[] = [
     keywords: [
       'create reservation', 'new reservation', 'add reservation', 'direct reservation', 'walk in', 'owner stay', 'book a unit',
       'booking', 'new booking', // vocab-ok: words staff type when they ask, matched as search keywords only
-      '订房', '新订单', '开订单', '直接订房', '业主自住',
-      'tempahan baru', 'buat tempahan',
+      '订房', '新订单', '新增订单', '新增一个订单', '开订单', '直接订房', '业主自住',
+      'tempahan baru', 'buat tempahan', 'tambah tempahan',
     ],
     module: 'Reservations',
     companies: ['conts'],
@@ -249,13 +249,73 @@ export const GUIDES: HowToGuide[] = [
 
   // ───────────────────────────────────────────────────────────────────────────
   {
+    id: 'late-checkout',
+    title: 'Let a guest check out late for a fee',
+    keywords: [
+      'late checkout', 'late check out', 'check out late', 'checkout late', 'extend checkout time', 'later checkout', 'leave later',
+      '晚退房', '晚点退房', '晚一点退房', '延迟退房', '延后退房', '迟退房', '推迟退房',
+      'lewat daftar keluar', 'lewat checkout', 'daftar keluar lewat', 'keluar lewat',
+    ],
+    module: 'Reservations',
+    companies: ['conts'],
+    purpose: 'Record that a guest asked to leave later than the checkout time and what they pay for it, then move the checkout time once they have paid.',
+    prerequisites: ['An upcoming or current guest reservation (not a block or an owner stay).', 'The new time and the price agreed with the guest.'],
+    who: 'Front desk and operations record the request; whoever records payments marks it paid.',
+    permission: ['POST /api/reservations/x/late-checkout'],
+    page: '/reservations/bookings',
+    sidebar: 'RESERVATIONS > Reservations',
+    steps: [
+      { do: 'Open RESERVATIONS > Reservations and click the reservation. The same button is on the unit\'s cleaning job.', then: 'The reservation opens at the side.' },
+      {
+        do: 'Click "Request late checkout", fill in the time and the price, and click "Request late checkout" again.',
+        highlight: 'Request late checkout',
+        fields: [
+          { label: 'New checkout time', required: true, value: 'Later than the checkout time now, and before the next guest checks in that day.', example: "'14:00'" },
+          { label: 'Price (RM)', required: true, value: 'What the guest pays for it, above zero.', example: "'50.00'" },
+          { label: 'Remark (optional)', required: false, value: 'Who asked and how.', example: "'Asked by WhatsApp'" },
+        ],
+        // functions/api/reservations/[id]/late-checkout/index.ts: the time changes when the request is marked paid (./paid)
+        then: 'The reservation shows the request waiting for payment. The checkout time has NOT moved yet. Cleaning already waits until the later time.',
+      },
+      {
+        do: 'When the guest has paid, click "Guest paid", fill in the payment and click "Record and change checkout".',
+        highlight: 'Guest paid',
+        fields: [
+          { label: 'Received on', required: true, value: 'The day the money came in, not in the future.', example: "'2026-12-08'" },
+          { label: 'Method', required: true, value: 'How they paid.', example: "'Cash'" },
+          { label: 'Reference (optional)', required: false, value: 'Bank or receipt reference.', example: "'MBB 8841'" },
+        ],
+        check: 'The money really arrived. Only people who record payments can click it.',
+        then: 'The checkout time moves to the new time.',
+      },
+    ],
+    checkBefore: ['No other guest checks in to the unit before the new time that day.', 'It is the right guest and unit.'],
+    result: 'Before payment: a request on the reservation, checkout time unchanged. After payment: the new checkout time on the reservation.',
+    warnings: [
+      'The checkout time does not move when the request is recorded, only when it is marked paid.',
+      "The fee is company income: it is not added to the reservation's money or the owner statement.",
+      'Nothing is sent to the guest. Tell them yourself.',
+    ],
+    undo: 'Before payment: "Cancel request" on the reservation; nothing was charged. To change the time or price, cancel it and request again. After payment: ask a manager.',
+    deadlines: 'Not possible once the reservation is checked out, cancelled or a no-show.',
+    commonMistakes: [
+      { mistake: 'Telling the guest it is confirmed as soon as the request is saved.', fix: 'The time changes only after "Guest paid".' },
+      { mistake: 'Using it for an extra night.', fix: 'An extra night is a date change: use "Change dates" on the reservation.' },
+    ],
+    workedExample: "Jane Tan at 'Vertica A-12-03' asks to leave at 14:00 instead of 11:00 for RM 50: open her reservation > Request late checkout > 14:00, 50.00. She transfers RM 50: Guest paid > Record and change checkout. Checkout now shows 14:00.",
+    related: ['check-in-check-out', 'change-or-cancel-reservation', 'record-guest-payment'],
+    contact: 'Operations manager.',
+  },
+
+  // ───────────────────────────────────────────────────────────────────────────
+  {
     id: 'record-guest-payment',
     title: 'Record a guest payment or host payout and issue the receipt',
     keywords: [
       'record payment', 'guest paid', 'payment received', 'receipt', 'issue receipt', 'official receipt', 'guest invoice', 'refund guest', 'host payout received',
       '收款', '客人付款', '开收据', '收据', '发票', '退款',
       'rekod bayaran', 'resit', 'bayaran tetamu',
-    ],
+     '付了钱', '付钱'],
     module: 'Reservations',
     companies: ['conts'],
     purpose:
@@ -341,7 +401,7 @@ export const GUIDES: HowToGuide[] = [
       'change dates', 'extend stay', 'move reservation', 'cancel reservation', 'no show', 'shorten stay', 'reinstate',
       '改日期', '延长', '取消订单', '取消订房', '没来',
       'tukar tarikh', 'batal tempahan',
-    ],
+     'cancel'],
     module: 'Reservations',
     companies: ['conts'],
     purpose: 'Move or extend a direct reservation, or cancel one (or mark a no-show) so the dates are free again.',

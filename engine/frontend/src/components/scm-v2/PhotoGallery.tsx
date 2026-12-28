@@ -407,7 +407,7 @@ export function PhotoGallery(props: PhotoGalleryProps) {
             </li>
           </ul>
           <p className="mt-2 text-[11px] text-ink-secondary">
-            Until then, this gallery shows the "Not yet wired" state and accepts no uploads.
+            Until then, this gallery shows "not switched on yet" and accepts no uploads.
           </p>
         </div>
       )}
@@ -456,7 +456,7 @@ export function PhotoGallery(props: PhotoGalleryProps) {
           {hasAnyError && (
             <div className="flex items-center justify-between rounded-md border border-err/40 bg-err/5 p-2.5 text-[12px] text-err">
               <span>
-                Some uploads failed. Tap a tile to retry, or try them all at once.
+                Some uploads failed. Tap a tile to try again, or try them all at once.
               </span>
               <button
                 type="button"
@@ -802,7 +802,7 @@ function NotConfiguredPanel({
         <ImageUp size={20} />
       </div>
       <div className="mt-3 text-[14px] font-bold text-ink">
-        Photo gallery not yet wired
+        Photo gallery is not switched on yet
       </div>
       <p className="mx-auto mt-1.5 max-w-[420px] text-[12px] leading-relaxed text-ink-muted">
         The multi-photo endpoint isn't live yet. The single legacy photo above

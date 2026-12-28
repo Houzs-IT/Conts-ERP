@@ -24,6 +24,8 @@ import { ModalOverlay } from "./DocumentRelationshipMapModal";
 import { Button } from "../Button";
 import { authedFetch, humanApiError } from "../../vendor/scm/lib/authed-fetch";
 import { DateField } from "../../vendor/scm/components/DateField";
+import { sendInGroups } from "../../lib/sendInGroups";
+import { BULK_DATE_GROUP } from "./ProductionBulkSupplierDateModal";
 
 /* Same unwrap PoAmendmentCreateModal uses: authedFetch's rejection carries the
    raw status + body, which humanApiError turns into a sentence. */
@@ -64,6 +66,9 @@ export function PoBulkSupplierDateModal({
   const [applyToLines, setApplyToLines] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<{ sent: number; total: number } | null>(null);
+  /* After a stop part-way: the ids not confirmed, which the next press sends. */
+  const [left, setLeft] = useState<string[] | null>(null);
 
   // Fresh inputs each time it opens — a date left over from the previous batch
   // is the kind of thing that quietly gets applied to the wrong set of POs.
@@ -74,30 +79,49 @@ export function PoBulkSupplierDateModal({
     setApplyToLines(true);
     setError(null);
     setBusy(false);
+    setProgress(null);
+    setLeft(null);
   }, [open]);
 
+  const ids = left ?? poIds;
+  const count = ids.length;
   const submit = async () => {
-    if (!date || busy) return;
+    if (!date || busy || count === 0) return;
     setBusy(true);
     setError(null);
-    try {
-      const result = await authedFetch<BulkSupplierDateResult>(
-        "/mfg-purchase-orders/bulk-supplier-date",
-        {
-          method: "POST",
-          body: JSON.stringify({ poIds, slot, date, applyToLines }),
-        }
-      );
-      onDone(result);
+    setProgress({ sent: 0, total: count });
+    const run = await sendInGroups(
+      ids,
+      BULK_DATE_GROUP,
+      (group) => authedFetch<BulkSupplierDateResult>("/mfg-purchase-orders/bulk-supplier-date", {
+        method: "POST",
+        body: JSON.stringify({ poIds: group, slot, date, applyToLines }),
+      }),
+      (sent) => setProgress({ sent, total: count }),
+    );
+    setBusy(false);
+    setProgress(null);
+    const merged: BulkSupplierDateResult = {
+      slot, date, applyToLines,
+      updated: run.results.flatMap((r) => r.updated),
+      skipped: run.results.flatMap((r) => r.skipped),
+    };
+    if (run.error === null) {
+      setLeft(null);
+      onDone(merged);
       onClose();
-    } catch (e) {
-      setError(`${plainError(e)} Nothing was changed — please try again.`);
-    } finally {
-      setBusy(false);
+      return;
     }
+    const rest = ids.slice(run.sent);
+    setLeft(rest);
+    // What did save is reported and the list refreshed; the dialog stays open on the rest.
+    if (run.results.length > 0) onDone(merged);
+    const done = merged.updated.length;
+    setError(
+      `${plainError(run.error)} ${done} of ${count} ${count === 1 ? "purchase order" : "purchase orders"} ${done === 1 ? "was" : "were"} updated before it stopped. `
+      + `The other ${rest.length} may not be: press "Apply to the remaining ${rest.length}" to finish them (an order already done is listed as already recorded).`,
+    );
   };
-
-  const count = poIds.length;
 
   return (
     <ModalOverlay
@@ -110,8 +134,10 @@ export function PoBulkSupplierDateModal({
           <Button variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={() => void submit()} disabled={!date || busy}>
-            {busy ? "Applying…" : `Apply to ${count} ${count === 1 ? "PO" : "POs"}`}
+          <Button variant="primary" onClick={() => void submit()} disabled={!date || busy || count === 0}>
+            {busy
+              ? progress && progress.total > BULK_DATE_GROUP ? `Applying… ${progress.sent} of ${progress.total}` : "Applying…"
+              : left ? `Apply to the remaining ${count}` : `Apply to ${count} ${count === 1 ? "PO" : "POs"}`}
           </Button>
         </div>
       }

@@ -32,7 +32,7 @@ const COLUMNS: Column<ListRow>[] = [
   { key: "code", label: "SKU", alwaysVisible: true, getValue: (r) => r.code, disableFilter: true,
     render: (r) => <span className="font-mono text-[12.5px] font-semibold text-primary">{r.code}</span> },
   { key: "name", label: "Name", getValue: (r) => r.name ?? "", disableFilter: true, render: (r) => r.name || "—" },
-  { key: "uom", label: "Unit", getValue: (r) => r.uom ?? "", render: (r) => r.uom || "—" },
+  { key: "uom", label: "UOM", getValue: (r) => r.uom ?? "", render: (r) => r.uom || "—" },
   { key: "count", label: "Raw materials", align: "right", getValue: (r) => r.materials.length, disableFilter: true,
     render: (r) => (r.materials.length ? <span className="tabular-nums">{r.materials.length}</span> : <span className="text-ink-muted">None</span>) },
   { key: "uses", label: "Uses", getValue: (r) => r.materials.map((m) => m.material_name || m.material_code).join(", "), disableFilter: true,
@@ -143,7 +143,7 @@ export function SkuCompositionPage() {
         getRowKey={(r) => r.code}
         getRowClassName={(r) => (r.code === sku ? "bg-accent-soft/40" : undefined)}
         onRowClick={(r) => open(r.code)}
-        mobileCard={{ primary: "code", cells: ["name", "count"] }}
+        mobileCard={{ primary: "code", sub: "name", cells: ["count"] }}
         emptyLabel={q ? "Nothing matches." : view === "with" ? "None yet. Press New Composition to start." : "Every SKU has a composition."}
         search={{ value: q, onChange: setQ, placeholder: "Search SKU or raw material", scope: "server", totalRecords: shown.length, countPending: pending }}
       />
@@ -223,7 +223,7 @@ export function SkuCompositionPage() {
             </div>
 
             {sku && mine.length > 0 && (
-              <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-surface px-5 py-3">
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-surface px-5 py-3">
                 <Button variant="secondary" icon={<Trash2 size={14} />} onClick={() => void dropAll(sku)}>Delete composition</Button>
               </div>
             )}

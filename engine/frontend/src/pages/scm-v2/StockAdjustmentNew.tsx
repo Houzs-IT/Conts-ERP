@@ -186,6 +186,15 @@ export const lineInput = (it: LineDraft): StockAdjustmentLineInput => {
 
 type LineState = { willGoNegative: boolean; needsBucketPick: boolean };
 
+/** The sentence under a code that is not a SKU (experience walk W4-18: "ACC-HKA-LONG" saved a piece no screen shows;
+    the server refuses it too). */
+export const notASkuWords = (code: string): string => `${code} is not a SKU. Pick one from the list.`;
+
+/** A line whose code is not in the SKU list, once that list has loaded. A saved line keeps its own code (storedKey):
+    its SKU may have been retired since, and the edit must still open. */
+export const isNotASku = (line: Pick<LineDraft, 'itemCode' | 'storedKey'>, skuCodes: ReadonlySet<string> | null): boolean =>
+  skuCodes !== null && !line.storedKey && line.itemCode.trim() !== '' && !skuCodes.has(line.itemCode.trim());
+
 /* Per-category dropdown — a small local copy of the GRN/PO variant picker so a
    found sofa/bedframe carries the same attributes a real order line needs. */
 const VariantSelect = ({
@@ -218,9 +227,13 @@ const VariantSelect = ({
 // rules of hooks forbid a variable-length loop of hook calls, so each repeated
 // row has to be its own component.
 function AdjustmentLineRow({
-  line, warehouseId, allSkus, maint, specialsPools, setLine, removeLine, canRemove, reportState, canEnterCost,
+  line, warehouseId, allSkus, maint, specialsPools, setLine, removeLine, canRemove, reportState, canEnterCost, notSku, saved = false,
 }: {
   line: LineDraft;
+  /** The adjustment was just saved: the form stays on screen, read-only. */
+  saved?: boolean;
+  /** The typed code is not a SKU: said under the box once the person leaves it. */
+  notSku: boolean;
   warehouseId: string;
   allSkus: Array<{ id: string | number; code: string; name: string; category?: string }>;
   maint: MaintenanceConfig | null;
@@ -237,6 +250,7 @@ function AdjustmentLineRow({
 }) {
   const type = directionOf(line.qty);
   const magnitude = Math.abs(line.qty);
+  const [typingSku, setTypingSku] = useState(false);
 
   // Open stock buckets for the DECREASE "Take from" picker — only fires once
   // both warehouse + SKU are set (enabled guard inside the hook).
@@ -271,9 +285,18 @@ function AdjustmentLineRow({
     return row.qty ?? 0;
   }, [warehouseId, line.itemCode, breakdown.data, breakdown.isLoading]);
 
+  // Saved: the preview keeps the balance it was saved against. The refreshed balance already holds this line, and
+  // "1 + 1 = 2" read as if the line were to be added again (walk W4-19).
+  const [savedAgainst, setSavedAgainst] = useState<{ balance: number | null } | null>(null);
+  useEffect(() => {
+    if (saved && !savedAgainst) setSavedAgainst({ balance: currentBalance });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- captured once, at the save; later reads must not move it.
+  }, [saved]);
+  const shownBalance = savedAgainst ? savedAgainst.balance : currentBalance;
+
   // qty is already signed, so the resulting balance is a straight add — less
   // what this line already moved when it was saved (0 on a new line).
-  const resultingBalance: number | null = currentBalance == null ? null : currentBalance + line.qty - line.origQty;
+  const resultingBalance: number | null = shownBalance == null ? null : shownBalance + line.qty - line.origQty;
   const willGoNegative = resultingBalance != null && resultingBalance < 0;
   // DECREASE gate — when there are open lots, the operator must say which one
   // the stock comes out of (so the right variant/batch is reduced). Mirrors the
@@ -355,10 +378,16 @@ function AdjustmentLineRow({
             list={`stock-adjustment-skus-${line._key}`}
             value={line.itemCode}
             onChange={(e) => onPickSku(e.target.value)}
+            onFocus={() => setTypingSku(true)}
+            onBlur={() => setTypingSku(false)}
             placeholder="Type or pick a SKU code…"
             className={styles.fieldInput}
-            style={{ fontFamily: 'var(--font-mono)' }}
+            aria-invalid={notSku && !typingSku ? true : undefined}
+            style={{ fontFamily: 'var(--font-mono)', ...(notSku && !typingSku ? { borderColor: 'var(--c-festive-b)' } : {}) }}
           />
+          {notSku && !typingSku && (
+            <div role="alert" style={{ marginTop: 4, fontSize: 'var(--fs-12)', color: 'var(--c-festive-b)' }}>{notASkuWords(line.itemCode.trim())}</div>
+          )}
           <datalist id={`stock-adjustment-skus-${line._key}`}>
             {sortByText(allSkus).map((p) => (
               <option key={p.id} value={p.code}>{p.name} · {mfgCategoryLabel(p.category)}</option>
@@ -474,19 +503,19 @@ function AdjustmentLineRow({
               flexWrap: 'wrap',
             }}>
               <span>
-                Current balance:{' '}
+                {savedAgainst ? 'Balance before' : 'Current balance'}:{' '}
                 <strong style={{ color: 'var(--c-ink)', fontFamily: 'var(--font-mono)' }}>
-                  {breakdown.isLoading ? '…' : (currentBalance ?? 0).toLocaleString('en-MY')} PCS
+                  {breakdown.isLoading && !savedAgainst ? '…' : (shownBalance ?? 0).toLocaleString('en-MY')} PCS
                 </strong>
               </span>
               {resultingBalance != null && line.qty !== 0 && (
                 <span>
-                  Resulting balance:{' '}
+                  {savedAgainst ? 'Balance after' : 'Resulting balance'}:{' '}
                   <strong style={{
                     color: willGoNegative ? 'var(--c-festive-b, #B8331F)' : 'var(--c-ink)',
                     fontFamily: 'var(--font-mono)',
                   }}>
-                    {(currentBalance ?? 0).toLocaleString('en-MY')}
+                    {(shownBalance ?? 0).toLocaleString('en-MY')}
                     {line.origQty !== 0 && <>{' '}{line.origQty > 0 ? '−' : '+'}{' '}{Math.abs(line.origQty).toLocaleString('en-MY')} saved</>}
                     {' '}{line.qty >= 0 ? '+' : '−'}{' '}{magnitude.toLocaleString('en-MY')}
                     {' = '}{resultingBalance.toLocaleString('en-MY')} PCS
@@ -738,7 +767,10 @@ const StockAdjustmentForm = ({ onStartNew, existing }: { onStartNew: () => void;
   const blockedLines = validLines.filter((it) => lineStateByKey[it._key]?.needsBucketPick);
   const anyNegative = validLines.some((it) => lineStateByKey[it._key]?.willGoNegative);
 
-  const canSave = Boolean(warehouseId) && validLines.length > 0 && blockedLines.length === 0 && !submitting;
+  const skuCodes = useMemo(() => (allSkus.data ? new Set(allSkus.data.map((p) => p.code)) : null), [allSkus.data]);
+  const notSkuLines = lines.filter((it) => isNotASku(it, skuCodes));
+
+  const canSave = Boolean(warehouseId) && validLines.length > 0 && blockedLines.length === 0 && notSkuLines.length === 0 && !submitting;
 
   const onSave = async () => {
     /* EDIT: a saved line that is now incomplete would be left out of the body,
@@ -756,6 +788,10 @@ const StockAdjustmentForm = ({ onStartNew, existing }: { onStartNew: () => void;
     }
     if (!warehouseId || validLines.length === 0) {
       void notify({ title: 'Pick a Warehouse and fill in at least one line (SKU, Qty, Reason) before saving.', tone: 'error' });
+      return;
+    }
+    if (notSkuLines.length > 0) {
+      void notify({ title: notSkuLines.map((it) => notASkuWords(it.itemCode.trim())).join(' '), tone: 'error' });
       return;
     }
     // INCREASE gate — sofa / bedframe must carry their variant attributes (and
@@ -936,6 +972,8 @@ const StockAdjustmentForm = ({ onStartNew, existing }: { onStartNew: () => void;
                   canRemove={lines.length > 1}
                   reportState={reportState}
                   canEnterCost={canEnterCost}
+                  saved={Boolean(saved)}
+                  notSku={isNotASku(ln, skuCodes)}
                 />
               ))}
             </tbody>

@@ -40,6 +40,8 @@
       html[data-theme="theconts-dark"] .boot-track { background: #33322E; }
     </style>
     <script>try { if (localStorage.getItem('theconts.theme') === 'dark') document.documentElement.dataset.theme = 'theconts-dark'; } catch (e) {}</script>
+    <!-- Who is signed in is asked now, beside the app's code instead of after it; the app takes this answer once (lib/api.ts, takeEarly). -->
+    <script>if (location.protocol !== 'file:' && window.fetch) { window.__contsSession = fetch('/api/auth/session', { credentials: 'include' }); window.__contsSession.catch(function () {}); }</script>
   </head>
   <body>
     <!-- The opening screen: the gold mark on the page colour while the app's code downloads and the session is

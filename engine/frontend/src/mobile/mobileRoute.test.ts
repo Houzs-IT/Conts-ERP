@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   mobileDestinationMatches,
+  renovationPageAccess,
   resolveMobileRoute,
   type MobileDestination,
 } from "./mobileRoute";
@@ -27,6 +28,29 @@ const ALL: MobileDestination[] = [
   { to: "/team?tab=departments", label: "Departments" },
 ];
 
+describe("renovationPageAccess", () => {
+  it.each([
+    ["/scm/renovation/quotations", "scm.sales.quotations"],
+    ["/scm/renovation/quotations/QT-1", "scm.sales.quotations"],
+    ["/scm/renovation/templates", "scm.sales.quotations"],
+    ["/scm/renovation/packages", "scm.sales.packages"],
+    ["/scm/renovation/packages/new", "scm.sales.packages"],
+    ["/scm/renovation/variation-orders/VO-1", "scm.sales.amendments"],
+    ["/scm/renovation/contracts/SO-1", "scm.sales.orders"],
+    ["/scm/renovation/settings", "scm.sales.orders"],
+  ])("asks for the computer's access area on %s", (pathname, area) => {
+    expect(renovationPageAccess(pathname)?.area).toBe(area);
+  });
+
+  it("falls back to Quotations for an unknown renovation page, which redirects there", () => {
+    expect(renovationPageAccess("/scm/renovation/unknown")?.area).toBe("scm.sales.quotations");
+  });
+
+  it("has no rule outside the renovation pages", () => {
+    expect(renovationPageAccess("/scm/sales-orders")).toBeNull();
+  });
+});
+
 describe("resolveMobileRoute", () => {
   it("keeps the app's landing on the default tab", () => {
     // The PWA start_url and every post-login redirect. If this ever resolved
@@ -52,22 +76,22 @@ describe("resolveMobileRoute", () => {
   });
 
   it("says so plainly when there is no mobile screen at all", () => {
-    // Two desktop-only URLs from the incident report. Neither has a mobile
+    // Two computer-only URLs from the incident report. Neither has a mobile
     // screen; both used to render the Sales Orders list. (/scm/stock-transfers
     // was the third such example here until it was given a mobile menu row —
     // it is a real destination now, so asserting the opposite would make this
     // test itself the lie it was written to catch.)
     expect(resolveMobileRoute("/scm/lorry-capacity", ALL, ALL))
-      .toEqual({ t: "desktop-only", path: "/scm/lorry-capacity" });
+      .toEqual({ t: "staff-page", to: "/scm/lorry-capacity" });
     expect(resolveMobileRoute("/scm/hr/settings", ALL, ALL))
-      .toEqual({ t: "desktop-only", path: "/scm/hr/settings" });
+      .toEqual({ t: "staff-page", to: "/scm/hr/settings" });
     // A path that exists nowhere must also NOT fall through to a document list
     // or claim that a desktop page exists.
     expect(resolveMobileRoute("/nonsense", ALL, ALL))
       .toEqual({ t: "not-found", path: "/nonsense" });
     // Dynamic desktop routes are recognised from the executable manifest.
     expect(resolveMobileRoute("/scm/purchase-orders/PO-2607-001", ALL, ALL))
-      .toEqual({ t: "desktop-only", path: "/scm/purchase-orders/PO-2607-001" });
+      .toEqual({ t: "staff-page", to: "/scm/purchase-orders/PO-2607-001" });
   });
 
   it("locks a real destination the user's position may not open", () => {
@@ -83,21 +107,34 @@ describe("resolveMobileRoute", () => {
       .toEqual({ t: "so-detail", docNo: "SO-2607-001" });
     // Reserved segments are creation flows / their own destinations, not docNos.
     expect(resolveMobileRoute("/scm/sales-orders/new", ALL, ALL))
-      .toEqual({ t: "desktop-only", path: "/scm/sales-orders/new" });
+      .toEqual({ t: "staff-page", to: "/scm/sales-orders/new" });
     expect(resolveMobileRoute("/scm/sales-orders/generate", ALL, ALL))
-      .toEqual({ t: "desktop-only", path: "/scm/sales-orders/generate" });
+      .toEqual({ t: "staff-page", to: "/scm/sales-orders/generate" });
     // maintenance is an exact destination and must win before the docNo rule.
     expect(resolveMobileRoute("/scm/sales-orders/maintenance", ALL, ALL))
       .toEqual({ t: "menu", to: "/scm/sales-orders/maintenance", label: "SO Maintenance" });
     // Deeper than one segment is a desktop wizard, not a document.
     expect(resolveMobileRoute("/scm/sales-orders/new/guided", ALL, ALL))
-      .toEqual({ t: "desktop-only", path: "/scm/sales-orders/new/guided" });
+      .toEqual({ t: "staff-page", to: "/scm/sales-orders/new/guided" });
   });
 
   it("gates the SO deep link on the SO list being visible", () => {
     const visible = ALL.filter((d) => d.to !== "/scm/sales-orders");
     expect(resolveMobileRoute("/scm/sales-orders/SO-2607-001", visible, ALL))
       .toEqual({ t: "locked", label: "Sales Orders" });
+  });
+
+  it("opens one record by its address, and locks it when its list is locked", () => {
+    const recordId = "11111111-1111-4111-8111-111111111111";
+    const known = [...ALL, { to: "/assr", label: "Service Case" }];
+    expect(resolveMobileRoute(`/scm/purchase-orders/${recordId}`, known, known))
+      .toEqual({ t: "record-detail", list: "/scm/purchase-orders", label: "Purchase Orders", id: recordId });
+    expect(resolveMobileRoute("/projects/7", known, known)).toEqual({ t: "project", projectId: 7 });
+    expect(resolveMobileRoute("/renovation/projects/7#tasks", known, known)).toEqual({ t: "project", projectId: 7 });
+    expect(resolveMobileRoute("/assr/9", known, known)).toEqual({ t: "service-case", caseId: 9 });
+    expect(resolveMobileRoute(`/scm/purchase-orders/${recordId}`, [], known)).toEqual({ t: "locked", label: "Purchase Orders" });
+    expect(resolveMobileRoute("/projects/7", [], known)).toEqual({ t: "locked", label: "Projects" });
+    expect(resolveMobileRoute("/assr/9", [], known)).toEqual({ t: "locked", label: "Service Case" });
   });
 
   it("uses Members as the default for a bare /team URL", () => {
@@ -120,7 +157,7 @@ describe("resolveMobileRoute", () => {
     // Positions is intentionally absent from every implemented mobile
     // destination: the owner manages it through backend/tooling only.
     expect(resolveMobileRoute("/team?tab=positions", membersOnly, ALL))
-      .toEqual({ t: "desktop-only", path: "/team" });
+      .toEqual({ t: "staff-page", to: "/team?tab=positions" });
   });
 
   it("treats query-bearing Team destinations as separate identities", () => {

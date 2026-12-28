@@ -3,7 +3,7 @@ import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/d
 import { purposeOf } from '../../_lib/unitPurpose';
 import { requireSession, isFieldRole, hasColumn } from '../../_lib/auth';
 import { findClash, clashResponseBody, upsertGuest, nextBookingRef, holdOnChannels, withUnitLock } from '../../_lib/reservations';
-import { VIEWS, TODOS, FACETS, fromSql, columnsSql, parseListQuery, viewWhere, todoWhere, toRow } from '../../_lib/bookingList';
+import { VIEWS, TODOS, FACETS, DEAD, fromSql, columnsSql, parseListQuery, viewWhere, todoWhere, toRow } from '../../_lib/bookingList';
 import { countryName } from '../../_lib/guestCountry';
 import { moneySchema, moneySql } from '../../_lib/bookingMoney';
 import { checkSen, checkInt, checkDate, checkPhone, invalid, type Fields } from '../../_lib/validate';
@@ -26,6 +26,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const t = tablesFor(demo);
   const todo = q.todo ? todoWhere(q.todo, q.today, schema) : 'TRUE';
   const current = `${viewWhere(q.view, q.today)} AND ${todo}`;
+  // The totals row leaves cancelled and no-show reservations out, as Host payout always did, except on the Cancelled tab,
+  // which lists nothing else (walk W7-41: All read "Reservations 11" for 10 stays and a cancelled one).
+  const counted = q.view === 'cancelled' ? current : `${current} AND NOT ${DEAD}`;
   // What each filter can pick from, with how many bookings each choice would show under everything else on screen
   // (the tab, the card, the search and the other filters), so the Filter panel offers the data's own values.
   const FACET_SQL: Record<typeof FACETS[number], string> = { ch: 'r.channel', building: 'u.property_id', st: 'r.state', country: 'gc.iso' };
@@ -53,9 +56,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     SELECT ${VIEWS.map(v => `COUNT(*) FILTER (WHERE ${viewWhere(v, q.today)} AND ${todo}) AS "v_${v}"`).join(',\n           ')},
            ${TODOS.map(t => `COUNT(*) FILTER (WHERE ${todoWhere(t, q.today, schema)}) AS "t_${t}", COALESCE(SUM(${m.outstanding}) FILTER (WHERE ${todoWhere(t, q.today, schema)}), 0) AS "o_${t}"`).join(',\n           ')},
            COUNT(*) FILTER (WHERE ${current}) AS n,
-           COALESCE(SUM(r.check_out::date - r.check_in::date) FILTER (WHERE ${current}), 0) AS nights,
-           COALESCE(SUM(r.gross_booking_value) FILTER (WHERE ${current}), 0) AS gross,
-           COALESCE(SUM(r.channel_fee) FILTER (WHERE ${current}), 0) AS fees,
+           COUNT(*) FILTER (WHERE ${counted}) AS counted,
+           COUNT(*) FILTER (WHERE ${current} AND NOT (${counted})) AS left_out,
+           COALESCE(SUM(r.check_out::date - r.check_in::date) FILTER (WHERE ${counted}), 0) AS nights,
+           COALESCE(SUM(r.gross_booking_value) FILTER (WHERE ${counted}), 0) AS gross,
+           COALESCE(SUM(r.channel_fee) FILTER (WHERE ${counted}), 0) AS fees,
            COALESCE(SUM(${m.expected}) FILTER (WHERE ${current} AND r.state NOT IN ('cancelled','no_show')), 0) AS payout,
            COALESCE(SUM(${m.outstanding}) FILTER (WHERE ${current} AND r.state NOT IN ('cancelled','no_show')), 0) AS outstanding
     ${fromSql(schema, true, t)} WHERE ${q.where}`, ...q.args),
@@ -74,7 +79,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     generatedAt: nowIso(), demo, today: q.today, view: q.view, todo: q.todo, filters: q.filters, page, pageSize: q.pageSize, total,
     counts: Object.fromEntries(VIEWS.map(v => [v, Number(sums?.[`v_${v}`] ?? 0)])),
     todos: Object.fromEntries(TODOS.map(t => [t, { count: Number(sums?.[`t_${t}`] ?? 0), outstanding: Number(sums?.[`o_${t}`] ?? 0) }])),
-    totals: { bookings: total, nights: Number(sums?.nights ?? 0), gross: Number(sums?.gross ?? 0), fees: Number(sums?.fees ?? 0), payout: Number(sums?.payout ?? 0), outstanding: Number(sums?.outstanding ?? 0) },
+    // `total` above is every row listed (the pager); `bookings` and the sums are the rows counted, `cancelled` those left out.
+    totals: { bookings: Number(sums?.counted ?? 0), nights: Number(sums?.nights ?? 0), gross: Number(sums?.gross ?? 0), fees: Number(sums?.fees ?? 0), payout: Number(sums?.payout ?? 0), outstanding: Number(sums?.outstanding ?? 0),
+      cancelled: Number(sums?.left_out ?? 0) },
     paymentsReady: schema.payments,
     buildings,
     facets,

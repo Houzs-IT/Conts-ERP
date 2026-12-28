@@ -36,6 +36,10 @@ interface Props<T extends string> {
  * use brass as the active colour, but FilterPills stays compact and
  * self-contained (rounded slab) so it reads as "filter the current
  * view" while TabStrip reads as "switch views".
+ *
+ * Labels show as the caller spells them (sentence case, from
+ * status-pill.ts for a status): a tab in capitals read as a raw status
+ * code ("DRAFT 2 SENT 0"), experience walk 26 Dec 2026.
  */
 export function FilterPills<T extends string>({ options, value, onChange }: Props<T>) {
   return (
@@ -59,7 +63,7 @@ export function FilterPills<T extends string>({ options, value, onChange }: Prop
               key={opt.value}
               onClick={() => onChange(opt.value)}
               className={cn(
-                "whitespace-nowrap rounded px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-all duration-150 max-sm:min-h-11",
+                "whitespace-nowrap rounded px-3.5 py-1.5 text-[11px] font-semibold transition-all duration-150 max-sm:min-h-11",
                 active
                   ? "bg-primary text-white shadow-sm"
                   : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
@@ -77,7 +81,7 @@ export function FilterPills<T extends string>({ options, value, onChange }: Prop
                 </span>
               )}
               {typeof opt.moneySen === "number" && opt.moneySen !== 0 && (
-                <span className={cn("ml-1.5 font-money normal-case tracking-normal tabular-nums", active ? "text-white/85" : "text-ink-muted")}>
+                <span className={cn("ml-1.5 font-money tabular-nums", active ? "text-white/85" : "text-ink-muted")}>
                   · {pillMoney(opt.moneySen)}
                 </span>
               )}

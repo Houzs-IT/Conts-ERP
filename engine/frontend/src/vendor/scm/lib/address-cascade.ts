@@ -121,6 +121,20 @@ export const pickPostcode = (
 /* Placeholders that TELL the operator the field is a valid starting point. The
    old copy read "— pick state first", which described a gate that no longer
    exists and was the only thing on screen saying the cascade was one-way. */
+export type PlaceKind = 'state' | 'city';
+
+/** Where the state and city list is kept: Sales order > SO Maintenance, its Places tab. */
+export const SO_MAINTENANCE_PLACES = '/scm/sales-orders/maintenance?tab=geo';
+
+/** What a State or City picker says when the place typed is not on the list, and what to do (walk W1-1, W2-6). Picked
+ *  from the list only, never typed (owner, 24 Jul 2026); a missing place is added in SO Maintenance. */
+export function notOnListText(kind: PlaceKind, typed: string, canAdd: boolean): { said: string; next: string } {
+  const t = typed.trim();
+  const said = t ? `${t} is not on the ${kind} list yet.` : `There are no ${kind === 'city' ? 'cities' : 'states'} on the list yet.`;
+  const what = t ? 'it' : 'them';
+  return { said, next: canAdd ? `Add ${what} in SO Maintenance.` : `Ask an admin to add ${what} in SO Maintenance.` };
+}
+
 export const cityPlaceholder = (state: string): string =>
   (state ? 'Pick city' : 'Pick city — State fills in');
 

@@ -3,6 +3,7 @@
 // design docs/superpowers/specs/2026-10-28-payment-requests-petty-cash-design.md §4.5, §4.7). A float opens on its own
 // page with its receipts.
 import { useMemo, useState } from "react";
+import { oneOf, useListMemory } from "../hooks/useListMemory";
 import { Link, useNavigate } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
 import { Button } from "../components/Button";
@@ -22,7 +23,7 @@ const ringgitToSen = (v: string): number | null => {
 };
 
 export function PettyCash() {
-  const [tab, setTab] = useState<Tab>("floats");
+  const [tab, setTab] = useListMemory<Tab>("petty-cash", "tab", "floats", oneOf("floats", "overrides"));
   const floats = useFloats();
   const opts = usePettyOptions();
   const { can } = useAuth();

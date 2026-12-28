@@ -15,7 +15,8 @@
 // chosen on the voucher (chew, 30 Nov 2026: 选account的动作本来就应该是在pv 还是ap invoice).
 // Formal invoices (chew, 18 Dec 2026): finance marks one with no formal invoice in its detail; the person sends it from
 // My claims, and the Formal invoices tab lists every one owed or sent, petty cash receipts too (FormalInvoiceControl).
-import { useMemo, useState, type ReactNode } from "react";
+import { isString, oneOf, useListMemory } from "../hooks/useListMemory";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
 import { Button } from "../components/Button";
@@ -24,14 +25,14 @@ import { TabStrip } from "../components/TabStrip";
 import { usePrompt } from "../vendor/scm/components/PromptDialog";
 import { useAuth } from "../auth/AuthContext";
 import {
-  REQUEST_STATUS, RECEIPT_STATUS, financeReceiptFileUrl, pettyPath, requestFileUrl, requestStatusNote, requestsPath, useFinanceAction, useFinanceReceipts,
+  REQUEST_STATUS, RECEIPT_STATUS, type RequestBill, financeReceiptFileUrl, pettyPath, requestFileUrl, requestStatusNote, requestsPath, useFinanceAction, useFinanceReceipts,
   useFormalInvoices, usePaymentRequests, type PaymentRequest, type Receipt,
 } from "./claimsQueries";
 import { FormalInvoiceControl, fiDay, formalInvoiceLine } from "./FormalInvoiceControl";
 import { FileButtons, Money, useChooseBank, usePettyOptions } from "./ClaimsParts";
 import { recoveryOpen, recoveryUnits } from "./ownerRecovery";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
-import { fmtSenPlain } from "../vendor/shared/format";
+import { fmtDate, fmtSenPlain } from "../vendor/shared/format";
 import type { ClaimsPrefill } from "../pages/scm-v2/PaymentVoucherNew";
 import type { RequestForBill } from "../pages/scm-v2/ApInvoices";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
@@ -46,6 +47,22 @@ const canVoucher = (r: PaymentRequest) => OPEN(r) && !r.apInvoice && !r.vouchers
 /** Make AP invoice: a payment while nothing pays it yet; a deposit while open or once paid (its quotation). Never a
  *  utility request: those are paid by voucher against their accrual (chew, 16 Nov 2026). */
 const canBill = (r: PaymentRequest) => !r.topUp && !r.fromBills && !r.apInvoice && (r.type === "DEPOSIT" ? OPEN(r) || r.status === "PAID" : OPEN(r) && r.vouchers.every((v) => v.status === "CANCELLED"));
+/** The AP invoices it is paid through: both when it was split into two (finance, 24 Dec 2026). */
+export const billsOf = (r: PaymentRequest): RequestBill[] => (r.splitInvoices?.length ? r.splitInvoices : r.apInvoice ? [r.apInvoice] : []);
+/** Split, one of the two cancelled: the other may be made again. */
+const lacksSecond = (r: PaymentRequest) => r.splitInvoices?.length === 1 && (OPEN(r) || r.status === "PAID");
+/** The New AP invoice form for the missing half: what was first asked less what the standing half comes to, over the lines
+ *  first asked. */
+export const secondBillPrefill = (r: PaymentRequest): RequestForBill => {
+  const asked = (r.askedLines ?? []) as { description?: string | null; amountSen: number; department?: string; projectId?: number | null; unitId?: string | null; subDepartmentId?: string | null }[];
+  const from = asked.at(0) ?? r.lines.at(0);
+  const rest = Math.max(0, (r.askedAmountSen ?? r.amountSen) - r.amountSen);
+  return {
+    ...billsPrefill([r])[0]!,
+    second: { invoiceNumber: r.splitInvoices![0]!.invoiceNumber, totalSen: r.amountSen, askedSen: r.askedAmountSen ?? r.amountSen },
+    lines: [{ description: null, amountSen: rest, department: from?.department ?? "", projectId: from?.projectId ?? null, unitId: from?.unitId ?? null, subDepartmentId: from?.subDepartmentId ?? null }],
+  };
+};
 /** A claim paid back now: handed in or checked, no voucher on it yet (the voucher checks it; chew, 30 Nov 2026). */
 const claimPayable = (c: Receipt) => (c.status === "HANDED_IN" || c.status === "CHECKED") && !c.paybackPvId;
 
@@ -73,11 +90,13 @@ const no = (r: Row) => (r.kind === "request" ? r.q.requestNo : r.c.receiptNo);
 /** The PO a request pays, or a claim paid for (chew, 2 Dec 2026): two requests on one PO stand out. */
 const poOf = (r: Row) => (r.kind === "request" ? r.q.poNumber : r.c.poNumber) ?? null;
 const askedOn = (r: Row) => (r.kind === "request" ? r.q.createdAt.slice(0, 10) : r.c.spendDate);
+/** The asking day in Malaysia, as every screen writes a date (W5-14: the staff side read 25/12/2026, this list 2026-12-25). */
+const askedOnText = (r: Row) => fmtDate(r.kind === "request" ? r.q.createdAt : r.c.spendDate);
 const by = (r: Row) => (r.kind === "request" ? r.q.requesterName : r.c.submitterName);
 const payTo = (c: Receipt) => c.payTo ?? c.submitterName;
 /** Beside an account that is not the person's own: whose saved one it is, or that it is nobody's, so finance looks twice. */
 export const accountNote = (c: Receipt) =>
-  (!c.bank?.differsFromSaved ? "" : c.bankSavedFor ? ` · ${c.bankSavedFor}'s saved account` : " · not the saved account");
+  (!c.bank?.differsFromSaved ? "" : c.bankSavedFor ? ` · ${c.bankSavedFor}'s saved account` : " · not a saved account");
 const payee = (r: Row) => (r.kind === "request" ? r.q.payeeName : payTo(r.c));
 /** What a top-up not on a voucher yet needs now, when that is not what was asked; null for everything else. */
 const topUpNow = (r: Row): number | null =>
@@ -136,7 +155,7 @@ export const floatWarningText = (k: NonNullable<Receipt["keepsFloat"]>): string 
   const float = `Keeps a petty cash float${k.department ? ` (${k.department})` : ""}.`;
   const t = k.lastTopUp;
   if (!t) return `${float} Check this claim is not spending handed in to the float.`;
-  const on = t.date ? ` on ${new Date(`${t.date.slice(0, 10)}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "";
+  const on = t.date ? ` on ${fmtDate(t.date)}` : "";
   const rm = `RM ${(t.amountSen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   return `${float} Last topped up ${rm} by ${t.pvNumber}${on}${t.status === "POSTED" ? "" : " (not posted yet)"}. Check this claim is not the same spending.`;
 };
@@ -148,12 +167,15 @@ const actionGrid: React.CSSProperties = { display: "grid", gridTemplateColumns: 
 const slotBtn = "h-8 w-full justify-center";
 
 export function PaymentRequests() {
-  const [status, setStatus] = useState("SUBMITTED");
+  const [status, setStatus] = useListMemory("payment-requests", "status", "SUBMITTED", isString);
   /* Utility bills on a tab of their own (chew, 18 Nov 2026): they are paid against their accrual, by due date. */
   /* Staff claims on a tab of their own too (3 Dec 2026), apart from payment requests.
      ?tab=utilities and ?tab=claims (Finance's To do) open on them. */
   const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<Tab>(TABS.find((t) => t === searchParams.get("tab")) ?? "requests");
+  /* The tab is remembered; a ?tab= link (Finance's To do) opens its tab and becomes the remembered one. */
+  const [tab, setTab] = useListMemory<Tab>("payment-requests", "tab", "requests", oneOf(...TABS));
+  const linkedTab = TABS.find((t) => t === searchParams.get("tab"));
+  useEffect(() => { if (linkedTab) setTab(linkedTab); }, [linkedTab, setTab]);
   /* Within utilities, by kind (chew, 18 Nov 2026): electricity, water, wifi, Indah Water. */
   const [utilKind, setUtilKind] = useState<UtilKind | "">("");
   const q = usePaymentRequests(serverStatus(status));
@@ -246,12 +268,13 @@ export function PaymentRequests() {
   };
   /* Make voucher on a request paid through its bill (finance, 10 Dec 2026: so a balance is paid from here, like any
      request): an AP Payment to its supplier, the bill ticked for what the request asks (at most what the bill owes). */
-  const payBill = (x: PaymentRequest) => {
-    const q = new URLSearchParams({ type: "ap", supplier: x.supplierId ?? "", pi: x.apInvoice?.id ?? "" });
-    if (x.status === "SUBMITTED") q.set("amount", String(x.amountSen));
+  const payBill = (x: PaymentRequest, bills: RequestBill[]) => {
+    const q = new URLSearchParams({ type: "ap", supplier: x.supplierId ?? "", pi: bills.map((b) => b.id).join(",") });
+    if (x.status === "SUBMITTED" && !x.splitInvoices?.length) q.set("amount", String(x.amountSen));
     navigate(`/scm/payment-vouchers/new?${q.toString()}`);
   };
   const openBills = (rs: PaymentRequest[]) => { setTicked(new Set()); navigate("/scm/ap-invoices", { state: { fromRequests: billsPrefill(rs) } }); };
+  const openSecondBill = (r: PaymentRequest) => { setTicked(new Set()); navigate("/scm/ap-invoices", { state: { fromRequests: [secondBillPrefill(r)] } }); };
   const reject = async (r: PaymentRequest) => {
     const reason = await prompt({ title: `Reject ${r.requestNo}?`, body: `${r.requesterName} asked to pay ${r.payeeName}.`, placeholder: "Why", multiline: true, confirmLabel: "Reject",
       validate: (v) => (v.trim() ? null : "Say why, so the person knows.") });
@@ -277,7 +300,7 @@ export function PaymentRequests() {
         </span>
       ),
     },
-    { key: "on", label: tab === "claims" ? "Spent on" : "Asked on", render: askedOn, getValue: askedOn },
+    { key: "on", label: tab === "claims" ? "Spent on" : "Asked on", render: askedOnText, getValue: askedOn },
     { key: "by", label: "By", render: by, getValue: by },
     {
       key: "payee", label: "Pay", getValue: payee,
@@ -318,7 +341,7 @@ export function PaymentRequests() {
         {r.kind === "request" && topUpNow(r) != null && <span className="block text-xs text-ink-muted">Asked for <Money sen={r.q.amountSen} /></span>}
       </span>
     ) },
-    { key: "wanted", label: tab === "utilities" ? "Due" : "Wanted by", render: (r) => (r.kind === "request" ? r.q.wantedOn ?? "—" : "—"), getValue: (r) => (r.kind === "request" ? r.q.wantedOn ?? "" : "") },
+    { key: "wanted", label: tab === "utilities" ? "Due" : "Wanted by", render: (r) => (r.kind === "request" ? fmtDate(r.q.wantedOn) : "—"), getValue: (r) => (r.kind === "request" ? r.q.wantedOn ?? "" : "") },
     {
       key: "files", label: "Documents", getValue: (r) => (r.kind === "request" ? r.q.files.length : r.c.files.length),
       render: (r) => (r.kind === "request"
@@ -336,11 +359,11 @@ export function PaymentRequests() {
           {r.q.vouchers.filter((v) => v.status !== "CANCELLED").map((v) => (
             <Link key={v.id} className="block text-xs underline" to={`/scm/payment-vouchers/${v.id}`}>{v.pvNumber}</Link>
           ))}
-          {r.q.apInvoice && (
-            <Link className="block text-xs underline" to={`/scm/ap-invoices?open=${encodeURIComponent(r.q.apInvoice.id)}`}>
-              {r.q.apInvoice.invoiceNumber}{r.q.apInvoice.provisional ? " (quotation)" : ""}
+          {billsOf(r.q).map((b) => (
+            <Link key={b.id} className="block text-xs underline" to={`/scm/ap-invoices?open=${encodeURIComponent(b.id)}`}>
+              {b.invoiceNumber}{b.provisional ? " (quotation)" : ""}{(r.q.splitInvoices?.length ?? 0) > 1 && b.status === "PAID" ? " (paid)" : ""}
             </Link>
-          )}
+          ))}
           {r.q.parentRequestNo && <span className="block text-xs text-ink-muted">Balance of {r.q.parentRequestNo}</span>}
           {r.q.askedAmountSen != null && r.q.askedAmountSen !== r.q.amountSen && (
             <span className="block text-xs text-ink-muted">Asked <Money sen={r.q.askedAmountSen} />; now as the invoice</span>
@@ -349,7 +372,8 @@ export function PaymentRequests() {
         </span>
       ) : (
         <span>
-          {r.c.status === "HANDED_IN" ? "Waiting for a voucher" : RECEIPT_STATUS[r.c.status]}
+          {/* The word the person who handed it in sees on My claims: one word per state on both sides (W5-14). */}
+          {RECEIPT_STATUS[r.c.status]}
           {r.c.rejectReason && <span className="block text-xs text-ink-muted">{r.c.rejectReason}</span>}
           {r.c.overLimit && <span className="block text-xs text-err">Project over its limit</span>}
           {r.c.paybackPvId && <Link className="block text-xs underline" to={`/scm/payment-vouchers/${r.c.paybackPvId}`}>Voucher</Link>}
@@ -377,24 +401,37 @@ export function PaymentRequests() {
         const x = r.q;
         /* Paid through its AP invoice: an AP Payment against the bill, opened from here (Make voucher); a bill still in
            draft is posted first; a voucher already paying it is named. */
-        if (x.apInvoice && OPEN(x)) {
-          const b = x.apInvoice, held = b.draftVouchers ?? [];
-          if (held.length > 0) return (
+        const second = edit && lacksSecond(x);
+        if (x.apInvoice && (OPEN(x) || second)) {
+          /* Split into two (finance, 24 Dec 2026): each half waits, is held by a voucher or is paid on its own. */
+          const bills = billsOf(x), held = bills.filter((b) => (b.draftVouchers ?? []).length > 0);
+          const open = OPEN(x) ? bills.filter((b) => b.status !== "PAID" && !held.includes(b)) : [];
+          const heldText = held.length > 0 && (
             <span className="text-xs text-ink-muted">
-              {held.map((v) => <Link key={v.id} className="underline mr-1" to={`/scm/payment-vouchers/${v.id}`}>{v.pvNumber}</Link>)}
-              pays {b.invoiceNumber}
+              {held.map((b) => (
+                <span key={b.id} className="block">
+                  {b.draftVouchers!.map((v) => <Link key={v.id} className="underline mr-1" to={`/scm/payment-vouchers/${v.id}`}>{v.pvNumber}</Link>)}
+                  pays {b.invoiceNumber}
+                </span>
+              ))}
             </span>
           );
-          if (!full || !x.supplierId) return <span className="text-xs text-ink-muted">Pay {b.invoiceNumber} on Payment vouchers</span>;
-          const posted = b.status === "POSTED" || b.status === "PARTIALLY_PAID";
+          if (open.length === 0 && !second) return heldText || null;
+          const canPay = full && !!x.supplierId;
+          const posted = canPay ? open.filter((b) => b.status === "POSTED" || b.status === "PARTIALLY_PAID") : [];
+          const draft = canPay ? open.find((b) => !posted.includes(b)) : undefined;
+          const slots = [
+            posted.length > 0 && <Button key="pay" className={slotBtn} disabled={act.isPending} onClick={() => payBill(x, posted)}>Make voucher</Button>,
+            draft && <Button key="post" className={slotBtn} variant="secondary" title={`${draft.invoiceNumber} is not posted yet: post it, then Make voucher`}
+              onClick={() => navigate(`/scm/ap-invoices?open=${encodeURIComponent(draft.id)}`)}>Post the bill</Button>,
+            second && <Button key="second" className={slotBtn} variant="secondary" title="One of its two AP invoices was cancelled: make another"
+              onClick={() => openSecondBill(x)}>Add 2nd invoice</Button>,
+          ].filter(Boolean);
           return (
-            <span style={actionGrid}>
-              {posted
-                ? <Button className={slotBtn} disabled={act.isPending} onClick={() => payBill(x)}>Make voucher</Button>
-                : <Button className={slotBtn} variant="secondary" title={`${b.invoiceNumber} is not posted yet: post it, then Make voucher`}
-                    onClick={() => navigate(`/scm/ap-invoices?open=${encodeURIComponent(b.id)}`)}>Post the bill</Button>}
-              <span />
-              <span />
+            <span>
+              {heldText}
+              {!canPay && open.length > 0 && <span className="block text-xs text-ink-muted">Pay {open.map((b) => b.invoiceNumber).join(" and ")} on Payment vouchers</span>}
+              {slots.length > 0 && <span style={actionGrid}>{slots}{slots.length < 3 && <span />}{slots.length < 2 && <span />}</span>}
             </span>
           );
         }
@@ -427,13 +464,13 @@ export function PaymentRequests() {
           <span style={{ fontWeight: 600 }}>{no(r)}</span>
           <span className="block text-xs text-ink-muted">
             {r.kind === "request"
-              ? r.q.apInvoice ? `${r.q.apInvoice.invoiceNumber}${r.q.apInvoice.provisional ? " (quotation)" : ""}` : REQUEST_STATUS[r.q.status]
+              ? r.q.apInvoice ? billsOf(r.q).map((b) => `${b.invoiceNumber}${b.provisional ? " (quotation)" : ""}`).join(", ") : REQUEST_STATUS[r.q.status]
               : r.c.floatId ? `Petty cash${r.c.floatName ? ` · ${r.c.floatName}` : ""}` : `Claim · ${RECEIPT_STATUS[r.c.status]}`}
           </span>
         </span>
       ),
     },
-    { key: "on", label: "Asked on", render: askedOn, getValue: askedOn },
+    { key: "on", label: "Asked on", render: askedOnText, getValue: askedOn },
     { key: "by", label: "By", render: by, getValue: by },
     { key: "from", label: "Invoice from", render: (r) => (r.kind === "request" ? r.q.payeeName : r.c.vendorName ?? "—"), getValue: (r) => (r.kind === "request" ? r.q.payeeName : r.c.vendorName ?? "") },
     { key: "amount", label: "Amount", align: "right", render: (r) => <Money sen={amount(r)} strong />, getValue: amount },
@@ -563,15 +600,15 @@ function RowDetail({ r, lineText }: { r: Row; lineText: (l: Line) => string }) {
       {r.kind === "request" ? (
         <>
           {field("Status", <>{REQUEST_STATUS[r.q.status]}{requestStatusNote(r.q) && <span className="block text-xs text-ink-muted">{requestStatusNote(r.q)}</span>}</>)}
-          {field("Asked on", askedOn(r))}
+          {field("Asked on", askedOnText(r))}
           {field("By", r.q.requesterName)}
           {field("Pay", <>{r.q.payeeName}{r.q.type === "DEPOSIT" ? " (deposit)" : ""}{r.q.payeeToCheck ? <span className="ml-1 text-xs text-err">to be checked</span> : null}</>)}
           {r.q.poNumber && field("PO", r.q.poNumber)}
-          {field(r.q.fromBills ? "Due" : "Wanted by", r.q.wantedOn)}
+          {field(r.q.fromBills ? "Due" : "Wanted by", fmtDate(r.q.wantedOn))}
           {field("Amount", <Money sen={r.q.amountSen} />)}
           {field("Note", r.q.note)}
           {r.q.renoReviewedBy && field("Reviewed by", r.q.renoReviewedBy)}
-          {r.q.apInvoice && field("AP invoice", r.q.apInvoice.invoiceNumber)}
+          {r.q.apInvoice && field(billsOf(r.q).length > 1 ? "AP invoices" : "AP invoice", billsOf(r.q).map((b) => b.invoiceNumber).join(", "))}
           {r.q.vouchers.length > 0 && field("Vouchers", r.q.vouchers.map((v) => (
             <Link key={v.id} className="block underline" to={`/scm/payment-vouchers/${v.id}`}>{v.pvNumber} ({v.status.toLowerCase()})</Link>
           )))}
@@ -581,7 +618,7 @@ function RowDetail({ r, lineText }: { r: Row; lineText: (l: Line) => string }) {
         <>
           {field("Status", RECEIPT_STATUS[r.c.status])}
           {r.c.renoReviewedBy && field("Reviewed by", r.c.renoReviewedBy)}
-          {field("Spent on", r.c.spendDate)}
+          {field("Spent on", fmtDate(r.c.spendDate))}
           {field("By", <>{r.c.submitterName}{r.c.keepsFloat && <span className="block text-xs text-err">{floatWarningText(r.c.keepsFloat)}</span>}</>)}
           {field("Shop", r.c.vendorName)}
           {r.c.poNumber && field("PO", r.c.poNumber)}

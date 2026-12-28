@@ -4,7 +4,7 @@ import { Card } from '../../components/Card';
 import Icon from '../../components/Icon';
 import { cx } from '../../lib/design-tokens';
 import type { UnitReadiness } from '../../lib/types';
-import { buildingName, personName } from '../../lib/format';
+import { buildingName, personName, plural } from '../../lib/format';
 import { buildingArea, type Building, type Unit } from './shared';
 import { MODEL, PURPOSE_LABEL, codeName } from '../../lib/revenueModel';
 import { useContractTypes } from '../../lib/useContractTypes';
@@ -102,7 +102,7 @@ export default function UnitTree({ buildings, units, selectedId, readiness, canE
       <div className="py-[10px] px-3 [border-bottom:1px_solid_var(--color-line)] flex flex-col gap-2 flex-none">
         <div className="relative flex items-center">
           <span className="absolute left-[10px] text-muted-ink flex pointer-events-none"><Icon name="Search" size="sm" /></span>
-          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search code, listing name, owner, building" aria-label="Search units"
+          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search code, unit name, owner, building" aria-label="Search units"
             className="field-input h-[36px]! w-full pl-[32px]! pr-[32px]! text-copy!" />
           {q && (
             <button type="button" onClick={() => setQ('')} aria-label="Clear search"
@@ -111,7 +111,7 @@ export default function UnitTree({ buildings, units, selectedId, readiness, canE
         </div>
         <div className="flex items-center justify-between gap-2 min-h-[20px]">
           <span className="text-meta font-semibold text-muted-ink [font-variant-numeric:tabular-nums]">
-            {needle ? `${matchCount} of ${units.length} units match` : 'Buildings'}
+            {needle ? `${matchCount} of ${plural(units.length, 'unit')} match` : 'Buildings'}
           </span>
           {!needle && buildings.length > 1 && (
             <button type="button" onClick={() => setAll(!anyOpen)}
@@ -127,7 +127,7 @@ export default function UnitTree({ buildings, units, selectedId, readiness, canE
           <div key={state}>
             <div className="sticky top-0 max-md:-top-4 z-[1] py-[8px] px-4 bg-page [border-bottom:1px_solid_var(--color-line-soft)] text-caption font-semibold uppercase tracking-[0.06em] text-muted-ink flex justify-between">
               <span>{state.toUpperCase()}</span>
-              <span className="[font-variant-numeric:tabular-nums]">{list.reduce((s, b) => s + topUnitsOf(b).length, 0)} units</span>
+              <span className="[font-variant-numeric:tabular-nums]">{plural(list.reduce((s, b) => s + topUnitsOf(b).length, 0), 'unit')}</span>
             </div>
             {list.map(b => {
               const us = topUnitsOf(b);

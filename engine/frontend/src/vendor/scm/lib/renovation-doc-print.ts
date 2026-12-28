@@ -68,7 +68,7 @@ export function renoDetailRows(d: RenoDocInfo | null | undefined, opts: { short?
     ...projectRows,
     ['Category', cat],
     ['Building', d.info.building || null],
-    ['Unit', d.info.unitNo || null],
+    ['Unit No.', d.info.unitNo || null],
   ];
 }
 

@@ -122,7 +122,7 @@ const RULES: ReadonlyArray<{ needle: string; tone: AcHostLogTone; meaning: strin
   {
     needle: " refused: ",
     tone: "bad",
-    meaning: "The transfer was refused. This line carries the exception type as well as the message.",
+    meaning: "The transfer was refused. This line also shows the kind of error, for IT.",
   },
   {
     needle: "NOT FOUND in",

@@ -26,6 +26,9 @@
 // ./GrnFromPo); nav repointed to /scm/grns.
 // ----------------------------------------------------------------------------
 
+import { NumberInput } from '../../vendor/scm/components/NumberInput';
+import { SaveBlockedIndicator } from '../../vendor/scm/components/SaveBlockedIndicator';
+import { receiveQtyProblem } from '../../lib/typedQty';
 import { afterCreatePath, sourceDocPath } from "../../lib/returnToSource";
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -42,7 +45,7 @@ import { readScmHandoff, removeScmHandoff, writeScmHandoff } from '../../lib/scm
 import { useActiveCurrencies, rateFor } from '../../vendor/scm/lib/currencies-queries';
 import { CurrencySelect } from '../../vendor/scm/components/CurrencySelect';
 import { usePurchaseOrderDetail, usePurchaseOrders, useSuppliers, useSupplierDetail } from '../../vendor/scm/lib/suppliers-queries';
-import { useMfgProducts, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel } from '../../vendor/scm/lib/mfg-products-queries';
+import { useMfgProductSearch, useMfgProductsByCodes, useSupplierSkus, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel } from '../../vendor/scm/lib/mfg-products-queries';
 import { useDebouncedValue } from '../../vendor/scm/lib/hooks';
 import { useWarehouses } from '../../vendor/scm/lib/inventory-queries';
 import { useRacks } from '../../vendor/scm/lib/warehouse-queries';
@@ -585,7 +588,9 @@ export const GrnNew = () => {
      /mfg-products request per pause, not per keystroke. Native <datalist>
      renders <option>s directly, so no render cap is needed — only the refetch. */
   const debouncedProductQuery = useDebouncedValue(productQuery, 250);
-  const productsQ = useMfgProducts({
+  /* The server answers the first 50 matches in code order (27 Dec 2026): this search used to read every match, which
+     for two common letters is most of the 18,000 SKUs. */
+  const productsQ = useMfgProductSearch({
     search: debouncedProductQuery,
     // The catalogue search fires only when someone types >=2 chars, which only
     // happens in a MANUAL line's item-code picker — so it stays dormant in a
@@ -593,17 +598,25 @@ export const GrnNew = () => {
     // a manual line added beside PO picks).
     enabled: debouncedProductQuery.trim().length >= 2,
   });
+  const foundProducts = productsQ.data?.products ?? [];
 
   // Commander 2026-05-29 — supplier-bound picks carry no category on the
-  // binding row, so (mirroring New PO's `allSkus`/`categoryForCode`) we pull
-  // the full catalogue to resolve a bound SKU's itemGroup. Fires only when a
+  // binding row, so (mirroring New PO's `categoryForCode`) a bound SKU's
+  // itemGroup is resolved from the SKU itself. Fires only when a
   // supplier is set AND a manual line actually exists (in any mode), so a
   // PO-sourced receipt with no hand-added line never pays for the lookup.
   /* Also for a renovation contract's lines (item_group RENOVATION, kept for accounting): their pill shows the SKU's
      own category instead (owner run, 1 Nov 2026). */
-  const allSkusQ = useMfgProducts({ enabled: (!!supplierId && lines.some((l) => l.purchaseOrderItemId === null)) || lines.some((l) => l.itemGroup?.toUpperCase() === 'RENOVATION') });
+  /* Two small reads in place of the whole SKU list (27 Dec 2026): the chosen supplier's own SKUs for a bound pick,
+     and the SKUs of the renovation lines for their pill. ACTIVE SKUs only, as the whole list was. */
+  const supplierSkusQ = useSupplierSkus(supplierId && lines.some((l) => l.purchaseOrderItemId === null) ? supplierId : null);
+  const renovationCodes = useMemo(
+    () => lines.filter((l) => l.itemGroup?.toUpperCase() === 'RENOVATION').map((l) => l.itemCode),
+    [lines],
+  );
+  const renovationSkusQ = useMfgProductsByCodes(renovationCodes);
   const categoryForCode = (code: string): string | undefined => {
-    const sku = (allSkusQ.data ?? []).find((p) => p.code === code);
+    const sku = supplierSkusQ.data?.find((p) => p.code === code) ?? renovationSkusQ.byCode.get(code);
     return sku?.category ? sku.category.toLowerCase() : undefined;
   };
 
@@ -632,7 +645,7 @@ export const GrnNew = () => {
   // Pick / type an internal SKU on a manual line → fill code + name + itemGroup
   // (category drives the variant editor below, exactly like the PO line picker).
   const pickItemForLine = (rid: string, code: string) => {
-    const sku = (productsQ.data ?? []).find((p) => p.code === code);
+    const sku = foundProducts.find((p) => p.code === code);
     setLine(rid, {
       itemCode: code,
       materialName: sku?.name ?? code,
@@ -660,6 +673,14 @@ export const GrnNew = () => {
 
   const canSave = !!supplierId && lines.length > 0 &&
     lines.every((l) => l.qtyReceived >= 0);
+  /* A typed quantity stands (owner, 26 Dec 2026): over what the PO has left, or not whole, it stays red and the receipt
+     waits (experience walk W3-22: 15 on a line of 12 posted a full receipt of 12). */
+  const qtyProblems = lines.flatMap((l, idx) => {
+    if (!l.itemCode.trim()) return [];
+    const problem = receiveQtyProblem(l.qtyReceived, l.outstanding);
+    return problem ? [{ code: 'qty', line: String(idx + 1), message: `Line ${idx + 1} (${l.itemCode}): ${problem}` }] : [];
+  });
+  const showQtyProblems = () => setDialog({ title: 'Fix the red quantities', body: qtyProblems.map((p) => p.message).join('\n') });
 
   // asDraft=true saves the GRN as a DRAFT (no stock IN, no PO rollup) for later
   // review + Confirm on the detail page. asDraft=false (default) creates then
@@ -681,6 +702,7 @@ export const GrnNew = () => {
       setDialog({ title: 'Check the quantities', body: 'Each line must have a received qty of 0 or more.' });
       return;
     }
+    if (qtyProblems.length > 0) { showQtyProblems(); return; }
     try {
       const payload = {
         purchaseOrderId: headerPoId,
@@ -789,11 +811,12 @@ export const GrnNew = () => {
             </Button>
             {/* Save as Draft — lands the GRN at DRAFT (no stock IN, no PO rollup)
                 for later review + Confirm. */}
-            <Button variant="ghost" size="md" onClick={() => onSave(true)} disabled={saving}>
+            <SaveBlockedIndicator problems={qtyProblems} onOpen={showQtyProblems} />
+            <Button variant="ghost" size="md" onClick={() => onSave(true)} disabled={saving || qtyProblems.length > 0}>
               <Save {...ICON} />
               {saving ? 'Saving…' : 'Save as Draft'}
             </Button>
-            <Button variant="primary" size="md" onClick={() => onSave(false)} disabled={saving}>
+            <Button variant="primary" size="md" onClick={() => onSave(false)} disabled={saving || qtyProblems.length > 0}>
               <Save {...ICON} />
               {saving ? 'Saving…' : 'Create Goods Receipt'}
             </Button>
@@ -914,7 +937,7 @@ export const GrnNew = () => {
               <input type="text" value={deliveryNoteRef} onChange={(e) => setDeliveryNoteRef(e.target.value)} placeholder="Supplier's DN # (optional)" className={styles.fieldInput} />
             </label>
             <label className={styles.field}>
-              <span className={styles.fieldLabel}>Notes</span>
+              <span className={styles.fieldLabel}>Remarks</span>
               <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Receiving notes — visible on the GRN detail page" className={styles.fieldInput} rows={2} style={{ resize: 'vertical', minHeight: 60 }} />
             </label>
 
@@ -1043,6 +1066,7 @@ export const GrnNew = () => {
               const landedUnitSen = l.unitPriceSen + (l.qtyReceived > 0 ? Math.round(lineAllocSen / l.qtyReceived) : 0);
               // Manual lines have no outstanding cap — qty inputs go uncapped.
               const cap = l.outstanding;
+              const qtyProblem = l.itemCode.trim() ? receiveQtyProblem(l.qtyReceived, cap) : null;
               const isManualLine = l.purchaseOrderItemId === null;
               // Commander 2026-05-29 — editable variant section only for MANUAL
               // lines (purchaseOrderItemId === null) that are bedframe/sofa, once
@@ -1165,7 +1189,7 @@ export const GrnNew = () => {
                               if (bound) { pickBindingForLine(l.rid, bound); return; }
                               // No supplier (or no binding for this code) → fall
                               // back to the full SKU search match.
-                              const match = (productsQ.data ?? []).find((p) => p.code === code);
+                              const match = foundProducts.find((p) => p.code === code);
                               if (match) { pickItemForLine(l.rid, code); return; }
                               // Free typing — keep what's typed so the field
                               // stays editable; a stale supplier code must not
@@ -1188,7 +1212,7 @@ export const GrnNew = () => {
                                     {b.material_name} · {b.supplier_sku} · {fmtRm(b.unit_price_sen, b.currency)}
                                   </option>
                                 ))
-                              : sortByText(productsQ.data ?? []).map((p) => (
+                              : sortByText(foundProducts).map((p) => (
                                   <option key={p.id} value={p.code}>{p.name} · {mfgCategoryLabel(p.category)}</option>
                                 ))}
                           </datalist>
@@ -1327,15 +1351,16 @@ export const GrnNew = () => {
                     </label>
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>Received</span>
-                      <input type="number" min={0} max={cap ?? undefined} value={l.qtyReceived}
-                        onChange={(e) => {
-                          let v = Math.max(0, Number(e.target.value) || 0);
-                          if (cap != null) v = Math.min(cap, v);
+                      <NumberInput sign="unsigned" decimal value={l.qtyReceived}
+                        aria-label={`Received qty for line ${idx + 1}`}
+                        onValueChange={(n) => {
+                          const v = n ?? 0;
                           // Accepted follows received (rejected 0) — kept in sync so
                           // the create payload + inventory rollup stay correct.
                           setLine(l.rid, { qtyReceived: v, qtyAccepted: v, qtyRejected: 0 });
                         }}
-                        className={styles.fieldInput} style={{ textAlign: 'right' }} />
+                        className={styles.fieldInput} style={{ textAlign: 'right', ...(qtyProblem ? { borderColor: 'var(--c-festive-b)', color: 'var(--c-festive-b)' } : {}) }} />
+                      {qtyProblem && <span role="alert" style={{ fontSize: 'var(--fs-12)', color: 'var(--c-festive-b)' }}>{qtyProblem}</span>}
                     </label>
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>Unit Price ({currency})</span>

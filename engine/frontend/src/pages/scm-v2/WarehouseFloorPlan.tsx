@@ -536,7 +536,7 @@ function HoverCard({ hover }: { hover: { slot: Slot; x: number; y: number } }) {
   const p = PAL[s.status];
   const rows: [string, string][] = s.itemCount === 0
     ? [['Status', s.status === 'reserved' ? 'On hold' : 'Available'], ['Rack', `${s.rackName} · level ${s.level ?? '—'}`]]
-    : [['Product', s.productLabel], ['Qty', `${s.qty} pcs`], ['Customer', s.customer || '—'], ['In date', s.inDate || '—']];
+    : [['Product', s.productLabel], ['Qty', `${s.qty} pcs`], ['Customer', s.customer || '—'], ['In date', s.inDate ? fmtDate(s.inDate) : '—']];
   return (
     <div
       className="pointer-events-none fixed z-[60] flex min-w-[170px] flex-col gap-1.5 rounded-[9px] bg-ink px-3 py-2.5 text-white"

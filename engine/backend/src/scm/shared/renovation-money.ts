@@ -97,7 +97,8 @@ export function lineAmounts(l: MoneyLine): LineAmounts {
   let overridden = false;
   if (l.isFoc) netSen = 0;
   else if (l.amountOverrideSen !== null && l.amountOverrideSen !== undefined) {
-    overridden = l.amountOverrideSen !== netSen;
+    /* An amount that only settles the percent's rounding (a discount typed in RM) is not a typed amount of its own. */
+    overridden = Math.abs(l.amountOverrideSen - netSen) > Math.ceil(baseSen / 20000);
     netSen = l.amountOverrideSen;
   }
   return { baseSen, netSen, discountSen: baseSen - netSen, overridden, priced: true };
@@ -278,6 +279,53 @@ export function instalmentPreview(
     no more than that amount. */
 export function instalmentBeforeGoLive(targetSen: number, billedBeforeGoLiveSen: number): boolean {
   return billedBeforeGoLiveSen > 0 && targetSen <= billedBeforeGoLiveSen;
+}
+
+/** An approved variation order as the instalments see it: what it moved the contract sum by, and when. */
+export interface VoMoney {
+  voNo: string;
+  netSen: number;
+  /** Milliseconds; null when no approval time was kept, read as approved from the start. */
+  approvedAt: number | null;
+}
+
+export interface InstalmentVoShare {
+  seq: number;
+  /** The part of this instalment's amount that is variation-order money. */
+  voShareSen: number;
+  /** The variation orders that part comes from, in the order given. */
+  voNos: string[];
+}
+
+/** How much of each instalment is variation-order money. An instalment bills up to its cumulative percentage of the
+    contract sum (nextInstalmentAmount), so it takes in each VO up to the same percentage: one already billed only the
+    VOs approved by then, the next one the VO money the earlier bills could not have had, and the last the remainder.
+    100k on 15/50/30/5 with VO +10k after #2: nothing on #1 and #2, 9,500 of #3's 39,500, 500 of #4's 5,500.
+    `billedAt`: when each billed instalment was billed, in milliseconds; an instalment not in it is not billed yet. */
+export function instalmentVoShares(instalments: InstalmentPct[], vos: readonly VoMoney[], billedAt: ReadonlyMap<number, number>): InstalmentVoShare[] {
+  const rows = [...instalments].sort((a, b) => a.seq - b.seq);
+  const takenIn = vos.map(() => 0);
+  let cumBp = 0;
+  return rows.map((r, i) => {
+    cumBp += r.pctBp;
+    const billed = billedAt.get(r.seq);
+    const parts = vos.map((v, k) => {
+      const known = billed === undefined || v.approvedAt === null || v.approvedAt <= billed;
+      const upTo = !known ? 0 : i === rows.length - 1 ? v.netSen : roundDiv(v.netSen * cumBp, BP_SCALE);
+      const part = upTo - takenIn[k]!;
+      takenIn[k] = upTo;
+      return part;
+    });
+    return { seq: r.seq, voShareSen: parts.reduce((s, p) => s + p, 0), voNos: vos.filter((_, k) => parts[k] !== 0).map((v) => v.voNo) };
+  });
+}
+
+/** The line under an instalment's amount saying how much of it came from variation orders: one wording for every
+    screen that shows the schedule. Null when nothing came from a VO, so the screens print no line at all. */
+export function instalmentVoNote(voShareSen: number, voNos: readonly string[]): string | null {
+  if (voShareSen === 0 || voNos.length === 0) return null;
+  const from = voNos.length === 1 ? voNos[0] : `${voNos.length} variation orders`;
+  return voShareSen > 0 ? `Includes RM ${formatRm(voShareSen)} from ${from}.` : `RM ${formatRm(-voShareSen)} less because of ${from}.`;
 }
 
 /** A PO instalment's amount: percentage of the PO total, the last one taking the remainder. */

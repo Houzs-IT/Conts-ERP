@@ -22,7 +22,8 @@ const receiptsAsked: Array<string | undefined> = [];
 const LIST = { month: null, receipts: [
   { kind: 'GENERAL', id: 'g1', number: 'HC-OR-2609-001', date: '2026-09-03', payer: 'ALLIANZ INSURANCE', moneyAccount: '310-0010', totalSen: 88800, status: 'POSTED' },
   { kind: 'DEBTOR', id: 'dr1', number: 'HC-ODR-2609-001', date: '2026-09-02', payer: 'AHMAD BIN ALI', moneyAccount: '310-0010', totalSen: 20000, status: 'POSTED', debtorId: 'd1' },
-  { kind: 'CUSTOMER', id: 'p1', number: 'HC-SO-2609-004', date: '2026-09-01', payer: 'Customer deposit', moneyAccount: 'EDC', totalSen: 350000, status: 'RECEIVED' },
+  /* A customer row is an official receipt (backend conts/customer-money.ts): its number, the customer, the status words. */
+  { kind: 'CUSTOMER', id: 'or-5', number: 'HCDraftOR-2609-002', date: '2026-09-01', payer: 'TAN MEI LING', moneyAccount: 'EDC', totalSen: 350000, status: 'WAITING_CONFIRM', statusLabel: 'Received - waiting for finance to confirm', paymentSource: 'SOPAY', docNo: 'HC-SO-2609-004', soDocNo: 'HC-SO-2609-004', invoiceId: null },
 ] };
 /* The sub-departments a line names (SOP 1.1; chew 4 Nov 2026): one built-in row per department. */
 vi.mock('../../conts/subDepartmentQueries', () => ({
@@ -77,7 +78,8 @@ const confirmFn = vi.fn(async (_a: unknown) => true);
 vi.mock('../../vendor/scm/components/ConfirmDialog', () => ({ useConfirm: () => confirmFn }));
 vi.mock('../../vendor/scm/components/NotifyDialog', () => ({ useNotify: () => vi.fn() }));
 
-import { Receipts } from './Receipts';
+import { Receipts, customerRowLink } from './Receipts';
+import { WAITING_FOR_FINANCE, receiptStatusWords } from '../../conts/customerMoneyWords';
 
 const draw = () => render(<MemoryRouter><Receipts /></MemoryRouter>);
 
@@ -89,8 +91,27 @@ describe('the unified money-in list', () => {
     expect(screen.getByText('Customer')).toBeTruthy();
     /* 888.00 + 200.00 + 3,500.00 */
     expect(screen.getByText('RM 4,588.00')).toBeTruthy();
-    expect(screen.getByText('HC-SO-2609-004').closest('a')!.getAttribute('href')).toBe('/scm/sales-orders/HC-SO-2609-004');
+    /* The customer row shows its receipt number and opens the order the money is for. */
+    expect(screen.getByText('HCDraftOR-2609-002').closest('a')!.getAttribute('href')).toBe('/scm/sales-orders/HC-SO-2609-004');
     expect(screen.getByText('HC-ODR-2609-001').closest('a')!.getAttribute('href')).toBe('/scm/other-debtors');
+  });
+
+  /* W5-36: this list said "Received" where Official receipts said "Draft" for the same money, and named no customer. */
+  test('a customer payment says who paid and "Received - waiting for finance to confirm", the words Official receipts uses', () => {
+    draw();
+    const row = screen.getByText('HCDraftOR-2609-002').closest('tr')!;
+    expect(row.textContent).toContain('TAN MEI LING');
+    expect(row.textContent).toContain(WAITING_FOR_FINANCE);
+    expect(row.textContent).not.toMatch(/Customer payment|Customer deposit/);
+    expect(receiptStatusWords('DRAFT')).toBe(WAITING_FOR_FINANCE);
+    expect(receiptStatusWords('FORMAL')).toBe('Confirmed');
+  });
+
+  test('a payment on an invoice opens its order, or the invoice when it names none; with neither it is plain text', () => {
+    const row = { kind: 'CUSTOMER' as const, id: 'or-9', number: 'TCDraftOR-2611-005', date: '2026-11-11', payer: 'MS LEE', moneyAccount: 'transfer', totalSen: 86_400, status: 'WAITING_CONFIRM' };
+    expect(customerRowLink({ ...row, soDocNo: 'TC-SO-1', invoiceId: 'si-9' })).toBe('/scm/sales-orders/TC-SO-1');
+    expect(customerRowLink({ ...row, soDocNo: null, invoiceId: 'si-9' })).toBe('/scm/sales-invoices/si-9');
+    expect(customerRowLink({ ...row, soDocNo: null, invoiceId: null })).toBeNull();
   });
 
   /* 月份只是筛选 (owner 2026-09-08): the page opens on every month; picking one
@@ -245,7 +266,7 @@ describe('the official receipt of a general receipt (chew, 4 Dec 2026)', () => {
     });
     draw();
     expect(screen.queryByLabelText('Print official receipt HC-ODR-2609-001')).toBeNull();
-    expect(screen.queryByLabelText('Print official receipt HC-SO-2609-004')).toBeNull();
+    expect(screen.queryByLabelText('Print official receipt HCDraftOR-2609-002')).toBeNull();
     fireEvent.click(screen.getByLabelText('Print official receipt HC-OR-2609-001'));
     await waitFor(() => expect(printFn).toHaveBeenCalledTimes(1));
     expect(fetchFn).toHaveBeenCalledWith('/receipts/g1');

@@ -77,6 +77,7 @@ import {
 } from "../../vendor/scm/lib/production-order-queries";
 import { useWarehouses } from "../../vendor/scm/lib/inventory-queries";
 import { useNotify } from "../../vendor/scm/components/NotifyDialog";
+import { fetchAllListIds } from "../../vendor/scm/lib/po-list-export";
 import { useChoice } from "../../vendor/scm/components/ChoiceDialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "../../lib/utils";
@@ -92,6 +93,7 @@ import { PrintPreviewBatchModal, usePrintPreview } from "../../components/scm-v2
 import { ProgressBar } from "./renovationProductionParts";
 import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
+import { isBlankCell } from "../../lib/phoneCard";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -156,7 +158,7 @@ const STATUS_TONE: Record<
   /* ON_HOLD (mig 0318, owner 2026-08-21) — the REVERSIBLE stop the purchase
      side never had. A held Production Order is not receivable: grns.ts filters receivable
      Production Orders through an allow-list, so the block needs no code here. */
-  ON_HOLD:            { tone: "warning", label: "On Hold",            bucket: "on_hold" },
+  ON_HOLD:            { tone: "warning", label: "On hold",            bucket: "on_hold" },
 };
 
 const statusFor = (
@@ -172,7 +174,7 @@ const statusFor = (
 type ProductionRowExtra = { plan_start?: string | null; progress?: ProductionProgress; assigned_to?: string[]; production_time_hours?: number | string | null; actual_minutes?: number };
 const extraOf = (r: PoHeaderRow): ProductionRowExtra => r as unknown as ProductionRowExtra;
 const PROGRESS_TONE: Record<string, "success" | "warning" | "error" | "neutral"> = {
-  Draft: "neutral", Pending: "warning", "In Progress": "neutral", Overdue: "error", "On Hold": "neutral", Completed: "success", Cancelled: "error",
+  Draft: "neutral", Pending: "warning", "In progress": "neutral", Overdue: "error", "On hold": "neutral", Completed: "success", Cancelled: "error",
 };
 
 // ─── GRN No cell ────────────────────────────────────────────────────────────
@@ -544,7 +546,7 @@ function DetailDrawer({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2 border-t border-border bg-surface px-5 py-3">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-surface px-5 py-3">
               <Button variant="ghost" icon={<Edit3 size={14} />} onClick={onEdit}>
                 Edit
               </Button>
@@ -581,7 +583,7 @@ function DetailDrawer({
 
 function MetaItem({ k, v, mono }: { k: string; v: ReactNode; mono?: boolean }) {
   return (
-    <div>
+    <div className={isBlankCell(v) ? "max-sm:hidden" : undefined}>
       <dt className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
         {k}
       </dt>
@@ -943,6 +945,25 @@ export function ProductionOrdersListV2() {
       return next;
     });
   const clearSelection = () => setSelectedIds(new Set());
+  /* Ticking every row of a page stops at the page (owner, 26 Dec 2026: "can't go past 50"). Once a whole page is
+     ticked and the list holds more, "Tick all N" ticks every order the list's filters match, read page by page. */
+  const [tickingAll, setTickingAll] = useState(false);
+  const offerTickAll = rows.length > 0 && rows.every((r) => selectedIds.has(r.id)) && total > selectedIds.size;
+  const tickAll = async () => {
+    if (tickingAll) return;
+    setTickingAll(true);
+    try {
+      const all = await fetchAllListIds("/production-orders", { status: apiStatus, q: debouncedSearch, sort, ...serverFunnels });
+      setSelectedIds(new Set(all.ids));
+      if (all.ids.length < all.total) {
+        void notify({ title: `Ticked the first ${all.ids.length} of ${all.total}`, body: "Narrow the list (a tab, a search or a filter) to tick the rest.", tone: "info" });
+      }
+    } catch (e) {
+      void notify({ title: "Could not tick the whole list", body: e instanceof Error ? e.message : String(e), tone: "error" });
+    } finally {
+      setTickingAll(false);
+    }
+  };
   /* Batch supplier-revised date (owner 2026-08-03) — a supplier who pushes a
      date pushes it for every order in flight, so the operator picks the Production Orders
      here and sets the slot + date once. The server skips locked / other-company
@@ -1329,9 +1350,9 @@ export function ProductionOrdersListV2() {
     { value: "all", label: `All · ${counts.all}` },
     { value: "draft", label: `Draft · ${counts.draft}` },
     { value: "pending", label: `Pending · ${counts.pending}` },
-    { value: "in_progress", label: `In Progress · ${counts.in_progress}` },
+    { value: "in_progress", label: `In progress · ${counts.in_progress}` },
     { value: "overdue", label: `Overdue · ${counts.overdue}` },
-    { value: "on_hold", label: `On Hold · ${counts.on_hold ?? 0}` },
+    { value: "on_hold", label: `On hold · ${counts.on_hold ?? 0}` },
     { value: "completed", label: `Completed · ${counts.completed}` },
     { value: "cancelled", label: `Cancelled · ${counts.cancelled}` },
   ];
@@ -1361,7 +1382,6 @@ export function ProductionOrdersListV2() {
           <PageHeader
             eyebrow="Production"
             title="Production orders"
-            description="Works done by our own team. Click any row for the quick view; double-click to open the full page and edit."
             primaryAction={
               <div className="flex items-stretch gap-2">
                 <Button
@@ -1392,9 +1412,9 @@ export function ProductionOrdersListV2() {
         {/* Stat strip */}
         <div className="mb-3 hidden flex-wrap gap-2 md:flex">
           <StatCard compact pending={statsPending} {...statsFail} label="Pending" value={counts.pending.toLocaleString("en-MY")} subtitle="Not started yet" tone="warning" />
-          <StatCard compact pending={statsPending} {...statsFail} label="In Progress" value={counts.in_progress.toLocaleString("en-MY")} subtitle="Started, not finished" />
+          <StatCard compact pending={statsPending} {...statsFail} label="In progress" value={counts.in_progress.toLocaleString("en-MY")} subtitle="Started, not finished" />
           <StatCard compact pending={statsPending} {...statsFail} label="Overdue" value={counts.overdue.toLocaleString("en-MY")} subtitle="Past plan finish" tone={counts.overdue > 0 ? "error" : undefined} />
-          <StatCard compact pending={statsPending} {...statsFail} label="On Hold" value={(counts.on_hold ?? 0).toLocaleString("en-MY")} subtitle="Stopped for now" />
+          <StatCard compact pending={statsPending} {...statsFail} label="On hold" value={(counts.on_hold ?? 0).toLocaleString("en-MY")} subtitle="Stopped for now" />
           <StatCard compact pending={statsPending} {...statsFail} label="Completed" value={counts.completed.toLocaleString("en-MY")} subtitle="Sent for GR and DO" tone="success" />
         </div>
 
@@ -1446,6 +1466,11 @@ export function ProductionOrdersListV2() {
                 <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-primary/40 bg-primary/10 px-4 py-2.5">
                   <span className="text-[13px] font-semibold text-primary">
                     {selectedIds.size} selected
+                    {offerTickAll && (
+                      <button type="button" className="ml-3 font-semibold underline disabled:opacity-60" disabled={tickingAll} onClick={() => void tickAll()}>
+                        {tickingAll ? "Ticking…" : `Tick all ${total}`}
+                      </button>
+                    )}
                   </span>
                   <div className="flex items-center gap-2">
                     <Button variant="ghost" onClick={clearSelection}>

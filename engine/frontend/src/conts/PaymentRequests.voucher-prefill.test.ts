@@ -34,5 +34,5 @@ describe("the voucher form filled in from claims", () => {
 test("beside the account: nothing for the person's own, whose it is when it is saved for a colleague, else a warning", () => {
   expect(accountNote(claim("CLM-2612-058", { bank: { ...forAli.bank!, differsFromSaved: false } }))).toBe("");
   expect(accountNote({ ...forAli, bankSavedFor: "William" })).toBe(" · William's saved account");
-  expect(accountNote(forAli)).toBe(" · not the saved account");
+  expect(accountNote(forAli)).toBe(" · not a saved account");
 });

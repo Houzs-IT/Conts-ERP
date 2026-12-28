@@ -477,10 +477,16 @@ export async function listDisplayPlanManifest(env: Env, scope: ShareScope, win: 
 
 /** What a share_export_log row says was exported: a party's Excel, or the brand
  *  link's display-floorplan PDF (whose row_count is the number of EVENTS). */
+export async function linkFingerprint(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return `sha256:${Array.from(new Uint8Array(digest).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
 export type ShareExportKind = ShareScope["column"] | "brand_floorplans";
 
 /** Append-only accountability row: who (which link, which party) exported,
- *  from where, how many rows, when. Never on a request path that reads it. */
+ *  from where, how many rows, when. Never on a request path that reads it.
+ *  The link is kept as a fingerprint: enough to match a link to its exports, not enough to open it. */
 export async function logShareExport(
   env: Env,
   kind: ShareExportKind,
@@ -493,6 +499,6 @@ export async function logShareExport(
     `INSERT INTO share_export_log (kind, subject, token, ip, row_count)
      VALUES (?, ?, ?, ?, ?)`
   )
-    .bind(kind, subject, token, ip, rowCount)
+    .bind(kind, subject, await linkFingerprint(token), ip, rowCount)
     .run();
 }

@@ -88,11 +88,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!maySetServicePrices(session)) return fail('FORBIDDEN', 'Setting prices is not in your access.', 403);
-  if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a database update (migration 0127) that is not applied yet.', 501);
+  if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a system update from IT.', 501);
   const asked = readRequest(await request.json().catch(() => null), mytToday());
   if (asked instanceof Response) return asked;
   const { cleanKind, itemId, unitId, effectiveFrom, effectiveTo, backOn, raise, includeOwn, dryRun } = asked;
-  if ((unitId || includeOwn) && !(await hasDatedUnitPrices(env))) return fail('NOT_CONFIGURED', 'Dated unit prices need a database update (migration 0186) that is not applied yet.', 501);
+  if ((unitId || includeOwn) && !(await hasDatedUnitPrices(env))) return fail('NOT_CONFIGURED', 'Dated unit prices need a system update from IT.', 501);
   const book = await serviceBook(env, unitId ? [unitId] : []);
   const item = itemId ? book.items.find(candidate => candidate.id === itemId && candidate.active) ?? null : book.itemForKind(cleanKind ?? '');
   if (!item) return fail('NOT_FOUND', 'There is no active item for that in Service prices.', 404);

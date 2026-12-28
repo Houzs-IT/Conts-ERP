@@ -442,7 +442,7 @@ export function SystemHealth() {
                     ? "Unknown"
                     : d.sessionSigning.configured
                       ? "Requests skip the authorization re-read"
-                      : "Every request re-reads authorization from the database"
+                      : "Every request checks permissions again"
                 }
                 tone={d.sessionSigning && !d.sessionSigning.configured ? "warning" : "neutral"}
               />
@@ -464,7 +464,7 @@ export function SystemHealth() {
                     : d.authFastPath.session_pass.this_request === "pass"
                       ? "It skipped the authorization re-read"
                       : d.authFastPath.session_pass.this_request === "session-db"
-                        ? "It re-read authorization from the database"
+                        ? "It checked permissions again"
                         : d.authFastPath.session_pass.client_sent_pass
                           ? "The browser sent a pass but the server lost the record"
                           : "The browser had no pass to send — expired, or never stored"

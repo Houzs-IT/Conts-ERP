@@ -148,10 +148,9 @@ r = await call(mgmt, 'POST', `/api/users/${u.id}/security`, { action: 'temp_pass
 check('management reset gives a 6-digit temporary PIN', r.status === 200 && /^\d{6}$/.test(r.json.tempPassword), r);
 r = await call(mgmt, 'POST', `/api/users/${u.id}/resend-invite`, {});
 check('re-send invite refused for an account with no email (409)', r.status === 409 && r.json.error?.code === 'NO_EMAIL', r);
-// Cleaners and technicians live on HR > Employees only (owner, 23 Oct 2026): not on Users and roles, and switching one off on
-// HR > Employees switches their app login off with it.
+// Users and roles lists the cleaner too, and switching one off on HR > Employees switches their app login off with it.
 r = await call(mgmt, 'GET', '/api/users');
-check('Users and roles does not list the cleaner', r.status === 200 && !r.json.data?.some(x => x.id === u.id), r.json.data?.find(x => x.id === u.id));
+check('Users and roles lists the cleaner', r.status === 200 && r.json.data?.some(x => x.id === u.id && x.employeeId === employeeId), r.json.data?.find(x => x.id === u.id));
 r = await call(opsStaff, 'PATCH', `/api/housekeeping/cleaners/${cleanerId}`, { isActive: false });
 const [off] = await db('SELECT is_active FROM users WHERE id = $1', u.id);
 check('switching the cleaner off on HR > Employees switches their login off', r.status === 200 && off.is_active === 0, { r, off });
@@ -171,12 +170,18 @@ const [back] = await db('SELECT id, employee_id, is_active FROM users WHERE id =
 check('back in-house, Give app access reopens the same login and employee ID', r.status === 200 && r.json.userId === u.id && r.json.employeeId === employeeId && back.is_active === 1, { r, back });
 
 // Forgot PIN (migration 0531).
-const forgot = (body) => call(null, 'POST', '/api/auth/forgot-pin', body);
+// The server answers first and passes the request on afterwards, so what it writes is given a moment.
+const forgot = async (body) => {
+  const res = await call(null, 'POST', '/api/auth/forgot-pin', body);
+  await new Promise(done => setTimeout(done, 1500));
+  return res;
+};
 const requestsOf = () => db('SELECT requested_at FROM pin_requests WHERE user_id = $1', u.id);
 r = await forgot({ employeeId: 'EMP-99999' });
-check('forgot PIN, unknown ID (404)', r.status === 404 && r.json.error?.code === 'NO_WORKER', r);
+const unknown = r;
+check('forgot PIN, an ID nobody uses gets the plain answer', r.status === 200 && r.json.outcome === 'sent', r);
 r = await forgot({ employeeId });
-check('no email saved: the office is asked, last 3 digits of the phone', r.status === 200 && r.json.outcome === 'office' && r.json.phoneEnding === '789', r);
+check('a real ID gets the same answer, with nothing of the phone', r.status === 200 && JSON.stringify(r.json) === JSON.stringify(unknown.json), r);
 const [asked] = await requestsOf();
 r = await forgot({ employeeId: number });
 const again = await requestsOf();
@@ -196,7 +201,7 @@ r = await call(null, 'POST', '/api/auth/login-pin', { employeeId, pin: resetPin 
 check('signing in clears the request', r.status === 200 && (await requestsOf()).length === 0, r);
 await db('UPDATE users SET email = $1 WHERE id = $2', `pin${stamp}@local.test`, u.id);
 r = await forgot({ employeeId, toOffice: true });
-check('email saved but the office is chosen', r.status === 200 && r.json.outcome === 'office', r);
+check('email saved but the office is chosen', r.status === 200 && r.json.outcome === 'sent' && (await requestsOf()).length === 1, r);
 
 const token = randomUUID();
 await db(`INSERT INTO password_reset_tokens (token_hash, user_id, expires_at, created_at) VALUES ($1, $2, $3, $4)`,
@@ -218,10 +223,12 @@ check('forgot password for a worker without an employee ID is refused (403)', r.
 await db('UPDATE users SET employee_id = $1 WHERE id = $2', employeeId, u.id);
 
 const PIN_REQUEST_LIMIT = 10;
-const [{ n: requestsSoFar }] = await db(`SELECT count(*)::int AS n FROM login_events WHERE result = 'pin_requested' AND ip IS NOT NULL`);
-check('each valid request is in the sign-in record with its connection', requestsSoFar === 4, { requestsSoFar });
+// Five PIN requests so far (the unused ID's among them) and the two reset-link requests just above: one count for both.
+const recorded = await db(`SELECT method, count(*)::int AS n FROM login_events WHERE result = 'pin_requested' AND ip IS NOT NULL GROUP BY method`);
+const by = Object.fromEntries(recorded.map(row => [row.method, row.n]));
+check('each valid request is in the sign-in record with its connection', by.pin === 5 && by.reset_link === 2, by);
 const statuses = [];
-for (let sent = requestsSoFar; sent <= PIN_REQUEST_LIMIT; sent++) statuses.push((await forgot({ employeeId, toOffice: true })).status);
+for (let sent = by.pin + by.reset_link + 1; sent <= PIN_REQUEST_LIMIT + 1; sent++) statuses.push((await forgot({ employeeId, toOffice: true })).status);
 check('the eleventh request from one connection is refused (429)', statuses.slice(0, -1).every(status => status === 200) && statuses.at(-1) === 429, statuses);
 r = await call(null, 'POST', '/api/auth/login-pin', { employeeId, pin: '640275' });
 check('signing in still works from that connection', r.status === 200, r);

@@ -50,7 +50,15 @@ export const EXPECTED_RAW_FETCH_CALLS = [
     file: "hooks/useVersionCheck.ts",
     functionName: "check",
     callee: "fetch",
-    argument: "`/index.html?_=${Date.now()}`",
+    argument: "`/version.json?_=${Date.now()}`",
+  },
+  {
+    // Reads a blob: URL that its callers already downloaded with the session;
+    // no network request is made.
+    file: "lib/pdfFirstPage.ts",
+    functionName: "pdfFirstPageImage",
+    callee: "fetch",
+    argument: "url",
   },
   {
     file: "lib/requestCorrelation.ts",
@@ -66,14 +74,6 @@ export const EXPECTED_RAW_FETCH_CALLS = [
     // chunkUrlFrom() constrains the URL to our own origin.
     file: "lib/staleBuild.ts",
     functionName: "probeChunk",
-    callee: "fetch",
-    argument: "url",
-  },
-  {
-    // Reads a blob: URL that api.fetchBlobUrl already downloaded with the session;
-    // no network request is made.
-    file: "pages/renovation-beta/BetaDrawingSheets.tsx",
-    functionName: "pdfThumb",
     callee: "fetch",
     argument: "url",
   },
@@ -274,7 +274,7 @@ export function exemptionProblems(srcRoot = SRC) {
   const versionSource = readFileSync(join(srcRoot, "hooks/useVersionCheck.ts"), "utf8");
   want(
     versionSource,
-    'fetch(`/index.html?_=${Date.now()}`, { cache: "no-store" })',
+    'fetch(`/version.json?_=${Date.now()}`, { cache: "no-store" })',
     "hooks/useVersionCheck.ts",
   );
 

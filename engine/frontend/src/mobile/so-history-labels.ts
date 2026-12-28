@@ -17,7 +17,7 @@
 /* Human labels for the audit `field` keys — subset of desktop's FIELD_LABEL
    plus the payment / amendment / automation keys the mobile timeline surfaces. */
 export const HIST_FIELD_LABEL: Record<string, string> = {
-  debtorName: "Customer", debtorCode: "Customer code", agent: "Agent",
+  debtorName: "Customer", debtorCode: "Customer code", agent: "Salesperson",
   phone: "Phone", email: "Email", soDate: "SO date", status: "Status",
   paymentMethod: "Payment method", depositSen: "Deposit",
   processingDate: "Processing Date", customerSoNo: "Ref No.",

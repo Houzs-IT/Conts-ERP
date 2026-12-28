@@ -592,7 +592,7 @@ function PurchaseReturnDetailV2ReadOnly() {
               </div>
               {purchaseReturn.notes && (
                 <div className="mt-4 rounded-lg border border-warning-text/25 bg-warning-bg px-4 py-3">
-                  <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">Note</div>
+                  <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">Remarks</div>
                   <p className="mt-1.5 text-[13px] leading-relaxed text-warning-text">{purchaseReturn.notes}</p>
                 </div>
               )}

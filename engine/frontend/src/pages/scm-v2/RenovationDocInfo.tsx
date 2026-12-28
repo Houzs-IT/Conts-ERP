@@ -90,7 +90,7 @@ export function RenovationDocBlock({ data, kind, project: ownProject }: { data: 
         />
       ))}
       {showUnit && <Cell label="Building" value={i.building || "—"} muted={!i.building} />}
-      {showUnit && <Cell label="Unit" value={i.unitNo || "—"} muted={!i.unitNo} />}
+      {showUnit && <Cell label="Unit No." value={i.unitNo || "—"} muted={!i.unitNo} />}
       <Cell
         label={i.soDocNos.length > 1 ? "Sales orders" : "Sales order"}
         span={!showUnit}

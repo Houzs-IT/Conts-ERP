@@ -1,4 +1,4 @@
-// Pages middleware — attaches a REPORT-ONLY Content-Security-Policy to HTML
+// Pages middleware — attaches an enforced Content-Security-Policy (CSP_ENFORCED below) and a REPORT-ONLY one to HTML
 // document responses across the whole SPA (every route, including deep links),
 // without touching the merge-fragile public/_headers file.
 //
@@ -26,24 +26,35 @@ interface PagesContext {
   next: () => Promise<Response>;
 }
 
-// Starting policy: tight where it matters (script-src 'self' — no inline/eval),
+// Starting policy: tight where it matters (script-src 'self' — no eval, one hashed inline script),
 // realistic where the app needs it (style-src 'unsafe-inline' for React/CSS-in-JS
 // runtime styles; img data:/blob: for previews/canvas). connect-src lists the
 // same-origin API plus the legacy workers.dev host still referenced in the bundle.
 // Tighten these as the report-only run reveals what is actually loaded.
+// The hash of the one inline script in index.html (the dark-skin hand-over), so the report-only script-src does not
+// report it; functions/cspPolicy.test.ts pins it to that file.
+export const INDEX_INLINE_SCRIPT_SHA256 = "sha256-Pw0eGkPZ00LTn2clGDSf32+4ULhz264kCWf0xdhzHOg=";
+// Who may show this app inside a frame: itself, and the main site, which shows it under Supply chain, on each address
+// the main site answers on (theconts.com, dreamcrafter.my, its Pages project and previews).
+export const FRAME_ANCESTORS =
+  "frame-ancestors 'self' https://theconts.com https://*.theconts.com https://dreamcrafter.my https://*.dreamcrafter.my https://theconts-os.pages.dev https://*.theconts-os.pages.dev";
+
 const CSP_REPORT_ONLY = [
   "default-src 'self'",
-  "script-src 'self'",
+  `script-src 'self' 'wasm-unsafe-eval' '${INDEX_INLINE_SCRIPT_SHA256}'`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self'",
   "connect-src 'self' https://conts-scm-engine.invalid",
-  // Conts: Property OS shows this app in a frame under its Supply chain menu.
-  "frame-ancestors https://erp.theconts.com https://*.theconts-os.pages.dev https://theconts-os.pages.dev",
+  FRAME_ANCESTORS,
   "base-uri 'self'",
   "object-src 'none'",
   "form-action 'self'",
 ].join("; ");
+
+// ENFORCED: the part of the policy no page of this app can trip. script-src stays report-only above, because the built
+// app's iPhone photo converter (heic2any) starts a blob: worker and compiles code, which an enforced one would block.
+export const CSP_ENFORCED = ["object-src 'none'", "base-uri 'self'", FRAME_ANCESTORS].join("; ");
 
 export const onRequest = async ({ next }: PagesContext): Promise<Response> => {
   const response = await next();
@@ -53,6 +64,7 @@ export const onRequest = async ({ next }: PagesContext): Promise<Response> => {
   if (!contentType.includes("text/html")) return response;
   const headers = new Headers(response.headers);
   headers.set("Content-Security-Policy-Report-Only", CSP_REPORT_ONLY);
+  headers.set("Content-Security-Policy", CSP_ENFORCED);
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

@@ -13,6 +13,7 @@ describe("handover checklist routes", () => {
   test("the router has the template, check and queue routes", () => {
     expect([...new Set(routes.map((r) => `${r.method} ${r.path}`))].sort()).toEqual([
       "GET /defect-queue",
+      "GET /handover-checks/:id",
       "GET /handover-templates",
       "GET /projects/:id/handover-checks",
       "POST /handover-check-items/:itemId",

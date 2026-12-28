@@ -31,10 +31,10 @@ function renderPreview(
 }
 
 describe("SO print preview: column ticks", () => {
-  test("offers Qty, Unit, Price, Discount, Amount and Subtotal, all ticked, even when the order has no rooms", () => {
+  test("offers Qty, UOM, Price, Discount, Amount and Subtotal, all ticked, even when the order has no rooms", () => {
     renderPreview(ALL_SO_PDF_COLUMNS);
     expect(screen.getByRole("group", { name: "Columns" })).toBeTruthy();
-    for (const name of ["Qty", "Unit", "Price", "Discount", "Amount", "Subtotal"]) {
+    for (const name of ["Qty", "UOM", "Price", "Discount", "Amount", "Subtotal"]) {
       expect((screen.getByRole("checkbox", { name }) as HTMLInputElement).checked).toBe(true);
     }
     expect(screen.queryByRole("group", { name: "Show lines" })).toBeNull();
