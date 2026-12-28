@@ -7,9 +7,9 @@
 //   · SideTable          — a small table beside the statement;
 //   · StatementTable     — one column for one month, or the months together first and then each month, newest first.
 // A figure is the positive amount it is; only one below zero prints in parentheses (fmtSenPlain, as every Finance report).
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ChevronLeft, ChevronRight, Download, Printer } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Download, Printer } from "lucide-react";
 import { fmtSenPlain } from "../vendor/shared/format";
 import { monthsBack, type MonthColumn, type MonthlyLine } from "../vendor/scm/lib/report-monthly";
 import type { ReportSheet } from "../vendor/scm/lib/report-sheet";
@@ -71,7 +71,8 @@ export function useStatementPeriod() {
   const months = monthsBack(latest, asked, start);
   const columns = useMemo(() => periodColumns(latest, asked, start), [latest, asked, start]);
   return {
-    settings, first, latest, latestOpen, span, setSpan, level, setLevel,
+    settings, first, latest, latestOpen, span, setSpan, level,
+    setLevel: (to: number): void => setLevel(to),
     setMonth: (ym: string) => setPicked(within(ym)),
     /** Newest first. */
     months,
@@ -193,7 +194,8 @@ export function StatTiles({ stats }: { stats: readonly Stat[] }) {
   );
 }
 
-/** A small table beside the statement: a name, then plain amounts. `to`: the page a name opens (a department's). */
+/** A small table beside the statement: a name, then plain amounts. `to`: the page a name opens (a department's, an
+    account's ledger). */
 export function SideTable({ title, columns, rows }: { title: string; columns: readonly SideColumn[]; rows: ReadonlyArray<MonthlyLine & { to?: string }> }) {
   return (
     <div style={card}>
@@ -210,7 +212,7 @@ export function SideTable({ title, columns, rows }: { title: string; columns: re
             return (
               <tr key={l.id} style={{ background: look.bg }}>
                 <td style={{ ...td, textAlign: "left", padding: indent(l.depth), fontWeight: look.weight, whiteSpace: "normal" }}>
-                  {l.to ? <Link to={l.to} style={{ color: "inherit" }}>{l.label}</Link> : l.label}
+                  {l.to ? <Link to={l.to} className="hover:underline" style={{ color: "inherit" }}>{l.label}</Link> : l.label}
                 </td>
                 {columns.map((c) => {
                   const sen = l.cells[c.key]?.amountSen;
@@ -231,20 +233,58 @@ export type StatementColumn = MonthColumn & { sub?: string };
 /** The names stay put while the months scroll, so on a phone they leave room for a figure beside them. */
 const NAMES_WIDTH = "min(240px, 45vw)";
 
-/** The statement. `pct`: a % beside each amount (the P&L's profits). `opens`: which lines' figures can be opened, and what
-    opening one does. */
-export function StatementTable({ title, heading, columns, lines, pct: withPct = false, opens }: {
-  title: string; heading: string; columns: readonly StatementColumn[]; lines: readonly MonthlyLine[]; pct?: boolean;
-  opens?: { can: (line: MonthlyLine) => boolean; open: (line: MonthlyLine, column: StatementColumn) => void };
-}) {
+/** What a click on a line's name does. `open`: whether the lines under it show, with an arrow that says so; null when it has
+    none under it. */
+export type NameClick = { open: boolean | null; act: () => void };
+const plainBtn: CSSProperties = { border: 0, background: "none", padding: 0, font: "inherit", color: "inherit", cursor: "pointer" };
+function LineName({ label, click }: { label: string; click: NameClick | null }) {
+  if (!click) return <>{label}</>;
+  const Arrow = click.open ? ChevronDown : ChevronRight;
   return (
-    <div style={card}>
-      <table aria-label={title} style={{ width: "100%", borderCollapse: "collapse" }}>
+    <button type="button" className="hover:underline" aria-expanded={click.open ?? undefined} onClick={click.act} style={{ ...plainBtn, display: "flex", gap: 6, width: "100%", textAlign: "left" }}>
+      <span aria-hidden style={{ flex: "none", width: 14, paddingTop: 2, color: C.muted }}>{click.open !== null && <Arrow size={14} strokeWidth={2.5} />}</span>
+      <span>{label}</span>
+    </button>
+  );
+}
+
+/** Whether a table is no wider than the box it is in, so that the box needs no sideways scroll. */
+function useFits(watch: boolean) {
+  const box = useRef<HTMLDivElement>(null);
+  const table = useRef<HTMLTableElement>(null);
+  const [fits, setFits] = useState(false);
+  useEffect(() => {
+    const [outer, inner] = [box.current, table.current];
+    if (!watch || !outer || !inner || typeof ResizeObserver === "undefined") return;
+    const seen = new ResizeObserver(() => setFits(inner.offsetWidth <= outer.clientWidth));
+    seen.observe(outer);
+    seen.observe(inner);
+    return () => seen.disconnect();
+  }, [watch]);
+  return { box, table, fits };
+}
+
+/** The statement. `pct`: a % beside each amount (the P&L's profits). `opens`: which lines' figures can be opened, and what
+    opening one does. `names`: what a click on a line's name does, null where nothing. `pinHead`: a long one keeps its months
+    at the top of the page while its lines go by, where it is not wider than the page. */
+export function StatementTable<L extends MonthlyLine>({ title, heading, columns, lines, pct: withPct = false, opens, names, pinHead = false }: {
+  title: string; heading: string; columns: readonly StatementColumn[]; lines: readonly L[]; pct?: boolean;
+  opens?: { can: (line: L) => boolean; open: (line: L, column: StatementColumn) => void };
+  names?: (line: L) => NameClick | null;
+  pinHead?: boolean;
+}) {
+  const { box: scroller, table, fits } = useFits(pinHead);
+  /* Under the app's own bars, or at the very top inside Property OS (embed.css). A cell that stays put leaves its border
+     behind, so its line is a shadow. */
+  const pinned = fits ? { className: "sticky top-14 lg:top-[52px]", style: { zIndex: 2, borderBottom: 0, boxShadow: `inset 0 -1px 0 ${C.border}` } } : null;
+  return (
+    <div ref={scroller} style={fits ? { ...card, overflowX: "clip", overflowY: "clip" } : card}>
+      <table ref={table} aria-label={title} style={{ width: "100%", borderCollapse: "collapse" }}>
         <thead>
           <tr>
-            <th style={{ ...th, textAlign: "left", position: "sticky", left: 0, zIndex: 2, background: C.surface, boxShadow: `1px 0 0 ${C.rule}` }}>{heading}</th>
+            <th className={pinned?.className} style={{ ...th, textAlign: "left", position: "sticky", left: 0, zIndex: 2, background: C.surface, boxShadow: `1px 0 0 ${C.rule}`, ...pinned?.style }}>{heading}</th>
             {columns.map((c) => (
-              <th key={c.key} colSpan={withPct ? 2 : 1} style={{ ...th, background: c.cumulative ? C.band : C.surface, borderLeft: `1px solid ${C.rule}` }}>
+              <th key={c.key} colSpan={withPct ? 2 : 1} className={pinned?.className} style={{ ...th, background: c.cumulative ? C.band : C.surface, borderLeft: `1px solid ${C.rule}`, ...pinned?.style }}>
                 {c.label}
                 {c.sub && <div style={{ fontSize: 11, letterSpacing: 0, textTransform: "none", fontWeight: 400, color: C.muted, marginTop: 2 }}>{c.sub}</div>}
               </th>
@@ -256,13 +296,13 @@ export function StatementTable({ title, heading, columns, lines, pct: withPct = 
             const look = rowLook(l);
             return (
               <tr key={l.id} style={{ background: look.bg }}>
-                <td style={{ ...td, textAlign: "left", padding: indent(l.depth), fontWeight: look.weight, position: "sticky", left: 0, zIndex: 1, background: look.bg, boxShadow: `1px 0 0 ${C.rule}`, whiteSpace: "normal", minWidth: NAMES_WIDTH }}>{l.label}</td>
+                <td style={{ ...td, textAlign: "left", padding: indent(l.depth), fontWeight: look.weight, position: "sticky", left: 0, zIndex: 1, background: look.bg, boxShadow: `1px 0 0 ${C.rule}`, whiteSpace: "normal", minWidth: NAMES_WIDTH }}><LineName label={l.label} click={names?.(l) ?? null} /></td>
                 {columns.map((c) => {
                   const { amountSen, text, pct } = cellOf(l, c.key);
                   const band = c.cumulative && l.kind !== "net" && l.kind !== "total" ? { background: C.band } : {};
                   const shown = amountSen === null ? text : fmtSenPlain(amountSen);
                   const amount = opens && amountSen !== null && opens.can(l)
-                    ? <button type="button" className="hover:underline" style={{ border: 0, background: "none", padding: 0, font: "inherit", color: "inherit", cursor: "pointer" }} onClick={() => opens.open(l, c)}>{shown}</button>
+                    ? <button type="button" className="hover:underline" style={plainBtn} onClick={() => opens.open(l, c)}>{shown}</button>
                     : shown;
                   return [
                     <td key={`${c.key}-v`} style={{ ...td, ...(withPct ? {} : { paddingRight: 12 }), fontWeight: look.weight, borderLeft: `1px solid ${C.rule}`, ...band, color: (amountSen ?? 0) < 0 && l.kind === "net" ? C.bad : "inherit" }}>{amount}</td>,

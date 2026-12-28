@@ -9,6 +9,8 @@
      · rent kept for the owner of a unit we only manage is a group on both sides, no supplier's; rent that waits for its
        month is beside the rent;
      · the departments add up to the whole; drafts, reversal pairs and other companies are not here;
+     · a row's money goes by the customer or supplier and, under them, the unit or project, or by the unit or project alone,
+       else by whom it went to, the words on it or its document; an identity number after a name is left out;
      · a figure's own lines add up to it; both are read with the statements' key. */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
@@ -40,11 +42,12 @@ const entry = (je_no: string, entry_date: string, source: string, lines: Array<[
   const [source_type, source_doc_no = null] = source.split(' ');
   return lines.map(([account_code, sen, more]) => ({
     line_id: `l-${String(++n).padStart(4, '0')}`, company_id: CO, je_no, entry_date, source_type, source_doc_no, account_code,
-    debit_sen: Math.max(sen, 0), credit_sen: Math.max(-sen, 0), department: 'supply', sub_department_id: null, party_name: null, notes: null,
+    debit_sen: Math.max(sen, 0), credit_sen: Math.max(-sen, 0), department: 'supply', sub_department_id: null, unit_id: null, project_id: null, party_name: null, notes: null,
     posted: true, reversed: false, reversed_by_je: null, ...over, ...more,
   }));
 };
 const RENTAL = { department: 'rental' }, SHARED = { department: 'shared' }, CLEAN = { department: 'rental', sub_department_id: CLEANING };
+const UNIT_1 = { unit_id: 'u-1' }, UNIT_2 = { unit_id: 'u-2' }, PROJECT = { project_id: 7 };
 
 const LINES: Row[] = [
   // Before the period: 10,000.00 and 500.00 in hand; a card payment the bank has not received.
@@ -52,7 +55,7 @@ const LINES: Row[] = [
   ...entry('JE-02', '2026-10-31', 'SOPAY pay-1', [['326-0000', 20_000], ['301-0000', -20_000]]),
   // A customer pays 3,000.00; a payout for stays comes in less the 90.00 taken off.
   ...entry('JE-03', '2026-11-02', 'SOPAY pay-2', [['310-0010', 300_000], ['301-0000', -300_000, { party_name: 'MR ONE' }]]),
-  ...entry('JE-04', '2026-11-03', 'ABNB P-1', [['310-0010', 191_000], ['901-0002', 9_000, { ...RENTAL, notes: 'Fee' }], ['551-0001', -200_000, { ...RENTAL, notes: 'Stays of the week' }]]),
+  ...entry('JE-04', '2026-11-03', 'ABNB P-1', [['310-0010', 191_000], ['901-0002', 9_000, { ...RENTAL, notes: 'Fee' }], ['551-0001', -200_000, { ...RENTAL, ...UNIT_1, notes: 'Stays of the week' }]]),
   // Moves between the company's own accounts, one with a 1.00 charge on it: only the charge left the company.
   ...entry('JE-05', '2026-11-04', 'MANUAL', [['315-0010', 30_000], ['310-0010', -30_000]]),
   ...entry('JE-06', '2026-11-05', 'MANUAL', [['310-0020', 100_000], ['901-0002', 100, SHARED], ['310-0010', -100_100]]),
@@ -61,15 +64,16 @@ const LINES: Row[] = [
   ...entry('JE-08', '2026-11-07', 'PV PV-1', [['330-0001', 40_000, RENTAL], ['410-0010', 700_000, SHARED], ['491-0001', 5_000, SHARED], ['200-0001', 25_000, SHARED], ['310-0010', -770_000, { party_name: 'STAFF' }]]),
   ...entry('JE-09', '2026-11-08', 'RCT R-2', [['310-0010', 2_500], ['420-0010', -2_500, RENTAL]]),
   // Rent passed on: income going out. An account the chart files nowhere else.
-  ...entry('JE-10', '2026-11-09', 'PV PV-2', [['551-0001', 60_000, RENTAL], ['390-0001', 1_000], ['310-0010', -61_000]]),
+  ...entry('JE-10', '2026-11-09', 'PV PV-2', [['551-0001', 60_000, { ...RENTAL, ...UNIT_2 }], ['390-0001', 1_000], ['310-0010', -61_000]]),
   // Petty cash spent by the Cleaning team.
   ...entry('JE-11', '2026-11-10', 'CLM C-1', [['651-0001', 12_345, CLEAN], ['315-0010', -12_345]]),
   // Suppliers: PV-3 pays bill B-1 whole and 100.00 of B-2; PV-4 pays 50.00 with no bill and purchase invoice PI-1; PV-5 a
-  // bill whose lines are not here; PV-7 what AutoCount left of its PI-0099; AutoCount's payment names no bill.
+  // bill whose lines are not here; PV-7 what AutoCount left of its PI-0099; AutoCount's payment names no bill, and says whom
+  // it paid in the words of its bank line.
   ...entry('JE-12', '2026-11-11', 'PV PV-3', [['405-0000', 70_000, { ...RENTAL, party_name: 'SUPPLIER ONE' }], ['310-0010', -70_000]]),
   ...entry('JE-13', '2026-12-01', 'PV PV-4', [['400-0000', 35_000, { party_name: 'SUPPLIER TWO', notes: 'Tiles' }], ['310-0010', -35_000]]),
   ...entry('JE-14', '2026-12-02', 'PV PV-5', [['400-0000', 8_000], ['310-0010', -8_000]]),
-  ...entry('JE-15', '2026-12-03', 'ACJ AC-1', [['400-0000', 9_000, RENTAL], ['310-0010', -9_000]]),
+  ...entry('JE-15', '2026-12-03', 'ACJ AC-1', [['400-0000', 9_000, { ...RENTAL, ...UNIT_1, notes: 'BANK ONE' }], ['310-0010', -9_000, { notes: 'Supplier  Two. (000101-14-0000)' }]]),
   // The sister company lends and is paid back; the card payment reaches the bank less its charge.
   ...entry('JE-16', '2026-12-04', 'RCT R-3', [['310-0010', 20_000], ['405-0001', -20_000, SHARED]]),
   ...entry('JE-17', '2026-12-05', 'PV PV-6', [['360-0001', 15_000, SHARED], ['310-0010', -15_000]]),
@@ -87,7 +91,7 @@ const LINES: Row[] = [
   ...entry('JE-93', '2026-11-12', 'PV PV-93', [['901-0001', 4], ['310-0010', -4]], { company_id: 2 }),
   ...entry('JE-94', '2027-01-01', 'PV PV-94', [['901-0001', 8], ['310-0010', -8]]),
 ];
-const bill = (invoice_id: string, line_no: number, debit_account_code: string, amount_sen: number, over: Row = {}): Row => ({ id: `${invoice_id}-${line_no}`, company_id: CO, invoice_id, debit_account_code, amount_sen, department: 'rental', sub_department_id: null, description: null, ...over });
+const bill = (invoice_id: string, line_no: number, debit_account_code: string, amount_sen: number, over: Row = {}): Row => ({ id: `${invoice_id}-${line_no}`, company_id: CO, invoice_id, debit_account_code, amount_sen, department: 'rental', sub_department_id: null, unit_id: null, project_id: null, description: null, ...over });
 const paid = (pv_id: string, over: Row): Row => ({ id: `${pv_id}-${String(over.ap_invoice_id ?? over.pi_id)}`, company_id: CO, pv_id, pi_id: null, ap_invoice_id: null, applied_sen: null, from_advance: false, ...over });
 const TABLES: Record<string, Row[]> = {
   accounts: ACCOUNTS, acc_sub_departments: SUBS, acc_report_layouts: [], acc_account_roles: [], v_gl_entries: LINES,
@@ -97,10 +101,12 @@ const TABLES: Record<string, Row[]> = {
     paid('id-PV-4', { pi_id: 'pi-1', amount_sen: 30_000 }), paid('id-PV-5', { ap_invoice_id: 'B-3', amount_sen: 8_000, applied_sen: 8_000 }),
     paid('id-PV-7', { pi_id: 'pi-2', amount_sen: 15_000, applied_sen: 15_000 }),
   ],
+  conts_units: [{ id: 'u-1', building: 'TOWER', unit_code: 'A-1', unit_number: null }, { id: 'u-2', building: 'TOWER', unit_code: null, unit_number: 'A-2' }],
+  projects: [{ id: 7, company_id: CO, code: 'P-7', name: 'HOUSE SEVEN' }],
   // B-1 is for two teams. B-2 is 300.00: 100.00 of it is a third of each line, 33.33 over three, the last sen on the largest.
   ap_invoice_lines: [
-    bill('B-1', 1, '901-0001', 40_000), bill('B-1', 2, '651-0001', 20_000, { sub_department_id: CLEANING, description: 'Mops' }),
-    bill('B-2', 1, '651-0001', 10_000, { sub_department_id: MAINTENANCE }), bill('B-2', 2, '651-0002', 10_001, { department: 'supply' }), bill('B-2', 3, '901-0001', 9_999, { department: 'shared' }),
+    bill('B-1', 1, '901-0001', 40_000, UNIT_2), bill('B-1', 2, '651-0001', 20_000, { sub_department_id: CLEANING, description: 'Mops' }),
+    bill('B-2', 1, '651-0001', 10_000, { sub_department_id: MAINTENANCE }), bill('B-2', 2, '651-0002', 10_001, { department: 'supply', ...PROJECT }), bill('B-2', 3, '901-0001', 9_999, { department: 'shared' }),
   ],
   // A customer's payment by its receipt and its order, as people know it.
   mfg_sales_order_payments: [{ id: 'pay-2', company_id: CO, so_doc_no: 'SO-7', converted_from_so_doc_no: null }], acc_official_receipts: [{ payment_id: 'pay-2', or_number: 'OR-7', company_id: CO }],
@@ -113,9 +119,7 @@ const report = (sb = world(), from = '2026-11-01', to = '2026-12-31') => moneyIn
 /** The rows' figures over the period, a department's or every one's, as { row id: sen }. */
 const figures = (r: MoneyInOut, part?: Part, month?: string): Record<string, number> => {
   const out: Record<string, number> = {};
-  for (const [p, months] of Object.entries(r.figures)) {
-    for (const [m, rows] of Object.entries(months)) if ((!part || p === part) && (!month || m === month)) for (const [id, sen] of Object.entries(rows)) out[id] = (out[id] ?? 0) + sen;
-  }
+  for (const f of r.figures) if ((!part || f.part === part) && (!month || f.month === month)) out[f.row] = (out[f.row] ?? 0) + f.sen;
   return out;
 };
 const side = (rows: Record<string, number>, s: 'in' | 'out'): number => Object.entries(rows).reduce((sum, [id, sen]) => (id.startsWith(`${s}:`) ? sum + sen : sum), 0);
@@ -256,6 +260,37 @@ describe('receipts and payments', () => {
   });
 });
 
+describe('the names under a row', () => {
+  const names = (r: MoneyInOut, row: string, month?: string): Record<string, number> => {
+    const out: Record<string, number> = {};
+    for (const f of r.figures) if (f.row === row && (!month || f.month === month)) out[f.names.join(' > ')] = (out[f.names.join(' > ')] ?? 0) + f.sen;
+    return out;
+  };
+
+  test('whose money it is and what it was for, on a customers or suppliers account', async () => {
+    const more = await report(world({ v_gl_entries: [...LINES,
+      // The same supplier, typed as the system has it, for two units on one voucher and for none.
+      ...entry('JE-40', '2026-12-09', 'ACJ AC-2', [['400-0000', 4_000, { party_name: 'SUPPLIER TWO', ...UNIT_2 }], ['400-0000', 3_000, { party_name: 'SUPPLIER TWO', ...UNIT_1 }], ['400-0000', 500, { party_name: 'SUPPLIER TWO' }], ['310-0010', -7_500]]),
+    ] }));
+    // PV-5 says no supplier: its number is all there is.
+    expect(names(more, 'out:suppliers/400-0000')).toEqual({ 'PV-5': 8_000, 'SUPPLIER TWO > TOWER A-1': 9_000 + 3_000, 'SUPPLIER TWO > TOWER A-2': 4_000, 'SUPPLIER TWO > No unit or project': 500 });
+    expect(names(more, 'out:suppliers/ahead')).toEqual({ 'SUPPLIER TWO > No unit or project': 5_000 });
+    expect(names(more, 'in:customers/301-0000')).toEqual({ 'MR ONE > No unit or project': 300_000 });
+  });
+
+  test('the unit or project on any other, else whom it went to, the words, the document', async () => {
+    const r = await report();
+    expect(names(r, 'in:tradingIncome/551-0001')).toEqual({ 'TOWER A-1': 200_000 });
+    expect(names(r, 'out:income/551-0001')).toEqual({ 'TOWER A-2': 60_000 });
+    expect(names(r, 'out:accruals/410-0010')).toEqual({ STAFF: 700_000 });
+    expect(names(r, 'in:fees/901-0002')).toEqual({ Fee: -9_000, 'S-1': -200 });
+    // A bill's lines have their own unit or project, not the voucher's; one with neither goes by the supplier.
+    expect(names(r, 'out:expenses/901-0001', '2026-11')).toEqual({ 'TOWER A-2': 40_000, 'SUPPLIER ONE': 3_333 });
+    expect(names(r, 'out:costOfSales/651-0002')).toEqual({ 'HOUSE SEVEN': 3_334, 'SUPPLIER TWO': 25_000, Discount: -1_000, 'PV-7': 15_000 });
+    expect(names(r, 'out:costOfSales/651-0001')).toEqual({ 'C-1': 12_345, 'SUPPLIER ONE': 23_333 });
+  });
+});
+
 describe('the arithmetic', () => {
   test('a part payment over the lines of a bill, to the sen', () => {
     const lines = [{ sen: 10_000, id: 'a' }, { sen: 10_001, id: 'b' }, { sen: 9_999, id: 'c' }];
@@ -280,8 +315,8 @@ describe("a figure's own lines", () => {
   test("an account's, a heading's and a group's, in one department or every one, add up to the figure", async () => {
     const mops = await entries('out:costOfSales/651-0001', 'cleaning');
     expect(mops).toEqual([
-      { jeNo: 'JE-11', entryDate: '2026-11-10', sourceType: 'CLM', sourceDocNo: 'C-1', reference: 'C-1', who: null, note: null, account: '651-0001 · CLEANING COSTS', amountSen: 12_345 },
-      { jeNo: 'JE-12', entryDate: '2026-11-11', sourceType: 'PV', sourceDocNo: 'PV-3', reference: 'PV-3', who: 'SUPPLIER ONE', note: 'Mops', account: '651-0001 · CLEANING COSTS', amountSen: 20_000 },
+      { jeNo: 'JE-11', entryDate: '2026-11-10', sourceType: 'CLM', sourceDocNo: 'C-1', reference: 'C-1', who: null, place: null, note: null, account: '651-0001 · CLEANING COSTS', names: ['C-1'], amountSen: 12_345 },
+      { jeNo: 'JE-12', entryDate: '2026-11-11', sourceType: 'PV', sourceDocNo: 'PV-3', reference: 'PV-3', who: 'SUPPLIER ONE', place: null, note: 'Mops', account: '651-0001 · CLEANING COSTS', names: ['SUPPLIER ONE'], amountSen: 20_000 },
     ]);
     const r = await report();
     const f = figures(r);
@@ -292,6 +327,15 @@ describe("a figure's own lines", () => {
     expect((await entries('in:customers/301-0000'))[0]).toMatchObject({ reference: 'OR-7 · SO-7', who: 'MR ONE' });
     // Whom a payment went to is on its bank line when the line itself does not say.
     expect((await entries('out:accruals'))[0]).toMatchObject({ who: 'STAFF', amountSen: 700_000 });
+    // AutoCount's is in the bank line's words, less the identity number; its own line only names the bank.
+    expect((await entries('out:suppliers/400-0000')).at(-1)).toMatchObject({ jeNo: 'JE-15', who: 'Supplier  Two.', place: 'TOWER A-1', note: null, names: ['SUPPLIER TWO', 'TOWER A-1'] });
+    // Each name's entries add up to it.
+    const under = new Map<string, number>();
+    for (const g of ['in', 'out'].flatMap((s) => [...r.receipts, ...r.payments].filter((x) => x.kind === 'row' && x.id.startsWith(`${s}:`)))) {
+      for (const e of await entries(g.id)) under.set(JSON.stringify([g.id, e.names]), (under.get(JSON.stringify([g.id, e.names])) ?? 0) + e.amountSen);
+    }
+    for (const f of r.figures) under.set(JSON.stringify([f.row, f.names]), (under.get(JSON.stringify([f.row, f.names])) ?? 0) - f.sen);
+    expect([...under].filter(([, sen]) => sen !== 0)).toEqual([]);
     expect(await entries('out:suppliers/ahead')).toMatchObject([{ jeNo: 'JE-13', account: 'Paid ahead, no bill yet', who: 'SUPPLIER TWO', amountSen: 5_000 }]);
     expect(await entries('out:suppliers/ahead', null, '2026-11-01', '2026-11-30')).toEqual([]);
   });
@@ -327,7 +371,7 @@ describe('who reads it', () => {
   });
 
   test('a read that fails is said, never a smaller figure', async () => {
-    for (const missing of [{ v_gl_entries: ['department'] }, { ap_invoice_lines: ['sub_department_id'] }, { pv_allocations: ['applied_sen'] }, { accounts: ['acc_money'] }]) {
+    for (const missing of [{ v_gl_entries: ['department'] }, { ap_invoice_lines: ['sub_department_id'] }, { pv_allocations: ['applied_sen'] }, { accounts: ['acc_money'] }, { conts_units: ['building'] }, { projects: ['name'] }]) {
       const [status, body] = await app(BOOKS, missing)(`/r?${PERIOD}`);
       expect([status, String(body.message)]).toEqual([500, expect.stringMatching(/^Receipts and payments could not be read: /)]);
     }

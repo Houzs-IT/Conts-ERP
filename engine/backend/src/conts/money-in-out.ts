@@ -26,6 +26,11 @@
 // a unit's rent by its contract (scm/shared/unit-money.ts), and neither is on the Profit and loss: what is kept for the
 // owner of a unit we only manage is a group of its own, coming in and going out; rent that waits for the month's entry to
 // make it income is rent received, and prints beside the rest of it.
+//
+// A row opens to the names its money goes by (owner, 28 Dec 2026: more detail, and rows that open): on a customers' or a
+// suppliers' account whose it is, and under each the units or projects it was for (AutoCount pays every owner's share under
+// one creditor, so only the unit tells them apart); on any other account the unit or project, and where the line has
+// neither, whom it came from or went to. Money with none of these goes by the words on it, or by its document's number.
 // ----------------------------------------------------------------------------
 import { periodProblem } from '../acc/cleaning-charge';
 import { addMonths, monthsBetween } from '../acc/dashboard';
@@ -38,6 +43,7 @@ import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { mapBounded } from '../scm/lib/concurrency';
 import { canReadBooks } from '../scm/lib/houzs-perms';
 import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
+import { tagLabels } from '../scm/routes/accounting-ledger';
 import { allowedIds, resolveLayout } from '../scm/routes/accounting-report-layouts';
 import { readWindows } from '../scm/routes/accounting-reports';
 import { FOR_OWNERS, RENT, RENT_AHEAD } from '../scm/shared/unit-money';
@@ -118,17 +124,20 @@ export function groupOf(side: Side, kind: Kind, sen: number): string {
 type GlLine = {
   je_no: string; entry_date: string; source_type: string | null; source_doc_no: string | null;
   account_code: string; debit_sen: number | string | null; credit_sen: number | string | null;
-  department: string | null; sub_department_id: string | null; party_name: string | null; notes: string | null;
+  department: string | null; sub_department_id: string | null; unit_id: string | null; project_id: number | string | null;
+  party_name: string | null; notes: string | null;
   posted: boolean | null; reversed: boolean | null; reversed_by_je: string | null;
 };
-const GL_COLS = 'je_no, entry_date, source_type, source_doc_no, account_code, debit_sen, credit_sen, department, sub_department_id, party_name, notes, posted, reversed, reversed_by_je';
+const GL_COLS = 'je_no, entry_date, source_type, source_doc_no, account_code, debit_sen, credit_sen, department, sub_department_id, unit_id, project_id, party_name, notes, posted, reversed, reversed_by_je';
 const netSen = (l: Pick<GlLine, 'debit_sen' | 'credit_sen'>): number => Number(l.debit_sen ?? 0) - Number(l.credit_sen ?? 0);
 const sumOf = (list: ReadonlyArray<{ sen: number }>): number => list.reduce((s, x) => s + x.sen, 0);
 
 /** An account as the chart has it; `money`: a bank or cash account. */
 type Account = { name: string; section: string; money: boolean };
+/** What a line says of its amount beside the account: the department and the team, the unit or project, the words. */
+type Tags = Pick<GlLine, 'department' | 'sub_department_id' | 'unit_id' | 'project_id' | 'notes'>;
 /** What a bill was for; `code` null: a bill whose lines are not here, which stays on the creditor. */
-type BillLine = { code: string | null; sen: number; department: string | null; subDepartmentId: string | null; note: string | null };
+type BillLine = { sen: number } & ({ code: string; tags: Tags } | { code: null });
 
 const need = <T>(what: string, r: { data: T | null; error: { message: string } | null }): T => {
   if (r.error || r.data === null) throw new Error(`${what}: ${r.error?.message ?? 'no answer'}`);
@@ -162,10 +171,10 @@ async function billsPaidBy(sb: Db, companyId: number, vouchers: readonly string[
   const add = (bill: string, l: BillLine) => { lines.set(bill, [...(lines.get(bill) ?? []), l]); };
   const billIds = [...new Set(paid.flatMap((a) => (a.ap_invoice_id ? [String(a.ap_invoice_id)] : [])))];
   const piIds = [...new Set(paid.flatMap((a) => (a.pi_id ? [String(a.pi_id)] : [])))];
-  type Line = { id: string; invoice_id: string; debit_account_code: string; amount_sen: number; department: string | null; sub_department_id: string | null; description: string | null };
+  type Line = Omit<Tags, 'notes'> & { id: string; invoice_id: string; debit_account_code: string; amount_sen: number; description: string | null };
   const billLines = need('bill lines', await chunkIn<Line>(billIds, (batch, f, t) =>
-    sb.from('ap_invoice_lines').select('id, invoice_id, debit_account_code, amount_sen, department, sub_department_id, description').eq('company_id', companyId).in('invoice_id', batch).order('id').range(f, t)));
-  for (const l of billLines) add(String(l.invoice_id), { code: String(l.debit_account_code), sen: Number(l.amount_sen), department: l.department, subDepartmentId: l.sub_department_id, note: l.description });
+    sb.from('ap_invoice_lines').select('id, invoice_id, debit_account_code, amount_sen, department, sub_department_id, unit_id, project_id, description').eq('company_id', companyId).in('invoice_id', batch).order('id').range(f, t)));
+  for (const l of billLines) add(String(l.invoice_id), { code: String(l.debit_account_code), sen: Number(l.amount_sen), tags: { ...l, notes: l.description } });
   const pis = need('purchase invoices', await chunkIn<{ id: string; invoice_number: string; autocount_pi_no: string | null }>(piIds, (batch, f, t) =>
     sb.from('purchase_invoices').select('id, invoice_number, autocount_pi_no').eq('company_id', companyId).in('id', batch).order('id').range(f, t)));
   /* One brought in from AutoCount is in the ledger under its number there. */
@@ -174,21 +183,25 @@ async function billsPaidBy(sb: Db, companyId: number, vouchers: readonly string[
     sb.from('v_gl_entries').select(GL_COLS).eq('company_id', companyId).in('source_type', ['PI', 'ACJ']).in('source_doc_no', batch).order('line_id').range(f, t)));
   for (const l of piLines) {
     if (!countsInTheBooks(l) || kindOf(l.account_code, '') === 'suppliers') continue;
-    add(piOf.get(String(l.source_doc_no))!, { code: l.account_code, sen: netSen(l), department: l.department, subDepartmentId: l.sub_department_id, note: l.notes });
+    add(piOf.get(String(l.source_doc_no))!, { code: l.account_code, sen: netSen(l), tags: l });
   }
   for (const a of paid) {
     const pv = numberOf.get(String(a.pv_id))!;
     const sen = Number(a.applied_sen ?? 0) > 0 ? Number(a.applied_sen) : Number(a.amount_sen);
     const own = shareOver(sen, lines.get(String(a.ap_invoice_id ?? a.pi_id)) ?? []);
-    out.set(pv, [...(out.get(pv) ?? []), ...(own.length > 0 ? own : [{ code: null, sen, department: null, subDepartmentId: null, note: null }])]);
+    out.set(pv, [...(out.get(pv) ?? []), ...(own.length > 0 ? own : [{ code: null, sen } as const])]);
   }
   return out;
 }
 
 /* ── What an entry did ─────────────────────────────────────────────────── */
 
-/** One amount of a receipt or a payment: how much, on which row, whose. `sen` is positive on its own side. */
-type Amount = { side: Side; group: string; key: string; code: string | null; name: string; sen: number; part: Part; line: GlLine; note: string | null };
+/** One amount of a receipt or a payment: how much, on which row, whose. `sen` is positive on its own side; `who` is whom it
+    came from or went to, `place` the unit or project it was for, `names` what it goes by under its row, one under the other. */
+type Amount = {
+  side: Side; group: string; key: string; code: string | null; account: string; sen: number; part: Part;
+  line: GlLine; who: string | null; place: string | null; note: string | null; names: string[];
+};
 type Moved = { outsideSen: number; betweenSen: number };
 type Books = {
   accounts: Map<string, Account>; layout: Layout; parts: Part[];
@@ -229,6 +242,15 @@ export function withoutUndone<T extends Pick<GlLine, 'account_code' | 'entry_dat
 }
 
 const AHEAD = { key: 'ahead', name: 'Paid ahead, no bill yet' };
+
+/** Whom an entry's money came from or went to, as its bank line has it: the party, or on AutoCount's the words. */
+const payeeOf = (lines: readonly GlLine[], isMoney: (l: GlLine) => boolean): string | null =>
+  lines.filter(isMoney).map((l) => l.party_name || (l.source_type === 'ACJ' ? l.notes : null)).find((name) => !!name) ?? null;
+/** A person without the identity card or passport number a voucher may have after the name. */
+const nameOnly = (name: string | null): string | null => name?.replace(/\s*\((?:\d{6}-\d{2}-\d{4}|[A-Z]{1,2}\d{7,8})\)/gi, '').trim() || null;
+/** One name for a company or a person typed with other capitals, dots or spaces. */
+const oneName = (name: string): string => name.toUpperCase().replace(/[.\s]+/g, ' ').trim();
+const NO_PLACE = 'No unit or project';
 
 async function readBooks(sb: Db, companyId: number, layoutIds: number[], from: string, to: string): Promise<Books> {
   const [chart, teams, layout, roles] = await Promise.all([
@@ -271,11 +293,17 @@ async function readBooks(sb: Db, companyId: number, layoutIds: number[], from: s
 
   const cleaning = cleaningTeam(teams.list)?.id;
   const maintenance = maintenanceTeam(teams.list)?.id;
-  const partOf = (department: string | null, team: string | null): Part => {
-    if (department === 'shared') return 'company';
-    if (department !== 'rental') return 'renovation';
-    return team && team === cleaning ? 'cleaning' : team && team === maintenance ? 'maintenance' : 'rental';
+  const partOf = (t: Tags): Part => {
+    if (t.department === 'shared') return 'company';
+    if (t.department !== 'rental') return 'renovation';
+    return t.sub_department_id && t.sub_department_id === cleaning ? 'cleaning' : t.sub_department_id && t.sub_department_id === maintenance ? 'maintenance' : 'rental';
   };
+  const labels = await tagLabels(sb, companyId, [...[...entries.values()].flat(), ...[...bills.values()].flat().flatMap((b) => (b.code === null ? [] : [b.tags]))]);
+  if (!labels.ok) throw new Error(labels.reason);
+  /* AutoCount's lines often say no more than which bank account was on the other side. */
+  const banks = new Set([...accounts.values()].flatMap((a) => (a.money ? [a.name] : [])));
+  const wordsOf = (t: Tags): string | null => (t.notes && banks.has(t.notes) ? null : t.notes);
+  const placeOf = (t: Tags): string | null => labels.value.unit.get(String(t.unit_id)) ?? labels.value.project.get(String(t.project_id)) ?? null;
 
   const amounts: Amount[] = [];
   const moves: Books['moves'] = [];
@@ -289,34 +317,30 @@ async function readBooks(sb: Db, companyId: number, layoutIds: number[], from: s
     if (net === 0) continue;
     const side: Side = net > 0 ? 'in' : 'out';
     const way = side === 'in' ? -1 : 1;
-    const payee = lines.find((l) => isMoney(l) && l.party_name)?.party_name ?? null;
-    /* `debitSen`: what the account was debited, less what it was credited. */
-    const add = (line: GlLine, code: string, debitSen: number, department: string | null, team: string | null, note: string | null): void => {
+    const payee = payeeOf(lines, isMoney);
+    /* `debitSen`: what the account was debited, less what it was credited. No code: paid to a supplier before its bill. */
+    const add = (line: GlLine, code: string | null, debitSen: number, tags: Tags): void => {
       if (debitSen === 0) return;
       const sen = way * debitSen;
+      const is = code === null ? 'suppliers' : kind(code);
+      const who = nameOnly(line.party_name || payee);
+      const place = placeOf(tags);
+      const note = wordsOf(tags);
+      const names = who && (is === 'customers' || is === 'suppliers') ? [oneName(who), place ?? NO_PLACE] : [place ?? (who ? oneName(who) : note || line.source_doc_no || line.je_no)];
       amounts.push({
-        side, group: groupOf(side, kind(code), sen), key: code, code, name: accounts.get(code)?.name ?? code, sen, part: partOf(department, team),
-        line: { ...line, party_name: line.party_name ?? payee }, note,
+        side, group: groupOf(side, is, sen), key: code ?? AHEAD.key, code, account: code === null ? AHEAD.name : accounts.get(code)?.name ?? code, sen, part: partOf(tags),
+        line, who, place, note, names,
       });
     };
     const bySupplier = settles(lines);
-    for (const l of lines) if (!isMoney(l) && !(bySupplier && onCreditors(l))) add(l, l.account_code, netSen(l), l.department, l.sub_department_id, l.notes);
+    for (const l of lines) if (!isMoney(l) && !(bySupplier && onCreditors(l))) add(l, l.account_code, netSen(l), l);
     if (!bySupplier) continue;
     /* The voucher's line for what no bill's lines say is in the default department (rules.ts settlementDepartments). */
     const creditors = lines.filter(onCreditors);
     const plain = creditors.find((l) => l.department === DEFAULT_DEPARTMENT) ?? creditors[0]!;
     const read = bills.get(String(plain.source_doc_no)) ?? [];
-    for (const b of read) {
-      if (b.code === null) add(plain, plain.account_code, b.sen, plain.department, plain.sub_department_id, plain.notes);
-      else add(plain, b.code, b.sen, b.department, b.subDepartmentId, b.note);
-    }
-    const aheadSen = way * (creditors.reduce((s, l) => s + netSen(l), 0) - sumOf(read));
-    if (aheadSen !== 0) {
-      amounts.push({
-        side, group: groupOf(side, 'suppliers', aheadSen), key: AHEAD.key, code: null, name: AHEAD.name, sen: aheadSen, part: partOf(plain.department, plain.sub_department_id),
-        line: { ...plain, party_name: plain.party_name ?? payee }, note: plain.notes,
-      });
-    }
+    for (const b of read) add(plain, b.code ?? plain.account_code, b.sen, b.code === null ? plain : b.tags);
+    add(plain, null, creditors.reduce((s, l) => s + netSen(l), 0) - sumOf(read), plain);
   }
   const parts = PARTS.filter((p) => (p !== 'cleaning' || cleaning) && (p !== 'maintenance' || maintenance));
   return { accounts, layout: layout.layout, parts, amounts, opening, moves, cardSen };
@@ -326,14 +350,16 @@ async function readBooks(sb: Db, companyId: number, layoutIds: number[], from: s
 
 /** A row as the page prints it: `depth` 1 is a group, its parent the heading it is under. A category's figure is its rows'. */
 export type MoneyRow = { id: string; parent: string | null; depth: number; kind: 'category' | 'row' | 'unassigned'; label: string };
+/** What came to a row in a month (YYYY-MM) under one name, or under one name and what is under that; in sen, positive on the
+    row's own side. */
+export type MoneyFigure = { part: Part; month: string; row: string; names: string[]; sen: number };
 export type MoneyAccount = { code: string; name: string; openingSen: number; inSen: number; outSen: number; betweenSen: number; closingSen: number };
 export type MoneyInOut = {
   from: string; to: string;
   /** The departments there are: a team only when the ledger has it. */
   parts: Part[];
   receipts: MoneyRow[]; payments: MoneyRow[];
-  /** The rows' figures in sen, by department, month (YYYY-MM) and row id; positive on their own side. */
-  figures: Partial<Record<Part, Record<string, Record<string, number>>>>;
+  figures: MoneyFigure[];
   loans: Record<Side, string>;
   /** Every bank and cash account together, month by month. */
   balances: Record<string, { openingSen: number; closingSen: number }>;
@@ -357,7 +383,7 @@ function rowsOf(books: Books, companyId: number, side: Side): MoneyRow[] {
     const at = new Map<string, LaidLine>();
     for (const a of books.amounts) {
       if (a.group !== g.id || at.has(a.key)) continue;
-      at.set(a.key, { code: a.key, name: a.name, amountSen: 0, ...(a.code ? {} : { label: a.name }) });
+      at.set(a.key, { code: a.key, name: a.account, amountSen: 0, ...(a.code ? {} : { label: a.account }) });
     }
     if (at.size === 0) continue;
     const lines = [...at.values()].sort((a, b) => Number(a.label !== undefined) - Number(b.label !== undefined) || a.code.localeCompare(b.code));
@@ -377,11 +403,11 @@ function rowsOf(books: Books, companyId: number, side: Side): MoneyRow[] {
 
 export async function moneyInOut(sb: Db, companyId: number, layoutIds: number[], from: string, to: string): Promise<MoneyInOut> {
   const books = await readBooks(sb, companyId, layoutIds, from, to);
-  const figures: MoneyInOut['figures'] = {};
+  const figures = new Map<string, MoneyFigure>();
   for (const a of books.amounts) {
-    const month = ((figures[a.part] ??= {})[a.line.entry_date.slice(0, 7)] ??= {});
-    const id = rowId(a.group, a.key);
-    month[id] = (month[id] ?? 0) + a.sen;
+    const at = { part: a.part, month: a.line.entry_date.slice(0, 7), row: rowId(a.group, a.key), names: a.names };
+    const id = JSON.stringify(at);
+    figures.set(id, { ...at, sen: (figures.get(id)?.sen ?? 0) + a.sen });
   }
   const balances: MoneyInOut['balances'] = {};
   let balance = [...books.opening.values()].reduce((s, n) => s + n, 0);
@@ -401,14 +427,15 @@ export async function moneyInOut(sb: Db, companyId: number, layoutIds: number[],
   }).filter((a) => a.openingSen !== 0 || a.closingSen !== 0 || a.inSen !== 0 || a.outSen !== 0 || a.betweenSen !== 0);
   return {
     from, to, parts: books.parts, receipts: rowsOf(books, companyId, 'in'), payments: rowsOf(books, companyId, 'out'),
-    figures, loans: LOAN_GROUPS, balances, accounts, cardSen: books.cardSen,
+    figures: [...figures.values()], loans: LOAN_GROUPS, balances, accounts, cardSen: books.cardSen,
   };
 }
 
-/** One line behind a figure. `reference`: its document as people know it (acc/journal-refs.ts), as the bank page has it. */
+/** One line behind a figure. `reference`: its document as people know it (acc/journal-refs.ts), as the bank page has it;
+    `place`: the unit or project it was for; `names`: what it goes by under its row. */
 export type MoneyEntry = {
   jeNo: string; entryDate: string; sourceType: string | null; sourceDocNo: string | null; reference: string | null;
-  who: string | null; note: string | null; account: string; amountSen: number;
+  who: string | null; place: string | null; note: string | null; account: string; names: string[]; amountSen: number;
 };
 
 /** What a row's figure is made of, oldest first: an account's own lines, a heading's or a group's rows' together. */
@@ -421,11 +448,11 @@ export async function moneyEntries(sb: Db, companyId: number, layoutIds: number[
   const named = await resolveJournalRefs(sb, companyId, own.map(({ line }) => ({ jeNo: line.je_no, sourceType: line.source_type, sourceDocNo: line.source_doc_no })));
   if (!named.ok) throw new Error(named.reason);
   return own
-    .map(({ line, note, code, name, sen }): MoneyEntry => {
+    .map(({ line, who, place, note, code, account, names, sen }): MoneyEntry => {
       const ref = named.refs.get(line.je_no);
       return {
         jeNo: line.je_no, entryDate: line.entry_date.slice(0, 10), sourceType: line.source_type, sourceDocNo: line.source_doc_no,
-        reference: ref?.reference ?? null, who: line.party_name ?? ref?.who ?? null, note, account: code ? `${code} · ${name}` : name, amountSen: sen,
+        reference: ref?.reference ?? null, who: who ?? ref?.who ?? null, place, note, account: code ? `${code} · ${account}` : account, names, amountSen: sen,
       };
     })
     .sort((a, b) => a.entryDate.localeCompare(b.entryDate) || a.jeNo.localeCompare(b.jeNo));

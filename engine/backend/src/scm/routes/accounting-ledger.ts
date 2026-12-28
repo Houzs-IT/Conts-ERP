@@ -138,7 +138,7 @@ type Read<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 /** What each unit and project the lines name is called: a unit as building and unit (Property OS's code, else the number
     it was imported with, as the voucher's unit list shows it), a project by name. One that is not found shows its id. */
-async function tagLabels(sb: Parameters<typeof resolveJournalRefs>[0], companyId: number, lines: GlLine[]): Promise<Read<{ unit: Map<string, string>; project: Map<string, string> }>> {
+export async function tagLabels(sb: Parameters<typeof resolveJournalRefs>[0], companyId: number, lines: ReadonlyArray<Pick<GlLine, 'unit_id' | 'project_id'>>): Promise<Read<{ unit: Map<string, string>; project: Map<string, string> }>> {
   const unitIds = [...new Set(lines.map((l) => l.unit_id).filter((u): u is string => !!u).map(String))];
   const projectIds = [...new Set(lines.map((l) => l.project_id).filter((p) => p != null && p !== '').map(Number))];
   const unit = new Map<string, string>();
