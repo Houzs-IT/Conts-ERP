@@ -1,4 +1,4 @@
--- 0534_owed_by_owners: an account for what an owner owes us when a month's final statement leaves a unit short. chew,
+-- 0548_owed_by_owners: an account for what an owner owes us when a month's final statement leaves a unit short. chew,
 -- 21 Dec 2026, on finals below zero: "不应该有负数的" (there should be none). Such a unit is now paid nothing, and what it is
 -- short is deducted next month (src/lib/carryOver.ts), so between the two months it stands in the ledger as owed to us:
 --      305-0001 OWED BY OWNERS    Dr when the short month is made final, Cr when the later month deducts it.
@@ -12,7 +12,7 @@
 --   delete from scm.accounts a where a.company_id = 1 and a.account_code = '305-0001'
 --     and not exists (select 1 from scm.journal_entry_lines l where l.company_id = 1 and l.account_code = a.account_code);
 --
--- APPLY: production through the GitHub workflow "Apply migrations to production" with only=0534_owed_by_owners, the dry run
+-- APPLY: production through the GitHub workflow "Apply migrations to production" with only=0548_owed_by_owners, the dry run
 -- first.
 
 set local lock_timeout = '5s';
