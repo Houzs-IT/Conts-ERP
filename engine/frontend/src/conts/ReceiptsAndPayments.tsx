@@ -3,6 +3,7 @@
 // in the Profit and loss page's format (statementParts.tsx) with the subtotals of a cash flow: the gross profit, then what is
 // left after the staff, before the directors, from operating and before the loans. One request has the whole period with every
 // department in it, so the department is picked on the page and the menu has one entry; receiptsAndPaymentsData.ts adds it up.
+// Rental has the categories and the columns of its Profit and loss (owner, 28 Dec 2026), and a request of its own.
 // Every line opens where it is (owner, 28 Dec 2026, from a drawing): a heading to its accounts, an account to the buildings,
 // customers, suppliers or projects its money goes by, a building to its units, and the last name to its entries, right under
 // it. A month alone has the one before it beside it, and what changed.
@@ -17,7 +18,7 @@ import type { ReportSheet } from "../vendor/scm/lib/report-sheet";
 import { EntryDocument } from "../pages/scm/bank-entry-doc";
 import { C, Choice, SideTable, StatTiles, StatementHead, StatementTable, useStatementPeriod, type NameClick, type Stat } from "./statementParts";
 import { LEVELS, PNL_VIEWS, monthWords, sideSheet, viewInfo, viewName, viewOf, type PnlView } from "./profitAndLossData";
-import { accountRows, closingOf, ledgerOf, moneyColumns, moneyLines, moneySheet, monthBeside, openRows, partRows, sidesOf, totalsOf, type MoneyEntry, type MoneyInOut, type MoneyLine } from "./receiptsAndPaymentsData";
+import { accountRows, closingOf, ledgerOf, moneyColumns, moneyLines, moneySheet, moneyTypeNotes, monthBeside, openRows, partRows, sidesOf, totalsOf, type MoneyEntry, type MoneyInOut, type MoneyLine } from "./receiptsAndPaymentsData";
 
 const why = (e: unknown): string => (e instanceof Error ? e.message : "no answer");
 
@@ -84,16 +85,16 @@ export function ReceiptsAndPayments() {
   const whole = columns[0]!;
   const before = monthBeside(columns, settings.data?.ledgerStartDate ?? null);
   const { from, to } = { from: before?.from ?? whole.from, to: whole.to };
+  const asked = viewOf(params.get("view"));
   const read = useQuery({
-    queryKey: ["conts-money-in-out", from, to],
-    queryFn: () => authedFetch<MoneyInOut>(`/accounting/reports/money-in-out?from=${from}&to=${to}`),
+    queryKey: ["conts-money-in-out", from, to, asked === "rental"],
+    queryFn: () => authedFetch<MoneyInOut>(`/accounting/reports/money-in-out?from=${from}&to=${to}${asked === "rental" ? "&view=rental" : ""}`),
     enabled: settings.data !== undefined,
     staleTime: 30_000,
   });
   const d = read.data;
   /* A team the ledger does not have is no choice. */
   const views = PNL_VIEWS.filter((v) => v.id === "overall" || !d || d.parts.includes(v.id));
-  const asked = viewOf(params.get("view"));
   const view = views.some((v) => v.id === asked) ? asked : "overall";
   const { label } = viewInfo(view);
   const title = `Receipts and payments · ${viewName(view)}`;
@@ -123,7 +124,11 @@ export function ReceiptsAndPayments() {
     "Money counts on the day it came into or left a bank or cash account, petty cash included; a move between the company's own accounts is neither a receipt nor a payment.",
     "A receipt or payment is in the department its lines are tagged to; one that pays a supplier's bill is in the bill's own, under what the bill was for.",
     "Salaries, EPF, SOCSO, EIS, PCB, SKBBK and HRDF paid are under the accounts and departments of the last month-end salary journal before the payment, in the same proportions.",
-    "Gross profit and the totals under it count money received and paid, not what was billed, so they are not the Profit and loss's.",
+    ...(view === "rental" ? [
+      "The categories are those of Rental's Profit and loss, with money received and paid in place of what was earned and owed, so its totals are not the same as there.",
+      "Additional deductions and Misc are not here: they are charges, not payments. The cleaning is on the page of the Cleaning team, which pays it. The rent of a unit we only manage is in Income, and what was passed on to its owner in Owners' part.",
+      ...(d && d.untyped === null ? moneyTypeNotes(d, whole) : []),
+    ] : ["Gross profit and the totals under it count money received and paid, not what was billed, so they are not the Profit and loss's."]),
     ...(d && d.autocount.length > 0 ? [`AutoCount's payments to suppliers (to ${monthWords(d.autocount.at(-1)!)}) do not say which bill they paid. Each is under what the supplier's bill of the same amount was for, or, where none has it, what the supplier's bills are for.`] : []),
     ...(d && view === "overall" && d.cardSen !== 0 ? [`Card and online payments of RM ${fmtSenPlain(d.cardSen)} had not reached the bank by the end of the period: they count when it receives them.`] : []),
   ];
@@ -136,7 +141,7 @@ export function ReceiptsAndPayments() {
       ...(byDepartment ? [sideSheet("By department", byDepartment.columns, byDepartment.rows)] : []),
       ...(accounts ? [sideSheet("Bank and cash accounts", accounts.columns, accounts.rows)] : []),
     ],
-    notes: [...(period.cut ? [period.cut] : []), ...notes],
+    notes: [...(period.cut ? [period.cut] : []), ...(d?.untyped ? ["The contract types did not load: this is Rental's statement without them."] : []), ...notes],
     fmt: fmtSenPlain,
   });
 
@@ -166,6 +171,11 @@ export function ReceiptsAndPayments() {
       {(settings.isError || read.isError) && (
         <div role="alert" style={{ color: C.bad }}>
           Receipts and payments did not load ({why(settings.error ?? read.error)}). <button type="button" onClick={() => void (settings.isError ? settings.refetch() : read.refetch())}>Retry</button>
+        </div>
+      )}
+      {d?.untyped && (
+        <div role="alert" style={{ color: C.bad }}>
+          The contract types for {words} did not load ({d.untyped}), so this is Rental's statement without them. <button type="button" onClick={() => void read.refetch()}>Retry</button>
         </div>
       )}
       {byDepartment && <SideTable title="By department" columns={byDepartment.columns} rows={byDepartment.rows.map((r) => (r.view ? { ...r, to: `/scm/receipts-and-payments?view=${r.view}` } : r))} />}
