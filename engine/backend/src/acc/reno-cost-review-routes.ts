@@ -1,7 +1,8 @@
 // Conts only (not part of Houzs's code): the renovation expected-cost review (finance, chew 2 Nov 2026; SOP 4.2.1;
 // plan docs/superpowers/plans/2026-11-02-renovation-expected-cost-review.md Task 3). Mounted under /accounting, behind
 // the Ledger guard.
-//   GET  /accounting/reno-cost-alerts?status=OPEN|ALL          the alerts, with what they are about in words
+//   GET  /accounting/reno-cost-alerts?status=OPEN|ALL          the alerts, with what they are about in words, and when
+//                                                              they were last checked; runs the check when it is due
 //   GET  /accounting/reno-cost-alerts/pending-count            the sidebar's red count: OPEN alerts of the company
 //   POST /accounting/reno-projects/:soDocNo/expected-cost      { newExpectedSen, reason }  — needs scm.reno_estimate.change
 //   POST /accounting/reno-cost-alerts/:id/keep                 { note }                    — needs scm.reno_estimate.change
@@ -11,7 +12,7 @@ import { hasHouzsPerm } from '../scm/lib/houzs-perms';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { todayMyt } from '../scm/lib/my-time';
 import { recipientList } from '../services/email';
-import { alertLabel, loadAlertSettings, type AlertKind } from './reno-cost-alerts';
+import { alertLabel, checkWhenDue, hodMailer, loadAlertSettings, type AlertKind } from './reno-cost-alerts';
 import { contractCompletions, inChunks } from './reno-completion';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
@@ -70,7 +71,7 @@ async function describe(sb: Db, companyId: number, alerts: Row[]): Promise<Row[]
       ...a,
       project_name: (pid != null ? projectName.get(pid) : undefined) || String(contractOf.get(doc)?.customer_name ?? doc),
       line_description: line,
-      what: alertLabel(a.kind as AlertKind, line),
+      what: alertLabel(a.kind as AlertKind, line, Number(a.budget_sen)),
       po_numbers: a.so_item_id ? posFor.get(String(a.so_item_id)) ?? [] : [],
     };
   });
@@ -80,13 +81,14 @@ export const listCostAlertsHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
+  const checkedAt = await checkWhenDue(sb, co.companyId, hodMailer(c.env));
   const all = String(c.req.query('status') ?? 'OPEN').toUpperCase() === 'ALL';
   let q = sb.from('reno_cost_alerts').select('*').eq('company_id', co.companyId);
   if (!all) q = q.eq('status', 'OPEN');
   const { data, error } = await q.order('raised_at', { ascending: false }).limit(1000);
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   try {
-    return c.json({ alerts: await describe(sb, co.companyId, (data ?? []) as Row[]) });
+    return c.json({ checkedAt, alerts: await describe(sb, co.companyId, (data ?? []) as Row[]) });
   } catch (e) {
     return c.json({ error: 'load_failed', reason: e instanceof Error ? e.message : String(e) }, 500);
   }

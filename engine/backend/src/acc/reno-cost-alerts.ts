@@ -6,8 +6,9 @@
 //
 //   LINE_OVER     the purchase orders linked to one contract line
 //                 (purchase_order_items.so_item_id) cost more than the line's
-//                 cost;
-//   LINE_UNDER    they cost less, once the line is fully ordered;
+//                 cost (a line with no cost has nothing to go over);
+//   LINE_UNDER    they cost less, once the line is fully ordered at a price
+//                 (a PO line at RM 0.00 has no price yet);
 //   PROJECT_OVER  cost spent + ordered but not billed is more than the
 //                 expected total cost.
 //
@@ -16,16 +17,23 @@
 // cancelled PO does not count. A handed-over or cancelled contract raises
 // nothing: its expected cost no longer matters.
 //
-// The sweep (every 30 minutes) keeps one OPEN row per line or project in
-// scm.reno_cost_alerts. Finance answers a row by changing the expected cost
-// (CHANGED) or keeping it (KEPT); the same thing is not raised again until the
-// committed figure moves by another threshold. A row whose condition is gone
-// (the PO was cancelled, say) is CLEARED. New rows are mailed to HOD only when
-// the company switched that on (reno_alert_hod_notify, off by default).
+// The sweep keeps one OPEN row per line or project in scm.reno_cost_alerts.
+// Finance answers a row by changing the expected cost (CHANGED) or keeping it
+// (KEPT); the same thing is not raised again until the committed figure moves by
+// another threshold. A row whose condition is gone (the PO was cancelled, say) is
+// CLEARED. New rows are mailed to HOD only when the company switched that on
+// (reno_alert_hod_notify, off by default).
+//
+// It runs in the engine's 30-minute slot, and, where the engine has no timer
+// (production: wrangler.production.toml), when the list is opened and the last
+// run is over 30 minutes old (checkWhenDue). Each run notes its time in
+// scm.app_config, which the page shows.
 // ----------------------------------------------------------------------------
 
 import { todayMyt } from '../scm/lib/my-time';
 import { paginateAll } from '../scm/lib/paginate-all';
+import { sendEmail } from '../services/email';
+import type { Env } from '../types';
 import { inChunks } from './reno-completion';
 import { renoProjectRows } from './reno-projects';
 
@@ -64,12 +72,12 @@ export function alertConditions(input: AlertInput, s: Pick<AlertSettings, 'minSe
     const mine = input.poItems.filter((i) => i.live && i.soItemId === l.id);
     if (mine.length === 0) continue;
     const committedSen = mine.reduce((t, i) => t + i.totalSen, 0);
-    const orderedQty = mine.reduce((t, i) => t + i.qty, 0);
+    const pricedQty = mine.reduce((t, i) => t + (i.totalSen > 0 ? i.qty : 0), 0);
     const limit = thresholdSen(l.costSen, s);
     const poNumbers = [...new Set(mine.map((i) => i.poNumber).filter(Boolean))].sort();
     const base = { soDocNo: l.soDocNo, soItemId: l.id, budgetSen: l.costSen, committedSen, label: l.description, poNumbers };
-    if (committedSen - l.costSen > limit) out.push({ ...base, kind: 'LINE_OVER', gapSen: committedSen - l.costSen });
-    else if (orderedQty >= l.qty && l.costSen - committedSen > limit) out.push({ ...base, kind: 'LINE_UNDER', gapSen: l.costSen - committedSen });
+    if (l.costSen > 0 && committedSen - l.costSen > limit) out.push({ ...base, kind: 'LINE_OVER', gapSen: committedSen - l.costSen });
+    else if (pricedQty >= l.qty && l.costSen - committedSen > limit) out.push({ ...base, kind: 'LINE_UNDER', gapSen: l.costSen - committedSen });
   }
   for (const p of live.values()) {
     const committedSen = p.costSpentSen + p.orderedNotBilledSen;
@@ -84,10 +92,10 @@ export function alertConditions(input: AlertInput, s: Pick<AlertSettings, 'minSe
 }
 
 /** The plain words for an alert (the same words as the screen). */
-export function alertLabel(kind: AlertKind, line: string): string {
+export function alertLabel(kind: AlertKind, line: string, budgetSen: number): string {
   if (kind === 'LINE_OVER') return `Line over budget: ${line}`;
   if (kind === 'LINE_UNDER') return `Line under budget: ${line}`;
-  return 'Project cost over the expected cost';
+  return budgetSen === 0 ? 'No expected cost entered yet' : 'Project cost over the expected cost';
 }
 
 const fail = (what: string, e: { message?: string } | null | undefined): never => { throw new Error(`cost alerts: ${what}: ${e?.message ?? 'failed'}`); };
@@ -109,7 +117,12 @@ const keyOf = (a: { so_doc_no?: unknown; soDocNo?: unknown; kind?: unknown; so_i
   `${String(a.so_doc_no ?? a.soDocNo)}|${String(a.kind)}|${String(a.so_item_id ?? a.soItemId ?? '')}`;
 
 export type SendHodMail = (m: { to: string[]; subject: string; html: string }) => Promise<boolean>;
-export interface SweepResult { raised: number; updated: number; cleared: number; mailed: number }
+export const hodMailer = (env: Env): SendHodMail => async (m) =>
+  (await sendEmail(env, { to: m.to, subject: m.subject, html: m.html, purpose: 'reno_cost_alert' })).status !== 'skipped';
+
+/** `checkedAt`: when the figures were read (ISO). */
+export interface SweepResult { raised: number; updated: number; cleared: number; mailed: number; checkedAt: string }
+const checkedKey = (companyId: number): string => `scm.reno_cost_alerts_checked:${companyId}`;
 
 const esc = (s: string): string => s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]!));
 const rm = (sen: number): string => (sen / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -125,8 +138,9 @@ export async function sweepCostAlerts(sb: Db, companyId: number, opts: { today?:
 
   const items = await inChunks(docs, (b, f, t) => sb.from('mfg_sales_order_items').select('id, doc_no, qty, line_cost_sen, cancelled, description')
     .eq('company_id', companyId).in('doc_no', b).order('id').range(f, t), 'contract lines');
-  const liveItems = items.filter((i) => i.cancelled !== true);
-  const poItems = await inChunks(liveItems.map((i) => String(i.id)), (b, f, t) => sb.from('purchase_order_items')
+  /* A line with no cost raises nothing, so its purchase orders are not read: most old contracts' lines have none. */
+  const costed = items.filter((i) => i.cancelled !== true && Number(i.line_cost_sen ?? 0) > 0);
+  const poItems = await inChunks(costed.map((i) => String(i.id)), (b, f, t) => sb.from('purchase_order_items')
     .select('id, purchase_order_id, so_item_id, qty, line_total_sen').eq('company_id', companyId).in('so_item_id', b).order('id').range(f, t), 'PO lines');
   const pos = await inChunks([...new Set(poItems.map((i) => String(i.purchase_order_id)))], (b, f, t) => sb.from('purchase_orders')
     .select('id, status, po_number').eq('company_id', companyId).in('id', b).order('id').range(f, t), 'purchase orders');
@@ -134,7 +148,7 @@ export async function sweepCostAlerts(sb: Db, companyId: number, opts: { today?:
 
   const conditions = alertConditions({
     projects: rows.map((r) => ({ soDocNo: r.soDocNo, expectedCostSen: r.expectedCostSen, costSpentSen: r.costSpentSen, orderedNotBilledSen: r.orderedNotBilledSen, handedOver: r.handedOver })),
-    lines: liveItems.map((i) => ({ id: String(i.id), soDocNo: String(i.doc_no), qty: Number(i.qty ?? 0), costSen: Number(i.line_cost_sen ?? 0), description: String(i.description ?? '') })),
+    lines: costed.map((i) => ({ id: String(i.id), soDocNo: String(i.doc_no), qty: Number(i.qty ?? 0), costSen: Number(i.line_cost_sen ?? 0), description: String(i.description ?? '') })),
     poItems: poItems.map((i) => {
       const p = poOf.get(String(i.purchase_order_id));
       const status = String(p?.status ?? '').toUpperCase();
@@ -158,8 +172,8 @@ export async function sweepCostAlerts(sb: Db, companyId: number, opts: { today?:
     if (!was || String(a.resolved_at ?? '') > String(was.resolved_at ?? '')) answered.set(k, a);
   }
 
-  const result: SweepResult = { raised: 0, updated: 0, cleared: 0, mailed: 0 };
   const now = new Date().toISOString();
+  const result: SweepResult = { raised: 0, updated: 0, cleared: 0, mailed: 0, checkedAt: now };
   const fresh: Array<AlertCondition & { id: string }> = [];
   const seen = new Set<string>();
   for (const c of conditions) {
@@ -199,7 +213,7 @@ export async function sweepCostAlerts(sb: Db, companyId: number, opts: { today?:
   }
 
   if (fresh.length > 0 && settings.hodNotify && settings.hodEmails.length > 0 && opts.send) {
-    const lines = fresh.map((a) => `<li><b>${esc(String(nameOf.get(a.soDocNo) ?? a.soDocNo))}</b> (${esc(a.soDocNo)}): ${esc(alertLabel(a.kind, a.label))}. `
+    const lines = fresh.map((a) => `<li><b>${esc(String(nameOf.get(a.soDocNo) ?? a.soDocNo))}</b> (${esc(a.soDocNo)}): ${esc(alertLabel(a.kind, a.label, a.budgetSen))}. `
       + `Budget RM ${rm(a.budgetSen)}, committed RM ${rm(a.committedSen)}, gap RM ${rm(a.gapSen)}${a.poNumbers.length ? ` (${esc(a.poNumbers.join(', '))})` : ''}.</li>`);
     const sent = await opts.send({
       to: settings.hodEmails,
@@ -214,10 +228,33 @@ export async function sweepCostAlerts(sb: Db, companyId: number, opts: { today?:
       result.mailed = fresh.length;
     }
   }
+  const { error: noteErr } = await sb.from('app_config').upsert({
+    key: checkedKey(companyId), value: now, description: 'When the renovation cost alerts were last checked', company_id: companyId, updated_at: now,
+  }, { onConflict: 'key' });
+  if (noteErr) fail('last check', noteErr);
   return result;
 }
 
-/** The cron: every company, one at a time; a company that fails is logged and the rest go on. */
+/** How long a check stands before opening the list runs another. */
+const CHECK_STANDS_MS = 30 * 60_000;
+
+/** The check for a list being opened: run when the last one is over 30 minutes old. Answers when the alerts were last
+ *  checked (null: never). A check that fails is logged and the list still opens, on what the last one kept. */
+export async function checkWhenDue(sb: Db, companyId: number, send: SendHodMail): Promise<string | null> {
+  let last: string | null = null;
+  try {
+    const { data, error } = await sb.from('app_config').select('value').eq('key', checkedKey(companyId)).maybeSingle();
+    if (error) fail('last check', error);
+    last = (data as Row | null)?.value ?? null;
+    if (last && Date.now() - Date.parse(last) < CHECK_STANDS_MS) return last;
+    return (await sweepCostAlerts(sb, companyId, { send })).checkedAt;
+  } catch (e) {
+    console.error('[reno-cost-alerts] check on opening the list failed', e);
+    return last;
+  }
+}
+
+/** The engine's 30-minute slot: every company, one at a time; a company that fails is logged and the rest go on. */
 export async function sweepAllCostAlerts(sb: Db, send: SendHodMail): Promise<Array<{ companyId: number } & (SweepResult | { error: string })>> {
   const { data, error } = await sb.schema('public').from('companies').select('id');
   if (error) fail('companies', error);

@@ -38,7 +38,7 @@ export function kindWord(k: AlertKind): string {
 
 export const useCostAlerts = () => useQuery({
   queryKey: ["conts-reno-cost-alerts"],
-  queryFn: () => authedFetch<{ alerts: CostAlert[] }>("/accounting/reno-cost-alerts"),
+  queryFn: () => authedFetch<{ checkedAt: string | null; alerts: CostAlert[] }>("/accounting/reno-cost-alerts"),
   staleTime: 60_000,
 });
 export const useCostLog = (from: string, to: string) => useQuery({
