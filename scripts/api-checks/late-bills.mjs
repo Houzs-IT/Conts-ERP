@@ -165,4 +165,9 @@ first = await billOf('sewerage');
 await call('POST', '/api/statements/generate', { period: m3, ownerIds: [newOwner] });
 const after = await newLines(m3);
 check('one that comes when that month is final is a late bill on the next', r.status === 201 && first?.deduct_month === m3 && after.length === 1 && /\(late bill\)$/.test(after[0].description), `${r.text} ${JSON.stringify([first, after])}`);
+// The unit goes again with all it has: it is not listed, and a later check on the same database takes the first unit it finds.
+await db(`DELETE FROM owner_statements WHERE owner_id = $1`, newOwner);
+await db(`DELETE FROM expenses WHERE unit_id = $1`, newUnit);
+await db(`DELETE FROM units WHERE id = $1`, newUnit);
+await db(`DELETE FROM owners WHERE id = $1`, newOwner);
 done();
