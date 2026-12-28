@@ -9,6 +9,7 @@
 // claim not checked or already paid back, are refused by name: the same money is never put on two vouchers.
 import { hasHouzsPerm } from '../scm/lib/houzs-perms';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
+import { todayMyt } from '../scm/lib/my-time';
 import { linesStillOwed } from './payment-requests';
 import { claimPayee, claimsDeps, FULL_KEY, isFloatAccountCode, NOT_A_BANK, payBackBank, raiseTopUp, savedBanksOf } from './petty-cash-routes';
 import { topUpFloatOf } from './petty-cash-topup';
@@ -17,6 +18,7 @@ import { liveBillOf } from './request-ap-invoice';
 import { requestPayments } from './request-vouchers';
 import { copyPapers, toVoucher } from './copy-papers';
 import { fitRecoveries, recoveriesOf } from './owner-recovery';
+import { paidFrom } from './unit-money';
 import { cameFrom, syncFromVoucherBestEffort } from './voucher-sync';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
@@ -121,10 +123,13 @@ export async function makeCombinedVoucher(c: Ctx, input: { requestIds: string[];
   if (problems.length) return c.json({ error: 'cannot_pay', message: problems.join(' '), problems }, 409);
   if (out.length === 0) return c.json({ error: 'nothing_owed', message: 'Nothing is left to pay on what was ticked.' }, 409);
 
+  /* Money for a unit is taken from the account its contract gives (unit-money.ts); the voucher is made without its units. */
+  const from = await paidFrom(sb, todayMyt(), out.map(l => ({ account: l.debit, words: l.description, unitId: l.unit_id })));
+
   const single = reqs.length + receipts.length === 1;
   const made = await claimsDeps.createVoucher(c, {
     payeeName: payees.size === 1 ? [...payees][0]! : `Various (${payees.size})`, creditAccountCode: bank, purpose: 'OTHER',
-    lines: out.map(l => ({ debitAccountCode: l.debit, amountSen: l.amount, description: l.description, department: l.department })),
+    lines: out.map((l, i) => ({ debitAccountCode: from[i]!, amountSen: l.amount, description: l.description, department: l.department })),
     notes: notes.join('\n').slice(0, 4000),
   });
   if (!made.ok) return c.json(made.body, made.status as 400);

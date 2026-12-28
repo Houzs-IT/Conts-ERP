@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import { type Department } from '../../conts/department';
 import { nextLineSub, SubDepartmentSelect } from '../../conts/SubDepartmentSelect';
 import { ProjectPicker, UnitPicker } from '../../conts/Pickers';
+import { LineNote, useUnitMoneyNote } from '../../conts/UnitMoneyNote';
 import { Plus, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
@@ -211,6 +212,8 @@ export const ApInvoiceForm = ({
     return Number.isFinite(rid) ? rid : undefined;
   };
   const cols = useLineColumns('conts:ap-invoice-lines', LINE_COLS);
+  /* What a unit's line will do when it is saved: the account it is taken from. */
+  const noteOf = useUnitMoneyNote('out', lineAccounts);
   const removeLine = (rid: number) => setV((prev) => (prev.lines.length > 1 ? { ...prev, lines: prev.lines.filter((l) => l.rid !== rid) } : prev));
   const hopFrom = (rid: number) => {
     const i = v.lines.findIndex((l) => l.rid === rid);
@@ -376,9 +379,10 @@ export const ApInvoiceForm = ({
         <LineTableHead columns={cols} thStyle={th} extra={ACTIONS_W} />
         <tbody>
           {v.lines.map((l) => {
+            const note = noteOf({ account: l.debitAccountCode, words: l.description, unitId: l.unitId ?? null }, v.invoiceDate);
             const cell: Record<string, React.ReactNode> = {
-              account: <AccountSelect accounts={lineAccounts} value={l.debitAccountCode} className={styles.fieldInput}
-                onChange={(code) => patchLine(l.rid, { debitAccountCode: code })} placeholder="— account this line charges —" />,
+              account: <><AccountSelect accounts={lineAccounts} value={l.debitAccountCode} className={styles.fieldInput}
+                onChange={(code) => patchLine(l.rid, { debitAccountCode: code })} placeholder="— account this line charges —" /><LineNote words={note} /></>,
               description: <input className={styles.fieldInput} style={{ width: '100%' }} placeholder="Description" value={l.description} aria-label={`line ${l.rid} description`}
                 onChange={(e) => patchLine(l.rid, { description: e.target.value })} />,
               amount: <MoneyInput bare valueSen={l.amountSen} inputClassName={styles.fieldInput} selectOnFocus aria-label={`line ${l.rid} amount`}
@@ -394,7 +398,7 @@ export const ApInvoiceForm = ({
             };
             return (
               <tr key={l.rid} data-line={l.rid}>
-                {cols.cols.map((c) => <td key={c.key} style={td}>{cell[c.key]}</td>)}
+                {cols.cols.map((c) => <td key={c.key} style={note ? { ...td, verticalAlign: 'top' } : td}>{cell[c.key]}</td>)}
                 <td style={{ ...td, whiteSpace: 'nowrap' }}>
                   <button type="button" aria-label={`add a line below line ${l.rid}`} title="Add a line below" onClick={() => addLine(true, l.rid)} style={iconBtn}>
                     <Plus size={14} strokeWidth={1.75} />

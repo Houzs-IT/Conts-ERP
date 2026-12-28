@@ -5,8 +5,10 @@ import { date, dateShort, plural, rm } from './format';
 
 export const OWNERS_OWED_FROM = '2026-11';
 
+/** What the month owes owners, PS and LT, or an entry beside it that owes nobody anything: R2R, the rent of the units we rent
+ *  to let on, income in the month. */
 export interface OwedStanding {
-  kind: 'PS' | 'LT'; ref: string; state: 'none' | 'missing' | 'changed' | 'recorded' | 'refused';
+  kind: 'PS' | 'LT' | 'R2R'; ref: string; state: 'none' | 'missing' | 'changed' | 'recorded' | 'refused';
   invoice: { id: string; no: string; totalSen: number; paidSen: number; units: number } | null;
   units: number; totalSen: number; message: string | null;
 }
@@ -22,15 +24,17 @@ export interface OwnersInBooks {
   units: OwedUnit[]; banks: PayingBank[]; may: { record: boolean; pay: boolean; approve: boolean };
 }
 
-/** Named as the two suppliers they are in the books. */
-const NAME: Record<OwedStanding['kind'], string> = { PS: 'Profit sharing', LT: 'Long term rental' };
+/** The two suppliers owners are in the books; and what an entry is. */
+const NAME: Record<OwedStanding['kind'], string> = { PS: 'Profit sharing', LT: 'Long term rental', R2R: "Tenants' rent" };
 
 /** One kind: "Profit sharing PS NOV26: RM 766.00 for 2 units", then how it stands. Null when nothing is owed. */
 export function standingText(s: OwedStanding): { what: string; how: string; ok: boolean } | null {
   if (s.state === 'none') return null;
   const what = `${NAME[s.kind]} ${s.ref}: ${rm(s.totalSen)} for ${plural(s.units, 'unit')}`;
-  if (s.state === 'recorded') return { what, how: s.invoice && s.invoice.paidSen > 0 ? `${rm(s.invoice.paidSen)} paid` : 'not paid yet', ok: true };
+  const entry = s.kind === 'R2R';
+  if (s.state === 'recorded') return { what, how: entry ? 'counted as income' : s.invoice && s.invoice.paidSen > 0 ? `${rm(s.invoice.paidSen)} paid` : 'not paid yet', ok: true };
   if (s.state === 'refused') return { what, how: s.message ?? 'The books refused it.', ok: false };
+  if (entry && s.state === 'changed') return { what, how: 'changed since it was recorded', ok: false };
   if (!s.invoice) return { what, how: 'not in the books yet', ok: false };
   return { what, how: s.invoice.totalSen !== s.totalSen ? `the books have ${rm(s.invoice.totalSen)}` : 'changed since it was recorded', ok: false };
 }

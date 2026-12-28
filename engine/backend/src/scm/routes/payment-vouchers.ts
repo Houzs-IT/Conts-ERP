@@ -74,6 +74,7 @@ import { checkClaimLinks, checkClaimsOnVoucher, lineSources, linkClaimsToVoucher
 import { copyPapers, toVoucher } from "../../conts/copy-papers";
 import { syncFromVoucherBestEffort } from "../../conts/voucher-sync";
 import { recoveriesOf } from "../../conts/owner-recovery";
+import { keepPaid } from "../../conts/unit-money";
 import { carryOwnerCharges, type ChargeMove } from "../../conts/owner-charges-carry";
 import { ownersBillRefusal } from "../../conts/owner-vouchers";
 import { payOwnersHandler, type OwnersPaid } from "../../conts/owner-payments";
@@ -346,7 +347,7 @@ export function unitOnProjectBills(rows: ReadonlyArray<{ unit_id?: string | null
  *  lines with the same amount, description, unit, project and sub-department; only the accounts may differ. Returns
  *  the accounts that change, or the refusal. A field the edit does not send is unchanged. */
 export async function madeFromAccountsOnly(
-  sb: any, pvId: string, rows: readonly PvLineRow[], // eslint-disable-line @typescript-eslint/no-explicit-any -- PostgREST client
+  sb: any, pvId: string, rows: readonly PvLineRow[], day: string, // eslint-disable-line @typescript-eslint/no-explicit-any -- PostgREST client
 ): Promise<{ changes: Array<{ lineNo: number; code: string }>; lines: Array<{ line_no: number; debit_account_code: string }> } | { resp: { body: Record<string, unknown>; status: 400 | 409 | 500 } }> {
   const { data, error } = await sb.from('payment_voucher_lines')
     .select('line_no, description, debit_account_code, amount_sen, unit_id, project_id, sub_department_id').eq('pv_id', pvId).order('line_no');
@@ -354,18 +355,23 @@ export async function madeFromAccountsOnly(
   const had = (data ?? []) as Array<{ line_no: number; description: string | null; debit_account_code: string; amount_sen: number; unit_id: string | null; project_id: number | null; sub_department_id: string | null }>;
   const refuse = { resp: { body: { error: 'lines_fixed', message: 'This voucher was made from a request, a receipt or a petty cash top-up: only each line\'s account can change here. To change anything else, cancel it and make it again from there.' }, status: 409 as const } };
   if (had.length !== rows.length) return refuse;
+  const kept = had.map((h, i) => ({ debit_account_code: rows[i]!.debit_account_code, description: h.description, unit_id: h.unit_id }));
+  await keepPaid(sb, day, kept);
   const text = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
   const changes: Array<{ lineNo: number; code: string }> = [];
   for (const [i, r] of rows.entries()) {
-    const h = had[i]!;
+    const h = had[i]!, code = kept[i]!.debit_account_code;
     if (Number(h.amount_sen) !== r.amount_sen || text(h.description) !== text(r.description)) return refuse;
     if (r.unit_id !== undefined && (r.unit_id ?? null) !== (h.unit_id ?? null)) return refuse;
     if (r.project_id !== undefined && (r.project_id ?? null) !== (h.project_id == null ? null : Number(h.project_id))) return refuse;
     if (r.sub_department_id !== undefined && (r.sub_department_id ?? null) !== (h.sub_department_id ?? null)) return refuse;
-    if (r.debit_account_code !== h.debit_account_code) changes.push({ lineNo: Number(h.line_no), code: r.debit_account_code });
+    if (code !== h.debit_account_code) changes.push({ lineNo: Number(h.line_no), code });
   }
-  return { changes, lines: had.map((h, i) => ({ line_no: Number(h.line_no), debit_account_code: rows[i]!.debit_account_code })) };
+  return { changes, lines: had.map((h, i) => ({ line_no: Number(h.line_no), debit_account_code: kept[i]!.debit_account_code })) };
 }
+/** The unit a line has after an edit: the one it names, else the one it had while it stays a Rental line of no project. */
+const unitKept = (r: PvLineRow, had: { unit_id: string | null } | undefined): string | null =>
+  (r.unit_id !== undefined ? r.unit_id : r.department === 'rental' && r.project_id == null ? had?.unit_id ?? null : null);
 
 export function buildLines(
   raw: unknown,
@@ -1085,6 +1091,7 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
   if (refund && !refund.ok) return refund.resp;
   const built = refund && refund.ok ? { rows: refund.rows, total: refund.total } : buildLines(body.lines);
   if ('error' in built) return c.json({ error: built.error }, 400);
+  const voucherDate = dateOrNull(body.voucherDate) ?? todayMyt();
   {
     const bad = await unknownUnits(c.get('supabase'), built.rows as Array<{ unit_id?: string | null }>);
     if (!Array.isArray(bad)) return c.json({ error: 'load_failed', reason: bad.error }, 500);
@@ -1093,6 +1100,8 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
     if (!ls.ok) return c.json(ls.body, ls.status);
     const lp = await lineProjects(c.get('supabase'), activeCompanyId(c) ?? 0, built.rows as Array<PvLineRow>, () => null, ls.list);
     if (!lp.ok) return c.json(lp.body, lp.status);
+    /* Conts: money for a unit is taken from the account its contract gives (conts/unit-money.ts). */
+    await keepPaid(c.get('supabase'), voucherDate, built.rows as Array<PvLineRow>);
   }
   /* A line debiting the SAME account the voucher pays from would post money
      into itself — meaningless for an expense and a self-transfer for the
@@ -1194,7 +1203,6 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
   const claims = claimCo == null ? null : await checkClaimLinks(sb, claimCo, body.claimLinks, built.rows.length);
   if (claims && !claims.ok) return c.json(claims.body, claims.status);
 
-  const voucherDate = dateOrNull(body.voucherDate) ?? todayMyt();
   const { data: header, error: hErr } = await insertWithDocNoRetry<{ id: string; pv_number: string }>(
     () => nextPvDraftNo(sb, c, voucherDate),
     (pvNumber) => sb.from('payment_vouchers').insert({
@@ -1442,10 +1450,11 @@ export const updatePaymentVoucherHandler = async (c: any) => {
     const m = made as { payment_request_id?: string | null; staff_receipt_id?: string | null; petty_cash_float_id?: string | null } | null;
     const built = buildLines(body.lines);
     if ('error' in built) return c.json({ error: built.error }, 400);
+    const voucherDay = String(updates.voucher_date ?? before.voucher_date);
     /* Finance chooses the account, not the person who asked (chew, 7 Dec 2026: "the account code is decided by
        finance, not by the submitter"): on such a voucher each line's account may change, and nothing else. */
     if (m?.payment_request_id || m?.staff_receipt_id || m?.petty_cash_float_id) {
-      const fixed = await madeFromAccountsOnly(sb, id, built.rows);
+      const fixed = await madeFromAccountsOnly(sb, id, built.rows, voucherDay);
       if ('resp' in fixed) return c.json(fixed.resp.body, fixed.resp.status);
       const effective = updates.credit_account_code != null ? String(updates.credit_account_code) : String(before.credit_account_code ?? '');
       if (fixed.changes.some((x) => x.code === effective)) {
@@ -1465,14 +1474,15 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       const bad = await unknownUnits(sb, built.rows);
       if (!Array.isArray(bad)) return c.json({ error: 'load_failed', reason: bad.error }, 500);
       if (bad.length > 0) return c.json({ error: 'unit_unknown', message: 'Choose the unit from the list.' }, 400);
-      const { data: oldLines } = await sb.from('payment_voucher_lines').select('line_no, project_id, department, sub_department_id').eq('pv_id', id);
-      const old = new Map(((oldLines ?? []) as Array<{ line_no: number; project_id: number | null; department: Department; sub_department_id?: string | null }>).map((l) => [Number(l.line_no), l]));
+      const { data: oldLines } = await sb.from('payment_voucher_lines').select('line_no, project_id, unit_id, department, sub_department_id').eq('pv_id', id);
+      const old = new Map(((oldLines ?? []) as Array<{ line_no: number; project_id: number | null; unit_id: string | null; department: Department; sub_department_id?: string | null }>).map((l) => [Number(l.line_no), l]));
       const ls = await lineSubs(sb, co.companyId, built.rows, (r) => old.get(r.line_no)?.sub_department_id ?? null);
       if (!ls.ok) return c.json(ls.body, ls.status);
       const lp = await lineProjects(sb, co.companyId, built.rows, (r) => { const o = old.get(r.line_no); return o && o.project_id === r.project_id ? o.department : null; }, ls.list);
       if (!lp.ok) return c.json(lp.body, lp.status);
       const clash = unitOnProjectBills(built.rows, paysBills, voucherProject, splitBills);
       if (clash) return c.json(clash, 409);
+      await keepPaid(sb, voucherDay, built.rows, (r) => unitKept(r, old.get(r.line_no)));
     }
     /* Same self-debit door as the create path, against the EFFECTIVE Paid
        From (the incoming one when this edit changes it, else the stored). */
@@ -1509,7 +1519,7 @@ export const updatePaymentVoucherHandler = async (c: any) => {
     const pays = paysBills ? { ok: true as const, links: [] as ClaimLink[] } : linksAfterEdit(hadRows, built.rows, body.claimLinks);
     if (!pays.ok) return c.json(pays.body, 400);
     const keptRows = built.rows.map((r, i) => {
-      const unit_id = r.unit_id !== undefined ? r.unit_id : r.department === 'rental' && r.project_id == null ? had.get(r.line_no)?.unit_id ?? null : null;
+      const unit_id = unitKept(r, had.get(r.line_no));
       const project_id = paysBills ? voucherProject ?? null
         : r.project_id !== undefined ? r.project_id
         : unit_id ? null
@@ -1714,6 +1724,7 @@ export const updatePvLinesHandler = async (c: any) => {
     if (at.unit_id) at.department = 'rental';
   }
 
+  if (!descriptionOnly) await keepPaid(sb, String(pv.voucher_date), next);
   const changed = next.filter((l, i) => LINE_FIELDS.some(([k]) => !same(l[k], before[i]![k])));
   if (changed.length === 0) return c.json({ ok: true, changed: 0 });
 

@@ -14,7 +14,7 @@ const { booksNotes, paidNotice, paidText, payProblem, rowLines, standingText, to
 
 const unit = (statementId, unitId, payout, more = {}) => ({ statementId, state: 'finalised', unitId, model: 'management', payout, ...more });
 const o2 = (statementId, unitId, amountSen, more = {}) => ({ statementId, unitId, id: `o2-${unitId}-${amountSen}`, amountSen, text: 'A repair', bill: null, late: false, carried: false, ...more });
-const month = (units, o2s = [], f = {}) => ownersMonthOf('2026-11', units, o2s, { mainOf: new Map(), managed: new Set(), leases: new Map(), ...f });
+const month = (units, o2s = [], f = {}) => ownersMonthOf('2026-11', units, o2s, { mainOf: new Map(), managed: new Set(), leases: new Map(), rentOut: new Map(), ...f });
 
 test('a line for each unit of a final statement: a share, or a rent, with its O2', () => {
   const m = month([unit('s1', 'u1', 71100), unit('s2', 'u2', 82200, { model: 'long_term' }), unit('s3', 'u3', 9300, { model: null })], [o2('s1', 'u1', -4400), o2('s1', 'u1', 0)]);
@@ -45,6 +45,15 @@ test("a unit rented to let on: its rent, on no statement of its own, goes with t
     [['PS', 's1', 'u1', 71100], ['LT', null, 'r1', 271300]]);
   const waiting = month([unit('s1', 'u1', 71100, { state: 'provisional' })], [], { leases });
   assert.deepEqual([waiting.lines, waiting.waitingUnits], [[], ['u1', 'r1']]);
+});
+
+test("its tenant's rent is income in the month once its unit is final, or the month has a final one when it is on none", () => {
+  const rentOut = new Map([['r1', 284500], ['r2', 0]]);
+  const rents = units => { const m = month(units, [], { rentOut }); return [m.rents, m.waitingUnits]; };
+  assert.deepEqual(rents([unit('s1', 'u1', 71100)]), [[{ unitId: 'r1', amountSen: 284500 }], []]);
+  assert.deepEqual(rents([unit('s1', 'u1', 71100, { state: 'provisional' })]), [[], ['u1', 'r1']]);
+  assert.deepEqual(rents([unit('s1', 'u1', 71100), unit('s9', 'r1', -12500, { model: 'master_lease', state: 'provisional' })]), [[], ['r1']]);
+  assert.deepEqual(rents([unit('s9', 'r1', -12500, { model: 'master_lease' })]), [[{ unitId: 'r1', amountSen: 284500 }], []]);
 });
 
 test('with O2 it is on a statement, without the rent: both make its line, and a draft of it waits', () => {
@@ -86,6 +95,13 @@ test('how a kind stands, in words', () => {
   assert.deepEqual(text('changed'), [false, 'changed since it was recorded']);
   assert.deepEqual(text('refused', { message: 'RM 711.00 of it is paid.' }), [false, 'RM 711.00 of it is paid.']);
   assert.equal(standingText(standing('LT', 'none')), null);
+});
+
+test("the tenants' rent of the units we rent to let on is an entry, not a bill: income, or still to go in", () => {
+  const text = (state, more = {}) => { const t = standingText(standing('R2R', state, { invoice: null, units: 2, totalSen: 276000, ...more })); return t && [t.what, t.how, t.ok]; };
+  assert.deepEqual(text('recorded'), ["Tenants' rent R2R NOV26: RM 2,760.00 for 2 units", 'counted as income', true]);
+  assert.deepEqual([text('missing')[1], text('changed')[1], text('none')], ['not in the books yet', 'changed since it was recorded', null]);
+  assert.equal(toRecord(books({ kinds: [standing('PS', 'recorded'), standing('R2R', 'missing')] })), true);
 });
 
 test('what is still to record, and what else to know', () => {

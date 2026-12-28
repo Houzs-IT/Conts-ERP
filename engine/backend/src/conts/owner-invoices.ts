@@ -29,6 +29,7 @@ import { docMonthTag, mintMonthlyDocNo } from '../scm/lib/doc-no';
 import { findDuplicateSupplierBill } from '../scm/lib/duplicate-supplier-bill';
 import { chunkIn } from '../scm/lib/paginate-all';
 import { fmtSen } from '../scm/shared/format';
+import type { MonthRent } from './month-entries';
 import { OWED_FOR_BILLS } from './owner-bills';
 import { bookedAtEntry, RENT_ACCOUNT, SHARE_ACCOUNT, sortO2, type O2Item, type O2Part, type SortedO2 } from './owner-o2';
 import { ownerLineKey, unitsPaid } from './owner-vouchers';
@@ -40,10 +41,13 @@ export const OWNER_O2_SOURCE = 'OWO';
 export const OWNERS_OWED_FROM = '2026-11';
 export type OwnerKind = 'PS' | 'LT';
 /** A month as Property OS sends it. `lines`: each unit on a final statement (or on a rent with no statement), with what
- *  its owner is paid and the O2 in that. Waiting: statements that are drafts, and units with nothing final. */
+ *  its owner is paid and the O2 in that. `rents`: what the tenants of the units we rent to let on owe for it
+ *  (month-entries.ts); null in a call from before it was sent, which leaves them as they are. Waiting: statements that
+ *  are drafts, and units with nothing final. */
 export type OwnerMonth = {
   month: string;
   lines: Array<{ kind: OwnerKind; statementId: string | null; unitId: string; payoutSen: number; o2: O2Item[] }>;
+  rents: MonthRent[] | null;
   waitingStatements: string[];
   waitingUnits: string[];
 };
@@ -53,8 +57,8 @@ const KINDS: Record<OwnerKind, { supplier: string; account: string; what: string
   LT: { supplier: '400-L002', account: RENT_ACCOUNT, what: "Owners' rent", day: (month) => `${addMonths(month, 1)}-01` },
 };
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-/** "PS NOV26", "LT DEC26": the bill's name, as finance writes it on the bank transfer. */
-const refOf = (kind: OwnerKind, day: string): string => `${kind} ${MONTHS[Number(day.slice(5, 7)) - 1]}${day.slice(2, 4)}`;
+/** "PS NOV26", "LT DEC26": the bill's name, as finance writes it on the bank transfer; "R2R NOV26" for an entry beside them. */
+export const refOf = (kind: Standing['kind'], day: string): string => `${kind} ${MONTHS[Number(day.slice(5, 7)) - 1]}${day.slice(2, 4)}`;
 /** The same, of a report month: its rents are the next month's. */
 export const ownersRef = (kind: OwnerKind, month: string): string => refOf(kind, KINDS[kind].day(month));
 
@@ -231,8 +235,9 @@ async function saveInvoice(tx: any, companyId: number, p: KindPlan, names: Reado
   return { id: id!, no, paidSen: paid, lines };
 }
 
+/** R2R: the month's rent from the tenants of the units we rent to let on, an entry and no bill (month-entries.ts). */
 export type Standing = {
-  kind: OwnerKind; ref: string; day: string;
+  kind: OwnerKind | 'R2R'; ref: string; day: string;
   /** none: nothing is owed; missing: not in the ledger yet; changed: the Unit report says otherwise now. */
   state: 'none' | 'missing' | 'changed' | 'recorded' | 'refused';
   invoice: { id: string; no: string; totalSen: number; paidSen: number; units: number } | null;

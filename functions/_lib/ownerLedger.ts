@@ -5,10 +5,12 @@
  *  - A month's final statements are what we owe for the month ("应该先记欠账，然后payment还钱"): two AP invoices, one of the
  *    owners' shares and one of the rents, a line for each unit ("开一张list 全部"), recorded after Make final or from the
  *    Unit report (recordOwners; engine: conts/owner-invoices.ts). October 2026 and before are in AutoCount.
+ *  - With it goes the rent of the units we rent to let on, which their tenants pay ahead: income in the month it is for
+ *    (chew agreed, 22 Dec 2026; engine: conts/month-entries.ts).
  *  - The units ticked as paid there pay those bills, in one voucher of each ("我还钱才是开voucher"; payOwners; engine:
  *    conts/owner-payments.ts). Which are paid is read from the books (ownersOwed), never kept here.
  *
- *  Both lists go whole every time and the engine works out what to write, so a call sent twice, or missed and sent later,
+ *  Every list goes whole every time and the engine works out what to write, so a call sent twice, or missed and sent later,
  *  leaves the books the same. A draft statement is sent as waiting, which keeps what the books have: unlocking a final
  *  statement moves nothing until it is final again. */
 import { type Env, all, audit, fail, json, one } from './db';
@@ -21,7 +23,7 @@ import { unitLabel } from './lockGuards';
 import { loadUnits, termsFor, unitForMonth, type Query } from './ownerStatement';
 import { ownersOwed, type PaidBy } from './ownersOwed';
 import { scmEngineConfigured, writeAsPerson } from './scmEngine';
-import { isRented, leaseRents, nonRentalUnits, reportGroupOf, secondListings } from './unitReport';
+import { isRented, leaseRents, nonRentalUnits, rentOutIncome, reportGroupOf, secondListings } from './unitReport';
 
 export const OWNERS_OWED_FROM = '2026-11';
 
@@ -35,6 +37,8 @@ export interface StatementO2 { statementId: string; unitId: string; id: string |
 export interface OwedLine { kind: OwedKind; statementId: string | null; unitId: string; payoutSen: number; o2: Omit<StatementO2, 'statementId' | 'unitId'>[] }
 export interface OwnersMonth {
   month: string; lines: OwedLine[]; waitingStatements: string[]; waitingUnits: string[];
+  /** The rent of each unit we rent to let on, from its tenant: income in the month, and nobody is owed it. */
+  rents: { unitId: string; amountSen: number }[];
   /** Units on a final statement that are not on the bills: one below zero, made final before what it is short was moved on
    *  (carryOver.ts), and a unit we only manage, whose rent and fee are not recorded from here yet. */
   leftOff: { unitId: string; why: 'below_zero' | 'managed'; payoutSen: number }[];
@@ -43,11 +47,11 @@ export interface OwnersMonth {
 const kindOf = (u: StatementUnit): OwedKind => (isRented(u.model) ? 'LT' : 'PS');
 
 /** The month as the books take it, from its statements. `mainOf`: a second listing's main one, which it counts under as
- *  on the Unit report; `managed`: the units we only manage; `leases`: the rent of each unit we rent to let on (RTR). Such
- *  a unit is on a statement only when it has O2, and without the rent. With no statement it goes with the month's first
- *  final one. */
+ *  on the Unit report; `managed`: the units we only manage; `leases`: the rent of each unit we rent to let on (RTR), and
+ *  `rentOut` what its tenant owes for the month. Such a unit is on a statement only when it has O2, and without the rent.
+ *  With no statement it goes with the month's first final one. */
 export function ownersMonthOf(month: string, units: readonly StatementUnit[], o2: readonly StatementO2[],
-  f: { mainOf: ReadonlyMap<string, string>; managed: ReadonlySet<string>; leases: ReadonlyMap<string, number> }): OwnersMonth {
+  f: { mainOf: ReadonlyMap<string, string>; managed: ReadonlySet<string>; leases: ReadonlyMap<string, number>; rentOut: ReadonlyMap<string, number> }): OwnersMonth {
   const key = (statementId: string, unitId: string) => `${statementId}|${unitId}`;
   const rowOf = new Map(units.map(u => [key(u.statementId, u.unitId), u]));
   const under = (u: StatementUnit): string => {
@@ -76,8 +80,14 @@ export function ownersMonthOf(month: string, units: readonly StatementUnit[], o2
     if (anyFinal) lines.set(key('', unitId), { kind: 'LT', statementId: null, unitId, payoutSen: rent, o2: [] });
     else waitingUnits.add(unitId);
   }
+  const rents: OwnersMonth['rents'] = [];
+  for (const [unitId, amountSen] of f.rentOut) {
+    if (amountSen <= 0 || waitingUnits.has(unitId)) continue;
+    if (anyFinal) rents.push({ unitId, amountSen });
+    else waitingUnits.add(unitId);
+  }
 
-  const out: OwnersMonth = { month, lines: [], waitingStatements: [...waitingStatements], waitingUnits: [...waitingUnits], leftOff: [] };
+  const out: OwnersMonth = { month, lines: [], rents, waitingStatements: [...waitingStatements], waitingUnits: [...waitingUnits], leftOff: [] };
   for (const l of lines.values()) {
     const why = f.managed.has(l.unitId) ? 'managed' as const : l.payoutSen < 0 ? 'below_zero' as const : null;
     if (why) out.leftOff.push({ unitId: l.unitId, why, payoutSen: l.payoutSen });
@@ -98,7 +108,7 @@ const ENTERED_SQL = `(a.amount > 0 AND a.state = 'open' AND a.unit_id IS NOT NUL
 
 export async function ownersMonth(env: Env, month: string): Promise<OwnersMonth> {
   const q: Query = (sql, ...args) => all(env, sql, ...args);
-  const [rows, o2, units, types, ownUse] = await Promise.all([
+  const [rows, o2, units, types, ownUse, rentOut] = await Promise.all([
     all<{ statement_id: string; state: string; unit_id: string; revenue_model: string | null; net_payout: number | string }>(env, `
       SELECT s.id AS statement_id, s.state, su.unit_id, su.revenue_model, su.net_payout
       FROM owner_statements s JOIN statement_units su ON su.statement_id = s.id WHERE s.period_start = ? ORDER BY s.id, su.unit_id`, `${month}-01`),
@@ -111,7 +121,7 @@ export async function ownersMonth(env: Env, month: string): Promise<OwnersMonth>
       LEFT JOIN owner_adjustments a ON a.id = l.adjustment_id LEFT JOIN expenses e ON e.id = a.expense_id
       WHERE s.period_start = ? AND s.state <> 'provisional' AND l.line_type = 'adjustment' AND l.category IN ('owner_credit', 'owner_charge', 'carried', 'other_unit') AND l.unit_id IS NOT NULL
       ORDER BY l.statement_id, l.sort_order, l.id`, `${month}-01`),
-    loadUnits(q), contractTypes(env), nonRentalUnits(env),
+    loadUnits(q), contractTypes(env), nonRentalUnits(env), rentOutIncome(env, [month]),
   ]);
   const terms = new Map(units.map(u => [u.id, termsFor(unitForMonth(u, month), 0)]));
   return ownersMonthOf(month,
@@ -121,6 +131,8 @@ export async function ownersMonth(env: Env, month: string): Promise<OwnersMonth>
       mainOf: await secondListings(env, units),
       managed: new Set(units.filter(u => reportGroupOf(types, u, { terms: terms.get(u.id)! }, month, ownUse).group === 'MANAGE').map(u => u.id)),
       leases: leaseRents(units, month),
+      /* As the report counts it: only for a unit it reads as one we rent to let on, whatever an earlier contract says. */
+      rentOut: new Map(units.filter(u => terms.get(u.id)!.model === 'master_lease').flatMap(u => { const rent = rentOut.get(`${u.id}|${month}`); return rent ? [[u.id, rent] as const] : []; })),
     });
 }
 
@@ -140,9 +152,10 @@ async function ownerCredits(env: Env): Promise<OwnerCredit[]> {
 
 /* ------------------------------------------------------------------ to the books ------------------------------- */
 
-/** How a kind stands in the books, as the engine says it (conts/owner-invoices.ts). */
+/** How a kind stands in the books, as the engine says it (conts/owner-invoices.ts): the owners' two bills, and the month's
+ *  other entries (conts/month-entries.ts), which have no invoice. */
 export interface Standing {
-  kind: OwedKind; ref: string; day: string; state: 'none' | 'missing' | 'changed' | 'recorded' | 'refused';
+  kind: OwedKind | 'R2R'; ref: string; day: string; state: 'none' | 'missing' | 'changed' | 'recorded' | 'refused';
   invoice: { id: string; no: string; totalSen: number; paidSen: number; units: number } | null;
   units: number; totalSen: number; message: string | null;
 }

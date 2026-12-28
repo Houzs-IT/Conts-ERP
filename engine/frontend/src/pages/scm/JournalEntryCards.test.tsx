@@ -61,10 +61,15 @@ vi.mock('./accounting-phase1-queries', () => ({
   useEditJournalEntry: () => ({ mutate: editMutate, isPending: false }),
 }));
 
-import { JeDetailCard, NewJournalForm, journalSaveProblems, seedFromEntry, editSeedFromEntry, senToRm, type DraftLine, type DraftSeed, type EditSeed } from './JournalEntryCards';
+import { JeDetailCard, NewJournalForm, jeSourceWord, journalSaveProblems, seedFromEntry, editSeedFromEntry, senToRm, type DraftLine, type DraftSeed, type EditSeed } from './JournalEntryCards';
 
 /* Post asks first, so an opened entry lives inside the in-app "are you sure?" as on the page. */
 const renderCard = (ui: ReactElement) => render(<ConfirmProvider>{ui}</ConfirmProvider>);
+
+test('where an entry came from, in words: a document, what the books take by themselves, and taken back', () => {
+  expect(['PV', 'RNT', 'OWB', 'PV_REVERSAL', 'RNT_REVERSAL', 'SOPAY'].map(jeSourceWord)).toEqual(
+    ['Payment voucher', 'Rent in its month', 'Bill an owner paid for us', 'Payment voucher reversal', 'Rent in its month reversal', 'Sopay']);
+});
 
 describe('an entry opened', () => {
   test('every line names its account: the code on one line, the name on the next; the date once', () => {

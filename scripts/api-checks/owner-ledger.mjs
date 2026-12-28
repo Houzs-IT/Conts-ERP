@@ -88,9 +88,9 @@ for (const [id, owner] of [[SHARE, 'old-o1'], [SECOND, 'old-o1'], [RENT, 'old-o2
   await db(`INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, misc_charges, created_at, updated_at) VALUES ($1, 'old-prop', $2, upper($1), 0, 0, $3, $3)`, id, owner, now);
 }
 await db(`UPDATE units SET parent_unit_id = $1 WHERE id = $2`, SHARE, SECOND);
-for (const [unit, owner, code, model, rent, by] of [[RENT, 'old-o2', 'LT', 'long_term', 81300, null], [LEASE, 'old-o3', 'RTR', 'master_lease', 64700, null], [MANAGED, 'old-o5', 'MANAGE', 'management', 91900, 'company']]) {
-  await db(`INSERT INTO owner_contracts (id, owner_id, unit_id, contract_code, management_fee_pct, starts_on, ends_on, created_at, model, revenue_model, grr_amount, minimum_guarantee, misc_charges, rent_collected_by)
-    VALUES ($1 || '-c', $2, $1, $3, 10, '2026-01-01', '2027-06-30', $4, 'management', $5, $6, 0, 0, $7)`, unit, owner, code, now, model, rent, by);
+for (const [unit, owner, code, model, rent, rentOut, by] of [[RENT, 'old-o2', 'LT', 'long_term', 81300, 0, null], [LEASE, 'old-o3', 'RTR', 'master_lease', 64700, 70400, null], [MANAGED, 'old-o5', 'MANAGE', 'management', 91900, 0, 'company']]) {
+  await db(`INSERT INTO owner_contracts (id, owner_id, unit_id, contract_code, management_fee_pct, starts_on, ends_on, created_at, model, revenue_model, grr_amount, rent_out_amount, minimum_guarantee, misc_charges, rent_collected_by)
+    VALUES ($1 || '-c', $2, $1, $3, 10, '2026-01-01', '2027-06-30', $4, 'management', $5, $6, $7, 0, 0, $8)`, unit, owner, code, now, model, rent, rentOut, by);
   await db(`UPDATE units SET contract_id = $1 || '-c' WHERE id = $1`, unit);
 }
 const o2 = async (owner, unitId, kind, amount, description) => (await call('POST', `/api/owners/${owner}/adjustments`, { kind, amount, description, occurredOn: `${NOV}-12`, unitId })).json?.id;
@@ -134,6 +134,7 @@ const lines = m => (m?.body.lines ?? []).filter(l => mine([l.unitId]).length).ma
 /* What the share is owed: the three credits, less the owner's 75% of the water bill. */
 check('a line for the share with both listings, the rent of the one we let on, and the one that is short at nothing; not the managed one',
   JSON.stringify(lines(month)) === JSON.stringify([['LT', LEASE, 64700, 0, false], ['PS', SHARE, 4130 + 2270 + 1900 - 3098, 3, true], ['PS', BELOW, 0, 2, true]]), JSON.stringify(lines(month)));
+check("with them the rent the tenant of the one we let on owes for the month", JSON.stringify((month?.body.rents ?? []).filter(r => mine([r.unitId]).length)) === JSON.stringify([{ unitId: LEASE, amountSen: 70400 }]), JSON.stringify(month?.body.rents));
 const o2Of = id => (month?.body.lines.find(l => l.unitId === id)?.o2 ?? []).map(x => [x.amountSen, x.late, x.carried]).sort();
 check('what it is short is marked, beside the charge itself', JSON.stringify(o2Of(BELOW)) === JSON.stringify([[-3100, false, false], [3100, false, true]].sort()), JSON.stringify(o2Of(BELOW)));
 const its = month?.body.lines.find(l => l.unitId === SHARE)?.o2 ?? [];

@@ -35,6 +35,7 @@ import { Ban, Pencil, Plus, Printer } from 'lucide-react';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { generateGeneralReceiptPdf } from '../../vendor/scm/lib/general-receipt-pdf';
 import { cleanProjectName, type PickUnit } from '../../conts/pickerRows';
+import { LineNote, useUnitMoneyNote } from '../../conts/UnitMoneyNote';
 import type { ProjectOption } from '../../conts/projectLimitQueries';
 
 const unitLabel = (u: PickUnit): string => `${u.building} ${u.unitNumber}`.trim();
@@ -228,6 +229,7 @@ export const Receipts = () => {
      a header (docs/bugs/0693). */
   const accounts = useMemo<Account[]>(() => postableAccounts(accountsQ.data?.accounts ?? []), [accountsQ.data]);
   const moneyAccounts = useMemo(() => accounts.filter((a) => a.acc_money === true), [accounts]);
+  const noteOf = useUnitMoneyNote('in', accounts);
 
   const createReceipt = useCreateReceipt();
   const voidReceipt = useVoidReceipt();
@@ -527,6 +529,7 @@ export const Receipts = () => {
                   )}
                 </span>
                 {editing && (l.id ? <LineFilesButton docType="receipt" docId={editing.id} lineId={l.id} canEdit={canEdit} /> : <span />)}
+                <LineNote words={noteOf({ account: l.creditAccountCode, words: l.description, unitId: l.department === 'rental' ? l.unitId : null }, receiptDate)} />
               </div>
             ))}
             <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
