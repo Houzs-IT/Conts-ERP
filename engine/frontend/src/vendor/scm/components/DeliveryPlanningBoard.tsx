@@ -55,6 +55,7 @@ import { useHelpers, type HelperRow } from '../lib/helpers-queries';
 import { useStaffLookup } from '../../../hooks/useStaffLookup';
 import styles from './DeliveryPlanningBoard.module.css';
 import { DateField } from "./DateField";
+import { GrowingTextarea } from "./GrowingTextarea";
 import { deliveryDateChange } from "../lib/delivery-date-edit";
 import { SearchCombo } from "./SearchCombo";
 import { crewComboOptions, crewComboValue, latestDoId, KEEP_CURRENT } from "../lib/dispatch-cell";
@@ -370,10 +371,24 @@ function AmendReasonEditCell({ order, updateFields }: { order: PlanningOrder; up
 
 /* A plain inline text editor for a free-text SO field (owner 2026-09-22:
    Disposal Request, Remarks). SO rows only; commits on blur / Enter. */
-function TextEditCell({ order, value, onCommit, placeholder }: {
-  order: PlanningOrder; value: string | null; onCommit: (next: string | null) => void; placeholder?: string;
+function TextEditCell({ order, value, onCommit, placeholder, isMultiline }: {
+  order: PlanningOrder; value: string | null; onCommit: (next: string | null) => void; placeholder?: string; isMultiline?: boolean;
 }) {
+  const [draft, setDraft] = useState(value ?? '');
   if (isAssr(order) || isDp(order) || isProject(order)) return <NotApplicable />;
+  if (isMultiline) return (
+    <span {...stopRow} style={{ display: 'block', minWidth: 180 }}>
+      <GrowingTextarea
+        className={styles.inlineEdit}
+        style={{ minHeight: 22, lineHeight: '16px', paddingBlock: 2 }}
+        value={draft}
+        placeholder={placeholder}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={(event) => { const next = event.target.value.trim() || null; if (next !== (value ?? null)) onCommit(next); }}
+        onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.blur(); } }}
+      />
+    </span>
+  );
   return (
     <input
       className={styles.inlineEdit}
@@ -1215,7 +1230,7 @@ export function DeliveryPlanningBoard({
     },
     {
       key: 'dp_remark', label: 'Remarks', width: 200, defaultHidden: true,
-      accessor: (o) => <TextEditCell order={o} value={o.dp_remark} onCommit={(v) => updateFields.mutate({ type: 'so', id: o.so_doc_no, dpRemark: v })} placeholder="Remarks…" />,
+      accessor: (o) => <TextEditCell key={o.dp_remark ?? ''} order={o} isMultiline value={o.dp_remark} onCommit={(v) => updateFields.mutate({ type: 'so', id: o.so_doc_no, dpRemark: v })} placeholder="Remarks…" />,
       searchValue: (o) => o.dp_remark ?? '',
       exportValue: (o) => o.dp_remark ?? '',
     },

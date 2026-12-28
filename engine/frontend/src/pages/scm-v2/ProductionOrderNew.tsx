@@ -73,6 +73,7 @@ import { PageHeader } from '../../components/Layout';
 import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '../../vendor/shared/total-height';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { showsVariantEditor } from '../../vendor/scm/lib/variant-editor-groups';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -984,13 +985,12 @@ export const ProductionOrderNew = () => {
             </label>
             <label className={`${styles.field} ${styles.fieldFull}`}>
               <span className={styles.fieldLabel}>Notes</span>
-              <textarea
+              <GrowingTextarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Free text: notes for the team"
                 className={styles.fieldInput}
-                rows={3}
-                style={{ minHeight: 52, resize: 'vertical' }}
+                style={{ minHeight: 'calc(3lh + 14px)' }}
               />
             </label>
           </div>
@@ -1304,8 +1304,7 @@ export const ProductionOrderNew = () => {
                     than appearing only after someone re-opens the line. */}
                 <label className={styles.field}>
                   <span className={styles.fieldLabel}>Remarks</span>
-                  <input
-                    type="text"
+                  <GrowingTextarea
                     value={l.notes ?? ''}
                     onChange={(e) => setLine(l.rid, { notes: e.target.value })}
                     placeholder="Type remarks…"

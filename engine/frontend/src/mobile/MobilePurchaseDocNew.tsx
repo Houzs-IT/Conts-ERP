@@ -44,6 +44,7 @@ import { reportInBandFailure } from "../vendor/scm/lib/mutation-error";
 import { notifyAcNotSent } from "../vendor/scm/lib/ac-not-sent";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
 import { MoneyInput } from "../vendor/scm/components/MoneyInput";
+import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
 import { DateField } from "../vendor/scm/components/DateField";
 import { useIdempotencyKey } from "../lib/idempotency";
 import { ProjectPicker } from "../conts/Pickers";
@@ -115,10 +116,11 @@ function PurchaseLine({
           />
         </label>
       </div>
-      <input
+      <GrowingTextarea
         className="cal-sel"
+        style={{ cursor: "text" }}
         value={line.remark}
-        onChange={(e) => onRemark(e.target.value)}
+        onChange={(event) => onRemark(event.target.value)}
         placeholder="Line remark (optional)"
         aria-label={`Remark ${line.itemCode}`}
       />
@@ -348,7 +350,7 @@ export function MobilePurchaseDocNew({
         ))}
 
         {field("column", "Remarks", (
-          <input className="cal-sel" value={header.notes} onChange={(e) => set({ notes: e.target.value })} aria-label="Remarks" placeholder="Optional" />
+          <GrowingTextarea className="cal-sel" style={{ cursor: "text" }} value={header.notes} onChange={(event) => set({ notes: event.target.value })} aria-label="Remarks" placeholder="Optional" />
         ))}
 
         <div className="sc-sl"><span className="t">Items</span><span className="ln" /></div>

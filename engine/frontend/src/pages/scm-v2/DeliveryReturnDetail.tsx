@@ -44,6 +44,7 @@ import { sortByText, sortByNumeric } from '../../vendor/scm/lib/sort-options';
 import styles from './SalesOrderDetail.module.css';
 import { DetailLoadFailure } from './DetailLoadFailure';
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -506,8 +507,8 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 2' }}>
               <span className={styles.fieldLabel}>Note</span>
-              <input className={styles.fieldInput} value={form.note}
-                disabled={inputsDisabled} onChange={(e) => set('note', e.target.value)} />
+              <GrowingTextarea className={styles.fieldInput} value={form.note}
+                disabled={inputsDisabled} onChange={(event) => set('note', event.target.value)} />
             </label>
           </div>
         </div>

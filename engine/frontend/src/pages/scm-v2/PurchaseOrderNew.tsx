@@ -76,7 +76,7 @@ import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { DiscountInput } from '../../vendor/scm/components/DiscountInput';
 import { SpecialOrders } from '../../vendor/scm/components/SpecialOrders';
-import { PO_LINE_CONTROL, PO_LINE_IDENTITY_GRID, PO_LINE_PRICING_GRID, PoLineCardBody, PoLineCardFrame, PoLineCategoryBadge, PoLineField, PoLineFieldLabel, PoLineHeader, PoLineRemoveButton } from '../../vendor/scm/components/PoLineCardShell';
+import { PO_LINE_CONTROL, PO_LINE_IDENTITY_GRID, PO_LINE_PRICING_GRID, PO_LINE_REMARK_CONTROL, PoLineCardBody, PoLineCardFrame, PoLineCategoryBadge, PoLineField, PoLineFieldLabel, PoLineHeader, PoLineRemoveButton } from '../../vendor/scm/components/PoLineCardShell';
 import { PoLineTotalField } from '../../conts/PoLineTotalField';
 import { withTotal } from '../../conts/poLineTotal';
 import { specialOrderSurface } from '../../vendor/scm/lib/special-order-surface';
@@ -92,6 +92,7 @@ import { PurchaseOrderReceiptPanel } from './PurchaseOrderReceiptPanel';
 import layout from './PurchaseOrderLayout.module.css';
 import { extraFabricCodesOf, purchaseLineVariantCategory, showsVariantEditor } from '../../vendor/scm/lib/variant-editor-groups';
 import { CurtainExtraFabrics } from '../../vendor/scm/components/CurtainExtraFabrics';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -1849,12 +1850,11 @@ export const PurchaseOrderNew = () => {
                     onChange={(chosen) => setLine(l.rid, { projectId: chosen })}
                   />
                   <PoLineField label="Remarks" className="col-span-2 lg:col-span-7">
-                    <input
-                      type="text"
+                    <GrowingTextarea
                       value={l.notes ?? ''}
                       onChange={(changeEvent) => setLine(l.rid, { notes: changeEvent.target.value })}
                       placeholder="Type remarks…"
-                      className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
+                      className={`${styles.fieldInput} ${PO_LINE_REMARK_CONTROL}`}
                     />
                   </PoLineField>
                 </div>

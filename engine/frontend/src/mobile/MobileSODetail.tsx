@@ -102,6 +102,7 @@ import "./mobile.css";
 import { isFocLine } from '../vendor/scm/lib/foc-line';
 import { formLineOf, qtyText } from '../vendor/scm/lib/so-line-measure';
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL } from '../lib/addressLineCopy';
+import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
 /* Shapes are the subset of the /mfg-sales-orders/:docNo + /:docNo/payments
    responses the mobile detail screen reads. The backend camelCases nothing —
    these are the raw snake_case columns. */
@@ -1801,7 +1802,7 @@ function SupplierConfirmSheet({
             </label>
             <label className="fld">
               <span className="fld-l">Note (optional)</span>
-              <input className="fld-i" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Anything the supplier flagged" />
+              <GrowingTextarea className="fld-i" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Anything the supplier flagged" />
             </label>
             {error && <div style={{ fontSize: 11.5, color: "var(--red)", textAlign: "center" }}>{error}</div>}
           </div>

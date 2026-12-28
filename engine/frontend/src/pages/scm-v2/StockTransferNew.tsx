@@ -20,6 +20,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, Save, X, Plus, Trash2, AlertTriangle } from 'lucide-react';
 import { Button } from '@2990s/design-system';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
 import { useAddLineHotkey } from '../../vendor/scm/lib/useAddLineHotkey';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
@@ -178,11 +179,10 @@ function TransferLineRow({
           }}
         />
       </td>
-      <td>
-        <input
-          type="text"
+      <td data-label="Remarks">
+        <GrowingTextarea
           value={line.notes ?? ''}
-          onChange={(e) => setLine(line._key, { notes: e.target.value })}
+          onChange={(event) => setLine(line._key, { notes: event.target.value })}
           placeholder="(optional) — shown as Description 2"
           className={styles.fieldInput}
         />
@@ -424,10 +424,9 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
 
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Notes</span>
-              <input
-                type="text"
+              <GrowingTextarea
                 value={notes}
-                onChange={(e) => setNotes(e.target.value)}
+                onChange={(event) => setNotes(event.target.value)}
                 placeholder="(optional)"
                 className={styles.fieldInput}
               />

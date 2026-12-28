@@ -87,6 +87,19 @@ describe('the qty box on a PCS item', () => {
   });
 });
 
+describe('the remarks box', () => {
+  it('grows with the whole remark, line breaks included', () => {
+    const remark = 'Matt white, soft close hinges\nSink cut-out 200 mm to the left';
+    render(
+      <SoLineCard index={0} draft={{ ...pouf, remark }} onChange={() => {}}
+        onRemove={() => {}} canRemove isEditing variantsRequired={false} seedSofaLegDefault={false} />,
+    );
+    const remarkBox = screen.getByPlaceholderText<HTMLTextAreaElement>('Type remarks…');
+    expect(remarkBox.value).toBe(remark);
+    expect(remarkBox.nextElementSibling?.getAttribute('data-text')).toBe(remark);
+  });
+});
+
 describe('the qty box with a long unit', () => {
   it('shows PANELSET beside 120.5 on a line that takes decimals', () => {
     render(

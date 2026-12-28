@@ -50,6 +50,7 @@ import { PageHeader } from '../../components/Layout';
 import { fmtMoneySen } from '@2990s/shared';
 import { afterCreatePath, sourceDocPath } from '../../lib/returnToSource';
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -430,7 +431,7 @@ export const DeliveryReturnNew = () => {
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 2' }}>
               <span className={styles.fieldLabel}>Note</span>
-              <input className={styles.fieldInput} value={note} onChange={(e) => setNote(e.target.value)}
+              <GrowingTextarea className={styles.fieldInput} value={note} onChange={(event) => setNote(event.target.value)}
                 placeholder="Internal notes — visible on the return detail page only" />
             </label>
           </div>

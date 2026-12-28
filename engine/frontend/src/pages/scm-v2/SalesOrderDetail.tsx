@@ -219,6 +219,7 @@ import { ADD_LINE_LABEL } from '../../vendor/scm/lib/add-line-handoff';
 import { useAddLineHandoff } from '../../vendor/scm/lib/useAddLineHandoff';
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
 import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 
 /** `rows` in the order `keys` names; rows it does not name keep their own order, after the named ones. */
 function sortByKeys<T extends { key: string }>(rows: readonly T[], keys: readonly string[]): T[] {
@@ -4135,9 +4136,9 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
                 the Proceed, so there is no second date to surface. */}
             <label className={`${styles.field}`} style={{ gridColumn: 'span 4' }}>
               <span className={styles.fieldLabel}>Note</span>
-              <input className={styles.fieldInput} value={form.note}
+              <GrowingTextarea className={styles.fieldInput} value={form.note}
                 disabled={scheduleDisabled}
-                onChange={(e) => set('note', e.target.value)} />
+                onChange={(event) => set('note', event.target.value)} />
             </label>
           </div>
           {datesXor && (
@@ -4637,9 +4638,9 @@ const SupplierConfirmForm = ({
         </label>
         <label className={styles.field} style={{ gridColumn: 'span 4' }}>
           <span className={styles.fieldLabel}>Note (optional)</span>
-          <input className={styles.fieldInput} value={note}
+          <GrowingTextarea className={styles.fieldInput} value={note}
             placeholder="Anything the supplier flagged"
-            onChange={(e) => setNote(e.target.value)} />
+            onChange={(event) => setNote(event.target.value)} />
         </label>
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 'var(--space-2)' }}>

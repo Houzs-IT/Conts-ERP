@@ -30,6 +30,7 @@ import {
   ArrowLeft, FileText, Pencil, Plus, Printer, Save, Ban, RotateCcw, ChevronDown,
 } from 'lucide-react';
 import { Button } from '@2990s/design-system';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { buildVariantSummary, fmtDateOrDash, fmtMoneySen, orderLineIdentity } from '@2990s/shared';
 import { PhoneInput } from '../../vendor/scm/components/PhoneInput';
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
@@ -797,8 +798,8 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 2' }}>
               <span className={styles.fieldLabel}>Note</span>
-              <input className={styles.fieldInput} value={form.note}
-                disabled={inputsDisabled} onChange={(e) => set('note', e.target.value)} />
+              <GrowingTextarea className={styles.fieldInput} value={form.note}
+                disabled={inputsDisabled} onChange={(event) => set('note', event.target.value)} />
             </label>
           </div>
         </div>

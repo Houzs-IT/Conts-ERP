@@ -31,6 +31,7 @@ import {
   ArrowLeft, Pencil, Plus, Printer, Save, Ban, ChevronDown,
 } from 'lucide-react';
 import { Button } from '@2990s/design-system';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { formatPhone } from '@2990s/shared/phone';
 import { buildVariantSummary, fmtDateOrDash, fmtMoneySen } from '@2990s/shared';
 import {
@@ -836,8 +837,8 @@ const SupplierCard = ({
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
             <span className={styles.fieldLabel}>Notes</span>
-            <input className={styles.fieldInput} value={draft.notes} disabled={locked}
-              onChange={(e) => onField('notes', e.target.value)} />
+            <GrowingTextarea className={styles.fieldInput} value={draft.notes} disabled={locked}
+              onChange={(event) => onField('notes', event.target.value)} />
           </label>
         </div>
         )}

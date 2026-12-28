@@ -1471,7 +1471,7 @@ function PurchaseOrderDetailV2ReadOnly() {
                   <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">
                     Remarks
                   </div>
-                  <p className="mt-1.5 text-[13px] leading-relaxed text-warning-text">
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-warning-text whitespace-pre-wrap break-words">
                     {purchaseOrder.notes}
                   </p>
                 </div>

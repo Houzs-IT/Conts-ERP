@@ -109,6 +109,7 @@ import { useAddLineHandoff } from '../../vendor/scm/lib/useAddLineHandoff';
 import { useProductionRevisions } from '../../vendor/scm/lib/production-order-queries';
 import { useRenoDocInfo } from './RenovationDocInfo';
 import { renoPoCategoryClashes, renoPoCategoryRefusal } from './renovationPoCategory';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 
 /** The one-category note: the same red as the SO-drift note on a line. */
 const RENO_CATEGORY_NOTE = {
@@ -1698,8 +1699,8 @@ const SupplierCard = ({
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
             <span className={styles.fieldLabel}>Notes</span>
-            <input className={styles.fieldInput} value={draft.notes} disabled={locked}
-              onChange={(e) => onField('notes', e.target.value)} />
+            <GrowingTextarea className={styles.fieldInput} value={draft.notes} disabled={locked}
+              onChange={(event) => onField('notes', event.target.value)} />
           </label>
         </div>
         </>
@@ -1721,7 +1722,7 @@ function InfoCell({ label, value }: { label: string; value: string | null | unde
         color: "var(--fg-muted)",
         marginBottom: 2,
       }}>{label}</div>
-      <div style={{ color: value ? "var(--fg)" : "var(--fg-muted)" }}>{value || "—"}</div>
+      <div className="whitespace-pre-wrap break-words" style={{ color: value ? "var(--fg)" : "var(--fg-muted)" }}>{value || "—"}</div>
     </div>
   );
 }

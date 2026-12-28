@@ -23,6 +23,7 @@
 
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
+import { GrowingTextarea } from './GrowingTextarea';
 import { X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import {
@@ -358,7 +359,7 @@ export const DeliveryFieldsDrawer = ({
             </label>
             <label style={fieldRow}>
               <div className={styles.eyebrow}>ESB Remarks</div>
-              <input className={styles.searchInput} style={inputStyle}
+              <GrowingTextarea className={styles.searchInput} style={inputStyle}
                 value={form.esbRemarks} placeholder="ESB remark"
                 onChange={(e) => set('esbRemarks', e.target.value)} />
             </label>
@@ -369,7 +370,7 @@ export const DeliveryFieldsDrawer = ({
             </label>
             <label style={fieldRow}>
               <div className={styles.eyebrow}>BS Remarks</div>
-              <input className={styles.searchInput} style={inputStyle}
+              <GrowingTextarea className={styles.searchInput} style={inputStyle}
                 value={form.bsRemarks} placeholder="BS remark"
                 onChange={(e) => set('bsRemarks', e.target.value)} />
             </label>

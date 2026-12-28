@@ -24,6 +24,7 @@ import { Pagination } from "../components/Pagination";
 import { useDebouncedSearchTerm, useSearchResultTransition } from "../hooks/useServerSearch";
 import { DateField } from "../vendor/scm/components/DateField";
 import { SearchableSelect } from "../vendor/scm/components/SearchableSelect";
+import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
 import { useProjectSearch } from "../lib/projectSearch";
 
 const SALES_FILTER_KEYS = ["status", "search", "date_from", "date_to", "view"] as const;
@@ -1286,11 +1287,10 @@ export function EntryPanel({
             </select>
           </Field>
           <Field label="Note">
-            <textarea
+            <GrowingTextarea
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              rows={3}
-              className={inputCls + " min-h-[70px] resize-y py-2"}
+              className={inputCls + " min-h-[70px] py-2"}
               placeholder="Anything the accounts team should know"
             />
           </Field>
@@ -1366,12 +1366,12 @@ export function EntryPanel({
                       className="h-7 w-full rounded border border-transparent bg-transparent px-2 text-[11.5px] outline-none focus:border-border focus:bg-surface"
                     />
                   </td>
-                  <td className="px-2 py-1.5">
-                    <input
+                  <td className="min-w-[180px] px-2 py-1.5">
+                    <GrowingTextarea
                       value={it.remarks}
-                      onChange={(e) => updateItem(idx, { remarks: e.target.value })}
+                      onChange={(event) => updateItem(idx, { remarks: event.target.value })}
                       placeholder="Type remarks…"
-                      className="h-7 w-full rounded border border-transparent bg-transparent px-2 text-[11.5px] outline-none focus:border-border focus:bg-surface"
+                      className="min-h-7 w-full rounded border border-transparent bg-transparent px-2 py-1 text-[11.5px] outline-none focus:border-border focus:bg-surface"
                     />
                   </td>
                   <td className="px-2 py-1.5">
@@ -1436,7 +1436,7 @@ export function EntryPanel({
       {/* Remarks */}
       <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
         <Field label="Remarks">
-          <input value={remarks} onChange={(e) => setRemarks(e.target.value)} className={inputCls} placeholder="—" />
+          <GrowingTextarea value={remarks} onChange={(event) => setRemarks(event.target.value)} className={`${inputCls} min-h-9 py-[7px]`} placeholder="—" />
         </Field>
         <Field label="Total">
           <div className="flex h-9 items-center rounded-md border border-border bg-bg/40 px-3 font-mono text-[13px] font-bold text-ink">

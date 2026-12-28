@@ -104,7 +104,7 @@ export const StockAdjustmentDetail = () => {
             </div>
             <div className={styles.field}>
               <span className={styles.fieldLabel}>Notes</span>
-              <span>{doc.notes || '—'}</span>
+              <span className="whitespace-pre-wrap break-words">{doc.notes || '—'}</span>
             </div>
           </div>
         </div>
@@ -145,7 +145,7 @@ export const StockAdjustmentDetail = () => {
                     )}
                   </td>
                   <td>{l.reason_code ? adjustmentReasonLabel(l.reason_code) : '—'}</td>
-                  <td>{l.notes || '—'}</td>
+                  <td className="whitespace-pre-wrap break-words">{l.notes || '—'}</td>
                 </tr>
               ))}
             </tbody>

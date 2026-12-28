@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 const SMALL_ICON = { size: 14, strokeWidth: 1.75 } as const;
 
 export const PO_LINE_CONTROL = 'h-11 text-xs md:h-8';
+export const PO_LINE_REMARK_CONTROL = 'min-h-11 !py-2.5 text-xs sm:!py-[13px] md:min-h-8 md:!py-[7px]';
 export const PO_LINE_IDENTITY_GRID = 'grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-12';
 export const PO_LINE_PRICING_GRID = 'grid grid-cols-2 gap-2.5 lg:grid-cols-12';
 

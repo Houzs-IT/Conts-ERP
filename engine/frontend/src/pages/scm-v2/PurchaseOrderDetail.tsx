@@ -42,6 +42,7 @@ import {
   ChevronDown, RotateCcw, History, Check, Download, Send,
 } from 'lucide-react';
 import { Button } from '@2990s/design-system';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { buildVariantSummary, fmtDate, fmtDateTime, fmtMoneySen } from '@2990s/shared'; // Commander 2026-05-28 — Description 2
 import { poDisplayNumber } from '../../vendor/scm/lib/po-status';
 import { convertToLink } from '../../lib/convertScope';
@@ -1824,8 +1825,8 @@ const SupplierCard = ({
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
             <span className={styles.fieldLabel}>Remarks</span>
-            <input className={styles.fieldInput} value={draft.notes} disabled={locked}
-              onChange={(e) => onField('notes', e.target.value)} />
+            <GrowingTextarea className={styles.fieldInput} value={draft.notes} disabled={locked}
+              onChange={(event) => onField('notes', event.target.value)} />
           </label>
         </div>
         </>
@@ -1880,7 +1881,7 @@ function InfoCell({ label, value }: { label: string; value: string | null | unde
         color: "var(--fg-muted)",
         marginBottom: 2,
       }}>{label}</div>
-      <div style={{ color: value ? "var(--fg)" : "var(--fg-muted)" }}>{value || "—"}</div>
+      <div className="whitespace-pre-wrap break-words" style={{ color: value ? "var(--fg)" : "var(--fg-muted)" }}>{value || "—"}</div>
     </div>
   );
 }

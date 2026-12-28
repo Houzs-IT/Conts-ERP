@@ -6,6 +6,7 @@ import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
 import { ProjectPicker } from '../../conts/Pickers';
 import styles from './SalesOrderDetail.module.css';
 import layout from './PurchaseOrderHeaderCard.module.css';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 
 export interface PoHeaderOption {
   value: string;
@@ -189,12 +190,11 @@ export function PurchaseOrderHeaderCard({
 
         <label className={`${styles.field} ${layout.notes}`}>
           <span className={styles.fieldLabel}>Remarks</span>
-          <textarea
+          <GrowingTextarea
             value={notes}
             onChange={(e) => onNotesChange(e.target.value)}
             placeholder="Supplier instructions, internal notes"
             className={`${styles.fieldInput} ${layout.textarea}`}
-            rows={2}
           />
         </label>
       </div>

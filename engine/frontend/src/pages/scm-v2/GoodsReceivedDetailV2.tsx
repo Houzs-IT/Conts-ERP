@@ -764,7 +764,7 @@ function GoodsReceivedDetailV2ReadOnly() {
               {grn.notes && (
                 <div className="mt-4 rounded-lg border border-warning-text/25 bg-warning-bg px-4 py-3">
                   <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">Remarks</div>
-                  <p className="mt-1.5 text-[13px] leading-relaxed text-warning-text">{grn.notes}</p>
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-warning-text whitespace-pre-wrap break-words">{grn.notes}</p>
                 </div>
               )}
             </Section>

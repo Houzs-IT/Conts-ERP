@@ -26,6 +26,7 @@ import type { CSSProperties } from 'react';
 import { X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@2990s/design-system';
+import { GrowingTextarea } from './GrowingTextarea';
 import {
   useCreateDpOrder,
   useScheduleDelivery,
@@ -699,7 +700,7 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
           </div>
           <label style={fieldRow}>
             <div className={styles.eyebrow} style={{ marginBottom: 'var(--space-1)' }}>Remark</div>
-            <input className={styles.searchInput} style={inputStyle} value={form.remark} onChange={(e) => set('remark', e.target.value)} />
+            <GrowingTextarea className={styles.searchInput} style={inputStyle} value={form.remark} onChange={(event) => set('remark', event.target.value)} />
           </label>
           </>
           )}

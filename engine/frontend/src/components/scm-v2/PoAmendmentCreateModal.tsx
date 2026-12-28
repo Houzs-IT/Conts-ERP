@@ -35,6 +35,7 @@ import {
   type PoAmendmentHeaderChanges,
 } from "../../vendor/scm/lib/po-amendment-queries";
 import { DateField } from "../../vendor/scm/components/DateField";
+import { GrowingTextarea } from "../../vendor/scm/components/GrowingTextarea";
 import { parseMoneyToSen } from "../../lib/money";
 
 /* Prices are in centi (1/100 MYR); the editor works in whole MYR for the buyer
@@ -308,12 +309,11 @@ export function PoAmendmentCreateModal({
             </label>
             <label className="block">
               <span className="font-mono text-[9px] font-semibold uppercase tracking-brand text-ink-muted">Notes</span>
-              <input
-                type="text"
+              <GrowingTextarea
                 className={inputCls}
                 value={effectiveNotes}
                 placeholder="Header notes"
-                onChange={(e) => setNotes(e.target.value)}
+                onChange={(event) => setNotes(event.target.value)}
               />
             </label>
           </div>

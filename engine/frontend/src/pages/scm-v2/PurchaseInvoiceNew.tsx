@@ -74,6 +74,7 @@ import { PageHeader } from '../../components/Layout';
 import { resolveFxRate } from './fx-rate';
 import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '../../vendor/shared/total-height';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { takePvFiles, pvFileToFile } from '../../vendor/scm/lib/pv-file-handoff';
 import type { PvFilePayload } from '../../vendor/scm/lib/payment-voucher-queries';
 import { uploadDocFile } from '../../components/doc-attachments/docAttachmentsApi';
@@ -834,7 +835,7 @@ export const PurchaseInvoiceNew = () => {
             </label>
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Remarks</span>
-              <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Internal notes for AP" className={styles.fieldInput} rows={2} style={{ resize: 'vertical', minHeight: 60 }} />
+              <GrowingTextarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Internal notes for AP" className={styles.fieldInput} style={{ minHeight: 60 }} />
             </label>
             {/* PI-level freight allocation (Phase 1-A) — choose how a freight
                 SERVICE line's charge ("平摊") is spread across the goods lines. */}

@@ -34,7 +34,7 @@
 // ----------------------------------------------------------------------------
 
 import { useState } from 'react';
-import { PO_LINE_CONTROL, PO_LINE_IDENTITY_GRID, PO_LINE_PRICING_GRID, PoLineCardBody, PoLineCardFrame, PoLineCategoryBadge, PoLineField, PoLineHeader, PoLineRemoveButton } from './PoLineCardShell';
+import { PO_LINE_CONTROL, PO_LINE_IDENTITY_GRID, PO_LINE_PRICING_GRID, PO_LINE_REMARK_CONTROL, PoLineCardBody, PoLineCardFrame, PoLineCategoryBadge, PoLineField, PoLineHeader, PoLineRemoveButton } from './PoLineCardShell';
 import type { MfgProductRow, MaintenanceConfig, SpecialAddonRow } from '../lib/mfg-products-queries';
 import { useModelAllowedOptionsByCode, mfgCategoryLabel } from '../lib/mfg-products-queries';
 import { SpecialOrders } from './SpecialOrders';
@@ -54,6 +54,7 @@ import styles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
 import { DateField } from "./DateField";
 import { extraFabricCodesOf, purchaseLineVariantCategory, showsVariantEditor } from '../lib/variant-editor-groups';
 import { CurtainExtraFabrics } from './CurtainExtraFabrics';
+import { GrowingTextarea } from './GrowingTextarea';
 
 
 const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
@@ -685,13 +686,12 @@ export const PoLineCard = ({
         {projectBox}
         {showRemarks && (
         <PoLineField label="Remarks" className={hidePoFields ? 'col-span-2 lg:col-span-12' : showProject ? 'col-span-2 lg:col-span-7' : 'col-span-2 lg:col-span-2'}>
-          <input
-            type="text"
+          <GrowingTextarea
             value={l.notes ?? ''}
             disabled={disabled}
             onChange={(changeEvent) => onChange({ notes: changeEvent.target.value })}
             placeholder="Type remarks…"
-            className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
+            className={`${styles.fieldInput} ${PO_LINE_REMARK_CONTROL}`}
           />
         </PoLineField>
         )}

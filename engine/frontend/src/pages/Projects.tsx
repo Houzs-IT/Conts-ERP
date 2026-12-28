@@ -140,6 +140,7 @@ import { fmtDate } from "../vendor/shared/format";
 const BOARD_MAX = 200;
 import { toggleStep } from "./projects/renovation/renovationListModel";
 export { buildCalendarWindow, buildProjectsCalendarModel } from "./projects/calendarModel";
+import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
 import { SPEC_INPUT_CLASS, QuickRentalField, SpecTextField, SpecCell, SpecValue } from "./projects/specFields";
 import { LogisticsDateTimeField, GrabHelperBox, type CrewMember } from "./projects/logisticsParts";
 import { type PhasePhoto, PhasePhotosSection, PhotoGroup } from "./projects/phasePhotos";
@@ -6947,12 +6948,14 @@ function ChecklistRow({
         ? canApprove
         : reviewable && awaitingReview && canApprove) && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border pt-2">
-            <input
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="Management remark (required to reject)…"
-              className="min-w-[160px] flex-1 rounded-md border border-border bg-surface px-2 py-1 text-[11px] outline-none focus:border-primary/40"
-            />
+            <div className="min-w-[160px] flex-1">
+              <GrowingTextarea
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+                placeholder="Management remark (required to reject)…"
+                className="rounded-md border border-border bg-surface px-2 py-1 text-[11px] outline-none focus:border-primary/40"
+              />
+            </div>
             {item.review_status !== "approved" && (
               <button
                 onClick={async () => {
