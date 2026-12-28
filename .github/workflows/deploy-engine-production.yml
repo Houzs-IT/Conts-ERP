@@ -112,7 +112,7 @@ jobs:
         run: node scripts/engine-production.mjs deploy
       - name: Install and build engine screens
         if: steps.part.outputs.part == 'both' || steps.part.outputs.part == 'screens'
-        run: npm ci && npm run build
+        run: npm ci && npm run build && npm run check:sw
         working-directory: engine/frontend
       - name: Keep the previous screens' files
         if: steps.part.outputs.part == 'both' || steps.part.outputs.part == 'screens'

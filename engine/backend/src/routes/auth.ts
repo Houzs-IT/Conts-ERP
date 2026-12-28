@@ -13,6 +13,7 @@ import {
   timingSafeEqualStr,
   REMEMBER_TTL_SECONDS,
 } from "../services/auth";
+import { replyWaitUntil } from "../services/kv-patience";
 import { bustUserSessions } from "../services/sessionCache";
 import { lookupKeys, storedTokenKey } from "../services/token-hash";
 import { isServiceKey } from "../middleware/auth";
@@ -669,7 +670,9 @@ app.get("/me", async (c) => {
     });
   }
 
-  const user = await getUserBySession(c.env, token);
+  // The head of every page load: it does not wait for the key-value store
+  // (services/kv-patience.ts). The database still decides who is signed in.
+  const user = await getUserBySession(c.env, token, replyWaitUntil(c));
   if (!user) return c.json({ error: "Unauthorized" }, 401);
 
   // Opportunistic prune — keeps the sessions table small. It is a WRITE, and

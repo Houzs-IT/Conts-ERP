@@ -41,6 +41,8 @@ const OWNER_ALLOWED: [string, RegExp][] = [
   ['PATCH', /^\/api\/notifications$/],
   // A fault seen on their own screen (src/lib/errorReporter.ts).
   ['POST', /^\/api\/client-errors$/],
+  // The app's own page timings; the handler answers an owner and passes nothing on.
+  ['POST', /^\/api\/page-speed$/],
   // A file staff marked visible to the owner (their contract); the handler checks it is theirs.
   ['GET', /^\/api\/documents\/[^/]+\/download$/],
 ];
@@ -77,6 +79,8 @@ const RENOVATION_ALLOWED: [string, RegExp][] = [
   ['PATCH', /^\/api\/notifications$/],
   // A fault seen on their own screen (src/lib/errorReporter.ts).
   ['POST', /^\/api\/client-errors$/],
+  // The app's own page timings, from their phone screens.
+  ['POST', /^\/api\/page-speed$/],
   // Their own clock-in and clock-out (HR phase 2); the handler finds their employee record from the login.
   ['GET', /^\/api\/field\/clock$/],
   ['POST', /^\/api\/field\/clock$/],
@@ -311,7 +315,8 @@ const handle: PagesFunction<Env> = async ({ request: asked, env, next, waitUntil
   // No background job acts on the store reviewer's side (functions/_lib/review.ts).
   if (!env.REVIEW) closePastStaysSometimes(env, waitUntil);
   // Any write may have queued Channex updates; send them once the burst of edits has gone quiet.
-  if (!env.REVIEW && request.method !== 'GET' && response.status < 400) {
+  // Page timings change nothing here, and every open tab sends them: no database work after those.
+  if (!env.REVIEW && request.method !== 'GET' && response.status < 400 && path !== '/api/page-speed') {
     // Cloudflare cancels waitUntil work 30 s after the response (Hookka 87fc435a9), so the wait plus the flush stay
     // inside that: the flush stops starting Channex calls once its budget is spent and leaves the rest queued for the
     // cron worker's next minute. One client for the whole flush (db.ts afterResponse), not a connect for each statement

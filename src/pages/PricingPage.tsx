@@ -1,4 +1,5 @@
-import { useMemo, useState, lazy, Suspense } from 'react';
+import { useMemo, useState, Suspense } from 'react';
+import { lazyPage } from '../lib/lazyPage';
 import { useSearchParams } from 'react-router-dom';
 import { Card } from '../components/Card';
 import PageHeader from '../components/PageHeader';
@@ -16,7 +17,7 @@ import { BatchEdit } from './pricing/BatchEdit';
 import type { PricingPayload } from './pricing/types';
 // Loaded when shown: imported directly by both Pricing and HR it became a chunk every page's preload list names
 // (scripts/checks/entry-bundle.mjs).
-const HolidayList = lazy(() => import('../components/HolidayList').then(m => ({ default: m.HolidayList })));
+const HolidayList = lazyPage(() => import('../components/HolidayList').then(m => ({ default: m.HolidayList })));
 
 /* ------------------------------------------------------------------ *
  * Pricing (/performance/pricing): each unit's nightly, weekend and

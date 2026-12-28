@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Suspense, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { lazyPage } from '../../lib/lazyPage';
 import { Modal } from '../Modal';
 import { DemoReservationBar, useDemoOn } from '../demo/DemoRecords';
 import { Drawer, useDrawerDirty } from '../Dialog';
@@ -33,7 +34,7 @@ import { moneyStatus, lastPaidOn, isOtaChannel } from '../../lib/payoutStatus';
 import { Link } from 'react-router-dom';
 import type { Review } from '../../pages/reviews/ReviewCard';
 // Loaded on its own: the drawer is in the first bundle every page loads, which has no room to spare.
-const ReservationReview = lazy(() => import('../../pages/reviews/ReservationReview'));
+const ReservationReview = lazyPage(() => import('../../pages/reviews/ReservationReview'));
 
 /* ------------------------------------------------------------------ */
 /* Shapes (GET /api/reservations/:id)                                  */

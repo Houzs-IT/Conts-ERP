@@ -263,7 +263,6 @@ export function QuotationsList() {
   useEffect(() => { if (newFor) navigate(`/scm/renovation/quotations/new?projectId=${newFor}`, { replace: true }); }, [newFor, navigate]);
   const [selected, setSelected] = useState<QuotationListRow | null>(null);
   // Every status is loaded at once so the cards and pill counts stay whole; the pills filter on screen.
-  // ponytail: the server returns the newest 200, move status to the server when a company outgrows that.
   const list = useQuotations({ q: q || null });
   const { can } = useAuth();
   const canQuote = can('scm.renovation.quote');
@@ -296,6 +295,12 @@ export function QuotationsList() {
         <StatCard compact pending={pending} {...failed} label="Accepted" value={rm(sumSen(of('ACCEPTED')))} subtitle={`${of('ACCEPTED').length} quotations`} tone="success" />
         <StatCard compact pending={pending} {...failed} label="Rejected / Expired" value={rm(sumSen([...of('REJECTED'), ...of('EXPIRED')]))} subtitle={`${of('REJECTED').length + of('EXPIRED').length} quotations`} tone="error" />
       </div>
+
+      {list.data?.cutAt && (
+        <div className="mb-3 rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">
+          Only the newest {list.data.cutAt.toLocaleString('en-MY')} quotations are shown and counted here. Search to find an older one.
+        </div>
+      )}
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <FilterPills

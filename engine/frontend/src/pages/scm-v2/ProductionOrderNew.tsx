@@ -41,7 +41,11 @@ import {
 import { contentKeyFor, outcomeOfError, unansweredSaveQuestion, useContentBoundIdempotencyKey } from '../../lib/idempotency';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { readScmHandoff, removeScmHandoff, writeScmHandoff } from '../../lib/scmHandoffStorage';
-import { useMfgProducts, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel } from '../../vendor/scm/lib/mfg-products-queries';
+import {
+  useMfgProductSearch, useMfgProductsByCodes, useMfgProductCount, useSupplierSkus, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel,
+  type MfgProductRow,
+} from '../../vendor/scm/lib/mfg-products-queries';
+import { useDebouncedValue } from '../../vendor/scm/lib/hooks';
 import { activeOptions, maintPickerValues, fmtMoneySen } from '@2990s/shared';
 import { useFabricTrackings, fabricOptionLabel } from '../../vendor/scm/lib/fabric-queries';
 import { poMissingOptionLabels } from '../../conts/flowRules';
@@ -193,7 +197,21 @@ export const ProductionOrderNew = () => {
   //   1 binding   → auto-set supplier + pull the binding's price/SKU
   //   N bindings  → show a hint banner so commander picks above
   //   0 bindings  → one-off purchase, commander enters everything manually
-  const allSkus = useMfgProducts();
+  /* This screen used to hold the whole SKU list, and drew all of it under every line's Item Code box (27 Dec 2026:
+     18,000 SKUs read 1,000 at a time). It now asks for what it needs: the chosen supplier's own SKUs, the SKUs already
+     on the lines, and the first 50 that match what is being typed. Only ACTIVE SKUs answer, as in the whole list. */
+  const supplierSkus = useSupplierSkus(supplierId || null);
+  const lineCodesNow = [...new Set(lines.map((l) => l.itemCode.trim()).filter(Boolean))].sort().join('\n');
+  const lineCodesAsked = useDebouncedValue(lineCodesNow, 250);
+  const lineSkus = useMfgProductsByCodes(useMemo(() => (lineCodesAsked ? lineCodesAsked.split('\n') : []), [lineCodesAsked]));
+  // The text in the Item Code box being typed in: one box has the cursor at a time, so one search feeds its list.
+  const [productQuery, setProductQuery] = useState('');
+  const isCatalogueOffered = !supplierId || bindings.length === 0;
+  const foundSkus = useMfgProductSearch({ search: useDebouncedValue(productQuery, 250), browse: true, enabled: isCatalogueOffered });
+  const foundProducts = useMemo(() => foundSkus.data?.products ?? [], [foundSkus.data]);
+  const skuCount = useMfgProductCount({ enabled: isCatalogueOffered });
+  const skuOf = (code: string): MfgProductRow | undefined =>
+    lineSkus.byCode.get(code) ?? supplierSkus.data?.find((p) => p.code === code) ?? foundProducts.find((p) => p.code === code);
   /* PR #126 — Pull maintenance config + fabrics list so per-category variant
      editors can render the same dropdowns SO uses (single source of truth).
      PR #208 — when a supplier is picked, surcharges resolve from the supplier
@@ -229,10 +247,24 @@ export const ProductionOrderNew = () => {
   /* PR #126 — Helper: look up an mfg_product by code → returns its category
      (lowercased). Used by both supplier-first and item-first flows to tag
      the line with which variant editor to show. */
-  const categoryForCode = (code: string): string | undefined => {
-    const sku = (allSkus.data ?? []).find((p) => p.code === code);
-    return sku?.category.toLowerCase();
-  };
+  const categoryForCode = (code: string): string | undefined => skuOf(code)?.category.toLowerCase();
+  /* A code typed or picked before its SKU was read: the line takes the SKU's name and category once it is, as it did
+     at once when the whole list was held. The category decides the options shown and the stock the goods land in. */
+  const typedCodes = useRef(new Map<string, string>());
+  useEffect(() => {
+    const patches = new Map<string, Partial<DraftLine>>();
+    for (const l of lines) {
+      if (!l.itemCode) continue;
+      const sku = skuOf(l.itemCode);
+      if (!sku) continue;
+      const isTyped = typedCodes.current.get(l.rid) === l.itemCode && !l.bindingId;
+      if (isTyped) typedCodes.current.delete(l.rid);
+      if (isTyped) patches.set(l.rid, { materialName: sku.name, category: sku.category.toLowerCase() });
+      else if (!l.category) patches.set(l.rid, { category: sku.category.toLowerCase() });
+    }
+    if (patches.size > 0) setLines((prev) => prev.map((l) => (patches.has(l.rid) ? { ...l, ...patches.get(l.rid) } : l)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- skuOf reads the three lists below
+  }, [lines, lineSkus.byCode, supplierSkus.data, foundProducts]);
   const [pendingItemPick, setPendingItemPick] = useState<{ rid: string; code: string } | null>(null);
   const itemSuppliersQuery = useSuppliersForMaterial(
     pendingItemPick ? 'mfg_product' : null,
@@ -1060,8 +1092,8 @@ export const ProductionOrderNew = () => {
                   // PR — Commander 2026-05-28: a supplier with no SKU bindings used
                   // to leave the Item Code picker empty (dead field). Fall back to
                   // the full catalogue so a one-off purchase is still pickable.
-                  : `No SKUs bound to this supplier yet — picker shows all ${(allSkus.data ?? []).length} SKUs (one-off purchase)`)
-              : `Pick any item from ${(allSkus.data ?? []).length} SKUs — supplier auto-narrows`}
+                  : `No SKUs bound to this supplier yet — picker shows ${skuCount.data == null ? 'all' : `all ${skuCount.data}`} SKUs (one-off purchase)`)
+              : `Pick any item from ${skuCount.data == null ? 'the' : skuCount.data} SKUs — supplier auto-narrows`}
           </span>
         </div>
         <div className={styles.cardBody} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
@@ -1167,8 +1199,10 @@ export const ProductionOrderNew = () => {
                       type="text"
                       list={`bindings-${l.rid}`}
                       value={l.itemCode}
+                      onFocus={() => setProductQuery(l.itemCode)}
                       onChange={(e) => {
                         const code = e.target.value;
+                        setProductQuery(code);
                         // Bound match wins (autofills supplier SKU + price).
                         const match = supplierId
                           ? bindings.find((b) => b.item_code === code)
@@ -1176,13 +1210,15 @@ export const ProductionOrderNew = () => {
                         if (match) { pickBinding(l.rid, match); return; }
                         // No binding (no supplier yet, OR supplier has no binding
                         // for this code) → one-off line: pull name + category
-                        // from the master SKU list so the row isn't left blank.
-                        const sku = (allSkus.data ?? []).find((p) => p.code === code);
+                        // from the SKU so the row isn't left blank. A code typed
+                        // before its SKU has been read is filled in when it is.
+                        const sku = skuOf(code);
+                        if (sku) typedCodes.current.delete(l.rid); else typedCodes.current.set(l.rid, code);
                         setLine(l.rid, {
                           itemCode: code,
                           materialName: sku?.name ?? l.materialName,
                           bindingId: undefined,
-                          category: sku?.category.toLowerCase() ?? categoryForCode(code),
+                          category: sku?.category.toLowerCase(),
                         });
                         // Reverse supplier lookup only matters before a supplier
                         // is chosen; once one is picked we don't re-narrow.
@@ -1202,7 +1238,7 @@ export const ProductionOrderNew = () => {
                               {b.material_name} · {b.supplier_sku} · {fmtRm(b.unit_price_sen, b.currency)}
                             </option>
                           ))
-                        : sortByText(allSkus.data ?? []).map((p) => (
+                        : sortByText(foundProducts).map((p) => (
                             <option key={p.id} value={p.code}>
                               {p.name} · {mfgCategoryLabel(p.category)}
                             </option>

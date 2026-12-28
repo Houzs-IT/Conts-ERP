@@ -537,6 +537,7 @@ export const TITLES: Readonly<Partial<Record<string, string>>> = {
   "POST /api/scm/renovation/quotations": "Add a renovation quotation",
   "PATCH /api/scm/renovation/quotations/:id/attachments/:fileId": "Rename a quotation attachment",
   "POST /api/scm/renovation/quotations/:id/convert": "Turn {a quotation} into a sales order",
+  "POST /api/scm/renovation/quotations/:id/restore": "Restore {a quotation}",
   "POST /api/scm/renovation/quotations/:id/revisions": "Revise {a quotation}",
   "POST /api/scm/renovation/quotations/:id/save-as-template": "Save {a quotation} as a template",
   "POST /api/scm/renovation/quotations/:id/status": "Change the status of {a quotation}",

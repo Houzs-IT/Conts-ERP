@@ -5,7 +5,7 @@
 import { auditEntity, mintDocNo, refuse, todayKl, yymmOf, type RenoDb, type RenoError } from './renovation-db';
 import { UUID_RE } from './doc-ref';
 import {
-  cloneSections, deleteStructure, insertInstalments, insertSections, readInstalments, readSections, readSectionsMany, totalsOf, type DocSectionOut,
+  cloneSections, deleteStructure, insertInstalments, insertSections, readInstalments, netTotalsMany, readSections, totalsOf, type DocSectionOut,
 } from './renovation-doc-lines';
 import type { DocHeaderInput, NormInstalment, NormSection, PrintFormat } from './renovation-validate';
 import {
@@ -25,15 +25,16 @@ export interface RenoActor {
 
 export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED';
 
-/* Quotations are never deleted (owner, 26 Dec 2026): rejected, revised, or cancelled while draft or sent. Cancelled is
-   the end: no status, revision or edit after it; Copy as new starts again from its lines. */
+/* Quotations are never deleted (owner, 26 Dec 2026): rejected, revised, or cancelled while draft or sent. A cancelled
+   one can be restored (owner, 27 Dec 2026, in place of his 26 Dec ruling that cancel was the end): it goes back to
+   Draft or Sent, the only two it can be cancelled from, and nothing else moves it until then. */
 const NEXT_STATUS: Record<QuotationStatus, QuotationStatus[]> = {
   DRAFT: ['SENT', 'REJECTED', 'EXPIRED', 'CANCELLED'],
   SENT: ['ACCEPTED', 'REJECTED', 'EXPIRED', 'DRAFT', 'CANCELLED'],
   ACCEPTED: ['SENT'],
   REJECTED: [],
   EXPIRED: [],
-  CANCELLED: [],
+  CANCELLED: ['DRAFT', 'SENT'],
 };
 
 export function quotationTransitionAllowed(from: QuotationStatus, to: QuotationStatus): boolean {
@@ -274,11 +275,19 @@ export interface QuotationCancellation {
   reason: string | null;
 }
 
-/** Who cancelled a quotation, on which day and why: its latest status change to Cancelled on the audit log, where
- *  setQuotationStatus keeps the reason as the row's note. Null when the log holds none. */
-export async function readCancellation(db: RenoDb, quotationId: string): Promise<QuotationCancellation | null> {
-  const row = (await db.q<{ actor_name: string | null; on_date: string; reason: string | null }>(
-    `select actor_name_snapshot as actor_name, (created_at at time zone 'Asia/Kuala_Lumpur')::date::text as on_date, note as reason
+/** The cancel the banner and Restore both read, with the status the quotation held before it. */
+interface CancelRow extends QuotationCancellation {
+  /** The status the cancel moved away from, as its own audit row holds it; null when the row does not say. */
+  fromStatus: QuotationStatus | null;
+}
+
+/** A quotation's latest cancel on the audit log: who did it, on which Malaysian day, the reason setQuotationStatus kept
+ *  as the row's note, and the status it moved away from. The latest, so a quotation cancelled, restored and cancelled
+ *  again reads the last cancel. Null when the log holds none. */
+async function readCancelRow(db: RenoDb, quotationId: string): Promise<CancelRow | null> {
+  const row = (await db.q<{ actor_name: string | null; on_date: string; reason: string | null; from_status: string | null }>(
+    `select actor_name_snapshot as actor_name, (created_at at time zone 'Asia/Kuala_Lumpur')::date::text as on_date, note as reason,
+            (select c->>'from' from jsonb_array_elements(field_changes) c where c->>'field' = 'status' limit 1) as from_status
        from scm.entity_audit_log
       where entity_type = 'reno_quotation' and entity_id = $1 and action = 'STATUS'
         and field_changes @> '[{"field": "status", "to": "CANCELLED"}]'::jsonb
@@ -286,7 +295,16 @@ export async function readCancellation(db: RenoDb, quotationId: string): Promise
     [quotationId],
   )).at(0);
   if (!row) return null;
-  return { by: row.actor_name?.trim() || null, on: row.on_date, reason: row.reason?.trim() || null };
+  return {
+    by: row.actor_name?.trim() || null, on: row.on_date, reason: row.reason?.trim() || null,
+    fromStatus: (row.from_status as QuotationStatus | null) ?? null,
+  };
+}
+
+/** Who cancelled a quotation, on which day and why, for the banner on a cancelled one. */
+export async function readCancellation(db: RenoDb, quotationId: string): Promise<QuotationCancellation | null> {
+  const row = await readCancelRow(db, quotationId);
+  return row ? { by: row.by, on: row.on, reason: row.reason } : null;
 }
 
 export async function getQuotation(db: RenoDb, idOrQuoteNo: string, companyId: number, revNo?: number) {
@@ -404,6 +422,23 @@ export async function setQuotationStatus(
   return { status: to, version: Number(v.version) };
 }
 
+/** Restoring a cancelled quotation (owner, 27 Dec 2026): it goes back to the status it had before the cancel, which the
+ *  cancel's own audit row holds, and to Draft when that row cannot be read. Only a draft or a sent quotation can be
+ *  cancelled, so those are the only two it comes back as. The move is audited as a status change like the cancel. */
+export async function restoreQuotation(
+  db: RenoDb, actor: RenoActor, id: string, version: number,
+): Promise<{ status: QuotationStatus; version: number }> {
+  const q = await lockQuotation(db, id, actor.companyId);
+  if (q.status !== 'CANCELLED') throw refuse(409, 'not_restorable', 'Only a cancelled quotation can be restored.');
+  const before = (await readCancelRow(db, id))?.fromStatus ?? null;
+  const to = before && quotationTransitionAllowed('CANCELLED', before) ? before : 'DRAFT';
+  return setQuotationStatus(db, actor, id, to, version);
+}
+
+/** The most quotations one list answers. Rows are heads only, so this is far above a year's; the screen says so when a
+ *  list is cut here (QuotationsList.tsx). */
+export const QUOTATION_LIST_MAX = 2000;
+
 /** `ids`: only these quotations (lib/renovation-quotation-scope.ts, the caller's sales scope); null or absent lists every
  *  one, an empty list none. */
 export async function listQuotations(db: RenoDb, companyId: number, f: { projectId?: number | null; status?: string | null; q?: string | null; limit?: number; ids?: readonly string[] | null }) {
@@ -419,17 +454,15 @@ export async function listQuotations(db: RenoDb, companyId: number, f: { project
         and ($3::text is null or q.status = $3)
         and ($4::text is null or q.quote_no ilike '%' || $4 || '%' or r.customer_name ilike '%' || $4 || '%' or r.building ilike '%' || $4 || '%'
              or p.name ilike '%' || $4 || '%' or p.code ilike '%' || $4 || '%')
-        and ($6::text is null or q.id::text = any(string_to_array($6, ',')))
+        and ($6::text is null or q.id = any(string_to_array($6, ',')::uuid[]))
       order by q.created_at desc
       limit $5`,
-    [companyId, f.projectId ?? null, f.status ?? null, f.q ?? null, Math.min(f.limit ?? 200, 500), f.ids == null ? null : f.ids.join(',')],
+    [companyId, f.projectId ?? null, f.status ?? null, f.q ?? null, f.limit ?? QUOTATION_LIST_MAX, f.ids == null ? null : f.ids.join(',')],
   );
-  const structures = await readSectionsMany(db, 'revision', rows.map((r) => String(r.revision_id)));
-  const totals = new Map<string, number>();
-  for (const r of rows) totals.set(r.revision_id, totalsOf(structures.get(r.revision_id) ?? [], Number(r.doc_discount_sen)).finalSen);
+  const net = await netTotalsMany(db, 'revision', rows.map((r) => String(r.revision_id)));
   return rows.map((r) => ({
     ...headOf(r), docNo: r.doc_no, customerName: r.customer_name, building: r.building, unitNo: r.unit_no, docDate: r.doc_date,
-    printFormat: r.print_format, totalSen: totals.get(r.revision_id) ?? 0, projectCode: r.project_code ?? null, brandName: r.brand_name ?? null,
+    printFormat: r.print_format, totalSen: (net.get(r.revision_id) ?? 0) - Number(r.doc_discount_sen), projectCode: r.project_code ?? null, brandName: r.brand_name ?? null,
   }));
 }
 

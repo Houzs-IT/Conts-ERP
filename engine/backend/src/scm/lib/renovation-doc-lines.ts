@@ -212,18 +212,45 @@ export async function readSections(db: RenoDb, owner: DocOwner): Promise<DocSect
   return (await readSectionsMany(db, owner.kind, [owner.id])).get(owner.id) ?? [];
 }
 
+/** The sections `s` of the owners listed in $1, comma-separated. The list is cast to the column's type, never the column
+ *  to text: a cast column cannot use its index, and every document opened then read the whole table. */
+const ownedBy = (kind: DocOwner['kind']) => `s.${OWNER_COL[kind]} = any(string_to_array($1, ',')${kind === 'so' ? '' : '::uuid[]'})`;
+
+/** What each owner's document charges before its own discount, added up by the database: docTotals' `netSen`
+ *  (shared/renovation-money.ts lineAmounts), for a list that shows a total and none of the lines. */
+export async function netTotalsMany(db: RenoDb, kind: DocOwner['kind'], ids: string[]): Promise<Map<string, number>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db.q<{ owner_id: string; net_sen: string | number }>(
+    `select s.${OWNER_COL[kind]}::text as owner_id, sum(coalesce(s.lump_sum_sen, l.net_sen, 0)) as net_sen
+       from scm.reno_doc_sections s
+       left join lateral (
+         select sum(case when l.is_foc then 0
+                         when l.amount_override_sen is not null then l.amount_override_sen
+                         else round(round(coalesce(l.measure, l.qty) * l.unit_price_sen) * (10000 - l.discount_bp) / 10000) end) as net_sen
+           from scm.reno_doc_lines l
+           left join scm.mfg_sales_order_items i on i.id = l.so_item_id
+          where l.section_id = s.id and l.kind in ('ITEM', 'CHILD') and l.omitted_by_vo_id is null and i.cancelled is not true
+       ) l on s.lump_sum_sen is null
+      where ${ownedBy(kind)}
+      group by 1`,
+    [ids.join(',')],
+  );
+  return new Map(rows.map((r) => [r.owner_id, Number(r.net_sen)]));
+}
+
 /** Structures of many owners of one kind in two queries (lists, totals). */
 export async function readSectionsMany(db: RenoDb, kind: DocOwner['kind'], ids: string[]): Promise<Map<string, DocSectionOut[]>> {
   const out = new Map<string, DocSectionOut[]>();
   if (ids.length === 0) return out;
   const col = OWNER_COL[kind];
+  const owned = ownedBy(kind);
   const idList = ids.join(',');
   const sections = await db.q<{
     id: string; owner_id: string; heading: string; band_color: string | null; sort_order: number; lump_sum_sen: number | null;
     page_break_before: boolean; so_item_id: string | null; added_by_vo_id: string | null;
   }>(
     `select id, ${col}::text as owner_id, heading, band_color, sort_order, lump_sum_sen, page_break_before, so_item_id, added_by_vo_id
-       from scm.reno_doc_sections where ${col}::text = any(string_to_array($1, ',')) order by sort_order, created_at, id`,
+       from scm.reno_doc_sections s where ${owned} order by sort_order, created_at, id`,
     [idList],
   );
   if (sections.length === 0) return out;
@@ -235,7 +262,7 @@ export async function readSectionsMany(db: RenoDb, kind: DocOwner['kind'], ids: 
        from scm.reno_doc_lines l
        join scm.reno_doc_sections s on s.id = l.section_id
        left join scm.mfg_sales_order_items i on i.id = l.so_item_id
-      where s.${col}::text = any(string_to_array($1, ','))
+      where ${owned}
       order by l.sort_order, l.created_at, l.id`,
     [idList],
   );

@@ -32,7 +32,7 @@ const LISTS_WITHOUT_A_ROW_PAGE = new Set([
 
 export function computerAddress(screen: ScreenLike, lists: Partial<Record<string, string>>): string | null {
   const list = screen.key ? TEAM_PAGES[screen.key] ?? lists[screen.key] : undefined;
-  if (screen.t === "module") return list ?? null;
+  if (screen.t === "module" || screen.t === "searched-record") return list ?? null;
   if (screen.t === "module-detail") {
     if (!list) return null;
     const row = (screen.row ?? {}) as { id?: unknown; doc_no?: unknown };

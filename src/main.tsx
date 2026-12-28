@@ -12,13 +12,17 @@ import { hasUnsavedWork, NEW_VERSION_EVENT } from './lib/unsavedWork';
 import { installNumberWheelGuard } from './lib/numberWheel';
 import { indexedDbBackend, setSnapshotBackend } from './lib/snapshots';
 import { installActionGuard } from './lib/snapshotView';
+import { columnWidths } from './lib/columnWidths';
+import { installColumnResize } from '../engine/frontend/src/lib/columnResize';
 import { signInToEngineAtLoad } from './lib/engineSignIn';
+import { isMeterFailure, loadPageSpeed } from './lib/pageSpeedStart';
 
 // Faults on this screen reach IT (lib/errorReporter.ts), loaded beside the app to keep the first download small.
 import('./lib/errorReporter').then(m => m.installErrorReporting()).catch(() => {});
 signInToEngineAtLoad(window.location.pathname);
 initTheme();
 installNumberWheelGuard();
+installColumnResize(columnWidths);
 // The main screens' saved answers (lib/snapshots.ts), read now so they are ready when the session arrives; and the
 // guard that keeps actions disabled while one is on screen (lib/snapshotView.ts).
 setSnapshotBackend(indexedDbBackend());
@@ -36,7 +40,7 @@ installActionGuard();
 const CHUNK_ERROR = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|ChunkLoadError|Loading (?:CSS )?chunk \S+ failed|Unable to preload CSS/i;
 function healChunkError(reason: unknown): boolean {
   const msg = String((reason as { message?: string })?.message ?? reason ?? '');
-  if (!CHUNK_ERROR.test(msg)) return false;
+  if (!CHUNK_ERROR.test(msg) || isMeterFailure(msg)) return false;
   // A form holds unsaved typing: reloading would throw it away. Ask for it to be saved, then reloaded (UpdateNotice).
   if (hasUnsavedWork()) { window.dispatchEvent(new Event(NEW_VERSION_EVENT)); return false; }
   try {
@@ -61,3 +65,6 @@ if (window.location.hash.startsWith('#/')) window.history.replaceState(null, '',
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode><CrashScreen><BrowserRouter><App /></BrowserRouter></CrashScreen></React.StrictMode>
 );
+
+// Page timings (lib/pageSpeedStart.ts), on the live addresses only: not from local development, staging or a preview.
+if (import.meta.env.PROD && /(^|\.)(theconts\.com|dreamcrafter\.my)$/i.test(window.location.hostname)) void loadPageSpeed();

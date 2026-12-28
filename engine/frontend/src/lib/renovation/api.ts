@@ -177,6 +177,8 @@ export interface BillingInstalment extends Instalment {
   billedBeforeGoLive?: boolean;
   /** Its share of that invoicing, what was paid on it in AutoCount, and whether that paid it in full (chew, 23 Nov 2026). */
   beforeGoLiveSen?: number; paidBeforeGoLiveSen?: number; paidBeforeGoLive?: boolean;
+  /** The part of amountSen that is approved variation-order money, and the VOs it comes from (owner, 27 Dec 2026). */
+  voShareSen?: number; voNos?: string[];
 }
 
 /** A credit note that lowered the contract. */
@@ -319,7 +321,7 @@ export function useQuotations(f: { projectId?: number | null; status?: string | 
   if (f.projectId) params.set('projectId', String(f.projectId));
   if (f.status) params.set('status', f.status);
   if (f.q) params.set('q', f.q);
-  return useQuery({ queryKey: qk.quotations(f), queryFn: () => renoGet<{ quotations: QuotationListRow[] }>(`/quotations?${params}`), staleTime: 15_000 });
+  return useQuery({ queryKey: qk.quotations(f), queryFn: () => renoGet<{ quotations: QuotationListRow[]; cutAt?: number | null }>(`/quotations?${params}`), staleTime: 15_000 });
 }
 
 const quotationRef = (rev: number | undefined): DocRefSpec<QuotationView> => ({

@@ -1,4 +1,4 @@
-// Reads one line from the terminal without echoing it (piped input: one answer per line). Never logged or written.
+// Reads one line from the terminal, askHidden without echoing it (piped input: one answer per line). Never logged or written.
 let piped = null;
 async function pipedLine() {
   if (!piped) {
@@ -9,7 +9,7 @@ async function pipedLine() {
   return piped.shift() ?? '';
 }
 
-export function askHidden(question) {
+function ask(question, echo) {
   return new Promise((resolve, reject) => {
     const { stdin, stdout } = process;
     if (!stdin.isTTY) { stdout.write(question + '\n'); pipedLine().then(resolve, reject); return; }
@@ -21,10 +21,13 @@ export function askHidden(question) {
       for (const ch of chunk) {
         if (ch === '\r' || ch === '\n') return done(() => resolve(value));
         if (ch === '\u0003') return done(() => reject(new Error('Cancelled. Nothing was changed.')));
-        if (ch === '\u007f' || ch === '\b') value = value.slice(0, -1);
-        else if (ch >= ' ') value += ch;
+        if (ch === '\u007f' || ch === '\b') { if (echo && value) stdout.write('\b \b'); value = value.slice(0, -1); }
+        else if (ch >= ' ') { value += ch; if (echo) stdout.write(ch); }
       }
     };
     stdin.on('data', onData);
   });
 }
+
+export const askHidden = (question) => ask(question, false);
+export const askShown = (question) => ask(question, true);

@@ -8,6 +8,7 @@ import { tokenStore, passStore } from "../api/client";
 import "./embed.css";
 import { isFinanceScreen } from "./financeScreens";
 import { startPhoneFiles } from "./phoneFiles";
+import { startFrameTimings } from "./pageTiming";
 
 /** Pages allowed to hold this app in a frame and steer it. */
 const PARENTS = [
@@ -191,6 +192,7 @@ export function listenForContsNavigation(): void {
   }
   window.addEventListener("popstate", () => { markArea(); tellLocation(); });
   markArea();
+  startFrameTimings((rows) => { if (parentOrigin) window.parent.postMessage({ type: "conts:page-speed", rows }, parentOrigin); });
   // Lets Property OS know the frame is ready to be steered, and when the session has ended.
   try { window.parent.postMessage({ type: "conts:ready" }, "*"); } catch { /* no parent */ }
   // And when a screen is on view: until then the frame is blank while it signs in and loads, so Property OS keeps

@@ -1,6 +1,7 @@
 /* Quotations are never deleted (owner, 26 Dec 2026): they are rejected, revised, or cancelled. Cancel is offered on a
  * draft or sent quotation only, asks first in plain words with an optional reason, and a cancelled quotation shows
- * why it cannot change. The list finds it under Cancelled and leaves it out of the open value. */
+ * when it was cancelled and that it can be restored. Restore is offered on a cancelled one, asks first, and brings it
+ * back (owner, 27 Dec 2026). The list finds a cancelled quotation under Cancelled and leaves it out of the open value. */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -8,13 +9,20 @@ import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DocHeader, QuotationListRow, QuotationStatus, QuotationView } from '../../lib/renovation/api';
 
-const h = vi.hoisted(() => ({ sent: [] as Array<{ path: string; method: string; body: unknown }>, rows: [] as unknown[], view: undefined as unknown }));
+const h = vi.hoisted(() => ({
+  sent: [] as Array<{ path: string; method: string; body: unknown }>, rows: [] as unknown[], cutAt: null as number | null, view: undefined as unknown,
+  asked: [] as Array<{ title: string; body?: unknown; confirmLabel?: string }>, answer: true,
+}));
 
+vi.mock('../../vendor/scm/lib/dialog-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../vendor/scm/lib/dialog-service')>()),
+  serviceConfirm: (opts: { title: string; body?: unknown; confirmLabel?: string }) => { h.asked.push(opts); return Promise.resolve(h.answer); },
+}));
 vi.mock('../../lib/renovation/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/renovation/api')>()),
   renoSend: (path: string, method: string, body: unknown) => { h.sent.push({ path, method, body }); return Promise.resolve({ status: 'CANCELLED', version: 4 }); },
   useBrands: () => ({ data: { brands: [] } }),
-  useQuotations: () => ({ data: { quotations: h.rows }, error: null, isLoading: false, refetch: vi.fn() }),
+  useQuotations: () => ({ data: { quotations: h.rows, cutAt: h.cutAt }, error: null, isLoading: false, refetch: vi.fn() }),
   useQuotation: () => ({ data: h.view, error: null, isLoading: h.view === undefined }),
 }));
 vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: () => true, pageAccess: () => 'full', user: { id: 1 } }) }));
@@ -56,7 +64,7 @@ const actions = (view: QuotationView) => wrap(
   <QuotationActions view={view} canQuote editable={view.editable} sections={[]} header={view.revision.header} instalments={[]} brandId={null} onEdit={vi.fn()} />,
 );
 
-afterEach(() => { cleanup(); h.sent.length = 0; h.rows = []; h.view = undefined; });
+afterEach(() => { cleanup(); h.sent.length = 0; h.rows = []; h.view = undefined; h.asked.length = 0; h.answer = true; });
 
 describe('Cancel quotation', () => {
   it('is offered on a draft and on a sent quotation', () => {
@@ -82,6 +90,7 @@ describe('Cancel quotation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel quotation' }));
     const dialog = await screen.findByRole('dialog', { name: 'Cancel quotation QT-2612-005?' });
     expect(dialog.textContent).toContain('It stays in the list under Cancelled, with its number, and no longer counts in the open value.');
+    expect(dialog.textContent).toContain('If it was cancelled by mistake, you can restore it later.');
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '  Customer went with another contractor ' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel quotation' }));
     await waitFor(() => expect(h.sent).toHaveLength(1));
@@ -104,7 +113,7 @@ describe('Cancel quotation', () => {
     expect(h.sent[0]?.body).toEqual({ status: 'CANCELLED', version: 3, reason: null });
   });
 
-  it('a cancelled quotation offers no new revision and says why it cannot change', () => {
+  it('a cancelled quotation offers no new revision and says it was cancelled', () => {
     actions(viewOf('CANCELLED'));
     expect(screen.queryByRole('button', { name: /New revision/ })).toBeNull();
     cleanup();
@@ -114,9 +123,48 @@ describe('Cancel quotation', () => {
   });
 });
 
+describe('Restore quotation', () => {
+  it('is offered on a cancelled quotation only', () => {
+    actions(viewOf('CANCELLED'));
+    expect(screen.getByRole('button', { name: 'Restore quotation' })).toBeTruthy();
+    cleanup();
+    for (const view of [viewOf('DRAFT'), viewOf('SENT'), viewOf('ACCEPTED'), viewOf('REJECTED'), viewOf('EXPIRED')]) {
+      actions(view);
+      expect(screen.queryByRole('button', { name: 'Restore quotation' })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('is not offered on one made into a sales order', () => {
+    actions(viewOf('CANCELLED', { lockedAt: '2026-12-21T00:00:00Z', convertedSoDocNo: 'TC-SO-2612-001' }));
+    expect(screen.queryByRole('button', { name: 'Restore quotation' })).toBeNull();
+  });
+
+  it('asks first, naming the quotation and what restoring means, then sends the restore', async () => {
+    actions(viewOf('CANCELLED'));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore quotation' }));
+    await waitFor(() => expect(h.sent).toHaveLength(1));
+    expect(h.asked).toEqual([{
+      title: 'Restore quotation QT-2612-005?',
+      body: 'It goes back to what it was before it was cancelled, counts in the open value again, and can be sent, accepted or revised as before.',
+      confirmLabel: 'Restore quotation',
+    }]);
+    /* The status it comes back as is the server's to decide, from the cancel's own audit row. */
+    expect(h.sent[0]).toEqual({ path: '/quotations/q-1/restore', method: 'POST', body: { version: 3 } });
+  });
+
+  it('saying no sends nothing', async () => {
+    h.answer = false;
+    actions(viewOf('CANCELLED'));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore quotation' }));
+    await waitFor(() => expect(h.asked).toHaveLength(1));
+    expect(h.sent).toHaveLength(0);
+  });
+});
+
 /* The cancel's audit row, as GET /quotations/:id hands it over (renovation-quotation.ts readCancellation). */
 const BY_LEE = { by: 'Lee Wei Siang', on: '2026-12-26', reason: 'made by mistake' };
-const AFTER = 'It keeps its number and can no longer be sent, accepted or revised.';
+const AFTER = 'It keeps its number, and Restore quotation puts it back as it was.';
 const listRowOf = (view: QuotationView): QuotationListRow => ({
   ...view.quotation, docNo: view.revision.docNo, customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', docDate: '2026-12-20',
   printFormat: 'AMOUNT', totalSen: 0, projectCode: null, brandName: null,
@@ -169,5 +217,16 @@ describe('the quotation list', () => {
     fireEvent.click(pill);
     expect(screen.queryByText('QT-1')).toBeNull();
     expect(screen.getAllByText('QT-3').length).toBeGreaterThan(0);
+  });
+
+  it('says so when older quotations are left out, and only then', () => {
+    h.rows = [row('QT-1', 'DRAFT', 10_000)];
+    wrap(<QuotationsList />);
+    expect(screen.queryByText(/Only the newest/)).toBeNull();
+    cleanup();
+    h.cutAt = 2000;
+    wrap(<QuotationsList />);
+    expect(screen.getByText(/Only the newest 2,000 quotations/)).toBeTruthy();
+    h.cutAt = null;
   });
 });

@@ -20,6 +20,7 @@ const h = vi.hoisted(() => {
     },
     idle,
     none: { data: undefined, isLoading: false },
+    noSkus: { data: undefined, isLoading: false, byCode: new Map<string, never>() },
     warehouses: { data: [{ id: 'wh-1', code: 'KL', name: 'KL', is_default: true }], isLoading: false },
   };
 });
@@ -43,7 +44,9 @@ vi.mock('../../vendor/scm/lib/currencies-queries', async (importOriginal) => ({
 }));
 vi.mock('../../vendor/scm/lib/mfg-products-queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../vendor/scm/lib/mfg-products-queries')>()),
-  useMfgProducts: () => h.idle,
+  useMfgProductSearch: () => h.none,
+  useMfgProductsByCodes: () => h.noSkus,
+  useSupplierSkus: () => h.none,
   useMaintenanceConfig: () => h.none,
   useSpecialAddons: () => h.idle,
 }));
