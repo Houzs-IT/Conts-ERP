@@ -398,10 +398,12 @@ if (pgReal) {
   // The work hands back the request it started as { p }: postgres.js waits for a returned promise before it commits, which
   // would hold the lock until the request timed out.
   const inTx = async work => { const c = postgres(DB_URL, { max: 1, onnotice: () => {}, connection: { search_path: 'pos' } }); try { return await c.begin(work); } finally { await c.end({ timeout: 5 }); } };
-  // A second owner with one unit, every October step locked and a draft made after the locks.
+  // A second owner with one unit, every October step locked and a draft made after the locks. It earns more than its cost, so
+  // that Send has a payout to make.
   await db(`INSERT INTO owners (id, display_name, email, bank_name, bank_account_last4, created_at, updated_at) VALUES ('ocf-owner2', 'Final Race Owner', 'final-race@example.invalid', 'Check Bank', '4321', $1, $1)`, now);
   await db(`INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, misc_charges, created_at, updated_at) VALUES ('ocf-r1', $1, 'ocf-owner2', 'R-01', 0, 0, $2, $2)`, PROP, now);
   await db(`INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, charge_to, created_at) VALUES ('ocf-r-c', 'ocf-r1', 'other', 'Check: race cost', 3000, 'MYR', '2026-10-10', 'owner', $1)`, now);
+  await stay('ocf-r-race', 'ocf-r1', '2026-10-12', '2026-10-14', 30000);
   // Lock vs generate (final review minor 17; chew, 13 Nov 2026: fix it): a lock taken while the month's statements are
   // being generated waits for them, so it is stamped after the draft and Make final asks for the draft again. The held
   // advisory lock stands in for a generate under way (functions/api/statements/generate.ts takes it first).
