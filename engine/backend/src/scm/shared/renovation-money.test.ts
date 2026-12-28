@@ -6,6 +6,8 @@ import {
   instalmentBillRange,
   instalmentPctError,
   instalmentPreview,
+  instalmentVoNote,
+  instalmentVoShares,
   lineAmounts,
   lineCostSen,
   nextInstalmentAmount,
@@ -214,6 +216,51 @@ describe('progress billing', () => {
 
   test('unknown seq throws', () => {
     expect(() => nextInstalmentAmount({ instalments: sched, seq: 9, revisedContractSen: 1, billedSen: 0 })).toThrow();
+  });
+});
+
+describe('the variation-order part of an instalment', () => {
+  const sched = [{ seq: 1, pctBp: 1500 }, { seq: 2, pctBp: 5000 }, { seq: 3, pctBp: 3000 }, { seq: 4, pctBp: 500 }];
+  const vo = (voNo: string, rm: number, approvedAt: number | null = 100) => ({ voNo, netSen: RM(rm), approvedAt });
+  const shares = (r: ReturnType<typeof instalmentVoShares>) => r.map((x) => x.voShareSen);
+
+  test('nothing billed yet: each instalment takes its own percentage', () => {
+    expect(shares(instalmentVoShares(sched, [vo('A', 10000)], new Map()))).toEqual([RM(1500), RM(5000), RM(3000), RM(500)]);
+  });
+
+  test('a VO approved after #2 was billed: the billed ones had none of it, #3 catches up', () => {
+    const got = instalmentVoShares(sched, [vo('A', 10000, 100)], new Map([[1, 10], [2, 50]]));
+    expect(shares(got)).toEqual([0, 0, RM(9500), RM(500)]);
+    expect(got.map((x) => x.voNos)).toEqual([[], [], ['A'], ['A']]);
+    // The same as what the VO really added: the instalment with it, less the instalment without it.
+    const at = (sum: number) => nextInstalmentAmount({ instalments: sched, seq: 3, revisedContractSen: RM(sum), billedSen: RM(65000) }).amountSen;
+    expect(at(110000) - at(100000)).toBe(RM(9500));
+  });
+
+  test('two VOs, one before and one after a bill: each instalment names only the ones in it', () => {
+    const got = instalmentVoShares(sched, [vo('A', 5000, 5), vo('B', 5000, 100)], new Map([[1, 10], [2, 50]]));
+    expect(shares(got)).toEqual([RM(750), RM(2500), RM(6250), RM(500)]);
+    expect(got.map((x) => x.voNos)).toEqual([['A'], ['A'], ['A', 'B'], ['A', 'B']]);
+  });
+
+  test('the shares add back to the VO money to the sen, in any order given', () => {
+    const thirds = [{ seq: 3, pctBp: 3334 }, { seq: 1, pctBp: 3333 }, { seq: 2, pctBp: 3333 }];
+    const got = instalmentVoShares(thirds, [{ voNo: 'A', netSen: 100001, approvedAt: null }], new Map());
+    expect(got.map((x) => x.seq)).toEqual([1, 2, 3]);
+    expect(shares(got).reduce((a, b) => a + b, 0)).toBe(100001);
+  });
+
+  test('a VO that gave work back makes the share negative, and no VO makes none', () => {
+    expect(shares(instalmentVoShares(sched, [vo('A', -10000)], new Map()))).toEqual([RM(-1500), RM(-5000), RM(-3000), RM(-500)]);
+    expect(shares(instalmentVoShares(sched, [], new Map()))).toEqual([0, 0, 0, 0]);
+  });
+
+  test('the sentence names one variation order and counts several', () => {
+    expect(instalmentVoNote(RM(1200), ['VO-2612-003'])).toBe('Includes RM 1,200.00 from VO-2612-003.');
+    expect(instalmentVoNote(RM(3400), ['VO-1', 'VO-2', 'VO-3'])).toBe('Includes RM 3,400.00 from 3 variation orders.');
+    expect(instalmentVoNote(RM(-1500), ['VO-1'])).toBe('RM 1,500.00 less because of VO-1.');
+    expect(instalmentVoNote(0, ['VO-1'])).toBeNull();
+    expect(instalmentVoNote(RM(1200), [])).toBeNull();
   });
 });
 

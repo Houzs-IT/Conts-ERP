@@ -231,6 +231,7 @@ function Row({
   const title = item.project_name || item.project_code || "Project";
   return (
     <button
+      disabled={!onOpen}
       onClick={() => onOpen?.(item)}
       style={{
         display: "flex", alignItems: "center", gap: 11, width: "100%", textAlign: "left",

@@ -12,7 +12,7 @@
 import { Hono, type Context } from "hono";
 import type { Env } from "../../../types";
 import type { AuthUser } from "../../../services/auth";
-import { MCP_TOKEN_PREFIX } from "../store";
+import { MCP_TOKEN_PREFIX, appIdentity, revokeConnection, userConnections } from "../store";
 import { approveInApp, listAwaitingApprovals, rejectInApp } from "../write/flow";
 import type { ReadResult } from "../write/types";
 import { readThrough } from "../routes";
@@ -22,16 +22,22 @@ import { contsWriteAdapter, personOf } from "./adapter";
 type HonoEnv = { Bindings: Env; Variables: { user: AuthUser } };
 const app = new Hono<HonoEnv>();
 
+/** The read at approval, as the person. It sends the same query the proposal's read sent (a read by ?supplierId=):
+ *  dropping it read something else, so every such proposal looked stale (second review of #1776, item 3). */
+export function sessionRead(get: (target: string) => Promise<Response>, user: AuthUser) {
+  return async (path: string, query?: Readonly<Record<string, string>>): Promise<ReadResult> => {
+    const v = await readThrough(get, async () => user, path, query);
+    return v.ok ? { ok: true, status: v.status, value: v.value } : { ok: false, status: v.status, message: v.message };
+  };
+}
+
 function sessionAdapter(c: Context<HonoEnv>) {
   // The person's own session headers only: a connector token never reaches here (refused below).
   const call = sameCaller(c as unknown as Context<{ Bindings: Env }>);
   const user = c.get("user");
   return contsWriteAdapter({
     env: c.env,
-    read: async (path): Promise<ReadResult> => {
-      const v = await readThrough((target) => call("GET", target, null), async () => user, path, undefined);
-      return v.ok ? { ok: true, status: v.status, value: v.value } : { ok: false, status: v.status, message: v.message };
-    },
+    read: sessionRead((target) => call("GET", target, null), user),
     write: (method, path, body) => call(method, path, body),
   });
 }
@@ -57,6 +63,19 @@ app.post("/:id/approve", async (c) => {
 app.post("/:id/reject", async (c) => {
   const r = await rejectInApp(sessionAdapter(c), personOf(c.get("user")), c.req.param("id"));
   return c.json(r.value, r.ok ? 200 : (r.status as 400));
+});
+
+/* The person's own connected AI apps, to see and disconnect (the same door as the approvals: their session only). */
+app.get("/apps", async (c) => {
+  const found = await userConnections(c.env.DB, c.get("user").id);
+  return c.json({
+    items: found.map((x) => ({ id: x.id, app: x.redirectUri ? appIdentity(x.clientName, x.redirectUri).app : x.clientName || "AI app", connectedAt: x.connectedAt })),
+  });
+});
+
+app.post("/apps/:id/disconnect", async (c) => {
+  const done = await revokeConnection(c.env.DB, c.get("user").id, c.req.param("id"));
+  return done ? c.json({ ok: true }) : c.json({ error: "That AI app is already disconnected." }, 404);
 });
 
 export default app;

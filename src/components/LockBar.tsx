@@ -10,11 +10,12 @@ import { cx } from '../lib/design-tokens';
 import { count, monthLabel, plural, todayMyt } from '../lib/format';
 import { STAGE_LABEL, type Stage } from '../lib/lockStages';
 
-/** GET /api/owner-close/summary (functions/api/owner-close/summary.ts). */
+/** GET /api/owner-close/summary (functions/api/owner-close/summary.ts). `airbnbFiles` and `notReady` come only when the
+ *  bar shows Revenue (income). */
 interface Summary {
-  month: string; lockProblem: string | null; airbnbFiles: number;
+  month: string; lockProblem: string | null; airbnbFiles?: number;
   counts: Record<Stage, { locked: number; total: number }>;
-  notReady: { unitId: string; label: string; reason: string }[];
+  notReady?: { unitId: string; label: string; reason: string }[];
   may: { lock: Record<Stage, boolean>; unlock: boolean };
 }
 interface LockAnswer { locked: string[]; already: string[]; final: string[]; notReady: { unitId: string; reason: string }[] }
@@ -39,14 +40,14 @@ const listed = (items: string[], most = 5) => {
 export function LockBars({ month: given, stages, onChange }: { month?: string; stages: Stage[]; onChange?: () => void }) {
   const [own, setOwn] = useState(() => shift(todayMyt().slice(0, 7), -1));
   const month = given ?? own;
-  const { data, loading, reload } = useApi<Summary>(`/owner-close/summary?month=${month}`);
+  const { data, loading, reload } = useApi<Summary>(`/owner-close/summary?month=${month}&stages=${stages.join(',')}`);
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
   // Someone who cannot read the month's locks (or a failed read) gets no bar: the page is theirs without it. While the
   // first read is on its way the bar keeps its place, in the same shape, so the page below it does not jump.
   if (!data && !loading) return null;
   const long = monthLabel(month, { long: true });
-  const labelOf = (id: string) => data?.notReady.find(x => x.unitId === id)?.label;
+  const labelOf = (id: string) => data?.notReady?.find(x => x.unitId === id)?.label;
 
   async function act(stage: Stage, action: 'lock' | 'unlock') {
     const name = STAGE_LABEL[stage];
@@ -110,7 +111,7 @@ export function LockBars({ month: given, stages, onChange }: { month?: string; s
         : stages.map((stage, i) => {
           const c = data.counts[stage] ?? { locked: 0, total: 0 };
           const every = c.total > 0 && c.locked >= c.total;
-          const waiting = stage === 'income' ? data.notReady : [];
+          const waiting = stage === 'income' ? data.notReady ?? [] : [];
           return (
             <div key={stage} className={cx('flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-2.5', i > 0 && '[border-top:1px_solid_var(--color-line-soft)]')}>
               <span className="w-[76px] shrink-0 text-copy font-medium">{STAGE_LABEL[stage]}</span>

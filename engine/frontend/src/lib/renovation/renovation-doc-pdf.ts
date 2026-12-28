@@ -84,7 +84,7 @@ function planClient(pdf: JsPdf, h: PrintDoc['header'], texts: InfoText[]): numbe
 }
 
 function planMeta(pdf: JsPdf, h: PrintDoc['header'], texts: InfoText[]): number {
-  const rows: Array<[string, string]> = [['Prepared By', h.preparedBy], ['Building', h.building], ['Unit', h.unitNo], ['Date', dmy(h.docDate, true)]];
+  const rows: Array<[string, string]> = [['Prepared By', h.preparedBy], ['Building', h.building], ['Unit No.', h.unitNo], ['Date', dmy(h.docDate, true)]];
   let y = INFO_TOP - INFO_ROW;
   for (const [label, value] of rows.filter(([label, value]) => label !== 'Prepared By' || value)) {
     y += INFO_ROW;
@@ -157,7 +157,7 @@ function drawFooter(pdf: JsPdf, d: PrintDoc, layout: Layout, pageIdx: number): v
     pdf.line(boxX, y, RIGHT, y);
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(7.5);
-    pdf.text('TOTAL (RM)', boxX + 22, y + 4.2, { align: 'center' });
+    pdf.text('PAGE TOTAL (RM)', boxX + 22, y + 4.2, { align: 'center' });
     pdf.setFontSize(9);
     pdf.text(total === null ? '' : rmGrouped(total), RIGHT - 1, y + 4.2, { align: 'right' });
     pdf.setLineWidth(0.6);
@@ -167,13 +167,11 @@ function drawFooter(pdf: JsPdf, d: PrintDoc, layout: Layout, pageIdx: number): v
   if (page.isLast) {
     for (const r of summaryRows(d, layout.closing.summary)) {
       if (r.tone === 'plain' && d.format !== 'DISCOUNT' && page.rows.length) continue;
-      // Under this page's own TOTAL box, the document's total reads as the grand total.
-      const label = r.tone === 'plain' && d.format === 'DISCOUNT' && page.rows.length ? 'GRAND TOTAL (RM)' : r.label;
       const fill = r.tone === 'final' ? (d.format === 'DISCOUNT' ? [198, 239, 206] : [255, 224, 138]) : r.tone === 'discount' ? [255, 255, 0] : null;
       if (fill) { pdf.setFillColor(fill[0], fill[1], fill[2]); pdf.rect(boxX, y, RIGHT - boxX, 5.6, 'F'); }
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(r.tone === 'final' ? 8.5 : 7.5);
-      pdf.text(label, boxX + 22, y + 4, { align: 'center' });
+      pdf.text(r.label, boxX + 22, y + 4, { align: 'center' });
       pdf.text(rmGrouped(r.sen), RIGHT - 1, y + 4, { align: 'right' });
       pdf.setLineWidth(0.3);
       pdf.line(boxX, y + 5.6, RIGHT, y + 5.6);
@@ -279,7 +277,7 @@ function drawClosing(pdf: JsPdf, d: PrintDoc, layout: Layout, startY: number): v
     pdf.rect(x0, top, boxW, 5, 'F');
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(7);
-    pdf.text('PAYMENT TERMS :', x0 + 1.5, y - 0.4);
+    pdf.text('PAYMENT SCHEDULE :', x0 + 1.5, y - 0.4);
     y += 4.5;
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(6.6);

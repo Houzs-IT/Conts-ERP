@@ -19,6 +19,7 @@ const MIDDLEWARE = 'functions/api/_middleware.ts';
 
 export const allow = {
   'functions/api/[[path]].ts': 'Catch-all 404 for unknown /api paths; it returns no data.',
+  'functions/api/health/db.ts': 'Public: the IT Hub asks whether the database answers; the reply is ok and a time in milliseconds, nothing else.',
   'functions/api/public/meetings/[[path]].ts': 'Public: a guest booking a meeting room through a link; the link code or the private booking token is the credential, and the IT Hub shows a guest only when rooms are taken, never what or by whom.',
   'functions/api/auth/login.ts': 'Public: signing in is how a session is made.',
   'functions/api/auth/login-2fa.ts': 'Public: second sign-in step; the short-lived challenge from login is the credential.',
@@ -40,7 +41,6 @@ export const allow = {
   'functions/api/supply-chain/mcp-recheck.ts': 'Server to server for the Dream Crafter AI Connector: the engine\'s signed statement is the credential; the answer applies this person\'s own rules (active, mayUseScmEngine, AI Connector approval, levelsFor).',
   'functions/api/supply-chain/pnl-rental-split.ts': 'Server to server for the engine\'s Profit and loss · Rental: the engine\'s signed statement is the credential; the answer applies this person\'s own rules (active, and may open the Unit report: accessFor + canManage on /api/portfolio/owner-report).',
   'functions/api/mcp/index.ts': 'The AI Connector (MCP): the connector token is the credential, and every read runs as its person through the session middleware, so their own access applies to every handler.',
-  'functions/api/mcp/proactive/unsubscribe.ts': 'The unsubscribe link in a morning brief / alert email, opened from a mail client with no cookie; the 32-character random token in the link is the credential, and it can only turn the emails of that one person off (GET only shows the button).',
   'functions/api/mcp/oauth/register.ts': 'OAuth client registration for the AI Connector, called by the AI app before anyone signs in; registering grants nothing.',
   'functions/api/mcp/oauth/authorize.ts': 'OAuth authorize step for the AI Connector: checks the AI app and sends the browser to /ai-connect, where the person signs in and presses Allow (api/ai-connector/consent, signed in).',
   'functions/api/mcp/oauth/token.ts': 'OAuth token step for the AI Connector, called by the AI app; the one-time code with its PKCE verifier, or a refresh token, is the credential, and the person must still be active and allowed.',

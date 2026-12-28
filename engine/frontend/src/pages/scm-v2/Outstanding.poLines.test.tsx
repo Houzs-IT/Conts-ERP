@@ -30,20 +30,27 @@ import { Outstanding } from './Outstanding';
 
 const open = () => {
   render(<MemoryRouter><Outstanding /></MemoryRouter>);
-  fireEvent.click(screen.getByText('PO Chasing'));
+  fireEvent.click(screen.getByText('Purchase order lines to chase'));
 };
 
 describe('Outstanding — PO Chasing tab', () => {
   test('the tile shows the outstanding line count and opens the chasing view', () => {
     open();
     // 4 fixture lines → the eyebrow reports the count.
-    expect(screen.getByText(/4 PO lines/)).toBeTruthy();
+    expect(screen.getByText(/4 purchase order lines/)).toBeTruthy();
     // grouped by supplier — both creditors are present as group headers.
     expect(screen.getAllByText('ARMANI SOFA SDN. BHD.').length).toBeGreaterThan(0);
     expect(screen.getAllByText('ZOE HOME SDN BHD').length).toBeGreaterThan(0);
     // detail granularity → component codes render as their own rows.
     expect(screen.getByText('9058-1A(LHF)')).toBeTruthy();
     expect(screen.getByText('9058-1NA')).toBeTruthy();
+  });
+
+  test('a date reads day first on screen, never as the stored day (W5-40)', () => {
+    open();
+    const row = screen.getByText('AERO-MP (K)').closest('tr')!;
+    expect(row.textContent).toContain('23/09/2026');
+    expect(row.textContent).not.toContain('2026-09-23');
   });
 
   test('cross-company filter chips appear when both companies are present', () => {

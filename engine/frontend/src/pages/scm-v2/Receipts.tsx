@@ -26,6 +26,7 @@
 // ----------------------------------------------------------------------------
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { isMonthOrEmpty, useListMemory } from '../../hooks/useListMemory';
 import { DEPARTMENT_OPTIONS, type Department } from '../../conts/department';
 import { nextLineSub, SubDepartmentSelect } from '../../conts/SubDepartmentSelect';
 import { ProjectPicker, UnitPicker } from '../../conts/Pickers';
@@ -86,6 +87,12 @@ const KIND_LABEL: Record<ReceiptRow['kind'], string> = {
   GENERAL: 'Receipt', DEBTOR: 'Other Debtor', CUSTOMER: 'Customer',
 };
 
+/* A customer row is an official receipt and says what Official receipts says of it ("Received - waiting for finance
+   to confirm" / "Confirmed"); it opens the order the money is for, or the invoice when it names no order. */
+const statusWords = (r: ReceiptRow): string => r.statusLabel ?? humaniseStatusKey(r.status);
+export const customerRowLink = (r: ReceiptRow): string | null =>
+  (r.soDocNo ? `/scm/sales-orders/${r.soDocNo}` : r.invoiceId ? `/scm/sales-invoices/${r.invoiceId}` : null);
+
 const RECEIPTS_STORAGE_KEY = 'receipts-list.layout.v1';
 /* Newest first, the voucher list's order. Module-level on purpose: the grid
    re-derives its visible rows whenever a prop like this changes identity and
@@ -116,13 +123,13 @@ const buildReceiptColumns = (h: {
       <span className={cancelledDocNoClass(r.status)} style={{ fontFamily: 'var(--font-mono)' }}>
         {r.kind === 'DEBTOR'
           ? <Link to="/scm/other-debtors" style={{ color: 'inherit' }}>{r.number}</Link>
-          : r.kind === 'CUSTOMER'
-            ? <Link to={`/scm/sales-orders/${r.number}`} style={{ color: 'inherit' }}>{r.number}</Link>
+          : r.kind === 'CUSTOMER' && customerRowLink(r)
+            ? <Link to={customerRowLink(r)!} title={r.docNo ? `Opens ${r.docNo}` : undefined} style={{ color: 'inherit' }}>{r.number}</Link>
             : r.number}
       </span>
     ),
     /* A customer receipt is also found by its order's reference. */
-    searchValue: (r) => `${r.number} ${soRefOfCamelStamp(r)}`,
+    searchValue: (r) => `${r.number} ${r.docNo ?? ''} ${soRefOfCamelStamp(r)}`,
     filterValue: (r) => r.number,
     exportValue: (r) => r.number,
     filterType: 'numbering',
@@ -160,11 +167,11 @@ const buildReceiptColumns = (h: {
   },
   {
     key: 'status', label: 'Status', width: 120, sortable: true, groupable: true,
-    accessor: (r) => <span style={{ fontSize: 'var(--fs-11)' }}>{humaniseStatusKey(r.status)}</span>,
-    searchValue: (r) => r.status,
-    filterValue: (r) => r.status,
-    groupValue: (r) => r.status,
-    sortFn: (a, b) => a.status.localeCompare(b.status),
+    accessor: (r) => <span style={{ fontSize: 'var(--fs-11)' }}>{statusWords(r)}</span>,
+    searchValue: (r) => statusWords(r),
+    filterValue: (r) => statusWords(r),
+    groupValue: (r) => statusWords(r),
+    sortFn: (a, b) => statusWords(a).localeCompare(statusWords(b)),
   },
   {
     key: 'actions', label: '', exportLabel: 'Actions', width: 100, align: 'right',
@@ -214,7 +221,7 @@ export const Receipts = () => {
 
   /* Every month by default; the month is a FILTER (owner 2026-09-08: 月份只是
      筛选 — the page used to open on this month alone). '' = all. */
-  const [month, setMonth] = useState<string>('');
+  const [month, setMonth] = useListMemory<string>('receipts', 'month', '', isMonthOrEmpty);
   const listQ = useReceipts(month || undefined);
   const accountsQ = useAccounts();
   /* The whole chart goes in: a header whose children are all retired is still
@@ -302,7 +309,7 @@ export const Receipts = () => {
       if (editing) {
         const res = await updateReceipt.mutateAsync({ id: editing.id, payerName: payer.trim(), receiptDate, bankAccountCode: bank, lines: sendLines });
         closeForm();
-        void notify({ title: `${res.receipt.receiptNumber} re-posted`, body: `${fmtRm(res.receipt.totalSen)} now booked on ${res.receipt.receiptDate} — the old entry is reversed, the number stays.`, tone: 'info' });
+        void notify({ title: `${res.receipt.receiptNumber} re-posted`, body: `${fmtRm(res.receipt.totalSen)} now booked on ${fmtDate(res.receipt.receiptDate)} — the old entry is reversed, the number stays.`, tone: 'info' });
         return;
       }
       const body = { payerName: payer.trim(), receiptDate, bankAccountCode: bank, lines: sendLines };
@@ -422,7 +429,7 @@ export const Receipts = () => {
                     style={{
                       padding: '4px 12px', borderRadius: 999, cursor: 'pointer', fontSize: 'var(--fs-13)',
                       border: `1px solid ${kind === k ? 'var(--c-orange)' : 'var(--border-weak, #d8d5cd)'}`,
-                      background: kind === k ? 'var(--c-orange)' : 'none', color: kind === k ? '#fff' : 'inherit', fontWeight: kind === k ? 600 : 400,
+                      background: kind === k ? 'var(--c-orange)' : 'none', color: kind === k ? 'var(--fg-on-orange)' : 'inherit', fontWeight: kind === k ? 600 : 400,
                     }}>
                     {label}
                   </button>
@@ -488,7 +495,7 @@ export const Receipts = () => {
                               onChange={(e) => setDebtorAllocs((prev) => ({ ...prev, [b.id]: e.target.checked ? out : 0 }))} />
                           </td>
                           <td style={{ padding: '4px 8px', fontFamily: 'var(--font-mono)' }}>{b.bill_number}</td>
-                          <td style={{ padding: '4px 8px', whiteSpace: 'nowrap' }}>{b.bill_date}</td>
+                          <td style={{ padding: '4px 8px', whiteSpace: 'nowrap' }}>{fmtDate(b.bill_date)}</td>
                           <td style={{ padding: '4px 8px', textAlign: 'right', color: 'var(--fg-muted)', fontFamily: 'var(--font-mono)' }}>{fmtRm(out)}</td>
                           <td style={{ padding: '4px 8px', width: 160 }}>
                             <MoneyInput bare valueSen={v > 0 ? v : null} allowBlank inputClassName={styles.fieldInput} selectOnFocus aria-label={`amount for ${b.bill_number}`}

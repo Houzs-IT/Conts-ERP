@@ -87,7 +87,7 @@ const rowOf = (code: string): HTMLElement => {
   const cell = screen.getAllByText(code).find((el) => el.closest('tr'));
   return cell!.closest('tr') as HTMLElement;
 };
-const openGroup = (verb: 'Bind' | 'Edit', code: string): HTMLElement => {
+const openGroup = (verb: 'Set accounts' | 'Edit', code: string): HTMLElement => {
   fireEvent.click(screen.getByRole('button', { name: `${verb} ${code}` }));
   return screen.getByRole('dialog');
 };
@@ -95,13 +95,13 @@ const openGroup = (verb: 'Bind' | 'Edit', code: string): HTMLElement => {
 describe('the table', () => {
   test('each bound account reads with its full name; the count says how many groups are bound', () => {
     render(<ItemGroupsTab />);
-    expect(screen.getByTestId('groups-bound').textContent).toBe('1 of 3 groups bound');
+    expect(screen.getByTestId('groups-bound').textContent).toBe('1 of 3 groups set');
     const sofa = rowOf('SOFA');
     expect(sofa.textContent).toContain('601-0003');
     expect(sofa.textContent).toContain('PURCHASE OF SOFA');
     expect(sofa.textContent).toContain('RETURN INWARDS');
-    expect(sofa.textContent).toContain('Bound');
-    expect(rowOf('BEDLINES').textContent).toContain('Not bound');
+    expect(sofa.textContent).toContain('Accounts set');
+    expect(rowOf('BEDLINES').textContent).toContain('Not set');
     expect(rowOf('BEDLINES').textContent).toContain('2 sub-categories · 1 with own accounts');
   });
 });
@@ -109,7 +109,7 @@ describe('the table', () => {
 describe('the sign-off flow', () => {
   test('an unbound group opens pre-filled with the suggestion, marked as not saved', () => {
     render(<ItemGroupsTab />);
-    const dialog = openGroup('Bind', 'BEDLINES');
+    const dialog = openGroup('Set accounts', 'BEDLINES');
     expect(within(dialog).getByText(/Suggested accounts/)).toBeTruthy();
     const purchase = screen.getByLabelText('BEDLINES Purchase account') as HTMLInputElement;
     expect(purchase.value).toContain('602-0000');
@@ -117,7 +117,7 @@ describe('the sign-off flow', () => {
 
   test('Save on the suggestion sends the four drafted accounts for the active company', () => {
     render(<ItemGroupsTab />);
-    const dialog = openGroup('Bind', 'BEDLINES');
+    const dialog = openGroup('Set accounts', 'BEDLINES');
     const save = within(dialog).getAllByRole('button', { name: 'Save' })[0];
     expect(save.hasAttribute('disabled')).toBe(false);
     fireEvent.click(save);
@@ -131,7 +131,7 @@ describe('the sign-off flow', () => {
 
   test('a suggestion whose accounts are not all in this chart is not offered', () => {
     render(<ItemGroupsTab />);
-    const dialog = openGroup('Bind', 'SERVICE');
+    const dialog = openGroup('Set accounts', 'SERVICE');
     expect(within(dialog).queryByText(/Suggested accounts/)).toBeNull();
     expect((screen.getByLabelText('SERVICE Sales account') as HTMLInputElement).value).toBe('');
     expect(within(dialog).getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);
@@ -153,7 +153,7 @@ describe('the sign-off flow', () => {
 
   test('the picker offers only its ledger side, under section headers (owner 2026-09-05)', () => {
     render(<ItemGroupsTab />);
-    openGroup('Bind', 'BEDLINES');
+    openGroup('Set accounts', 'BEDLINES');
     const purchase = screen.getByLabelText('BEDLINES Purchase account');
     fireEvent.focus(purchase);
     /* EXPENSE list: the chart's cost section heads it (read off the account
@@ -257,7 +257,7 @@ describe('sub-category accounts', () => {
   const openBedlines = () => {
     render(<ItemGroupsTab />);
     expect(screen.queryByLabelText('PILLOW Sales account')).toBeNull();
-    openGroup('Bind', 'BEDLINES');
+    openGroup('Set accounts', 'BEDLINES');
   };
 
   test("a group's sub-categories show in its dialog; an unbound side says it uses the group's account", () => {

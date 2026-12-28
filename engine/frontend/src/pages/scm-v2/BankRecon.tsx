@@ -44,8 +44,9 @@ import { PageHeader } from '../../components/Layout';
 import { DataTable, type Column } from '../../components/DataTable';
 import { fmtDate } from '../../vendor/shared/format';
 import { parseMoneyToSen } from '../../lib/money';
+import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 
-/* The redesign (owner's Claude Design, batch 3): the page is "Bank statements"
+/* The redesign (owner's Claude Design, batch 3), titled "Bank reconciliation" as its menu entry is (owner, 26 Dec 2026)
    — a card per account, its months, one month at a time — and the card-money
    views it always carried sit beside it in a small switch, unchanged. The view
    lives in the address (?view=), so To do and Daily Bank can link straight in. */
@@ -76,13 +77,13 @@ export const BankRecon = () => {
   });
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="Finance · Bank & cards" title="Bank statements" />
+      <PageHeader eyebrow="Finance · Bank & cards" title="Bank reconciliation" />
       <div className={look.row}>
         {/* Public Bank's IBG advice is uploaded on Merchant reports only (owner
             2026-09-12: bank statement reconciliation 的 payment advice 拿掉;
             docs/bugs/0839) — two doors to one table read as two uploads. The
             credit still matches itself here once every day of the advice agrees. */}
-        <div role="tablist" aria-label="Bank statements views" className={look.views}>
+        <div role="tablist" aria-label="Bank reconciliation views" className={look.views}>
           {VIEWS.map(([k, label]) => (
             <button key={k} type="button" role="tab" aria-selected={view === k}
               className={`${look.view} ${view === k ? look.viewOn : ''}`} onClick={() => go(k)}>{label}</button>
@@ -289,7 +290,7 @@ const StatementTransactions = ({ batchId }: { batchId: number }) => {
                     );
                     return (
                       <tr key={r.id}>
-                        <td>{r.txn_date}</td>
+                        <td>{fmtDate(r.txn_date)}</td>
                         <td>{r.ref ? <b>{r.ref}</b> : <span className={grid.sub}>—</span>}</td>
                         <td>{stack((l) => <b>{l.doc_no ?? l.payment_id}</b>)}</td>
                         <td>{stack((l) => l.customer_name)}</td>
@@ -359,7 +360,7 @@ const BatchReceipts = ({ batchId, onBack }: { batchId: number; onBack: () => voi
           <tbody>
             {receipts.map((r) => (
               <tr key={r.id} style={rowLine}>
-                <td style={cell}>{r.received_on}</td>
+                <td style={cell}>{fmtDate(r.received_on)}</td>
                 <td style={num}>{fmt(r.amount_sen)}</td>
                 <td style={cell}>{r.je_no ?? '—'}</td>
                 <td style={cell}>{r.created_by ?? '—'}</td>
@@ -468,7 +469,7 @@ const TRANSIT_COLUMNS: Column<InTransitLine>[] = [
   },
   { key: 'approval', label: 'Approval', render: (l) => l.approvalCode ?? '—', getValue: (l) => l.approvalCode ?? '' },
   { key: 'recordedBy', label: 'Recorded by', render: (l) => l.recordedBy ?? '—', getValue: (l) => l.recordedBy ?? '' },
-  { key: 'where', label: 'Where it is', render: (l) => IN_TRANSIT_STATE[l.state] ?? l.state, getValue: (l) => IN_TRANSIT_STATE[l.state] ?? l.state },
+  { key: 'where', label: 'Where it is', render: (l) => IN_TRANSIT_STATE[l.state] ?? humaniseStatusKey(l.state), getValue: (l) => IN_TRANSIT_STATE[l.state] ?? humaniseStatusKey(l.state) },
 ];
 
 const InTransitTab = () => {
@@ -485,7 +486,7 @@ const InTransitTab = () => {
       { key: 'amt', label: 'Amount', getValue: (l) => (l.amountSen / 100).toFixed(2) },
       { key: 'auth', label: 'Approval', getValue: (l) => l.approvalCode ?? '' },
       { key: 'who', label: 'Recorded by', getValue: (l) => l.recordedBy ?? '' },
-      { key: 'state', label: 'Status', getValue: (l) => IN_TRANSIT_STATE[l.state] ?? l.state },
+      { key: 'state', label: 'Status', getValue: (l) => IN_TRANSIT_STATE[l.state] ?? humaniseStatusKey(l.state) },
     ]));
   };
 

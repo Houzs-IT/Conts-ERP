@@ -1,6 +1,6 @@
 /* An earlier instalment billed again after its invoice was cancelled, with a later one still live, comes to what the screen
    previews, and the schedule still adds up to the contract. A contract AutoCount had taken no income of is billed here from
-   its first instalment. */
+   its first instalment. Each instalment also says how much of it came from the approved variation orders. */
 import { describe, expect, it } from 'vitest';
 import { assembleView, billedBeforeInstalment, type BillingInstalment } from './renovation-billing';
 import { instalmentPreview, nextInstalmentAmount } from '../shared/renovation-money';
@@ -50,5 +50,35 @@ describe('a contract AutoCount booked before go-live and had taken no income of 
   it('one it had taken all of has none left', () => {
     const v = view(20_000_00, 20_000_00);
     expect([v.nextSeq, v.instalments.every((i) => i.billedBeforeGoLive)]).toEqual([null, true]);
+  });
+});
+
+describe('what each instalment owes to the variation orders', () => {
+  const insts = [1500, 5000, 3000, 500].map((pctBp, i) => ({ id: `i${i + 1}`, seq: i + 1, label: `Payment ${i + 1}`, pctBp, description: '', stageCode: null, trigger: 'manual' }));
+  const billOf = (seq: number, amountSen: number, billedAt: string, siStatus = 'SENT') => ({
+    instalment_id: `i${seq}`, seq, kind: 'INVOICE' as const, amount_sen: amountSen, billed_at: billedAt, invoice_date: billedAt.slice(0, 10), invoice_number: `INV-${seq}`,
+    sales_invoice_id: `s${seq}`, note_number: null, credit_note_id: null, paid_sen: 0, waiting_sen: 0, si_status: siStatus, cn_status: null,
+  });
+  const vo = { voNo: 'VO-A', netSen: 10_000_00, approvedAt: Date.parse('2026-12-10T04:00:00Z') };
+  const viewOf = (bills: Array<ReturnType<typeof billOf>>, vos = [vo], revised = 110_000_00, billedBefore = 0) =>
+    assembleView('TC-SO-2612-007', 'RENO_IN_PROGRESS', 100_000_00, revised, insts, bills, 0, [], billedBefore, 0, 0, 0, 0, false, false, vos);
+  const early = [billOf(1, 15_000_00, '2026-12-01T02:00:00Z'), billOf(2, 50_000_00, '2026-12-05T02:00:00Z')];
+
+  it('instalments billed before the VO have none of it; the next one is bigger by exactly its share', () => {
+    const v = viewOf(early);
+    const without = viewOf(early, [], 100_000_00);
+    expect(v.instalments.map((i) => i.voShareSen)).toEqual([0, 0, 9_500_00, 500_00]);
+    expect(v.instalments.map((i, k) => i.amountSen - without.instalments[k]!.amountSen)).toEqual([0, 0, 9_500_00, 500_00]);
+    expect(v.instalments.map((i) => i.voNos)).toEqual([[], [], ['VO-A'], ['VO-A']]);
+  });
+
+  it('a cancelled invoice billed nothing, so its instalment is due again with the VO in it', () => {
+    const v = viewOf([early[0]!, billOf(2, 50_000_00, '2026-12-05T02:00:00Z', 'CANCELLED')]);
+    expect(v.instalments.map((i) => i.voShareSen)).toEqual([0, 6_500_00, 3_000_00, 500_00]);
+  });
+
+  it('says nothing with no VO, and nothing on a contract AutoCount billed', () => {
+    expect(viewOf([], [], 100_000_00).instalments.every((i) => i.voShareSen === 0 && i.voNos.length === 0)).toBe(true);
+    expect(viewOf([], [vo], 110_000_00, 20_000_00).instalments.every((i) => i.voShareSen === 0)).toBe(true);
   });
 });

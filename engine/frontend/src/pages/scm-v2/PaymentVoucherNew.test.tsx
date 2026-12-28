@@ -70,6 +70,8 @@ vi.mock('../../vendor/scm/lib/ap-invoice-queries', () => ({
     { kind: 'API', id: 'api-1', invoiceNumber: '2990-API-2609-001', supplierId: 'sup-1', supplierCode: 'S001', supplierName: 'Foshan Chairs', supplierInvoiceRef: 'RENT-9', invoiceDate: '2026-09-03', dueDate: null, currency: 'MYR', totalSen: 42000, paidSen: 0, outstandingSen: 42000, status: 'POSTED' },
     /* What owners are owed for a month: paid on the Unit report, so not offered here. */
     { kind: 'API', id: 'api-own', invoiceNumber: '2990-API-2609-009', supplierId: 'sup-own', supplierCode: 'S009', supplierName: 'Owner Shares', supplierInvoiceRef: 'PS SEP26', invoiceDate: '2026-09-30', dueDate: null, currency: 'MYR', totalSen: 90000, paidSen: 0, outstandingSen: 90000, status: 'POSTED', ownerMonth: '2026-09' },
+    { kind: 'API', id: 'api-a', invoiceNumber: '2990-API-2612-001', supplierId: 'sup-split', supplierCode: 'S009', supplierName: 'Owner Shares', supplierInvoiceRef: 'PS SEP26', invoiceDate: '2026-09-30', dueDate: null, currency: 'MYR', totalSen: 50000, paidSen: 0, outstandingSen: 50000, status: 'POSTED' },
+    { kind: 'API', id: 'api-b', invoiceNumber: '2990-API-2612-002', supplierId: 'sup-split', supplierCode: 'S009', supplierName: 'Owner Shares', supplierInvoiceRef: 'PS SEP26', invoiceDate: '2026-09-30', dueDate: null, currency: 'MYR', totalSen: 47000, paidSen: 0, outstandingSen: 47000, status: 'POSTED' },
   ] }, isLoading: false }),
 }));
 /* The company's pay-from bank (BANK_PAY_DEFAULT); unset = the receive bank. */
@@ -233,6 +235,14 @@ describe('opened from a purchase invoice', () => {
     expect(payload.allocations).toEqual([{ piId: 'pi-1', amountSen: 255000 }]);
   });
 
+  /* Finance, 24 Dec 2026: Make voucher on a request booked as two AP invoices pays both on one voucher. */
+  test('two AP invoices of a split request are both ticked in full', () => {
+    draw('/scm/payment-vouchers/new?type=ap&supplier=sup-split&pi=api-a,api-b&amount=100');
+    expect(screen.getByText(/Applying RM 970\.00/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Pay 2990-API-2612-002 in full'));
+    expect(screen.getByText(/Applying RM 500\.00/)).toBeTruthy();
+  });
+
   test('an operator who unticks it is not overruled', () => {
     draw('/scm/payment-vouchers/new?type=ap&supplier=sup-1&pi=pi-1');
     const tick = screen.getByLabelText('Pay 2990-PI-2609-001 in full') as HTMLInputElement;
@@ -351,11 +361,11 @@ describe('the plain Payment Voucher (/new)', () => {
     expect(screen.getByText('New payment voucher')).toBeTruthy();
     expect(screen.getByText('Lines')).toBeTruthy();
     expect(screen.queryByLabelText(/Supplier/)).toBeNull();
-    expect(screen.queryByText('Apply to PI')).toBeNull();
+    expect(screen.queryByText('Bills to pay')).toBeNull();
 
     /* The Paid From combobox: pre-filled with the default bank's label, and
        its open list offers money accounts only — expense and AP are gone. */
-    const paidFrom = screen.getByLabelText(/Paid From/) as HTMLInputElement;
+    const paidFrom = screen.getByLabelText(/Paid from/) as HTMLInputElement;
     expect(paidFrom.value).toBe('310-0010 · Bank — Maybank');
     fireEvent.focus(paidFrom);
     expect(screen.getByText('320-1000 · Cash in hand')).toBeTruthy();
@@ -368,7 +378,7 @@ describe('the plain Payment Voucher (/new)', () => {
     payFromRole = '310-0020';
     try {
       draw('/scm/payment-vouchers/new');
-      expect((screen.getByLabelText(/Paid From/) as HTMLInputElement).value).toBe('310-0020 · Bank — Hong Leong');
+      expect((screen.getByLabelText(/Paid from/) as HTMLInputElement).value).toBe('310-0020 · Bank — Hong Leong');
     } finally {
       payFromRole = null;
     }
@@ -410,7 +420,7 @@ describe('the plain Payment Voucher (/new)', () => {
     /* The operator's own casing beats the print, and the account is what THEY
        saved last time — shown resolved, still editable. */
     expect((screen.getByLabelText(/Payee/) as HTMLInputElement).value).toBe('TNB');
-    expect((screen.getByLabelText('Account (Debit) *') as HTMLInputElement).value).toBe('900-A002 · Advertisement');
+    expect((screen.getByLabelText('Account *') as HTMLInputElement).value).toBe('900-A002 · Advertisement');
   });
 
   /* 普通 payment scan bill 可以 default 放今天吗 → 做 (owner 2026-09-08): the
@@ -434,7 +444,7 @@ describe('the plain Payment Voucher (/new)', () => {
     const date = screen.getByLabelText(/Voucher Date/) as HTMLInputElement;
     expect(date.value).toBe(`${d}/${m}/${y}`);
     expect(date.value).not.toBe('25/08/2026');
-    expect((screen.getByLabelText('Notes') as HTMLTextAreaElement).value).toBe('BILL T0012 · DATED 2026-08-25 · DUE 2026-09-15');
+    expect((screen.getByLabelText('Notes') as HTMLTextAreaElement).value).toBe('BILL T0012 · DATED 25/08/2026 · DUE 15/09/2026');
   });
 
   test('a scanned bill\'s FILES ride the stash and attach right after the save (print pv include ocr 的文件一起)', async () => {
@@ -540,7 +550,7 @@ describe('the plain Payment Voucher (/new)', () => {
 
   test('the account search actually narrows — 打关键字眼 finds the account', () => {
     draw('/scm/payment-vouchers/new');
-    const paidFrom = screen.getByLabelText(/Paid From/) as HTMLInputElement;
+    const paidFrom = screen.getByLabelText(/Paid from/) as HTMLInputElement;
     fireEvent.focus(paidFrom);
     fireEvent.change(paidFrom, { target: { value: 'cash' } });
     expect(screen.getByText('320-1000 · Cash in hand')).toBeTruthy();

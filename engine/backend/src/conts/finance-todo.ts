@@ -55,6 +55,21 @@ export type TodoJob = {
 };
 
 export type TodoDone = { key: string; text: string; ref: string | null; at: string };
+
+/** A payment voucher's steps, as the done list reads them. */
+export type VoucherSteps = { id: string; pvNumber: string | null; payee: string | null; checkedAt: unknown; approvedAt: unknown; postedAt: unknown };
+
+/** One line for a voucher worked on today, however many steps it went through ("Checked, approved and posted Kian"),
+ *  at the time of its last step today; null when none of its steps was today. Walk W5-42, 26 Dec 2026: one voucher
+ *  checked, approved and posted read as three lines, so "6 of 8 done today" counted it three times. */
+export function voucherDone(v: VoucherSteps, isToday: (at: unknown) => boolean, clock: (at: unknown) => string): TodoDone | null {
+  const steps = ([['Checked', v.checkedAt], ['Approved', v.approvedAt], ['Posted', v.postedAt]] as const).filter(([, at]) => isToday(at));
+  const last = steps.at(-1);
+  if (!last) return null;
+  const verbs = steps.map(([verb], i) => (i === 0 ? verb : verb.toLowerCase()));
+  const words = verbs.length > 1 ? `${verbs.slice(0, -1).join(', ')} and ${verbs.at(-1)}` : verbs.join('');
+  return { key: `pv:${v.id}`, text: `${words} ${v.payee ?? 'voucher'}`, ref: v.pvNumber, at: clock(last[1]) };
+}
 /** `detail` is the line's explanation, shown on hover ("Debits equal credits"). */
 export type TodoCheck = { key: string; label: string; value: string; state: 'ok' | 'open' | 'late'; to: string | null; detail?: string };
 

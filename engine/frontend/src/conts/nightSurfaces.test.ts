@@ -50,6 +50,13 @@ describe("night surfaces the engine paints with fixed light colours", () => {
     expect(bareColoursIn("pages/scm-v2/SalesOrderDetail.module.css", /^\.card(Header|Title)?$/)).toEqual([]);
   });
 
+  it("a dialog's main button text reads on its night mint fill", () => {
+    expect(readSource("vendor/design-system/tokens.css")).toMatch(/--fg-on-orange:\s*var\(--c-cream\);/);
+    expect(contrast(nightValue("--c-cream") ?? "#000000", nightValue("--c-orange") ?? "#000000")).toBeGreaterThanOrEqual(4.5);
+    const dialogs = ["ActionResult", "AmendmentSubmit", "Choice", "Confirm", "Notify", "Prompt"].map((name) => `vendor/scm/components/${name}Dialog.tsx`);
+    expect(dialogs.filter((path) => /background: 'var\(--c-orange\)', color: '#fff'/.test(readSource(path)))).toEqual([]);
+  });
+
   it("the Outstanding module tiles are not fixed white", () => {
     const tileStyles = readSource("pages/scm-v2/Outstanding.tsx").split("\n").filter((line) => /background:|border:|boxShadow:/.test(line));
     expect(tileStyles.filter((line) => /#ffffff|'#16695f'|px #16695f/.test(line))).toEqual([]);

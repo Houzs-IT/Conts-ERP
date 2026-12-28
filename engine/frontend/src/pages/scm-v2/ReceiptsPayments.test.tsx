@@ -165,7 +165,7 @@ describe('the Cash Flow tab', () => {
     fireEvent.click(screen.getByText('PDF'));
     expect(vi.mocked(generateRpPdf)).toHaveBeenCalledWith(report, { columns: [], level: 'all', open: {} });
     fireEvent.click(screen.getByLabelText('Column 310-0010'));
-    fireEvent.click(screen.getByRole('button', { name: 'L1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Level 1' }));
     fireEvent.click(screen.getByText('Excel'));
     expect(vi.mocked(downloadRpXlsx)).toHaveBeenCalledWith(report, { columns: ['310-0010'], level: 1, open: {} });
   });
@@ -181,7 +181,7 @@ describe('the Cash Flow tab', () => {
 
   test('L1 folds the rows to their categories; the Layout button opens the editor', () => {
     render(<ReceiptsPaymentsTab />);
-    fireEvent.click(screen.getByRole('button', { name: 'L1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Level 1' }));
     expect(screen.queryByText('601-0003 · PURCHASE OF SOFA')).toBeNull();
     expect(screen.getByText('Purchases').closest('tr')!.textContent).toContain('400.00');
     /* A row at the top level stays. */

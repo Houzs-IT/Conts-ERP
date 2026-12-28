@@ -30,7 +30,7 @@ export type PartyBlock = {
 /* Party we're billing / selling TO — the "customer receiving" side (SO, SI,
    and DR's "FROM CUSTOMER" reuse this shape per the audit). All fields
    optional so a PDF with a thin record still renders; drawInfoColumns drops
-   any row whose value trims to empty. `extras` slot in BEFORE Note so a
+   any row whose value trims to empty. `extras` slot in BEFORE Remarks so a
    per-doc extra (SO's Family contact, DR's return Reason) sits with the
    party lines, not after the tail comment. */
 export type BillToInput = {
@@ -55,13 +55,14 @@ export function billToBlock(input: BillToInput, opts?: { title?: string }): Part
   return {
     title: opts?.title ?? 'BILL TO',
     rows: [
-      ['Company', input.name ?? null],
+      // The typed customer name, a person as often as a company: "Company" read as the wrong name (staff, 24 Dec 2026).
+      ['Customer', input.name ?? null],
       ['Code', input.code ?? null],
       ['Address', input.address ?? null],
       ['Tel', input.phone ?? null],
       ['Email', input.email ?? null],
       ...(input.extras ?? []),
-      ['Note', input.note ?? null],
+      ['Remarks', input.note ?? null],
     ],
   };
 }
@@ -85,13 +86,14 @@ export function shipToBlock(input: ShipToInput, opts?: { title?: string }): Part
   return {
     title: opts?.title ?? 'SHIP TO',
     rows: [
-      ['Company', input.name ?? null],
+      // The typed customer name, a person as often as a company: "Company" read as the wrong name (staff, 24 Dec 2026).
+      ['Customer', input.name ?? null],
       ['Code', input.code ?? null],
       ['Address', input.address ?? null],
       ['Tel', input.phone ?? null],
       ['Contact', input.contact ?? null],
       ...(input.extras ?? []),
-      ['Note', input.note ?? null],
+      ['Remarks', input.note ?? null],
     ],
   };
 }
@@ -120,7 +122,8 @@ export function supplierBlock(input: SupplierInput, opts?: { title?: string }): 
   return {
     title: opts?.title ?? 'SUPPLIER',
     rows: [
-      ['Company', input.name ?? null],
+      // A supplier block names the supplier; the 24 Dec "Customer" rename is for the customer blocks only.
+      ['Supplier', input.name ?? null],
       ['Code', input.code ?? null],
       ['Address', input.address ?? null],
       ['Tel', input.phone ?? null],
@@ -129,7 +132,7 @@ export function supplierBlock(input: SupplierInput, opts?: { title?: string }): 
       ['Attn', input.attention ?? null],
       ['Terms', input.paymentTerms ?? null],
       ...(input.extras ?? []),
-      ['Note', input.note ?? null],
+      ['Remarks', input.note ?? null],
     ],
   };
 }

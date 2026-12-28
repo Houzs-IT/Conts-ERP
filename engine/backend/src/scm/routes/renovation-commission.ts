@@ -20,6 +20,7 @@
 // ----------------------------------------------------------------------------
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
+import { auditWrites } from '../../middleware/auditWrites';
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { requireActiveCompanyId } from '../lib/companyScope';
 import { todayMyt } from '../lib/my-time';
@@ -36,6 +37,7 @@ type Row = Record<string, unknown>;
 
 export const renovationCommission = new Hono<{ Bindings: Env; Variables: Variables }>();
 renovationCommission.use('*', supabaseAuth);
+renovationCommission.use('*', auditWrites('commission'));
 
 /* Management only: adding or deleting a scheme, and paying commission out. */
 const adminOnly = (c: C) => (hasHouzsPerm(c, '*') ? null : c.json({ error: 'forbidden', message: 'Only management can do this.' }, 403));

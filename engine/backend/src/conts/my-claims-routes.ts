@@ -30,6 +30,7 @@
 //   GET  /formal-invoices          my requests and receipts whose formal invoice finance asked for, or that wait for
 //                                  finance to accept the one I sent (formal-invoice-routes.ts; chew, 18 Dec 2026)
 //   POST /requests/:id/formal-invoice, /receipts/:id/formal-invoice   { files } send it
+import { auditWrites } from '../middleware/auditWrites';
 import { cleaningBillingRoutes } from './cleaning-billing';
 import { airbnbJournalRoutes } from './airbnb-journal';
 import { ownerLedgerRoutes } from './owner-ledger-routes';
@@ -536,6 +537,8 @@ export const alreadyBookedHandler = async (c: Ctx): Promise<Response> => {
 export function myClaimsRouter(source: 'session' | 'forward') {
   const r = new Hono<{ Variables: Record<string, unknown> }>();
   r.use('*', async (c, next) => { c.set('claimsSource', source); await next(); });
+  // eslint-disable-next-line no-restricted-syntax -- this router's variables are untyped; the middleware reads them by name
+  r.use('*', auditWrites('claims') as never);
   r.get('/me', meHandler);
   r.get('/my-bank', myBankHandler);
   r.get('/payees', payeesHandler);

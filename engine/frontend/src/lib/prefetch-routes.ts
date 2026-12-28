@@ -317,6 +317,14 @@ export function prefetchRoute(href: string): void {
   }, HOVER_INTENT_MS);
 }
 
+/** Skips the queue and the idle wait: this page is being opened, not guessed. A path with no entry above loads as before.
+ *  A stylesheet that fails here is not retried by the page's lazy(): only the new-version pill shows. */
+export function loadOpeningPage(href: string): void {
+  const page = routeKey(href);
+  if (page.startsWith("/scm/")) ROUTE_CHUNKS["scm-2990-shell"]().catch(() => {});
+  if (page in ROUTE_CHUNKS) ROUTE_CHUNKS[page]().catch(() => {});
+}
+
 /** Queue the idle warm list. Called once from the app shell (Layout). */
 export function prefetchTopRoutes(): void {
   for (const key of IDLE_ROUTES) enqueue(key, true);

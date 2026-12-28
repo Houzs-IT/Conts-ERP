@@ -11,7 +11,7 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (isFieldRole(session.role) || session.role === 'owner') return fail('FORBIDDEN', 'Only the office names what a job was.', 403);
-  if (!(await hasJobKind(env))) return fail('NOT_CONFIGURED', 'A job from the job list needs a database update (migration 0461) that is not applied yet.', 501);
+  if (!(await hasJobKind(env))) return fail('NOT_CONFIGURED', 'A job from the job list needs a system update from IT.', 501);
 
   const id = String(params.id);
   const b = await request.json<{ taskTypeId?: unknown }>().catch(() => null);

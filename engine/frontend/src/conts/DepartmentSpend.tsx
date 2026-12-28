@@ -9,7 +9,11 @@ import { PageHeader } from "../components/Layout";
 import { StatCard } from "../components/StatCard";
 import { DateField } from "../vendor/scm/components/DateField";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
+import { fmtDate } from "../vendor/shared/format";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+
+/** Days from one date to another, both counted: the length of the period the page compares with the one before it. */
+const spanDays = (from: string, to: string): number => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
 
 type SpendRow = { subDepartmentId: string; name: string; active: boolean; incomeSen: number; costSen: number; previousCostSen: number };
 type Spend = {
@@ -63,7 +67,7 @@ export function DepartmentSpend() {
       <PageHeader
         eyebrow="Finance"
         title="Spending by department"
-        description={d ? `${d.from} to ${d.to}, against ${d.previous.from} to ${d.previous.to}. Amounts in RM; each line counted once.` : "What each department and its sub-departments earned and spent."}
+        description={d ? `${fmtDate(d.from)} to ${fmtDate(d.to)}, compared with ${fmtDate(d.previous.from)} to ${fmtDate(d.previous.to)} (the ${spanDays(d.from, d.to)} days before). Amounts in RM; each line counted once.` : "What each department and its sub-departments earned and spent."}
         actions={(
           <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
             <label className={styles.field} style={{ minWidth: 150 }}>

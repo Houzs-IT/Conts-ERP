@@ -4,7 +4,7 @@
 //   POST /owner-ledger/bills  { credits: [{ id, unitId, amountSen, on, text, bill }], check? } -> { booked, takenBack, left }
 //        every bill an owner paid for us, from November 2026 (owner-bills.ts); asked again while `left` is not 0
 //   POST /owner-ledger/month  { month, lines: [{ kind: PS | LT, statementId, unitId, payoutSen, o2: [{ id, amountSen, text,
-//        bill, late }] }], waitingStatements, waitingUnits, check? } -> { month, kinds: Standing[] }
+//        bill, late, carried }] }], waitingStatements, waitingUnits, check? } -> { month, kinds: Standing[] }
 //        a month's two AP invoices to owners (owner-invoices.ts)
 // With `check` nothing is written: `left` is how many bills are still to record, `kinds` how the invoices stand, and a
 // month says too which banks its owners can be paid from (`banks`, for Paid: owner-payments.ts).
@@ -56,7 +56,7 @@ function monthOf(b: Raw): OwnerMonth {
     if (l.kind !== 'PS' && l.kind !== 'LT') throw new BadCall('A unit is a share or a rent.');
     if (payoutSen < 0) throw new BadCall('An owner is not paid less than nothing.');
     const o2 = list(l.o2, 'O2').map((x): O2Item => ({
-      id: x.id == null ? null : id(x.id, 'An O2'), unitId, amount: sen(x.amountSen), text: words(x.text, 300), bill: words(x.bill, 40), late: x.late === true,
+      id: x.id == null ? null : id(x.id, 'An O2'), unitId, amount: sen(x.amountSen), text: words(x.text, 300), bill: words(x.bill, 40), late: x.late === true, carried: x.carried === true,
     }));
     return { kind: l.kind as OwnerKind, statementId: l.statementId == null ? null : id(l.statementId, 'A statement'), unitId, payoutSen, o2 };
   });

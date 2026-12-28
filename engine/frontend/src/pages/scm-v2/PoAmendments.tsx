@@ -183,7 +183,7 @@ export const PoAmendments = () => {
         description={
           isLoading
             ? 'Loading amendments…'
-            : `${rows.length} purchase order revision${rows.length === 1 ? '' : 's'} — raised from a PO or flowing from a VO`
+            : `${rows.length} purchase order revision${rows.length === 1 ? '' : 's'} — raised from a PO or flowing from a VO. To change a confirmed PO, open it and press Raise amendment.`
         }
       />
 

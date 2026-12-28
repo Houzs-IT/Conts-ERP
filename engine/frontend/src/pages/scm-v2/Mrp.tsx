@@ -21,7 +21,7 @@
 // ----------------------------------------------------------------------------
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate } from 'react-router-dom';
 import { ChevronRight, ChevronDown, RefreshCw, Truck, ShoppingCart, CalendarRange, Clock, Download } from 'lucide-react';
 import { DataTable, type Column } from '../../components/DataTable';
 import {
@@ -32,9 +32,10 @@ import {
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { useAuth, isAdminLevel } from '../../vendor/scm/lib/auth';
 import { useCreateBinding, useCreatePosFromSoItems, useSuppliers } from '../../vendor/scm/lib/suppliers-queries';
+import { mrpOrderNotice } from '../../vendor/scm/lib/mrp-order-result';
 import { createMaterialPos } from '../../vendor/scm/lib/production-order-queries';
 import { newIdempotencyKey } from '../../lib/idempotency';
-import { mrpViews, mrpCategoryOf, mrpGroupViews } from './mrp-views';
+import { mrpViews, mrpCategoryOf, mrpGroupViews, stockChipWord } from './mrp-views';
 import { poRequestBatches } from './mrp-po-batches';
 import { useRenovationCatalog } from '../../vendor/scm/lib/renovation-catalog-queries';
 import {
@@ -46,6 +47,10 @@ import { DateField } from '../../vendor/scm/components/DateField';
 import { sortByText } from '../../vendor/scm/lib/sort-options';
 import { Button } from '../../components/Button';
 import { PageHeader } from '../../components/Layout';
+import { useIsMobile } from '../../mobile/useIsMobile';
+import { todayMyt } from '../../vendor/scm/lib/dates';
+import { MrpPhone } from './MrpPhone';
+import { mrpFirstTab, mrpPhoneOrder } from './mrp-phone';
 import styles from './Mrp.module.css';
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -254,7 +259,11 @@ export const Mrp = () => {
   /* Commander 2026-05-29 — focus view: hide everything that's fully covered and
      show ONLY the rows that still need ordering (shortage > 0), so the operator
      can go straight to Proceed PO without wading past the Ready ones. */
-  const [onlyShort, setOnlyShort] = useState<boolean>(false);
+  /* null = not chosen yet: a phone then opens on the rows to order, a computer on everything. */
+  const [onlyShortChoice, setOnlyShort] = useState<boolean | null>(null);
+  const isPhone = useIsMobile();
+  const [tableOnPhone, setTableOnPhone] = useState(false);
+  const [openCards, setOpenCards] = useState<Set<string>>(new Set());
   /* Owner 2026-09-11 — "我的 MRP 也要有 search 的功能，要不然我都找不出 MRP 的
      list,那版太长了". A find box over the rows already in view: matches item
      code, description, variant/module label, and each SO line's doc no +
@@ -303,6 +312,7 @@ export const Mrp = () => {
   /* Conts (owner, 1 Nov 2026): the tabs are the product catalog's groups, not Houzs's Sofa / Bedframe / Mattress. */
   const catalog = useRenovationCatalog();
   const serverGroups = catalog.query.data?.groups;
+  const catalogLoading = catalog.query.isLoading;
   const groupViews = useMemo(() => (serverGroups && serverGroups.length > 0 ? mrpGroupViews(serverGroups) : null), [serverGroups]);
   useEffect(() => {
     if (groupViews && !groupViews.some((v) => v.value === view)) setView(groupViews[0]!.value);
@@ -389,6 +399,20 @@ export const Mrp = () => {
      cannot express it — `rowBelongsToView` claims by EXCLUSION, which is the
      only form that cannot leave a row homeless. */
   const activeView = views.find((v) => v.value === view) ?? views[0]!;
+  const unfiltered: MrpFilters = { dateFrom, dateTo, dateBasis, onlyShort: false, search: '' };
+  const onlyShort = onlyShortChoice ?? (isPhone && computeTabModels(data, activeView, unfiltered).models.some((m) => m.shortage > 0));
+  /* The phone's tabs say how many rows each one has to order, so it reads the full plan as well. */
+  const allQ = useMrp({ category: null, warehouseId, includeUndated: showUndated, enabled: isPhone });
+  const tabPicked = useRef(false);
+  useEffect(() => {
+    if (!isPhone || tabPicked.current || !allQ.data || catalogLoading) return;
+    tabPicked.current = true;
+    const first = mrpFirstTab(views.map((v) => ({
+      value: v.value,
+      toOrder: computeTabModels(allQ.data, v, unfiltered).models.filter((m) => m.shortage > 0).length,
+    })), activeView.value);
+    if (first !== activeView.value) setView(first);
+  }, [isPhone, allQ.data, catalogLoading, views, activeView.value]);
   /* The page's live filters — the ONE object the funnel + grouping and the
      workbook export both read (mrp-model-pipeline.ts). */
   const filters: MrpFilters = { dateFrom, dateTo, dateBasis, onlyShort, search };
@@ -505,6 +529,7 @@ export const Mrp = () => {
     /* A draft PO is saved for review and sent later (owner, 27 Nov 2026); it is not supply, so MRP keeps the line short. */
     const body = { mode: poMode, fromMrp: true, ...(expectedAt ? { expectedAt } : {}), ...(asDraft ? { asDraft: true } : {}) };
     const created: Array<{ poNumber: string }> = [];
+    const dropped: Array<{ lineCount: number }> = [];
     void (async () => {
       try {
         for (const batch of batches) {
@@ -513,16 +538,14 @@ export const Mrp = () => {
           runKeysRef.current.set(contentKey, runKey);
           const res = await createPos.mutateAsync({ ...body, picks: batch, idempotencyKey: runKey });
           created.push(...(res.created ?? []));
+          dropped.push(...(res.dropped ?? []));
         }
         // The run landed (either branch below) — end it, so the next Proceed is a
         // new run with new keys. See runKeysRef for why this is mandatory.
         runKeysRef.current.clear();
-        if (created.length === 0) {
-          setDialog({
-            kind: 'info',
-            title: 'No POs created',
-            body: "These SKUs aren't bound to a supplier yet. Assign each shortage SKU a main supplier (the “— none —” rows), then proceed again.",
-          });
+        const notice = mrpOrderNotice({ created, dropped }, asDraft);
+        if (notice.kind === 'info') {
+          setDialog(notice);
           return;
         }
         // Refresh so coverage updates immediately; keep the result in an in-app
@@ -530,14 +553,7 @@ export const Mrp = () => {
         setSelected(new Set());
         /* The page reads a stored plan: regenerate it, or the lines just ordered stay on the list and can be picked again. */
         regenerate.mutate(undefined, { onSettled: () => { void q.refetch(); } });
-        setDialog({
-          kind: 'created',
-          title: asDraft
-            ? `Saved ${created.length} draft PO${created.length === 1 ? '' : 's'}`
-            : `Successfully created ${created.length} PO${created.length === 1 ? '' : 's'}`,
-          body: created.map((p) => p.poNumber).join(', ')
-            + (asDraft ? DRAFT_NOTE : ''),
-        });
+        setDialog(asDraft ? { ...notice, body: notice.body + DRAFT_NOTE } : notice);
       } catch (err) {
         const raw = err instanceof Error ? err.message : 'Something went wrong.';
         const partly = created.length > 0
@@ -884,7 +900,8 @@ export const Mrp = () => {
         );
       },
     },
-    { key: 'qtyNeeded', label: 'Qty Needed', width: '120px', align: 'right', className: styles.num, getValue: (g) => g.qtyNeeded, render: (g) => fmtQty(g.qtyNeeded) },
+    /* A row whose every line is done needs nothing: a dash, not 0 (walk W3-16). */
+    { key: 'qtyNeeded', label: 'Qty Needed', width: '120px', align: 'right', className: styles.num, getValue: (g) => g.qtyNeeded, render: (g) => (g.qtyNeeded > 0 ? fmtQty(g.qtyNeeded) : '—') },
     { key: 'stock', label: 'Stock', width: '110px', align: 'right', className: styles.num, getValue: (g) => g.stock, render: (g) => fmtQty(g.stock) },
     { key: 'poOutstanding', label: 'PO Outstanding', width: '150px', align: 'right', className: styles.num, getValue: (g) => g.poOutstanding, render: (g) => g.poOutstanding || '—' },
     {
@@ -919,11 +936,166 @@ export const Mrp = () => {
     ? new Set(displayModels.map((m) => m.groupKey))
     : expandedModels;
 
+  const phonePage = () => {
+    const rows = mrpPhoneOrder(displayModels);
+    const controls = {
+      selected, lineSupplier, onToggleLine: toggleSelectLine, onSetLinesSelected: setLinesSelected,
+      renderSupplier: (sku: MrpSku, ln: MrpLine) => (
+        <LineSupplierCell suppliers={sku.suppliers} planned={ln.plannedSupplier} itemCode={sku.itemCode} description={sku.description}
+          chosenSupplierId={lineSupplier[ln.soItemId] ?? null} onSupplierChange={(sid) => setLineSupplierId(ln.soItemId, sid)} />
+      ),
+      warehouses: lineWarehouse.warehouses, onWarehouse: lineWarehouse.change,
+    };
+    const toOrder = models.filter((m) => m.shortage > 0).length;
+    const tabLabel = activeView.label;
+    return (
+      <MrpPhone
+        tabs={views.map((v) => ({
+          value: v.value,
+          label: v.label,
+          toOrder: v.value === view ? toOrder : computeTabModels(allQ.data, v, unfiltered).models.filter((m) => m.shortage > 0).length,
+        }))}
+        view={view}
+        onView={(v) => { tabPicked.current = true; switchView(v); }}
+        computedAt={data?.computedAt ?? null}
+        refreshing={regenerate.isPending || q.isFetching}
+        onRefresh={() => regenerate.mutate(undefined, { onSettled: () => { void q.refetch(); } })}
+        search={search}
+        onSearch={setSearch}
+        filters={{
+          dateBasis, dateFrom, dateTo, onDateBasis: setDateBasis, onFrom: setDateFrom, onTo: setDateTo,
+          warehouses: data?.warehouses ?? [], warehouseId, onWarehouse: setWarehouseId,
+          showUndated, onShowUndated: setShowUndated, poMode, onPoMode: setPoMode,
+        }}
+        onlyShort={onlyShort}
+        onOnlyShort={setOnlyShort}
+        counts={{ toOrder, all: models.length }}
+        loading={q.isLoading}
+        error={q.isError ? (q.error instanceof Error ? q.error.message : 'Failed to load') : null}
+        emptyText={search.trim() ? `No rows match "${search.trim()}" on this tab.`
+          : onlyShort ? 'Nothing needs ordering on this tab.'
+          : hasWindow ? 'No demand delivering in this window.'
+          : 'No open Sales-Order demand for this filter.'}
+        cards={rows.map((g) => ({
+          group: g,
+          isSofa,
+          today: todayMyt(),
+          controls,
+          open: openCards.has(g.groupKey),
+          onToggleOpen: () => setOpenCards((prev) => { const next = new Set(prev); if (next.has(g.groupKey)) next.delete(g.groupKey); else next.add(g.groupKey); return next; }),
+          riders: isSofa ? (accessoryBySoDoc.get(g.itemCode) ?? []) : [],
+        }))}
+        menu={[
+          { label: `Export ${tabLabel} tab`, onSelect: onExportCurrentTab, disabled: exporting },
+          { label: 'Export all tabs', onSelect: onExportWorkbook, disabled: exporting },
+          { label: 'Show all details on every card', onSelect: () => setOpenCards(new Set(rows.map((g) => g.groupKey))), disabled: rows.length === 0 },
+          { label: 'Hide all details', onSelect: () => setOpenCards(new Set()), disabled: openCards.size === 0 },
+          { label: 'Table view', onSelect: () => setTableOnPhone(true), disabled: false },
+          ...(canWriteScmConfig ? [{ label: 'Lead times', onSelect: () => setShowLeadTimes(true), disabled: false }] : []),
+          ...(isAdmin ? [{ label: 'Re-bind warehouses on old orders', onSelect: () => void onBackfillWarehouses(), disabled: backfilling }] : []),
+        ]}
+        tickableCount={shortCount}
+        pickedCount={selectedShortCount}
+        onTickAll={toggleSelectAll}
+        proceeding={createPos.isPending}
+        onProceed={onProceed}
+      />
+    );
+  };
+
+  const dialogs = (
+    <>
+      {/* In-app result dialog — Commander 2026-05-29: confirm/result inside the
+          page, not a browser alert. The 'confirm' kind is the Proceed-PO step
+          that lets the operator OPTIONALLY pick one Expected Delivery date. */}
+      {dialog && dialog.kind === 'confirm' && (
+        <div className={styles.dialogBackdrop} onClick={() => setDialog(null)}>
+          <div className={styles.dialog} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <h2 className={styles.dialogTitle}>Make PO</h2>
+            <p className={styles.dialogBody}>
+              Generate purchase orders for {dialog.count} {dialog.count === 1 ? 'line' : 'lines'}
+              {' '}({dialog.units} {dialog.units === 1 ? 'unit' : 'units'}) in{' '}
+              {poMode === 'combined' ? 'Combined (one PO per supplier)' : 'Per SO (one PO per SO, for each supplier)'} mode.
+            </p>
+            <label className={styles.dialogField}>
+              <span className={styles.filterLabel}>Expected Delivery (optional — leave blank to use each SO's own date)</span>
+              <DateField
+                fullWidth
+                value={proceedExpectedAt}
+                onChange={setProceedExpectedAt}
+                aria-label="Expected delivery date"
+                title="Apply one delivery date to the whole batch (PO header + every line). Leave blank to keep each SO's own date."
+              />
+            </label>
+            <div className={styles.dialogActions}>
+              <Button type="button" variant="secondary" onClick={() => setDialog(null)}>Cancel</Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={createPos.isPending}
+                title="Save the POs as drafts to check before they are sent"
+                onClick={() => {
+                  const { picks, orderedCodes } = dialog;
+                  setDialog(null);
+                  runCreatePos(picks, orderedCodes, proceedExpectedAt || undefined, true);
+                }}
+              >
+                Save as Draft
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={createPos.isPending}
+                onClick={() => {
+                  const { picks, orderedCodes } = dialog;
+                  setDialog(null);
+                  runCreatePos(picks, orderedCodes, proceedExpectedAt || undefined);
+                }}
+              >
+                {createPos.isPending ? 'Processing…' : 'Confirm'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+      {dialog && dialog.kind !== 'confirm' && (
+        <div className={styles.dialogBackdrop} onClick={() => setDialog(null)}>
+          <div className={styles.dialog} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <h2 className={styles.dialogTitle}>{dialog.title}</h2>
+            <p className={styles.dialogBody}>{dialog.body}</p>
+            <div className={styles.dialogActions}>
+              {dialog.kind === 'created' ? (
+                <>
+                  <Button type="button" variant="secondary" onClick={() => setDialog(null)}>Stay here</Button>
+                  <Button type="button" variant="primary" onClick={() => { setDialog(null); navigate('/scm/purchase-orders'); }}>
+                    Open Purchase Orders
+                  </Button>
+                </>
+              ) : (
+                <Button type="button" variant="primary" onClick={() => setDialog(null)}>OK</Button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showLeadTimes && (
+        <LeadTimesDialog
+          onClose={() => setShowLeadTimes(false)}
+          warehouses={data?.warehouses ?? []}
+        />
+      )}
+    </>
+  );
+
+  if (isPhone && !tableOnPhone) return <>{phonePage()}{dialogs}</>;
+
   return (
     <div className="space-y-4">
+      {isPhone && <button type="button" className={TOOLBAR_BTN} onClick={() => setTableOnPhone(false)}>Card view</button>}
       <PageHeader
         eyebrow="Planning"
-        title="MRP · stock status report"
+        title="MRP · stock status"
         actions={
           <>
             {/* Group 1 — VIEW SWITCH: segmented toggle, one connected control with
@@ -973,7 +1145,7 @@ export const Mrp = () => {
                   snapshot (option B). Distinct from Refresh, which only re-reads. */}
               <button type="button" className={TOOLBAR_BTN} onClick={() => regenerate.mutate()} disabled={regenerate.isPending}
                 title="Recompute the MRP plan from current stock, orders and deliveries, and save it">
-                <RefreshCw {...ICON} className={regenerate.isPending ? 'animate-spin' : undefined} /> {regenerate.isPending ? 'Regenerating…' : 'Regenerate'}
+                <RefreshCw {...ICON} className={regenerate.isPending ? 'animate-spin' : undefined} /> {regenerate.isPending ? 'Recalculating…' : 'Recalculate'}
               </button>
               {data?.stored && data.computedAt && (
                 <span className="inline-flex items-center gap-1 text-xs opacity-70" title="When this plan was last calculated">
@@ -982,8 +1154,8 @@ export const Mrp = () => {
               )}
               {isAdmin && (
                 <button type="button" className={TOOLBAR_BTN} onClick={onBackfillWarehouses} disabled={backfilling}
-                  title="Bind a warehouse to older SOs that have none, derived from each SO's State">
-                  {backfilling ? 'Re-binding…' : 'Re-bind WH'}
+                  title="Give older sales orders without a warehouse one, from each order's state">
+                  {backfilling ? 'Reassigning…' : 'Reassign warehouse'}
                 </button>
               )}
               {/* Lead Times is SCM master-data config (order-N-days-early per
@@ -994,7 +1166,7 @@ export const Mrp = () => {
                   own Proceed PO consumes. */}
               {canWriteScmConfig && (
                 <button type="button" className={TOOLBAR_BTN} onClick={() => setShowLeadTimes(true)}
-                  title="Set how many days early each category's PO is ordered (applied when you Proceed PO)">
+                  title="Set how many days early each category's PO is ordered (applied when you press Make PO)">
                   <Clock {...ICON} /> Lead Times
                 </button>
               )}
@@ -1015,7 +1187,7 @@ export const Mrp = () => {
           >
             {createPos.isPending
               ? 'Processing…'
-              : `Proceed PO (${selectedShortCount})`}
+              : `Make PO (${selectedShortCount})`}
           </Button>
         }
       />
@@ -1172,86 +1344,7 @@ export const Mrp = () => {
       />
       </LineWarehouseContext.Provider>
 
-      {/* In-app result dialog — Commander 2026-05-29: confirm/result inside the
-          page, not a browser alert. The 'confirm' kind is the Proceed-PO step
-          that lets the operator OPTIONALLY pick one Expected Delivery date. */}
-      {dialog && dialog.kind === 'confirm' && (
-        <div className={styles.dialogBackdrop} onClick={() => setDialog(null)}>
-          <div className={styles.dialog} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <h2 className={styles.dialogTitle}>Proceed PO</h2>
-            <p className={styles.dialogBody}>
-              Generate purchase orders for {dialog.count} {dialog.count === 1 ? 'line' : 'lines'}
-              {' '}({dialog.units} {dialog.units === 1 ? 'unit' : 'units'}) in{' '}
-              {poMode === 'combined' ? 'Combined (one PO per supplier)' : 'Per SO (one PO per SO, for each supplier)'} mode.
-            </p>
-            <label className={styles.dialogField}>
-              <span className={styles.filterLabel}>Expected Delivery (optional — leave blank to use each SO's own date)</span>
-              <DateField
-                fullWidth
-                value={proceedExpectedAt}
-                onChange={setProceedExpectedAt}
-                aria-label="Expected delivery date"
-                title="Apply one delivery date to the whole batch (PO header + every line). Leave blank to keep each SO's own date."
-              />
-            </label>
-            <div className={styles.dialogActions}>
-              <Button type="button" variant="secondary" onClick={() => setDialog(null)}>Cancel</Button>
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={createPos.isPending}
-                title="Save the POs as drafts to check before they are sent"
-                onClick={() => {
-                  const { picks, orderedCodes } = dialog;
-                  setDialog(null);
-                  runCreatePos(picks, orderedCodes, proceedExpectedAt || undefined, true);
-                }}
-              >
-                Save as Draft
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                disabled={createPos.isPending}
-                onClick={() => {
-                  const { picks, orderedCodes } = dialog;
-                  setDialog(null);
-                  runCreatePos(picks, orderedCodes, proceedExpectedAt || undefined);
-                }}
-              >
-                {createPos.isPending ? 'Processing…' : 'Confirm'}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-      {dialog && dialog.kind !== 'confirm' && (
-        <div className={styles.dialogBackdrop} onClick={() => setDialog(null)}>
-          <div className={styles.dialog} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <h2 className={styles.dialogTitle}>{dialog.title}</h2>
-            <p className={styles.dialogBody}>{dialog.body}</p>
-            <div className={styles.dialogActions}>
-              {dialog.kind === 'created' ? (
-                <>
-                  <Button type="button" variant="secondary" onClick={() => setDialog(null)}>Stay here</Button>
-                  <Button type="button" variant="primary" onClick={() => { setDialog(null); navigate('/scm/purchase-orders'); }}>
-                    Open Purchase Orders
-                  </Button>
-                </>
-              ) : (
-                <Button type="button" variant="primary" onClick={() => setDialog(null)}>OK</Button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showLeadTimes && (
-        <LeadTimesDialog
-          onClose={() => setShowLeadTimes(false)}
-          warehouses={data?.warehouses ?? []}
-        />
-      )}
+      {dialogs}
     </div>
   );
 };
@@ -1542,7 +1635,7 @@ const ChildLine = ({ ln, suppliers, itemCode, description, whId, whCode, whName,
       <DeliveryCell iso={ln.deliveryDate} />
       <td className={styles.num}>{ln.qty}</td>
       <td>
-        {ln.source === 'stock' && <span className={`${styles.tag} ${styles.tagStock}`}>stock</span>}
+        {stockChipWord(ln) && <span className={`${styles.tag} ${styles.tagStock}`}>{stockChipWord(ln)}</span>}
         {/* `source === 'po'` now GUARANTEES a number — allocSourceOf returns
             'stock' when there is none — so the old `: 'ordered'` fallback is
             gone. It was never a state the system computed: it was the word the
@@ -1638,7 +1731,7 @@ const SofaSoTable = ({ group, selected, onToggleLine, lineSupplier, onLineSuppli
             <DeliveryCell iso={ln.deliveryDate} />
             <td className={styles.num}>{ln.qty}</td>
             <td>
-              {ln.source === 'stock' && <span className={`${styles.tag} ${styles.tagStock}`}>stock</span>}
+              {stockChipWord(ln) && <span className={`${styles.tag} ${styles.tagStock}`}>{stockChipWord(ln)}</span>}
               {/* Same rule as the desktop table above: no number, no chip. */}
               {ln.source === 'po' && ln.poNumber && (
                 <span className={`${styles.tag} ${styles.tagPo}`}>

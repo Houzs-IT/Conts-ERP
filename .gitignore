@@ -32,3 +32,7 @@ PRODUCT.md
 
 # Local assistant instructions stay on each machine
 CLAUDE.md
+
+# Private keys (scripts/check-rls-posture.mjs --new-key makes one)
+*.pem
+*.key

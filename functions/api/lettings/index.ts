@@ -42,7 +42,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!session.manage) return fail('FORBIDDEN', 'Only management, finance and operations managers can record lettings.', 403);
-  if (!(await ready(env))) return fail('NOT_READY', 'Agent to let needs the latest database update.', 501);
+  if (!(await ready(env))) return fail('NOT_READY', 'Agent to let needs the latest system update from IT.', 501);
   const b = await request.json<LettingInput>().catch(() => null);
   if (!b?.unitId) return fail('VALIDATION', 'Pick the unit.', 422, { unitId: 'Pick the unit.' });
   const m = { ...b, status: b.status ?? 'looking' };

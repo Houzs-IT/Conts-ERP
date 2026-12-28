@@ -118,9 +118,11 @@ export function computeProjectView(f: ProjectFacts, today: string): ProjectView 
   const byKey = new Map(f.checklist.filter((c) => c.item_key).map((c) => [c.item_key!, c]));
   const soConfirmed = isSoConfirmed(f.so?.status);
   const shop = byKey.get("shop_drawings_signed");
+  const stagePayment = f.stage?.payment;
+  const isFirstPaymentIn = !!stagePayment && stagePayment.paidInstalments + (stagePayment.recordedInstalments ?? 0) > 0;
   const gate = evaluateHardwareGate({
     soStatus: f.so?.status ?? null,
-    instalment1Received: instalmentOneReceived(f.billing),
+    instalment1Received: isFirstPaymentIn || instalmentOneReceived(f.billing),
     shopDrawingsSigned: shop ? shop.status === "done" : null,
     permit: permitStateOf(byKey.get("renovation_permit")),
   });

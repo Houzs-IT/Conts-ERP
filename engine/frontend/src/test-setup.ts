@@ -23,8 +23,9 @@
 // unaffected. This does not paper over a leak — unmounting RUNS the effect
 // cleanups, which is exactly where the timers are cleared.
 
-import { afterEach } from "vitest";
+import { afterEach, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
+import { forgetListMemory } from "./hooks/useListMemory";
 
 afterEach(() => {
   cleanup();
@@ -34,10 +35,20 @@ afterEach(() => {
      its own address; here each test gets a clean one. (Node-environment
      files have no window at all.) */
   if (typeof window === "undefined") return;
+  /* Lists remember their search, filters and tab for the browser tab (hooks/useListMemory); jsdom keeps one
+     session for a whole file, so a tab one test picks would open the next test's list on it. */
+  forgetListMemory();
   const url = new URL(window.location.href);
   const stale = [...url.searchParams.keys()].filter((k) => k.startsWith("cf."));
   if (stale.length > 0) {
     for (const k of stale) url.searchParams.delete(k);
     window.history.replaceState(window.history.state, "", url);
   }
+});
+
+// A test's page changes apply at once, as they do under AppRouter.
+vi.mock("react-router-dom", async (importOriginal) => {
+  const m = await importOriginal<typeof import("react-router-dom")>();
+  const MemoryRouter: typeof m.MemoryRouter = (props) => m.MemoryRouter({ useTransitions: false, ...props });
+  return { ...m, MemoryRouter };
 });

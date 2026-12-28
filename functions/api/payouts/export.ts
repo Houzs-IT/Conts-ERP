@@ -5,7 +5,7 @@ import { bankAccountsReady } from '../../_lib/ownerBank';
 const STATES = ['failed', 'pending', 'processing', 'paid', 'cancelled'];
 const CAP = 5000;
 const HAND_NOTE = 'Could not split this payout by account. It is the whole payout under the main account, but some units of this owner pay to other accounts. Check each unit.';
-// Neutral on purpose: a whole row comes from a unit at zero or below, lines that do not add up, or a line with no unit
+// Neutral on purpose: a whole row comes from a unit below zero, lines that do not add up, or a line with no unit
 // (review M1), so the note does not name one reason.
 const UNIT_NOTE = 'Could not split this payout by unit, so it is one transfer for the whole payout. Check its units by hand.';
 /** How the file groups an owner's payout into transfers (chew, 13 Nov 2026: chosen at each download, "每次下载时选"):
@@ -53,9 +53,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   // A payout is split by the chosen grouping (building, owner or unit) and bank account through its statement's lines:
   // each line names its unit, and the lines add up to the payout. A unit pays to the account chosen for it (0180), else
-  // the owner's main account. A payout whose lines do not add up, or that would leave a group and account at zero or
-  // below (repairs bigger than that income), stays whole under the owner's main account, so every row is one real,
-  // positive transfer. If that owner has any unit on another account, or the file was asked by unit and the whole row
+  // the owner's main account. A group and account at zero has no transfer: a unit that was short is paid nothing, and what
+  // it was short is deducted later (src/lib/carryOver.ts). A payout whose lines do not add up, or that would leave one below
+  // zero (repairs bigger than that income), stays whole under the owner's main account, so every row is one real, positive
+  // transfer. If that owner has any unit on another account, or the file was asked by unit and the whole row
   // lists several units (it lists every unit of the owner), the row is flagged for a hand check instead of being paid
   // silently.
   const ready = await bankAccountsReady(env);
@@ -81,7 +82,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       SELECT y.id FROM y
       WHERE (SELECT SUM(x.amount) FROM lines x WHERE x.payout_id = y.id) = y.amount
         AND NOT EXISTS (SELECT 1 FROM lines x WHERE x.payout_id = y.id AND x.unit_id IS NULL)
-        AND NOT EXISTS (SELECT 1 FROM buckets b WHERE b.payout_id = y.id AND b.amount <= 0)
+        AND NOT EXISTS (SELECT 1 FROM buckets b WHERE b.payout_id = y.id AND b.amount < 0)
     ), pieces AS (
       SELECT y.id, y.owner_id, ${bucket} AS bucket, ${acct} AS acct, p.name || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit, x.amount, false AS by_hand, false AS by_unit
       FROM y JOIN split USING (id) JOIN lines x ON x.payout_id = y.id JOIN units u ON u.id = x.unit_id JOIN properties p ON p.id = u.property_id
@@ -98,7 +99,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
            x.display_name, MIN(x.bank_name) AS bank_name, x.account_number AS bank_account_number, SUM(x.amount) AS amount, COUNT(DISTINCT x.id)::int AS payouts,
            string_agg(DISTINCT x.id, ',') AS payout_ids, bool_or(x.by_hand) AS check_by_hand, bool_or(x.by_unit) AS unsplit_unit
     FROM paid x
-    GROUP BY x.owner_id, x.display_name, x.bucket, x.account_number
+    GROUP BY x.owner_id, x.display_name, x.bucket, x.account_number HAVING SUM(x.amount) > 0
     ORDER BY amount DESC, x.display_name, units
     LIMIT ?`, ...args, CAP + 1);
 

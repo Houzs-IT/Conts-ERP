@@ -48,8 +48,12 @@ export type AgingReportData = {
   differenceSen: number;
   /** Open invoices brought over as migrated paperwork: never booked here, not aged. */
   outside: { count: number; sen: number };
+  /** Creditor side: supplier bills with money owing that no journal carries, so they are not in the ledger or here. */
+  notInLedger?: { count: number; sen: number };
   /** The OPENING journal on these controls: explained by the opening documents, and left as one unsplit line. */
   opening: { splitSen: number; unsplitSen: number };
+  /** Debtor side: customer money received up to the day that finance has not confirmed, still inside the balances. */
+  unconfirmedReceived?: { count: number; sen: number };
 };
 
 /** The five columns' names. */

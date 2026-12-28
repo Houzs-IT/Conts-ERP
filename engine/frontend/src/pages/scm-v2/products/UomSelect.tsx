@@ -6,7 +6,7 @@ import styles from '../Products.module.css';
 export function UomSelect({ value, onChange, id, keep }: { value: string; onChange: (v: string) => void; id?: string; keep?: string | null }) {
   const units = useRenovationCatalog().pickableUoms(keep === undefined ? value : keep);
   return (
-    <select id={id} aria-label="Unit" className={styles.fieldSelect} value={value} onChange={(e) => onChange(e.target.value)}>
+    <select id={id} aria-label="UOM" className={styles.fieldSelect} value={value} onChange={(e) => onChange(e.target.value)}>
       {units.map((u) => (
         <option key={u.code} value={u.code}>
           {u.label}{u.printLabel !== u.code ? ` (prints ${u.printLabel})` : ` (${u.code})`}{u.active === false ? ' - hidden' : ''}

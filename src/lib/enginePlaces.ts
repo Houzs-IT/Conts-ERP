@@ -31,6 +31,17 @@ export function rememberEnginePath(menu: string, path: string): void {
   } catch { /* storage blocked: a page tab or a refresh opens the menu's list */ }
 }
 
+/** The frame said the record at `path` was not found: a menu left on it goes back to its list next time, instead of
+ *  reopening the missing record (experience walk W8-42). A menu since left elsewhere keeps its place. */
+export function forgetEnginePath(menu: string, path: string): void {
+  const places = readPlaces();
+  if (places[menu] !== path) return;
+  delete places[menu];
+  try {
+    sessionStorage.setItem(ENGINE_PLACES_KEY, JSON.stringify(places));
+  } catch { /* storage blocked: nothing was kept */ }
+}
+
 const ENGINE_SIGN_IN_KEY = 'conts.engineSignIn.v1';
 
 export type EngineSession = { site: string; token: string; sessionPass: string | null; userId?: string };

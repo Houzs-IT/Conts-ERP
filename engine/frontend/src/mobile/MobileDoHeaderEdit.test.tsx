@@ -141,10 +141,10 @@ describe("MobileDoHeaderEdit — locked by a Sales Invoice (owner ruling 2026-09
     const { onSaved } = mount();
     expect(await screen.findByText(/Sales Invoice or Delivery Return already exists/)).toBeTruthy();
     for (const l of ["Customer name", "Phone", "Email", ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL,
-      "Emergency contact name", "Emergency contact phone", "DO date", "Customer delivery date", "Note", "Venue"]) {
+      "Emergency contact name", "Emergency contact phone", "DO date", "Customer delivery date", "Remarks", "Venue"]) {
       expect(input(l).disabled, `${l} should be locked`).toBe(true);
     }
-    for (const l of ["Driver", "Vehicle", "Expected delivery"]) {
+    for (const l of ["Driver", "Vehicle", "Delivery date"]) {
       expect(input(l).disabled, `${l} should stay open`).toBe(false);
     }
     await userEvent.clear(input("Vehicle"));

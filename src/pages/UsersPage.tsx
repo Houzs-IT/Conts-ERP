@@ -30,9 +30,11 @@ import type { Department, Tone, UserRole, UserSide } from '../lib/types';
 import { HistoryDisclosure } from '../components/RecordHistory';
 import { RowActions, type RowAction } from '../components/RowActions';
 import { deliveryToast } from '../lib/emailDelivery';
+import { NO_MAIL_INVITE, inviteLine } from '../lib/inviteLine';
 import Icon from '../components/Icon';
 import { hasRealEmail } from '../lib/pin';
 import { isFieldRole } from '../lib/fieldRoles';
+import { ACCOUNT_STATE, accountState, neverSignedIn } from '../lib/accountState';
 
 /* ------------------------------------------------------------------ *
  * Users and roles — three tabs (routes.json → SYSTEM → UsersPage):
@@ -65,8 +67,10 @@ interface Row {
   extraRoles?: { positionId: string; departmentId: string }[];
   managerId: string | null;
   isActive: boolean; mustChangePassword: boolean; isLocked?: boolean; twoStep?: boolean; lastLoginAt: string | null;
-  /** When the newest invitation email went out (audit_log user.invite / user.resend_invite). */
+  /** When the newest invitation was made (audit_log user.invite / user.resend_invite), sent or not. */
   lastInvitedAt?: string | null;
+  /** When the newest invitation email really went out; null when it failed or has not gone yet. */
+  inviteSentAt?: string | null;
 }
 interface Payload { data: Row[]; generatedAt: string; rolesField?: boolean }
 
@@ -96,38 +100,32 @@ const FALLBACK: Payload = {
   ],
 };
 
-/** Invited but never signed in is a distinct state from active — an account on
- *  a temporary password is a security item, not a neutral one. Owners are portal
- *  users, never part of the staff account states. */
-function status(u: Row): { label: string; tone: Tone } {
-  if (!u.isActive) return { label: 'Inactive', tone: 'neutral' };
-  if (u.isLocked) return { label: 'Locked', tone: 'critical' };
-  if (u.role === 'owner') return { label: 'Portal only', tone: 'neutral' };
-  if (u.mustChangePassword && !u.lastLoginAt) return { label: 'Invited', tone: 'warning' };
-  return { label: 'Active', tone: 'success' };
-}
+/** The account's state (src/lib/accountState.ts), the same rule System health counts by. An account invited and never
+ *  signed in (neverSignedIn) can have its invitation sent again or cancelled. */
+const status = (u: Row): { label: string; tone: Tone } => ACCOUNT_STATE[accountState(u)];
 
 const isFieldLogin = (u: Pick<Row, 'role'>): boolean => isFieldRole(u.role);
-const isInvited = (u: Row) => status(u).label === 'Invited' && !isFieldLogin(u);
+// A locked invitee still counts: they need the invitation, and sending it again unlocks them. Owners are not staff invitees.
+const isInvited = (u: Row) => u.isActive && neverSignedIn(u) && u.role !== 'owner' && !isFieldLogin(u);
 /** "7 active, 7 invited, 2 switched off": the same states as the table's Status column, so the numbers add up. */
 function accountsBreakdown(rows: Row[]) {
   const by = (label: string) => rows.filter(r => status(r).label === label).length;
-  return ([['Active', 'active'], ['Invited', 'invited'], ['Locked', 'locked'], ['Inactive', 'switched off'], ['Portal only', 'owner logins']] as const)
+  return ([['Active', 'active'], ['Invited', 'invited'], ['Locked', 'locked'], ['Inactive', 'switched off'], ['Portal only', 'owner logins'], ['Has not signed in yet', 'owner invitations not used']] as const)
     .map(([label, word]) => [by(label), word] as const).filter(([n]) => n > 0).map(([n, word]) => `${count(n)} ${word}`).join(', ');
 }
 const SIGNED_OUT_NOTE = 'They have been signed out on every device. When they sign in with this, they must choose their own password before they can do anything else.';
-const FIRST_PIN_NOTE = 'Give this to them in person. On the field app they sign in with the employee ID and this PIN, then choose their own PIN.';
-const NO_MAIL_INVITE = 'To get them in now, use Reset password in their row menu and pass the temporary password on yourself.';
+const FIRST_PIN_NOTE = 'Give this to them in person. On the field app they sign in with the employee ID and this PIN within 7 days, then choose their own PIN.';
 
-/** When the newest invitation went out, and a Resend button for management. */
+/** Whether the newest invitation email went out, and a Resend button for management. */
 const ACCOUNT_KEYS = new Set(['edit', 'invite', 'on']);
 /** The email, or for a PIN-only login its employee ID. */
 const contactOf = (u: Pick<Row, 'email' | 'employeeId'>): string => (hasRealEmail(u.email) ? u.email : u.employeeId ?? 'No email');
 
 function InviteCell({ u, onResend }: { u: Row; onResend?: () => void }) {
+  const line = inviteLine(u.inviteSentAt, date);
   return (
     <span className="flex items-center gap-2 min-w-0 flex-wrap" onClick={e => e.stopPropagation()}>
-      <span className="text-caption text-muted-ink whitespace-nowrap">{u.lastInvitedAt ? `Sent ${date(u.lastInvitedAt)}` : 'Date unknown'}</span>
+      <span className={cx('text-caption whitespace-nowrap', line.warn ? 'text-warning font-semibold' : 'text-muted-ink')}>{line.text}</span>
       {onResend && (
         <button type="button" onClick={onResend} aria-label={`Resend invitation to ${personName(u.fullName)}`}
           className="inline-flex items-center gap-1 px-1.5 py-0.5 max-md:min-h-11 rounded-control border-none bg-transparent text-caption font-semibold text-ink-2 cursor-pointer hover:bg-muted hover:text-ink [font-family:inherit]">
@@ -264,7 +262,7 @@ export default function UsersPage() {
             : <span className="text-caption text-muted-ink whitespace-nowrap">{u.lastLoginAt ? `Signed in ${date(u.lastLoginAt)}` : 'Never signed in'}</span>}
         </span>
       ) },
-    { key: 'invited', label: 'Invitation sent', type: 'date', value: u => (isInvited(u) ? u.lastInvitedAt ?? null : null), hidden: true, width: 140 },
+    { key: 'invited', label: 'Invitation sent', type: 'date', value: u => (isInvited(u) ? u.inviteSentAt ?? null : null), hidden: true, width: 140 },
     // The menu is read through a ref: its actions depend on state the memoised columns would otherwise hold stale.
     { key: 'actions', label: '', width: 40, align: 'right', noExport: true, sortable: false, filter: false, hideable: false,
       render: u => <RowActions name={personName(u.fullName)} items={actionsRef.current(u)} /> },
@@ -322,7 +320,7 @@ export default function UsersPage() {
       });
       toast(res.delivery === 'sent'
         ? { tone: 'success', title: `Invitation sent to ${fullName.trim()}.`, body: 'A temporary password was emailed. They must change it on first sign-in.' }
-        : { tone: 'warning', title: `${fullName.trim()}'s account was created, but the email was not delivered.`, body: res.reason ?? 'The email service is not connected, so the invitation is queued. Ask them to use Forgot password once email works.' });
+        : { tone: 'warning', title: `${fullName.trim()}'s account was created, but the email was not delivered.`, body: `${(res.reason ?? 'The email service is not connected').replace(/\.$/, '')}. ${NO_MAIL_INVITE}` });
       reload();
       resetInvite();
     } catch (err) {
@@ -410,7 +408,7 @@ export default function UsersPage() {
     setConfirm({
       title: `Resend the invitation to ${personName(u.fullName)}?`,
       body: 'They get a fresh temporary password by email. The one in the earlier email stops working.',
-      meta: `Sent to ${u.email}${u.lastInvitedAt ? ` · last sent ${date(u.lastInvitedAt)}` : ''}`, confirmLabel: 'Resend invitation', busyLabel: 'Sending…',
+      meta: `Sent to ${u.email}${u.inviteSentAt ? ` · last sent ${date(u.inviteSentAt)}` : ' · the last email was not sent'}`, confirmLabel: 'Resend invitation', busyLabel: 'Sending…',
       onConfirm: () => resendInvite(u),
     });
   }
@@ -438,7 +436,7 @@ export default function UsersPage() {
     if (noMail) toast({ tone: 'critical', title: 'Invitations were not emailed: email is not set up on this system.',
       body: `New temporary passwords were made for ${plural(list.length - refused.length, 'person', 'people')}, but no mail provider key is set here, so nothing went out. ${NO_MAIL_INVITE}${tail}` });
     else if (other || refused.length) toast({ tone: 'warning', title: `${sent} of ${list.length} invitations sent.`,
-      body: `${other ? `${other} queued or failed and will be retried.` : ''}${tail}`.trim() });
+      body: `${other ? `${other} still waiting or failed, and will be sent again.` : ''}${tail}`.trim() });
     else toast({ tone: 'success', title: `${plural(sent, 'invitation')} re-sent.`, body: 'Each person has a fresh temporary password by email.' });
   }
 
@@ -448,8 +446,8 @@ export default function UsersPage() {
       const res = (await call()) as { delivery?: string; reason?: string } | undefined;
       if (res?.delivery && res.delivery !== 'sent') {
         toast(res.delivery === 'failed'
-          ? { tone: 'critical', title: 'The email could not be sent.', body: res.reason ?? 'The email provider is not configured.' }
-          : { tone: 'warning', title: 'Email queued, not yet delivered.', body: res.reason ?? 'It will send shortly.' });
+          ? { tone: 'critical', title: 'The email could not be sent.', body: res.reason ?? 'Email sending is not set up on this system.' }
+          : { tone: 'warning', title: 'The email is waiting to be sent.', body: res.reason ?? 'It will send shortly.' });
       } else toast({ tone: 'success', title: done, body });
       reload();
       setConfirm(null);
@@ -481,7 +479,7 @@ export default function UsersPage() {
   actionsRef.current = u => actionsFor(u);
   function actionsFor(u: Row): RowAction[] {
     const self = u.id === me?.id;
-    const invited = status(u).label === 'Invited';
+    const invited = neverSignedIn(u);
     // Only management may change an account (functions/api/users/[id].ts); others read the list.
     if (!canManage) return [];
     const items: RowAction[] = [{ key: 'edit', label: 'Edit user info', icon: 'Pencil', run: () => openEdit(u) }];
@@ -495,9 +493,10 @@ export default function UsersPage() {
     }) });
     // Never for another management account (owner, 24 Nov 2026; reset-link.ts refuses it too).
     if (u.isActive && !invited && !field && u.role !== 'management') items.push({ key: 'link', label: 'Get a reset link to pass on', icon: 'Link', run: () => makeResetLink(u) });
-    if (u.isActive && !self) items.push({ key: 'temp', label: field ? 'Reset PIN' : 'Reset password', icon: 'KeyRound', run: () => setConfirm({
+    // Nor a temporary password (users/[id]/security.ts refuses it): they use the emailed link.
+    if (u.isActive && !self && u.role !== 'management') items.push({ key: 'temp', label: field ? 'Reset PIN' : 'Reset password', icon: 'KeyRound', run: () => setConfirm({
       title: `Reset ${personName(u.fullName)}'s ${field ? 'PIN' : 'password'}?`,
-      body: 'Their current password stops working and they are signed out on every device now. You get a temporary password to give them; when they sign in with it, they must choose their own before they can do anything else.',
+      body: 'Their current password stops working and they are signed out on every device now, connected AI apps included. You get a temporary password to give them, which works for 7 days; when they sign in with it, they must choose their own before they can do anything else.',
       confirmLabel: 'Reset and sign out', busyLabel: 'Resetting…', danger: true,
       onConfirm: () => act(u, async () => {
         const res = await api.post<{ tempPassword: string }>(`/users/${u.id}/security`, { action: 'temp_password' });
@@ -506,7 +505,7 @@ export default function UsersPage() {
     }) });
     if (!self) items.push({ key: 'revoke', label: 'Sign out everywhere', icon: 'LogOut', run: () => setConfirm({
       title: `Sign ${personName(u.fullName)} out everywhere?`,
-      body: 'Ends their sessions on every phone and computer straight away. Their password does not change, so they can sign in again. Use this for a lost phone or a shared computer.',
+      body: 'Ends their sessions on every phone and computer straight away, and disconnects their AI apps. Their password does not change, so they can sign in again. Use this for a lost phone or a shared computer.',
       confirmLabel: 'Sign out everywhere', busyLabel: 'Signing out…', danger: true,
       onConfirm: () => act(u, security(u, 'revoke_sessions'), `${personName(u.fullName)} has been signed out on every device.`),
     }) });
@@ -534,8 +533,14 @@ export default function UsersPage() {
       confirmLabel: 'Switch on', busyLabel: 'Saving…',
       onConfirm: () => act(u, setActive(u, true), `${personName(u.fullName)}'s account is switched back on.`),
     }) });
+    if (!self && neverSignedIn(u) && !field) items.push({ key: 'cancel', label: 'Cancel invitation', icon: 'Trash2', danger: true, run: () => setConfirm({
+      title: `Cancel ${personName(u.fullName)}'s invitation?`,
+      body: 'The account is removed and the email is free to invite again. Use this when the wrong person or the wrong address was invited.',
+      meta: u.email, confirmLabel: 'Cancel invitation', busyLabel: 'Removing…', danger: true,
+      onConfirm: () => act(u, () => api.del(`/users/${u.id}`), `${personName(u.fullName)}'s invitation is cancelled.`),
+    }) });
     // Grouped like the menu reads: account first, then sign-in security, then what locks the person out.
-    const groupOf = (a: RowAction): string => (a.key === 'off' ? 'Danger zone' : ACCOUNT_KEYS.has(a.key) ? 'Account' : 'Security');
+    const groupOf = (a: RowAction): string => (a.key === 'off' || a.key === 'cancel' ? 'Danger zone' : ACCOUNT_KEYS.has(a.key) ? 'Account' : 'Security');
     const order = ['Account', 'Security', 'Danger zone'];
     return items.map(a => ({ ...a, group: groupOf(a) })).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
   }
@@ -569,7 +574,7 @@ export default function UsersPage() {
       ? { managerId: editManager || null, isActive: editActive, fullName: editName.trim(), phone: editPhone.trim() || null, positionId: editPositionId || null }
       : {
         managerId: editManager || null, isActive: editActive,
-        fullName: editName.trim(), email: editEmail.trim().toLowerCase(),
+        fullName: editName.trim(), ...(isOwner ? {} : { email: editEmail.trim().toLowerCase() }),
         ...(isOwner ? { phone: editPhone.trim() || null } : { side: editSide, departmentId: editDepartmentId, positionId: editPositionId || null }),
         ...(!isOwner && data?.rolesField ? { extraPositionIds } : {}),
       };
@@ -577,7 +582,7 @@ export default function UsersPage() {
       await api.patch(`/users/${editing.id}`, patch);
       setEdits(m => ({ ...m, [editing.id]: {
         ...m[editing.id], managerId: patch.managerId, isActive: patch.isActive, fullName: patch.fullName,
-        ...(editingField ? {} : { email: editEmail.trim().toLowerCase() }),
+        ...(editingField || isOwner ? {} : { email: editEmail.trim().toLowerCase() }),
         ...(isOwner || editingField ? { phone: editPhone.trim() || null } : {}),
         ...(isOwner ? {} : { side: editSide, departmentId: editDepartmentId, positionId: editPositionId || null, department: editedDept?.name ?? null, position: editedPosition?.name ?? null }),
         ...(!isOwner && data?.rolesField ? { extraRoles: extraPositionIds.flatMap(id => { const hit = positionById.get(id); return hit ? [{ positionId: id, departmentId: hit.department.id }] : []; }) } : {}),
@@ -780,7 +785,7 @@ export default function UsersPage() {
             <Select label="Reports to" showLabel size="md" value={managerId} onChange={setManagerId} placeholder="No manager"
               options={managerOptions(staff)} />
             <div className="text-meta text-muted-ink leading-[1.5]">
-              Works on closes the other side’s screens; the department and position set their permissions. The reporting line is for escalation and rosters only. A cleaner or technician added here is on HR &gt; Employees too. Owners are added from their own record under Owners.
+              A person only sees the side (The Conts or Dream Crafter) their department works on; the department and position set their permissions. The reporting line is for escalation and rosters only. A cleaner or technician added here is on HR &gt; Employees too. Owners are added from their own record under Owners.
             </div>
           </form>
           {lastTempPassword && (
@@ -808,10 +813,13 @@ export default function UsersPage() {
         >
           <form id="edit-form" onSubmit={submitEdit} className="flex flex-col gap-4">
             <Field label="Full name" value={editName} onChange={e => setEditName(e.target.value)} error={editErrors.fullName} />
-            {!isFieldLogin(editing) && <Field label="Email" type="email" value={editEmail} onChange={e => setEditEmail(e.target.value)} error={editErrors.email} />}
+            {!isFieldLogin(editing) && <Field label="Email" type="email" value={editEmail} onChange={e => setEditEmail(e.target.value)} error={editErrors.email}
+              disabled={editing.role === 'owner' || (editing.role === 'management' && editing.id !== me?.id)}
+              help={editing.role === 'owner' ? 'Change it on their profile under Owners.' : editing.role === 'management' && editing.id !== me?.id ? 'Only they can change this email.' : undefined} />}
             {(editing.role === 'owner' || isFieldLogin(editing)) && <PhoneInput label="Phone" value={editPhone} onChange={setEditPhone} error={editErrors.phone} />}
             {editing.role !== 'owner' && <PlaceFields departments={editDepartmentsOf(editing)} side={editSide} onSide={setEditSide} departmentId={editDepartmentId} positionId={editPositionId}
               onDepartment={v => { setEditDepartmentId(v); setEditPositionId(''); }} onPosition={setEditPositionId}
+              locked={editing.role === 'management' && editing.id !== me?.id ? 'Only they can change their department and position.' : undefined}
               errors={{ side: editErrors.side, departmentId: editErrors.departmentId, positionId: editErrors.positionId }} />}
             {editTakesExtras && (
               <ExtraRolesField departments={departments} mainPositionId={editPositionId} value={editExtras} onChange={setEditExtras} error={editErrors.extraPositionIds} />
@@ -933,10 +941,12 @@ function positionProblemOf(department: Department | undefined, positionId: strin
   return department.positions.length === 0 ? `${department.name} has no positions yet. Add one under Permissions > Setup first.` : 'Pick a position.';
 }
 
-function PlaceFields({ departments, side, onSide, departmentId, positionId, onDepartment, onPosition, errors }: {
+function PlaceFields({ departments, side, onSide, departmentId, positionId, onDepartment, onPosition, errors, locked }: {
   departments: Department[]; side: UserSide; onSide: (s: UserSide) => void; departmentId: string; positionId: string;
   onDepartment: (id: string) => void; onPosition: (id: string) => void;
   errors: { side?: string; departmentId?: string; positionId?: string };
+  /** Why the department and position cannot be changed here. */
+  locked?: string;
 }) {
   const offered = departments;
   const dept = offered.find(d => d.id === departmentId);
@@ -950,16 +960,17 @@ function PlaceFields({ departments, side, onSide, departmentId, positionId, onDe
     <div className="flex flex-col gap-2">
       <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-4">
         <div className="flex flex-col gap-1">
-          <Select label="Department" showLabel size="md" value={departmentId} onChange={pickDepartment} placeholder="Pick a department"
+          <Select label="Department" showLabel size="md" value={departmentId} onChange={pickDepartment} placeholder="Pick a department" disabled={!!locked}
             options={offered.map(d => ({ value: d.id, label: d.name }))} />
           {errors.departmentId && <span className={cx('text-meta', TONE.critical.text)}>{errors.departmentId}</span>}
         </div>
         <div className="flex flex-col gap-1">
-          <Select label="Position" showLabel size="md" value={positionId} onChange={onPosition} placeholder="Pick a position" disabled={!dept || hasNoPositions}
+          <Select label="Position" showLabel size="md" value={positionId} onChange={onPosition} placeholder="Pick a position" disabled={!!locked || !dept || hasNoPositions}
             options={(dept?.positions ?? []).map(p => ({ value: p.id, label: p.name }))} />
           {errors.positionId && !hasNoPositions && <span className={cx('text-meta', TONE.critical.text)}>{errors.positionId}</span>}
         </div>
       </div>
+      {locked && <span className="text-meta text-muted-ink">{locked}</span>}
       {dept && <span className="text-meta text-muted-ink">{departmentNote(dept)}</span>}
       {dept?.side === 'both' && (
         <div className="flex flex-col gap-1.5">
@@ -1036,7 +1047,7 @@ function UserQuickView({ u, roles, side, manager, actions, onCopy, onClose }: {
           {actions.map(a => (
             <Button key={a.key} size="sm" variant={a.danger ? 'danger' : a.key === 'edit' ? 'primary' : 'secondary'}
               icon={<Icon name={a.icon} size="sm" />} onClick={() => { onClose(); a.run(); }}>
-              {a.key === 'edit' ? 'Edit roles' : a.label}
+              {a.key === 'edit' ? 'Edit user' : a.label}
             </Button>
           ))}
         </div>

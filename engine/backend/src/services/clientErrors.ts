@@ -1,3 +1,4 @@
+import { withoutLinkKeys } from "../lib/link-tokens";
 import type { Env } from "../types";
 import { sendEmail, publicUrl } from "./email";
 
@@ -106,8 +107,8 @@ export async function runClientErrorDigest(
     .all<DigestRow & { n: number | string; affected_users: number | string }>();
 
   const rows: DigestRow[] = (res.results ?? []).map((r) => ({
-    message: String(r.message ?? ""),
-    route: String(r.route ?? ""),
+    message: withoutLinkKeys(String(r.message ?? "")),
+    route: withoutLinkKeys(String(r.route ?? "")),
     build_id: String(r.build_id ?? ""),
     n: Number(r.n),
     affected_users: Number(r.affected_users),

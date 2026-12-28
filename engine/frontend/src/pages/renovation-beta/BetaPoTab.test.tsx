@@ -183,7 +183,7 @@ describe("PO tab", () => {
     h.furniture = true;
     h.coverage = [{ id: "sofa", stock_state: "stock", coverage_po: null, coverage_eta: null, ready_source_pos: [], stock_status_effective: "READY" }];
     renderTab();
-    expect(await screen.findByText("READY")).toBeTruthy();
+    expect(await screen.findByText("Ready")).toBeTruthy();
     h.coverage = [];
     h.furniture = false;
   });

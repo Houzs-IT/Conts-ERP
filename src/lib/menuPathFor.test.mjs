@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 
 const { menuPathFor } = await import('./scmEngine.ts');
 
-test('a purchase invoice opened from Finance → AP invoices stays under AP invoices', () => {
+test('a purchase invoice opened from Finance → Supplier bills stays under Supplier bills', () => {
   assert.equal(menuPathFor('/scm/purchase-invoices/abc', '/finance/ap-invoices'), '/finance/ap-invoices');
 });
 

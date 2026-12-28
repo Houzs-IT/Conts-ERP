@@ -9,9 +9,9 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { History, Pencil, X } from 'lucide-react';
+import { ArrowLeft, History, Pencil } from 'lucide-react';
 import { Button } from '@2990s/design-system';
-import { adjustmentReasonLabel, fmtDateTime, fmtQty } from '@2990s/shared';
+import { adjustmentReasonLabel, fmtDateTime, fmtQty, fmtSen } from '@2990s/shared';
 import { SkeletonDetailPage } from '../../vendor/scm/components/Skeleton';
 import { useWarehouses } from '../../vendor/scm/lib/inventory-queries';
 import { useStockAdjustmentDoc } from '../../vendor/scm/lib/stock-queries';
@@ -74,8 +74,9 @@ export const StockAdjustmentDetail = () => {
             <Button variant="primary" size="md" onClick={() => navigate(`/scm/stock-adjustments/${doc.id}/edit`)}>
               <Pencil {...ICON} /> Edit
             </Button>
+            {/* Leaves the page; "Close" beside Edit read as closing the document (walk W4-19). */}
             <Button variant="ghost" size="md" onClick={() => navigate('/scm/stock-adjustments')}>
-              <X {...ICON} /> Close
+              <ArrowLeft {...ICON} /> Back to list
             </Button>
           </div>
         }
@@ -139,6 +140,9 @@ export const StockAdjustmentDetail = () => {
                   <td>{l.batch_no || '—'}</td>
                   <td className={styles.tableRight} style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: qtyColor(l.qty) }}>
                     {l.qty > 0 ? '+' : ''}{fmtQty(l.qty)}
+                    {l.qty > 0 && Number(l.unit_cost_sen) > 0 && (
+                      <div style={{ fontWeight: 400, fontSize: 'var(--fs-11)', color: 'var(--fg-muted)' }}>{fmtSen(l.unit_cost_sen)} each</div>
+                    )}
                   </td>
                   <td>{l.reason_code ? adjustmentReasonLabel(l.reason_code) : '—'}</td>
                   <td>{l.notes || '—'}</td>

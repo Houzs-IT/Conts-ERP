@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Suspense, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { lazyPage } from '../../lib/lazyPage';
 import { Modal } from '../Modal';
 import { DemoReservationBar, useDemoOn } from '../demo/DemoRecords';
 import { Drawer, useDrawerDirty } from '../Dialog';
@@ -28,11 +29,12 @@ import ApprovalBanner from '../ApprovalBanner';
 import { DocumentsSection, type GuestDocument } from './GuestDocuments';
 import { isStaged, stagedToast, useApprovalsOn, type Approval } from '../../lib/approvals';
 import { CloseButton } from '../CloseButton';
+import { ConnectTemplatePanel } from '../ConnectTemplatePanel';
 import { moneyStatus, lastPaidOn, isOtaChannel } from '../../lib/payoutStatus';
 import { Link } from 'react-router-dom';
 import type { Review } from '../../pages/reviews/ReviewCard';
 // Loaded on its own: the drawer is in the first bundle every page loads, which has no room to spare.
-const ReservationReview = lazy(() => import('../../pages/reviews/ReservationReview'));
+const ReservationReview = lazyPage(() => import('../../pages/reviews/ReservationReview'));
 
 /* ------------------------------------------------------------------ */
 /* Shapes (GET /api/reservations/:id)                                  */
@@ -179,7 +181,7 @@ function MoneyPanel({ d, onRecord, onRemove, onChangeAmount }: { d: Detail; onRe
   return (
     <div className="flex flex-col gap-2">
       <div className="border border-solid border-line rounded-card overflow-hidden">
-        <Group title="Guest paid">
+        <Group title="Guest total">
           {room && <Line label={roomLabel} value={rm(room.amount)} />}
           {fees.map(l => <Line key={l.key} label={l.label} sub={l.sub} value={rm(l.amount)} />)}
           <Line strong label={dead ? `Total (MYR) before it was ${d.state === 'cancelled' ? 'cancelled' : 'marked no-show'}` : 'Total (MYR)'}
@@ -331,18 +333,21 @@ export function MessageGuestModal({ r, onClose, onSent }: { r: { id: string; gue
   }
   return (
     <CentreModal eyebrow="Reservations" title={`Message ${r.guestName || 'guest'}`} sub={`Goes to the guest's ${thread} conversation when that channel is connected.`} onClose={() => { if (!busy) onClose(); }}>
-      <form onSubmit={submit} className="px-[22px] py-4 flex flex-col gap-[14px] overflow-y-auto min-h-0">
-        <div className="flex flex-col gap-[6px]">
-          <label htmlFor="bk-msg" className="text-meta font-medium text-muted-ink">Message</label>
-          <textarea id="bk-msg" required value={body} onChange={e => setBody(e.target.value)} rows={4}
-            placeholder={`Hi ${greetName(r.guestName)}, a quick note about your reservation…`}
-            className="block w-full box-border text-ink bg-white border border-solid border-line rounded-control outline-none [font-family:inherit] text-copy p-[10px_12px] resize-y" />
-        </div>
-        <ModalActions>
-          <Button type="button" size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button type="submit" size="sm" variant="primary" loading={busy} disabled={!body.trim()} disabledReason="Write a message first.">Send message</Button>
-        </ModalActions>
-      </form>
+      <div className="px-[22px] py-4 flex flex-col gap-[14px] overflow-y-auto min-h-0">
+        <form onSubmit={submit} className="flex flex-col gap-[14px]">
+          <div className="flex flex-col gap-[6px]">
+            <label htmlFor="bk-msg" className="text-meta font-medium text-muted-ink">Message</label>
+            <textarea id="bk-msg" required value={body} onChange={e => setBody(e.target.value)} rows={4}
+              placeholder={`Hi ${greetName(r.guestName)}, a quick note about your reservation…`}
+              className="block w-full box-border text-ink bg-white border border-solid border-line rounded-control outline-none [font-family:inherit] text-copy p-[10px_12px] resize-y" />
+          </div>
+          <div className="flex items-center justify-end flex-wrap gap-2">
+            <Button type="button" size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+            <Button type="submit" size="sm" variant="primary" loading={busy} disabled={!body.trim()} disabledReason="Write a message first.">Send message</Button>
+          </div>
+        </form>
+        <ConnectTemplatePanel reservationId={r.id} guestName={r.guestName} onSent={() => { onSent?.(); onClose(); }} />
+      </div>
     </CentreModal>
   );
 }
@@ -1044,10 +1049,10 @@ function Panel({ id, summary, onClose, onChanged, onDuplicated }: {
               ? <GuestPhoneRow guestId={d.guestId} phone={d.guestPhone} onSaved={() => { reload(); onChanged?.(id); }} />
               : <div className="flex justify-between gap-3"><span className="text-muted-ink">Phone</span><span className="text-right break-all"><PhoneText value={d.guestPhone} className="text-ink" /></span></div>}
             {d.guestEmail && <div className="flex justify-between gap-3"><span className="text-muted-ink">Email</span><span className="text-right break-all">{d.guestEmail}</span></div>}
-            {nationality || !d.country ? (
+            {nationality ? (
               <div className="flex justify-between gap-3"><span className="text-muted-ink">Nationality</span>
-                <span className="text-right">{nationality ?? '—'}{nationality && !/malaysia/i.test(nationality) ? <span className="text-muted-ink"> · tourism tax applies</span> : null}</span></div>
-            ) : (
+                <span className="text-right">{nationality}{!/malaysia/i.test(nationality) ? <span className="text-muted-ink"> · tourism tax applies</span> : null}</span></div>
+            ) : !d.country ? null : (
               // No nationality on record: the phone number's country says where the guest is likely from, but it is not
               // a nationality, so it says nothing about tourism tax.
               <div className="flex justify-between gap-3"><span className="text-muted-ink">Country</span>

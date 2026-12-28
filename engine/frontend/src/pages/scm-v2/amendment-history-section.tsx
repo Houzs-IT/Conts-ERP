@@ -20,7 +20,7 @@ export function AmendmentHistorySection({
 }) {
   const { actorNameOf } = useStaffLookup();
   const hasRows = rows.length > 0;
-  const title = hasRows && !isLoading && !error ? `Amendments · ${rows.length}` : 'Amendments';
+  const title = hasRows && !isLoading && !error ? `Variation orders · ${rows.length}` : 'Variation orders';
 
   if (isLoading) return <Section title={title}><p className="text-[13px] text-ink-muted">Loading amendments…</p></Section>;
   if (error) {

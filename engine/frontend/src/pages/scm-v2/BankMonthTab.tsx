@@ -117,8 +117,9 @@ export const BankMonthTab = () => {
       {cards.length > 0 && <BankCards cards={cards} selected={card?.code ?? null} onSelect={(code) => setParam({ account: code, month: null, tab: null })} />}
       {/* Spoken only over lists that came back (the empty-state rule). */}
       {q.data && setup.data && cards.length === 0 && (
-        <div className={look.empty}>
-          No bank account takes statements in this company yet. Set one up under <Link to="/scm/settlement-setup">Recon setup</Link> and its card appears here.
+        <div className={look.empty} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
+          <span>No bank account takes statements in this company yet. Add one on Bank and voucher numbering, under Bank statements, and it shows here.</span>
+          <Link to="/scm/settlement-setup" className={look.solid} style={{ textDecoration: 'none' }}>Set one up</Link>
         </div>
       )}
       {card && <MonthStrip bank={card.bank} months={mine} selected={month} onPick={(m) => setParam({ account: card.code, month: m, tab: null })} onUpload={upload} />}
@@ -637,7 +638,7 @@ const TypedFigure = ({ label, ariaLabel, month, current, picked, save }: {
       {bad && <span style={{ fontSize: 'var(--fs-12)', color: danger }}>Not a money amount — 19840.54, or -120.00 for an overdrawn account.</span>}
       {current && (
         <>
-          <span style={softText}>typed{current.typedBy ? ` by ${current.typedBy}` : ''} on {current.typedAt.slice(0, 10)}</span>
+          <span style={softText}>typed{current.typedBy ? ` by ${current.typedBy}` : ''} on {fmtDate(current.typedAt)}</span>
           <button type="button" style={{ ...btn(), padding: '2px 8px' }} disabled={save.isPending}
             onClick={() => save.mutate({ accountCode: picked.accountCode, month, closingSen: null, note: null })}>
             Clear

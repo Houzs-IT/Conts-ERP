@@ -115,7 +115,7 @@ export default function EmployeePerformanceTab() {
 
       <SectionHeading title="Maintenance" note="Each repair against its category's standard time, from Start to Done." />
       {repairs && !repairs.ready ? (
-        <p className="m-0 text-meta text-muted-ink">Repairs show here once the technician list (migration 0144) is on this database.</p>
+        <p className="m-0 text-meta text-muted-ink">Repairs show here once IT has switched on the technician list.</p>
       ) : (
         <>
           <StatRow cols={3}>

@@ -41,3 +41,72 @@
   opacity: 0.35;
   cursor: not-allowed;
 }
+
+.unitBox {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 4px 0 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--c-paper);
+  color: var(--c-ink);
+  font-family: var(--font-sans);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  cursor: text;
+}
+
+:global(html[data-beta-skin="night"]) .unitBox {
+  background: var(--input-bg);
+  border-color: var(--input-border);
+  color: var(--input-fg);
+}
+
+.unitBox.unitBox:focus-within {
+  border-color: var(--c-orange);
+  background: var(--c-cream);
+}
+
+.unitBox:has(input:disabled) {
+  background: var(--c-cream);
+  color: var(--fg-muted);
+  cursor: not-allowed;
+}
+
+:global(html[data-beta-skin="night"]) .unitBox:has(input:disabled) {
+  background: var(--input-bg-locked);
+  border-color: var(--input-border-locked);
+  color: var(--input-fg-muted);
+}
+
+.unitBox.unitBox > input.unitField.unitField {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 44px;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 0 0 0 8px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: inherit;
+}
+
+.unitText {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  font-size: var(--fs-11);
+  font-weight: 600;
+}

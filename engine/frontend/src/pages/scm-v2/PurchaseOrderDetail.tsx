@@ -99,6 +99,7 @@ import {
   type SoRevisionRow,
 } from '../../vendor/scm/lib/so-amendment-queries';
 import styles from './SalesOrderDetail.module.css';
+import { DetailLoadFailure } from './DetailLoadFailure';
 import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '../../vendor/shared/total-height';
 import { DateField } from "../../vendor/scm/components/DateField";
 
@@ -535,10 +536,7 @@ export const PurchaseOrderDetail = () => {
           <ArrowLeft {...ICON} />
           <span>Back</span>
         </Link>
-        <div className={styles.bannerWarn}>
-          <strong>Purchase order not found.</strong>
-          {detail.error instanceof Error ? ` ${detail.error.message}` : null}
-        </div>
+        <DetailLoadFailure noun="Purchase order" error={detail.isError ? detail.error : null} onRetry={() => void detail.refetch()} retrying={detail.isFetching} />
       </div>
     );
   }
@@ -984,7 +982,7 @@ export const PurchaseOrderDetail = () => {
                 {(po.expected_asap || po.expected_at) && (
                   <>
                     <span>·</span>
-                    <span>Expected {po.expected_asap ? 'ASAP' : fmtDmy(po.expected_at)}</span>
+                    <span>Delivery date {po.expected_asap ? 'ASAP' : fmtDmy(po.expected_at)}</span>
                   </>
                 )}
                 <span>·</span>
@@ -1351,7 +1349,7 @@ export const PurchaseOrderDetail = () => {
                 the whole sentence rides in ONE span. */}
             <span>
               ⚠ <strong>{driftCount}</strong> line{driftCount === 1 ? "'s" : 's'} source SO changed after this
-              PO was raised. Check the red notes below, sync the specs, then <strong>re-send to the
+              PO was raised. Check the red notes below, copy the new details across, then <strong>re-send to the
               supplier</strong> — otherwise the factory keeps building to the old spec.
             </span>
           </div>
@@ -1552,7 +1550,7 @@ export const PurchaseOrderDetail = () => {
                   <td className={styles.tableRight}>{fmtRm(it.unit_price_sen, po.currency)}</td>
                   <td className={styles.tableRight}>{(it.discount_sen ?? 0) > 0 ? fmtRm(it.discount_sen, po.currency) : '—'}</td>
                   <td className={styles.priceCell}>{fmtRm(it.line_total_sen, po.currency)}</td>
-                  <td className={styles.tableRight}>{it.delivery_date ?? '—'}</td>
+                  <td className={styles.tableRight}>{fmtDate(it.delivery_date)}</td>
                 </tr>
               ))}
             </tbody>
@@ -1666,7 +1664,7 @@ const SupplierCard = ({
             <InfoCell label="Currency" value={po.currency || null} />
             <div />
             <InfoCell label="PO Date" value={po.po_date || null} />
-            <InfoCell label="Expected Delivery" value={po.expected_asap ? 'ASAP' : (po.expected_at || null)} />
+            <InfoCell label="Delivery date" value={po.expected_asap ? 'ASAP' : (po.expected_at || null)} />
             {/* Mig 0026 — supplier-revised header delivery dates (shown only
                 when the supplier has pushed a revised date). */}
             {po.supplier_delivery_date_2 && <InfoCell label="Supplier Date 2" value={po.supplier_delivery_date_2} />}
@@ -1685,7 +1683,7 @@ const SupplierCard = ({
                 })()} />
             </div>
             <div style={{ gridColumn: 'span 2' }}>
-              <InfoCell label="Notes" value={po.notes || null} />
+              <InfoCell label="Remarks" value={po.notes || null} />
             </div>
           </div>
         ) : (
@@ -1694,7 +1692,7 @@ const SupplierCard = ({
           <div className={styles.bannerWarn} style={{ marginBottom: 'var(--space-3)' }}>
             <span>
               This PO has a Goods Receipt, so its <strong>supplier, currency, purchase location</strong> and
-              line items are locked — a GRN was received against them. Its dates and notes are still editable.
+              line items are locked — a GRN was received against them. Its dates and remarks are still editable.
               To change a locked field, cancel the GRN first, then edit the PO.
             </span>
           </div>
@@ -1746,14 +1744,14 @@ const SupplierCard = ({
             <DateField fullWidth className={styles.fieldInput} value={draft.poDate} disabled={locked} onChange={(iso) => onField('poDate', iso)}/>
           </label>
           <div className={styles.field}>
-            <span className={styles.fieldLabel}>Expected Delivery</span>
+            <span className={styles.fieldLabel}>Delivery date</span>
             {/* Commander 2026-05-29 — changing this cascades to every line's
                 Delivery Date (handled in the page's setHeaderField). */}
             {draft.expectedAsap
-              ? <input type="text" readOnly aria-label="Expected Delivery" value="ASAP" className={styles.fieldInput} />
+              ? <input type="text" readOnly aria-label="Delivery date" value="ASAP" className={styles.fieldInput} />
               : <DateField
                   fullWidth
-                  aria-label="Expected Delivery"
+                  aria-label="Delivery date"
                   className={styles.fieldInput}
                   value={draft.expectedAt}
                   disabled={locked}
@@ -1825,7 +1823,7 @@ const SupplierCard = ({
             </span>
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
-            <span className={styles.fieldLabel}>Notes</span>
+            <span className={styles.fieldLabel}>Remarks</span>
             <input className={styles.fieldInput} value={draft.notes} disabled={locked}
               onChange={(e) => onField('notes', e.target.value)} />
           </label>
@@ -1874,7 +1872,7 @@ const SupplierCard = ({
 /* PR #75 — Read-only label/value cell for the supplier auto-fill card. */
 function InfoCell({ label, value }: { label: string; value: string | null | undefined }) {
   return (
-    <div>
+    <div className={value ? undefined : "max-md:!hidden"}>
       <div style={{
         fontSize: "var(--fs-11)",
         textTransform: "uppercase",
@@ -1916,7 +1914,7 @@ const PoRevisionsTab = ({ poId, currency }: { poId: string; currency: string }) 
         ) : revisions.length === 0 ? (
           <p className={styles.muted}>
             No prior revisions — this Purchase Order hasn't been amended yet. Approved
-            amendments snapshot the previous version here.
+            amendments keep the earlier version here.
           </p>
         ) : (
           <table className={styles.table}>
@@ -1942,7 +1940,7 @@ const PoRevisionsTab = ({ poId, currency }: { poId: string; currency: string }) 
                           color: 'var(--c-burnt)', fontWeight: 600, fontSize: 'var(--fs-13)',
                           textDecoration: 'underline',
                         }}>
-                        {isOpen ? 'Hide snapshot' : 'View snapshot'}
+                        {isOpen ? 'Hide this version' : 'View this version'}
                       </button>
                       {isOpen && (
                         <PoRevisionSnapshot snapshot={r.snapshot} currency={currency} />

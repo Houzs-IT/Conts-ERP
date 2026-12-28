@@ -55,7 +55,7 @@ const TABS: ReadonlyArray<{ id: VpRowStatus | "all"; label: string }> = [
   { id: "failed", label: "Not delivered" },
   { id: "pending", label: "Waiting" },
   { id: "sent", label: "Delivered" },
-  { id: "skipped", label: "Out of scope" },
+  { id: "skipped", label: "Not included" },
   { id: "all", label: "Everything" },
 ];
 
@@ -302,7 +302,7 @@ export function MobileVenturePortalFeed({ onBack }: { onBack: () => void }) {
 
             <div className="card" style={{ padding: 13, marginBottom: 12 }}>
               <div style={{ fontSize: 13.5, fontWeight: 800, marginBottom: 3 }}>Connection</div>
-              <Hint>The API key is generated here and shown once.</Hint>
+              <Hint>The access key is made here and shown once.</Hint>
 
               <div style={{ marginTop: 11 }}>
                 <Label>Receiver address</Label>
@@ -325,7 +325,7 @@ export function MobileVenturePortalFeed({ onBack }: { onBack: () => void }) {
                   disabled={!canManage}
                   onChange={(e) => setSinceDraft(e.target.value)}
                 />
-                <Hint>Leave empty to send every order in scope, however old.</Hint>
+                <Hint>Leave empty to send every order that counts, however old.</Hint>
               </div>
 
               {canManage ? (
@@ -342,7 +342,7 @@ export function MobileVenturePortalFeed({ onBack }: { onBack: () => void }) {
               {/* THE KEY. No input box on either surface — it is minted by the
                   server, and the one place a human types it is the portal. */}
               <div style={{ marginTop: 13 }}>
-                <Label>API key</Label>
+                <Label>Access key</Label>
                 <div
                   style={{
                     fontFamily: "ui-monospace, monospace",
@@ -413,8 +413,8 @@ export function MobileVenturePortalFeed({ onBack }: { onBack: () => void }) {
                     {actions.busy === "generate"
                       ? "Generating"
                       : s.connection.secret.set
-                        ? "Generate a new API key"
-                        : "Generate API key"}
+                        ? "Make a new access key"
+                        : "Make access key"}
                   </button>
                   <button
                     className="btn"
@@ -430,7 +430,7 @@ export function MobileVenturePortalFeed({ onBack }: { onBack: () => void }) {
 
             {canManage ? (
               <div className="card" style={{ padding: 13, marginBottom: 12 }}>
-                <div style={{ fontSize: 13.5, fontWeight: 800, marginBottom: 3 }}>The queue</div>
+                <div style={{ fontSize: 13.5, fontWeight: 800, marginBottom: 3 }}>Waiting list</div>
                 <Hint>
                   A save sends its own order; a sweep every five minutes collects anything left over, up to{" "}
                   {s.queue.batch} at a time.

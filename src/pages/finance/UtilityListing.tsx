@@ -1,4 +1,5 @@
-import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
+import { Suspense, useMemo, useState, type ReactNode } from 'react';
+import { lazyPage } from '../../lib/lazyPage';
 import Icon from '../../components/Icon';
 import PageHeader from '../../components/PageHeader';
 import { Button } from '../../components/Button';
@@ -30,9 +31,9 @@ import { OwnerPaidTick } from '../owners/ExpenseEntry';
 import { UnitPicker } from '../../components/UnitPicker';
 import { useUnitRoster } from '../../lib/useUnitRoster';
 
-const UtilitiesModal = lazy(() => import('../owners/ExpenseEntry').then(m => ({ default: m.UtilitiesModal })));
-const AddUtilityBill = lazy(() => import('../../components/AddUtilityBill').then(m => ({ default: m.AddUtilityBill })));
-const ScanBills = lazy(() => import('./ScanBills'));
+const UtilitiesModal = lazyPage(() => import('../owners/ExpenseEntry').then(m => ({ default: m.UtilitiesModal })));
+const AddUtilityBill = lazyPage(() => import('../../components/AddUtilityBill').then(m => ({ default: m.AddUtilityBill })));
+const ScanBills = lazyPage(() => import('./ScanBills'));
 
 /** Finance > Utility bills (plan docs/superpowers/plans/2026-10-28-utility-listing.md): every unit's electricity, water,
  *  internet and Indah Water bills month by month, newest month first, coloured by whether the owner has been charged;

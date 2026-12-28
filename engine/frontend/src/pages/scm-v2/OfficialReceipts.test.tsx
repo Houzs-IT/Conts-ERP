@@ -8,7 +8,7 @@
    difference. The server half is backend/tests/officialReceipts.test.ts and
    backend/tests/receiptsCheck.test.ts. */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, test, vi } from 'vitest';
@@ -63,6 +63,7 @@ vi.mock('../../vendor/scm/components/NotifyDialog', () => ({ useNotify: () => no
 vi.mock('../../vendor/scm/lib/receipt-pdf', () => ({ generateReceiptPdf: pdfMock }));
 
 import { OfficialReceipts, monthWord, mytMonth } from './OfficialReceipts';
+import { LIST_MEMORY_KEY } from '../../hooks/useListMemory';
 
 const draw = () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -76,7 +77,7 @@ describe('the OR book', () => {
   test('a draft offers Print + Confirm received to finance; a formal row only prints', async () => {
     perms.finance = true;
     draw();
-    await waitFor(() => expect(screen.getByText('HCDraftOR-2609-002')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTitle('HCDraftOR-2609-002')).toBeTruthy());
     expect(screen.getByText('HCCOR-2609-001')).toBeTruthy();
     /* One Confirm received (the draft), two Prints (both rows). */
     expect(screen.getAllByText('Confirm received')).toHaveLength(1);
@@ -86,23 +87,34 @@ describe('the OR book', () => {
   test('anyone without the finance key sees no Confirm received', async () => {
     perms.finance = false;
     draw();
-    await waitFor(() => expect(screen.getByText('HCDraftOR-2609-002')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTitle('HCDraftOR-2609-002')).toBeTruthy());
     expect(screen.queryByText('Confirm received')).toBeNull();
     perms.finance = true;
+  });
+
+  /* W5-36: "Draft" here against "Received" on Money received, for the same payment. */
+  test('each receipt says "Received - waiting for finance to confirm" or "Confirmed", never Draft or Formal', async () => {
+    draw();
+    await waitFor(() => expect(screen.getByTitle('HCDraftOR-2609-002')).toBeTruthy());
+    expect(screen.getByTitle('HCDraftOR-2609-002').closest('tr')!.textContent).toContain('Received - waiting for finance to confirm');
+    expect(screen.getByText('HCCOR-2609-001').closest('tr')!.textContent).toContain('Confirmed');
+    for (const row of [screen.getByTitle('HCDraftOR-2609-002'), screen.getByText('HCCOR-2609-001')]) {
+      expect(row.closest('tr')!.textContent).not.toMatch(/\bDraft\b|\bFormal\b/);
+    }
   });
 
   test('Waiting for confirmation lists the drafts', async () => {
     fetchMock.mockClear();
     draw();
-    await waitFor(() => expect(screen.getByText('HCDraftOR-2609-002')).toBeTruthy());
-    fireEvent.click(screen.getByText('Waiting for confirmation'));
+    await waitFor(() => expect(screen.getByTitle('HCDraftOR-2609-002')).toBeTruthy());
+    fireEvent.click(screen.getByText('Waiting for finance to confirm'));
     await waitFor(() => expect(listPaths()).toContain(`/accounting/receipts?status=DRAFT&month=${mytMonth()}`));
   });
 
   test('Print opens the shared preview, then hands the ROW to the pdf (draft prints the watermark side)', async () => {
     pdfMock.mockClear();
     draw();
-    await waitFor(() => expect(screen.getByText('HCDraftOR-2609-002')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTitle('HCDraftOR-2609-002')).toBeTruthy());
     fireEvent.click(screen.getAllByText('Print')[0]!);
     expect(await screen.findByRole('dialog', { name: 'Print preview' })).toBeTruthy();
     expect(pdfMock).not.toHaveBeenCalled();
@@ -201,6 +213,29 @@ describe('the OR book', () => {
     }
   });
 
+  /* Walk W5-37, W6-7 (owner, 26 Dec 2026): the refusal named a page no menu had, with no way there. */
+  test('a confirm refused for a bank with no voucher letter says why and offers Set it now, opening Bank and voucher numbering', async () => {
+    const sentence = '310-0020 has no voucher letter yet, so the payment was not confirmed. Set its letter on Bank and voucher numbering, then confirm again.';
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.endsWith('/formalise')) throw Object.assign(new Error(sentence), { status: 409, body: JSON.stringify({ error: 'bank_letter_missing', message: sentence }) });
+      return base(path, init);
+    });
+    try {
+      draw();
+      await waitFor(() => expect(screen.getByText('Confirm received')).toBeTruthy());
+      fireEvent.click(screen.getByText('Confirm received'));
+      const said = await waitFor(() => {
+        const alert = screen.getAllByRole('alert').find((a) => a.textContent.includes(sentence));
+        expect(alert).toBeTruthy();
+        return alert!;
+      });
+      expect(within(said).getByRole('link', { name: 'Set it now' }).getAttribute('href')).toBe('/scm/settlement-setup');
+    } finally {
+      fetchMock.mockImplementation(base);
+    }
+  });
+
   test('cancelling the bank choice confirms nothing', async () => {
     fetchMock.mockClear();
     chooseMock.mockImplementationOnce(async () => null);
@@ -214,7 +249,7 @@ describe('the OR book', () => {
   test('opens on this month: the list carries it and sums under the rows; the check names the totals, the difference and the payment without a receipt', async () => {
     fetchMock.mockClear();
     draw();
-    await waitFor(() => expect(screen.getByText('HCDraftOR-2609-002')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTitle('HCDraftOR-2609-002')).toBeTruthy());
     expect(listPaths()).toContain(`/accounting/receipts?month=${mytMonth()}`);
     expect(fetchMock.mock.calls.some(([p]) => p === `/accounting/receipts/check?month=${mytMonth()}`)).toBe(true);
     expect((screen.getByLabelText('Receipts month') as HTMLInputElement).value).toBe(mytMonth());
@@ -241,6 +276,25 @@ describe('the OR book', () => {
     await waitFor(() => expect(listPaths()).toContain('/accounting/receipts'));
     expect(screen.queryByLabelText('Receipts check')).toBeNull();
     expect(screen.getByText('This month')).toBeTruthy();
+  });
+
+  test('the list opens again on the month it was left on (owner, 25 Dec 2026)', async () => {
+    const first = draw();
+    await waitFor(() => expect(screen.getByTitle('HCDraftOR-2609-002')).toBeTruthy());
+    fireEvent.click(screen.getByText('Any month'));
+    await waitFor(() => expect(listPaths()).toContain('/accounting/receipts'));
+    first.unmount();
+    fetchMock.mockClear();
+    draw();
+    await waitFor(() => expect(listPaths()[0]).toBe('/accounting/receipts'));
+  });
+
+  test('the To do link opens on the drafts of any month, whatever the list showed last', async () => {
+    sessionStorage.setItem(LIST_MEMORY_KEY, JSON.stringify({ 'official-receipts.status': 'FORMAL', 'official-receipts.month': '2026-01' }));
+    fetchMock.mockClear();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<MemoryRouter initialEntries={['/scm/official-receipts?status=DRAFT']}><QueryClientProvider client={qc}><OfficialReceipts /></QueryClientProvider></MemoryRouter>);
+    await waitFor(() => expect(listPaths()).toContain('/accounting/receipts?status=DRAFT'));
   });
 
   test('monthWord', () => {

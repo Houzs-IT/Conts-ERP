@@ -1,5 +1,8 @@
 import { type Env, all } from './db';
-import { UPLIFT_FALLBACK, setDefaultUplifts } from './channelPrice';
+import { UPLIFT_FALLBACK, setDefaultUplifts, fixUpliftsWhen } from './channelPrice';
+import { inReview } from './reviewSide';
+
+fixUpliftsWhen(inReview);
 import { hasColumn } from './auth';
 import { holidayDatesByUnit } from './holidays';
 import {
@@ -72,6 +75,7 @@ let pricingSeen: { at: number; commission: Record<string, number> } | null = nul
 /** Loads Settings > Pricing (kept a minute per worker) and applies the default uplift to every price worked out after it.
  *  Returns the commission percentages for the screens that show what is kept after a site's cut. Never throws. */
 export async function applyPricingDefaults(env: Env): Promise<Record<string, number>> {
+  if (env.REVIEW) return { ...COMMISSION_FALLBACK };
   if (pricingSeen && Date.now() - pricingSeen.at < 60_000) return pricingSeen.commission;
   const commission: Record<string, number> = { ...COMMISSION_FALLBACK };
   const uplift: Record<string, number> = { ...UPLIFT_FALLBACK };

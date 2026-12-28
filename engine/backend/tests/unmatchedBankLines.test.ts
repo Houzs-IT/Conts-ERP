@@ -143,7 +143,7 @@ describe('GET /unmatched-bank-lines', () => {
       what: 'IN', accountCode: '310-0010', bankName: 'Maybank 5123', amountSen: 50000, month: '2026-09',
       entryCount: 1, entries: [{ jeNo: 'JE-T1', entryDate: '2026-09-04', daysApart: 1 }],
     });
-    expect(byId[101]!.note).toMatch(/^One entry of this amount: .*, 04\/09\/2026 — match it on Bank recon\.$/);
+    expect(byId[101]!.note).toMatch(/^One entry of this amount: .*, 04\/09\/2026 — match it on Bank reconciliation\.$/);
     expect(byId[102]).toMatchObject({ what: 'IN', entryCount: 0, entries: [] });
     expect(byId[103]).toMatchObject({ what: 'CARD', kind: 'PAYOUT_NO_BATCH', acquirerCode: 'MBB' });
     expect(byId[105]).toMatchObject({ what: 'OUT', amountSen: -20000, entryCount: 1, entries: [{ jeNo: 'JE-P1' }] });

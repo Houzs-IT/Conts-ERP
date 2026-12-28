@@ -287,7 +287,7 @@ describe("Provenance slot beside execution (PR-3)", () => {
       />,
     );
     // One chip, dashed — and no muted provenance chip anywhere.
-    expect(container.querySelectorAll("[title]")).toHaveLength(1);
+    expect(container.querySelectorAll("[title]:not([data-grid-head] *)")).toHaveLength(1);
     expect(container.querySelector('[title*="Bought for"]')).toBeNull();
   });
 

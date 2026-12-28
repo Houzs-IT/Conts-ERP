@@ -19,7 +19,7 @@
 // whether a decimal point is allowed (rates/prices) or the field is an integer.
 // ----------------------------------------------------------------------------
 
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import styles from './NumberInput.module.css';
 
@@ -28,7 +28,8 @@ export type NumberSign = 'signed' | 'unsigned';
 /** Keep only the characters the field allows: digits, an optional single leading
  *  minus (signed only), and an optional single dot (decimal only). */
 export const cleanNumericText = (raw: string, sign: NumberSign, decimal: boolean): string => {
-  let s = raw.replace(decimal ? /[^\d.-]/g : /[^\d-]/g, '');
+  /* A whole-number field stops at the dot: dropping only the dot read "2.5" as 25, ten times the qty (CONTS-0149). */
+  let s = (decimal ? raw : raw.split('.')[0]).replace(decimal ? /[^\d.-]/g : /[^\d-]/g, '');
   if (sign === 'signed') {
     const neg = s.startsWith('-');
     s = s.replace(/-/g, '');
@@ -74,14 +75,19 @@ export type NumberInputProps = {
   step?: number;
   /** Lowest value the stepper goes down to. */
   min?: number;
+  unit?: string;
+  /** A whole-number field was given a decimal point; the box keeps the whole part. */
+  onDecimalRefused?: () => void;
 };
 
 export const NumberInput = ({
   value, onValueChange, sign, decimal,
-  className, style, placeholder, disabled, title, 'aria-label': ariaLabel, onKeyDown, onBlur, onClick, step, min,
+  className, style, placeholder, disabled, title, 'aria-label': ariaLabel, onKeyDown, onBlur, onClick, step, min, unit, onDecimalRefused,
 }: NumberInputProps) => {
   const [draft, setDraft] = useState(() => fmt(value));
   const focused = useRef(false);
+  const unitId = useId();
+  const hasUnit = unit !== undefined;
 
   // Sets the draft too: while focused the value -> draft sync is paused.
   const stepBy = (dir: 1 | -1) => {
@@ -103,8 +109,9 @@ export const NumberInput = ({
     <input
       type="text"
       inputMode={decimal ? 'decimal' : 'numeric'}
-      className={className}
-      style={style}
+      className={hasUnit ? styles.unitField : className}
+      style={hasUnit ? undefined : style}
+      aria-describedby={unit ? unitId : undefined}
       value={draft}
       placeholder={placeholder}
       disabled={disabled}
@@ -112,6 +119,7 @@ export const NumberInput = ({
       aria-label={ariaLabel}
       onFocus={() => { focused.current = true; }}
       onChange={(e) => {
+        if (!decimal && e.target.value.includes('.')) onDecimalRefused?.();
         const text = cleanNumericText(e.target.value, sign, decimal);
         setDraft(text);
         onValueChange(parseNumericText(text));
@@ -128,6 +136,14 @@ export const NumberInput = ({
     />
   );
 
+  if (hasUnit) {
+    return (
+      <label className={className ? `${styles.unitBox} ${className}` : styles.unitBox} style={style} data-unit-box="">
+        {input}
+        <span id={unitId} className={styles.unitText} title={unit}>{unit}</span>
+      </label>
+    );
+  }
   if (!step) return input;
   return (
     <span className={styles.stepWrap}>

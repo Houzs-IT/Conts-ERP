@@ -13,7 +13,7 @@ const { mayChangeOwnerBills, ownersMonthOf } = await import('../../functions/_li
 const { booksNotes, paidNotice, paidText, payProblem, rowLines, standingText, toRecord, unpaidLines, vouchersToMake } = await import('./ownersInBooks.ts');
 
 const unit = (statementId, unitId, payout, more = {}) => ({ statementId, state: 'finalised', unitId, model: 'management', payout, ...more });
-const o2 = (statementId, unitId, amountSen, more = {}) => ({ statementId, unitId, id: `o2-${unitId}-${amountSen}`, amountSen, text: 'A repair', bill: null, late: false, ...more });
+const o2 = (statementId, unitId, amountSen, more = {}) => ({ statementId, unitId, id: `o2-${unitId}-${amountSen}`, amountSen, text: 'A repair', bill: null, late: false, carried: false, ...more });
 const month = (units, o2s = [], f = {}) => ownersMonthOf('2026-11', units, o2s, { mainOf: new Map(), managed: new Set(), leases: new Map(), ...f });
 
 test('a line for each unit of a final statement: a share, or a rent, with its O2', () => {
@@ -60,6 +60,14 @@ test('below zero is not a bill, nor is a unit we only manage; one at zero is on 
   assert.deepEqual(m.lines.map(l => [l.unitId, l.payoutSen]), [['u4', 0]]);
 });
 
+test('a unit that was short is at zero, with what it moved on among its O2', () => {
+  const m = month([unit('s1', 'u1', 0), unit('s1', 'u2', 53400)], [o2('s1', 'u1', -4400), o2('s1', 'u1', 9100, { id: null, carried: true }), o2('s1', 'u1', 2300, { id: null, carried: true }), o2('s1', 'u2', -2300, { id: null, carried: true })]);
+  assert.deepEqual(m.lines.map(l => [l.unitId, l.payoutSen, l.o2.map(x => [x.amountSen, x.carried])]), [
+    ['u1', 0, [[-4400, false], [9100, true], [2300, true]]], ['u2', 53400, [[-2300, true]]],
+  ]);
+  assert.deepEqual(m.leftOff, []);
+});
+
 test('the writes that may change a bill an owner paid for us', () => {
   assert.deepEqual(['/api/expenses/utilities', '/api/approvals/a1', '/api/owners/o1/adjustments/x'].map(mayChangeOwnerBills), [true, true, true]);
   assert.deepEqual(['/api/owner/statements', '/api/statements/finalise', '/api/owner-close/lock'].map(mayChangeOwnerBills), [false, false, false]);
@@ -87,7 +95,7 @@ test('what is still to record, and what else to know', () => {
   assert.deepEqual(booksNotes(books({}), String), []);
   assert.deepEqual(booksNotes(books({ billsLeft: 2, waiting: 1, leftOff: [{ unitId: 'u1', why: 'below_zero', payoutSen: -1 }, { unitId: 'u2', why: 'managed', payoutSen: -1 }] }), id => id.toUpperCase()), [
     '2 bills owners paid for us are not in the books yet.', '1 statement is still a draft, and goes in once final.',
-    "Nothing is owed on U1: the owner's payout is below zero.", 'Not recorded here yet: the rent and fee of 1 unit we only manage (U2).',
+    "Nothing is owed on U1: the owner's payout is below zero. Made final again, what is short is deducted next month.", 'Not recorded here yet: the rent and fee of 1 unit we only manage (U2).',
   ]);
 });
 

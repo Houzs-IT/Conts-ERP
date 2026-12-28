@@ -27,7 +27,7 @@ export type LimitRequest = {
 };
 
 /* One list, read under the right of the page it is on: the purchaser who raises a PO need not hold the Ledger. */
-const PROJECT_LISTS = { ledger: "/accounting/projects", purchaseOrders: "/mfg-purchase-orders/project-options" };
+const PROJECT_LISTS = { ledger: "/accounting/projects", purchaseOrders: "/mfg-purchase-orders/project-options", productionOrders: "/production-orders/project-options" };
 export type ProjectList = keyof typeof PROJECT_LISTS;
 
 export const useProjectOptions = (list: ProjectList = "ledger") => useQuery({

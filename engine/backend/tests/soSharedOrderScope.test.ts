@@ -4,6 +4,7 @@ import { soRouterSource } from './lib/so-router-source';
 import listEnrichment from '../src/scm/routes/mfg-sales-orders-list-enrichment.ts?raw';
 import soAmendments from '../src/scm/routes/so-amendments.ts?raw';
 import deliveryOrders from '../src/scm/routes/delivery-orders-mfg.ts?raw';
+import doListRead from '../src/scm/lib/do-list-read.ts?raw';
 import salesInvoices from '../src/scm/routes/sales-invoices.ts?raw';
 import deliveryReturns from '../src/scm/routes/delivery-returns.ts?raw';
 import consignmentOrders from '../src/scm/routes/consignment-orders.ts?raw';
@@ -38,8 +39,9 @@ const SO_SIDE: Array<[string, string]> = [
   ['so-amendments.ts', soAmendments],
 ];
 
+/* Delivery orders are not in this list since Conts's decision 2, option A (owner, 26 Dec 2026): a salesperson sees the
+   delivery orders of their own orders, so a DO follows its sales order's rule (pinned at the end of this file). */
 const DOWNSTREAM: Array<[string, string]> = [
-  ['delivery-orders-mfg.ts', deliveryOrders],
   ['sales-invoices.ts', salesInvoices],
   ['delivery-returns.ts', deliveryReturns],
   ['consignment-orders.ts', consignmentOrders],
@@ -151,5 +153,27 @@ describe('open-to-all — reach is Sales Orders only, exactly like sharing', () 
       code(source).some((l) => l.includes('open_to_all') || l.includes('openToAll')),
       'opening an order must not widen its downstream documents',
     ).toBe(false);
+  });
+});
+
+/* Conts, decision 2 option A (owner, 26 Dec 2026): a delivery order is seen by whoever may see its sales order (shared,
+ * open to all, or sold by no one included), and not through its own salesperson snapshot, which goes stale when an
+ * order is handed over. Visibility only: commission still books off each document's own salesperson. */
+describe('delivery orders follow their sales order (Conts, 26 Dec 2026)', () => {
+  it('the DO list, its counts and its customer funnel never scope on the raw salesperson snapshot', () => {
+    expect(code(deliveryOrders).filter((l) => l.includes("in('salesperson_id', scopeIds)"))).toEqual([]);
+    expect(code(doListRead).filter((l) => l.includes("in('salesperson_id', scopeIds)"))).toEqual([]);
+    expect(deliveryOrders).toContain('applyDoScope(');
+    expect(doListRead).toContain('applyDoScope(');
+  });
+
+  it('the scoped reads select the order embed the filter needs (src/scm/routes/salesOwnChain.test.ts drives each one)', () => {
+    expect(deliveryOrders).toContain('doScopeSelect(');
+    expect(doListRead).toContain('doScopeSelect(');
+  });
+
+  it('the DO detail asks the order, not the snapshot', () => {
+    expect(code(deliveryOrders).filter((l) => l.includes('salesDocOutOfScope('))).toEqual([]);
+    expect(deliveryOrders).toContain('doDocOutOfScope(');
   });
 });

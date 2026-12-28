@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { visit, close, pageOf, tabKey, dedupe, MAX_TABS, isFinancePage } = await import('./pageTabs.ts');
+const { visit, close, pageOf, tabKey, dedupe, MAX_TABS, isFinancePage, claimTabs, readTabs, writeTabs, forgetEngineRecord } = await import('./pageTabs.ts');
 
 test('a new page goes on the end; the same page with another query keeps its place and takes the query', () => {
   let t = visit([], '/finance/payment-requests', 'Payment requests', 1);
@@ -61,4 +61,35 @@ test('Finance pages, and only they, keep no tabs (finance, 11 Dec 2026)', () => 
   assert.equal(isFinancePage('/finance'), true);
   assert.equal(isFinancePage('/supply/products'), false);
   assert.equal(isFinancePage('/financed-units'), false);
+});
+
+test('the row belongs to the person who opened it: someone else signing in starts with an empty row (walk, 25 Dec 2026)', () => {
+  const kept = new Map();
+  globalThis.sessionStorage = { getItem: (k) => (kept.has(k) ? kept.get(k) : null), setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
+  try {
+    claimTabs('u1|management|a');
+    writeTabs([{ path: '/owners', title: 'Owners', at: 1 }, { path: '/sales/orders', title: 'Sales orders', at: 2 }]);
+    claimTabs('u1|management|a');
+    assert.equal(readTabs().length, 2, "the same person keeps the row");
+    claimTabs('u2|sales|b');
+    assert.deepEqual(readTabs(), [], "another person starts empty");
+    writeTabs([{ path: '/sales/quotations', title: 'Quotations', at: 3 }]);
+    claimTabs('u2|sales|c');
+    assert.deepEqual(readTabs(), [], "the same person with other rights starts empty too");
+  } finally {
+    delete globalThis.sessionStorage;
+  }
+});
+
+// Experience walk W8-42: a menu tab that kept `?engine=<a record not found>` reopened it on every click.
+test('a tab that opens a record the frame could not find goes back to its list; other tabs stay', () => {
+  const dead = '/scm/projects/999';
+  const t = [
+    { path: `/projects/list?engine=${encodeURIComponent(dead)}`, title: 'Projects', at: 1 },
+    { path: '/projects/list?engine=%2Fscm%2Fprojects%2F5', title: 'Projects', at: 2 },
+    { path: '/sales/orders/999999', title: 'Sales orders', at: 3 },
+    { path: '/finance/payment-requests?tab=utilities', title: 'Payment requests', at: 4 },
+  ];
+  const out = forgetEngineRecord(t, '/projects/list', dead);
+  assert.deepEqual(out.map(x => x.path), ['/projects/list', '/projects/list?engine=%2Fscm%2Fprojects%2F5', '/sales/orders/999999', '/finance/payment-requests?tab=utilities']);
 });

@@ -163,6 +163,11 @@ export const DELETE_ROUTE_ALLOW: Readonly<Record<string, DeleteAllow>> = {
     keepLines: [{ body: "lines", before: "lines", match: "position" }],
     onlyWhen: { field: "journalEntry.posted", not: [true], why: "this journal is posted: through the AI connector only a draft journal's lines are rewritten (a posted one is reversed and replaced in the ERP)" },
   },
+  "POST /api/scm/ap-invoices/:id/cancel": {
+    tables: ["payment_request_lines"],
+    why: "internal recompute",
+    reason: "One of the two bills a payment request was split into: the request's lines are redrawn from the bill still standing, or, with neither left, from what was first asked (kept in asked_lines). The cancelled bill and its lines are kept.",
+  },
   "PATCH /api/scm/ap-invoices/:id": {
     tables: ["ap_invoice_lines", "payment_request_lines"],
     why: "own lines",

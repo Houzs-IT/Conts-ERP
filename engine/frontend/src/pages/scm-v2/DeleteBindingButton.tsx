@@ -58,7 +58,7 @@ export const DeleteBindingButton = ({
       <button
         type="button"
         aria-label={`Remove ${supplierName}`}
-        title="Remove this supplier binding"
+        title="Remove this supplier price"
         onClick={() => setConfirming(true)}
         style={iconBtn}
       >

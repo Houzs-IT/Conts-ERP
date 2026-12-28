@@ -84,6 +84,7 @@ export interface BetaBoardProject {
   /** The newest calendar booking of each work of the list; absent from an older server. */
   works?: Array<{ type: string; onDate: string; atTime: string | null; done?: boolean }>;
   secondPaymentReceived?: boolean;
+  secondPaymentWaitingFinance?: boolean;
   skipped?: Partial<Record<DesignKind, string | null>>;
   pendingAmendmentRequests?: Partial<Record<DesignKind, number>>;
   remarkCounts?: Partial<Record<DesignKind, number>>;

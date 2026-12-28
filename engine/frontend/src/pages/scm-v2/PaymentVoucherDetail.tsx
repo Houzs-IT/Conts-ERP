@@ -54,6 +54,7 @@ import { useSuppliers, useSupplierDetail } from '../../vendor/scm/lib/suppliers-
 import { sortByText } from '../../vendor/scm/lib/sort-options';
 import { useAuth as useHouzsAuth } from '../../auth/AuthContext';
 import { canUseLedger } from '../../conts/ledger';
+import { failureNotice } from '../../conts/setupPages';
 import { departmentOf } from '../../conts/department';
 import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { DateField } from '../../vendor/scm/components/DateField';
@@ -122,7 +123,7 @@ const newLine = (purpose: PurposeDraft = purposeOfNew([]), pays?: LinePays): Edi
 
 function InfoCell({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div>
+    <div className={value ? undefined : "max-md:!hidden"}>
       <div style={{ fontSize: 'var(--fs-11)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--fg-muted)', marginBottom: 2 }}>{label}</div>
       <div style={{ color: value ? 'var(--fg)' : 'var(--fg-muted)' }}>{value || '—'}</div>
     </div>
@@ -192,6 +193,9 @@ export const PaymentVoucherDetail = () => {
   /* The whole chart goes in: a header whose children are all retired is still
      a header (docs/bugs/0693). Names below read the unfiltered chart. */
   const accounts  = useMemo<Account[]>(() => postableAccounts(accountsQ.data?.accounts ?? []), [accountsQ.data]);
+  /* Paid From offers money only, as on the new voucher: the save refuses any other account, so the picker must not
+     offer one (walk W5-18). */
+  const moneyAccounts = useMemo<Account[]>(() => accounts.filter((a) => a.acc_money === true), [accounts]);
   const accountLabel = (code: string | null | undefined): string => {
     if (!code) return '—';
     /* Off the UNFILTERED chart: a refund's AR control line and a since-retired
@@ -524,7 +528,7 @@ export const PaymentVoucherDetail = () => {
   const onSave = async () => {
     const realLines = editLines.filter((l) => l.debitAccountCode && l.amountSen > 0);
     if (!payeeName.trim()) { notify({ title: 'Enter a payee', body: 'Who is this voucher paying?', tone: 'error' }); return; }
-    if (!creditAccountCode) { notify({ title: 'Pick a “Paid From” account', body: 'Choose the bank / cash / payables account.', tone: 'error' }); return; }
+    if (!creditAccountCode) { notify({ title: 'Pick a “Paid From” account', body: 'Choose the bank or cash account it is paid from.', tone: 'error' }); return; }
     if (isRefundPv && editRefundAmountSen <= 0) { void notify({ title: 'Enter the refund amount', body: 'How much goes back to the customer?', tone: 'error' }); return; }
     if (apEdit && !supplierId) { void notify({ title: 'Pick a supplier', body: 'An AP Payment settles a supplier — choose whose invoices this pays.', tone: 'error' }); return; }
     if (apEdit && !apAccountCode) { void notify({ title: 'No AP control account', body: 'The AP / Other Creditor role has no account yet — set it on Accounting.', tone: 'error' }); return; }
@@ -628,7 +632,7 @@ export const PaymentVoucherDetail = () => {
   const onCheck = async () => {
     if (!(await askConfirm({ title: `Check ${pv.pv_number}?`, body: 'The first yes: the voucher locks, and the amount reserves against Daily Bank’s available money until it is approved or rejected.', confirmLabel: 'Check' }))) return;
     try { await check.mutateAsync(id); } catch (err) {
-      void notify({ title: 'Check failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      void notify(failureNotice('Check failed', err));
     }
   };
   const onApprove = async () => {
@@ -640,7 +644,7 @@ export const PaymentVoucherDetail = () => {
   const onPostNow = async () => {
     if (!(await askConfirm({ title: `Post ${pv.pv_number} now?`, body: 'Prepare, check, approve and post this voucher now? Each step still done is recorded under your name, and the journal entry goes to the General Ledger.', confirmLabel: 'Post now' }))) return;
     try { await postNow.mutateAsync(id); } catch (err) {
-      void notify({ title: 'Post now failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      void notify(failureNotice('Post now failed', err));
     }
   };
   const onRejectConfirm = async () => {
@@ -859,8 +863,8 @@ export const PaymentVoucherDetail = () => {
               </label>
               </>)}
               <label className={styles.field}>
-                <span className={styles.fieldLabel}>Paid From (Credit) *</span>
-                <AccountSelect accounts={accounts} value={creditAccountCode} onChange={setCreditAccountCode} className={styles.fieldInput} />
+                <span className={styles.fieldLabel}>Paid from *</span>
+                <AccountSelect accounts={moneyAccounts} value={creditAccountCode} onChange={setCreditAccountCode} className={styles.fieldInput} />
               </label>
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>Voucher Date *</span>
@@ -955,7 +959,7 @@ export const PaymentVoucherDetail = () => {
                           onUnit={(u) => setEditLinePurpose(l.rid, { unitId: u })} onProject={(p) => setEditLinePurpose(l.rid, { projectId: p })} />}
                   </div>
                   <label className={voucherLineCss.cell}>
-                    <span className={styles.fieldLabel}>Account (Debit)</span>
+                    <span className={styles.fieldLabel}>Account</span>
                     {linesDescOnly
                       ? <span style={{ fontSize: 'var(--fs-13)' }}>{accountLabel(l.debitAccountCode)}</span>
                       : <AccountSelect accounts={accounts} value={l.debitAccountCode} onChange={(v) => setEditLine(l.rid, { debitAccountCode: v })} className={styles.fieldInput} />}
@@ -988,7 +992,7 @@ export const PaymentVoucherDetail = () => {
                 <thead>
                   <tr style={{ textAlign: 'left', color: 'var(--fg-muted)', fontSize: 'var(--fs-11)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
                     <th style={{ padding: '6px 8px' }}>#</th>
-                    <th style={{ padding: '6px 8px' }}>Account (Debit)</th>
+                    <th style={{ padding: '6px 8px' }}>Account</th>
                     <th style={{ padding: '6px 8px' }}>Description</th>
                     <th style={{ padding: '6px 8px' }}>For</th>
                     <th style={{ padding: '6px 8px', textAlign: 'right' }}>Amount</th>
@@ -1048,7 +1052,7 @@ export const PaymentVoucherDetail = () => {
                       onUnit={(u) => setLinePurpose(l.rid, { unitId: u })} onProject={(p) => setLinePurpose(l.rid, { projectId: p })} />
                   </div>
                   <label className={voucherLineCss.cell}>
-                    <span className={styles.fieldLabel}>Account (Debit) *</span>
+                    <span className={styles.fieldLabel}>Account *</span>
                     <AccountSelect accounts={accounts} value={l.debitAccountCode} onChange={(v) => setLine(l.rid, { debitAccountCode: v })} className={styles.fieldInput} />
                   </label>
                   <div className={voucherLineCss.cell}>
@@ -1179,8 +1183,8 @@ export const PaymentVoucherDetail = () => {
                        advance. The total follows ticks + prepay (PV New's rule). */
                     <>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', borderTop: '1px solid var(--line)', paddingTop: 'var(--space-3)', marginTop: 'var(--space-3)' }}>
-                        <b style={{ fontSize: 'var(--fs-13)' }}>Prepay (advance)</b>
-                        <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>pay ahead of any invoice — hangs on this supplier until knocked off</span>
+                        <b style={{ fontSize: 'var(--fs-13)' }}>Pay in advance</b>
+                        <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>kept as credit with this supplier until a bill uses it</span>
                         <span style={{ flex: 1 }} />
                         <label style={{ width: 160 }}>
                           <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Prepay amount</span>

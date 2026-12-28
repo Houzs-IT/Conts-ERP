@@ -1,4 +1,5 @@
 import { type Env, all } from './db';
+import { sideKey } from './reviewSide';
 
 export type Level = 'none' | 'view' | 'edit' | 'full';
 export const LEVELS: Level[] = ['none', 'view', 'edit', 'full'];
@@ -49,15 +50,16 @@ export const sideWithRolesSql = (u: string, d: string): string =>
      WHERE ur.user_id = ${u}.id AND ${sideSql(u, 'rd')} <> ${sideSql(u, d)}) THEN 'both' ELSE ${sideSql(u, d)} END`;
 
 // hasColumn's cache, kept here because auth.ts imports this file.
-let userRolesSeen: true | number | undefined;
+const userRolesSeen: { real?: true | number; review?: true | number } = {};
 /** Migration 0349: extra roles. Before it runs everyone has their one department and position. */
 export async function userRolesReady(env: Env): Promise<boolean> {
-  if (userRolesSeen === true) return true;
-  if (typeof userRolesSeen === 'number' && Date.now() - userRolesSeen < 60_000) return false;
+  const side = sideKey(env), seen = userRolesSeen[side];
+  if (seen === true) return true;
+  if (typeof seen === 'number' && Date.now() - seen < 60_000) return false;
   const [row] = await all<{ n: number }>(env,
     `SELECT count(*) AS n FROM information_schema.tables WHERE table_schema = 'pos' AND table_name = 'user_roles'`);
   const found = Number(row?.n ?? 0) > 0;
-  userRolesSeen = found ? true : Date.now();
+  userRolesSeen[side] = found ? true : Date.now();
   return found;
 }
 /** Whether a person may be put on `side` in a department on `departmentSide`: only a Both department leaves the choice. */
@@ -353,6 +355,8 @@ export const ROUTE_AREAS: { method: string; path: RegExp; area: string | string[
   { method: 'PATCH', path: /^\/api\/units\/[^/]+\/bank-account$/, area: 'owners', why: 'Choosing which of the owner\'s bank accounts a unit is paid to is owner payout work.' },
   { method: 'POST', path: /^\/api\/owners\/[^/]+\/notify$/, area: 'dashboard', why: 'The dashboard\'s exception action that tells an owner about a problem with their unit.' },
   { method: 'POST', path: /^\/api\/messages$/, area: 'reservations', why: 'Messaging a guest from a reservation or a guest record; the Messages inbox keeps its own area.' },
+  { method: 'GET', path: /^\/api\/connect\/preview$/, area: 'reservations', why: 'Previewing a guest WhatsApp template (Houzs Connect) from a reservation or guest record; same area as messaging a guest, so Finance is held out the same way.' },
+  { method: 'POST', path: /^\/api\/connect\/send$/, area: 'reservations', why: 'Sending a guest WhatsApp template (Houzs Connect) from a reservation or guest record; same area as POST /api/messages.' },
   { method: 'GET', path: /^\/api\/finance\/yearly-report$/, area: 'reports', why: 'The yearly unit report is a tab of Units > Unit report.' },
   { method: 'GET', path: /^\/api\/finance\/ygrr-report$/, area: 'reports', why: 'The YGRR report (Package D) is a tab of Units > Unit report.' },
   // Finance reads bookings but does not make or change them (owner, 11 Oct 2026); taking a guest's payment, recording
@@ -415,7 +419,7 @@ export function forgetRules(): void { rulesCache.clear(); }
 /** `rulesFor`, remembered for CACHE_MS per person, so the session middleware, the
  *  handler's requireSession and every levelsFor in one request share a single read. */
 function rulesCached(env: Env, who: Who): Promise<Rules> {
-  const key = `${who.userId}|${who.departmentId}|${who.positionId}`;
+  const key = `${sideKey(env)}|${who.userId}|${who.departmentId}|${who.positionId}`;
   const hit = rulesCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.rules;
   if (rulesCache.size >= RULES_CACHE_MAX) rulesCache.clear();
@@ -425,6 +429,13 @@ function rulesCached(env: Env, who: Who): Promise<Rules> {
   rules.catch(() => { if (rulesCache.get(key)?.rules === rules) rulesCache.delete(key); });
   return rules;
 }
+
+/** Closed to the store reviewer (functions/_lib/review.ts), whatever their role: Dream Crafter's side, which runs on
+ *  the supply chain engine, and the screens whose only job is another system. Their menu follows (levelsFor), and
+ *  review.ts refuses their addresses. */
+const REVIEW_CLOSED_GROUPS = ['Supply chain', 'Service cases', 'Projects', 'Mail'];
+const REVIEW_CLOSED_KEYS = ['ledger', 'renoClaimReview', 'meetingRooms', 'integrations', 'health'];
+export const reviewClosed = (a: Area): boolean => REVIEW_CLOSED_GROUPS.includes(a.group) || REVIEW_CLOSED_KEYS.includes(a.key);
 
 export function areaForPath(path: string): Area | null {
   const seg = /^\/api\/([^/]+)/.exec(path)?.[1];
@@ -494,7 +505,8 @@ export function refusalFor(a: Access, method: string): string | null {
 export async function levelsFor(env: Env, who: Actor): Promise<Record<string, Level>> {
   const w = whoOf(who);
   const rules = isStaff(who) ? await rulesCached(env, w) : noRules;
-  return Object.fromEntries(AREAS.map(a => [a.key, hasNoDeskAreas(who.role) ? 'none' : resolveFor(rules, w, a).level]));
+  return Object.fromEntries(AREAS.map(a => [a.key,
+    hasNoDeskAreas(who.role) || (env.REVIEW && reviewClosed(a)) ? 'none' : resolveFor(rules, w, a).level]));
 }
 
 /** One area's level for the person, for a handler whose action belongs to a different area than the request's path
@@ -511,15 +523,15 @@ export const can = (s: { levels?: Record<string, Level> }, areaKey: string, min:
 export const mayReviewRenoClaims = (s: { role?: string; levels?: Record<string, Level> }): boolean =>
   s.role === 'management' || can(s, 'renoClaimReview', 'edit');
 
-/** Every active desk account whose level in an area reaches `min`, side closing included: the people a notice for
- *  that area goes to ("people whose department or position grants it"). Read in two queries however many people. */
-export async function peopleWithAccess(env: Env, areaKey: string, min: Level): Promise<{ id: string; kind: DepartmentKind }[]> {
-  const area = BY_KEY.get(areaKey);
-  if (!area) return [];
+interface PersonRules { id: string; email: string; role: string; kind: DepartmentKind; rules: Rules }
+
+/** Every active desk account (owners and field accounts left out) with the rules their levels come from. Read in two
+ *  queries however many people; `ids` keeps only those. */
+async function peopleRules(env: Env, ids?: string[]): Promise<PersonRules[]> {
   const withRoles = await userRolesReady(env);
   const [people, rows, extraRoles] = await Promise.all([
-    all<{ id: string; role: string; department_side: string | null; department_id: string | null; position_id: string | null; kind: string | null }>(env,
-      `SELECT u.id, u.role, ${narrowedSideSql('u', 'd')} AS department_side, u.department_id, u.position_id, d.kind
+    all<{ id: string; email: string; role: string; department_side: string | null; department_id: string | null; position_id: string | null; kind: string | null }>(env,
+      `SELECT u.id, u.email, u.role, ${narrowedSideSql('u', 'd')} AS department_side, u.department_id, u.position_id, d.kind
          FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE u.is_active = 1 AND u.role <> 'owner'`),
     all<{ scope: string; scope_id: string; area: string; level: string }>(env, 'SELECT scope, scope_id, area, level FROM access_rules'),
     withRoles
@@ -533,8 +545,9 @@ export async function peopleWithAccess(env: Env, areaKey: string, min: Level): P
     if (id) for (const r of rows) if (r.scope === scope && r.scope_id === id && isSetting(r.level)) m.set(r.area, r.level);
     return m;
   };
-  const out: { id: string; kind: DepartmentKind }[] = [];
+  const out: PersonRules[] = [];
   for (const p of people) {
+    if (ids && !ids.includes(p.id)) continue;
     const kind = kindOf({ role: p.role, kind: isKind(p.kind) ? p.kind : null });
     if ((kind !== 'management' && kind !== 'staff') || hasNoDeskAreas(p.role)) continue;
     const extra = extraRoles.filter(r => r.user_id === p.id && r.position_id !== p.position_id)
@@ -543,9 +556,28 @@ export async function peopleWithAccess(env: Env, areaKey: string, min: Level): P
       department: { rules: mapFor('department', p.department_id) }, position: { rules: mapFor('position', p.position_id) },
       narrowedTo: isSide(p.department_side) ? p.department_side : undefined, user: { rules: mapFor('user', p.id) }, extra,
     };
-    if (RANK[resolveFor(rules, { kind }, area).level] >= RANK[min]) out.push({ id: p.id, kind });
+    out.push({ id: p.id, email: p.email, role: p.role, kind, rules });
   }
   return out;
+}
+
+/** Every active desk account whose level in an area reaches `min`, side closing included: the people a notice for
+ *  that area goes to ("people whose department or position grants it"). `byName` leaves out those who reach it only
+ *  through the tick on the area's whole category. */
+export async function peopleWithAccess(env: Env, areaKey: string, min: Level, byName = false): Promise<{ id: string; kind: DepartmentKind }[]> {
+  const found = BY_KEY.get(areaKey);
+  if (!found) return [];
+  const area = byName ? { ...found, ownGrant: true } : found;
+  return (await peopleRules(env))
+    .filter(p => RANK[resolveFor(p.rules, { kind: p.kind }, area).level] >= RANK[min])
+    .map(p => ({ id: p.id, kind: p.kind }));
+}
+
+/** Every area's level for each active desk account (levelsFor, for many people at once). */
+export async function levelsOfPeople(env: Env, ids?: string[]): Promise<{ id: string; email: string; role: string; levels: Record<string, Level> }[]> {
+  return (await peopleRules(env, ids)).map(({ id, email, role, kind, rules }) => ({
+    id, email, role, levels: Object.fromEntries(AREAS.map(a => [a.key, resolveFor(rules, { kind }, a).level])),
+  }));
 }
 
 /** Whether the person's level in an area reaches at least `min`. */

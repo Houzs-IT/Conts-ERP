@@ -158,7 +158,7 @@ const EFFECTIVE_TONE: Record<
   /* ON_HOLD (mig 0318). A held Production Order is not receivable — grns.ts filters
      receivable Production Orders through an allow-list — and it is REVERSIBLE, which is
      the whole reason it exists beside CANCELLED. */
-  on_hold: { tone: "warning", label: "On Hold", blurb: "On hold · reversible" },
+  on_hold: { tone: "warning", label: "On hold", blurb: "On hold · reversible" },
 };
 
 const STAGE_LABEL: Record<string, string> = {
@@ -170,7 +170,7 @@ const STAGE_LABEL: Record<string, string> = {
   /* A status with no label here renders as nothing, or as its raw slug. ASSR
      paid for that when `voided` reached the customer portal as the word
      "voided", so every value the column can hold gets a word. */
-  ON_HOLD: "On Hold",
+  ON_HOLD: "On hold",
 };
 
 const initialsOf = (name: string | null | undefined): string => {
@@ -864,10 +864,14 @@ function ProductionOrderDetailV2ReadOnly() {
             {canStart && (
               <Button variant="primary" icon={<Play size={14} />} onClick={() => void press.pressStart()} disabled={press.starting}>{press.starting ? "Starting…" : "Start"}</Button>
             )}
+            {/* One group, so a narrow window wraps the reminder together with Complete, never onto Cancel's row. */}
             {canComplete && (
-              <Button variant="primary" icon={<CheckCircle2 size={14} />} onClick={doComplete} disabled={completing !== null}>
-                {completing ?? (completionStopped ? "Retry Complete" : "Complete")}
-              </Button>
+              <span className="inline-flex items-center gap-2">
+                {press.photoNote && <span className="text-[12.5px] text-ink-secondary">{press.photoNote}</span>}
+                <Button variant="primary" icon={<CheckCircle2 size={14} />} onClick={doComplete} disabled={completing !== null}>
+                  {completing ?? (completionStopped ? "Retry Complete" : "Complete")}
+                </Button>
+              </span>
             )}
             {canReopen && <Button variant="secondary" icon={<RotateCcw size={14} />} onClick={doReopen}>Reopen</Button>}
             {canConfirm && (

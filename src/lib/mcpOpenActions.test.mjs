@@ -48,6 +48,27 @@ test('the red line can never be opened, by a rule, an override or a permit', () 
   for (const e of C.CATALOG) if (O.mustNeverOpen(e.path)) assert.equal(e.tier, 'excluded', `${e.method} ${e.path}`);
 });
 
+test('the email a person signs in with is on the red line, on every route that saves one', async () => {
+  for (const [key, fields] of Object.entries(O.NEVER_FIELDS)) {
+    const [method, path] = key.split(' ');
+    // Whatever the data file lists, "any" included, the field is out and the request itself is refused.
+    for (const body of [[...fields, 'fullName'], 'any']) {
+      const e = C.applyWriteRules({ id: 'zz_never', module: 'system', tier: 'high', summary: 'ZZTEST', need: [], read: '/api/users', method, path, body });
+      for (const f of fields) {
+        if (Array.isArray(e.body)) assert.ok(!e.body.includes(f), `${key} ${f}`);
+        assert.equal(C.bodyAllowed({ ...e, body }, { [f]: 'zztest@example.test' }), false, `${key} ${f}`);
+      }
+    }
+  }
+  const e = C.catalogEntry('users_update');
+  assert.equal(e.tier, 'high', 'the rest of the account stays open');
+  assert.ok(e.body.includes('fullName') && !e.body.includes('email'));
+  const deps = { ready: async () => true, switches: async () => ALL_ON, can: async () => true, read: async () => { throw new Error('refused before any read'); } };
+  const r = await X.proposeChange(deps, { action_id: 'users_update', target: { id: 'ZZTEST-U1' }, changes: { fullName: 'ZZTEST', email: 'zztest@example.test' } });
+  assert.equal(r.ok, false);
+  assert.ok(r.message.includes(O.SIGN_IN_FIELD_REASON), r.message);
+});
+
 test('every opened route says why, is high, and is never on one confirm from the chat', () => {
   const open = C.CATALOG.filter(e => e.open);
   assert.ok(open.length >= 100, `only ${open.length} opened`);
@@ -76,12 +97,12 @@ test('removal card: the words, what happens afterwards, and the row field by fie
   const card = R.removalCard({ takes: 'the expense', permanent: true }, { id: 'ZZTEST-E1', name: 'ZZTEST taxi', amountSen: 1200, nested: { x: 1 }, note: null });
   assert.equal(card.takes, 'the expense');
   assert.equal(card.afterwards, R.PERMANENT_LINE);
-  assert.deepEqual(card.rows.map(r => r.field), ['id', 'name', 'amountSen', 'note'], 'own fields only, nothing nested');
+  assert.deepEqual(card.rows.map(r => r.field), ['name', 'amountSen'], 'what helps recognise it: own fields only, no id, nothing empty');
   const lines = R.removalSummaryLines(card, 'ZZTEST-E1');
   assert.equal(lines[0], 'This takes away: the expense (ZZTEST-E1).');
   assert.equal(lines[1], R.PERMANENT_LINE);
-  assert.ok(lines.some(l => l === 'name: ZZTEST taxi -> (removed)'));
-  assert.ok(lines.some(l => l === 'note: (empty) -> (removed)'));
+  assert.ok(lines.some(l => l === 'Name: ZZTEST taxi -> (removed)'));
+  assert.ok(!lines.some(l => /^Note|^ID/.test(l)));
   assert.equal(R.removalCard({ takes: 'x', permanent: false }, { id: 1 }).afterwards, R.KEPT_LINE);
   assert.equal(R.removalCard(undefined, { id: 1 }), null);
 });
@@ -151,7 +172,6 @@ function erp({ switches = ALL_ON, can = true, records } = {}) {
     arm: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.armed || p.tier !== 'high') return null; p.armed = true; p.expiresAt = NOW + C.APPROVAL_TTL_MS; return new Date(p.expiresAt).toISOString(); },
     consumePending: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.tier === 'high') return null; p.used = true; return { id, kind: p.kind, payload: p.payload, summary: p.summary }; },
     finishPending: async (id, outcome) => { st.pending.get(id).outcome = outcome; },
-    confirmedToday: async () => ({ normal: 0, high: 0 }),
     write: async (cid, req) => { st.writes.push({ cid, ...req }); return { status: 200, body: { ok: true, id: 'ZZTEST-NEW1', pin: '9999' } }; },
     audit: async (row) => { st.audits.push(row); },
     origin: 'https://zztest.example',

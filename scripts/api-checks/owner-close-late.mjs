@@ -259,7 +259,8 @@ check('C6: the late update after an unlock writes nothing more for it',
 // ── M: a managed unit's rent, filled in after a month was locked without it (0527) ──
 // Two listing-management units with November locked and final while nothing said who collects their rent: the first one's
 // rent is collected by us (RM 4,000.00 at 5%, the tenant pays electricity), the second one's by its owner (RM 3,000.00 at
-// 10%). November came out below zero on both: the bills, and no rent.
+// 10%). November earned nothing on both and has the bills, so each is paid nothing and its owner's part of them is deducted
+// in December (src/lib/carryOver.ts), until November is made final again with the rent.
 {
   const M1 = 'ocl-m1', M2 = 'ocl-m2', DEC = '2026-12', units = [M1, M2], owners = ['ocl-mo1', 'ocl-mo2'], STEPS = ['income', 'cleaning', 'utilities', 'additional', 'misc', 'o2'];
   for (const [i, id] of units.entries()) {
@@ -277,8 +278,9 @@ check('C6: the late update after an unlock writes nothing more for it',
   const drafts = month => call('POST', '/api/statements/generate', { period: month, ownerIds: owners });
   const statements = month => db(`SELECT id, owner_id, state, gross_booking_value AS gross, net_payout FROM owner_statements WHERE owner_id = ANY($1) AND period_start = $2 ORDER BY owner_id`, owners, `${month}-01`);
   const finalise = async month => call('POST', '/api/statements/finalise', { statementIds: (await statements(month)).map(s => s.id) });
-  const late = async () => ({ owner: await db(`SELECT unit_id, amount, occurred_on FROM owner_adjustments WHERE unit_id = ANY($1) AND source = 'stage_lock' ORDER BY unit_id`, units),
+  const late = async () => ({ owner: await db(`SELECT unit_id, amount, occurred_on FROM owner_adjustments WHERE unit_id = ANY($1) AND source = 'stage_lock' AND reference NOT LIKE 'carry:%' ORDER BY unit_id`, units),
     company: await db(`SELECT unit_id, amount, month FROM company_late_changes WHERE unit_id = ANY($1) ORDER BY unit_id`, units) });
+  const carried = async () => (await db(`SELECT unit_id, amount, substr(occurred_on, 1, 7) AS month, state FROM owner_adjustments WHERE unit_id = ANY($1) AND reference LIKE 'carry:%' ORDER BY unit_id`, units)).map(x => [x.unit_id, Number(x.amount), x.month, x.state].join());
   const figures = x => x && { group: x.group, contract: x.contract, revenue: x.revenue, utilities: x.utilities, ownerPct: x.ownerPct, ltGrr: x.ltGrr, days: x.days, late: x.late, locks: Object.keys(x.locks).length };
 
   const locked = await close('lock', NOV);
@@ -286,7 +288,9 @@ check('C6: the late update after an unlock writes nothing more for it',
   await drafts(NOV);
   r = await finalise(NOV);
   const before = await report(NOV), finals = await statements(NOV);
-  check('M1: … and final below zero: the bills and no rent', r.json?.finalised === 2 && before.every(x => x?.group === 'MANAGE' && x.revenue === 0 && x.utilities === 25000) && finals.every(s => s.net_payout < 0), JSON.stringify({ finals, before: before.map(figures) }));
+  check('M1: … and final with the bills and no rent: nothing to pay', r.json?.finalised === 2 && before.every(x => x?.group === 'MANAGE' && x.revenue === 0 && x.utilities === 25000) && finals.every(s => s.net_payout === 0), JSON.stringify({ finals, before: before.map(figures) }));
+  // 95% and 90% of RM 250.00.
+  check("M1: … and the owner's part of the bills is deducted in December", JSON.stringify(await carried()) === JSON.stringify([`${M1},-23750,${DEC},open`, `${M2},-22500,${DEC},open`]), JSON.stringify(await carried()));
 
   // As migration 0527 fills them in.
   await db(`UPDATE owner_contracts SET rent_collected_by = 'company', tenant_pays = 'electricity,water' WHERE id = $1`, `ocl-c${M1}`);
@@ -297,8 +301,9 @@ check('C6: the late update after an unlock writes nothing more for it',
   let l = await late();
   check('M2: … and nothing of it is posted as a late change', l.owner.length === 0 && l.company.length === 0, JSON.stringify(l));
   const dec = await report(DEC), decSt = await statements(DEC);
-  // 4,000.00 - 5% - internet 90.00 (the electricity is the tenant's); 10% of 3,000.00, the bills the owner's own.
-  check('M3: the next month has the rent: we collect it, the owner is paid what is left', dec[0]?.revenue === 400000 && dec[0].utilities === 9000 && dec[0].ltGrr === 371000 && decSt[0]?.net_payout === 371000 && decSt[0].gross === 400000,
+  // 4,000.00 - 5% - internet 90.00 (the electricity is the tenant's), less November's 237.50; 10% of 3,000.00, the bills the
+  // owner's own.
+  check('M3: the next month has the rent: we collect it, the owner is paid what is left', dec[0]?.revenue === 400000 && dec[0].utilities === 9000 && dec[0].ltGrr === 371000 && dec[0].o2 === -23750 && decSt[0]?.net_payout === 347250 && decSt[0].gross === 400000,
     JSON.stringify({ row: figures(dec[0]), st: decSt[0] }));
   check('M3: … the owner collects it: only the operator share, nothing to pay, a statement all the same', dec[1]?.revenue === 30000 && dec[1].utilities === 0 && dec[1].ltGrr === 0 && decSt[1]?.net_payout === 0 && decSt[1].gross === 30000,
     JSON.stringify({ row: figures(dec[1]), st: decSt[1] }));
@@ -307,7 +312,7 @@ check('C6: the late update after an unlock writes nothing more for it',
   check('M3: the statement says what its income is', d1.json?.data?.units?.[0]?.incomeKind === 'rent' && d2.json?.data?.units?.[0]?.incomeKind === 'fee', JSON.stringify([d1.json?.data?.units, d2.json?.data?.units]).slice(0, 400));
   const [p1, p2] = await Promise.all(decSt.map(s => call('GET', `/api/statements/${s.id}/report`)));
   const [q1, q2] = [p1, p2].map(x => x.json?.data?.units?.[0]);
-  check('M3: … and so does the Owner Income Report', q1?.incomeKind === 'rent' && q1.gross === 400000 && q1.netPayout === 371000 && q2?.incomeKind === 'fee' && q2.gross === 30000 && q2.netPayout === 0, JSON.stringify([q1, q2]).slice(0, 400));
+  check('M3: … and so does the Owner Income Report', q1?.incomeKind === 'rent' && q1.gross === 400000 && q1.netPayout === 347250 && q2?.incomeKind === 'fee' && q2.gross === 30000 && q2.netPayout === 0, JSON.stringify([q1, q2]).slice(0, 400));
   const TERMS = ['Rent RM 4,000/mo, operator 5%', 'Rent RM 3,000/mo to the owner, operator 10%'];
   const [list, contracts, yearly] = (await Promise.all(['/api/properties', '/api/contracts', '/api/finance/yearly-report?year=2026'].map(path => call('GET', path)))).map(x => x.json);
   const [pages, ofOwners, agreements] = await Promise.all([units.map(id => `/api/units/detail?unitId=${id}`), owners.map(id => `/api/owners?id=${id}&month=${DEC}`), units.map(id => `/api/units/${id}/agreement`)]
@@ -330,6 +335,7 @@ check('C6: the late update after an unlock writes nothing more for it',
   const again = await report(NOV), redone = await statements(NOV);
   check('M4: … and has the rent once locked and made final again', r.json?.finalised === 2 && again[0]?.revenue === 400000 && again[0].ltGrr === 371000 && again[1]?.revenue === 30000 && again[1].ltGrr === 0
     && redone[0].net_payout === 371000 && redone[1].net_payout === 0, `${r.text} ${JSON.stringify({ again: again.map(figures), redone })}`);
+  check('M4: … so nothing of it is deducted in December any more', (await carried()).length === 0, JSON.stringify(await carried()));
 
   // The lock now keeps the rent: a rent corrected afterwards leaves November alone and goes to the next open month, the
   // owner's part and ours, as on a long-term let.

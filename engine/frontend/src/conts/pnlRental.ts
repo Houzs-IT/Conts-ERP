@@ -10,7 +10,7 @@
 // ledgerComparison goes from the first's profit to the second's by figures the two pages show, so no step is a guess.
 import { fmtSenPlain } from "../vendor/shared/format";
 import { pnlLines, type FlatLine, type MonthColumn, type MonthlyLine } from "../vendor/scm/lib/report-monthly";
-import { lessLines, pctOf, type SideColumn, type Tiles } from "./profitAndLoss";
+import { lessLines, pctOf, type SideColumn, type Tiles } from "./profitAndLossData";
 
 const COLUMNS = ["ps", "lt", "lm", "r2r"] as const;
 export type RentalColumn = (typeof COLUMNS)[number];

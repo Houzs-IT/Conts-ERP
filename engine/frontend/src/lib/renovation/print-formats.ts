@@ -1,12 +1,13 @@
 /* The five print formats of a renovation document (quotation, sales order,
    variation order). One document, the format is chosen at print time.
-   Column sets follow the owner's sample PDFs:
+   Column sets follow the owner's sample PDFs; the totals use the words of 25 Dec 2026 (SUBTOTAL, DISCOUNT, TOTAL
+   DISCOUNT, TOTAL), not the samples' GRAND / FINAL TOTAL:
      AMOUNT          AVA Residence (Dream Crafter): Unit Price header printed, column empty
-                     except a measured line's rate ("15/FT"); page totals; GRAND TOTAL.
+                     except a measured line's rate ("15/FT"); page totals; TOTAL.
      UNIT_PRICE      D'Clover wiring pages: unit price and amount.
      DISCOUNT        D'Clover carpentry pages: DISC PRICE (the discounted amount) and the
                      discount %, Amount at list; a small net subtotal above each page's
-                     list TOTAL; last page TOTAL -> DISCOUNT -> FINAL TOTAL.
+                     list PAGE TOTAL; last page SUBTOTAL -> DISCOUNT -> TOTAL.
      QTY_ONLY        Skyline Embassy package (The Conts): no prices, one package total.
      PROMO_STANDARD  KL 48 amenities: Promotion (unit price) and Standard price, total at promotion. */
 
@@ -51,7 +52,7 @@ export const PRINT_FORMATS: Record<PrintFormat, FormatDef> = {
     pageTotal: 'net', netSubtotal: false,
   },
   DISCOUNT: {
-    format: 'DISCOUNT', label: 'Discount detail', hint: 'Disc price and disc %, amount at list; total, discount, final total',
+    format: 'DISCOUNT', label: 'Discount detail', hint: 'Disc price and disc %, amount at list; subtotal, discount, total',
     columns: [no, { key: 'desc', label: 'Item Description', width: 83, align: 'left' }, qty,
       { key: 'discPrice', label: 'Disc Price (RM)', width: 29, align: 'right' }, { key: 'disc', label: '', width: 13, align: 'center' }, amount],
     pageTotal: 'list', netSubtotal: true,

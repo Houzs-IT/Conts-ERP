@@ -56,7 +56,6 @@ function erp({ switches = ALL_ON, can = true, routeRefuses = false } = {}) {
     arm: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.armed || p.tier !== 'high') return null; p.armed = true; p.expiresAt = NOW + C.APPROVAL_TTL_MS; return new Date(p.expiresAt).toISOString(); },
     consumePending: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.tier === 'high') return null; p.used = true; return { id, kind: p.kind, payload: p.payload, summary: p.summary }; },
     finishPending: async (id, outcome) => { st.pending.get(id).outcome = outcome; },
-    confirmedToday: async () => ({ normal: 0, high: [...st.pending.values()].filter(p => p.used).length }),
     write: async (cid, req) => {
       st.writes.push({ cid, ...req });
       if (routeRefuses) return { status: 403, body: { error: { code: 'FORBIDDEN', message: 'Your access does not include this.' } } };

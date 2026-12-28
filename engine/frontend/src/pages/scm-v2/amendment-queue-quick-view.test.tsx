@@ -79,7 +79,7 @@ describe('Sales Order Amendments queue', () => {
     const { container } = mount(<Amendments />);
     expect(screen.queryByRole('button', { name: /Open full page/ })).toBeNull();
     fireEvent.click(rowOf(container, 'SO-b/A1'));
-    expect(await screen.findByRole('dialog', { name: 'Amendment SO-b/A1' })).toBeTruthy();
+    expect(await screen.findByRole('dialog', { name: 'Variation order SO-b/A1' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Open full page/ })).toBeTruthy();
     expect(soDetailIds).toContain('b');
     expect(screen.queryByText('SO job card')).toBeNull();
@@ -98,7 +98,7 @@ describe('PO Amendments queue', () => {
     poRows = [poRow('x')];
     const { container } = mount(<PoAmendments />);
     fireEvent.click(rowOf(container, 'PO-x/A1'));
-    const drawer = await screen.findByRole('dialog', { name: 'Amendment PO-x/A1' });
+    const drawer = await screen.findByRole('dialog', { name: 'PO amendment PO-x/A1' });
     expect(within(drawer).getByText('PO amendment')).toBeTruthy();
     expect(poDetailIds).toContain('x');
   });
@@ -107,7 +107,7 @@ describe('PO Amendments queue', () => {
     soRows = [soRow('s', { bound_pos: [{ id: 'po-9', po_number: 'PO-9', status: 'SUBMITTED' }] })];
     const { container } = mount(<PoAmendments />);
     fireEvent.click(rowOf(container, 'SO-s/A1'));
-    expect(within(await screen.findByRole('dialog', { name: 'Amendment SO-s/A1' })).getByText('VO')).toBeTruthy();
+    expect(within(await screen.findByRole('dialog', { name: 'Variation order SO-s/A1' })).getByText('Variation order')).toBeTruthy();
     expect(soDetailIds).toContain('s');
     fireEvent.doubleClick(rowOf(container, 'SO-s/A1'));
     expect(screen.getByText('SO job card')).toBeTruthy();

@@ -1,6 +1,7 @@
 import React, { lazy } from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { Routes, Route, Navigate } from "react-router-dom";
+import { AppRouter } from "./routing/AppRouter";
 import App from "./App";
 import "./index.css";
 // Vendored 2990's brand tokens (CSS custom properties only — the global
@@ -14,11 +15,14 @@ import { AuthProvider } from "./auth/AuthContext";
 import { AuthGate } from "./auth/AuthGate";
 import { PwaBanners } from "./components/PwaBanners";
 import { NewVersionBanner } from "./components/NewVersionBanner";
+import { LoadFailedBanner } from "./components/LoadFailedBanner";
 import { ChunkReloadBoundary } from "./components/RouteFallback";
 import { LazySlot } from "./components/LazySlot";
 import { registerPwa } from "./pwa";
 import { installGlobalErrorReporting } from "./lib/errorReporter";
 import { installChunkFailureWatch } from "./lib/staleBuild";
+import { installColumnResize } from "./lib/columnResize";
+import { readMyLineLayout, saveMyLineLayout } from "./lib/tableLayouts";
 import { clearStaleTableSorts } from "./lib/staleSortReset";
 import { consumeCompanyUrlSeed } from "./lib/activeCompany";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -100,6 +104,7 @@ installGlobalErrorReporting();
    boot is not missed. See lib/staleBuild.ts for exactly what is and is not
    covered. */
 installChunkFailureWatch();
+installColumnResize({ read: (key) => readMyLineLayout(key).widths, save: (key, widths) => saveMyLineLayout(key, [], widths) });
 /* A PRINT that hits a chunk a deploy deleted reloads once and reopens its
    preview (lib/chunkActionRecovery.ts). That listener installs itself on the
    first tracked print, so it is not imported here: it would add ~0.9 KB gzip to
@@ -274,6 +279,7 @@ function RootApp() {
           all 28 lazy mobile screens got no deploy warning whatsoever. One mount
           here covers both surfaces. */}
       <NewVersionBanner />
+      <LoadFailedBanner />
     </AuthProvider>
   );
 }
@@ -312,14 +318,14 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         auto-reloads once on a stale-chunk error after a deploy. */}
     <ChunkReloadBoundary>
     <QueryClientProvider client={queryClient}>
-    <BrowserRouter>
+    <AppRouter>
       <ToastProvider>
        <DialogProvider>
         <RootApp />
         <PwaBanners />
        </DialogProvider>
       </ToastProvider>
-    </BrowserRouter>
+    </AppRouter>
     </QueryClientProvider>
     </ChunkReloadBoundary>
   </React.StrictMode>

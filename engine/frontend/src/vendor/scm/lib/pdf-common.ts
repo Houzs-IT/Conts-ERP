@@ -22,6 +22,7 @@ import { drawDocLetterhead, getDocLetterhead } from '../../../lib/renovation/ren
 import { pushEscape } from '../../../lib/escapeStack';
 import { stampWatermark } from '../../../lib/renovation/doc-watermark';
 import { archivePrintedPdf, markDocumentNumber } from '../../../lib/printedPdfArchive';
+import { handFileToPhone, inPhoneAppFrame } from '../../../conts/phoneFiles';
 
 /* HOUZS letterhead — name / reg no / address / phone / email now come from the
    centralised Branding config (one editable record in Settings → Branding),
@@ -249,7 +250,7 @@ const collectCodepoints = (value: unknown, into: Set<number>, depth = 0): void =
    one spread of that size blows the call stack. */
 const fetchFaceBase64 = async (url: FontAssetUrl): Promise<string> => {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url} → ${res.status}`);
+  if (!res.ok) throw new Error('The PDF could not be made because a font did not load. Check your connection and try again.');
   const bytes = new Uint8Array(await res.arrayBuffer());
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) {
@@ -710,6 +711,8 @@ export function deliverPdfBlob(
 ): void {
   // Conts: the exact PDF delivered becomes the document's latest kept copy (lib/printedPdfArchive.ts), in the background.
   archivePrintedPdf(blob, filename);
+  // Conts: in the phone app the viewer below shows nothing to print or save, so the file goes to the phone's own.
+  if (inPhoneAppFrame()) { handFileToPhone(blob, filename); return; }
   if (action === 'save') {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

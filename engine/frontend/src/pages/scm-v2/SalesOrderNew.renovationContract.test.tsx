@@ -82,7 +82,7 @@ const mount = (query = "?projectId=7") => render(
     </MemoryRouter>
   </QueryClientProvider>,
 );
-const termChoice = () => screen.findByLabelText<HTMLSelectElement>("Payment term");
+const termChoice = () => screen.findByLabelText<HTMLSelectElement>("Payment schedule");
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 const order = () => sent.find((s) => s.path === "/mfg-sales-orders")?.body;
 
@@ -154,7 +154,7 @@ it("an install without renovation projects shows no payment terms and sends none
   h.created = {};
   mount("");
   fireEvent.click(await screen.findByRole("button", { name: "Fill the line" }));
-  expect(screen.queryByLabelText("Payment term")).toBeNull();
+  expect(screen.queryByLabelText("Payment schedule")).toBeNull();
   press("Save as Draft");
   await screen.findByText("The saved order");
   expect(order()?.renovation).toBeUndefined();

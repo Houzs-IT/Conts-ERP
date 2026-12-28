@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { DataTable, type Column } from "./DataTable";
 import { primeInVisitColFilters, resetInVisitColFilters } from "./dataTableColFilterMemory";
 import { downloadCSV } from "../lib/csv";
@@ -1628,8 +1628,8 @@ describe("DataTable row colours are not overpainted by the zebra", () => {
   });
 });
 
-describe("phone card labels on top, badge and subtitle", () => {
-  it("lifts the badge and subtitle out of the cells and stacks each label above its value", () => {
+describe("a list's own choice for its phone card", () => {
+  it("puts the chosen state and second line in their places and keeps them out of the facts", () => {
     setViewport(375);
     const cols: Column<Row>[] = [
       ...columns,
@@ -1638,11 +1638,11 @@ describe("phone card labels on top, badge and subtitle", () => {
     ];
     const { container } = render(
       <DataTable
-        tableId="card-labels-top"
+        tableId="card-chosen"
         rows={rows.slice(0, 1)}
         columns={cols}
         getRowKey={(row) => row.id}
-        mobileCard={{ primary: "name", cells: ["code", "kind", "status"], labels: "top", badge: "status", subtitle: "code" }}
+        mobileCard={{ primary: "name", sub: "code", state: "status", cells: ["code", "kind", "status"] }}
       />,
     );
     const card = container.querySelector<HTMLElement>("[data-mobile-card]")!;
@@ -1650,7 +1650,6 @@ describe("phone card labels on top, badge and subtitle", () => {
     expect(card.textContent).toContain("Closed");
     const labels = Array.from(card.querySelectorAll("dt")).map((dt) => dt.textContent);
     expect(labels).toEqual(["Kind"]);
-    expect(card.querySelector("dt")!.nextElementSibling!.textContent).toBe("Built-in");
   });
 });
 
@@ -1782,5 +1781,31 @@ describe("DataTable onRowReorder — drag to reorder (owner 2026-09-26)", () => 
     );
     const first = container.querySelector<HTMLElement>("tr[data-rowkey]");
     expect(first?.getAttribute("draggable")).not.toBe("true");
+  });
+});
+
+describe("DataTable toolbarFilters", () => {
+  const statusFilter = <button type="button">Status filter</button>;
+  const renderOrders = (toolbarFilters?: ReactNode) => {
+    setViewport(1280);
+    render(
+      <DataTable tableId="dt-toolbar-filters" rows={rows.slice(0, 3)} columns={columns} getRowKey={(row) => row.id}
+        search={{ value: "", onChange: () => {}, placeholder: "Find order" }} toolbarFilters={toolbarFilters} />,
+    );
+  };
+  const isBefore = (first: Element, second: Element): boolean =>
+    Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it("puts the filters after the search box and shows the row count once, after the filters", () => {
+    renderOrders(statusFilter);
+    const filter = screen.getByRole("button", { name: "Status filter" });
+    expect(isBefore(screen.getByPlaceholderText("Find order"), filter)).toBe(true);
+    expect(screen.getAllByText("rows")).toHaveLength(1);
+    expect(isBefore(filter, screen.getByText("rows"))).toBe(true);
+  });
+
+  it("still shows the row count once without filters", () => {
+    renderOrders();
+    expect(screen.getAllByText("rows")).toHaveLength(1);
   });
 });

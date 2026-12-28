@@ -9,6 +9,7 @@ import {
   AUTOCOUNT_COLUMNS, AUTOCOUNT_OPTIONAL, OPENING_COLUMNS, downloadTemplate, importAutocount, parseAutocountGrid, parseJournalGrid, parsePayablesGrid, parseReceivablesGrid, readWorkbookGrid, useImportOpening,
   useOpeningCheck, useReverseOpening, type ControlLine, type OpeningCheck, type OpeningImportResult, type OpeningKind, type ParsedSheet, type AutocountImport, type AutocountSheet, useRefreshAfterOpening,
 } from "./opening";
+import { fmtDate } from "../vendor/shared/format";
 
 const GOOD = "var(--c-secondary-a, #2F5D4F)";
 const BAD = "var(--c-festive-b, #B8331F)";
@@ -74,13 +75,13 @@ function CheckPanel({ check, canSave }: { check: OpeningCheck; canSave: boolean 
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
       <div style={{ fontWeight: 700, color: check.balanced ? GOOD : BAD }} data-testid="opening-verdict">
         {check.balanced ? "✓ The opening balances agree" : "✗ The opening balances do not agree yet"}
-        <span style={{ fontWeight: 400, color: MUTED }}> — as at {check.documentsDay && check.documentsDay !== check.openingDay ? `${check.documentsDay} (the documents' cut-over; the opening journal on ${check.openingDay})` : check.openingDay}
+        <span style={{ fontWeight: 400, color: MUTED }}> — as at {check.documentsDay && check.documentsDay !== check.openingDay ? `${fmtDate(check.documentsDay)} (the documents' cut-over; the opening journal on ${fmtDate(check.openingDay)})` : fmtDate(check.openingDay)}
           {check.openingJeNo ? `, journal ${check.openingJeNo}` : ", no opening journal yet"}</span>
       </div>
       {note && <p style={{ margin: 0, color: BAD }}>{note}</p>}
       {check.openingJeDate && check.openingJeDate !== check.openingDay && (
         <p style={{ margin: 0, color: BAD }}>
-          The opening journal is dated {check.openingJeDate}, but the books now start the day after {check.openingDay}. Reverse it and import it again, or move the start date back.
+          The opening journal is dated {fmtDate(check.openingJeDate)}, but the books now start the day after {fmtDate(check.openingDay)}. Reverse it and import it again, or move the start date back.
         </p>
       )}
       {erpDocs > 0 && (

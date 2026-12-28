@@ -18,7 +18,8 @@
 // payment with no receipt, a receipt whose amount is not its payment's, a
 // receipt whose payment is gone). "Any month" is the newest 100, as before.
 // ----------------------------------------------------------------------------
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { isMonthOrEmpty, oneOf, useListMemory } from '../../hooks/useListMemory';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
@@ -35,6 +36,8 @@ import { DocAttachments } from '../../components/doc-attachments/DocAttachments'
 import { useAuth } from '../../auth/AuthContext';
 import { useChooseBank } from '../../conts/ClaimsParts';
 import { useChoice } from '../../vendor/scm/components/ChoiceDialog';
+import { receiptStatusWords } from '../../conts/customerMoneyWords';
+import { SetItNow } from '../../conts/SetItNow';
 
 type ReceiptRow = ReceiptPdfData & {
   id: number;
@@ -107,9 +110,11 @@ export const OfficialReceipts = () => {
   /* ?status=DRAFT (Finance's To do: payments to confirm) opens on the drafts of any month. */
   const [searchParams] = useSearchParams();
   const askedDrafts = searchParams.get('status') === 'DRAFT';
-  const [status, setStatus] = useState<'' | 'DRAFT' | 'FORMAL'>(askedDrafts ? 'DRAFT' : '');
+  const [status, setStatus] = useListMemory<'' | 'DRAFT' | 'FORMAL'>('official-receipts', 'status', askedDrafts ? 'DRAFT' : '', oneOf('', 'DRAFT', 'FORMAL'));
   /* '' = any month: the newest 100 receipts. */
-  const [month, setMonth] = useState<string>(askedDrafts ? '' : mytMonth());
+  const [month, setMonth] = useListMemory<string>('official-receipts', 'month', askedDrafts ? '' : mytMonth(), isMonthOrEmpty);
+  /* The To do link opens on the drafts of any month, whatever the list showed last. */
+  useEffect(() => { if (askedDrafts) { setStatus('DRAFT'); setMonth(''); } }, [askedDrafts, setStatus, setMonth]);
   const [filesFor, setFilesFor] = useState<ReceiptRow | null>(null);
   /* Print opens the app's one Print preview, as every other document does (owner, 3 Nov 2026). */
   const [printFor, setPrintFor] = useState<ReceiptRow | null>(null);
@@ -179,11 +184,13 @@ export const OfficialReceipts = () => {
   const [shown, setShown] = useState<ReceiptRow[]>([]);
   const totalSen = shown.reduce((s, r) => s + Number(r.amount_sen), 0);
   const columns = useMemo<Column<ReceiptRow>[]>(() => [
-    { key: 'or', label: 'OR No', render: (r) => <b>{r.or_number}</b>, getValue: (r) => r.or_number },
+    /* A receipt waiting for finance has no number yet; the draft code it carries (TC-DraftOR-...) is not one (W6-10). */
+    { key: 'or', label: 'OR No', render: (r) => (r.status === 'FORMAL' ? <b>{r.or_number}</b> : <span className="text-ink-muted">Not issued yet</span>), getValue: (r) => r.or_number },
     {
       key: 'status', label: 'Status',
-      render: (r) => <span style={{ color: r.status === 'FORMAL' ? 'var(--c-good, #2f5d4f)' : undefined }}>{r.status === 'FORMAL' ? 'Formal' : 'Draft'}</span>,
-      getValue: (r) => (r.status === 'FORMAL' ? 'Formal' : 'Draft'),
+      /* The words Money received uses for the same payment (conts/customerMoneyWords.ts). */
+      render: (r) => <span style={{ color: r.status === 'FORMAL' ? 'var(--c-good, #2f5d4f)' : undefined }}>{receiptStatusWords(r.status)}</span>,
+      getValue: (r) => receiptStatusWords(r.status),
     },
     { key: 'paid', label: 'Paid', render: (r) => fmtDateOrDash(r.paid_at), getValue: (r) => r.paid_at, exportFormat: 'date' },
     { key: 'document', label: 'Document', render: (r) => r.doc_no ?? '—', getValue: (r) => r.doc_no ?? '' },
@@ -230,7 +237,7 @@ export const OfficialReceipts = () => {
       )}
       <PageHeader eyebrow="Finance" title="Official receipts" />
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-        {([['', 'All'], ['DRAFT', 'Waiting for confirmation'], ['FORMAL', 'Confirmed']] as const).map(([v, label]) => (
+        {([['', 'All'], ['DRAFT', 'Waiting for finance to confirm'], ['FORMAL', 'Confirmed']] as const).map(([v, label]) => (
           <button key={v || 'all'} type="button" className="max-sm:min-h-11" style={btn(status === v)} onClick={() => setStatus(v)}>{label}</button>
         ))}
         <input type="month" value={month} aria-label="Receipts month" onChange={(e) => setMonth(e.target.value)} className="max-sm:min-h-11"
@@ -285,8 +292,9 @@ export const OfficialReceipts = () => {
       )}
 
       {formalise.isError && (
-        <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>
-          {String((formalise.error as { message?: string } | null)?.message ?? 'The receipt was not confirmed.')}
+        <div role="alert" style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>
+          {String((formalise.error as { message?: string } | null)?.message ?? 'The receipt was not confirmed.')}{' '}
+          <SetItNow err={formalise.error} />
         </div>
       )}
       <DataTable<ReceiptRow>
@@ -309,7 +317,7 @@ export const OfficialReceipts = () => {
       {shown.length > 0 && (
         <div data-testid="receipts-total"
           style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 10px', borderTop: '2px solid var(--c-ink, #221f20)', fontWeight: 700, fontSize: 'var(--fs-13)' }}>
-          <span>{shown.length} receipt{shown.length === 1 ? '' : 's'}{month ? ` in ${monthWord(month)}` : ''}{status ? ` (${status === 'FORMAL' ? 'formal' : 'draft'})` : ''}</span>
+          <span>{shown.length} receipt{shown.length === 1 ? '' : 's'}{month ? ` in ${monthWord(month)}` : ''}{status ? ` (${status === 'FORMAL' ? 'confirmed' : 'waiting for finance to confirm'})` : ''}</span>
           <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtSen(totalSen)}</span>
         </div>
       )}

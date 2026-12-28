@@ -117,13 +117,19 @@ export const ASSR_STAGE_COLOR: Record<string, AssrStageColor | undefined> = {
 };
 
 /**
- * The app + document label for a stage. An unrecognised value comes back
- * untouched — the same fallback every call site already had, so a stage the
- * table has not heard of still renders as itself rather than as "undefined".
+ * The app + document label for a stage. A stage the table has not heard of
+ * reads as words in sentence case ("pending_review" -> "Pending review"),
+ * never as the stored slug: no raw code on a screen (experience walk, 26 Dec
+ * 2026). Written here rather than imported, because this file has no imports.
  */
+const wordsOf = (key: string): string => {
+  const text = key.replace(/_/g, " ").trim().toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+
 export function assrStageLabel(stage: string | null | undefined): string {
   const key = stage ?? "";
-  return ASSR_STAGE_LABEL[key] ?? key;
+  return ASSR_STAGE_LABEL[key] ?? wordsOf(key);
 }
 
 /**

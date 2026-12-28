@@ -45,7 +45,7 @@ export function booksNotes(b: OwnersInBooks, codeOf: (unitId: string) => string)
   return [
     b.billsLeft ? `${plural(b.billsLeft, 'bill')} owners paid for us ${b.billsLeft === 1 ? 'is' : 'are'} not in the books yet.` : '',
     b.waiting ? `${plural(b.waiting, 'statement')} ${b.waiting === 1 ? 'is' : 'are'} still a draft, and ${b.waiting === 1 ? 'goes' : 'go'} in once final.` : '',
-    below.length ? `Nothing is owed on ${below.join(', ')}: the owner's payout is below zero.` : '',
+    below.length ? `Nothing is owed on ${below.join(', ')}: the owner's payout is below zero. Made final again, what is short is deducted next month.` : '',
     managed.length ? `Not recorded here yet: the rent and fee of ${plural(managed.length, 'unit')} we only manage (${managed.join(', ')}).` : '',
   ].filter(Boolean);
 }
