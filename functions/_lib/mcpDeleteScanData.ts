@@ -55,6 +55,7 @@ export const DELETE_SCAN: Readonly<Record<string, DeleteScan>> = {
   "POST /api/reservations/:id/duplicate": {file: "api/reservations/[id]/duplicate.ts",tables: ["maintenance_issues"],inserts: ["maintenance_issues"],soft: false,via: ["_lib/passKeyJobs.ts#syncPassKeyJobs"]},
   "POST /api/reservations/:id/unit-move": {file: "api/reservations/[id]/unit-move.ts",tables: ["company_late_changes","owner_adjustments"],inserts: ["company_late_changes","owner_adjustments"],soft: false,via: ["_lib/ownerLocks.ts#syncLate"]},
   "POST /api/reservations/import": {file: "api/reservations/import.ts",tables: ["maintenance_issues"],inserts: ["maintenance_issues"],soft: false,via: ["_lib/passKeyJobs.ts#syncPassKeyJobs"]},
+  "POST /api/statements/finalise": {file: "api/statements/finalise.ts",tables: ["owner_adjustments"],inserts: ["owner_adjustments"],soft: false,via: ["_lib/carryOver.ts#carryOn"]},
   "POST /api/statements/generate": {file: "api/statements/generate.ts",tables: ["company_late_changes","owner_adjustments","statement_lines","statement_units"],inserts: ["company_late_changes","owner_adjustments","statement_lines","statement_units"],soft: false,via: ["_lib/ownerLocks.ts#syncLate"]},
   "POST /api/statements/unlock-final": {file: "api/statements/unlock-final.ts",tables: ["owner_adjustments"],inserts: ["owner_adjustments"],soft: false,via: ["_lib/ownerLocks.ts#unlockFinal"]},
   "POST /api/tasks/bulk-assign": {file: "api/tasks/bulk-assign.ts",tables: ["task_cleaners"],inserts: ["task_cleaners"],soft: false,via: ["_lib/taskCleaners.ts#writeTaskCleaners"]},

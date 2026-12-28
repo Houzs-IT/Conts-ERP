@@ -10,7 +10,10 @@
 // Beside each stands one entry for the month's O2 (source OWO). It moves every credit and charge from that cost to where
 // it belongs (owner-o2.ts), so 652-0000 and 651-0000 keep what the contracts give:
 //   a charge   Dr 652-0000 / Cr the account of the payment it takes back;
-//   a credit   Dr 405-0005, where it stands since it was entered (owner-bills.ts), or else its own account / Cr 652-0000.
+//   a credit   Dr 405-0005, where it stands since it was entered (owner-bills.ts), or else its own account / Cr 652-0000;
+//   what a unit is short   Dr 305-0001 / Cr 652-0000, so nobody is paid less than nothing and what it is short of (the
+//              charges, and the owner's part of a month that lost) is in its own month; the later month that deducts it
+//              takes it back, Dr 652-0000 / Cr 305-0001.
 //
 // Property OS sends the month whole (functions/_lib/ownerLedger.ts) after a Make final or when asked on the Unit report.
 // What already says the same is left alone. Otherwise the invoice keeps its number, and its entry is reversed on its own

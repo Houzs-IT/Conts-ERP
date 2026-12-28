@@ -75,8 +75,8 @@ export const EFFECTS: Readonly<Record<string, Effect>> = {
   ]),
   maintenance_issues_request_approval: () => ['The job changes to Waiting.', 'If the owner has a portal sign-in, they are asked there, and by email where email is set up.', 'Managers are told.'],
   statements_adjust: (_s, b) => ['The owner\'s net payout changes by this amount.', stateOf(b) === 'provisional' && 'If the month is generated again while this is a draft, this line is removed.'],
-  statements_finalise: () => ['Only drafts that are ready become final; the others stay drafts.', 'From November 2026 on, the owners\' amounts are then recorded in the books.'],
-  statements_send: () => ['Only statements marked final are sent.', 'Their owners are emailed the net payout, if email is set up.', 'A payout is set up for each one that does not have one yet.'],
+  statements_finalise: () => ['Only drafts that are ready become final; the others stay drafts.', 'From November 2026 on, what a unit is short is deducted in its next open month.', 'From November 2026 on, the owners\' amounts are then recorded in the books.'],
+  statements_send: () => ['Only statements marked final are sent.', 'Their owners are emailed the net payout, if email is set up.', 'A payout is set up for each one that has something to pay and no payout yet.'],
   payouts_update: s => (lc(s.state) === 'paid' ? ['The statement is marked as paid.', 'The owner is emailed that the money was transferred.', 'Repair jobs billed to the owner in that statement are marked as collected.']
     : lc(s.state) === 'failed' ? ['The owner is emailed that the payout could not be completed.', 'Finance is told.'] : []),
   payouts_create: () => ['Each payout waits to be paid. No money moves yet.'],

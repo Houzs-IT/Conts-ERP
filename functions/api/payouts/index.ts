@@ -128,6 +128,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       skipped.push({ id: s.id, reason: `${by.no} pays this statement already.` });
       continue;
     }
+    if (Number(s.net_payout) <= 0) {
+      skipped.push({ id: s.id, reason: 'Nothing is owed on this statement.' });
+      continue;
+    }
     const last4: string | null = s.bank_account_last4 || s.extra_last4;
     if (!last4) {
       skipped.push({ id: s.id, reason: 'No bank details on file for this owner.' });

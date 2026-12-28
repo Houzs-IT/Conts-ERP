@@ -11,7 +11,9 @@ import { mayChangeAdjustments } from '../../_lib/ownerScope';
  *  sheet for one month, read from where the statement takes it.
  *    additional  owner-paid expenses the statement puts under "Additional Deduction" (before the split), by the
  *                month whose statement deducts them
- *    o2          owner credits and charges (owner_adjustments) dated in the month, taken after the split
+ *    o2          owner credits and charges (owner_adjustments) dated in the month, taken after the split, and what the
+ *                month's final statements moved on because a unit was short (src/lib/carryOver.ts), so the O2 of the two
+ *                months adds up to what it is
  *  `amount` is what the line does to the owner's payout, sen: negative takes money off, positive gives it back.
  *  New lines are added through POST /api/expenses and POST /api/owners/:id/adjustments. Read only. */
 
@@ -45,7 +47,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const month = new URL(request.url).searchParams.get('month') || todayMyt().slice(0, 7);
   if (!MONTH.test(month)) return fail('VALIDATION', 'The month must look like 2026-09.', 422);
 
-  const [expenses, adjustments] = await Promise.all([
+  const [expenses, adjustments, carried] = await Promise.all([
     all<ExpenseRow>(env, `
       SELECT e.id, e.unit_id, e.category, e.description, e.amount, e.incurred_on, e.reference, e.receipt_document_id,
              p.name AS property_name, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, u.owner_id, o.display_name AS owner_name, ${LOCKED_SQL} AS locked
@@ -61,6 +63,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       LEFT JOIN owner_statements s ON s.id = a.statement_id
       WHERE a.kind IN ('credit', 'charge') AND a.occurred_on >= ? AND a.occurred_on < ?
       ORDER BY a.occurred_on DESC, a.created_at DESC`, `${month}-01`, monthEndExclusive(month)),
+    all<AdjustmentRow>(env, `
+      SELECT l.id, s.owner_id, l.unit_id, l.amount, l.description, l.occurred_on, l.reference, 'open' AS state,
+             p.name AS property_name, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, o.display_name AS owner_name, s.state AS statement_state
+      FROM owner_statements s JOIN statement_lines l ON l.statement_id = s.id AND l.line_type = 'adjustment' AND l.category IN ('carried', 'other_unit')
+      JOIN owners o ON o.id = s.owner_id LEFT JOIN units u ON u.id = l.unit_id LEFT JOIN properties p ON p.id = u.property_id
+      WHERE s.period_start = ? AND s.state IN ('finalised', 'sent', 'paid') ORDER BY l.sort_order`, `${month}-01`),
   ]);
 
   const data: DeductionLine[] = [
@@ -70,7 +78,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       date: e.incurred_on, remarks: stripType(e.description), reference: e.reference, amount: -Number(e.amount),
       status: e.locked ? 'final' : 'open', hasReceipt: !!e.receipt_document_id,
     })),
-    ...adjustments.map((a): DeductionLine => ({
+    ...[...adjustments, ...carried].map((a): DeductionLine => ({
       id: a.id, type: 'o2', unitId: a.unit_id, unitLabel: a.unit_number ? `${a.property_name} ${a.unit_number}` : null, ownerId: a.owner_id, ownerName: a.owner_name,
       date: a.occurred_on, remarks: stripType(a.description), reference: a.reference, amount: Number(a.amount),
       status: adjustmentStatus(a.state, a.statement_state), hasReceipt: false,

@@ -15,6 +15,7 @@ import { api, notifyFailure } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import { monthLabel, rm, todayMyt, personName } from '../lib/format';
 import { statusOf, statusLabel } from '../lib/status';
+import { isCarryRef } from '../lib/carryOver';
 import { useUrlState, SearchBox, MonthStepper, shiftMonth } from './finance/listKit';
 import { DeductionPanel, type DeductionType } from './units/DeductionPanel';
 
@@ -47,8 +48,9 @@ export default function DeductionsPage(): JSX.Element {
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
   const toast = useToast();
 
+  // A balance carried on from an earlier month is held or settled on the owner's page, not removed.
   const canRemove = (line: DeductionLine): boolean =>
-    line.status !== 'final' && (line.type === 'additional' ? !!data?.canAdd : !!data?.canAddO2 && !!line.ownerId);
+    line.status !== 'final' && !isCarryRef(line.reference) && (line.type === 'additional' ? !!data?.canAdd : !!data?.canAddO2 && !!line.ownerId);
   const removePath = ({ type, id, ownerId }: DeductionLine): string => (type === 'additional'
     ? `/expenses/${encodeURIComponent(id)}`
     : `/owners/${encodeURIComponent(ownerId ?? '')}/adjustments/${encodeURIComponent(id)}`);

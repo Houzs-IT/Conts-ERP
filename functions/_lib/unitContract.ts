@@ -7,6 +7,8 @@ import { monthEndExclusive } from './revenue';
 import { shiftMonth } from './expenses';
 import { codeOf, type ContractCode } from './unitPurpose';
 import { BUILT_IN_CONTRACT_TYPES, type ContractTypeRow } from './contractTypes';
+import type { Env } from './db';
+import { unitWithCarry, withCarry } from './carryOver';
 
 export interface ContractView {
   id: string | null; revenueModel: RevenueModel; termsLabel: string;
@@ -90,8 +92,9 @@ export interface Example {
 }
 
 /** Last month (or `month`) for one unit, by the statement engine. `draftTerms` replaces the unit's contract terms, so the
- *  screen shows what the statement would be under terms not yet saved. */
-export async function unitExample(q: Query, unitId: string, month: string, draftTerms?: ContractColumns & Partial<ManagedColumns> & { not_renewed?: 0 | 1 }): Promise<Example | null> {
+ *  screen shows what the statement would be under terms not yet saved. `env`: the payout, never below zero (carryOver.ts),
+ *  with the owner's other units read as the statement takes them; without it the unit is taken alone. */
+export async function unitExample(q: Query, unitId: string, month: string, { draftTerms, env }: { draftTerms?: ContractColumns & Partial<ManagedColumns> & { not_renewed?: 0 | 1 }; env?: Env } = {}): Promise<Example | null> {
   const [settings, inputs] = await Promise.all([statementSettings(q), loadInputs(q, `${month}-01`, monthEndExclusive(month), { unitId })]);
   const base = inputs.units.find(u => u.id === unitId);
   if (!base) return null;
@@ -108,7 +111,8 @@ export async function unitExample(q: Query, unitId: string, month: string, draft
     };
   }
   // Owner credits and charges dated in the month, as the year-to-date page shows them.
-  const m = computeMonth(month, await withYearToDate(q, { ...inputs, units: [unit] }, month, settings), settings, 'dated').find(x => x.unitId === unitId) as UnitMonth;
+  const own = computeMonth(month, await withYearToDate(q, { ...inputs, units: [unit] }, month, settings), settings, 'dated').find(x => x.unitId === unitId) as UnitMonth;
+  const m = env ? await unitWithCarry(env, q, own, unit, settings) : withCarry(month, [own], { units: [unit], mainOf: new Map() })[0];
   // The contract in force that month (an earlier one when the current contract starts later).
   const terms = termsFor(unitForMonth(unit, month), settings.defaultFeePct);
   const others = await q<{ total: number; all_costs: number }>(`

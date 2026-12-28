@@ -10,6 +10,8 @@ import { checkPhone } from '../../_lib/validate';
 import { addressOf, altContactOf, ownerDetailsReady } from '../../_lib/ownerDetails';
 import { purposeReady, codeOf } from '../../_lib/unitPurpose';
 import { contractTypes } from '../../_lib/contractTypes';
+import { finalCarry, withCarry } from '../../_lib/carryOver';
+import { secondListings } from '../../_lib/unitReport';
 
 const READ_ROLES = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
 /** Last four characters, ignoring spaces and dashes ("680606-08-5101" -> "5101"). */
@@ -53,7 +55,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const q: Query = (sql, ...args) => all(env, sql, ...args);
   const settingsRead = statementSettings(q);
   const inputsRead = loadInputs(q, `${month}-01`, monthEndExclusive(month), id ? { ownerIds: [id] } : {});
-  const [owners, settings, inputs, monthInputs, contracts, statements, detailsReady, portalOf, contractCodes, unitProperties, types] = await Promise.all([
+  const [owners, settings, inputs, monthInputs, contracts, statements, detailsReady, portalOf, contractCodes, unitProperties, types, finals, mainOf] = await Promise.all([
     ownersRead, settingsRead, inputsRead,
     Promise.all([inputsRead, settingsRead]).then(([i, st]) => withYearToDate(q, i, month, st)),
     all<any>(env, `SELECT * FROM owner_contracts ${id ? 'WHERE owner_id = ?' : ''} ORDER BY starts_on DESC`, ...(id ? [id] : [])),
@@ -64,9 +66,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     ownersRead.then(o => portalStates(env, o)),
     purposeReady(env).then(ready => ready ? all<{ id: string; contract_code: string | null }>(env, 'SELECT id, contract_code FROM owner_contracts WHERE contract_code IS NOT NULL') : []),
     all<any>(env, `SELECT id, property_id FROM units ${id ? 'WHERE owner_id = ?' : ''}`, ...(id ? [id] : [])),
-    contractTypes(env),
+    contractTypes(env), finalCarry(q, month, month), inputsRead.then(i => secondListings(env, i.units)),
   ]);
-  const months = new Map(computeMonth(month, monthInputs, settings, 'dated').map(m => [m.unitId, m]));
+  const months = new Map(withCarry(month, computeMonth(month, monthInputs, settings, 'dated'), { units: monthInputs.units, mainOf, finals }).map(m => [m.unitId, m]));
   const statementOf = new Map(statements.map(s => [s.owner_id, s]));
   const unitsOf = new Map<string, UnitRow[]>();
   for (const u of inputs.units) { const l = unitsOf.get(u.owner_id); if (l) l.push(u); else unitsOf.set(u.owner_id, [u]); }

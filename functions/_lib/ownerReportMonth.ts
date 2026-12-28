@@ -4,12 +4,14 @@
 import { type Env, all } from './db';
 import { loadInputs, withYearToDate, computeMonth, statementSettings, hasActivity, letByMonth, GRR_MONTHLY_FROM, type Query, type UnitMonth } from './ownerStatement';
 import { unitCode } from './ownerReport';
-import { asTrading, isTraded, reportGroupOf, nonRentalUnits, tenantRent, reportItems, isRentLine, rentLineText, secondListings } from './unitReport';
+import { asTrading, baseBelowZero, isTraded, reportGroupOf, nonRentalUnits, tenantRent, reportItems, isRentLine, rentLineText, secondListings } from './unitReport';
+import { finalCarry, withCarry } from './carryOver';
 import { contractTypes } from './contractTypes';
 import { monthEndExclusive } from './revenue';
 import { companyLateFor, finalReadiness, monthSteps } from './ownerLocks';
 import { unconfirmedRevenue } from './lockReadiness';
 import { foldListings } from '../../src/lib/listingFold';
+import { isCarryLine, isO2Line } from '../../src/lib/carryOver';
 import {
   LOCK_FROM, STAGES, cleaningChecks, costStageOf, utilitiesChecks, o2Checks, notReadyText, monthLabel, type CostStage, type FinalUnit, type Stage,
 } from './stageLocks';
@@ -30,14 +32,14 @@ const UTILITIES = new Set(['electricity', 'water', 'internet', 'sewerage']);
 export async function ownerReportMonth(env: Env, month: string) {
   const q: Query = (sql, ...args) => all(env, sql, ...args);
   const lockable = month >= LOCK_FROM;
-  const [settings, loaded, types, late, statements, revenue, nonRental, rentOf] = await Promise.all([
+  const [settings, loaded, types, late, statements, revenue, nonRental, rentOf, finals] = await Promise.all([
     statementSettings(q), loadInputs(q, `${month}-01`, monthEndExclusive(month)), contractTypes(env),
     // The company's share of late changes to an earlier, locked month that counts this month (part 2b, choice A).
     companyLateFor(env, null, month, month),
     all<{ id: string; owner_id: string; state: string }>(env, 'SELECT id, owner_id, state FROM owner_statements WHERE period_start = ?', `${month}-01`),
     // Revenue waits while the month's Airbnb reservations are still to confirm (Unit report locks, spec goal 4).
     lockable ? unconfirmedRevenue(env, month) : Promise.resolve({ byUnit: new Map<string, number>(), files: 0 }),
-    nonRentalUnits(env), tenantRent(env, [month]),
+    nonRentalUnits(env), tenantRent(env, [month]), finalCarry(q, month, month),
   ]);
   // The rent from a unit's tenants, part of its revenue: a rent to rent's from its contract (owner, 19 Nov 2026), a
   // long-term let's as the books have received it (chew, 22 Dec 2026: "A 实际收到的钱").
@@ -59,7 +61,11 @@ export async function ownerReportMonth(env: Env, month: string) {
     ? computeMonth(month, { ...inputs, adjustments: inputs.adjustments.filter(a => !finalOf.has(a.owner_id) || a.statement_id === finalOf.get(a.owner_id)) },
       settings, 'open', ownerId => statementOf.get(ownerId)?.id ?? null)
     : dated;
-  const months = lockable ? open : dated;
+  // A unit's second listing is folded into its main listing's row (src/lib/listingFold.ts), so the main listing is on the
+  // report whenever its second listing is.
+  const parentOf = await secondListings(env, inputs.units);
+  // No unit is paid less than nothing: what one is short is moved on in O2, as its statement does (carryOver.ts).
+  const months = withCarry(month, lockable ? open : dated, { units: inputs.units, mainOf: parentOf, finals });
   // Each unit's categories and locks, and each owner's readiness for Make final (part 3), from the month worked out here.
   const step = lockable ? await monthSteps(env, month, { inputs, dated, open }) : null;
   const ready = step ? await finalReadiness(env, month, undefined, step) : new Map<string, FinalUnit[]>();
@@ -80,7 +86,8 @@ export async function ownerReportMonth(env: Env, month: string) {
     const checkouts = inputs.stays.filter(s => s.unit_id === m.unitId && s.check_out >= start && s.check_out < endEx).length;
     const toConfirm = revenue.byUnit.get(m.unitId) ?? 0;
     const cleans = f.stageCosts.cleaning, bills = f.stageCosts.utilities, other = f.stageCosts.additional;
-    const o2 = m.lines.filter(l => l.type === 'adjustment' && (l.category === 'owner_credit' || l.category === 'owner_charge'));
+    // What was moved on comes first: it is what explains the amount.
+    const o2 = m.lines.filter(isO2Line).sort((a, b) => Number(isCarryLine(b)) - Number(isCarryLine(a)));
     const same = (unitId: string, l: { amount: number; description: string }) => before.has(`${m.ownerId}|${unitId}|${l.amount}|${said(l.description)}`);
     const join = (...parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(' ');
     // A managed unit let by the month: its income is the rent (or our fee on it), and the costs its statement leaves off
@@ -117,9 +124,6 @@ export async function ownerReportMonth(env: Env, month: string) {
   // A rent to rent and a long-term let earn their tenants' rent as well as any stays (rentOfUnit above).
   const rentInOf = (m: UnitMonth) => rentOfUnit(m).amount;
   const active = (m: UnitMonth) => hasActivity(figuresOf(m)) || !!rentInOf(m) || m.adjustmentIds.length > 0 || late.has(`${m.unitId}|${month}`);
-  // A unit's second listing (A-47-12 (2)) is folded into its main listing's row (src/lib/listingFold.ts), so the main
-  // listing is on the report whenever its second listing is.
-  const parentOf = await secondListings(env, inputs.units);
   const leadOfListed = new Set(months.filter(m => parentOf.has(m.unitId) && active(m)).map(m => parentOf.get(m.unitId)!));
 
   const rows = months.flatMap(m => {
@@ -160,6 +164,7 @@ export async function ownerReportMonth(env: Env, month: string) {
       // A long-term let's owner base is the rent its statement pays (by the tenancy's days, as locked), a managed unit's the
       // rent less the owner's costs and our fee; a master lease's, the fixed rent.
       ltGrr: none ? 0 : letByMonth(m.terms) ? m.payoutBeforeAdjustments : !share ? f.fixedRent : f.terms.model === 'management_guarantee' ? f.guarantee : 0,
+      ...baseBelowZero(month, m),
       // A yearly guarantee (PS YGRR): the top-up its tracker pays this month, in its own Top-up column, so Owner payout (and
       // the bulk payment file) is the statement's (finance, 10 Dec 2026). SKYLINE-A3901 Nov 2026: earned Jun to Nov 17,463.33
       // less received before 14,363.33 = 3,100.00; share 2,174.97, so top-up 925.03 and payout 3,100.00. A pair's lead carries it.

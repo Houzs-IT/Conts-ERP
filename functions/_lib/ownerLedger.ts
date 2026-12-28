@@ -18,10 +18,10 @@ import { forwardClaims } from './claimsForward';
 import { contractTypes } from './contractTypes';
 import { auditMany } from './history';
 import { unitLabel } from './lockGuards';
-import { computeMonth, loadUnits, termsFor, unitForMonth, type Query } from './ownerStatement';
+import { loadUnits, termsFor, unitForMonth, type Query } from './ownerStatement';
 import { ownersOwed, type PaidBy } from './ownersOwed';
 import { scmEngineConfigured, writeAsPerson } from './scmEngine';
-import { asTrading, nonRentalUnits, reportGroupOf, secondListings } from './unitReport';
+import { isRented, leaseRents, nonRentalUnits, reportGroupOf, secondListings } from './unitReport';
 
 export const OWNERS_OWED_FROM = '2026-11';
 
@@ -31,17 +31,16 @@ export const OWNERS_OWED_FROM = '2026-11';
 export type OwedKind = 'PS' | 'LT';
 /** A unit on one of the month's statements, and the O2 on a final one. Money in sen. */
 export interface StatementUnit { statementId: string; state: string; unitId: string; model: string | null; payout: number }
-export interface StatementO2 { statementId: string; unitId: string; id: string | null; amountSen: number; text: string | null; bill: string | null; late: boolean }
+export interface StatementO2 { statementId: string; unitId: string; id: string | null; amountSen: number; text: string | null; bill: string | null; late: boolean; carried: boolean }
 export interface OwedLine { kind: OwedKind; statementId: string | null; unitId: string; payoutSen: number; o2: Omit<StatementO2, 'statementId' | 'unitId'>[] }
 export interface OwnersMonth {
   month: string; lines: OwedLine[]; waitingStatements: string[]; waitingUnits: string[];
-  /** Units on a final statement that are not on the bills: an owner who is owed nothing (what is below zero is not a
-   *  bill), and a unit we only manage, whose rent and fee are not recorded from here yet. */
+  /** Units on a final statement that are not on the bills: one below zero, made final before what it is short was moved on
+   *  (carryOver.ts), and a unit we only manage, whose rent and fee are not recorded from here yet. */
   leftOff: { unitId: string; why: 'below_zero' | 'managed'; payoutSen: number }[];
 }
 
-const RENTED = new Set(['long_term', 'master_lease', 'grr']);
-const kindOf = (u: StatementUnit): OwedKind => (RENTED.has(u.model ?? '') ? 'LT' : 'PS');
+const kindOf = (u: StatementUnit): OwedKind => (isRented(u.model) ? 'LT' : 'PS');
 
 /** The month as the books take it, from its statements. `mainOf`: a second listing's main one, which it counts under as
  *  on the Unit report; `managed`: the units we only manage; `leases`: the rent of each unit we rent to let on (RTR). Such
@@ -90,6 +89,9 @@ export function ownersMonthOf(month: string, units: readonly StatementUnit[], o2
 /* A difference on an earlier, closed month, carried here by the locks or by Airbnb reconciliation: part of what the owner
    is paid for the stays, not a bill or a payment. */
 const LATE_SQL = `(COALESCE(a.source, '') IN ('stage_lock', 'airbnb_recon') OR COALESCE(a.reference, '') LIKE 'stage-lock:%' OR COALESCE(a.reference, '') LIKE 'final-unlock:%')`;
+/* What a unit was short and the owner still owes us, as the statement moves it on, and as the later month or the owner's other
+   unit takes it back (src/lib/carryOver.ts). */
+const CARRIED_SQL = `(l.category IN ('carried', 'other_unit') OR COALESCE(l.reference, '') LIKE 'carry:%')`;
 /* A credit owed since it was entered, so already in the books when its month is made final. One on hold is in doubt and one
    settled was paid another way: neither is owed from here. */
 const ENTERED_SQL = `(a.amount > 0 AND a.state = 'open' AND a.unit_id IS NOT NULL AND a.occurred_on >= '${OWNERS_OWED_FROM}-01' AND NOT ${LATE_SQL})`;
@@ -100,27 +102,25 @@ export async function ownersMonth(env: Env, month: string): Promise<OwnersMonth>
     all<{ statement_id: string; state: string; unit_id: string; revenue_model: string | null; net_payout: number | string }>(env, `
       SELECT s.id AS statement_id, s.state, su.unit_id, su.revenue_model, su.net_payout
       FROM owner_statements s JOIN statement_units su ON su.statement_id = s.id WHERE s.period_start = ? ORDER BY s.id, su.unit_id`, `${month}-01`),
-    all<{ statement_id: string; unit_id: string; id: string | null; amount: number | string; description: string | null; bill: string | null; late: boolean }>(env, `
+    all<{ statement_id: string; unit_id: string; id: string | null; amount: number | string; description: string | null; bill: string | null; late: boolean; carried: boolean }>(env, `
       SELECT l.statement_id, l.unit_id, CASE WHEN l.amount > 0 AND NOT COALESCE(${ENTERED_SQL}, false) THEN NULL ELSE a.id END AS id,
         l.amount, l.description, e.category AS bill,
-        COALESCE(${LATE_SQL}, false) OR COALESCE(l.reference, '') LIKE 'stage-lock:%' OR COALESCE(l.reference, '') LIKE 'final-unlock:%' AS late
+        COALESCE(${LATE_SQL}, false) OR COALESCE(l.reference, '') LIKE 'stage-lock:%' OR COALESCE(l.reference, '') LIKE 'final-unlock:%' AS late,
+        ${CARRIED_SQL} AS carried
       FROM statement_lines l JOIN owner_statements s ON s.id = l.statement_id
       LEFT JOIN owner_adjustments a ON a.id = l.adjustment_id LEFT JOIN expenses e ON e.id = a.expense_id
-      WHERE s.period_start = ? AND s.state <> 'provisional' AND l.line_type = 'adjustment' AND l.category IN ('owner_credit', 'owner_charge') AND l.unit_id IS NOT NULL
+      WHERE s.period_start = ? AND s.state <> 'provisional' AND l.line_type = 'adjustment' AND l.category IN ('owner_credit', 'owner_charge', 'carried', 'other_unit') AND l.unit_id IS NOT NULL
       ORDER BY l.statement_id, l.sort_order, l.id`, `${month}-01`),
     loadUnits(q), contractTypes(env), nonRentalUnits(env),
   ]);
   const terms = new Map(units.map(u => [u.id, termsFor(unitForMonth(u, month), 0)]));
-  // As the Unit report reads such a unit's rent (ownerReportMonth.ts), from the month its contract begins.
-  const leased = units.filter(u => { const t = terms.get(u.id)!; return t.model === 'master_lease' && (!t.activeFrom || t.activeFrom.slice(0, 7) <= month); });
-  const leases = computeMonth(month, { units: leased.map(asTrading), stays: [], costs: [], adjustments: [] }, { defaultFeePct: 0, miscMonthly: 0 }, 'dated');
   return ownersMonthOf(month,
     rows.map(r => ({ statementId: r.statement_id, state: r.state, unitId: r.unit_id, model: r.revenue_model, payout: Number(r.net_payout) })),
-    o2.map(l => ({ statementId: l.statement_id, unitId: l.unit_id, id: l.id, amountSen: Number(l.amount), text: l.description, bill: l.bill, late: l.late === true })),
+    o2.map(l => ({ statementId: l.statement_id, unitId: l.unit_id, id: l.id, amountSen: Number(l.amount), text: l.description, bill: l.bill, late: l.late === true, carried: l.carried === true })),
     {
       mainOf: await secondListings(env, units),
       managed: new Set(units.filter(u => reportGroupOf(types, u, { terms: terms.get(u.id)! }, month, ownUse).group === 'MANAGE').map(u => u.id)),
-      leases: new Map(leases.map(m => [m.unitId, m.fixedRent])),
+      leases: leaseRents(units, month),
     });
 }
 

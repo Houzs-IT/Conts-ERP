@@ -3,8 +3,9 @@
 //   building  (as before)  one transfer per owner, building and bank account;
 //   owner                  one transfer per owner and bank account, whatever the building;
 //   unit                   one transfer per unit (and account).
-// A payout that cannot be split that way (a unit, building or account at zero or below) stays whole and is flagged for
-// a check by hand. An unknown grouping is refused.
+// A unit that is paid nothing (what it was short is deducted later: src/lib/carryOver.ts) has no transfer. A payout that
+// cannot be split that way (a unit, building or account below zero) stays whole and is flagged for a check by hand. An
+// unknown grouping is refused.
 // Needs a fresh local database (see harness.mjs) and DB_URL pointing at it, e.g.
 //   DB_URL=postgres://pos_app:local@127.0.0.1:55442/postgres API_BASE=http://localhost:8788 node scripts/api-checks/payout-export.mjs
 // Account numbers below are made up.
@@ -81,15 +82,25 @@ check('by owner: a unit on another account is its own transfer', r.status === 20
   && r.list.some(x => x.amount === 35000 && x.account === '999888777666') && r.list.some(x => x.amount === 91000 && x.account === '000111222333'), JSON.stringify(r.list));
 await db(`UPDATE units SET bank_account_id = NULL WHERE id = 'pxe-u2'`);
 
+// A unit at zero is paid nothing: the others are still a transfer each.
+await line('pxe-l0', 'pxe-u3', 'expense', -21000);
+await db(`UPDATE payouts SET amount = 105000 WHERE id = $1`, PAY);
+await db(`UPDATE owner_statements SET net_payout = 105000 WHERE id = $1`, ST);
+r = await rows('unit');
+check('by unit: a unit at zero has no transfer, and the others keep theirs', r.status === 200 && amounts(r.list) === '70000,35000' && r.list.every(x => !x.byHand) && r.payouts === 1, JSON.stringify(r.list));
+r = await rows('building');
+check('by building: nor has a building at zero', r.status === 200 && amounts(r.list) === '105000' && !/E-03/.test(r.list[0].units), JSON.stringify(r.list));
+await db(`DELETE FROM statement_lines WHERE id = 'pxe-l0'`);
+
 // A unit whose costs are bigger than its income cannot be a transfer of its own: by unit, the payout stays whole and
 // is flagged. E-03 now owes RM 190, so the payout is RM 700 + RM 350 - RM 190 = RM 860.
 await line('pxe-l7', 'pxe-u3', 'expense', -40000);
 await db(`UPDATE payouts SET amount = 86000 WHERE id = $1`, PAY);
 await db(`UPDATE owner_statements SET net_payout = 86000 WHERE id = $1`, ST);
 r = await rows('unit');
-check('by unit: a unit at zero or below keeps the payout whole, flagged', r.status === 200 && r.list.length === 1 && r.list[0].amount === 86000 && r.list[0].byHand === true, JSON.stringify(r.list));
+check('by unit: a unit below zero keeps the payout whole, flagged', r.status === 200 && r.list.length === 1 && r.list[0].amount === 86000 && r.list[0].byHand === true, JSON.stringify(r.list));
 r = await rows('building');
-check('by building: the building at zero or below keeps it whole too (as before), not flagged', r.status === 200 && r.list.length === 1 && r.list[0].amount === 86000 && !r.list[0].byHand, JSON.stringify(r.list));
+check('by building: the building below zero keeps it whole too (as before), not flagged', r.status === 200 && r.list.length === 1 && r.list[0].amount === 86000 && !r.list[0].byHand, JSON.stringify(r.list));
 r = await rows('owner');
 check('by owner: one account adding up above zero is one transfer', r.status === 200 && r.list.length === 1 && r.list[0].amount === 86000 && !r.list[0].byHand, JSON.stringify(r.list));
 

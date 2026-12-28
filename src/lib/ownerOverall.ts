@@ -117,8 +117,9 @@ export interface OverallInput {
   /** PS, a row standing for one unit's two listings (listingFold.ts): O1 as the statement works it, each listing's share
    *  rounded on its own and added up, which can be a sen off GP x owner % on the two together. Absent: GP x owner %. */
   o1Sen?: number;
-  /** A row standing for one unit's two listings: the owner base the statement pays for the two together
-   *  (listingFold.ts foldedOwnerBase). Absent: the higher of O1 and the minimum (PS), or the rent (LT). */
+  /** The owner base when the rule below does not give what the statement pays: a row standing for one unit's two listings
+   *  (listingFold.ts foldedOwnerBase), or from November 2026 an O1 below zero with no minimum to cover it (functions/_lib/
+   *  unitReport.ts baseBelowZero). Absent: the higher of O1 and the minimum (PS), or the rent (LT). */
   ownerBaseSen?: number;
   o2: number;
   /** PS YGRR: the top-up the guarantee tracker pays the owner this month (sen), on top of the owner base; 0 when absent. */
