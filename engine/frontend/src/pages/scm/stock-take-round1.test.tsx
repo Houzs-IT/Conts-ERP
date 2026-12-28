@@ -132,4 +132,15 @@ describe('Stock Take detail — round 1', () => {
     fireEvent.change(box, { target: { value: '1a2' } });
     expect(box.value).toBe('12');
   });
+
+  test.each(['Counted qty for MATT-A', 'Counted qty for the new line'])('2.5 typed key by key in "%s" counts 2, never 25', (label) => {
+    draw();
+    const countedBox = screen.getByLabelText(label) as HTMLInputElement;
+    fireEvent.focus(countedBox);
+    fireEvent.change(countedBox, { target: { value: '2' } });
+    for (const key of ['.', '5']) fireEvent.change(countedBox, { target: { value: countedBox.value + key } });
+    fireEvent.blur(countedBox);
+    expect(countedBox.value).toBe('2');
+    expect(screen.getByRole('alert').textContent).toBe('Whole numbers only. Using 2.');
+  });
 });

@@ -331,7 +331,7 @@ export const SoFromProducts = () => {
         accessor: (p) => {
           const on = Boolean(picks[p.code]?.picked);
           return (
-            <span {...stop} style={{ display: 'inline-flex' }}>
+            <span {...stop} style={{ display: 'inline-flex', flexWrap: 'wrap' }}>
               <NumberInput
                 sign="unsigned"
                 decimal={false}

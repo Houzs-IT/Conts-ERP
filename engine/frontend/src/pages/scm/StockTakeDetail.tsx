@@ -34,6 +34,7 @@ import { useDocNumberInAddress } from '../../lib/docRef';
 import { History, Save, X, Trash2, Send, Ban, AlertTriangle, Search, Wand2, Undo2, ChevronRight, ChevronDown, EyeOff, Rows3, List, Printer, Pencil, Plus, Camera, Download } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
+import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { SkeletonDetailPage } from '../../vendor/scm/components/Skeleton';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
@@ -872,15 +873,15 @@ export const StockTakeDetail = () => {
                       )}
                       <td className={styles.tableRight}>
                         {isDraft ? (
-                          <input
-                            type="text"
-                            inputMode="numeric"
+                          <NumberInput
+                            sign="unsigned"
+                            decimal={false}
                             aria-label={`Counted qty for ${ln.itemCode}`}
-                            value={ln.countedQtyInput}
+                            value={parseCounted(ln.countedQtyInput)}
                             /* Digits only: a text box has no spinner and no
                                mouse-wheel change, the two ways a count got
                                nudged by accident. */
-                            onChange={(e) => setLine(ln.id, { countedQtyInput: e.target.value.replace(/[^0-9]/g, '') })}
+                            onValueChange={(countedQty) => setLine(ln.id, { countedQtyInput: countedQty == null ? '' : String(countedQty) })}
                             placeholder="—"
                             className={styles.fieldInput}
                             style={{
@@ -1200,9 +1201,9 @@ function AddFoundLine({ takeId, dirty, onAdded }: { takeId: string; dirty: boole
     <div style={{
       marginTop: 'var(--space-3)', padding: 'var(--space-3)',
       border: '1px dashed var(--line)', borderRadius: 'var(--radius-md)',
-      display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)', alignItems: 'flex-end',
+      display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)', alignItems: 'flex-start',
     }}>
-      <label className={styles.field} style={{ flex: '1 1 220px' }}>
+      <label className={styles.field} style={{ flex: '1 1 250px' }}>
         <span className={styles.fieldLabel}>Add line — SKU found, not on the sheet</span>
         <input className={styles.fieldInput} list="stk-add-skus" value={code} placeholder="Type or pick a SKU code…"
           onChange={(e) => { setCode(e.target.value); setVariantKey(''); }} style={{ fontFamily: 'var(--font-mono)' }} />
@@ -1210,7 +1211,7 @@ function AddFoundLine({ takeId, dirty, onAdded }: { takeId: string; dirty: boole
           {(products.data ?? []).map((p) => <option key={p.id} value={p.code}>{p.name}</option>)}
         </datalist>
       </label>
-      <label className={styles.field} style={{ flex: '2 1 280px' }}>
+      <label className={styles.field} style={{ flex: '2 1 250px' }}>
         <span className={styles.fieldLabel}>Variant</span>
         <select className={styles.fieldSelect} value={variantKey} onChange={(e) => setVariantKey(e.target.value)}
           disabled={!known || options.isLoading}>
@@ -1222,8 +1223,8 @@ function AddFoundLine({ takeId, dirty, onAdded }: { takeId: string; dirty: boole
       </label>
       <label className={styles.field} style={{ flex: '0 0 110px' }}>
         <span className={styles.fieldLabel}>Counted</span>
-        <input className={styles.fieldInput} inputMode="numeric" value={qty} aria-label="Counted qty for the new line"
-          onChange={(e) => setQty(e.target.value.replace(/[^0-9]/g, ''))} style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }} />
+        <NumberInput className={styles.fieldInput} sign="unsigned" decimal={false} value={parseCounted(qty)} aria-label="Counted qty for the new line"
+          onValueChange={(countedQty) => setQty(countedQty == null ? '' : String(countedQty))} style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }} />
       </label>
       <Button variant="secondary" size="md" onClick={submit} disabled={add.isPending}>
         <Plus size={14} strokeWidth={1.75} /> {add.isPending ? 'Adding…' : 'Add line'}
