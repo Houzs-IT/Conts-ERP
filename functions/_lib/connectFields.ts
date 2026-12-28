@@ -77,16 +77,112 @@ export function maskSecret(clear: string): string {
  * (the address and map link are written into the template). Add a building's templates here once its automations exist
  * in Connect.
  */
-export interface ConnectTemplate { needs: readonly ConnectFieldKey[]; building?: { name: string; match: RegExp }; notUnits?: Readonly<Record<string, string>> }
-const SKYLINE = { name: 'Skyline', match: /skyline/i };
+export interface ConnectTemplate {
+  needs: readonly ConnectFieldKey[];
+  /** The building's name exactly as the ERP stores it, any case. Exact, because "Skyline Embassy" is not Skyline KL. */
+  building?: string;
+  /** The only units this wording is right for (tower address, number of cards, a door code of its own). */
+  onlyUnits?: readonly string[];
+  /** Units of the building that have another template of the same kind. */
+  exceptUnits?: readonly string[];
+  /** Units that must not get it, with what staff should do instead. */
+  notUnits?: Readonly<Record<string, string>>;
+}
+
+/** The fields each kind of wording shows. The order the guest sees them in is kept in Connect. */
+const CHECKIN = ['unit_no', 'mailbox', 'maindoor2', 'wifi_username', 'wifi'] as const;
+const CHECKIN_DOOR = [...CHECKIN, 'maindoor'] as const;
+const CHECKOUT = ['unit_no', 'mailbox', 'maindoor2'] as const;
+const FACILITIES = ['checkin_date', 'checkout_date'] as const;
+const FACILITIES_UNIT = ['unit_no', ...FACILITIES] as const;
+const LOCKER_CHECKIN = ['unit_no', 'mailbox_no', 'mailbox', 'wifi_username', 'wifi'] as const;
+const LOCKER_CHECKIN_DOOR = [...LOCKER_CHECKIN, 'maindoor'] as const;
+const LOCKER_CHECKOUT = ['unit_no', 'mailbox_no', 'mailbox'] as const;
+
+/** Trion KL goes unit by unit (CS, Dec 2026). A unit on no list gets nothing until CS says which wording it needs. */
+const TRION_A = ['A-11-06', 'A-29-02', 'A-32-02', 'A-35-03A', 'A-58-08'];
+const TRION_B = ['B-31-01', 'B-31-02', 'B-32-02', 'B-56-05', 'B-56-06 (A)', 'B-56-06 (B)', 'B-57-06', 'B-61-06 (A)', 'B-61-06 (B)', 'B-64-10'];
+const TRION_C = ['C-11-08', 'C-35-03', 'C-35-07'];
+const TRION_C_DOOR = ['C-16-08', 'C-20-08'];
+/** Continew: these two return 1 set of keys, every other unit 2. */
+const CONTINEW_ONE_SET = ['B-16-05 (B)', 'B-17-05 (B)'];
+
 export const CONNECT_TEMPLATES: Readonly<Record<string, ConnectTemplate>> = {
-  'The Conts Check-in (Skyline KL)':   { needs: ['unit_no', 'mailbox', 'maindoor2', 'maindoor', 'wifi_username', 'wifi'], building: SKYLINE },
-  'The Conts Check-out (Skyline KL)':  { needs: ['unit_no', 'mailbox', 'maindoor2'], building: SKYLINE,
+  'The Conts Check-in (Skyline KL)':   { needs: CHECKIN_DOOR, building: 'Skyline KL' },
+  'The Conts Check-out (Skyline KL)':  { needs: CHECKOUT, building: 'Skyline KL',
     // B-31-15 has its own approved checkout text (theconts_skyline_checkout_b3115); it has no automation in Connect yet.
     notUnits: { 'B-31-15': 'B-31-15 returns 1 access card and this template says 2. Send its checkout message by hand for now.' } },
-  'The Conts Facilities (Skyline KL)': { needs: ['checkin_date', 'checkout_date'], building: SKYLINE },
-  'The Conts Quiet Hours':             { needs: ['unit_no'] },
+  'The Conts Facilities (Skyline KL)': { needs: FACILITIES, building: 'Skyline KL' },
+
+  'The Conts Check-in (Agile)':   { needs: CHECKIN_DOOR, building: 'Agile Bukit Bintang' },
+  'The Conts Check-out (Agile)':  { needs: CHECKOUT, building: 'Agile Bukit Bintang' },
+  'The Conts Facilities (Agile)': { needs: FACILITIES_UNIT, building: 'Agile Bukit Bintang' },
+
+  'The Conts Check-in (Arte)':   { needs: CHECKIN, building: 'Arte Mont Kiara' },
+  'The Conts Check-out (Arte)':  { needs: CHECKOUT, building: 'Arte Mont Kiara' },
+  'The Conts Facilities (Arte)': { needs: FACILITIES, building: 'Arte Mont Kiara' },
+
+  'The Conts Check-in (Continew)':                     { needs: CHECKIN, building: 'Continew', exceptUnits: ['B-33-02'] },
+  'The Conts Check-in (Continew, main door code)':     { needs: CHECKIN_DOOR, building: 'Continew', onlyUnits: ['B-33-02'] },
+  'The Conts Check-out (Continew, 2 sets)':            { needs: CHECKOUT, building: 'Continew', exceptUnits: CONTINEW_ONE_SET },
+  'The Conts Check-out (Continew, 1 set)':             { needs: CHECKOUT, building: 'Continew', onlyUnits: CONTINEW_ONE_SET },
+  'The Conts Facilities (Continew)':                   { needs: [], building: 'Continew' },
+
+  'The Conts Check-in (Lavile)':   { needs: CHECKIN, building: 'Lavile' },
+  'The Conts Check-out (Lavile)':  { needs: CHECKOUT, building: 'Lavile' },
+  'The Conts Facilities (Lavile)': { needs: FACILITIES, building: 'Lavile' },
+
+  'The Conts Check-in (M Vertica)':   { needs: CHECKIN, building: 'M Vertica' },
+  'The Conts Check-out (M Vertica)':  { needs: CHECKOUT, building: 'M Vertica' },
+  'The Conts Facilities (M Vertica)': { needs: FACILITIES_UNIT, building: 'M Vertica' },
+
+  'The Conts Check-in (Razak City)':   { needs: CHECKIN, building: 'RC' },
+  'The Conts Check-out (Razak City)':  { needs: CHECKOUT, building: 'RC' },
+  'The Conts Facilities (Razak City)': { needs: FACILITIES_UNIT, building: 'RC' },
+
+  'The Conts Check-in (Star Residences)':   { needs: CHECKIN_DOOR, building: 'Star Residences One' },
+  'The Conts Check-out (Star Residences)':  { needs: CHECKOUT, building: 'Star Residences One' },
+  'The Conts Facilities (Star Residences)': { needs: FACILITIES, building: 'Star Residences One' },
+
+  'The Conts Check-in (UNO)':   { needs: CHECKIN, building: 'Uno' },
+  'The Conts Check-out (UNO)':  { needs: CHECKOUT, building: 'Uno' },
+  'The Conts Facilities (UNO)': { needs: FACILITIES_UNIT, building: 'Uno' },
+
+  'The Conts Check-in (Trion Tower A)':                   { needs: LOCKER_CHECKIN, building: 'Trion KL', onlyUnits: TRION_A },
+  'The Conts Check-in (Trion Tower B)':                   { needs: LOCKER_CHECKIN, building: 'Trion KL', onlyUnits: TRION_B },
+  'The Conts Check-in (Trion Tower B, bedroom code)':     { needs: LOCKER_CHECKIN_DOOR, building: 'Trion KL', onlyUnits: ['B-13-11'] },
+  'The Conts Check-in (Trion Tower B, smart lock)':       { needs: LOCKER_CHECKIN_DOOR, building: 'Trion KL', onlyUnits: ['B-52-05'] },
+  'The Conts Check-in (Trion Tower C)':                   { needs: LOCKER_CHECKIN, building: 'Trion KL', onlyUnits: TRION_C },
+  'The Conts Check-in (Trion Tower C, unit code)':        { needs: LOCKER_CHECKIN_DOOR, building: 'Trion KL', onlyUnits: TRION_C_DOOR },
+  'The Conts Check-out (Trion, 1 set)':  { needs: LOCKER_CHECKOUT, building: 'Trion KL', onlyUnits: ['B-56-06 (B)', 'B-61-06 (B)'] },
+  'The Conts Check-out (Trion, 2 sets)': { needs: LOCKER_CHECKOUT, building: 'Trion KL', onlyUnits: ['B-56-06 (A)', 'B-61-06 (A)'] },
+  'The Conts Check-out (Trion, 3 sets)': { needs: LOCKER_CHECKOUT, building: 'Trion KL',
+    onlyUnits: ['A-11-06', 'A-29-02', 'A-32-02', 'A-35-03A', 'B-13-11', 'B-31-01', 'B-31-02', 'B-32-02', 'C-11-08'] },
+  'The Conts Check-out (Trion, 4 sets)': { needs: LOCKER_CHECKOUT, building: 'Trion KL',
+    onlyUnits: ['A-58-08', 'B-52-05', 'B-56-05', 'B-57-06', 'B-64-10', 'C-16-08', 'C-20-08', 'C-35-03', 'C-35-07'] },
+  'The Conts Facilities (Trion Tower A and B)': { needs: [], building: 'Trion KL', onlyUnits: [...TRION_A, ...TRION_B, 'B-13-11', 'B-52-05'] },
+  'The Conts Facilities (Trion Tower C)':       { needs: FACILITIES_UNIT, building: 'Trion KL', onlyUnits: [...TRION_C, ...TRION_C_DOOR] },
+
+  'The Conts Quiet Hours': { needs: ['unit_no'] },
 };
+
+/** Letter case and spacing never decide which template a stay gets. */
+const plain = (v: string | undefined) => singleLine(v).toUpperCase();
+const sameBuilding = (t: ConnectTemplate, a: AssembledContact) => !t.building || plain(t.building) === plain(a.building);
+function unitFits(t: ConnectTemplate, a: AssembledContact): boolean {
+  const unit = plain(a.attributes.unit_no);
+  const listed = (units: readonly string[]) => units.some(u => plain(u) === unit);
+  return (!t.onlyUnits || listed(t.onlyUnits)) && !(t.exceptUnits && listed(t.exceptUnits));
+}
+
+/** The templates to offer for this stay: its own building's, in the wording for its unit. When the building goes unit
+ *  by unit and this unit is on no list, all of them stay in the list, so the refusal tells staff why. */
+export function templatesForStay(names: readonly string[], a: AssembledContact): string[] {
+  const here = names.filter(n => !Object.hasOwn(CONNECT_TEMPLATES, n) || sameBuilding(CONNECT_TEMPLATES[n], a));
+  const fitting = here.filter(n => !Object.hasOwn(CONNECT_TEMPLATES, n) || unitFits(CONNECT_TEMPLATES[n], a));
+  const forBuilding = (list: string[]) => list.some(n => Object.hasOwn(CONNECT_TEMPLATES, n) && !!CONNECT_TEMPLATES[n].building);
+  return forBuilding(here) && !forBuilding(fitting) ? here : fitting;
+}
 
 /** The field names as staff read them, for a refusal. */
 const FIELD_WORDS: Record<ConnectFieldKey, string> = {
@@ -99,9 +195,11 @@ const FIELD_WORDS: Record<ConnectFieldKey, string> = {
 export function templateRefusal(automation: string, a: AssembledContact): string | null {
   const t = Object.hasOwn(CONNECT_TEMPLATES, automation) ? CONNECT_TEMPLATES[automation] : undefined;
   if (!t) return `"${automation}" is not a template the ERP can send yet.`;
-  if (t.building && !t.building.match.test(a.building)) return `This template is for ${t.building.name} only. This stay is at ${a.building || 'another building'}.`;
-  const unit = a.attributes.unit_no ?? '';
-  if (t.notUnits && Object.hasOwn(t.notUnits, unit)) return t.notUnits[unit];
+  if (!sameBuilding(t, a)) return `This template is for ${t.building} only. This stay is at ${a.building || 'another building'}.`;
+  const unit = a.attributes.unit_no || 'this unit';
+  if (!unitFits(t, a)) return `This template is not the right one for ${unit}. Pick another one for the building; if none fits, ask CS which message ${unit} should get.`;
+  const instead = Object.entries(t.notUnits ?? {}).find(([u]) => plain(u) === plain(unit))?.[1];
+  if (instead) return instead;
   const empty = t.needs.filter(k => a.missing.includes(k)).map(k => FIELD_WORDS[k]);
   return empty.length ? `Not sent: the unit has no ${empty.join(', ')} for guests. Add it under Access on the unit, then send again.` : null;
 }

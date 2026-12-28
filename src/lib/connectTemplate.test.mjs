@@ -10,7 +10,7 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 }`));
 const {
   CONNECT_COMPANY_SLUG, CONNECT_FIELD_KEYS, buildConnectAttributes, singleLine, formatConnectDate,
-  maskSecret, connectAutomations, connectDeliveryOutcome, templateRefusal, pushAttributes, CONNECT_TEMPLATES,
+  maskSecret, connectAutomations, connectDeliveryOutcome, templateRefusal, templatesForStay, pushAttributes, CONNECT_TEMPLATES,
 } = await import('../../functions/_lib/connectFields.ts');
 
 // Not written as a quoted word of its own: scripts/build/usedIcons.mjs would read it as the icon of that name and
@@ -141,7 +141,9 @@ test('a returning guest never keeps the previous unit\'s codes: every key is pus
 
 test('templateRefusal: complete Skyline stay may go out', () => {
   const full = buildConnectAttributes(RES, CREDS);
-  for (const name of Object.keys(CONNECT_TEMPLATES)) assert.equal(templateRefusal(name, full), null, name);
+  const offered = templatesForStay(Object.keys(CONNECT_TEMPLATES), full);
+  assert.equal(offered.length, 4);
+  for (const name of offered) assert.equal(templateRefusal(name, full), null, name);
 });
 
 test('templateRefusal: a missing code, another building and an unknown template are refused', () => {
@@ -149,8 +151,75 @@ test('templateRefusal: a missing code, another building and an unknown template 
   const noLockbox = buildConnectAttributes(RES, CREDS.filter(c => c.kind !== 'lockbox_pin'));
   assert.match(templateRefusal(checkin, noLockbox), /no lockbox code/);
   assert.equal(templateRefusal('The Conts Facilities (Skyline KL)', noLockbox), null);
-  assert.match(templateRefusal(checkin, buildConnectAttributes({ ...RES, building: 'Trion KL' }, CREDS)), /Skyline only.*Trion KL/);
+  assert.match(templateRefusal(checkin, buildConnectAttributes({ ...RES, building: 'Trion KL' }, CREDS)), /Skyline KL only.*Trion KL/);
   assert.match(templateRefusal('The Conts Check-out (Skyline KL)', buildConnectAttributes({ ...RES, unit_no: 'B-31-15' }, CREDS)), /1 access card/);
   assert.match(templateRefusal('Something else', buildConnectAttributes(RES, CREDS)), /not a template/);
   assert.match(templateRefusal('constructor', buildConnectAttributes(RES, CREDS)), /not a template/);
+});
+
+const ALL = Object.keys(CONNECT_TEMPLATES);
+const stay = (building, unit_no, creds = CREDS) => buildConnectAttributes({ ...RES, building, unit_no }, creds);
+/** What staff can really send for a stay with every code filled in, without the "The Conts " in front. */
+const sendable = (building, unit) => {
+  const a = stay(building, unit);
+  return ALL.filter(n => templateRefusal(n, a) === null).map(n => n.replace('The Conts ', '')).sort();
+};
+
+test('Skyline Embassy is not Skyline KL', () => {
+  assert.deepEqual(sendable('SKYLINE EMBASSY', 'A-11-05'), ['Quiet Hours']);
+  assert.deepEqual(templatesForStay(ALL, stay('SKYLINE EMBASSY', 'A-11-05')), ['The Conts Quiet Hours']);
+  assert.match(templateRefusal('The Conts Check-in (Skyline KL)', stay('SKYLINE EMBASSY', 'A-11-05')), /Skyline KL only.*SKYLINE EMBASSY/);
+  assert.equal(templateRefusal('The Conts Check-in (Skyline KL)', stay('SKYLINE KL', 'A-12-03')), null);
+});
+
+// Building names and units exactly as the ERP stores them. Each stay gets one check-in, one checkout and one facilities.
+const three = b => [`Check-in (${b})`, `Check-out (${b})`, `Facilities (${b})`, 'Quiet Hours'];
+const STAYS = [
+  ['AGILE BUKIT BINTANG', 'C-13-13A', three('Agile')],
+  ['ARTE MONT KIARA', 'MK2-09-15', three('Arte')],
+  ['LAVILE', 'A2-21-03A', three('Lavile')],
+  ['M VERTICA', 'D-18-03', three('M Vertica')],
+  ['RC', 'B1-18-11', three('Razak City')],
+  ['Star Residences One', '1-45-10', three('Star Residences')],
+  ['Uno', '15-3A', three('UNO')],
+  ['CONTINEW', 'B-33-02', ['Check-in (Continew, main door code)', 'Check-out (Continew, 2 sets)', 'Facilities (Continew)', 'Quiet Hours']],
+  ['CONTINEW', 'B-16-05 (A)', ['Check-in (Continew)', 'Check-out (Continew, 2 sets)', 'Facilities (Continew)', 'Quiet Hours']],
+  ['CONTINEW', 'B-17-05 (B)', ['Check-in (Continew)', 'Check-out (Continew, 1 set)', 'Facilities (Continew)', 'Quiet Hours']],
+];
+const TRION = {
+  'A-11-06': ['A', 3], 'A-29-02': ['A', 3], 'A-32-02': ['A', 3], 'A-35-03A': ['A', 3], 'A-58-08': ['A', 4],
+  'B-13-11': ['B, bedroom code', 3], 'B-31-01': ['B', 3], 'B-31-02': ['B', 3], 'B-32-02': ['B', 3], 'B-52-05': ['B, smart lock', 4],
+  'B-56-05': ['B', 4], 'B-56-06 (A)': ['B', 2], 'B-56-06 (B)': ['B', 1], 'B-57-06': ['B', 4], 'B-61-06 (A)': ['B', 2],
+  'B-61-06 (B)': ['B', 1], 'B-64-10': ['B', 4],
+  'C-11-08': ['C', 3], 'C-16-08': ['C, unit code', 4], 'C-20-08': ['C, unit code', 4], 'C-35-03': ['C', 4], 'C-35-07': ['C', 4],
+};
+for (const [unit, [tower, sets]] of Object.entries(TRION)) {
+  STAYS.push(['Trion KL', unit, [`Check-in (Trion Tower ${tower})`, `Check-out (Trion, ${sets} ${sets === 1 ? 'set' : 'sets'})`,
+    `Facilities (Trion Tower ${unit[0] === 'C' ? 'C' : 'A and B'})`, 'Quiet Hours']]);
+}
+test('each unit gets the wording for its building, tower and number of key sets, and is offered nothing else', () => {
+  for (const [building, unit, expected] of STAYS) {
+    assert.deepEqual(sendable(building, unit), [...expected].sort(), `${building} ${unit}`);
+    assert.deepEqual(templatesForStay(ALL, stay(building, unit)).map(n => n.replace('The Conts ', '')).sort(), [...expected].sort(), `${building} ${unit} list`);
+  }
+});
+
+test('a Trion unit on no list gets no building template, and the reason is shown', () => {
+  for (const unit of ['A-11-01', 'B-36-02', 'B-61-06']) {
+    assert.deepEqual(sendable('Trion KL', unit), ['Quiet Hours'], unit);
+    assert.ok(templatesForStay(ALL, stay('Trion KL', unit)).length > 1, unit);
+    assert.match(templateRefusal('The Conts Check-in (Trion Tower B)', stay('Trion KL', unit)), new RegExp(`not the right one for ${unit}.*ask CS`));
+  }
+});
+
+test('the main door code is needed only where the wording shows it', () => {
+  const noDoor = CREDS.filter(c => c.kind !== 'main_door_key');
+  assert.equal(templateRefusal('The Conts Check-in (Continew)', stay('CONTINEW', 'A-20-05', noDoor)), null);
+  assert.equal(templateRefusal('The Conts Check-in (Trion Tower A)', stay('Trion KL', 'A-11-06', noDoor)), null);
+  assert.match(templateRefusal('The Conts Check-in (Continew, main door code)', stay('CONTINEW', 'B-33-02', noDoor)), /no main door code/);
+  assert.match(templateRefusal('The Conts Check-in (Trion Tower C, unit code)', stay('Trion KL', 'C-16-08', noDoor)), /no main door code/);
+});
+
+test('letter case and extra spaces do not change the template', () => {
+  assert.equal(templateRefusal('The Conts Check-out (Trion, 1 set)', stay(' trion  kl ', 'b-56-06  (b)')), null);
 });
