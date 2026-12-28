@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { MONEY } from "./receiptsAndPayments.fixture";
+import { MONEY, RENTAL_MONEY } from "./receiptsAndPayments.fixture";
 import type { MoneyEntry, MoneyInOut } from "./receiptsAndPaymentsData";
 
 // Receipts and payments (owner, 28 Dec 2026). The page is opened on 28 Dec 2026, so it starts on November.
 const fetched: string[] = [];
 let answer: MoneyInOut = MONEY;
+/* Rental's own statement. */
+let rental: MoneyInOut = RENTAL_MONEY;
 let down = false;
 let entriesDown = false;
 const stay = (jeNo: string, entryDate: string, unit: string, note: string, amountSen: number): MoneyEntry =>
@@ -17,6 +19,7 @@ const paidTo = (jeNo: string, who: string, place: string, paidSen: number): Mone
   ({ ...TILES, jeNo, entryDate: "2026-10-07", sourceType: "ACJ", sourceDocNo: jeNo, reference: jeNo, names: [who, place], who: null, place, note: null, amountSen: -paidSen });
 /* By the account they are asked for. */
 const ENTRIES: Record<string, MoneyEntry[]> = {
+  "income/550-0010": [stay("JE-9", "2026-11-04", "TOWER A-2", "STAY-3", 20_000)],
   "revenue/airbnb/550-0010": [stay("JE-6", "2026-11-02", "TOWER A-2", "STAY-1", 65_000), stay("JE-7", "2026-11-03", "TOWER A-1", "STAY-2", 30_000), stay("JE-8", "2026-11-20", "TOWER A-2", "STAY-1", -5_000)],
   "cost/renovation/fixture/601-0010": [TILES],
   "cost/renovation/400-0000": [paidTo("JE-3", "SUPPLIER ONE", "HOUSE SEVEN", 30_000), paidTo("JE-4", "SUPPLIER ONE", "HOUSE EIGHT", 20_000), paidTo("JE-5", "SUPPLIER TWO", "HOUSE SEVEN", 10_000)],
@@ -27,7 +30,7 @@ vi.mock("../vendor/scm/lib/authed-fetch", () => ({
     if (url === "/accounting/settings/ledger") return { ledgerStartDate: "2026-10-01", fiscalYearEndMonth: 8 };
     if (url.startsWith("/accounting/reports/money-in-out/entries")) { if (entriesDown) throw new Error("The ledger is busy."); return { entries: ENTRIES[new URLSearchParams(url.split("?")[1]).get("row")!] ?? [] }; }
     if (down) throw new Error("The ledger is busy.");
-    return answer;
+    return url.endsWith("&view=rental") ? rental : answer;
   }),
 }));
 const saved = vi.hoisted(() => ({ sheets: [] as unknown[] }));
@@ -40,6 +43,7 @@ beforeEach(() => {
   fetched.length = 0;
   saved.sheets.length = 0;
   answer = MONEY;
+  rental = RENTAL_MONEY;
   down = false;
   entriesDown = false;
 });
@@ -132,9 +136,44 @@ describe("the Receipts and payments page", () => {
     expect(fetched).toContain("/accounting/reports/money-in-out?from=2026-10-01&to=2026-11-30");
   });
 
-  it("opens where it is: an account to its buildings, a building to its units, a unit to its entries right under it", async () => {
+  it("has Rental in the categories of its Profit and loss, a column for each contract type, and asks for it when it is picked", async () => {
+    draw();
+    await screen.findByRole("table", { name: "By department" });
+    fireEvent.click(screen.getByRole("button", { name: "Rental" }));
+    const table = await screen.findByRole("table", { name: "Receipts and payments · Airbnb › Rental" });
+    expect(fetched.filter((u) => u.startsWith("/accounting/reports/"))).toEqual(["/accounting/reports/money-in-out?from=2026-10-01&to=2026-11-30", "/accounting/reports/money-in-out?from=2026-10-01&to=2026-11-30&view=rental"]);
+    expect(heads(table)).toEqual(["Rental", "PSProfit sharing\u00a0· Pkg A, B, D", "LTLong term\u00a0· Pkg C", "LMListing management", "R2RRent to rent", "Total rentalNov 2026", "Oct 2026", "+/-"]);
+    const { row, click } = lines(table);
+    expect(texts(row("Income"))).toEqual(["Income", "500.00", "", "", "", "900.00", "750.00", "+150.00"]);
+    expect(texts(row("Less: Owners' part"))).toEqual(["Less: Owners' part", "(350.00)", "", "", "", "(350.00)", "(450.00)", "+100.00"]);
+    expect(texts(within(table).getByText("Operator income").closest("tr")!)).toEqual(["Operator income", "90.00", "0.00", "0.00", "0.00", "490.00", "300.00", "+190.00"]);
+    expect([tile("Receipts less payments"), tile("Receipts"), tile("Payments")]).toEqual(["RM 450.00", "RM 900.00", "RM 450.00"]);
+    // What is in no type's column is said, and that these are not the Profit and loss's own figures.
+    expect(screen.getByText(/In Total rental alone: payments of RM 40\.00 with no unit;/).textContent).toContain("so its totals are not the same as there.");
+    click("550-0010 · AIRBNB");
+    click("TOWER 2 units");
+    click("A-2");
+    expect(cells(await within(table).findByRole("table", { name: "550-0010 · AIRBNB · TOWER A-2 · Nov 2026" })).at(-1)).toEqual(["1 entry", "", "200.00"]);
+    expect(entriesAsked()).toEqual(["/accounting/reports/money-in-out/entries?from=2026-11-01&to=2026-11-30&view=rental&row=income%2F550-0010"]);
+  });
+
+  it("shows Rental without the contract types when they do not load, says why, and tries again", async () => {
+    rental = { ...RENTAL_MONEY, untyped: "The Unit report could not be reached." };
     draw("rental");
     const table = await screen.findByRole("table", { name: "Receipts and payments · Airbnb › Rental" });
+    expect(heads(table)).toEqual(["Rental", "Nov 2026", "Oct 2026", "+/-", "% of income"]);
+    expect(texts(lines(table).row("Income"))).toEqual(["Income", "900.00", "750.00", "+150.00", "100.0%"]);
+    expect(screen.getByRole("alert").textContent).toContain("The contract types for Nov 2026 did not load (The Unit report could not be reached.), so this is Rental's statement without them.");
+    expect(screen.queryByText(/In Total rental alone/)).toBeNull();
+    rental = RENTAL_MONEY;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(heads(screen.getByRole("table", { name: "Receipts and payments · Airbnb › Rental" }))).toHaveLength(8));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("opens where it is: an account to its buildings, a building to its units, a unit to its entries right under it", async () => {
+    draw();
+    const table = await screen.findByRole("table", { name: "Receipts and payments · Overall (whole company)" });
     const { line, row, click, isOpen } = lines(table);
     expect([isOpen("Airbnb income"), isOpen("550-0010 · AIRBNB")]).toEqual(["true", "false"]);
     click("550-0010 · AIRBNB");
@@ -156,7 +195,7 @@ describe("the Receipts and payments page", () => {
     // The next unit is out of the same read, beside the one that is open; it is the month's, not the one before's.
     click("A-1");
     expect(cells(await within(table).findByRole("table", { name: "550-0010 · AIRBNB · TOWER A-1 · Nov 2026" })).at(-1)).toEqual(["1 entry", "", "300.00"]);
-    expect(entriesAsked()).toEqual(["/accounting/reports/money-in-out/entries?from=2026-11-01&to=2026-11-30&view=rental&row=revenue%2Fairbnb%2F550-0010"]);
+    expect(entriesAsked()).toEqual(["/accounting/reports/money-in-out/entries?from=2026-11-01&to=2026-11-30&view=overall&row=revenue%2Fairbnb%2F550-0010"]);
     click("GARDEN 1-2");
     expect(row("GARDEN 1-2").nextElementSibling!.textContent).toBe("Nothing in Nov 2026.");
     click("A-2");
