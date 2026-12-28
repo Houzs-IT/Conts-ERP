@@ -15,7 +15,7 @@ vi.mock("../vendor/scm/lib/accounting-queries", async (orig) => ({
 
 import { JournalTab } from "../pages/scm/JournalEntries";
 
-const ACCOUNTS = ["606-0010", "606-0020", "901-S001", "902-S001", "904-S001", "905-S001", "906-S001", "911-S001", "913-S001", "914-S001", "410-0010", "410-0020", "410-0030", "410-0040", "410-0080", "410-0090"];
+const ACCOUNTS = ["606-0010", "606-0020", "670-0030", "901-S001", "904-S001", "905-S001", "906-S001", "911-S001", "913-S001", "914-S001", "410-0010", "410-0020", "410-0030", "410-0040", "410-0080", "410-0090"];
 const TEAMS = [
   { id: "cleaning", department: "rental", name: "Cleaning", fixedKey: null }, { id: "inhouse", department: "supply", name: "In-house Reno", fixedKey: "theconts" },
   { id: "dc", department: "supply", name: "Renovation (Dream Crafter)", fixedKey: "dreamcrafter" }, { id: "company", department: "shared", name: "Company", fixedKey: "company" },
@@ -61,7 +61,7 @@ test("both companies' files fill the newest month's journal, and Save draft send
   const body = create.mock.calls[0]![0] as { entryDate: string; lines: Array<Record<string, unknown>> };
   expect(body.entryDate).toBe("2026-11-30");
   expect(body.lines[0]).toEqual({ accountCode: "913-S001", debitSen: 100_000, creditSen: 0, notes: "Gross pay: SALES", department: "supply", subDepartmentId: "inhouse" });
-  expect(body.lines).toContainEqual({ accountCode: "902-S001", debitSen: 200_000, creditSen: 0, notes: "Gross pay: CLEANING WORKERS", department: "rental", subDepartmentId: "cleaning" });
+  expect(body.lines).toContainEqual({ accountCode: "670-0030", debitSen: 200_000, creditSen: 0, notes: "Gross pay: CLEANING WORKERS", department: "rental", subDepartmentId: "cleaning" });
   expect(body.lines).toContainEqual({ accountCode: "914-S001", debitSen: 300_000, creditSen: 0, notes: "Gross pay: SALES", department: "supply", subDepartmentId: "dc" });
   expect(body.lines).toContainEqual({ accountCode: "410-0010", debitSen: 0, creditSen: 261_900, notes: "Net pay owed, Dream Crafter", department: "supply", subDepartmentId: "dc" });
 });

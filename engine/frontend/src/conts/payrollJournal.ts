@@ -2,7 +2,8 @@
 // 2026: wages count in the month they are worked for ("算 10 月"), and are owed first and paid back by the payment ("先记欠账，
 // 然后 payment 还钱"). So on the month's last day each team bears its gross pay, the employer's EPF, SOCSO and EIS, and HRDF, and
 // the net pay and what goes to each body stand as owed on 410-00x0 until a voucher pays them.
-// A line for each team and account: on the accounts AutoCount's own salary journals use, but renovation's on its own.
+// A line for each team and account: on the accounts AutoCount's own salary journals use, but renovation's and Cleaning's on
+// accounts of their own.
 import { fmtLedger } from "../vendor/scm/lib/ledger-queries";
 import { senToRm, type DraftLine, type DraftSeed } from "../pages/scm/JournalEntryCards";
 import { monthName } from "./months";
@@ -14,19 +15,17 @@ type Accounts = { wages: string; epf: string; socso: string; eis: string; hrdf: 
 const STAFF: Accounts = { wages: "901-S001", epf: "904-S001", socso: "905-S001", eis: "906-S001", hrdf: "911-S001" };
 const CASUAL: Accounts = { ...STAFF, wages: "902-S001" };
 const MANAGEMENT: Accounts = { ...STAFF, wages: "901-M002", epf: "902-M002", socso: "903-M002", eis: "904-M002" };
-/** Renovation's, by brand, then the people who do the work in cost of sales and those who run it in expenses (chew, 28 Dec 2026:
-    "renovation 的要份brand 然后要分成operation和management的。 management在expense， operation 在cogs"). An account has all its people cost. */
-const RENOVATION: Record<PayrollCompany, { operation: string; management: string }> = {
-  theconts: { operation: "606-0010", management: "913-S001" },
+/** Renovation's, by brand, and Cleaning's: the people who do the work in cost of sales, those who run it in expenses (chew, 28
+    Dec 2026: "renovation 的要份brand 然后要分成operation和management的。 management在expense， operation 在cogs", then "cleaning也是").
+    An account has all its people cost. */
+const BY_CLASS = {
+  inhouse: { operation: "606-0010", management: "913-S001" },
   dreamcrafter: { operation: "606-0020", management: "914-S001" },
+  cleaning: { operation: "670-0030", management: "915-S001" },
 };
-/** Renovation's departments, by how their names start. */
-const OPERATION = /^(OPERATION|RENOVATION|INTERIOR DESIGN)/, MANAGES = /^(PROJECT MANAGEMENT|SALES|TELEMARKETING)/;
-function renovation(company: PayrollCompany, name: string): Accounts | null {
-  const { operation, management } = RENOVATION[company];
-  const all = OPERATION.test(name) ? operation : MANAGES.test(name) ? management : null;
-  return all === null ? null : { wages: all, epf: all, socso: all, eis: all, hrdf: all };
-}
+type ByClass = keyof typeof BY_CLASS;
+/** Which of the two a department of theirs is, by how its name starts. */
+const OPERATION = /^(OPERATION|RENOVATION|INTERIOR DESIGN|CLEANING (WORKER|SUPERVISOR))/, MANAGES = /^(PROJECT MANAGEMENT|SALES|TELEMARKETING|CLEANING MANAGEMENT)/;
 
 /** Net pay not paid yet. */
 export const NET_PAY = "410-0010";
@@ -47,17 +46,23 @@ type Team = "general" | "cleaning" | "maintenance" | "inhouse" | "dreamcrafter" 
 const FIXED: Record<Exclude<Team, "cleaning" | "maintenance">, FixedKey> = { general: "rental_general", inhouse: "theconts", dreamcrafter: "dreamcrafter", company: "company" };
 
 const DASH = / [-–] /;
+type Place = { team: Team; accounts: Accounts } | { team: ByClass; accounts: null } | { team: null; accounts: Accounts };
+function byClass(team: ByClass, name: string): Place {
+  const { operation, management } = BY_CLASS[team];
+  const all = OPERATION.test(name) ? operation : MANAGES.test(name) ? management : null;
+  return all === null ? { team, accounts: null } : { team, accounts: { wages: all, epf: all, socso: all, eis: all, hrdf: all } };
+}
 /** Whose cost a row is. The Conts' rows read "department - division"; Dream Crafter's file is one team's. A department this does
-    not know has no team, one of renovation's no accounts, and the form asks for them. */
-export function placeOf(company: PayrollCompany, name: string): { team: Team | null; accounts: Accounts | null } {
+    not know has no team, one of renovation's or Cleaning's no accounts, and the form asks for them. */
+export function placeOf(company: PayrollCompany, name: string): Place {
   const [department = "", division = ""] = name.toUpperCase().split(DASH);
-  if (company === "dreamcrafter") return { team: "dreamcrafter", accounts: renovation(company, department) };
+  if (company === "dreamcrafter") return byClass("dreamcrafter", department);
   switch (department) {
     case "PROPERTY MANAGEMENT": return { team: "general", accounts: /\bPT\b|PART.?TIME/.test(division) ? CASUAL : STAFF };
     case "MAINTENANCE": return { team: "maintenance", accounts: STAFF };
-    case "CLEANING": return { team: "cleaning", accounts: /\bWORKERS?\b/.test(division) ? CASUAL : STAFF };
-    case "SALES": return { team: "inhouse", accounts: renovation(company, department) };
-    case "RENOVATION": return { team: "inhouse", accounts: renovation(company, division) };
+    case "CLEANING": return byClass("cleaning", division);
+    case "SALES": return byClass("inhouse", department);
+    case "RENOVATION": return byClass("inhouse", division);
     case "MANAGEMENT": return { team: "company", accounts: MANAGEMENT };
     case "HR": return { team: "company", accounts: STAFF };
     default: return { team: null, accounts: STAFF };
@@ -116,7 +121,7 @@ export function payrollDraft(payrolls: readonly Payroll[], month: string, teams:
         part.names.push(shortName(row));
       }
       if (team === null) notices.push(`${company}, ${row.name} is a new department: pick the team on its lines.`);
-      else if (!accounts) notices.push(`${company}, ${row.name} is a new department: pick the account on its lines, ${RENOVATION[p.company].operation} for operation or ${RENOVATION[p.company].management} for management.`);
+      else if (accounts === null) notices.push(`${company}, ${row.name} is a new department: pick the account on its lines, ${BY_CLASS[team].operation} for operation or ${BY_CLASS[team].management} for management.`);
     }
     for (const { team, parts } of groups.values()) {
       for (const x of parts.sort((a, b) => a.accountCode.localeCompare(b.accountCode) || a.at - b.at)) {

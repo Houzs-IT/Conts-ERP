@@ -2,9 +2,9 @@
 //
 // The month's salary journal has the pay on the accounts that say what it was for, by team, and what is owed for it on the
 // accruals: net pay, EPF, SOCSO, EIS, PCB, SKBBK, HRDF. A payment settles an accrual and says neither (owner, 28 Dec 2026:
-// renovation's salaries by brand, operation in cost of sales and management in expenses, here as on the Profit and loss). So
-// it is shared over the pay of the last month that has a journal by then, by account and team: once all that a month owes is
-// paid, each account has what the Profit and loss has for that month.
+// renovation's salaries by brand and Cleaning's, operation in cost of sales and management in expenses, here as on the Profit
+// and loss). So it is shared over the pay of the last month that has a journal by then, by account and team: once all that a
+// month owes is paid, each account has what the Profit and loss has for that month.
 //   · An amount that names a team is that team's; any other is for what the ones that name a team leave.
 //   · Dream Crafter is a company of its own that pays its own staff: only an amount that names it is for them.
 //   · A month's journals count together, with the entries that only move pay from one account or team to another.
@@ -22,8 +22,8 @@ type Db = any;
 const NET_PAY = '410-0010';
 /** What a salary journal owes (engine/frontend/src/conts/payrollJournal.ts). */
 const OWED: ReadonlySet<string | null> = new Set([NET_PAY, '410-0020', '410-0030', '410-0040', '410-0050', '410-0080', '410-0090']);
-/** Where pay is a cost: renovation's operation, part-timers, the staff's accounts and the management's. */
-const PAY = /^(?:606-|900-S002$|9\d\d-(?:S001|M002)$)/;
+/** Where pay is a cost: the operation of renovation and of Cleaning, part-timers, the staff's accounts and the management's. */
+const PAY = /^(?:606-|670-0030$|900-S002$|9\d\d-(?:S001|M002)$)/;
 
 type Tags = { department: string | null; sub_department_id: string | null };
 type Line = Tags & {

@@ -18,7 +18,8 @@ const conts = file(THE_CONTS, "conts.xlsx", [
   ["November 2026", [
     payrollRow("PROPERTY MANAGEMENT - ADMIN", 1_000), payrollRow("PROPERTY MANAGEMENT - CUSTOMER SERVICE", 2_000), payrollRow("PROPERTY MANAGEMENT - CUSTOMER SERVICE PT", 500, { bare: true }),
     payrollRow("MANAGEMENT - MANAGEMENT", 4_000, { pcb: 100 }), payrollRow("HR - HR", 700), payrollRow("MAINTENANCE - MAINTENANCE", 3_000), payrollRow("SALES - SALES", 600),
-    payrollRow("RENOVATION - RENOVATION WORKERS", 800, { ded: -50, cp38: 5 }), payrollRow("CLEANING - CLEANING SUPERVISOR", 900), payrollRow("CLEANING - CLEANING WORKERS", 5_000, { bare: true }),
+    payrollRow("RENOVATION - RENOVATION WORKERS", 800, { ded: -50, cp38: 5 }),
+    payrollRow("CLEANING - CLEANING MANAGEMENT", 1_000), payrollRow("CLEANING - CLEANING SUPERVISOR", 900), payrollRow("CLEANING - CLEANING WORKERS", 5_000, { bare: true }),
   ]],
 ]);
 const crafter = file(DREAM_CRAFTER, "dc.xlsx", [["November 2026", [payrollRow("PROJECT MANAGEMENT DEPARTMENT", 2_500, { hrdf: 0 }), payrollRow("RENOVATION DEPARTMENT", 1_500, { hrdf: 0 })]]]);
@@ -41,21 +42,24 @@ describe("a month's journal", () => {
       "606-0010 inhouse 800.00 0 Gross pay: RENOVATION WORKERS", "606-0010 inhouse 0 50.00 Deductions: RENOVATION WORKERS",
       "606-0010 inhouse 104.00 0 Employer's EPF", "606-0010 inhouse 16.00 0 Employer's SOCSO", "606-0010 inhouse 1.60 0 Employer's EIS", "606-0010 inhouse 8.00 0 HRDF",
       "913-S001 inhouse 600.00 0 Gross pay: SALES", "913-S001 inhouse 78.00 0 Employer's EPF", "913-S001 inhouse 12.00 0 Employer's SOCSO", "913-S001 inhouse 1.20 0 Employer's EIS", "913-S001 inhouse 6.00 0 HRDF",
-      "901-S001 cleaning 900.00 0 Gross pay: CLEANING SUPERVISOR", "902-S001 cleaning 5000.00 0 Gross pay: CLEANING WORKERS",
-      "904-S001 cleaning 117.00 0 Employer's EPF", "905-S001 cleaning 18.00 0 Employer's SOCSO", "906-S001 cleaning 1.80 0 Employer's EIS", "911-S001 cleaning 9.00 0 HRDF",
-      "410-0010 company 0 16694.00 Net pay owed, The Conts", "410-0020 company 0 3120.00 EPF owed, The Conts", "410-0030 company 0 390.00 SOCSO owed, The Conts",
-      "410-0040 company 0 52.00 EIS owed, The Conts", "410-0050 company 0 105.00 PCB owed, The Conts", "410-0080 company 0 65.00 SKBBK owed, The Conts", "410-0090 company 0 130.00 HRDF owed, The Conts",
+      "670-0030 cleaning 5900.00 0 Gross pay: CLEANING SUPERVISOR, CLEANING WORKERS",
+      "670-0030 cleaning 117.00 0 Employer's EPF", "670-0030 cleaning 18.00 0 Employer's SOCSO", "670-0030 cleaning 1.80 0 Employer's EIS", "670-0030 cleaning 9.00 0 HRDF",
+      "915-S001 cleaning 1000.00 0 Gross pay: CLEANING MANAGEMENT",
+      "915-S001 cleaning 130.00 0 Employer's EPF", "915-S001 cleaning 20.00 0 Employer's SOCSO", "915-S001 cleaning 2.00 0 Employer's EIS", "915-S001 cleaning 10.00 0 HRDF",
+      "410-0010 company 0 17567.00 Net pay owed, The Conts", "410-0020 company 0 3360.00 EPF owed, The Conts", "410-0030 company 0 420.00 SOCSO owed, The Conts",
+      "410-0040 company 0 56.00 EIS owed, The Conts", "410-0050 company 0 105.00 PCB owed, The Conts", "410-0080 company 0 70.00 SKBBK owed, The Conts", "410-0090 company 0 140.00 HRDF owed, The Conts",
     ]);
     expect(journalSaveProblems(seed.lines, totals(seed.lines))).toEqual([]);
-    expect(figures).toEqual(["The Conts: NettWgs 16,694.00, TTL CTC 20,606.00"]);
+    expect(figures).toEqual(["The Conts: NettWgs 17,567.00, TTL CTC 21,768.00"]);
   });
 
-  test("renovation's by brand, the work in cost of sales and who runs it in expenses", () => {
+  test("renovation's by brand and Cleaning's: the work in cost of sales, who runs it in expenses", () => {
     const at = (company: "theconts" | "dreamcrafter", ...names: string[]) => names.map((name) => placeOf(company, name).accounts?.wages);
     expect(at("theconts", "RENOVATION - OPERATION", "RENOVATION - RENOVATION WORKERS")).toEqual(["606-0010", "606-0010"]);
     expect(at("theconts", "RENOVATION - PROJECT MANAGEMENT", "SALES - SALES")).toEqual(["913-S001", "913-S001"]);
     expect(at("dreamcrafter", "RENOVATION DEPARTMENT", "INTERIOR DESIGNER DEPARTMENT")).toEqual(["606-0020", "606-0020"]);
     expect(at("dreamcrafter", "PROJECT MANAGEMENT DEPARTMENT", "SALES DEPARTMENT")).toEqual(["914-S001", "914-S001"]);
+    expect(at("theconts", "CLEANING - CLEANING WORKERS", "CLEANING - CLEANING SUPERVISOR", "CLEANING - CLEANING MANAGEMENT")).toEqual(["670-0030", "670-0030", "915-S001"]);
   });
 
   test("both companies in one journal, each with what it owes; Dream Crafter's file is one team's", () => {
@@ -91,7 +95,9 @@ describe("what the person must settle before it saves", () => {
     expect(journalSaveProblems(seed.lines, totals(seed.lines)).map((p) => p.message)).toEqual(["Pick a department on lines 1, 2, 3, 4, 5, 6, 7, 8, 9 and 10."]);
   });
 
-  test("one of renovation's it does not know waits for an account, operation's or management's", () => {
+  test("one of renovation's or Cleaning's it does not know waits for an account, operation's or management's", () => {
+    const linen = file(THE_CONTS, "conts.xlsx", [["November 2026", [payrollRow("CLEANING - LINEN", 1_000)]]]);
+    expect(payrollDraft([linen], "2026-11", TEAMS).notices).toEqual(["The Conts, CLEANING - LINEN is a new department: pick the account on its lines, 670-0030 for operation or 915-S001 for management."]);
     const odd = file(DREAM_CRAFTER, "dc.xlsx", [["November 2026", [payrollRow("STORE DEPARTMENT", 1_000, { hrdf: 0 })]]]);
     const { seed, notices } = payrollDraft([odd], "2026-11", TEAMS);
     expect(notices).toEqual(["Dream Crafter, STORE DEPARTMENT is a new department: pick the account on its lines, 606-0020 for operation or 914-S001 for management."]);
