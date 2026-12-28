@@ -106,8 +106,8 @@ export type MoneyLine = StatementLine & { name?: { row: MoneyRow; path: string[]
 
 /** The statement's lines: receipts, payments, the one less the other, and what loans had to do with it; on Overall, the
     bank and cash accounts at the start and the end. Under each account are the names its money goes by, the largest first, a
-    building's units and projects together (owner, 28 Dec 2026), and under a name the ones below it when there are several. A row the
-    department has nothing on is left out; a month a row has nothing in is blank. */
+    building's units and projects together (owner, 28 Dec 2026), and under a name the ones below it when there are several.
+    A row the department has nothing on is left out; a month a row has nothing in is blank. */
 export function moneyLines(d: MoneyInOut, view: PnlView, columns: readonly StatementColumn[]): MoneyLine[] {
   const per = columns.filter((c) => !c.beside || c.beside === "before").map((c) => {
     const months = monthsIn(d, c);
@@ -115,7 +115,7 @@ export function moneyLines(d: MoneyInOut, view: PnlView, columns: readonly State
     return { key: c.key, months, figures, totals: totalsFrom(d, figures) };
   });
   type Column = (typeof per)[number];
-  const [now, before] = [per[0]!, per[1]];
+  const [now, before] = [per[0]!, per.at(1)];
   const has = (beside: StatementColumn["beside"]): boolean => columns.some((c) => c.beside === beside);
   const line = (id: string, label: string, kind: MonthlyLine["kind"], depth: number, sen: (c: Column) => number | undefined): MoneyLine => {
     const cells: MonthlyLine["cells"] = {};
