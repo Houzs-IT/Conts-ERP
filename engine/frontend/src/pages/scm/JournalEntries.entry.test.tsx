@@ -30,7 +30,7 @@ const entry = (id: string, je_no: string) => ({
 const at = (ui: ReactNode, url: string) => (
   <QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={[url]}>{ui}</MemoryRouter></QueryClientProvider>
 );
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); document.documentElement.removeAttribute('style'); });
 
 test('the entry named in the address is searched for on its day and opened', () => {
   paged.mockReturnValue({ data: { journalEntries: [entry('a', 'JE-2611-0321'), entry('b', 'JE-2611-0322')], total: 2 }, isLoading: false, isError: false });
@@ -65,4 +65,19 @@ test('a card opened from further down the page is brought into view; one in view
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: -900 } as DOMRect);
   fireEvent.click(screen.getByLabelText('Open JE-2612-0002'));
   expect(scroll.mock.calls).toEqual([[{ block: 'start' }]]);
+});
+
+test('a card under the pinned title is not in view: its first row, with Post, comes out below the title', () => {
+  paged.mockReturnValue({ data: { journalEntries: [entry('a', 'JE-2612-0001'), entry('b', 'JE-2612-0002')], total: 2 }, isLoading: false, isError: false });
+  const scroll = vi.fn();
+  Element.prototype.scrollIntoView = scroll;
+  document.documentElement.style.setProperty('--page-header-offset', '99px');
+  const top = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: 99 } as DOMRect);
+  render(at(<JournalTab />, '/scm/accounting?tab=je&from=2026-12-01&to=2026-12-28'));
+  fireEvent.click(screen.getByLabelText('Open JE-2612-0001'));
+  expect(scroll).not.toHaveBeenCalled();
+  top.mockReturnValue({ top: 17 } as DOMRect);
+  fireEvent.click(screen.getByLabelText('Open JE-2612-0002'));
+  expect(scroll.mock.calls).toEqual([[{ block: 'start' }]]);
+  expect((scroll.mock.contexts[0] as HTMLElement).style.scrollMarginTop).toBe('calc(var(--page-header-offset, 0px) + 12px)');
 });
