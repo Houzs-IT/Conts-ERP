@@ -2,6 +2,7 @@
    the same transaction, by the difference, so a figure typed by hand on the order stays. Stock that already left stays out:
    going below it is refused and Return stock does that job. */
 
+import type { LineCalculation } from './material-calculation';
 import { refuse, type RenoDb } from './renovation-db';
 
 export type LineOrder = { order_id: string; po_number: string; status: string; started: boolean };
@@ -34,13 +35,13 @@ const shares = (tx: RenoDb, soItemId: string, companyId: number): Promise<Share[
   `SELECT i.production_order_id::text AS order_id, s.material_code, s.qty
      FROM scm.production_order_items i
      JOIN scm.production_orders o ON o.id = i.production_order_id AND o.status::text IN ('DRAFT', 'SUBMITTED')
-     CROSS JOIN LATERAL scm.production_line_shares(i.company_id, i.item_code, i.so_item_id, i.qty) s
+     CROSS JOIN LATERAL scm.production_line_shares(i.company_id, i.item_code, i.so_item_id, i.qty, i.share_so_qty) s
     WHERE i.so_item_id = $1::uuid AND i.company_id = $2`, [soItemId, companyId]);
 
 /** Saves the list and moves the open orders. Returns the started orders whose extra must now leave stock. */
 export async function saveMaterialsAndFollow(
   tx: RenoDb,
-  x: { soItemId: string; companyId: number; userId: number; materials: ReadonlyArray<{ code: string; qty: number }> },
+  x: { soItemId: string; companyId: number; userId: number; materials: ReadonlyArray<{ code: string; qty: number }>; calculation?: LineCalculation | null },
 ): Promise<Array<{ orderId: string; poNumber: string; codes: string[] }>> {
   const orders = await lineOrders(tx, x.soItemId, x.companyId);
   if (orders.length > 0 && !orders.some((o) => OPEN.has(o.status))) {
@@ -53,10 +54,10 @@ export async function saveMaterialsAndFollow(
      kept AS (INSERT INTO scm.so_line_materials (so_item_id, company_id, material_code, qty, updated_by)
               SELECT $2::uuid, $3, code, qty, $4 FROM picked
               ON CONFLICT (so_item_id, material_code) DO UPDATE SET qty = excluded.qty, updated_by = excluded.updated_by, updated_at = now())
-     INSERT INTO scm.reno_beta_line_plans (so_item_id, company_id, materials_saved, updated_by, updated_at)
-     VALUES ($2::uuid, $3, true, $4, now())
-     ON CONFLICT (so_item_id) DO UPDATE SET materials_saved = true, updated_by = excluded.updated_by, updated_at = now()`,
-    [JSON.stringify(x.materials), x.soItemId, x.companyId, x.userId],
+     INSERT INTO scm.reno_beta_line_plans (so_item_id, company_id, materials_saved, material_calculation, updated_by, updated_at)
+     VALUES ($2::uuid, $3, true, $5::text::jsonb, $4, now())
+     ON CONFLICT (so_item_id) DO UPDATE SET materials_saved = true, material_calculation = excluded.material_calculation, updated_by = excluded.updated_by, updated_at = now()`,
+    [JSON.stringify(x.materials), x.soItemId, x.companyId, x.userId, x.calculation ? JSON.stringify(x.calculation) : null],
   );
   const deltas = materialDeltas(before, await shares(tx, x.soItemId, x.companyId));
   const started = new Map<string, { orderId: string; poNumber: string; codes: string[] }>();

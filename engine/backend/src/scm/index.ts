@@ -21,6 +21,7 @@ import { pwpCodes } from "./routes/pwp-codes";
 import { specialAddons } from "./routes/special-addons";
 import { fabricLibrary } from "./routes/fabric-library";
 import { mfgProducts, skuWriteBypass } from "./routes/mfg-products";
+import { materialCalculations } from "./routes/material-calculations";
 import { renovationCatalogSettings } from "./routes/renovation-catalog-settings";
 import { renovationCommission } from "./routes/renovation-commission";
 import { commissionPayoutRead } from "./routes/commission-payout-read";
@@ -274,6 +275,7 @@ scm.route("/fabric-library", fabricLibrary);
 scm.use("/mfg-products/*", scmAreaGuard("scm.procurement.products", { openRead: true, writeBypass: skuWriteBypass }));
 scm.route("/mfg-products", mfgProducts);
 scm.use("/renovation-catalog/*", scmAreaGuard("scm.procurement.products", { openRead: true }));
+scm.route("/renovation-catalog/material-calculations", materialCalculations);
 scm.route("/renovation-catalog", renovationCatalogSettings);
 // Sales commission on renovation contracts (Conts, owner 25 Nov 2026): management only, gated in the route.
 scm.route("/commission", commissionPayoutRead); // one payout, for the AI connector (gap brief)

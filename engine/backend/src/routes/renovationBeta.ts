@@ -35,9 +35,10 @@ import {
   type BoardReviewRow,
 } from "../services/renovation/betaBoard";
 import { loadClientItems, loadProjectPoLines, loadProjectVos } from "../services/renovation/betaVoPo";
-import { bindSupplier, cleanLinePlan, contractLineOf, lineSupplierState, loadProjectLines, notRawMaterials, projectLine, saveLinePlan, saveLinePlans, saveLineSupplier, supplierBinding, withoutCost } from "../services/renovation/betaLines";
+import { bindSupplier, cleanLinePlan, contractLineOf, lineSupplierState, loadLineCalculationSources, loadProjectLines, notRawMaterials, projectLine, saveLinePlan, saveLinePlans, saveLineSupplier, supplierBinding, withoutCost } from "../services/renovation/betaLines";
 import { patchContract } from "../scm/lib/renovation-so";
 import { inRenoTx, RenoError, sqlFor } from "../scm/lib/renovation-db";
+import { calculateLine, readLineCalculationRequest, type LineCalculation } from "../scm/lib/material-calculation";
 import { saveMaterialsAndFollow } from "../scm/lib/renovation-line-materials";
 import { issueMaterials } from "../scm/lib/renovation-production-stock";
 import { getSupabaseService } from "../db/supabase";
@@ -1054,20 +1055,31 @@ app.put("/projects/:id/lines/:itemId/materials", requirePermission("projects.wri
   const co = await projectCompany(c, id);
   if (co == null) return c.json({ error: "not_found" }, 404);
   const b = await body(c);
-  const raw = Array.isArray(b.materials) ? (b.materials as Array<Record<string, unknown>>) : null;
+  const line = await projectLine(db(c), id, co, c.req.param("itemId"), await categoryScope(c));
+  if (!line) return c.json({ error: "not_found" }, 404);
+  let calculation: LineCalculation | null = null;
+  let raw = Array.isArray(b.materials) ? (b.materials as Array<Record<string, unknown>>) : null;
+  if (b.calculation) {
+    const request = readLineCalculationRequest(b.calculation);
+    if (!request.ok) return c.json({ error: "invalid_calculation", message: request.message }, 400);
+    const { current, previous } = await loadLineCalculationSources(db(c), line.id, request.value.calculationId, co);
+    if (!current) return c.json({ error: "calculation_not_found", message: "These formulas are no longer in Settings. Reload the page." }, 409);
+    const calculated = calculateLine(request.value, current, previous);
+    if (!calculated.ok) return c.json({ error: "invalid_calculation", message: calculated.message }, 400);
+    calculation = calculated.value.calculation;
+    raw = calculated.value.materials;
+  }
   if (!raw) return c.json({ error: "invalid_materials", message: "Send the list of materials." }, 400);
   const materials = raw.map((m) => ({ code: String(m.code ?? "").trim(), qty: Math.round(Number(m.qty) * 1000) / 1000 }));
   if (materials.some((m) => !m.code || !(m.qty > 0) || m.qty >= 1e8)) return c.json({ error: "invalid_materials", message: "Every material needs a quantity above zero." }, 400);
   if (new Set(materials.map((m) => m.code)).size !== materials.length) return c.json({ error: "invalid_materials", message: "A material is listed twice." }, 400);
-  const line = await projectLine(db(c), id, co, c.req.param("itemId"), await categoryScope(c));
-  if (!line) return c.json({ error: "not_found" }, 404);
   const state = await lineSupplierState(db(c), line.id);
   const wrong = await notRawMaterials(db(c), materials.map((m) => m.code), co);
   if (wrong.length > 0) return c.json({ error: "invalid_materials", message: `${wrong[0]} is not a Raw material SKU.` }, 400);
   const sql = sqlFor(c.env);
   if (!sql) return c.json({ error: "materials_save_failed", message: "The materials could not be saved. Try again." }, 503);
   try {
-    const started = await inRenoTx(sql, (tx) => saveMaterialsAndFollow(tx, { soItemId: line.id, companyId: co, userId: userId(c), materials }));
+    const started = await inRenoTx(sql, (tx) => saveMaterialsAndFollow(tx, { soItemId: line.id, companyId: co, userId: userId(c), materials, calculation }));
     await activityStmt(c, id, co, "beta_line_materials", null, line.doc_no, `${state.itemCode}: ${materials.length} raw material${materials.length === 1 ? "" : "s"}`).run();
     const sb = getSupabaseService(c.env);
     for (const o of started) {
@@ -1080,7 +1092,7 @@ app.put("/projects/:id/lines/:itemId/materials", requirePermission("projects.wri
     console.error("[renovation-beta] line materials save failed", e);
     return c.json({ error: "materials_save_failed", message: "The materials could not be saved. Try again.", detail: readDetail(e) }, 500);
   }
-  return c.json({ ok: true });
+  return c.json({ ok: true, materials, calculation });
 });
 
 /* The supplier a line is to be bought from, picked on the SO tab before its PO (owner, 3 and 4 Nov 2026), like MRP's

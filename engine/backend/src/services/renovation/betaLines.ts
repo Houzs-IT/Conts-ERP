@@ -6,6 +6,7 @@
    amendment route, which applies at once (renovation-vo-rule.ts). This file reads, and stores only the planned dates
    (scm.reno_beta_line_plans, migration 0155) for a line no PO holds yet. */
 
+import type { LineCalculation, SavedMaterialCalculation } from "../../scm/lib/material-calculation";
 import { isMissingRelation, type Db } from "./load";
 import { voGoesTo } from "../../scm/lib/renovation-po-split";
 import { effectiveNoPo } from "../../scm/lib/in-house-service";
@@ -89,6 +90,7 @@ export interface ManagedLine {
   warehouseName: string | null;
   /** Its raw materials: the list saved on the line, else the SKU's composition times the line's qty. */
   materials: LineMaterial[];
+  materialCalculation: LineCalculation | null;
   /** The completed production order that closes its raw materials (null: they can still change). */
   materialsClosedBy: string | null;
   goesTo: GoesTo;
@@ -239,14 +241,15 @@ export function choicesOf(v: unknown): SupplierChoice[] {
 
 interface PickedSupplier { id: string; name: string; code: string }
 
-async function readPlans(db: Db, ids: readonly string[]): Promise<{ ready: boolean; byId: Map<string, SavedPlan>; picked: Map<string, PickedSupplier>; saved: Set<string> }> {
+async function readPlans(db: Db, ids: readonly string[]): Promise<{ ready: boolean; byId: Map<string, SavedPlan>; picked: Map<string, PickedSupplier>; saved: Set<string>; calculations: Map<string, LineCalculation> }> {
   const byId = new Map<string, SavedPlan>();
   const picked = new Map<string, PickedSupplier>();
   const saved = new Set<string>();
-  if (ids.length === 0) return { ready: true, byId, picked, saved };
+  const calculations = new Map<string, LineCalculation>();
+  if (ids.length === 0) return { ready: true, byId, picked, saved, calculations };
   try {
-    const r = await rows<{ so_item_id: string; order_on: string | null; deliver_on: string | null; no_po: boolean | null; materials_saved: boolean; supplier_id: string | null; supplier_name: string | null; supplier_code: string | null }>(db,
-      `SELECT p.so_item_id::text AS so_item_id, p.order_on::text AS order_on, p.deliver_on::text AS deliver_on, p.no_po, p.materials_saved,
+    const r = await rows<{ so_item_id: string; order_on: string | null; deliver_on: string | null; no_po: boolean | null; materials_saved: boolean; material_calculation: LineCalculation | null; supplier_id: string | null; supplier_name: string | null; supplier_code: string | null }>(db,
+      `SELECT p.so_item_id::text AS so_item_id, p.order_on::text AS order_on, p.deliver_on::text AS deliver_on, p.no_po, p.materials_saved, p.material_calculation,
               s.id::text AS supplier_id, s.name AS supplier_name, s.code AS supplier_code
          FROM scm.reno_beta_line_plans p LEFT JOIN scm.suppliers s ON s.id = p.supplier_id
         WHERE p.so_item_id::text IN (SELECT jsonb_array_elements_text(?::text::jsonb))`,
@@ -254,11 +257,12 @@ async function readPlans(db: Db, ids: readonly string[]): Promise<{ ready: boole
     for (const p of r) {
       byId.set(p.so_item_id, { orderOn: p.order_on, deliverOn: p.deliver_on, noPo: p.no_po });
       if (p.materials_saved) saved.add(p.so_item_id);
+      if (p.material_calculation) calculations.set(p.so_item_id, p.material_calculation);
       if (p.supplier_id) picked.set(p.so_item_id, { id: p.supplier_id, name: p.supplier_name ?? p.supplier_code ?? "", code: p.supplier_code ?? "" });
     }
-    return { ready: true, byId, picked, saved };
+    return { ready: true, byId, picked, saved, calculations };
   } catch (e) {
-    if (isMissingRelation(e)) return { ready: false, byId, picked, saved };
+    if (isMissingRelation(e)) return { ready: false, byId, picked, saved, calculations };
     throw e;
   }
 }
@@ -347,7 +351,7 @@ export async function loadProjectLines(
       supplierName: picked?.name ?? (x.contract_line_id ? x.contract_supplier_name : x.supplier_name),
       supplierId: picked?.id ?? (x.contract_line_id ? x.contract_supplier_id : x.supplier_id),
       warehouseId: x.warehouse_id ?? null, warehouseName: x.warehouse_name ?? null,
-      contractLineId: x.contract_line_id, supplierChoices: choicesOf(x.supplier_choices), materials: materials.get(x.id) ?? [], materialsClosedBy: closedBy.get(x.id) ?? null,
+      contractLineId: x.contract_line_id, supplierChoices: choicesOf(x.supplier_choices), materials: materials.get(x.id) ?? [], materialCalculation: plans.calculations.get(x.id) ?? null, materialsClosedBy: closedBy.get(x.id) ?? null,
       goesTo: voGoesTo({ itemCode: x.item_code, itemGroup: x.item_group, mainSupplierCode: picked?.code ?? x.supplier_code }),
       categoryCode: x.cat_code ?? null, subCode: x.sub_code ?? null,
       variantCategory: x.prod_category ? variantCategoryOf(x.prod_category, x.prod_sub) : null,
@@ -544,6 +548,16 @@ async function readLineMaterials(db: Db, lines: ReadonlyArray<{ id: string; item
     }
   }
   return out;
+}
+
+export async function loadLineCalculationSources(db: Db, soItemId: string, calculationId: string, companyId: number): Promise<{ current: SavedMaterialCalculation | null; previous: LineCalculation | null }> {
+  const found = await db.prepare(
+    `SELECT (SELECT jsonb_build_object('id', m.id, 'version', m.version, 'name', m.name, 'subCategories', m.sub_categories, 'startsCalculated', m.starts_calculated,
+                    'measurements', m.measurements, 'totals', m.totals, 'formulas', m.formulas)
+               FROM scm.material_calculations m WHERE m.id::text = ? AND m.company_id = ?) AS current,
+            (SELECT p.material_calculation FROM scm.reno_beta_line_plans p WHERE p.so_item_id::text = ?) AS previous`,
+  ).bind(calculationId, companyId, soItemId).first<{ current: SavedMaterialCalculation | null; previous: LineCalculation | null }>();
+  return { current: found?.current ?? null, previous: found?.previous ?? null };
 }
 
 /** The codes among `codes` that are not active Raw material SKUs. */

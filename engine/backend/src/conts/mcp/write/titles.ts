@@ -520,6 +520,8 @@ export const TITLES: Readonly<Partial<Record<string, string>>> = {
   "POST /api/renovation/work-types": "Add a type of work",
   "PATCH /api/renovation/work-types/:code": "Change a type of work",
   "PATCH /api/scm/renovation-catalog/groups/:code": "Change a renovation catalogue group",
+  "POST /api/scm/renovation-catalog/material-calculations": "Add raw material formulas for a kind of work",
+  "PUT /api/scm/renovation-catalog/material-calculations/:id": "Change raw material formulas",
   "POST /api/scm/renovation-catalog/sub-categories": "Add a renovation catalogue subcategory",
   "PATCH /api/scm/renovation-catalog/sub-categories/:code": "Change a renovation catalogue subcategory",
   "POST /api/scm/renovation-catalog/uoms": "Add a unit of measure",

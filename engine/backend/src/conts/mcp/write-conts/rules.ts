@@ -103,6 +103,7 @@ export const CONTS_TIER_RULES: TierRules = {
     // and a scheme that changes open months.
     "PUT /api/scm/model-free-gifts": { tier: "excluded", reason: "replaces a model's whole free-gift list: its lines can be dropped by leaving them out (a dropped line is a delete), and the card cannot show it honestly" },
     "PATCH /api/scm/quotes/:id": { tier: "excluded", reason: "replaces a quotation's whole cart: its lines can be dropped by leaving them out (a dropped line is a delete), and the card cannot show it honestly" },
+    "PUT /api/scm/renovation-catalog/material-calculations/:id": { tier: "excluded", reason: "replaces a work's whole formula list: its lines can be dropped by leaving them out (a dropped line is a delete), and the card cannot show it honestly" },
     "PUT /api/scm/pos-cart": { tier: "excluded", reason: "replaces the till's whole cart: its lines can be dropped by leaving them out (a dropped line is a delete), and the card cannot show it honestly" },
     "PUT /api/scm/accounting/reports/layout": { tier: "excluded", reason: "replaces the company's whole report layout: its lines can be dropped by leaving them out (a dropped line is a delete), and the card cannot show it honestly" },
     "PUT /api/scm/sofa-combos/:id": { tier: "excluded", reason: "replaces a combo's whole price lists and recalculates the master cost on another row: its lines can be dropped by leaving them out (a dropped line is a delete), and the card cannot show it honestly" },
