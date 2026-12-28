@@ -40,7 +40,7 @@ const walk = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
 });
 
 const STATE_LABEL = /(text="State"|>State<)/;
-const POSTCODE_LABEL = /(text="Postcode"|>Postcode<|<AddressPostcodeField\b)/;
+const POSTCODE_LABEL = /((text|label)="Postcode"|>Postcode<|<AddressPostcodeField\b)/;
 
 const forms = ROOTS.flatMap((r) => walk(join(SRC, r)))
   .map((p) => ({ rel: relative(SRC, p).replace(/\\/g, '/'), text: readFileSync(p, 'utf8') }))

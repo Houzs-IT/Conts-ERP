@@ -65,7 +65,7 @@ const PAGES: ReadonlyArray<readonly [rel: string, docType: StatusDocType]> = [
   ['pages/scm-v2/so-list-status.ts', 'so'],
   ['pages/scm-v2/do-list-status.ts', 'do'],
   ['pages/scm-v2/DeliveryReturnsListV2.tsx', 'dr'],
-  ['pages/scm-v2/DeliveryReturnDetailV2.tsx', 'dr'],
+  ['pages/scm-v2/DeliveryReturnDetail.tsx', 'dr'],
 ];
 
 /* COLLAPSED — these six no longer declare a label of their own, so they are off
@@ -117,12 +117,12 @@ const DELIBERATE = new Map<string, string>([
    'OWNER RULING 2026-08-21: SIGNED is merged into DELIVERED and gets no tab of '
    + 'its own, so the LIST says Delivered. The pill still says Signed because the '
    + 'document really is at that stored value. The file says so in its own header.'],
-  ['pages/scm-v2/DeliveryReturnDetailV2.tsx::INSPECTED',
+  ['pages/scm-v2/DeliveryReturnDetail.tsx::INSPECTED',
    'A NEXT-STEP vocabulary, not a status pill: this map carries a `blurb` beside '
    + 'each label and reads "Awaiting inspection" / "Ready to refund" / "Refunded" — '
    + 'it tells the operator what to DO, which is a different register from naming '
    + 'the state.'],
-  ['pages/scm-v2/DeliveryReturnDetailV2.tsx::CANCELLED',
+  ['pages/scm-v2/DeliveryReturnDetail.tsx::CANCELLED',
    'Same next-step vocabulary — "Closed" is what the hero strip says when the '
    + 'return is over, beside its blurb. Not the status pill.'],
 ]);
@@ -287,7 +287,7 @@ const STAGE_MAP_DOC: Record<string, StatusDocType> = {
   'pages/scm-v2/PurchaseOrderDetailV2.tsx': 'po',
   'pages/scm-v2/ProductionOrderDetailV2.tsx': 'production',
   'pages/scm-v2/DeliveryOrderDetailV2.tsx': 'do',
-  'pages/scm-v2/DeliveryReturnDetailV2.tsx': 'dr',
+  'pages/scm-v2/DeliveryReturnDetail.tsx': 'dr',
   'pages/scm-v2/GoodsReceivedDetailV2.tsx': 'grn',
   'pages/scm-v2/PurchaseInvoiceDetailV2.tsx': 'pi',
   'pages/scm-v2/SalesInvoiceDetailV2.tsx': 'si',

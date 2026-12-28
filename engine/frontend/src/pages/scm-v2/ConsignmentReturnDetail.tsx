@@ -170,7 +170,7 @@ export const ConsignmentReturnDetail = () => {
   const notify = useNotify();
   /* Finance-viewer gate — cost / margin (the line columns AND the whole
      Totals·Margin card) must never render for a non-finance user. Same rule as
-     DeliveryReturnDetailV2 (#589); canViewScmFinance strips them server-side. */
+     DeliveryReturnDetail (#589); canViewScmFinance strips them server-side. */
   const { user } = useAuth();
   const canFinance = canViewScmCosting(user);
   const [searchParams] = useSearchParams();
@@ -932,7 +932,7 @@ const CustomerCard = memo(CustomerCardInner) as typeof CustomerCardInner;
    Totals card (mirror of DeliveryReturnDetail's TotalsCard) — FINANCE-GATED.
    Cost / margin never render for a non-finance viewer: the caller gates the
    WHOLE card behind user.project_finance_viewer, exactly as
-   DeliveryReturnDetailV2 does (#589). The card is Cost/Margin end-to-end —
+   DeliveryReturnDetail does (#589). The card is Cost/Margin end-to-end:
    there is no non-finance half worth keeping, so it is cut whole (off, not
    hidden). The server also strips every key it reads (canViewScmFinance).
    ════════════════════════════════════════════════════════════════════════ */
