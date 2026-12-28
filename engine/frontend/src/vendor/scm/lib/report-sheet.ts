@@ -37,6 +37,8 @@ export type SheetTable = {
   title?: string;
   /** Conts: a small table that goes with the report's own. It never decides the paper. */
   side?: boolean;
+  /** Conts: some of its rows say a sentence rather than a name (a ledger entry's), so its names get more room. */
+  longNames?: boolean;
 };
 export type ReportSheet = {
   title: string;

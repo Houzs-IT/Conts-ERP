@@ -17,6 +17,8 @@ export const LEDGER_SCREENS: readonly LedgerScreen[] = [
   { slug: 'profit-and-loss-maintenance', label: 'Profit and loss · Maintenance', enginePath: '/scm/pnl?view=maintenance' },
   { slug: 'profit-and-loss-renovation', label: 'Profit and loss · Renovation', enginePath: '/scm/pnl?view=renovation' },
   { slug: 'profit-and-loss-company', label: 'Profit and loss · Company', enginePath: '/scm/pnl?view=company' },
+  // The money that came in, less the money that went out (owner, 28 Dec 2026); the department is picked on the page.
+  { slug: 'receipts-and-payments', label: 'Receipts and payments', enginePath: '/scm/receipts-and-payments' },
   { slug: 'balance-sheet', label: 'Balance sheet', enginePath: '/scm/accounting?tab=bs' },
   { slug: 'debtor-ageing', label: 'Debtor ageing', enginePath: '/scm/accounting?tab=ar' },
   { slug: 'creditor-ageing', label: 'Creditor ageing', enginePath: '/scm/accounting?tab=ap' },

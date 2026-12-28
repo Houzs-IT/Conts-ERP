@@ -32,6 +32,7 @@ export const PCT_FORMAT = '0.0%';
 
 const LABEL_WIDTH = 46;
 const LABEL_WIDEST = 80;
+const LONG_LABEL_WIDEST = 120;
 const AMOUNT_WIDTH = 14;
 const PCT_WIDTH = 9;
 
@@ -91,7 +92,8 @@ export const columnWidths = (sheet: ReportSheet): Array<{ width: number }> => {
   const count = Math.max(0, ...sheet.tables.map((t) => t.columns.length));
   const isPct = (i: number): boolean => sheet.tables.every((t) => !t.columns[i] || t.columns[i].kind === 'pct');
   const names = sheet.tables.flatMap((t) => t.rows.filter((r) => r.cells.length > 0).map((r) => Math.ceil(r.label.length * 1.15) + 2 * r.depth));
-  return [{ width: Math.min(LABEL_WIDEST, Math.max(LABEL_WIDTH, ...names)) }, ...Array.from({ length: count }, (_, i) => ({ width: isPct(i) ? PCT_WIDTH : AMOUNT_WIDTH }))];
+  const widest = sheet.tables.some((t) => t.longNames) ? LONG_LABEL_WIDEST : LABEL_WIDEST;
+  return [{ width: Math.min(widest, Math.max(LABEL_WIDTH, ...names)) }, ...Array.from({ length: count }, (_, i) => ({ width: isPct(i) ? PCT_WIDTH : AMOUNT_WIDTH }))];
 };
 
 /** Excel forbids / \ ? * [ ] : in a sheet's name and more than 31 characters. */

@@ -104,17 +104,17 @@ test('Profit and loss and Airbnb fold: open on one of their own pages, then as t
   const reports = navFor('management', true).flatMap(g => g.items).find(i => i.key === 'finance_reports');
   const labels = (heads, path) => foldedChildren(reports.children, heads, path).map(c => c.label);
   // On another page both are closed: one Profit and loss line, the rest of Reports after it.
-  assert.deepEqual(labels({}, '/finance/balance-sheet').slice(0, 2), ['Profit and loss', 'Balance sheet']);
+  assert.deepEqual(labels({}, '/finance/balance-sheet').slice(0, 2), ['Profit and loss', 'Receipts and payments']);
   // On Cleaning both open, and Cleaning's neighbours show.
   assert.deepEqual(labels({}, '/finance/profit-and-loss-cleaning').slice(0, 9),
-    ['Profit and loss', 'Overall', 'Airbnb', 'Rental', 'Cleaning', 'Maintenance', 'Renovation', 'Company', 'Balance sheet']);
+    ['Profit and loss', 'Overall', 'Airbnb', 'Rental', 'Cleaning', 'Maintenance', 'Renovation', 'Company', 'Receipts and payments']);
   // On Overall, Airbnb stays closed until opened.
-  assert.deepEqual(labels({}, '/finance/profit-and-loss').slice(0, 6), ['Profit and loss', 'Overall', 'Airbnb', 'Renovation', 'Company', 'Balance sheet']);
+  assert.deepEqual(labels({}, '/finance/profit-and-loss').slice(0, 6), ['Profit and loss', 'Overall', 'Airbnb', 'Renovation', 'Company', 'Receipts and payments']);
   const airbnb = reports.children.find(c => c.heading && c.label === 'Airbnb').key;
   assert.deepEqual(labels({ [airbnb]: true }, '/finance/profit-and-loss').slice(0, 8), ['Profit and loss', 'Overall', 'Airbnb', 'Rental', 'Cleaning', 'Maintenance', 'Renovation', 'Company']);
   // Closed by the person on its own page: hidden all the same.
   const pnl = reports.children.find(c => c.heading && c.label === 'Profit and loss').key;
-  assert.deepEqual(labels({ [pnl]: false }, '/finance/profit-and-loss-rental').slice(0, 2), ['Profit and loss', 'Balance sheet']);
+  assert.deepEqual(labels({ [pnl]: false }, '/finance/profit-and-loss-rental').slice(0, 2), ['Profit and loss', 'Receipts and payments']);
 });
 
 test('Reports holds reports only; the other pages it held have a menu entry elsewhere, once on each side', () => {
@@ -124,7 +124,7 @@ test('Reports holds reports only; the other pages it held have a menu entry else
     const groups = everything.filter(g => g.workspace === side);
     const part = key => groups.flatMap(g => g.items).find(i => i.key === `finance_${key}${s}`)?.children ?? [];
     assert.deepEqual(part('reports').filter(c => !c.path.startsWith(`${prefix}/profit-and-loss`)).map(c => c.label),
-      ['Balance sheet', 'Trial balance', 'Unit P&L', 'Rental unit costs', 'Spending by department', 'Renovation projects'], side);
+      ['Receipts and payments', 'Balance sheet', 'Trial balance', 'Unit P&L', 'Rental unit costs', 'Spending by department', 'Renovation projects'], side);
     assert.deepEqual(part('books').map(c => c.label), ['Journal entries', 'General ledger'], side);
     assert.ok(part('rental_bills').some(c => c.path === `${prefix}/maintenance-spend`), side);
     const groupOf = path => groups.filter(g => g.items.some(i => i.path === path)).map(g => g.label);

@@ -61,7 +61,7 @@ export const SETTINGS_SECTIONS: { key: SettingsSectionKey; group: string; label:
 const LEDGER_ICON: Record<string, string> = {
   'payment-vouchers': 'banknote', 'money-received': 'hand-coins', 'bank-reconciliation': 'landmark',
   'journal-entries': 'notebook-pen', 'general-ledger': 'book-open-text', 'trial-balance': 'scale',
-  'profit-and-loss': 'chart-line', 'balance-sheet': 'columns-2', 'debtor-ageing': 'user-round-check',
+  'profit-and-loss': 'chart-line', 'receipts-and-payments': 'arrow-left-right', 'balance-sheet': 'columns-2', 'debtor-ageing': 'user-round-check',
   'creditor-ageing': 'truck', 'chart-of-accounts': 'list-tree', 'item-group-accounts': 'boxes', 'ledger-setup': 'settings', 'bank-and-voucher-numbering': 'hash', 'staff-banks': 'landmark', 'staff-emails': 'mail',
   'payment-requests': 'file-input', 'limit-requests': 'gauge', 'petty-cash': 'piggy-bank', 'ap-invoices': 'file-text',
   'supplier-ledger': 'book-user', 'deposit-invoices': 'file-plus', 'other-debtors': 'users', 'credit-debit-notes': 'file-minus',
@@ -85,7 +85,7 @@ const FINANCE_LAYOUT: Array<[part: string, entries: string[]]> = [
   ['Bank', ['daily-bank', 'bank-reconciliation', 'merchant-recon', 'unmatched-payments', 'desk:airbnbRecon']],
   ['Books', ['journal-entries', 'general-ledger']],
   // 'pnl': the Profit and loss list (PNL_TREE).
-  ['Reports', ['pnl', 'balance-sheet', 'trial-balance', 'desk:unitPnl', 'rental-unit-costs', 'department-spend', 'renovation-projects']],
+  ['Reports', ['pnl', 'receipts-and-payments', 'balance-sheet', 'trial-balance', 'desk:unitPnl', 'rental-unit-costs', 'department-spend', 'renovation-projects']],
   ['Setup', ['chart-of-accounts', 'item-group-accounts', 'ledger-setup', 'bank-and-voucher-numbering', 'branding', 'staff-banks', 'staff-emails']],
 ];
 
