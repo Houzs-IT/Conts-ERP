@@ -51,7 +51,7 @@ describePg("renovation project timeline on the real schema", () => {
     sql = postgres(url, { max: 1, prepare: false, fetch_types: false, onnotice: () => {} });
     app = makeApp(["*"]);
     const typeId = Number((await sql`select id from public.project_types where slug = 'full_renovation' and company_id = ${CO}`)[0]!.id);
-    const r = await call("POST", "", { name: `Timeline ${run}`, projectTypeId: typeId, customerKind: "customer", customerName: "Ms Tan", building: "Vista", unitNo: `T-${run}` });
+    const r = await call("POST", "", { name: `Timeline ${run}`, projectTypeId: typeId, customerKind: "customer", customerName: "Ms Tango", building: "Vista", unitNo: `T-${run}` });
     expect(r.status).toBe(201);
     projectId = r.json.id;
     const o = await call("POST", "", { name: `Other ${run}`, projectTypeId: typeId, customerKind: "customer", customerName: "Mr Ong", building: "Vista", unitNo: `O-${run}` });
@@ -96,7 +96,7 @@ describePg("renovation project timeline on the real schema", () => {
     expect((await call("POST", `/${projectId}/hold`, { flag: "on_hold", note: "customer travelling" })).status).toBe(200);
     expect((await call("POST", `/${projectId}/site-measures`, { doneOn: "2026-10-02", personIds: [to], note: "measured" })).status).toBe(201);
     expect((await call("POST", `/${projectId}/design-links`, { kind: "3d", url: "https://example.test/3d", submittedOn: "2026-10-03", personIds: [to] })).status).toBe(201);
-    expect((await call("POST", `/${projectId}/design-notes`, { kind: "2d", notedOn: "2026-10-04", requestedByPersonId: null, requestedByText: "Ms Tan", note: "Move the TV wall" })).status).toBe(201);
+    expect((await call("POST", `/${projectId}/design-notes`, { kind: "2d", notedOn: "2026-10-04", requestedByPersonId: null, requestedByText: "Ms Tango", note: "Move the TV wall" })).status).toBe(201);
     const t = await call("GET", `/${projectId}/timeline`);
     const titles = t.json.entries.filter((e: any) => e.category === "system").map((e: any) => e.title);
     expect(titles).toEqual(expect.arrayContaining([
@@ -114,7 +114,7 @@ describePg("renovation project timeline on the real schema", () => {
 
   test("SO linked and the project's purchase orders show up", async () => {
     const so = `SO-TL-${run}`;
-    await sql`insert into scm.mfg_sales_orders (doc_no, debtor_name, company_id, so_kind, status) values (${so}, 'Ms Tan', ${CO}, 'RENOVATION', 'RENO_CONFIRMED')`;
+    await sql`insert into scm.mfg_sales_orders (doc_no, debtor_name, company_id, so_kind, status) values (${so}, 'Ms Tango', ${CO}, 'RENOVATION', 'RENO_CONFIRMED')`;
     const l = await call("POST", "/link-so", { projectId, docNo: so });
     expect(l.status).toBe(200);
     const staff = String((await sql`insert into scm.staff (id, staff_code, name, role, initials, color) values (gen_random_uuid(), ${"TL" + run}, 'Buyer', 'admin', 'BY', '#000') returning id`)[0]!.id);

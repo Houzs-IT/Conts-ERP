@@ -276,8 +276,8 @@ export function AddOwnerModal({ onClose, onSubmit }: { onClose: () => void; onSu
         value={f.displayName} onChange={set('displayName')} onBlur={blur('displayName')}
         error={touched.displayName && !f.displayName.trim() ? 'Enter the owner\'s name as on their IC or passport.' : undefined} />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Field label="Email" type="email" autoComplete="off" placeholder="e.g. chee.keong@gmail.com" value={f.email} onChange={set('email')} onBlur={blur('email')}
-          error={touched.email && emailBad ? 'That does not look like an email address, e.g. name@gmail.com.' : undefined} />
+        <Field label="Email" type="email" autoComplete="off" placeholder="e.g. owner@example.com" value={f.email} onChange={set('email')} onBlur={blur('email')}
+          error={touched.email && emailBad ? 'That does not look like an email address, e.g. owner@example.com.' : undefined} />
         <PhoneInput label="Phone" value={f.phone} onChange={v => setF(s => ({ ...s, phone: v }))} />
       </div>
       <Field label="IC / passport number" autoComplete="off" placeholder="e.g. 800101-14-0020" help="Malaysian IC or a passport number." value={f.ic} onChange={set('ic')} />

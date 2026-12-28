@@ -139,7 +139,7 @@ describe('Conts: the receipt names the invoice the money is for, and prints unde
 });
 
 describe('the receipt description (chew, 30 Nov 2026) and its unit (chew, 1 Dec 2026)', () => {
-  const r = { or_number: 'TC-HOR-2611-026', status: 'FORMAL', doc_no: 'TC-SO-2611-044', customer_name: 'CHAN CHI WING', method: 'transfer', amount_sen: 102_495,
+  const r = { or_number: 'TC-HOR-2611-026', status: 'FORMAL', doc_no: 'TC-SO-2611-044', customer_name: 'CORAL CHARLIE WEST', method: 'transfer', amount_sen: 102_495,
     paid_at: '2026-11-14', issued_at: null, issued_by: null, building: 'ASTRUM', unit_no: 'R-16-22', instalment: '4TH PAYMENT (5%)' };
 
   test('says the instalment before the order, without the unit', async () => {

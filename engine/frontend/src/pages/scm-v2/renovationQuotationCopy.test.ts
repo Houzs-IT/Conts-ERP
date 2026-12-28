@@ -4,7 +4,7 @@ import type { DocHeader } from '../../lib/renovation/api';
 
 const source: DocHeader = {
   printFormat: 'DETAILED' as DocHeader['printFormat'],
-  attention: 'Mr Tan', customerName: 'Tan Ah Kow', customerPhone: '0123456789', customerEmail: 'tan@example.com',
+  attention: 'Mr Tango', customerName: 'Tan Ah Kow', customerPhone: '0123456789', customerEmail: 'tan@example.com',
   building: 'Skyline Embassy', unitNo: 'A-12-3', preparedBy: 'Lee', docDate: '2026-10-01', lastAmended: '2026-10-05',
   validUntil: '2026-10-31', intro: 'Thank you for choosing us.', termsNote: '50% deposit', termTemplateId: null,
   docDiscountSen: 50000, docDiscountLabel: 'Opening promo', promoLines: [{ text: 'Free curtain' }], brandId: 2,

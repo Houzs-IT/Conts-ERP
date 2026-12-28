@@ -19,7 +19,7 @@ vi.mock("../../api/client", async (importOriginal) => {
     "/api/beta/defect-queue": { checksReady: true, defects: [], checks: [] },
     "/api/beta/board": {
       today: "2026-12-26", mePersonId: null, settings: { design3dDays: 10, design2dDays: 12, amendmentDays: 3 }, people: [], events: [],
-      projects: [project(7, "Skyline B31-09", "Mr Tan", "Skyline", "B31-09"), project(9, "Ava A-12-3", "Ms Lee", "Ava", "A-12-3")],
+      projects: [project(7, "Skyline B31-09", "Mr Tango", "Skyline", "B31-09"), project(9, "Ava A-12-3", "Ms Lima", "Ava", "A-12-3")],
     },
   };
   const get = async (path: string): Promise<unknown> => {
@@ -63,7 +63,7 @@ describe("Report a problem from the Defects queue", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Report a problem/ }));
     const dialog = await screen.findByRole("dialog", { name: "Report a problem" });
     expect(within(dialog).getByText("Which project is it on?")).toBeTruthy();
-    fireEvent.change(within(dialog).getByPlaceholderText("Project, customer, building or unit"), { target: { value: "ava lee" } });
+    fireEvent.change(within(dialog).getByPlaceholderText("Project, customer, building or unit"), { target: { value: "ava lima" } });
     const list = await within(dialog).findByRole("list", { name: "Projects" });
     expect(within(list).getAllByRole("button")).toHaveLength(1);
     fireEvent.click(within(list).getByRole("button", { name: /Ava A-12-3/ }));
@@ -79,7 +79,7 @@ describe("Report a problem from the Defects queue", () => {
 
   it("finds a project by every word typed, newest first", () => {
     const p = (id: number, name: string, customerName: string | null) => ({ id, name, customerName, code: null, building: null, unitNo: null });
-    const all = [p(3, "Skyline B31-09", "Mr Tan"), p(8, "Ava A-12-3", "Ms Lee"), p(5, "Ava C-1", "Mr Tan")];
+    const all = [p(3, "Skyline B31-09", "Mr Tango"), p(8, "Ava A-12-3", "Ms Lima"), p(5, "Ava C-1", "Mr Tango")];
     expect(reportableProjects(all, "").map((x) => x.id)).toEqual([8, 5, 3]);
     expect(reportableProjects(all, "ava tan").map((x) => x.id)).toEqual([5]);
     expect(reportableProjects(all, "nothing")).toEqual([]);

@@ -34,10 +34,10 @@ function world(over: { debtor?: string | null; payments?: Row[]; receipts?: Row[
     acc_company_settings: [{ company_id: CO, ledger_start_date: '2026-09-01', documents_cutover_date: '2026-11-16', fiscal_year_end_month: 8 }],
     debtors: [
       { id: 'd-old', company_id: CO, code: '302-L900', name: 'MR LIM (VISTA B-1-1)', control_account: '302-0000', is_active: true },
-      { id: 'd-own', company_id: CO, code: '302-T900', name: 'MS TAN (VISTA A-10-5)', control_account: '302-0000', is_active: true },
+      { id: 'd-own', company_id: CO, code: '302-T900', name: 'MS TANGO (VISTA A-10-5)', control_account: '302-0000', is_active: true },
       { id: 'd-none', company_id: CO, code: '302-N900', name: 'No control', control_account: null, is_active: true },
     ],
-    mfg_sales_orders: [{ doc_no: SO, company_id: CO, so_kind: 'RENOVATION', status: 'RENO_CONFIRMED', so_date: '2026-11-27', debtor_name: 'MS TAN', phone: null, customer_id: null, debtor_code: over.debtor ?? null, ...over.order }],
+    mfg_sales_orders: [{ doc_no: SO, company_id: CO, so_kind: 'RENOVATION', status: 'RENO_CONFIRMED', so_date: '2026-11-27', debtor_name: 'MS TANGO', phone: null, customer_id: null, debtor_code: over.debtor ?? null, ...over.order }],
     mfg_sales_order_items: [{ id: 'i1', doc_no: SO, company_id: CO, item_group: 'RENOVATION', item_code: 'RN-WORKS', total_sen: 2_100_000, cancelled: false }],
     mfg_sales_order_payments: over.payments ?? [PAY],
     acc_official_receipts: over.receipts ?? [receipt('pay-1')],

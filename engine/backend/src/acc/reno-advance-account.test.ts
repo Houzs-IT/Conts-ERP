@@ -67,8 +67,8 @@ describe('openAdvanceAccountSql', () => {
 
   test('a leading "SO - " on the project name is not part of its letter or name', async () => {
     const db = fakeDb([parent('480-0000'), child('480-T004', '480-0000')]);
-    expect(await openAdvanceAccountSql(db, 1, { kind: 'RENOVATION', projectName: 'SO - THE HIPSTER C10-05 MS IRIS' })).toBe('480-T005');
-    expect(db.accounts.find((a) => a.account_code === '480-T005')?.account_name).toBe('THE HIPSTER C10-05 MS IRIS');
+    expect(await openAdvanceAccountSql(db, 1, { kind: 'RENOVATION', projectName: 'SO - THE HIPSTER C10-05 MS INDIA' })).toBe('480-T005');
+    expect(db.accounts.find((a) => a.account_code === '480-T005')?.account_name).toBe('THE HIPSTER C10-05 MS INDIA');
     expect(await openAdvanceAccountSql(db, 1, { kind: 'RENOVATION', projectName: 'so-trofi a-3-1' })).toBe('480-T006');
     expect(db.accounts.find((a) => a.account_code === '480-T006')?.account_name).toBe('trofi a-3-1');
     /* Only a leading "SO" followed by a dash: SOHO is a name. */
@@ -83,7 +83,7 @@ describe('openAdvanceAccountSql', () => {
   test('the letter is the project name\'s first letter or digit (a digit is 0)', () => {
     expect(projectLetter('skyline')).toBe('S');
     expect(projectLetter('  18, USJ')).toBe('0');
-    expect(projectLetter('MS LEE HOUSE')).toBe('M');
+    expect(projectLetter('MS LIMA HEATH')).toBe('M');
     expect(projectLetter('—')).toBe('0');
   });
 });

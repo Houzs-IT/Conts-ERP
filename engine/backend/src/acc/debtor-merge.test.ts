@@ -10,11 +10,11 @@ const world = () => fakeSb({
   acc_account_roles: [], journal_entries: [], journal_entry_lines: [],
   acc_company_settings: [{ company_id: CO, ledger_start_date: '2026-09-01', fiscal_year_end_month: 8 }],
   debtors: [
-    { id: 'd1', code: '301-M144', name: 'MR WAYNE (LEGACY OUG A26-03)', control_account: '301-0000', is_active: true, company_id: CO },
-    { id: 'd2', code: '301-M299', name: 'MR WAYNE', control_account: '301-0000', is_active: true, company_id: CO },
+    { id: 'd1', code: '301-M144', name: 'MR WHISKEY (LEGACY OUG A26-03)', control_account: '301-0000', is_active: true, company_id: CO },
+    { id: 'd2', code: '301-M299', name: 'MR WHISKEY', control_account: '301-0000', is_active: true, company_id: CO },
   ],
   v_gl_entries: [{ line_id: 1, company_id: CO, party_code: '301-M299', account_code: '301-0000', debit_sen: 0, credit_sen: 1_972_400 }],
-  mfg_sales_orders: [{ doc_no: 'TC-SO-2608-003', company_id: CO, debtor_code: '301-M299', debtor_name: 'MR WAYNE' }],
+  mfg_sales_orders: [{ doc_no: 'TC-SO-2608-003', company_id: CO, debtor_code: '301-M299', debtor_name: 'MR WHISKEY' }],
   sales_invoices: [], customer_credits: [],
 });
 
@@ -35,7 +35,7 @@ describe('merging a customer filed under two codes', () => {
     expect(sb.tables.journal_entry_lines.map((l) => [l.account_code, l.debit_sen, l.credit_sen, l.party_code])).toEqual([
       ['301-0000', 1_972_400, 0, '301-M299'], ['301-0000', 0, 1_972_400, '301-M144'],
     ]);
-    expect(sb.tables.mfg_sales_orders[0]).toMatchObject({ debtor_code: '301-M144', debtor_name: 'MR WAYNE (LEGACY OUG A26-03)' });
+    expect(sb.tables.mfg_sales_orders[0]).toMatchObject({ debtor_code: '301-M144', debtor_name: 'MR WHISKEY (LEGACY OUG A26-03)' });
     expect(sb.tables.debtors.find((d) => d.code === '301-M299')).toMatchObject({ is_active: false });
   });
   test('the same code twice, or a code that is not a customer, is refused', async () => {

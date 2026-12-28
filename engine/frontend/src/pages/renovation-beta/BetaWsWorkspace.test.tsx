@@ -67,7 +67,7 @@ h.routes = {
     today: day(0), mePersonId: 1, settings: { design3dDays: 10, design2dDays: 12, amendmentDays: 3 },
     people: [{ id: 1, name: "Jia Xin", roles: [] }, { id: 2, name: "Yi Xuan", roles: [] }, { id: 3, name: "Alex", roles: [] }], events: [],
     projects: [{
-      id: 7, code: "RN-2608-002", name: "Legacy OUG A26-03", building: "Legacy", unitNo: "A26-03", customerName: "Mr Wayne", salesName: "Chai", createdOn: day(-60), handoverOn: day(25),
+      id: 7, code: "RN-2608-002", name: "Legacy OUG A26-03", building: "Legacy", unitNo: "A26-03", customerName: "Mr Whiskey", salesName: "Chai", createdOn: day(-60), handoverOn: day(25),
       lead: { id: 1, name: "Jia Xin" }, person3d: null, person2d: { id: 2, name: "Yi Xuan" }, sitePic: { id: 3, name: "Alex" }, measuredOn: day(-20), start3dOn: null, start2dOn: null, poDoneOn: null,
       files: [], notes: [], reviews: [], appointments: [], payment: { state: "none" },
     }],
@@ -131,7 +131,7 @@ h.routes = {
   },
   "/api/renovation/people": { data: [{ id: 1, name: "Jia Xin", roles: [], active: true, phone: "012-345 6789" }] },
   "/api/renovation/7": {
-    project: { id: 7, code: "RN-2608-002", name: "Legacy OUG A26-03", customer_name: "Mr Wayne", customer_phone: "012-111 2222", building: "Legacy", unit_no: "A26-03", planned_handover_date: day(25), handed_over_at: null, notes: null, layout_label: null },
+    project: { id: 7, code: "RN-2608-002", name: "Legacy OUG A26-03", customer_name: "Mr Whiskey", customer_phone: "012-111 2222", building: "Legacy", unit_no: "A26-03", planned_handover_date: day(25), handed_over_at: null, notes: null, layout_label: null },
     type: { id: 1, name: "Full renovation", stage_keys: [] },
     so: { doc_no: "SO-001", status: "RENO_SIGNED", so_date: "2026-08-10", agent: null },
     lines: [{ soItemId: "1", group: null, subCategory: null, qty: 1, room: "Kitchen", description: null, itemCode: null }],
@@ -175,7 +175,7 @@ afterEach(() => localStorage.clear());
 describe("Beta project workspace", () => {
   it("shows the mockup's header, stepper and tabs, and remembers the project", async () => {
     open();
-    expect(await screen.findByRole("heading", { level: 1, name: "LEGACY OUG A26-03 · MR WAYNE" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "LEGACY OUG A26-03 · MR WHISKEY" })).toBeTruthy();
     expect(screen.getByText(/RN-2608-002 · Full renovation · Handover/)).toBeTruthy();
     expect(screen.getByText("(25 days left)")).toBeTruthy();
     const team = screen.getByRole("group", { name: "Project team" });

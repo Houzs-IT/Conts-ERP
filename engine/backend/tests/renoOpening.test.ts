@@ -24,7 +24,7 @@ const NEW = '2990-SO-2611-001';
 const acct = (code: string, name: string, type: string, over: Row = {}): Row => ({
   company_id: CO, account_code: code, account_name: name, account_type: type, parent_code: null, is_active: true, special_type: null, acc_money: false, ...over,
 });
-const so = (doc: string, date: string, over: Row = {}): Row => ({ doc_no: doc, company_id: CO, so_kind: 'RENOVATION', status: 'RENO_IN_PROGRESS', so_date: date, debtor_code: null, debtor_name: 'MS CHUAH', ...over });
+const so = (doc: string, date: string, over: Row = {}): Row => ({ doc_no: doc, company_id: CO, so_kind: 'RENOVATION', status: 'RENO_IN_PROGRESS', so_date: date, debtor_code: null, debtor_name: 'MS CLOVER', ...over });
 const item = (id: string, doc: string, total: number, over: Row = {}): Row => ({ id, doc_no: doc, company_id: CO, item_code: 'RN-WORKS', total_sen: total, cancelled: false, ...over });
 
 function world(over: Record<string, Row[]> = {}) {
@@ -43,8 +43,8 @@ function world(over: Record<string, Row[]> = {}) {
     acc_account_roles: [],
     acc_company_settings: [{ company_id: CO, ledger_start_date: '2026-11-01', fiscal_year_end_month: 8 }],
     debtors: [
-      { company_id: CO, code: '301-C005', name: 'MS CHUAH (DIVO B-16-05)', control_account: '301-0000', is_active: true },
-      { company_id: CO, code: '300-C001', name: 'MS CHUAH', control_account: '300-0000', is_active: true },
+      { company_id: CO, code: '301-C005', name: 'MS CLOVER (DIVO B-16-05)', control_account: '301-0000', is_active: true },
+      { company_id: CO, code: '300-C001', name: 'MS CLOVER', control_account: '300-0000', is_active: true },
     ],
     mfg_sales_orders: [so(OLD, '2026-09-10'), so(OLD2, '2026-09-20'), so(NEW, '2026-11-03')],
     mfg_sales_order_items: [
@@ -168,8 +168,8 @@ describe('the go-live preview', () => {
     const withDebtor = (over: Record<string, Row[]> = {}) => world({
       mfg_sales_orders: [so(OLD, '2026-09-10', { debtor_code: '301-C004' }), so(OLD2, '2026-09-20'), so(NEW, '2026-11-03')],
       debtors: [
-        { company_id: CO, code: '301-C005', name: 'MS CHUAH (DIVO B-16-05)', control_account: '301-0000', is_active: true },
-        { company_id: CO, code: '301-C004', name: 'MS CHUAH', control_account: '301-0000', is_active: true },
+        { company_id: CO, code: '301-C005', name: 'MS CLOVER (DIVO B-16-05)', control_account: '301-0000', is_active: true },
+        { company_id: CO, code: '301-C004', name: 'MS CLOVER', control_account: '301-0000', is_active: true },
       ],
       ...over,
     });

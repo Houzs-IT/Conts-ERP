@@ -32,7 +32,7 @@ const so = (over: Partial<ErpSoHeader> = {}): ErpSoHeader => ({
   doc_no: 'HC-SO-2609-074', so_date: '2026-09-14', debtor_name: 'Customer', agent: 'kar jiun',
   sales_location: 'KL', branding: null, venue: null, address1: null, address2: null, address3: null,
   address4: null, city: null, postcode: null, customer_state: null, phone: null, emergency_contact_phone: null,
-  ref: null, customer_so_no: 'MR TAN / SUNWAY', ...over,
+  ref: null, customer_so_no: 'MR TANGO / SUNWAY', ...over,
 });
 const po = (over: Partial<ErpPoHeader> = {}): ErpPoHeader => ({
   po_number: 'HC-PO-2609-122', po_date: '2026-09-14', creditor_code: '400-H004', creditor_name: 'Supplier',
@@ -44,7 +44,7 @@ const asSb = (sb: unknown) => sb as Parameters<typeof readPoSourceSo>[0];
 describe('a sales order: the reference is Ref, and the PO Doc No. is left to purchase orders', () => {
   test('a create sends the typed reference as Ref and nothing in ToPONo', () => {
     const body = composeCreateSo(so(), [line()], null, null, [], opts);
-    expect(body.Ref).toBe('MR TAN / SUNWAY');
+    expect(body.Ref).toBe('MR TANGO / SUNWAY');
     expect(body.UDF).not.toHaveProperty('ToPONo');
   });
 
@@ -55,7 +55,7 @@ describe('a sales order: the reference is Ref, and the PO Doc No. is left to pur
 
   test('an edit sends the reference as Ref and never touches ToPONo', () => {
     const h = soEditHeader({ ...so(), linked_ac_docno: 'HC-SO-2609-074' }, null, [line()], null, [], []);
-    expect(h.Ref).toBe('MR TAN / SUNWAY');
+    expect(h.Ref).toBe('MR TANGO / SUNWAY');
     expect((h.UDF ?? {}) as Record<string, string>).not.toHaveProperty('ToPONo');
   });
 

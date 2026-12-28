@@ -757,9 +757,9 @@ const longNumbersIn = (text: string): string[] =>
 
 /**
  * Does the bank's text carry the number the entry was written for? Telcos
- * print the account (TM's 7038429614, TIME's 29495918072317 — the account
- * 294959180723 with two digits after it), and the ERP's utility vouchers name
- * it ("Internet 2026-11 7038429614"). Twenty RM 94.35 bills a month are one
+ * print the account (TM's 9922222211, TIME's 99555555551417 — the account
+ * 995555555514 with two digits after it), and the ERP's utility vouchers name
+ * it ("Internet 2026-11 9922222211"). Twenty RM 94.35 bills a month are one
  * amount; the account number is what tells them apart (owner 2026-12-15 —
  * line 9's D3807 payment was matched to A1811's bill).
  */

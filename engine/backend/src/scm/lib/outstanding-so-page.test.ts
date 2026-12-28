@@ -132,8 +132,8 @@ describe('project groups', () => {
   });
 
   test('project ids, no-project and debtor are read for the database to narrow on', () => {
-    const r = parseOutstandingSoPageQuery({ limit: '200', projectIds: '12,40', noProject: '1', debtor: 'MS NATALIE' });
-    expect(r.ok && r.page).toMatchObject({ projectIds: [12, 40], noProject: true, debtor: 'MS NATALIE' });
+    const r = parseOutstandingSoPageQuery({ limit: '200', projectIds: '12,40', noProject: '1', debtor: 'MS NIMBUS' });
+    expect(r.ok && r.page).toMatchObject({ projectIds: [12, 40], noProject: true, debtor: 'MS NIMBUS' });
     expect(parseOutstandingSoPageQuery({ limit: '200', projectIds: '12,x' }).ok).toBe(false);
     expect(parseOutstandingSoPageQuery({ limit: '200' })).toMatchObject({ page: { projectIds: [], noProject: false, debtor: null } });
   });

@@ -18,8 +18,8 @@ const world = (over: Record<string, Row[]> = {}) => fakeSb({
     { company_id: CO, account_code: '400-0000', account_name: 'TRADE CREDITORS', account_type: 'LIABILITY', special_type: 'SCC', is_active: true },
   ],
   debtors: [
-    { id: 'd1', company_id: CO, code: '301-M001', name: 'MS LEE', control_account: '301-0000', is_active: true },
-    { id: 'd2', company_id: CO, code: '302-M005', name: 'MR TAN', control_account: '302-0000', is_active: true },
+    { id: 'd1', company_id: CO, code: '301-M001', name: 'MS LIMA', control_account: '301-0000', is_active: true },
+    { id: 'd2', company_id: CO, code: '302-M005', name: 'MR TANGO', control_account: '302-0000', is_active: true },
   ],
   v_gl_entries: [],
   acc_account_roles: [],
@@ -55,9 +55,9 @@ describe('Debtors', () => {
 
   test('creating a debtor with no code gives it the next one under its control', async () => {
     const sb = world();
-    const res = await send(app(sb), 'POST', '/debtors', { name: 'MS CHEW', controlAccount: '301-0000', phone: '012' });
+    const res = await send(app(sb), 'POST', '/debtors', { name: 'MS COMET', controlAccount: '301-0000', phone: '012' });
     expect(res.status).toBe(201);
-    expect(await res.json()).toMatchObject({ debtor: { code: '301-M002', name: 'MS CHEW', control_account: '301-0000' } });
+    expect(await res.json()).toMatchObject({ debtor: { code: '301-M002', name: 'MS COMET', control_account: '301-0000' } });
   });
 
   test('a control that is not a customer control is refused', async () => {
@@ -67,9 +67,9 @@ describe('Debtors', () => {
 
   test('renaming keeps the code', async () => {
     const sb = world();
-    const res = await send(app(sb), 'PATCH', '/debtors/d1', { name: 'MS LEE MEI LING' });
+    const res = await send(app(sb), 'PATCH', '/debtors/d1', { name: 'MS LIMA MAPLE LARCH' });
     expect(res.status).toBe(200);
-    expect(sb.tables.debtors[0]).toMatchObject({ code: '301-M001', name: 'MS LEE MEI LING' });
+    expect(sb.tables.debtors[0]).toMatchObject({ code: '301-M001', name: 'MS LIMA MAPLE LARCH' });
   });
 
   test('a debtor still owing on its control is not moved, confirm or not', async () => {
@@ -169,7 +169,7 @@ describe('Debtors: real-world numbers (review)', () => {
   });
 
   test('changing only the ID type re-checks the stored number', async () => {
-    const sb = world({ debtors: [{ id: 'd1', company_id: CO, code: '301-M001', name: 'MS LEE', control_account: '301-0000', is_active: true, id_type: 'PASSPORT', id_number: 'A1234567' }] });
+    const sb = world({ debtors: [{ id: 'd1', company_id: CO, code: '301-M001', name: 'MS LIMA', control_account: '301-0000', is_active: true, id_type: 'PASSPORT', id_number: 'A1234567' }] });
     const res = await send(app(sb), 'PATCH', '/debtors/d1', { idType: 'NRIC' });
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: 'invalid_id_number' });

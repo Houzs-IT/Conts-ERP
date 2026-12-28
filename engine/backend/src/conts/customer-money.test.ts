@@ -18,7 +18,7 @@ const world = () => fakeSb({
     or(3, { amount_sen: 200_000 }),
     or(4, { amount_sen: 139_000, customer_name: null }),
     // The payment on an invoice: the row Money received used to miss.
-    or(5, { amount_sen: 86_400, payment_source: 'SIPAY', payment_id: 'ip1', doc_no: 'TC-SI-2611-005', customer_name: 'MS LEE' }),
+    or(5, { amount_sen: 86_400, payment_source: 'SIPAY', payment_id: 'ip1', doc_no: 'TC-SI-2611-005', customer_name: 'MS LIMA' }),
     or(6, { amount_sen: 70_000, paid_at: '2026-12-02' }),
     or(7, { amount_sen: 999_900, company_id: 2 }),
   ],
@@ -58,7 +58,7 @@ describe('customer money, one source', () => {
     const got = await loadCustomerMoney(world(), 1, NOV);
     if (!got.ok) throw new Error(got.reason);
     const invoicePayment = got.rows.find((r) => r.paymentSource === 'SIPAY');
-    expect(invoicePayment).toMatchObject({ number: 'TCDraftOR-2611-005', payer: 'MS LEE', totalSen: 86_400, docNo: 'TC-SI-2611-005', soDocNo: null, invoiceId: 'si-5' });
+    expect(invoicePayment).toMatchObject({ number: 'TCDraftOR-2611-005', payer: 'MS LIMA', totalSen: 86_400, docNo: 'TC-SI-2611-005', soDocNo: null, invoiceId: 'si-5' });
     expect(got.rows.find((r) => r.number === 'TCDraftOR-2611-001')).toMatchObject({ payer: 'CUSTOMER 1', soDocNo: 'TC-SO-2611-001', soRef: 'REF-1' });
     expect(got.rows.find((r) => r.number === 'TCDraftOR-2611-004')?.payer).toBe('Customer');
   });

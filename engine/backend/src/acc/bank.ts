@@ -355,7 +355,7 @@ export async function loadAccountLedger(
 /**
  * What each entry was FOR: the note on its first line that is NOT the bank
  * account's own — "SKYLINE A-18-11 WIFI NOV 26", "Internet 2026-11
- * 7038429614". The bank leg only says who was paid ("TM UNIFI"), and twenty
+ * 9922222211". The bank leg only says who was paid ("TM UNIFI"), and twenty
  * bills of one amount to one payee are told apart by this (owner 2026-12-15).
  * Entries with no such note are simply absent from the map.
  */

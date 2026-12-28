@@ -136,7 +136,7 @@ export const yesNo = (s) => String(s ?? "").trim().toLowerCase() === "yes";
 const HONORIFIC = /\b(MR|MS|MRS|MDM|MISS|DR|DATO|DATIN)\b\.?/;
 const UNIT = /^(?:[A-Z]{1,2}\d{0,2}[A-Z]?-?)?\d{1,3}[A-Z]?(?:-\d{1,3}[A-Z]?){1,2}$|^NO\.\s?\d+[A-Z]?$/;
 
-/** "BARON C-20-08 MR ALBERT" -> { unitNo: "C-20-08", customerName: "MR ALBERT" }. Customer = from the first
+/** "BARON C-20-08 MR ASPEN" -> { unitNo: "C-20-08", customerName: "MR ASPEN" }. Customer = from the first
     honorific on, else what follows the unit; brackets around it are dropped. Text is kept as the title has it. */
 export function parseTitle(title) {
   const t = String(title ?? "").replace(/\s+/g, " ").trim().replace(/^SO\s*-\s*/i, "");
@@ -157,7 +157,7 @@ export function parseTitle(title) {
     const opens = () => (customer.match(/\(/g) ?? []).length;
     const closes = () => (customer.match(/\)/g) ?? []).length;
     customer = customer.replace(/^[\s,]+/, "").replace(/[\s,]+$/, "");
-    // a bracket left over from "( MR NG )" once the name was cut out of it
+    // a bracket left over from "( MR NECTAR )" once the name was cut out of it
     while (closes() > opens() && /\)\s*$/.test(customer)) customer = customer.replace(/\s*\)\s*$/, "");
     while (opens() > closes() && /^\s*\(/.test(customer)) customer = customer.replace(/^\s*\(\s*/, "");
     customer = customer.trim() || null;

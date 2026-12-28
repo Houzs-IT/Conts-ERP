@@ -20,8 +20,8 @@ const SO = '2990-SO-2611-001';
 function sbWith(over: Record<string, Row[]> = {}) {
   return fakeSb({
     mfg_sales_orders: [
-      { doc_no: SO, company_id: CO, so_kind: 'RENOVATION', status: 'RENO_IN_PROGRESS', debtor_name: 'MS LEE', debtor_code: '301-M002', customer_id: 'c-1' },
-      { doc_no: 'SO-PLAIN', company_id: CO, so_kind: null, status: 'CONFIRMED', debtor_name: 'MR TAN', debtor_code: '301-T001', customer_id: 'c-2' },
+      { doc_no: SO, company_id: CO, so_kind: 'RENOVATION', status: 'RENO_IN_PROGRESS', debtor_name: 'MS LIMA', debtor_code: '301-M002', customer_id: 'c-1' },
+      { doc_no: 'SO-PLAIN', company_id: CO, so_kind: null, status: 'CONFIRMED', debtor_name: 'MR TANGO', debtor_code: '301-T001', customer_id: 'c-2' },
     ],
     reno_instalment_bills: [
       { so_doc_no: SO, seq: 1, kind: 'INVOICE', sales_invoice_id: 'si-1', invoice_number: '2990SI-2611-001' },
@@ -152,7 +152,7 @@ describe('an instalment invoice carries the customer header', () => {
     const answers: Array<[RegExp, (p: readonly unknown[]) => unknown[]]> = [
       [/as revised_sen/, () => [{ doc_no: SO, status: 'RENO_IN_PROGRESS', original_contract_sen: 1_000_000, revised_sen: 1_000_000, billed_before_golive_sen: 0 }]],
       [/from scm\.mfg_sales_orders o\s+left join scm\.reno_so_contracts/, () => [{
-        doc_no: SO, status: 'RENO_IN_PROGRESS', so_kind: 'RENOVATION', so_date: '2026-11-03', debtor_name: 'MS LEE', debtor_code: null, project_id: 7,
+        doc_no: SO, status: 'RENO_IN_PROGRESS', so_kind: 'RENOVATION', so_date: '2026-11-03', debtor_name: 'MS LIMA', debtor_code: null, project_id: 7,
         local_total_sen: 1_000_000, paid_sen: 0, balance_sen: 0, version: 1, revision: 0, company_id: CO, branding: null, contract_version: 1,
         original_contract_sen: 1_000_000, doc_discount_sen: 0, promo_lines: [], brand_id: null,
       }]],

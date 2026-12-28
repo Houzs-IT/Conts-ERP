@@ -130,8 +130,8 @@ export function validatePasswordStrength(
     };
   }
 
-  // Email local-part check. If the owner's email is weisiang329@gmail.com,
-  // reject "Weisiang329-Strong!" — that's just username-as-password with
+  // Email local-part check. If the owner's email is sampleowner329@gmail.com,
+  // reject "SampleOwner329-Strong!" — that's just username-as-password with
   // window dressing. Only meaningful if local-part has at least 3 chars,
   // otherwise we'd reject anything containing "a" or "x".
   if (email) {

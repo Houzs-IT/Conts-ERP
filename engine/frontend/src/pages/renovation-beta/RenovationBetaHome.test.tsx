@@ -42,7 +42,7 @@ h.board = {
   today: "2026-10-23", mePersonId: 1, settings: { design3dDays: 10, design2dDays: 12, amendmentDays: 3 },
   people: [person(1, "Jia Xin"), person(2, "Ying Tzy")],
   projects: [
-    { ...base, id: 13, code: "RN-2610-006", createdAt: "2026-10-24T02:57:52Z", name: "Bukit Jalil The Park 2", building: "Bukit Jalil The Park 2", unitNo: null, customerName: "Ms Tan", lead: null, measuredOn: null },
+    { ...base, id: 13, code: "RN-2610-006", createdAt: "2026-10-24T02:57:52Z", name: "Bukit Jalil The Park 2", building: "Bukit Jalil The Park 2", unitNo: null, customerName: "Ms Tango", lead: null, measuredOn: null },
     {
       ...base, id: 7, createdAt: "2026-10-11T07:00:00Z", name: "Seri Riana C-12-03", building: "Seri Riana", unitNo: "C-12-03", customerName: "Ms Lim", lead: { id: 1, name: "Jia Xin" },
       files: [{ id: 71, kind: "3d", version: 1, submittedOn: "2026-09-03" }, { id: 72, kind: "2d", version: 1, submittedOn: "2026-09-20" }],
@@ -54,7 +54,7 @@ h.board = {
       ],
     },
     { ...base, id: 21, brand: "The Conts", createdAt: "2026-10-30T07:00:00Z", name: "Skyline Embassy B-3-1", building: "Skyline Embassy", unitNo: "B-3-1", customerName: "Mr Ong", lead: null },
-    { ...base, id: 4, createdAt: "2026-09-01T07:00:00Z", soDocNos: ["TC-SO-2610-001"], name: "Baron C-20-08", building: "Baron", unitNo: "C-20-08", customerName: "Mr Albert", lead: { id: 1, name: "Jia Xin" }, start3dOn: "2026-10-20" },
+    { ...base, id: 4, createdAt: "2026-09-01T07:00:00Z", soDocNos: ["TC-SO-2610-001"], name: "Baron C-20-08", building: "Baron", unitNo: "C-20-08", customerName: "Mr Aspen", lead: { id: 1, name: "Jia Xin" }, start3dOn: "2026-10-20" },
   ],
   events: [{ id: 9, projectId: 4, onDate: "2026-10-27", atTime: "11:30:00", type: "client", note: "Client meeting @ 11:30am", personId: 1, done: false }],
 } as unknown as BetaBoard;

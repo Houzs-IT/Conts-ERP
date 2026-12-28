@@ -9,8 +9,8 @@ const person = (id: number, name: string, posUserId: string | null = null, activ
 
 describe("people from user accounts", () => {
   test("a user account with no person yet gets one", () => {
-    expect(planPeopleSync([staff("u1", "Lim Wei Siang")], [])).toEqual([
-      { kind: "insert", userId: "u1", name: "Lim Wei Siang", active: true },
+    expect(planPeopleSync([staff("u1", "Ledge Willow Sierra")], [])).toEqual([
+      { kind: "insert", userId: "u1", name: "Ledge Willow Sierra", active: true },
     ]);
   });
 
@@ -47,10 +47,10 @@ describe("people from user accounts", () => {
   });
 
   test("a linked person follows the account's name and active state; nothing to do when they agree", () => {
-    expect(planPeopleSync([staff("u1", "Wei Siang Lim", false)], [person(3, "Lim Wei Siang", "u1")])).toEqual([
+    expect(planPeopleSync([staff("u1", "Wei Siang Lim", false)], [person(3, "Ledge Willow Sierra", "u1")])).toEqual([
       { kind: "refresh", personId: 3, name: "Wei Siang Lim", active: false },
     ]);
-    expect(planPeopleSync([staff("u1", "Lim Wei Siang")], [person(3, "Lim Wei Siang", "u1")])).toEqual([]);
+    expect(planPeopleSync([staff("u1", "Ledge Willow Sierra")], [person(3, "Ledge Willow Sierra", "u1")])).toEqual([]);
   });
 
   test("a person whose account is gone (deleted, or now an owner login) is switched off, never deleted", () => {

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // every New PO, not only one from a petty cash receipt, and a project the lines bring cannot be chosen over.
 const { useProjectOptions } = vi.hoisted(() => ({
   useProjectOptions: vi.fn(() => ({ isLoading: false, data: { projects: [
-    { id: 7, code: 'RN-2612-007', name: 'BLOSSOM A-12-3', customer_name: 'MS LEE', contract_status: null, planned_handover_date: null, handed_over_at: null, created_at: '2026-12-01', done: false, funding: 'customer' },
+    { id: 7, code: 'RN-2612-007', name: 'BLOSSOM A-12-3', customer_name: 'MS LIMA', contract_status: null, planned_handover_date: null, handed_over_at: null, created_at: '2026-12-01', done: false, funding: 'customer' },
   ] } })),
 }));
 vi.mock('../../conts/projectLimitQueries', () => ({ useProjectOptions, useUnitOptions: () => ({ data: undefined }) }));
@@ -31,7 +31,7 @@ describe('the New PO header’s Project', () => {
   it('is chosen from the list a purchaser can read', () => {
     const onChange = show({});
     fireEvent.focus(screen.getByRole('combobox', { name: 'Project' }));
-    fireEvent.click(screen.getByText('MS LEE'));
+    fireEvent.click(screen.getByText('MS LIMA'));
     expect(onChange).toHaveBeenCalledWith(7);
     expect(useProjectOptions).toHaveBeenCalledWith('purchaseOrders');
     expect(screen.getByText('Leave blank when the purchase is for no project.')).toBeTruthy();

@@ -66,12 +66,12 @@ describePg("site-trade services filed under Service, on the real schema", () => 
     const typeId = Number((await sql`select id from public.project_types where slug = 'full_renovation' and company_id = ${CO}`)[0]!.id);
     const created = await app.request("/api/renovation", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: `Aircon ${run}`, projectTypeId: typeId, customerKind: "customer", customerName: "Mr Tan", building: "Vista", unitNo: "B-3" }),
+      body: JSON.stringify({ name: `Aircon ${run}`, projectTypeId: typeId, customerKind: "customer", customerName: "Mr Tango", building: "Vista", unitNo: "B-3" }),
     }, { DB: d1Compat(() => sql) } as never);
     expect(created.status).toBe(201);
     const projectId = Number(((await created.json()) as { id: number }).id);
     const so = `SO-SV-${run}`;
-    await sql`insert into scm.mfg_sales_orders (doc_no, debtor_name, project_id, company_id, so_kind, status) values (${so}, 'Mr Tan', ${projectId}, ${CO}, 'RENOVATION', 'RENO_CONFIRMED')`;
+    await sql`insert into scm.mfg_sales_orders (doc_no, debtor_name, project_id, company_id, so_kind, status) values (${so}, 'Mr Tango', ${projectId}, ${CO}, 'RENOVATION', 'RENO_CONFIRMED')`;
     const sec = String((await sql`insert into scm.reno_doc_sections (so_doc_no, heading) values (${so}, 'ALL') returning id`)[0]!.id);
     for (const code of ["RN-AIRCON_INSTALL", "RN-CLEANING", "RN-PROJECT_MGMT"]) {
       const item = String((await sql`insert into scm.mfg_sales_order_items (doc_no, item_group, item_code, qty, unit_price_sen, total_sen, company_id)

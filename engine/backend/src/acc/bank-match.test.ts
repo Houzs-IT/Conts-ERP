@@ -827,20 +827,20 @@ describe('a voucher the bank paid weeks later', () => {
   });
 
   it('reads the account number the bank carries against what the voucher was for', () => {
-    expect(numbersAgree('7038429614 DBSAUXIX22611051005Y TM UNIFI', 'Internet 2026-11 7038429614 — TC-HPV-2611-077')).toBe(true);
-    expect(numbersAgree('29495918072317 DBPB995Q TT DOTCOM', 'Internet 2026-10 294959180723 — TC-HPV-2611-139')).toBe(true);
-    expect(numbersAgree('7038152109 DB2JQ1ME TM UNIFI', 'Internet 2026-11 7038429614')).toBe(false);
-    expect(numbersAgree('7038152109 DB2JQ1ME TM UNIFI', 'SKYLINE A-18-11 WIFI NOV 26')).toBe(false);
+    expect(numbersAgree('9922222211 DBSAUXIX22611051005Y TM UNIFI', 'Internet 2026-11 9922222211 — TC-HPV-2611-077')).toBe(true);
+    expect(numbersAgree('99555555551417 DBPB995Q TT DOTCOM', 'Internet 2026-10 995555555514 — TC-HPV-2611-139')).toBe(true);
+    expect(numbersAgree('9911111110 DB2JQ1ME TM UNIFI', 'Internet 2026-11 9922222211')).toBe(false);
+    expect(numbersAgree('9911111110 DB2JQ1ME TM UNIFI', 'SKYLINE A-18-11 WIFI NOV 26')).toBe(false);
     /* The day a transfer was sent is not an account: every payment that day carries it. */
     expect(numbersAgree('KSBIV0020357(D4713) 20261105HLBBMYKL010OCB51764234', 'KSBIV0020355(C1210) 20261105HLBBMYKL010OCB51767234')).toBe(false);
   });
 
   it('puts the entry whose account number agrees first, and says what each was for', () => {
     const cands = entryCandidatesFor({ bookedOn: '2026-11-05', amountSen: -9435 }, ledger, new Set(), later);
-    const detailOf = new Map([['JE-2611-0109', 'SKYLINE A-18-11 WIFI NOV 26'], ['JE-2610-0300', 'Internet 2026-10 7038429614']]);
-    const got = withDetail(cands, '7038429614 DBSAUXIX TM UNIFI', detailOf);
+    const detailOf = new Map([['JE-2611-0109', 'SKYLINE A-18-11 WIFI NOV 26'], ['JE-2610-0300', 'Internet 2026-10 9922222211']]);
+    const got = withDetail(cands, '9922222211 DBSAUXIX TM UNIFI', detailOf);
     expect(got.map((e) => [e.jeNo, e.numberAgrees, e.detail])).toEqual([
-      ['JE-2610-0300', true, 'Internet 2026-10 7038429614'],
+      ['JE-2610-0300', true, 'Internet 2026-10 9922222211'],
       ['JE-2611-0109', false, 'SKYLINE A-18-11 WIFI NOV 26'],
     ]);
   });

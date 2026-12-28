@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { matchesSearch, matchesSelection, roleTabFor, rowReasons, selectionOf, selectionParam, type MonitorRow } from "./monitorModel";
 
 const row = {
-  id: 1, code: "RN-2610-001", name: "BARON C-20-08 MR ALBERT", building: "BARON", unitNo: "C-20-08", customerName: "MR ALBERT",
+  id: 1, code: "RN-2610-001", name: "BARON C-20-08 MR ASPEN", building: "BARON", unitNo: "C-20-08", customerName: "MR ASPEN",
   soDocNo: null, soDate: null, sales: { personId: 1, name: "Michell" }, designer: { personId: 3, name: "JIA XIN" }, renoPic: { personId: null, name: null },
   contractSen: null, receivedSen: null, receivedPct: null, moneyHidden: false,
   step: { key: "design", label: "Design", index: 0, count: 6, manual: false },
@@ -32,7 +32,7 @@ describe("selection: what a tile or flag opens", () => {
 
 describe("search and tabs", () => {
   test("every word must match building, customer or the people", () => {
-    expect(matchesSearch(row, "baron albert")).toBe(true);
+    expect(matchesSearch(row, "baron aspen")).toBe(true);
     expect(matchesSearch(row, "jia")).toBe(true);
     expect(matchesSearch(row, "baron chong")).toBe(false);
     expect(matchesSearch(row, "  ")).toBe(true);

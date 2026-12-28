@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 
 const PREVIEW = {
   soDocNo: "TC-SO-2611-046",
-  customer: { code: "302-T002", name: "TEO SENG FOOK" },
+  customer: { code: "302-T002", name: "THORN SLATE FOXTROT" },
   contractSen: 1_899_900,
   current: { advanceAccountCode: "481-A030", goLiveContractSen: null, billedBeforeGoLiveSen: 0 },
   reverse: [

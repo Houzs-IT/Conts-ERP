@@ -104,7 +104,7 @@ const dr = (id: string, returnNumber: string, over: Record<string, unknown> = {}
   delivery_order_id: "do-1",
   so_doc_no: "HC-SO-013389",
   return_date: "2026-08-18",
-  debtor_name: "Mr Tan",
+  debtor_name: "Mr Tango",
   debtor_code: "300-C002",
   salesperson_id: "staff-1",
   sales_location: "PG",

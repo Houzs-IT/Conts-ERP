@@ -10,7 +10,7 @@ import {
 
 describe('soRefOfStamp / soRefOfCamelStamp — the one rule, via customerRefOf', () => {
   it('prefers ref, falls back to customer_so_no, empty when neither', () => {
-    expect(soRefOfStamp({ so_ref: 'MR TAN', so_customer_so_no: 'OLD' })).toBe('MR TAN');
+    expect(soRefOfStamp({ so_ref: 'MR TANGO', so_customer_so_no: 'OLD' })).toBe('MR TANGO');
     expect(soRefOfStamp({ so_ref: null, so_customer_so_no: 'CUST-PO-7' })).toBe('CUST-PO-7');
     expect(soRefOfStamp({})).toBe('');
     expect(soRefOfStamp(null)).toBe('');
@@ -22,7 +22,7 @@ describe('soRefOfStamp / soRefOfCamelStamp — the one rule, via customerRefOf',
 
 describe('matchesSearch', () => {
   it('matches a case-insensitive substring of any part; blank term matches all', () => {
-    expect(matchesSearch(['HC-DO-1', 'Mr Tan / Sunway'], 'sunway')).toBe(true);
+    expect(matchesSearch(['HC-DO-1', 'Mr Tango / Sunway'], 'sunway')).toBe(true);
     expect(matchesSearch(['HC-DO-1', null, undefined, ''], '  do-1 ')).toBe(true);
     expect(matchesSearch(['HC-DO-1'], 'sunway')).toBe(false);
     expect(matchesSearch([], '   ')).toBe(true);
@@ -44,7 +44,7 @@ describe('the Delivery Returns search — one predicate for desktop and phone', 
 
   it("finds a return by its order's reference", () => {
     expect(deliveryReturnMatchesSearch(row, 'cust-po')).toBe(true);
-    expect(deliveryReturnMatchesSearch({ ...row, ref: 'MR TAN / SUNWAY' }, 'sunway')).toBe(true);
+    expect(deliveryReturnMatchesSearch({ ...row, ref: 'MR TANGO / SUNWAY' }, 'sunway')).toBe(true);
   });
 
   it('still finds by number, DO, customer and the other listed fields', () => {

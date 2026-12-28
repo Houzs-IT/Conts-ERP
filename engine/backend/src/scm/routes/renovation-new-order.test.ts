@@ -7,7 +7,7 @@ import { readRenovationBlock } from './renovation-so-info';
 import { confirmProblems, renovationFormProblems, signConfirmed, startNewOrder } from './renovation-new-order';
 
 const FULL = {
-  debtorName: 'MS TAN', phone: '0100000000', address1: 'A-10-5', address2: 'JALAN VISTA', customerState: 'SELANGOR', city: 'SHAH ALAM', postcode: '40000',
+  debtorName: 'MS TANGO', phone: '0100000000', address1: 'A-10-5', address2: 'JALAN VISTA', customerState: 'SELANGOR', city: 'SHAH ALAM', postcode: '40000',
   items: [{ qty: 1, unitPriceSen: 100_000 }],
   renovation: { projectId: 7, building: 'VISTA', unitNo: 'A-10-5', propertyType: 'Condominium', layoutLabel: 'Studio', bedrooms: 0, bathrooms: 1, builtUpSqft: 500, instalments: [{ seq: 1, label: 'Full', pctBp: 10_000 }] },
 };

@@ -238,7 +238,7 @@ describe('POST /chart/import with parties', () => {
     const res = await post(harness(tables, { allowed: [1] }), '/chart/import', {
       companyId: 1, rows: [control, creditors],
       parties: [
-        { code: '301-M001', name: 'MS YAP', controlCode: '301-0000', kind: 'DEBTOR' },
+        { code: '301-M001', name: 'MS YANKEE', controlCode: '301-0000', kind: 'DEBTOR' },
         { code: '400-A001', name: 'AR RAYYAN SHAH RESOURCES', controlCode: '400-0000', kind: 'CREDITOR' },
       ],
     });
@@ -251,7 +251,7 @@ describe('POST /chart/import with parties', () => {
 
   test('a party naming a control not in the file is refused', async () => {
     const res = await post(harness({ accounts: [] }, { allowed: [1] }), '/chart/import', {
-      companyId: 1, rows: [creditors], parties: [{ code: '301-M001', name: 'MS YAP', controlCode: '301-0000', kind: 'DEBTOR' }],
+      companyId: 1, rows: [creditors], parties: [{ code: '301-M001', name: 'MS YANKEE', controlCode: '301-0000', kind: 'DEBTOR' }],
     });
     expect(res.status).toBe(400);
     expect((await res.json() as { message: string }).message).toMatch(/301-M001 names control 301-0000/);

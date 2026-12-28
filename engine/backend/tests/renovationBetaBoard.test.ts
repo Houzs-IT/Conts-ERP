@@ -109,8 +109,8 @@ describe("Beta board: other bodies", () => {
     expect(["24:00", "9:30", "12:60", "12:30:00", "", null].some(isClockTime)).toBe(false);
   });
   test("appointment", () => {
-    expect(cleanBetaAppointment({ onDate: "2026-11-03", atTime: "10:00", personId: 4, withText: " Mr Tan " })).toEqual({
-      ok: true, value: { onDate: "2026-11-03", atTime: "10:00", personIds: [4], withText: "Mr Tan", whoText: null },
+    expect(cleanBetaAppointment({ onDate: "2026-11-03", atTime: "10:00", personId: 4, withText: " Mr Tango " })).toEqual({
+      ok: true, value: { onDate: "2026-11-03", atTime: "10:00", personIds: [4], withText: "Mr Tango", whoText: null },
     });
     expect(cleanBetaAppointment({ onDate: "2026-11-03" })).toEqual({ ok: true, value: { onDate: "2026-11-03", atTime: null, personIds: [], withText: null, whoText: null } });
     // Who goes: several people, and a typed name for someone without an account kept beside them (owner, 22 Nov 2026).

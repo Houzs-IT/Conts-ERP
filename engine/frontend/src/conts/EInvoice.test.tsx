@@ -20,7 +20,7 @@ vi.mock("./einvoiceQueries", async (importOriginal) => ({
   useRefreshOutbox: () => ({ mutate: refreshMutate, isPending: false }),
   useOutbox: () => ({ isLoading: false, isError: false, data: {
     counts: { READY: 3, NOT_READY: 1, CANCELLED: 2, SUBMITTED: 0, VALID: 0, REJECTED: 0 },
-    rows: [{ id: "o1", docKind: "INVOICE", docNumber: "2990SI-2611-001", debtorCode: "301-M002", debtorName: "MS LEE", date: "2026-11-03",
+    rows: [{ id: "o1", docKind: "INVOICE", docNumber: "2990SI-2611-001", debtorCode: "301-M002", debtorName: "MS LIMA", date: "2026-11-03",
       amountSen: 1_500_000, status: "NOT_READY", missing: ["buyer ID number", "buyer state"] }],
   } }),
   useOutboxRow: () => ({ isLoading: false, data: null }),

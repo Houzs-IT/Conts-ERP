@@ -99,10 +99,10 @@ describe('older vouchers', () => {
 describe('a credit with a waiting receipt', () => {
   test('sits under To choose, not No entry', async () => {
     const { bankLineTab } = await import('./BankLineTabs');
-    const credit = { ...line(7, 100_000), description: 'MS LEE Fund Transfer' };
+    const credit = { ...line(7, 100_000), description: 'MS LIMA Fern Teal' };
     expect(bankLineTab(credit, new Set())).toBe('no-entry');
     expect(bankLineTab({ ...credit, receiptCandidates: [{
-      id: 41, orNumber: '2990-DraftOR-2612-009', docNo: 'TC-SO-2612-001', customerName: 'MS LEE', amountSen: 100_000,
+      id: 41, orNumber: '2990-DraftOR-2612-009', docNo: 'TC-SO-2612-001', customerName: 'MS LIMA', amountSen: 100_000,
       paidAt: '2026-12-20', method: 'transfer', daysApart: 1, named: true,
     }] }, new Set())).toBe('to-choose');
   });

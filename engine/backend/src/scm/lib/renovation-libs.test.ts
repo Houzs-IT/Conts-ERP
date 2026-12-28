@@ -110,7 +110,7 @@ describe('write fence on /mfg-sales-orders', () => {
   ])('%s /:docNo/%s refused for a renovation SO: %s', (method, rest, refused) => {
     expect(renovationFenceApplies(method, rest)).toBe(refused);
   });  test('a contract takes a header change that only names its customer', () => {
-    expect(customerOnlyPatch({ debtorCode: '301-M144', debtorName: 'MR WAYNE' })).toBe(true);
+    expect(customerOnlyPatch({ debtorCode: '301-M144', debtorName: 'MR WHISKEY' })).toBe(true);
     expect(customerOnlyPatch({ debtorCode: '301-M144' })).toBe(true);
     expect(customerOnlyPatch({ debtorCode: '301-M144', soDate: '2026-08-10' })).toBe(false);
     expect(customerOnlyPatch({})).toBe(false);
@@ -340,10 +340,10 @@ describe('groupForPo: contract line settings', () => {
 /* Experience walk W1-9: a quotation's Last amended stayed "Not set" after two edits; only a new revision set it. */
 describe('a draft quotation saved', () => {
   test('Last amended becomes the day of the save, and the edit itself is kept', () => {
-    const h = headerForSave({ attention: 'Mr Tan', lastAmended: null, validUntil: null }, { validUntil: '2027-01-31', attention: 'Ms Lee' }, '2026-12-26');
+    const h = headerForSave({ attention: 'Mr Tango', lastAmended: null, validUntil: null }, { validUntil: '2027-01-31', attention: 'Ms Lima' }, '2026-12-26');
     expect(h.lastAmended).toBe('2026-12-26');
     expect(h.validUntil).toBe('2027-01-31');
-    expect(h.attention).toBe('Ms Lee');
+    expect(h.attention).toBe('Ms Lima');
   });
 
   test('a date sent for Last amended does not stand: it is the day of the save', () => {

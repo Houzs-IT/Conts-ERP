@@ -9,8 +9,8 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 const asked: string[] = [];
 const ROWS: Record<string, Array<Record<string, unknown>>> = {
-  si: [{ id: 'si-1', invoice_number: 'TC-SI-2611-005', invoice_date: '2026-11-26', due_date: null, debtor_name: 'MS LEE', total_sen: 114_000, paid_sen: 0, so_deposit_applied_sen: 0, credit_notes_sen: 0, outstanding_sen: 114_000, status: 'PARTIALLY_PAID' }],
-  so: [{ doc_no: 'TC-SO-2611-009', so_date: '2026-11-26', debtor_name: 'MR TAN', status: 'RENO_CONFIRMED', total_revenue_sen: 1_802_000 }],
+  si: [{ id: 'si-1', invoice_number: 'TC-SI-2611-005', invoice_date: '2026-11-26', due_date: null, debtor_name: 'MS LIMA', total_sen: 114_000, paid_sen: 0, so_deposit_applied_sen: 0, credit_notes_sen: 0, outstanding_sen: 114_000, status: 'PARTIALLY_PAID' }],
+  so: [{ doc_no: 'TC-SO-2611-009', so_date: '2026-11-26', debtor_name: 'MR TANGO', status: 'RENO_CONFIRMED', total_revenue_sen: 1_802_000 }],
 };
 
 vi.mock('../../vendor/scm/lib/outstanding-queries', () => ({

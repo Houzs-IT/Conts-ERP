@@ -21,14 +21,14 @@ function world(over: Record<string, Row[]> = {}) {
     ],
     sales_invoices: [
       { id: 'si-1', company_id: CO, invoice_number: '2990SI-2611-001', so_doc_no: SO, invoice_date: '2026-11-03', total_sen: 1_500_000, status: 'SENT',
-        debtor_code: '301-M002', debtor_name: 'MS LEE', address1: 'D-25-13 Skyline', address2: null, city: 'Kuala Lumpur', postcode: '50450',
+        debtor_code: '301-M002', debtor_name: 'MS LIMA', address1: 'D-25-13 Skyline', address2: null, city: 'Kuala Lumpur', postcode: '50450',
         state: 'Kuala Lumpur', customer_country: 'Malaysia', phone: '0123456789', email: null },
       { id: 'si-9', company_id: CO, invoice_number: '2990SI-2611-009', so_doc_no: 'SO-FURN', invoice_date: '2026-11-03', total_sen: 100, status: 'SENT', debtor_code: '301-X001' },
     ],
     sales_invoice_items: [{ id: 'sii-1', sales_invoice_id: 'si-1', line_no: 1, description: DESC }],
-    debtors: [{ id: 'd1', company_id: CO, code: '301-M002', name: 'MS LEE (SKYLINE D-25-13)', phone: '0123456789', tin: null, id_type: 'NRIC', id_number: '900101145678', sst_no: null }],
+    debtors: [{ id: 'd1', company_id: CO, code: '301-M002', name: 'MS LIMA (SKYLINE D-25-13)', phone: '0123456789', tin: null, id_type: 'NRIC', id_number: '900101145678', sst_no: null }],
     acc_credit_notes: [
-      { id: 'cn-1', company_id: CO, note_number: '2990CN-2611-001', kind: 'CN', party_code: '301-M002', party_name: 'MS LEE', so_doc_no: SO,
+      { id: 'cn-1', company_id: CO, note_number: '2990CN-2611-001', kind: 'CN', party_code: '301-M002', party_name: 'MS LIMA', so_doc_no: SO,
         note_date: '2026-11-10', total_sen: 600_000, reason: 'Special discount', status: 'POSTED' },
     ],
     acc_credit_note_lines: [{ id: 'cnl-1', company_id: CO, note_id: 'cn-1', line_no: 1, description: 'Special discount', amount_sen: 600_000 }],
@@ -44,11 +44,11 @@ describe('e-invoice outbox', () => {
     expect(await prepareInvoice(sb, CO, 'si-1')).toEqual({ status: 'READY', missing: [] });
     const row = tables.acc_einvoice_outbox[0];
     expect(row).toMatchObject({ company_id: CO, doc_kind: 'INVOICE', doc_number: '2990SI-2611-001', sales_invoice_id: 'si-1', debtor_code: '301-M002', status: 'READY' });
-    expect(row.payload).toMatchObject({ invoiceTypeCode: '01', buyer: { name: 'MS LEE (SKYLINE D-25-13)', tin: 'EI00000000010' }, lines: [{ description: DESC, unitPrice: '15000.00' }] });
+    expect(row.payload).toMatchObject({ invoiceTypeCode: '01', buyer: { name: 'MS LIMA (SKYLINE D-25-13)', tin: 'EI00000000010' }, lines: [{ description: DESC, unitPrice: '15000.00' }] });
   });
 
   it('prepares NOT_READY with missing list when debtor has no ID', async () => {
-    const { sb, tables } = world({ debtors: [{ id: 'd1', company_id: CO, code: '301-M002', name: 'MS LEE', tin: null, id_type: null, id_number: null }] });
+    const { sb, tables } = world({ debtors: [{ id: 'd1', company_id: CO, code: '301-M002', name: 'MS LIMA', tin: null, id_type: null, id_number: null }] });
     expect(await prepareInvoice(sb, CO, 'si-1')).toEqual({ status: 'NOT_READY', missing: ['buyer ID number'] });
     expect(tables.acc_einvoice_outbox[0]).toMatchObject({ status: 'NOT_READY', missing: ['buyer ID number'] });
   });
@@ -67,7 +67,7 @@ describe('e-invoice outbox', () => {
   });
 
   it('refreshForDebtor turns NOT_READY rows READY', async () => {
-    const { sb, tables } = world({ debtors: [{ id: 'd1', company_id: CO, code: '301-M002', name: 'MS LEE', tin: null, id_type: null, id_number: null }] });
+    const { sb, tables } = world({ debtors: [{ id: 'd1', company_id: CO, code: '301-M002', name: 'MS LIMA', tin: null, id_type: null, id_number: null }] });
     await prepareInvoice(sb, CO, 'si-1');
     await prepareCreditNote(sb, CO, 'cn-1');
     Object.assign(tables.debtors[0], { id_type: 'NRIC', id_number: '900101145678' });
@@ -133,7 +133,7 @@ describe('e-invoice outbox (review)', () => {
     const bare = { address1: 'D-25-13 Skyline', address2: 'Jalan Ampang', city: null, postcode: null, state: null, customer_country: null };
     const { sb, tables } = world({
       sales_invoices: [{ ...world().tables.sales_invoices[0], ...bare }],
-      debtors: [{ id: 'd1', company_id: CO, code: '301-M002', name: 'MS LEE', id_type: 'NRIC', id_number: '900101145678' }],
+      debtors: [{ id: 'd1', company_id: CO, code: '301-M002', name: 'MS LIMA', id_type: 'NRIC', id_number: '900101145678' }],
     });
     expect(await prepareInvoice(sb, CO, 'si-1')).toEqual({ status: 'NOT_READY', missing: ['buyer address', 'buyer state'] });
     Object.assign(tables.debtors[0], { city: 'Kuala Lumpur', postcode: '50450', state: 'Kuala Lumpur' });
@@ -146,7 +146,7 @@ describe('e-invoice outbox (review)', () => {
 
   it("the customer account's own address line wins over the document's", async () => {
     const { sb, tables } = world({
-      debtors: [{ id: 'd1', company_id: CO, code: '301-M002', name: 'MS LEE', id_type: 'NRIC', id_number: '900101145678',
+      debtors: [{ id: 'd1', company_id: CO, code: '301-M002', name: 'MS LIMA', id_type: 'NRIC', id_number: '900101145678',
         address: '12 Jalan Bukit', city: 'Petaling Jaya', postcode: '46000', state: 'Selangor' }],
     });
     await prepareInvoice(sb, CO, 'si-1');

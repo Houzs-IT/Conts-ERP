@@ -42,7 +42,7 @@ import { PromptProvider } from '../../vendor/scm/components/PromptDialog';
 import { QuotationEditor } from './QuotationEditor';
 
 const header: DocHeader = {
-  printFormat: 'AMOUNT', attention: '', customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', preparedBy: '', docDate: '2026-12-20',
+  printFormat: 'AMOUNT', attention: '', customerName: 'Mr Tango', building: 'Ava', unitNo: 'A-1', preparedBy: '', docDate: '2026-12-20',
   lastAmended: null, validUntil: null, intro: null, termsNote: '', termTemplateId: null, docDiscountSen: 0, docDiscountLabel: '', promoLines: [],
 };
 const viewOf = (status: QuotationStatus, cancellation: QuotationView['cancellation'] = null): QuotationView => ({

@@ -71,7 +71,7 @@ const HEAD: FeedHeadRow = {
   customer_so_no: "HC12481",
   branding: "AKEMI",
   debtor_name: "Wendy",
-  phone: "60127712155",
+  phone: "60120000013",
   sales_location: "KL WAREHOUSE",
   agent: "LUCAS",
   salesperson_name: null,
@@ -747,7 +747,7 @@ const ASSR: AssrFeedRow = {
   po_no: "PO-012",
   status: "In Progress",
   customer_name: "Wendy",
-  phone: "60127712155",
+  phone: "60120000013",
   location: "KL WAREHOUSE",
   sales_agent: "LUCAS",
   delivery_order: "HC-DO-2609-050",
@@ -774,7 +774,7 @@ describe("toAssrLegRecords — one own-team leg per set date, in the sheet's rec
     // Farra parity: col D complaint date, col E "<ref>-<word>", col F the word, col AA the PO.
     expect(by.INSPECT).toMatchObject({
       DocNo: "SO-2609-012-INSPECTION", ErpDocNo: "ASSR/2609-012", Remark2: "SERVICE INSPECTION",
-      SalesExemptionExpiryDate: "2026-09-20", TransferTo: "ASSR/2609-012", DebtorName: "Wendy", Phone1: "60127712155",
+      SalesExemptionExpiryDate: "2026-09-20", TransferTo: "ASSR/2609-012", DebtorName: "Wendy", Phone1: "60120000013",
       SalesLocation: "KL", SalesAgent: "LUCAS", Region: "WEST", Status: "PENDING", Ready: false,
       DocDate: "2026-09-10", Ref: "REF012-INSPECTION", SOUDF_BRANDING: "INSPECTION", SOUDF_ToPONo: "PO-012",
       InvAddr1: "12 Jalan Satu", InvAddr4: "Selangor", Total: 0, SOUDF_BALANCE: 0, LastModified: ASSR.last_modified_text,

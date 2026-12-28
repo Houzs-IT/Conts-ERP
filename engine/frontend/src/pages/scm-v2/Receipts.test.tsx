@@ -108,7 +108,7 @@ describe('the unified money-in list', () => {
   });
 
   test('a payment on an invoice opens its order, or the invoice when it names none; with neither it is plain text', () => {
-    const row = { kind: 'CUSTOMER' as const, id: 'or-9', number: 'TCDraftOR-2611-005', date: '2026-11-11', payer: 'MS LEE', moneyAccount: 'transfer', totalSen: 86_400, status: 'WAITING_CONFIRM' };
+    const row = { kind: 'CUSTOMER' as const, id: 'or-9', number: 'TCDraftOR-2611-005', date: '2026-11-11', payer: 'MS LIMA', moneyAccount: 'transfer', totalSen: 86_400, status: 'WAITING_CONFIRM' };
     expect(customerRowLink({ ...row, soDocNo: 'TC-SO-1', invoiceId: 'si-9' })).toBe('/scm/sales-orders/TC-SO-1');
     expect(customerRowLink({ ...row, soDocNo: null, invoiceId: 'si-9' })).toBe('/scm/sales-invoices/si-9');
     expect(customerRowLink({ ...row, soDocNo: null, invoiceId: null })).toBeNull();

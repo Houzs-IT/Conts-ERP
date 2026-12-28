@@ -84,7 +84,7 @@ export function isSalesStaff(user: AuthUser | null | undefined): boolean {
 
 /**
  * May this user CREATE an event (New Project)? Owner 2026-07-24: restricted to
- * BD staff, the Owner account, and Lim (weisiang329@gmail.com) — NOT other
+ * BD staff, the Owner account, and Lim — NOT other
  * Super Admins (Nico/Loo) nor anyone else. Mirrored server-side in
  * backend/src/routes/projects.ts on the New Project POST (this is UX/nav gating;
  * the backend stays the authority).

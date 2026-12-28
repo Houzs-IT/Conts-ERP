@@ -65,17 +65,17 @@ describePg("Project Monitor on the real schema", () => {
     designer = (await call("POST", "/people", { name: `Designer ${run}`, roles: ["designer"] })).json.id;
     crew = (await call("POST", "/people", { name: `Crew ${run}`, roles: ["site_crew"] })).json.id;
 
-    const c1 = await call("POST", "/", { name: `BARON ${run}`, projectTypeId: typeId, customerKind: "customer", customerName: "Mr Albert", building: "BARON", unitNo: "C-20-08", salesPersonId: sales, designerPersonId: designer });
+    const c1 = await call("POST", "/", { name: `BARON ${run}`, projectTypeId: typeId, customerKind: "customer", customerName: "Mr Aspen", building: "BARON", unitNo: "C-20-08", salesPersonId: sales, designerPersonId: designer });
     if (!c1.json?.id) throw new Error(JSON.stringify(c1) + " people " + JSON.stringify([sales, designer, crew, typeId]));
     p1 = c1.json.id;
-    p2 = (await call("POST", "/", { name: `MYARA ${run}`, projectTypeId: typeId, customerKind: "customer", customerName: "Ms Chong", building: "MYARA PARK", unitNo: "R-09-08" })).json.id;
+    p2 = (await call("POST", "/", { name: `MYARA ${run}`, projectTypeId: typeId, customerKind: "customer", customerName: "Ms Cedar", building: "MYARA PARK", unitNo: "R-09-08" })).json.id;
     expect(p1).toBeGreaterThan(0);
     expect(p2).toBeGreaterThan(0);
     expect((await call("POST", `/${p1}/site-measures`, { doneOn: "2026-10-01", personId: designer })).status).toBe(201);
     expect((await call("POST", `/${p1}/hold`, { flag: "in_defect", note: "leak" })).status).toBe(200);
     expect((await call("POST", `/${p1}/tasks`, { categoryCode: "PAINTING", fulfilment: "internal", assigneeIds: [crew], plannedStart: "2026-01-05", plannedEnd: "2026-01-09" })).status).toBe(201);
 
-    await sql`insert into scm.mfg_sales_orders (doc_no, debtor_name, project_id, company_id, so_kind, status) values (${so}, 'Ms Chong', ${p2}, ${CO}, 'RENOVATION', 'RENO_CONFIRMED')`;
+    await sql`insert into scm.mfg_sales_orders (doc_no, debtor_name, project_id, company_id, so_kind, status) values (${so}, 'Ms Cedar', ${p2}, ${CO}, 'RENOVATION', 'RENO_CONFIRMED')`;
     await sql`insert into scm.reno_variation_orders (vo_no, so_doc_no, seq, status) values (${`VO-${so}-01`}, ${so}, 1, 'SENT')`;
   });
 

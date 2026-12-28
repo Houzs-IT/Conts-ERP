@@ -135,7 +135,7 @@ describe('lockedColumnsChanged — FREE fields pass straight through', () => {
   });
 
   it('still rejects a real change that also differs in whitespace', () => {
-    expect(lockedColumnsChanged({ debtor_name: 'MR TAN' }, { ...BEFORE, debtor_name: 'MR LIM ' }))
+    expect(lockedColumnsChanged({ debtor_name: 'MR TANGO' }, { ...BEFORE, debtor_name: 'MR LIM ' }))
       .toEqual(['debtor_name']);
   });
 

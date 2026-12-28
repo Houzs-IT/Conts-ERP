@@ -9,7 +9,7 @@ import { ClaimSection, GridRow, RowHelp } from './FormLayout';
 
 /** Who finance's transfer goes to. The person's own account starts from their saved details, as the phone's Direct Claim
  *  to Me does (chew, 23 Nov 2026). Someone else's (chew, 16 Dec 2026: KENG hands claims in for others, most of them for
- *  Mr Lim Wei Liang) is chosen by name when their account is saved, or typed. The two accounts are kept apart, so one
+ *  Mr Ledge Willow Larch) is chosen by name when their account is saved, or typed. The two accounts are kept apart, so one
  *  person's number is never sent with another's name. */
 export function usePaidBackTo(isTransfer: boolean) {
   const [ownBank, setOwnBank] = useSavedBank(isTransfer);

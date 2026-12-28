@@ -24,7 +24,7 @@ describe('the printed PO stays inside the page margin', () => {
     doc.setFontSize(9);
     drawInfoColumns(doc, 60, { title: 'SUPPLIER', rows: [] }, {
       title: 'PO DETAILS',
-      rows: [['Project Name', 'TESTING MS PEACOCK MEDIUM RM37955 WITH A VERY LONG UNIT NAME AND MORE']],
+      rows: [['Project Name', 'TESTING MS PINE MIKE RAVEN37955 WITH A VERY LONG UNIT NAME AND MORE']],
     }, 14);
     const lines = drawn.filter((d) => d.text.includes('TESTING') || d.text.includes('UNIT') || d.text.includes('MORE'));
     expect(lines.length).toBeGreaterThan(1);

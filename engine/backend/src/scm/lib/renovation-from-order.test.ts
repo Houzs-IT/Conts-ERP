@@ -24,7 +24,7 @@ const pay = (over: Partial<TurnPayment> = {}): TurnPayment => ({
   jeNo: null, partyCode: null, partyName: null, mergedInto: null, bankMatched: false, monthClosed: false, ...over,
 });
 const customer = (over: Partial<CustomerFact> = {}): CustomerFact => ({
-  code: '302-T900', name: 'MS TAN (VISTA A-10-5)', control: '302-0000', active: true, usedBy: null, owedSen: 1_800_000, ...over,
+  code: '302-T900', name: 'MS TANGO (VISTA A-10-5)', control: '302-0000', active: true, usedBy: null, owedSen: 1_800_000, ...over,
 });
 const advance = (over: Partial<AdvanceFact> = {}): AdvanceFact => ({
   code: '481-V900', name: 'VISTA A-10-5', parent: '481-0007', grandParent: '481-0000', active: true, hasChildren: false, usedBy: null,
@@ -32,7 +32,7 @@ const advance = (over: Partial<AdvanceFact> = {}): AdvanceFact => ({
 });
 const facts = (over: Partial<TurnFacts> = {}): TurnFacts => ({
   soDocNo: 'TC-SO-2611-900', soKind: 'STANDARD', status: 'CONFIRMED', soDate: '2026-11-27', version: 4, turned: false,
-  customerName: 'MS TAN', phone: null, email: null, building: 'VISTA', unitNo: 'A-10-5', agent: 'SALES ONE', branding: '',
+  customerName: 'MS TANGO', phone: null, email: null, building: 'VISTA', unitNo: 'A-10-5', agent: 'SALES ONE', branding: '',
   projectId: 900, projectName: 'VISTA A-10-5', projectCustomerId: null, account: null,
   brand: { id: 2, name: 'The Conts' }, kind: 'INHOUSE_RENOVATION', control: '302-0000', goLiveDay: '2026-11-17',
   roomSections: ['Living hall'], lines: [line('a', { unitPriceSen: 2_100_000, totalSen: 2_100_000 })],
@@ -197,7 +197,7 @@ describe('the preview', () => {
   test('a job AutoCount never had: both accounts are opened, the whole contract signs, its payments are told', () => {
     const p = turnPreview(facts({ payments: [pay(), pay({ id: 'p2', confirmed: false }), pay({ id: 'p3', jeNo: 'JE-1', partyCode: '302-L900', partyName: 'MR LIM (VISTA B-1-1)' })], account: { code: '302-L900', name: 'MR LIM (VISTA B-1-1)' } }), plain, none);
     expect(p).toMatchObject({
-      contractSen: 2_100_000, customer: { code: null, name: 'MS TAN (VISTA A-10-5)' }, advance: { code: null, name: 'VISTA A-10-5' },
+      contractSen: 2_100_000, customer: { code: null, name: 'MS TANGO (VISTA A-10-5)' }, advance: { code: null, name: 'VISTA A-10-5' },
       control: '302-0000', advanceParent: '481-0000',
       account: { code: '302-L900' }, autocount: null, posts: { how: 'signed', amountSen: 2_100_000, date: '2026-11-27' }, problems: [], version: 4,
     });
@@ -207,12 +207,12 @@ describe('the preview', () => {
 
   test('a job AutoCount booked: its figures, and only the difference posts', () => {
     const p = turnPreview(facts({ recordedReceivedSen: 200_000, customer: customer(), advance: advance() }), chosen, none);
-    expect(p).toMatchObject({ customer: { code: '302-T900', name: 'MS TAN (VISTA A-10-5)' }, advance: { code: '481-V900', name: 'VISTA A-10-5' },
+    expect(p).toMatchObject({ customer: { code: '302-T900', name: 'MS TANGO (VISTA A-10-5)' }, advance: { code: '481-V900', name: 'VISTA A-10-5' },
       autocount: { bookedSen: 2_000_000, incomeSen: 200_000 }, posts: { how: 'difference', amountSen: 100_000 }, problems: [] });
   });
 
   test('turned already: nothing against it, its own account holds its payments, and the contract is not posted from here', () => {
-    const p = turnPreview(facts({ turned: true, soKind: 'RENOVATION', status: 'RENO_CONFIRMED', account: { code: '302-T901', name: 'MS TAN (VISTA A-10-5)' },
+    const p = turnPreview(facts({ turned: true, soKind: 'RENOVATION', status: 'RENO_CONFIRMED', account: { code: '302-T901', name: 'MS TANGO (VISTA A-10-5)' },
       payments: [pay({ jeNo: 'JE-1', partyCode: '302-T901' }), pay({ id: 'p2', jeNo: 'JE-2', partyCode: '302-L900' })] }), plain, none);
     expect(p.problems).toEqual([]);
     expect(p.posts).toBeNull();
@@ -222,7 +222,7 @@ describe('the preview', () => {
 });
 
 test('an account names a unit only by its whole number', () => {
-  expect(namesUnit('MS TAN (VISTA A-10-5)', 'A-10-5')).toBe(true);
+  expect(namesUnit('MS TANGO (VISTA A-10-5)', 'A-10-5')).toBe(true);
   expect(namesUnit('vista a-10-5', 'A-10-5')).toBe(true);
   expect(namesUnit('VISTA A-10-50', 'A-10-5')).toBe(false);
   expect(namesUnit('VISTA BA-10-5', 'A-10-5')).toBe(false);
@@ -231,10 +231,10 @@ test('an account names a unit only by its whole number', () => {
 });
 
 test('unit numbers repeat between buildings: the name must carry the building too, as AutoCount shortens it', () => {
-  expect(namesBuilding('MS TAN (VISTA A-10-5)', 'VISTA')).toBe(true);
+  expect(namesBuilding('MS TANGO (VISTA A-10-5)', 'VISTA')).toBe(true);
   expect(namesBuilding('VISTA A-10-5', 'Vista KL')).toBe(true);
   expect(namesBuilding('VISTA10 A-10-5', 'VISTA 10')).toBe(true);
-  expect(namesBuilding('MS TAN (LOFT 8 A-10-5)', 'loft 8')).toBe(true);
+  expect(namesBuilding('MS TANGO (LOFT 8 A-10-5)', 'loft 8')).toBe(true);
   expect(namesBuilding('ORCHARD A-10-5', 'VISTA')).toBe(false);
   expect(namesBuilding('THE ORCHARD A-10-5', 'THE VISTA')).toBe(false);
   expect(namesBuilding('ORCHARD A-10-5', '')).toBe(true);

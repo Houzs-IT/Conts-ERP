@@ -92,7 +92,7 @@ const line = (id: string, over: Record<string, unknown> = {}) => ({
 const dOrder = (id: string, doNumber: string, lines: unknown[], over: Record<string, unknown> = {}) => ({
   id, do_number: doNumber, ac_doc_no: `DO-${doNumber.slice(-6)}`, ac_debtor_code: "300-C001", ac_agent: "MEI TING",
   so_doc_no: "HC-SO-013389", do_date: "2026-09-12", expected_delivery_at: null, customer_delivery_date: "2026-09-20",
-  debtor_name: "Mr Tan", debtor_code: "300-C001", salesperson_id: "staff-1", sales_location: "KL", customer_so_no: null,
+  debtor_name: "Mr Tango", debtor_code: "300-C001", salesperson_id: "staff-1", sales_location: "KL", customer_so_no: null,
   po_doc_no: null, source_pos: [], source_sos: ["HC-SO-013389"], ref: null, branding: "HOUZS", driver_name: null,
   vehicle: null, phone: null, email: null, address1: null, address2: null, city: null, postcode: null, customer_state: null,
   status: "DELIVERED", on_hold: false, currency: "MYR", local_total_sen: 697000, invoiced_si_nos: [], return_nos: [],
@@ -237,7 +237,7 @@ describe("Delivery Orders list: the ONE Export", () => {
     ]);
     expect(body).toHaveLength(4);
     expect(body[0]).toEqual([
-      "DO-000601", "2026-09-12", "300-C001", "Mr Tan", "MEI TING", "MYR", "AK-CODY (K)", "AKEMI CODY MATTRESS (K)",
+      "DO-000601", "2026-09-12", "300-C001", "Mr Tango", "MEI TING", "MYR", "AK-CODY (K)", "AKEMI CODY MATTRESS (K)",
       "FABRIC KN-12", "UNIT", "KL", 2, "HC-PO-009951", "MATTRESS",
     ]);
     expect(cell(body[3]!, "Location")).toBe("PG");

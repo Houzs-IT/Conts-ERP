@@ -246,7 +246,7 @@ export async function ensureDebtor(
       const row = ((data ?? []) as Array<{ code: string }>)[0];
       if (row) return { ok: true, code: row.code };
     }
-    /* By name only with a phone to go with it: two walk-ins called MR TAN with no number are two people. A debtor
+    /* By name only with a phone to go with it: two walk-ins called MR TANGO with no number are two people. A debtor
        already tied to another customer is not this one. */
     if (!phone) return { ok: true, code: null };
     const { data, error } = await sb.from('debtors').select('id, code, name, customer_id')

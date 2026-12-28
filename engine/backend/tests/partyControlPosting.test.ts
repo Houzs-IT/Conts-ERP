@@ -23,8 +23,8 @@ const CHART: Row[] = [
   acct('500-0003', 'INCOME'), acct('510-0000', 'INCOME'), acct('601-0003', 'EXPENSE'), acct('612-0000', 'EXPENSE'),
 ];
 const DEBTORS: Row[] = [
-  { id: 'd1', company_id: CO, code: '301-M001', name: 'MS LEE', control_account: '301-0000', is_active: true },
-  { id: 'd2', company_id: CO, code: '302-M005', name: 'MR TAN', control_account: '302-0000', is_active: true },
+  { id: 'd1', company_id: CO, code: '301-M001', name: 'MS LIMA', control_account: '301-0000', is_active: true },
+  { id: 'd2', company_id: CO, code: '302-M005', name: 'MR TANGO', control_account: '302-0000', is_active: true },
 ];
 const world = (over: Record<string, Row[]> = {}) => fakeSb({
   accounts: CHART.map((r) => ({ ...r })),
@@ -48,7 +48,7 @@ const apLine = (sb: ReturnType<typeof world>) => (sb.tables.journal_entry_lines 
 
 const SI = (over: Row = {}): Row => ({
   id: 'si-1', company_id: CO, invoice_number: 'HC-SI-2612-001', invoice_date: '2026-12-02', status: 'SENT',
-  debtor_code: '301-M001', debtor_name: 'MS LEE', total_sen: 30_000, paid_sen: 0, migrated_no_stock: false, so_doc_no: null, ...over,
+  debtor_code: '301-M001', debtor_name: 'MS LIMA', total_sen: 30_000, paid_sen: 0, migrated_no_stock: false, so_doc_no: null, ...over,
 });
 const ITEM: Row = { id: 'sii-1', company_id: CO, sales_invoice_id: 'si-1', item_group: 'sofa', line_total_sen: 30_000 };
 
@@ -69,16 +69,16 @@ describe('receivables post to the customer\'s control', () => {
   test('an invoice payment with no debtor code names the order\'s customer, as the invoice did', async () => {
     const sb = world({
       sales_invoices: [SI({ debtor_code: null, so_doc_no: 'HC-SO-2612-001' })],
-      mfg_sales_orders: [{ doc_no: 'HC-SO-2612-001', company_id: CO, customer_id: 'cust-9', debtor_code: null, debtor_name: 'MS LEE' }],
+      mfg_sales_orders: [{ doc_no: 'HC-SO-2612-001', company_id: CO, customer_id: 'cust-9', debtor_code: null, debtor_name: 'MS LIMA' }],
       /* The order's customer, keyed on its customer id, with an account of its own. */
-      debtors: [{ id: 'd9', company_id: CO, code: 'cust-9', name: 'MS LEE', control_account: DEFAULT_ROLE_CODES.AR, is_active: true }],
+      debtors: [{ id: 'd9', company_id: CO, code: 'cust-9', name: 'MS LIMA', control_account: DEFAULT_ROLE_CODES.AR, is_active: true }],
     });
     await postSiPayment(sb, { id: 'sp-1', sales_invoice_id: 'si-1', paid_at: '2026-12-05', method: 'cash', merchant_provider: null, amount_sen: 9_000, company_id: CO } as never);
     expect(arLine(sb)).toEqual([{ code: DEFAULT_ROLE_CODES.AR, dr: 0, cr: 9_000, party: 'cust-9' }]);
   });
 
   test('an order payment credits the order customer\'s control', async () => {
-    const sb = world({ mfg_sales_orders: [{ doc_no: 'HC-SO-2612-002', company_id: CO, customer_id: 'cust-2', debtor_code: '302-M005', debtor_name: 'MR TAN', phone: null }], mfg_sales_order_payments: [] });
+    const sb = world({ mfg_sales_orders: [{ doc_no: 'HC-SO-2612-002', company_id: CO, customer_id: 'cust-2', debtor_code: '302-M005', debtor_name: 'MR TANGO', phone: null }], mfg_sales_order_payments: [] });
     const r = await postSoPayment(sb, { id: 'op-1', so_doc_no: 'HC-SO-2612-002', paid_at: '2026-12-03', method: 'cash', merchant_provider: null, amount_sen: 5_000, company_id: CO } as never);
     expect(r).toMatchObject({ ok: true, status: 'posted' });
     expect(arLine(sb)).toEqual([{ code: '302-0000', dr: 0, cr: 5_000, party: '302-M005' }]);
@@ -87,8 +87,8 @@ describe('receivables post to the customer\'s control', () => {
   test('money moved between two customers\' orders leaves one control and lands on the other', async () => {
     const sb = world({
       mfg_sales_orders: [
-        { doc_no: 'HC-SO-2612-003', company_id: CO, customer_id: 'c-a', debtor_code: '301-M001', debtor_name: 'MS LEE' },
-        { doc_no: 'HC-SO-2612-004', company_id: CO, customer_id: 'c-b', debtor_code: '302-M005', debtor_name: 'MR TAN' },
+        { doc_no: 'HC-SO-2612-003', company_id: CO, customer_id: 'c-a', debtor_code: '301-M001', debtor_name: 'MS LIMA' },
+        { doc_no: 'HC-SO-2612-004', company_id: CO, customer_id: 'c-b', debtor_code: '302-M005', debtor_name: 'MR TANGO' },
       ],
     });
     const r = await postSoPayment(sb, {
@@ -103,7 +103,7 @@ describe('receivables post to the customer\'s control', () => {
   });
 
   test('a credit note to a customer credits that customer\'s control', async () => {
-    const note: Row = { id: 'n1', company_id: CO, kind: 'CN', note_number: 'HC-CN-2612-001', note_date: '2026-12-06', status: 'DRAFT', party_type: 'CUSTOMER', party_code: '302-M005', party_name: 'MR TAN' };
+    const note: Row = { id: 'n1', company_id: CO, kind: 'CN', note_number: 'HC-CN-2612-001', note_date: '2026-12-06', status: 'DRAFT', party_type: 'CUSTOMER', party_code: '302-M005', party_name: 'MR TANGO' };
     const sb = world({ acc_credit_notes: [note], acc_credit_note_lines: [{ id: 'l1', company_id: CO, note_id: 'n1', line_no: 1, description: 'Return', account_code: '510-0000', amount_sen: 2_000 }] });
     const r = await postCreditNote(sb, { companyId: CO, note, actor: 'T' });
     expect(r).toMatchObject({ ok: true });

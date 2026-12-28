@@ -615,7 +615,7 @@ export function poolSheetRows(raw: { row: number; cells: unknown[] }[]): Row[] {
   return out;
 }
 
-/** '505936231124 TIME' -> account and provider. '- (included in ...)' and text without a digit are not account numbers. */
+/** '996666666615 TIME' -> account and provider. '- (included in ...)' and text without a digit are not account numbers. */
 function utilityAccount(kind: UtilityAccountIn['kind'], v: unknown): UtilityAccountIn | null {
   const s = typeof v === 'number' ? String(Math.round(v)) : opt(v);
   if (!s || s.startsWith('-') || !/\d/.test(s)) return null;

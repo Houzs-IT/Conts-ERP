@@ -25,7 +25,7 @@ type Db = any;
 export interface PreGoLiveContract {
   soDocNo: string; debtorCode: string; soDate: string | null; billedBeforeGoLiveSen: number;
   /** The contract's sum now (its lines). Money the customer paid ahead in AutoCount, beyond every invoice it had,
-      counts on the contract up to the part AutoCount never invoiced (chew, 25 Nov 2026: MS LEE's RM 712). */
+      counts on the contract up to the part AutoCount never invoiced (chew, 25 Nov 2026: MS LIMA's RM 712). */
   contractSen?: number | null;
   /** What AutoCount actually collected on the contract up to go-live, from its AR collection list (chew, 25 Nov 2026:
       "开多少单我不理，先把collection做好先"). When given it is the answer, whatever was invoiced or still owed. */

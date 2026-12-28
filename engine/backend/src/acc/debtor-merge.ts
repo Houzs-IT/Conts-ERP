@@ -1,5 +1,5 @@
 // Conts only (not part of Houzs's code): one customer filed under two codes, merged into one (chew, 17 Nov 2026:
-// MR WAYNE as 301-M144 in AutoCount and 301-M299 opened with his order). What the old code has on the ledger moves to
+// MR WHISKEY as 301-M144 in AutoCount and 301-M299 opened with his order). What the old code has on the ledger moves to
 // the kept one in a single journal (source DMERGE, dated the day asked), each control by its own net, so every control
 // stays as it was and only the party on it changes; manual journals may not touch a control, which is why this is its
 // own door. Then the old code's orders, invoices and credits are pointed at the kept one and the old code is switched

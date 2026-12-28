@@ -26,10 +26,10 @@ const pay = (over: Partial<TurnPayment> = {}): TurnPayment => ({
   id: "pay-1", paidOn: "2026-11-19", amountSen: 300_000, receiptNo: "OR-1", jeNo: null, partyCode: null, partyName: null, bankMatched: false, step: "book", ...over,
 });
 const base: TurnPreview = {
-  soDocNo: DOC, version: 4, soDate: "2026-11-30", turned: false, customerName: "MR LEE", building: "VISTA", unitNo: "B-2-2", projectName: "VISTA B-2-2", brand: "The Conts",
+  soDocNo: DOC, version: 4, soDate: "2026-11-30", turned: false, customerName: "MR LIMA", building: "VISTA", unitNo: "B-2-2", projectName: "VISTA B-2-2", brand: "The Conts",
   control: "302-0000", advanceParent: "481-0000", contractSen: 2_100_000, areas: [{ heading: "KITCHEN", lines: 3 }, { heading: "Hall", lines: 1 }],
   instalments: [{ label: "Deposit", pctBp: 1_000 }, { label: "Balance", pctBp: 9_000 }], account: null,
-  customer: { code: null, name: "MR LEE (VISTA B-2-2)" }, advance: { code: null, name: "VISTA B-2-2" }, suggestions: { customers: [], advances: [] },
+  customer: { code: null, name: "MR LIMA (VISTA B-2-2)" }, advance: { code: null, name: "VISTA B-2-2" }, suggestions: { customers: [], advances: [] },
   recordedReceivedSen: null, autocount: null, posts: { how: "signed", amountSen: 2_100_000, date: "2026-11-30" }, payments: [], problems: [],
 };
 /** What the stand-in server knows; each test sets what it needs. */
@@ -43,7 +43,7 @@ beforeEach(() => {
   world = { project: { id: 900 }, preview: () => base, turn: () => ({ ok: true, soDocNo: DOC, payments: { ok: true, payments: [] }, posting: { ok: true, status: "posted" } }) };
   serve.mockReset().mockImplementation((path, body) => {
     if (path === `/renovation-so-info/so/${DOC}`) return { project: world.project, info: {}, roomSections: [], itemRooms: {} };
-    if (path === "/accounting/debtors") return { controls: [{ code: "302-0000", name: "The Conts", debtors: [{ code: "302-M900", name: "MR LEE (VISTA B-2-2)", is_active: true }, { code: "302-X900", name: "Left", is_active: false }] }, { code: "301-0000", name: "Dream Crafter", debtors: [{ code: "301-D900", name: "Other brand", is_active: true }] }] };
+    if (path === "/accounting/debtors") return { controls: [{ code: "302-0000", name: "The Conts", debtors: [{ code: "302-M900", name: "MR LIMA (VISTA B-2-2)", is_active: true }, { code: "302-X900", name: "Left", is_active: false }] }, { code: "301-0000", name: "Dream Crafter", debtors: [{ code: "301-D900", name: "Other brand", is_active: true }] }] };
     if (path === "/accounting/accounts") return { accounts: [{ account_code: "481-0000", account_name: "ADVANCES", parent_code: null, is_active: true }, { account_code: "481-V900", account_name: "VISTA B-2-2", parent_code: "481-0000", is_active: true }, { account_code: "480-D900", account_name: "ORCHARD", parent_code: "480-0000", is_active: true }] };
     if (path === `/renovation/sales-orders/${DOC}/turn-into-contract`) return body?.dryRun ? { ok: true, preview: world.preview(body) } : world.turn();
     throw new Error(`not served: ${path}`);
@@ -109,7 +109,7 @@ describe("a job AutoCount never had", () => {
       payments: { ok: true, payments: [{ paymentId: "pay-1", amountSen: 300_000, status: "moved", jeNo: "JE-2" }, { paymentId: "p2", amountSen: 50_000, status: "waiting", jeNo: null }] } });
     const dialog = await openDialog();
     expect(await within(dialog).findByText("The whole contract posts: RM 21,000.00 on 30/11/2026.")).toBeTruthy();
-    expect(within(dialog).getByText('Opens "MR LEE (VISTA B-2-2)"')).toBeTruthy();
+    expect(within(dialog).getByText('Opens "MR LIMA (VISTA B-2-2)"')).toBeTruthy();
     expect(within(dialog).getByText("KITCHEN (3), Hall (1)")).toBeTruthy();
     expect(within(dialog).getByText("10% / 90%")).toBeTruthy();
     expect(within(dialog).getByText(/302-L900 MR LIM \(VISTA C-3-3\): it comes off this order/)).toBeTruthy();
@@ -137,9 +137,9 @@ describe("a job AutoCount never had", () => {
 });
 
 describe("a job AutoCount booked", () => {
-  const suggestions = { customers: [{ code: "302-M900", name: "MR LEE (VISTA B-2-2)" }], advances: [{ code: "481-V900", name: "VISTA B-2-2" }] };
+  const suggestions = { customers: [{ code: "302-M900", name: "MR LIMA (VISTA B-2-2)" }], advances: [{ code: "481-V900", name: "VISTA B-2-2" }] };
   const booked = (body: Record<string, unknown>): TurnPreview => (body.customerCode === "302-M900" && body.advanceAccountCode === "481-V900"
-    ? { ...base, suggestions, recordedReceivedSen: 200_000, customer: { code: "302-M900", name: "MR LEE (VISTA B-2-2)" }, advance: { code: "481-V900", name: "VISTA B-2-2" },
+    ? { ...base, suggestions, recordedReceivedSen: 200_000, customer: { code: "302-M900", name: "MR LIMA (VISTA B-2-2)" }, advance: { code: "481-V900", name: "VISTA B-2-2" },
       autocount: { receivedSen: 200_000, owedSen: 1_800_000, bookedSen: 2_000_000, advanceSen: 1_800_000, incomeSen: 200_000 }, posts: { how: "difference", amountSen: 100_000, date: "2026-11-30" } }
     : { ...base, suggestions, recordedReceivedSen: 200_000, problems: ["AutoCount collected RM 2,000.00 on this job: choose the customer account it is under."] });
 
@@ -148,7 +148,7 @@ describe("a job AutoCount booked", () => {
     const dialog = await openDialog();
     expect(await within(dialog).findByText("AutoCount booked RM 20,000.00. Only the difference posts: RM 1,000.00 on 30/11/2026.")).toBeTruthy();
     expect(checks().at(-1)).toEqual({ customerCode: "302-M900", advanceAccountCode: "481-V900", receivedSen: null, dryRun: true });
-    expect(within(dialog).getByRole<HTMLInputElement>("combobox", { name: "Customer account" }).value).toBe("302-M900 · MR LEE (VISTA B-2-2)");
+    expect(within(dialog).getByRole<HTMLInputElement>("combobox", { name: "Customer account" }).value).toBe("302-M900 · MR LIMA (VISTA B-2-2)");
     expect(within(dialog).getByRole<HTMLInputElement>("textbox", { name: "Collected in AutoCount (RM)" }).value).toBe("2000");
     expect(within(dialog).queryByText(/carries this unit/)).toBeNull();
     await waitFor(() => { expect(goButton(dialog).disabled).toBe(false); });
@@ -161,7 +161,7 @@ describe("a job AutoCount booked", () => {
     const customer = within(dialog).getByRole("combobox", { name: "Customer account" });
     fireEvent.focus(customer);
     const list = await screen.findByRole("listbox");
-    expect(within(list).getAllByRole("option").map((o) => o.textContent)).toEqual(["New account", "302-M900 · MR LEE (VISTA B-2-2)"]);
+    expect(within(list).getAllByRole("option").map((o) => o.textContent)).toEqual(["New account", "302-M900 · MR LIMA (VISTA B-2-2)"]);
     fireEvent.mouseDown(within(list).getByText("New account"));
     expect(await within(dialog).findByText(/choose the customer account it is under/)).toBeTruthy();
     expect(goButton(dialog).disabled).toBe(true);
@@ -193,7 +193,7 @@ describe("a job AutoCount booked", () => {
 
   it("what AutoCount collected, typed in, is checked again before anything can be pressed", async () => {
     const ahead = "Customer 302-M900 had paid RM 1,800.00 ahead at go-live: fill in what AutoCount collected on this job.";
-    world.preview = (body) => ({ ...base, suggestions, customer: { code: "302-M900", name: "MR LEE (VISTA B-2-2)" }, problems: body.receivedSen === 3_330_000 ? [] : [ahead] });
+    world.preview = (body) => ({ ...base, suggestions, customer: { code: "302-M900", name: "MR LIMA (VISTA B-2-2)" }, problems: body.receivedSen === 3_330_000 ? [] : [ahead] });
     const dialog = await openDialog();
     expect(await within(dialog).findByText(ahead)).toBeTruthy();
     const collected = within(dialog).getByRole("textbox", { name: "Collected in AutoCount (RM)" });

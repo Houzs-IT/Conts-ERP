@@ -10,7 +10,7 @@
 
      npx tsx scripts/so-notion-import.mts --dry-run                 plan only, nothing written (DATABASE_URL)
      npx tsx scripts/so-notion-import.mts --confirm-ref=<ref>       write; production needs its project ref typed back
-     npx tsx scripts/so-notion-import.mts --only="BARON B11-07 MS LEE"
+     npx tsx scripts/so-notion-import.mts --only="BARON B11-07 MS LIMA"
 
    RE-RUN: safe. A project that already has a renovation contract, or a note row from this import, is skipped.
    Only the Conts databases (production, staging) or localhost are accepted. */
