@@ -2,15 +2,14 @@ import { describe, expect, it } from "vitest";
 import { periodColumns, type PnlView } from "./profitAndLossData";
 import { linesVisible } from "../vendor/scm/lib/report-layout";
 import type { MonthlyLine } from "../vendor/scm/lib/report-monthly";
-import { accountRows, closingOf, ledgerOf, moneyColumns, moneyLines, moneySheet, moneyTypeNotes, monthBeside, openRows, partRows, sidesOf, totalsOf, type MoneyEntry, type MoneyFigure, type MoneyInOut } from "./receiptsAndPaymentsData";
+import { accountRows, closingOf, ledgerOf, moneyColumns, moneyLines, moneySheet, moneyTypeNotes, openRows, partRows, sidesOf, totalsOf, type MoneyEntry, type MoneyFigure, type MoneyInOut } from "./receiptsAndPaymentsData";
 import { MONEY, RENTAL_MONEY } from "./receiptsAndPayments.fixture";
 
-const START = "2026-10-01"; // the day the made-up company's books start
 /* Two months together, then each. */
 const both = periodColumns("2026-11", 2);
 const whole = both[0]!;
-/* A month alone, with what stands beside it. */
-const alone = (d: MoneyInOut, view: PnlView, month = "2026-11") => { const own = periodColumns(month, 1); return moneyColumns(d, view, own, monthBeside(own, START)); };
+/* A month alone, with each line's share beside it. */
+const alone = (d: MoneyInOut, view: PnlView, month = "2026-11") => moneyColumns(d, view, periodColumns(month, 1));
 const nov = periodColumns("2026-11", 1)[0]!;
 const amounts = (l: MonthlyLine, keys: readonly string[]): Array<number | null> => keys.map((k) => l.cells[k]?.amountSen ?? null);
 const printed = (lines: MonthlyLine[], columns: ReadonlyArray<{ key: string }> = both) => lines.map((l) => [l.label, ...amounts(l, columns.map((c) => c.key))]);
@@ -19,8 +18,8 @@ const plus = (...figures: MoneyFigure[]): MoneyInOut => ({ ...MONEY, figures: [.
 describe("receipts and payments", () => {
   it("prints the period, then each month, every department together, down to the bank and cash", () => {
     expect(both.map((c) => c.label)).toEqual(["Total Oct–Nov 2026", "Nov 2026", "Oct 2026"]);
-    // Several months have nothing beside them.
-    expect(moneyColumns(MONEY, "overall", both, monthBeside(both, START))).toEqual(both);
+    // Several months have no share beside them.
+    expect(moneyColumns(MONEY, "overall", both)).toEqual(both);
     expect(printed(moneyLines(MONEY, "overall", both))).toEqual([
       ["Revenue", 230_000, 150_000, 80_000],
       ["Airbnb income", 180_000, 100_000, 80_000],
@@ -69,32 +68,30 @@ describe("receipts and payments", () => {
     expect([closingOf(MONEY, whole), closingOf(MONEY, nov)]).toEqual([325_000, 325_000]);
   });
 
-  it("puts the month before beside a month alone, with what changed, and each line's share of the revenue", () => {
+  it("has a month alone, compared with no other, and each line's share of its revenue", () => {
     const columns = alone(MONEY, "overall");
-    expect(columns.map((c) => [c.label, c.beside])).toEqual([["Nov 2026", undefined], ["Oct 2026", "before"], ["+/-", "change"], ["% of revenue", "share"]]);
+    expect(columns.map((c) => [c.label, c.share])).toEqual([["Nov 2026", undefined], ["% of revenue", true]]);
     const lines = moneyLines(MONEY, "overall", columns);
-    const at = (label: string) => { const l = lines.find((x) => x.label === label)!; return [...amounts(l, columns.slice(0, 3).map((c) => c.key)), l.cells.share?.pct ?? null]; };
-    expect(at("Airbnb income")).toEqual([100_000, 80_000, 20_000, 66.7]);
-    expect(at("550-0010 · AIRBNB")).toEqual([100_000, 80_000, 20_000, 66.7]);
+    const at = (label: string) => { const l = lines.find((x) => x.label === label)!; return [...amounts(l, ["2026-11"]), l.cells.share?.pct ?? null]; };
+    expect(at("Airbnb income")).toEqual([100_000, 66.7]);
+    expect(at("550-0010 · AIRBNB")).toEqual([100_000, 66.7]);
     // Of a building or a unit, no share is said.
-    expect(at("TOWER")).toEqual([90_000, 75_000, 15_000, null]);
-    expect(at("A-1")).toEqual([30_000, 50_000, -20_000, null]);
-    // What one month has and the other has not is still a change.
-    expect(at("460-0001 · BANK LOAN")).toEqual([null, 200_000, -200_000, null]);
-    // Less paid leaves more: the change is above zero.
-    expect(at("Less: Cost of sales")).toEqual([-47_000, -60_000, 13_000, -31.3]);
-    expect(at("Gross profit")).toEqual([103_000, 20_000, 83_000, 68.7]);
-    expect(at("Payments")).toEqual([-55_000, -60_000, 5_000, null]);
-    expect(at("Bank and cash at the end")).toEqual([325_000, 230_000, 95_000, null]);
+    expect(at("TOWER")).toEqual([90_000, null]);
+    expect(at("A-1")).toEqual([30_000, null]);
+    expect(at("Less: Cost of sales")).toEqual([-47_000, -31.3]);
+    expect(at("Gross profit")).toEqual([103_000, 68.7]);
+    expect(at("Payments")).toEqual([-55_000, null]);
+    expect(at("Bank and cash at the end")).toEqual([325_000, null]);
+    // What another month alone has is not here.
+    expect(lines.some((l) => l.label === "460-0001 · BANK LOAN")).toBe(false);
   });
 
-  it("has no month before the books start, and no share where there is hardly any revenue", () => {
-    expect(alone(MONEY, "overall", "2026-10").map((c) => c.label)).toEqual(["Oct 2026", "% of revenue"]);
-    expect(alone(MONEY, "cleaning").map((c) => c.label)).toEqual(["Nov 2026", "Oct 2026", "+/-"]);
+  it("has no share where there is hardly any revenue", () => {
+    expect(alone(MONEY, "cleaning").map((c) => c.label)).toEqual(["Nov 2026"]);
     // A loan is no revenue.
     expect(alone(MONEY, "company", "2026-10").map((c) => c.label)).toEqual(["Oct 2026"]);
     const earning = (sen: number) => plus({ part: "cleaning", month: "2026-11", side: "in", row: "revenue/airbnb/550-0010", names: ["TOWER A-1"], sen });
-    expect([alone(earning(1_999), "cleaning").length, alone(earning(2_000), "cleaning").length]).toEqual([3, 4]);
+    expect([alone(earning(1_999), "cleaning").length, alone(earning(2_000), "cleaning").length]).toEqual([1, 2]);
   });
 
   it("shows a department its own rows alone, with no bank balance of its own", () => {
@@ -199,12 +196,11 @@ describe("receipts and payments", () => {
 
 describe("Rental's own statement", () => {
   const month = alone(RENTAL_MONEY, "rental");
-  const several = moneyColumns(RENTAL_MONEY, "rental", both, undefined);
+  const several = moneyColumns(RENTAL_MONEY, "rental", both);
 
-  it("has a column for each contract type, then the whole of Rental, then what stands beside it", () => {
+  it("has a column for each contract type, then the whole of Rental, then each month when there are several", () => {
     expect(month.map((c) => [c.label, c.sub])).toEqual([
       ["PS", "Profit sharing · Pkg A, B, D"], ["LT", "Long term · Pkg C"], ["LM", "Listing management"], ["R2R", "Rent to rent"], ["Total rental", "Nov 2026"],
-      ["Oct 2026", undefined], ["+/-", undefined],
     ]);
     expect(several.map((c) => c.label)).toEqual(["PS", "LT", "LM", "R2R", "Total rental", "Nov 2026", "Oct 2026"]);
     expect(several[4]!.sub).toBe("Oct–Nov 2026");
@@ -213,32 +209,31 @@ describe("Rental's own statement", () => {
   it("counts each line under the type its unit was on, down every total; what has no type is in the whole alone", () => {
     const lines = moneyLines(RENTAL_MONEY, "rental", month);
     expect(printed(lines, month).map(([label, ps, lt, , , ...rest]) => [label, ps, lt, ...rest])).toEqual([
-      ["Income", 50_000, null, 90_000, 75_000, 15_000],
-      ["550-0010 · AIRBNB", 50_000, null, 90_000, 75_000, 15_000],
+      ["Income", 50_000, null, 90_000],
+      ["550-0010 · AIRBNB", 50_000, null, 90_000],
       // By the whole of Rental, not by the first column.
-      ["TOWER", 50_000, null, 50_000, 75_000, -25_000],
-      ["A-1", 30_000, null, 30_000, 50_000, -20_000],
-      ["A-2", 20_000, null, 20_000, 25_000, -5_000],
-      ["GARDEN 1-2", null, null, 40_000, null, 40_000],
-      ["Less: Deductions", -6_000, null, -6_000, null, -6_000],
-      ["Utilities", -6_000, null, -6_000, null, -6_000],
-      ["420-0010 · ELECTRICITY", -6_000, null, -6_000, null, -6_000],
-      ["TOWER A-2", -6_000, null, -6_000, null, -6_000],
-      ["Net income", 44_000, 0, 84_000, 75_000, 9_000],
-      ["Less: Owners' part", -35_000, null, -35_000, -45_000, 10_000],
-      ["651-0000 · LONG TERM RENTAL", null, null, null, -45_000, 45_000],
-      ["TOWER A-1", null, null, null, -45_000, 45_000],
-      ["652-0000 · PROFIT SHARING", -35_000, null, -35_000, null, -35_000],
-      ["TOWER A-1", -35_000, null, -35_000, null, -35_000],
-      ["Operator income", 9_000, 0, 49_000, 30_000, 19_000],
-      ["Less: Expenses", null, null, -4_000, null, -4_000],
-      ["Non-operating expense", null, null, -4_000, null, -4_000],
-      ["900-W002 · SOFTWARE", null, null, -4_000, null, -4_000],
-      ["SUPPLIER FIVE", null, null, -4_000, null, -4_000],
-      ["Net cash from operating", 9_000, 0, 45_000, 30_000, 15_000],
-      ["Receipts less payments", 9_000, 0, 45_000, 30_000, 15_000],
-      ["Receipts", 50_000, 0, 90_000, 75_000, 15_000],
-      ["Payments", -41_000, 0, -45_000, -45_000, 0],
+      ["TOWER", 50_000, null, 50_000],
+      ["A-1", 30_000, null, 30_000],
+      ["A-2", 20_000, null, 20_000],
+      ["GARDEN 1-2", null, null, 40_000],
+      ["Less: Deductions", -6_000, null, -6_000],
+      ["Utilities", -6_000, null, -6_000],
+      ["420-0010 · ELECTRICITY", -6_000, null, -6_000],
+      ["TOWER A-2", -6_000, null, -6_000],
+      ["Net income", 44_000, 0, 84_000],
+      // The rent of October's contract, the other line under it, is not November's.
+      ["Less: Owners' part", -35_000, null, -35_000],
+      ["652-0000 · PROFIT SHARING", -35_000, null, -35_000],
+      ["TOWER A-1", -35_000, null, -35_000],
+      ["Operator income", 9_000, 0, 49_000],
+      ["Less: Expenses", null, null, -4_000],
+      ["Non-operating expense", null, null, -4_000],
+      ["900-W002 · SOFTWARE", null, null, -4_000],
+      ["SUPPLIER FIVE", null, null, -4_000],
+      ["Net cash from operating", 9_000, 0, 45_000],
+      ["Receipts less payments", 9_000, 0, 45_000],
+      ["Receipts", 50_000, 0, 90_000],
+      ["Payments", -41_000, 0, -45_000],
     ]);
     expect(totalsOf(RENTAL_MONEY, "rental", nov)).toEqual({ inSen: 90_000, outSen: 45_000, netSen: 45_000, beforeLoansSen: 45_000 });
   });
@@ -259,9 +254,9 @@ describe("Rental's own statement", () => {
   it("without the types reads as any other department's", () => {
     const untyped: MoneyInOut = { ...RENTAL_MONEY, untyped: "The Unit report could not be reached.", figures: RENTAL_MONEY.figures.map(({ type: _, ...f }) => f) };
     const columns = alone(untyped, "rental");
-    expect(columns.map((c) => c.label)).toEqual(["Nov 2026", "Oct 2026", "+/-", "% of income"]);
+    expect(columns.map((c) => c.label)).toEqual(["Nov 2026", "% of income"]);
     const owners = moneyLines(untyped, "rental", columns).find((l) => l.id === "owners")!;
-    expect([...amounts(owners, columns.map((c) => c.key)).slice(0, 3), owners.cells.share!.pct]).toEqual([-35_000, -45_000, 10_000, -38.9]);
+    expect([...amounts(owners, ["2026-11"]), owners.cells.share!.pct]).toEqual([-35_000, -38.9]);
   });
 });
 
@@ -309,18 +304,18 @@ describe("Excel and PDF", () => {
     expect(sheet.longNames).toBe(false);
   });
 
-  it("have what stands beside a month alone, and the entries that are open under a name", () => {
+  it("have the share beside a month alone, and the entries that are open under a name", () => {
     const columns = alone(MONEY, "overall");
     const unit = "revenue/airbnb/550-0010/TOWER A-2";
     const sheet = moneySheet(columns, moneyLines(MONEY, "overall", columns), (l) => (l.id === unit ? [entry("1", ["TOWER A-2"], { note: "HM-ONE", amountSen: 60_000 }), entry("2", ["TOWER A-1"])] : []));
-    expect(sheet.columns.map((c) => [c.label, c.kind])).toEqual([["Nov 2026", "amount"], ["Oct 2026", "amount"], ["+/-", "amount"], ["% of revenue", "pct"]]);
+    expect(sheet.columns.map((c) => [c.label, c.kind])).toEqual([["Nov 2026", "amount"], ["% of revenue", "pct"]]);
     const at = sheet.rows.findIndex((r) => r.label === "TOWER (2 units)");
     expect(sheet.rows.slice(at - 1, at + 4).map((r) => [r.depth, r.label, ...r.cells])).toEqual([
-      [3, "550-0010 · AIRBNB", 100_000, 80_000, 20_000, 66.7],
-      [4, "TOWER (2 units)", 90_000, 75_000, 15_000, ""],
-      [5, "A-2", 60_000, 25_000, 35_000, ""],
-      [6, "05/11/2026 · HM-ONE · BANK ONE · PV-1", 60_000, "", "", ""],
-      [5, "A-1", 30_000, 50_000, -20_000, ""],
+      [3, "550-0010 · AIRBNB", 100_000, 66.7],
+      [4, "TOWER (2 units)", 90_000, ""],
+      [5, "A-2", 60_000, ""],
+      [6, "05/11/2026 · HM-ONE · BANK ONE · PV-1", 60_000, ""],
+      [5, "A-1", 30_000, ""],
     ]);
     // An entry says a sentence, so the names get more room.
     expect(sheet.longNames).toBe(true);
@@ -330,7 +325,7 @@ describe("Excel and PDF", () => {
   });
 
   it("have an entry of Rental's under its unit's contract type, where the unit has had one alone", () => {
-    const columns = moneyColumns(RENTAL_MONEY, "rental", both, undefined);
+    const columns = moneyColumns(RENTAL_MONEY, "rental", both);
     const of = (unit: string, amountSen: number) => moneySheet(columns, moneyLines(RENTAL_MONEY, "rental", columns), (l) => (l.id === `income/550-0010/${unit}` ? [entry("1", [unit], { amountSen })] : []))
       .rows.find((r) => r.label.startsWith("05/11/2026"))!.cells;
     expect(of("TOWER A-2", 20_000)).toEqual([20_000, "", "", "", 20_000, 20_000, ""]);
