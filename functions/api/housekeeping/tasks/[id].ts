@@ -8,7 +8,8 @@ import { cleanPrice, priceForKind, kindPriceColumns, writeKindCharge, hasTaskPay
 import { costNotice, editNotices } from '../../../_lib/lockGuards';
 import { costStageOf, monthLabel } from '../../../_lib/stageLocks';
 import { isExpenseLocked } from '../../../_lib/expenses';
-import { CLEAN_PAYER_LABEL, isCleanPayer, payerOf } from '../../../../src/lib/cleanPayer';
+import { CLEAN_PAYER_LABEL, isCleanPayer, OWNER_STAY, OWN_STAY_PAYER, payerFor } from '../../../../src/lib/cleanPayer';
+import { STAY_CHANNEL_SQL } from '../../../_lib/ownStay';
 import { hasCleanPrices, cleanBook } from '../../../_lib/cleaningPrices';
 import { mayEditCredentials, usedBySql } from '../../../_lib/credentials';
 import { cleanStage } from '../../../_lib/media';
@@ -30,7 +31,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   const payerReady = await hasTaskPayer(env);
   const t = await one<any>(env, `
     SELECT ${priced ? 't.amount, t.cleaner_pay, t.external_address, t.external_client, t.external_phone,' : ''}${payerReady ? ' t.charge_to,' : ''} t.id, t.kind, t.state, t.unit_id, t.assignee_id, u.bedrooms, u.bathrooms, ${layoutSql} AS layout_type, ${mattressSql} AS mattresses, t.instructions, t.started_at, t.completed_at, t.guest_left_at,
-           t.created_at, t.scheduled_for, t.due_at, t.title, t.reservation_id, cb.full_name AS completed_by_name,
+           t.created_at, t.scheduled_for, t.due_at, t.title, t.reservation_id, ${STAY_CHANNEL_SQL('t')} AS stay_channel, cb.full_name AS completed_by_name,
            COALESCE(t.scheduled_for, t.due_at, t.created_at) AS day_at, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.name AS property_name
     FROM tasks t LEFT JOIN units u ON u.id = t.unit_id LEFT JOIN properties p ON p.id = u.property_id
     LEFT JOIN users cb ON cb.id = t.completed_by WHERE t.id = ?`, id);
@@ -46,13 +47,17 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   const charged = await one<{ id: string; amount: number; charge_to: string; unit_id: string; deduct_month: string }>(env,
     `SELECT id, amount, charge_to, unit_id, deduct_month FROM expenses WHERE task_id = ? ORDER BY created_at LIMIT 1`, id);
   // Who pays (Paid by, migration 0455): the charge's payer once charged, else the job's own choice. Office only; a clean
-  // already charged changes with Full Operations access, and not once its owner statement is final.
+  // already charged changes with Full Operations access, and not once its owner statement is final. After the owner's own
+  // stay it is no choice: a record on the unit (an earlier one already on a statement may still be made that).
+  const ownStay = t.stay_channel === OWNER_STAY;
   const payer = field || !t.unit_id ? null : {
-    chargeTo: charged ? String(charged.charge_to) : payerOf(t.charge_to),
+    chargeTo: charged ? String(charged.charge_to) : payerFor(t.charge_to, t.stay_channel),
     chargeId: charged?.id ?? null,
     ready: payerReady,
+    ownStay,
     mayChange: payerReady && (!charged || !!session.manage),
-    fixed: !charged ? null
+    fixed: ownStay && charged?.charge_to !== 'owner' ? OWN_STAY_PAYER
+      : !charged ? null
       : !isCleanPayer(charged.charge_to) ? 'Paid by another payer: change it on the unit\'s costs.'
       : (await isExpenseLocked(env, charged)) ? `The owner statement for ${monthLabel(charged.deduct_month)} is final, so who pays cannot change.` : null,
   };
@@ -111,7 +116,8 @@ const CLEAN_KINDS = ['turnover', 'deep_clean', 'light_clean'];
  *              changes its charge too, as PATCH /api/expenses/:id changes who pays a cost: Full Operations access only,
  *              refused once its owner statement is final; a month whose Cleaning is locked keeps its figure and the
  *              difference goes to the next open month (the notice says so). The Conts' charge stays on the unit's costs
- *              as the record and never reaches the owner statement. Not for an external job (its client pays). */
+ *              as the record and never reaches the owner statement. Not for an external job (its client pays), nor to
+ *              'owner' after the owner's own stay (payerFor). */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -218,11 +224,12 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     if (!isCleanPayer(b.chargeTo)) return fail('VALIDATION', 'Pick who pays: the owner or the company.', 422, { chargeTo: 'Owner or Company.' });
     if (!(await hasTaskPayer(env))) return fail('NOT_CONFIGURED', 'Who pays for a clean needs a system update from IT.', 501);
     if (!t.unit_id) return fail('VALIDATION', 'An external job is paid by its client.', 422, { chargeTo: 'An external job is paid by its client.' });
-    const job = await one<{ charge_to: string | null }>(env, 'SELECT charge_to FROM tasks WHERE id = ?', id);
+    const job = await one<{ charge_to: string | null; stay_channel: string | null }>(env, `SELECT t.charge_to, ${STAY_CHANNEL_SQL('t')} AS stay_channel FROM tasks t WHERE t.id = ?`, id);
     const c = await one<{ id: string; unit_id: string; deduct_month: string; charge_to: string; category: string; description: string | null }>(env,
       'SELECT id, unit_id, deduct_month, charge_to, category, description FROM expenses WHERE task_id = ? ORDER BY created_at LIMIT 1', id);
-    const was = c ? c.charge_to : payerOf(job?.charge_to);
+    const was = c ? c.charge_to : payerFor(job?.charge_to, job?.stay_channel);
     if (b.chargeTo !== was) {
+      if (b.chargeTo === 'owner' && job?.stay_channel === OWNER_STAY) return fail('VALIDATION', OWN_STAY_PAYER, 422, { chargeTo: OWN_STAY_PAYER });
       if (c) {
         if (!session.manage) return fail('FORBIDDEN', 'Only people with Full Operations access can change who pays for a clean already charged to the unit.', 403);
         if (!isCleanPayer(c.charge_to)) return fail('CONFLICT', `This clean's charge is paid by another payer. Change it on the unit's costs.`, 409);

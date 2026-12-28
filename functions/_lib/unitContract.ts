@@ -9,6 +9,7 @@ import { codeOf, type ContractCode } from './unitPurpose';
 import { BUILT_IN_CONTRACT_TYPES, type ContractTypeRow } from './contractTypes';
 import type { Env } from './db';
 import { unitWithCarry, withCarry } from './carryOver';
+import { OWN_STAY_RECORD_SQL } from './ownStay';
 
 export interface ContractView {
   id: string | null; revenueModel: RevenueModel; termsLabel: string;
@@ -87,7 +88,8 @@ export interface Example {
   yearly: UnitMonth['yearly'] | null;
   /** The company's side: what the unit traded (income and every cost, whoever paid) for GRR and master lease. */
   company: { income: number; costs: number; rentToOwner: number; result: number } | null;
-  /** Costs on the unit paid by someone other than the owner: never on the statement. */
+  /** Costs on the unit paid by someone other than the owner: never on the statement. The record of a clean after the
+   *  owner's own stay is not one of them (ownStay.ts). */
   otherPayers: number;
 }
 
@@ -117,7 +119,7 @@ export async function unitExample(q: Query, unitId: string, month: string, { dra
   const terms = termsFor(unitForMonth(unit, month), settings.defaultFeePct);
   const others = await q<{ total: number; all_costs: number }>(`
     SELECT COALESCE(SUM(amount) FILTER (WHERE charge_to <> 'owner'), 0) AS total, COALESCE(SUM(amount), 0) AS all_costs
-    FROM expenses WHERE unit_id = ? AND incurred_on >= ? AND incurred_on < ?`, unitId, `${month}-01`, monthEndExclusive(month));
+    FROM expenses e WHERE unit_id = ? AND incurred_on >= ? AND incurred_on < ? AND NOT ${OWN_STAY_RECORD_SQL('e')}`, unitId, `${month}-01`, monthEndExclusive(month));
   const otherPayers = Number(others[0]?.total ?? 0), allCosts = Number(others[0]?.all_costs ?? 0);
 
   let company: Example['company'] = null;

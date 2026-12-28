@@ -10,7 +10,8 @@ import { jobPlaceJoin } from './maintenance';
 import { syncPassKeyJobs } from './passKeyJobs';
 import { TASK_DAY_SQL } from './reviews';
 import { hasColumn } from './auth';
-import { payerOf } from '../../src/lib/cleanPayer';
+import { payerFor } from '../../src/lib/cleanPayer';
+import { STAY_CHANNEL_SQL, STAY_NAME_SQL } from './ownStay';
 import { isUniqueViolation } from './accessRules';
 
 export const CLEAN_KINDS = ['turnover', 'deep_clean', 'light_clean'] as const;
@@ -88,7 +89,7 @@ export async function cleanPrice(env: Env, unitId: string, kind: string): Promis
 /** Charges a finished clean to its unit once (category cleaning), dated the day it was finished (today, unless `day` says
  *  otherwise): that date decides the month and the owner statement it lands on. Paid by whoever the job names (Paid by on
  *  the job, migration 0455): the owner, else The Conts, whose charge stays on the unit's costs as the record and never
- *  reaches the owner statement. Skipped when the
+ *  reaches the owner statement. After the owner's own stay it is always that record (payerFor). Skipped when the
  *  clean already has an expense, when the unit already carries a cleaning expense with no job that day or on the
  *  clean's own day (the owner workbook import records cleans too: chargedWithoutJobSql), or when that month's statement
  *  is final. Never throws: the clean is already finished. */
@@ -121,7 +122,9 @@ export async function chargeClean(env: Env, session: Session, task: { id: string
     const price = set ?? await cleanPrice(env, task.unit_id, task.kind);
     if (await isPeriodLocked(env, task.unit_id, day)) return { amount: price.amount, created: false, reason: "this month's owner statement is already final" };
     if (price.amount <= 0) return { amount: 0, created: false, reason: 'no price' };
-    const chargeTo = (await hasTaskPayer(env)) ? payerOf((await one<{ charge_to: string | null }>(env, 'SELECT charge_to FROM tasks WHERE id = ?', task.id))?.charge_to) : 'owner';
+    const job = await one<{ charge_to: string | null; stay_channel: string | null }>(env,
+      `SELECT ${(await hasTaskPayer(env)) ? 't.charge_to' : 'NULL::text'} AS charge_to, ${STAY_CHANNEL_SQL('t')} AS stay_channel FROM tasks t WHERE t.id = ?`, task.id);
+    const chargeTo = payerFor(job?.charge_to, job?.stay_channel);
     const id = crypto.randomUUID();
     // A month whose deductions are locked (owner statement close) takes no new owner cost: the charge goes on the next
     // open month (the expenses trigger, migration 0303), as a late bill. One The Conts pays stays in its own month.
@@ -230,7 +233,7 @@ export interface Overlap { reservationId: string; guestName: string; checkIn: st
 export async function staysOverlapping(env: Env, unitId: string, from: string, to: string): Promise<Overlap[]> {
   const rows = await all<any>(env, `
     SELECT r.id, r.state, r.check_in, r.check_out, COALESCE(NULLIF(r.check_in_time, ''), '15:00') AS cin, COALESCE(NULLIF(r.check_out_time, ''), '11:00') AS cout,
-           COALESCE(NULLIF(g.full_name, ''), CASE WHEN r.channel = 'owner_stay' THEN 'Owner stay' ELSE 'Guest' END) AS guest_name
+           ${STAY_NAME_SQL('r', 'g')} AS guest_name
     FROM reservations r LEFT JOIN guests g ON g.id = r.guest_id
     WHERE r.unit_id = ? AND r.state IN ('pending','confirmed','checked_in') AND r.channel != 'maintenance_block'
       AND (r.check_in || 'T' || COALESCE(NULLIF(r.check_in_time, ''), '15:00') || ':00+08:00')::timestamptz < ?::timestamptz
@@ -246,7 +249,7 @@ export async function staysOverlappingMany(env: Env, asks: { key: string; unitId
   if (!asks.length) return out;
   const rows = await all<any>(env, `
     SELECT q.k, r.id, r.state, r.check_in, r.check_out, COALESCE(NULLIF(r.check_in_time, ''), '15:00') AS cin, COALESCE(NULLIF(r.check_out_time, ''), '11:00') AS cout,
-           COALESCE(NULLIF(g.full_name, ''), CASE WHEN r.channel = 'owner_stay' THEN 'Owner stay' ELSE 'Guest' END) AS guest_name
+           ${STAY_NAME_SQL('r', 'g')} AS guest_name
     FROM jsonb_to_recordset(?::text::jsonb) AS q(k text, u text, f text, t text)
     JOIN reservations r ON r.unit_id = q.u
     LEFT JOIN guests g ON g.id = r.guest_id
@@ -319,10 +322,11 @@ export const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{
 /**
  * Every live checkout of a rental unit gets its turnover cleaning job without anyone pressing Plan (lead, 18 Oct 2026):
  * imported and channel reservations never passed through a screen that made one, so the board showed dozens of
- * "checkouts with no cleaning job". Same job as POST /housekeeping/plan makes. Idempotent: a stay that already has a
- * clean, or a unit with a clean on that day, is skipped. Never for a checkout before today. Owner stays and blocks
- * get none (the board does not list them either). At most `limit` jobs per call, soonest checkout first, so a backlog
- * clears over a few calls without one request doing it all. Returns how many jobs it made; failures never reach the caller.
+ * "checkouts with no cleaning job". Same job as POST /housekeeping/plan makes. An owner's own stay gets one too (chew
+ * agreed, 22 Dec 2026): what it charges is only a record on the unit (chargeClean). Idempotent: a stay that already has a
+ * clean, or a unit with a clean on that day, is skipped. Never for a checkout before today, nor for a repair or other
+ * block. At most `limit` jobs per call, soonest checkout first, so a backlog clears over a few calls without one request
+ * doing it all. Returns how many jobs it made; failures never reach the caller.
  */
 export async function ensureTurnovers(env: Env, scope: { from: string; to: string } | { reservationIds: string[] }, limit = 200): Promise<number> {
   try {
@@ -349,7 +353,7 @@ export async function ensureTurnovers(env: Env, scope: { from: string; to: strin
         SELECT x.check_in_time FROM reservations x WHERE x.unit_id = r.unit_id AND x.check_in = r.check_out AND x.id != r.id AND ${LIVE_STAY_SQL('x')} LIMIT 1
       ) n ON TRUE
       WHERE r.check_out >= ? AND r.check_out <= ? ${ids ? 'AND r.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))' : ''}
-        AND ${LIVE_STAY_SQL('r')} AND r.channel != 'owner_stay'${rental}
+        AND ${LIVE_STAY_SQL('r')}${rental}
         AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.reservation_id = r.id AND t.kind IN ${CLEAN_KINDS_SQL})
         AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.unit_id = r.unit_id AND t.kind IN ${CLEAN_KINDS_SQL} AND ${day} = r.check_out)
         AND ${cleaningNotCancelledSql('r.id')}

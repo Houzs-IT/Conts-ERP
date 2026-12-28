@@ -26,7 +26,8 @@ export interface JobMoneyData {
 export interface CatalogEntry { id: string; code: string; name: string; category: string; active: boolean; defaultPrice?: number | null; internalCost?: number | null }
 
 const COST_SOURCE: Record<string, string> = { invoice: 'From invoices', estimate: 'Estimated', cleaner_pay: 'Internal cost (cleaner)' };
-const BILLED_SOURCE: Record<string, string> = { statement: 'On the owner statement', charged: 'Charged to the payer', quote: 'Quote, not billed yet', price: 'List price, not billed yet', none: 'Paid by The Conts: nothing billed' };
+const BILLED_SOURCE: Record<string, string> = { statement: 'On the owner statement', charged: 'Charged to the payer', quote: 'Quote, not billed yet', price: 'List price, not billed yet', none: 'Paid by The Conts: nothing billed',
+  own_stay: "Owner's own stay: by O2 or Money received" };
 
 /* ---- lines (the items a maintenance job is made of) ---- */
 
@@ -261,7 +262,7 @@ export function JobProfitView({ kind, onOpen }: { kind: Kind; onOpen?: (id: stri
   const columns = useMemo<Column<ProfitRow>[]>(() => [
     { key: 'day', label: 'Finished', type: 'date', value: r => r.day, width: 110 },
     { key: 'unit', label: 'Unit', value: r => `${buildingName(r.building)} ${r.unitNumber ?? NO_UNIT}`, width: 160, phone: 'title', render: r => <span><b>{r.unitNumber ?? NO_UNIT}</b> <span className="text-muted-ink">{buildingName(r.building)}</span></span> },
-    { key: 'job', label: kind === 'maintenance' ? 'Job' : 'Clean', value: r => r.title, width: 200, sub: r => (kind === 'maintenance' && r.chargeTo !== 'owner' ? `Paid by ${r.chargeTo === 'the_conts' ? 'The Conts' : r.chargeTo.replace('_', ' ')}` : null) },
+    { key: 'job', label: kind === 'maintenance' ? 'Job' : 'Clean', value: r => r.title, width: 200, sub: r => (r.billedSource === 'own_stay' ? "Owner's own stay" : kind === 'maintenance' && r.chargeTo !== 'owner' ? `Paid by ${r.chargeTo === 'the_conts' ? 'The Conts' : r.chargeTo.replace('_', ' ')}` : null) },
     { key: 'category', label: 'Category', value: r => CATEGORY_WORD[r.category] ?? r.category, width: 120 },
     { key: 'who', label: kind === 'maintenance' ? 'Contractor' : 'Cleaner', value: r => r.who ?? '', width: 140 },
     { key: 'billed', label: 'Billed', type: 'money', value: r => r.billed, width: 120, align: 'right' },

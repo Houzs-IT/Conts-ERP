@@ -8,6 +8,7 @@ import { companyLateFor } from '../../_lib/ownerLocks';
 import { spreadGuestPaid, type Limits, type UnitMonthInput, type PnlContract } from '../../../src/lib/unitPnl';
 import { foldPnlRows } from '../../../src/lib/listingFold';
 import { asTrading, baseBelowZero, isTraded, nonRentalUnits, secondListings, tenantRent } from '../../_lib/unitReport';
+import { OWN_STAY_RECORD_SQL } from '../../_lib/ownStay';
 
 /** GET /api/finance/unit-pnl?from=YYYY-MM&to=YYYY-MM — the unit P&L report (plan
  *  docs/superpowers/plans/2026-10-28-unit-pnl.md). For each month, the owner statement engine's figures for every
@@ -72,10 +73,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   // Costs of a unit the company bears itself (Paid by The Conts), by the month they count in: the owner's statement leaves
   // them out (chew, 21 Dec 2026: "如果是公司承担的，就不应该算入业主报告里面吧"), so they come off what the company keeps,
-  // below the owner's portion.
+  // below the owner's portion. Not the record of the clean after the owner's own stay, which is no cost of the unit.
   const companyPaid = new Map((await all<{ unit_id: string; month: string; amount: number }>(env, `
-    SELECT unit_id, COALESCE(deduct_month, substr(incurred_on, 1, 7)) AS month, sum(amount)::int AS amount FROM expenses
-    WHERE charge_to = 'the_conts' AND NOT record_only AND unit_id IS NOT NULL
+    SELECT unit_id, COALESCE(deduct_month, substr(incurred_on, 1, 7)) AS month, sum(amount)::int AS amount FROM expenses e
+    WHERE charge_to = 'the_conts' AND NOT record_only AND unit_id IS NOT NULL AND NOT ${OWN_STAY_RECORD_SQL('e')}
       AND COALESCE(deduct_month, substr(incurred_on, 1, 7)) >= ? AND COALESCE(deduct_month, substr(incurred_on, 1, 7)) <= ? GROUP BY 1, 2`, all6[0], to))
     .map(x => [`${x.unit_id}|${x.month}`, Number(x.amount)]));
 
