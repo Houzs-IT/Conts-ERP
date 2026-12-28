@@ -7,7 +7,8 @@ import { register } from 'node:module';
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
-const { databaseSize, emails24h, failures } = await import('../../functions/_lib/systemHealth.ts');
+const { databaseSize, describeFailure, emails24h, failures, SCHEDULED_JOB_NAMES } = await import('../../functions/_lib/systemHealth.ts');
+const { SCHEDULE } = await import('../../functions/_lib/cronJobs.ts');
 const { PGlite } = await import('@electric-sql/pglite');
 const db = new PGlite();
 await db.exec('create table audit_log (occurred_at text, action text, entity_table text, entity_id text, after_state text)');
@@ -45,4 +46,12 @@ test('problems: a wrong password is not one, and the count does not stop at the 
   await log('cron.failed', 24 * 8);
   const f = await failures(env);
   assert.deepEqual([f.lastDay, f.lastWeek, f.recent.length, f.recent[0].action], [1, 24, 20, 'notification.failed']);
+});
+
+test('a failed job or notice is named, and every scheduled job has a name', () => {
+  assert.equal(describeFailure('cron.failed', 'hostplatformPull'), 'Job failed: HostPlatform reservation pull');
+  assert.equal(describeFailure('notification.failed', 'ZZTEST', 'maintenance.overdue'), 'Notice not sent: maintenance overdue');
+  assert.equal(describeFailure('payout.failed', 'ZZTEST'), 'payout failed');
+  const scheduledJobs = Object.values(SCHEDULE).flat().map(job => job.name);
+  assert.deepEqual(Object.keys(SCHEDULED_JOB_NAMES).sort(), scheduledJobs.sort());
 });

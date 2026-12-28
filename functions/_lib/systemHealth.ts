@@ -35,6 +35,35 @@ const PROBLEM: Record<string, string> = {
   'unit.import_undo_failed': 'A failed Airbnb import could not be undone',
 };
 
+export const SCHEDULED_JOB_NAMES: Record<string, string> = {
+  channexOutbox: 'Channex sending',
+  hubHealthReport: 'Health report to the IT Hub',
+  hostplatformPull: 'HostPlatform reservation pull',
+  autoGuestLeft: 'Marking guests as left',
+  engineMailOutbox: 'Supply chain email retry',
+  meetingMail: 'Meeting emails',
+  drainOutbox: 'Email and WhatsApp sending',
+  repairBlockSweep: 'Releasing repair blocks',
+  guestReviewSweep: 'Airbnb guest reviews',
+  lateIncomeSweep: 'Late income check',
+  aiBriefTick: 'Morning briefs and alerts',
+  overdueSweep: 'Overdue jobs check',
+  forgottenClockOuts: 'Forgotten clock-outs check',
+  hostplatformSweep: 'Hourly HostPlatform check',
+  passKeyUrgencySweep: 'Pass key urgency check',
+  meetingsDirectory: 'Meeting staff list',
+  dailyDigest: 'Daily summary notice',
+  mcpQuestionRetention: 'AI question clean-up',
+};
+
+const spaced = (dotted: string): string => dotted.replace(/[._]/g, ' ');
+
+export function describeFailure(action: string, recordId: string, noticeKind?: string): string {
+  if (action === 'cron.failed') return `Job failed: ${SCHEDULED_JOB_NAMES[recordId] ?? recordId}`;
+  if (action === 'notification.failed' && noticeKind) return `Notice not sent: ${spaced(noticeKind)}`;
+  return PROBLEM[action] ?? spaced(action);
+}
+
 /** Channex's public status page. Conts reaches Booking.com, Airbnb and Agoda through Channex, so the states it
  *  publishes for each channel are the ones that matter here (it recorded the Booking.com outage of 22 Oct 2026
  *  the same morning). Names as Channex spells them; `API` is Channex itself. */
@@ -277,11 +306,15 @@ export async function measureHealth(env: Env, origin: string) {
   const unitName = new Map((await all<{ id: string; label: string }>(env, `
     SELECT u.id, p.name || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS label FROM units u JOIN properties p ON p.id = u.property_id`).catch(() => [])).map(u => [u.id, u.label]));
   const problems = recent.map(r => {
-    let error = '';
-    try { error = String(JSON.parse(r.after_state ?? '{}')?.error ?? ''); } catch { /* not JSON */ }
+    let error = '', noticeKind = '';
+    try {
+      const recorded = JSON.parse(r.after_state ?? '{}');
+      error = String(recorded?.error ?? '');
+      noticeKind = String(recorded?.kind ?? '');
+    } catch { /* not JSON */ }
     // Channex reports a refusal as JSON; keep its own sentence rather than the wrapper.
     try { const e = JSON.parse(error)?.errors; const first = Object.values(e?.details ?? {})[0]; error = String((Array.isArray(first) ? first[0] : first) ?? e?.title ?? error); } catch { /* plain text */ }
-    return { at: r.occurred_at, what: PROBLEM[r.action] ?? r.action.replace(/[._]/g, ' '), where: r.entity_table === 'units' ? unitName.get(r.entity_id) ?? null : null, error: error.slice(0, 160) || null };
+    return { at: r.occurred_at, what: describeFailure(r.action, r.entity_id, noticeKind), where: r.entity_table === 'units' ? unitName.get(r.entity_id) ?? null : null, error: error.slice(0, 160) || null };
   });
   const errors: Check = { key: 'problems', label: 'Problems 24h', value: String(lastDay), status: lastDay > 0 ? 'warning' : 'ok', summary: `${lastWeek} in 7 days` };
 

@@ -171,6 +171,8 @@ async function issue(env: Env, id: string): Promise<Issue | null> {
   } catch { return null; }
 }
 
+export const REPAIR_OVERDUE_KEY = 'repair-overdue-';
+
 export type RepairEvent = 'reported' | 'waiting_office' | 'assigned' | 'dropped' | 'ended' | 'window' | 'done' | 'overdue' | 'approval_requested' | 'approval_decided' | 'support' | 'pass_key_today';
 
 /** A repair job was reported, given to someone, given a time to enter the unit, finished, ran late, or needs /
@@ -215,7 +217,7 @@ export async function repairNotice(env: Env, id: string, event: RepairEvent, by:
       await notifyUsers(env, [m.reported_by ?? ''], { ...base, kind: 'maintenance.done', title: `Maintenance job done: ${m.unit}`, body: m.title, dedupeKey: `repair-done-${id}-${minute(m.changed_at)}` });
       break;
     case 'overdue':
-      await notifyUsers(env, { roles: ['ops_managers'], userIds: tech }, { ...base, kind: 'maintenance.overdue', title: `Maintenance job overdue: ${m.unit}`, body: `${m.title} is still open.`, dedupeKey: `repair-overdue-${id}`, except: null });
+      await notifyUsers(env, { roles: ['ops_managers'], userIds: tech }, { ...base, kind: 'maintenance.overdue', title: `Maintenance job overdue: ${m.unit}`, body: `${m.title} is still open.`, dedupeKey: `${REPAIR_OVERDUE_KEY}${id}`, except: null });
       break;
     case 'approval_requested': {
       await notifyUsers(env, 'managers', { ...base, kind: 'approval.requested', title: `Owner approval requested: ${m.unit}`, body: `${m.title}${detail ? `. ${detail}` : ''}.` });
