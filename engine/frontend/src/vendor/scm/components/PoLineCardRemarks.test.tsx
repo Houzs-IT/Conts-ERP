@@ -67,7 +67,7 @@ describe("the PO line card's Remarks box", () => {
       />,
     );
 
-    const box = screen.getByPlaceholderText("Type remarks…") as HTMLInputElement;
+    const box = screen.getByPlaceholderText<HTMLTextAreaElement>("Type remarks…");
     // The book's own wording, on screen, where nothing rendered it before.
     expect(box.value).toBe("col:PC-151-03/m.gap:12inch/divan:8inch+2inchleg");
 
@@ -77,6 +77,15 @@ describe("the PO line card's Remarks box", () => {
     expect(onChange).toHaveBeenCalledWith({
       notes: "col:PC-151-03/m.gap:12inch/divan:8inch+2inchleg!",
     });
+  });
+
+  it("shows a long remark in full in a textarea", () => {
+    const longRemark = "col:PC-151-03 / gap 12inch / divan 8inch plus 2inch leg ".repeat(6).trim();
+    render(<PoLineCard {...props(line({ notes: longRemark }), () => {}, true)} />);
+
+    const box = screen.getByPlaceholderText<HTMLTextAreaElement>("Type remarks…");
+    expect(box.tagName).toBe("TEXTAREA");
+    expect(box.value).toBe(longRemark);
   });
 
   it("renders NO box at all unless the parent opted in", () => {

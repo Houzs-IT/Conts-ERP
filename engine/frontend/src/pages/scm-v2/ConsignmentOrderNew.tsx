@@ -24,6 +24,7 @@ import { ChevronDown, Save, X } from 'lucide-react';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
 import { useAddLineHotkey } from '../../vendor/scm/lib/useAddLineHotkey';
 import { Button } from '@2990s/design-system';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { PhoneInput } from '../../vendor/scm/components/PhoneInput';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { contentKeyFor, settleOutcome, unansweredSaveQuestion, useContentBoundIdempotencyKey } from '../../lib/idempotency';
@@ -810,10 +811,10 @@ export const ConsignmentOrderNew = () => {
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 4' }}>
               <span className={styles.fieldLabel}>Note</span>
-              <input
+              <GrowingTextarea
                 className={styles.fieldInput}
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
+                onChange={(event) => setNote(event.target.value)}
                 placeholder="Internal notes — visible on the consignment detail page only"
               />
             </label>

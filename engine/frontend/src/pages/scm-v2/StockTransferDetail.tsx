@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowRight, History, X, Ban, Printer, Pencil, Save, Trash2 } from 'lucide-react';
 import { Button } from '@2990s/design-system';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { StockTransferPodSection } from './StockTransferPodSection';
 import { SkeletonDetailPage } from '../../vendor/scm/components/Skeleton';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
@@ -178,11 +179,10 @@ function EditableTransferLineRow({
           }}
         />
       </td>
-      <td>
-        <input
-          type="text"
+      <td data-label="Description 2">
+        <GrowingTextarea
           value={line.notes ?? ''}
-          onChange={(e) => setLine(line._key, { notes: e.target.value })}
+          onChange={(event) => setLine(line._key, { notes: event.target.value })}
           placeholder="(optional) — shown as Description 2"
           className={styles.fieldInput}
         />
@@ -527,10 +527,9 @@ export const StockTransferDetail = () => {
 
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Notes</span>
-              <input
-                type="text"
+              <GrowingTextarea
                 value={notes}
-                onChange={(e) => setNotes(e.target.value)}
+                onChange={(event) => setNotes(event.target.value)}
                 className={styles.fieldInput}
                 disabled={!editing}
               />
@@ -602,7 +601,7 @@ export const StockTransferDetail = () => {
                           would silently discard whatever was typed into it. */}
                       <td>
                         {ln.notes?.trim()
-                          ? <span>{ln.notes}</span>
+                          ? <span className="whitespace-pre-wrap break-words">{ln.notes}</span>
                           : <span className={styles.muted}>—</span>}
                       </td>
                     </tr>

@@ -19,6 +19,7 @@ import { soCanRaiseDo } from '../vendor/shared/so-deliverable-states';
    "Label: value" (see "Supplier SKU:" below), not uppercase — the WORD is
    shared, the presentation stays per surface. */
 import { DESCRIPTION_2_LABEL } from '../vendor/scm/components/VariantDescription';
+import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
 
 /* ---------------------------------------------------------------------------
  * MobileConvertWizard — mobile CREATE-by-CONVERT flow for the four downstream
@@ -1224,7 +1225,7 @@ function GrnLinesStep({
           </label>
           <label className="fld">
             <span className="fld-l">Notes</span>
-            <input className="fld-i" value={notes} onChange={(e) => onNotes(e.target.value)} placeholder="Optional" />
+            <GrowingTextarea className="fld-i" value={notes} onChange={(event) => onNotes(event.target.value)} placeholder="Optional" />
           </label>
         </div>
       </div>

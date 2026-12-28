@@ -65,6 +65,7 @@ import { PageHeader } from '../../components/Layout';
 import { resolveFxRate } from './fx-rate';
 import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '../../vendor/shared/total-height';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -938,7 +939,7 @@ export const GrnNew = () => {
             </label>
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Remarks</span>
-              <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Receiving notes — visible on the GRN detail page" className={styles.fieldInput} rows={2} style={{ resize: 'vertical', minHeight: 60 }} />
+              <GrowingTextarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Receiving notes, visible on the GRN detail page" className={styles.fieldInput} style={{ minHeight: 60 }} />
             </label>
 
             {/* Multi-currency + landed cost (Phase 1-A). Currency defaults to MYR

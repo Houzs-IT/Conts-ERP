@@ -27,6 +27,7 @@ import {
   ArrowLeft, Pencil, Plus, Printer, Save, ChevronDown, Ban, RotateCcw,
 } from 'lucide-react';
 import { Button } from '@2990s/design-system';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { PhoneInput } from '../../vendor/scm/components/PhoneInput';
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
 import {
@@ -169,7 +170,7 @@ export const ConsignmentReturnDetail = () => {
   const notify = useNotify();
   /* Finance-viewer gate — cost / margin (the line columns AND the whole
      Totals·Margin card) must never render for a non-finance user. Same rule as
-     DeliveryReturnDetailV2 (#589); canViewScmFinance strips them server-side. */
+     DeliveryReturnDetail (#589); canViewScmFinance strips them server-side. */
   const { user } = useAuth();
   const canFinance = canViewScmCosting(user);
   const [searchParams] = useSearchParams();
@@ -806,14 +807,14 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
             </label>
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Reason</span>
-              <input className={styles.fieldInput} value={form.reason}
+              <GrowingTextarea className={styles.fieldInput} value={form.reason}
                 placeholder="Why is this being returned?" disabled={inputsDisabled}
-                onChange={(e) => set('reason', e.target.value)} />
+                onChange={(event) => set('reason', event.target.value)} />
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 2' }}>
               <span className={styles.fieldLabel}>Note</span>
-              <input className={styles.fieldInput} value={form.note}
-                disabled={inputsDisabled} onChange={(e) => set('note', e.target.value)} />
+              <GrowingTextarea className={styles.fieldInput} value={form.note}
+                disabled={inputsDisabled} onChange={(event) => set('note', event.target.value)} />
             </label>
           </div>
         </div>
@@ -931,7 +932,7 @@ const CustomerCard = memo(CustomerCardInner) as typeof CustomerCardInner;
    Totals card (mirror of DeliveryReturnDetail's TotalsCard) — FINANCE-GATED.
    Cost / margin never render for a non-finance viewer: the caller gates the
    WHOLE card behind user.project_finance_viewer, exactly as
-   DeliveryReturnDetailV2 does (#589). The card is Cost/Margin end-to-end —
+   DeliveryReturnDetail does (#589). The card is Cost/Margin end-to-end:
    there is no non-finance half worth keeping, so it is cut whole (off, not
    hidden). The server also strips every key it reads (canViewScmFinance).
    ════════════════════════════════════════════════════════════════════════ */

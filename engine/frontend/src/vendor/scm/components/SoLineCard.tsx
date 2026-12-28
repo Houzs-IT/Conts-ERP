@@ -75,6 +75,7 @@ import { SpecialOrders } from './SpecialOrders';
 import styles from './SoLineCard.module.css';
 import { DateField } from "./DateField";
 import { DiscountInput } from './DiscountInput';
+import { GrowingTextarea } from './GrowingTextarea';
 import { NumberInput, cleanNumericText } from './NumberInput';
 import { variantCategoryOf } from '../lib/renovationVariantCategory';
 import { extraFabricCodesOf } from '../lib/variant-editor-groups';
@@ -1210,8 +1211,7 @@ const SoLineCardInner = ({
         </div>
 
         {/* 3. Remarks */}
-        <textarea
-          rows={1}
+        <GrowingTextarea
           className={styles.remarkInput}
           placeholder="Type remarks…"
           value={draft.remark}

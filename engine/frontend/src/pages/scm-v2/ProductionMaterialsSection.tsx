@@ -7,6 +7,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { fmtDate, fmtQty } from "@2990s/shared";
 import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
+import { GrowingTextarea } from "../../vendor/scm/components/GrowingTextarea";
 import { Section } from "../../components/DetailLayout";
 import { DateField } from "../../vendor/scm/components/DateField";
 import { useConfirm } from "../../vendor/scm/components/ConfirmDialog";
@@ -61,6 +62,20 @@ export function WarehouseCell({ status }: { status: MaterialStatus | undefined }
 const FIELD_LABEL = "mb-1 block font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted";
 
 const TH = "px-2.5 py-2 text-[12px] font-semibold text-ink-secondary";
+
+function MaterialRemark({ savedRemark, itemCode, onSave }: { savedRemark: string; itemCode: string; onSave: (remark: string | null) => void }) {
+  const [typedRemark, setTypedRemark] = useState(savedRemark);
+  const saveIfChanged = () => {
+    const remark = typedRemark.trim();
+    if (remark !== savedRemark) onSave(remark || null);
+  };
+  return (
+    <div className="mt-1 min-w-[180px] max-w-[260px]">
+      <GrowingTextarea value={typedRemark} onChange={(event) => setTypedRemark(event.target.value)} onBlur={saveIfChanged} placeholder="Add a remark" aria-label={`Remark for ${itemCode}`}
+        className="min-h-7 w-full rounded border border-transparent bg-transparent px-1 py-1 text-[12px] text-ink-secondary hover:border-border focus:border-border focus:bg-surface" />
+    </div>
+  );
+}
 
 export function ProductionMaterialsSection({ orderId, canEdit, started = false, canAct = canEdit, finished = false, works = [] }: {
   orderId: string;
@@ -149,12 +164,8 @@ export function ProductionMaterialsSection({ orderId, canEdit, started = false, 
                     <div className="font-semibold text-ink">{m.description || m.item_code}</div>
                     <div className="text-[12px] text-ink-muted">{m.item_code}</div>
                     {canEdit ? (
-                      <input
-                        key={m.notes ?? ""} defaultValue={m.notes ?? ""} placeholder="Add a remark" aria-label={`Remark for ${m.item_code}`}
-                        className="mt-1 h-7 w-full max-w-[260px] rounded border border-transparent bg-transparent px-1 text-[12px] text-ink-secondary hover:border-border focus:border-border focus:bg-surface"
-                        onBlur={(e) => { const v = e.target.value.trim(); if (v !== (m.notes ?? "")) save(m, { notes: v || null }); }}
-                      />
-                    ) : m.notes ? <div className="mt-0.5 text-[12px] text-ink-secondary">{m.notes}</div> : null}
+                      <MaterialRemark key={m.notes ?? ""} savedRemark={m.notes ?? ""} itemCode={m.item_code} onSave={(notes) => save(m, { notes })} />
+                    ) : m.notes ? <div className="mt-0.5 whitespace-pre-wrap break-words text-[12px] text-ink-secondary">{m.notes}</div> : null}
                   </td>
                   <td className="whitespace-nowrap px-2.5 py-2.5 text-ink-secondary">{materialCalculation(m, works)}</td>
                   <td className="whitespace-nowrap px-2.5 py-2.5 font-semibold">
@@ -209,7 +220,7 @@ export function ProductionMaterialsSection({ orderId, canEdit, started = false, 
                 <div><span className={FIELD_LABEL}>Order by</span><DateField value={processingDate} onChange={setProcessingDate} aria-label="Processing date" title="Processing date: when to order it" /></div>
                 <div><span className={FIELD_LABEL}>Needed by</span><DateField value={deliveryDate} onChange={setDeliveryDate} aria-label="Delivery date" title="Delivery date: when it must arrive" /></div>
                 <label className="block"><span className={FIELD_LABEL}>Remark</span>
-                  <input value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="Optional" aria-label="Remark" className="h-9 w-full rounded-md border border-border bg-surface px-2 text-[13px]" /></label>
+                  <GrowingTextarea value={remark} onChange={(event) => setRemark(event.target.value)} placeholder="Optional" aria-label="Remark" className="min-h-9 w-full rounded-md border border-border bg-surface px-2 py-[7px] text-[13px]" /></label>
               </div>
             )}
             footnote="Left blank, it is ordered 7 days and arrives 1 day before this order's date. Needed by puts it in MRP's Raw material tab. Dates and remark apply to everything ticked."

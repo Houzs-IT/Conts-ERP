@@ -41,6 +41,7 @@ import {
   PackageCheck, Search, X,
 } from 'lucide-react';
 import { Button } from '@2990s/design-system';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { buildVariantSummary, fmtDateOrDash, fmtMoneySen } from '@2990s/shared';
 import { formatPhone } from '@2990s/shared/phone';
 import { PrintPreviewModal, usePrintPreview } from '../../components/scm-v2/PrintPreviewModal';
@@ -981,8 +982,8 @@ const SupplierCard = ({
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
             <span className={styles.fieldLabel}>Remarks</span>
-            <input className={styles.fieldInput} value={draft.notes} disabled={locked}
-              onChange={(e) => onField('notes', e.target.value)} />
+            <GrowingTextarea className={styles.fieldInput} value={draft.notes} disabled={locked}
+              onChange={(event) => onField('notes', event.target.value)} />
           </label>
         </div>
         )}
@@ -1027,7 +1028,7 @@ const SupplierCard = ({
 /* Read-only label/value cell for the supplier auto-fill card. */
 function InfoCell({ label, value }: { label: string; value: string | null | undefined }) {
   return (
-    <div className={value ? undefined : "max-md:!hidden"}>
+    <div className={value ? "whitespace-pre-wrap break-words" : "max-md:!hidden"}>
       <div style={{
         fontSize: "var(--fs-11)",
         textTransform: "uppercase",

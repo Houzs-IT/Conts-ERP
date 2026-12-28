@@ -32,6 +32,7 @@ import { ArrowRightLeft, ChevronDown, Save, X } from 'lucide-react';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
 import { useAddLineHotkey } from '../../vendor/scm/lib/useAddLineHotkey';
 import { Button } from '@2990s/design-system';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { PhoneInput } from '../../vendor/scm/components/PhoneInput';
 import { DateField } from '../../vendor/scm/components/DateField';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
@@ -633,7 +634,7 @@ export const SalesInvoiceNew = () => {
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 4' }}>
               <span className={styles.fieldLabel}>Remarks</span>
-              <input className={styles.fieldInput} value={note} onChange={(e) => setNote(e.target.value)}
+              <GrowingTextarea className={styles.fieldInput} value={note} onChange={(event) => setNote(event.target.value)}
                 placeholder="Internal notes — visible on the invoice detail page only" />
             </label>
           </div>

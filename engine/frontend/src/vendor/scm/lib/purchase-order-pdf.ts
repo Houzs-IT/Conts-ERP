@@ -645,13 +645,19 @@ async function renderPurchaseOrderInto(
   doc.setTextColor(0);
   lastY = Math.max(totY + 8, wordsY + 6);
 
+  const REMARK_BOTTOM_MM = 270;
   // ── Notes / Remarks block (if present) ───────────────────────────
   if (header.notes) {
     doc.setFont('helvetica', 'bold');  doc.setFontSize(9);
     doc.text('Remarks:', margin, lastY);
     doc.setFont('helvetica', 'normal');
     lastY += 4;
-    header.notes.split('\n').forEach((line) => {
+    const remarkLines = doc.splitTextToSize(header.notes, pageW - margin * 2) as string[];
+    remarkLines.forEach((line) => {
+      if (lastY > REMARK_BOTTOM_MM) {
+        doc.addPage(); drawPageHeader(doc.getNumberOfPages()); lastY = 20;
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+      }
       doc.text(line, margin, lastY);
       lastY += 4;
     });

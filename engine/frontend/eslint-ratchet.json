@@ -653,9 +653,6 @@
       "@typescript-eslint/no-floating-promises": 3,
       "@typescript-eslint/no-unnecessary-condition": 2
     },
-    "src/pages/scm-v2/DeliveryReturnDetailV2.tsx": {
-      "@typescript-eslint/no-unnecessary-condition": 4
-    },
     "src/pages/scm-v2/DeliveryReturnFromDo.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 15
     },

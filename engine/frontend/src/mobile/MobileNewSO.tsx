@@ -44,6 +44,7 @@ import {
   withoutFrozenHeaderFields,
 } from "../vendor/scm/lib/so-amendment-header";
 import { SearchableSelect } from "../vendor/scm/components/SearchableSelect";
+import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
 import { SgPostcodeField } from "../vendor/scm/components/SgPostcodeField";
 import { diffHeaderPayload, hasHeaderChanges } from "../vendor/scm/lib/so-header-diff";
 import { soSaveEndFields, soVersionAfter } from "../vendor/scm/lib/so-save-lease";
@@ -2574,7 +2575,7 @@ export function MobileNewSO({
                     : "Set both dates together, or leave both empty to keep this a draft."}
                 </div>
                 <Field label="Remarks" scanned={scanned("note", note)}>
-                  <input className="fld-i" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Internal notes — SO detail only" />
+                  <GrowingTextarea className="fld-i" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Internal notes, SO detail only" />
                 </Field>
                 <div style={{ display: "flex", gap: 9 }}>
                   {/* FIX A — Country derives from the picked State (my_localities). */}
@@ -3443,7 +3444,7 @@ function LineCard({
 
         <div style={{ display: "flex", gap: 8, alignItems: "stretch" }}>
           <Field label="Remark" style={{ flex: 1 }}>
-            <input className="fld-i" value={line.remark} onChange={(e) => onChange({ remark: e.target.value })} placeholder="e.g. LHF chaise facing window" />
+            <GrowingTextarea className="fld-i" value={line.remark} onChange={(event) => onChange({ remark: event.target.value })} placeholder="e.g. LHF chaise facing window" />
           </Field>
           {/* Per-line reference photo — the camera opens the file picker and each
               chosen file becomes a thumbnail (owner: the old button just toggled

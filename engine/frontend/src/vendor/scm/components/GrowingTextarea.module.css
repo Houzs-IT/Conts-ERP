@@ -1,0 +1,33 @@
+.box {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+}
+
+.box > .field.field,
+.box > .mirror.mirror {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.box > .field.field { resize: none; }
+
+.box > .mirror.mirror {
+  display: block;
+  visibility: hidden;
+  contain: inline-size;
+}
+
+.mirror::after { content: attr(data-text) ' '; }
+
+@media (max-width: 639px) {
+  .box > .mirror.mirror { font-size: 16px !important; }
+}
+
+:global(.hz-m) .box > .mirror.mirror { font-size: 12.5px !important; }

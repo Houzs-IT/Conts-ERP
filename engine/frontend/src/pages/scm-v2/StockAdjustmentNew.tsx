@@ -42,6 +42,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Save, X, Plus, AlertTriangle, ChevronDown, Trash2 } from 'lucide-react';
 import { Button } from '@2990s/design-system';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
 import { useAddLineHotkey } from '../../vendor/scm/lib/useAddLineHotkey';
 import { activeOptions, ADJUSTMENT_REASONS, adjustmentIncreaseErrors, maintPickerValues } from '@2990s/shared';
@@ -461,11 +462,10 @@ function AdjustmentLineRow({
         </td>
 
         {/* Note — optional free-text detail */}
-        <td>
-          <input
-            type="text"
+        <td data-label="Note">
+          <GrowingTextarea
             value={line.notes}
-            onChange={(e) => setLine(line._key, { notes: e.target.value })}
+            onChange={(event) => setLine(line._key, { notes: event.target.value })}
             placeholder="(optional) — e.g. 'Lot #4, water damage'"
             className={styles.fieldInput}
           />
@@ -922,10 +922,9 @@ const StockAdjustmentForm = ({ onStartNew, existing }: { onStartNew: () => void;
             </label>
             <label className={styles.field} style={{ flex: 1, minWidth: 240 }}>
               <span className={styles.fieldLabel}>Notes</span>
-              <input
-                type="text"
+              <GrowingTextarea
                 value={notes}
-                onChange={(e) => setNotes(e.target.value)}
+                onChange={(event) => setNotes(event.target.value)}
                 placeholder="(optional) — what this adjustment is for"
                 className={styles.fieldInput}
               />

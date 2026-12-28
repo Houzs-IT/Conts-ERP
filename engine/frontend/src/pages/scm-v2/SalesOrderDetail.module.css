@@ -912,11 +912,11 @@
      5.5rem 1fr value column. Break this one cell out of the label-value grid:
      stack the label on its own line (top) and let the value span the FULL card
      width below it. Other cells keep the 5.5rem 1fr row layout. */
-  .table tbody td[data-label="Description 2"] {
+  .table tbody td:is([data-label="Description 2"], [data-label="Remarks"], [data-label="Note"]) {
     display: block;
     padding: 4px 0;
   }
-  .table tbody td[data-label="Description 2"]::before {
+  .table tbody td:is([data-label="Description 2"], [data-label="Remarks"], [data-label="Note"])::before {
     display: block;
     margin-bottom: 2px;
   }

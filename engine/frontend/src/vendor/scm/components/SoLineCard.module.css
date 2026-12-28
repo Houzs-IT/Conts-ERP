@@ -157,13 +157,8 @@
 
 .remarkInput {
   composes: input;
-  height: auto;
   min-height: 28px;
-  padding-top: var(--space-1);
-  padding-bottom: var(--space-1);
-  resize: none;
-  overflow-wrap: anywhere;
-  field-sizing: content;
+  padding-block: var(--space-1);
 }
 
 /* Unit-price cell — Nick 2026-07-09: the amount input has to POP so the

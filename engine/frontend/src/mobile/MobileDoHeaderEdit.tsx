@@ -59,6 +59,7 @@ import { SearchableSelect } from "../vendor/scm/components/SearchableSelect";
 import { AddressPostcodeField } from "../vendor/scm/components/AddressPostcodeField";
 import { PhoneInput } from "../vendor/scm/components/PhoneInput";
 import { DateField } from "../vendor/scm/components/DateField";
+import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
 import { todayMyt } from "../vendor/scm/lib/dates";
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from "../lib/addressLineCopy";
@@ -275,7 +276,7 @@ export function MobileDoHeaderEdit({ id, onBack, onSaved }: {
       {date("Delivery date", "expectedDate", "expectedDeliveryAt")}
       {date("Customer delivery date", "customerDelDate", "customerDeliveryDate")}
       {field("Remarks", (
-        <textarea className="cal-sel" aria-label="Remarks" rows={3} value={form.note} disabled={lockedKey("note")}
+        <GrowingTextarea className="cal-sel" style={{ minHeight: "calc(4.5em + 20px)" }} aria-label="Remarks" value={form.note} disabled={lockedKey("note")}
           onChange={(e) => set({ note: e.target.value })} />
       ))}
     </Shell>

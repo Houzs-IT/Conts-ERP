@@ -11,6 +11,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, ExternalLink, Paperclip, Pencil, Plus, Ruler, Upload } from "lucide-react";
 import { Button } from "../../../components/Button";
+import { GrowingTextarea } from "../../../vendor/scm/components/GrowingTextarea";
 import { useQuery } from "../../../hooks/useQuery";
 import { cn } from "../../../lib/utils";
 import { simpleApi, type DesignFile, type DesignNote, type NamedRef, type SiteMeasure } from "./simpleApi";
@@ -205,7 +206,7 @@ function OnsiteForm({ init, busy, onSave, onCancel, first, withFiles, saveLabel 
       <div className="grid grid-cols-2 gap-1 sm:grid-cols-[8.5rem_minmax(0,1fr)_minmax(0,1.4fr)]">
         <input type="date" aria-label="Onsite date" className={smallInput} value={on} max={todayMyt()} onChange={(e) => setOn(e.target.value)} />
         <PersonMultiSelect label="Onsite PIC" placeholder="Add PIC" value={pics} onChange={setPics} className={smallInput} />
-        <input aria-label="Onsite remark" placeholder="Remark" className={cn(smallInput, "col-span-2 sm:col-span-1")} value={remark} onChange={(e) => setRemark(e.target.value)} />
+        <div className="col-span-2 min-w-0 sm:col-span-1"><GrowingTextarea aria-label="Onsite remark" placeholder="Remark" className={smallInput} value={remark} onChange={(event) => setRemark(event.target.value)} /></div>
       </div>
       {withFiles && (
         <div className="mt-1 flex flex-wrap items-center gap-1">

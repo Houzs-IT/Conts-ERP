@@ -42,6 +42,7 @@ import {
   ArrowLeft, Undo2, Pencil, Trash2, Printer, Save, Ban, ChevronDown,
 } from 'lucide-react';
 import { Button } from '@2990s/design-system';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { activeOptions, buildVariantSummary, fmtDateOrDash, maintPickerValues } from '@2990s/shared';
 import { isTotalHeightPart, totalHeightPatch } from '../../vendor/shared/total-height';
 import {
@@ -685,13 +686,13 @@ const SupplierCard = ({
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
             <span className={styles.fieldLabel}>Reason</span>
-            <input className={styles.fieldInput} value={draft.reason} disabled={locked}
-              onChange={(e) => onField('reason', e.target.value)} />
+            <GrowingTextarea className={styles.fieldInput} value={draft.reason} disabled={locked}
+              onChange={(event) => onField('reason', event.target.value)} />
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
             <span className={styles.fieldLabel}>Remarks</span>
-            <input className={styles.fieldInput} value={draft.notes} disabled={locked}
-              onChange={(e) => onField('notes', e.target.value)} />
+            <GrowingTextarea className={styles.fieldInput} value={draft.notes} disabled={locked}
+              onChange={(event) => onField('notes', event.target.value)} />
           </label>
         </div>
         )}
@@ -736,7 +737,7 @@ const SupplierCard = ({
 /* Read-only label/value cell for the supplier auto-fill card. */
 function InfoCell({ label, value }: { label: string; value: string | null | undefined }) {
   return (
-    <div className={value ? undefined : "max-md:!hidden"}>
+    <div className={value ? "whitespace-pre-wrap break-words" : "max-md:!hidden"}>
       <div style={{
         fontSize: "var(--fs-11)",
         textTransform: "uppercase",

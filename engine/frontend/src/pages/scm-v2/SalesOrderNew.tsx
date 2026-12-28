@@ -160,6 +160,7 @@ import {
 import { fmtMoneySen } from '@2990s/shared';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -2474,10 +2475,11 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 4' }}>
               <span className={styles.fieldLabel}>Note</span>
-              <input
+              <GrowingTextarea
                 className={`${styles.fieldInput} ${editedClass('note', note)}`}
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
+                style={{ minHeight: 36, padding: '7px 11px', lineHeight: 1.5 }}
+                onChange={(event) => setNote(event.target.value)}
                 placeholder="Internal notes — visible on the SO detail page only"
               />
             </label>

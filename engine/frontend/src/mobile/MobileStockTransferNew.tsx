@@ -12,6 +12,7 @@ import { FreshMount } from "../lib/freshMount";
 import { useIdempotencyKey } from "../lib/idempotency";
 import { MobileSkuPicker, type PickedSku } from "./MobileSkuPicker";
 import { DateField } from "../vendor/scm/components/DateField";
+import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
 
 /* ------------------------------------------------------------------ *
  * Mobile New Stock Transfer — From -> To (must differ) + date + notes,
@@ -95,13 +96,15 @@ function MobileTransferLine({
             : `avail ${avail}`}
         </span>
       </div>
-      <input
-        className="cal-sel"
-        style={{ marginTop: 8, fontSize: 13 }}
-        value={line.notes ?? ""}
-        onChange={(e) => setNotes(line._key, e.target.value)}
-        placeholder="Remarks (optional) — shown as Description 2"
-      />
+      <div style={{ marginTop: 8 }}>
+        <GrowingTextarea
+          className="cal-sel"
+          style={{ fontSize: 13, cursor: "text" }}
+          value={line.notes ?? ""}
+          onChange={(event) => setNotes(line._key, event.target.value)}
+          placeholder="Remarks (optional), shown as Description 2"
+        />
+      </div>
     </div>
   );
 }
@@ -245,7 +248,7 @@ function MobileStockTransferForm({
           </div>
           <div className="st-fld">
             <span className="st-fl">Notes</span>
-            <input className="cal-sel" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" />
+            <GrowingTextarea className="cal-sel" style={{ cursor: "text" }} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Optional" />
           </div>
         </div>
 

@@ -33,6 +33,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useDocNumberInAddress } from '../../lib/docRef';
 import { History, Save, X, Trash2, Send, Ban, AlertTriangle, Search, Wand2, Undo2, ChevronRight, ChevronDown, EyeOff, Rows3, List, Printer, Pencil, Plus, Camera, Download } from 'lucide-react';
 import { Button } from '@2990s/design-system';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { SkeletonDetailPage } from '../../vendor/scm/components/Skeleton';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
@@ -637,10 +638,10 @@ export const StockTakeDetail = () => {
             <div className={styles.field}>
               <span className={styles.fieldLabel}>Notes</span>
               {editingHeader ? (
-                <input type="text" className={styles.fieldInput} value={draftNotes}
-                  onChange={(e) => setDraftNotes(e.target.value)} aria-label="Notes" />
+                <GrowingTextarea className={styles.fieldInput} value={draftNotes}
+                  onChange={(event) => setDraftNotes(event.target.value)} aria-label="Notes" />
               ) : (
-                <div style={{ padding: '8px 0', fontSize: 'var(--fs-13)', color: t.notes ? 'var(--c-ink)' : 'var(--fg-muted)' }}>
+                <div className="whitespace-pre-wrap break-words" style={{ padding: '8px 0', fontSize: 'var(--fs-13)', color: t.notes ? 'var(--c-ink)' : 'var(--fg-muted)' }}>
                   {t.notes || '(none)'}
                 </div>
               )}

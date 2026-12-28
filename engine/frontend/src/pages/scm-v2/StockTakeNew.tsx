@@ -25,6 +25,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Save, X, ClipboardList } from 'lucide-react';
 import { Button } from '@2990s/design-system';
+import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { useWarehouses } from '../../vendor/scm/lib/inventory-queries';
@@ -284,10 +285,9 @@ export const StockTakeNew = () => {
           <div style={{ marginTop: 'var(--space-3)' }}>
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Notes</span>
-              <input
-                type="text"
+              <GrowingTextarea
                 value={notes}
-                onChange={(e) => setNotes(e.target.value)}
+                onChange={(event) => setNotes(event.target.value)}
                 placeholder="e.g. Monthly cycle count · KL warehouse"
                 className={styles.fieldInput}
               />
