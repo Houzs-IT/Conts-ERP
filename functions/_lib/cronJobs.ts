@@ -222,7 +222,7 @@ const HP_SWEEP_AHEAD_DAYS = 180;
 
 /** Every 5 minutes: pull what HostPlatform changed since the last good run, for every building. This is how HostPlatform
  *  reaches us: its webhook has one slot and StreamHost holds it. It is the Pull button's work (importReservations, source
- *  'api': an existing booking keeps its money, channel, notes, guest and staff check-in/out; nothing is deleted), limited by
+ *  'api': an existing booking keeps its money, channel, notes, guest and staff check-in/out, and only an empty guest phone is filled; nothing is deleted), limited by
  *  updated_after. The time is only moved on once every building was read and written, so a failed run is repeated whole.
  *  Reads HostPlatform only; with dryRun nothing is written, here or there. */
 export async function hostplatformPull(env: Env, o: RunOptions = {}): Promise<JobReport> {
@@ -289,11 +289,12 @@ async function hostplatformWrite(env: Env, job: string, startedAt: Date, w: { up
   const problems = result ? [...result.errors, ...result.skippedRows].map(e => e.reason) : [];
   // Only a run that changed something, or could not place a booking, leaves a line in History: these run all day. A
   // booking left out used to leave no trace at all (owner report, 2 Nov 2026).
-  if (result && (result.created || result.updated || effects?.cancelled.length || result.errors.length)) {
+  const phonesFilled = result?.stats?.phonesFilled ?? 0;
+  if (result && (result.created || result.updated || phonesFilled || effects?.cancelled.length || result.errors.length)) {
     await audit(env, {
       actorId: null, actorLabel: 'Scheduled job', action: job === 'hostplatform-pull' ? 'import.hostplatform.scheduled' : 'import.hostplatform.sweep',
       entityTable: 'import', entityId: 'hostplatform',
-      after: { ...w, pulled: pulled.length, created: result.created, updated: result.updated, cancelled: effects?.cancelled.length ?? 0, problems: problems.length, firstProblems: problems.slice(0, 5) },
+      after: { ...w, pulled: pulled.length, created: result.created, updated: result.updated, phonesFilled, cancelled: effects?.cancelled.length ?? 0, problems: problems.length, firstProblems: problems.slice(0, 5) },
     }).catch(() => {});
   }
   return { dryRun: false as const, pulled: pulled.length, created: result?.created ?? 0, updated: result?.updated ?? 0, items: [...items, ...problems.slice(0, 20)] };

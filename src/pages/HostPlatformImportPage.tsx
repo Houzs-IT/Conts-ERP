@@ -296,7 +296,7 @@ function ApiPull() {
 
   const hint = info.data && !info.data.configured
     ? 'Not set up here yet: HOSTPLATFORM_BASE_URL and the HOSTPLATFORM_ACCESS_TOKEN secret are needed.'
-    : 'Reads every reservation from the date below onward, cancellations included, straight from HostPlatform. Preview first: it shows what would be added, changed, cancelled and left out, and saves nothing. Reservations already here keep their amounts, notes, guest and check-in/out; only dates, unit, guest count and cancellations follow HostPlatform. Nothing is deleted and nothing is sent to HostPlatform.';
+    : 'Reads every reservation from the date below onward, cancellations included, straight from HostPlatform. Preview first: it shows what would be added, changed, cancelled and left out, and saves nothing. Reservations already here keep their amounts, notes, guest and check-in/out; only dates, unit, guest count and cancellations follow HostPlatform, and a guest without a phone gets the one typed there. Nothing is deleted and nothing is sent to HostPlatform.';
   const busy = !!run?.busy;
   return (
     <Step no="API" title="Pull reservations from HostPlatform" hint={hint} run={run}
