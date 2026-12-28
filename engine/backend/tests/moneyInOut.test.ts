@@ -296,6 +296,27 @@ describe('the names under a row', () => {
     expect(names(r, 'out:costOfSales/651-0002')).toEqual({ 'HOUSE SEVEN': 3_334, 'SUPPLIER TWO': 25_000, Discount: -1_000, 'PV-7': 15_000 });
     expect(names(r, 'out:costOfSales/651-0001')).toEqual({ 'C-1': 12_345, 'SUPPLIER ONE': 23_333 });
   });
+
+  test('a unit let under two listings is one name, and its entries say which of the two', async () => {
+    const listed = (id: string, unit_code: string, main_unit_code: string | null): Row => ({ id, building: 'TOWER', unit_code, unit_number: null, main_unit_code });
+    const two = () => world({
+      // A-3's first listing has nothing in the period. A-4 (2) has another owner: main_unit_code is null, as the view says it.
+      conts_units: [...TABLES.conts_units!, listed('u-1b', 'A-1 (2)', 'A-1'), listed('u-3b', 'A-3 (2)', 'A-3'), listed('u-4b', 'A-4 (2)', null)],
+      v_gl_entries: [...LINES,
+        ...entry('JE-50', '2026-11-20', 'ABNB P-2', [['310-0010', 95_000], ['551-0001', -70_000, { ...RENTAL, unit_id: 'u-1b' }], ['551-0001', -20_000, { ...RENTAL, unit_id: 'u-3b' }], ['551-0001', -5_000, { ...RENTAL, unit_id: 'u-4b' }]]),
+        ...entry('JE-51', '2026-11-21', 'ACJ AC-3', [['400-0000', 6_000, { party_name: 'SUPPLIER TWO', unit_id: 'u-1b' }], ['310-0010', -6_000]]),
+      ],
+    });
+    const r = await report(two());
+    const STAYS = 'in:tradingIncome/551-0001';
+    expect(names(r, STAYS, '2026-11')).toEqual({ 'TOWER A-1': 200_000 + 70_000, 'TOWER A-3': 20_000, 'TOWER A-4 (2)': 5_000 });
+    expect(figures(r)[STAYS]).toBe(figures(await report())[STAYS]! + 95_000);
+    // Under a supplier too; and each name there is has its building.
+    expect(names(r, 'out:suppliers/400-0000')).toMatchObject({ 'SUPPLIER TWO > TOWER A-1': 9_000 + 6_000 });
+    expect(r.buildings).toMatchObject({ 'TOWER A-1': 'TOWER', 'TOWER A-3': 'TOWER', 'TOWER A-4 (2)': 'TOWER' });
+    const own = (await moneyEntries(two(), CO, [CO], '2026-11-01', '2026-12-31', null, STAYS)).filter((e) => e.names[0] === 'TOWER A-1');
+    expect(own.map((e) => [e.jeNo, e.place, e.amountSen])).toEqual([['JE-04', 'TOWER A-1', 200_000], ['JE-50', 'TOWER A-1 (2)', 70_000]]);
+  });
 });
 
 describe('the arithmetic', () => {
@@ -378,7 +399,7 @@ describe('who reads it', () => {
   });
 
   test('a read that fails is said, never a smaller figure', async () => {
-    for (const missing of [{ v_gl_entries: ['department'] }, { ap_invoice_lines: ['sub_department_id'] }, { pv_allocations: ['applied_sen'] }, { accounts: ['acc_money'] }, { conts_units: ['building'] }, { projects: ['building'] }]) {
+    for (const missing of [{ v_gl_entries: ['department'] }, { ap_invoice_lines: ['sub_department_id'] }, { pv_allocations: ['applied_sen'] }, { accounts: ['acc_money'] }, { conts_units: ['building'] }, { conts_units: ['main_unit_code'] }, { projects: ['building'] }]) {
       const [status, body] = await app(BOOKS, missing)(`/r?${PERIOD}`);
       expect([status, String(body.message)]).toEqual([500, expect.stringMatching(/^Receipts and payments could not be read: /)]);
     }

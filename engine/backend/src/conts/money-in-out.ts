@@ -331,8 +331,10 @@ async function readBooks(sb: Db, companyId: number, layoutIds: number[], from: s
       const is = code === null ? 'suppliers' : kind(code);
       const who = nameOnly(line.party_name || payee);
       const place = placeOf(tags);
+      /* A unit let under two listings is one name (owner, 28 Dec 2026); `place` still says which of the two. */
+      const unit = place && (labels.value.mainOf.get(place) ?? place);
       const note = wordsOf(tags);
-      const names = who && (is === 'customers' || is === 'suppliers') ? [oneName(who), place ?? NO_PLACE] : [place ?? (who ? oneName(who) : note || line.source_doc_no || line.je_no)];
+      const names = who && (is === 'customers' || is === 'suppliers') ? [oneName(who), unit ?? NO_PLACE] : [unit ?? (who ? oneName(who) : note || line.source_doc_no || line.je_no)];
       amounts.push({
         side, group: groupOf(side, is, sen), key: code ?? AHEAD.key, code, account: code === null ? AHEAD.name : accounts.get(code)?.name ?? code, sen, part: partOf(tags),
         line, who, place, note, bank, names,

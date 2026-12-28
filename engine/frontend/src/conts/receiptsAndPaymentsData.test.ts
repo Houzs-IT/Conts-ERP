@@ -209,6 +209,8 @@ describe("a name's own entries", () => {
     expect(heads(unit, [stay])).toEqual(["Date", "Bank or cash", "Ref"]);
     expect(heads(unit, [stay, { ...stay, note: "HM-ONE", who: "MR ONE" }])).toEqual(["Date", "Description", "Who", "Bank or cash", "Ref"]);
     expect(heads(line("out:suppliers/400-0000/SUPPLIER TWO"), [entry("3", ["SUPPLIER TWO", "HOUSE SEVEN"], { place: "HOUSE SEVEN" })])).toEqual(["Date", "Unit or project", "Bank or cash", "Ref"]);
+    // A unit let under two listings: which of the two each entry was for.
+    expect(heads(unit, [stay, { ...stay, place: "TOWER A-2 (2)" }])).toEqual(["Date", "Unit or project", "Bank or cash", "Ref"]);
     // A document people have no name for is known by its number, or by the entry's.
     const ref = (over: Partial<MoneyEntry>) => { const { said, own } = ledgerOf(unit, [{ ...stay, ...over }]); return said.at(-1)!.of(own[0]!); };
     expect([ref({}), ref({ reference: null }), ref({ reference: null, sourceDocNo: null })]).toEqual(["PV-1", "PV-1", "1"]);
