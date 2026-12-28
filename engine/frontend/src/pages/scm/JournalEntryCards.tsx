@@ -135,7 +135,11 @@ const tagsOf = (l: JournalEntryLine): Pick<DraftLine, 'projectId' | 'unitId'> =>
 /** What a copy carries into the draft form: the narration and the lines,
     never the date (a copy is a new month's) nor the party (the person on a
     salary line changes with the month, the account does not). */
-export type DraftSeed = { narration: string; lines: DraftLine[] };
+export type DraftSeed = {
+  narration: string; lines: DraftLine[];
+  /** Conts: filled from the payroll file (conts/payrollJournal.ts), with that month's own date. */
+  payroll?: { entryDate: string };
+};
 
 /** A saved line's sub-department, when it has one (SOP 1.1). */
 const subOf = (l: JournalEntryLine): { subDepartmentId?: string } => {
@@ -200,7 +204,7 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
   const accounts = useAccounts();
   const createM = useCreateJournalEntry();
   const editM = useEditJournalEntry();
-  const [entryDate, setEntryDate] = useState(() => editing?.entryDate ?? todayMyt());
+  const [entryDate, setEntryDate] = useState(() => editing?.entryDate ?? initial?.payroll?.entryDate ?? todayMyt());
   const [narration, setNarration] = useState(initial?.narration ?? '');
   const [lines, setLines] = useState<DraftLine[]>(initial && initial.lines.length > 0 ? initial.lines.map((l) => ({ ...l })) : [{ ...EMPTY_LINE }, { ...EMPTY_LINE }]);
 
@@ -286,7 +290,7 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
         ) : (
           <>
             New manual journal (draft — posting is a separate step)
-            {initial && <span style={{ fontWeight: 400, fontSize: 'var(--fs-13)', color: 'var(--c-ink-soft, #555)' }}> · copied — check the date, the figures and the notes before saving</span>}
+            {initial && <span style={{ fontWeight: 400, fontSize: 'var(--fs-13)', color: 'var(--c-ink-soft, #555)' }}> · {initial.payroll ? 'from the payroll file — check the figures' : 'copied — check the date, the figures and the notes'} before saving</span>}
           </>
         )}
       </div>

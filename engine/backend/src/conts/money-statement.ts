@@ -33,6 +33,7 @@ const RENOVATION: Heading = { id: 'renovation', label: 'Renovation cost', under:
   { id: 'fixture', label: 'Fixture', under: ['601-'] },
   { id: 'carpentry', label: 'Carpentry', under: ['602-'] },
   '603-', '620-', '629-', 'suppliers of renovation',
+  { id: 'salaries', label: 'Salaries', under: ['606-'] },
 ] };
 const SALARY: Heading = { id: 'salary', label: 'Fixed salary', under: ['410-', '-S001'] };
 const WAGES: Heading = { id: 'wages', label: 'Variable salary', under: ['902-S001', '903-S001', '910-S001', '900-S002'] };

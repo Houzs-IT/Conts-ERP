@@ -25,7 +25,8 @@
 // A payment to a supplier has its line on the creditors, which says nothing about what was bought. A voucher is read through
 // the bills it settled: the accounts, department and team of the bills' own lines, as the Profit and loss has them.
 // AutoCount's payments (until November 2026) do not say which bill they paid: they are read through the supplier's bills by
-// their amounts (autocount-payments.ts). One with no bill to go by is under its department's own costs.
+// their amounts (autocount-payments.ts). One with no bill to go by is under its department's own costs. A payment of salaries
+// owed is read through the month's salary journal in the same way (salary-payments.ts).
 //
 // A row opens to the names its money goes by (owner, 28 Dec 2026: more detail, and rows that open): on a customers' or a
 // suppliers' account whose it is, and under each the units or projects it was for; on any other account the unit or project,
@@ -50,6 +51,7 @@ import { CLEANING_PROJECT, keptBills, paidFor, shareOver, type Cost } from './au
 import { BEFORE_LOANS, LOANS, NET, PARTS, isSomeones, isSuppliers, rowId, statementOf, type Part, type Placed, type StatementRow } from './money-statement';
 import { ownUseOf } from './own-use';
 import { NO_EMAIL, askUnitPlaces, askerEmail, placeOf, type LinePlace } from './pnl-rental-split';
+import { salariesPaid, salaryJournals } from './salary-payments';
 import { cleaningTeam, loadSubDepartments, maintenanceTeam } from './sub-departments';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped throughout the acc layer */
@@ -253,10 +255,16 @@ async function readBooks(sb: Db, companyId: number, from: string, to: string, as
   const inTeam: InTeam = (c) => ({ code: c.code, sen: c.sen, tags: {
     ...(c.words ? { notes: c.words } : {}), ...(cleaning && c.project === CLEANING_PROJECT ? { department: 'rental', sub_department_id: cleaning } : {}),
   } });
-  const [bills, byAmount] = await Promise.all([
+  const [journals, bills, byAmount] = await Promise.all([
+    salaryJournals(sb, companyId, accounts.keys()),
     billsPaidBy(sb, companyId, [...entries.values()].filter(settles).map((lines) => String(lines[0]!.source_doc_no)), inTeam),
     billsByAmount(sb, companyId, [...entries.values()].filter((lines) => lines[0]!.source_type === 'ACJ' && lines.some(isMoney)).flat().filter((l) => l.party_code && onCreditors(l)), inTeam),
   ]);
+  /* What salaries owe, paid by a line of its own or through a bill. */
+  const salaries = salariesPaid<GlLine | BillLine>(journals, teams.list, [...entries.values()].filter((lines) => lines.some(isMoney)).flatMap((lines) => [
+    ...lines.map((l) => ({ of: l, day: l.entry_date, code: l.account_code, sen: netSen(l), team: l.sub_department_id })),
+    ...(settles(lines) ? bills.get(String(lines[0]!.source_doc_no)) ?? [] : []).map((b) => ({ of: b, day: lines[0]!.entry_date, code: b.code, sen: b.sen, team: b.tags?.sub_department_id ?? null })),
+  ]));
   const partOf = (t: Tags): Part => {
     if (t.department === 'shared') return 'company';
     if (t.department !== 'rental') return 'renovation';
@@ -311,8 +319,9 @@ async function readBooks(sb: Db, companyId: number, from: string, to: string, as
     };
     const bySupplier = settles(lines);
     for (const l of lines) {
-      const bought = byAmount.get(l);
-      if (bought) { autocount.add(month); for (const b of bought) add(l, b.code, b.sen, b.tags); }
+      const bought = byAmount.get(l) ?? salaries.get(l);
+      if (byAmount.has(l)) autocount.add(month);
+      if (bought) for (const b of bought) add(l, b.code, b.sen, b.tags);
       else if (!isMoney(l) && !(bySupplier && onCreditors(l))) add(l, l.account_code, netSen(l));
     }
     if (!bySupplier) continue;
@@ -320,7 +329,7 @@ async function readBooks(sb: Db, companyId: number, from: string, to: string, as
     const creditors = lines.filter(onCreditors);
     const plain = creditors.find((l) => l.department === DEFAULT_DEPARTMENT) ?? creditors[0]!;
     const read = bills.get(String(plain.source_doc_no)) ?? [];
-    for (const b of read) add(plain, b.code ?? plain.account_code, b.sen, b.tags);
+    for (const b of read) for (const x of salaries.get(b) ?? [b]) add(plain, x.code ?? plain.account_code, x.sen, { ...b.tags, ...x.tags });
     add(plain, null, creditors.reduce((s, l) => s + netSen(l), 0) - sumOf(read));
   }
   const parts = PARTS.filter((p) => (p !== 'cleaning' || cleaning) && (p !== 'maintenance' || maintenance));
