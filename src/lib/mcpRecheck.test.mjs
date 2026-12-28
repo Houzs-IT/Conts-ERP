@@ -472,10 +472,11 @@ test('the sign-out routes are vetted the repo\'s own way, and the department car
 
 test('a route that writes its own rows again is vetted in mcpWriteOverrides, never let through by a weaker rule', () => {
   // Each of these clears rows it writes again in the same save: the automatic jobs a stay plans, a penalty's own
-  // lines, a job's own cost line, a category choice, a unit's own price. The reason is written down, in the repo's
-  // own two words ("own lines", "internal recompute"), and says what the person would see.
+  // lines, a job's own cost line, a category choice, a unit's own price, the balance a final statement carries to a
+  // later month. The reason is written down, in the repo's own two words ("own lines", "internal recompute"), and
+  // says what the person would see.
   for (const k of ['POST /api/reservations', 'POST /api/reservations/import', 'POST /api/maintenance/issues/:id/complete',
-    'POST /api/penalties', 'PUT /api/penalties/:id', 'PUT /api/users/:id/category-access',
+    'POST /api/penalties', 'PUT /api/penalties/:id', 'PUT /api/users/:id/category-access', 'POST /api/statements/finalise',
     'PUT /api/departments/:id/category-access', 'PUT /api/housekeeping/unit-prices']) {
     const [m, p] = k.split(' ');
     assert.equal(C.deletesRowsUnallowed(m, p), false, `${k}: what it clears is written down`);

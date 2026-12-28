@@ -74,6 +74,9 @@ export const WRITE_OVERRIDES: Readonly<Record<string, WriteOverride>> = {
   'POST /api/reservations/:id/cancel': { allowDelete: { tables: ['maintenance_issues', 'tasks'], why: 'internal recompute', reason: `A cancel, not a delete: the reservation is kept. ${AUTO_JOBS}` } },
   'POST /api/reservations/:id/duplicate': { allowDelete: { tables: ['maintenance_issues'], why: 'internal recompute', reason: AUTO_JOBS } },
   'POST /api/reservations/:id/unit-move': { allowDelete: { tables: ['company_late_changes', 'owner_adjustments'], why: 'internal recompute', reason: 'The late changes of a locked month are worked out again for the old and the new unit (ownerLocks.ts syncLate); the reservation is kept.' } },
+  // Make final, 28 Dec 2026: the balance of a unit that is short is one charge the system writes on a later month
+  // (carryOver.ts), as the late changes above are. Nothing of it exists before the first Make final of a month.
+  'POST /api/statements/finalise': { allowDelete: { tables: ['owner_adjustments'], why: 'internal recompute', reason: 'The balance a month carried to a later one is written again from the new figures when that month is made final once more. Only that charge of the system\'s own is replaced, and only while no final statement or O2 lock has it: one that somebody typed is never touched.' } },
   // POST /api/units/:id/channex-setup is not allowed: its queue flush also deletes sent rows and the call log for every
   // unit (review of #1765), so it is never through the AI Connector.
   // the lines of a new record (a fresh id: nothing to drop)

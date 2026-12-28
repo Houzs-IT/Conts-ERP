@@ -137,6 +137,12 @@ which `mcpWriteOverrides.ts` says in the repo's own two words: the automatic job
 person's or a department's category choice, and a unit's own price for a service. Each reason says what the person
 sees on the card instead.
 
+`POST /api/statements/finalise` is written down there too (28 Dec 2026). From November 2026 a unit that is short
+carries its balance to its next open month, as a charge the system writes; when the month is unlocked and made final
+once more, that one charge is written again from the new figures. The first time there is nothing to replace, so the
+card's trial run lists the new charge like any other record; after that, the card says that rows of its own are
+rewritten.
+
 Sixteen of the 34 cannot be shown at all and stay shut for that reason, each written down with it in
 `CANNOT_BE_CARDED` (`mcpOpenActions.ts`): the workbook import, the three channel syncs, the bulk assigns, the finance
 runs whose deletions are decided inside the transaction (the Airbnb reconciliation, the owner-close and final
