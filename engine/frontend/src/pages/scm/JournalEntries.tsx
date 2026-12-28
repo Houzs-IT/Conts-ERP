@@ -60,6 +60,10 @@ const td: React.CSSProperties = { padding: '4px 8px', verticalAlign: 'top', bord
 const num: React.CSSProperties = { ...td, textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
 const head: React.CSSProperties = { ...td, background: 'var(--c-cream-2, rgba(34,31,32,0.03))', fontWeight: 600, cursor: 'pointer' };
 
+/* The page's title stays pinned over what scrolls (PageHeader measures where it ends and publishes it). */
+const pinnedTitleEnds = (): number => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--page-header-offset')) || 0;
+const belowPinnedTitle: React.CSSProperties = { scrollMarginTop: 'calc(var(--page-header-offset, 0px) + 12px)' };
+
 const myt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 const monthStart = (): string => `${myt().slice(0, 7)}-01`;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -200,11 +204,11 @@ export const JournalTab = () => {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /* The card opens above the list. Asked for from further down (an entry of the list, a long form just saved), it is
-     brought into view. */
+     brought into view, below the page's pinned title: the card's first row holds Post. */
   const cardRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const opened = cardRef.current;
-    if (selectedId && opened && opened.getBoundingClientRect().top < 0) opened.scrollIntoView({ block: 'start' });
+    if (selectedId && opened && opened.getBoundingClientRect().top < pinnedTitleEnds()) opened.scrollIntoView({ block: 'start' });
   }, [selectedId]);
   const [creating, setCreating] = useState(false);
   const [toOpen, setToOpen] = useState(askedEntry);
@@ -272,7 +276,7 @@ export const JournalTab = () => {
       {creating && <NewJournalForm key={seed?.key ?? 0} initial={seed?.draft ?? null} editing={seed?.editing ?? null} onDone={openSaved} />}
       {payroll && <PayrollJournal key={payroll.key} read={payroll.read} onClose={() => setPayroll(null)} onSaved={openSaved} />}
       {selectedId && (
-        <div ref={cardRef}>
+        <div ref={cardRef} style={belowPinnedTitle}>
           <JeDetailCard id={selectedId} onClose={() => setSelectedId(null)}
             onCopy={(draft) => { setSeed({ key: Date.now(), draft }); setCreating(true); setSelectedId(null); setPayroll(null); }}
             onEdit={(editing) => { setSeed({ key: Date.now(), draft: editing, editing }); setCreating(true); setSelectedId(null); setPayroll(null); }} />
