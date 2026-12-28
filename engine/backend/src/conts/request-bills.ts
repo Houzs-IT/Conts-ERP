@@ -1,6 +1,6 @@
 // Conts only (not part of Houzs's code): the AP invoices of a payment request split into two (finance, 24 Dec 2026: "provide
 // me the option to split bill, so that i can create 2 ap invoices"). Two invoices sent under one request are booked as two
-// bills, each naming the request (ap_invoices.payment_request_id) and its part (request_part 1 or 2, migration 0534); the
+// bills, each naming the request (ap_invoices.payment_request_id) and its part (request_part 1 or 2, migration 0546); the
 // request's own ap_invoice_id stays on one of them. A bill that is not a part has no request_part, and nothing here
 // touches it. Every reader that asks "which bills is this request paid through" beyond ap_invoice_id asks here.
 

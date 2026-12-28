@@ -177,7 +177,7 @@ function TodoCard({ rows, p }: { rows: TodoRow[]; p: BetaTabProps }): ReactEleme
           return;
         case "po":
           await markPoDone(p.projectId, m.today);
-          p.onDone("PO done");
+          p.onDone("Marked sent");
           return;
       }
     } catch (e) {

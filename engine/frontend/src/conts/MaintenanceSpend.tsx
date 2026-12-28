@@ -14,6 +14,7 @@
 // under the claims ("在这边做tab， 别做在claim 表下面"). One line a payment, with a word for where it stands with the
 // owners; a double-click opens it, where the owners are charged ("做好看整齐，要可以双击点开").
 import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent } from "react";
+import { isMonth, oneOf, useListMemory } from "../hooks/useListMemory";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "../components/Layout";
 import { Badge } from "../components/Badge";
@@ -23,7 +24,7 @@ import { DataTable, type Column } from "../components/DataTable";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { useChoice } from "../vendor/scm/components/ChoiceDialog";
 import { Modal } from "../vendor/scm/components/Modal";
-import { fmtSenPlain } from "../vendor/shared/format";
+import { fmtSenPlain, fmtDate } from "../vendor/shared/format";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
 import {
   CHARGE_STATE, ChargeBadge, ChargeOwnerDialog, PLACEMENT_SHORT, SOURCE, chargeState, chargedOf, type FinanceRow,
@@ -32,6 +33,7 @@ import { FileButtons } from "./ClaimsParts";
 import { RECEIPT_STATUS, financeReceiptFileUrl } from "./claimsQueries";
 import { monthName, shiftMonth, thisMonth } from "./months";
 import { CONTS_EMBEDDED, openInPropertyOs } from "./embed";
+import { humaniseStatusKey } from "../vendor/scm/lib/status-pill";
 
 /** Where a job stands, as Property OS shows it. */
 export type JobStage = "done" | "repaired" | "open";
@@ -82,7 +84,7 @@ const TAB_LABEL: Record<Tab, string> = { claims: "Staff claims", finance: "Paid 
 
 export const lineCount = (n: number): string => `${n} ${n === 1 ? "receipt line" : "receipt lines"}`;
 /** A receipt's status in words, as on Petty cash. */
-export const statusLabel = (s: string): string => (RECEIPT_STATUS as Record<string, string>)[s] ?? s;
+export const statusLabel = (s: string): string => (RECEIPT_STATUS as Record<string, string>)[s] ?? humaniseStatusKey(s);
 /** A job's stage in Property OS's words. */
 export const STAGE: Record<JobStage, string> = { done: "Done", repaired: "Repair finished", open: "Open" };
 /** Who pays a job, as Property OS's Maintenance words it. */
@@ -98,7 +100,7 @@ export function ownerPays(r: SpendRow, jobsToChoose = 0): { sen: number | null; 
   if (r.jobId) {
     const j = r.jobCharge;
     if (!j) return { sen: null, why: "Set in the job" };
-    if (j.ownerChargedSen) return { sen: j.ownerChargedSen, why: j.billingDate ? `Charged, billed ${j.billingDate}` : "Charged" };
+    if (j.ownerChargedSen) return { sen: j.ownerChargedSen, why: j.billingDate ? `Charged, billed ${fmtDate(j.billingDate)}` : "Charged" };
     if (j.stage === "done") return { sen: null, why: j.chargeTo && j.chargeTo !== "owner" ? `Done · ${PAYER[j.chargeTo] ?? j.chargeTo}` : "Done, nothing charged" };
     const who = j.chargeTo && j.chargeTo !== "owner" ? ` · ${PAYER[j.chargeTo] ?? j.chargeTo}` : "";
     const quote = j.quoteSen != null && (!j.chargeTo || j.chargeTo === "owner") ? ` · quote ${fmtSenPlain(j.quoteSen)}` : "";
@@ -117,7 +119,7 @@ export function ownerPaysInFull(r: SpendRow, jobsToChoose = 0): string {
     const j = r.jobCharge;
     if (!j) return "What the owner pays is set in the job, in Maintenance.";
     if (j.ownerChargedSen) {
-      return `The owner is charged RM ${fmtSenPlain(j.ownerChargedSen)} through the job${j.billingDate ? `, billed ${j.billingDate}` : ""}. `
+      return `The owner is charged RM ${fmtSenPlain(j.ownerChargedSen)} through the job${j.billingDate ? `, billed ${fmtDate(j.billingDate)}` : ""}. `
         + "This receipt is part of the job's cost, so it is not charged on its own.";
     }
     const payer = j.chargeTo && j.chargeTo !== "owner" ? PAYER_NAMED[j.chargeTo] ?? j.chargeTo : null;
@@ -212,7 +214,7 @@ function SpendLineDialog({ r, choices, mayChoose, busy, onChoose, onClose }: {
     try { await onChoose(r, setProblem); } finally { setChoosing(false); }
   };
   const owner = ownerPays(r, choices.length);
-  const facts: Array<[string, string]> = [["Date", r.spendDate], ["Unit", r.unitLabel ?? "—"], ["Shop", r.shop ?? "—"], ["Handed in by", r.handedInBy || "—"]];
+  const facts: Array<[string, string]> = [["Date", fmtDate(r.spendDate)], ["Unit", r.unitLabel ?? "—"], ["Shop", r.shop ?? "—"], ["Handed in by", r.handedInBy || "—"]];
   const title = (
     <span>
       {r.receiptNo}
@@ -316,7 +318,7 @@ function FinanceOwnerCell({ r }: { r: FinanceRow }) {
 
 export function MaintenanceSpend() {
   const latest = thisMonth();
-  const [month, setMonth] = useState(shiftMonth(latest, -1));
+  const [month, setMonth] = useListMemory("maintenance-spend", "month", shiftMonth(latest, -1), isMonth);
   const [problem, setProblem] = useState<string | null>(null);
   const qc = useQueryClient();
   const choose = useChoice();
@@ -336,7 +338,7 @@ export function MaintenanceSpend() {
   const finance = d?.finance;
   const mayCharge = !!d?.mayChargeOwner && !!finance?.ready;
   const [charging, setCharging] = useState<FinanceRow | null>(null);
-  const [tab, setTab] = useState<Tab>("claims");
+  const [tab, setTab] = useListMemory<Tab>("maintenance-spend", "tab", "claims", oneOf("claims", "finance"));
   /* The receipt line open in its dialog, by its id: the dialog shows the line as the list now has it, so a job chosen
      there shows at once. */
   const [openLine, setOpenLine] = useState<string | null>(null);
@@ -350,7 +352,7 @@ export function MaintenanceSpend() {
     const jobId = await choose({
       title: `Which job is ${r.receiptNo}'s RM ${fmtSenPlain(r.amountSen)} for?`,
       body: `${r.unitLabel ?? "The unit"}${r.what ? `: ${r.what}` : ""}. Its cost then counts on the job, and the owner is charged through the job.`,
-      options: jobs.map((j) => ({ value: j.id, label: j.title, detail: [j.reportedOn ? `Reported ${j.reportedOn}` : null, STAGE[j.stage]].filter(Boolean).join(" · ") })),
+      options: jobs.map((j) => ({ value: j.id, label: j.title, detail: [j.reportedOn ? `Reported ${fmtDate(j.reportedOn)}` : null, STAGE[j.stage]].filter(Boolean).join(" · ") })),
     });
     if (!jobId) return;
     say(null);
@@ -380,7 +382,7 @@ export function MaintenanceSpend() {
 
   const columns = useMemo<Column<SpendRow>[]>(() => [
     {
-      key: "date", label: "Date", render: (r) => <span style={num}>{r.spendDate}</span>, getValue: (r) => r.spendDate,
+      key: "date", label: "Date", render: (r) => <span style={num}>{fmtDate(r.spendDate)}</span>, getValue: (r) => r.spendDate,
       filterType: "date", dateValue: (r) => r.spendDate,
     },
     { key: "unit", label: "Unit", render: (r) => (r.unitLabel ? <span style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{r.unitLabel}</span> : dash), getValue: (r) => r.unitLabel ?? "" },
@@ -434,7 +436,7 @@ export function MaintenanceSpend() {
   ], [choices, mayChoose, link.isPending]);
 
   const financeColumns = useMemo<Column<FinanceRow>[]>(() => [
-    { key: "date", label: "Date", width: "100px", render: (r) => <span style={num}>{r.date}</span>, getValue: (r) => r.date, filterType: "date", dateValue: (r) => r.date },
+    { key: "date", label: "Date", width: "100px", render: (r) => <span style={num}>{fmtDate(r.date)}</span>, getValue: (r) => r.date, filterType: "date", dateValue: (r) => r.date },
     {
       key: "payment", label: "Payment", width: "185px",
       render: (r) => (
@@ -483,13 +485,13 @@ export function MaintenanceSpend() {
           : `${monthName(month)}. What finance paid itself on ${finance?.account ?? "650-0120"}, one line per ledger line, by the day in the ledger. Double-click a payment to open it and charge its owners.`}
         actions={(
           <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
-            <button type="button" style={button} aria-label="Previous month" onClick={() => setMonth((m) => shiftMonth(m, -1))}>‹</button>
+            <button type="button" style={button} aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}>‹</button>
             <label className={styles.field} style={{ minWidth: 160 }}>
               <span className={styles.fieldLabel}>Month</span>
               <input type="month" value={month} max={latest} aria-label="Month" className={styles.fieldInput}
                 onChange={(e) => { if (/^\d{4}-\d{2}$/.test(e.target.value)) setMonth(e.target.value); }} />
             </label>
-            <button type="button" style={button} aria-label="Next month" disabled={month >= latest} onClick={() => setMonth((m) => shiftMonth(m, 1))}>›</button>
+            <button type="button" style={button} aria-label="Next month" disabled={month >= latest} onClick={() => setMonth(shiftMonth(month, 1))}>›</button>
           </div>
         )}
       />
@@ -550,7 +552,7 @@ export function MaintenanceSpend() {
             <p role="status" style={note}>Listed from November 2026. Until October, AutoCount and the owner workbook settled what owners paid back.</p>
           )}
           {finance?.listed && !finance.ready && (
-            <p role="status" style={note}>Owners cannot be charged here yet: the database update for it is not in.</p>
+            <p role="status" style={note}>Owners cannot be charged here yet: IT still has a system update to do.</p>
           )}
           {financeListed && (
             <DataTable<FinanceRow>

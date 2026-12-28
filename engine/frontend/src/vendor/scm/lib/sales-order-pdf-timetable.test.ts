@@ -66,10 +66,11 @@ describe('sales order PDF: the timetable', () => {
     }
   });
 
-  test('the sales order itself still prints its money and signatures', async () => {
+  test('the sales order itself still prints its money, and the no-signature note instead of signature boxes', async () => {
     const drawn = await printed(false);
     expect(drawn.some((t) => t.includes('RM 3,000.00'))).toBe(true);
-    expect(drawn).toContain('Customer Signature');
+    expect(drawn).toContain('This is a computer-generated document. No signature is required.');
+    expect(drawn).not.toContain('Customer Signature');
     expect(drawn.some((t) => t.includes('Works - Wiring'))).toBe(true);
   });
 });

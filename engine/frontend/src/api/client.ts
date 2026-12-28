@@ -11,6 +11,7 @@ import {
 // Multi-company (Phase 0c): stamp the active company on every request. Returns
 // {} when no company is selected (single-company / pre-activation), so the
 // backend falls back to its hostname default and nothing changes.
+import { sentenceForCode, wordsAndNextStep } from "../lib/error-sentences";
 import { companyHeader } from "../lib/activeCompany";
 // The token's storage key + the read that knows about BOTH backing stores.
 // Shared with the vendored SCM fetch layer — see lib/authToken.
@@ -25,7 +26,7 @@ import {
   requestIdFromError,
   requestIdFromResponse,
 } from "../lib/requestCorrelation";
-import { abortableDelay, abortReason, combineAbortSignals } from "../lib/abort";
+import { abortableDelay, retryWaitMs, abortReason, combineAbortSignals } from "../lib/abort";
 
 export { requestIdFromError } from "../lib/requestCorrelation";
 
@@ -131,15 +132,6 @@ function emitTelemetry(event: RequestTelemetry): void {
   }
 }
 
-function extractErrorMessage(body: string): string {
-  if (!body) return "";
-  try {
-    const parsed = JSON.parse(body);
-    if (parsed && typeof parsed.error === "string") return parsed.error;
-  } catch {}
-  return "";
-}
-
 /** Thrown when the server returns a non-OK HTTP status. Distinct from a
  *  network/timeout failure so request() knows NOT to retry it — a 403/404/500
  *  is a real answer, not a transient hang. Message keeps the historic
@@ -230,13 +222,18 @@ export function humanHttpMessage(status: number, body: string): string {
       // A code-shaped `error` is looked up, never shown raw; a sentence-shaped
       // `error` keeps the historic behaviour of being surfaced as-is.
       if (typeof j?.error === "string" && isErrorCode(j.error.trim())) {
-        const mapped = ERROR_CODE_MESSAGES[j.error.trim()];
+        const code = j.error.trim();
+        const mapped = ERROR_CODE_MESSAGES[code];
         if (mapped) return mapped;
         const fallback = j?.message ?? j?.detail ?? j?.reason;
         if (typeof fallback === "string") {
           const safe = presentable(fallback);
           if (safe) return safe;
         }
+        // No sentence from the server: the written list, then the code's own words with what to do (lib/error-sentences).
+        const written = sentenceForCode(code);
+        if (written) return written;
+        if ((status === 400 || status === 404 || status === 409 || status === 422) && code.length >= 3) return wordsAndNextStep(status, code);
       } else {
         const m = j?.error ?? j?.message ?? j?.detail ?? j?.reason;
         if (typeof m === "string") {
@@ -312,6 +309,13 @@ async function binaryFetch(
     if (!caller && e instanceof DOMException && (e.name === "TimeoutError" || e.name === "AbortError")) {
       throw correlateError(
         new Error("The server took too long to respond. Please check your connection and try again."),
+        requestId,
+      );
+    }
+    /* The browser's own "Failed to fetch" (no connection, or the connection dropped mid-upload) is not a sentence. */
+    if (!caller && e instanceof TypeError) {
+      throw correlateError(
+        new Error("The connection dropped before this got through. Check your internet connection and try again."),
         requestId,
       );
     }
@@ -397,7 +401,7 @@ async function handleResponse<T>(
       body = await res.text();
     } catch {}
     if (res.status === 403) {
-      const msg = extractErrorMessage(body) || "You don't have permission to do that";
+      const msg = humanHttpMessage(403, body);
       /* "Off, not hide": a 403 on a background GET read is a query the UI
          shouldn't have fired for this user — it must NEVER surface as a toast
          (that was the "Forbidden: missing …" storm). Only a user-initiated
@@ -511,13 +515,13 @@ async function request<T>(path: string, opts?: RequestInit): Promise<T> {
           continue;
         }
         if (e.status === 503 && method === "GET" && attempt < retries) {
-          await abortableDelay(600 + attempt * 1200, opts?.signal);
+          await abortableDelay(retryWaitMs(attempt), opts?.signal);
           continue;
         }
         // Cold-pool 503 (DB not yet touched) is safe to retry for mutations too,
         // so a save early after idle doesn't dump a raw 503 on the user.
         if (isColdPool503(e) && method !== "GET" && attempt < COLD_POOL_RETRIES) {
-          await abortableDelay(600 + attempt * 1200, opts?.signal);
+          await abortableDelay(retryWaitMs(attempt), opts?.signal);
           continue;
         }
         throw e;
@@ -525,7 +529,7 @@ async function request<T>(path: string, opts?: RequestInit): Promise<T> {
       // Network drop or our abort-timeout: retry idempotent GETs, since a
       // cold Hyperdrive connection has usually warmed by the next attempt.
       if (attempt < retries) {
-        await abortableDelay(600 + attempt * 1200, opts?.signal);
+        await abortableDelay(retryWaitMs(attempt), opts?.signal);
         continue;
       }
       /* The save did not come back. NEVER fail quietly here (owner ruling

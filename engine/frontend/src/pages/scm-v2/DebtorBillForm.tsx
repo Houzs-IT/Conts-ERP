@@ -128,7 +128,7 @@ export const DebtorBillForm = ({ mode, initial, accounts, receivedSen = 0, savin
         onKeyDown={(e) => { if (e.key === 'Insert') { e.preventDefault(); addLine(true); } }}>
         <thead>
           <tr>
-            <th style={{ ...th, width: '34%' }}>Account (credit)</th>
+            <th style={{ ...th, width: '34%' }}>Account</th>
             <th style={th}>Description</th>
             <th style={{ ...th, textAlign: 'right', width: 150 }}>Amount (RM)</th>
             <th style={{ ...th, width: 150 }}>Department</th>

@@ -1,5 +1,23 @@
 # Open items
 
+## Open after 26 Dec 2026 (experience walk batch 2 shipped; waiting on the owner)
+- Owner action: Users and roles > Permissions > Roles > Sales Executive > Supply chain > Sales orders actions > untick "See every salesperson's orders" > Save role. Decision 2 (a salesperson sees their own chain, #2058, #2072) only takes effect after this. Change it on the screen, not by migration, so pushEngineRights runs. The Sales department also has it at Full; that needs no change: the untick saves an explicit No access on the position, and a position's setting wins over its department's (functions/_lib/access.ts resolveRole). Read on 27 Dec: still ticked; all 9 active salespeople hold Sales Executive and none has a personal setting for it.
+- DONE 27 Dec: CK 1 (EMP-026) is back. FONG pressed Reset PIN at 17:11 MYT; the audit row shows role `operations_staff` -> `renovator`, which is #2053 restoring it. He signed in with the PIN at 17:12, chose his own at 17:13, signed out at 17:14. He had been using the system all along (79 audit rows; claims up to 17 Dec), so the break was after 17 Dec.
+  - Still unexplained: nothing audited ever changed his user row between 18 Nov and 27 Dec, so whatever turned him into an office account wrote `users.role` without an audit row. Worth finding before it happens to another worker.
+- Owner answers, 27 Dec 2026 (these replace the 26 Dec recommendations; latest answer wins):
+  - No change wanted (he said "不需要动"): Sales Executive "Invoices and payments" stays Full; a package made by mistake needs no new delete/switch-off work; new staff counted in payroll before they join is left as it is; the two supplier bill kinds keep their names; the dashboard money word stays; Unit report / Unit P&L / statements keep their own words and get no O1/O2/GRR line; Rental bills keeps "Accounts payable".
+  - A cancelled quotation CAN be restored. This reverses the 26 Dec ruling that cancel is the end (#2077). Being built: feat/quotation-restore.
+  - A new quotation on a project that has a salesperson is that salesperson's. Already how it works (`openerAsSalesperson` in engine/backend/src/scm/lib/renovation-quotation.ts returns '' when the project has one), so no change.
+  - A quotation whose opener's name is shared or has changed is seen only by management until its salesperson is set: OK as built.
+  - W1-14: build the instalment line "Includes RM X from VO-...".
+- Accountant (one-page sheet sent 26 Dec):
+  - late confirmation into a closed month (W6-18);
+  - units with no contract (W6-19, W7-20, W7-21; 8 owners with units but no contract, 137 units under a contract in Dec 2026, read-only count);
+  - negative bank balance display (W6-1, W6-17);
+  - display of a bank list that failed to load (W6-6).
+- Design needed: the On-site warehouse shows its code "ONSITE" on screens and PDFs. The label rule is code-first and mirrored with stored sales_location snapshots, so "On-site" needs one rule for screen, paper and old records.
+- Batch 2 refs left out because they need server data: W3-33 (name the stopped production order), W4-7 (item name on a production line), W6-29 (company name on the chart of accounts). Also left out because they are stored names: W6-3 "Untagged bank" and W6-22 group names.
+
 ## Owner decision list, 24 Nov 2026 (45 open questions answered in one go)
 - Kept as is: credit notes knock off an invoice up to what it owes, the rest stays as the customer's credit (same as Houzs); CN- and CSN- stay apart (CRN- is consignment returns); SO payments and invoice receipts stay as Houzs records them; hidden supply chain menus stay hidden; delivery schedule not tied to DOs; quotation and contract defaults; at-risk 14 days; payment-behind norms; no-show and undo rules; Guest documents under Reservations; maintenance defaults; no maintenance due date; field staff keep their own job list (no Today, no IT Support); technicians do not type claim amounts; clean charges at the unit price; statement rounding as printed; guarantee pool as built; long-term owner report rent and O2 only; one owner's report rule; old recurring costs stay; Sept 2026 first generated month (done); finance has no Users and roles (default none).
 - Already as chosen: quotation convert moves the project to Signed; item codes must exist in Products; contract PDF prints the net amount and no longer says submit our quotation; expenses can be deleted.
@@ -720,3 +738,10 @@ Suggested order. Items 1-3 together are about 2 days and close the biggest gaps.
 - Reads still capped by `.limit(2000/3000/5000)` on small tables (payments, projects, PO items, suppliers, units...) stop quietly at 1,000 rows; none is close today (see PR #1119).
 - `computeSoLifecycle` / `soCurrentDocNo` put every SO on the list into one URL: fine at 148 orders, likely breaks past ~250-400.
 - Chart of accounts (571 rows) read unpaged in several places; `accounting-chart.ts` reads every company's chart.
+- Whole SKU list (`useMfgProducts`, 18,000 SKUs read 1,000 at a time) is still read at 34 places in 27 files after the pickers PR (branch `perf/pickers-ask-for-matches`, whose description lists them): desktop Products, SO from products, stock take/transfer/adjustment, PO/PI/GRN detail, consignment, Supplier detail. Suppliers (`useSuppliers`) are also read whole on about 30 screens.
+
+## Engine sign-in checks and the key-value store (27 Dec 2026)
+- Sign-in checks no longer wait for the key-value store (ported from Hookka PR #2065): the speed gain is UNTESTED on a live system. Compare the `[req] ... ms` log line on staging for GET /api/auth/me and one list call, first click after a quiet minute, before and after.
+- With signed passes on, a request on the database path reads the session twice (the middleware re-issues the pass through `mintSessionPass`, which calls `getUserBySession` again); issue it from the user already loaded.
+- Sign-out and role changes still wait for their revocation writes (`deleteSession`, `bustUserSessions`): left waiting on purpose, moving them behind the reply needs a decision.
+- The banner and branding cache versions are still read from the key-value store on every such request (`configCacheVersion`); Hookka moved theirs to a database table, which needs a migration.

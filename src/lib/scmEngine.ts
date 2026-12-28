@@ -24,6 +24,9 @@ export const LEDGER_SCREENS: readonly LedgerScreen[] = [
   { slug: 'item-group-accounts', label: 'Item group accounts', enginePath: '/scm/accounting?tab=groups' },
   // The day the books start and the fiscal year end (finance phase 1, PR 6).
   { slug: 'ledger-setup', label: 'Ledger setup', enginePath: '/scm/ledger-setup' },
+  // Each bank's voucher letter: a voucher or a receipt on a bank without one is refused and sends finance here
+  // (owner, 26 Dec 2026: the refusal named a page no menu had).
+  { slug: 'bank-and-voucher-numbering', label: 'Bank and voucher numbering', enginePath: '/scm/settlement-setup' },
   // The letterhead and the customer payment details every invoice prints (chew, 21 Nov 2026: so finance keeps them itself).
   { slug: 'branding', label: 'Branding & payment details', enginePath: '/settings?tab=branding' },
   // Every other finance screen in the engine (chew, 2 Nov 2026: Payment requests could not be found; the menu lacked them).
@@ -36,19 +39,19 @@ export const LEDGER_SCREENS: readonly LedgerScreen[] = [
   { slug: 'staff-emails', label: 'Staff emails', enginePath: '/scm/staff-emails' },
   { slug: 'limit-requests', label: 'Limit requests', enginePath: '/scm/limit-requests' },
   { slug: 'petty-cash', label: 'Petty cash', enginePath: '/scm/petty-cash' },
-  { slug: 'ap-invoices', label: 'AP invoices', enginePath: '/scm/ap-invoices' },
+  { slug: 'ap-invoices', label: 'Supplier bills', enginePath: '/scm/ap-invoices' },
   { slug: 'supplier-ledger', label: 'Supplier ledger', enginePath: '/scm/party-ledger?kind=creditor' },
   { slug: 'deposit-invoices', label: 'Deposit invoices', enginePath: '/scm/deposit-invoices' },
   { slug: 'other-debtors', label: 'Other debtors', enginePath: '/scm/other-debtors' },
   { slug: 'credit-debit-notes', label: 'Credit / debit notes', enginePath: '/scm/credit-notes' },
-  { slug: 'not-yet-billed', label: 'Not yet billed', enginePath: '/scm/unbilled-deliveries' },
+  { slug: 'not-yet-billed', label: 'Delivered, not yet billed', enginePath: '/scm/unbilled-deliveries' },
   { slug: 'e-invoice', label: 'E-invoice', enginePath: '/scm/einvoice' },
   { slug: 'official-receipts', label: 'Official receipts', enginePath: '/scm/official-receipts' },
   { slug: 'debtors', label: 'Debtors', enginePath: '/scm/debtors' },
   { slug: 'customer-ledger', label: 'Customer ledger', enginePath: '/scm/party-ledger?kind=debtor' },
   { slug: 'outstanding', label: 'Outstanding', enginePath: '/scm/outstanding' },
   { slug: 'daily-bank', label: 'Daily bank', enginePath: '/scm/daily-bank' },
-  { slug: 'merchant-recon', label: 'Merchant recon', enginePath: '/scm/merchant-recon' },
+  { slug: 'merchant-recon', label: 'Merchant reconciliation', enginePath: '/scm/merchant-recon' },
   { slug: 'rental-unit-costs', label: 'Rental unit costs', enginePath: '/scm/rental-unit-costs' },
   { slug: 'department-spend', label: 'Spending by department', enginePath: '/scm/department-spend' },
   // What staff spent on maintenance in a month, receipt line by receipt line (chew, 4 Dec 2026).

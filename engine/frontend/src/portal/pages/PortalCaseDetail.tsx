@@ -296,7 +296,7 @@ export function PortalCaseDetailPage() {
             <div className="grid grid-cols-2 gap-x-4 gap-y-2">
               {(
                 [
-                  { label: "ASSR No", value: cs.assr_no },
+                  { label: "Case no.", value: cs.assr_no },
                   { label: "Customer", value: cs.customer_name, plain: true },
                   { label: "SO No", value: cs.doc_no },
                   { label: "Ref No.", value: cs.ref_no },

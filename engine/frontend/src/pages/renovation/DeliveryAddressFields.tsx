@@ -2,6 +2,7 @@ import { useMemo, type ReactNode } from 'react';
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
 import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
 import { StatePicker } from '../../vendor/scm/components/StatePicker';
+import { NotOnList } from '../../vendor/scm/components/NotOnList';
 import { cityPlaceholder, pickCity, pickState, useAddressCascade } from '../../vendor/scm/lib/address-cascade';
 import { countryForState, useLocalities } from '../../vendor/scm/lib/localities-queries';
 import type { DeliveryAddress } from './deliveryAddressGap';
@@ -38,7 +39,7 @@ export function DeliveryAddressFields({ address, onChange }: { address: Delivery
       <PickerField label="City">
         <SearchableSelect className={inputClass} value={address.city} disabled={localities.isLoading} ariaLabel="City"
           placeholder={localities.isLoading ? 'Loading...' : cityPlaceholder(address.state)}
-          options={cities.map((city) => ({ value: city, label: city }))}
+          options={cities.map((city) => ({ value: city, label: city }))} noMatch={(typed) => <NotOnList kind="city" typed={typed} />}
           onChange={(city) => changePlace(pickCity(localityRows, address, city))} />
       </PickerField>
       <Field label="Postcode" className="sm:col-span-2">

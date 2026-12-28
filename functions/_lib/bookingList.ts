@@ -1,3 +1,4 @@
+import { idList } from './idList';
 import { moneySql } from './bookingMoney';
 import { tablesFor, sourceSql, sampleOf, type Tables } from './demo';
 import { countryJoin, countryWhere, parseCountries, countryName, countryNameSql, countriesNamed } from './guestCountry';
@@ -33,7 +34,7 @@ const SORTS: Record<string, string> = {
 };
 
 export const BLOCK = `r.channel IN ('maintenance_block','owner_stay')`;
-const DEAD = `r.state IN ('cancelled','no_show')`;
+export const DEAD = `r.state IN ('cancelled','no_show')`;
 const OTA = `r.channel IN ('airbnb','booking_com','agoda')`;
 
 const CHANNEL_LABEL = `CASE r.channel WHEN 'airbnb' THEN 'Airbnb' WHEN 'booking_com' THEN 'Booking.com' WHEN 'agoda' THEN 'Agoda'
@@ -255,6 +256,10 @@ export function parseListQuery(url: URL, opts: { cancelledAt?: boolean } = {}): 
   const grossMin = rmArg('grossMin'), grossMax = rmArg('grossMax');
   if (grossMin !== null) add('grossRange', 'r.gross_booking_value >= ?', [grossMin]);
   if (grossMax !== null) add('grossRange', 'r.gross_booking_value <= ?', [grossMax]);
+
+  // The exact reservations the AI Connector's card lists for a bulk action (mcpRecords.ts).
+  const ids = idList(url);
+  if (ids.length) add('ids', `r.id IN (${ids.map(() => '?').join(', ')})`, ids);
 
   const [sortKey, sortDir] = (sp.get('sort') ?? '').split(':');
   const sortExpr = SORTS[sortKey];

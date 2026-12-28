@@ -566,6 +566,9 @@ export function AcceptInviteScreen() {
     null
   );
 
+  // Why the link in hand cannot be used (expired, already used, unknown).
+  const [refused, setRefused] = useState<string | null>(null);
+
   // Resolve the token from the path param first (/invite/:token), falling
   // back to the legacy #invite= hash, then preflight it so we can pre-fill
   // the name/email and show the role they're invited as.
@@ -579,7 +582,11 @@ export function AcceptInviteScreen() {
     setToken(t);
     correlatedFetch(`${baseUrl}/api/auth/invite/${encodeURIComponent(t)}`)
       .then(async (r) => {
-        if (!r.ok) return;
+        if (!r.ok) {
+          const body = await consumeCorrelated(r, () => r.json() as Promise<{ error?: string }>).catch(() => null);
+          setRefused(body?.error ?? "This invitation could not be opened");
+          return;
+        }
         const d = await consumeCorrelated(r, () => r.json() as Promise<{
           email: string;
           name: string | null;
@@ -589,7 +596,7 @@ export function AcceptInviteScreen() {
         if (d.name) setName(d.name);
       })
       .catch(() => {
-        /* fall back to the manual token form below */
+        setRefused("Could not check this invitation. Check your connection and reload the page");
       });
   }, [baseUrl, routeToken]);
 
@@ -614,6 +621,20 @@ export function AcceptInviteScreen() {
     }
   }
 
+  if (refused) {
+    return (
+      <AuthShell eyebrow="Join Workspace" title="This invitation cannot be used" subtitle={`${refused}.`}>
+        <p className="text-[12px] text-ink-muted">
+          Ask the person who invited you to send a new invitation, then open the link in the newest email. If you
+          already set up your account, sign in instead.
+        </p>
+        <Button variant="brass" className="mt-4 w-full" onClick={() => navigate("/", { replace: true })}>
+          Go to sign in
+        </Button>
+      </AuthShell>
+    );
+  }
+
   return (
     <AuthShell
       eyebrow="Join Workspace"
@@ -621,7 +642,7 @@ export function AcceptInviteScreen() {
       subtitle={
         meta
           ? `You've been invited to join as ${meta.role_name}. Set your name and password to continue.`
-          : "Paste the invitation token you were given and set your password."
+          : "Paste the invitation code you were given and set your password."
       }
     >
       <form onSubmit={submit} className="space-y-4">
@@ -643,7 +664,7 @@ export function AcceptInviteScreen() {
             <TextInput
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              placeholder="paste your token"
+              placeholder="paste your code"
               className="font-mono text-[11px]"
               required
               autoFocus

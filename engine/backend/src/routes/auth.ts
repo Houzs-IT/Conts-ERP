@@ -13,7 +13,10 @@ import {
   timingSafeEqualStr,
   REMEMBER_TTL_SECONDS,
 } from "../services/auth";
+import { replyWaitUntil } from "../services/kv-patience";
 import { bustUserSessions } from "../services/sessionCache";
+import { lookupKeys, storedTokenKey } from "../services/token-hash";
+import { isServiceKey } from "../middleware/auth";
 import { isFinanceViewer, isProductCostViewer } from "../services/pmsAccess";
 import { userCanWriteScmConfig } from "../services/positionPolicy";
 import { resolveCapabilities } from "../services/capabilities";
@@ -25,6 +28,8 @@ import { defaultCompanyCodeForHost } from "../middleware/companyContext";
 import { validatePasswordStrength } from "../services/passwordStrength";
 import { verifyTotp, consumeBackupCode } from "../services/totp";
 import { checkRateLimit, clearRateLimit, clientIp } from "../middleware/rateLimit";
+import { revokeUserTokens } from "../conts/mcp/store";
+import { LOGIN_LOCK_SECONDS, clearLoginLock, lockAccount, takeLoginTry } from "../services/login-lock";
 import { SIGN_IN_THROUGH_PROPERTY_OS, isContsSsoAccount } from "../conts/sso-account";
 
 /**
@@ -116,7 +121,8 @@ app.post("/login", async (c) => {
   }
   const email = body.email.toLowerCase().trim();
 
-  // Brute-force speed bump: 10 attempts / 15 min per email+IP. Fail-open.
+  // Brute-force speed bump: 10 attempts / 15 min per email+IP. Fail-open; the account's own lock below holds when the
+  // address changes or the KV store is down.
   const rlKey = `${email}:${clientIp(c)}`;
   const limited = await checkRateLimit(c, "login", rlKey);
   if (limited) return limited;
@@ -150,16 +156,23 @@ app.post("/login", async (c) => {
 
      The rate limiter is NOT a mitigation for either: it is keyed email+IP, so an
      attacker walking a list of addresses gets a fresh budget per address. */
+  const attempt = user?.password_hash ? await takeLoginTry(c.env, user.id) : null;
+  if (attempt?.refused) {
+    return c.json({ error: "Too many attempts. Please wait a few minutes and try again.", retryAfterSec: LOGIN_LOCK_SECONDS }, 429);
+  }
+
   const stored = user?.password_hash || TIMING_EQUALISER_HASH;
   const ok = await verifyPassword(body.password, stored);
 
   if (!user || !user.password_hash || !ok) {
+    if (user && attempt?.last) await lockAccount(c.env, user.id);
     /* ONE message for both halves — owner-approved 2026-07-19. Note it also
        stops the frontend telling a user who mistyped their EMAIL that their
        password was wrong, which sent people off resetting a password that was
        never the problem. */
     return c.json({ error: "Email or password is incorrect." }, 401);
   }
+  await clearLoginLock(c.env, user.id);
   if (user.status !== "active") {
     return c.json({ error: "Account is disabled" }, 403);
   }
@@ -392,7 +405,7 @@ app.post("/forgot-password", async (c) => {
       .bind(
         email,
         user.role_id,
-        inviteToken,
+        await storedTokenKey(inviteToken),
         inviteExpires,
         user.department_id ?? null,
         user.position_id ?? null,
@@ -454,7 +467,7 @@ app.post("/forgot-password", async (c) => {
     `INSERT INTO password_resets (user_id, token, requested_by, expires_at)
      VALUES (?, ?, NULL, ?)`
   )
-    .bind(user.id, token, expiresAt)
+    .bind(user.id, await storedTokenKey(token), expiresAt)
     .run();
 
   const name = (user.name || user.email.split("@")[0]).split(" ")[0];
@@ -487,8 +500,8 @@ app.post("/forgot-password", async (c) => {
  * <role>" and pre-fill the email + any name preset at invite time.
  */
 app.get("/invite/:token", async (c) => {
-  const token = c.req.param("token");
-  if (!token) return c.json({ error: "Bad token" }, 400);
+  const keys = await lookupKeys(c.req.param("token"));
+  if (!keys) return c.json({ error: "Invalid or expired invitation" }, 404);
   const row = await c.env.DB.prepare(
     `SELECT i.email, i.expires_at, i.accepted_at,
             r.name AS role_name,
@@ -496,9 +509,9 @@ app.get("/invite/:token", async (c) => {
        FROM invitations i
        JOIN roles r ON r.id = i.role_id
        LEFT JOIN users u ON u.email = i.email
-      WHERE i.token = ?`
+      WHERE i.token IN (?, ?)`
   )
-    .bind(token)
+    .bind(...keys)
     .first<{
       email: string;
       expires_at: string;
@@ -531,11 +544,14 @@ app.post("/accept-invite", async (c) => {
     return c.json({ error: "token and password are required" }, 400);
   }
 
+  const keys = await lookupKeys(body.token);
+  if (!keys) return c.json({ error: "Invalid or expired invitation" }, 404);
+
   const inv = await c.env.DB.prepare(
     `SELECT id, email, role_id, expires_at, accepted_at
-     FROM invitations WHERE token = ?`
+     FROM invitations WHERE token IN (?, ?)`
   )
-    .bind(body.token)
+    .bind(...keys)
     .first<{
       id: number;
       email: string;
@@ -593,6 +609,8 @@ app.post("/accept-invite", async (c) => {
     .bind(inv.id)
     .run();
 
+  await clearLoginLock(c.env, user.id);
+
   // An invite from before DEV-03, or one sent without a name, has no address
   // yet; the name is known now. The account is already live, so best-effort.
   // (Conts: staff normally arrive by sign-on from Property OS, conts/sso.ts, which provisions too.)
@@ -628,7 +646,7 @@ app.get("/me", async (c) => {
   if (!token) return c.json({ error: "Unauthorized" }, 401);
 
   // Legacy shared key — service identity, no DB lookup.
-  if (c.env.DASHBOARD_API_KEY && timingSafeEqualStr(token, c.env.DASHBOARD_API_KEY)) {
+  if (isServiceKey(c.env, token) && c.env.DASHBOARD_API_KEY && timingSafeEqualStr(token, c.env.DASHBOARD_API_KEY)) {
     return c.json({
       user: {
         id: 0,
@@ -652,7 +670,9 @@ app.get("/me", async (c) => {
     });
   }
 
-  const user = await getUserBySession(c.env, token);
+  // The head of every page load: it does not wait for the key-value store
+  // (services/kv-patience.ts). The database still decides who is signed in.
+  const user = await getUserBySession(c.env, token, replyWaitUntil(c));
   if (!user) return c.json({ error: "Unauthorized" }, 401);
 
   // Opportunistic prune — keeps the sessions table small. It is a WRITE, and
@@ -722,6 +742,15 @@ app.get("/me", async (c) => {
   });
 });
 
+/** Every reset link this account was sent before stops working, once its password is set. */
+async function cancelResetLinks(env: Env, userId: number): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE password_resets SET consumed_at = datetime('now') WHERE user_id = ? AND consumed_at IS NULL`
+  )
+    .bind(userId)
+    .run();
+}
+
 /**
  * GET /api/auth/reset/:token
  * Public — verifies a reset token and returns the email it's for so
@@ -730,14 +759,16 @@ app.get("/me", async (c) => {
 app.get("/reset/:token", async (c) => {
   const token = c.req.param("token");
   if (!token) return c.json({ error: "Bad token" }, 400);
+  const keys = await lookupKeys(token);
+  if (!keys) return c.json({ error: "Invalid or expired link" }, 404);
   const row = await c.env.DB.prepare(
     `SELECT pr.id, pr.user_id, pr.expires_at, pr.consumed_at,
             u.email, u.name, u.sso_source
        FROM password_resets pr
        JOIN users u ON u.id = pr.user_id
-      WHERE pr.token = ?`
+      WHERE pr.token IN (?, ?)`
   )
-    .bind(token)
+    .bind(...keys)
     .first<{
       id: number;
       user_id: number;
@@ -770,13 +801,15 @@ app.post("/reset/:token", async (c) => {
   if (!body.password) {
     return c.json({ error: "password is required" }, 400);
   }
+  const keys = await lookupKeys(token);
+  if (!keys) return c.json({ error: "Invalid or expired link" }, 404);
   const row = await c.env.DB.prepare(
     `SELECT pr.id, pr.user_id, pr.expires_at, pr.consumed_at, u.email, u.sso_source
        FROM password_resets pr
        JOIN users u ON u.id = pr.user_id
-      WHERE pr.token = ?`
+      WHERE pr.token IN (?, ?)`
   )
-    .bind(token)
+    .bind(...keys)
     .first<{
       id: number;
       user_id: number;
@@ -794,16 +827,21 @@ app.post("/reset/:token", async (c) => {
   const strength = validatePasswordStrength(body.password, row.email);
   if (!strength.ok) return c.json({ error: strength.error }, 400);
   const hash = await hashPassword(body.password);
+  // Marked used in the same step that checks it is not, before the password changes: opened twice, it works once.
+  const claimed = await c.env.DB.prepare(
+    `UPDATE password_resets SET consumed_at = datetime('now') WHERE id = ? AND consumed_at IS NULL`
+  )
+    .bind(row.id)
+    .run();
+  if (!claimed.meta.changes) return c.json({ error: "This link has already been used" }, 410);
   await c.env.DB.prepare(
     `UPDATE users SET password_hash = ? WHERE id = ?`
   )
     .bind(hash, row.user_id)
     .run();
-  await c.env.DB.prepare(
-    `UPDATE password_resets SET consumed_at = datetime('now') WHERE id = ?`
-  )
-    .bind(row.id)
-    .run();
+  await clearLoginLock(c.env, row.user_id);
+  await cancelResetLinks(c.env, row.user_id);
+  await revokeUserTokens(c.env.DB, row.user_id);
   // Belt + braces: kill any remaining sessions. Bust their cached-user entries
   // BEFORE the delete (reads the live tokens) so a reset password can't ride a
   // still-cached session for up to 60s.
@@ -881,11 +919,14 @@ app.post("/me/password", async (c) => {
   // measure (if the old password was compromised elsewhere). Bust their
   // cached-user entries first (keeping this session's), so the revoked
   // sessions can't ride the 60s cache.
+  await clearLoginLock(c.env, auth.user.id);
+  await cancelResetLinks(c.env, auth.user.id);
+  await revokeUserTokens(c.env.DB, auth.user.id);
   await bustUserSessions(c.env, auth.user.id, auth.token);
   await c.env.DB.prepare(
-    `DELETE FROM sessions WHERE user_id = ? AND token != ?`
+    `DELETE FROM sessions WHERE user_id = ? AND token NOT IN (?, ?)`
   )
-    .bind(auth.user.id, auth.token)
+    .bind(auth.user.id, await storedTokenKey(auth.token), auth.token)
     .run();
   return c.json({ ok: true });
 });

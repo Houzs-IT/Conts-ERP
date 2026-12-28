@@ -7,7 +7,7 @@ import { Camera } from "lucide-react";
 import { useQuery } from "../../hooks/useQuery";
 import { WS, WsCard, WsCheck } from "./BetaWsUi";
 import type { BetaTabProps } from "./betaShared";
-import { dayMonth, renovationDays, siteTimeline, trimTimeline, type SiteStep } from "./renovationBetaModel";
+import { dayMonth, flowStepWord, renovationDays, siteTimeline, trimTimeline, type SiteStep } from "./renovationBetaModel";
 import { betaSiteApi } from "./renovationBetaSiteApi";
 import { photosByPo, progressDayText, siteStepsPlus, type SiteStepPlus } from "./renovationBetaSiteModel";
 import { BETA, TONES } from "./renovationBetaTheme";
@@ -52,7 +52,7 @@ export function BetaSiteProgressCard({ p }: { p: BetaTabProps }): ReactElement {
   const done = live.filter((s) => s.state === "done").length;
   const late = live.filter((s) => s.state === "late").length;
   const span = renovationDays(d.tasks, today);
-  const stepLabel = d.flow.steps.find((x) => x.key === d.stepSla?.stepKey)?.label ?? null;
+  const stepLabel = flowStepWord(d.stepSla?.stepKey, d.flow.steps.find((x) => x.key === d.stepSla?.stepKey)?.label);
   const sub = live.length === 0
     ? "No site tasks yet"
     : [progressDayText(d.stepSla, stepLabel, span, today), `${done} of ${live.length} steps done`, late > 0 ? `${late} late` : null].filter(Boolean).join(" · ");

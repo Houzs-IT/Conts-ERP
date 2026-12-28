@@ -184,7 +184,7 @@ export async function renderPurchaseInvoiceInto(
   drawRow('Tax',      fmtRm(header.tax_sen,      header.currency), ty); ty += 5;
   doc.setDrawColor(0); doc.line(totalsX, ty - 2, pageW - margin, ty - 2);
   doc.setFontSize(11);
-  drawRow('GRAND TOTAL', fmtRm(header.total_sen, header.currency), ty + 2, true); ty += 6;
+  drawRow('TOTAL', fmtRm(header.total_sen, header.currency), ty + 2, true); ty += 6;
   doc.setFontSize(9);
   drawRow('Paid',        fmtRm(header.paid_sen, header.currency), ty + 4); ty += 4;
   drawRow('Outstanding', fmtRm(header.total_sen - header.paid_sen, header.currency), ty + 4, true);

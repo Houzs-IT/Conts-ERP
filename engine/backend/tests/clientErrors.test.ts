@@ -152,15 +152,15 @@ describe("identity + privacy stamping", () => {
     expect(rows[0].company_id).toBeNull();
   });
 
-  test("route is stored as pathname only — query string and fragment stripped server-side", async () => {
+  test("route is stored as pathname only — query string, fragment and the key in the path stripped server-side", async () => {
     const { bearer } = await seedUser();
     const res = await post(
       bearer,
-      eventBody({ route: "/reset/tok-SECRET?email=a@b.co&token=abc#frag" }),
+      eventBody({ route: "/reset/tok-EXAMPLE-0123456789?email=a@b.co&token=abc#frag" }),
     );
     expect(res.status).toBe(200);
     const rows = await allRows();
-    expect(rows[0].route).toBe("/reset/tok-SECRET");
+    expect(rows[0].route).toBe("/reset/[hidden]");
     expect(rows[0].route).not.toContain("?");
     expect(rows[0].route).not.toContain("token=");
   });

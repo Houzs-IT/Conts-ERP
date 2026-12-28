@@ -186,7 +186,7 @@ describe("a job AutoCount booked", () => {
     world.preview = () => ({ ...base, problems: ["Set the payment terms on the order first."] });
     const dialog = await openDialog();
     const problems = await within(dialog).findByRole("list", { name: "Problems" });
-    const figures = within(dialog).getByText("Payment terms");
+    const figures = within(dialog).getByText("Payment schedule");
     expect(problems.compareDocumentPosition(figures) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(goButton(dialog).disabled).toBe(true);
   });

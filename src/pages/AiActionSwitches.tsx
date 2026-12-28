@@ -31,7 +31,7 @@ function ModuleRow({ row, isMainOn, disabled, onSet }: { row: ActionSwitch; isMa
   );
 }
 
-/** Card 1 "Allow AI actions" (main switch, Turn all on / off, the daily limits) and card 2 "AI write actions" (one row
+/** Card 1 "Allow AI actions" (main switch, Turn all on / off) and card 2 "AI write actions" (one row
  *  per module, then High-risk actions). Every single switch is disabled while one is saving or Turn all runs. */
 export function AiActionSwitches({ a, reload }: { a: ActionsState; reload: () => void }) {
   const toast = useToast();
@@ -48,14 +48,14 @@ export function AiActionSwitches({ a, reload }: { a: ActionsState; reload: () =>
   if (!a.ready) {
     return (
       <Section title="Allow AI actions">
-        <Empty>Not available yet: its database update (migration 0380) has not been applied.</Empty>
+        <Empty>Not available yet: IT still has a system update to do.</Empty>
       </Section>
     );
   }
   return (
     <>
       <Section title="Allow AI actions"
-        sub={`The main switch. While it is off, the AI can only look things up. Off by default. Each change is shown to the person first (before and after) and needs their yes; one confirmation does one change, valid ${a.confirmMinutes} minutes. At most ${a.perDay} confirmed actions per person a day, ${a.perDayHigh} of them high-risk. Every action is in the lookups list and in the Audit trail as AI Connector.`}
+        sub={`The main switch. While it is off, the AI can only look things up. Off by default. Each change is shown to the person first (before and after) and needs their yes; one confirmation does one change, valid ${a.confirmMinutes} minutes. There is no limit on how many actions a person may confirm in a day. Every action is listed under Recent lookups and in the Audit trail as AI Connector.`}
         right={
           <div className="flex flex-wrap items-start justify-end gap-3">
             <Switch label="Allow AI actions" checked={a.enabled} disabled={busy} onChange={enabled => void setSwitch(MAIN_SWITCH, enabled)} />
@@ -63,7 +63,7 @@ export function AiActionSwitches({ a, reload }: { a: ActionsState; reload: () =>
           </div>
         } />
       <Section title="AI write actions" sub="One switch per module. Each action still needs the person's own permission, like the same button in the ERP.">
-        {a.list.length === 0 ? <Empty>Not available yet: their database update (migration 0475) has not been applied.</Empty> : (
+        {a.list.length === 0 ? <Empty>Not available yet: IT still has a system update to do.</Empty> : (
           <ul className="m-0 p-0 list-none">
             {a.list.map(row => <ModuleRow key={row.key} row={row} isMainOn={a.enabled} disabled={busy} onSet={(key, enabled) => void setSwitch(key, enabled)} />)}
           </ul>

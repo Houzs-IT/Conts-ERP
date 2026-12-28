@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { auditRowForReader } from "../services/audit";
 import type { Env } from "../types";
 import { requirePermission } from "../middleware/auth";
 import { parsePageNumber, parsePerPage } from "../lib/page-params";
@@ -65,7 +66,7 @@ app.get("/", requirePermission("settings.manage"), async (c) => {
     .all();
 
   return c.json({
-    data: rows.results,
+    data: rows.results.map(auditRowForReader),
     page,
     per_page: perPage,
     total: total?.count || 0,

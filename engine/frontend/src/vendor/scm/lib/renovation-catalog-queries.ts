@@ -152,7 +152,7 @@ export function useAddUom() {
 export function useUpdateUom() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ code, ...patch }: { code: string; label?: string; sortOrder?: number; active?: boolean }) =>
+    mutationFn: ({ code, ...patch }: { code: string; label?: string; printLabel?: string; sortOrder?: number; active?: boolean }) =>
       authedFetch<{ ok: boolean }>(`/renovation-catalog/uoms/${encodeURIComponent(code)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: KEY }),
   });

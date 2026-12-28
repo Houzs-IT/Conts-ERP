@@ -3,6 +3,7 @@
    services/renovation/betaMedia.ts. A video goes up with XMLHttpRequest and no deadline, so a slow phone network
    still finishes and the person sees it moving; a photo is shrunk on the phone first. */
 
+import { humanApiError } from "../../vendor/scm/lib/authed-fetch";
 import { api } from "../../api/client";
 import { companyHeader } from "../../lib/activeCompany";
 import { readAuthPass, readAuthToken } from "../../lib/authToken";
@@ -63,7 +64,7 @@ function xhrSend(method: "POST" | "PUT", path: string, body: Blob, mime: string,
       let json: Record<string, unknown> = {};
       try { json = JSON.parse(xhr.responseText) as Record<string, unknown>; } catch { /* plain text */ }
       if (xhr.status >= 200 && xhr.status < 300) resolve(json);
-      else reject(new Error(String(json.message ?? json.error ?? `Upload failed (${xhr.status}).`)));
+      else reject(new Error(humanApiError(xhr.status, xhr.responseText)));
     };
     xhr.onerror = () => reject(new Error("The upload did not reach the server. Check the connection and try again."));
     xhr.send(body);

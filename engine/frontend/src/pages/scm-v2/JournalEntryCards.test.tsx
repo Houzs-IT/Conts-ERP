@@ -10,7 +10,9 @@
        date, number and lines — the parties kept — and Save goes to the edit,
        "Save & post" on a posted entry, never to a create. */
 
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { ConfirmProvider } from '../../vendor/scm/components/ConfirmDialog';
 import { describe, expect, test, vi } from 'vitest';
 import type { JournalEntry, JournalEntryLine } from '../../vendor/scm/lib/accounting-queries';
 
@@ -31,6 +33,7 @@ const createMutate = vi.fn();
 const postMutate = vi.fn();
 const reverseMutate = vi.fn();
 const editMutate = vi.fn();
+const toastSuccess = vi.fn();
 let detail: { journalEntry: JournalEntry; lines: JournalEntryLine[] } = { journalEntry: JE, lines: LINES };
 
 /* The sub-departments a line names (SOP 1.1; chew 4 Nov 2026): one built-in row per department. */
@@ -49,16 +52,23 @@ vi.mock('../../vendor/scm/lib/accounting-queries', async (importOriginal) => ({
   useCreateJournalEntry: () => ({ mutate: createMutate, isPending: false }),
   usePostJournalEntry: () => ({ mutate: postMutate, isPending: false }),
 }));
+vi.mock('../../hooks/useToast', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/useToast')>()),
+  useToastOptional: () => ({ success: toastSuccess }),
+}));
 vi.mock('./accounting-phase1-queries', () => ({
   useReverseJournalEntry: () => ({ mutate: reverseMutate, isPending: false }),
   useEditJournalEntry: () => ({ mutate: editMutate, isPending: false }),
 }));
 
-import { JeDetailCard, NewJournalForm, seedFromEntry, editSeedFromEntry, senToRm, type DraftSeed, type EditSeed } from './JournalEntryCards';
+import { JeDetailCard, NewJournalForm, journalSaveProblems, seedFromEntry, editSeedFromEntry, senToRm, type DraftLine, type DraftSeed, type EditSeed } from './JournalEntryCards';
+
+/* Post asks first, so an opened entry lives inside the in-app "are you sure?" as on the page. */
+const renderCard = (ui: ReactElement) => render(<ConfirmProvider>{ui}</ConfirmProvider>);
 
 describe('an entry opened', () => {
   test('every line names its account: the code on one line, the name on the next; the date once', () => {
-    render(<JeDetailCard id="je-163" onClose={() => {}} onCopy={() => {}} />);
+    renderCard(<JeDetailCard id="je-163" onClose={() => {}} onCopy={() => {}} />);
     const first = screen.getByText('900-S100').closest('td') as HTMLElement;
     expect(within(first).getByText('GROSS SALARY')).toBeTruthy();
     expect(first.querySelector('br')).toBeTruthy();
@@ -66,12 +76,12 @@ describe('an entry opened', () => {
     expect(within(second).getByText('SALARY PAYABLE')).toBeTruthy();
     expect(screen.getAllByText('30/06/2026')).toHaveLength(1);
     expect(screen.getByText("Salary - Jun'26")).toBeTruthy();
-    expect(screen.getByText('POSTED')).toBeTruthy();
+    expect(screen.getByText('Posted')).toBeTruthy();
   });
 
   test('Copy hands over the lines, the notes and the narration — not the date — and only on a manual journal', () => {
     const onCopy = vi.fn();
-    render(<JeDetailCard id="je-163" onClose={() => {}} onCopy={onCopy} />);
+    renderCard(<JeDetailCard id="je-163" onClose={() => {}} onCopy={onCopy} />);
     fireEvent.click(screen.getByText('Copy'));
     expect(onCopy).toHaveBeenCalledTimes(1);
     const seed = onCopy.mock.calls[0]![0] as DraftSeed;
@@ -87,7 +97,7 @@ describe('an entry opened', () => {
     expect(senToRm(143_65)).toBe('143.65');
     /* A system entry has no Copy. */
     detail = { journalEntry: { ...JE, id: 'je-9', source_type: 'SOPAY' }, lines: LINES };
-    render(<JeDetailCard id="je-9" onClose={() => {}} onCopy={onCopy} />);
+    renderCard(<JeDetailCard id="je-9" onClose={() => {}} onCopy={onCopy} />);
     expect(screen.getAllByText('Copy')).toHaveLength(1);
     detail = { journalEntry: JE, lines: LINES };
   });
@@ -102,7 +112,7 @@ describe('an entry edited', () => {
   test('Edit hands over the entry — id, number, date, posted — and the lines with their parties; not on a system or a reversed entry', () => {
     const onEdit = vi.fn();
     detail = { journalEntry: JE, lines: PARTY_LINES };
-    render(<JeDetailCard id="je-163" onClose={() => {}} onEdit={onEdit} />);
+    renderCard(<JeDetailCard id="je-163" onClose={() => {}} onEdit={onEdit} />);
     fireEvent.click(screen.getByText('Edit'));
     const seed = onEdit.mock.calls[0]![0] as EditSeed;
     expect(seed).toEqual({
@@ -117,10 +127,10 @@ describe('an entry edited', () => {
     expect(seedFromEntry(JE, PARTY_LINES).lines[0]).toEqual({ accountCode: '900-S100', debit: '19206.98', credit: '', notes: "Gross Salary - Jun'26", department: 'supply' });
 
     detail = { journalEntry: { ...JE, id: 'je-9', source_type: 'SOPAY' }, lines: LINES };
-    render(<JeDetailCard id="je-9" onClose={() => {}} onEdit={onEdit} />);
+    renderCard(<JeDetailCard id="je-9" onClose={() => {}} onEdit={onEdit} />);
     expect(screen.getAllByText('Edit')).toHaveLength(1);
     detail = { journalEntry: { ...JE, id: 'je-8', reversed: true }, lines: LINES };
-    render(<JeDetailCard id="je-8" onClose={() => {}} onEdit={onEdit} />);
+    renderCard(<JeDetailCard id="je-8" onClose={() => {}} onEdit={onEdit} />);
     expect(screen.getAllByText('Edit')).toHaveLength(1);
     detail = { journalEntry: JE, lines: LINES };
   });
@@ -215,5 +225,95 @@ describe('departments on a manual journal', () => {
     fireEvent.click(screen.getByText('Save draft'));
     const body = createMutate.mock.calls[0]![0] as { lines: Array<{ department: string }> };
     expect(body.lines.map((l) => l.department)).toEqual(['rental', 'shared']);
+  });
+});
+
+/* Experience walk W6-13: a balanced journal whose lines had no department did nothing on "Save draft" — no word why,
+   and Department sat off-screen to the right. Save now says why beside itself, and Department comes before the note. */
+describe('Save draft says why it cannot be pressed', () => {
+  const noDepartment = { narration: 'Rent', lines: [
+    { accountCode: '900-S100', debit: '10.00', credit: '', notes: '', department: '' as const },
+    { accountCode: '410-0010', debit: '', credit: '10.00', notes: '', department: '' as const },
+  ] };
+
+  test('balanced lines with no department: Save is off and the sentence beside it names the lines', () => {
+    render(<NewJournalForm onDone={() => {}} initial={noDepartment} />);
+    expect(screen.getByText('balanced')).toBeTruthy();
+    expect((screen.getByText('Save draft') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText('Pick a department on lines 1 and 2.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Can't save — 1 thing to fix/ }));
+    expect(screen.getByRole('alert').textContent).toBe('Pick a department on lines 1 and 2.');
+    fireEvent.change(screen.getByLabelText('Line 1 department'), { target: { value: 's-gen' } });
+    expect(screen.getByRole('alert').textContent).toBe('Pick a department on line 2.');
+    fireEvent.change(screen.getByLabelText('Line 2 department'), { target: { value: 's-co' } });
+    expect(screen.queryByRole('button', { name: /Can't save/ })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect((screen.getByText('Save draft') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  test('Department is the column after Credit, before the line note', () => {
+    render(<NewJournalForm onDone={() => {}} initial={noDepartment} />);
+    const heads = screen.getAllByRole('columnheader').map((th) => th.textContent).filter(Boolean);
+    expect(heads.slice(0, 5)).toEqual(['Account', 'Debit (RM)', 'Credit (RM)', 'Department', 'Line note']);
+  });
+
+  test('each reason in words: no account, no department, two amounts on a line, no amounts, not balanced', () => {
+    const line = (o: Partial<DraftLine>): DraftLine => ({ accountCode: '', debit: '', credit: '', notes: '', department: '', ...o });
+    expect(journalSaveProblems([line({ debit: '5' }), line({ accountCode: 'A', credit: '5', department: 'shared' })], { dr: 500, cr: 500, bad: false })
+      .map((p) => p.message)).toEqual(['Pick an account on line 1.']);
+    expect(journalSaveProblems([line({ accountCode: 'A', debit: '5', credit: '5', department: 'shared' })], { dr: 0, cr: 0, bad: true })
+      .map((p) => p.message)).toEqual(['An amount is not a number, or a line has both a debit and a credit. Give each line one amount.']);
+    expect(journalSaveProblems([line({}), line({})], { dr: 0, cr: 0, bad: false }).map((p) => p.message)).toEqual(['Enter the debit and credit amounts.']);
+    expect(journalSaveProblems([line({ accountCode: 'A', debit: '10', department: 'shared' }), line({ accountCode: 'B', credit: '5', department: 'shared' })], { dr: 1000, cr: 500, bad: false })
+      .map((p) => p.message)).toEqual(['Debits (RM 10.00) and credits (RM 5.00) must be equal.']);
+    expect(journalSaveProblems([line({ accountCode: 'A', debit: '10', department: 'shared' }), line({ accountCode: 'B', credit: '10', department: 'rental' })], { dr: 1000, cr: 1000, bad: false })).toEqual([]);
+  });
+});
+
+/* Experience walk W6-14: Post wrote to the books on one click, a fresh form read "not balanced" in red at 0 and 0, and
+   Save draft closed the form with no word of what it saved. */
+describe('Post asks once, and the form says what it saved', () => {
+  const draft = { ...JE, id: 'je-170', je_no: '2990-JE-2612-0006', posted: false, posted_at: null };
+
+  test('Post names the entry and its lines, and nothing is posted until Post is pressed in the question', async () => {
+    postMutate.mockClear(); toastSuccess.mockClear();
+    detail = { journalEntry: draft, lines: LINES };
+    renderCard(<JeDetailCard id="je-170" onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+    expect(await screen.findByText('Post 2990-JE-2612-0006 to the books?')).toBeTruthy();
+    expect(screen.getByText('Dr RM 19,206.98 · 900-S100 GROSS SALARY')).toBeTruthy();
+    expect(screen.getByText('Cr RM 19,206.98 · 410-0010 SALARY PAYABLE')).toBeTruthy();
+    expect(postMutate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByText('Post 2990-JE-2612-0006 to the books?')).toBeNull());
+    expect(postMutate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+    const dialog = (await screen.findByText('Post 2990-JE-2612-0006 to the books?')).closest('[role="dialog"]') as HTMLElement;
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Post' }));
+    await waitFor(() => expect(postMutate).toHaveBeenCalledTimes(1));
+    expect(postMutate.mock.calls[0]![0]).toBe('je-170');
+    (postMutate.mock.calls[0]![1] as { onSuccess: () => void }).onSuccess();
+    expect(toastSuccess).toHaveBeenCalledWith('2990-JE-2612-0006 posted to the books.');
+    detail = { journalEntry: JE, lines: LINES };
+  });
+
+  test('a fresh form asks for amounts instead of saying "not balanced"', () => {
+    render(<NewJournalForm onDone={() => {}} />);
+    expect(screen.getByText('enter amounts')).toBeTruthy();
+    expect(screen.queryByText('not balanced')).toBeNull();
+  });
+
+  test('Save draft says the number it was saved under, then closes', () => {
+    createMutate.mockClear(); toastSuccess.mockClear();
+    const onDone = vi.fn();
+    render(<NewJournalForm onDone={onDone} initial={{ narration: 'Rent', lines: [
+      { accountCode: '900-S100', debit: '10.00', credit: '', notes: '', department: 'rental' },
+      { accountCode: '410-0010', debit: '', credit: '10.00', notes: '', department: 'shared' },
+    ] }} />);
+    fireEvent.click(screen.getByText('Save draft'));
+    (createMutate.mock.calls[0]![1] as { onSuccess: (r: unknown) => void }).onSuccess({ journalEntry: { je_no: '2990-JE-2612-0007' }, lineCount: 2 });
+    expect(toastSuccess).toHaveBeenCalledWith('Draft 2990-JE-2612-0007 saved.');
+    expect(onDone).toHaveBeenCalledTimes(1);
   });
 });

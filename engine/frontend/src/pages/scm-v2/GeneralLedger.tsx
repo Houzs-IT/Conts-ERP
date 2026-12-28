@@ -194,7 +194,7 @@ export const GeneralLedger = () => {
 
       {!rangeOk && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--badge-error-fg, #a33)' }}>From is later than To — adjust the dates.</div>}
       {rangeOk && q.isLoading && <div style={soft}>Working the ledger out…</div>}
-      {rangeOk && q.isError && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--badge-error-fg, #a33)' }}>The ledger did not load — adjust the filters to retry.</div>}
+      {rangeOk && q.isError && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--badge-error-fg, #a33)' }}>The ledger did not load — adjust the filters to try again.</div>}
       {r && r.blocks.length === 0 && <div style={soft}>Nothing moved on these accounts in the period, and nothing was brought forward.</div>}
       {r && r.blocks.length > 0 && (
         <div style={card}>

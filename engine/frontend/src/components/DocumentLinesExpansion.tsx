@@ -12,12 +12,13 @@
 // DocumentDrillLine[] before handing them here — this component is purely
 // presentational so no list's field mapping leaks into another's.
 
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { type CoverageState, coveragePlaceholder } from "./coverage-state";
 import { buildVariantSummary, fmtSen, orderLineIdentity } from "@2990s/shared";
 import { ItemGroupPill } from "../vendor/scm/lib/category-badges";
 import type { OriginAssignment } from "../vendor/scm/lib/flow-queries";
 import { cn, formatDate } from "../lib/utils";
+import { GridColumnGrip, useGridColumns, type GridTable } from "./GridColumnGrip";
 
 // A single normalised drill line. Callers resolve `code` (e.g. item_code ||
 // item_code), `qty` (ordered / received / returned as the document means) and
@@ -290,18 +291,22 @@ export const showDeliveredQty = (qty: number, chipCount: number): boolean =>
 function buildGrid(opts: { assign: boolean; delivered: boolean; sourcePo: boolean; paired: boolean }): {
   cols: string;
   minW: number;
+  table: GridTable;
 } {
   const cols = ["92px", "minmax(180px,1fr)", "56px", "104px"];
+  const columns: GridTable["columns"][number][] = [{ least: 64, px: 92 }, { least: 180 }, { least: 44, px: 56 }, { least: 72, px: 104 }];
   let minW = 540;
   if (opts.paired) {
     cols.push("minmax(340px,1.4fr)");
+    columns.push({ least: 340 });
     minW += 380;
   } else {
-    if (opts.assign) { cols.push("minmax(150px,190px)", "120px"); minW += 300; }
-    if (opts.delivered) { cols.push("minmax(150px,200px)"); minW += 200; }
+    if (opts.assign) { cols.push("minmax(150px,190px)", "120px"); columns.push({ least: 100, px: 150 }, { least: 90, px: 120 }); minW += 300; }
+    if (opts.delivered) { cols.push("minmax(150px,200px)"); columns.push({ least: 100, px: 150 }); minW += 200; }
   }
-  if (opts.sourcePo) { cols.push("minmax(140px,190px)"); minW += 200; }
-  return { cols: cols.join(" "), minW };
+  if (opts.sourcePo) { cols.push("minmax(140px,190px)"); columns.push({ least: 100, px: 140 }); minW += 200; }
+  const name = `doc-lines${opts.paired ? "-paired" : `${opts.assign ? "-so" : ""}${opts.delivered ? "-do" : ""}`}${opts.sourcePo ? "-po" : ""}`;
+  return { cols: `var(--cols-${name}, ${cols.join(" ")})`, minW, table: { name, columns } };
 }
 
 /* ── Per-SO paired rows (2026-08-02, owner's PO-2606-021 pillow screenshot) ──
@@ -556,12 +561,18 @@ export function DocumentLinesExpansion({
      deliveries renders them as one per-SO sub-table — never three unaligned
      stacks. */
   const paired = showAssignment && showDelivered;
-  const { cols: gridCols, minW: minWpx } = buildGrid({
-    assign: showAssignment,
-    delivered: showDelivered,
-    sourcePo: showSourcePo,
-    paired,
-  });
+  const { cols: gridCols, minW: minWpx, table } = useMemo(
+    () => buildGrid({ assign: showAssignment, delivered: showDelivered, sourcePo: showSourcePo, paired }),
+    [showAssignment, showDelivered, showSourcePo, paired],
+  );
+  useGridColumns(table);
+  const heads = [
+    "Group", "Item", "Qty", "Amount",
+    ...(paired ? ["Assigned SO · Delivery Date · Delivered · Status"] : []),
+    ...(!paired && showAssignment ? ["Assigned SO", "SO Delivery Date"] : []),
+    ...(!paired && showDelivered ? ["Delivered"] : []),
+    ...(showSourcePo ? ["Source PO"] : []),
+  ];
   const gridStyle = { gridTemplateColumns: gridCols } as const;
   if (isLoading) {
     return (
@@ -589,18 +600,15 @@ export function DocumentLinesExpansion({
     <div className="overflow-x-auto rounded-lg border border-border bg-surface">
       <div style={{ minWidth: `${minWpx}px` }}>
         <div
+          data-grid-head=""
           style={gridStyle}
           className={cn("grid items-start gap-y-2 border-b border-border-subtle bg-surface-2 px-4 py-2 font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted", paired ? "gap-x-6" : "gap-x-2")}
         >
-          <span>Group</span>
-          <span>Item</span>
-          <span className="text-right">Qty</span>
-          <span className="text-right">Amount</span>
-          {paired && <span>Assigned SO · Delivery Date · Delivered · Status</span>}
-          {!paired && showAssignment && <span>Assigned SO</span>}
-          {!paired && showAssignment && <span>SO Delivery Date</span>}
-          {!paired && showDelivered && <span>Delivered</span>}
-          {showSourcePo && <span>Source PO</span>}
+          {heads.map((label, i) => (
+            <span key={label} className={cn("relative", (label === "Qty" || label === "Amount") && "text-right")}>
+              {label}{i < heads.length - 1 && <GridColumnGrip table={table} i={i} />}
+            </span>
+          ))}
         </div>
         {lines.map((l, i) => {
           // Item CODE first, then the variant subtitle; live variant summary

@@ -50,6 +50,7 @@ import {
 } from '../lib/localities-queries';
 import { useAnchoredPanel, anchoredPanelStyle } from '../../../lib/anchoredPanel';
 import styles from './StatePicker.module.css';
+import { NotOnList } from './NotOnList';
 
 const PRIMARY_COUNTRY = 'Malaysia' as const;
 const UNGROUPED = 'Other' as const;
@@ -192,7 +193,7 @@ export const StatePicker = ({
           className={selectClassName ?? styles.select}
         >
           <option value="">
-            {localities.isLoading ? 'Loading…' : isEmpty ? 'No states seeded' : placeholder}
+            {localities.isLoading ? 'Loading…' : isEmpty ? 'No states on the list yet' : placeholder}
           </option>
           {orphanValue && <option value={value}>{value}</option>}
           {orderedGroups.map(([c, list]) => (
@@ -248,7 +249,7 @@ export const StatePicker = ({
             localities.isLoading
               ? 'Loading…'
               : isEmpty
-                ? 'No states seeded'
+                ? 'No states on the list yet'
                 : open && value
                   ? value
                   : placeholder
@@ -271,6 +272,7 @@ export const StatePicker = ({
           onKeyDown={onKeyDown}
           onBlur={close}
         />
+        {isEmpty && <div className={styles.emptyRow} role="note"><NotOnList kind="state" typed="" /></div>}
         {open && !controlsDisabled && panelPos && createPortal(
           /* Portalled so no ancestor's overflow can clip the list. Events still
              bubble along the REACT tree, so a host that closes on a click in
@@ -293,7 +295,7 @@ export const StatePicker = ({
                 <span className={styles.orphanNote}>current — not in the maintained list</span>
               </div>
             )}
-            {flat.length === 0 && <div className={styles.emptyRow}>No matching state</div>}
+            {flat.length === 0 && <div className={styles.emptyRow}><NotOnList kind="state" typed={query} /></div>}
             {filteredGroups.map(([c, list]) => (
               <div key={c}>
                 {!isCountryPinned && <div className={styles.groupLabel}>{c}</div>}

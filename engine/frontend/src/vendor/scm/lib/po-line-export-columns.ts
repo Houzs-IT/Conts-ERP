@@ -76,14 +76,14 @@ export const PO_STATUS_WORDS: Readonly<Record<string, string>> = {
   PARTIALLY_RECEIVED: 'Partially received',
   RECEIVED: 'Received',
   CANCELLED: 'Cancelled',
-  ON_HOLD: 'On Hold',
+  ON_HOLD: 'On hold',
 };
 
 export function poStatusWord(status: string | null | undefined, onHold: boolean | null | undefined): string | null {
   const raw = (status ?? '').trim();
   if (!raw) return null;
   const word = PO_STATUS_WORDS[raw.toUpperCase()] ?? raw;
-  return onHold === true && raw.toUpperCase() !== 'ON_HOLD' ? `${word} (On Hold)` : word;
+  return onHold === true && raw.toUpperCase() !== 'ON_HOLD' ? `${word} (On hold)` : word;
 }
 
 /** The grid's column labels. The first sixteen are AutoCount's PO listing

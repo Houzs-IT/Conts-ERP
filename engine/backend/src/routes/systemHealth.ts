@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { requirePermission, requirePageAccess } from "../middleware/auth";
 import { isSupabaseConfigured, getSupabaseService } from "../db/supabase";
+import { restKeyClaims, restUrlRef } from "../db/rest-key-claims";
 import { reconcileLedger } from "../scm/lib/reconcile-ledger";
 import { PAGE as PAGINATE_ALL_PAGE } from "../scm/lib/paginate-all";
 import { sessionSigningSecret } from "../services/session-pass";
@@ -328,6 +329,14 @@ type CeilingProbe = {
   inconclusive: boolean | null;
   error?: string;
 };
+
+// `rest_role` / `rest_ref` say what the configured PostgREST key IS, read off the key itself (db/rest-key-claims.ts):
+// a key with the wrong role reads every table and fails on every view, and nothing else names the role. Neither field
+// is the key.
+app.get("/rest-key", requirePermission("*"), (c) => {
+  const claims = restKeyClaims(c.env.SUPABASE_SERVICE_ROLE_KEY);
+  return c.json({ rest_role: claims.role, rest_ref: restUrlRef(c.env.SUPABASE_URL), rest_key_ref: claims.ref });
+});
 
 app.get("/rest-page-ceiling", requirePermission("*"), async (c) => {
   if (!isSupabaseConfigured(c.env)) {

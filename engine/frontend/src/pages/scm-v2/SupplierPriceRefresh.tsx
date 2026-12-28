@@ -11,7 +11,7 @@ import {
   useSupplierPriceRefresh,
   type PriceDrift,
 } from '../../vendor/scm/lib/suppliers-queries';
-import { fmtSen } from '../../vendor/shared/format';
+import { fmtSen, fmtDate } from '../../vendor/shared/format';
 import styles from './SupplierDetail.module.css';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
@@ -87,7 +87,7 @@ export function SupplierPriceRefreshDialog({ supplierId, onClose }: { supplierId
                           <td style={{ ...cell, textAlign: 'right' }}>{fmtSen(d.listSen)}</td>
                           <td style={{ ...cell, textAlign: 'right' }}>{fmtSen(d.paidSen)}</td>
                           <td style={{ ...cell, textAlign: 'right', color: d.deltaSen > 0 ? '#b3261e' : '#2F5D4F' }}>{changePct(d)}</td>
-                          <td style={cell}>{d.invoiceNumber ?? ''} · {d.paidOn}</td>
+                          <td style={cell}>{d.invoiceNumber ?? ''} · {fmtDate(d.paidOn)}</td>
                         </tr>
                       ))}
                     </tbody>

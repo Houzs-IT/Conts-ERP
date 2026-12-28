@@ -38,7 +38,7 @@ describe('the never-booked state', () => {
     expect(screen.getByText(/RM 403,593\.50 on 171 payments and not in the books/)).toBeTruthy();
     expect(screen.getByText(/171 were recorded between 2026-06-11 and 2026-09-06/)).toBeTruthy();
 
-    fireEvent.click(screen.getByText('Why? (dry run)'));
+    fireEvent.click(screen.getByText('Why? (check only, nothing changes)'));
     await waitFor(() => expect(mockedFetch).toHaveBeenCalledWith('/accounting/backfill/customer-payments', {
       method: 'POST', body: JSON.stringify({ dryRun: true, limit: 500 }),
     }));
@@ -51,7 +51,7 @@ describe('the never-booked state', () => {
   test('a company with nothing booked AND nothing recorded stays green', () => {
     draw({ since: null, rows: [], totalSen: 0, ok: true, neverBooked: { count: 0, totalSen: 0, firstPaidOn: null, lastPaidOn: null } });
     expect(screen.getByText('all of them')).toBeTruthy();
-    expect(screen.queryByText('Why? (dry run)')).toBeNull();
+    expect(screen.queryByText('Why? (check only, nothing changes)')).toBeNull();
   });
 
   test('the after-boundary list still reads "N did not" and offers Why?', () => {
@@ -59,7 +59,7 @@ describe('the never-booked state', () => {
       { source: 'SOPAY', id: 'p3', docNo: 'SO-3', paidOn: '2026-08-05', amountSen: 12345, method: 'cash' },
     ] });
     expect(screen.getByText('1 did not')).toBeTruthy();
-    expect(screen.getByText('Why? (dry run)')).toBeTruthy();
+    expect(screen.getByText('Why? (check only, nothing changes)')).toBeTruthy();
   });
 });
 
@@ -77,7 +77,7 @@ describe('Book now (docs/bugs/0655)', () => {
     mockedFetch.mockResolvedValueOnce({ ...clean, dryRun: false, posted: 2, wouldPost: 0 });
     draw({ since: null, rows: [], totalSen: 0, ok: false, neverBooked: { count: 2, totalSen: 205800, firstPaidOn: '2026-06-11', lastPaidOn: '2026-06-12' } });
     expect(screen.queryByText(/Book 2 payments now/)).toBeNull();
-    fireEvent.click(screen.getByText('Why? (dry run)'));
+    fireEvent.click(screen.getByText('Why? (check only, nothing changes)'));
     await waitFor(() => expect(screen.getByText('Book 2 payments now')).toBeTruthy());
     fireEvent.click(screen.getByText('Book 2 payments now'));
     await waitFor(() => expect(mockedFetch).toHaveBeenCalledWith('/accounting/backfill/customer-payments', {
@@ -96,7 +96,7 @@ describe('Book now (docs/bugs/0655)', () => {
       rows: [{ id: 'p1', docNo: '2990-SO-2606-001', paidOn: '2026-06-11', method: 'transfer', amountSen: 12500, status: 'so_read_failed', reason: 'column mfg_sales_orders.customer_name does not exist' }],
     });
     draw({ since: null, rows: [], totalSen: 0, ok: false, neverBooked: { count: 1, totalSen: 12500, firstPaidOn: '2026-06-11', lastPaidOn: '2026-06-11' } });
-    fireEvent.click(screen.getByText('Why? (dry run)'));
+    fireEvent.click(screen.getByText('Why? (check only, nothing changes)'));
     await waitFor(() => expect(screen.getByText('so_read_failed')).toBeTruthy());
     expect(screen.queryByText(/payments? now/)).toBeNull();
   });

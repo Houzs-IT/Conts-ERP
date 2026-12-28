@@ -2,6 +2,7 @@ import { useMemo, useState, type DragEvent, type ReactElement, type ReactNode } 
 import { GripVertical, MessageSquare, Minus, Plus, SlidersHorizontal, Trash2, Undo2 } from 'lucide-react';
 import { qtyLabel } from '../../vendor/shared/renovation-money';
 import type { DocSection, LineSpec, VoEdits } from '../../lib/renovation/api';
+import { GridColumnGrip, useGridColumns, type GridTable } from '../../components/GridColumnGrip';
 import { cn } from '../../lib/utils';
 import { RenovationVariantPicker, hasVariantPickers } from '../../vendor/scm/components/renovationVariantPicker';
 import { VoItemPicker } from './VoItemPicker';
@@ -20,7 +21,11 @@ const BADGE: Record<RoomRow['kind'], { text: string; cls: string } | null> = {
   added: { text: 'New', cls: 'bg-synced-bg text-synced' },
   removed: { text: 'Removed', cls: 'bg-err-bg text-err' },
 };
-const GRID = 'lg:grid lg:grid-cols-[160px_minmax(0,1fr)_150px_110px_120px_100px] lg:items-center lg:gap-3';
+const GRID = 'lg:grid lg:grid-cols-[var(--cols-vo-lines,160px_minmax(0,1fr)_150px_110px_120px_100px)] lg:items-center lg:gap-3';
+const VO_TABLE: GridTable = {
+  name: 'vo-lines',
+  columns: [{ least: 90, px: 160 }, { least: 0 }, { least: 130, px: 150 }, { least: 70, px: 110 }, { least: 80, px: 120 }, { least: 100, px: 100 }],
+};
 const STEP_BUTTON = 'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-ink hover:bg-surface-2 disabled:opacity-50 lg:h-8 lg:w-8';
 export const ACTION_BUTTON = 'inline-flex h-11 items-center justify-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[13px] font-medium text-ink hover:bg-surface-2 disabled:opacity-50 lg:h-8 lg:px-2 lg:text-[12px]';
 const WRAP = 'min-w-0 [overflow-wrap:anywhere]';
@@ -108,6 +113,7 @@ const isContractRow = (row: RoomRow): boolean => row.kind !== 'added' && row.kin
 function RoomCard({ room, edits, onChange, disabled, onReorder }: {
   room: Room; edits: VoEdits; onChange: (e: VoEdits) => void; disabled: boolean; onReorder?: (roomIds: string[]) => void;
 }): ReactElement {
+  useGridColumns(VO_TABLE);
   const [draggedKey, setDraggedKey] = useState<string | null>(null);
   const [overKey, setOverKey] = useState<string | null>(null);
   const canDrag = !!onReorder && !disabled && room.rows.filter(isContractRow).length > 1;
@@ -161,8 +167,12 @@ function RoomCard({ room, edits, onChange, disabled, onReorder }: {
         <h3 className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-ink">{room.name}</h3>
         {room.deltaSen !== 0 && <span className={cn('text-[12.5px] font-semibold tabular-nums', room.deltaSen < 0 ? 'text-err' : 'text-synced')}>{signed(room.deltaSen)}</span>}
       </div>
-      <div className={cn('hidden border-b border-border-subtle px-3 py-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-ink-muted', GRID)}>
-        <span>SKU</span><span>Item</span><span>Qty</span><span className="text-right">Unit price</span><span className="text-right">Amount</span><span />
+      <div className={cn('hidden border-b border-border-subtle px-3 py-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-ink-muted', GRID)} data-grid-head="">
+        <span className="relative">SKU<GridColumnGrip table={VO_TABLE} i={0} /></span>
+        <span className="relative">Item<GridColumnGrip table={VO_TABLE} i={1} /></span>
+        <span className="relative">Qty<GridColumnGrip table={VO_TABLE} i={2} /></span>
+        <span className="relative text-right">Unit price<GridColumnGrip table={VO_TABLE} i={3} /></span>
+        <span className="text-right">Amount</span><span />
       </div>
       <ul>
         {room.rows.map((r) => <RowView key={r.key} r={r} edits={edits} onChange={onChange} disabled={disabled} drag={dragFor(r)} />)}

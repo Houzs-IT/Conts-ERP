@@ -27,6 +27,10 @@ test('the request shows its bill, and that the bill changed it', () => {
   assert.equal(onBill({ type: 'PAYMENT', status: 'SUBMITTED', apInvoice: bill }), true);
   assert.equal(updatedFromBill({ amountSen: 6_800, askedAmountSen: 10_000, askedLines: [{ amountSen: 10_000 }] }), true);
   assert.equal(updatedFromBill({ amountSen: 10_000, askedLines: null }), false);
+  // A voucher keeps the first ask as it is made: the same lines and amount are not a change.
+  const same = [{ amountSen: 45_000, description: 'Test plumbing work' }];
+  assert.equal(updatedFromBill({ amountSen: 45_000, askedAmountSen: 45_000, askedLines: same, lines: same }), false);
+  assert.equal(updatedFromBill({ amountSen: 45_000, askedAmountSen: 45_000, askedLines: same, lines: [{ amountSen: 45_000, description: 'Plumbing, kitchen' }] }), true);
 });
 
 /* Finance, 7 Dec 2026: PRQ-2611-258, a 50% deposit paid by voucher with no bill, could not ask for its balance. */

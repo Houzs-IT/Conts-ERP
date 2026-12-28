@@ -544,11 +544,45 @@ function stripKeys(v: unknown, hidden: (key: string) => boolean, mapString?: (s:
   return { value: walk(v, 0), removed };
 }
 
-/** Strip credential-shaped and sign-in-link fields (any depth), and withhold any sign-in-capable link left inside
- *  another field's text (a note, a message, a link field by another name). Returns the cleaned value and the names
- *  removed. */
+/**
+ * Personal ID and bank numbers (independent review of #1776, MUST-FIX 2 and 7; second review, item 4): a bank account
+ * number, an IBAN, an IC / NRIC / MyKad number, a passport number or another personal ID number. Removed from every
+ * reply, the "before" kept on a proposal, and the audit copy; refused in every write body (./write-conts/adapter.ts).
+ * No answer needs one. Any spelling: snake, camel, kebab, upper, and with a prefix (ownerIc, owner_ic,
+ * ownerBankAccount, payee-account-no). Two checks: the key with _ and - taken out, lower-cased, for the long names that
+ * cannot be part of another word; and the key's words, for the short ones ("ic" is a word in owner_ic, not in public).
+ */
+const ID_JOINED = /(accountno|accountnum|acctno|acctnum|bankaccount|bankacct|passport|nric|mykad|identityno|identitynum|identitycard)/;
+const NUMBER_WORD = new Set(["no", "num", "number", "nbr"]);
+export function keyWords(key: string): string[] {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .split(/[\s_\-.]+/)
+    .filter(Boolean)
+    .map((w) => w.toLowerCase());
+}
+export function isPersonalIdKey(key: string): boolean {
+  if (ID_JOINED.test(key.replace(/[_-]/g, "").toLowerCase())) return true;
+  const w = keyWords(key);
+  return w.some((x, i) => {
+    const next = w.at(i + 1);
+    if (x === "iban" || x === "accno" || x === "icno" || x === "idno") return true;
+    // ic: the last word, or before a number word (owner_ic, icNumber, ic_no).
+    if (x === "ic") return next === undefined || NUMBER_WORD.has(next);
+    // account / acct / acc / id followed by a number word (account_no, acctNo, acc-no, id_number).
+    if (x === "account" || x === "acct" || x === "acc" || x === "id") return next !== undefined && NUMBER_WORD.has(next);
+    return false;
+  });
+}
+/** isPersonalIdKey as a test, for callers that take one. */
+export const PERSONAL_ID_KEY = { test: isPersonalIdKey } as const;
+
+/** Strip credential-shaped, sign-in-link and personal ID fields (any depth), and withhold any sign-in-capable link
+ *  left inside another field's text (a note, a message, a link field by another name). Returns the cleaned value and
+ *  the names removed. */
 export function redactSecrets(v: unknown): { value: unknown; removed: Set<string> } {
-  return stripKeys(v, (k) => SECRET_KEY.test(k) || LINK_KEY.test(k), withholdSigninLinks);
+  return stripKeys(v, (k) => SECRET_KEY.test(k) || LINK_KEY.test(k) || PERSONAL_ID_KEY.test(k), withholdSigninLinks);
 }
 
 export const PROFIT_KEY = /(margin|profit|gross_?pct|gp_?pct|markup)/i;

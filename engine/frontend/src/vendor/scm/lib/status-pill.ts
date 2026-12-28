@@ -63,17 +63,20 @@ export type StatusDocType =
   | 'so' | 'do' | 'si' | 'dr'
   | 'stockTransfer' | 'stockTake'
   | 'soAmendment' | 'soAmendmentLane' | 'poAmendment' | 'pv'
-  | 'dpOrder' | 'sku';
+  | 'dpOrder' | 'sku' | 'renovation';
 
 type Entry = { label: string; tone: StatusTone };
 
+/* Every label is sentence case and the pill shows it as written (experience lift, 26 Dec 2026: no status in
+   capitals on any screen). A page that spells a status itself must spell it exactly as here; the guard in
+   pages/scm-v2/localStatusMapsAgree.test.ts compares case-sensitively for that reason. */
 const PO: Record<string, Entry> = {
   DRAFT:              { label: 'Draft',              tone: 'pending' },
   SUBMITTED:          { label: 'Submitted',          tone: 'info' },
-  PARTIALLY_RECEIVED: { label: 'Partially Received', tone: 'progress' },
+  PARTIALLY_RECEIVED: { label: 'Partially received', tone: 'progress' },
   RECEIVED:           { label: 'Received',           tone: 'success' },
   CANCELLED:          { label: 'Cancelled',          tone: 'danger' },
-  ON_HOLD:            { label: 'On Hold',            tone: 'pending' },
+  ON_HOLD:            { label: 'On hold',            tone: 'pending' },
 };
 /* The same statuses as a PO, but an in-house job is finished rather than received. */
 const PRODUCTION: Record<string, Entry> = { ...PO, RECEIVED: { label: 'Complete', tone: 'success' } };
@@ -82,16 +85,16 @@ const GRN: Record<string, Entry> = {
   POSTED:    { label: 'Submitted', tone: 'info' },
   CLOSED:    { label: 'Closed',    tone: 'success' },
   CANCELLED: { label: 'Cancelled', tone: 'danger' },
-  ON_HOLD:   { label: 'On Hold',   tone: 'pending' },
+  ON_HOLD:   { label: 'On hold',   tone: 'pending' },
 };
 const PI: Record<string, Entry> = {
   DRAFT:          { label: 'Draft',          tone: 'pending' },
   POSTED:         { label: 'Submitted',      tone: 'info' },
-  PARTIALLY_PAID: { label: 'Partially Paid', tone: 'progress' },
+  PARTIALLY_PAID: { label: 'Partially paid', tone: 'progress' },
   PAID:           { label: 'Paid',           tone: 'success' },
   VOID:           { label: 'Void',           tone: 'danger' },
   CANCELLED:      { label: 'Cancelled',      tone: 'danger' },
-  ON_HOLD:        { label: 'On Hold',        tone: 'pending' },
+  ON_HOLD:        { label: 'On hold',        tone: 'pending' },
 };
 const PR: Record<string, Entry> = {
   POSTED:    { label: 'Confirmed', tone: 'info' },
@@ -101,13 +104,13 @@ const PR: Record<string, Entry> = {
 const SO: Record<string, Entry> = {
   DRAFT:         { label: 'Draft',         tone: 'pending' },
   CONFIRMED:     { label: 'Submitted',     tone: 'info' },
-  IN_PRODUCTION: { label: 'In Production', tone: 'progress' },
-  READY_TO_SHIP: { label: 'Ready to Ship', tone: 'success' },
+  IN_PRODUCTION: { label: 'In production', tone: 'progress' },
+  READY_TO_SHIP: { label: 'Ready to ship', tone: 'success' },
   SHIPPED:       { label: 'Shipped',       tone: 'success' },
   DELIVERED:     { label: 'Delivered',     tone: 'success' },
   INVOICED:      { label: 'Invoiced',      tone: 'neutral' },
   CLOSED:        { label: 'Closed',        tone: 'neutral' },
-  ON_HOLD:       { label: 'On Hold',       tone: 'progress' },
+  ON_HOLD:       { label: 'On hold',       tone: 'progress' },
   RETURNED:      { label: 'Returned',      tone: 'pending' },
   CANCELLED:     { label: 'Cancelled',     tone: 'danger' },
   // Renovation contracts (Conts, migration 0065).
@@ -119,7 +122,7 @@ const DO: Record<string, Entry> = {
   DRAFT:      { label: 'Draft delivery', tone: 'pending' },
   LOADED:     { label: 'Confirmed',  tone: 'info' },
   DISPATCHED: { label: 'Loaded',     tone: 'progress' },
-  IN_TRANSIT: { label: 'In Transit', tone: 'progress' },
+  IN_TRANSIT: { label: 'In transit', tone: 'progress' },
   SIGNED:     { label: 'Signed',     tone: 'success' },
   DELIVERED:  { label: 'Delivered',  tone: 'success' },
   INVOICED:   { label: 'Invoiced',   tone: 'neutral' },
@@ -128,7 +131,7 @@ const DO: Record<string, Entry> = {
 const SI: Record<string, Entry> = {
   DRAFT:          { label: 'Draft',          tone: 'pending' },
   SENT:           { label: 'Submitted',      tone: 'info' },
-  PARTIALLY_PAID: { label: 'Partially Paid', tone: 'progress' },
+  PARTIALLY_PAID: { label: 'Partially paid', tone: 'progress' },
   PAID:           { label: 'Paid',           tone: 'success' },
   OVERDUE:        { label: 'Overdue',        tone: 'danger' },
   VOID:           { label: 'Void',           tone: 'danger' },
@@ -140,7 +143,7 @@ const DR: Record<string, Entry> = {
   RECEIVED:     { label: 'Received',     tone: 'success' },
   INSPECTED:    { label: 'Inspected',    tone: 'success' },
   REFUNDED:     { label: 'Refunded',     tone: 'success' },
-  CREDIT_NOTED: { label: 'Credit Noted', tone: 'success' },
+  CREDIT_NOTED: { label: 'Credit noted', tone: 'success' },
   REJECTED:     { label: 'Rejected',     tone: 'danger' },
   CANCELLED:    { label: 'Cancelled',    tone: 'danger' },
 };
@@ -160,9 +163,9 @@ const STOCK_TAKE: Record<string, Entry> = {
 // happy path (success/green); REJECTED closes it (danger/red).
 const SO_AMENDMENT: Record<string, Entry> = {
   REQUESTED:        { label: 'Requested',         tone: 'info' },
-  SUPPLIER_PENDING: { label: 'Supplier Pending',  tone: 'pending' },
-  SO_APPROVED:      { label: 'SO Approved',        tone: 'progress' },
-  PO_APPROVED:      { label: 'PO Approved',        tone: 'progress' },
+  SUPPLIER_PENDING: { label: 'Supplier pending',  tone: 'pending' },
+  SO_APPROVED:      { label: 'SO approved',        tone: 'progress' },
+  PO_APPROVED:      { label: 'PO approved',        tone: 'progress' },
   SENT:             { label: 'Sent',               tone: 'success' },
   REJECTED:         { label: 'Rejected',           tone: 'danger' },
 };
@@ -201,7 +204,7 @@ const PV: Record<string, Entry> = {
 // reason the DP Orders list exists (awaiting a lorry + date to mint its DP
 // number); SCHEDULED is the terminal happy path; CANCELLED closes it.
 const DP_ORDER: Record<string, Entry> = {
-  PENDING_SCHEDULE: { label: 'Pending Schedule', tone: 'pending' },
+  PENDING_SCHEDULE: { label: 'Pending schedule', tone: 'pending' },
   SCHEDULED:        { label: 'Scheduled',        tone: 'success' },
   CANCELLED:        { label: 'Cancelled',        tone: 'danger' },
 };
@@ -211,6 +214,23 @@ const SKU: Record<string, Entry> = {
   INACTIVE: { label: 'Inactive', tone: 'neutral' },
 };
 
+/* Renovation quotations, variation orders and contracts (Conts). The contract rungs are the sales order's own
+   entries, so the contract page and the sales order list say the same word ("Contract confirmed"), where the
+   contract page used to say "Confirmed" from a second map in lib/renovation/api.ts. */
+const RENOVATION: Record<string, Entry> = {
+  DRAFT:            { label: 'Draft',     tone: 'pending' },
+  SENT:             { label: 'Sent',      tone: 'info' },
+  ACCEPTED:         { label: 'Accepted',  tone: 'success' },
+  APPROVED:         { label: 'Approved',  tone: 'success' },
+  REJECTED:         { label: 'Rejected',  tone: 'danger' },
+  EXPIRED:          { label: 'Expired',   tone: 'danger' },
+  CANCELLED:        SO.CANCELLED,
+  CLOSED:           SO.CLOSED,
+  RENO_CONFIRMED:   SO.RENO_CONFIRMED,
+  RENO_IN_PROGRESS: SO.RENO_IN_PROGRESS,
+  RENO_COMPLETED:   SO.RENO_COMPLETED,
+};
+
 const MAPS: Record<StatusDocType, Record<string, Entry>> = {
   po: PO, production: PRODUCTION, grn: GRN, pi: PI, pr: PR,
   so: SO, do: DO, si: SI, dr: DR,
@@ -218,18 +238,25 @@ const MAPS: Record<StatusDocType, Record<string, Entry>> = {
   soAmendment: SO_AMENDMENT, soAmendmentLane: SO_AMENDMENT_LANE, poAmendment: PO_AMENDMENT, pv: PV,
   dpOrder: DP_ORDER,
   sku: SKU,
+  renovation: RENOVATION,
 };
 
-const titleCase = (raw: string): string =>
-  raw.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+/* Document short forms keep their capitals inside a humanised key ("SO approved", not "So approved"). */
+const KEEP_CAPS = new Set(['SO', 'PO', 'DO', 'SI', 'PI', 'PR', 'DR', 'GRN', 'GR', 'VO', 'SKU', 'QC', 'RM', 'UOM', 'DP', 'AP', 'AR']);
+
+const sentenceCase = (raw: string): string => {
+  const words = raw.replace(/_/g, ' ').trim().split(/\s+/).map((w) => (KEEP_CAPS.has(w.toUpperCase()) ? w.toUpperCase() : w.toLowerCase()));
+  const text = words.join(' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
 
 /** Humanise a raw enum key for a surface that has NO canonical map for its
- *  document type — `PARTIALLY_RECEIVED` -> "Partially Received". The same
+ *  document type — `PARTIALLY_RECEIVED` -> "Partially received". The same
  *  transform resolveStatusPill already falls back to; exported so a caller
  *  never has to print the raw key (owner 2026-07-16: 白話文). Prefer
  *  statusLabel() whenever the docType IS mapped — this is the last resort. */
 export const humaniseStatusKey = (status: string | null | undefined): string =>
-  status ? titleCase(String(status)) : '—';
+  status ? sentenceCase(String(status)) : '—';
 
 /** Resolve a raw status to its canonical {label, tone}. Unknown → neutral
  *  with a humanised label, so a new enum value never renders blank or raw.

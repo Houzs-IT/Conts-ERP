@@ -89,7 +89,7 @@ export const Accounting = () => {
   return (
     <div className="space-y-4">
       {/* One entry opened from another page (?entry=JE-…) has a way back to it; the tabs themselves are lists. */}
-      <PageHeader eyebrow="Finance" title={`Accounting · ${ACCOUNTING_TAB_TITLES[tab]}`} back={params.has('entry') ? '/scm/accounting?tab=je' : undefined} />
+      <PageHeader eyebrow="Finance" title={ACCOUNTING_TAB_TITLES[tab]} back={params.has('entry') ? '/scm/accounting?tab=je' : undefined} />
 
       {tab === 'coa'   && <CoaTab />}
       {tab === 'groups' && <ItemGroupsTab />}
@@ -201,7 +201,7 @@ const CoaTab = () => {
             key: 'kind', label: 'Posting', width: '110px',
             getValue: (r) => (parents.has(r.account_code) ? 'HEADER' : 'POSTABLE'),
             render: (r) => parents.has(r.account_code)
-              ? <span className={`${styles.statusPill} ${styles.statusInactive}`}>HEADER</span>
+              ? <span className={`${styles.statusPill} ${styles.statusInactive}`}>Header</span>
               : <span style={{ fontSize: 'var(--fs-12)', color: 'var(--c-ink-soft, #666)' }}>postable</span>,
           },
           {
@@ -410,7 +410,7 @@ export const UnbookedPaymentsCard = ({ p }: { p: UnbookedPayments }) => {
         {!clean && (
           <button type="button" onClick={() => dry.mutate()} disabled={dry.isPending}
             style={{ marginLeft: 'auto', border: `1px solid ${bad}`, color: bad, background: 'none', borderRadius: 6, padding: '2px 10px', cursor: 'pointer', fontSize: 'var(--fs-12)', fontWeight: 600 }}>
-            {dry.isPending ? 'Asking the gate…' : 'Why? (dry run)'}
+            {dry.isPending ? 'Asking the gate…' : 'Why? (check only, nothing changes)'}
           </button>
         )}
       </div>
@@ -428,7 +428,7 @@ export const UnbookedPaymentsCard = ({ p }: { p: UnbookedPayments }) => {
             + 'Anything earlier is history that was deliberately left unbooked.'}
       </div>
 
-      {dry.isError && <div style={{ fontSize: 'var(--fs-13)', color: bad }}>The dry run could not run: {dry.error instanceof Error ? dry.error.message : String(dry.error)}</div>}
+      {dry.isError && <div style={{ fontSize: 'var(--fs-13)', color: bad }}>The check could not run: {dry.error instanceof Error ? dry.error.message : String(dry.error)}</div>}
       {dry.data && <DryRunResult r={dry.data} />}
       {bookable && !book.data && (
         <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center' }}>
@@ -537,11 +537,11 @@ export const PaymentDriftCard = ({ d }: { d: PaymentDrift }) => {
                 <td>{r.fields.map((f) => driftWords[f]).join(', ')}</td>
                 <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                   {fmt(r.paymentAmountSen)}<br />
-                  <span style={{ color: soft, fontSize: 'var(--fs-12)' }}>{r.paidOn || 'no date'} · {r.paymentMethod}</span>
+                  <span style={{ color: soft, fontSize: 'var(--fs-12)' }}>{r.paidOn ? fmtDateOrDash(r.paidOn) : 'no date'} · {r.paymentMethod}</span>
                 </td>
                 <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                   {fmt(r.entryAmountSen)}<br />
-                  <span style={{ color: soft, fontSize: 'var(--fs-12)' }}>{r.entryDate} · {r.entryMethod ?? 'not stated'}</span>
+                  <span style={{ color: soft, fontSize: 'var(--fs-12)' }}>{fmtDateOrDash(r.entryDate)} · {r.entryMethod ?? 'not stated'}</span>
                 </td>
               </tr>
             ))}

@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { DataTable, type Column } from "../components/DataTable";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
 import type { CloseOutCheck, RenoProjectRow } from "./renoProjectsQueries";
+import { fmtDate } from "../vendor/shared/format";
 
 const BAD = "var(--c-error, #b3261e)";
 const GOOD = "var(--c-success, #2F5D4F)";
@@ -29,7 +30,7 @@ const check = (key: CloseOutCheck["key"], label: string): Column<RenoProjectRow>
 const COLUMNS: Column<RenoProjectRow>[] = [
   { key: "project", label: "Project", render: (r) => <span style={{ fontWeight: 600 }}>{r.projectName}</span>, getValue: (r) => `${r.projectCode ?? ""} ${r.projectName}` },
   { key: "customer", label: "Customer", render: (r) => r.customerName, getValue: (r) => r.customerName },
-  { key: "handover", label: "Planned handover", render: (r) => r.handoverDate ?? "—", getValue: (r) => r.handoverDate ?? "" },
+  { key: "handover", label: "Planned handover", render: (r) => fmtDate(r.handoverDate), getValue: (r) => r.handoverDate ?? "" },
   check("billed", "Billed and collected"),
   check("suppliers", "Suppliers paid"),
   check("deposit", "Building deposit"),

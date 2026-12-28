@@ -181,7 +181,7 @@ describe("executable route contract", () => {
     expect(mainSource).not.toContain("const path = window.location.pathname");
   });
 
-  it("recognises static and dynamic desktop-only paths, but not typos", () => {
+  it("recognises static and dynamic computer-only paths, but not typos", () => {
     expect(isKnownStaffLocation("/scm/hr/settings")).toBe(true);
     expect(isKnownStaffLocation("/SCM/HR/SETTINGS/")).toBe(true);
     expect(isKnownStaffLocation("/scm/purchase-orders/PO-2607-001?from=mail")).toBe(true);
@@ -211,10 +211,11 @@ describe("mobile route drift gate", () => {
     // from a Profile row (gated via the Team hub tab).
     // 7 since 2026-09-17: /titles, the phone Titles editor (position_policy),
     // the last desktop-only Roles & Permissions surface to reach the phone.
-    expect(PROFILE_ORG_ITEMS).toHaveLength(7);
-    expect(allMobile).toHaveLength(47);
-    expect(new Set(allMobile.map((item) => item.to)).size).toBe(47);
-    expect(new Set(allMobile.map((item) => item.to.split("?")[0])).size).toBe(46);
+    // 8 since 2026-12-25 (Conts): /ai-actions, where an AI app sends a person to approve a change, opens on a phone too.
+    expect(PROFILE_ORG_ITEMS).toHaveLength(8);
+    expect(allMobile).toHaveLength(48);
+    expect(new Set(allMobile.map((item) => item.to)).size).toBe(48);
+    expect(new Set(allMobile.map((item) => item.to.split("?")[0])).size).toBe(47);
   });
 
   it("maps every declared mobile row to a real screen, never a placeholder stub", () => {
@@ -239,14 +240,14 @@ describe("mobile route drift gate", () => {
       if (nativeAliases.includes(alias)) {
         expect(canonical.t, `${alias.to} is a real mobile destination`).toBe("menu");
       } else {
-        expect(canonical.t, `${alias.to} is intentionally desktop-only`).toBe("desktop-only");
+        expect(canonical.t, `${alias.to} is shown as the computer page`).toBe("staff-page");
       }
     }
   });
 
   it("distinguishes a known desktop page from a nonexistent URL", () => {
     expect(resolveMobileRoute("/scm/hr/settings", allMobile, allMobile))
-      .toEqual({ t: "desktop-only", path: "/scm/hr/settings" });
+      .toEqual({ t: "staff-page", to: "/scm/hr/settings" });
     expect(resolveMobileRoute("/typo-that-exists-nowhere", allMobile, allMobile))
       .toEqual({ t: "not-found", path: "/typo-that-exists-nowhere" });
   });

@@ -17,7 +17,7 @@ export const connectorUrl = (request: Request) => `${originOf(request)}/api/mcp`
 export async function connectorGate(request: Request, env: Env, admin: boolean): Promise<{ session: Session; response?: undefined } | { session?: undefined; response: Response }> {
   const { session, response } = await requireSession(request, env);
   if (!session) return { response: response! };
-  if (!(await mcpReady(env))) return { response: fail('NOT_CONFIGURED', 'The AI Connector is not set up on this system yet: its database update (migration 0378) has not been applied.', 503) };
+  if (!(await mcpReady(env))) return { response: fail('NOT_CONFIGURED', 'The AI Connector is not set up on this system yet: IT still has a system update to do.', 503) };
   if (admin && !isMcpAdmin({ role: session.role })) return { response: fail('FORBIDDEN', 'Only management can manage the AI Connector.', 403) };
   return { session };
 }

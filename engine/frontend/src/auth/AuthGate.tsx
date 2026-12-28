@@ -1,4 +1,5 @@
-import { useEffect, useState, lazy, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { lazyPage as lazy } from "../conts/pageTiming";
 import { LazySlot } from "../components/LazySlot";
 import { useAuth } from "./AuthContext";
 import {
@@ -7,7 +8,7 @@ import {
   hostDefaultCompanyCode,
   shortCompanyName,
 } from "../lib/branding";
-import { useIsMobile } from "../mobile/useIsMobile";
+import { useIsMobile, useShowsPhoneShell } from "../mobile/useIsMobile";
 import { CONTS_EMBEDDED, PHONE_DESIGNED, tellSignedOut } from "../conts/embed";
 
 // Code-split the mobile app: desktop users never download it, and it stays out
@@ -76,6 +77,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return () => { window.removeEventListener("popstate", moved); window.removeEventListener("conts:moved", moved); };
   }, []);
   const phoneShell = mobileEnabled || (isMobile && CONTS_EMBEDDED && hostDefaultCompanyCode() === HOUZS_COMPANY_CODE && PHONE_DESIGNED.test(path));
+  useShowsPhoneShell(phoneShell && !loading && !!user);
 
   // Track the hash so in-page links (#forgot, back-to-login) re-render
   // the gate without a full navigation. #invite= arrives as a fresh

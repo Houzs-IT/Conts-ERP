@@ -1,4 +1,5 @@
-import { useMemo, useState, lazy, Suspense } from 'react';
+import { useMemo, useState, Suspense } from 'react';
+import { lazyPage } from '../../lib/lazyPage';
 import { useSearchParams } from 'react-router-dom';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Button } from '../../components/Button';
@@ -21,7 +22,7 @@ import { LEAVE_TYPE_LABEL, type AllowanceType } from '../../../functions/_lib/le
 import { TableSkeleton } from '../../components/DataState';
 // Loaded when shown: imported directly by both Pricing and HR it became a chunk every page's preload list names
 // (scripts/checks/entry-bundle.mjs).
-const HolidayList = lazy(() => import('../../components/HolidayList').then(m => ({ default: m.HolidayList })));
+const HolidayList = lazyPage(() => import('../../components/HolidayList').then(m => ({ default: m.HolidayList })));
 
 /* ------------------------------------------------------------------ *
  * HR > Workers > Leave: requests waiting for a decision, each person's

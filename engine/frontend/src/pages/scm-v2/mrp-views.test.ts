@@ -31,7 +31,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { mrpViews, mrpCategoryOf, mrpGroupViews, rowBelongsToView } from './mrp-views';
+import { mrpViews, mrpCategoryOf, mrpGroupViews, rowBelongsToView, stockChipWord } from './mrp-views';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const SCHEMA_SQL = path.join(repoRoot, 'backend/scripts/scm-schema/2990s-full-schema.sql');
@@ -188,5 +188,14 @@ describe('Conts group tabs (owner, 28 Nov 2026)', () => {
     expect(service?.label).toBe('Service');
     expect(rowBelongsToView(service!, 'SERVICE')).toBe(true);
     expect(rowBelongsToView(views.find((v) => v.group === '')!, 'SERVICE')).toBe(false);
+  });
+});
+
+describe('the green chip on an SO line (walk W3-16)', () => {
+  test('Done for Works or a service received on its own PO; stock for on-hand stock; nothing otherwise', () => {
+    expect(stockChipWord({ source: 'stock', done: true })).toBe('Done');
+    expect(stockChipWord({ source: 'stock' })).toBe('stock');
+    expect(stockChipWord({ source: 'po' })).toBeNull();
+    expect(stockChipWord({ source: 'shortage' })).toBeNull();
   });
 });

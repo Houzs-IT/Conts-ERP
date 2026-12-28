@@ -1,5 +1,5 @@
 /* One payment request booked as two AP invoices (finance, 24 Dec 2026: "provide me the option to split bill"; migration
-   0534, src/conts/request-bills.ts). Pinned:
+   0546, src/conts/request-bills.ts). Pinned:
      · both bills are made or neither; each takes its own papers; the request follows both;
      · part paid when one is paid, paid when both are;
      · one cancelled: the request keeps the other and its amount, and the missing one can be made again; both cancelled:

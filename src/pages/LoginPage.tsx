@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSession, type TwoStep } from '../lib/session';
 import { ApiFailure, api } from '../lib/api';
+import { notMeasured } from '../lib/pageSpeedStart';
 import Icon from '../components/Icon';
 import { Logo } from '../components/Logo';
 import { isDreamCrafterHost } from '../lib/navigation';
@@ -15,6 +16,8 @@ import { EmployeeIdInput } from '../components/inputs/EmployeeIdInput';
 import { PinHelpSheet } from '../components/PinHelpSheet';
 import '../styles/login.css';
 import { go } from '../lib/go';
+import { PRIVACY_URL } from '../lib/privacy';
+import { codeStepRemember, inPhoneApp } from '../lib/signInRemember';
 
 type Screen = 'signin' | 'pin' | 'forgot' | 'change' | 'reset' | 'code';
 
@@ -57,13 +60,16 @@ function rememberSignIn(way: 'pin' | 'signin') {
 }
 
 export default function LoginPage({ forceChangePassword = false, resetToken = null }: { forceChangePassword?: boolean; resetToken?: string | null }) {
-  const { user, login, loginPin, verifyCode, requestReset, changePassword, resetPassword, checkResetToken } = useSession();
+  const { user, logout, login, loginPin, verifyCode, requestReset, changePassword, resetPassword, checkResetToken } = useSession();
   const [screen, setScreen] = useState<Screen>(forceChangePassword ? 'change' : resetToken ? 'reset' : startsOnPin() ? 'pin' : 'signin');
   const [email, setEmail] = useState('');
   // The number after EMP-, which the box always shows.
   const [empNo, setEmpNo] = useState('');
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(true);
+  // The Worker tab's own tick: off in a browser, where the phone may be shared, on inside the phone app.
+  const [pinRemember, setPinRemember] = useState(() => inPhoneApp(window));
+  const [codeRemember, setCodeRemember] = useState(false);
   const [busy, setBusy] = useState(false);
   const [supportPhone, setSupportPhone] = useState(SUPPORT_PHONE);
   const [pinHelp, setPinHelp] = useState(false);
@@ -77,6 +83,9 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
   // already-used or expired link otherwise renders an identical form and only
   // reveals the problem after a submit.
   const [link, setLink] = useState<ResetLink>({ status: 'checking' });
+
+  // This screen shows at whatever address was asked for: its time is not that page's.
+  useEffect(() => notMeasured(), []);
 
   useEffect(() => {
     let live = true;
@@ -149,13 +158,14 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
     try {
       if (screen === 'forgot') { await requestReset(email); setSent(true); }
       else if (screen === 'change') { await changePassword(password); }
-      else if (screen === 'code') { await verifyCode(twoStep!.challenge, code); }
+      else if (screen === 'code') { await verifyCode(twoStep!.challenge, code, codeRemember); }
       else {
         const res = screen === 'reset' ? await resetPassword(resetToken!, password)
-          : screen === 'pin' ? await loginPin(`EMP-${empNo}`, password) : await login(email, password, remember);
+          : screen === 'pin' ? await loginPin(`EMP-${empNo}`, password, pinRemember) : await login(email, password, remember);
         if (screen === 'pin' || screen === 'signin') rememberSignIn(screen);
         if (isPinReset) rememberSignIn('pin');
         if (res.twoStep) {
+          setCodeRemember(codeStepRemember(screen as 'signin' | 'pin' | 'reset', remember, pinRemember));
           setTwoStep(res.twoStep); setUseBackup(res.twoStep.backupOnly); setCode(''); setPassword(''); setScreen('code');
         }
       }
@@ -277,6 +287,14 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
               <EmployeeIdInput required value={empNo} onChange={setEmpNo} />
             )}
 
+            {screen === 'pin' && (
+              // Above the PIN: the sixth digit signs in, so the choice has to come first.
+              <label className="flex items-center gap-2 min-h-10 cursor-pointer text-meta text-muted-ink">
+                <input type="checkbox" checked={pinRemember} onChange={e => setPinRemember(e.target.checked)} className="accent-success w-4 h-4" />
+                Keep me signed in
+              </label>
+            )}
+
             {screen !== 'change' && screen !== 'reset' && screen !== 'code' && screen !== 'pin' && (
               <Field label="Email" type="email" required autoComplete="email" value={email}
                 onChange={e => setEmail(e.target.value)} placeholder="you@theconts.com" />
@@ -349,6 +367,12 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
             </Button>
           )}
 
+          {forceChangePassword && (
+            <Button type="button" variant="tertiary" size="touch" className="self-center" onClick={() => { void logout(); }}>
+              Sign out
+            </Button>
+          )}
+
           {screen !== 'signin' && screen !== 'pin' && !forceChangePassword && (
             <Button type="button" variant="tertiary" size={isPinLink ? 'touch' : 'md'} className="self-center" onClick={backToSignIn}>
               Back to sign in
@@ -359,6 +383,7 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
 
         <div className="flex items-center justify-between gap-4 flex-wrap text-caption text-faint">
           <span>The Conts Sdn Bhd · 202301027399</span>
+          <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="underline">Privacy policy</a>
           <span>{supportPhone}</span>
         </div>
       </div>

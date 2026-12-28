@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Icon from '../Icon';
 import { cx } from '../../lib/design-tokens';
-import { dateShort, monthLabel, plural, weekdayDate, year } from '../../lib/format';
+import { date, dateShort, monthLabel, plural, weekdayDate } from '../../lib/format';
 
 /* Day arithmetic on bare YYYY-MM-DD strings, in UTC so no time zone can shift a day. */
 export const addDaysIso = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
@@ -15,12 +15,11 @@ const shiftMonth = (d: string, n: number) => { const [y, m] = d.split('-').map(N
 const ymd = /^\d{4}-\d{2}-\d{2}$/;
 export const isDay = (v: string | null | undefined): v is string => !!v && ymd.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`));
 
-/** "11–24 Oct 2026" or "28 Sep – 11 Oct 2026": the shortest unambiguous label for an inclusive range. */
+/** "24/12/2026 – 22/01/2027", each end a whole date (W7-13: the years used to trail at the end, "24/12 – 22/01 2026 2027");
+ *  "24/12 – 22/01" where there is no room for the year (the phone). One day is one date. */
 export function rangeLabel(first: string, last: string, withYear = true) {
-  const y = withYear ? ` ${year(last)}` : '';
-  if (first === last) return `${dateShort(first)}${y}`;
-  if (first.slice(0, 7) === last.slice(0, 7)) return `${Number(first.slice(8))}–${dateShort(last)}${y}`;
-  return `${dateShort(first)} – ${dateShort(last)}${year(first) !== year(last) && withYear ? ` ${year(first)}` : ''}${y}`;
+  const day = withYear ? date : dateShort;
+  return first === last ? day(first) : `${day(first)} – ${day(last)}`;
 }
 
 /** One month of days, Monday first. Days between `from` and `to` are shaded; `today` is ringed. */

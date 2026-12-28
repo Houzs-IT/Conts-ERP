@@ -20,7 +20,6 @@ describe("AliasRedirect", () => {
     render(
       <MemoryRouter
         initialEntries={["/purchase-orders?source=mail&page=3#row-17"]}
-        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
           <Route path="/purchase-orders" element={<AliasRedirect to="/scm/purchase-orders" />} />

@@ -164,7 +164,7 @@ async function usedCounts(db: RenoDb, ids: string[]): Promise<Map<string, number
        from scm.reno_doc_lines l
        join scm.reno_doc_sections s on s.id = l.section_id
        join scm.reno_variation_orders v on v.id = s.vo_id
-      where l.from_package_id::text = any(string_to_array($1, ',')) and v.status <> 'CANCELLED'
+      where l.from_package_id = any(string_to_array($1, ',')::uuid[]) and v.status <> 'CANCELLED'
       group by 1`,
     [ids.join(',')],
   );

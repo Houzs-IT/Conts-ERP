@@ -38,7 +38,9 @@
 // ----------------------------------------------------------------------------
 
 import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
+import { unconfirmedCustomerMoney } from './customer-money';
 import { toMyrSen } from '../scm/lib/fx';
+import { billsNotInLedger } from './bills-not-in-ledger';
 import { loadKeptCodes, MERGE_SOURCE } from '../acc/debtor-merge';
 import { customerPartyCode } from '../acc/payments';
 import { countsInTheBooks } from '../acc/reversal-pairs';
@@ -64,9 +66,15 @@ export type AgingLoad =
       controls: ControlBalance[];
       /** Open invoices brought over as migrated paperwork (migrated_no_stock): never booked here, so not aged. */
       outside: { count: number; sen: number };
+      /** Creditor side only: supplier bills with money owing that no journal carries (bills-not-in-ledger.ts), so the
+          ledger, and this report, cannot show them. */
+      notInLedger?: { count: number; sen: number };
       /** The OPENING journal's lines on these controls: how much the opening documents explain, and how much stays
           one unsplit line. */
       opening: { splitSen: number; unsplitSen: number };
+      /** Debtor side only: customer money received up to the day that finance has not confirmed (customer-money.ts).
+          It is in no journal yet, so the balances here still include it. */
+      unconfirmedReceived?: { count: number; sen: number };
     }
   | Fail;
 
@@ -459,9 +467,12 @@ export async function loadArAging(sb: Db, companyId: number, codes: readonly str
 
   const outside = await outsideTheBooks(sb, companyId, 'sales_invoices', false);
   if (!outside.ok) return outside;
+  const waiting = await unconfirmedCustomerMoney(sb, companyId, asOf);
+  if (!waiting.ok) return waiting;
   return {
     ok: true, entries, controls: controlsOf(lines, codes, (l) => l.debit_sen - l.credit_sen), outside: outside.outside,
     opening: { splitSen: opening.splitSen, unsplitSen: opening.unsplitSen },
+    unconfirmedReceived: waiting.unconfirmed,
   };
 }
 
@@ -610,8 +621,11 @@ export async function loadApAging(sb: Db, companyId: number, codes: readonly str
 
   const outside = await outsideTheBooks(sb, companyId, 'purchase_invoices', true);
   if (!outside.ok) return outside;
+  const unposted = await billsNotInLedger(sb, companyId, asOf);
+  if (!unposted.ok) return unposted;
   return {
     ok: true, entries, controls: controlsOf(lines, codes, (l) => l.credit_sen - l.debit_sen), outside: outside.outside,
+    notInLedger: unposted.notInLedger,
     opening: { splitSen: opening.splitSen, unsplitSen: opening.unsplitSen },
   };
 }

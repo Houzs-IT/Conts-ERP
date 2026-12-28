@@ -25,7 +25,7 @@ export function ProductionOrderChips({ poId, soDocNo, label }: { poId?: string; 
   if (!q.data?.length) return null;
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
-      {label && <span className="text-[12px] font-semibold text-ink-secondary">{label}</span>}
+      {label && <span className="text-[12px] font-semibold opacity-75">{label}</span>}
       {q.data.map((o) => (
         <Link
           key={o.id}

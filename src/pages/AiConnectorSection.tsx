@@ -20,4 +20,4 @@ export const Empty = ({ children }: { children: ReactNode }) => <p className="m-
 
 /** One switch row on the overview (GET /api/ai-connector/admin/overview -> actions.list). */
 export type ActionSwitch = { key: string; label: string; name: string; changes: string; needs: string; isHighRisk: boolean; enabled: boolean };
-export type ActionsState = { ready: boolean; enabled: boolean; perDay: number; perDayHigh: number; confirmMinutes: number; list: ActionSwitch[] };
+export type ActionsState = { ready: boolean; enabled: boolean; confirmMinutes: number; list: ActionSwitch[] };

@@ -3,7 +3,7 @@
 // Approving applies it to the contract: the next unbilled instalment catches
 // up the difference, and PO lines that bought omitted work are flagged.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Package, Printer, Save, Send } from 'lucide-react';
 import { QuotationSoPrint } from '../scm-v2/renovationQuotationPrint';
@@ -115,8 +115,15 @@ export function VariationOrderEditor() {
     } catch (e) { setError(refusalOf(e).message); }
   };
 
+  /* Any renovation save refreshes every renovation read, this VO included. A refresh that brings the SAME version back
+     must not overwrite edits still being typed; a new version (this screen saved, or someone else did) still reloads. */
+  const loadedVersionRef = useRef<number | null>(null);
+  const dirtyRef = useRef(dirty);
+  useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
   useEffect(() => {
     if (!vo.data) return;
+    if (dirtyRef.current && loadedVersionRef.current === vo.data.version) return;
+    loadedVersionRef.current = vo.data.version;
     setTitle(vo.data.title);
     setDocDate(vo.data.docDate);
     const addSections = vo.data.sections
@@ -222,10 +229,15 @@ export function VariationOrderEditor() {
     ? renoSend(`/variation-orders/${v.id}/edits`, 'PUT', { version: v.version, title, docDate, edits })
     : renoSend(`/variation-orders/${v.id}`, 'PUT', { version: v.version, title, docDate, sections: bodySections() }))).then((ok) => { if (ok) { setDirty(false); setSettling(true); draft.clear(); } }));
   const openPrint = () => (roomMode && dirty ? setError('Save your changes first, then print.') : setPrintOpen(true));
+  /* Cancelling throws the edits away anyway, so it no longer demands a save first; any other move still does, and
+     says so BEFORE asking "are you sure" (it used to ask, then refuse). */
   const setStatus = async (to: string, confirm?: string) => {
-    if (confirm && !(await serviceConfirm({ title: confirm, danger: to === 'CANCELLED' }))) return;
-    if (dirty) { setError('Save your changes first.'); return; }
-    await act(() => renoSend(`/variation-orders/${v.id}/status`, 'POST', { status: to, version: v.version }));
+    const dropsEdits = to === 'CANCELLED';
+    if (dirty && !dropsEdits) { setError('Save your changes first.'); return; }
+    const question = dirty && confirm ? `${confirm} Your unsaved changes will be dropped.` : confirm;
+    if (question && !(await serviceConfirm({ title: question, danger: to === 'CANCELLED' }))) return;
+    const ok = await act(() => renoSend(`/variation-orders/${v.id}/status`, 'POST', { status: to, version: v.version }));
+    if (ok && dirty) { setDirty(false); draft.clear(); }
   };
   const approve = async () => {
     let posting: ContractPosting | undefined;

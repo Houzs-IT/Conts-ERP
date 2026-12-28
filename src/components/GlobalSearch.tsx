@@ -36,7 +36,7 @@ const KIND: Record<string, { icon: string; heading: string }> = {
   customer: { icon: 'Contact', heading: 'Customers' },
   quotation: { icon: 'FileText', heading: 'Quotations' },
   sales_order: { icon: 'ShoppingCart', heading: 'Sales orders' },
-  vo: { icon: 'FilePenLine', heading: 'VOs' },
+  vo: { icon: 'FilePenLine', heading: 'Variation orders' },
   delivery_order: { icon: 'Truck', heading: 'Delivery orders' },
   delivery_return: { icon: 'Undo2', heading: 'Delivery returns' },
   sales_invoice: { icon: 'Receipt', heading: 'Sales invoices' },

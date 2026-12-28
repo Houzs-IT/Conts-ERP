@@ -9,6 +9,18 @@ export function deliveryAddressGap(address: DeliveryAddress): string | null {
   return missingParts.length ? `Enter the ${missingParts.join(', ')}.` : null;
 }
 
+/** The parts of the sales order's address picked from the lists (state, city) or typed (postcode) that neither the
+ *  quotation nor its project has yet. The quotation form names them, so the gap shows before the customer accepts
+ *  rather than at Convert (walk W1-1, 26 Dec 2026). The quotation's own value first, then the project's, the order
+ *  renovation-doc-flow.ts contractAddress takes them in. */
+export function quotationAddressGap(
+  header: { state?: string; city?: string; postcode?: string },
+  project: { state?: string; city?: string; postcode?: string } | null | undefined,
+): Array<'state' | 'city' | 'postcode'> {
+  const has = (k: 'state' | 'city' | 'postcode') => !!((header[k] ?? '').trim() || (project?.[k] ?? '').trim());
+  return (['state', 'city', 'postcode'] as const).filter((k) => !has(k));
+}
+
 export function deliveryAddressFromRefusal(detail: Record<string, unknown>): DeliveryAddress | undefined {
   const sent = detail.deliveryAddress;
   if (typeof sent !== 'object' || sent === null) return undefined;

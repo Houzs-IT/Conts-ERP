@@ -292,7 +292,7 @@ export function useMfgDeliveryOrdersPaged(params: { from?: string; to?: string; 
   return useQuery({
     enabled,
     queryKey: ['mfg-delivery-orders-paged', page, pageSize, status ?? '', type ?? '', q ?? '', sort ?? '', JSON.stringify(debtorNames ?? []), JSON.stringify(currencies ?? []), from ?? '', to ?? ''],
-    queryFn: ({ signal }) => authedFetch<{ deliveryOrders: any[]; total: number; page: number; pageSize: number; statusCounts: { all: number; open: number; in_transit: number; delivered: number; cancelled: number }; typeCounts?: Record<string, number> }>(`/delivery-orders-mfg?${usp.toString()}`, { signal }),
+    queryFn: ({ signal }) => authedFetch<{ deliveryOrders: any[]; total: number; page: number; pageSize: number; statusCounts: { all: number; open: number; in_transit: number; delivered: number; cancelled: number }; typeCounts?: Record<string, number>; ownOnly?: boolean }>(`/delivery-orders-mfg?${usp.toString()}`, { signal }),
     placeholderData: (prev: any) => prev,
     staleTime: 30_000,
     retry: retryUnlessClientError,

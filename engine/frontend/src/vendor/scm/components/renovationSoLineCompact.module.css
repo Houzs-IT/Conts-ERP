@@ -1,7 +1,8 @@
 /* Renovation mode (Conts, owner 24 Oct 2026): the Sales Order editor shows each line as one
    compact row, in the same column order as the read-only table, instead of Houzs's tall card.
    The header and every row share one grid, so the column widths are fixed (no `auto` track):
-   separate grids only line up when every track is sized the same way.
+   separate grids only line up when every track is sized the same way. --cols-so-lines is the widths a person dragged
+   (RenovationLineHead).
    Children of .row, in order: no, item, remarks, qty, price, discount, processing, delivery, amount, photos,
    actions, then five .label spans that show only on a narrow list. */
 
@@ -14,18 +15,19 @@
 .row,
 .head {
   display: grid;
-  grid-template-columns:
+  grid-template-columns: var(--cols-so-lines,
     22px                  /* No */
     minmax(134px, 2fr)    /* Item */
     minmax(72px, 1fr)     /* Remarks */
-    56px                  /* Qty */
+    88px                  /* Qty + its unit */
     84px                  /* Unit price */
     86px                  /* Disc */
     106px                 /* Processing */
     106px                 /* Delivery */
     88px                  /* Amount */
     32px                  /* Photos */
-    60px;                 /* Move / remove */
+    60px                  /* Move / remove */
+  );
   align-items: center;
   column-gap: 4px;
 }
@@ -60,6 +62,10 @@
 
 .row > :nth-child(7),
 .row > :nth-child(8) { padding: 0 4px 0 8px; }
+
+/* Qty and its unit share one cell (staff list, 24 Dec 2026: "2.5" must read as 2.5 FT). The number keeps a width
+   that can be clicked and typed in, and a long unit (SQFT, METER) is shortened instead of squeezing it to nothing. */
+.row > :nth-child(4) input { min-width: 44px; }
 
 .row > :nth-child(2) > button {
   min-height: 34px;
@@ -103,6 +109,8 @@
 }
 
 .head > :nth-child(n + 2):nth-child(-n + 8) { padding-inline: 8px; }
+
+.head > span { position: relative; }
 
 .right { text-align: right; }
 .center { text-align: center; }

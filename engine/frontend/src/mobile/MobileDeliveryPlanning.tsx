@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { FullPageButton } from "./FullPageButton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { orderLineIdentity } from "@2990s/shared";
 import { invalidateDoShared, invalidateInventoryShared, invalidateSoShared } from "./sharedInvalidate";
@@ -514,7 +515,7 @@ export function MobileDeliveryPlanning({
             </svg>
             Menu
           </button>
-          <span className="eyebrow">Transportation</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span className="eyebrow">Transportation</span><FullPageButton /></span>
         </div>
         <div className="scr-title">Delivery Planning</div>
         <div
@@ -684,7 +685,7 @@ export function MobileDeliveryPlanning({
               padding: "26px 0",
             }}
           >
-            Couldn't load delivery planning. Pull to retry.
+            Couldn't load delivery planning. Pull to try again.
           </div>
         )}
 

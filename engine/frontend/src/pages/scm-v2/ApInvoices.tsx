@@ -31,6 +31,7 @@
 // ----------------------------------------------------------------------------
 
 import { useEffect, useMemo, useState } from 'react';
+import { isString, oneOf, useListMemory } from '../../hooks/useListMemory';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { takeBack } from '../../lib/backTrail';
 import { Camera, Copy, Plus, Printer } from 'lucide-react';
@@ -76,6 +77,14 @@ const myt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slic
 
 const KIND_LABEL: Record<ApListRow['kind'], string> = { API: 'AP Invoice', PI: 'Purchase Invoice' };
 const soft: React.CSSProperties = { fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' };
+
+/** What the Status column adds to a posted bill the ledger does not hold (backend conts/bills-not-in-ledger.ts). */
+export const notInLedgerLabel = (r: Pick<ApListRow, 'notInLedgerReason'>): string =>
+  (r.notInLedgerReason === 'migrated' ? 'Not in this ledger' : 'Not in the ledger yet');
+const NOT_IN_LEDGER_WHY: Record<'no_journal' | 'migrated', string> = {
+  no_journal: 'This bill is posted as a document, but no journal was written for it, usually because its item group has no ledger account yet (Ledger setup). The Supplier ledger and the Creditor aging do not count it until it is in the ledger.',
+  migrated: 'This bill was brought over from the old system and was never booked in this ledger. The Supplier ledger and the Creditor aging do not count it.',
+};
 const chip = (on: boolean): React.CSSProperties => ({
   padding: '4px 10px', borderRadius: 999, fontSize: 'var(--fs-13)', cursor: 'pointer',
   border: '1px solid var(--c-line, rgba(34,31,32,0.2))',
@@ -186,9 +195,9 @@ export const ApInvoices = () => {
   const canPost = can('scm.payment_voucher.post');
   const canCancel = can('scm.payment_voucher.cancel');
 
-  const [kind, setKind] = useState<ApListKind>('ALL');
-  const [supplierFilter, setSupplierFilter] = useState('');
-  const [search, setSearch] = useState('');
+  const [kind, setKind] = useListMemory<ApListKind>('ap-invoices', 'kind', 'ALL', oneOf('ALL', 'API', 'PI'));
+  const [supplierFilter, setSupplierFilter] = useListMemory('ap-invoices', 'supplier', '', isString);
+  const [search, setSearch] = useListMemory('ap-invoices', 'search', '', isString);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:ap-invoices', 50);
   const { serverFunnels, onColFiltersChange } = useServerColumnFunnels(
@@ -442,7 +451,7 @@ export const ApInvoices = () => {
   const onPost = async (id: string, no: string) => {
     const ok = await askConfirm({
       title: `Post ${no}?`,
-      body: 'Books Dr each line\'s account / Cr the supplier\'s AP control, dated by the invoice. From then on it is paid through an AP Payment.',
+      body: 'This puts the bill on the books as owed to the supplier, dated by the bill. Pay it with a payment voucher.',
       confirmLabel: 'Post',
     });
     if (!ok) return;
@@ -519,7 +528,19 @@ export const ApInvoices = () => {
       render: (r) => <span style={{ fontWeight: r.outstandingSen > 0 ? 700 : 400 }}>{fmtSen(r.outstandingSen)}</span>,
       getValue: (r) => r.outstandingSen, exportValue: (r) => r.outstandingSen / 100, exportFormat: 'money',
     },
-    { key: 'status', label: 'Status', render: (r) => <span style={{ fontSize: 'var(--fs-11)' }}>{humaniseStatusKey(r.status)}</span>, getValue: (r) => r.status, filterCounts: facets?.status },
+    {
+      /* A bill can be posted as a document while no journal carries it (Conts: item groups without a ledger account).
+         The Supplier ledger and Creditor ageing then show nothing for it, so the status says so beside "Posted". */
+      key: 'status', label: 'Status',
+      render: (r) => (
+        <span style={{ fontSize: 'var(--fs-11)' }}>
+          {humaniseStatusKey(r.status)}
+          {r.inLedger === false && <span title={NOT_IN_LEDGER_WHY[r.notInLedgerReason ?? 'no_journal']} style={{ color: 'var(--c-orange)', fontWeight: 600 }}> · {notInLedgerLabel(r)}</span>}
+        </span>
+      ),
+      getValue: (r) => r.status, exportValue: (r) => (r.inLedger === false ? `${humaniseStatusKey(r.status)} - ${notInLedgerLabel(r)}` : humaniseStatusKey(r.status)),
+      filterCounts: facets?.status,
+    },
   ], [facets]);
 
   const formTitle = form?.fromRequest?.request.second
@@ -534,7 +555,7 @@ export const ApInvoices = () => {
     <div className="space-y-4">
       <PageHeader
         eyebrow="Finance"
-        title="AP invoices"
+        title="Supplier bills"
         actions={canCreate ? (
           <span style={{ display: 'inline-flex', gap: 'var(--space-4)', alignItems: 'center' }}>
             {/* The supplier bills booked more than once (ported from Houzs). */}
@@ -557,7 +578,7 @@ export const ApInvoices = () => {
       {reading && <div role="status" style={{ color: 'var(--c-orange)', fontWeight: 600 }}>{reading}</div>}
       <section className={styles.card}>
         <div className={styles.cardHeader}>
-          <h2 className={styles.cardTitle}>Supplier invoices — both kinds</h2>
+          <h2 className={styles.cardTitle}>Supplier bills: both kinds</h2>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             {([['ALL', 'All'], ['API', 'AP invoices'], ['PI', 'Purchase invoices']] as const).map(([v, label]) => (
               <button key={v} type="button" style={chip(kind === v)} onClick={() => { setKind(v); setPage(0); }}>{label}</button>
@@ -588,8 +609,8 @@ export const ApInvoices = () => {
             loading={listQ.isLoading || searchTransition.isSearching}
             error={listQ.isError ? `The list could not be loaded — ${listQ.error instanceof Error ? listQ.error.message : 'something went wrong.'}` : null}
             emptyLabel={isFiltered
-              ? 'No supplier invoices match this filter — pick another supplier or kind.'
-              : 'No supplier invoices here yet — purchase invoices show once posted on the Procurement side; raise an AP invoice for a non-stock bill.'}
+              ? 'No supplier bills match this filter. Pick another supplier or kind.'
+              : 'No supplier bills yet. A purchase invoice shows here once it is posted on the Procurement side; raise an AP invoice for a bill that is not for stock.'}
             search={{
               value: search,
               onChange: (next) => { setSearch(next); setPage(0); },
@@ -622,7 +643,7 @@ export const ApInvoices = () => {
           ariaLabel={`AP invoice ${detail.invoice.invoice_number}`}
           actions={(
             <>
-              <span style={soft}>{detail.invoice.status}</span>
+              <span style={soft}>{humaniseStatusKey(detail.invoice.status)}</span>
               {canCreate && byHand && detail.invoice.status !== 'CANCELLED' && (
                 <Button variant="secondary" size="sm" onClick={() => openEdit(detail)}>Edit</Button>
               )}

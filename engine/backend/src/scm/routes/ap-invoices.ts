@@ -59,6 +59,7 @@ import { addableRequest, afterBillSavedBestEffort, billableRequest, linkBillToRe
 import { copyPapers, toBill } from '../../conts/copy-papers';
 import { requestOfParts } from '../../conts/request-bills';
 import { formalInvoiceBookedBestEffort } from '../../conts/formal-invoice';
+import { flagBillsNotInLedger } from '../../conts/bills-not-in-ledger';
 
 const isUniqueClash = (e: { code?: string; message?: string } | null | undefined) => !!e && (e.code === '23505' || /duplicate key/i.test(String(e.message ?? '')));
 
@@ -185,7 +186,7 @@ export const listApInvoicesHandler = async (c: any): Promise<Response> => {
        the Finance side sees a supplier's whole debt. */
     const { data, error } = await scopeToCompany(
       sb.from('purchase_invoices')
-        .select('id, invoice_number, supplier_invoice_ref, supplier_id, invoice_date, due_date, currency, total_sen, paid_sen, status, notes, supplier:suppliers(id, code, name)')
+        .select(PI_LIST_SELECT)
         .in('status', ['POSTED', 'PARTIALLY_PAID', 'PAID', 'ON_HOLD']), c,
     ).order('invoice_date', { ascending: false }).limit(500);
     if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
@@ -194,6 +195,8 @@ export const listApInvoicesHandler = async (c: any): Promise<Response> => {
   rows.sort(compareApListRows);
   const tagged = await withTags(sb, co.companyId, rows);
   if ('error' in tagged) return c.json({ error: 'load_failed', reason: tagged.error }, 500);
+  const flagged = await flagBillsNotInLedger(sb, co.companyId, rows);
+  if ('error' in flagged) return c.json({ error: 'load_failed', reason: flagged.error }, 500);
   return c.json({ rows });
 };
 
@@ -257,7 +260,7 @@ const compareApListRows = (a: Row, b: Row): number =>
   String(b.invoiceDate ?? '').localeCompare(String(a.invoiceDate ?? '')) || String(b.invoiceNumber).localeCompare(String(a.invoiceNumber));
 
 const PI_LIST_STATUSES = ['POSTED', 'PARTIALLY_PAID', 'PAID', 'ON_HOLD'];
-const PI_LIST_SELECT = 'id, invoice_number, supplier_invoice_ref, supplier_id, invoice_date, due_date, currency, total_sen, paid_sen, status, notes, supplier:suppliers(id, code, name)';
+const PI_LIST_SELECT = 'id, invoice_number, supplier_invoice_ref, supplier_id, invoice_date, due_date, currency, total_sen, paid_sen, status, notes, migrated_no_stock, opening_balance, supplier:suppliers(id, code, name)';
 const DEFAULT_AP_PAGE_SIZE = 50;
 const MAX_AP_PAGE_SIZE = 100;
 const MAX_SEARCH_SUPPLIER_IDS = 200;
@@ -351,6 +354,8 @@ async function listApInvoicesPaged(c: ApCtx, sb: ApSupabase, companyId: number, 
   const rows = merged.slice(page * pageSize, (page + 1) * pageSize);
   const tagged = await withTags(sb, companyId, rows);
   if ('error' in tagged) return c.json({ error: 'load_failed', reason: tagged.error }, 500);
+  const flagged = await flagBillsNotInLedger(sb, companyId, rows);
+  if ('error' in flagged) return c.json({ error: 'load_failed', reason: flagged.error }, 500);
   return c.json({ rows, total, page, pageSize });
 }
 
@@ -432,6 +437,9 @@ function shape(kind: 'API' | 'PI', r: Row): Row {
     provisional: r.provisional === true,
     /* What a month's Make final owes owners, kept as the Unit report has it (Conts; conts/owner-invoices.ts). */
     ownerMonth: r.owner_month ?? null,
+    /* Conts (conts/bills-not-in-ledger.ts): what decides whether a posted bill is in the ledger. */
+    migratedNoStock: r.migrated_no_stock === true,
+    openingBalance: r.opening_balance === true,
   };
 }
 

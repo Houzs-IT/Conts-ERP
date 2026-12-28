@@ -48,7 +48,7 @@ export function PropertyListsManager() {
   if (q.data && !q.data.ready) {
     return (
       <Box title="Property types and layouts" hint="Shared by the sales order form and the project.">
-        <p className="text-sm text-ink-secondary">These lists arrive with database update 0112, which is not applied yet.</p>
+        <p className="text-sm text-ink-secondary">These lists are not switched on yet. Ask IT to finish the system update.</p>
       </Box>
     );
   }

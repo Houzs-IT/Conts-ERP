@@ -16,7 +16,7 @@ export const SlipInitRequestSchema = z.object({
 // upload (routes/slips.ts), so init returns NO presigned putUrl; the bytes go
 // to POST /slips/:session/upload (raw binary) instead.
 export const SlipInitResponseSchema = z.object({
-  uploadSessionId: z.string().uuid(),
+  uploadSessionId: z.guid(),
   r2Key: z.string(),
 });
 

@@ -109,7 +109,7 @@ export function propertyPrintRows(info: Pick<CustomerPropertyValue, "building" |
   const { layout, layoutCounts } = layoutAndRoomCounts(info);
   return [
     ["Building", info.building],
-    ["Unit", info.unitNo],
+    ["Unit No.", info.unitNo],
     ["Layout", `${layout}${layoutCounts}`],
   ];
 }

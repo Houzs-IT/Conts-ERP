@@ -13,6 +13,7 @@
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { conditionDateRange } from "../../components/dataTableConditionFilters";
+import { Skeleton } from "../../components/Skeleton";
 import { DO_TYPE_TABS, statusFor, doCancellableStatus, type StatusTab, type TypeTab } from "./do-list-status";
 import { deliveryOrderRowMenu } from "./row-menus";
 import { doCountsAsInvoiceable, doCountsAsDelivered } from "../../vendor/shared/do-shipped-states";
@@ -91,6 +92,7 @@ import { formatPhone } from "@2990s/shared/phone";
 import { useHoldAction } from "./use-hold-action";
 import { StatusWithHold, rowIsHeld, type HoldFields } from "../../vendor/scm/components/HoldChip";
 import { customerRefOf } from '../../lib/customer-ref';
+import { isBlankCell } from "../../lib/phoneCard";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 // Subset of the full DoRow (see MfgDeliveryOrdersList.tsx for the 40-field
@@ -303,15 +305,39 @@ function ViewToggle({
 
 // ─── Cards grid (shared shape with SO V2 — only fields differ) ─────────────
 
-function CardsGrid({ rows, onOpen }: { rows: DoRow[]; onOpen: (r: DoRow) => void }) {
+/** The empty line under the delivery orders (walk W1-28): someone who sees only their own sales orders is told so, and
+ *  a filter is named only when one is on. */
+export function doEmptyText(o: { filtered: boolean; ownOnly: boolean }): string {
+  if (o.filtered) return "No delivery orders match these filters.";
+  return o.ownOnly ? "No delivery orders for your sales orders yet." : "No delivery orders yet.";
+}
+
+function CardsGrid({ rows, onOpen, loading, filtered, ownOnly, onClearFilters }: {
+  rows: DoRow[]; onOpen: (r: DoRow) => void; loading: boolean; filtered: boolean; ownOnly: boolean; onClearFilters: () => void;
+}) {
+  // Nothing is said about an empty list before the first answer is in.
+  if (loading && rows.length === 0) {
+    return (
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Loading delivery orders">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="rounded-lg border border-border bg-surface px-4 py-4 shadow-stone">
+            <Skeleton className="h-3.5 w-1/3" />
+            <Skeleton className="mt-3 h-4 w-2/3" />
+            <Skeleton className="mt-2 h-3.5 w-1/2" />
+          </div>
+        ))}
+      </div>
+    );
+  }
   if (rows.length === 0) {
     return (
       <div className="rounded-lg border border-dashed border-border bg-surface px-6 py-16 text-center shadow-stone">
-        <div className="text-[13px] font-semibold text-ink">No delivery orders</div>
-        <div className="mt-1 text-[12px] text-ink-muted">
-          No orders match the current filters. Try Reset layout to clear the search
-          and status tabs.
-        </div>
+        <div className="text-[13px] font-semibold text-ink">{doEmptyText({ filtered, ownOnly })}</div>
+        {filtered && (
+          <button type="button" onClick={onClearFilters} className="mt-2 text-[12px] font-semibold text-primary hover:underline">
+            Clear filters
+          </button>
+        )}
       </div>
     );
   }
@@ -480,8 +506,8 @@ function DetailDrawer({
                 {/* Owner 2026-07-24 — Processing date (linked SO's
                     processing_date) must be visible in every quick view. */}
                 <MetaItem k="Processing" v={fmtDate(row.so_processing_date ?? null)} />
-                <MetaItem k="Delivery Date" v={fmtDate(row.customer_delivery_date)} />
-                <MetaItem k="Expected at" v={fmtDate(row.expected_delivery_at)} />
+                <MetaItem k="Customer delivery date" v={fmtDate(row.customer_delivery_date)} />
+                <MetaItem k="Delivery date" v={fmtDate(row.expected_delivery_at)} />
                 <MetaItem k="Driver" v={row.driver_name || "—"} />
                 <MetaItem k="Vehicle" v={row.vehicle || "—"} />
                 <MetaItem k="Location" v={shipFrom || "—"} />
@@ -591,7 +617,7 @@ function DetailDrawer({
                 <NextStepNote id="do-drawer-si-reason" reason={siReason} />
               </div>
             )}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {canWrite && (
                 <Button variant="ghost" icon={<Edit3 size={14} />} onClick={onEdit}>
                   Edit
@@ -642,7 +668,7 @@ function DetailDrawer({
 
 function MetaItem({ k, v, mono }: { k: string; v: ReactNode; mono?: boolean }) {
   return (
-    <div>
+    <div className={isBlankCell(v) ? "max-sm:hidden" : undefined}>
       <dt className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
         {k}
       </dt>
@@ -668,7 +694,7 @@ function SectionHeading({ children }: { children: ReactNode }) {
 
 function RowKV({ k, v }: { k: string; v: ReactNode }) {
   return (
-    <div className="flex items-start gap-3 border-b border-border-subtle px-4 py-2.5 last:border-b-0">
+    <div className={cn("flex items-start gap-3 border-b border-border-subtle px-4 py-2.5 last:border-b-0", isBlankCell(v) && "max-sm:hidden")}>
       <span className="w-20 shrink-0 font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
         {k}
       </span>
@@ -998,6 +1024,14 @@ export function MfgDeliveryOrdersListV2() {
   };
   const filtersActive =
     status !== "all" || doType !== "all" || view !== "table" || search.trim().length > 0;
+  // The filters an empty card list can be cleared of; the table or cards view is kept.
+  const cardsFiltered = status !== "all" || doType !== "all" || search.trim().length > 0;
+  const clearCardFilters = () => {
+    const next = new URLSearchParams(params);
+    for (const k of ["status", "type", "q", "page"]) next.delete(k);
+    setParams(next, { replace: true });
+  };
+  const ownOnly = data?.ownOnly === true;
 
   const onPullToRefresh = async () => {
     await Promise.all([
@@ -1141,7 +1175,8 @@ export function MfgDeliveryOrdersListV2() {
   const columns: Column<DoRow, DoListLine>[] = [
     {
       key: "do_number",
-      label: DO_LABELS.docNo,
+      label: "Doc. No.",
+      exportLabel: DO_LABELS.docNo,
       // 156, not 132 (owner 2026-07-31, "每次都看不完整"). A px width is a
       // hard cap here — DataTable pins min/max to it and clips with an
       // ellipsis — and "2990-DO-2607-001" measured 109.6px at the old
@@ -1264,7 +1299,7 @@ export function MfgDeliveryOrdersListV2() {
          the SO list's "PO No." (converted_po_nos) convert-to column. Server-
          derived (invoiced_si_nos); DR returns share the tooltip via return_nos. */
       key: "invoiced_si_nos",
-      label: "Invoiced to",
+      label: "Invoice or Return",
       width: "150px",
       disableSort: true,
       getValue: (r) => (r.invoiced_si_nos ?? []).join(", "),
@@ -1299,7 +1334,9 @@ export function MfgDeliveryOrdersListV2() {
     },
     {
       key: "debtor_name",
-      label: DO_LABELS.debtorName,
+      // On screen the owner's word (25 Dec 2026); the file keeps AutoCount's caption.
+      label: "Customer",
+      exportLabel: DO_LABELS.debtorName,
       getValue: (r) => r.debtor_name,
       // Server-filterable: seed the checklist with every customer (not just the
       // loaded page's), so a customer whose DOs are all on a later page is pickable.
@@ -1312,8 +1349,11 @@ export function MfgDeliveryOrdersListV2() {
     },
     {
       key: "delivery_date",
-      label: DO_LABELS.deliveryDate,
-      width: "128px",
+      /* The customer's date, named as on the DO page; "Delivery date" there and on the printed DO is
+         expected_delivery_at (the column below). The file keeps AutoCount's caption. */
+      label: "Customer delivery date",
+      exportLabel: DO_LABELS.deliveryDate,
+      width: "170px",
       exportFormat: "date",
       getValue: (r) => r.customer_delivery_date ?? "",
       lineValue: (_r, l) => l.delivery_date, // the file: the line's own date, else the order's
@@ -1399,7 +1439,7 @@ export function MfgDeliveryOrdersListV2() {
     },
     {
       key: "expected_delivery_at",
-      label: "Expected",
+      label: "Delivery date",
       width: "128px",
       defaultHidden: true,
       disableSort: true,
@@ -1461,7 +1501,8 @@ export function MfgDeliveryOrdersListV2() {
     },
     {
       key: "debtor_code",
-      label: DO_LABELS.debtorCode,
+      label: "Customer code",
+      exportLabel: DO_LABELS.debtorCode,
       width: "120px",
       defaultHidden: true,
       disableSort: true,
@@ -1540,7 +1581,7 @@ export function MfgDeliveryOrdersListV2() {
     },
     {
       key: "note",
-      label: "Note",
+      label: "Remarks",
       width: "200px",
       defaultHidden: true,
       disableSort: true,
@@ -1581,7 +1622,7 @@ export function MfgDeliveryOrdersListV2() {
     // `on_hold` sits before Cancelled, as on the other four lists. Mig 0324.
     [["all", "All"], ["draft", "Draft delivery"], ["loaded", "Confirmed"], ["dispatched", "Loaded"],
      ["in_transit", "In transit"], ["delivered", "Delivered"], ["invoiced", "Invoiced"],
-     ["on_hold", "On Hold"], ["cancelled", "Cancelled"]] as Array<[StatusTab, string]>
+     ["on_hold", "On hold"], ["cancelled", "Cancelled"]] as Array<[StatusTab, string]>
   ).map(([value, label]) => ({ value, label: `${label} · ${counts[value] ?? 0}` }));
 
   const typeCounts: Record<string, number> | undefined = data?.typeCounts;
@@ -1743,7 +1784,7 @@ export function MfgDeliveryOrdersListV2() {
         ) : searchTransition.resultsAreStale ? (
           <SearchPendingPanel label={searchTransition.statusText} />
         ) : (
-          <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />
+          <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} loading={isLoading} filtered={cardsFiltered} ownOnly={ownOnly} onClearFilters={clearCardFilters} />
         )}
         {!searchTransition.resultsAreStale && <div className="pb-24">
           <ListPager
@@ -1852,7 +1893,7 @@ export function MfgDeliveryOrdersListV2() {
               emptyLabel={
                 filtersActive
                   ? "No delivery orders match — try Reset layout to clear filters."
-                  : "No delivery orders yet."
+                  : doEmptyText({ filtered: false, ownOnly })
               }
               search={{
                 value: search,
@@ -1906,7 +1947,7 @@ export function MfgDeliveryOrdersListV2() {
               <ListErrorPanel message={(error as Error).message} />
             ) : searchTransition.resultsAreStale ? (
               <SearchPendingPanel label={searchTransition.statusText} />
-            ) : <><CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />
+            ) : <><CardsGrid rows={rows} onOpen={(r) => setSelected(r)} loading={isLoading} filtered={cardsFiltered} ownOnly={ownOnly} onClearFilters={clearCardFilters} />
             <ListPager
               page={page}
               pageSize={pageSize}

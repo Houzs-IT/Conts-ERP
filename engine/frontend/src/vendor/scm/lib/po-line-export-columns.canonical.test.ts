@@ -88,8 +88,8 @@ describe('the Status word', () => {
   });
 
   test('a held order keeps its status and says it is held — once', () => {
-    expect(poStatusWord('SUBMITTED', true)).toBe('Submitted (On Hold)');
-    expect(poStatusWord('ON_HOLD', true)).toBe('On Hold');
+    expect(poStatusWord('SUBMITTED', true)).toBe('Submitted (On hold)');
+    expect(poStatusWord('ON_HOLD', true)).toBe('On hold');
   });
 
   test('says exactly what the Purchase Orders list says, status by status', () => {

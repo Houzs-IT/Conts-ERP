@@ -7,6 +7,21 @@ export const MEASURED_UOMS: ReadonlySet<string> = new Set(['FT', 'SQFT', 'M', 'S
 
 export const isMeasuredUom = (uom: string | null | undefined): boolean => MEASURED_UOMS.has(String(uom ?? '').trim().toUpperCase());
 
+/** Why a decimal qty on a counted unit cannot be saved (experience walk W1-17: 2.5 on a PCS item silently became 2; the
+    typed qty now stays, red, with this). */
+export const wholeQtyWords = (uom: string | null | undefined): string => `${String(uom ?? '').trim().toUpperCase() || 'UNIT'} items take whole numbers.`;
+
+/** The lines of a form whose qty is a decimal on a unit counted in whole pieces, as save problems. `takesDecimal` is
+    the page's own rule for a line (a measured unit, or a quotation line with no unit yet). */
+export function wholeQtyProblems<L extends { itemCode: string; uom: string; qty: number }>(
+  lines: readonly L[],
+  takesDecimal: (line: L) => boolean,
+): Array<{ code: string; message: string; line: string; field: string }> {
+  return lines.flatMap((l, i) => (l.itemCode.trim() && !Number.isInteger(l.qty) && !takesDecimal(l)
+    ? [{ code: 'qty_not_whole', message: `Line ${i + 1} (${l.itemCode.trim()}): ${wholeQtyWords(l.uom)}`, line: String(i + 1), field: 'Qty' }]
+    : []));
+}
+
 /** The saved line as the form shows it: a measured line's qty is its size, its unit price the rate per unit. */
 export function formLineOf(it: { qty?: number | null; unit_price_sen?: number | null; measure?: string | number | null; measure_rate_sen?: number | null }): { qty: number; unitPriceSen: number; measured: boolean } {
   if (it.measure != null && it.measure !== '') {

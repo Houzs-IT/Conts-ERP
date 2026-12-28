@@ -66,7 +66,7 @@ export function PayRulesPanel({ rules, full, onSaved }: { rules: PayRules; full:
             {box('Absence & leave', [`While a month runs, the last ${rules.absenceGraceWorkingDays} working days with nothing logged are pending`, `Emergency leave ${rules.emergencyLeavePaid ? 'paid' : 'unpaid'} · Broken punch ${rules.brokenPunchCreditsFullDay ? 'counts as a full day' : 'is not worked'}`])}
             {box('Statutory', [`EPF ${rules.epfEmployeePct}% / ${rules.epfEmployerPct}% of the ${rules.epfOn === 'basic' ? 'full basic' : 'basic earned'}`, `SOCSO ${rm(rules.socsoEmployeeSen)} / ${rm(rules.socsoEmployerSen)} · EIS ${rm(rules.eisEmployeeSen)} / ${rm(rules.eisEmployerSen)}`])}
           </div>
-          <p className="m-0 text-meta text-muted-ink">Started from Hookka's rules. SOCSO and EIS are one amount for everyone, not the contribution tables: check them before the first filing.</p>
+          <p className="m-0 text-meta text-muted-ink">SOCSO and EIS are one amount for everyone, not the contribution tables: check them before the first filing.</p>
           {full && <span><Button size="sm" variant="secondary" icon={<Icon name="Pencil" size="sm" />} onClick={() => setEditing(true)}>Change rules</Button></span>}
         </div>
       )}
@@ -141,7 +141,7 @@ function RulesForm({ rules, onClose, onDone }: { rules: PayRules; onClose: () =>
         </>)}
         {section('Statutory', <>
           <Select label="EPF is taken on" showLabel size="md" value={r.epfOn} onChange={v => set('epfOn', v === 'earned' ? 'earned' : 'basic')}
-            options={[{ value: 'basic', label: 'The full basic salary (Hookka)' }, { value: 'earned', label: 'The basic earned after absences' }]} />
+            options={[{ value: 'basic', label: 'The full basic salary' }, { value: 'earned', label: 'The basic earned after absences' }]} />
           <span />
           <NumberInput label="EPF employee %" value={r.epfEmployeePct} decimals={2} min={0} max={30} onChange={v => set('epfEmployeePct', v ?? 0)} />
           <NumberInput label="EPF employer %" value={r.epfEmployerPct} decimals={2} min={0} max={30} onChange={v => set('epfEmployerPct', v ?? 0)} />

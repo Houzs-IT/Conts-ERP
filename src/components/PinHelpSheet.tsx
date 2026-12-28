@@ -8,10 +8,11 @@ import { useSession } from '../lib/session';
 interface PinHelpStepsProps { onClose: () => void; supportPhone: string; employeeNo: string }
 interface ReachOfficeProps { supportPhone: string; employeeNo: string }
 
+/** The server answers every ID the same way, so the words after asking are "if", never "we sent". */
 type Step =
   | { name: 'ask' }
-  | { name: 'emailed'; email: string; hasResent: boolean }
-  | { name: 'office'; phoneEnding: string | null };
+  | { name: 'emailed'; hasResent: boolean }
+  | { name: 'office' };
 type Route = 'link' | 'office';
 
 // The browser's own modal dialog keeps focus inside, closes on Escape and returns focus to the button that opened it.
@@ -51,10 +52,8 @@ function PinHelpSteps({ onClose, supportPhone, employeeNo }: PinHelpStepsProps):
     if (!digits) { setError('Enter your employee ID.'); return; }
     setPending(route); setError('');
     try {
-      const help = await requestPin(`EMP-${digits}`, route === 'office');
-      setStep(help.outcome === 'emailed'
-        ? { name: 'emailed', email: help.email, hasResent: step.name === 'emailed' }
-        : { name: 'office', phoneEnding: help.phoneEnding });
+      await requestPin(`EMP-${digits}`, route === 'office');
+      setStep(route === 'office' ? { name: 'office' } : { name: 'emailed', hasResent: step.name === 'emailed' });
     } catch (err) {
       setError(errorMessage(err, 'Could not reach the server. Check your connection and try again.'));
     } finally { setPending(null); }
@@ -68,9 +67,9 @@ function PinHelpSteps({ onClose, supportPhone, employeeNo }: PinHelpStepsProps):
   return (
     <>
       {step.name === 'emailed'
-        ? <EmailedStep headingRef={headingRef} email={step.email} error={error} pending={pending}
+        ? <EmailedStep headingRef={headingRef} employeeNo={digits} error={error} pending={pending}
             hasResent={step.hasResent && !pending && !error} onSend={route => void sendRequest(route)} />
-        : <OfficeStep headingRef={headingRef} phoneEnding={step.phoneEnding} reach={reach} />}
+        : <OfficeStep headingRef={headingRef} reach={reach} />}
       <Button type="button" variant="tertiary" size="touch" onClick={onClose} style={{ width: '100%' }}>Back to sign in</Button>
     </>
   );
@@ -98,15 +97,15 @@ function AskStep({ digits, onDigitsChange, error, isSending, onSend, onClose, re
   );
 }
 
-function EmailedStep({ headingRef, email, error, pending, hasResent, onSend }: {
-  headingRef: Ref<HTMLHeadingElement>; email: string; error: string; pending: Route | null; hasResent: boolean;
+function EmailedStep({ headingRef, employeeNo, error, pending, hasResent, onSend }: {
+  headingRef: Ref<HTMLHeadingElement>; employeeNo: string; error: string; pending: Route | null; hasResent: boolean;
   onSend: (route: Route) => void;
 }): ReactElement {
   return (
     <>
       <StepIcon tone="bg-success-bg text-success"><Mail size={20} /></StepIcon>
       <StepHeading headingRef={headingRef} title="Check your email">
-        We sent a link to <b className="text-ink [overflow-wrap:anywhere]">{email}</b>. Open it to choose a new PIN. It works for 60 minutes.
+        If <b className="text-ink">EMP-{employeeNo}</b> is your employee ID and we have your email, a link is on its way. Open it to choose a new PIN. It works for 60 minutes. If we have no email for you, the office has your request.
       </StepHeading>
       <ErrorNote message={error} />
       <div>
@@ -114,11 +113,11 @@ function EmailedStep({ headingRef, email, error, pending, hasResent, onSend }: {
           Send it again
         </Button>
         <p role="status" className={`m-0 text-meta text-success text-center ${hasResent ? 'mt-2' : ''}`}>
-          {hasResent && 'A new link was sent. Use the newest email.'}
+          {hasResent && 'Asked again. Use the newest email.'}
         </p>
       </div>
       <div className="flex flex-col gap-2 pt-3.5 [border-top:1px_solid_var(--color-line-soft)]">
-        <span className="text-copy text-muted-ink">Cannot open that email?</span>
+        <span className="text-copy text-muted-ink">No email, or cannot open it?</span>
         <Button type="button" variant="secondary" size="touch" loading={pending === 'office'} onClick={() => onSend('office')} style={{ width: '100%' }}>
           Ask the office for a new PIN
         </Button>
@@ -127,25 +126,12 @@ function EmailedStep({ headingRef, email, error, pending, hasResent, onSend }: {
   );
 }
 
-function OfficeStep({ headingRef, phoneEnding, reach }: {
-  headingRef: Ref<HTMLHeadingElement>; phoneEnding: string | null; reach: ReachOfficeProps;
-}): ReactElement {
-  if (phoneEnding === null) {
-    return (
-      <>
-        <StepIcon tone="bg-warning-bg text-warning"><Phone size={20} /></StepIcon>
-        <StepHeading headingRef={headingRef} title="See your supervisor for the PIN">
-          The office has your request, but HR has no phone number for you. Your supervisor can give you the new PIN in person.
-        </StepHeading>
-        <ReachOffice lead="Or reach the office:" {...reach} />
-      </>
-    );
-  }
+function OfficeStep({ headingRef, reach }: { headingRef: Ref<HTMLHeadingElement>; reach: ReachOfficeProps }): ReactElement {
   return (
     <>
       <StepIcon tone="bg-success-bg text-success"><Check size={20} /></StepIcon>
-      <StepHeading headingRef={headingRef} title="The office has your request">
-        They will send a new PIN to your phone number ending <b className="text-ink">{phoneEnding}</b>. You do not need to ask again.
+      <StepHeading headingRef={headingRef} title="The office has been asked">
+        If <b className="text-ink">EMP-{reach.employeeNo}</b> is your employee ID, the office will send a new PIN to your phone. No need to ask again.
       </StepHeading>
       <ReachOffice lead="Waiting too long, or changed your number?" {...reach} />
     </>

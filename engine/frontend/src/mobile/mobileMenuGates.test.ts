@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
-import { MOBILE_MENU_GROUPS, PROFILE_ORG_ITEMS, type MobileMenuItem } from "./MobileApp";
+import { destinationScreen, MOBILE_MENU_GROUPS, PROFILE_ORG_ITEMS, type MobileMenuItem } from "./MobileApp";
 import { NAV_TABS, type NavTab } from "../components/Sidebar";
 import { CAPABILITY_KEYS } from "../auth/capabilities";
 import { mobileDestinationMatches } from "./mobileRoute";
@@ -73,6 +73,12 @@ const hasNavDestination = (to: string): boolean =>
  * gated, fails CI and must be removed.
  */
 const UNGATED_BY_DESIGN = new Map<string, string>([
+  [
+    "/ai-actions",
+    "The person's own AI changes waiting for their Approve, and their own connected AI apps. " +
+      "/api/ai-actions lists only the signed-in person's (their session, never a connector token), " +
+      "and the desktop route has no page permission either.",
+  ],
   [
     "/activity-inbox",
     "Mobile-only path (no App.tsx route, no NAV_TABS entry, so no desktop gate " +
@@ -198,12 +204,16 @@ describe("mobile menu permission gates", () => {
     }
   });
 
+  it("opens the page an AI app sends a person to for their Approve", () => {
+    expect(destinationScreen("/ai-actions", "AI Approvals")).toEqual({ t: "ai-actions" });
+  });
+
   it("pins the full set of ungated rows", () => {
     /* The list this PR was asked to produce, as an assertion rather than prose:
        a future change that ungates a second screen fails here, so the owner is
        told before it ships — not after someone notices a page they should not
        be able to see. Sorted so the assertion does not depend on list order. */
-    expect([...UNGATED_BY_DESIGN.keys()].sort()).toEqual(["/activity-inbox", "/announcements"]);
+    expect([...UNGATED_BY_DESIGN.keys()].sort()).toEqual(["/activity-inbox", "/ai-actions", "/announcements"]);
   });
 
   it("keeps Positions out of every mobile entry and route gate", () => {

@@ -1,13 +1,14 @@
 import { type Env, all, one, run, audit, nowIso, runAsImport } from './db';
 import { numericDate } from './format';
-import { ensureTurnovers, replanTurnover, CLEAN_KINDS_SQL } from './cleaning';
+import { ensureTurnovers, replanTurnover } from './cleaning';
+import { OVERDUE_TASKS_SQL, mytDayOf } from './taskDue';
 import { overdueCleans } from './cleanOverdue';
 import { cleanDeadline } from '../../src/lib/cleanOverdue';
 import { hostplatformConfigured, hostplatformProperties, hostplatformReservationPage, type HpReservation } from './hostplatform';
 import { mapApiReservations } from './hostplatformImport';
 import { type Db, importReservations } from './hostplatformImportDb';
 import { peopleWithAccess } from './access';
-import { deliver, notifyUsers, retryAt, MAX_SEND_ATTEMPTS, hasSendLease, sendLeaseUntil } from './notify';
+import { deliver, forgetSecretText, notifyUsers, retryAt, MAX_SEND_ATTEMPTS, hasSendLease, sendLeaseUntil } from './notify';
 import { flushWhenQuiet } from './channexQueue';
 import { channexConfigured } from './channex';
 import { cleaningNotice, repairNotice } from './notices';
@@ -20,6 +21,8 @@ import { passKeyUrgencyChanges, applyPassKeyUrgency } from './passKeyJobs';
 import { syncLate } from './ownerLocks';
 import { pushMeetingsDirectory, meetingsConnected } from './meetingsHub';
 import { sendMeetingMail } from './meetingMail';
+import { clearOldQuestions } from './mcpStore';
+import { QUESTION_RETENTION_DAYS } from './mcpWrongAnswer';
 
 /**
  * The scheduled jobs, shared by the cron worker (worker/scheduled.ts) and the local dry run
@@ -113,7 +116,7 @@ export async function aiBriefTick(env: Env, o: RunOptions = {}): Promise<JobRepo
   const key = (env.IT_HUB_API_KEY ?? '').trim();
   const origin = (env.APP_ORIGIN ?? '').trim().replace(/\/+$/, '');
   if (!key || !origin) return { job: 'ai-brief-tick', summary: 'Not connected here (IT_HUB_API_KEY or APP_ORIGIN not set): no briefs or alerts.' };
-  if (o.dryRun) return { job: 'ai-brief-tick', summary: `Would ask ${origin} to send the morning briefs and urgent alerts that are due.` };
+  if (o.dryRun) return { job: 'ai-brief-tick', summary: `Would ask ${origin} to write the morning brief and urgent alert notices that are due.` };
   try {
     const res = await fetch(`${origin}/api/mcp/proactive/tick`, {
       method: 'POST',
@@ -129,7 +132,7 @@ export async function aiBriefTick(env: Env, o: RunOptions = {}): Promise<JobRepo
     const n = (k: string) => Number(b[k] ?? 0);
     return {
       job: 'ai-brief-tick',
-      summary: `${plural(n('briefsSent'), 'brief')} sent (${n('briefsFailed')} failed), ${plural(n('alertEmails'), 'alert email')} (${plural(n('alertLines'), 'line')}); ${n('peopleDeferred')} left for the next run.`,
+      summary: `${plural(n('briefsSent'), 'brief notice')} (${n('briefsFailed')} failed), ${plural(n('alertLines'), 'alert notice')} for ${n('alertEmails')}; ${n('peopleDeferred')} left for the next run.`,
     };
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
@@ -163,7 +166,7 @@ export async function drainOutbox(env: Env, o: RunOptions = {}): Promise<JobRepo
   const rows = [...queued, ...failed];
   const items = rows.map(r => `${r.state === 'queued' ? 'send' : `retry #${r.attempts + 1}`}: ${r.template} by ${r.channel}`);
   const lead = quiet ? 'Quiet hours (22:00-08:00): queued messages wait. ' : '';
-  if (!retryable) items.push('Retries need migration 0095 (notification_log.attempts); not applied here.');
+  if (!retryable) items.push('Retries are not switched on yet. IT has a system update still to do.');
   if (o.dryRun) return { job: 'notification-outbox', summary: `${lead}Would send ${plural(queued.length, 'queued message')} and retry ${plural(failed.length, 'failed one')}.`, items };
 
   let sent = 0, failedAgain = 0;
@@ -183,6 +186,7 @@ export async function drainOutbox(env: Env, o: RunOptions = {}): Promise<JobRepo
       await run(env, 'UPDATE notification_log SET attempts = ?, next_attempt_at = ? WHERE id = ?', attempts, attempts >= MAX_SEND_ATTEMPTS ? null : retryAt(attempts, now.getTime()), q.id).catch(() => {});
     }
   }
+  await forgetSecretText(env);
   return { job: 'notification-outbox', summary: `${lead}Sent ${sent}; ${failedAgain} failed and will be retried while under ${MAX_SEND_ATTEMPTS} tries.`, items };
 }
 
@@ -307,8 +311,7 @@ export async function overdueSweep(env: Env, o: RunOptions = {}): Promise<JobRep
   const cleans = (await overdueCleans(env, Date.parse(now))).filter(t => OPEN.includes(t.state));
   const others = await all<{ id: string; due_at: string; kind: string; state: string }>(env, `
     SELECT id, due_at, kind, state FROM tasks
-    WHERE state IN ('open','assigned','in_progress','reopened') AND kind NOT IN ${CLEAN_KINDS_SQL}
-      AND due_at ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' AND due_at::timestamptz < ?::timestamptz`, now);
+    WHERE ${OVERDUE_TASKS_SQL}`, now, mytDayOf(now));
   const tasks = [...cleans.map(t => ({ id: t.id, kind: t.kind, state: t.state })), ...others];
   const recentCleans = [
     ...cleans.filter(t => cleanDeadline(t.day, t.checkIn) >= weekAgo),
@@ -377,7 +380,7 @@ export async function autoGuestLeft(env: Env, o: RunOptions = {}): Promise<JobRe
  *  phone stop counting it up and payroll pays it as a normal shift. No clock-out time is made up: the office keys the real
  *  one on Attendance. The phone's next clock-in or clock-out does the same; this catches the people who do neither. */
 export async function forgottenClockOuts(env: Env, o: RunOptions = {}): Promise<JobReport> {
-  if (!(await hasAttendance(env))) return { job: 'forgotten-clock-outs', summary: 'Attendance is not set up on this database (migration 0166).' };
+  if (!(await hasAttendance(env))) return { job: 'forgotten-clock-outs', summary: 'Attendance is not set up on this system.' };
   const cutoff = new Date((o.now ?? new Date()).getTime() - FORGOTTEN_AFTER_HOURS * 3600e3).toISOString();
   const open = await all<{ id: string; employee_id: string; work_date: string; clock_in_at: string }>(env, `
     SELECT id, employee_id, work_date, clock_in_at FROM attendance WHERE clock_out_at IS NULL AND forgot_out = 0 AND clock_in_at < ?`, cutoff);
@@ -445,8 +448,16 @@ export const SCHEDULE: Record<string, ((env: Env, o?: RunOptions) => Promise<Job
   [CRON.fiveMinutes]: [hostplatformPull, autoGuestLeft, engineMailOutbox, meetingMail],
   [CRON.quarterHour]: [drainOutbox, repairBlockSweep, guestReviewSweep, lateIncomeSweep, aiBriefTick],
   [CRON.hourly]: [overdueSweep, forgottenClockOuts, hostplatformSweep, passKeyUrgencySweep, meetingsDirectory],
-  [CRON.daily]: [dailyDigest],
+  [CRON.daily]: [dailyDigest, mcpQuestionRetention],
 };
+
+/** Daily: the AI Connector's call log keeps the redacted question text QUESTION_RETENTION_DAYS (180) days (phase 2,
+ *  migration 0536). Only that text is cleared; every call row stays. Bounded, so a backlog clears over several days. */
+export async function mcpQuestionRetention(env: Env, o: RunOptions = {}): Promise<JobReport> {
+  if (o.dryRun) return { job: 'mcp-question-retention', summary: `Would clear AI Connector question text older than ${QUESTION_RETENTION_DAYS} days.` };
+  const n = await clearOldQuestions(env, QUESTION_RETENTION_DAYS);
+  return { job: 'mcp-question-retention', summary: `Cleared the question text of ${plural(n, 'AI Connector call')} older than ${QUESTION_RETENTION_DAYS} days.` };
+}
 
 /** Every hour: the Houzs IT Hub's meeting-room staff list gets every active desk person, so colleagues in Houzs ERP and
  *  Hookka ERP can invite them (functions/_lib/meetingsHub.ts). A failure is only reported; opening the Meetings page

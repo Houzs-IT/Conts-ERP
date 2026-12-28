@@ -116,7 +116,7 @@ function DocRow({ d, day, today, last, lines, all, focused, canWrite, onAdd, onD
             <WsBadge tone={st.tone}>{st.text}</WsBadge>
             <span style={{ display: "flex", flexWrap: "wrap", gap: 8, marginLeft: "auto" }}>
               <button type="button" aria-label={`Download ${d.no}`} onClick={onDownload} style={btnStyle("outline", "sm")}><FileDown size={14} aria-hidden="true" />Download</button>
-              {canWrite && <button type="button" onClick={onAdd} style={btnStyle("outline", "sm")}><Camera size={14} aria-hidden="true" />Upload POD</button>}
+              {canWrite && <button type="button" onClick={onAdd} style={btnStyle("outline", "sm")}><Camera size={14} aria-hidden="true" />Upload photo</button>}
             </span>
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", columnGap: 18, rowGap: 4 }}>

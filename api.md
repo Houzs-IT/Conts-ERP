@@ -44,7 +44,7 @@ Backend must increment `users.failed_attempts`, set `locked_until = now() + 15 m
 `{ "email": "..." }` → **200 always**, body `{ "ok": true }`. Never disclose account existence. Token hashed into `password_reset_tokens`, 60 minute expiry.
 
 ### POST /api/auth/forgot-pin
-`{ "employeeId": "EMP-041", "toOffice": false }` → **200** `{ "outcome": "emailed", "email": "h•••@gmail.com" }` or `{ "outcome": "office", "phoneEnding": "152" }` (`null` with no usable phone). `toOffice` skips the email. **404 `NO_WORKER`**, **403 `INACTIVE`**, **429 `TOO_MANY`** (3 links in 15 minutes) or `TOO_MANY_ATTEMPTS` (10 requests, or 20 failed sign-ins, from one connection in 15 minutes), **503 `NOT_MIGRATED`** before migration 0531.
+`{ "employeeId": "EMP-041", "toOffice": false }` → **200** `{ "outcome": "sent" }` for every ID, used or not, switched on or off: asked before sign-in, so it says nothing about who exists, their email or their phone. The answer goes out before the number is looked up, and the email or office request follows it. `toOffice` skips the email. **429 `TOO_MANY_ATTEMPTS`** (10 requests, or 20 failed sign-ins, from one connection in 15 minutes), **503 `NOT_MIGRATED`** before migration 0531.
 
 ### GET /api/employees/pin-requests
 → **200** `{ "data": [{ "userId", "requestedAt", "name", "phone", "employeeId", "cleanerId", "technicianId", "renovatorId", "cleanerActive", "technicianActive" }] }`, oldest first. Management and operations managers only, else **403**.
@@ -278,6 +278,12 @@ Assigned tasks for the signed-in user, ordered by `dueAt`. Each row carries `uni
 ---
 
 ## 10. System
+
+### GET /api/health/db
+Public, no sign-in (asked by the IT Hub). `200 {"ok":true,"db_ms":n}` when the database answers, `503 {"ok":false,"db_ms":n}`
+when it fails or gives no answer in 8 s. Nothing else is ever in the reply.
+The supply chain engine has the same at `GET /health/db` (`engine/backend/src/services/healthDb.ts`), where both of its ways
+to the database, Hyperdrive and Supabase REST, must answer.
 
 ### GET /api/integrations
 `[ { provider, state, lastSyncedAt, lastError } ]` — `state` distinguishes connected, expired, degraded, failed so the shell can render the sync pill honestly.

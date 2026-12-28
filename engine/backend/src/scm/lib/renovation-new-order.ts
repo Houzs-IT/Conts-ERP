@@ -87,10 +87,18 @@ const NOT_AT_CONFIRM = new Set(['Address line 1']);
 /** What a draft still needs to be confirmed. The address can follow later, as it can on the form. */
 export async function draftContractProblems(db: RenoDb, companyId: number, docNo: string): Promise<SaveProblem[]> {
   const [o]: Array<DraftRow | undefined> = await db.q(
-    `select o.project_id::int as project_id, o.debtor_name, o.phone, o.property_type, o.layout_label, o.bedrooms, o.bathrooms, o.built_up_sqft::float8 as built_up_sqft,
-            o.land_area_sqft::float8 as land_area_sqft, o.land_size, o.unit_no,
+    /* The property as the order page shows it: what the order lacks comes from its project, the master record
+       (renovation-so-info GET /so/:docNo). Reading the order alone refused a draft whose page showed every field
+       filled in from the project (TC-SO-2612-016). */
+    `select o.project_id::int as project_id, o.debtor_name, o.phone,
+            coalesce(nullif(o.property_type, ''), p.property_type) as property_type, coalesce(nullif(o.layout_label, ''), p.layout_label) as layout_label,
+            coalesce(o.bedrooms, p.bedrooms) as bedrooms, coalesce(o.bathrooms, p.bathrooms) as bathrooms,
+            coalesce(o.built_up_sqft, p.built_up_sqft)::float8 as built_up_sqft, coalesce(o.land_area_sqft, p.land_area_sqft)::float8 as land_area_sqft,
+            coalesce(nullif(o.land_size, ''), p.land_size) as land_size, coalesce(nullif(o.unit_no, ''), p.unit_no) as unit_no,
             (select coalesce(sum(i.total_sen), 0) from scm.mfg_sales_order_items i where i.company_id = o.company_id and i.doc_no = o.doc_no and not coalesce(i.cancelled, false)) as price_sen
-       from scm.mfg_sales_orders o where o.company_id = $1 and o.doc_no = $2`, [companyId, docNo]);
+       from scm.mfg_sales_orders o
+       left join public.projects p on p.id = o.project_id and p.company_id = o.company_id and p.project_kind = 'renovation'
+      where o.company_id = $1 and o.doc_no = $2`, [companyId, docNo]);
   if (!o) return [];
   const information = renoSoRequiredProblems({
     customerName: o.debtor_name ?? '', phone: o.phone ?? '', address1: '', unitNo: o.unit_no ?? '', isNew: false,

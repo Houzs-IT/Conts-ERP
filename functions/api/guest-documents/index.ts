@@ -20,6 +20,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const pageSize = Math.min(200, Math.max(1, Math.floor(Number(url.searchParams.get('pageSize')) || 50)));
 
   const base: string[] = [], args: unknown[] = [];
+  // One document, however old (the AI Connector's card).
+  const id = url.searchParams.get('id');
+  if (id) { base.push('d.id = ?'); args.push(id); }
   if (month) {
     // issued_at is UTC; the month is Malaysia's.
     base.push(`to_char((d.issued_at::timestamptz AT TIME ZONE 'Asia/Kuala_Lumpur'), 'YYYY-MM') = ?`); args.push(month);

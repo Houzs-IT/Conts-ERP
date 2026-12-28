@@ -10,6 +10,11 @@ const UNIT_BOUND_CATEGORIES: ReadonlySet<string> = new Set(['WORKS', 'BUILTIN', 
 export const isUnitBoundCategory = (category: string | null | undefined): boolean =>
   UNIT_BOUND_CATEGORIES.has(String(category ?? '').toUpperCase());
 
+/** Works and a bought service are done on site and kept in no stock: their own purchase order received in full is the
+ *  job finished (walk W3-16, 26 Dec 2026). Built-in is goods, held until it is delivered. */
+export const isDoneOnReceiptCategory = (category: string | null | undefined): boolean =>
+  ['WORKS', 'SERVICE'].includes(String(category ?? '').toUpperCase());
+
 /* Only Works and Built-in need a PO of their own per SO (two customers on one in-house PO jam production Complete).
    A service PO may carry several units' jobs for one contractor (owner, 28 Nov 2026); each line still covers only its
    own SO line. */

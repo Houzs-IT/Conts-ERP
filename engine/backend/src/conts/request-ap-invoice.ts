@@ -3,7 +3,7 @@
 // docs/superpowers/specs/2026-11-15-request-to-ap-invoice-design.md).
 //   POST /accounting/payment-requests/:id/ap-invoice  { debitAccountCode?, provisional? }  a DRAFT bill from the request
 //   POST /ap-invoices with paymentRequestId and splitBills                              a payment request booked as two
-//                                                                                        bills (request-bills.ts, 0534)
+//                                                                                        bills (request-bills.ts, 0546)
 //   POST /requests/:id/balance                        { note?, wantedOn?, files? }          the requester asks for the
 //                                                                                        rest of a paid deposit's bill
 // A request paid through a bill (payment_requests.ap_invoice_id) is paid on the Payment voucher page, against the bill;

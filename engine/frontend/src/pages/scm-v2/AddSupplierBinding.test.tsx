@@ -26,7 +26,7 @@ describe('AddSupplierBinding', () => {
 
   it('opens the form and creates a mfg_product binding for the chosen supplier', () => {
     render(<AddSupplierBinding productCode="ZOFIA-(S)" productName="ZOFIA BEDFRAME" />);
-    fireEvent.click(screen.getByText('+ Add supplier binding'));
+    fireEvent.click(screen.getByText('+ Add supplier price'));
     fireEvent.change(screen.getByLabelText('Supplier'), { target: { value: 'sup-1' } });
     fireEvent.click(screen.getByText('Add'));
     expect(h.mutate).toHaveBeenCalledTimes(1);
@@ -41,7 +41,7 @@ describe('AddSupplierBinding', () => {
 
   it('refuses to submit without a supplier and shows why', () => {
     render(<AddSupplierBinding productCode="X" productName="Y" />);
-    fireEvent.click(screen.getByText('+ Add supplier binding'));
+    fireEvent.click(screen.getByText('+ Add supplier price'));
     fireEvent.click(screen.getByText('Add'));
     expect(h.mutate).not.toHaveBeenCalled();
     expect(screen.getByText('Pick a supplier.')).toBeTruthy();

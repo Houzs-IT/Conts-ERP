@@ -73,6 +73,9 @@ export const BROWSER_STORAGE_KEY_REGISTRY: readonly StorageKeyRegistration[] = [
   { id: "workspace-tabs", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs.workspaceTabs.v1 (per-window strip; blob records its {user,company} owner)", matches: exact("houzs.workspaceTabs.v1") },
   { id: "scm-list-return", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs.scmListReturn.v1 (per-section last filtered list URL, for detail Back)", matches: exact("houzs.scmListReturn.v1") },
   { id: "back-trail", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "conts.backTrail.v1 (the pages this tab opened, in order, for Back to the page a record was opened from)", matches: exact("conts.backTrail.v1") },
+  { id: "list-memory", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "conts.listMemory.v1 (each list's search, filters and tab, kept when a record is opened and closed; hooks/useListMemory)", matches: exact("conts.listMemory.v1") },
+  { id: "transient-owner", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "conts.transientOwner.v1 (the user id this tab's TRANSIENT keys belong to; another person signing in clears them; lib/transientOwner)", matches: exact("conts.transientOwner.v1") },
+  { id: "renovation-quotations-list-view", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "renovation-quotations.list-view (the Quotations list search and status pill, kept when a quotation is opened and closed)", matches: exact("renovation-quotations.list-view") },
   { id: "scm-list-focus", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "conts.scmListFocus.v1 (per-section row last opened from a list, scrolled back to on return)", matches: exact("conts.scmListFocus.v1") },
   { id: "assr-list-filter", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs.assrListFilter.v1 (per-tab Service Cases search + stage, for detail Back)", matches: exact("houzs.assrListFilter.v1") },
   // Brought over with Houzs's bank reconciliation (14 Dec 2026): where a page was scrolled, and what it had ticked, when a
@@ -180,6 +183,7 @@ export const PRODUCTION_STORAGE_CALLERS = [
   // presentation only and no longer touches storage.
   "components/useAnnouncementBanner.ts",
   "hooks/useIdentityPreference.ts",
+  "hooks/useListMemory.ts",
   "hooks/useLocalStorage.ts",
   "hooks/usePendingReminder.ts",
   "hooks/useStickyFilters.ts",
@@ -189,6 +193,9 @@ export const PRODUCTION_STORAGE_CALLERS = [
   // chunk-action-reload + chunk-print-resume (sessionStorage, TRANSIENT): the
   // cooldown and the print to reopen after a stale-build reload.
   "lib/chunkActionRecovery.ts",
+  // conts.transientOwner.v1 (sessionStorage, TRANSIENT): whose this tab's TRANSIENT keys are; removes them, and only
+  // them, when another person signs in.
+  "lib/transientOwner.ts",
   // Native app: reads/writes ONLY the per-device biometric opt-in flag
   // (native:biometric-session, DEVICE_PREF). The session it unlocks lives in the
   // iOS Keychain, never in browser storage — this file touches localStorage for

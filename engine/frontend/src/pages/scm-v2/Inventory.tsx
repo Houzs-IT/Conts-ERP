@@ -16,6 +16,7 @@
 // ----------------------------------------------------------------------------
 
 import { useMemo, useState } from 'react';
+import { isString, oneOf, useListMemory } from '../../hooks/useListMemory';
 import { Link } from 'react-router-dom';
 import { AsOfSection } from './InventoryAsOf';
 import {
@@ -31,6 +32,7 @@ import { useDebouncedSearchTerm, useSearchResultTransition } from '../../hooks/u
 import { adjustmentReasonLabel, fmtSen, fmtDate, fmtDateTime, fmtQty, formatVariantKey } from '@2990s/shared';
 import { DataTable, type Column } from '../../components/DataTable';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
+import { belowZeroNote, ledgerMismatchNote } from '../../conts/stockMarks';
 import { mfgCategoryLabel } from '../../vendor/shared/product-categories';
 import { useCategoryOptions } from '../../vendor/scm/lib/renovation-catalog-queries';
 import {
@@ -127,11 +129,11 @@ const incomingPoSummary = (pos: InventoryIncomingPo[] | null | undefined): strin
 };
 
 export const Inventory = () => {
-  const [tab, setTab] = useState<Tab>('balances');
-  const [warehouseId, setWarehouseId] = useState<string | null>(null);
-  const [category, setCategory] = useState<Category>('all');
+  const [tab, setTab] = useListMemory<Tab>('inventory', 'tab', 'balances', oneOf('balances', 'batches', 'reservations', 'warehouses', 'analytics'));
+  const [warehouseId, setWarehouseId] = useListMemory<string | null>('inventory', 'warehouse', null, (v): v is string | null => v === null || typeof v === 'string');
+  const [category, setCategory] = useListMemory<Category>('inventory', 'category', 'all', isString);
   const categoryOptions = useCategoryOptions();
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useListMemory('inventory', 'search', '', isString);
 
   const warehouses = useWarehouses();
   const [breakdownFor, setBreakdownFor] = useState<{ code: string; name: string } | null>(null);
@@ -140,7 +142,7 @@ export const Inventory = () => {
     <div className="space-y-4">
       <PageHeader
         eyebrow="Stock"
-        title="Inventory"
+        title="Stock"
         /* Owner 2026-07-24 (ask B) — the default brochure h1 (28px) read too big
            and, with the tab rail in the actions slot, pushed the header into
            overflow. `sm` is the owner-approved 17px document title. */
@@ -534,6 +536,7 @@ const BalancesTab = ({
         emptyLabel="No SKUs match the filters."
         getRowKey={(r) => r.item_code}
         columns={BALANCE_COLUMNS}
+        mobileCard={{ primary: 'desc', sub: 'code', cells: ['stock', 'available', 'incoming', 'committed'] }}
         onRowClick={(r) => onDrilldown(r.item_code, r.product_name)}
         /* Variant drill (Commander 2026-05-29): chevron expands the SKU into
            its attribute-composition buckets. Lazy: only fetches when expanded. */
@@ -548,6 +551,22 @@ const BalancesTab = ({
         }}
       />
     </AsOfSection>
+  );
+};
+
+/** The sign beside a Stock figure the two stock records disagree on. A tap says what it means as well as a hover, so a
+ *  phone gets the reason too (walk W4-23); the tap does not open the row. */
+const LedgerMismatchMark = ({ note }: { note: string }) => {
+  const notify = useNotify();
+  return (
+    <button
+      type="button"
+      className={styles.numCellNeg}
+      title={note}
+      aria-label={note}
+      onClick={(e) => { e.stopPropagation(); void notify({ title: 'Two stock records disagree', body: note }); }}
+      style={{ background: 'none', border: 0, padding: 0, font: 'inherit', cursor: 'help' }}
+    >{' ⚠'}</button>
   );
 };
 
@@ -608,16 +627,11 @@ const BALANCE_COLUMNS: Column<InventoryProductTotal>[] = [
         : owned < 0 ? styles.numCellNeg
         : styles.numCellZero;
       return (
-        <span className={`${styles.numCell} ${qtyClass}`}>
+        <span className={`${styles.numCell} ${qtyClass}`} title={belowZeroNote(owned) ?? undefined}>
           {fmtQty(owned)}
           {/* The two ledgers disagree for this SKU. Marked, not hidden — Actions
               -> "Reconcile a SKU" settles it from the documents. */}
-          {r.ledger_mismatch && (
-            <span
-              className={styles.numCellNeg}
-              title={`Ledgers disagree: the movement ledger says ${fmtQty(r.movement_qty ?? 0)}, the lot ledger says ${fmtQty(owned + (r.held_qty ?? 0))}. This row uses the lot ledger. Run Actions → "Reconcile a SKU" to settle it against the documents.`}
-            >{' ⚠'}</span>
-          )}
+          {r.ledger_mismatch && <LedgerMismatchMark note={ledgerMismatchNote(r.movement_qty ?? 0, owned + (r.held_qty ?? 0))} />}
         </span>
       );
     },
@@ -1189,7 +1203,7 @@ const ReservationsTab = ({
 }) => {
   // Owner 2026-07-25 — filter on the MRP-derived split (assigned / free) and a
   // Dead-stock view (free un-assigned OWNED stock), not the hard reservation.
-  const [statusFilter, setStatusFilter] = useState<'all' | 'ASSIGNED' | 'FREE' | 'DEAD'>('all');
+  const [statusFilter, setStatusFilter] = useListMemory<'all' | 'ASSIGNED' | 'FREE' | 'DEAD'>('inventory', 'reservation-status', 'all', oneOf('all', 'ASSIGNED', 'FREE', 'DEAD'));
   const { data, isLoading, error } = useInventoryReservations({
     warehouseId: warehouseId ?? undefined,
   });

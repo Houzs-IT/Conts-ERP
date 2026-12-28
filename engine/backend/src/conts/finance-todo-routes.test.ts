@@ -91,6 +91,15 @@ describe("Finance's To do", () => {
     expect((await (await app(world(), FULL).request('/todo/count')).json())).toEqual({ count: p.mine.length });
   });
 
+  test('done today counts a voucher once, however many of its steps were today (walk W5-42)', async () => {
+    const sb = world();
+    const at = (hhmm: string) => new Date(`${TODAY}T${hhmm}:00+08:00`).toISOString();
+    sb.tables.payment_vouchers.push({ id: 'PV3', company_id: CO, pv_number: 'PV-3', status: 'POSTED', payment_request_id: null, payee_name: 'TNB', total_sen: 5_000, exchange_rate: 1,
+      submitted_at: at('08:00'), submitted_by: 'Daniel', checked_at: at('09:05'), checked_by: 'Mei Ling', approved_at: at('10:00'), posted_at: at('11:40') });
+    const p = await page(app(sb, FULL));
+    expect((p.done as any[]).filter((d) => String(d.key).startsWith('pv:'))).toEqual([{ key: 'pv:PV3', text: 'Checked, approved and posted TNB', ref: 'PV-3', at: '11:40' }]);
+  });
+
   test('a viewer who only opens the Ledger has nothing waiting on them, and sees who it waits on', async () => {
     const p = await page(app(world(), VIEW));
     expect(p.mine).toEqual([]);

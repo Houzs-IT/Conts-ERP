@@ -150,7 +150,7 @@ export const PURCHASE_DOC_CONFIG: Record<PurchaseDocKind, PurchaseDocConfig> = {
     title: "New Purchase Order",
     label: "Purchase order",
     docDateLabel: "PO date",
-    secondDateLabel: "Expected delivery",
+    secondDateLabel: "Delivery date",
     warehouseLabel: "Purchase location",
     referenceLabel: null,
     confirmLabel: "Confirm PO",

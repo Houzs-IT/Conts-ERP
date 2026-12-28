@@ -87,8 +87,10 @@ describe('NumberInput — leading zero and sign', () => {
 });
 
 describe('cleanNumericText / parseNumericText', () => {
-  test('unsigned int strips minus and dot', () => {
-    expect(cleanNumericText('-1.5abc', 'unsigned', false)).toBe('15');
+  test('unsigned int strips minus and stops at the dot: 2.5 is never read as 25', () => {
+    expect(cleanNumericText('-1.5abc', 'unsigned', false)).toBe('1');
+    expect(cleanNumericText('2.5', 'unsigned', false)).toBe('2');
+    expect(cleanNumericText('.5', 'unsigned', false)).toBe('');
   });
   test('signed int keeps only a leading minus', () => {
     expect(cleanNumericText('1-2-3', 'signed', false)).toBe('123');

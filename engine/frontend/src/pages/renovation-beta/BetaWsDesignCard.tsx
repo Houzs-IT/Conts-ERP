@@ -148,8 +148,8 @@ export function BetaWsDesignCard({ board, canWrite, openDialog, onDone, onError 
   const row = (code: string, label: string): Line => {
     switch (code) {
       case "measure": return { key: code, label: workOf.get(code)?.label ?? label, ...(measured(m, p) ? { body: ok(`Done${p.measuredOn ? ` ${ds(p.measuredOn)}` : ""}`), buttons: null } : appt("msr", "")) };
-      case "w3d": return { key: code, label: `${workOf.get(code)?.label ?? "3D"} · by ${p.by["3"]?.name ?? "not set"}`, ...design("3") };
-      case "w2d": return { key: code, label: `${workOf.get(code)?.label ?? "2D"} · by ${p.by["2"]?.name ?? "not set"}`, ...design("2") };
+      case "w3d": return { key: code, label: `${workOf.get(code)?.label ?? "3D"} · ${p.by["3"]?.name ? `by ${p.by["3"].name}` : "nobody assigned"}`, ...design("3") };
+      case "w2d": return { key: code, label: `${workOf.get(code)?.label ?? "2D"} · ${p.by["2"]?.name ? `by ${p.by["2"].name}` : "nobody assigned"}`, ...design("2") };
       case "payment_2": return {
         key: code, label: workOf.get(code)?.label ?? "Second payment",
         body: p.secondPaid ? ok(secondPaymentText(p)) : mut(secondPaymentText(p)), buttons: null,

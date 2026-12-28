@@ -16,6 +16,7 @@ export const MCP_BLOCKED_PREFIXES = [
   '/api/account', // the person's own password, two-step sign-in and devices
   '/api/access-credentials', // door codes, lock and Wi-Fi passwords
   '/api/units/export', // the Units export: door, mailbox and lockbox codes, Wi-Fi passwords, utility account numbers
+  '/api/payouts/export', // the payouts bank upload file: owners' full bank account numbers
   '/api/connect', // Houzs Connect checking a login, server to server
   '/api/public', // pages for guests who are not signed in
   '/api/mcp', // the connector itself
@@ -28,6 +29,7 @@ export const MCP_BLOCKED_PREFIXES = [
   '/api/import', // pulls from HostPlatform
   '/api/system/health/hub-report', // the cron worker's report to the IT Hub
   '/api/table-layouts', // a person's own column layouts, not business data
+  '/api/health', // the IT Hub's database check, not business data
 ];
 
 export type PathDecision = { ok: true; path: string } | { ok: false; reason: string };
