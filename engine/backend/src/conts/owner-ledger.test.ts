@@ -5,6 +5,7 @@
      · their O2 leave the share for the accounts they belong to: a charge its payment's, a credit 405-0005;
      · what a unit is short is owed by its owner on 305-0001 until it is deducted, and nobody is paid less than nothing;
      · made final again, the invoice keeps its number and the month moves by the difference; what waits keeps its line;
+     · the rent of the units we rent to let on is income in the month, from what their tenants paid ahead (471-0000);
      · refused: a total below what is paid, the same bill keyed by hand, field staff, two calls at once. */
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
@@ -27,7 +28,7 @@ const unit = (n: number): Row => ({ id: `u-${n}`, building: 'TOWER', unit_code: 
 function world(over: Record<string, Row[]> = {}) {
   const sb = publicTablesOnly(fakeSb({
     accounts: [
-      acct('400-0000', 'LIABILITY'), acct('405-0005', 'LIABILITY'), acct('570-0010', 'INCOME'), acct('310-0010', 'ASSET'), acct('305-0001', 'ASSET'),
+      acct('400-0000', 'LIABILITY'), acct('405-0005', 'LIABILITY'), acct('570-0010', 'INCOME'), acct('310-0010', 'ASSET'), acct('305-0001', 'ASSET'), acct('471-0000', 'LIABILITY'), acct('550-0060', 'INCOME'),
       ...['650-0010', '650-0020', '650-0030', '650-0120', '650-0130', '651-0000', '652-0000', '900-P006'].map((c) => acct(c)),
     ],
     suppliers: [{ id: 's-ps', company_id: CO, code: '400-P002', name: 'PROFIT SHARING', control_account: '400-0000' }, { id: 's-lt', company_id: CO, code: '400-L002', name: 'LONG TERM RENTAL', control_account: '400-0000' }],
@@ -265,6 +266,47 @@ describe("a month's Make final", () => {
     const sb = world({ ap_invoices: [{ id: 'by-hand', company_id: CO, invoice_number: 'X-1', supplier_id: 's-ps', supplier_invoice_ref: 'ps nov 26', status: 'POSTED', provisional: false, paid_sen: 0 }] });
     expect(await json(call(sb, 'month', NOV))).toMatchObject({ kinds: [{ state: 'refused', message: expect.stringContaining('X-1 was keyed by hand') }, { state: 'recorded' }] });
     expect(books(sb).map((b) => b.day)).toEqual(['2026-12-01', '2026-12-01']);
+  });
+
+  /* chew agreed, 22 Dec 2026: a tenant's rent counts in the month it is for, not on the day it comes in. */
+  describe('the rent of the units we rent to let on', () => {
+    const rent = (n: number, amountSen: number) => ({ unitId: `u-${n}`, amountSen });
+    const RENTS = { ...NOV, lines: [line(3, 169_200, { kind: 'LT' })], rents: [rent(3, 182_000), rent(4, 94_000), rent(5, 0)] };
+
+    test("one entry on the month's last day takes it from what was paid ahead; sent again, nothing", async () => {
+      const sb = world();
+      expect(await json(call(sb, 'month', { ...RENTS, check: true }))).toMatchObject({ kinds: [{ kind: 'PS', state: 'none' }, { kind: 'LT', state: 'missing' }, { kind: 'R2R', ref: 'R2R NOV26', day: '2026-11-30', state: 'missing', invoice: null, units: 2, totalSen: 276_000 }] });
+      expect(sb.tables.journal_entries).toHaveLength(0);
+      expect((await json(call(sb, 'month', RENTS))).kinds[2]).toMatchObject({ state: 'recorded', units: 2, totalSen: 276_000 });
+      expect(books(sb, 'RNT')).toEqual([{ doc: 'RNT-2026-11', day: '2026-11-30', lines: ['471-0000 dr 182000 u-3', '550-0060 cr 182000 u-3', '471-0000 dr 94000 u-4', '550-0060 cr 94000 u-4'] }]);
+      expect(sb.tables.journal_entry_lines.filter((l) => l.account_code === '550-0060').map((l) => [l.department, l.notes])).toEqual([['rental', 'TOWER A-03, R2R NOV26'], ['rental', 'TOWER A-04, R2R NOV26']]);
+      const before = sb.tables.journal_entries.length;
+      expect((await json(call(sb, 'month', { ...RENTS, rents: [...RENTS.rents].reverse() }))).kinds[2]).toMatchObject({ state: 'recorded' });
+      expect(sb.tables.journal_entries).toHaveLength(before);
+    });
+
+    test('changed, the month moves by the difference; a unit that waits keeps its rent, one that is no longer let on loses it', async () => {
+      const sb = world();
+      await call(sb, 'month', RENTS);
+      const after = { ...RENTS, rents: [rent(3, 190_000)], waitingUnits: ['u-4'] };
+      expect((await json(call(sb, 'month', { ...after, check: true }))).kinds[2]).toMatchObject({ state: 'changed', units: 2, totalSen: 284_000 });
+      expect((await json(call(sb, 'month', after))).kinds[2]).toMatchObject({ state: 'recorded', totalSen: 284_000 });
+      expect(moved(sb, '2026-11')).toEqual({ '471-0000': 284_000, '550-0060': -284_000 });
+      await call(sb, 'month', { ...after, rents: [], waitingUnits: [] });
+      expect(moved(sb, '2026-11')).toEqual({});
+      expect(moved(sb, '2026-12')).toMatchObject({ '651-0000': 169_200 });
+    });
+
+    test('a call that does not say them leaves them as they are; one below nothing, or a unit twice, is refused', async () => {
+      const sb = world();
+      await call(sb, 'month', RENTS);
+      const { rents: _, ...without } = RENTS;
+      expect((await json(call(sb, 'month', without))).kinds.map((k: Row) => k.kind)).toEqual(['PS', 'LT']);
+      expect(books(sb, 'RNT')).toHaveLength(1);
+      expect((await call(sb, 'month', { ...RENTS, rents: [rent(3, -1)] })).status).toBe(400);
+      expect((await call(sb, 'month', { ...RENTS, rents: [rent(3, 1), rent(3, 2)] })).status).toBe(400);
+      expect(await json(call(sb, 'month', { ...RENTS, rents: [rent(9, 5_000)] }))).toMatchObject({ status: 409, message: expect.stringContaining('a unit the system does not hold') });
+    });
   });
 
   test('refused whole: field staff, a month before November, a unit not held, two calls at once, a ledger that says no', async () => {

@@ -2,12 +2,15 @@
 // 2026-11-02-voucher-purpose-unit-project-pickers.md Task 3). Projects not yet done come first, newest first; the
 // completed ones follow and can still be picked; test projects (TESTING / DEMO) go last.
 
+import type { UnitContract } from "../vendor/shared/unit-money";
+
 export type PickProject = {
   id: number; code: string | null; name: string; customer_name: string | null; contract_status: string | null;
   planned_handover_date: string | null; handed_over_at: string | null; created_at: string | null; done: boolean;
   funding?: string | null; internal_department?: string | null;
 };
-export type PickUnit = { id: string; building: string; unitNumber: string };
+/** `contracts`: of the units whose money is kept by their contract (vendor/shared/unit-money.ts). */
+export type PickUnit = { id: string; building: string; unitNumber: string; contracts?: UnitContract[] };
 
 /** The project's name without the "SO - " some names start with. */
 export const cleanProjectName = (name: string): string => name.replace(/^\s*SO\s*-\s*/i, "").trim();

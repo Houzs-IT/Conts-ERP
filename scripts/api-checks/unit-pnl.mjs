@@ -70,8 +70,13 @@ await db(`INSERT INTO scm.journal_entries (id, je_no, entry_date, source_type, s
 for (const [i, l] of [{ a: BANK, d: RECEIVED, c: 0, u: null }, { a: RENT, d: 0, c: RECEIVED, u: unit.id }].entries())
   await db(`INSERT INTO scm.journal_entry_lines (journal_entry_id, line_no, account_code, debit_sen, credit_sen, department, unit_id, company_id)
     VALUES ($1, $2, $3, $4, $5, 'rental', $6, $7)`, receipt, i + 1, l.a, l.d, l.c, l.u, CO);
+/* What the engine keeps the unit's money by (0552, engine conts/unit-money.ts): the view must give the contract the kind
+   the report gives it, and none once it is a share of the income or the company's own use. */
+const booksKind = async () => (await db(`SELECT kind, is_current FROM public.conts_unit_contracts WHERE id = $1`, CONTRACT)).map(x => `${x.kind}${x.is_current ? '' : ' (not current)'}`).join();
+check('PS: the books read no kind for its contract', await booksKind() === 'null', await booksKind());
 for (const [model, kind] of [['long_term', 'LT'], ['master_lease', 'RTR']]) {
   await db(`UPDATE owner_contracts SET revenue_model = $2, grr_amount = 150000, rent_out_amount = $3 WHERE id = $1`, CONTRACT, model, kind === 'RTR' ? 100_000 : 0);
+  check(`${kind}: the books read its contract as ${kind} too`, await booksKind() === (kind === 'RTR' ? 'lease' : 'let'), await booksKind());
   const t = await call('GET', '/api/finance/unit-pnl?from=2029-03&to=2029-04');
   const mine = (t.json?.rows ?? []).filter(x => x.unitId === unit.id);
   const listed = (t.json?.units ?? []).find(x => x.id === unit.id);
@@ -99,6 +104,7 @@ for (const [by, tenantPays, want] of [['company', null, { rent: 400_000, electri
   ['owner', null, { rent: 20_000, electricity: 0, owner: 0 }]]) {
   await db(`UPDATE owner_contracts SET rent_collected_by = $2, tenant_pays = $3 WHERE id = $1`, CONTRACT, by, tenantPays);
   const said = `MANAGE, rent collected by ${by === 'company' ? 'us' : 'the owner'}${tenantPays ? ', the tenant pays electricity' : ''}`;
+  check(`${said}: the books read its contract as managed too`, await booksKind() === 'managed', await booksKind());
   const t = await call('GET', '/api/finance/unit-pnl?from=2029-03&to=2029-04');
   const mine = (t.json?.rows ?? []).filter(x => x.unitId === unit.id), march = mine.find(x => x.month === '2029-03');
   check(`${said}: the rent, the bill and the owner's part`, mine.length === 2 && mine.every(x => x.contract === 'MANAGE' && x.nights === 0 && x.days === 0) && march?.guestPaid === want.rent && march?.gross === want.rent
@@ -120,6 +126,7 @@ await db(`UPDATE units SET purpose = 'showroom' WHERE id = $1`, unit.id);
 r = await call('GET', '/api/finance/unit-pnl?from=2029-03&to=2029-04');
 check('a showroom is not in the report, and is counted as left out', r.status === 200 && !(r.json?.rows ?? []).some(x => x.unitId === unit.id)
   && !(r.json?.units ?? []).some(x => x.id === unit.id) && (r.json?.excluded ?? 0) >= 1, JSON.stringify({ excluded: r.json?.excluded }));
+check('a showroom: the books read no contract for it, so nothing for it moves', await booksKind() === '', await booksKind());
 await db(`UPDATE units SET purpose = $2 WHERE id = $1`, unit.id, purposeBefore ?? 'rental');
 
 // A cost the company bears itself (Paid by The Conts) is not on the owner's statement: it has its own line below the

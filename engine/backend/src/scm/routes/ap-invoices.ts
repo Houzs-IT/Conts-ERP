@@ -60,6 +60,7 @@ import { copyPapers, toBill } from '../../conts/copy-papers';
 import { requestOfParts } from '../../conts/request-bills';
 import { formalInvoiceBookedBestEffort } from '../../conts/formal-invoice';
 import { flagBillsNotInLedger } from '../../conts/bills-not-in-ledger';
+import { paidFrom } from '../../conts/unit-money';
 
 const isUniqueClash = (e: { code?: string; message?: string } | null | undefined) => !!e && (e.code === '23505' || /duplicate key/i.test(String(e.message ?? '')));
 
@@ -125,6 +126,13 @@ async function subRefusal(c: any, companyId: number, lines: CleanLine[], raw: un
   const fit = await checkProjectsFit(c.get('supabase'), companyId, r.list, lines);
   if (fit) return c.json({ error: 'project_mismatch', message: fit }, 400);
   return null;
+}
+
+/** Conts: money for a unit is taken from the account its contract gives (conts/unit-money.ts), a bill's as a voucher's. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Hono context, untyped as every handler in this file
+async function keepBill(c: any, day: string, lines: CleanLine[]): Promise<void> {
+  const from = await paidFrom(c.get('supabase'), day, lines.map((l) => ({ account: l.code, words: l.description, unitId: l.unitId })));
+  lines.forEach((l, i) => { l.code = from[i]!; });
 }
 
 /** Every project the lines name must be one of the company's (public.projects): a cost must never sit on a project
@@ -614,6 +622,7 @@ export async function createApInvoiceCore(c: any, body: any, from: { paymentRequ
   const badProject = await projectRefusal(c, co.companyId, built.lines);
   if (badProject) return badProject;
   const invoiceDate = dateOrNull(body.invoiceDate) ?? todayMyt();
+  await keepBill(c, invoiceDate, built.lines);
   const dueDate = dateOrNull(body.dueDate);
 
   const sup = await loadSupplier(c, supplierId);
@@ -761,6 +770,7 @@ export const updateApInvoiceHandler = async (c: any): Promise<Response> => {
     if (badSub) return badSub;
     const badProject = await projectRefusal(c, co.companyId, built.lines);
     if (badProject) return badProject;
+    await keepBill(c, String(patch.invoice_date ?? inv.invoice_date), built.lines);
     if (built.total < paid) {
       return c.json({ error: 'total_below_paid', message: `${inv.invoice_number} already has ${fmtSen(paid)} paid against it — the total cannot fall below that.` }, 409);
     }

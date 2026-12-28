@@ -127,8 +127,9 @@ export interface RentReceived { on: string; doc: string; amount: number }
 
 /** A long-term unit's rent from its tenants as the books have it (chew, 22 Dec 2026, of a long-term unit let to tenants:
  *  "A 实际收到的钱", the money actually received, not an amount in its contract): what is booked on Long Term Income
- *  (550-0060) for the unit, each document by the day it is booked (migration 0525, pos.ledger_unit_rent). Rent paid
- *  ahead counts in the month it was received, as the books count it. Key: `unitId|yyyy-mm`. None before 0525 is applied. */
+ *  (550-0060) for the unit, each document by the day it is booked (migration 0525, pos.ledger_unit_rent). Rent for another
+ *  month than the one it came in is booked in that month, on "<receipt>/<yyyy-mm>" (engine: conts/receipt-rents.ts); it is
+ *  listed by its receipt. Key: `unitId|yyyy-mm`. None before 0525 is applied. */
 export async function ledgerUnitRent(env: Env, months: readonly string[]): Promise<Map<string, RentReceived[]>> {
   const out = new Map<string, RentReceived[]>();
   if (!months.length) return out;
@@ -143,7 +144,7 @@ export async function ledgerUnitRent(env: Env, months: readonly string[]): Promi
     const month = r.entry_date.slice(0, 7);
     if (!asked.has(month)) continue;
     const key = `${r.unit_id}|${month}`;
-    out.set(key, [...(out.get(key) ?? []), { on: r.entry_date.slice(0, 10), doc: r.doc_no, amount: Number(r.amount_sen) }]);
+    out.set(key, [...(out.get(key) ?? []), { on: r.entry_date.slice(0, 10), doc: r.doc_no.replace(/\/\d{4}-\d{2}$/, ''), amount: Number(r.amount_sen) }]);
   }
   return out;
 }

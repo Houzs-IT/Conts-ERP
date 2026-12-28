@@ -77,6 +77,7 @@ import {
   DepartmentTag, LinePaysSelect, LineSubSelect, LineTarget, claimLinksOf, lineDepartment, missingAccount, missingTarget, paidByLines, paysOfSaved, purposeOfNew,
   purposeOfSaved, purposePayload, repurpose, useProjectSides, voucherLineCss, type LinePays, type PurposeDraft,
 } from '../../conts/VoucherLineFor';
+import { LineNote, useUnitMoneyNote } from '../../conts/UnitMoneyNote';
 import { useSubDepartments } from '../../conts/subDepartmentQueries';
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -278,6 +279,9 @@ export const PaymentVoucherDetail = () => {
   const [editLines, setEditLines]                 = useState<EditLine[]>([]);
   /* Each Project line's project: its funding and side set the line's tag before the save. */
   const sideOf = useProjectSides();
+  /* What a unit's line will do when it is saved: the account it is taken from. */
+  const unitNote = useUnitMoneyNote('out', accounts);
+  const noteOf = (l: EditLine, day: string) => unitNote({ account: l.debitAccountCode, words: l.description, unitId: purposePayload(l, sideOf(l.projectId)).unitId }, day);
   /* Each line's sub-department (SOP 1.1; chew 4 Nov 2026). */
   const subs = useSubDepartments().data?.subDepartments ?? [];
   /* A Customer Refund (§14) has ONE line the system writes; an edit moves the
@@ -962,7 +966,7 @@ export const PaymentVoucherDetail = () => {
                     <span className={styles.fieldLabel}>Account</span>
                     {linesDescOnly
                       ? <span style={{ fontSize: 'var(--fs-13)' }}>{accountLabel(l.debitAccountCode)}</span>
-                      : <AccountSelect accounts={accounts} value={l.debitAccountCode} onChange={(v) => setEditLine(l.rid, { debitAccountCode: v })} className={styles.fieldInput} />}
+                      : <><AccountSelect accounts={accounts} value={l.debitAccountCode} onChange={(v) => setEditLine(l.rid, { debitAccountCode: v })} className={styles.fieldInput} /><LineNote words={noteOf(l, pv.voucher_date)} /></>}
                   </label>
                   <label className={voucherLineCss.cell}>
                     <span className={styles.fieldLabel}>Description</span>
@@ -1054,6 +1058,7 @@ export const PaymentVoucherDetail = () => {
                   <label className={voucherLineCss.cell}>
                     <span className={styles.fieldLabel}>Account *</span>
                     <AccountSelect accounts={accounts} value={l.debitAccountCode} onChange={(v) => setLine(l.rid, { debitAccountCode: v })} className={styles.fieldInput} />
+                    <LineNote words={noteOf(l, voucherDate)} />
                   </label>
                   <div className={voucherLineCss.cell}>
                     <label className={voucherLineCss.cell}>

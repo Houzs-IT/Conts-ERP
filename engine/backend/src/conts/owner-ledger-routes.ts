@@ -4,8 +4,10 @@
 //   POST /owner-ledger/bills  { credits: [{ id, unitId, amountSen, on, text, bill }], check? } -> { booked, takenBack, left }
 //        every bill an owner paid for us, from November 2026 (owner-bills.ts); asked again while `left` is not 0
 //   POST /owner-ledger/month  { month, lines: [{ kind: PS | LT, statementId, unitId, payoutSen, o2: [{ id, amountSen, text,
-//        bill, late, carried }] }], waitingStatements, waitingUnits, check? } -> { month, kinds: Standing[] }
-//        a month's two AP invoices to owners (owner-invoices.ts)
+//        bill, late, carried }] }], rents: [{ unitId, amountSen }], waitingStatements, waitingUnits, check? }
+//        -> { month, kinds: Standing[] }
+//        a month's two AP invoices to owners (owner-invoices.ts), and the rent of the units we rent to let on, income in
+//        the month (month-entries.ts)
 // With `check` nothing is written: `left` is how many bills are still to record, `kinds` how the invoices stand, and a
 // month says too which banks its owners can be paid from (`banks`, for Paid: owner-payments.ts).
 // ----------------------------------------------------------------------------
@@ -14,8 +16,9 @@ import { loadLedgerSettings } from '../acc/ledger-settings';
 import { companyDocPrefix, requireActiveCompanyId } from '../scm/lib/companyScope';
 import { todayMyt } from '../scm/lib/my-time';
 import { runScmPgCommand } from '../scm/lib/pg-supabase-transaction';
+import { entryStanding, planRents, saveEntry, type EntryPlan } from './month-entries';
 import { plannedBills, saveOwnerBills, type OwnerCredit } from './owner-bills';
-import { OWNERS_OWED_FROM, planOwnerMonth, saveOwnerMonth, standingOf, type OwnerKind, type OwnerMonth } from './owner-invoices';
+import { OWNERS_OWED_FROM, planOwnerMonth, saveOwnerMonth, standingOf, type KindPlan, type OwnerKind, type OwnerMonth } from './owner-invoices';
 import type { O2Item } from './owner-o2';
 import { payingBanks } from './owner-vouchers';
 import type { Staff } from './staff-identity';
@@ -61,7 +64,10 @@ function monthOf(b: Raw): OwnerMonth {
     return { kind: l.kind as OwnerKind, statementId: l.statementId == null ? null : id(l.statementId, 'A statement'), unitId, payoutSen, o2 };
   });
   if (new Set(lines.map((l) => `${l.statementId ?? ''}|${l.unitId}`)).size !== lines.length) throw new BadCall('A unit is sent twice.');
-  return { month, lines, waitingStatements: list(b.waitingStatements, 'Waiting').map((v) => id(v, 'A statement')), waitingUnits: list(b.waitingUnits, 'Waiting').map((v) => id(v, 'A unit')) };
+  const rents = b.rents === undefined ? null : list(b.rents, 'Rents').map((r) => ({ unitId: id(r.unitId, 'A unit'), amountSen: sen(r.amountSen) }));
+  if (rents?.some((r) => r.amountSen < 0)) throw new BadCall('A rent is not less than nothing.');
+  if (new Set(rents?.map((r) => r.unitId)).size !== (rents ?? []).length) throw new BadCall('A rent is sent twice.');
+  return { month, lines, rents, waitingStatements: list(b.waitingStatements, 'Waiting').map((v) => id(v, 'A statement')), waitingUnits: list(b.waitingUnits, 'Waiting').map((v) => id(v, 'A unit')) };
 }
 
 /** Reads the call, or says what is wrong with it; field staff keep no books. */
@@ -110,18 +116,20 @@ export async function ownerMonthHandler(c: Ctx): Promise<Response> {
   const got = await readCall(c, monthOf);
   if ('no' in got) return got.no;
   const { call, companyId } = got;
-  const answer = (plans: Awaited<ReturnType<typeof planOwnerMonth>>) => ({ month: call.month, kinds: plans.map(standingOf) });
+  const entriesOf = async (db: any): Promise<EntryPlan[]> => (call.rents ? [await planRents(db, companyId, call.month, call.rents, call.waitingUnits)] : []);
+  const answer = (bills: KindPlan[], entries: EntryPlan[]) => ({ month: call.month, kinds: [...bills.map(standingOf), ...entries.map(entryStanding)] });
   if (got.raw.check === true) {
     const sb = c.get('supabase');
     try {
-      const [plans, banks] = await Promise.all([planOwnerMonth(sb, companyId, call), payingBanks(sb, companyId)]);
-      return c.json({ ...answer(plans), banks });
+      const [bills, entries, banks] = await Promise.all([planOwnerMonth(sb, companyId, call), entriesOf(sb), payingBanks(sb, companyId)]);
+      return c.json({ ...answer(bills, entries), banks });
     } catch (e) { return c.json({ error: 'read_failed', message: (e as Error).message }, 500); }
   }
   return inTurn(c, async (tx) => {
-    const plans = await planOwnerMonth(tx, companyId, call);
-    await saveOwnerMonth(tx, companyId, plans, c.get('staff') as Staff, companyDocPrefix(c));
-    return answer(plans);
+    const bills = await planOwnerMonth(tx, companyId, call), entries = await entriesOf(tx);
+    await saveOwnerMonth(tx, companyId, bills, c.get('staff') as Staff, companyDocPrefix(c));
+    for (const e of entries) await saveEntry(tx, companyId, e);
+    return answer(bills, entries);
   });
 }
 

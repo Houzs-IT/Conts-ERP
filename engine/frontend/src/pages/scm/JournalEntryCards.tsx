@@ -92,11 +92,15 @@ export const jeStatus = (r: JournalEntry): string =>
   r.reversed ? 'Reversed' : r.posted ? 'Posted' : 'Draft';
 
 /* Where an entry came from, in words (the detail card printed the stored source type, "MANUAL"). */
-const SOURCE_WORD: Record<string, string> = {
-  SI: 'Sales invoice', SI_REVERSAL: 'Sales invoice reversal', PI: 'Purchase invoice', PI_REVERSAL: 'Purchase invoice reversal',
-  PV: 'Payment voucher', PV_REVERSAL: 'Payment voucher reversal', MANUAL: 'Manual', MANUAL_REVERSAL: 'Manual reversal',
+const SOURCE_WORD: Partial<Record<string, string>> = {
+  SI: 'Sales invoice', PI: 'Purchase invoice', API: 'AP invoice', PV: 'Payment voucher', RCT: 'Receipt', MANUAL: 'Manual',
+  /* Conts: what the books take from the Unit report and the bills by themselves (backend conts/). */
+  OWB: 'Bill an owner paid for us', OWO: "Owners' O2", UTA: 'Utility bill', RNT: 'Rent in its month',
 };
-export const jeSourceWord = (sourceType: string): string => SOURCE_WORD[sourceType] ?? humaniseStatusKey(sourceType);
+export const jeSourceWord = (sourceType: string): string => {
+  const source = sourceType.replace(/_REVERSAL$/, ''), word = SOURCE_WORD[source] ?? humaniseStatusKey(source);
+  return source === sourceType ? word : `${word} reversal`;
+};
 
 /* RM string → integer sen; null when the input is not money. */
 export const rmToSen = (raw: string): number | null => {

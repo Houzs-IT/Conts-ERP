@@ -66,6 +66,8 @@ vi.mock('../../conts/projectLimitQueries', () => ({
     { id: 7, code: 'RN-7', name: 'ASTER HILL A-08-11', funding: 'customer', internal_department: null },
     { id: 8, code: 'RN-8', name: 'OWN UNIT B-2-3', funding: 'internal', internal_department: 'rental' },
   ] } }),
+  /* The unit list, with the contracts a line's note goes by (UnitMoneyNote.tsx): u-managed is one we only manage. */
+  useUnitOptions: () => ({ data: { units: [{ id: 'u-managed', building: 'MAPLE', unitNumber: 'Z-12-03', contracts: [{ kind: 'managed', startsOn: '2026-01-01', endsOn: null, current: true }] }] } }),
 }));
 vi.mock('../../components/doc-attachments/DocAttachments', () => ({ LineFilesButton: ({ also }: { also?: unknown[] }) => { seen.also = also ?? []; return null; }, DocAttachments: () => null }));
 vi.mock('../../lib/docRef', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/docRef')>()), useDocNumberInAddress: () => undefined }));
@@ -114,6 +116,8 @@ vi.mock('../../vendor/scm/lib/accounting-queries', async (importOriginal) => ({
     { account_code: '400-0000', account_name: 'ACCOUNT PAYABLE', account_type: 'LIABILITY', parent_code: null, is_active: true, acc_money: false },
     { account_code: '405-0000', account_name: 'OTHER CREDITOS', account_type: 'LIABILITY', parent_code: null, is_active: true, acc_money: false },
     { account_code: '900-A002', account_name: 'Advertisement', account_type: 'EXPENSE', parent_code: null, is_active: true, acc_money: false },
+    { account_code: '405-0004', account_name: 'RENT COLLECTED FOR OWNERS', account_type: 'LIABILITY', parent_code: null, is_active: true, acc_money: false },
+    { account_code: '550-0060', account_name: 'LONG TERM INCOME', account_type: 'INCOME', parent_code: null, is_active: true, acc_money: false },
   ] }, isLoading: false }),
   useAccountRoles: () => ({ data: { roles: { AP: '400-0000', AP_OTHER: '405-0000', AR: '300-0000', BANK_DEFAULT: '310-0020' }, overridden: {} }, isLoading: false }),
 }));
@@ -395,6 +399,27 @@ describe('Edit lines on a posted voucher', () => {
         expect.objectContaining({ lineNo: 2, description: 'Tiles', debitAccountCode: '900-A002', unitId: null, projectId: 7 }),
       ]);
       expect(arg.lines.some((l) => 'amountSen' in l)).toBe(false);
+    } finally {
+      shown.detail = DETAIL;
+    }
+  });
+
+  test('its unit is one we only manage: the line says what it will be taken from, by the voucher\'s own day', async () => {
+    const owner = (day: string) => ({ ...POSTED, paymentVoucher: { ...POSTED.paymentVoucher, voucher_date: day }, lines: [{ ...POSTED.lines[0]!, description: 'RENTAL DEC 2026', debit_account_code: '550-0060', unit_id: 'u-managed' }] });
+    linesAsync.mockClear();
+    try {
+      shown.detail = owner('2026-10-05'); // before November 2026: as it was typed
+      const { unmount } = draw('/scm/payment-vouchers/pv-9');
+      fireEvent.click(await screen.findByText('Edit lines'));
+      expect(screen.queryByRole('note')).toBeNull();
+      unmount();
+      shown.detail = owner('2026-12-04');
+      draw('/scm/payment-vouchers/pv-9');
+      fireEvent.click(await screen.findByText('Edit lines'));
+      expect(screen.getByRole('note').textContent).toBe('Taken from 405-0004 RENT COLLECTED FOR OWNERS: we only manage this unit.');
+      fireEvent.click(screen.getByText('Save lines'));
+      await waitFor(() => expect(linesAsync).toHaveBeenCalledTimes(1));
+      expect((linesAsync.mock.calls[0]![0] as { lines: unknown[] }).lines).toEqual([expect.objectContaining({ debitAccountCode: '550-0060', unitId: 'u-managed' })]);
     } finally {
       shown.detail = DETAIL;
     }

@@ -18,12 +18,12 @@ const rows = (raw: unknown[]) => { const b = buildLines(raw); if ('error' in b) 
 
 describe("a made-from voucher: only the lines' accounts change", () => {
   test('a changed account is named; the rest of the line stays', async () => {
-    const got = await madeFromAccountsOnly(fakeSb(stored()), 'pv-1', rows([line({ debitAccountCode: '605-0010' }), second()]));
+    const got = await madeFromAccountsOnly(fakeSb(stored()), 'pv-1', rows([line({ debitAccountCode: '605-0010' }), second()]), '2026-12-07');
     expect(got).toEqual({ changes: [{ lineNo: 1, code: '605-0010' }], lines: [{ line_no: 1, debit_account_code: '605-0010' }, { line_no: 2, debit_account_code: '650-0050' }] });
   });
 
   test('saved unchanged: nothing changes', async () => {
-    const got = await madeFromAccountsOnly(fakeSb(stored()), 'pv-1', rows([line(), second()]));
+    const got = await madeFromAccountsOnly(fakeSb(stored()), 'pv-1', rows([line(), second()]), '2026-12-07');
     expect('changes' in got && got.changes).toEqual([]);
   });
 
@@ -36,7 +36,7 @@ describe("a made-from voucher: only the lines' accounts change", () => {
     ['a line added', [line(), second(), line({ description: 'Extra' })]],
     ['a line removed', [line()]],
   ])('%s changed: refused', async (_what, raw) => {
-    const got = await madeFromAccountsOnly(fakeSb(stored()), 'pv-1', rows(raw));
+    const got = await madeFromAccountsOnly(fakeSb(stored()), 'pv-1', rows(raw), '2026-12-07');
     expect('resp' in got && got.resp.body.error).toBe('lines_fixed');
   });
 });
