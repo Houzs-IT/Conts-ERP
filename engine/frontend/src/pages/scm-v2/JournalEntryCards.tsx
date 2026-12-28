@@ -27,20 +27,26 @@ import {
   type JournalEntry, type JournalEntryLine, type JeLineIn,
 } from '../../vendor/scm/lib/accounting-queries';
 import { useEditJournalEntry, useReverseJournalEntry } from './accounting-phase1-queries';
+import { journalBalanceWord, journalPostQuestion } from './journalPostText';
+import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
+import { useToastOptional } from '../../hooks/useToast';
 import { fmtSen, fmtDateOrDash } from '../../vendor/shared/format';
 import { byText } from '../../vendor/scm/lib/sort-options';
 import { DateField } from '../../vendor/scm/components/DateField';
 import { SearchCombo } from '../../vendor/scm/components/SearchCombo';
+import { SaveBlockedIndicator } from '../../vendor/scm/components/SaveBlockedIndicator';
+import type { SaveProblem } from '../../vendor/scm/lib/authed-fetch';
 import { LineTableHead, useLineColumns, type LineColumn } from '../../vendor/scm/components/ResizableColumns';
 
 /* The journal's lines as one table with one heading row (chew, 25 Nov 2026), each person's column order and widths kept
-   on their account. */
+   on their account. Department, which every line needs before Save, sits before the line note so it is on screen in a
+   laptop-wide frame (experience walk W6-13: it was off to the right and Save did nothing). */
 const JE_LINE_COLS: readonly LineColumn[] = [
   { key: 'account', label: 'Account', width: 260 },
   { key: 'debit', label: 'Debit (RM)', width: 110, align: 'right' },
   { key: 'credit', label: 'Credit (RM)', width: 110, align: 'right' },
-  { key: 'note', label: 'Line note', width: 220 },
   { key: 'department', label: 'Department', width: 170 },
+  { key: 'note', label: 'Line note', width: 200 },
   { key: 'project', label: 'Project', width: 180 },
   { key: 'unit', label: 'Unit', width: 150 },
 ];
@@ -51,6 +57,7 @@ const jeTh: React.CSSProperties = {
 };
 const jeTd: React.CSSProperties = { padding: '5px 8px', verticalAlign: 'middle', borderBottom: '1px solid var(--border-weak, #e3e1da)' };
 import styles from './Suppliers.module.css';
+import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 
 const fmt = (sen: number | null | undefined) => fmtSen(sen);
 
@@ -79,9 +86,17 @@ export const btnStyle = (primary?: boolean): React.CSSProperties => ({
   cursor: 'pointer',
 });
 
-/* JE status label — REVERSED wins over POSTED, then DRAFT. */
+/* JE status label — Reversed wins over Posted, then Draft. Words, not the stored flags in capitals (experience walk
+   W6-15: the list read "POSTED" / "DRAFT"). */
 export const jeStatus = (r: JournalEntry): string =>
-  r.reversed ? 'REVERSED' : r.posted ? 'POSTED' : 'DRAFT';
+  r.reversed ? 'Reversed' : r.posted ? 'Posted' : 'Draft';
+
+/* Where an entry came from, in words (the detail card printed the stored source type, "MANUAL"). */
+const SOURCE_WORD: Record<string, string> = {
+  SI: 'Sales invoice', SI_REVERSAL: 'Sales invoice reversal', PI: 'Purchase invoice', PI_REVERSAL: 'Purchase invoice reversal',
+  PV: 'Payment voucher', PV_REVERSAL: 'Payment voucher reversal', MANUAL: 'Manual', MANUAL_REVERSAL: 'Manual reversal',
+};
+export const jeSourceWord = (sourceType: string): string => SOURCE_WORD[sourceType] ?? humaniseStatusKey(sourceType);
 
 /* RM string → integer sen; null when the input is not money. */
 export const rmToSen = (raw: string): number | null => {
@@ -121,6 +136,23 @@ const subOf = (l: JournalEntryLine): { subDepartmentId?: string } => {
   const s = (l as { sub_department_id?: string | null }).sub_department_id ?? null;
   return s ? { subDepartmentId: s } : {};
 };
+
+const lineList = (ns: number[]): string =>
+  ns.length === 1 ? `line ${ns[0]}` : `lines ${ns.slice(0, -1).join(', ')} and ${ns[ns.length - 1]}`;
+
+/** Every reason the draft cannot be saved yet, as the sentences shown beside Save. Empty = Save may be pressed. */
+export function journalSaveProblems(lines: readonly DraftLine[], totals: { dr: number; cr: number; bad: boolean }): SaveProblem[] {
+  const numbers = (pred: (l: DraftLine) => boolean) => lines.flatMap((l, i) => (pred(l) ? [i + 1] : []));
+  const out: SaveProblem[] = [];
+  const noAccount = numbers((l) => !l.accountCode && (!!l.debit || !!l.credit));
+  if (noAccount.length > 0) out.push({ code: 'account_required', message: `Pick an account on ${lineList(noAccount)}.` });
+  const noDepartment = numbers((l) => !!l.accountCode && !l.department);
+  if (noDepartment.length > 0) out.push({ code: 'department_required', message: `Pick a department on ${lineList(noDepartment)}.` });
+  if (totals.bad) out.push({ code: 'bad_amount', message: 'An amount is not a number, or a line has both a debit and a credit. Give each line one amount.' });
+  else if (totals.dr === 0 && totals.cr === 0) out.push({ code: 'no_amount', message: 'Enter the debit and credit amounts.' });
+  else if (totals.dr !== totals.cr) out.push({ code: 'not_balanced', message: `Debits (${fmt(totals.dr)}) and credits (${fmt(totals.cr)}) must be equal.` });
+  return out;
+}
 
 export const seedFromEntry = (je: JournalEntry, lines: JournalEntryLine[]): DraftSeed => ({
   narration: je.narration ?? '',
@@ -189,15 +221,17 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
     return { dr, cr, bad };
   }, [lines]);
 
-  const canSave = !totals.bad && totals.dr === totals.cr && totals.dr > 0
-    && lines.every((l) => l.accountCode || (!l.debit && !l.credit))
-    && lines.every((l) => !l.accountCode || !!l.department);
+  const problems = useMemo(() => journalSaveProblems(lines, totals), [lines, totals]);
+  const balance = journalBalanceWord(totals);
+  const canSave = problems.length === 0;
+  const [showWhy, setShowWhy] = useState(false);
 
   const jeCols = useLineColumns('conts:journal-lines', JE_LINE_COLS);
   const setLine = (i: number, patch: Partial<DraftLine>) =>
     setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
 
   const pending = createM.isPending || editM.isPending;
+  const toast = useToastOptional();
   const submit = () => {
     const body = {
       entryDate,
@@ -218,8 +252,17 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
             : {}),
         })),
     };
-    if (editing) editM.mutate({ id: editing.id, ...body }, { onSuccess: onDone });
-    else createM.mutate(body, { onSuccess: onDone });
+    /* The form closes on a save, so the number it was saved under is said (walk W6-14: it just closed). */
+    if (editing) {
+      editM.mutate({ id: editing.id, ...body }, {
+        onSuccess: (r) => {
+          toast?.success(r.replaced ? `${r.replaced.originalJeNo} reversed; the corrected entry is posted as ${r.journalEntry.je_no}.` : `Draft ${r.journalEntry.je_no} saved.`);
+          onDone();
+        },
+      });
+    } else {
+      createM.mutate(body, { onSuccess: (r) => { toast?.success(`Draft ${r.journalEntry.je_no} saved.`); onDone(); } });
+    }
   };
 
   return (
@@ -262,7 +305,7 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
                 value={l.credit} onChange={(e) => setLine(i, { credit: e.target.value, debit: e.target.value ? '' : l.debit })} />,
               note: <input style={{ ...fieldStyle, width: '100%' }} placeholder="Line note" aria-label={`Line ${i + 1} note`}
                 value={l.notes} onChange={(e) => setLine(i, { notes: e.target.value })} />,
-              department: <SubDepartmentSelect style={{ ...fieldStyle, width: '100%' }} label={`Line ${i + 1} department`} blank="Department…"
+              department: <SubDepartmentSelect style={{ ...fieldStyle, width: '100%', ...(l.accountCode && !l.department ? { borderColor: 'var(--c-festive-b)' } : {}) }} label={`Line ${i + 1} department`} blank="Department…"
                 value={{ department: l.department, subDepartmentId: l.subDepartmentId ?? null }} onChange={(v) => setLine(i, { ...v, unitId: v.department === 'rental' ? l.unitId ?? null : null })} />,
               project: <ProjectPicker value={l.projectId ?? null} onChange={(id) => setLine(i, { projectId: id })} placeholder="No project" ariaLabel={`Line ${i + 1} project`} inputClass="" />,
               /* A unit only on a Rental line. */
@@ -292,14 +335,20 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
         <button type="button" style={btnStyle()} onClick={() => setLines((ls) => [...ls, { ...EMPTY_LINE, ...nextLineSub(ls.map((x) => ({ department: x.department, subDepartmentId: x.subDepartmentId ?? null }))) }])}>Add line</button>
         <span style={{ fontSize: 'var(--fs-13)' }}>
           Dr {fmt(totals.dr)} · Cr {fmt(totals.cr)} ·{' '}
-          {totals.dr === totals.cr && totals.dr > 0 && !totals.bad
-            ? <b style={{ color: 'var(--c-secondary-a, #2F5D4F)' }}>balanced</b>
-            : <b style={{ color: 'var(--c-festive-b, #B8331F)' }}>{totals.bad ? 'invalid amounts' : 'not balanced'}</b>}
+          {balance.tone === 'quiet'
+            ? <span style={{ color: 'var(--fg-muted)' }}>{balance.word}</span>
+            : <b style={{ color: balance.tone === 'good' ? 'var(--c-secondary-a, #2F5D4F)' : 'var(--c-festive-b, #B8331F)' }}>{balance.word}</b>}
         </span>
-        <button type="button" style={btnStyle(true)} disabled={!canSave || pending} onClick={submit}>
+        <button type="button" style={{ ...btnStyle(true), ...(!canSave || pending ? { opacity: 0.45, cursor: 'not-allowed' } : {}) }} disabled={!canSave || pending} onClick={submit}>
           {pending ? 'Saving…' : editing?.posted ? 'Save & post' : 'Save draft'}
         </button>
+        <SaveBlockedIndicator problems={problems} onOpen={() => setShowWhy((v) => !v)} />
       </div>
+      {showWhy && problems.length > 0 && (
+        <ul role="alert" style={{ margin: 0, paddingLeft: 18, fontSize: 'var(--fs-13)', lineHeight: 1.5, color: 'var(--c-festive-b)' }}>
+          {problems.map((p) => <li key={p.code}>{p.message}</li>)}
+        </ul>
+      )}
     </div>
   );
 };
@@ -312,6 +361,23 @@ export const JeDetailCard = ({ id, onClose, onCopy, onEdit }: { id: string; onCl
   const je = q.data?.journalEntry;
   const lines = q.data?.lines ?? [];
   const nameOf = useMemo(() => new Map((accounts.data?.accounts ?? []).map((a) => [a.account_code, a.account_name])), [accounts.data]);
+  const askConfirm = useConfirm();
+  const toast = useToastOptional();
+  /* Post writes to the books, so it asks once and says what goes in (walk W6-14: one click posted). */
+  const post = async (entry: JournalEntry) => {
+    const question = journalPostQuestion(entry, lines, nameOf);
+    const ok = await askConfirm({
+      title: question.title,
+      body: (
+        <div style={{ display: 'grid', gap: 4 }}>
+          {question.lines.map((l, i) => <div key={i} style={{ fontVariantNumeric: 'tabular-nums' }}>{l}</div>)}
+          <div style={{ marginTop: 6 }}>{question.after}</div>
+        </div>
+      ),
+      confirmLabel: 'Post',
+    });
+    if (ok) postM.mutate(id, { onSuccess: () => toast?.success(`${entry.je_no} posted to the books.`) });
+  };
 
   return (
     <div style={cardStyle} className="space-y-3">
@@ -322,12 +388,12 @@ export const JeDetailCard = ({ id, onClose, onCopy, onEdit }: { id: string; onCl
           <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center', flexWrap: 'wrap' }}>
             <span className={styles.codeChip}>{je.je_no}</span>
             <span>{fmtDateOrDash(je.entry_date)}</span>
-            <span>{je.source_type}{je.source_doc_no ? ` · ${je.source_doc_no}` : ''}</span>
+            <span>{jeSourceWord(je.source_type)}{je.source_doc_no ? ` · ${je.source_doc_no}` : ''}</span>
             <span className={`${styles.statusPill} ${je.posted ? styles.statusActive : styles.statusInactive}`}>{jeStatus(je)}</span>
             <span style={{ flex: 1 }} />
             {je.source_type === 'MANUAL' && !je.posted && !je.reversed && (
               <button type="button" style={btnStyle(true)} disabled={postM.isPending}
-                onClick={() => postM.mutate(id)}>
+                onClick={() => void post(je)}>
                 {postM.isPending ? 'Posting…' : 'Post'}
               </button>
             )}

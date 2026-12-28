@@ -9,7 +9,7 @@ import { costNotice, editNotices } from '../../../_lib/lockGuards';
 import { costStageOf, monthLabel } from '../../../_lib/stageLocks';
 import { isExpenseLocked } from '../../../_lib/expenses';
 import { CLEAN_PAYER_LABEL, isCleanPayer, payerOf } from '../../../../src/lib/cleanPayer';
-import { hasCleanPrices, cleanAmounts } from '../../../_lib/cleaningPrices';
+import { hasCleanPrices, cleanBook } from '../../../_lib/cleaningPrices';
 import { mayEditCredentials, usedBySql } from '../../../_lib/credentials';
 import { cleanStage } from '../../../_lib/media';
 import { reviseInvoice } from '../../../_lib/cleaningBilling';
@@ -30,7 +30,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   const payerReady = await hasTaskPayer(env);
   const t = await one<any>(env, `
     SELECT ${priced ? 't.amount, t.cleaner_pay, t.external_address, t.external_client, t.external_phone,' : ''}${payerReady ? ' t.charge_to,' : ''} t.id, t.kind, t.state, t.unit_id, t.assignee_id, u.bedrooms, u.bathrooms, ${layoutSql} AS layout_type, ${mattressSql} AS mattresses, t.instructions, t.started_at, t.completed_at, t.guest_left_at,
-           t.created_at, t.reservation_id, cb.full_name AS completed_by_name,
+           t.created_at, t.scheduled_for, t.due_at, t.title, t.reservation_id, cb.full_name AS completed_by_name,
            COALESCE(t.scheduled_for, t.due_at, t.created_at) AS day_at, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.name AS property_name
     FROM tasks t LEFT JOIN units u ON u.id = t.unit_id LEFT JOIN properties p ON p.id = u.property_id
     LEFT JOIN users cb ON cb.id = t.completed_by WHERE t.id = ?`, id);
@@ -57,14 +57,15 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
       : (await isExpenseLocked(env, charged)) ? `The owner statement for ${monthLabel(charged.deduct_month)} is final, so who pays cannot change.` : null,
   };
   // The job's own amount, else the price table's, else (price not set) the old pricing. An external job has only its own.
-  const table = t.unit_id && priced ? await cleanAmounts(env, t.unit_id, t.kind, t.day_at) : null;
+  const clean = t.unit_id && priced ? await cleanBook(env, t.unit_id) : null;
+  const table = clean ? clean(t.kind, t.day_at) : null;
   const own = t.amount ?? table?.external ?? null;
   const price = own != null ? { amount: Number(own), source: t.amount != null ? 'job' : table?.source ?? 'table' }
     : t.unit_id ? await cleanPrice(env, t.unit_id, t.kind) : { amount: 0, source: 'job' };
   // What the clean is charged and paid as each type the office picks between, on its own day (as priceForKind prices a
   // type change), so a change of type shows its figures before it is saved. Office only.
-  const asKind = t.unit_id && priced && !field ? Object.fromEntries(await Promise.all(PICKABLE.map(async k => {
-    const a = await cleanAmounts(env, t.unit_id, k, t.day_at);
+  const asKind = clean && !field ? Object.fromEntries(await Promise.all(PICKABLE.map(async k => {
+    const a = clean(k, t.day_at);
     return [k, { amount: a.external ?? (await cleanPrice(env, t.unit_id, k)).amount, cleanerPay: maySeeCleanerPay(session) ? a.internal : null }] as const;
   }))) : null;
   const damage = await all<any>(env, `SELECT id, title, state, reported_at FROM maintenance_issues WHERE source_task_id = ? ORDER BY reported_at`, id);
@@ -73,6 +74,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   return json({
     id, kind: t.kind, state: t.state, unitId: t.unit_id, unitNumber: t.unit_number ?? t.external_address, propertyName: t.property_name ?? 'External',
     instructions: t.instructions ?? null, startedAt: t.started_at ?? null, completedAt: t.completed_at ?? null, guestLeftAt: t.guest_left_at ?? null,
+    title: t.title ?? null, scheduledFor: t.scheduled_for ?? null, dueAt: t.due_at ?? null,
     completedBy: t.completed_by_name ?? null, createdAt: t.created_at ?? null, reservationId: t.reservation_id ?? null,
     media: media.map(m => ({ id: m.id, kind: m.kind, url: `/api/documents/${m.id}/download`, fileName: m.file_name, mimeType: m.mime_type, byteSize: Number(m.byte_size), uploadedAt: m.created_at, uploader: m.uploader ?? null, stage: cleanStage(m.file_name) })),
     // The cleaner on the job gets the code itself (only items marked for Cleaner); the office sees it masked and reveals it through the audited route.
@@ -192,7 +194,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
 
   if (b?.amount !== undefined) {
-    if (!(await hasCleanPrices(env))) return fail('NOT_CONFIGURED', 'Cleaning amounts need a database update (migration 0126) that is not applied yet.', 501);
+    if (!(await hasCleanPrices(env))) return fail('NOT_CONFIGURED', 'Cleaning amounts need a system update from IT.', 501);
     if (b.amount !== null && (!Number.isInteger(b.amount) || b.amount < 0)) return fail('VALIDATION', 'Enter the amount, RM 0.00 or more.', 422, { amount: 'Enter the amount.' });
     const cur = await one<{ amount: number | null; unit_id: string | null; cleaning_invoice_id: string | null }>(env, 'SELECT amount, unit_id, cleaning_invoice_id FROM tasks WHERE id = ?', id);
     if (b.amount === null && !cur?.unit_id) return fail('VALIDATION', 'An external job needs its amount.', 422, { amount: 'Enter the amount.' });
@@ -214,7 +216,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   let payerCharge: { id: string; unit_id: string; deduct_month: string; charge_to: string; category: string; description: string | null } | null = null;
   if (b?.chargeTo !== undefined) {
     if (!isCleanPayer(b.chargeTo)) return fail('VALIDATION', 'Pick who pays: the owner or the company.', 422, { chargeTo: 'Owner or Company.' });
-    if (!(await hasTaskPayer(env))) return fail('NOT_CONFIGURED', 'Who pays for a clean needs a database update (migration 0455) that is not applied yet.', 501);
+    if (!(await hasTaskPayer(env))) return fail('NOT_CONFIGURED', 'Who pays for a clean needs a system update from IT.', 501);
     if (!t.unit_id) return fail('VALIDATION', 'An external job is paid by its client.', 422, { chargeTo: 'An external job is paid by its client.' });
     const job = await one<{ charge_to: string | null }>(env, 'SELECT charge_to FROM tasks WHERE id = ?', id);
     const c = await one<{ id: string; unit_id: string; deduct_month: string; charge_to: string; category: string; description: string | null }>(env,

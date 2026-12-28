@@ -86,6 +86,7 @@ import { activeCompanyId, scopeToCompany, scopeToAllowedCompanies, companyCodeMa
 /* Service-Case rows on this board are company-scoped (owner ruling 2026-08-21).
    Both statements live in ONE module, with the reasoning, so the predicate is
    assertable and cannot be re-derived by hand here. */
+import { scheduleReadHandler } from './delivery-schedule-read';
 import { assrBoardUnionSql, assrOpenCaseGuardSql, ASSR_BOARD_LEGS } from '../lib/assr-board-scope';
 import { recordSoAudit, type FieldChange } from '../lib/so-audit';
 import { advanceSoGeneration } from '../lib/so-generation';
@@ -1884,6 +1885,8 @@ deliveryPlanning.get('/:docNo/lines', async (c) => {
 });
 
 deliveryPlanning.get('/do/:doRef/pod', doPodContextHandler);
+/* What it is scheduled as now, read before PATCH /:type/:id/schedule by the AI connector (delivery-schedule-read.ts). */
+deliveryPlanning.get('/:type/:id/schedule', scheduleReadHandler);
 
 /* Region match: ALL → everything; else a configured region code → orders whose
    region set (customer-state buckets) includes it. validCodes is the active
@@ -2162,17 +2165,17 @@ const scheduleSchema = z.object({
   // When given, a trip_stops row (stop_type DELIVERY, do_id/so_id, revenue from
   // the DO/SO local_total_sen) is created. With no trip info, behaviour is
   // unchanged (date only).
-  tripId: z.string().uuid().nullable().optional(),
-  lorryId: z.string().uuid().nullable().optional(),
-  driverId: z.string().uuid().nullable().optional(),
+  tripId: z.guid().nullable().optional(),
+  lorryId: z.guid().nullable().optional(),
+  driverId: z.guid().nullable().optional(),
   // Fleet A2: the crew the assigner (or the dispatcher's override) paired to this
   // lorry-day. Set on a trip CREATE only (like driverId) — appending a stop to an
   // existing trip never rewrites its crew. Existing scm.trips columns; additive,
   // so a schedule that omits them behaves exactly as before.
-  helper1Id: z.string().uuid().nullable().optional(),
-  helper2Id: z.string().uuid().nullable().optional(),
+  helper1Id: z.guid().nullable().optional(),
+  helper2Id: z.guid().nullable().optional(),
   tripDate: z.string().nullable().optional(),       // trip date if creating (defaults to scheduleDate)
-  warehouseId: z.string().uuid().nullable().optional(),  // trip origin region (defaults from the DO warehouse)
+  warehouseId: z.guid().nullable().optional(),  // trip origin region (defaults from the DO warehouse)
   // ── Phase 3 "Propose times + route" apply ────────────────────────────────
   // When the dispatcher applies a PROPOSED sequence, the drawer sends each
   // stop's 1-based position and its ETA offset (drive seconds from depart) so

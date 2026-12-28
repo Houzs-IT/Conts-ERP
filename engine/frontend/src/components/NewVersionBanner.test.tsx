@@ -82,6 +82,38 @@ describe("NewVersionBanner", () => {
   });
 });
 
+describe("NewVersionBanner and the phone shell", () => {
+  afterEach(cleanup);
+
+  async function classWith(shellShown: boolean): Promise<string> {
+    vi.resetModules();
+    useVersionCheck.mockReturnValue({ updateReady: true });
+    const { useShowsPhoneShell } = await import("../mobile/useIsMobile");
+    const { NewVersionBanner } = await import("./NewVersionBanner");
+    function Gate() {
+      useShowsPhoneShell(shellShown);
+      return <NewVersionBanner />;
+    }
+    render(
+      <MemoryRouter>
+        <Gate />
+      </MemoryRouter>,
+    );
+    return screen.getByRole("status").className;
+  }
+
+  it("stays above the tab bar at any width while the phone shell is on screen", async () => {
+    expect(await classWith(true)).not.toContain("lg:bottom-6");
+  });
+
+  it("drops to the corner on a wide window with no phone shell, even on a touch device that opened narrow", async () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    expect(await classWith(false)).toContain("lg:bottom-6");
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("NewVersionBanner is mounted where BOTH surfaces see it", () => {
   it("is mounted from main.tsx and not from the desktop-only App", () => {
     // AuthGate renders MobileApp INSTEAD of App, so a mount inside App() reached
@@ -121,7 +153,7 @@ describe("the mobile tab bar cannot be covered by the banner", () => {
     // would apply on a viewport that is still rendering the mobile shell.
     // Tailwind's stock `lg` is 1024px; the config must not have redefined it.
     expect(src("components/NewVersionBanner.tsx")).toContain("lg:bottom-6");
-    expect(src("mobile/useIsMobile.ts")).toContain("breakpoint = 1024");
+    expect(src("mobile/useIsMobile.ts")).toContain("BREAKPOINT = 1024");
     expect(readFileSync(join(process.cwd(), "tailwind.config.js"), "utf8")).not.toMatch(
       /\bscreens\b/,
     );

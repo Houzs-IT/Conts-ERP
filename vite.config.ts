@@ -21,7 +21,14 @@ export default defineConfig({
     // Match the ERP repos' "@/…" import alias (Hookka / Houzs convention).
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
-  build: { outDir: 'dist', sourcemap: true },
+  build: {
+    outDir: 'dist',
+    sourcemap: true,
+    // Files import each other by a name that does not change; index.html maps it to the hashed file. Without it a small
+    // change to the entry renamed 384 of 453 files, and everybody downloaded them again after every deploy (28 Dec 2026).
+    // The supply chain screens build the same way (engine/frontend/vite.config.ts).
+    chunkImportMap: true,
+  },
   server: {
     port: 5173,
     // `npm run dev` starts wrangler on :8788, which serves /api from functions/.

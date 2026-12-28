@@ -11,8 +11,10 @@ const byName = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: tru
 
 /** A unit chooser for 100+ units: type to search unit or building, results grouped by building A-Z.
  *  Arrow keys move, Enter picks, Escape closes. */
-export function UnitPicker({ units, value, onChange, label = 'Unit', placeholder = 'Search unit or building' }: {
+export function UnitPicker({ units, value, onChange, label = 'Unit', placeholder = 'Search unit or building', required }: {
   units: PickerUnit[]; value: string; onChange: (id: string) => void; label?: string; placeholder?: string;
+  /** Marked with the required star, as the Stay is. */
+  required?: boolean;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -47,7 +49,7 @@ export function UnitPicker({ units, value, onChange, label = 'Unit', placeholder
   let lastBuilding = '';
   return (
     <div className="relative flex flex-col gap-[7px]">
-      <label htmlFor={id} className="text-meta font-medium text-muted-ink">{label}</label>
+      <label htmlFor={id} className="text-meta font-medium text-muted-ink">{label}{required && <span className="ds-req text-danger ml-1.5" aria-hidden>*</span>}</label>
       <div ref={box} className="relative">
         <span className="absolute left-[10px] top-1/2 -translate-y-1/2 text-muted-ink grid pointer-events-none"><Icon name="Search" size="sm" /></span>
         <input id={id} role="combobox" aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list" autoComplete="off"

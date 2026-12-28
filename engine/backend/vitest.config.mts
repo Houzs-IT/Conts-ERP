@@ -83,6 +83,7 @@ export default defineConfig(async () => {
             TEST_SCHEMA_SNAPSHOT: schemaSnapshot,
             TEST_SCHEMA_SEED: schemaSeed,
             DASHBOARD_API_KEY: "test-dashboard-key",
+            SERVICE_KEYS_ENABLED: "true",
             // Never inherit a live database URL into the test runtime.
             DATABASE_URL: "",
           },

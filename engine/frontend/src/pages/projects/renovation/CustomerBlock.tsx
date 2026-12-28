@@ -3,7 +3,7 @@
    information"; migrations 0112, 0115). Three sections, the same fields, order,
    labels and required marks everywhere it is used:
 
-     Order information  Project, Start date, End date, Building, Unit, Property type *, Layout *, Built-up sq ft *
+     Order information  Project, Start date, End date, Building, Unit *, Property type *, Layout *, Built-up sq ft
      Customer           Customer name *, Phone *, Email, Salesperson
      Delivery address   Address line 1 *, Address line 2, State, City, Postcode (the last four required on a new record), Country, Sales location
 
@@ -22,6 +22,7 @@ import { cn } from "../../../lib/utils";
 import { PhoneInput } from "../../../vendor/scm/components/PhoneInput";
 import { StatePicker } from "../../../vendor/scm/components/StatePicker";
 import { SearchableSelect } from "../../../vendor/scm/components/SearchableSelect";
+import { NotOnList } from "../../../vendor/scm/components/NotOnList";
 import { useLocalities, countryForState } from "../../../vendor/scm/lib/localities-queries";
 import { useAddressCascade, pickState, pickCity, cityPlaceholder } from "../../../vendor/scm/lib/address-cascade";
 import { useStateWarehouseMappings } from "../../../vendor/scm/lib/state-warehouse-queries";
@@ -50,7 +51,7 @@ function Cell({ label, required, missing, className, children, htmlFor }: {
   label: string; required?: boolean; missing?: boolean; className?: string; children: ReactNode; htmlFor?: string;
 }) {
   return (
-    <div className={cn("min-w-0", className)}>
+    <div className={cn("min-w-0", className)} data-missing={missing ? "true" : undefined}>
       <label htmlFor={htmlFor} className={cn(labelCls, missing ? "text-err" : "text-ink-secondary")}>
         {label}{required && <span className="text-err"> *</span>}
       </label>
@@ -184,6 +185,8 @@ export interface CustomerBlockProps {
   /** Fields that stay locked while the rest is editable (an SO whose delivery order already went out). */
   lockedKeys?: ReadonlySet<keyof CustomerPropertyValue>;
   readOnly?: boolean;
+  /** The Order information card title; a quotation calls it Quotation information (experience walk W1-18). */
+  orderInfoTitle?: string;
   /** Only managers may give an order to another salesperson (the SO's own rule); the project lets anyone with edit rights. */
   canChangeSalesperson?: boolean;
   /** A record not saved yet: Address line 2, State, City and Postcode are required too. */
@@ -201,7 +204,7 @@ export interface CustomerBlockProps {
 }
 
 export function CustomerBlock({
-  mode, value, onChange, lists, project, onPickProject, missing, disabled, lockedKeys, readOnly = false,
+  mode, value, onChange, lists, project, onPickProject, missing, disabled, lockedKeys, readOnly = false, orderInfoTitle,
   canChangeSalesperson = true, isNew = false, isProjectRequired = false, isCustomerRequired = true, isAddressRequired = true, hideProperty = false, arrangement = "stack", orderInfoFooter,
 }: CustomerBlockProps) {
   const uid = useId();
@@ -345,7 +348,7 @@ export function CustomerBlock({
           <div className={cn(miss("City") && "rounded-md ring-2 ring-err/30")}>
             <SearchableSelect className={input} value={value.city} disabled={off("city") || loc.isLoading} ariaLabel="City"
               placeholder={loc.isLoading ? "Loading..." : cityPlaceholder(value.state)}
-              options={cities.map((c) => ({ value: c, label: c }))}
+              options={cities.map((c) => ({ value: c, label: c }))} noMatch={(typed) => <NotOnList kind="city" typed={typed} />}
               onChange={(c) => onChange({ ...value, ...pickCity(rows, triple, c), postcode: value.postcode })} />
           </div>
         </Cell>
@@ -365,7 +368,7 @@ export function CustomerBlock({
 
   const orderInfo = (
     <Section
-      title="Order information"
+      title={orderInfoTitle ?? "Order information"}
       note={mode === "so" ? <span className="text-[11px] text-ink-secondary">Shared with the project</span> : undefined}
     >
       <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4">
@@ -386,8 +389,8 @@ export function CustomerBlock({
           <input id={id("building")} className={input} value={value.building} disabled={off("building")} placeholder="e.g. Skyline Residence"
             onChange={(e) => set({ building: e.target.value })} />
         </Cell>
-        <Cell label="Unit" htmlFor={id("unit")}>
-          <input id={id("unit")} className={input} value={value.unitNo} disabled={off("unitNo")} placeholder="A-12-3"
+        <Cell label="Unit No." required={!hideProperty && isAddressRequired} missing={miss("Unit")} htmlFor={id("unit")}>
+          <input id={id("unit")} className={cn(input, miss("Unit") && ring)} value={value.unitNo} disabled={off("unitNo")} placeholder="A-12-3"
             onChange={(e) => set({ unitNo: e.target.value })} />
         </Cell>
         {!hideProperty && (
@@ -429,7 +432,7 @@ export function CustomerBlock({
                 </div>
               )}
             </Cell>
-            <Cell label="Built-up sq ft" required missing={miss("Built-up sq ft")} htmlFor={id("sqft")}>
+            <Cell label="Built-up sq ft" missing={miss("Built-up sq ft")} htmlFor={id("sqft")}>
               <input id={id("sqft")} inputMode="decimal" className={cn(input, miss("Built-up sq ft") && ring)} value={value.builtUpSqft}
                 disabled={off("builtUpSqft")} placeholder="e.g. 1,100" onChange={(e) => set({ builtUpSqft: e.target.value.replace(/[^\d.,]/g, "") })} />
             </Cell>

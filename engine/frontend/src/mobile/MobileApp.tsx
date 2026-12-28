@@ -1,4 +1,5 @@
-import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazyPage as lazy } from "../conts/pageTiming";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
@@ -7,7 +8,7 @@ import { canOperateDeliveryOrders, canDriverCompleteDelivery, canOperateSalesInv
 import { memberEditFormFor, memberInviteFormFor } from "./member-invite-form";
 import { capability, type CapabilityKey } from "../auth/capabilities";
 import { NAV_TABS, type NavTab } from "../components/Sidebar";
-import { makeNavVisible } from "../components/navFilter";
+import { makeNavFilter, makeNavVisible } from "../components/navFilter";
 import { NotifyProvider, useNotify } from "../vendor/scm/components/NotifyDialog";
 import { ConfirmProvider, useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { PromptProvider } from "../vendor/scm/components/PromptDialog";
@@ -29,7 +30,12 @@ import { AndroidInstallGuide } from "../components/AndroidInstallGuide";
 // form logic below, so it can't be deferred without splitting those out first.
 import { MobileModuleList, MODULE_CONFIGS, FORM_MEMBERS_EDIT } from "./MobileModuleList";
 import { MobileInvitations } from "./MobileInvitations";
-import { mobileDestinationMatches, renovationPageAccess, resolveMobileRoute, type MobileRoute } from "./mobileRoute";
+import { mobileDestinationMatches, phoneScreenShows, renovationPageAccess, resolveMobileRoute, type MobileDestination, type MobileRoute } from "./mobileRoute";
+import { staffPageGroups, staffPageTitle, withStaffPages } from "./staffPages";
+import { computerAddress } from "./computerAddress";
+import { FullPageContext } from "./FullPageButton";
+import { useAddressScreens } from "./useAddressScreens";
+import { MobileMenuSheet } from "./MobileMenuSheet";
 import { CONTS_EMBEDDED } from "../conts/embed";
 import { isContsHiddenPath } from "../conts/navOnly";
 import type { FlowDocNav, FlowNav } from "./relationship-map-model";
@@ -39,6 +45,7 @@ import type { MobileConvertPrefill } from "./MobileOrderMoney";
 import type { ConvertTarget } from "./MobileConvertWizard";
 import { MODULE_TO_PURCHASE_DOC, convertInsteadFor, mayCreatePurchaseDoc, type PurchaseDocKind } from "./mobile-purchase-doc";
 import { ScanInvoiceLauncher } from "./MobileScanInvoiceLauncher";
+const MobileStaffPage = lazy(() => import("./MobileStaffPage").then((m) => ({ default: m.MobileStaffPage })));
 const MobileSalesOrders = lazy(() => import("./MobileSalesOrders").then((m) => ({ default: m.MobileSalesOrders })));
 const MobileAmendments = lazy(() => import("./MobileAmendments").then((m) => ({ default: m.MobileAmendments })));
 const MobilePoAmendments = lazy(() => import("./MobilePoAmendments").then((m) => ({ default: m.MobilePoAmendments })));
@@ -58,6 +65,7 @@ const MobileProjectsEntry = lazy(() => import("./MobileRenovationProject").then(
 const MobileMailCenter = lazy(() => import("./MobileMailCenter").then((m) => ({ default: m.MobileMailCenter })));
 const MobileRoles = lazy(() => import("./MobileRoles").then((m) => ({ default: m.MobileRoles })));
 const MobileTitles = lazy(() => import("./MobileTitles").then((m) => ({ default: m.MobileTitles })));
+const MobileAiActions = lazy(() => import("./MobileAiActions").then((m) => ({ default: m.MobileAiActions })));
 const MobileAnnouncements = lazy(() => import("./MobileAnnouncements").then((m) => ({ default: m.MobileAnnouncements })));
 // The unacknowledged-notice pop-up. Lazy like every other mobile screen, and
 // only mounted once the unread badge says something IS waiting — that hook
@@ -162,15 +170,15 @@ type Screen =
   | { t: "mail" }
   | { t: "roles" }
   | { t: "titles" }
+  | { t: "ai-actions" }
   | { t: "announcements" }
   | { t: "inbox" }
   /* A real mobile destination this user's position may not open. Reached only
      by URL — the menu never renders a row the user can't use. */
   | { t: "locked"; label: string }
-  /* A URL with no mobile screen at all. NOT a stub ("building this next") and
-     NOT a silent redirect to Orders — see mobileRoute.ts for what used to
-     happen here. */
-  | { t: "desktop-only"; path: string }
+  /* No phone screen of its own: the computer page inside the phone's frame. NOT a silent redirect to
+     Orders — see mobileRoute.ts for what used to happen here. */
+  | { t: "staff-page" }
   | { t: "not-found"; path: string }
   | { t: "stub"; title: string };
 
@@ -200,6 +208,7 @@ export function destinationScreen(to: string, label: string): DestinationTarget 
   if (path === "/activity-inbox") return { t: "inbox" };
   if (path === "/roles") return { t: "roles" };
   if (path === "/titles") return { t: "titles" };
+  if (path === "/ai-actions") return { t: "ai-actions" };
   if (path === "/scm/delivery-planning") return { t: "delivery-planning" };
   if (path === "/scm/warehouses/racks") return { t: "racks" };
   // Fleet Health on a phone IS the driver's mileage capture; the desktop Fleet
@@ -219,12 +228,12 @@ export function destinationScreen(to: string, label: string): DestinationTarget 
           ? "departments"
           : null;
     if (teamKey && MODULE_CONFIGS[teamKey]) return { t: "module", key: teamKey, title: label };
-    return { t: "stub", title: label };
+    return { t: "staff-page" };
   }
   if (path === "/scm/draft-delivery") return { t: "draft-delivery" };
   const key = ROUTE_TO_CONFIG[path];
   if (key && MODULE_CONFIGS[key]) return { t: "module", key, title: label };
-  return { t: "stub", title: label };
+  return { t: "staff-page" };
 }
 
 /** The screen the app opens on, given what the URL resolved to. */
@@ -247,8 +256,8 @@ function initialScreenFor(route: MobileRoute): Screen {
       return { t: "service", caseId: route.caseId };
     case "locked":
       return { t: "locked", label: route.label };
-    case "desktop-only":
-      return { t: "desktop-only", path: route.path };
+    case "staff-page":
+      return { t: "staff-page" };
     case "not-found":
       return { t: "not-found", path: route.path };
     case "menu": {
@@ -275,7 +284,6 @@ const ROUTE_TO_CONFIG: Record<string, string> = {
   "/scm/sales-invoices": "sales-invoices",
   "/scm/delivery-orders": "delivery-orders-mfg",
   "/scm/delivery-returns": "delivery-returns",
-  "/scm/mrp": "mrp",
   "/scm/purchase-orders": "mfg-purchase-orders",
   "/scm/production-orders": "production-orders",
   "/scm/grns": "grns",
@@ -351,7 +359,7 @@ export const MOBILE_MENU_GROUPS: { group: string; items: MobileMenuItem[] }[] = 
     { to: "/scm/renovation/quotations", label: "Quotations" },
     { to: "/scm/sales-orders", label: "Sales Orders" },
     { to: "/scm/renovation/packages", label: "Packages" },
-    { to: "/scm/amendments", label: "VO" },
+    { to: "/scm/amendments", label: "Variation orders" },
     /* SO Maintenance — gated on the BACKEND's own answer, `scm.maintenance.open`.
        This row said `directorOnly` (auth/salesAccess.isDirectorUser = {`*`,
        Super Admin, Sales Director, Finance Manager}) and so did the desktop
@@ -524,6 +532,10 @@ export const PROFILE_ORG_ITEMS: MobileMenuItem[] = [
      a distinct /titles path keeps it out of the /team?tab=* set the gate test
      pins. Reads ride users.read (screen mount); writes need roles.manage. */
   { to: "/titles", label: "Titles", gateVia: "/team?tab=hub" },
+  /* The person's own AI changes waiting for their Approve, and their own connected AI apps. The server lists only
+     the signed-in person's, and /ai-actions has no page permission on a computer either. An AI app's "approve it here"
+     link opens this address, so it has to open on a phone. */
+  { to: "/ai-actions", label: "AI Approvals", alwaysShow: true },
 ];
 
 /** Mobile app shell — bottom tab bar + slide-up module menu, permission-gated
@@ -598,7 +610,6 @@ export function MobileApp() {
 
 function MobileAppInner() {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
   const { user, can, pageAccess, logout } = useAuth();
   const notify = useNotify();
   const qc = useQueryClient();
@@ -673,9 +684,8 @@ function MobileAppInner() {
   const visibleDestinations = [...menuGroups.flatMap((g) => g.items), ...profileOrgItems];
   const allKnownDestinations = [...MOBILE_MENU_GROUPS.flatMap((g) => g.items), ...PROFILE_ORG_ITEMS];
 
-  /* URL → screen, at mount and whenever a link changes the path. The shell does
-     not write most of its own moves to the URL, so this is not a two-way sync.
-     What it buys is that a typed, bookmarked, notification or shared link either lands
+  /* URL → screen: at mount and whenever the address changes (useAddressScreens). The
+     phone's own screens do not write to the URL as the user moves. What it buys is that a typed, bookmarked, notification or shared link either lands
      on the RIGHT screen or says so plainly — instead of silently rendering the
      Sales Orders list under, say, /scm/purchase-orders. */
   const routeNow = () => resolveMobileRoute(
@@ -685,18 +695,14 @@ function MobileAppInner() {
     visibleDestinations,
     allKnownDestinations,
   );
-  /* Conts only: Property OS's menu names a view of Service cases and Projects (?view=...). The phone has the
-     case list, the project list and monitor, and the calendar tab; the other views exist on a computer only,
-     and saying so is better than showing the list under another menu item's name. */
+  /* Conts only: Property OS's menu names a view of Projects (?view=...). The monitor link opens the calendar, as on
+     a computer (owner, 14 Oct 2026: one calendar, the Houzs one). */
   const contsView = (route: MobileRoute): { tab?: Tab; screen: Screen } | null => {
     if (route.t !== "menu" || typeof window === "undefined") return null;
     const path = window.location.pathname.replace(/\/+$/, "");
     const view = new URLSearchParams(window.location.search).get("view");
-    // The monitor link opens the calendar, as on a computer (owner, 14 Oct 2026: one calendar, the Houzs one).
     if (path === "/projects" && (view === "calendar" || view === "monitor") && canCalendar) return { tab: "calendar", screen: { t: "tab" } };
-    const computerOnly = (path === "/assr" && (view === "metrics" || view === "settings"))
-      || (path === "/projects" && (view === "finances" || view === "maintenance"));
-    return computerOnly ? { screen: { t: "desktop-only", path: `${path}?view=${view}` } } : null;
+    return null;
   };
   const tabFor = (route: MobileRoute): Tab => (route.t === "tab" ? route.tab : contsView(route)?.tab ?? firstTab);
   const screenFor = (route: MobileRoute): Screen => {
@@ -710,20 +716,34 @@ function MobileAppInner() {
     const monitor = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("view") === "monitor";
     return first.t === "pms" && monitor ? { ...first, view: "monitor" } : first;
   };
-  const initialRoute = routeNow();
-
-  const [tab, setTab] = useState<Tab>(() => tabFor(initialRoute));
+  const address = useLocation();
+  const [tab, setTab] = useState<Tab>(() => tabFor(routeNow()));
   const [menuOpen, setMenuOpen] = useState(false);
-  const [screen, setScreen] = useState<Screen>(() => screenFor(initialRoute));
+  const isOnComputerPage = useRef(false);
+  const { screen, setScreen, leaveStaffPage, openFullPage } = useAddressScreens<Screen>({
+    screenHere: () => {
+      const route = routeNow();
+      const namesRecord = route.t === "record-detail" || route.t === "project" || route.t === "service-case";
+      return isOnComputerPage.current && namesRecord ? { t: "staff-page" } : screenFor(route);
+    },
+    home: { t: "tab" },
+    onArrive: () => {
+      const route = routeNow();
+      if (CONTS_EMBEDDED || (route.t !== "home" && screenFor(route).t === "tab")) setTab(tabFor(route));
+    },
+  });
+  isOnComputerPage.current = screen.t === "staff-page";
+  /* The computer menu's pages this person may open that the phone has no row of its own for. */
+  const computerMenu = NAV_TABS.map(makeNavFilter({ user, can, pageAccess })).filter((t): t is NavTab => t !== null);
+  const fullMenu = withStaffPages<MobileDestination>(menuGroups, staffPageGroups(computerMenu, allKnownDestinations));
   /* Conts only: inside Property OS the menu is Property OS's. It changes the address without reloading
-     (conts/embed.ts), so here, and only here, every address change is followed, not only a new path. */
+     (conts/embed.ts), so here, and only here, the address is followed after mount as well. */
   const followMenu = useRef<() => void>(() => {});
   followMenu.current = () => {
     const route = routeNow();
-    const target = screenFor(route);
     setMenuOpen(false);
-    if (CONTS_EMBEDDED || (target.t === "tab" && route.t !== "home")) setTab(tabFor(route));
-    setScreen(target);
+    setTab(tabFor(route));
+    setScreen(screenFor(route));
   };
   useEffect(() => {
     if (!CONTS_EMBEDDED) return;
@@ -731,12 +751,6 @@ function MobileAppInner() {
     window.addEventListener("popstate", follow);
     return () => window.removeEventListener("popstate", follow);
   }, []);
-  const followedPathname = useRef(pathname);
-  useEffect(() => {
-    if (CONTS_EMBEDDED || followedPathname.current === pathname) return;
-    followedPathname.current = pathname;
-    followMenu.current();
-  }, [pathname]);
   /* The crash-reset key for the overlay boundaries. Mobile navigation lives in
      `screen`, never in the URL, so the desktop shell's pathname key is useless
      here — serialise the state itself, which is a small discriminated union. */
@@ -845,12 +859,8 @@ function MobileAppInner() {
   const openRoute = (to: string, label: string) => {
     setMenuOpen(false);
     const target = destinationScreen(to, label);
-    if (target.t === "renovation-docs") {
-      navigate(to);
-    } else if (!CONTS_EMBEDDED && pathname !== "/") {
-      followedPathname.current = "/";
-      navigate("/", { replace: true });
-    }
+    if (target.t === "staff-page" || !phoneScreenShows(to)) { openFullPage(to); return; }
+    if (target.t === "renovation-docs") { navigate(to); return; }
     // The Orders destination is a bottom TAB, not an overlay screen.
     if (target.t === "orders-tab") { setTab("orders"); setScreen({ t: "tab" }); return; }
     setScreen(target);
@@ -1105,7 +1115,7 @@ function MobileAppInner() {
   }
   else if (screen.t === "mileage-capture") overlay = <MobileMileageCapture onBack={back} />;
   else if (screen.t === "renovation-docs") {
-    const pageAccessRule = renovationPageAccess(pathname);
+    const pageAccessRule = renovationPageAccess(address.pathname);
     const canOpenPage = !pageAccessRule || can("scm.access") || pageAccess(pageAccessRule.area) !== "none";
     overlay = canOpenPage
       ? <MobileRenovationDocs onBack={back} />
@@ -1117,16 +1127,19 @@ function MobileAppInner() {
   else if (screen.t === "mail") overlay = <MobileMailCenter onBack={back} />;
   else if (screen.t === "roles") overlay = can("roles.read") ? <MobileRoles onBack={back} /> : <TabLocked title="Roles" />;
   else if (screen.t === "titles") overlay = can("users.read") ? <MobileTitles onBack={back} /> : <TabLocked title="Titles" />;
+  else if (screen.t === "ai-actions") overlay = <MobileAiActions onBack={back} />;
   else if (screen.t === "announcements") overlay = <MobileAnnouncements onBack={back} />;
   else if (screen.t === "inbox") overlay = <MobileInbox onBack={back} onOpen={canOpenProject ? (notification) => setScreen({ t: "pms", projectId: notification.project_id }) : undefined} />;
   else if (screen.t === "locked") overlay = <UrlLocked label={screen.label} onHome={leaveUrlDeadEnd} />;
-  else if (screen.t === "desktop-only") overlay = <DesktopOnly path={screen.path} onHome={leaveUrlDeadEnd} />;
+  else if (screen.t === "staff-page") overlay = <MobileStaffPage title={staffPageTitle(NAV_TABS, `${address.pathname}${address.search}`)} onBack={leaveStaffPage} />;
   else if (screen.t === "not-found") overlay = <MobileNotFound path={screen.path} onHome={leaveUrlDeadEnd} />;
   else if (screen.t === "stub") overlay = <Stub title={screen.title} onBack={back} />;
   if (overlay !== null) return (
     <>
       <MobileCrashBoundary resetKey={`overlay:${screenKey}`} fallback={<MobileScreenFallback />}>
-        {overlay}
+        <FullPageContext.Provider value={{ to: computerAddress(screen, CONFIG_TO_ROUTE), open: openFullPage }}>
+          {overlay}
+        </FullPageContext.Provider>
       </MobileCrashBoundary>
       {annPopup}
       <LazySlot resetKey="pending-reminder" fallback={null}><PendingTasksReminder /></LazySlot>
@@ -1216,41 +1229,7 @@ function MobileAppInner() {
         </nav>
       </div>
 
-      {menuOpen && (
-        <div className="sheet-bd" onClick={(e) => { if (e.target === e.currentTarget) setMenuOpen(false); }}>
-          <div className="sheet">
-            <div className="grab" />
-            <div className="sheet-head">
-              <div>
-                <div className="ey" style={{ color: "#a16a2e" }}>Menu</div>
-                <div style={{ fontSize: 16, fontWeight: 800, color: "#11140f", marginTop: 2 }}>Where to next?</div>
-              </div>
-              <button className="sheet-x" onClick={() => setMenuOpen(false)}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
-              </button>
-            </div>
-            <div className="sheet-scroll">
-              {/* Grouped module menu — mirrors the owner's design MobileShell.tsx
-                  sheet: each group is a card with an uppercase group title and a
-                  2-column grid of plain label buttons (no per-item / per-group
-                  icons, no footer). Routing stays real via openRoute(it.to). */}
-              {menuGroups.map(({ group, items }) => (
-                <div className="mgroup" key={group}>
-                  <div className="mgh"><span className="gl">{group}</span></div>
-                  <div className="mgrid">
-                    {items.map((it) => (
-                      <button className="mcard" key={it.to} onClick={() => openRoute(it.to, it.label)}>
-                        <span className="ml">{it.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-              {menuGroups.length === 0 && <div style={{ textAlign: "center", color: "#9aa093", fontSize: 12, padding: "24px 0" }}>No modules available for your position.</div>}
-            </div>
-          </div>
-        </div>
-      )}
+      {menuOpen && <MobileMenuSheet groups={fullMenu} onOpen={openRoute} onClose={() => setMenuOpen(false)} />}
 
       {annPopup}
       <LazySlot resetKey="pending-reminder" fallback={null}><PendingTasksReminder /></LazySlot>
@@ -1272,7 +1251,7 @@ function TabLocked({ title }: { title: string }) {
         <div style={{ fontSize: 19, fontWeight: 800, color: "var(--ink)" }}>{title}</div>
       </header>
       <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#9aa093", fontSize: 12.5, padding: 24, textAlign: "center" }}>
-        Your position doesn't have access to this section.
+        Your position cannot open this. Ask your manager for access.
       </div>
     </div>
   );
@@ -1309,28 +1288,13 @@ function UrlLocked({ label, onHome }: { label: string; onHome: () => void }) {
   return (
     <UrlDeadEnd
       title={label}
-      body="Your position doesn't have access to this section."
+      body="Your position cannot open this. Ask your manager for access."
       onHome={onHome}
     />
   );
 }
 
-/** A URL with no mobile screen at all. The page EXISTS on desktop, so the
- *  honest answer is "open it on a computer" — not a 404, and above all not
- *  another document type rendered under this URL. */
-function DesktopOnly({ path, onHome }: { path: string; onHome: () => void }) {
-  return (
-    <UrlDeadEnd
-      title="Not available on mobile"
-      body={CONTS_EMBEDDED
-        ? "This screen hasn't been built for phones yet. Open it on a computer, or pick another screen from the menu."
-        : `${path} hasn't been built for phones yet. Open it on a computer to use this page.`}
-      onHome={onHome}
-    />
-  );
-}
-
-/** A genuine typo/retired URL, distinct from a real desktop-only page. */
+/** A genuine typo/retired URL, distinct from a page the phone shows framed. */
 function MobileNotFound({ path, onHome }: { path: string; onHome: () => void }) {
   return (
     <UrlDeadEnd

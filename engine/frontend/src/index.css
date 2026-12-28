@@ -531,3 +531,10 @@ tr.dt-row-cancelled:hover > td.dt-cancel-keep > * {
     min-height: 44px;
   }
 }
+
+/* Column widths by hand on plain tables (src/lib/columnResize.ts): the line lights up under the mouse, and
+   text too long for a narrowed column is cut instead of running into the next one. Cells with a field in them are left
+   alone: their pickers open outside the cell. */
+[data-col-edge] { box-shadow: inset -3px 0 0 var(--c-orange); }
+[data-col-resizing], [data-col-resizing] * { cursor: col-resize !important; }
+table[data-resized] :is(td, th):not(:has(input, select, textarea, button)) { overflow: hidden; text-overflow: ellipsis; }

@@ -119,10 +119,9 @@ function erp({ role = 'manager', opened = true, main = true, switches = { mail_r
     pendingTier: async (id) => { const p = st.pending.get(id); return p && !p.used ? { tier: p.tier, armed: p.armed } : null; },
     arm: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.armed || p.tier !== 'high') return null; p.armed = true; return new Date(NOW + 24 * 3600_000).toISOString(); },
     peekPending: async (id) => (st.pending.get(id) && !st.pending.get(id).used ? st.pending.get(id).kind : null),
-    // As PENDING_SQL.consumeLimitedTiers: a high one (outside the company) is never claimed from the chat.
+    // As PENDING_SQL.consumeTiers: a high one (outside the company) is never claimed from the chat.
     consumePending: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.tier === 'high') return null; p.used = true; return p; },
     finishPending: async (id, outcome, result) => { st.pending.get(id).outcome = outcome; st.pending.get(id).result = result; },
-    confirmedToday: async () => ({ normal: [...st.pending.values()].filter(p => p.used).length, high: 0 }),
     write: async (actionId, req) => {
       st.writes.push({ actionId, ...req });
       // The ERP's own session middleware: View refuses writes.
@@ -209,7 +208,7 @@ test('notes: bad input, maintenance, a note that would not fit, a reservation no
 /* ---------- switches ---------- */
 
 test('switched off: main switch, the action\'s own switch, not set up; a switch turned off after the proposal refuses the yes without using it up', async () => {
-  for (const [cfg, re] of [[{ main: false }, /AI actions are switched off/], [{ switches: { mail_reply: true, note: false } }, /"Add notes to reservations and cleaning jobs" is switched off/], [{ ready: false }, /migration 0396/]]) {
+  for (const [cfg, re] of [[{ main: false }, /AI actions are switched off/], [{ switches: { mail_reply: true, note: false } }, /"Add notes to reservations and cleaning jobs" is switched off/], [{ ready: false }, /system update to do/]]) {
     const { st, deps } = erp(cfg);
     const o = await W.proposeWrite(deps, 'propose_note', note());
     assert.equal(o.ok, false);

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { mayWork } from '../lib/areaAccess';
 import { Modal as SharedModal } from '../components/Modal';
 import { TileSkeleton } from '../components/Loading';
@@ -13,9 +13,11 @@ import { useToast } from '../components/Toast';
 import { StaleBanner, TableSkeleton } from '../components/DataState';
 import { DataTable, type Column } from '../components/DataTable';
 import { useApi } from '../lib/useApi';
+import { channelCard, failureBanner, FIRST_PAINT_WAIT_MS, firstPaintReady } from '../lib/dashboardPaint';
 import { useCrew } from '../lib/useCrew';
 import { useSession } from '../lib/session';
-import { api, notifyFailure } from '../lib/api';
+import { api, ApiFailure, notifyFailure } from '../lib/api';
+import { deliveryToast, type Delivery } from '../lib/emailDelivery';
 import { rm, rmCompact, time, percent, monthLabel, MONTHS, plural, count, humanize, weekdayDate, buildingName, personName, todayMyt } from '../lib/format';
 import ChannelMark from '../components/ChannelMark';
 import type { BookingChannel } from '../lib/types';
@@ -78,7 +80,7 @@ function RevenueHero({ label, value, period, points, delta, className }: {
       <Figure value={value} className="leading-none font-semibold tracking-[-0.02em] text-gold text-headline" />
       <span className="text-meta text-on-dark">
         {delta.period && delta.against
-          ? <><span className="font-semibold" style={{ color: tone[delta.tone === 'critical' || delta.tone === 'warning' ? delta.tone : 'success'].bg }}>{ARROW[delta.direction]} {delta.value.toFixed(1)}%</span> {shortMonth(delta.period)} vs {shortMonth(delta.against)}</>
+          ? <><span className="font-semibold" style={{ color: tone[delta.tone === 'critical' || delta.tone === 'warning' ? delta.tone : 'success'].bg }}>{ARROW[delta.direction]} {delta.value.toFixed(1)}%</span> {shortMonth(delta.period)} vs {shortMonth(delta.against)}, the last two full months</>
           : period ? `${monthLabel(period)} to date` : null}
       </span>
       {xy.length > 1 && (
@@ -122,7 +124,7 @@ function kpiValue(k: Kpi) {
 
 type Range = '3m' | '12m' | 'ytd' | 'next';
 
-/** activeUnits: the units live that month (half for one that went live on the 15th or later); perUnit: the month's income over them (owner, 19 Nov 2026). */
+/** activeUnits: the units live that month, each by the days it was live (0.5 for half the month); perUnit: the month's income over them (owner, 19 Nov 2026). */
 interface TrendPoint { period: string; revenue: number; occupancy: number; isCurrent?: boolean; isFuture?: boolean; activeUnits?: number; perUnit?: number }
 interface TrendTotals { grossBookingValue: number; collectedRevenue: number; managementFees: number; netOwnerPayout: number; statementIncome?: number; ownerCosts?: number; estimate?: boolean }
 interface TrendPayload {
@@ -311,7 +313,7 @@ const PORTFOLIO_FALLBACK: PortfolioPayload = {
  * it is our own channel and carries no commission. */
 
 interface ChannelShare { key: string; label: string; share: number; revenue: number }
-interface ChannelPayload { channels: ChannelShare[]; generatedAt: string }
+interface ChannelPayload { channels: ChannelShare[]; generatedAt: string; restricted?: boolean }
 
 const CHANNEL_FALLBACK: ChannelPayload = {
   generatedAt: '2026-09-16T06:06:00Z',
@@ -374,8 +376,7 @@ export default function DashboardPage() {
   // In dev there is no backend, so a range change fails to refetch and useApi
   // keeps the previous payload. Fall back to the local dataset for the active
   // range whenever the live read is not available, so the toggle visibly moves.
-  const tp = (trend.error ? null : trend.data) ?? (import.meta.env.DEV ? TREND[range] : EMPTY_TREND);
-  const money = (sen: number) => tp === EMPTY_TREND ? '—' : rm(sen);
+  const trendRead = (trend.error ? null : trend.data) ?? (import.meta.env.DEV ? TREND[range] : EMPTY_TREND);
 
   const today = useApi<TodayPayload>('/dashboard/today', TODAY_FALLBACK);
   const exc = useApi<ExceptionPayload>('/dashboard/exceptions', EXCEPTION_FALLBACK);
@@ -388,6 +389,16 @@ export default function DashboardPage() {
   const seesOps = level('operations') !== 'none';
   const portfolio = useApi<PortfolioPayload>(seesPortfolio ? '/portfolio/performance' : null, PORTFOLIO_FALLBACK);
   const channels = useApi<ChannelPayload>(seesPortfolio ? '/dashboard/channels' : null, CHANNEL_FALLBACK);
+  // One paint (walk W7-8): the groups below wait until every first read has answered, instead of popping in one by one.
+  // The six reads start together when the menu is clicked (lib/routePrefetch.ts); later reads (a range switch, Retry)
+  // update their own group in place.
+  const answered = firstPaintReady(seesPortfolio ? [kpi, trend, today, exc, portfolio, channels] : [kpi, trend, today, exc]);
+  const [painted, setPainted] = useState(answered);
+  useEffect(() => { if (answered) setPainted(true); }, [answered]);
+  useEffect(() => { const t = setTimeout(() => setPainted(true), FIRST_PAINT_WAIT_MS); return () => clearTimeout(t); }, []);
+  const ready = painted || answered;
+  const tp = ready ? trendRead : EMPTY_TREND;
+  const money = (sen: number) => tp === EMPTY_TREND ? '—' : rm(sen);
   const mayAct = (e: Exception) => {
     switch (e.action.label) {
       case 'Assign cleaner': return works('operations');
@@ -403,8 +414,9 @@ export default function DashboardPage() {
 
   // Optimistic overlay: resolved exceptions vanish so each action visibly lands.
   const [handled, setHandled] = useState<Set<string>>(new Set());
-  const [assign, setAssign] = useState<{ ex: Exception; cleanerId: string } | null>(null);
+  const [assign, setAssign] = useState<{ ex: Exception; cleanerId: string; clash?: string } | null>(null);
   const [notify, setNotify] = useState<Exception | null>(null);
+  const [isSaving, setSaving] = useState(false);
 
   // The API lists occupancy first (every role gets it; money only with manage), so revenue is moved to the front here.
   const kpis = [...(kpi.data?.kpis ?? [])].sort((a, b) => Number(b.key === HERO_KPI) - Number(a.key === HERO_KPI));
@@ -418,9 +430,12 @@ export default function DashboardPage() {
     const b = acc[r.propertyName] ?? (acc[r.propertyName] = { name: buildingName(r.propertyName), sum: 0, n: 0 });
     b.sum += r.occupancy; b.n += 1; return acc;
   }, {})).map(b => ({ name: b.name, occupancy: b.sum / b.n, units: b.n })).sort((a, b) => b.occupancy - a.occupancy);
-  const channelRows = channels.data?.channels ?? [];
+  const channelRows = ready ? channels.data?.channels ?? [] : [];
+  const channelShown = channelCard({ ready, read: channels, restricted: !!channels.data?.restricted, rows: channelRows.length });
 
-  const failure = kpi.error ?? today.error ?? exc.error ?? portfolio.error;
+  // One banner, with one Retry, for every read that failed; a card whose read failed says so in a line, never "none".
+  const failure = failureBanner(seesPortfolio ? [kpi, trend, today, exc, portfolio, channels] : [kpi, trend, today, exc]);
+  const portfolioFailed = !!portfolio.error && !portfolio.data;
   const lastUpdated = kpi.data?.generatedAt ? time(kpi.data.generatedAt) : null;
   // The month is known before any figure arrives (the server reads the same Malaysian date), so the subtitle's
   // "Nov 2026 to date" shows at once and only "Last updated" waits.
@@ -440,31 +455,45 @@ export default function DashboardPage() {
     }
   }
 
-  function doAssign() {
-    if (!assign) return;
+  async function doAssign() {
+    if (!assign || isSaving) return;
     const cleaner = CREW.find(c => c.id === assign.cleanerId);
     if (!cleaner) return;
-    const ex = assign.ex;
-    resolve(ex.id);
-    toast({ tone: 'success', title: 'Cleaner assigned.', body: `${cleaner.name} has been notified.` });
-    setAssign(null);
-    if (ex.action.taskId) api.post(`/housekeeping/tasks/${ex.action.taskId}/assign`, { assigneeId: cleaner.id }).catch(notifyFailure);
+    const { ex } = assign;
+    setSaving(true);
+    try {
+      await api.post(`/housekeeping/tasks/${ex.action.taskId}/assign`, { assigneeId: cleaner.id, force: !!assignClash });
+      resolve(ex.id);
+      setAssign(null);
+      toast({ tone: 'success', title: 'Cleaner assigned.', body: `${cleaner.name} sees it when they open the app.` });
+    } catch (e) {
+      if (e instanceof ApiFailure && e.code === 'ASSIGNEE_BUSY') setAssign({ ...assign, clash: e.message });
+      else notifyFailure(e);
+    } finally { setSaving(false); }
   }
 
-  function doNotify() {
-    if (!notify || !notify.owner) return;
+  async function doNotify() {
+    if (!notify || !notify.owner || isSaving) return;
     const ex = notify;
     const owner = ex.owner!;
-    resolve(ex.id);
-    toast({ tone: 'success', title: 'Owner notified.', body: `${personName(owner.name)} was sent the blocked-unit notice.` });
-    setNotify(null);
-    api.post(`/owners/${owner.id}/notify`, {
-      unitLabel: ex.unitLabel, reason: ex.reason, datesBlocked: ex.datesBlocked,
-      revenueAtRisk: ex.revenueAtRisk, expectedReturn: ex.expectedReturn,
-    }).catch(notifyFailure);
+    setSaving(true);
+    try {
+      const res = await api.post<Delivery>(`/owners/${owner.id}/notify`, {
+        unitLabel: ex.unitLabel, reason: ex.reason, datesBlocked: ex.datesBlocked,
+        revenueAtRisk: ex.revenueAtRisk, expectedReturn: ex.expectedReturn,
+      });
+      resolve(ex.id);
+      setNotify(null);
+      toast(deliveryToast(res, { title: 'Owner notified.', body: `${personName(owner.name)} was sent the blocked-unit notice.` },
+        'blocked-unit', `Call ${personName(owner.name)} if it cannot wait.`));
+    } catch (e) { notifyFailure(e); }
+    finally { setSaving(false); }
   }
 
-  const assignBusy = assign ? (CREW.find(c => c.id === assign.cleanerId)?.busy ?? 0) : 0;
+  const assignPick = assign && CREW.find(c => c.id === assign.cleanerId);
+  // The day's count is a first warning; the server knows which jobs really overlap and says so in its own words.
+  const assignClash = assign?.clash
+    ?? (assignPick?.busy ? `${assignPick.name} already has ${plural(assignPick.busy, 'overlapping task')} today. Assign anyway?` : null);
 
   // --- Render ----------------------------------------------------------------
 
@@ -480,12 +509,12 @@ export default function DashboardPage() {
         primary={mayWork(user, 'reservations') ? <Button variant="primary" size="sm" icon={<Icon name="Plus" size="sm" />} onClick={() => go('/reservations/bookings?create=1')}>Create reservation</Button> : undefined}
       />
 
-      {failure && <StaleBanner message={`Showing the last figures we have. ${failure}`} onRetry={() => { kpi.reload(); trend.reload(); today.reload(); exc.reload(); portfolio.reload(); channels.reload(); }} />}
+      {ready && failure && <StaleBanner message={failure} onRetry={() => { kpi.reload(); trend.reload(); today.reload(); exc.reload(); portfolio.reload(); channels.reload(); }} />}
 
       <div className="flex flex-col gap-5">
       {/* KPI row — revenue leads as the one dark statement tile; the rest follow at equal weight. */}
       <div className={cx(KPI_ROW, 'max-md:order-1')}>
-        {kpi.loading && kpis.length === 0
+        {!ready || (kpi.loading && kpis.length === 0)
           // The five tiles that arrive, revenue first as the dark one, so the row does not reflow when they land.
           ? Array.from({ length: 6 }, (_, i) => <TileSkeleton key={i} hero={i === 0} hint={i === 0} className={i === 0 ? KPI_HERO_FLEX : KPI_FLEX} />)
           : kpis.map(k => {
@@ -519,13 +548,13 @@ export default function DashboardPage() {
                     <span className={cx('text-meta font-semibold whitespace-nowrap', TONE[tp.delta.tone].text)}
                       title={`Earnings in ${monthLabel(tp.delta.period)} against ${monthLabel(tp.delta.against)}, the last two complete months`}>
                       {ARROW[tp.delta.direction]} {tp.delta.value.toFixed(1)}%
-                      <span className="font-normal text-muted-ink"> {shortMonth(tp.delta.period)} vs {shortMonth(tp.delta.against)}</span>
+                      <span className="font-normal text-muted-ink"> {shortMonth(tp.delta.period)} vs {shortMonth(tp.delta.against)}, the last two full months</span>
                     </span>
                   )}
                 </div>
                 <span className="text-meta text-muted-ink">
                   {range === 'next' ? 'Reservation Income already booked for the coming months, split by night' : 'Reservation Income for the range, split by night'}.
-                  {' '}Occupancy and the average are over the units live each month, a unit that went live on the 15th or later counting as half; rent to rent is left out.
+                  {' '}Occupancy and the average are over the units live each month, each counted for the days it was live; rent to rent is left out.
                 </span>
               </div>
 
@@ -567,8 +596,10 @@ export default function DashboardPage() {
 
         <Card>
           <CardHeader title="Needs attention" right={seesOps ? <LinkAction onClick={() => go('/operations/today')}>Open operations →</LinkAction> : undefined} />
-          {exc.loading && exceptions.length === 0 ? (
+          {!ready || (exc.loading && exceptions.length === 0) ? (
             <div className="pb-2"><TableSkeleton rows={3} cols={1} /></div>
+          ) : exc.error && !exc.data ? (
+            <p className="m-0 px-5 pb-5 text-meta text-muted-ink">— Could not load.</p>
           ) : exceptions.length === 0 ? (
             <EmptyState bare icon="Check" title="Nothing needs your attention right now." />
           ) : exceptions.map(e => (
@@ -602,13 +633,19 @@ export default function DashboardPage() {
         <div className="[border-top:1px_solid_var(--color-line)]">
          <div className="-ml-px -mt-px grid grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(150px,1fr))]">
           {/* The labels are fixed; only the counts wait for the first answer. */}
-          {!today.data && today.loading && Object.entries(TODAY_LABEL).map(([key, label]) => (
+          {(!ready || (!today.data && today.loading)) && Object.entries(TODAY_LABEL).map(([key, label]) => (
             <div key={key} aria-hidden className="flex flex-col items-start gap-3 py-4 sm:py-5 px-4 sm:px-5 [border-left:1px_solid_var(--color-line-soft)] [border-top:1px_solid_var(--color-line-soft)]">
               <Eyebrow>{label}</Eyebrow>
               <span className="skeleton block h-[28px] w-[40px]" />
             </div>
           ))}
-          {(today.data?.rows ?? []).map(r => (
+          {ready && !today.data && today.error && Object.entries(TODAY_LABEL).map(([key, label]) => (
+            <div key={key} className="flex flex-col items-start gap-3 py-4 sm:py-5 px-4 sm:px-5 [border-left:1px_solid_var(--color-line-soft)] [border-top:1px_solid_var(--color-line-soft)]">
+              <Eyebrow>{label}</Eyebrow>
+              <span className="text-headline leading-none font-semibold text-muted-ink" title="Could not load">—</span>
+            </div>
+          ))}
+          {(ready ? today.data?.rows ?? [] : []).map(r => (
             <button key={r.key} type="button" disabled={!seesOps || !TODAY_LINK[r.key]} onClick={() => go(TODAY_LINK[r.key])}
               className="flex flex-col items-start gap-3 py-4 sm:py-5 px-4 sm:px-5 bg-transparent border-0 [border-left:1px_solid_var(--color-line-soft)] [border-top:1px_solid_var(--color-line-soft)] font-sans text-left text-ink cursor-pointer enabled:hover:bg-page disabled:cursor-default">
               <div className="flex items-center gap-2">
@@ -626,6 +663,18 @@ export default function DashboardPage() {
       {seesPortfolio && <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start max-md:order-2">
         <Card>
           <CardHeader title="Where reservations come from" />
+          {channelShown === 'waiting' ? (
+            <div aria-hidden className="px-5 pb-5 flex flex-col gap-4">
+              <div className="skeleton h-[10px] rounded-full" />
+              {[0, 1, 2].map(i => <div key={i} className="skeleton h-[22px] w-full" />)}
+            </div>
+          ) : channelShown === 'failed' ? (
+            <p className="m-0 px-5 pb-5 text-meta text-muted-ink">— Could not load.</p>
+          ) : channelShown === 'restricted' ? (
+            <EmptyState bare icon="Lock" title="Shown to management and finance." body="The money each channel brings in is shown to those who see the finance figures." />
+          ) : channelShown === 'empty' ? (
+            <EmptyState bare icon="CalendarDays" title="No reservations this month yet." />
+          ) : (
           <div className="px-5 pb-5 flex flex-col gap-4">
             <div className="flex h-[10px] rounded-full overflow-hidden" role="img"
               aria-label={channelRows.map(c => `${c.label} ${c.share}%`).join(', ')}>
@@ -647,13 +696,16 @@ export default function DashboardPage() {
               ))}
             </div>
           </div>
+          )}
         </Card>
 
         <Card>
           <CardHeader title="Occupancy by building" right={<LinkAction onClick={() => go('/portfolio')}>Portfolio →</LinkAction>} />
           <div className="px-5 pb-5 flex flex-col gap-[11px]">
-            {buildings.length === 0 && portfolio.loading
+            {!ready || (buildings.length === 0 && portfolio.loading)
               ? Array.from({ length: 4 }, (_, i) => <div key={i} aria-hidden className="flex flex-col gap-[6px]"><div className="skeleton h-[12px] w-[55%]" /><div className="skeleton h-[6px] w-full" /></div>)
+              : portfolioFailed
+              ? <p className="m-0 text-meta text-muted-ink">— Could not load.</p>
               : buildings.length === 0
               ? <EmptyState bare icon="Building2" title="No building figures for this month yet." />
               : buildings.map(b => (
@@ -676,13 +728,14 @@ export default function DashboardPage() {
       {seesPortfolio && <Card className="max-md:order-5">
         <CardHeader
           title="Top units this month"
-          right={<LinkAction onClick={() => go('/portfolio')}>{portfolio.data ? `All ${count(portfolio.data.units)} units →` : 'All units →'}</LinkAction>}
+          right={<LinkAction onClick={() => go('/portfolio')}>{ready && portfolio.data ? `All ${count(portfolio.data.units)} units →` : 'All units →'}</LinkAction>}
         />
         <div className="pt-0 px-5 pb-3 -mt-2 text-meta text-muted-ink min-h-[18px]">
-          {portfolio.data ? `The ${Math.min(TOP_UNITS, allRows.length)} highest by earnings of ${plural(portfolio.data.units, 'listed unit')} in ${plural(portfolio.data.buildings, 'building')}${period ? ` · ${monthLabel(period)} to date` : ''}` : ''}
+          {ready && portfolio.data ? `The ${Math.min(TOP_UNITS, allRows.length)} highest by earnings of ${plural(portfolio.data.units, 'listed unit')} in ${plural(portfolio.data.buildings, 'building')}${period ? ` · ${monthLabel(period)} to date` : ''}` : ''}
         </div>
         <DataTable<PortfolioRow> id="dashboard.topunits" urlPrefix="top." bare noViews noToolbar pageSize={0} maxHeight="none"
-          columns={TOP_COLUMNS} rows={portfolio.data ? rows : null} rowKey={u => u.unitId} noun={['unit', 'units']}
+          columns={TOP_COLUMNS} rows={ready && portfolio.data ? rows : null} rowKey={u => u.unitId} noun={['unit', 'units']}
+          error={ready && portfolioFailed ? 'Retry from the note at the top of the page.' : null}
           onRowClick={u => go(`/properties/units/${encodeURIComponent(u.unitId)}`)}
           empty={{ title: 'No listed units for this month yet.', icon: 'BarChart3' }}
           renderCard={u => (
@@ -702,35 +755,33 @@ export default function DashboardPage() {
       {assign && (
         <Modal
           title={`Assign a cleaner to ${assign.ex.unitLabel ?? 'this unit'}?`}
-          sub="They are notified immediately. The unit stays in its current state until they mark it ready with a photo."
-          onClose={() => setAssign(null)}
+          sub="They see it when they open the app. The unit stays in its current state until they mark it ready with a photo."
+          onClose={() => { if (!isSaving) setAssign(null); }}
           footer={<>
-            <Button variant="secondary" size="sm" onClick={() => setAssign(null)}>Cancel</Button>
-            <Button variant={assignBusy > 0 ? 'danger' : 'primary'} size="sm" onClick={doAssign}>
-              {assignBusy > 0 ? 'Assign anyway' : 'Assign cleaner'}
+            <Button variant="secondary" size="sm" disabled={isSaving} onClick={() => setAssign(null)}>Cancel</Button>
+            <Button variant={assignClash ? 'danger' : 'primary'} size="sm" loading={isSaving} onClick={doAssign}>
+              {assignClash ? 'Assign anyway' : 'Assign cleaner'}
             </Button>
           </>}
         >
           <Select label="Cleaner" showLabel size="md" value={assign.cleanerId}
-            onChange={v => setAssign(a => a && { ...a, cleanerId: v })}
+            onChange={v => setAssign(a => a && { ex: a.ex, cleanerId: v })}
             options={CREW.map(c => ({ value: c.id, label: c.name }))} />
           {assign.ex.nextGuestAt && (
             <div className="py-[9px] px-[11px] rounded-control bg-page border border-solid border-line text-meta">
               Next guest arrives {assign.ex.nextGuestAt}{assign.ex.slaLabel ? ` · ${assign.ex.slaLabel}` : ''}
             </div>
           )}
-          {assignBusy > 0 && (
-            <div role="status" className={cx('py-[9px] px-[11px] rounded-control text-meta', TONE.warning.bg, TONE.warning.text)}>
-              {CREW.find(c => c.id === assign.cleanerId)?.name} already has {plural(assignBusy, 'overlapping task')} today. Assign anyway?
-            </div>
+          {assignClash && (
+            <div role="status" className={cx('py-[9px] px-[11px] rounded-control text-meta', TONE.warning.bg, TONE.warning.text)}>{assignClash}</div>
           )}
         </Modal>
       )}
 
       {/* Notify owner — confirmation-only, so the shared Dialog fits. */}
       <ConfirmDialog
-        busy={false}
-        onClose={() => setNotify(null)}
+        busy={isSaving}
+        onClose={() => { if (!isSaving) setNotify(null); }}
         spec={!notify || !notify.owner ? null : {
           title: `Send a blocked-unit notice to ${personName(notify.owner.name)}?`,
           body: 'The owner receives the dates blocked, the reason, the earnings at risk and the expected return date. Nothing is charged and no work is approved by this notice.',

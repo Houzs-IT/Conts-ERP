@@ -26,6 +26,7 @@ import { z } from 'zod';
 import { createClient } from '@supabase/supabase-js';
 import { supabaseAuth } from '../middleware/auth';
 import { findModelUsage, usageCheckFailedBody } from '../lib/sku-usage';
+import { skusAreNeverDeleted } from '../lib/sku-never-deleted';
 import { activeCompanyId, stampCompany, scopeToCompany,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
 import { canWriteScmConfig, canViewScmProductCost } from '../lib/houzs-perms';
@@ -171,7 +172,7 @@ const CreateBody = z.object({
   category:       z.string().trim().toUpperCase().min(1),
   description:    z.string().trim().max(500).optional().nullable(),
   photoUrl:       z.string().trim().url().optional().nullable(),
-  allowedOptions: z.record(z.unknown()).optional(),
+  allowedOptions: z.record(z.string(), z.unknown()).optional(),
   active:         z.boolean().optional(),
 });
 
@@ -184,7 +185,7 @@ const PatchBody = z.object({
   category:       z.string().trim().toUpperCase().min(1).optional(),
   description:    z.string().trim().max(500).nullable().optional(),
   photoUrl:       z.string().trim().url().nullable().optional(),
-  allowedOptions: z.record(z.unknown()).optional(),
+  allowedOptions: z.record(z.string(), z.unknown()).optional(),
   active:         z.boolean().optional(),
 });
 
@@ -351,7 +352,7 @@ productModels.get('/by-code-batch', async (c) => {
 
   const { data: skus, error: skuErr } = await pgrestIn(supabase
     .from('mfg_products')
-    .select('id, code, model_id, category, sub_category'), 'code', codes)
+    .select('id, code, model_id, category, sub_category, uom'), 'code', codes)
     .eq('company_id', activeCompanyId(c));
   if (skuErr) {
     // Parity with the single route: a missing relation degrades to "no Model"
@@ -364,7 +365,7 @@ productModels.get('/by-code-batch', async (c) => {
   // every line as Model-less and silently unrestrict its dropdowns.
   if (!skus) return c.json({ error: 'load_failed', reason: 'mfg_products read returned no rows' }, 500);
 
-  const skuByCode = new Map<string, { productId: string | null; modelId: string | null; category: string | null }>();
+  const skuByCode = new Map<string, { productId: string | null; modelId: string | null; category: string | null; uom: string | null }>();
   for (const r of skus as Array<Record<string, unknown>>) {
     if (r.code == null) continue;
     // Dual-read camelCase / snake_case for the FK column, as the single route does.
@@ -372,6 +373,9 @@ productModels.get('/by-code-batch', async (c) => {
     skuByCode.set(String(r.code), {
       productId: r.id != null ? String(r.id) : null,
       modelId: modelId != null ? String(modelId) : null,
+      /* The SKU's unit now: a quotation line keeps the unit it was picked with, so a SKU moved to FT after that is
+         read from here (staff, 24 Dec 2026). */
+      uom: r.uom != null ? String(r.uom) : null,
       category: variantCategoryOf(
         r.category != null ? String(r.category) : null,
         (r.subCategory ?? r.sub_category) != null ? String(r.subCategory ?? r.sub_category) : null,
@@ -408,12 +412,12 @@ productModels.get('/by-code-batch', async (c) => {
     return photo ? photo.thumbUrl ?? photo.url : null;
   };
 
-  const results: Record<string, { allowedOptions: unknown; category: string | null; photoThumbUrl?: string | null }> = {};
+  const results: Record<string, { allowedOptions: unknown; category: string | null; photoThumbUrl?: string | null; uom?: string | null }> = {};
   for (const code of codes) {
     const sku = skuByCode.get(code);
     if (!sku) { results[code] = { allowedOptions: null, category: null }; continue; }
     const photoThumbUrl = photoThumbUrlOf(sku.productId);
-    if (!sku.modelId) { results[code] = { allowedOptions: null, category: sku.category, photoThumbUrl }; continue; }
+    if (!sku.modelId) { results[code] = { allowedOptions: null, category: sku.category, photoThumbUrl, uom: sku.uom }; continue; }
     // A model_id resolving to no row is a dangling FK. The single route returns
     // null for it (maybeSingle -> null, no error); keep the two contracts
     // identical rather than inventing a different answer here.
@@ -421,6 +425,7 @@ productModels.get('/by-code-batch', async (c) => {
       allowedOptions: allowedByModelId.has(sku.modelId) ? allowedByModelId.get(sku.modelId) : null,
       category: sku.category,
       photoThumbUrl,
+      uom: sku.uom,
     };
   }
   return c.json({ results });
@@ -1093,6 +1098,12 @@ productModels.delete('/:id', async (c) => {
   if (!co.ok) return c.json(co.refusal, 409);
   const { data: exists } = await scopeToCompanyId(supabase.from('product_models').select('id').eq('id', id), co.companyId).maybeSingle();
   if (!exists) return c.json(NOT_THIS_COMPANY, 404);
+  /* A model with SKUs goes only with them, and a SKU is never deleted here (lib/sku-never-deleted). */
+  if (await skusAreNeverDeleted(c.env)) {
+    const { count, error: countErr } = await supabase.from('mfg_products').select('id', { count: 'exact', head: true }).eq('model_id', id);
+    if (countErr) return c.json(usageCheckFailedBody('model', countErr.message), 409);
+    if ((count ?? 0) > 0) return c.json({ error: 'model_has_skus', reason: `This model has ${count} SKU(s). A SKU cannot be deleted: make them inactive instead.` }, 409);
+  }
   // Lock USED models: if findSkuUsage finds any SKU under this model on a
   // document it checks, block the delete. Unused models stay deletable.
   const used = await findModelUsage(supabase, id);

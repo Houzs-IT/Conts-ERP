@@ -17,8 +17,12 @@ import { useNotify } from '../../../vendor/scm/components/NotifyDialog';
 import { useConfirm } from '../../../vendor/scm/components/ConfirmDialog';
 import {
   SKU_MASTER_PAGE_SIZE,
+  skuBrandingLabel,
   useRenovationSkus,
+  useSetSkuBranding,
   useUpdateMfgProductCatalog,
+  type SkuBranding,
+  type SkuBrandingFilter,
   type MfgCategory,
   type MfgProductCatalogPatch,
   type MfgProductRow,
@@ -53,14 +57,18 @@ export function RenovationSkuMaster({
   const [newOpen, setNewOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [unitsOpen, setUnitsOpen] = useState(false);
+  const [branding, setBranding] = useState<SkuBrandingFilter>(null);
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const [bulkSide, setBulkSide] = useState<SkuBranding | ''>('');
+  const setBrandingMany = useSetSkuBranding();
 
   const searchTerm = debounced.trim();
-  const filterKey = `${group ?? ''}|${sub ?? ''}|${searchTerm}`;
+  const filterKey = `${group ?? ''}|${sub ?? ''}|${searchTerm}|${branding ?? ''}`;
   const [pageState, setPageState] = useState({ filterKey, page: 1 });
   const page = pageState.filterKey === filterKey ? pageState.page : 1;
   const setPage = (nextPage: number): void => setPageState({ filterKey, page: nextPage });
 
-  const q = useRenovationSkus({ group, sub, search: searchTerm || undefined, page });
+  const q = useRenovationSkus({ group, sub, search: searchTerm || undefined, page, branding });
   const rows = q.data?.products ?? null;
   const total = q.data?.total ?? 0;
   const showCost = useMemo(() => (rows ?? []).some((r) => 'mainCostSen' in r), [rows]);
@@ -75,7 +83,7 @@ export function RenovationSkuMaster({
       onError: (cause) => void notify({ title: 'Status not changed', body: cause instanceof Error ? cause.message : 'Could not save.', tone: 'error' }),
     });
   };
-  /* Edit and Deactivate on the row itself: behind the row click the owner could not find them (5 Nov 2026). */
+  /* Edit and Make inactive on the row itself: behind the row click the owner could not find them (5 Nov 2026). */
   const columns = useMemo(() => [
     ...renovationSkuColumns({ showCost, subLabel, uomPrint }),
     {
@@ -85,8 +93,8 @@ export function RenovationSkuMaster({
         return (
           <span className="inline-flex items-center gap-3 whitespace-nowrap text-[12.5px] font-semibold" onClick={(e) => e.stopPropagation()}>
             <button type="button" aria-label={`Edit ${r.code}`} className="text-primary hover:underline" onClick={() => setOpenId(r.id)}>Edit</button>
-            <button type="button" aria-label={`${active ? 'Deactivate' : 'Activate'} ${r.code}`} className={active ? 'text-err hover:underline' : 'text-primary hover:underline'}
-              onClick={() => void setStatus(r, active ? 'INACTIVE' : 'ACTIVE')}>{active ? 'Deactivate' : 'Activate'}</button>
+            <button type="button" aria-label={`${active ? 'Make inactive' : 'Make active'} ${r.code}`} className={active ? 'text-err hover:underline' : 'text-primary hover:underline'}
+              onClick={() => void setStatus(r, active ? 'INACTIVE' : 'ACTIVE')}>{active ? 'Make inactive' : 'Make active'}</button>
           </span>
         );
       },
@@ -94,6 +102,18 @@ export function RenovationSkuMaster({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- setStatus only reads the stable mutate, notify and confirm
   ], [showCost, subLabel, uomPrint]);
   const openRow = openId ? (rows ?? []).find((r) => r.id === openId) ?? null : null;
+  const toggle = (id: string): void => setTicked((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const applyBranding = (): void => {
+    const ids = [...ticked];
+    const side = bulkSide === '' ? null : bulkSide;
+    setBrandingMany.mutate({ ids, companySide: side }, {
+      onSuccess: (r) => {
+        setTicked(new Set());
+        void notify({ title: `Branding set on ${r.changed} SKU${r.changed === 1 ? '' : 's'}: ${skuBrandingLabel(side)}.` });
+      },
+      onError: (cause) => void notify({ title: 'Branding not changed', body: cause instanceof Error ? cause.message : 'Could not save. Please try again.', tone: 'error' }),
+    });
+  };
   const count = q.data ? `${total.toLocaleString('en-MY')} SKU${total === 1 ? '' : 's'}` : 'Loading…';
 
   return (
@@ -112,6 +132,13 @@ export function RenovationSkuMaster({
             className="w-full rounded-md border border-border bg-surface py-1.5 pl-8 pr-2 text-[13px] outline-none focus:border-primary"
           />
         </label>
+        <select aria-label="Filter by branding" value={branding ?? ''} onChange={(e) => { const v = e.target.value; setBranding(v === 'conts' || v === 'dream_crafter' || v === 'none' ? v : null); }}
+          className="rounded-md border border-border bg-surface px-2 py-1.5 text-[13px]">
+          <option value="">Every branding</option>
+          <option value="conts">The Conts</option>
+          <option value="dream_crafter">Dream Crafter</option>
+          <option value="none">Open to everyone</option>
+        </select>
         {/* The table below already counts the rows on a phone. */}
         <span className="text-[12px] text-ink-secondary max-sm:hidden" aria-live="polite">{count}</span>
         {/* Phone: search, New SKU and a menu share one row, so the list starts higher. */}
@@ -134,10 +161,25 @@ export function RenovationSkuMaster({
         </div>
       </div>
 
+      {ticked.size > 0 && (
+        <div role="region" aria-label="Set branding" className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-2 px-3 py-2 text-[13px]">
+          <span className="font-semibold">{ticked.size} ticked</span>
+          <span className="text-ink-secondary">Set branding to</span>
+          <select aria-label="Branding for ticked SKUs" value={bulkSide} onChange={(e) => setBulkSide(e.target.value === 'conts' || e.target.value === 'dream_crafter' ? e.target.value : '')}
+            className="rounded-md border border-border bg-surface px-2 py-1 text-[13px]">
+            <option value="">All (open to everyone)</option>
+            <option value="conts">The Conts</option>
+            <option value="dream_crafter">Dream Crafter</option>
+          </select>
+          <Button variant="primary" disabled={setBrandingMany.isPending} onClick={applyBranding}>{setBrandingMany.isPending ? 'Saving…' : 'Apply'}</Button>
+          <Button variant="secondary" onClick={() => setTicked(new Set())}>Clear ticks</Button>
+        </div>
+      )}
+
       <DataTable<MfgProductRow>
         tableId="renovation-sku-master"
         persistFilters={false}
-        mobileCard={{ primary: 'name', cells: ['code', 'group', 'sub', 'uom', 'main', 'status'], labels: 'top', badge: 'status', subtitle: 'code' }}
+        mobileCard={{ primary: 'name', sub: 'code', state: 'status', cells: ['group', 'sub', 'uom', 'main'] }}
         exportName="sku-master"
         rows={rows}
         loading={q.isLoading || q.isPlaceholderData}
@@ -146,6 +188,12 @@ export function RenovationSkuMaster({
         getRowKey={(r) => r.id}
         columns={columns}
         onRowClick={onOpenSuppliers}
+        selection={{
+          selectedIds: ticked,
+          onToggle: toggle,
+          onToggleAll: (keys, all) => setTicked(all ? new Set() : new Set(keys)),
+          rowLabel: (r) => `Tick ${r.code}`,
+        }}
       />
       {total > SKU_MASTER_PAGE_SIZE && (
         <Pagination page={page} perPage={SKU_MASTER_PAGE_SIZE} total={total} onPageChange={setPage} />
@@ -179,11 +227,13 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
   const [group, setGroup] = useState<CatalogGroup>(storedGroup);
   const [sub, setSub] = useState<string | null>(row.sub_category ?? null);
   const [uom, setUom] = useState(row.uom ?? 'UNIT');
+  const [side, setSide] = useState<'conts' | 'dream_crafter' | null>(row.companySide ?? null);
   const [error, setError] = useState<string | null>(null);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
   const catChanged = group !== storedGroup || (sub ?? null) !== (row.sub_category ?? null);
-  const dirty = name.trim() !== row.name || catChanged || uom !== (row.uom ?? 'UNIT');
+  const sideChanged = side !== (row.companySide ?? null);
+  const dirty = name.trim() !== row.name || catChanged || uom !== (row.uom ?? 'UNIT') || sideChanged;
 
   const run = (patch: MfgProductCatalogPatch & { id: string }, done: string) => {
     setError(null);
@@ -202,6 +252,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
         // A legacy category moves to the group code only when the user changes the pick.
         ...(catChanged ? { category: group as MfgCategory, subCategory: sub } : {}),
         ...(uom !== (row.uom ?? 'UNIT') ? { uom } : {}),
+        ...(sideChanged ? { companySide: side } : {}),
       },
       `${row.code} saved.`,
     );
@@ -236,8 +287,17 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
             </label>
             <CatalogCategoryPicker idPrefix={`sku-${row.id}`} group={group} sub={sub} onChange={(n) => { setGroup(n.group); setSub(n.sub); }} />
             <label className={styles.field}>
-              <span className={styles.fieldLabel}>Unit</span>
+              <span className={styles.fieldLabel}>UOM</span>
               <UomSelect value={uom} onChange={setUom} keep={row.uom} />
+            </label>
+            {/* Branding: salespeople on the other brand are not offered this SKU; none = open to everyone (owner, 25 Dec 2026). */}
+            <label className={styles.field}>
+              <span className={styles.fieldLabel}>Branding</span>
+              <select aria-label="Branding" className={styles.fieldInput} value={side ?? ''} onChange={(e) => setSide(e.target.value === 'conts' || e.target.value === 'dream_crafter' ? e.target.value : null)}>
+                <option value="">All (open to everyone)</option>
+                <option value="conts">The Conts</option>
+                <option value="dream_crafter">Dream Crafter</option>
+              </select>
             </label>
           </section>
           {error && <p role="alert" className="text-[12px] text-red-700">{error}</p>}
@@ -261,7 +321,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
               <Button variant="secondary" onClick={() => void toggleActive()} disabled={save.isPending}>
                 {row.status === 'ACTIVE' ? 'Make inactive' : 'Make active'}
               </Button>
-              <Button variant="secondary" onClick={() => setIsHistoryOpen(true)}><History size={14} strokeWidth={1.75} /> Status history</Button>
+              <Button variant="secondary" onClick={() => setIsHistoryOpen(true)}><History size={14} strokeWidth={1.75} /> Active / inactive history</Button>
             </div>
           </section>
         </div>
@@ -276,6 +336,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
             entityType="MFG_PRODUCT"
             entityId={row.id}
             recordLabel={row.code}
+            title="Active / inactive history"
             entityName="SKU"
             labels={SKU_AUDIT_LABELS}
             statusDocType="sku"

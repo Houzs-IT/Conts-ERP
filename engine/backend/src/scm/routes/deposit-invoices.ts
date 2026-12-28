@@ -24,7 +24,7 @@ import {
 } from '../../acc/deposit-invoices';
 import { refundedByInvoice } from '../../acc/deposit-refunds';
 import { deliveredUninvoiced, invoiceDeliveredOrders } from '../lib/auto-final-invoice';
-import { chunkIn } from '../lib/paginate-all';
+import { chunkIn, paginateAll } from '../lib/paginate-all';
 
 type Ctx = Context<{ Bindings: Env; Variables: Variables }>;
 type Row = Record<string, unknown>;
@@ -46,10 +46,13 @@ export const listDepositInvoicesHandler = async (c: Ctx): Promise<Response> => {
   const status = String(c.req.query('status') ?? '').trim().toUpperCase();
   const so = String(c.req.query('so') ?? '').trim();
   const sb = c.get('supabase');
-  let q = sb.from('acc_deposit_invoices').select(DI_COLS).eq('company_id', co.companyId);
-  if (status === 'ISSUED' || status === 'CANCELLED') q = q.eq('status', status);
-  if (so) q = q.eq('so_doc_no', so);
-  const { data, error } = await q.order('invoice_date', { ascending: false }).order('di_number', { ascending: false }).limit(500);
+  /* Every one: the page adds them up and filters them, so a list cut short would show a wrong total. */
+  const { data, error } = await paginateAll<Row>((from, to) => {
+    let q = sb.from('acc_deposit_invoices').select(DI_COLS).eq('company_id', co.companyId);
+    if (status === 'ISSUED' || status === 'CANCELLED') q = q.eq('status', status);
+    if (so) q = q.eq('so_doc_no', so);
+    return q.order('invoice_date', { ascending: false }).order('di_number', { ascending: false }).range(from, to);
+  });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const rows = (Array.isArray(data) ? data : []) as Row[];
   const numbered = await withNoteNumbers(c, rows);
@@ -68,7 +71,8 @@ async function withNoteNumbers(c: Ctx, rows: Row[]): Promise<{ rows: Row[] } | {
   const ids = [...new Set(rows.map((r) => r.credit_note_id).filter((x): x is string => typeof x === 'string' && x !== ''))];
   const numberOf = new Map<string, string>();
   if (ids.length > 0) {
-    const { data, error } = await sb.from('acc_credit_notes').select('id, note_number').eq('company_id', co.companyId).in('id', ids);
+    const { data, error } = await chunkIn<Row>(ids, (batch, from, to) =>
+      sb.from('acc_credit_notes').select('id, note_number').eq('company_id', co.companyId).in('id', batch).order('id').range(from, to));
     if (error) return { resp: c.json({ error: 'load_failed', reason: error.message }, 500) };
     for (const n of (Array.isArray(data) ? data : []) as Array<{ id: string; note_number: string }>) numberOf.set(String(n.id), String(n.note_number));
   }
@@ -77,7 +81,8 @@ async function withNoteNumbers(c: Ctx, rows: Row[]): Promise<{ rows: Row[] } | {
   const pvIds = [...new Set([...refunded.notes.values()].flat().flatMap((n) => (n.refundPvId ? [n.refundPvId] : [])))];
   const pvNumberOf = new Map<string, string>();
   if (pvIds.length > 0) {
-    const { data, error } = await sb.from('payment_vouchers').select('id, pv_number').eq('company_id', co.companyId).in('id', pvIds);
+    const { data, error } = await chunkIn<Row>(pvIds, (batch, from, to) =>
+      sb.from('payment_vouchers').select('id, pv_number').eq('company_id', co.companyId).in('id', batch).order('id').range(from, to));
     if (error) return { resp: c.json({ error: 'load_failed', reason: error.message }, 500) };
     for (const v of (Array.isArray(data) ? data : []) as Array<{ id: string; pv_number: string }>) pvNumberOf.set(String(v.id), String(v.pv_number));
   }

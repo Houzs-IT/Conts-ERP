@@ -118,8 +118,8 @@ export function ProjectMaintenanceView() {
       <div className="w-full">
         <PageHeader
           eyebrow="Operations · Projects"
-          title="Project maintenance"
-          description="The defaults every project and sales order picks from: property types and layouts, the SLA per step, site crew without a login, and the brands (letterheads)."
+          title="Project settings"
+          description="The defaults every project and sales order picks from: property types and layouts, the time allowed per step, site crew without a login, and the brands (letterheads)."
         />
         {/* Owner, 14 Oct 2026: property lists and brands, plus site crew without a login (everyone else is a user
             account, managed in Property OS). Main steps, site task categories, project types and the default
@@ -139,7 +139,7 @@ export function ProjectMaintenanceView() {
     <div>
       <PageHeader
         eyebrow="Operations · Projects"
-        title="Project maintenance"
+        title="Project settings"
         description="All the picker lists that drive the new-project form: brands, event types, organizers, venues, plus the default checklist that clones into every new project."
       />
       {/* Picker lists are short — pack them two-up on wide screens to
@@ -1448,7 +1448,7 @@ function ChecklistItemsEditor({ templateId }: { templateId: number }) {
                               }}
                               type="number"
                               placeholder="±d"
-                              title="Days from project start_date (negative = before)"
+                              title="Days from project start date (negative = before)"
                               className="h-7 w-full rounded-md border border-border bg-surface px-2 text-[11px] tabular-nums outline-none focus:border-primary focus:ring-2 focus:ring-primary"
                             />
                             {/* State strip — visible chips for the
@@ -1828,7 +1828,7 @@ function BrandManager() {
       title="Brands"
       count={q.data?.data?.length}
       defaultOpen
-      description="Shown in the project Brand dropdown. Renames cascade to existing projects so historical data stays in sync."
+      description="Shown in the project Brand dropdown. A new name is also put on existing projects so historical data stays in sync."
     >
       <ul className="divide-y divide-border-subtle rounded-md border border-border bg-bg/40">
         {q.loading && (
@@ -1842,7 +1842,7 @@ function BrandManager() {
         )}
         {q.data?.data?.length === 0 && (
           <li className="px-3 py-3 text-[11.5px] text-ink-muted">
-            No brands configured.
+            No brands added yet.
           </li>
         )}
         {(expanded

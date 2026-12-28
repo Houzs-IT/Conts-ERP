@@ -37,4 +37,22 @@ describe("ItemPickerDialog", () => {
     expect(onPick).toHaveBeenCalledWith(rows[0]);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("when the server searches: reports what is typed, filters nothing itself, and says there are more", () => {
+    const onQuery = vi.fn();
+    render(<ItemPickerDialog title="Select items" subtitle="" rows={rows} onPick={() => {}} onClose={() => {}} onQuery={onQuery} categories={[{ value: "WORKS", label: "Works" }]} hasMore />);
+
+    fireEvent.change(screen.getByPlaceholderText(/Search by item code/), { target: { value: "  tile " } });
+    expect(onQuery).toHaveBeenLastCalledWith({ search: "tile", category: "" });
+    // The rows are the server's answer: text they do not hold does not hide them.
+    expect(screen.getByText("AVANI 10")).toBeTruthy();
+    expect(screen.getByText(/Showing the first 2\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "All categories" })).toBeTruthy();
+  });
+
+  it("when the server searches and nothing has come back yet, says so and not \"No items match\"", () => {
+    render(<ItemPickerDialog title="Select items" subtitle="" rows={[]} onPick={() => {}} onClose={() => {}} onQuery={() => {}} isSearching />);
+    expect(screen.getByText("Searching…")).toBeTruthy();
+    expect(screen.queryByText("No items match.")).toBeNull();
+  });
 });

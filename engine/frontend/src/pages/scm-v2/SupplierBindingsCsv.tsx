@@ -724,14 +724,14 @@ export const ImportBindingsDialog = ({
         onClick={(e) => e.stopPropagation()}
       >
         <header className={styles.modalHeader}>
-          <h3 className={styles.modalTitle}>Import Bindings (CSV / Excel)</h3>
+          <h3 className={styles.modalTitle}>Import prices (CSV / Excel)</h3>
           <button type="button" className={styles.iconBtn} onClick={onClose} aria-label="Close">
             <X {...ICON} />
           </button>
         </header>
         <div className={styles.modalBody}>
           <p style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)', marginBottom: 'var(--space-3)' }}>
-            Upload a CSV or Excel file (exported via <strong>Export Bindings</strong>, or the
+            Upload a CSV or Excel file (exported with <strong>Export prices</strong>, or the
             worklist columns <code>internal_code / supplier_sku / price_rm</code>). Both the
             <strong> long</strong> and legacy <strong>wide</strong> layouts are detected
             automatically. Rows matching an existing binding are <strong>updated</strong>;

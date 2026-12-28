@@ -80,6 +80,7 @@ import { StatusWithHold, rowIsHeld, type HoldFields } from "../../vendor/scm/com
 import { usePrintDocument } from "../../components/scm-v2/PrintChainProvider";
 import { purchaseInvoicePrintChain } from "../../lib/printChain";
 import { OVERDUE_CLASS, isPastDue } from "../../lib/tableHighlight";
+import { isBlankCell } from "../../lib/phoneCard";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -170,7 +171,7 @@ const STATUS_TONE: Record<
   /* ON_HOLD (mig 0320) — the disputed bill that must not be paid while it is
      queried. This is the ONE hold of the three that needed a written guard:
      payment-vouchers.ts refuses to settle a held invoice (allocation_on_hold). */
-  ON_HOLD:        { tone: "warning", label: "On Hold",         bucket: "on_hold" },
+  ON_HOLD:        { tone: "warning", label: "On hold",         bucket: "on_hold" },
 };
 
 const statusFor = (
@@ -484,7 +485,7 @@ function DetailDrawer({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2 border-t border-border bg-surface px-5 py-3">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-surface px-5 py-3">
               <Button variant="ghost" icon={<Edit3 size={14} />} onClick={onEdit}>Edit</Button>
               <Button variant="ghost" icon={<Printer size={14} />} onClick={onPrint}>Print</Button>
               <div className="flex-1" />
@@ -502,7 +503,7 @@ function DetailDrawer({
 
 function MetaItem({ k, v, mono }: { k: string; v: ReactNode; mono?: boolean }) {
   return (
-    <div>
+    <div className={isBlankCell(v) ? "max-sm:hidden" : undefined}>
       <dt className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">{k}</dt>
       <dd className={cn("mt-0.5 text-[13px] font-semibold text-ink", mono && "font-mono")}>{v}</dd>
     </div>
@@ -519,7 +520,7 @@ function SectionHeading({ children }: { children: ReactNode }) {
 
 function RowKV({ k, v }: { k: string; v: ReactNode }) {
   return (
-    <div className="flex items-start gap-3 border-b border-border-subtle px-4 py-2.5 last:border-b-0">
+    <div className={cn("flex items-start gap-3 border-b border-border-subtle px-4 py-2.5 last:border-b-0", isBlankCell(v) && "max-sm:hidden")}>
       <span className="w-20 shrink-0 font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">{k}</span>
       <span className="flex-1 text-[13px] font-semibold leading-relaxed text-ink">{v}</span>
     </div>
@@ -995,13 +996,14 @@ export function PurchaseInvoicesListV2() {
       render: (r) => <span className="text-[12.5px] text-ink-secondary">{fmtDate(r.invoice_date)}</span>,
     },
     supplier_code: {
-      key: "supplier_code", label: PI_LABELS.creditorCode, width: "120px", disableSort: true,
+      // On screen the owner's word (25 Dec 2026); the file keeps AutoCount's caption.
+      key: "supplier_code", label: "Supplier code", exportLabel: PI_LABELS.creditorCode, width: "120px", disableSort: true,
       getValue: (r) => r.supplier?.code ?? "",
       filterSeedValues: supplierCodes, // server-filterable; seed with every creditor code
       render: (r) => <span className="font-mono text-[11.5px] text-ink-secondary">{supplierCodeOf(r)}</span>,
     },
     supplier: {
-      key: "supplier", label: PI_LABELS.creditorName, disableSort: true,
+      key: "supplier", label: "Supplier", exportLabel: PI_LABELS.creditorName, disableSort: true,
       getValue: (r) => r.supplier?.name ?? "",
       filterSeedValues: supplierNames, // server-filterable; seed with every creditor name
       render: (r) => <div className="min-w-0 truncate text-[13px] font-semibold text-ink">{supplierNameOf(r)}</div>,
@@ -1190,7 +1192,7 @@ export function PurchaseInvoicesListV2() {
     { value: "partial", label: `Partial · ${counts.partial}`, moneySen: tabMoney.partial },
     { value: "paid", label: `Paid · ${counts.paid}`, moneySen: tabMoney.paid },
     { value: "cancelled", label: `Cancelled · ${counts.cancelled}` },
-    { value: "on_hold", label: `On Hold · ${counts.on_hold ?? 0}` },
+    { value: "on_hold", label: `On hold · ${counts.on_hold ?? 0}` },
   ];
 
   return (
@@ -1217,7 +1219,6 @@ export function PurchaseInvoicesListV2() {
           <PageHeader
             eyebrow="Procurement"
             title="Purchase invoices"
-            description="Every invoice raised by a supplier — Draft to Paid. Click any row for the quick view; double-click to open the full page and edit or record a payment."
             primaryAction={
               <div className="flex items-stretch gap-2">
                 <Button variant="secondary" icon={<ArrowRightLeft size={14} />} onClick={goFromGrn}>

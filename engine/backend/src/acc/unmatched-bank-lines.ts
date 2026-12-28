@@ -80,9 +80,9 @@ export function entryWords(offers: readonly EntryOffer[], what: 'IN' | 'OUT'): s
   }
   if (offers.length === 1) {
     const who = [first.doc, first.who].filter(Boolean).join(' · ') || first.jeNo;
-    return `One entry of this amount: ${who}, ${shownDay(first.entryDate)} — match it on Bank recon.`;
+    return `One entry of this amount: ${who}, ${shownDay(first.entryDate)} — match it on Bank reconciliation.`;
   }
-  return `${offers.length} entries of this amount within ${ENTRY_MATCH_WINDOW_DAYS} days — pick the right one on Bank recon.`;
+  return `${offers.length} entries of this amount within ${ENTRY_MATCH_WINDOW_DAYS} days — pick the right one on Bank reconciliation.`;
 }
 
 /** The list, oldest first — the money that has waited longest is the one to chase. */

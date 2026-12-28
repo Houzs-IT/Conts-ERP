@@ -41,6 +41,8 @@ export interface RemovalRule {
   readonly takes: string;
   /** true: it cannot be found again in the ERP. false: it is kept and can be found again (a cancel, an archive). */
   readonly permanent: boolean;
+  /** Set when only some bodies take anything away: the card carries the removal only when this says so. */
+  readonly when?: (body: unknown) => boolean;
   /**
    * The write replaces a whole set, and what goes is every row of the read that the sent list leaves out
    * (PUT /api/leaves/holidays deletes every all-state public holiday whose date is not in the list). The card names
@@ -51,6 +53,14 @@ export interface RemovalRule {
     readonly key: string;
     /** Whether this row of the read is one the write would take away, judged against the body it would send. */
     readonly goes: (row: Record<string, unknown>, body: unknown) => boolean;
+    /** The set in the read's answer. Named, never guessed: the hours page answers its people before its hours, and the
+     *  card said nothing would go while rows were deleted (drill, 26 Dec 2026). Null: refused, nothing is proposed. */
+    readonly list: (answer: Record<string, unknown>) => Record<string, unknown>[] | null;
+    /** The rows the body names to be taken away, by `key`: one the read does not hold cannot be shown, so it is refused. */
+    readonly named?: (body: unknown) => string[];
+    /** What the same body saves, one line each, where it is not a plain list the card shows as it is (drill, 26 Dec
+     *  2026: the hours card named the rows that went and never the hours it would write). */
+    readonly saves?: (body: unknown, answer: Record<string, unknown>) => { field: string; now: unknown; after: unknown }[];
     /** Only these rows of the read can go; the rest the handler never touches. */
     readonly scope?: (row: Record<string, unknown>) => boolean;
     /** What `scope` leaves out, in plain words, so the card can say what is NOT at stake. */
@@ -111,6 +121,23 @@ export const MUST_NEVER_OPEN: ReadonlyArray<readonly [string, string]> = [
   ['/api/guests/:id/reveal', 'It reveals a full identity number: the AI Connector never carries an ID, card or bank number.'],
 ];
 
+/**
+ * The red line for one FIELD of a route that is otherwise open: the address an account signs in with. Whoever holds that
+ * address can choose a new password for the account, so it is as closed as the password itself. The rest of the route
+ * stays open. Taken out of the entry's field list when the catalog loads and refused on the request itself
+ * (mcpCatalog.ts bodyAllowed), so no data file, rule, switch or approval brings it back.
+ */
+export const SIGN_IN_FIELD_REASON = 'The email a person signs in with is never changed through an AI app, whatever the settings say. A manager changes it in the ERP, on Users and roles.';
+export const NEVER_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  'PATCH /api/users/:id': ['email'],
+  // An owner's portal sign-in follows the email on the owner's record.
+  'PATCH /api/owners/:id': ['email'],
+  // A field worker's sign-in email is saved with their employee record.
+  'PUT /api/employees': ['email'],
+};
+/** The fields of a route no AI app may send (none for most). */
+export const neverFields = (method: string, path: string): readonly string[] => NEVER_FIELDS[`${method.toUpperCase()} ${path}`] ?? [];
+
 const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
 
 /** Why `path` is on the red line, or null. Takes a route pattern or a real address. */
@@ -147,6 +174,10 @@ const idsSent = (body: unknown, key: string): string[] => {
   const v = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>)[key] : null;
   return Array.isArray(v) ? v.map(str) : [];
 };
+
+/** One named list of an answer; null when it is not there. */
+const listIn = (answer: Record<string, unknown>, key: string): Record<string, unknown>[] | null =>
+  (Array.isArray(answer[key]) ? (answer[key] as unknown[]).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)) : null);
 
 const PERMANENT = true;
 const KEPT = false;
@@ -225,7 +256,7 @@ const removal = (takes: string, permanent: boolean, why: string = WHY.removal): 
  * carding of the 34: a person cannot be shown the rows of a session table, but they can be told in plain words
  * exactly what ends, and that is what disappears here).
  */
-const signsOut = (takes: string): OpenRule => ({ open: true, why: WHY.accounts, removal: { takes, permanent: KEPT, part: true } });
+const signsOut = (takes: string, when?: (body: unknown) => boolean): OpenRule => ({ open: true, why: WHY.accounts, removal: { takes, permanent: KEPT, part: true, ...(when ? { when } : {}) } });
 
 /** A removal that takes only part of the record read: the record itself stays, and the card says so. */
 const partOf = (takes: string, permanent: boolean, why: string = WHY.removal): OpenRule => ({ open: true, why, removal: { takes, permanent, part: true } });
@@ -255,7 +286,7 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   'DELETE /api/payroll/advances/:id': removal('the salary advance, so it is no longer deducted', PERMANENT),
   'DELETE /api/penalties/:id': removal('the penalty, so it is no longer deducted', PERMANENT),
   // maintenance
-  'DELETE /api/maintenance/issues/:id': removal('the maintenance job, its items and its costs', PERMANENT),
+  'DELETE /api/maintenance/issues/:id': removal('the maintenance job, with its items, photos and visit times', PERMANENT),
   // The job stays; its open request for support is cleared and marked given (functions/api/maintenance/issues/[id]/support.ts).
   'DELETE /api/maintenance/issues/:id/support': partOf('this job\'s open request for a second technician, marking it as given', KEPT),
   // The visit window itself is shut (recheck, 23 Dec 2026): windows are their own rows and no page reads one back, so
@@ -265,7 +296,7 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   'DELETE /api/maintenance/task-types/:id/prices': partOf('this service\'s own price starting on the date in the request, so it falls back to the standard price', PERMANENT),
   'DELETE /api/maintenance/issues/:id/documents/:docId': removal('this document from the maintenance job (the file itself is deleted)', PERMANENT),
   // owners
-  'DELETE /api/owners/:id': removal('the owner, if no unit or statement still points at them', PERMANENT),
+  'DELETE /api/owners/:id': removal('the owner and their portal sign-in, if no unit or statement still points at them', PERMANENT),
   'DELETE /api/owners/:id/adjustments/:adjId': removal('this adjustment line from the owner\'s statement', PERMANENT),
   'DELETE /api/owners/:id/accounts/:accountId': { ...removal('this owner bank account from the file (its number is never shown or sent)', PERMANENT, WHY.money), replySecret: true },
   // reservations
@@ -291,7 +322,7 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   // units
   'DELETE /api/properties/:id': removal('the building, if it has no unit left', PERMANENT),
   'DELETE /api/residence-rules/:id': removal('the residence rule', PERMANENT),
-  'DELETE /api/units/:id': removal('the unit, its own prices, expenses and parking bays', PERMANENT),
+  'DELETE /api/units/:id': removal('the unit, its own prices and parking bays', PERMANENT),
   'DELETE /api/units/:id/channels/:rowId': removal('this channel connection, so the unit no longer updates on that channel', KEPT),
   'DELETE /api/table-layouts/:id': removal('this saved column layout of yours', PERMANENT),
   // meetings (passed on to the Meetings hub)
@@ -304,13 +335,16 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   // A create has no record to read first, so it carries no card: what it clears is written down in
   // mcpWriteOverrides.ts instead (a new id can hold no sign-in of anyone's).
   'POST /api/users': action(WHY.accounts),
-  'PATCH /api/users/:id': { ...signsOut('every sign-in this person has open right now on their phone and computer, and, where this moves them to another position, the extra desk roles that came with the old one'), why: WHY.accounts },
+  // Only switching the login off ends the sign-ins (functions/api/users/[id].ts).
+  'PATCH /api/users/:id': { ...signsOut('every sign-in this person has open right now on their phone and computer, and, if this also makes them Management, the extra desk roles they held', body => (body as { isActive?: unknown } | null)?.isActive === false), why: WHY.accounts },
   'PUT /api/users/access': action(WHY.accounts),
   // 'PUT /api/users/:id/access' is further down, with the card that names each permission it takes away.
   'PUT /api/users/:id/category-access': action(WHY.accounts),
   'PUT /api/users/org-chart': run(WHY.accounts),
   'POST /api/users/:id/resend-invite': { ...run(WHY.accounts), replySecret: true },
-  'POST /api/users/:id/reset-link': { ...run(WHY.accounts), replySecret: true },
+  // Shut 26 Dec 2026: the new link is masked out of the reply and is not emailed, so it would reach nobody. Same for
+  // the new PIN of a cleaner or technician below, which also stops the old one. On the screen the person sees it.
+  // 'POST /api/users/:id/reset-link'
   // Owner, 23 Dec 2026: SHUT. It clears someone's two-step verification and puts a temporary password on their
   // account, and that password is masked out of the reply, so it reaches nobody: the account is locked and no one can
   // open it again from here. Do it in the ERP. (Reopening it means one line here, and a way to hand the password over.)
@@ -339,9 +373,9 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
     secret: { kind: 'code', key: 'secret', label: 'New door code or pass key', min: 3, optional: true },
   },
   'DELETE /api/access-credentials/:id': { ...removal('this access code for the unit (its code is never shown or sent)', PERMANENT, WHY.accounts), replySecret: true },
-  'POST /api/housekeeping/cleaners/:id/access': { ...signsOut('every sign-in this cleaner has open right now in the phone app'), why: WHY.accounts, replySecret: true },
+  // 'POST /api/housekeeping/cleaners/:id/access': shut, see reset-link above.
   'POST /api/employees/renovators/:id/access': { ...run(WHY.accounts), replySecret: true },
-  'POST /api/maintenance/technicians/:id/access': { ...signsOut('every sign-in this technician has open right now in the phone app'), why: WHY.accounts, replySecret: true },
+  // 'POST /api/maintenance/technicians/:id/access': shut, see reset-link above.
 
   /* ----- 3. messages to guests and owners ----- */
   'POST /api/statements/send': action(WHY.messages),
@@ -413,7 +447,15 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
       permanent: KEPT,
       part: true,
       set: {
-        key: 'label', label: "this person's own permissions",
+        key: 'label', label: "this person's own permissions", list: a => listIn(a, 'areas'),
+        saves: (body, a) => {
+          const areas = new Map((listIn(a, 'areas') ?? []).map(r => [str(r.key), r]));
+          const b = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+          return [
+            ...(b.resetAll === undefined ? [] : [{ field: 'resetAll', now: 'not set', after: b.resetAll }]),
+            ...asRows(b, 'changes').filter(c => c.level !== null && c.level !== undefined).map(c => ({ field: str(areas.get(str(c.area))?.label) || str(c.area), now: areas.get(str(c.area))?.override ?? 'from their position or department', after: c.level })),
+          ];
+        },
         scope: r => r.override !== null && r.override !== undefined,
         scopeNote: 'an area they get from their position or department, which this never changes',
         goes: (r, body) => {
@@ -434,7 +476,24 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
       takes: 'the saved working-hour rows this save removes',
       permanent: PERMANENT,
       part: true,
-      set: { key: 'id', label: 'the working-hours grid', goes: (r, body) => idsSent(body, 'removed').includes(str(r.id)) },
+      set: {
+        key: 'id', label: 'the working-hours grid', named: body => idsSent(body, 'removed'),
+        // Each row with whose hours they are: the grid keeps the person's id beside the list of people.
+        list: a => {
+          const people = new Map((listIn(a, 'people') ?? []).map(p => [str(p.id), str(p.name)]));
+          return listIn(a, 'entries')?.map(({ employeeId, ...r }) => ({ ...r, employee: people.get(str(employeeId)) || str(employeeId) })) ?? null;
+        },
+        goes: (r, body) => idsSent(body, 'removed').includes(str(r.id)),
+        saves: (body, a) => {
+          const people = listIn(a, 'people') ?? [], entries = listIn(a, 'entries') ?? [];
+          return asRows(body, 'rows').map(r => {
+            const who = people.find(p => (r.employeeId ? p.id === r.employeeId : r.cleanerId ? p.cleanerId === r.cleanerId : !!r.technicianId && p.technicianId === r.technicianId));
+            const was = who ? entries.find(x => x.employeeId === who.id && x.date === r.date && x.department === r.department) : undefined;
+            const { employeeId, cleanerId, technicianId, date, department, ...rest } = r;
+            return { field: `${str(who?.name) || str(employeeId ?? cleanerId ?? technicianId)}, ${str(date)}, ${str(department)}`, now: was ? `hours: ${str(was.hours)}` : '(no hours yet)', after: Object.entries(rest).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : str(v)}`).join(', ') };
+          });
+        },
+      },
     },
   },
 
@@ -448,7 +507,7 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
       permanent: PERMANENT,
       part: true,
       set: {
-        key: 'date', label: 'the staff holiday list',
+        key: 'date', label: 'the staff holiday list', list: a => listIn(a, 'data'),
         scope: r => r.state === null || r.state === undefined,
         scopeNote: 'a holiday that belongs to one state only, which this never changes',
         // Every all-state holiday whose date is not in the list sent is deleted.

@@ -36,6 +36,7 @@ import { useVoucherNumbering, useSaveVoucherNumbering } from './accounting-phase
 import css from './SettlementSetup.module.css';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { PageHeader } from '../../components/Layout';
+import { BANK_AND_VOUCHER_NUMBERING } from '../../conts/setupPages';
 
 export const SettlementSetup = () => {
   const [editing, setEditing] = useState<string | null>(null);
@@ -51,7 +52,7 @@ export const SettlementSetup = () => {
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="Finance" title="Reconciliation setup" />
+      <PageHeader eyebrow="Finance" title={BANK_AND_VOUCHER_NUMBERING.name} />
 
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
         <span style={softText}>
@@ -78,7 +79,7 @@ export const SettlementSetup = () => {
       <section className={css.card}>
         <div className={css.cardHead}>
           <span className={css.cardTitle}>This company&rsquo;s defaults</span>
-          <span className={css.hint}>The bank every voucher starts from, and the letter each bank&rsquo;s vouchers carry. Per company — switch companies in the top bar for the other one.</span>
+          <span className={css.hint}>The bank every voucher starts from, and the letter each bank&rsquo;s vouchers carry.</span>
         </div>
         <DefaultBankRow />
         <NumberingRow />
@@ -115,7 +116,7 @@ const EMPTY_CONFIG: ConfigForm = {
 const joinHeadings = (h: string | string[] | undefined): string => (h == null ? '' : Array.isArray(h) ? h.join(', ') : h);
 const splitHeadings = (s: string): string[] => s.split(',').map((x) => x.trim()).filter(Boolean);
 
-const BankStatementsCard = () => {
+export const BankStatementsCard = () => {
   const cfgQ = useBankConfigs();
   const save = useSaveBankConfig();
   const accountsQ = useAccounts();
@@ -142,19 +143,36 @@ const BankStatementsCard = () => {
       accountCode: form.accountCode, bankCode: form.bankCode, accountNo: form.accountNo, statementFormat: form.statementFormat,
       delimiter: form.delimiter, amountFormat: form.amountFormat, creditIndicator: form.creditIndicator, isActive: true, columnMap,
     }, {
-      onSuccess: () => { setNote(`${form.accountCode} saved — upload its statements on Bank Recon.`); setForm(null); },
+      onSuccess: () => { setNote(`${form.accountCode} saved — upload its statements on Bank reconciliation.`); setForm(null); },
       onError: (e) => setNote(refusalText(e, 'That account was not saved.')),
     });
   };
 
+  const head = (
+    <div className={css.cardHead}>
+      <span className={css.cardTitle}>Bank statements</span>
+      <span className={css.hint}>Which of this company's accounts take a statement file, and how each file reads. Name each column by its heading in the bank's file, not by where it sits; list every heading the bank has used, separated by commas.</span>
+    </div>
+  );
+  /* Saving replaces an account's whole setup, so nothing is offered until what is already there has been read. */
+  if (cfgQ.isError || !cfgQ.data) {
+    return (
+      <section className={css.card}>
+        {head}
+        {cfgQ.isError ? (
+          <div style={{ ...softText, color: danger }}>
+            The statement setup could not be read. <button type="button" style={btn()} onClick={() => { void cfgQ.refetch(); }}>Try again</button>
+          </div>
+        ) : <div style={softText}>loading…</div>}
+      </section>
+    );
+  }
+
   return (
     <section className={css.card}>
-      <div className={css.cardHead}>
-        <span className={css.cardTitle}>Bank statements</span>
-        <span className={css.hint}>Which of this company's accounts take a statement file, and how each file reads. Headings, never positions — name every caption the bank has used, comma-separated.</span>
-      </div>
-      {configs.length === 0 && !cfgQ.isLoading && (
-        <div style={softText}>No account takes a statement yet — Bank Recon cannot read a file until one does.</div>
+      {head}
+      {configs.length === 0 && (
+        <div style={softText}>No account takes a statement yet — Bank reconciliation cannot read a file until one does.</div>
       )}
       {configs.length > 0 && (
         <div className={css.scroll}>
@@ -237,7 +255,7 @@ const BankStatementsCard = () => {
             ))}
           </div>
           <div className={css.formActions}>
-            <span style={softText}>A blank heading uses the reader's built-in names (shown greyed). Save, then upload on Bank Recon.</span>
+            <span style={softText}>A blank heading uses the reader's built-in names (shown greyed). Save, then upload on Bank reconciliation.</span>
             <span style={{ flex: 1 }} />
             <button type="button" style={btn(true, save.isPending || !form.accountCode || !form.bankCode)} disabled={save.isPending || !form.accountCode || !form.bankCode} onClick={submit}>
               {save.isPending ? 'Saving…' : 'Save statement setup'}
@@ -284,8 +302,8 @@ const BankRulesCard = () => {
           </colgroup>
           <thead>
             <tr>
-              <th className={css.head}>Acquirer</th>
-              <th className={css.head}>Pattern (regex, case-insensitive)</th>
+              <th className={css.head}>Card company</th>
+              <th className={css.head}>Text pattern (for IT; capital letters do not matter)</th>
               <th className={css.head}>Looks in</th>
               <th className={css.head}>Order</th>
               <th className={css.head}>Active</th>
@@ -419,7 +437,7 @@ const NumberingRow = () => {
       <div className={css.defLabel}>Voucher numbering</div>
       <div className="space-y-2" style={{ minWidth: 0 }}>
         <div className={css.defRow}>
-          <span style={softText}>One letter per bank (Maybank M → 2990-MPV-2609-001); you choose the digits</span>
+          <span style={softText}>One letter per bank (for example Maybank M: TC-MPV-2612-001); you choose the digits</span>
           <span style={{ flex: 1 }} />
           <span style={softText}>Digits</span>
           <select aria-label="Voucher number digits" value={shownDigits}
@@ -792,7 +810,7 @@ const MerchantForm = ({ merchant, onDone }: { merchant: MaintenanceMerchant; onD
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="Finance" title="Reconciliation setup" />
+      <PageHeader eyebrow="Finance" title={BANK_AND_VOUCHER_NUMBERING.name} />
 
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'baseline', flexWrap: 'wrap' }}>
         <button type="button" style={btn()} onClick={onDone}><ArrowLeft {...ICON} /> All merchants</button>

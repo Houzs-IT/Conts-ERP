@@ -1,4 +1,5 @@
 import { rmFromText } from "../lib/money";
+import { FullPageButton } from "./FullPageButton";
 import { useMemo, useState, type ReactElement } from "react";
 import { siCreditNotesSen, siDepositAppliedSen, siOutstandingSen } from "../vendor/scm/lib/si-outstanding";
 import { offersRecordPayment, piPaymentHint } from "./doc-payment";
@@ -24,6 +25,7 @@ import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { usePrompt } from "../vendor/scm/components/PromptDialog";
 import { askActionReason, DO_CANCEL_PROMPT, PO_CANCEL_PROMPT, type ActVariant, type DocAction } from "./doc-actions";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
+import { copyInviteLink } from "../lib/invitations";
 import { MODULE_CONFIGS } from "./MobileModuleList";
 import { invalidateModuleShared } from "./sharedInvalidate";
 import { todayMyt } from "../vendor/scm/lib/dates";
@@ -37,6 +39,7 @@ import { PAYMENT_METHOD_CODES, PAYMENT_METHOD_DEFAULT_LABELS } from "../vendor/s
 import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPreviewModal";
 import type { PdfAction } from "../vendor/scm/lib/pdf-common";
 import { humaniseStatusKey, statusLabel, type StatusDocType } from "../vendor/scm/lib/status-pill";
+import { PROPERTY_OS_SIGN_IN, signsInThroughPropertyOs } from "../pages/team/useMemberSignIn";
 import "./mobile.css";
 
 // ---------------------------------------------------------------------------
@@ -307,6 +310,7 @@ function DetailHeader({ eyebrow, title, subtitle, status, statusDoc, onBack, onE
         </span>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <StatusPill status={status} statusDoc={statusDoc} />
+          <FullPageButton />
           {onMap && (
             <button className="tinybtn" onClick={onMap} style={{ background: "#f4f6f3", border: "1px solid var(--line2)", color: "var(--ink)" }}>
               Map
@@ -487,7 +491,7 @@ const DOC_MODULES: Record<string, DocMap> = {
     status: (h) => h.status, statusDoc: "po",
     meta: (h) => [
       ["PO Date", dmy(h.po_date)],
-      ["Expected", dmy(h.expected_at)],
+      ["Delivery date", dmy(h.expected_at)],
       ["Supplier", firstOf(nested(h.supplier)?.code)],
       ["Contact", firstOf(nested(h.supplier)?.contact_person, nested(h.supplier)?.phone)],
       ["Currency", firstOf(h.currency)],
@@ -1175,7 +1179,7 @@ function PaymentSheet({ id, header, onClose, onDone }: {
   const labelStyle: React.CSSProperties = { fontSize: 9.5, fontWeight: 700, letterSpacing: ".14em", textTransform: "uppercase", color: "#9aa093", marginBottom: 5, display: "block" };
 
   return (
-    <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 2500, background: "rgba(0,0,0,0.32)", display: "flex", alignItems: "flex-end" }}>
+    <div role="dialog" onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 2500, background: "rgba(0,0,0,0.32)", display: "flex", alignItems: "flex-end" }}>
       <div onClick={(e) => e.stopPropagation()} className="hz-m" style={{ width: "100%", background: "#fff", borderRadius: "18px 18px 0 0", padding: "18px 16px calc(env(safe-area-inset-bottom) + 16px)", boxShadow: "0 -8px 28px rgba(0,0,0,0.16)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
           <div style={{ fontSize: 16, fontWeight: 800, color: "var(--ink)" }}>Record Payment</div>
@@ -1739,27 +1743,18 @@ const SIMPLE_DOC_PATHS: Record<string, { path: string; headerKey: string }> = {}
 // mobile (single-logic-layer rule) against the SAME endpoints — no new backend.
 // Gated on users.manage (the manage tier the desktop actions use); the endpoints
 // enforce it too, so a stray render still 403s. A pending (status "invited")
-// member gets Resend invitation (+ the returned invite link copied); an active
+// member gets Resend invitation (the new link is copied when the email did not go); an active
 // member gets Reset password (link emailed + copied).
 function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
   const { can } = useAuth();
   const notify = useNotify();
   const confirm = useConfirm();
-  const [busy, setBusy] = useState<null | "reset" | "resend">(null);
+  const [busy, setBusy] = useState<null | "reset" | "resend" | "two-step">(null);
+  const [twoStepOn, setTwoStepOn] = useState(!!row?.totp_enabled);
   const id = s(row?.id);
   const email = s(row?.email);
   const status = String(row?.status ?? "").toLowerCase();
   if (!can("users.manage") || !id) return null;
-
-  const copyLink = async (link: string): Promise<boolean> => {
-    if (!link) return false;
-    try {
-      await navigator.clipboard.writeText(link);
-      return true;
-    } catch {
-      return false;
-    }
-  };
 
   const resendInvite = async () => {
     setBusy("resend");
@@ -1770,13 +1765,13 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
         email_sent?: boolean;
         email_status?: string;
       }>(`/api/users/${id}/resend-invite`);
-      const copied = await copyLink(res.invite_url ?? "");
+      const why = `Email not sent (${res.email_status || "check Settings, Email"}).`;
       if (res.email_sent) {
-        await notify({ title: "Invitation sent", body: copied ? `Emailed to ${email} — the invite link is also copied.` : `Emailed to ${email}.` });
-      } else if (copied) {
-        await notify({ title: "Invite link copied", body: `Email not sent (${res.email_status || "check Settings, Email"}) — paste the copied link to the member.` });
+        await notify({ title: "Invitation sent", body: `Emailed to ${email}.` });
+      } else if (res.invite_url && (await copyInviteLink(res.invite_url))) {
+        await notify({ title: "Invite link copied", body: `${why} Paste the copied link to the member.` });
       } else {
-        await notify({ title: "Couldn't send", body: `Email not sent (${res.email_status || "check Settings, Email"}).` });
+        await notify({ title: "Couldn't send", body: res.invite_url ? `${why} Send them this link yourself: ${res.invite_url}` : why });
       }
       onDone();
     } catch (e) {
@@ -1809,6 +1804,22 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
     }
   };
 
+  // For a lost authenticator, as on the desktop Team screen.
+  const resetTwoStep = async () => {
+    if (!(await confirm({ title: "Reset two-step sign-in?", body: `Use this when ${email} lost their phone. Their authenticator code and backup codes stop working, and they sign in with their password alone until they set it up again.`, confirmLabel: "Reset" }))) return;
+    setBusy("two-step");
+    try {
+      await api.post(`/api/users/${id}/totp/disable`);
+      setTwoStepOn(false);
+      await notify({ title: "Two-step sign-in is off", body: `${email} can sign in with their password.` });
+      onDone();
+    } catch (e) {
+      await notify({ title: "Couldn't reset", body: e instanceof Error ? e.message : "Please try again." });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const isInvited = status === "invited";
   return (
     <>
@@ -1818,9 +1829,16 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
           <button className="btn" disabled={busy !== null} onClick={resendInvite} style={{ opacity: busy !== null ? 0.6 : 1 }}>
             {busy === "resend" ? "Working…" : "Resend invitation"}
           </button>
+        ) : signsInThroughPropertyOs(row ?? {}) ? (
+          <div style={{ fontSize: 12.5, color: "var(--mut)" }}>{PROPERTY_OS_SIGN_IN}</div>
         ) : (
           <button className="btn" disabled={busy !== null} onClick={resetPassword} style={{ opacity: busy !== null ? 0.6 : 1 }}>
             {busy === "reset" ? "Working…" : "Reset password"}
+          </button>
+        )}
+        {twoStepOn && (
+          <button className="btn" disabled={busy !== null} onClick={resetTwoStep} style={{ opacity: busy !== null ? 0.6 : 1 }}>
+            {busy === "two-step" ? "Working…" : "Reset two-step sign-in"}
           </button>
         )}
       </div>

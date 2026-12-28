@@ -11,7 +11,8 @@
 
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { PO_ESTIMATE_DELIVERY_DATE_LABELS } from '../../vendor/scm/lib/po-line-export-columns';
-import { fmtSen } from '../../vendor/shared/format';
+import { fmtSen, fmtDateOrDash } from '../../vendor/shared/format';
+import { statusLabel } from '../../vendor/scm/lib/status-pill';
 import { soRefOfStamp, type SoRefStamp } from '../../lib/so-ref-search';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -35,18 +36,33 @@ import styles from './Suppliers.module.css';
 import { PageHeader } from '../../components/Layout';
 import { DateField } from "../../vendor/scm/components/DateField";
 
-const MODULES: { value: OutstandingModule; label: string; icon: React.ReactNode; route: (row: Record<string, unknown>) => string }[] = [
+/* Each card carries its full name and one line saying what its total counts (finance walk W5-40: the page sat under
+   Collections showing "SI 3 (RM 1,140.00 outstanding)" while Debtor aging said RM 29,625.00, and nothing said the first
+   counts invoices and the second the ledger). `counts` restates the server's rule for the card (scm.v_*_outstanding
+   and routes/outstanding.ts); change the two together. */
+const MODULES: { value: OutstandingModule; label: string; counts: string; icon: React.ReactNode; route: (row: Record<string, unknown>) => string }[] = [
   // HOUZS VENDOR — "Open →" deep-links repointed onto Houzs's /scm/* routes
   // (same /api/scm backend). PO points at the vendored  detail; the other
   // modules use their native Houzs SCM detail pages.
-  { value: 'po',          label: 'PO',          icon: <ScrollText size={14} strokeWidth={1.75} />,    route: (r) => `/scm/purchase-orders/${r.id}` },
-  { value: 'grn',         label: 'GRN',         icon: <PackagePlus size={14} strokeWidth={1.75} />,   route: (r) => `/scm/grns/${r.id}` },
-  { value: 'pi',          label: 'PI',          icon: <Receipt size={14} strokeWidth={1.75} />,       route: (r) => `/scm/purchase-invoices/${r.id}` },
-  { value: 'pr',          label: 'PR',          icon: <Undo2 size={14} strokeWidth={1.75} />,         route: (r) => `/scm/purchase-returns/${r.id}` },
-  { value: 'so',          label: 'SO',          icon: <ClipboardList size={14} strokeWidth={1.75} />, route: (r) => `/scm/sales-orders/${r.doc_no}` },
-  { value: 'do',          label: 'DO',          icon: <Truck size={14} strokeWidth={1.75} />,         route: (r) => `/scm/delivery-orders/${r.id}` },
-  { value: 'si',          label: 'SI',          icon: <FileText size={14} strokeWidth={1.75} />,      route: (r) => `/scm/sales-invoices/${r.id}` },
+  { value: 'po',  label: 'Purchase orders',   counts: 'Orders to suppliers with goods still to come. Cancelled orders are left out.',
+    icon: <ScrollText size={14} strokeWidth={1.75} />,    route: (r) => `/scm/purchase-orders/${r.id}` },
+  { value: 'grn', label: 'Goods received',    counts: 'Goods received that are not yet on a supplier invoice or returned.',
+    icon: <PackagePlus size={14} strokeWidth={1.75} />,   route: (r) => `/scm/grns/${r.id}` },
+  { value: 'pi',  label: 'Purchase invoices', counts: 'Supplier invoices not fully paid: total less paid. Cancelled ones are left out.',
+    icon: <Receipt size={14} strokeWidth={1.75} />,       route: (r) => `/scm/purchase-invoices/${r.id}` },
+  { value: 'pr',  label: 'Purchase returns',  counts: 'Returns to suppliers that are not completed yet.',
+    icon: <Undo2 size={14} strokeWidth={1.75} />,         route: (r) => `/scm/purchase-returns/${r.id}` },
+  { value: 'so',  label: 'Sales orders',      counts: 'Orders not yet delivered or invoiced, drafts included. A count of open orders, not money owed.',
+    icon: <ClipboardList size={14} strokeWidth={1.75} />, route: (r) => `/scm/sales-orders/${r.doc_no}` },
+  { value: 'do',  label: 'Delivery orders',   counts: 'Deliveries not yet invoiced. Cancelled ones are left out.',
+    icon: <Truck size={14} strokeWidth={1.75} />,         route: (r) => `/scm/delivery-orders/${r.id}` },
+  { value: 'si',  label: 'Customer invoices', counts: 'Issued invoices not fully paid, less the deposit taken on the order. Drafts are left out. Debtor aging can be higher: it reads the ledger, which also holds signed contracts not invoiced yet.',
+    icon: <FileText size={14} strokeWidth={1.75} />,      route: (r) => `/scm/sales-invoices/${r.id}` },
 ];
+const PO_LINES_LABEL = 'Purchase order lines to chase';
+const PO_LINES_COUNTS = 'Purchase order lines not fully received, one row per line, across companies.';
+const labelOf = (tab: OutstandingModule | 'po-lines'): string => (tab === 'po-lines' ? PO_LINES_LABEL : MODULES.find((m) => m.value === tab)!.label);
+const tileNote: React.CSSProperties = { fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', marginTop: 6, lineHeight: 1.35 };
 
 // Guarded centi→"RM …" — "—" for an absent/non-finite amount, never "RM NaN".
 const fmtRm = (centi: number | null | undefined): string => fmtSen(centi);
@@ -63,7 +79,8 @@ export const Outstanding = () => {
   const [mode, setMode] = useState<OutstandingFilterMode>('outstanding');
   const [from, setFrom] = useState(yearAgo);
   const [to, setTo] = useState(today);
-  const [activeModule, setActiveModule] = useState<OutstandingTab>('so');
+  /* Under Collections the question is "who owes us?": open on the customer invoices. */
+  const [activeModule, setActiveModule] = useState<OutstandingTab>('si');
 
   const summary = useOutstandingSummary({ from, to });
   // The generic per-module hook only knows the seven money modules; when the
@@ -148,6 +165,7 @@ export const Outstanding = () => {
                   </div>
                 )
               )}
+              <div style={tileNote}>{m.counts}</div>
             </button>
           );
         })}
@@ -168,7 +186,7 @@ export const Outstanding = () => {
           }}>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-12)', opacity: 0.8 }}>
             <PackageSearch size={14} strokeWidth={1.75} />
-            <span>PO Chasing</span>
+            <span>{PO_LINES_LABEL}</span>
           </div>
           <div style={{ fontSize: 'var(--fs-22)', fontWeight: 900, marginTop: 4 }}>
             {poLinesQ.isLoading ? '—' : poLinesRows.length}
@@ -176,15 +194,16 @@ export const Outstanding = () => {
           <div style={{ fontSize: 'var(--fs-11)', opacity: 0.7, marginTop: 2 }}>
             outstanding lines
           </div>
+          <div style={tileNote}>{PO_LINES_COUNTS}</div>
         </button>
       </section>
 
       <p className={styles.eyebrow} style={{ marginTop: 'var(--space-3)' }}>
         {isPoLines
-          ? (poLinesQ.isLoading ? 'Loading PO chasing…' : `${poLinesRows.length} PO lines (${mode})`)
+          ? (poLinesQ.isLoading ? `Loading ${PO_LINES_LABEL.toLowerCase()}…` : `${poLinesRows.length} purchase order lines (${mode})`)
           : rowsQ.isLoading
-            ? `Loading ${activeModule}…`
-            : `${rows.length} ${activeModule.toUpperCase()} rows (${mode})`}
+            ? `Loading ${labelOf(activeModule).toLowerCase()}…`
+            : `${rows.length} ${labelOf(activeModule).toLowerCase()} (${mode})`}
       </p>
 
       {/* key= remounts the table per module — columns AND search reset with
@@ -297,11 +316,14 @@ const MODULE_COLUMNS: Record<OutstandingModule, ColSpec[]> = {
   ],
 };
 
-const cellText = (spec: ColSpec, r: OutRow): string => {
+const cellText = (spec: ColSpec, r: OutRow, module: OutstandingModule): string => {
   const v = r[spec.key];
   if (spec.kind === 'money') return fmtRm(Number(v) || 0);
   if (spec.kind === 'qty')   return Number(v).toLocaleString();
-  if (spec.kind === 'date')  return v ? String(v) : '—';
+  if (spec.kind === 'date')  return fmtDateOrDash(v ? String(v) : null);
+  /* A status reads in the dictionary's words for that document (a sales order at RENO_CONFIRMED reads "Contract
+     confirmed", as on the sales order list), never the stored key (W5-40). The module values are the document types. */
+  if (spec.key === 'status') return statusLabel(module, v == null ? null : String(v));
   return String(v ?? '—');
 };
 
@@ -327,8 +349,8 @@ const ModuleTable = ({
           : String(r[spec.key] ?? ''),
       render: (r: KeyedRow) =>
         spec.overdue && isPastDue(String(r[spec.key] ?? ''), spec.overdue(r))
-          ? <span className={OVERDUE_CLASS} title="Past due">{cellText(spec, r)}</span>
-          : cellText(spec, r),
+          ? <span className={OVERDUE_CLASS} title="Past due">{cellText(spec, r, module)}</span>
+          : cellText(spec, r, module),
     }));
     cols.push({
       key: '__open__',
@@ -364,7 +386,7 @@ const ModuleTable = ({
     /* The SO / DO / SI rows also carry their order's customer reference
        (stamped server-side), which the search matches without a column. */
     return keyedRows.filter((r) =>
-      specs.some((spec) => cellText(spec, r).toLowerCase().includes(term))
+      specs.some((spec) => cellText(spec, r, module).toLowerCase().includes(term))
       || soRefOfStamp(r as SoRefStamp).toLowerCase().includes(term),
     );
   }, [keyedRows, search, module]);
@@ -382,7 +404,7 @@ const ModuleTable = ({
       search={{
         value: search,
         onChange: setSearch,
-        placeholder: `Search ${module.toUpperCase()} rows…`,
+        placeholder: `Search ${config.label.toLowerCase()}…`,
       }}
     />
   );
@@ -412,6 +434,9 @@ const chaseText = (spec: ChaseSpec, r: PoOutstandingLineRow): string => {
   const s = String(v).trim();
   return s === '' ? '—' : s;
 };
+/** On screen a date reads 22/09/2026; the Excel export keeps chaseText's ISO day. */
+const chaseShown = (spec: ChaseSpec, r: PoOutstandingLineRow): string =>
+  (spec.kind === 'date' ? fmtDateOrDash(String(spec.get(r)) || null) : chaseText(spec, r));
 
 const PoChasingView = ({ rows, isLoading }: { rows: PoOutstandingLineRow[]; isLoading: boolean }) => {
   const [granularity, setGranularity] = useState<'detail' | 'set'>('detail');
@@ -484,8 +509,8 @@ const PoChasingView = ({ rows, isLoading }: { rows: PoOutstandingLineRow[]; isLo
       getValue: (r: KeyedRow) => (spec.kind === 'qty' ? Number(spec.get(r)) || 0 : String(spec.get(r))),
       render: (r: KeyedRow) =>
         spec.overdue && isPastDue(String(spec.get(r)), spec.overdue(r))
-          ? <span className={OVERDUE_CLASS} title="Delivery date passed, still outstanding">{chaseText(spec, r)}</span>
-          : chaseText(spec, r),
+          ? <span className={OVERDUE_CLASS} title="Delivery date passed, still outstanding">{chaseShown(spec, r)}</span>
+          : chaseShown(spec, r),
     })),
     [specs],
   );
@@ -493,7 +518,7 @@ const PoChasingView = ({ rows, isLoading }: { rows: PoOutstandingLineRow[]; isLo
   const visible = useMemo(() => {
     const term = search.trim().toLowerCase();
     if (!term) return keyed;
-    return keyed.filter((r) => specs.some((s) => chaseText(s, r).toLowerCase().includes(term)));
+    return keyed.filter((r) => specs.some((s) => chaseShown(s, r).toLowerCase().includes(term)));
   }, [keyed, specs, search]);
 
   const onExport = async () => {

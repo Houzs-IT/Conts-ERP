@@ -8,6 +8,8 @@ import { fileToUpload, forwardClaims } from '../../_lib/claimsForward';
  *    GET  me, my-bank, receipts, receipts/:id/files/:fileId, requests, requests/:id/files/:fileId, float, jobs, units,
  *         accounts, projects                                                                  (everyone;
  *         requests are the person's own: a field worker sees what became of a Direct Pay to Supplier)
+ *    GET  requests/:id/paid-files, requests/:id/paid-files/:fileId: what finance attached to the person's paid request's
+ *         payment vouchers (the bank slip, the receipt; staff, 24 Dec 2026)                    (everyone)
  *    GET  formal-invoices: the person's requests and receipts whose formal invoice finance asked for, or that wait for
  *         finance to accept the one sent (chew, 18 Dec 2026)                                   (everyone)
  *    POST requests/:id/formal-invoice, receipts/:id/formal-invoice (multipart `file`): send it (everyone)
@@ -27,7 +29,7 @@ import { fileToUpload, forwardClaims } from '../../_lib/claimsForward';
  *    GET  reno-review (requests waiting), reno-review/:id/files/:fileId                       (Review renovation claims)
  *    POST reno-review/:id/send (JSON `{}`, or multipart `data` and `file` when the reviewer changed the request: it goes
  *         on to finance as edited), reno-review/:id/reject (JSON `reason`)                                              (Review renovation claims) */
-const GET_ANYONE = /^(me|my-bank|receipts|receipts\/[^/]+\/files\/[^/]+|requests|requests\/[^/]+\/files\/[^/]+|float|jobs|units|accounts|projects|sub-departments|formal-invoices)$/;
+const GET_ANYONE = /^(me|my-bank|receipts|receipts\/[^/]+\/files\/[^/]+|requests|requests\/[^/]+\/files\/[^/]+|requests\/[^/]+\/paid-files(\/[^/]+)?|float|jobs|units|accounts|projects|sub-departments|formal-invoices)$/;
 /** The formal invoice finance asked for, sent by the person (chew, 18 Dec 2026; engine conts/formal-invoice-routes.ts). */
 const POST_FORMAL_INVOICE = /^(requests|receipts)\/[^/]+\/formal-invoice$/;
 const GET_RENO_REVIEW = /^reno-review(\/[^/]+\/files\/[^/]+)?$/;

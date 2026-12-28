@@ -1,0 +1,44 @@
+/* Quotations are never deleted (owner, 26 Dec 2026): a draft or sent one is cancelled instead, and keeps its number.
+   A cancelled one can be restored (owner, 27 Dec 2026), back to the status it had before the cancel.
+   The words are the same on the quotation page, its quick view and the phone. */
+import type { ConfirmOpts } from '../../vendor/scm/lib/dialog-service';
+import type { PromptOpts } from '../../vendor/scm/components/PromptDialog';
+import type { QuotationCancellation, QuotationStatus } from '../../lib/renovation/api';
+import { fmtDate } from '../../vendor/shared/format';
+
+/** Only a draft or sent quotation can be cancelled, never an accepted one or one made into a sales order. */
+export const isCancellable = (status: QuotationStatus, lockedAt: string | null): boolean =>
+  !lockedAt && (status === 'DRAFT' || status === 'SENT');
+
+/** Restore is offered on a cancelled quotation, wherever Cancel is offered on a draft or sent one. */
+export const isRestorable = (status: QuotationStatus, lockedAt: string | null): boolean =>
+  !lockedAt && status === 'CANCELLED';
+
+/** The question before cancelling; the optional reason is kept on the status change's audit row. */
+export const cancelPrompt = (quoteNo: string): PromptOpts => ({
+  title: `Cancel quotation ${quoteNo}?`,
+  body: 'It stays in the list under Cancelled, with its number, and no longer counts in the open value. '
+    + 'If it was cancelled by mistake, you can restore it later.',
+  placeholder: 'Reason (optional)',
+  confirmLabel: 'Cancel quotation',
+});
+
+/** The question before restoring, which says what the quotation goes back to being. */
+export const restoreConfirm = (quoteNo: string): ConfirmOpts => ({
+  title: `Restore quotation ${quoteNo}?`,
+  body: 'It goes back to what it was before it was cancelled, counts in the open value again, '
+    + 'and can be sent, accepted or revised as before.',
+  confirmLabel: 'Restore quotation',
+});
+
+// The banner is read on a quotation that is already cancelled, so it says what can be done now, not "if by mistake".
+const CANCELLED_AFTER = 'It keeps its number, and Restore quotation puts it back as it was.';
+
+/** The banner on a cancelled quotation: who cancelled it, on which day and, when one was typed, why, as the audit log
+ *  holds them ("Cancelled by Lee Wei Siang on 26/12/2026: made by mistake."), then what that means. A quotation
+ *  cancelled, restored and cancelled again shows the latest cancel, which is the one the server reads. */
+export function cancelledNotice(c: QuotationCancellation | null | undefined): string {
+  if (!c) return `This quotation was cancelled. ${CANCELLED_AFTER}`;
+  const reason = c.reason ? `: ${c.reason}${/[.!?]$/.test(c.reason) ? '' : '.'}` : '.';
+  return `Cancelled${c.by ? ` by ${c.by}` : ''} on ${fmtDate(c.on)}${reason} ${CANCELLED_AFTER}`;
+}

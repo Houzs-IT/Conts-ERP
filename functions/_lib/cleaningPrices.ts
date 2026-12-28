@@ -52,10 +52,16 @@ export async function priceBook(env: Env, unitIds: string[]): Promise<(unitId: s
   };
 }
 
-/** The amounts for one clean on one unit, on the clean's day (default today). */
-export async function cleanAmounts(env: Env, unitId: string, kind: string, day?: string | null): Promise<CleanAmounts> {
+/** One unit's prices, read once, for asking about several clean types. */
+export async function cleanBook(env: Env, unitId: string): Promise<(kind: string, day?: string | null) => CleanAmounts> {
   const u = await one<{ layout: string | null; bedrooms: number | null }>(env,
     `SELECT ${(await hasColumn(env, 'units', 'layout_type')) ? 'layout_type' : 'NULL::text'} AS layout, bedrooms FROM units WHERE id = ?`, unitId);
-  if (!u) return { internal: null, external: null, source: null };
-  return (await priceBook(env, [unitId]))(unitId, kind, layoutKey(u.layout, u.bedrooms), day);
+  if (!u) return () => ({ internal: null, external: null, source: null });
+  const book = await priceBook(env, [unitId]);
+  const layout = layoutKey(u.layout, u.bedrooms);
+  return (kind, day) => book(unitId, kind, layout, day);
 }
+
+/** The amounts for one clean on one unit, on the clean's day (default today). */
+export const cleanAmounts = async (env: Env, unitId: string, kind: string, day?: string | null): Promise<CleanAmounts> =>
+  (await cleanBook(env, unitId))(kind, day);

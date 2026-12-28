@@ -14,6 +14,7 @@
 //             payroll, commission, claims); users / roles / permissions / access / keys / password or PIN resets;
 //             mass send and anything that leaves the company (email, WhatsApp, SMS, pushes to outside systems).
 //   normal    everything else.
+import { fieldLabel } from "./words";
 import type { CatalogEntry, DeleteOnlyWhen, DeleteScan, KeepLines, Tier, WriteMethod } from "./types";
 
 /* ---------- no delete, ever (owner rule, 15 Dec 2026) ---------- */
@@ -117,31 +118,31 @@ export function keepLinesRefusal(e: Pick<CatalogEntry, "keepLines" | "deleteOnly
   for (const kl of e.keepLines ?? []) {
     if (!(kl.body in b)) {
       // A list the handler replaces even when it is left out: leaving it out drops every line (review of #1768).
-      if (kl.required) return `${kl.body} must be sent, every line the record has now: without it the record's lines are all replaced by none (a dropped line is a delete)`;
+      if (kl.required) return `${fieldLabel(kl.body)} must be sent, every line the record has now: without it the record's lines are all replaced by none (a dropped line is a delete)`;
       continue;
     }
     const now = b[kl.body];
     const was = pick(before, kl.before);
-    if (!Array.isArray(now) || !Array.isArray(was)) return `${kl.body} replaces the record's lines, and the lines it has now could not be read to check that none is dropped (a dropped line is a delete)`;
-    if (now.length < was.length) return `${kl.body} has ${now.length} line(s) and the record has ${was.length} now: the AI connector never deletes anything, so it never drops a line. Send every line`;
+    if (!Array.isArray(now) || !Array.isArray(was)) return `${fieldLabel(kl.body)} replaces the record's lines, and the lines it has now could not be read to check that none is dropped (a dropped line is a delete)`;
+    if (now.length < was.length) return `${fieldLabel(kl.body)} has ${now.length} line(s) and the record has ${was.length} now: the AI connector never deletes anything, so it never drops a line. Send every line`;
     if (kl.nonZero) {
       const nz = kl.nonZero;
       const skipped = now.findIndex((x) => { const v = x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>)[nz] : undefined; const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN; return !Number.isFinite(n) || n === 0; });
-      if (skipped >= 0) return `line ${skipped + 1} of ${kl.body} has no ${nz}, and a line without one is not saved (a dropped line is a delete)`;
+      if (skipped >= 0) return `line ${skipped + 1} of ${fieldLabel(kl.body)} has no ${nz}, and a line without one is not saved (a dropped line is a delete)`;
     }
     if (kl.match === "position" && kl.pinned) {
       for (let i = 0; i < was.length; i++) {
         const k = lineKey(was[i], kl.pinned.beforeKeys ?? kl.pinned.keys);
-        if (k === null) return `a line of ${kl.body} has nothing to check its place by`;
-        if (lineKey(now[i], kl.pinned.keys) !== k) return `line ${i + 1} of ${kl.body} must be the record's line ${i + 1} (${kl.pinned.keys[0]} ${k}), sent again in its place: lines are matched by place, so leaving one out or moving one would move what is linked to it. Add new lines after the ones it has`;
+        if (k === null) return `a line of ${fieldLabel(kl.body)} has nothing to check its place by`;
+        if (lineKey(now[i], kl.pinned.keys) !== k) return `line ${i + 1} of ${fieldLabel(kl.body)} must be the record's line ${i + 1} (${kl.pinned.keys[0]} ${k}), sent again in its place: lines are matched by place, so leaving one out or moving one would move what is linked to it. Add new lines after the ones it has`;
       }
     }
     if (kl.match === "keys") {
       const sent = new Set(now.map((x) => lineKey(x, kl.keys ?? DEFAULT_KEYS)).filter((k): k is string => k !== null));
       for (const w of was) {
         const k = lineKey(w, kl.beforeKeys ?? kl.keys ?? DEFAULT_KEYS);
-        if (k === null) return `a line of ${kl.body} has nothing to check that it is kept by (a dropped line is a delete)`;
-        if (!sent.has(k)) return `${kl.body} leaves out a line the record has now (${k}): the AI connector never deletes anything, so it never drops a line. Send every line`;
+        if (k === null) return `a line of ${fieldLabel(kl.body)} has nothing to check that it is kept by (a dropped line is a delete)`;
+        if (!sent.has(k)) return `${fieldLabel(kl.body)} leaves out a line the record has now (${k}): the AI connector never deletes anything, so it never drops a line. Send every line`;
       }
     }
   }

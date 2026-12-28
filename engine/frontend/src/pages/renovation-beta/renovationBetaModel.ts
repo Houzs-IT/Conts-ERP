@@ -3,6 +3,7 @@
 
 import { fmtDate, fmtDayMonth } from "../../vendor/shared/format";
 import { INTERNAL_TASKS, RENO_STAGES, STAGE_LABEL, TASK_CATEGORIES } from "../../vendor/shared/renovation-stages";
+import { instalmentState } from "../../vendor/shared/renovation-payment-stage";
 import { CATEGORY_LABEL, type TimelineDoc, type TimelineEntry } from "../projects/renovation/renovationTimelineModel";
 import type { BetaTabKey } from "./renovationBetaTabs";
 import { daysBetween, money, shortDate } from "../projects/renovation/renovationModel";
@@ -12,6 +13,7 @@ import {
   APPT_LABEL, apptLeftText, apptWithDefault, dayWord, deadlineGroups, diff, ds, leftText, ord, todoText,
   type ApptKey, type BoardModel, type DesignProject, type Kind,
 } from "./renovationBetaBoard";
+import { humaniseStatusKey } from "../../vendor/scm/lib/status-pill";
 
 const day = (iso: string): string => iso.slice(0, 10);
 
@@ -106,7 +108,7 @@ const STATUS_LABEL: Record<BetaInstalment["status"], string> = { paid: "Paid", b
 /** The step an instalment unlocks, by its name; null when it is not tied to a step. */
 export function stageName(code: string | null): string | null {
   if (!code) return null;
-  return (STAGE_LABEL as Partial<Record<string, string>>)[code] ?? code;
+  return (STAGE_LABEL as Partial<Record<string, string>>)[code] ?? humaniseStatusKey(code);
 }
 
 export function paymentStrip(payments: BetaPayments): PaymentStrip | null {
@@ -200,7 +202,7 @@ export function todoList(input: TodoInput): TodoRow[] {
 
   const strip = paymentStrip(workspace.payments);
   // Plain sales order payments have no amount or step to chase yet, so only contract instalments become a to-do.
-  const next = strip?.rows.find((r) => r.status !== "paid" && !(r.trigger === "manual" && !r.stageCode));
+  const next = strip?.rows.find((r) => r.status !== "paid" && !r.stepMoney && !(r.trigger === "manual" && !r.stageCode));
   if (next) {
     const reach = stageReach(next.stageCode, currentStage);
     if (reach !== "later") {
@@ -315,7 +317,7 @@ export function designTodoRows(m: BoardModel, p: DesignProject, canAssign: boole
   for (const x of g.todo) {
     if (x.p.id !== p.id) continue;
     const action: TodoAction = x.k === "as" ? { type: "design", label: "Assign", op: "assign" }
-      : x.k === "po" ? { type: "design", label: "PO done", op: "po" }
+      : x.k === "po" ? { type: "design", label: "Mark sent", op: "po" }
       : { type: "design", label: "Book time", op: "book", key: x.k };
     rows.push({ id: `todo-${x.k}`, tone: "warn", group: "to book", title: todoText(m, x), detail: null, action });
   }
@@ -349,8 +351,8 @@ export function taskCodeWords(code: string): string {
 export function plainText(text: string | null): string | null {
   if (text == null) return null;
   return text
-    .replace(/(?<![\w@./-])(?:INTERNAL|CAT):[A-Za-z0-9_]+/g, (m) => taskCodeWords(m))
-    .replace(/(?<![\w@./-])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\w@/-])/g, (m) => m.replace(/_/g, " "));
+    .replace(/(^|[^\w@./-])((?:INTERNAL|CAT):[A-Za-z0-9_]+)/g, (_, before: string, code: string) => before + taskCodeWords(code))
+    .replace(/(^|[^\w@./-])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?![\w@/-])/g, (_, before: string, code: string) => before + code.replace(/_/g, " "));
 }
 
 /** A system entry with its words cleaned; a note a person wrote is shown as written. */
@@ -550,6 +552,7 @@ export interface PaymentCardView {
   look: "paid" | "alert" | "quiet";
   badge: string;
   note: string;
+  isWaitingForFinance?: true;
 }
 
 /** The mockup's three looks. There is no paid date in the data, so a paid card names only the step it unlocked. */
@@ -561,10 +564,16 @@ export function emptyPaymentRows(): PaymentRow[] {
   }));
 }
 
-export function paymentCard(r: Pick<PaymentRow, "status" | "stageCode" | "unlocks"> & Partial<Pick<PaymentRow, "trigger" | "paidOn" | "method" | "waitingSen" | "billedBeforeGoLive" | "paidBeforeGoLive">>, currentStage: string, handoverOn: string | null): PaymentCardView {
+export function paymentCard(r: Pick<PaymentRow, "status" | "stageCode" | "unlocks"> & Partial<Pick<PaymentRow, "trigger" | "paidOn" | "method" | "waitingSen" | "stepMoney" | "billedBeforeGoLive" | "paidBeforeGoLive">>, currentStage: string, handoverOn: string | null): PaymentCardView {
   const { unlocks } = r;
   // A renovation instalment AutoCount invoiced, and was paid, before go-live (chew, 23 Nov 2026).
   if (r.status === "paid" && r.paidBeforeGoLive) return { look: "paid", badge: "Paid", note: "Paid before go-live" };
+  /* The project list's Payment pill names the same payment by the same rule (vendor/shared/renovation-payment-stage.ts).
+     The payment Design waits on, recorded but not confirmed: Design is already open (chew, 18 Dec 2026), so finance is
+     to confirm it, rather than "Needed before Design"; red while part of it is still to come. */
+  const state = instalmentState(r);
+  if (state === "awaiting_finance") return { look: r.stepMoney === "recorded" ? "quiet" : "alert", badge: "Pending confirmation", note: `${money(r.waitingSen ?? 0)} recorded, finance to confirm`, isWaitingForFinance: true };
+  if (state === "short") return { look: "quiet", badge: "Part paid", note: `Does not hold ${unlocks ?? "the next step"}` };
   if (r.billedBeforeGoLive && r.status !== "paid") return { look: "alert", badge: "Not confirmed", note: "Billed before go-live, waiting for payment" };
   // A plain sales order payment (no contract schedule): received or not, with the day and method it came in.
   if (r.trigger === "manual" && !r.stageCode) {
@@ -577,10 +586,6 @@ export function paymentCard(r: Pick<PaymentRow, "status" | "stageCode" | "unlock
       ? { look: "alert", badge: "Not confirmed", note: "Billed, waiting for payment" }
       : { look: "quiet", badge: "Not billed", note: "Not tied to a step" };
   }
-  /* The payment Design waits on, recorded on the sales order but not confirmed by finance yet: Design is already open
-     (chew, 18 Dec 2026), so the card says finance is to confirm it rather than "Needed before Design". */
-  const waitingSen = r.waitingSen ?? 0;
-  if (r.stageCode === "design" && waitingSen > 0) return { look: "alert", badge: "Not confirmed", note: `${money(waitingSen)} recorded, finance to confirm` };
   if (stageReach(r.stageCode, currentStage) !== "later") return { look: "alert", badge: "Not confirmed", note: `Needed before ${unlocks ?? "its step"}` };
   const atHandover = r.stageCode === "handover";
   return { look: "quiet", badge: atHandover ? "At handover" : "Not due yet", note: `Unlocks ${unlocks ?? "its step"}${atHandover && handoverOn ? ` · ${dayMonth(handoverOn)}` : ""}` };
@@ -693,12 +698,20 @@ export function trimTimeline(steps: readonly SiteStep[], showAll: boolean, keepD
 
 export interface StepSlaDays { daysIn: number | null; days: number | null; overdueBy: number | null; enteredOn?: string | null }
 
+/** The word a project step reads on screen. The first step reads "Sales order", as the stage strip and the
+    project page's stepper say, whatever label the company's step list stored for it ("Signed", seeded by migration
+    0083); every other step reads its stored label (experience walk W2-3: the list said "Signed", the strip
+    "Sales order", for the same projects). */
+export const FIRST_STEP_WORD = "Sales order";
+export const flowStepWord = (key: string | null | undefined, stored: string | null | undefined): string | null =>
+  key === "signed" ? FIRST_STEP_WORD : stored ?? null;
+
 /** "Day 1 of 45": the project list and the workspace stepper both read the step SLA (engine stepSla.ts: the day the
     project entered its current step and the days Project Maintenance allows for it), counted from Day 1 on the day it
-    entered. "3d over SLA" once past it, "Starts 2 Nov" when the step's first day is still ahead, null with no SLA data. */
+    entered. "3d late" once past it, "Starts 2 Nov" when the step's first day is still ahead, null with no SLA data. */
 export function slaDayText(sla: StepSlaDays | null | undefined, today: string): string | null {
   if (!sla) return null;
-  if (sla.overdueBy != null && sla.overdueBy > 0) return `${sla.overdueBy}d over SLA`;
+  if (sla.overdueBy != null && sla.overdueBy > 0) return `${sla.overdueBy}d late`;
   if (sla.enteredOn && sla.enteredOn.slice(0, 10) > today) return `Starts ${dayMonth(sla.enteredOn)}`;
   if (sla.daysIn == null) return null;
   return sla.days != null ? `Day ${sla.daysIn + 1} of ${sla.days}` : `Day ${sla.daysIn + 1}`;
@@ -748,7 +761,7 @@ export function stepperItems(i: StepperInput): StepperItem[] {
     const rank = FLOW_RANK[key] ?? 0;
     if (key === "signed") {
       const done = cur >= 1 || soConfirmed(i.soStatus);
-      return { key, label: "Sales order", state: done ? "done" : "later", sub: done ? (i.soDate ? `Signed ${dayMonth(i.soDate)}` : "Signed") : "Not signed yet" };
+      return { key, label: FIRST_STEP_WORD, state: done ? "done" : "later", sub: done ? (i.soDate ? `Signed ${dayMonth(i.soDate)}` : "Signed") : "Not signed yet" };
     }
     const { design } = i;
     if (key === "design" && cur >= 2 && design && design.done < design.total) {

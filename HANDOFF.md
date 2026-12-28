@@ -439,6 +439,9 @@ phone: Settings > System). Connector address: `https://erp.theconts.com/api/mcp`
     `statementId`, `guestId`, `taskId`, `issueId`) without a link gets `url`; any `...Sen` left becomes `...Rm` (a hidden
     figure stays null).
   - **Untested live:** the filtered tools/list and `structuredContent` in Claude / ChatGPT.
+- **25 Dec 2026: the morning brief and urgent alerts are no longer emailed** (owner: no report by email). They are
+  in-app notices; the brief's notice opens System > AI Connector, which shows it. The test-brief and unsubscribe
+  addresses are gone. The Round 4d entry below describes the earlier email form.
 - **Round 4d, morning brief email + urgent alerts (owner 26 Nov 2026, "加 全部一起做"; branch `feat/mcp-4d`).** Mirrors
   Hookka PR #1635. Code: `functions/_lib/mcpProactive.ts` (pure: config, due rules, alerts, debounce, email HTML),
   `mcpProactiveStore.ts` (tables), `mcpProactiveRun.ts` (runs as the person), `aiBrief.ts`; routes

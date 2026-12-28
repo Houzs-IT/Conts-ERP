@@ -5,6 +5,8 @@
    at the file once it has loaded. Callers must call this directly from the tap
    handler, before any await of their own. */
 
+import { inPhoneAppFrame } from "../conts/phoneFiles";
+
 export const POPUP_BLOCKED_MESSAGE =
   "Your browser blocked the new tab. Allow pop-ups for this site and try again.";
 
@@ -12,6 +14,8 @@ export async function openLoadedTab(
   load: () => Promise<string>,
   revokeAfterMs: number | null,
 ): Promise<void> {
+  // Conts: the phone app has no second tab; the loaded file goes to the phone (conts/phoneFiles.ts).
+  if (inPhoneAppFrame()) { window.open(await load(), "_blank"); return; }
   const tab = window.open("", "_blank");
   if (!tab) throw new Error(POPUP_BLOCKED_MESSAGE);
   let url: string;

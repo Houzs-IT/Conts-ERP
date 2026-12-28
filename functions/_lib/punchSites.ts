@@ -13,7 +13,7 @@ export const toSite = (r: PunchSiteRow): PunchSite => ({ id: r.id, name: r.name,
 
 export const RADIUS_MIN = 20;
 export const RADIUS_MAX = 5000;
-export const NOT_MIGRATED_SITES = 'Punch sites need a database update (migration 0469) that has not been applied yet.';
+export const NOT_MIGRATED_SITES = 'Punch sites need a system update from IT.';
 
 export const activeInput = z.object({ isActive: z.boolean({ error: 'Say whether the building is a punch site.' }) });
 

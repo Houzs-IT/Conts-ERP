@@ -30,9 +30,10 @@
  * Pure apart from `WriteDeps`, so the whole propose -> confirm path is unit-tested with a stand-in ERP
  * (src/lib/mcpWrite.test.mjs). mcpActionTools.ts supplies the real deps.
  */
+import { codeWord, dateWords } from './mcpWords';
 import { serverFault } from './mcpRedact';
-import { ACTIONS_OFF, actionBodyAllowed, outsideRecipients, validConfirmationId, type ActionKind } from './mcpActions';
-import { OUTSIDE_APPROVAL_NOTE, addressesIn, approvalReplyText, dailyLimitRefusal, hasUnsafeText, textRefusal } from './mcpCatalog';
+import { ACTIONS_OFF, NOT_OPEN_TEXT, actionBodyAllowed, outsideRecipients, validConfirmationId, type ActionKind } from './mcpActions';
+import { OUTSIDE_APPROVAL_NOTE, addressesIn, approvalReplyText, hasUnsafeText, textRefusal } from './mcpCatalog';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {});
@@ -55,7 +56,7 @@ export const WRITE_ACTION_LABELS: Record<WriteAction, string> = {
 export const writeSettingKey = (a: WriteAction) => `mcp.action.${a}`;
 export const actionOffMessage = (a: WriteAction) =>
   `"${WRITE_ACTION_LABELS[a]}" is switched off by your admin. Management can turn it on under AI write actions on System > AI Connector.`;
-export const NOT_READY = 'This AI action is not set up on this system yet (its database update, migration 0396, has not been applied).';
+export const NOT_READY = 'This AI action is not set up on this system yet (IT still has a system update to do).';
 
 export type WriteKind = 'mail_reply' | 'reservation_note' | 'cleaning_note';
 export const WRITE_KINDS: readonly WriteKind[] = ['mail_reply', 'reservation_note', 'cleaning_note'];
@@ -169,6 +170,7 @@ export function buildMailReply(args: Obj, threads: WaitingThread[]): { ok: true;
     text,
     '',
     'It leaves the company once sent and cannot be called back. If a colleague replies to this email before you confirm, it is NOT sent (Mail Center\'s reply guard). It is kept in the email\'s thread in Mail Center.',
+    'Nothing is sent yet. To send it, say yes here.',
   ].filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
   return { ok: true, payload: { threadId: t.id, text, afterMessageId: t.newestMessageId, to, recipients, subject: t.subject, mailbox: t.mailbox }, summary };
 }
@@ -236,11 +238,9 @@ export interface WriteDeps {
   /** Sends a high proposal for approval in the ERP once: its new expiry, or null. */
   arm: (id: string) => Promise<string | null>;
   peekPending: (id: string) => Promise<ActionKind | null>;
-  /** Claims it once, the daily limit in the same SQL step: the row, 'limit', or null. */
-  consumePending: (id: string) => Promise<PendingRow | 'limit' | null>;
+  /** Claims it once (single use; no daily ceiling): the row, or null. */
+  consumePending: (id: string) => Promise<PendingRow | null>;
   finishPending: (id: string, outcome: 'done' | 'failed', result: string) => Promise<void>;
-  /** Confirmed actions of this person in 24 hours, normal and high apart (mcpCatalog.ts DAILY_LIMITS). */
-  confirmedToday: () => Promise<{ normal: number; high: number }>;
   /** THE one in-process write as the person: a single-use permit for exactly this method, path and body fence. */
   write: (actionId: string, req: { method: 'PATCH'; path: string; body: Obj; fence: 'reservation_note' | 'cleaning_note' }) => Promise<{ status: number; body: unknown }>;
   /** Mail Center: the sign-on (single-use permit), the engine reply, sign out. */
@@ -317,7 +317,7 @@ export async function proposeWrite(d: WriteDeps, tool: 'propose_mail_reply' | 'p
     const { threadId, to } = p.payload;
     // The Connect rule (owner, 14 Dec 2026): a reply leaving the company is never sent from the chat.
     const outside = outsideRecipients('mail_reply', p.payload);
-    if (outside.length && !(await d.approvalReady())) return { ok: false, status: 503, target, message: 'Not proposed: a reply outside the company needs the in-app approval, which is not set up on this system yet (migration 0475). Reply in Mail Center instead.' };
+    if (outside.length && !(await d.approvalReady())) return { ok: false, status: 503, target, message: 'Not proposed: a reply outside the company needs the in-app approval, which is not set up on this system yet. Reply in Mail Center instead.' };
     const sw = outside.length ? await d.outsideSendRefusal('mail_reply') : null;
     if (sw) return { ok: false, status: 403, target, message: sw };
     const summary = outside.length ? `${p.summary}\n\nOUTSIDE the company: ${outside.join(', ')}. ${OUTSIDE_APPROVAL_NOTE}` : p.summary;
@@ -344,13 +344,13 @@ export async function proposeWrite(d: WriteDeps, tool: 'propose_mail_reply' | 'p
     if (!r) return { ok: false, status: 502, target, message: 'That reservation could not be read.' };
     ({ id: ref, notes: existing } = r);
     label = r.ref;
-    summary = `Add to the staff notes of reservation ${r.ref} (${[r.guest, r.unit, r.checkIn ? `${r.checkIn} to ${r.checkOut}` : '', r.state].filter(Boolean).join(' · ')}):\n"${t.text}"\nIt is added as a new line with today's date and your name, after the notes already there. Staff notes are internal: guests and owners do not see them.`;
+    summary = `Add to the staff notes of reservation ${r.ref} (${[r.guest, r.unit, r.checkIn ? `${dateWords(r.checkIn) ?? r.checkIn} to ${dateWords(r.checkOut) ?? r.checkOut}` : '', codeWord(r.state)].filter(Boolean).join(' · ')}):\n"${t.text}"\nIt is added as a new line with today's date and your name, after the notes already there. Staff notes are internal: guests and owners do not see them.\nNothing is saved yet. To save it, say yes here.`;
   } else {
     const c = readCleaning(found.value);
     if (!c) return { ok: false, status: 502, target, message: 'That cleaning job could not be read.' };
     ({ id: ref, notes: existing } = c);
     label = [c.unit, c.kind].filter(Boolean).join(' ') || c.id;
-    summary = `Add to the notes for the cleaner on the cleaning job ${label} (${c.state}):\n"${t.text}"\nIt is added as a new line with today's date and your name, after the notes already there. The cleaner sees it on the job in the field app.`;
+    summary = `Add to the notes for the cleaner on the cleaning job ${label} (${codeWord(c.state)}):\n"${t.text}"\nIt is added as a new line with today's date and your name, after the notes already there. The cleaner sees it on the job in the field app.\nNothing is saved yet. To save it, say yes here.`;
   }
   if (!(await d.canWrite('PATCH', WRITE_ROUTES[kind].path(ref)))) return { ok: false, status: 403, target, message: noAccess(kind === 'reservation_note' ? 'reservations' : 'cleaning jobs') };
   const fits = appendNote(existing, line, NOTE_CAP[kind]);
@@ -376,16 +376,13 @@ export async function confirmWrite(d: WriteDeps, rawId: string): Promise<WriteOu
   if (tier?.tier === 'high') {
     if (tier.armed) return { ok: false, status: 409, target, message: 'This already waits for approval in the ERP. Nothing more can be done from the chat: the person approves or rejects it on System > AI Connector, "AI actions waiting for your approval".' };
     const expiresAt = await d.arm(cid);
-    if (!expiresAt) return { ok: false, status: 404, target, message: 'That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.' };
+    if (!expiresAt) return { ok: false, status: 404, target, message: NOT_OPEN_TEXT };
     await d.audit('ai_connector.sent_for_approval', 'mcp_pending_actions', cid, { via: 'AI Connector', confirmationId: cid, kind: peek, expiresAt });
     const message = approvalReplyText(d.origin ?? '', expiresAt, 'it goes outside the company');
     return { ok: true, status: 202, target: `sent for approval ${target}`, message, body: { done: false, awaitingApproval: true, expiresAt, message } };
   }
-  const limit = dailyLimitRefusal('normal', await d.confirmedToday());
-  if (limit) return { ok: false, status: 429, target, message: limit };
   const row = await d.consumePending(cid);
-  if (row === 'limit') return { ok: false, status: 429, target, message: dailyLimitRefusal('normal', { normal: Infinity, high: Infinity }) ?? 'Daily limit reached.' };
-  if (!row || !isWriteKind(row.kind)) return { ok: false, status: 404, target, message: 'That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.' };
+  if (!row || !isWriteKind(row.kind)) return { ok: false, status: 404, target, message: NOT_OPEN_TEXT };
   const kind = row.kind;
   const p = obj(row.payload);
   let r: { ok: boolean; message: string; status: number; after?: Obj };

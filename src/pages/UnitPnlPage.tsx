@@ -306,7 +306,7 @@ function ByUnit({ rows, units, flags, holes, onUnit }: { rows: UnitMonthInput[];
   return (
     <DataTable<UnitRow> id="finance.unit-pnl" columns={columns} rows={list} rowKey={r => r.unitId} onRowClick={r => onUnit(r.unitId)}
       exportName="unit-pnl-by-unit" noun={['unit', 'units']} defaultSort="company:asc" pageSize={50}
-      above={<p className="m-0 px-4 py-2 text-meta text-muted-ink">Each unit over the months shown. Lowest company result first; click a unit for its own P&L.</p>} />
+      above={<p className="m-0 px-4 py-2 text-meta text-muted-ink">Each unit over the months shown. Lowest company result first.</p>} />
   );
 }
 

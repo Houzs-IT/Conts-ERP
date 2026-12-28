@@ -17,9 +17,11 @@ export interface CleanProofWords {
  * After (proof of work, at least one needed to complete). Several files picked at once go up one request each, with
  * progress and the names of any that failed (MediaGallery). Uploading never completes the job (owner, 2 Nov 2026).
  */
-export function CleanProof({ taskId, unitLabel, media, done, words, hint, onUploaded, onRemove, openAddRef }: {
+export function CleanProof({ taskId, unitLabel, media, done, words, hint, onUploaded, onRemove, openAddRef, addAfterElsewhere }: {
   taskId: string; unitLabel: string; media: MediaItem[]; done: boolean; words: CleanProofWords; hint?: ReactNode;
   onUploaded: () => void; onRemove?: (m: MediaItem) => void; openAddRef?: { current: (() => void) | null };
+  /** The action bar shows "Add After photos" now, so the After tile is not drawn as a second one (walk W7-29). */
+  addAfterElsewhere?: boolean;
 }) {
   const [stage, setStage] = useState<CleanStage>('after');
   const counts = stageCounts(media);
@@ -39,7 +41,7 @@ export function CleanProof({ taskId, unitLabel, media, done, words, hint, onUplo
       {/* Keyed by stage so a batch still uploading is not shown under the other stage. */}
       <MediaGallery key={stage} items={shown} upload={done ? undefined : uploadTo(`/tasks/${taskId}/photos`, { stage }, unitLabel)} onDone={() => onUploaded()}
         onRemove={done ? undefined : onRemove} addLabel={stage === 'before' ? words.addBefore : words.addAfter}
-        emptyText={stage === 'before' ? words.noBefore : words.noAfter} openAddRef={inner} />
+        emptyText={stage === 'before' ? words.noBefore : words.noAfter} openAddRef={inner} hideAddTile={!!addAfterElsewhere && stage === 'after'} />
     </section>
   );
 }

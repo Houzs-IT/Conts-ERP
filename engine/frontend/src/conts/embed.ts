@@ -7,6 +7,8 @@
 import { tokenStore, passStore } from "../api/client";
 import "./embed.css";
 import { isFinanceScreen } from "./financeScreens";
+import { startPhoneFiles } from "./phoneFiles";
+import { startFrameTimings } from "./pageTiming";
 
 /** Pages allowed to hold this app in a frame and steer it. */
 const PARENTS = [
@@ -53,6 +55,8 @@ export function consumeContsSignIn(): void {
     if (t && sp) passStore.set(sp, false);
     const path = isOwnPath(p) ? p : "/";
     window.history.replaceState(null, "", path);
+    // Not after the sign-in check: New PO sat on grey boxes while its files waited for it (24 Dec 2026).
+    void import("../lib/prefetch-routes").then((m) => m.loadOpeningPage(path)).catch(() => {});
   } catch {
     window.history.replaceState(null, "", "/");
   }
@@ -73,6 +77,13 @@ const tellLocation = () => {
   if (!parentOrigin) return;
   try { window.parent.postMessage({ type: "conts:location", path: here() }, parentOrigin); } catch { /* no parent */ }
 };
+
+/** Tells Property OS the record on screen was not found ({ type: "conts:missing", path }), so it forgets it as the
+ *  place its menu was left (experience walk W8-42). */
+export function tellMissing(): void {
+  if (!parentOrigin) return;
+  try { window.parent.postMessage({ type: "conts:missing", path: here() }, parentOrigin); } catch { /* no parent */ }
+}
 
 export function tellSignedOut(): void {
   if (!CONTS_EMBEDDED) return;
@@ -153,10 +164,12 @@ export function listenForContsNavigation(): void {
   window.addEventListener("message", (e: MessageEvent) => {
     if (!trusted(e.origin)) return;
     parentOrigin = e.origin;
-    const parentMessage = e.data as { type?: string; path?: string; theme?: unknown; side?: unknown } | null;
+    const parentMessage = e.data as { type?: string; path?: string; theme?: unknown; side?: unknown; app?: unknown } | null;
     // Property OS's light or dark theme: the Beta screens read it as data-beta-skin on <html> (renovationBetaTheme.ts).
     // Opened on its own this app never hears it, so it stays light.
     if (parentMessage?.type === "conts:theme") {
+      // Property OS is the phone app: files and printing go through it (phoneFiles.ts).
+      if (parentMessage.app === true) startPhoneFiles((m) => window.parent.postMessage(m, parentOrigin));
       const skin = betaSkinFor(parentMessage.theme);
       if (skin) document.documentElement.dataset.betaSkin = skin;
       const side = contsSideFor(parentMessage.side);
@@ -179,6 +192,7 @@ export function listenForContsNavigation(): void {
   }
   window.addEventListener("popstate", () => { markArea(); tellLocation(); });
   markArea();
+  startFrameTimings((rows) => { if (parentOrigin) window.parent.postMessage({ type: "conts:page-speed", rows }, parentOrigin); });
   // Lets Property OS know the frame is ready to be steered, and when the session has ended.
   try { window.parent.postMessage({ type: "conts:ready" }, "*"); } catch { /* no parent */ }
   // And when a screen is on view: until then the frame is blank while it signs in and loads, so Property OS keeps

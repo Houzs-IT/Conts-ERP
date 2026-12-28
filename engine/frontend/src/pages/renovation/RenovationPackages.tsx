@@ -1,3 +1,4 @@
+import { isBoolean, isString, oneOf, useListMemory } from '../../hooks/useListMemory';
 import { useMemo, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileDown, Plus } from 'lucide-react';
@@ -59,10 +60,10 @@ export function RenovationPackages(): ReactElement {
   const navigate = useNavigate();
   const { can } = useAuth();
   const list = usePackages();
-  const [q, setQ] = useState('');
-  const [kind, setKind] = useState<'' | PackageKind>('');
-  const [status, setStatus] = useState<'' | PackageStatus>('');
-  const [fromSo, setFromSo] = useState(false);
+  const [q, setQ] = useListMemory('packages', 'q', '', isString);
+  const [kind, setKind] = useListMemory<'' | PackageKind>('packages', 'kind', '', oneOf('', 'PACKAGE', 'KIT', 'PACKAGE_KIT'));
+  const [status, setStatus] = useListMemory<'' | PackageStatus>('packages', 'status', '', oneOf('', 'DRAFT', 'ACTIVE', 'INACTIVE'));
+  const [fromSo, setFromSo] = useListMemory('packages', 'fromSo', false, isBoolean);
   const all = useMemo(() => list.data?.packages ?? [], [list.data]);
   const packagesInAnyStatus = useMemo(() => {
     const words = q.trim().toLowerCase();
@@ -99,7 +100,7 @@ export function RenovationPackages(): ReactElement {
         columns={COLUMNS}
         getRowKey={(r) => r.id}
         onRowClick={(r) => navigate(`/scm/renovation/packages/${r.id}`)}
-        mobileCard={{ primary: 'code', cells: ['name', 'kind', 'status', 'lines', 'total'] }}
+        mobileCard={{ primary: 'code', sub: 'name', state: 'status', cells: ['kind', 'lines', 'total'] }}
         emptyLabel={q || kind || status ? 'Nothing matches.' : 'No packages yet.'}
         toolbarFilters={(
           <>

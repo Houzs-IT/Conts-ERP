@@ -4,7 +4,7 @@ import { classifyPath, redactMoney, redactSecrets } from "./access";
 import { ALL_PAGES_MAX_ROWS, joinedReply, pagingOf, readAllPages, type PageRead } from "./all-pages";
 import { fileIdOf, parseFileId, pickDocumentHit, runGetDocument, runGetFile, type DocRead, type FetchedFile, type GetDocumentDeps, type GetDocumentReply } from "./documents";
 import { FILE_MAX_BYTES, PART_MAX_BYTES } from "./file-parts";
-import { RATE_PER_DAY, RATE_PER_MINUTE } from "./ratelimit";
+import { RATE_PER_MINUTE } from "./ratelimit";
 import { consentRefusal } from "./routes";
 import { parseFetchId, portalLink, searchResults } from "./shape";
 import { validRedirectUri, validVerifier } from "./store";
@@ -267,8 +267,7 @@ describe("sign-in checks", () => {
     expect(validVerifier("a".repeat(43))).toBe(true);
     expect(validVerifier("a".repeat(42))).toBe(false);
   });
-  it("rate limit: 60 a minute, 3,000 a day (claimed atomically: readhardening.test.ts)", () => {
+  it("rate limit: 60 a minute (claimed atomically: readhardening.test.ts)", () => {
     expect(RATE_PER_MINUTE).toBe(60);
-    expect(RATE_PER_DAY).toBe(3000);
   });
 });

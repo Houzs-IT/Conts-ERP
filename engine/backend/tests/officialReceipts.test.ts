@@ -102,7 +102,10 @@ describe('the manual confirm', () => {
     });
     const res = await app.request('/accounting/receipts/7/formalise', { method: 'POST' });
     expect(res.status).toBe(409);
-    expect(((await res.json()) as { message: string }).message).toContain('Voucher numbering');
+    expect(await res.json()).toEqual({
+      error: 'bank_letter_missing',
+      message: '310-0010 has no voucher letter yet, so the payment was not confirmed. Set its letter on Bank and voucher numbering, then confirm again.',
+    });
     expect(sb.tables.acc_official_receipts[0]).toMatchObject({ status: 'DRAFT' });
   });
 });

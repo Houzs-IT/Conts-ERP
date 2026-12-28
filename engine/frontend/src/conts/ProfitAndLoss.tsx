@@ -1,7 +1,7 @@
 // Conts only (not part of Houzs's code): Profit and loss by department — /scm/pnl?view=overall|rental|cleaning|
 // maintenance|renovation|company (finance, 18 Dec 2026; the design approved on the P&L canvas). Property OS lists the
 // views under Finance › Reports › Profit and loss; the view is chosen there, not on the page. What each view reads, and
-// why Rental is worked out as Rental less its two teams: profitAndLoss.ts.
+// why Rental is worked out as Rental less its two teams: profitAndLossData.ts.
 //
 // The page: a month (‹ month year ›), how many months back (1, 3, 6, 12, or the fiscal year to date), the level (L1–L5)
 // and Excel / PDF; four figures for the period (gross profit, income, cost of sales, gross margin); on Overall, each
@@ -17,7 +17,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Download, Printer } from "lucide-react";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
-import { fmtSenPlain } from "../vendor/shared/format";
+import { fmtSenPlain, fmtDate } from "../vendor/shared/format";
 import { mergeColumns, monthlyLinesAtLevel, monthsBack, pnlLines, type FlatLine, type MonthlyLine } from "../vendor/scm/lib/report-monthly";
 import type { ReportSheet } from "../vendor/scm/lib/report-sheet";
 import { downloadReportXlsx } from "../vendor/scm/lib/report-sheet-xlsx";
@@ -33,7 +33,7 @@ import {
 import {
   LEVELS, MONTH_NAMES, SPANS, cellOf, departmentRows, lessLines, monthWords, periodColumns, planFor, queryString, sideSheet, spanLabel, spanMonths,
   statementSheet, tilesOf, viewInfo, viewOf, type PnlPart, type PnlQuery, type PnlView, type SideColumn, type Span,
-} from "./profitAndLoss";
+} from "./profitAndLossData";
 
 type PnlResponse = Parameters<typeof pnlLines>[0] & { departments?: PnlPart[] };
 
@@ -122,7 +122,7 @@ function CheckedLines({ title, lines }: { title: string; lines: readonly Checked
         <tbody>
           {lines.map((l, i) => (
             <tr key={`${l.jeNo}-${i}`}>
-              <td style={left}>{l.date}</td>
+              <td style={left}>{fmtDate(l.date)}</td>
               <td style={left}>{l.jeNo}</td>
               <td style={{ ...left, whiteSpace: "normal" }}>{l.source}{l.notes ? <span style={{ color: C.muted }}> · {l.notes}</span> : null}</td>
               <td style={left}>{l.accountCode} · {l.accountName}</td>
@@ -354,7 +354,7 @@ export function ProfitAndLoss() {
           </div>
           <div role="group" aria-label="Level" style={{ display: "flex", alignItems: "center", gap: 6, color: C.muted }}>Level
             <div style={{ ...box, padding: 2 }}>
-              {LEVELS.map((n) => <button key={n} type="button" style={{ ...seg(n === level), padding: "0 8px" }} aria-pressed={n === level} onClick={() => setLevel(n)}>L{n}</button>)}
+              {LEVELS.map((n) => <button key={n} type="button" style={{ ...seg(n === level), padding: "0 8px" }} aria-pressed={n === level} aria-label={`Level ${n}`} onClick={() => setLevel(n)}>{n}</button>)}
             </div>
           </div>
           <div style={{ position: "relative" }}>

@@ -1,15 +1,27 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { TONE } from '../lib/vocabulary';
 import type { Tone } from '../lib/types';
+import { TOP_CENTRE, toastPlace } from '../lib/toastPlace';
 
 interface Toast { id: number; tone: Tone; title: string; body?: string }
+
+function openDrawer(): { left: number; headerBottom: number | null } | null {
+  const drawers = document.querySelectorAll<HTMLElement>('[data-side-drawer]');
+  const drawer = drawers[drawers.length - 1];
+  if (!drawer) return null;
+  const head = drawer.querySelector<HTMLElement>('header, .sticky');
+  return { left: drawer.getBoundingClientRect().left, headerBottom: head ? head.getBoundingClientRect().bottom : null };
+}
 
 const Ctx = createContext<{ push: (t: Omit<Toast, 'id'>) => void } | null>(null);
 
 /** A toast is never the only record of something the user must revisit. */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Toast[]>([]);
+  const [place, setPlace] = useState<CSSProperties>(TOP_CENTRE);
+  // Placed before the first paint of a toast, so it never shows over the drawer and then jumps.
+  useLayoutEffect(() => { if (items.length) setPlace(toastPlace(openDrawer())); }, [items.length]);
   // Each toast's dismiss timer, cleared if the provider goes away first (Houzs 16717662f): no state set after unmount.
   const timers = useRef(new Set<number>());
   useEffect(() => () => { timers.current.forEach(t => window.clearTimeout(t)); timers.current.clear(); }, []);
@@ -33,7 +45,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div
         aria-live="polite"
         // Top centre: clear of the right-hand drawers and their action buttons, which a bottom-right toast covered.
-        style={{ position: 'fixed', top: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 80, display: 'flex', flexDirection: 'column', gap: 9, alignItems: 'center', width: 'max-content', maxWidth: 'calc(100vw - 32px)' }}
+        style={{ position: 'fixed', transform: 'translateX(-50%)', zIndex: 80, display: 'flex', flexDirection: 'column', gap: 9, alignItems: 'center', width: 'max-content', maxWidth: 'calc(100vw - 32px)', ...place }}
       >
         {items.map(t => (
           <div

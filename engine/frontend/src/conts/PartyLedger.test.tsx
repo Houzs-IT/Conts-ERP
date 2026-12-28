@@ -36,6 +36,25 @@ describe("Customer ledger", () => {
     expect(screen.getByText("JE-3 · 2000000")).toBeTruthy();
   });
 
+  // W5-39: the ledger only moves when finance confirms, so money already received still reads as owed.
+  it("says how much of what is owed has been received and waits for finance to confirm", () => {
+    ledger = {
+      party: { code: "301-M001", name: "MS LEE", control_account: "301-0000" }, from: "2026-11-01", to: "2026-11-30",
+      openingSen: 0, debitSen: 3_000_000, creditSen: 0, closingSen: 3_000_000, lines: [], unconfirmedReceived: { count: 1, sen: 86_400 },
+    };
+    at("/scm/party-ledger?kind=debtor&code=301-M001&from=2026-11-01&to=2026-11-30");
+    expect(screen.getByText("of which RM 864.00 received, waiting for finance to confirm (1 payment)")).toBeTruthy();
+  });
+
+  it("says nothing of it when no money is waiting", () => {
+    ledger = {
+      party: { code: "301-M001", name: "MS LEE", control_account: "301-0000" }, from: "2026-11-01", to: "2026-11-30",
+      openingSen: 0, debitSen: 3_000_000, creditSen: 0, closingSen: 3_000_000, lines: [], unconfirmedReceived: { count: 0, sen: 0 },
+    };
+    at("/scm/party-ledger?kind=debtor&code=301-M001&from=2026-11-01&to=2026-11-30");
+    expect(screen.queryByText(/waiting for finance to confirm/)).toBeNull();
+  });
+
   it("a customer in credit is marked", () => {
     ledger = { party: { code: "301-M001", name: "MS LEE", control_account: "301-0000" }, from: "2026-11-01", to: "2026-11-30", openingSen: 0, debitSen: 0, creditSen: 50_000, closingSen: -50_000, lines: [] };
     at("/scm/party-ledger?kind=debtor&code=301-M001&from=2026-11-01&to=2026-11-30");

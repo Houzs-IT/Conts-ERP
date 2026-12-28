@@ -23,9 +23,10 @@ import { deliverPdfBlob, type PdfAction } from '../../vendor/scm/lib/pdf-common'
 import { DataGridCompat, type GridColumn } from '../../components/DataGridCompat';
 import { cancelledDocNoClass, cancelledRowClass } from '../../lib/scm';
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
-import { statusLabel } from '../../vendor/scm/lib/status-pill';
+import { humaniseStatusKey, statusLabel } from '../../vendor/scm/lib/status-pill';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
+import { setupPageOf, type SetupPage } from '../../conts/setupPages';
 import { useAuth as useHouzsAuth } from '../../auth/AuthContext';
 import { fmtDateOrDash, fmtMoneySen } from '@2990s/shared';
 import styles from './Suppliers.module.css';
@@ -410,6 +411,7 @@ export const PaymentVouchers = () => {
     }
     setBatchRunning(true);
     const failures: string[] = [];
+    let fix: SetupPage | null = null;
     let done = 0;
     const mut = kind === 'prepare' ? preparePv : kind === 'check' ? checkPv : approvePv;
     for (const r of targets) {
@@ -418,6 +420,7 @@ export const PaymentVouchers = () => {
         done += 1;
       } catch (e) {
         failures.push(`${r.pv_number}: ${e instanceof Error ? e.message : 'Something went wrong.'}`);
+        fix = fix ?? setupPageOf(e);
       }
     }
     setBatchRunning(false);
@@ -426,6 +429,7 @@ export const PaymentVouchers = () => {
       title: `${done} of ${targets.length} ${kind === 'prepare' ? 'prepared' : kind === 'check' ? 'checked' : 'approved & posted'}`,
       body: failures.length > 0 ? failures.join('\n') : 'Nothing refused.',
       tone: failures.length > 0 ? 'error' : 'info',
+      ...(fix ? { link: { label: 'Set it now', to: fix.to } } : {}),
     });
   };
 
@@ -645,7 +649,7 @@ export const PaymentVouchers = () => {
           />
           {/* The SO strip's own FilterPills slab (owner 2026-07-26). */}
           <FilterPills
-            options={STATUS_CHIPS.map((s) => ({ value: s as string, label: CHIP_LABELS[s] ?? s }))}
+            options={STATUS_CHIPS.map((s) => ({ value: s as string, label: CHIP_LABELS[s] ?? humaniseStatusKey(s) }))}
             value={statusChip}
             onChange={(v) => setStatusChip(v)}
           />
@@ -700,6 +704,7 @@ export const PaymentVouchers = () => {
       <DataGridCompat<PaymentVoucherRow>
         rows={searchTransition.resultsAreStale ? [] : rows}
         columns={columns}
+        mobileCard={{ primary: 'payee_name', sub: 'pv_number', state: 'status', cells: ['total_sen', 'voucher_date', 'notes', 'pay_bank'] }}
         storageKey={PV_LIST_STORAGE_KEY}
         exportName="Payment Vouchers"
         rowKey={(r) => r.id}

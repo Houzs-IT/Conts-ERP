@@ -280,7 +280,7 @@ export const ApInvoiceForm = ({
               pile of bills goes through the pile page ("Scan bills" on the
               list), one AP invoice each. */}
           <label style={{ fontSize: 'var(--fs-12)', color: 'var(--c-orange)', cursor: 'pointer', fontWeight: 600, whiteSpace: 'nowrap' }}>
-            📷 {extract.isPending ? 'Reading…' : 'Scan bill (OCR)'}
+            📷 {extract.isPending ? 'Reading…' : 'Scan bill'}
             <input type="file" multiple accept={PV_FILE_ACCEPT} aria-label="Scan bill files" style={{ display: 'none' }}
               disabled={extract.isPending}
               onChange={(e) => { void onScanFiles(e.target.files); e.target.value = ''; }} />

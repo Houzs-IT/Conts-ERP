@@ -314,7 +314,7 @@ Lower density, simpler language, no internal shorthand (guide 15).
 | Destructive | Consequence plus recovery | Cancel this reservation? This releases the dates and notifies the guest. |
 | Empty state | Reason plus next action | No maintenance jobs match these filters. Clear filters. |
 | Error | What failed plus recovery | Statement could not be generated. Check the date range and try again. |
-| Success | Completed action and result | Cleaner assigned. Nurul has been notified. |
+| Success | Completed action and result | Cleaner assigned. Nurul sees it when they open the app. |
 | Permission | Restriction plus route | You can view this owner payout but cannot edit it. Ask a Finance Admin for access. |
 | Disabled action | Explain why | Cannot send. This statement is still a draft. |
 

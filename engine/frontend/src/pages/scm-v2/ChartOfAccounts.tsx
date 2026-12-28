@@ -27,12 +27,16 @@ import {
   type ChartRow, type ChartImportRow, type AccountSection,
 } from '../../vendor/scm/lib/accounting-queries';
 import { useAuth as useHouzsAuth } from '../../auth/AuthContext';
+import { HOUZS_COMPANY_CODE, defaultBrandingForCompany, shortCompanyName } from '../../lib/branding';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
+/** A company's column says the company, not its code: the code HOUZS is The Conts (W6-29). */
+export const companyLabel = (code: string): string =>
+  (code === HOUZS_COMPANY_CODE || code === '2990' ? shortCompanyName(defaultBrandingForCompany(code).companyName) : code);
 
 /* ── The AutoCount export, parsed (the scan page's discipline) ───────────── */
 
@@ -471,7 +475,7 @@ export const ChartOfAccounts = () => {
          re-ticking the header). */
       if (!quickMode || kids.length > 0) {
         const ok = await askConfirm({
-          title: `Untick ${row.code} for ${companies.find((c) => c.id === companyId)?.code ?? companyId}?`,
+          title: `Untick ${row.code} for ${companyLabel(companies.find((c) => c.id === companyId)?.code ?? String(companyId))}?`,
           body: kids.length > 0
             ? `This is a header — its ${kids.length} active sub-account(s) go off with it.`
             : 'The account is kept (history stays); it just stops being offered in this company.',
@@ -688,7 +692,7 @@ export const ChartOfAccounts = () => {
                       return next;
                     })}
                   />
-                  {co.code}
+                  {companyLabel(co.code)}
                 </label>
               ))}
             </div>
@@ -869,7 +873,7 @@ export const ChartOfAccounts = () => {
                         <th style={stickyTh}>Name</th>
                         <th style={stickyTh}>Type</th>
                         {companies.map((co) => (
-                          <th key={co.id} style={{ ...stickyTh, textAlign: 'center' }}>{co.code}</th>
+                          <th key={co.id} style={{ ...stickyTh, textAlign: 'center' }}>{companyLabel(co.code)}</th>
                         ))}
                         {canManage && <th style={stickyTh} aria-label="actions" />}
                       </>

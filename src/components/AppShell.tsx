@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { lazyPage } from '../lib/lazyPage';
 import { useScrollMemory } from '../lib/useScrollMemory';
 import { useDevice } from '../lib/deviceClass';
 import Sidebar, { LOOKS, readWs, sidebarLookKey, useDarkTheme } from './Sidebar';
@@ -13,7 +14,7 @@ import { color, dcGlass } from '../theme';
 import { workspaceOf } from '../lib/navigation';
 import { useSession } from '../lib/session';
 
-const DemoBand = lazy(() => import('./DemoBand'));
+const DemoBand = lazyPage(() => import('./DemoBand'));
 
 /** Persisted so the collapse choice survives a reload (BUTTONS §2, Writes = localStorage).
  *  Storage can throw (private mode, blocked cookies), so every access is guarded. */

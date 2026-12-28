@@ -254,7 +254,7 @@ export async function buildDoExportRows(
   deps: DoListRowDeps,
   window: ExportWindow,
 ): Promise<DoExportRows> {
-  const head = await filterDoList(orderDoList(fromDoList(sb, headerCols), params.sort), params, c, scopeIds)
+  const head = await filterDoList(orderDoList(fromDoList(sb, headerCols, undefined, scopeIds), params.sort), params, c, scopeIds)
     .range(window.offset, window.offset + window.limit - 1);
   if (head.error) return { error: `delivery orders: ${head.error.message}` };
   const raw = (head.data ?? []) as unknown as Array<{ id: string } & Record<string, unknown>>;

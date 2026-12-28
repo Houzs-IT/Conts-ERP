@@ -116,7 +116,7 @@ quotes.post('/', async (c) => {
   // cold-start negative-cache, up to 30s) would 500 on the NOT NULL constraint.
   // Guard up front with a clean 409 — mirrors sales-analysis.ts PUT /targets.
   if (activeCompanyId(c) == null) {
-    return c.json({ error: 'company_unresolved' }, 409);
+    return c.json({ error: 'company_unresolved', message: 'The system could not tell which company you are working in just now. Wait a few seconds and press Save again; nothing was saved.' }, 409);
   }
 
   let body: any;

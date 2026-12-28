@@ -143,7 +143,7 @@ describe('the monthly view', () => {
     try {
       draw();
       fireEvent.click(within(screen.getByRole('group', { name: 'Months' })).getByRole('button', { name: '3' }));
-      fireEvent.click(within(screen.getByRole('group', { name: 'Levels' })).getByRole('button', { name: 'L1' }));
+      fireEvent.click(within(screen.getByRole('group', { name: 'Levels' })).getByRole('button', { name: 'Level 1' }));
     } finally { vi.useRealTimers(); }
     expect(screen.queryByText('900-A001 — RENT')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Expand OPERATING EXPENSE' }));

@@ -32,11 +32,12 @@ import { prepareImageForUpload } from "../lib/imagePipeline";
 import { useAuth } from "../auth/AuthContext";
 import { isSalesDirectorUser } from "../auth/salesAccess";
 import { relativeTime, cn } from "../lib/utils";
-import { inviteExpiry, inviteLink } from "../lib/invitations";
+import { copyInviteLink, inviteExpiry } from "../lib/invitations";
 import { formatPhone } from "../vendor/shared/phone";
 import type { TeamMember, Invitation, Role, Department, Position } from "../types";
 import { MemberOrgPerformance } from "./team/MemberOrgPerformance";
 import { TeamDirectory } from "./team/TeamDirectory";
+import { useMemberSignIn } from "./team/useMemberSignIn";
 import { TeamOrgChartV2 } from "./team/TeamOrgChartV2";
 import { TeamDepartmentsV2 } from "./team/TeamDepartmentsV2";
 import { TeamMailboxesV2 } from "./team/TeamMailboxesV2";
@@ -678,6 +679,7 @@ function MembersTab({
   const { user: me, can } = useAuth();
   const toast = useToast();
   const dialog = useDialog();
+  const { resendInvite: resendInviteForUser, sendReset, resetTwoStep } = useMemberSignIn(() => reload());
 
   // NOTE: unbounded fetch — pulls ALL users in one request; the grid below is
   // DOM-windowed, but fetch pagination is a separate follow-up.
@@ -829,33 +831,6 @@ function MembersTab({
   // /:id/reset-password). The old copy promised a logout that the old handler
   // really did perform; both are gone. The link is never shown here — it is a
   // live credential and it belongs only in the member's mailbox.
-  async function sendReset(u: TeamMember) {
-    if (
-      !(await dialog.confirm(
-        `Send a password reset link to ${u.email}?\n\nNothing changes until they click it — their current password and any active sessions keep working. The link expires in 1 hour and can be used once.`
-      ))
-    )
-      return;
-    try {
-      const res = await api.post<{
-        ok: boolean;
-        expires_at: string;
-        email: string;
-        email_sent?: boolean;
-        email_status?: string;
-      }>(`/api/users/${u.id}/reset-password`);
-      if (res.email_sent) {
-        toast.success(`Reset link emailed to ${u.email} — expires in 1 hour`);
-      } else {
-        toast.error(
-          `Email not sent (${res.email_status || "check Settings, Email"}) — nothing was changed on the account`
-        );
-      }
-    } catch (e: any) {
-      toast.error(e?.message || "Failed to send reset");
-    }
-  }
-
   // Admin set / clear a member's POS PIN (backend /api/pos/admin-*-pin/:userId,
   // users.manage-gated). The admin TYPES the 6-digit PIN — a login credential is
   // entered into the tool by the person, not stored or defaulted by us. The
@@ -884,26 +859,6 @@ function MembersTab({
   // Re-send the invite email to a member who hasn't joined yet, keyed by
   // user id (the member row). Reuses the existing invite token — only the
   // email is fired again.
-  async function resendInviteForUser(u: TeamMember) {
-    try {
-      const res = await api.post<{
-        ok: boolean;
-        invite_url: string;
-        email_sent?: boolean;
-        email_status?: string;
-      }>(`/api/users/${u.id}/resend-invite`);
-      if (res.email_sent) {
-        toast.success(`Invitation emailed to ${u.email}`);
-      } else {
-        toast.error(
-          `Email not sent (${res.email_status || "check Settings, Email"}) — use Copy Link on the pending invite instead`
-        );
-      }
-    } catch (e: any) {
-      toast.error(e?.message || "Failed to resend invitation");
-    }
-  }
-
   async function toggleStatus(u: TeamMember) {
     const next = u.status === "active" ? "disabled" : "active";
     const body: Record<string, unknown> = { status: next };
@@ -980,14 +935,6 @@ function MembersTab({
     }
   }
 
-  function copyInviteLink(inv: Invitation) {
-    const link = inviteLink(inv);
-    navigator.clipboard.writeText(link).then(
-      () => toast.success("Invite link copied to clipboard"),
-      () => toast.error("Couldn't access clipboard")
-    );
-  }
-
   async function resendInvite(inv: Invitation) {
     setResendingId(inv.id);
     try {
@@ -995,13 +942,17 @@ function MembersTab({
         ok: boolean;
         email_sent: boolean;
         email_status?: string;
+        invite_url?: string;
       }>(`/api/users/invitations/${inv.id}/resend`);
       if (res.email_sent) {
-        toast.success(`Invitation emailed to ${inv.email}`);
+        toast.success(`A new invitation link was emailed to ${inv.email}`);
       } else {
-        toast.error(
-          `Email not sent (${res.email_status || "check Settings, Email"}) — use Copy Link instead`
-        );
+        const why = `Email not sent (${res.email_status || "check Settings, Email"}).`;
+        if (res.invite_url && (await copyInviteLink(res.invite_url))) {
+          toast.error(`${why} The new invite link is copied: send it to them yourself.`);
+        } else {
+          await dialog.prompt({ title: "Invite link", message: `${why} Copy this link and send it to them yourself.`, defaultValue: res.invite_url });
+        }
       }
       invites.reload();
     } catch (e: any) {
@@ -1271,7 +1222,7 @@ function MembersTab({
       if (failed === 0) {
         toast.success(`Resent ${sent} invitation${sent === 1 ? "" : "s"}`);
       } else {
-        toast.error(`Resent ${sent}, ${failed} not emailed — use Copy Link on those`);
+        toast.error(`Resent ${sent}, ${failed} not emailed — use Resend on each of those to get a link you can send`);
       }
       clearSelect();
       members.reload();
@@ -1712,10 +1663,8 @@ function MembersTab({
   ];
 
   // ── Pending invitations table (Theme C DataTable) — expiry buckets and
-  //    the copied link come from lib/invitations, shared with the mobile
+  //    the copying come from lib/invitations, shared with the mobile
   //    MobileInvitations card. ──────────────────────────────────────
-  /* No getValue carries token/invite_url — the CSV export must never
-     contain a live invite credential. Copy Link stays a per-row action. */
   const inviteColumns: Column<Invitation>[] = [
     {
       key: "email",
@@ -1857,16 +1806,6 @@ function MembersTab({
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
-                    copyInviteLink(inv);
-                  }}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 max-sm:h-11 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent"
-                >
-                  <Copy size={12} />
-                  Copy Link
-                </button>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
                     revokeInvite(inv);
                   }}
                   className="rounded p-1.5 text-ink-muted transition-colors hover:bg-err/10 hover:text-err"
@@ -1900,6 +1839,7 @@ function MembersTab({
           onEdit={() => setEditing(viewing)}
           onSendReset={() => sendReset(viewing)}
           onSetPin={() => setPosPin(viewing)}
+          onResetTwoStep={viewing.totp_enabled ? () => resetTwoStep(viewing) : null}
           onResendInvite={() => resendInviteForUser(viewing)}
           onToggleStatus={async () => {
             await toggleStatus(viewing);
@@ -2547,6 +2487,7 @@ function MemberDetail({
   onEdit,
   onSendReset,
   onSetPin,
+  onResetTwoStep,
   onResendInvite,
   onToggleStatus,
   onRemove,
@@ -2563,6 +2504,8 @@ function MemberDetail({
   onEdit: () => void;
   onSendReset: () => void;
   onSetPin?: () => void;
+  /** null when this member has no two-step sign-in to reset. */
+  onResetTwoStep: (() => void) | null;
   onResendInvite: () => void;
   onToggleStatus: () => void | Promise<void>;
   onRemove: () => void | Promise<void>;
@@ -2776,6 +2719,11 @@ function MemberDetail({
               {canManage && onSetPin && (
                 <button type="button" onClick={onSetPin} className={actionCls}>
                   <KeyRound size={13} /> Set POS PIN
+                </button>
+              )}
+              {canManage && onResetTwoStep && (
+                <button type="button" onClick={onResetTwoStep} className={actionCls}>
+                  <KeyRound size={13} /> Reset two-step sign-in
                 </button>
               )}
               {canManage && user.status === "invited" && (
@@ -5278,7 +5226,6 @@ export function InvitePanel({
     try {
       const res = await api.post<{
         active?: boolean;
-        token?: string;
         email: string;
         invite_url?: string;
         email_sent?: boolean;
@@ -5340,9 +5287,8 @@ export function InvitePanel({
   }
 
   function copyLink() {
-    if (!issued) return;
-    const link =
-      issued.invite_url || `${window.location.origin}/#invite=${issued.token}`;
+    if (!issued?.invite_url) return;
+    const link = issued.invite_url;
     navigator.clipboard.writeText(link).then(
       () => toast.success("Invite link copied"),
       () => toast.error("Couldn't access clipboard")
@@ -5641,7 +5587,7 @@ export function InvitePanel({
               <>
                 We emailed the invitation to{" "}
                 <span className="font-semibold text-ink">{issued.email}</span>.
-                The same link is below if you want to share it directly.
+                If it does not arrive, press Resend in the Pending Invitations list.
               </>
             ) : (
               <>
@@ -5652,18 +5598,19 @@ export function InvitePanel({
               </>
             )}
           </p>
-          <div className="rounded-md border border-border bg-bg p-3">
-            <div className="mb-1 text-[10px] font-semibold uppercase tracking-brand text-ink-muted">
-              Invite Link
-            </div>
-            <div className="break-all font-mono text-[11px] text-ink">
-              {issued.invite_url ||
-                `${window.location.origin}/#invite=${issued.token}`}
-            </div>
-          </div>
-          <Button variant="brass" className="w-full" icon={<Copy size={14} />} onClick={copyLink}>
-            Copy Link
-          </Button>
+          {issued.invite_url && (
+            <>
+              <div className="rounded-md border border-border bg-bg p-3">
+                <div className="mb-1 text-[10px] font-semibold uppercase tracking-brand text-ink-muted">
+                  Invite Link
+                </div>
+                <div className="break-all font-mono text-[11px] text-ink">{issued.invite_url}</div>
+              </div>
+              <Button variant="brass" className="w-full" icon={<Copy size={14} />} onClick={copyLink}>
+                Copy Link
+              </Button>
+            </>
+          )}
           <div className="text-[10px] text-ink-muted">
             The link expires in 14 days. You can also revoke it from the Pending Invitations
             list at any time.

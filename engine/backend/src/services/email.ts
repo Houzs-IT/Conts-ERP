@@ -621,12 +621,16 @@ const COMPANY_PUBLIC_URLS: Record<string, string> = {};
 
 export function publicUrl(env: Env, path: string, companyCode?: string | null): string {
   const code = (companyCode ?? "").trim().toUpperCase();
+  const p = path.startsWith("/") ? path : `/${path}`;
+  /* Conts: the invitation and reset pages are on the supply chain screens' own site, which is not the site
+     PUBLIC_APP_URL names (Property OS). */
+  const signInSite = /^\/(invite|reset)\//.test(p) ? env.SIGN_IN_SITE_URL : undefined;
   const base = (
+    signInSite ||
     (code && code !== HOUZS_COMPANY_CODE && COMPANY_PUBLIC_URLS[code]) ||
     env.PUBLIC_APP_URL ||
     "https://erp.houzscentury.com"
   ).replace(/\/+$/, "");
-  const p = path.startsWith("/") ? path : `/${path}`;
   return `${base}${p}`;
 }
 

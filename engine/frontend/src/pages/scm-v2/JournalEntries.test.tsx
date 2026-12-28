@@ -102,7 +102,7 @@ describe('the page', () => {
     expect(headRow.textContent).toContain('Facebook ads August');
     expect(headRow.textContent).toContain('LOO WEN WEI');
     expect(headRow.textContent).toContain('300.00');
-    expect(headRow.textContent).toContain('POSTED');
+    expect(headRow.textContent).toContain('Posted');
     const first = rows[1]!;
     expect(within(first).getByText('900-A001').closest('td')!.textContent).toContain('ADVERTISEMENT');
     expect(first.querySelector('br')).toBeTruthy();
@@ -123,7 +123,7 @@ describe('the page', () => {
     const contra = container.querySelector('tbody[data-je="2990-JE-2609-0088"]') as HTMLElement;
     expect(contra.getAttribute('data-reversal')).toBe('contra');
     expect(within(contra).getByText('contra')).toBeTruthy();
-    expect(within(container.querySelector('tbody[data-je="2990-JE-2608-0004"]') as HTMLElement).getByText('REVERSED')).toBeTruthy();
+    expect(within(container.querySelector('tbody[data-je="2990-JE-2608-0004"]') as HTMLElement).getByText('Reversed')).toBeTruthy();
     expect(isContra({ source_type: 'PV_REVERSAL' })).toBe(true);
     expect(isContra({ source_type: 'PV' })).toBe(false);
   });
@@ -170,9 +170,9 @@ describe('the CSV', () => {
   it('is one row per line, the head repeated in front, the reversal state on the status', () => {
     const rows = journalCsv(ENTRIES.slice(0, 1).concat(ENTRIES[2]!), nameOf).split('\n');
     expect(rows[0]).toBe('Date,Entry,Journal,Ref. 1,Ref. 2,Description,Debit,Credit,Status,Account,Account name,Party,Note,Line debit,Line credit');
-    expect(rows[1]).toBe('10/08/2026,2990-JE-2608-0002,Bank,2990-HPV-2608-017,,Facebook ads August,300.00,300.00,POSTED,900-A001,ADVERTISEMENT,LOO WEN WEI,Facebook ads,300.00,');
-    expect(rows[2]).toBe('10/08/2026,2990-JE-2608-0002,Bank,2990-HPV-2608-017,,Facebook ads August,300.00,300.00,POSTED,310-0010,CASH AT BANK - MAYBANK,,,,300.00');
-    expect(rows[3]).toContain('POSTED contra,300-0000');
+    expect(rows[1]).toBe('10/08/2026,2990-JE-2608-0002,Bank,2990-HPV-2608-017,,Facebook ads August,300.00,300.00,Posted,900-A001,ADVERTISEMENT,LOO WEN WEI,Facebook ads,300.00,');
+    expect(rows[2]).toBe('10/08/2026,2990-JE-2608-0002,Bank,2990-HPV-2608-017,,Facebook ads August,300.00,300.00,Posted,310-0010,CASH AT BANK - MAYBANK,,,,300.00');
+    expect(rows[3]).toContain('Posted contra,300-0000');
     expect(rows).toHaveLength(5);
   });
 });
