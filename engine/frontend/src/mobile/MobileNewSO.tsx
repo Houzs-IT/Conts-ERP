@@ -1101,7 +1101,7 @@ export function MobileNewSO({
         setVoOrder(Boolean((detail.salesOrder as { vo_locked?: boolean }).vo_locked));
         setHasOpenAmend(Boolean(detail.salesOrder.has_open_amendment));
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : "Couldn't load this order.");
+        if (!cancelled) setError(userErrorText(e, "Couldn't load this order."));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -1125,7 +1125,7 @@ export function MobileNewSO({
       setSalespersonId(h.salesperson_id != null ? String(h.salesperson_id) : "");
       const copied = d.items.filter((it) => !it.cancelled).map((it) => ({ ...lineFromItem(it), itemId: "", photoKeys: [] }));
       if (copied.length) setLines(copied);
-    }).catch((e: unknown) => { if (!gone) setError(e instanceof Error ? e.message : "Couldn't load the cancelled order."); })
+    }).catch((e: unknown) => { if (!gone) setError(userErrorText(e, "Couldn't load the cancelled order.")); })
       .finally(() => { if (!gone) setLoading(false); });
     return () => { gone = true; };
   }, [isEdit, convertFrom?.copyFrom]);
@@ -1716,7 +1716,7 @@ export function MobileNewSO({
           idempotentInit(p.idempotencyKey, { method: "POST", body: JSON.stringify(posted) }));
       } catch (e) {
         failed += 1;
-        if (!firstError && e instanceof Error && e.message) firstError = e.message;
+        if (!firstError && e instanceof Error && e.message) firstError = userErrorText(e, "");
       }
     }
     if (failed > 0) {
@@ -2115,7 +2115,7 @@ export function MobileNewSO({
               }
             } catch (e) {
               setSubmitting(false);
-              setError(e instanceof Error ? e.message : "Couldn't save the change. Please try again.");
+              setError(userErrorText(e, "Couldn't save the change. Please try again."));
               return;
             }
           } else if (plan === "AMENDMENT") {
@@ -2140,7 +2140,7 @@ export function MobileNewSO({
             } catch (e) {
               setSubmitting(false);
               // authed-fetch already humanises the API error to one plain sentence.
-              setError(e instanceof Error ? e.message : "Couldn't submit the VO. Please try again.");
+              setError(userErrorText(e, "Couldn't submit the VO. Please try again."));
               return;
             }
           }
@@ -2157,7 +2157,7 @@ export function MobileNewSO({
             await uploadStagedPhotos(docNo);
           } catch (e) {
             setSubmitting(false);
-            setError(e instanceof Error ? e.message : "Couldn't save those changes. Please try again.");
+            setError(userErrorText(e, "Couldn't save those changes. Please try again."));
             return;
           }
           // A payment recorded alongside the amendment still posts, slip or not.
@@ -3923,3 +3923,4 @@ const roItemBox: React.CSSProperties = {
 };
 
 import { DateField } from "../vendor/scm/components/DateField";
+import { userErrorText } from "../lib/error-sentences";

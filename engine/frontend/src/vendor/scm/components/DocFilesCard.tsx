@@ -18,6 +18,7 @@ import { useConfirm } from './ConfirmDialog';
 import { useNotify } from './NotifyDialog';
 import { fileToBase64, PV_FILE_ACCEPT, type PvFile, type PvFilePayload } from '../lib/payment-voucher-queries';
 import styles from '../../../pages/scm/SalesOrderDetail.module.css';
+import { userErrorText } from '../../../lib/error-sentences';
 
 export type DocFilesCardProps = {
   files: PvFile[];
@@ -81,7 +82,7 @@ export const DocFilesCard = ({
       await onReorder(next.map((x) => x.id));
     } catch (e) {
       setShown(files);
-      void notify({ title: 'Order not saved', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Order not saved', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -95,7 +96,7 @@ export const DocFilesCard = ({
          races the open and shows a blank tab. */
       setTimeout(() => { URL.revokeObjectURL(url); }, 60_000);
     } catch (e) {
-      void notify({ title: `Couldn't open ${fileName}`, body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: `Couldn't open ${fileName}`, body: userErrorText(e, 'Try again.'), tone: 'error' });
     } finally {
       setViewingId(null);
     }
@@ -107,7 +108,7 @@ export const DocFilesCard = ({
       try {
         await onUpload({ name: f.name, mime: f.type || 'application/pdf', dataBase64: await fileToBase64(f) });
       } catch (e) {
-        void notify({ title: `${f.name} did not attach`, body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+        void notify({ title: `${f.name} did not attach`, body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
         break;
       }
     }
@@ -118,7 +119,7 @@ export const DocFilesCard = ({
     try {
       await onRemove(fileId);
     } catch (e) {
-      void notify({ title: 'Not removed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Not removed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 

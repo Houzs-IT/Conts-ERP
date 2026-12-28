@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import { formatPhone } from "../vendor/shared/phone";
 import { type Any, cellEllipsis, get } from "./assr-case-fields";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 const INK = "#11140f";
 const MUTED = "#767b6e";
@@ -31,7 +32,7 @@ export function useSoSearch(q: string): { results: SoHit[]; loading: boolean; er
   return {
     results: data?.results ?? [],
     loading: isFetching,
-    error: error ? ((error as Error).message || "Could not search sales orders — try again.") : null,
+    error: error ? (userErrorText(error, "Could not search sales orders. Try again.")) : null,
   };
 }
 

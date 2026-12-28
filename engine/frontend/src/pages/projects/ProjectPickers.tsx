@@ -2,6 +2,7 @@ import { useQuery } from "../../hooks/useQuery";
 import { useToast } from "../../hooks/useToast";
 import { useDialog } from "../../hooks/useDialog";
 import { api } from "../../api/client";
+import { userErrorText } from "../../lib/error-sentences";
 
 // ── Organizer picker ─────────────────────────────────────────
 // Combobox-style: select from existing organizers OR add a new one
@@ -40,7 +41,7 @@ export function OrganizerPicker({
       onChange(name);
       toast.success(`Added ${name}`);
     } catch (e) {
-      toast.error((e as { message?: string } | null)?.message || "Failed to add");
+      toast.error(userErrorText((e as { message?: string } | null)?.message, "Failed to add"));
     }
   }
 
@@ -120,7 +121,7 @@ export function VenuePicker({
       if (r.state && onStateHint) onStateHint(r.state);
       toast.success(`Added ${r.name}`);
     } catch (e) {
-      toast.error((e as { message?: string } | null)?.message || "Failed to add");
+      toast.error(userErrorText((e as { message?: string } | null)?.message, "Failed to add"));
     }
   }
 

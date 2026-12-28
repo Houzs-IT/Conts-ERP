@@ -22,6 +22,7 @@ import { serviceNotify } from "../../vendor/scm/lib/dialog-service";
 import {
   useCancelProductionOrder,
 } from "../../vendor/scm/lib/production-order-queries";
+import { userErrorText } from "../../lib/error-sentences";
 
 /** Under 5 characters the server refuses it too (`reason_required`); the prompt
  *  says so first, so the refusal is never the first thing the buyer sees. */
@@ -62,7 +63,7 @@ export function usePoCancelAction() {
          delivery already shipped, or a reason too short. */
       void serviceNotify({
         title: "Could not cancel this Production Order",
-        body: err instanceof Error ? err.message : "Something went wrong with this production order.",
+        body: userErrorText(err, "Something went wrong with this production order."),
         tone: "error",
       });
       return false;

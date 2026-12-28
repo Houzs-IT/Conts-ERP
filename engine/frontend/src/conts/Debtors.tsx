@@ -13,6 +13,7 @@ import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useAuth } from "../auth/AuthContext";
 import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { refusalOf, useDebtors, useSaveDebtor, type Debtor, type DebtorControl, type DebtorInput } from "./debtorQueries";
+import { userErrorText } from "../lib/error-sentences";
 
 type Row = Debtor & { controlLabel: string };
 
@@ -105,7 +106,7 @@ export function Debtors() {
       await save.mutateAsync({ id, body });
       close();
     } catch (err) {
-      setNote(refusalOf(err).message ?? (err instanceof Error ? err.message : "The customer could not be saved."));
+      setNote(refusalOf(err).message ?? userErrorText(err, "The customer could not be saved."));
     }
   };
 

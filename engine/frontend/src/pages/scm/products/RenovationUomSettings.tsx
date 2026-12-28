@@ -11,8 +11,9 @@ import type { UomDef } from '../../../vendor/shared/renovation-catalog';
 import { useAddUom, useDeleteUom, useRenovationCatalog, useUpdateUom } from '../../../vendor/scm/lib/renovation-catalog-queries';
 import { useConfirm } from '../../../vendor/scm/components/ConfirmDialog';
 import styles from '../Products.module.css';
+import { userErrorText } from '../../../lib/error-sentences';
 
-const errText = (e: unknown) => (e instanceof Error ? e.message : 'Could not save.');
+const errText = (e: unknown) => (userErrorText(e, 'Could not save.'));
 const FALLBACK_UNITS = ['UNIT', 'FT'];
 
 export function RenovationUomSettings({ onClose }: { onClose: () => void }) {

@@ -80,6 +80,7 @@ import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { warehouseLabel } from "../../vendor/scm/lib/warehouse-label";
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -312,7 +313,7 @@ export const ConsignmentOrderDetail = () => {
       })
       .catch((e) => {
         setSavingOrder(false);
-        setSaveError(e instanceof Error ? e.message : 'Something went wrong.');
+        setSaveError(userErrorText(e, 'The consignment order was not saved. Refresh to check, then try again.'));
       });
   };
 
@@ -323,7 +324,7 @@ export const ConsignmentOrderDetail = () => {
         { docNo: stableDocNo, ...patch },
         {
           onSuccess: () => cb?.onSuccess?.(),
-          onError:   (e) => cb?.onError?.(e instanceof Error ? e.message : 'Something went wrong.'),
+          onError:   (error) => cb?.onError?.(userErrorText(error, 'The consignment order was not saved. Refresh to check, then try again.')),
         },
       );
     },
@@ -496,7 +497,7 @@ export const ConsignmentOrderDetail = () => {
         generateSalesOrderPdf(header as never, items as never, [], action, [], {
           docTitle: 'CONSIGNMENT ORDER', docNoLabel: 'CO No', docNoun: 'consignment order',
         }))
-      .catch((e) => notify({ title: 'PDF generation failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' }));
+      .catch((error) => notify({ title: 'PDF generation failed', body: userErrorText(error, 'Try again.'), tone: 'error' }));
   };
   const print = usePrintPreview(deliverPrintPdf);
 

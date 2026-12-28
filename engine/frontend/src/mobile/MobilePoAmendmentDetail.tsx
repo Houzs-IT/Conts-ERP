@@ -35,6 +35,7 @@ import type { PdfAction } from "../vendor/scm/lib/pdf-common";
 import { amendmentPrintedStatus, poAmendmentToPdfInput } from "../vendor/scm/lib/amendment-pdf-map";
 import { amendmentVariantSummaries } from "../vendor/scm/lib/so-amendment-line-diff";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 /* ------------------------------------------------------------------ *
  * Mobile PO amendment job card — the phone twin of desktop
@@ -69,7 +70,7 @@ const HEADER_LABEL: Record<string, string> = {
 const plainError = (e: unknown): string => {
   const err = e as { status?: number; body?: string; message?: string };
   if (typeof err?.status === "number" && typeof err?.body === "string") return humanApiError(err.status, err.body);
-  return err?.message ?? "Something went wrong. Please try again.";
+  return userErrorText(err, "Something went wrong. Please try again.");
 };
 
 /* Per-row department routing chips (mobile idiom). Advisory accountability — it
@@ -248,7 +249,7 @@ export function MobilePoAmendmentDetail({
       supplierName: null,
     });
     return Promise.resolve(generateAmendmentPdf(input, { action })).catch((e: unknown) =>
-      notify({ title: "PDF generation failed", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" }));
+      notify({ title: "PDF generation failed", body: userErrorText(e, "Try again."), tone: "error" }));
   };
   const print = usePrintPreview(deliverPrintPdf);
 

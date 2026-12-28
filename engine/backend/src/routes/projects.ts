@@ -148,19 +148,19 @@ app.post("/event-types", requirePageAccess("projects.maintenance", "full"), asyn
     default_template_id?: number | null;
   }>();
   const name = (body.name || "").trim();
-  if (!name) return c.json({ error: "name is required" }, 400);
+  if (!name) return c.json({ error: "Enter a name." }, 400);
   const slug =
     (body.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "")) ||
     "";
   if (!/^[a-z][a-z0-9_]{0,39}$/.test(slug)) {
-    return c.json({ error: "slug must be snake_case, start with a letter" }, 400);
+    return c.json({ error: "Use lowercase letters, numbers and underscores only, starting with a letter." }, 400);
   }
   const existing = await c.env.DB.prepare(
     `SELECT id FROM project_event_types WHERE slug = ?`
   )
     .bind(slug)
     .first<{ id: number }>();
-  if (existing) return c.json({ error: "Slug already exists" }, 409);
+  if (existing) return c.json({ error: "That name is already used. Pick another." }, 409);
 
   const r = await c.env.DB.prepare(
     `INSERT INTO project_event_types (slug, name, sort_order, default_template_id, active)
@@ -173,7 +173,7 @@ app.post("/event-types", requirePageAccess("projects.maintenance", "full"), asyn
 
 app.patch("/event-types/:id", requirePageAccess("projects.maintenance", "full"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const body = await c.req.json<{
     name?: string;
     sort_order?: number;
@@ -184,7 +184,7 @@ app.patch("/event-types/:id", requirePageAccess("projects.maintenance", "full"),
   const binds: any[] = [];
   if (body.name !== undefined) {
     const n = body.name.trim();
-    if (!n) return c.json({ error: "name cannot be empty" }, 400);
+    if (!n) return c.json({ error: "The name cannot be empty." }, 400);
     sets.push("name = ?");
     binds.push(n);
   }
@@ -200,7 +200,7 @@ app.patch("/event-types/:id", requirePageAccess("projects.maintenance", "full"),
     sets.push("active = ?");
     binds.push(body.active ? 1 : 0);
   }
-  if (!sets.length) return c.json({ error: "No fields to update" }, 400);
+  if (!sets.length) return c.json({ error: "Nothing was changed. Edit a field and save again." }, 400);
   binds.push(id);
   const r = await c.env.DB.prepare(
     `UPDATE project_event_types SET ${sets.join(", ")} WHERE id = ?`
@@ -213,7 +213,7 @@ app.patch("/event-types/:id", requirePageAccess("projects.maintenance", "full"),
 
 app.delete("/event-types/:id", requirePageAccess("projects.maintenance", "full"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   // Soft-delete: set active=0. Projects pointing at this type keep
   // their event_type_id (FK is ON DELETE SET NULL but we prefer to
   // keep the historical link visible).
@@ -263,7 +263,7 @@ app.post("/brands", requirePageAccess("projects.maintenance", "full"), async (c)
     sort_order?: number;
   }>();
   const name = (body.name || "").trim();
-  if (!name) return c.json({ error: "name is required" }, 400);
+  if (!name) return c.json({ error: "Enter a name." }, 400);
   const color = normaliseHex(body.color) ?? "64748b";
   // Stamp the active company so a brand created under 2990 isn't silently
   // labelled HOUZS by the company_id column DEFAULT. When the company is
@@ -305,7 +305,7 @@ app.post("/brands", requirePageAccess("projects.maintenance", "full"), async (c)
 
 app.patch("/brands/:id", requirePageAccess("projects.maintenance", "full"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   // Scope every read + write in this handler to the active company, so a
   // 2990-context request can't rename/reorder/deactivate a HOUZS brand.
   const brandCoSql = activeCompanySql(c);
@@ -320,7 +320,7 @@ app.patch("/brands/:id", requirePageAccess("projects.maintenance", "full"), asyn
   let oldName: string | null = null;
   if (body.name !== undefined) {
     const n = body.name.trim();
-    if (!n) return c.json({ error: "name cannot be empty" }, 400);
+    if (!n) return c.json({ error: "The name cannot be empty." }, 400);
     // Capture the old name so we can cascade the rename to
     // existing projects — projects.brand is plain text, not a FK, so
     // renaming here without a cascade would orphan historical rows.
@@ -335,7 +335,7 @@ app.patch("/brands/:id", requirePageAccess("projects.maintenance", "full"), asyn
   }
   if (body.color !== undefined) {
     const hex = normaliseHex(body.color);
-    if (!hex) return c.json({ error: "color must be 6-char hex" }, 400);
+    if (!hex) return c.json({ error: "Enter the colour as 6 letters or numbers, for example 1A2B3C." }, 400);
     sets.push("color = ?");
     binds.push(hex);
   }
@@ -347,7 +347,7 @@ app.patch("/brands/:id", requirePageAccess("projects.maintenance", "full"), asyn
     sets.push("active = ?");
     binds.push(body.active ? 1 : 0);
   }
-  if (!sets.length) return c.json({ error: "No fields to update" }, 400);
+  if (!sets.length) return c.json({ error: "Nothing was changed. Edit a field and save again." }, 400);
   binds.push(id);
   const r = await c.env.DB.prepare(
     `UPDATE project_brands SET ${sets.join(", ")} WHERE id = ?${brandCoSql}`
@@ -400,7 +400,7 @@ app.patch("/brands/:id", requirePageAccess("projects.maintenance", "full"), asyn
 
 app.delete("/brands/:id", requirePageAccess("projects.maintenance", "full"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   // ?hard=1 removes the row entirely (owner 2026-07-23 asked for a real
   // delete on 2990's project_brands after the seed left duplicates like
   // "Happi.S" + "Happi.S Mattress" — soft-delete just hid them from the
@@ -433,7 +433,7 @@ app.delete("/brands/:id", requirePageAccess("projects.maintenance", "full"), asy
 app.put("/brands/reorder", requirePageAccess("projects.maintenance", "full"), async (c) => {
   const body = await c.req.json<{ ids?: unknown }>();
   if (!Array.isArray(body.ids) || !body.ids.every((n) => Number.isInteger(n))) {
-    return c.json({ error: "ids must be an array of integers" }, 400);
+    return c.json({ error: "The list could not be updated. Refresh the page and try again." }, 400);
   }
   const ids = body.ids as number[];
   if (ids.length === 0) return c.json({ ok: true });
@@ -485,7 +485,7 @@ const brandLogoKeyOf = (row: unknown): string | null => {
 app.get("/brands/logo", async (c) => {
   const key = c.req.query("key") ?? "";
   if (!key.startsWith("brands/")) {
-    return c.json({ error: "key must start with brands/" }, 400);
+    return c.json({ error: "That logo is not valid. Reopen the brand and try again." }, 400);
   }
   const obj = await c.env.POD_BUCKET.get(key);
   if (!obj) return c.json({ error: "Logo missing" }, 404);
@@ -506,14 +506,14 @@ app.get("/brands/logo", async (c) => {
  */
 app.post("/brands/:id/logo", requirePageAccess("projects.maintenance", "full"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const contentType = (c.req.header("content-type") || "").split(";")[0].trim().toLowerCase();
   const ext = BRAND_LOGO_TYPES[contentType];
   if (!ext) {
     return c.json({ error: "Logo must be a PNG or JPG image" }, 415);
   }
   const buf = await c.req.arrayBuffer();
-  if (!buf.byteLength) return c.json({ error: "Empty body" }, 400);
+  if (!buf.byteLength) return c.json({ error: "The file is empty. Choose another file." }, 400);
   if (buf.byteLength > BRAND_LOGO_MAX_BYTES) {
     return c.json({ error: "Logo must be under 1 MB" }, 413);
   }
@@ -562,7 +562,7 @@ app.post("/brands/:id/logo", requirePageAccess("projects.maintenance", "full"), 
  */
 export const getBrandLogoHandler = async (c: HandlerCtx) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const brand = await c.env.DB.prepare(
     `SELECT logo_r2_key FROM project_brands WHERE id = ?${activeCompanySql(c)}`
   )
@@ -587,7 +587,7 @@ app.get("/brands/:id/logo", getBrandLogoHandler);
  */
 export const deleteBrandLogoHandler = async (c: HandlerCtx) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   /* Scoped on BOTH halves: the load that decides whether to delete, and the
      UPDATE that performs it. Scoping only the load would leave the write able to
      null another company's logo if the two ever drifted apart. */
@@ -621,7 +621,7 @@ app.delete("/brands/:id/logo", requirePageAccess("projects.maintenance", "full")
 app.put("/event-types/reorder", requirePageAccess("projects.maintenance", "full"), async (c) => {
   const body = await c.req.json<{ ids?: unknown }>();
   if (!Array.isArray(body.ids) || !body.ids.every((n) => Number.isInteger(n))) {
-    return c.json({ error: "ids must be an array of integers" }, 400);
+    return c.json({ error: "The list could not be updated. Refresh the page and try again." }, 400);
   }
   const ids = body.ids as number[];
   if (ids.length === 0) return c.json({ ok: true });
@@ -664,7 +664,7 @@ app.get("/cost-rates", requirePageAccess("projects.finances"), async (c) => {
 
 app.put("/cost-rates/:brand", requirePageAccess("projects.maintenance", "full"), async (c) => {
   const brand = decodeURIComponent(c.req.param("brand")).trim();
-  if (!brand) return c.json({ error: "brand required" }, 400);
+  if (!brand) return c.json({ error: "Pick a brand." }, 400);
   const user = c.get("user");
   const body = await c.req.json<{
     transport_pct?: number;
@@ -795,7 +795,7 @@ app.post("/fair-report/match", requirePermission("projects.read"), async (c) => 
 app.post("/:id/fair-report/apply", requirePermission("projects.write"), async (c) => {
   const denied = denyFinance(c); if (denied) return denied;
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const body = (await c.req.json().catch(() => ({}))) as { lines?: { kind?: string; category?: string; amount?: number }[] };
   const lines = Array.isArray(body.lines) ? body.lines : [];
@@ -803,7 +803,7 @@ app.post("/:id/fair-report/apply", requirePermission("projects.write"), async (c
   const proj = await c.env.DB.prepare(
     `SELECT start_date FROM projects WHERE id = ?${activeCompanySql(c, "company_id")}`
   ).bind(id).first<{ start_date: string }>();
-  if (!proj) return c.json({ error: "project not found" }, 404);
+  if (!proj) return c.json({ error: "That project could not be found. Refresh the page and try again." }, 404);
 
   const existing = await c.env.DB.prepare(
     `SELECT DISTINCT kind, category FROM project_finance_lines WHERE project_id = ? AND archived_at IS NULL`
@@ -842,7 +842,7 @@ const RECONCILE_MODEL = "claude-sonnet-5-5";
 const RECONCILE_URL = "https://api.anthropic.com/v1/messages";
 app.post("/schedule-reconcile/scan", requirePermission("projects.write"), async (c) => {
   const apiKey = (c.env as { ANTHROPIC_API_KEY?: string }).ANTHROPIC_API_KEY;
-  if (!apiKey) return c.json({ error: "anthropic_key_missing", reason: "ANTHROPIC_API_KEY is not set." }, 400);
+  if (!apiKey) return c.json({ error: "anthropic_key_missing", reason: "Reading images is not set up yet. Type the details instead." }, 400);
 
   let files: File[] = [];
   try {
@@ -865,7 +865,7 @@ app.post("/schedule-reconcile/scan", requirePermission("projects.write"), async 
         messages: [{ role: "user", content: [...blocks, { type: "text", text: "Extract the schedule as JSON." }] }],
       }),
     });
-    if (!resp.ok) return c.json({ error: "extract_failed", reason: `vision ${resp.status}` }, 502);
+    if (!resp.ok) return c.json({ error: "extract_failed", reason: 'The image could not be read. Try a clearer photo.' }, 502);
     const data = (await resp.json()) as { content?: { type: string; text?: string }[] };
     const text = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
     const jsonStr = (text.match(/\{[\s\S]*\}/) ?? [text])[0];
@@ -899,7 +899,7 @@ app.post("/schedule-reconcile/scan", requirePermission("projects.write"), async 
 // RM (project_finance_lines is NOT sen).
 app.post("/setup-invoice/scan", requirePermission("projects.write"), async (c) => {
   const apiKey = (c.env as { ANTHROPIC_API_KEY?: string }).ANTHROPIC_API_KEY;
-  if (!apiKey) return c.json({ error: "anthropic_key_missing", reason: "ANTHROPIC_API_KEY is not set." }, 400);
+  if (!apiKey) return c.json({ error: "anthropic_key_missing", reason: "Reading images is not set up yet. Type the details instead." }, 400);
   let files: File[] = [];
   try {
     const form = await c.req.formData();
@@ -921,7 +921,7 @@ app.post("/setup-invoice/scan", requirePermission("projects.write"), async (c) =
         messages: [{ role: "user", content: [...blocks, { type: "text", text: "Extract the invoice as JSON." }] }],
       }),
     });
-    if (!resp.ok) return c.json({ error: "extract_failed", reason: `vision ${resp.status}` }, 502);
+    if (!resp.ok) return c.json({ error: "extract_failed", reason: 'The image could not be read. Try a clearer photo.' }, 502);
     const data = (await resp.json()) as { content?: { type: string; text?: string }[] };
     const text = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
     const jsonStr = (text.match(/\{[\s\S]*\}/) ?? [text])[0];
@@ -951,16 +951,16 @@ app.post("/setup-invoice/scan", requirePermission("projects.write"), async (c) =
 app.post("/:id/setup-invoice/apply", requirePermission("projects.write"), async (c) => {
   const denied = denyFinance(c); if (denied) return denied;
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const body = (await c.req.json().catch(() => ({}))) as { vendor?: string; amountRM?: number; note?: string };
   const amount = Number(body.amountRM);
-  if (!Number.isFinite(amount) || amount <= 0) return c.json({ error: "invalid_amount", reason: "amountRM must be a positive number" }, 400);
+  if (!Number.isFinite(amount) || amount <= 0) return c.json({ error: "invalid_amount", reason: "Enter an amount above 0." }, 400);
 
   const proj = await c.env.DB.prepare(
     `SELECT start_date FROM projects WHERE id = ?${activeCompanySql(c, "company_id")}`
   ).bind(id).first<{ start_date: string }>();
-  if (!proj) return c.json({ error: "project not found" }, 404);
+  if (!proj) return c.json({ error: "That project could not be found. Refresh the page and try again." }, 404);
 
   const vendor = String(body.vendor ?? "").trim();
   try {
@@ -980,7 +980,7 @@ app.post("/:id/setup-invoice/apply", requirePermission("projects.write"), async 
 app.post("/:id/finance/recompute-auto", requirePermission("projects.write"), async (c) => {
   const denied = denyFinance(c); if (denied) return denied;
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   await recomputeAutoCostLines(c.env, id, user?.id ?? 0);
   return c.json({ ok: true });
@@ -1358,7 +1358,7 @@ app.post("/organizers", requirePermission("projects.write"), async (c) => {
   const user = c.get("user");
   const body = await c.req.json<{ name?: string; notes?: string }>();
   const name = (body.name || "").trim();
-  if (!name) return c.json({ error: "name required" }, 400);
+  if (!name) return c.json({ error: "Enter a name." }, 400);
   // Idempotent on (name) — return the existing row if it already exists.
   const existing = await c.env.DB.prepare(
     `SELECT id, name FROM project_organizers WHERE LOWER(name) = LOWER(?)`
@@ -1385,7 +1385,7 @@ app.post("/organizers", requirePermission("projects.write"), async (c) => {
 
 app.delete("/organizers/:id", requirePageAccess("projects.maintenance", "full"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   await c.env.DB.prepare(
     `UPDATE project_organizers SET active = 0 WHERE id = ?`
   )
@@ -1411,7 +1411,7 @@ app.post("/contractors", requirePermission("projects.write"), async (c) => {
   const user = c.get("user");
   const body = await c.req.json<{ name?: string; notes?: string }>();
   const name = (body.name || "").trim();
-  if (!name) return c.json({ error: "name required" }, 400);
+  if (!name) return c.json({ error: "Enter a name." }, 400);
   // Idempotent on (name) — return the existing row if it already exists.
   const existing = await c.env.DB.prepare(
     `SELECT id, name FROM project_contractors WHERE LOWER(name) = LOWER(?)`
@@ -1438,7 +1438,7 @@ app.post("/contractors", requirePermission("projects.write"), async (c) => {
 
 app.delete("/contractors/:id", requirePageAccess("projects.maintenance", "full"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   await c.env.DB.prepare(
     `UPDATE project_contractors SET active = 0 WHERE id = ?`
   )
@@ -1452,10 +1452,10 @@ app.delete("/contractors/:id", requirePageAccess("projects.maintenance", "full")
 // list of names in code, so the office flips it from Project Maintenance.
 app.patch("/contractors/:id", requirePageAccess("projects.maintenance", "full"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const body = await c.req.json<{ share_export_scope?: string }>();
   const scope = body.share_export_scope;
-  if (scope !== "month" && scope !== "year") return c.json({ error: "share_export_scope must be month or year" }, 400);
+  if (scope !== "month" && scope !== "year") return c.json({ error: "Choose month or year for the export." }, 400);
   await c.env.DB.prepare(`UPDATE project_contractors SET share_export_scope = ? WHERE id = ?`).bind(scope, id).run();
   return c.json({ ok: true });
 });
@@ -1469,13 +1469,13 @@ app.patch("/contractors/:id", requirePageAccess("projects.maintenance", "full"),
 app.post("/contractors/:id/share-link", requirePermission("projects.write"), async (c) => {
   const user = c.get("user");
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const row = await c.env.DB.prepare(
     `SELECT name FROM project_contractors WHERE id = ?`
   )
     .bind(id)
     .first<{ name: string }>();
-  if (!row) return c.json({ error: "Contractor not found" }, 404);
+  if (!row) return c.json({ error: "That contractor could not be found. Refresh the page and try again." }, 404);
   // Get-or-create: repeated clicks reuse the same live token.
   const token = await issueShareToken(c.env, row.name, user?.id ?? null);
   return c.json({ token });
@@ -1483,13 +1483,13 @@ app.post("/contractors/:id/share-link", requirePermission("projects.write"), asy
 
 app.delete("/contractors/:id/share-link", requirePageAccess("projects.maintenance", "full"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const row = await c.env.DB.prepare(
     `SELECT name FROM project_contractors WHERE id = ?`
   )
     .bind(id)
     .first<{ name: string }>();
-  if (!row) return c.json({ error: "Contractor not found" }, 404);
+  if (!row) return c.json({ error: "That contractor could not be found. Refresh the page and try again." }, 404);
   await revokeShareTokens(c.env, row.name);
   return c.json({ ok: true });
 });
@@ -1592,7 +1592,7 @@ app.post("/venues", requirePermission("projects.write"), async (c) => {
     notes?: string | null;
   }>();
   const rawName = (body.name || "").trim();
-  if (!rawName) return c.json({ error: "name required" }, 400);
+  if (!rawName) return c.json({ error: "Enter a name." }, 400);
   // Fold showroom-venue aliases (e.g. "PJ Showroom") to canonical "2990s PJ" before
   // the by-name lookup + INSERT, so re-adding an alias reactivates the ONE canonical
   // picker row instead of spawning a duplicate menu entry (the main drift vector).
@@ -1641,7 +1641,7 @@ app.post("/venues", requirePermission("projects.write"), async (c) => {
 
 app.patch("/venues/:id", requirePageAccess("projects.maintenance", "full"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   // Scope the UPDATE to the active company so a 2990-context request can't reach
   // in and rename a HOUZS venue by its id (the UI only ever surfaces this
   // company's ids via the scoped GET, but the handler is reachable by raw id).
@@ -1658,7 +1658,7 @@ app.patch("/venues/:id", requirePageAccess("projects.maintenance", "full"), asyn
   const binds: any[] = [];
   if ("name" in body) {
     const next = (body.name || "").trim();
-    if (!next) return c.json({ error: "name cannot be empty" }, 400);
+    if (!next) return c.json({ error: "The name cannot be empty." }, 400);
     sets.push("name = ?");
     binds.push(next);
   }
@@ -1692,7 +1692,7 @@ app.patch("/venues/:id", requirePageAccess("projects.maintenance", "full"), asyn
 
 app.delete("/venues/:id", requirePageAccess("projects.maintenance", "full"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   // Same company guard as PATCH above / DELETE /brands/:id: a 2990-context
   // request must not soft-delete a HOUZS venue by its id.
   await c.env.DB.prepare(`UPDATE project_venues SET active = 0 WHERE id = ?${activeCompanySql(c)}`)
@@ -1758,7 +1758,7 @@ app.get(
   requirePageAccess("projects.list"),
   async (c) => {
     const id = parseInt(c.req.param("id"), 10);
-    if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+    if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
     /* Company gate on the PARENT. The children below stay keyed on template_id
        alone on purpose: this gate is the only way to reach them, so a second
        predicate could only hide a child from its own template. */
@@ -1796,7 +1796,7 @@ app.get(
    its template, which must be this company's. */
 app.get("/checklist-templates/items/:itemId", requirePageAccess("projects.list"), async (c) => {
   const id = parseInt(c.req.param("itemId"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const item = await c.env.DB.prepare(
     `SELECT id, template_id, seq, title, description, required_perm, role_label, crew_visible, due_offset_days, section_id, requires_review
        FROM project_checklist_template_items WHERE id = ?`
@@ -1806,7 +1806,7 @@ app.get("/checklist-templates/items/:itemId", requirePageAccess("projects.list")
 });
 app.get("/checklist-templates/sections/:sectionId", requirePageAccess("projects.list"), async (c) => {
   const id = parseInt(c.req.param("sectionId"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const section = await c.env.DB.prepare(
     `SELECT id, template_id, name, sort_order, display_mode, stage_key FROM project_checklist_template_sections WHERE id = ?`
   ).bind(id).first<{ template_id: number }>();
@@ -1819,7 +1819,7 @@ app.post(
   requirePermission("projects.manage"),
   async (c) => {
     const id = parseInt(c.req.param("id"), 10);
-    if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+    if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
     const body = await c.req.json<{
       title?: string;
       description?: string | null;
@@ -1832,7 +1832,7 @@ app.post(
       requires_review?: boolean;
     }>();
     const title = (body.title || "").trim();
-    if (!title) return c.json({ error: "title required" }, 400);
+    if (!title) return c.json({ error: "Enter a title." }, 400);
     const co = requireActiveCompanyId(c);
     if (!co.ok) return c.json(co.refusal, 409);
     // A STAMP IS NOT A PREDICATE: the stamp says whose item this is, not whose
@@ -1879,7 +1879,7 @@ app.patch(
   requirePermission("projects.manage"),
   async (c) => {
     const id = parseInt(c.req.param("itemId"), 10);
-    if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+    if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
     const body = await c.req.json<{
       title?: string;
       description?: string | null;
@@ -1895,7 +1895,7 @@ app.patch(
     const binds: any[] = [];
     if ("title" in body) {
       const t = (body.title || "").trim();
-      if (!t) return c.json({ error: "title cannot be empty" }, 400);
+      if (!t) return c.json({ error: "The title cannot be empty." }, 400);
       sets.push("title = ?");
       binds.push(t);
     }
@@ -1932,7 +1932,7 @@ app.delete(
   requirePermission("projects.manage"),
   async (c) => {
     const id = parseInt(c.req.param("itemId"), 10);
-    if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+    if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
     // company-scope: the row's own company_id, as in the PATCH above.
     const r = await c.env.DB.prepare(
       `DELETE FROM project_checklist_template_items WHERE id = ?${activeCompanySql(c)}`
@@ -1957,10 +1957,10 @@ app.put(
   requirePermission("projects.manage"),
   async (c) => {
     const id = parseInt(c.req.param("id"), 10);
-    if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+    if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
     const body = await c.req.json<{ ids?: unknown }>();
     if (!Array.isArray(body.ids) || !body.ids.every((n) => Number.isInteger(n))) {
-      return c.json({ error: "ids must be an array of integers" }, 400);
+      return c.json({ error: "The list could not be updated. Refresh the page and try again." }, 400);
     }
     const ids = body.ids as number[];
     if (ids.length === 0) return c.json({ ok: true });
@@ -1987,7 +1987,7 @@ app.put(
   requirePermission("projects.manage"),
   async (c) => {
     const id = parseInt(c.req.param("id"), 10);
-    if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+    if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
     const body = await c.req.json<{ template_id: number | null }>();
     await c.env.DB.prepare(
       `UPDATE project_event_types SET default_template_id = ? WHERE id = ?`
@@ -2257,10 +2257,10 @@ app.get("/analytics/profitability/drill", requirePageAccess("projects.finances")
   const value = c.req.query("value");
   const month = c.req.query("month"); // YYYY-MM — only meaningful for the four real dims
   if (!(dimensionParam in PROFITABILITY_DIMENSION)) {
-    return c.json({ error: "Invalid dimension (expected brand|organizer|venue|event_type|month)" }, 400);
+    return c.json({ error: "Pick a valid grouping and try again." }, 400);
   }
   if (value == null || value === "") {
-    return c.json({ error: "Missing value" }, 400);
+    return c.json({ error: "Pick a value first." }, 400);
   }
   const dimension = dimensionParam as ProfitabilityDimension;
 
@@ -2560,7 +2560,7 @@ async function projectViewFor(c: Context<{ Bindings: Env }>, id: number): Promis
 
 app.get("/:id", requirePageAccess("projects.list"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const view = await projectViewFor(c, id);
   return view ? c.json(view) : c.json({ error: "Not found" }, 404);
 });
@@ -2582,7 +2582,7 @@ const CHILD_VIEWS = {
 } as const;
 async function projectChildView(c: Context<{ Bindings: Env }>, kind: keyof typeof CHILD_VIEWS, rawId: string): Promise<Response> {
   const id = parseInt(rawId, 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const v = CHILD_VIEWS[kind];
   const owner = await c.env.DB.prepare(v.owner).bind(id).first<{ project_id: number | null }>();
   if (!owner?.project_id) return c.json({ error: "Not found" }, 404);
@@ -2635,7 +2635,7 @@ app.post("/", requirePermission("projects.write"), async (c) => {
     pic_id?: number | null;
   }>();
   if (!body.name || !body.name.trim()) {
-    return c.json({ error: "name is required" }, 400);
+    return c.json({ error: "Enter a name." }, 400);
   }
   // Project creation is gated by projects.write + canCreateEvent (BD / owner)
   // above. The PIC/brand row-level ACL was removed (owner decision 2026-08-19),
@@ -2676,7 +2676,7 @@ app.post("/", requirePermission("projects.write"), async (c) => {
 
 app.patch("/:id", requirePermission("projects.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const body = await c.req.json<Record<string, any>>();
 
@@ -2709,7 +2709,7 @@ app.patch("/:id", requirePermission("projects.write"), async (c) => {
   // (re)assign the PIC to anyone, with no per-brand PIC gate.
 
   const result = await patchProject(c.env, id, body, user?.id ?? 0);
-  if (!result.ok) return c.json({ error: "No changes" }, 400);
+  if (!result.ok) return c.json({ error: "Nothing was changed. Edit a field and save again." }, 400);
   return c.json({
     ok: true,
     shifted_tasks: result.shifted_tasks,
@@ -2725,11 +2725,11 @@ app.patch("/:id", requirePermission("projects.write"), async (c) => {
 
 app.post("/:id/notes", requireAnyPermission(["projects.write", "projects.chat"]), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignProject(c, id); if (foreign) return foreign; }
   const user = c.get("user");
   const body = await c.req.json<{ note: string }>();
-  if (!body.note?.trim()) return c.json({ error: "note is required" }, 400);
+  if (!body.note?.trim()) return c.json({ error: "Write a note first." }, 400);
   await logProjectActivity(c.env, id, "note", null, null, body.note.trim(), user?.id);
   return c.json({ ok: true });
 });
@@ -2742,7 +2742,7 @@ app.post("/:id/notes", requireAnyPermission(["projects.write", "projects.chat"])
 
 app.get("/:id/activity", requirePageAccess("projects.list"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const since = c.req.query("since") || "";
   const sinceClause = since ? " AND act.created_at > ?" : "";
@@ -2794,7 +2794,7 @@ app.get("/:id/activity", requirePageAccess("projects.list"), async (c) => {
 
 app.post("/:id/read", requirePageAccess("projects.list"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   if (!user?.id) return c.json({ ok: true });
   await c.env.DB.prepare(
@@ -2816,7 +2816,7 @@ const liveDocList = (nos: readonly string[]): string => nos.length > 5 ? `${nos.
 
 app.post("/:id/archive", requirePermission("projects.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const co = activeCompanySql(c);
   const { results: live } = await c.env.DB.prepare(
@@ -2840,7 +2840,7 @@ app.post("/:id/archive", requirePermission("projects.manage"), async (c) => {
 
 app.post("/:id/unarchive", requirePermission("projects.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   await c.env.DB.prepare(
     `UPDATE projects
@@ -2858,7 +2858,7 @@ app.post("/:id/unarchive", requirePermission("projects.manage"), async (c) => {
 app.patch("/:id/finance", requirePermission("projects.write"), async (c) => {
   const denied = denyFinance(c); if (denied) return denied;
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   // Company scope (owner audit 2026-07-22): the project is resolved in the
   // ACTIVE company FIRST, so a cross-company id 404s before patchFinance (which
@@ -2873,7 +2873,7 @@ app.patch("/:id/finance", requirePermission("projects.write"), async (c) => {
   }
   const body = await c.req.json<Record<string, any>>();
   const ok = await patchFinance(c.env, id, body, user?.id ?? 0);
-  if (!ok) return c.json({ error: "No changes" }, 400);
+  if (!ok) return c.json({ error: "Nothing was changed. Edit a field and save again." }, 400);
   // Entering/changing sales must auto-backfill the derived cost lines
   // (transport/merchandise/commission) from the brand cost rates. Best-effort:
   // a recompute failure must not fail the finance write.
@@ -3221,7 +3221,7 @@ app.get("/finance/lines", requirePageAccess("projects.finances"), async (c) => {
 app.post("/:id/finance/lines", requirePermission("projects.write"), async (c) => {
   const denied = denyFinance(c); if (denied) return denied;
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignProject(c, id); if (foreign) return foreign; }
   const user = c.get("user");
   const body = await c.req.json<{
@@ -3237,14 +3237,14 @@ app.post("/:id/finance/lines", requirePermission("projects.write"), async (c) =>
   }>();
   const kind = body.kind as "income" | "cost";
   if (!["income", "cost"].includes(kind)) {
-    return c.json({ error: "kind must be 'income' or 'cost'" }, 400);
+    return c.json({ error: "Choose income or cost." }, 400);
   }
   if (!body.category || !body.category.trim()) {
-    return c.json({ error: "category required" }, 400);
+    return c.json({ error: "Choose a category." }, 400);
   }
   const amount = Number(body.amount);
   if (!Number.isFinite(amount) || amount < 0) {
-    return c.json({ error: "amount must be a non-negative number" }, 400);
+    return c.json({ error: "Enter an amount of 0 or more." }, 400);
   }
   try {
     const result = await createLedgerLine(
@@ -3272,19 +3272,19 @@ app.post("/:id/finance/lines", requirePermission("projects.write"), async (c) =>
 app.patch("/finance/lines/:lineId", requirePermission("projects.write"), async (c) => {
   const denied = denyFinance(c); if (denied) return denied;
   const lineId = parseInt(c.req.param("lineId"), 10);
-  if (isNaN(lineId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(lineId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_finance_lines", lineId); if (foreign) return foreign; }
   const user = c.get("user");
   const body = await c.req.json<Record<string, any>>();
   const ok = await patchLedgerLine(c.env, lineId, body, user?.id ?? 0);
-  if (!ok) return c.json({ error: "Not found or no changes" }, 400);
+  if (!ok) return c.json({ error: "Nothing was changed, or it could not be found. Refresh and try again." }, 400);
   return c.json({ ok: true });
 });
 
 app.delete("/finance/lines/:lineId", requirePermission("projects.write"), async (c) => {
   const denied = denyFinance(c); if (denied) return denied;
   const lineId = parseInt(c.req.param("lineId"), 10);
-  if (isNaN(lineId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(lineId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_finance_lines", lineId); if (foreign) return foreign; }
   const user = c.get("user");
   const ok = await archiveLedgerLine(c.env, lineId, user?.id ?? 0);
@@ -3297,12 +3297,12 @@ app.delete("/finance/lines/:lineId", requirePermission("projects.write"), async 
 app.put("/:id/finance/upload", requirePermission("projects.write"), async (c) => {
   const denied = denyFinance(c); if (denied) return denied;
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const ext = (c.req.query("ext") || "jpg").toLowerCase();
   const allowed = new Set(["jpg", "jpeg", "png", "webp", "pdf", "xlsx"]);
-  if (!allowed.has(ext)) return c.json({ error: "unsupported type" }, 400);
+  if (!allowed.has(ext)) return c.json({ error: "That file type cannot be uploaded. Use a photo or PDF." }, 400);
   const body = await c.req.arrayBuffer();
-  if (body.byteLength > 10 * 1024 * 1024) return c.json({ error: "Max 10MB" }, 400);
+  if (body.byteLength > 10 * 1024 * 1024) return c.json({ error: "That file is too large. Keep it under 10 MB." }, 400);
   const mime =
     ext === "pdf"
       ? "application/pdf"
@@ -3325,11 +3325,11 @@ app.put("/:id/finance/upload", requirePermission("projects.write"), async (c) =>
 
 app.put("/:id/phase-photos/upload", async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const phase = (c.req.query("phase") || "").toLowerCase();
   if (phase !== "setup" && phase !== "dismantle" && phase !== "service" && phase !== "schedule") {
-    return c.json({ error: "phase must be setup, dismantle or service" }, 400);
+    return c.json({ error: "Pick setup, dismantle or service." }, 400);
   }
 
   const granted = user?.permissions_set ?? user?.permissions;
@@ -3341,7 +3341,7 @@ app.put("/:id/phase-photos/upload", async (c) => {
     if (phase === "service" || phase === "schedule") return c.json({ error: "Not allowed" }, 403);
     const phases = await getUserPhasesOnProject(c.env, id, user?.id ?? 0, user?.name);
     if (!phases.includes(phase as "setup" | "dismantle")) {
-      return c.json({ error: "Not crewed on this phase" }, 403);
+      return c.json({ error: "You are not on the crew for this phase." }, 403);
     }
   }
 
@@ -3364,9 +3364,9 @@ app.put("/:id/phase-photos/upload", async (c) => {
     m4v: "video/x-m4v",
   };
   const mime = MIME_BY_EXT[ext];
-  if (!mime) return c.json({ error: "unsupported type" }, 400);
+  if (!mime) return c.json({ error: "That file type cannot be uploaded. Use a photo or PDF." }, 400);
   const body = await c.req.arrayBuffer();
-  if (body.byteLength > 50 * 1024 * 1024) return c.json({ error: "Max 50MB" }, 400);
+  if (body.byteLength > 50 * 1024 * 1024) return c.json({ error: "That file is too large. Keep it under 50 MB." }, 400);
   const key = `project-phase-photos/${id}/${phase}/${Date.now()}-${crypto.randomUUID()}.${ext}`;
   await c.env.POD_BUCKET.put(key, body, { httpMetadata: { contentType: mime } });
   return c.json({ key, mime_type: mime });
@@ -3374,7 +3374,7 @@ app.put("/:id/phase-photos/upload", async (c) => {
 
 app.post("/:id/phase-photos", async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const body = await c.req.json<{
     phase?: "setup" | "dismantle" | "service" | "schedule";
@@ -3384,10 +3384,10 @@ app.post("/:id/phase-photos", async (c) => {
   }>();
   const phase = body.phase;
   if (phase !== "setup" && phase !== "dismantle" && phase !== "service" && phase !== "schedule") {
-    return c.json({ error: "Something went wrong. Please try again." }, 400);
+    return c.json({ error: "Something went wrong. Try again." }, 400);
   }
   // Only this project's own phase-photo upload may be filed (the stream route trusts this table for slips/ keys).
-  if (!body.r2_key || !body.r2_key.startsWith(`project-phase-photos/${id}/`)) return c.json({ error: "Something went wrong with the upload. Please try again." }, 400);
+  if (!body.r2_key || !body.r2_key.startsWith(`project-phase-photos/${id}/`)) return c.json({ error: "Something went wrong with the upload. Try again." }, 400);
 
   const granted = user?.permissions_set ?? user?.permissions;
   const canManage = !!user && hasPermission(granted, "projects.write");
@@ -3395,7 +3395,7 @@ app.post("/:id/phase-photos", async (c) => {
     if (phase === "service" || phase === "schedule") return c.json({ error: "Not allowed" }, 403);
     const phases = await getUserPhasesOnProject(c.env, id, user?.id ?? 0, user?.name);
     if (!phases.includes(phase)) {
-      return c.json({ error: "Not crewed on this phase" }, 403);
+      return c.json({ error: "You are not on the crew for this phase." }, 403);
     }
   }
 
@@ -3421,7 +3421,7 @@ app.post("/:id/phase-photos", async (c) => {
 
 app.get("/:id/phase-photos", async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
 
   const grantedR = user?.permissions_set ?? user?.permissions;
@@ -3453,7 +3453,7 @@ app.get("/:id/phase-photos", async (c) => {
 
 app.delete("/phase-photos/:photoId", async (c) => {
   const photoId = parseInt(c.req.param("photoId"), 10);
-  if (isNaN(photoId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(photoId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   /* Parent project's company, same EXISTS form the GET uses. Unscoped, a
      foreign photoId deleted both the row and its R2 object. */
@@ -3510,7 +3510,7 @@ app.delete("/phase-photos/:photoId", async (c) => {
 // worth reading, and they do not belong in a route file.
 app.post("/:id/floorplan/detect-size", requirePermission("projects.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   // ?overwrite=1 forces (the manual "Auto" button); ?overwrite=auto refreshes a
   // value a previous read wrote but leaves a hand-typed one alone.
@@ -3526,7 +3526,7 @@ app.post("/:id/floorplan/detect-size", requirePermission("projects.write"), asyn
 app.post("/:id/finance/resync", requirePermission("projects.write"), async (c) => {
   const denied = denyFinance(c); if (denied) return denied;
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   await syncFinanceRollup(c.env, id);
   return c.json({ ok: true });
 });
@@ -3536,7 +3536,7 @@ app.post("/:id/finance/resync", requirePermission("projects.write"), async (c) =
 app.post("/:id/payment", requirePermission("projects.write"), async (c) => {
   const denied = denyFinance(c); if (denied) return denied;
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const body = await c.req.json<{
     status?: string;
@@ -3544,7 +3544,7 @@ app.post("/:id/payment", requirePermission("projects.write"), async (c) => {
     proof_r2_key?: string;
     proof_file_name?: string;
   }>();
-  if (!body.status) return c.json({ error: "status required" }, 400);
+  if (!body.status) return c.json({ error: "Choose a status." }, 400);
   // Read the prior status so the activity entry shows the transition.
   const prior = await c.env.DB.prepare(
     `SELECT payment_status FROM projects WHERE id = ?`
@@ -3586,12 +3586,12 @@ app.post("/:id/payment", requirePermission("projects.write"), async (c) => {
 app.put("/:id/payment/proof", requirePermission("projects.write"), async (c) => {
   const denied = denyFinance(c); if (denied) return denied;
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const ext = (c.req.query("ext") || "jpg").toLowerCase();
   const allowed = new Set(["jpg", "jpeg", "png", "webp", "pdf"]);
-  if (!allowed.has(ext)) return c.json({ error: "unsupported type" }, 400);
+  if (!allowed.has(ext)) return c.json({ error: "That file type cannot be uploaded. Use a photo or PDF." }, 400);
   const body = await c.req.arrayBuffer();
-  if (body.byteLength > 10 * 1024 * 1024) return c.json({ error: "Max 10MB" }, 400);
+  if (body.byteLength > 10 * 1024 * 1024) return c.json({ error: "That file is too large. Keep it under 10 MB." }, 400);
   const mime = ext === "pdf" ? "application/pdf" : `image/${ext === "jpg" ? "jpeg" : ext}`;
   const key = `projects/${id}/payment-${Date.now()}.${ext}`;
   await c.env.POD_BUCKET.put(key, body, { httpMetadata: { contentType: mime } });
@@ -3602,7 +3602,7 @@ app.put("/:id/payment/proof", requirePermission("projects.write"), async (c) => 
 
 app.post("/:id/stock-transfers", requirePermission("projects.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignProject(c, id); if (foreign) return foreign; }
   const user = c.get("user");
   const body = await c.req.json<{
@@ -3615,7 +3615,7 @@ app.post("/:id/stock-transfers", requirePermission("projects.write"), async (c) 
   }>();
   const dir = body.direction as "out" | "return";
   if (!["out", "return"].includes(dir)) {
-    return c.json({ error: "direction must be 'out' or 'return'" }, 400);
+    return c.json({ error: "Choose out or return." }, 400);
   }
   const result = await createStockTransfer(
     c.env,
@@ -3635,12 +3635,12 @@ app.post("/:id/stock-transfers", requirePermission("projects.write"), async (c) 
 
 app.put("/:id/stock-transfers/upload", requirePermission("projects.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const ext = (c.req.query("ext") || "jpg").toLowerCase();
   const allowed = new Set(["jpg", "jpeg", "png", "webp", "pdf", "xlsx"]);
-  if (!allowed.has(ext)) return c.json({ error: "unsupported type" }, 400);
+  if (!allowed.has(ext)) return c.json({ error: "That file type cannot be uploaded. Use a photo or PDF." }, 400);
   const body = await c.req.arrayBuffer();
-  if (body.byteLength > 10 * 1024 * 1024) return c.json({ error: "Max 10MB" }, 400);
+  if (body.byteLength > 10 * 1024 * 1024) return c.json({ error: "That file is too large. Keep it under 10 MB." }, 400);
   const mime =
     ext === "pdf"
       ? "application/pdf"
@@ -3654,7 +3654,7 @@ app.put("/:id/stock-transfers/upload", requirePermission("projects.write"), asyn
 
 app.post("/stock-transfers/:tid/confirm", requirePermission("projects.write"), async (c) => {
   const tid = parseInt(c.req.param("tid"), 10);
-  if (isNaN(tid)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(tid)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_stock_transfers", tid); if (foreign) return foreign; }
   const user = c.get("user");
   // Resolve project_id + direction before confirming so the activity
@@ -3682,7 +3682,7 @@ app.post("/stock-transfers/:tid/confirm", requirePermission("projects.write"), a
 
 app.post("/stock-transfers/:tid/unconfirm", requirePermission("projects.write"), async (c) => {
   const tid = parseInt(c.req.param("tid"), 10);
-  if (isNaN(tid)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(tid)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_stock_transfers", tid); if (foreign) return foreign; }
   const user = c.get("user");
   const xfer = await c.env.DB.prepare(
@@ -3707,7 +3707,7 @@ app.post("/stock-transfers/:tid/unconfirm", requirePermission("projects.write"),
 
 app.delete("/stock-transfers/:tid", requirePermission("projects.write"), async (c) => {
   const tid = parseInt(c.req.param("tid"), 10);
-  if (isNaN(tid)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(tid)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_stock_transfers", tid); if (foreign) return foreign; }
   await archiveStockTransfer(c.env, tid);
   return c.json({ ok: true });
@@ -3717,7 +3717,7 @@ app.delete("/stock-transfers/:tid", requirePermission("projects.write"), async (
 
 app.post("/:id/checklist", requirePermission("projects.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignProject(c, id); if (foreign) return foreign; }
   const user = c.get("user");
   const body = await c.req.json<{
@@ -3730,7 +3730,7 @@ app.post("/:id/checklist", requirePermission("projects.write"), async (c) => {
     section_id?: number | null;
   }>();
   if (!body.title || !body.title.trim()) {
-    return c.json({ error: "title is required" }, 400);
+    return c.json({ error: "Enter a title." }, 400);
   }
   const result = await createChecklistItem(
     c.env,
@@ -3751,7 +3751,7 @@ app.post("/:id/checklist", requirePermission("projects.write"), async (c) => {
 
 app.patch("/checklist/:itemId", requireAnyPermission(["projects.write", "projects.checklist.tick"]), async (c) => {
   const itemId = parseInt(c.req.param("itemId"), 10);
-  if (isNaN(itemId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(itemId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_checklist", itemId); if (foreign) return foreign; }
   const user = c.get("user");
   const body = await c.req.json<Record<string, any>>();
@@ -3762,10 +3762,10 @@ app.patch("/checklist/:itemId", requireAnyPermission(["projects.write", "project
   const notesOnly = keys.length > 0 && keys.every((k) => k === "notes");
   const granted = user?.permissions_set ?? user?.permissions;
   if (!notesOnly && !hasPermission(granted, "projects.write")) {
-    return c.json({ error: "Requires projects.write" }, 403);
+    return c.json({ error: "You do not have permission to change this." }, 403);
   }
   const ok = await patchChecklistItem(c.env, itemId, body, user?.id ?? 0);
-  if (!ok) return c.json({ error: "No changes" }, 400);
+  if (!ok) return c.json({ error: "Nothing was changed. Edit a field and save again." }, 400);
   return c.json({ ok: true });
 });
 
@@ -3779,13 +3779,13 @@ app.patch("/checklist/:itemId", requireAnyPermission(["projects.write", "project
 // it.
 app.post("/checklist/:itemId/status", requireAnyPermission(["projects.write", "projects.checklist.tick"]), async (c) => {
   const itemId = parseInt(c.req.param("itemId"), 10);
-  if (isNaN(itemId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(itemId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_checklist", itemId); if (foreign) return foreign; }
   const user = c.get("user");
   const body = await c.req.json<{ status?: string }>();
   const status = body.status as "pending" | "done" | "na" | "blocked";
   if (!["pending", "done", "na", "blocked"].includes(status)) {
-    return c.json({ error: "invalid status" }, 400);
+    return c.json({ error: "Pick a valid status." }, 400);
   }
   // Renovation items are skipped with a reason (POST /api/renovation/checklist/:id/skip), never N/A.
   if (status === "na") {
@@ -3816,7 +3816,7 @@ app.post("/checklist/:itemId/status", requireAnyPermission(["projects.write", "p
     // 'na' and 'pending' fall through to the role-badge gate below, which
     // still restricts them to the badged function (or projects.write).
     if (!has && status !== "na" && status !== "pending") {
-      return c.json({ error: `Requires ${item.required_perm}` }, 403);
+      return c.json({ error: 'You do not have permission to update this task.' }, 403);
     }
     if (!has) {
       // Keyless N/A is the BADGED function's call ONLY (owner 2026-08-21:
@@ -3875,7 +3875,7 @@ app.post("/checklist/:itemId/status", requireAnyPermission(["projects.write", "p
 
 app.post("/checklist/:itemId/review", requireAnyPermission(["projects.write", "projects.checklist.tick"]), async (c) => {
   const itemId = parseInt(c.req.param("itemId"), 10);
-  if (isNaN(itemId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(itemId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_checklist", itemId); if (foreign) return foreign; }
   const user = c.get("user");
   const body = await c.req.json<{ action?: string; reason?: string; note?: string }>();
@@ -3894,7 +3894,7 @@ app.post("/checklist/:itemId/review", requireAnyPermission(["projects.write", "p
     // Approval keys are explicit-only (owner matrix 2026-07-21) — `*` does
     // not pass; see EXPLICIT_APPROVAL_KEYS.
     const has = holdsChecklistApproval(user.permissions, item.required_perm);
-    if (!has) return c.json({ error: `Requires ${item.required_perm}` }, 403);
+    if (!has) return c.json({ error: 'You do not have permission to update this task.' }, 403);
     // BRAND-SCOPED approval (owner 2026-08-10): "kris approve stock out
     // transfer akemi and ergotex only, for zanotti peter approve". An approver
     // who has explicit brand rows may only decide on those brands; an approver
@@ -3937,7 +3937,7 @@ app.post("/checklist/:itemId/review", requireAnyPermission(["projects.write", "p
         break;
       case "reject":
         if (!body.reason || !body.reason.trim()) {
-          return c.json({ error: "reason required" }, 400);
+          return c.json({ error: "Enter a reason." }, 400);
         }
         await rejectChecklistItem(c.env, itemId, body.reason.trim(), user?.id ?? 0);
         break;
@@ -3951,7 +3951,7 @@ app.post("/checklist/:itemId/review", requireAnyPermission(["projects.write", "p
         await addChecklistComment(c.env, itemId, "note", body.note ?? null, user?.id ?? 0);
         break;
       default:
-        return c.json({ error: "invalid action" }, 400);
+        return c.json({ error: "Pick a valid action and try again." }, 400);
     }
   } catch (e: any) {
     return c.json({ error: e?.message || "Failed" }, 500);
@@ -3966,11 +3966,11 @@ app.post("/checklist/:itemId/review", requireAnyPermission(["projects.write", "p
 
 app.post("/:id/sections", requirePermission("projects.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignProject(c, id); if (foreign) return foreign; }
   const body = await c.req.json<{ name?: string; sort_order?: number }>();
   const name = (body.name || "").trim();
-  if (!name) return c.json({ error: "name is required" }, 400);
+  if (!name) return c.json({ error: "Enter a name." }, 400);
   // If sort_order omitted, append.
   let order = body.sort_order;
   if (order == null) {
@@ -3993,7 +3993,7 @@ app.post("/:id/sections", requirePermission("projects.write"), async (c) => {
 
 app.patch("/sections/:sectionId", requirePermission("projects.write"), async (c) => {
   const sectionId = parseInt(c.req.param("sectionId"), 10);
-  if (isNaN(sectionId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(sectionId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_checklist_sections", sectionId); if (foreign) return foreign; }
   const body = await c.req.json<{
     name?: string;
@@ -4004,7 +4004,7 @@ app.patch("/sections/:sectionId", requirePermission("projects.write"), async (c)
   const binds: any[] = [];
   if ("name" in body) {
     const n = (body.name || "").trim();
-    if (!n) return c.json({ error: "name cannot be empty" }, 400);
+    if (!n) return c.json({ error: "The name cannot be empty." }, 400);
     sets.push("name = ?");
     binds.push(n);
   }
@@ -4017,7 +4017,7 @@ app.patch("/sections/:sectionId", requirePermission("projects.write"), async (c)
     sets.push("display_mode = ?");
     binds.push(mode);
   }
-  if (sets.length === 0) return c.json({ error: "No fields to update" }, 400);
+  if (sets.length === 0) return c.json({ error: "Nothing was changed. Edit a field and save again." }, 400);
   binds.push(sectionId);
   await c.env.DB.prepare(
     `UPDATE project_checklist_sections SET ${sets.join(", ")} WHERE id = ?`
@@ -4029,7 +4029,7 @@ app.patch("/sections/:sectionId", requirePermission("projects.write"), async (c)
 
 app.delete("/sections/:sectionId", requirePermission("projects.write"), async (c) => {
   const sectionId = parseInt(c.req.param("sectionId"), 10);
-  if (isNaN(sectionId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(sectionId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_checklist_sections", sectionId); if (foreign) return foreign; }
   // project_checklist.section_id was ON DELETE SET NULL, but the D1->PG load
   // dropped it to NO ACTION — so a bare delete throws once the section still has
@@ -4047,11 +4047,11 @@ app.delete("/sections/:sectionId", requirePermission("projects.write"), async (c
 // order; renumbers sort_order in steps of 10.
 app.put("/:id/sections/reorder", requirePermission("projects.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignProject(c, id); if (foreign) return foreign; }
   const body = await c.req.json<{ ids?: unknown }>();
   if (!Array.isArray(body.ids) || !body.ids.every((n) => Number.isInteger(n))) {
-    return c.json({ error: "ids must be an array of integers" }, 400);
+    return c.json({ error: "The list could not be updated. Refresh the page and try again." }, 400);
   }
   const ids = body.ids as number[];
   if (ids.length === 0) return c.json({ ok: true });
@@ -4090,7 +4090,7 @@ app.put(
   requireAnyPermission(["projects.write", "projects.checklist.tick"]),
   async (c) => {
     const itemId = parseInt(c.req.param("itemId"), 10);
-    if (isNaN(itemId)) return c.json({ error: "Invalid ID" }, 400);
+    if (isNaN(itemId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
     { const foreign = await refuseForeignChild(c, "project_checklist", itemId); if (foreign) return foreign; }
     const user = c.get("user");
     const granted = user?.permissions_set ?? user?.permissions;
@@ -4119,11 +4119,11 @@ app.put(
     // Optional remark supplied at upload time (Defect List requires it up front).
     const caption = (c.req.query("caption") || "").slice(0, 2000) || null;
     if (!TASK_ATTACH_ALLOWED.has(ext)) {
-      return c.json({ error: `Extension '${ext}' not allowed` }, 400);
+      return c.json({ error: `Files ending in .${ext} cannot be uploaded. Use a photo, PDF or office document.` }, 400);
     }
     const body = await c.req.arrayBuffer();
     if (body.byteLength > TASK_ATTACH_MAX) {
-      return c.json({ error: "File too large (max 25MB)" }, 400);
+      return c.json({ error: "That file is too large. Keep it under 25 MB." }, 400);
     }
     const contentType =
       ext === "mp4" ? "video/mp4" :
@@ -4230,7 +4230,7 @@ app.delete(
   requireAnyPermission(["projects.write", "projects.checklist.tick"]),
   async (c) => {
     const attId = parseInt(c.req.param("attId"), 10);
-    if (isNaN(attId)) return c.json({ error: "Invalid ID" }, 400);
+    if (isNaN(attId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
     { const foreign = await refuseForeignChild(c, "project_checklist_attachments", attId); if (foreign) return foreign; }
     const user = c.get("user");
     const granted = user?.permissions_set ?? user?.permissions;
@@ -4288,7 +4288,7 @@ app.patch(
   requireAnyPermission(["projects.write", "projects.checklist.tick"]),
   async (c) => {
     const attId = parseInt(c.req.param("attId"), 10);
-    if (isNaN(attId)) return c.json({ error: "Invalid ID" }, 400);
+    if (isNaN(attId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
     { const foreign = await refuseForeignChild(c, "project_checklist_attachments", attId); if (foreign) return foreign; }
     const user = c.get("user");
     const granted = user?.permissions_set ?? user?.permissions;
@@ -4341,7 +4341,7 @@ app.post(
   requireAnyPermission(["projects.write", "projects.checklist.tick"]),
   async (c) => {
     const attId = parseInt(c.req.param("attId"), 10);
-    if (isNaN(attId)) return c.json({ error: "Invalid ID" }, 400);
+    if (isNaN(attId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
     { const foreign = await refuseForeignChild(c, "project_checklist_attachments", attId); if (foreign) return foreign; }
     const user = c.get("user");
     const granted = user?.permissions_set ?? user?.permissions;
@@ -4365,7 +4365,7 @@ app.post(
     const body = await c.req.json<{ status?: string; remark?: string | null }>();
     const status = (body.status ?? "").toLowerCase();
     if (status !== "done" && status !== "replace") {
-      return c.json({ error: "status must be done or replace" }, 400);
+      return c.json({ error: "Choose done or replace." }, 400);
     }
     // Escalation to Replace is the reviewer's decision (or an admin's) — the
     // purchaser / BD close a replace with Done, they do not re-escalate.
@@ -4432,10 +4432,10 @@ app.post(
   requirePermission("projects.manage"),
   async (c) => {
     const id = parseInt(c.req.param("id"), 10);
-    if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+    if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
     const body = await c.req.json<{ name?: string; sort_order?: number; stage_key?: string | null }>();
     const name = (body.name || "").trim();
-    if (!name) return c.json({ error: "name is required" }, 400);
+    if (!name) return c.json({ error: "Enter a name." }, 400);
     // Renovation templates: the stage a section belongs to; only staged sections clone into a new project.
     const stageKey = body.stage_key == null || body.stage_key === "" ? null : body.stage_key;
     if (stageKey !== null && !isStageKey(stageKey)) return c.json({ error: "invalid_stage", message: "Unknown stage." }, 400);
@@ -4470,7 +4470,7 @@ app.patch(
   requirePermission("projects.manage"),
   async (c) => {
     const sectionId = parseInt(c.req.param("sectionId"), 10);
-    if (isNaN(sectionId)) return c.json({ error: "Invalid ID" }, 400);
+    if (isNaN(sectionId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
     const body = await c.req.json<{
       name?: string;
       sort_order?: number;
@@ -4487,7 +4487,7 @@ app.patch(
     }
     if ("name" in body) {
       const n = (body.name || "").trim();
-      if (!n) return c.json({ error: "name cannot be empty" }, 400);
+      if (!n) return c.json({ error: "The name cannot be empty." }, 400);
       sets.push("name = ?");
       binds.push(n);
     }
@@ -4500,7 +4500,7 @@ app.patch(
       sets.push("display_mode = ?");
       binds.push(mode);
     }
-    if (sets.length === 0) return c.json({ error: "No fields to update" }, 400);
+    if (sets.length === 0) return c.json({ error: "Nothing was changed. Edit a field and save again." }, 400);
     binds.push(sectionId);
     // company-scope: no template id in this URL, so the row's own company_id is
     // the predicate.
@@ -4520,7 +4520,7 @@ app.delete(
   requirePermission("projects.manage"),
   async (c) => {
     const sectionId = parseInt(c.req.param("sectionId"), 10);
-    if (isNaN(sectionId)) return c.json({ error: "Invalid ID" }, 400);
+    if (isNaN(sectionId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
     // company-scope: the row's own company_id, as in the PATCH above.
     const r = await c.env.DB.prepare(
       `DELETE FROM project_checklist_template_sections WHERE id = ?${activeCompanySql(c)}`
@@ -4542,10 +4542,10 @@ app.put(
   requirePermission("projects.manage"),
   async (c) => {
     const id = parseInt(c.req.param("id"), 10);
-    if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+    if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
     const body = await c.req.json<{ ids?: unknown }>();
     if (!Array.isArray(body.ids) || !body.ids.every((n) => Number.isInteger(n))) {
-      return c.json({ error: "ids must be an array of integers" }, 400);
+      return c.json({ error: "The list could not be updated. Refresh the page and try again." }, 400);
     }
     const ids = body.ids as number[];
     if (ids.length === 0) return c.json({ ok: true });
@@ -4572,7 +4572,7 @@ app.put(
 
 app.post("/:id/defects", requirePermission("projects.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignProject(c, id); if (foreign) return foreign; }
   const user = c.get("user");
   const body = await c.req.json<{
@@ -4587,8 +4587,8 @@ app.post("/:id/defects", requirePermission("projects.write"), async (c) => {
   }>();
   const phase = body.phase as "setup" | "dismantle";
   const role = body.reported_by_role as "sales" | "logistic";
-  if (!["setup", "dismantle"].includes(phase)) return c.json({ error: "Something went wrong. Please try again." }, 400);
-  if (!["sales", "logistic"].includes(role)) return c.json({ error: "Something went wrong. Please try again." }, 400);
+  if (!["setup", "dismantle"].includes(phase)) return c.json({ error: "Something went wrong. Try again." }, 400);
+  if (!["sales", "logistic"].includes(role)) return c.json({ error: "Something went wrong. Try again." }, 400);
   const result = await createDefect(
     c.env,
     {
@@ -4609,18 +4609,18 @@ app.post("/:id/defects", requirePermission("projects.write"), async (c) => {
 
 app.patch("/defects/:defectId", requirePermission("projects.write"), async (c) => {
   const defectId = parseInt(c.req.param("defectId"), 10);
-  if (isNaN(defectId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(defectId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_defects", defectId); if (foreign) return foreign; }
   const user = c.get("user");
   const body = await c.req.json<Record<string, any>>();
   const ok = await patchDefect(c.env, defectId, body, user?.id ?? 0);
-  if (!ok) return c.json({ error: "No changes" }, 400);
+  if (!ok) return c.json({ error: "Nothing was changed. Edit a field and save again." }, 400);
   return c.json({ ok: true });
 });
 
 app.delete("/defects/:defectId", requirePermission("projects.write"), async (c) => {
   const defectId = parseInt(c.req.param("defectId"), 10);
-  if (isNaN(defectId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(defectId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_defects", defectId); if (foreign) return foreign; }
   await archiveDefect(c.env, defectId);
   return c.json({ ok: true });
@@ -4631,12 +4631,12 @@ app.delete("/defects/:defectId", requirePermission("projects.write"), async (c) 
 // returned key goes onto the defect row via PATCH.
 app.put("/:id/defects/photo", requirePermission("projects.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const ext = (c.req.query("ext") || "jpg").toLowerCase();
   const allowed = new Set(["jpg", "jpeg", "png", "webp"]);
-  if (!allowed.has(ext)) return c.json({ error: "ext must be image" }, 400);
+  if (!allowed.has(ext)) return c.json({ error: "Upload a photo." }, 400);
   const body = await c.req.arrayBuffer();
-  if (body.byteLength > 10 * 1024 * 1024) return c.json({ error: "Max 10MB" }, 400);
+  if (body.byteLength > 10 * 1024 * 1024) return c.json({ error: "That file is too large. Keep it under 10 MB." }, 400);
   const contentType = `image/${ext === "jpg" ? "jpeg" : ext}`;
   const key = `projects/${id}/defect-${Date.now()}.${ext}`;
   await c.env.POD_BUCKET.put(key, body, { httpMetadata: { contentType } });
@@ -4647,7 +4647,7 @@ app.put("/:id/defects/photo", requirePermission("projects.write"), async (c) => 
 
 app.post("/:id/sales-reports", requirePermission("projects.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignProject(c, id); if (foreign) return foreign; }
   const user = c.get("user");
   const body = await c.req.json<{
@@ -4680,7 +4680,7 @@ app.post("/:id/sales-reports", requirePermission("projects.write"), async (c) =>
 
 app.delete("/sales-reports/:reportId", requirePermission("projects.write"), async (c) => {
   const reportId = parseInt(c.req.param("reportId"), 10);
-  if (isNaN(reportId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(reportId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_sales_reports", reportId); if (foreign) return foreign; }
   await archiveSalesReport(c.env, reportId, true);
   return c.json({ ok: true });
@@ -4690,12 +4690,12 @@ app.delete("/sales-reports/:reportId", requirePermission("projects.write"), asyn
 // + suggested mime_type that the create call will store.
 app.put("/:id/sales-reports/upload", requirePermission("projects.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const ext = (c.req.query("ext") || "jpg").toLowerCase();
   const allowed = new Set(["jpg", "jpeg", "png", "webp", "pdf"]);
-  if (!allowed.has(ext)) return c.json({ error: "unsupported type" }, 400);
+  if (!allowed.has(ext)) return c.json({ error: "That file type cannot be uploaded. Use a photo or PDF." }, 400);
   const body = await c.req.arrayBuffer();
-  if (body.byteLength > 10 * 1024 * 1024) return c.json({ error: "Max 10MB" }, 400);
+  if (body.byteLength > 10 * 1024 * 1024) return c.json({ error: "That file is too large. Keep it under 10 MB." }, 400);
   const contentType =
     ext === "pdf" ? "application/pdf" : `image/${ext === "jpg" ? "jpeg" : ext}`;
   const key = `projects/${id}/sales-report-${Date.now()}.${ext}`;
@@ -4707,14 +4707,14 @@ app.put("/:id/sales-reports/upload", requirePermission("projects.write"), async 
 // computed sum (shouldn't happen normally).
 app.post("/:id/sales-reports/resync", requirePermission("projects.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   await syncSalesTotalFromReports(c.env, id);
   return c.json({ ok: true });
 });
 
 app.delete("/checklist/:itemId", requirePermission("projects.write"), async (c) => {
   const itemId = parseInt(c.req.param("itemId"), 10);
-  if (isNaN(itemId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(itemId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_checklist", itemId); if (foreign) return foreign; }
   const user = c.get("user");
   const ok = await deleteChecklistItem(c.env, itemId, user?.id ?? 0);
@@ -4726,7 +4726,7 @@ app.delete("/checklist/:itemId", requirePermission("projects.write"), async (c) 
 
 app.post("/:id/team", requirePermission("projects.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignProject(c, id); if (foreign) return foreign; }
   const body = await c.req.json<{ user_id?: number; role?: string }>();
   if (!body.user_id) return c.json({ error: "Please choose a team member." }, 400);
@@ -4746,7 +4746,7 @@ app.post("/:id/team", requirePermission("projects.write"), async (c) => {
 
 app.delete("/team/:teamId", requirePermission("projects.write"), async (c) => {
   const teamId = parseInt(c.req.param("teamId"), 10);
-  if (isNaN(teamId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(teamId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_team", teamId); if (foreign) return foreign; }
   await c.env.DB.prepare(`DELETE FROM project_team WHERE id = ?`).bind(teamId).run();
   return c.json({ ok: true });
@@ -4762,7 +4762,7 @@ app.delete("/team/:teamId", requirePermission("projects.write"), async (c) => {
 
 app.post("/:id/sales-attendees", requirePermission("projects.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignProject(c, id); if (foreign) return foreign; }
   const user = c.get("user");
   // Owner 2026-07-20: reversed the 2026-07-18 block — a Sales Director may now
@@ -4804,7 +4804,7 @@ app.delete(
   async (c) => {
     const id = parseInt(c.req.param("id"), 10);
     const repId = parseInt(c.req.param("repId"), 10);
-    if (isNaN(id) || isNaN(repId)) return c.json({ error: "Invalid ID" }, 400);
+    if (isNaN(id) || isNaN(repId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
     { const foreign = await refuseForeignProject(c, id); if (foreign) return foreign; }
     const user = c.get("user");
     // Owner 2026-07-20: reversed the 2026-07-18 block — a Sales Director may now
@@ -4856,7 +4856,7 @@ const PROJECT_ATTACH_ROLES = new Set(["sales", "driver", "design", "office"]);
 
 app.put("/:id/attachments", requirePermission("projects.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignProject(c, id); if (foreign) return foreign; }
   const user = c.get("user");
   const category = (c.req.query("category") || "other").toLowerCase();
@@ -4868,11 +4868,11 @@ app.put("/:id/attachments", requirePermission("projects.write"), async (c) => {
     return c.json({ error: `Category must be one of: ${[...PROJECT_ATTACH_CATEGORIES].join(", ")}` }, 400);
   }
   if (!PROJECT_ATTACH_ALLOWED.has(ext)) {
-    return c.json({ error: `Extension '${ext}' not allowed` }, 400);
+    return c.json({ error: `Files ending in .${ext} cannot be uploaded. Use a photo, PDF or office document.` }, 400);
   }
   const body = await c.req.arrayBuffer();
   if (body.byteLength > PROJECT_ATTACH_MAX) {
-    return c.json({ error: "File too large (max 25MB)" }, 400);
+    return c.json({ error: "That file is too large. Keep it under 25 MB." }, 400);
   }
   const contentType =
     ext === "mp4" ? "video/mp4" :
@@ -4926,7 +4926,7 @@ app.get("/attachments/:key{.+}", async (c) => {
 
 app.post("/attachments/:attId/archive", requirePermission("projects.write"), async (c) => {
   const attId = parseInt(c.req.param("attId"), 10);
-  if (isNaN(attId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(attId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_attachments", attId); if (foreign) return foreign; }
   await c.env.DB.prepare(
     `UPDATE project_attachments SET archived_at = datetime('now') WHERE id = ?`
@@ -4941,7 +4941,7 @@ app.post("/attachments/:attId/archive", requirePermission("projects.write"), asy
 // also patchable here so a mistagged upload can be re-categorised.
 app.patch("/attachments/:attId", requirePermission("projects.write"), async (c) => {
   const attId = parseInt(c.req.param("attId"), 10);
-  if (isNaN(attId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(attId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   { const foreign = await refuseForeignChild(c, "project_attachments", attId); if (foreign) return foreign; }
   const body = await c.req.json<{
     file_name?: string | null;
@@ -4952,7 +4952,7 @@ app.patch("/attachments/:attId", requirePermission("projects.write"), async (c) 
   const binds: any[] = [];
   if ("file_name" in body) {
     const v = (body.file_name || "").toString().trim();
-    if (!v) return c.json({ error: "file_name cannot be empty" }, 400);
+    if (!v) return c.json({ error: "Enter a file name." }, 400);
     sets.push("file_name = ?");
     binds.push(v);
   }
@@ -4965,7 +4965,7 @@ app.patch("/attachments/:attId", requirePermission("projects.write"), async (c) 
     sets.push("uploaded_by_role = ?");
     binds.push(["sales", "driver", "design", "office"].includes(r) ? r : null);
   }
-  if (!sets.length) return c.json({ error: "No fields to update" }, 400);
+  if (!sets.length) return c.json({ error: "Nothing was changed. Edit a field and save again." }, 400);
   binds.push(attId);
   const r = await c.env.DB.prepare(
     `UPDATE project_attachments SET ${sets.join(", ")} WHERE id = ?`
@@ -4983,7 +4983,7 @@ app.patch("/attachments/:attId", requirePermission("projects.write"), async (c) 
 app.get("/calendar/events", requirePageAccess("projects.calendar"), async (c) => {
   const from = c.req.query("from");
   const to = c.req.query("to");
-  if (!from || !to) return c.json({ error: "from & to required (YYYY-MM-DD)" }, 400);
+  if (!from || !to) return c.json({ error: "Pick a start date and an end date." }, 400);
 
   const user = c.get("user");
 

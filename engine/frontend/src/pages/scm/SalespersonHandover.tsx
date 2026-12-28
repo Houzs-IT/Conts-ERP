@@ -39,6 +39,7 @@ import { authedFetch } from "../../vendor/scm/lib/authed-fetch";
 import { usePickableStaff } from "../../vendor/scm/lib/admin-queries";
 import { useSoHandoverHolders } from "../../vendor/scm/lib/sales-order-queries";
 import { fmtDate } from "../../vendor/shared/format";
+import { userErrorText } from "../../lib/error-sentences";
 
 type PreviewOrder = {
   docNo: string;
@@ -119,7 +120,7 @@ export function SalespersonHandover() {
         await authedFetch<Preview>(`/so-handover/preview?from=${encodeURIComponent(staffId)}`),
       );
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load that salesperson's orders.");
+      setError(userErrorText(e, "Could not load that salesperson's orders."));
     } finally {
       setBusy(false);
     }
@@ -151,7 +152,7 @@ export function SalespersonHandover() {
       }
     } catch (e) {
       setError(
-        `${e instanceof Error ? e.message : "The handover failed."} `
+        `${userErrorText(e, "The handover failed.")} `
         + `${moved.length} of ${docNos.length} order(s) had already moved.`,
       );
     } finally {
@@ -194,7 +195,7 @@ export function SalespersonHandover() {
       }
     } catch (e) {
       setError(
-        `${e instanceof Error ? e.message : "Sharing failed."} `
+        `${userErrorText(e, "Sharing failed.")} `
         + `${changed.length} of ${docNos.length} order(s) had already been updated.`,
       );
     } finally {

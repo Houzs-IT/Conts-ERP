@@ -18,6 +18,7 @@ import { useToast } from "../hooks/useToast";
 import { usePageAccess } from "../auth/PageGuard";
 import { Button } from "../components/Button";
 import { ListSkeleton } from "../components/Skeleton";
+import { userErrorText } from "../lib/error-sentences";
 
 // ── Stage display order — mirrors backend mig 074. `short` is used by
 // the matrix column headers so the priorities × stages grid stays
@@ -209,7 +210,7 @@ function PriorityCell({
       });
       onSaved();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
       setDraft(original);
     } finally {
       setSaving(false);

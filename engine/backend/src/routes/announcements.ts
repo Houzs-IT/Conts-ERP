@@ -557,7 +557,7 @@ app.get("/", async (c) => {
   // a missing user must 401, never fall through to an unscoped list.
   const user = c.get("user");
   if (!user || !user.id) {
-    return c.json({ success: false, error: "Your session has expired. Please sign in again." }, 401);
+    return c.json({ success: false, error: "Your session has expired. Sign in again." }, 401);
   }
   // System per-user notices (source='scan' slip-scan results, source=
   // 'service_case' service-case assignments) are delivered only through the
@@ -617,7 +617,7 @@ app.get("/", async (c) => {
 app.get("/banner", async (c) => {
   const user = c.get("user");
   if (!user || !user.id) {
-    return c.json({ success: false, error: "Your session has expired. Please sign in again." }, 401);
+    return c.json({ success: false, error: "Your session has expired. Sign in again." }, 401);
   }
 
   // This endpoint serves exactly TWO slices (owner 2026-08-08, "为什么一直有
@@ -849,10 +849,10 @@ app.post("/", requirePermissionOrSalesDirector("announcements.write"), async (c)
 
   const title = String(body.title ?? "").trim();
   if (!title) {
-    return c.json({ success: false, error: "Title is required" }, 400);
+    return c.json({ success: false, error: "Enter a title." }, 400);
   }
   if (title.length > 200) {
-    return c.json({ success: false, error: "Title too long (200 max)" }, 400);
+    return c.json({ success: false, error: "The title is too long. Keep it under 200 characters." }, 400);
   }
   // Idempotent create (mig 20260907T0010): the composer's draft carries a key
   // minted when the draft is first saved and cleared with it on success. A
@@ -885,7 +885,7 @@ app.post("/", requirePermissionOrSalesDirector("announcements.write"), async (c)
   if (body.expiresAt != null && String(body.expiresAt).trim() !== "") {
     const t = Date.parse(String(body.expiresAt));
     if (Number.isNaN(t)) {
-      return c.json({ success: false, error: "Invalid expiry date" }, 400);
+      return c.json({ success: false, error: "The expiry date is not valid. Choose another." }, 400);
     }
     expiresAt = new Date(t).toISOString();
   }
@@ -951,7 +951,7 @@ app.post("/", requirePermissionOrSalesDirector("announcements.write"), async (c)
   if (body.scheduledAt != null && String(body.scheduledAt).trim() !== "") {
     const t = Date.parse(String(body.scheduledAt));
     if (Number.isNaN(t)) {
-      return c.json({ success: false, error: "Invalid schedule date" }, 400);
+      return c.json({ success: false, error: "The schedule date is not valid. Choose another." }, 400);
     }
     if (t > Date.now()) scheduledAt = new Date(t).toISOString();
   }
@@ -1087,12 +1087,12 @@ app.patch("/:id", requirePermissionOrSalesDirector("announcements.write"), async
   const id = c.req.param("id");
   const existing = await getScopedAnnouncement(c, id);
   if (!existing) {
-    return c.json({ success: false, error: "Announcement not found" }, 404);
+    return c.json({ success: false, error: "This announcement could not be found. Refresh the page and try again." }, 404);
   }
   // A Sales Director may only edit notices they authored.
   const sd = salesDirectorScope(c);
   if (sdBlockedFromRow(sd, existing, c.get("user")?.id ?? null)) {
-    return c.json({ success: false, error: "Announcement not found" }, 404);
+    return c.json({ success: false, error: "This announcement could not be found. Refresh the page and try again." }, 404);
   }
   const body = (await c.req
     .json()
@@ -1112,10 +1112,10 @@ app.patch("/:id", requirePermissionOrSalesDirector("announcements.write"), async
   if (typeof body.title === "string") {
     const title = String(body.title).trim();
     if (!title) {
-      return c.json({ success: false, error: "Title is required" }, 400);
+      return c.json({ success: false, error: "Enter a title." }, 400);
     }
     if (title.length > 200) {
-      return c.json({ success: false, error: "Title too long (200 max)" }, 400);
+      return c.json({ success: false, error: "The title is too long. Keep it under 200 characters." }, 400);
     }
     sets.push("title = ?");
     binds.push(title);
@@ -1298,7 +1298,7 @@ app.patch("/:id", requirePermissionOrSalesDirector("announcements.write"), async
     } else {
       const t = Date.parse(String(raw));
       if (Number.isNaN(t)) {
-        return c.json({ success: false, error: "Invalid schedule date" }, 400);
+        return c.json({ success: false, error: "The schedule date is not valid. Choose another." }, 400);
       }
       sets.push("scheduled_at = ?");
       binds.push(t > Date.now() ? new Date(t).toISOString() : null);
@@ -1312,7 +1312,7 @@ app.patch("/:id", requirePermissionOrSalesDirector("announcements.write"), async
     } else {
       const t = Date.parse(String(raw));
       if (Number.isNaN(t)) {
-        return c.json({ success: false, error: "Invalid expiry date" }, 400);
+        return c.json({ success: false, error: "The expiry date is not valid. Choose another." }, 400);
       }
       sets.push("expires_at = ?");
       binds.push(new Date(t).toISOString());
@@ -1367,11 +1367,11 @@ app.post("/:id/remind", requirePermissionOrSalesDirector("announcements.write"),
   const id = c.req.param("id");
   const ann = await getScopedAnnouncement(c, id);
   if (!ann) {
-    return c.json({ success: false, error: "Announcement not found" }, 404);
+    return c.json({ success: false, error: "This announcement could not be found. Refresh the page and try again." }, 404);
   }
   // A Sales Director may only remind on notices they authored.
   if (sdBlockedFromRow(salesDirectorScope(c), ann, c.get("user")?.id ?? null)) {
-    return c.json({ success: false, error: "Announcement not found" }, 404);
+    return c.json({ success: false, error: "This announcement could not be found. Refresh the page and try again." }, 404);
   }
   if (isVoided(ann)) {
     return c.json({ success: false, error: "A voided announcement cannot be reminded." }, 409);
@@ -1446,18 +1446,18 @@ app.delete("/:id", requirePermissionOrSalesDirector("announcements.write"), asyn
   // before touching it (or its ack rows).
   const existing = await getScopedAnnouncement(c, id);
   if (!existing) {
-    return c.json({ success: false, error: "Announcement not found" }, 404);
+    return c.json({ success: false, error: "This announcement could not be found. Refresh the page and try again." }, 404);
   }
   // A Sales Director may only delete notices they authored.
   if (sdBlockedFromRow(salesDirectorScope(c), existing, c.get("user")?.id ?? null)) {
-    return c.json({ success: false, error: "Announcement not found" }, 404);
+    return c.json({ success: false, error: "This announcement could not be found. Refresh the page and try again." }, 404);
   }
   // Drafts only (mig 20260907T1030, owner: 不可以删只可以 cancel): a submitted
   // notice is voided (POST /:id/void) and keeps its row, receipts and number.
   // The database trigger refuses the same thing underneath.
   if (readApprovalStatus(existing) !== "DRAFT") {
     return c.json(
-      { success: false, error: "A submitted announcement is voided, not deleted — use Void and give a reason." },
+      { success: false, error: "A submitted announcement cannot be deleted. Void it and give a reason." },
       409,
     );
   }
@@ -1482,7 +1482,7 @@ app.delete("/:id", requirePermissionOrSalesDirector("announcements.write"), asyn
 app.post("/:id/ack", async (c) => {
   const user = c.get("user");
   if (!user || !user.id) {
-    return c.json({ success: false, error: "Your session has expired. Please sign in again." }, 401);
+    return c.json({ success: false, error: "Your session has expired. Sign in again." }, 401);
   }
   const id = c.req.param("id");
   const row = await getScopedAnnouncement(c, id);
@@ -1532,10 +1532,10 @@ app.put(
       m4v: "video/x-m4v",
     };
     const mime = MIME_BY_EXT[ext];
-    if (!mime) return c.json({ error: "unsupported type" }, 400);
+    if (!mime) return c.json({ error: "This file type is not allowed. Choose another file." }, 400);
     const body = await c.req.arrayBuffer();
     if (body.byteLength > 25 * 1024 * 1024) {
-      return c.json({ error: "Max 25MB" }, 400);
+      return c.json({ error: "The file is too big. Choose one under 25 MB." }, 400);
     }
     const safeId = id.replace(/[^a-zA-Z0-9_-]/g, "_") || "compose";
     const key = `announcements/${safeId}/${Date.now()}-${crypto
@@ -1561,18 +1561,18 @@ app.put(
   async (c) => {
     const key = c.req.query("key") || "";
     if (!key.startsWith("announcements/") || isThumbKey(key)) {
-      return c.json({ error: "forbidden key" }, 403);
+      return c.json({ error: "You cannot open this file." }, 403);
     }
     const contentType = (c.req.header("Content-Type") || "").split(";")[0].trim().toLowerCase();
     // Raster allow-list, not startsWith("image/") — the latter admits
     // image/svg+xml, which is a stored-XSS vector when served back (audit M6).
     const THUMB_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
     if (!THUMB_TYPES.has(contentType)) {
-      return c.json({ error: "Thumbnails must be JPEG, PNG, WebP, or GIF" }, 400);
+      return c.json({ error: "The thumbnail must be a JPEG, PNG, WebP or GIF image." }, 400);
     }
     const body = await c.req.arrayBuffer();
     if (body.byteLength === 0 || body.byteLength > THUMB_MAX_BYTES) {
-      return c.json({ error: "Thumbnail too large (max 1MB)" }, 400);
+      return c.json({ error: "The thumbnail is too big. Choose one under 1 MB." }, 400);
     }
     await c.env.POD_BUCKET.put(thumbKeyFor(key), body, {
       httpMetadata: { contentType },
@@ -1594,18 +1594,18 @@ app.put(
 // ============================================================
 app.get("/:id/attachments/:key{.+}", async (c) => {
   const user = c.get("user");
-  if (!user || !user.id) return c.json({ error: "Your session has expired. Please sign in again." }, 401);
+  if (!user || !user.id) return c.json({ error: "Your session has expired. Sign in again." }, 401);
 
   const id = c.req.param("id");
   const key = c.req.param("key");
   if (!key.startsWith("announcements/")) {
-    return c.json({ error: "forbidden key" }, 403);
+    return c.json({ error: "You cannot open this file." }, 403);
   }
 
   // The announcement must exist within the caller's active company. Unknown /
   // cross-company id → 404 (indistinguishable from a nonexistent id).
   const ann = await getScopedAnnouncement(c, id);
-  if (!ann) return c.json({ error: "Not found" }, 404);
+  if (!ann) return c.json({ error: "This file could not be found. Refresh the page and try again." }, 404);
 
   // Audience gate — managers see everything; everyone else only announcements
   // whose targeting includes them (same userCanSee used by list/banner).
@@ -1622,7 +1622,7 @@ app.get("/:id/attachments/:key{.+}", async (c) => {
       await callerDivision(c.env, user.id),
     )
   ) {
-    return c.json({ error: "Not found" }, 404);
+    return c.json({ error: "This file could not be found. Refresh the page and try again." }, 404);
   }
 
   // The key must be one of THIS announcement's attachments — prevents using a
@@ -1634,10 +1634,10 @@ app.get("/:id/attachments/:key{.+}", async (c) => {
   const belongs = normalizeAttachments(ann.attachments ?? null).some(
     (a) => a.r2Key === requestedBase,
   );
-  if (!belongs) return c.json({ error: "Not found" }, 404);
+  if (!belongs) return c.json({ error: "This file could not be found. Refresh the page and try again." }, 404);
 
   const obj = await c.env.POD_BUCKET.get(key);
-  if (!obj) return c.json({ error: "Not found" }, 404);
+  if (!obj) return c.json({ error: "This file could not be found. Refresh the page and try again." }, 404);
   const headers = new Headers();
   obj.writeHttpMetadata(headers);
   // Never serve a stored blob inline with an executable content-type. Keep the

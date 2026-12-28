@@ -47,6 +47,7 @@ import {
 import { PageHeader } from '../../components/Layout';
 import { FilterPills } from '../../components/FilterPills';
 import { useAuth as useHouzsAuth } from '../../auth/AuthContext';
+import { userErrorText } from '../../lib/error-sentences';
 
 const STORAGE_KEY = 'cancel-request-list.layout.v1';
 
@@ -205,7 +206,7 @@ export const CancelRequests = () => {
         {q.isError && (
           <div className="rounded-lg border border-err/40 bg-err/10 px-4 py-2.5 text-[12.5px] text-err">
             <strong className="font-semibold">Failed to load requests.</strong>{' '}
-            {q.error.message || 'Something went wrong.'}
+            {userErrorText(q.error, 'This did not load. Try again.')}
           </div>
         )}
 

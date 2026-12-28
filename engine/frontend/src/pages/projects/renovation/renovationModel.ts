@@ -2,6 +2,7 @@
 
 import { fmtDate } from "@2990s/shared";
 import type { StageState, SupplyCondition, TaskStatus, UnitKeyStatus } from "./renovationApi";
+import { userErrorText } from "../../../lib/error-sentences";
 
 export type Tone = "ok" | "warn" | "err" | "muted" | "info";
 
@@ -165,7 +166,7 @@ export function errorText(e: unknown): string {
   } catch {
     /* not JSON */
   }
-  return String(raw);
+  return userErrorText(String(raw), "That did not go through. Refresh to check, then try again.");
 }
 
 /** Where a task's bar sits in a window of days: first column index and span,

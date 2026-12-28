@@ -7,6 +7,7 @@ import { Camera, Images, RotateCw, Video, X } from "lucide-react";
 import { HEIC_ACCEPT } from "../lib/heicToJpeg";
 import { useUnsavedWork } from "../lib/unsavedWork";
 import { cn } from "../lib/utils";
+import { userErrorText } from "../lib/error-sentences";
 
 export type PhotoState = "uploading" | "done" | "failed";
 export interface PhotoJob<T> { id: number; file: File; name: string; state: PhotoState; result?: T; error?: string }
@@ -39,7 +40,7 @@ export function usePhotoQueue<T>(upload: (file: File) => Promise<T>, onSettled?:
         const result = await uploadRef.current(file);
         patch(id, { state: "done", result, error: undefined });
       } catch (e) {
-        patch(id, { state: "failed", error: e instanceof Error ? e.message : "The photo did not upload." });
+        patch(id, { state: "failed", error: userErrorText(e, "The photo did not upload.") });
       }
       settledRef.current?.();
     });

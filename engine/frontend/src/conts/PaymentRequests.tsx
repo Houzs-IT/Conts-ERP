@@ -37,6 +37,7 @@ import { fmtDate, fmtSenPlain } from "../vendor/shared/format";
 import type { ClaimsPrefill } from "../pages/scm/PaymentVoucherNew";
 import type { RequestForBill } from "../pages/scm/ApInvoices";
 import styles from "../pages/scm/SalesOrderDetail.module.css";
+import { userErrorText } from "../lib/error-sentences";
 
 /** One row: a payment request, or a staff claim paid back by finance. */
 type Row = { kind: "request"; id: string; q: PaymentRequest } | { kind: "claim"; id: string; c: Receipt };
@@ -231,7 +232,7 @@ export function PaymentRequests() {
 
   const run = async (path: string, body: unknown, method: "POST" | "PATCH" = "POST") => {
     setNote(null);
-    try { return await act.mutateAsync({ path, body, method }); } catch (e) { setNote(e instanceof Error ? e.message : "Not saved."); return null; }
+    try { return await act.mutateAsync({ path, body, method }); } catch (e) { setNote(userErrorText(e, "Not saved.")); return null; }
   };
   /* A petty cash top-up: only the bank is chosen; the engine works the amount out again and ties the voucher to the float
      (petty-cash-routes.ts raiseTopUp), as Top up on Petty cash does. */
@@ -689,7 +690,7 @@ function OwnerRecovery({ r }: { r: Row }) {
     const t = typed.trim();
     setNote(null);
     try { await act.mutateAsync({ path, method: "PUT", body: { unitId, amountSen: t ? Math.round(Number(t.replace(/,/g, "")) * 100) : null } }); }
-    catch (e) { setNote(e instanceof Error ? e.message : "Not saved."); }
+    catch (e) { setNote(userErrorText(e, "Not saved.")); }
   };
   return (
     <span style={{ display: "flex", flexDirection: "column", gap: 4 }}>

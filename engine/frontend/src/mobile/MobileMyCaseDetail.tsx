@@ -45,6 +45,7 @@ import { formatPhone } from "../vendor/shared/phone";
 import { ASSR_STAGE_LABEL } from "../vendor/scm/lib/assr-stage-labels";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 /* No `any` here, deliberately: this is a new file and the linter's ceiling for
    it is zero. `/api/assr/:id` returns loose rows (the Postgres driver camelCases
@@ -159,7 +160,7 @@ export function MobileMyCaseDetail({ id, onBack }: { id: number; onBack: () => v
       refetch();
     },
     onError: (e: Error) =>
-      notify({ title: "Couldn't post", body: e.message || "Please try again.", tone: "error" }),
+      notify({ title: "Couldn't post", body: userErrorText(e, "Please try again."), tone: "error" }),
   });
   const nudge = useMutation({
     mutationFn: () => api.post<Row>(`/api/assr/${id}/sales-nudge`, {}),
@@ -170,7 +171,7 @@ export function MobileMyCaseDetail({ id, onBack }: { id: number; onBack: () => v
     onError: (e: Error) =>
       notify({
         title: "Couldn't nudge",
-        body: e.message || "A nudge is capped at once an hour per case.",
+        body: userErrorText(e, "A nudge is capped at once an hour per case."),
         tone: "error",
       }),
   });

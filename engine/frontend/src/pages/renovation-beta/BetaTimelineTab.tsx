@@ -15,6 +15,7 @@ import { dayHeading, groupByDay, isRecordEntry, mytDay, mytTime, plainTimelineEn
 import { betaSiteApi } from "./renovationBetaSiteApi";
 import { BETA, TONES, type BetaTone } from "./renovationBetaTheme";
 import { BetaLoading } from "./BetaLoading";
+import { userErrorText } from "../../lib/error-sentences";
 
 const TONE: Readonly<Record<TimelineCategory, BetaTone>> = {
   site: [TONES.accent.ink, TONES.accent.soft],
@@ -74,7 +75,7 @@ export function BetaTimelineTab({ projectId, today, onDone, onError }: BetaTabPr
       URL.revokeObjectURL(url);
       onDone(`Exported ${shown.length} timeline ${shown.length === 1 ? "entry" : "entries"}.`);
     } catch (e) {
-      onError(`The timeline could not be exported: ${e instanceof Error ? e.message : String(e)}`);
+      onError(`The timeline could not be exported. ${userErrorText(e, "Try again.")}`);
     }
   }
 

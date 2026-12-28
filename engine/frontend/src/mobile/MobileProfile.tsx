@@ -50,6 +50,7 @@ import {
   useT,
 } from "./mobileI18n";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 /* ------------------------------------------------------------------ *
  * Mobile Profile — the whole account experience with internal
@@ -528,7 +529,7 @@ function PersonalScreen({ onBack, myRow }: { onBack: () => void; myRow: MemberRo
       await reload();
       qc.invalidateQueries({ queryKey: ["mobile-profile-users"] });
     },
-    onError: (e: any) => setErr(e?.message || "Couldn't save. Try again."),
+    onError: (error: unknown) => setErr(userErrorText(error, "Couldn't save. Try again.")),
   });
 
   const name = user?.name || myRow?.name || "—";
@@ -660,7 +661,7 @@ function SecurityScreen({ onBack }: { onBack: () => void }) {
       toast.success("Password updated — other sessions signed out");
       onBack();
     } catch (e: any) {
-      setErr(e?.message || "Something went wrong. Please try again.");
+      setErr(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setSubmitting(false);
     }

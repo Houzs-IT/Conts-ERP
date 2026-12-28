@@ -4,6 +4,7 @@
 import { PageHeader } from "../components/Layout";
 import styles from "./FinanceTodo.module.css";
 import { useSaveRulesOff, useTodoSettings, type TodoRule } from "./financeTodoQueries";
+import { userErrorText } from "../lib/error-sentences";
 
 /** What each rule finds, where it lands, whose desk it is on (backend conts/finance-todo.ts). */
 export const RULES: Array<[TodoRule, string, string, string, string]> = [
@@ -36,8 +37,8 @@ export function FinanceTodoRulesPage() {
   return (
     <div>
       <PageHeader eyebrow="Finance · Setup" title="To do rules" />
-      {q.isError && <div className={styles.problem}>The rules could not be read — {q.error instanceof Error ? q.error.message : "try again"}.</div>}
-      {save.isError && <div className={styles.problem}>Not saved — {save.error instanceof Error ? save.error.message : "try again"}.</div>}
+      {q.isError && <div className={styles.problem}>The rules could not be read. {userErrorText(q.error, "Try again.")}</div>}
+      {save.isError && <div className={styles.problem}>Not saved. {userErrorText(save.error, "Try again.")}</div>}
       {s && (
         <div className={styles.rulesPage}>
           <section className={styles.card} aria-label="Built-in rules">

@@ -112,6 +112,7 @@ every pull request.
 | `require-audit.mjs` | a POST / PUT / PATCH / DELETE handler that never writes the audit log |
 | `shared-paths.mjs` | an engine file imported by Property OS that CI or a deploy workflow does not watch |
 | `engine-palette.mjs` | an engine status colour in `engine/frontend/conts/palette.mjs` that differs from `tokens.json` |
+| `plain-errors.mjs` | an engine error message that names a code field, or an engine screen that pastes a raw error (excuse with `plain-errors-ok: <reason>`; `--counts` prints the allowed leftovers) |
 
 Each check first runs its matcher on a planted bad sample and a good sample, and fails if the bad one is not caught,
 so a broken pattern cannot report a clean codebase. Allow-lists are short and every entry states its reason; fix the

@@ -11,6 +11,7 @@ import {
   RENO_OPENING_COLUMNS, downloadRenoOpeningTemplate, parseRenoOpeningGrid, useRenoOpeningApply, useRenoOpeningPreview,
   type RenoOpeningPreviewRow, type RenoOpeningRow,
 } from "./renoOpening";
+import { userErrorText } from "../lib/error-sentences";
 
 const GOOD = "var(--c-success)";
 const BAD = "var(--c-error)";
@@ -19,7 +20,7 @@ const MUTED = "var(--fg-muted)";
 const num: React.CSSProperties = { textAlign: "right", fontVariantNumeric: "tabular-nums", padding: "4px 8px", whiteSpace: "nowrap" };
 const cell: React.CSSProperties = { padding: "4px 8px" };
 const rm = (sen: number): string => (sen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
+const errText = (e: unknown, fallback: string): string => (userErrorText(e, fallback));
 
 /** The rows of an Apply refused with 409 (the server checked again and found problems), from the error's body. */
 function refusedRows(e: unknown): RenoOpeningPreviewRow[] | null {

@@ -10,6 +10,7 @@ import {
   useOpeningCheck, useReverseOpening, type ControlLine, type OpeningCheck, type OpeningImportResult, type OpeningKind, type ParsedSheet, type AutocountImport, type AutocountSheet, useRefreshAfterOpening,
 } from "./opening";
 import { fmtDate } from "../vendor/shared/format";
+import { userErrorText } from "../lib/error-sentences";
 
 const GOOD = "var(--c-secondary-a, #2F5D4F)";
 const BAD = "var(--c-festive-b, #B8331F)";
@@ -69,7 +70,7 @@ function CheckPanel({ check, canSave }: { check: OpeningCheck; canSave: boolean 
       confirmLabel: "Reverse it",
     }))) return;
     setNote(null);
-    try { await reverse.mutateAsync(); } catch (e) { setNote(e instanceof Error ? e.message : "The journal could not be reversed."); }
+    try { await reverse.mutateAsync(); } catch (e) { setNote(userErrorText(e, "The journal could not be reversed.")); }
   };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
@@ -156,7 +157,7 @@ function UploadPanel({ kind, title, hint, canSave }: { kind: OpeningKind; title:
       setSheet(PARSERS[kind](await readWorkbookGrid(f)) as unknown as ParsedSheet<AnyRow>);
     } catch (e) {
       setSheet(null);
-      setNote({ ok: false, text: e instanceof Error ? e.message : "The file could not be read." });
+      setNote({ ok: false, text: userErrorText(e, "The file could not be read.") });
     }
   };
 
@@ -182,7 +183,7 @@ function UploadPanel({ kind, title, hint, canSave }: { kind: OpeningKind; title:
       if (fileRef.current) fileRef.current.value = "";
       setSheet(null);
     } catch (e) {
-      setNote({ ok: false, text: e instanceof Error ? e.message : "The import failed." });
+      setNote({ ok: false, text: userErrorText(e, "The import failed.") });
     }
   };
 

@@ -42,6 +42,7 @@ import { retryUnlessClientError } from '../../lib/retryPolicy';
 import { fmtDate } from "../../vendor/shared/format";
 import { statusLabel } from "../../vendor/scm/lib/status-pill";
 import { matchesSearch, soRefOfStamp, type SoRefStamp } from "../../lib/so-ref-search";
+import { userErrorText } from "../../lib/error-sentences";
 
 // ─── Types — mirrors the endpoint's Row / buckets / totals ──────────────────
 
@@ -476,7 +477,7 @@ export function UnbilledDeliveries() {
             tableId="unbilled-deliveries-v2"
             rows={filtered}
             loading={isLoading}
-            error={error ? (error as Error).message ?? "Could not load this report" : null}
+            error={error ? userErrorText(error, "Could not load this report") : null}
             columns={columns}
             getRowKey={(r) => r.delivery_order_id}
             onRowClick={goDetail}

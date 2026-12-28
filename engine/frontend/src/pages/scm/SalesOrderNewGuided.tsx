@@ -42,8 +42,7 @@ import { authedFetch, type SaveProblem } from "../../vendor/scm/lib/authed-fetch
 // authedFetch surfaces backend errors as Error objects whose `.message` already
 // contains the human-readable string errMsg() built (status + body). We
 // just unwrap to a string for display.
-const errMsg = (e: unknown): string =>
-  e instanceof Error ? e.message : typeof e === "string" ? e : "Unknown error";
+const errMsg = (e: unknown): string => userErrorText(e, "The sales order was not created. Refresh to check, then try again.");
 import {
   useCreateMfgSalesOrder,
   useDebtorSearch,
@@ -60,6 +59,7 @@ import { useNotify } from "../../vendor/scm/components/NotifyDialog";
 import { useBranding } from "../../hooks/useBranding";
 import { todayMyt } from "../../vendor/scm/lib/dates";
 import { PhoneInput } from "../../vendor/scm/components/PhoneInput";
+import { userErrorText } from "../../lib/error-sentences";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 

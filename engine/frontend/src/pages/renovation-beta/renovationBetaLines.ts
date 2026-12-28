@@ -9,6 +9,7 @@
 import { api } from "../../api/client";
 import { authedFetch } from "../../vendor/scm/lib/authed-fetch";
 import type { CreateAmendmentLine } from "../../vendor/scm/lib/so-amendment-queries";
+import { userErrorText } from "../../lib/error-sentences";
 
 export type Mark = "yes" | "part" | "no";
 export type GoesTo = "po" | "client" | "works";
@@ -279,7 +280,7 @@ export function refusalText(e: unknown): string {
       if (b.reason || b.message) return String(b.reason ?? b.message);
     } catch { /* not JSON */ }
   }
-  return err?.message || "The change could not be saved.";
+  return userErrorText(err, "The change could not be saved.");
 }
 
 export interface PostedVo {

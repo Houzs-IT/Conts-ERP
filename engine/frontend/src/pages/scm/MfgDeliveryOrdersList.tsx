@@ -93,6 +93,7 @@ import { useHoldAction } from "./use-hold-action";
 import { StatusWithHold, rowIsHeld, type HoldFields } from "../../vendor/scm/components/HoldChip";
 import { customerRefOf } from '../../lib/customer-ref';
 import { isBlankCell } from "../../lib/phoneCard";
+import { userErrorText } from "../../lib/error-sentences";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 // Subset of the full DoRow (see MfgDeliveryOrdersList.tsx for the 40-field
@@ -820,7 +821,7 @@ function DoLinesExpansion({ doId }: { doId: string }) {
         isLoading={detailQ.isLoading}
         coverage="ready" /* one query fills this drill-down — coverage-state.tsx */
         isError={Boolean(detailQ.error)}
-        errorMessage={detailQ.error instanceof Error ? detailQ.error.message : null}
+        errorMessage={detailQ.error ? userErrorText(detailQ.error, "This list did not load. Try again.") : null}
         lines={lines}
         emptyLabel="No lines on this delivery order."
         showSourcePo
@@ -1160,7 +1161,7 @@ export function MfgDeliveryOrdersList() {
     } catch (e) {
       notify({
         title: "PDF generation failed",
-        body: e instanceof Error ? e.message : "Something went wrong.",
+        body: userErrorText(e, "Try again."),
         tone: "error",
       });
     } finally {
@@ -1780,7 +1781,7 @@ export function MfgDeliveryOrdersList() {
       {/* Phone → Cards */}
       <div className="md:hidden">
         {error ? (
-          <ListErrorPanel message={(error as Error).message} />
+          <ListErrorPanel message={userErrorText(error, "This list did not load. Try again.")} />
         ) : searchTransition.resultsAreStale ? (
           <SearchPendingPanel label={searchTransition.statusText} />
         ) : (
@@ -1846,7 +1847,7 @@ export function MfgDeliveryOrdersList() {
               onFilteredRowsChange={visible.onFilteredRowsChange}
               onColFiltersChange={onColFiltersChange}
               loading={listLoading}
-              error={error ? (error as Error).message ?? "Failed to load" : null}
+              error={error ? userErrorText(error, "Failed to load") : null}
               columns={columns}
               getRowKey={(r) => r.id}
               getRowClassName={(r) =>
@@ -1885,7 +1886,7 @@ export function MfgDeliveryOrdersList() {
                 fetchRows: () => fetchDoExportRows<DoRow>({ status: apiStatus, type: apiType, q: debouncedSearch, sort }),
                 linesOf: (r) => r.lines ?? [],
                 sheetName: "Delivery Orders",
-                onError: (e) => void notify({ title: "Export failed", body: e.message || "The export could not be completed.", tone: "error" }),
+                onError: (error) => void notify({ title: "Export failed", body: userErrorText(error, "The export could not be completed."), tone: "error" }),
               }}
               exportName="delivery-orders"
               serverSort
@@ -1944,7 +1945,7 @@ export function MfgDeliveryOrdersList() {
               </div>
             </div>
             {error ? (
-              <ListErrorPanel message={(error as Error).message} />
+              <ListErrorPanel message={userErrorText(error, "This list did not load. Try again.")} />
             ) : searchTransition.resultsAreStale ? (
               <SearchPendingPanel label={searchTransition.statusText} />
             ) : <><CardsGrid rows={rows} onOpen={(r) => setSelected(r)} loading={isLoading} filtered={cardsFiltered} ownOnly={ownOnly} onClearFilters={clearCardFilters} />

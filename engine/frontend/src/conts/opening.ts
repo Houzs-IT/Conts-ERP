@@ -6,6 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as XLSX from "xlsx";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
+import { userErrorText } from "../lib/error-sentences";
 
 export type OpeningKind = "journal" | "receivables" | "payables";
 
@@ -249,7 +250,7 @@ export async function importAutocount(docs: AutocountDoc[], onBatch: (done: numb
       const r = await authedFetch<AutocountImport>("/accounting/opening/autocount-journals", { method: "POST", body: JSON.stringify({ docs: part }) });
       out.posted += r.posted; out.already += r.already; out.errors.push(...r.errors);
     } catch (e) {
-      out.errors.push(...part.map((d) => ({ docNo: d.docNo, error: e instanceof Error ? e.message : "The batch failed." })));
+      out.errors.push(...part.map((d) => ({ docNo: d.docNo, error: userErrorText(e, "The batch failed.") })));
     }
     onBatch(Math.min(i + 100, docs.length), docs.length);
   }

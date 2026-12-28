@@ -103,6 +103,7 @@ import { DateField } from '../../vendor/scm/components/DateField';
 import { SupplierControl } from '../../conts/SupplierControl';
 import { scmListReturnTo } from '../../lib/scmListReturn';
 import { useCategoryOptions } from '../../vendor/scm/lib/renovation-catalog-queries';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -2096,7 +2097,7 @@ const SkuFormDialog = ({
     // draft is never lost (onClose fires on success only).
     const onError = (err: unknown) => notify({
       title: 'Save failed',
-      body: err instanceof Error ? err.message : 'Something went wrong.',
+      body: userErrorText(err, 'Refresh to check, then try again.'),
       tone: 'error',
     });
     if (editing) {
@@ -2308,7 +2309,7 @@ const BindingPriceTimeline = ({ supplierId, binding }: { supplierId: string; bin
       { supplierId, bindingId: binding.id, effectiveFrom, unitPriceSen: priceSen },
       {
         onSuccess: (r) => notify({ title: r.baselined ? 'Price scheduled (current cost baselined at today).' : 'Price scheduled.' }),
-        onError: (e) => notify({ title: 'Schedule failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' }),
+        onError: (error) => notify({ title: 'Schedule failed', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }),
       },
     );
   };
@@ -2412,7 +2413,7 @@ const SupplierInfoCard = ({
       onSuccess: onClose,
       // Never fail silently (Commander 2026-06-16 — "Save 没有反应"): surface the
       // real error so a server reject (e.g. a stale DB constraint) is visible.
-      onError: (err) => notify({ title: 'Save failed', body: `${err instanceof Error ? err.message : 'Something went wrong.'}`, tone: 'error' }),
+      onError: (err) => notify({ title: 'Save failed', body: `${userErrorText(err, 'Refresh to check, then try again.')}`, tone: 'error' }),
     });
   };
 
@@ -2887,7 +2888,7 @@ const ModelSkuPickerDialog = ({
       // Staff #7 — keep the dialog open + show the error on a failed bind.
       onError: (err: unknown) => notify({
         title: 'Binding failed',
-        body: err instanceof Error ? err.message : 'Something went wrong.',
+        body: userErrorText(err, 'Refresh to check, then try again.'),
         tone: 'error',
       }),
     });

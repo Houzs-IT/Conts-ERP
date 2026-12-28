@@ -1,3 +1,4 @@
+import { userErrorText } from './error-sentences';
 /* "Not found" is a claim about the record; a timeout or a 500 is a claim about
    the request. Detail pages used to show "X not found" for both, so an operator
    on a bad connection re-keyed an order that already existed (a duplicate), and
@@ -20,7 +21,7 @@ export type LoadFailure =
  */
 export function classifyLoadFailure(error: unknown): LoadFailure {
   if (error == null) return { kind: 'not-found', reason: null };
-  const message = error instanceof Error && error.message ? error.message : null;
+  const message = error instanceof Error && error.message ? userErrorText(error, 'The request did not finish.') : null;
   if (isNotFoundError(error)) return { kind: 'not-found', reason: message };
   return { kind: 'load-failed', reason: message ?? 'The request did not finish.' };
 }

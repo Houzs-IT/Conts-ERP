@@ -5,6 +5,7 @@ import { useToast } from "../../hooks/useToast";
 import { Button } from "../../components/Button";
 import { Eyebrow } from "./teamShared";
 import { fmtDate } from "../../vendor/shared/format";
+import { userErrorText } from "../../lib/error-sentences";
 
 type Pending = {
   id: string;
@@ -38,7 +39,7 @@ export function MailHostPending() {
       toast.success(`${row.address} marked as added`);
       reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not mark it");
+      toast.error(userErrorText(e, "Could not mark it"));
     } finally {
       setBusy(null);
     }
@@ -54,7 +55,7 @@ export function MailHostPending() {
       setConfirmOff(null);
       reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not turn it off");
+      toast.error(userErrorText(e, "Could not turn it off"));
     } finally {
       setBusy(null);
     }
@@ -68,7 +69,7 @@ export function MailHostPending() {
       toast.success(`${row.name || row.address} is now in ${row.requestedDepartment.name}`);
       reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not set the department");
+      toast.error(userErrorText(e, "Could not set the department"));
     } finally {
       setBusy(null);
     }

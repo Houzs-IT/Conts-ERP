@@ -35,6 +35,7 @@ import {
 import { DataGridCompat, type GridColumn } from '../../../components/DataGridCompat';
 import { useConfirm } from './ConfirmDialog';
 import styles from '../../../pages/scm/FabricTracking.module.css';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /* Commander 2026-05-27 (Fix 6): only Price 1 and Price 2 in use today.
    Cycle collapses to a 2-state toggle; PRICE_3 in the schema stays so
@@ -311,7 +312,7 @@ export const FabricsTable = ({
       <div className={styles.bannerWarn}>
         <strong>Failed to load fabrics.</strong>{' '}
         {/* authedFetch already humanised `message`; fallback for a non-Error throw. */}
-        {error instanceof Error ? error.message : 'Something went wrong.'}
+        {userErrorText(error, 'This did not load. Try again.')}
       </div>
     )}
 

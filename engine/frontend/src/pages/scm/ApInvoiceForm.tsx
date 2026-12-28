@@ -32,6 +32,7 @@ import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { sortByText } from '../../vendor/scm/lib/sort-options';
 import { fmtSen } from '../../vendor/shared/format';
 import styles from './SalesOrderDetail.module.css';
+import { userErrorText } from '../../lib/error-sentences';
 
 /* Conts: each line's department (finance phase 1, spec 3.5), required before saving. */
 /* Conts: and the project a cost belongs to (a renovation subcontractor's bill), blank for none — the renovation
@@ -265,7 +266,7 @@ export const ApInvoiceForm = ({
       setPendingFiles(files);
       setScanNote(scanNoteFor(bill));
     } catch (e) {
-      setScanNote(e instanceof Error ? e.message : 'The bill could not be read.');
+      setScanNote(userErrorText(e, 'The bill could not be read.'));
     }
   };
 

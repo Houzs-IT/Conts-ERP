@@ -35,6 +35,7 @@ import { useQuery } from "../hooks/useQuery";
    13/09/2026 15:40" is a sentence, and every sentence on this page lives here.
    backend/scripts/check-date-formatting.mjs gates the rule. */
 import { fmtDateTime } from "../vendor/shared/format";
+import { userErrorText } from "./error-sentences";
 
 export const VP_STATUS_PATH = "/api/scm/venture-portal-feed/status";
 export const VP_ROWS_PATH = "/api/scm/venture-portal-feed/rows";
@@ -389,7 +390,7 @@ export function useVpActions(onChanged: () => void) {
         /* The server's own sentence, when it sent one. Never swallowed and
            never replaced with a generic apology that hides which field was
            wrong — "secret_too_short" tells the operator what to do next. */
-        const msg = (e as { message?: string } | undefined)?.message ?? String(e);
+        const msg = userErrorText((e as { message?: string } | undefined)?.message, "The change did not finish. Refresh to check, then try again.");
         setNote({ tone: "bad", text: `Not saved: ${msg}` });
       } finally {
         setBusy(null);

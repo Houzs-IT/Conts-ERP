@@ -42,12 +42,13 @@ import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { fmtSen, fmtDateOrDash } from '../../vendor/shared/format';
 import { DocAttachments, LineFilesButton } from '../../components/doc-attachments/DocAttachments';
 import { NoteKnockOff } from './CreditNoteKnockOff';
+import { userErrorText } from '../../lib/error-sentences';
 
 const KIND_WORD: Record<NoteKind, string> = { CN: 'Credit note', DN: 'Debit note', SCN: 'Supplier credit note' };
 /* The kind filter's tabs, off the one label map — not a second list of kinds. */
 const KIND_TABS: Array<NoteKind | 'ALL'> = ['ALL', ...(Object.keys(KIND_WORD) as NoteKind[])];
 const myt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-const errText = (e: unknown): string => (e instanceof Error && e.message ? e.message : 'That was not accepted.');
+const errText = (e: unknown): string => (userErrorText(e, 'That was not accepted.'));
 
 /* The chart's names for the print (docs/bugs/0834) — read when a print is
    asked for, not on every page open. */

@@ -15,6 +15,7 @@ import { useAuth } from "../auth/AuthContext";
 import { pettyPath, useFinanceAction, useFloats, useOverrides, type FloatRow } from "./claimsQueries";
 import { Money, usePettyOptions } from "./ClaimsParts";
 import styles from "../pages/scm/SalesOrderDetail.module.css";
+import { userErrorText } from "../lib/error-sentences";
 
 type Tab = "floats" | "overrides";
 const ringgitToSen = (v: string): number | null => {
@@ -41,7 +42,7 @@ export function PettyCash() {
       const failed = (res.results as Array<{ ok: boolean; message?: string }> | undefined)?.filter((x) => !x.ok) ?? [];
       if (failed.length) setNote(failed.map((x) => x.message ?? "Not checked.").join(" "));
       return res;
-    } catch (e) { setNote(e instanceof Error ? e.message : "Not saved."); return null; }
+    } catch (e) { setNote(userErrorText(e, "Not saved.")); return null; }
   };
 
   const newFloat = async () => {

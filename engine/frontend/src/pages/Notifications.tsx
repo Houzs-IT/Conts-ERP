@@ -4,6 +4,7 @@ import { Bell, CheckCheck, RotateCcw } from "lucide-react";
 import { relativeTime } from "../lib/utils";
 import { useNotifications, type NotificationItem } from "../hooks/useNotifications";
 import { Avatar } from "../components/Avatar";
+import { userErrorText } from "../lib/error-sentences";
 
 /**
  * Notifications page. The mobile Inbox tab and the desktop bell's "view
@@ -41,7 +42,7 @@ export function Notifications() {
         );
       }
     } catch (e) {
-      setMarkError(e instanceof Error ? e.message : "Couldn't mark these read.");
+      setMarkError(userErrorText(e, "Couldn't mark these read."));
     } finally {
       setMarking(false);
     }

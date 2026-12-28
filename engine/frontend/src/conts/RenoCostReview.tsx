@@ -14,6 +14,7 @@ import {
 } from "./renoCostReviewQueries";
 import type { RenoProjectRow } from "./renoProjectsQueries";
 import { fmtDate } from "../vendor/shared/format";
+import { userErrorText } from "../lib/error-sentences";
 
 const BAD = "var(--c-error, #b3261e)";
 const MUTED = "var(--fg-muted)";
@@ -22,7 +23,7 @@ const rm = (sen: number): string => {
   const s = new Intl.NumberFormat("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(sen) / 100);
   return sen < 0 ? `(${s})` : s;
 };
-const errText = (e: unknown): string => (e instanceof Error ? e.message : "Not saved.");
+const errText = (e: unknown): string => (userErrorText(e, "Not saved."));
 
 /** Change a contract's expected total cost (from today; earlier months stay as they were). */
 export function ExpectedCostDialog({ row, onClose }: { row: Pick<RenoProjectRow, "soDocNo" | "projectName" | "expectedCostSen" | "costSpentSen" | "orderedNotBilledSen">; onClose: () => void }) {

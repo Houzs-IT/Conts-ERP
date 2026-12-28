@@ -45,6 +45,7 @@ import {
   correlatedFetch,
   requestIdFromResponse,
 } from "../lib/requestCorrelation";
+import { userErrorText } from "../lib/error-sentences";
 
 type Member = {
   stopNo: number;
@@ -107,7 +108,7 @@ type AdvanceResult = {
    screen, and a typed reader is what stops a stray object rendering as
    "[object Object]" at a lorry. */
 const errorText = (e: unknown): string =>
-  e instanceof Error ? e.message : "";
+  userErrorText(e, "");
 
 const apiBase = () =>
   (import.meta.env.VITE_API_URL as string) ||

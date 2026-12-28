@@ -13,6 +13,7 @@ import {
 } from '../../vendor/scm/lib/suppliers-queries';
 import { fmtSen, fmtDate } from '../../vendor/shared/format';
 import styles from './SupplierDetail.module.css';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -39,7 +40,7 @@ export function SupplierPriceRefreshDialog({ supplierId, onClose }: { supplierId
       const res = await apply.mutateAsync({ supplierId, bindingIds: [...picked] });
       setSummary(`${res.updated} price${res.updated === 1 ? '' : 's'} updated${res.failed.length ? ` · ${res.failed.length} not updated: ${res.failed.map((f) => `${f.itemCode || f.bindingId} (${f.reason})`).join('; ')}` : ''}`);
     } catch (e) {
-      setSummary(e instanceof Error ? e.message : 'Something went wrong.');
+      setSummary(userErrorText(e, 'The prices were not refreshed. Refresh to check, then try again.'));
     }
   };
 
@@ -59,7 +60,7 @@ export function SupplierPriceRefreshDialog({ supplierId, onClose }: { supplierId
             applied: it is usually a box vs piece mix-up. Nothing changes until you press Update.
           </p>
           {plan.isLoading && <p style={{ fontSize: 'var(--fs-13)' }}>Checking invoices…</p>}
-          {plan.error && <p style={{ fontSize: 'var(--fs-13)', color: '#b3261e' }}>{(plan.error as Error).message}</p>}
+          {plan.error && <p style={{ fontSize: 'var(--fs-13)', color: '#b3261e' }}>{userErrorText(plan.error, 'This did not load. Try again.')}</p>}
           {plan.data && (
             <>
               <p style={{ fontSize: 'var(--fs-13)', fontWeight: 700 }}>

@@ -12,6 +12,7 @@ import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { uploadSlipFull } from "../vendor/scm/lib/slip";
 import { cn } from "../lib/utils";
 import { JOB_DAYS, isLate, jobsFor, todayKl, type DraftJob, type JobDay } from "./renovationDraftDeliveryModel";
+import { userErrorText } from "../lib/error-sentences";
 
 const KEY = ["draft-deliveries"];
 const CARD = "rounded-lg border border-border bg-surface";
@@ -53,7 +54,7 @@ function Job({ job, today, onBack, onDone }: { job: DraftJob; today: string; onB
       toast.success(`${job.doNumber} confirmed`);
       onDone();
     } catch (e) {
-      notify({ title: "Not completed", body: e instanceof Error ? e.message : "Try again.", tone: "error" });
+      notify({ title: "Not completed", body: userErrorText(e, "Try again."), tone: "error" });
     } finally {
       setSaving(false);
     }
@@ -121,7 +122,7 @@ export function MobileDraftDelivery({ onBack }: { onBack: () => void }): ReactEl
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex flex-col gap-2 px-4 pb-4 pt-2.5">
           {q.isPending && <p className="py-6 text-center text-[13px] text-ink-muted">Loading deliveries…</p>}
-          {q.error && <p role="alert" className="py-6 text-center text-[13px] text-err">{q.error instanceof Error ? q.error.message : "The deliveries could not be loaded."}</p>}
+          {q.error && <p role="alert" className="py-6 text-center text-[13px] text-err">{userErrorText(q.error, "The deliveries could not be loaded.")}</p>}
           {!q.isPending && !q.error && shown.length === 0 && <p className="py-6 text-center text-[13px] text-ink-muted">No deliveries for this day.</p>}
           {shown.map((j) => (
             <button key={j.id} type="button" onClick={() => setOpenId(j.id)} className={cn(CARD, "grid min-h-[64px] w-full grid-cols-[56px_minmax(0,1fr)_auto] items-center gap-2.5 px-3 py-2.5 text-left")}>

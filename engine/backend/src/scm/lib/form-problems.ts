@@ -68,7 +68,7 @@ function issueWords(i: ZodIssue): string {
     case 'not_multiple_of':
       return `must be a multiple of ${String(i.divisor)}`;
     case 'unrecognized_keys':
-      return `has fields this form does not take (${i.keys.join(', ')})`;
+      return `includes ${i.keys.length === 1 ? 'an input' : 'inputs'} this form does not use (${i.keys.map((key) => fieldWords(key)).join(', ')})`;
     case 'custom':
       return i.message && i.message !== 'Invalid input' ? i.message : 'is not valid';
     default:

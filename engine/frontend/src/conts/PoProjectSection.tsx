@@ -11,6 +11,7 @@ import { inputCls } from "../pages/renovation/shared";
 import type { RenoDocInfo } from "../vendor/scm/lib/renovation-doc-print";
 import { ProjectPicker } from "./Pickers";
 import { fromOrder, poProjectName, projectShares, usePoProject, useSavePoProject, withPoProject } from "./poProject";
+import { userErrorText } from "../lib/error-sentences";
 
 const ACTION = "h-7 px-2.5 text-[12px] max-sm:h-9";
 
@@ -91,7 +92,7 @@ export function PoProjectSection({ poId, reno, nameOfLine, currency, mayChange, 
             </Choice>
           ))}
           {save.error
-            ? <p role="alert" className="mt-1.5 text-[12px] text-err">{save.error.message}</p>
+            ? <p role="alert" className="mt-1.5 text-[12px] text-err">{userErrorText(save.error, "This did not load. Try again.")}</p>
             : <p className="mt-1.5 text-[12px] text-ink-muted">{save.isPending ? "Saving…" : saved}</p>}
         </div>
       ) : (

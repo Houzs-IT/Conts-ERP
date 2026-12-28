@@ -75,12 +75,12 @@ app.post("/bootstrap", async (c) => {
     `SELECT COUNT(*) as count FROM users WHERE status = 'active'`
   ).first<{ count: number }>();
   if ((existing?.count || 0) > 0) {
-    return c.json({ error: "Bootstrap is closed — an owner already exists" }, 409);
+    return c.json({ error: "Setup is already done. Sign in with your owner account." }, 409);
   }
 
   const body = await c.req.json<{ email: string; name?: string; password: string }>();
   if (!body.email || !body.password) {
-    return c.json({ error: "email and password are required" }, 400);
+    return c.json({ error: "Enter your email and password to sign in." }, 400);
   }
   const strength = validatePasswordStrength(body.password, body.email);
   if (!strength.ok) return c.json({ error: strength.error }, 400);
@@ -88,7 +88,7 @@ app.post("/bootstrap", async (c) => {
   const ownerRole = await c.env.DB.prepare(
     `SELECT id FROM roles WHERE name = 'Owner'`
   ).first<{ id: number }>();
-  if (!ownerRole) return c.json({ error: "Owner role missing — run schema migrations" }, 500);
+  if (!ownerRole) return c.json({ error: "Setup is not finished. Ask your administrator to finish the system update." }, 500);
 
   const hash = await hashPassword(body.password);
   const result = await c.env.DB.prepare(
@@ -117,7 +117,7 @@ app.post("/login", async (c) => {
      already grants the caller after a correct password. */
   const remember = body.remember === true;
   if (!body.email || !body.password) {
-    return c.json({ error: "email and password are required" }, 400);
+    return c.json({ error: "Enter your email and password to sign in." }, 400);
   }
   const email = body.email.toLowerCase().trim();
 
@@ -174,7 +174,7 @@ app.post("/login", async (c) => {
   }
   await clearLoginLock(c.env, user.id);
   if (user.status !== "active") {
-    return c.json({ error: "Account is disabled" }, 403);
+    return c.json({ error: "This account is turned off. Ask your administrator to turn it back on." }, 403);
   }
   // An account Property OS owns has no standalone login, even with a password set before this rule (DC-02): its
   // access must end when Property OS ends it. Checked after the password, like the status, so it discloses nothing.
@@ -252,7 +252,7 @@ app.post("/totp/login", async (c) => {
   const challenge = (body.challenge || "").trim();
   const code = (body.code || "").trim();
   if (!challenge || !code) {
-    return c.json({ error: "challenge and code are required" }, 400);
+    return c.json({ error: "Enter the code from your authenticator app." }, 400);
   }
 
   const kv = c.env.SESSION_CACHE;
@@ -266,7 +266,7 @@ app.post("/totp/login", async (c) => {
 
   const userIdRaw = await kv.get(`2fa:${challenge}`).catch(() => null);
   if (!userIdRaw) {
-    return c.json({ error: "This sign-in attempt expired — start again." }, 401);
+    return c.json({ error: "This sign-in has timed out. Sign in again." }, 401);
   }
   const [userIdPart, rememberPart] = String(userIdRaw).split(":");
   const userId = parseInt(userIdPart, 10);
@@ -306,7 +306,7 @@ app.post("/totp/login", async (c) => {
      accepted on this endpoint, so the message names them. */
   if (!ok) {
     return c.json(
-      { error: "That code didn't match — try the current code from your authenticator app, or a backup code." },
+      { error: "That code is not right. Try the current code from your authenticator app, or use a backup code." },
       401,
     );
   }
@@ -501,7 +501,7 @@ app.post("/forgot-password", async (c) => {
  */
 app.get("/invite/:token", async (c) => {
   const keys = await lookupKeys(c.req.param("token"));
-  if (!keys) return c.json({ error: "Invalid or expired invitation" }, 404);
+  if (!keys) return c.json({ error: "This invitation is not valid or has expired. Ask for a new one." }, 404);
   const row = await c.env.DB.prepare(
     `SELECT i.email, i.expires_at, i.accepted_at,
             r.name AS role_name,
@@ -519,12 +519,12 @@ app.get("/invite/:token", async (c) => {
       role_name: string;
       name: string | null;
     }>();
-  if (!row) return c.json({ error: "Invalid or expired invitation" }, 404);
+  if (!row) return c.json({ error: "This invitation is not valid or has expired. Ask for a new one." }, 404);
   if (row.accepted_at) {
-    return c.json({ error: "This invitation has already been used" }, 409);
+    return c.json({ error: "This invitation has already been used. Sign in instead." }, 409);
   }
   if (row.expires_at < new Date().toISOString()) {
-    return c.json({ error: "Invitation has expired" }, 410);
+    return c.json({ error: "This invitation has expired. Ask for a new one." }, 410);
   }
   return c.json({ email: row.email, name: row.name, role_name: row.role_name });
 });
@@ -541,11 +541,11 @@ app.post("/accept-invite", async (c) => {
     password: string;
   }>();
   if (!body.token || !body.password) {
-    return c.json({ error: "token and password are required" }, 400);
+    return c.json({ error: "Enter a password to finish setting up your account." }, 400);
   }
 
   const keys = await lookupKeys(body.token);
-  if (!keys) return c.json({ error: "Invalid or expired invitation" }, 404);
+  if (!keys) return c.json({ error: "This invitation is not valid or has expired. Ask for a new one." }, 404);
 
   const inv = await c.env.DB.prepare(
     `SELECT id, email, role_id, expires_at, accepted_at
@@ -559,12 +559,12 @@ app.post("/accept-invite", async (c) => {
       expires_at: string;
       accepted_at: string | null;
     }>();
-  if (!inv) return c.json({ error: "Invalid or expired invitation" }, 404);
+  if (!inv) return c.json({ error: "This invitation is not valid or has expired. Ask for a new one." }, 404);
   if (inv.accepted_at) {
-    return c.json({ error: "This invitation has already been used" }, 409);
+    return c.json({ error: "This invitation has already been used. Sign in instead." }, 409);
   }
   if (inv.expires_at < new Date().toISOString()) {
-    return c.json({ error: "Invitation has expired" }, 410);
+    return c.json({ error: "This invitation has expired. Ask for a new one." }, 410);
   }
 
   // Strength gate runs after the invite lookup so the email local-part
@@ -593,7 +593,7 @@ app.post("/accept-invite", async (c) => {
     .run();
 
   if (!userResult.meta.changes) {
-    return c.json({ error: "No matching invited user — invitation is stale" }, 410);
+    return c.json({ error: "This invitation is out of date. Ask for a new one." }, 410);
   }
 
   const user = await c.env.DB.prepare(
@@ -601,7 +601,7 @@ app.post("/accept-invite", async (c) => {
   )
     .bind(inv.email)
     .first<{ id: number }>();
-  if (!user) return c.json({ error: "User lookup failed" }, 500);
+  if (!user) return c.json({ error: "Could not load your account. Try again." }, 500);
 
   await c.env.DB.prepare(
     `UPDATE invitations SET accepted_at = datetime('now') WHERE id = ?`
@@ -758,9 +758,9 @@ async function cancelResetLinks(env: Env, userId: number): Promise<void> {
  */
 app.get("/reset/:token", async (c) => {
   const token = c.req.param("token");
-  if (!token) return c.json({ error: "Bad token" }, 400);
+  if (!token) return c.json({ error: "This link is not valid. Ask for a new one." }, 400);
   const keys = await lookupKeys(token);
-  if (!keys) return c.json({ error: "Invalid or expired link" }, 404);
+  if (!keys) return c.json({ error: "This link is not valid or has expired. Ask for a new one." }, 404);
   const row = await c.env.DB.prepare(
     `SELECT pr.id, pr.user_id, pr.expires_at, pr.consumed_at,
             u.email, u.name, u.sso_source
@@ -778,12 +778,12 @@ app.get("/reset/:token", async (c) => {
       name: string | null;
       sso_source: string | null;
     }>();
-  if (!row) return c.json({ error: "Invalid or expired link" }, 404);
+  if (!row) return c.json({ error: "This link is not valid or has expired. Ask for a new one." }, 404);
   // A link sent before the rule, or by an admin, never opens an account Property OS owns (DC-02).
   if (isContsSsoAccount(row)) return c.json({ error: SIGN_IN_THROUGH_PROPERTY_OS }, 410);
-  if (row.consumed_at) return c.json({ error: "This link has already been used" }, 410);
+  if (row.consumed_at) return c.json({ error: "This link has already been used. Ask for a new one." }, 410);
   if (row.expires_at < new Date().toISOString()) {
-    return c.json({ error: "This link has expired" }, 410);
+    return c.json({ error: "This link has expired. Ask for a new one." }, 410);
   }
   return c.json({ email: row.email, name: row.name });
 });
@@ -797,12 +797,12 @@ app.get("/reset/:token", async (c) => {
 app.post("/reset/:token", async (c) => {
   const token = c.req.param("token");
   const body = await c.req.json<{ password: string }>();
-  if (!token) return c.json({ error: "Bad token" }, 400);
+  if (!token) return c.json({ error: "This link is not valid. Ask for a new one." }, 400);
   if (!body.password) {
-    return c.json({ error: "password is required" }, 400);
+    return c.json({ error: "Enter a new password." }, 400);
   }
   const keys = await lookupKeys(token);
-  if (!keys) return c.json({ error: "Invalid or expired link" }, 404);
+  if (!keys) return c.json({ error: "This link is not valid or has expired. Ask for a new one." }, 404);
   const row = await c.env.DB.prepare(
     `SELECT pr.id, pr.user_id, pr.expires_at, pr.consumed_at, u.email, u.sso_source
        FROM password_resets pr
@@ -818,11 +818,11 @@ app.post("/reset/:token", async (c) => {
       email: string;
       sso_source: string | null;
     }>();
-  if (!row) return c.json({ error: "Invalid or expired link" }, 404);
+  if (!row) return c.json({ error: "This link is not valid or has expired. Ask for a new one." }, 404);
   if (isContsSsoAccount(row)) return c.json({ error: SIGN_IN_THROUGH_PROPERTY_OS }, 410);
-  if (row.consumed_at) return c.json({ error: "This link has already been used" }, 410);
+  if (row.consumed_at) return c.json({ error: "This link has already been used. Ask for a new one." }, 410);
   if (row.expires_at < new Date().toISOString()) {
-    return c.json({ error: "This link has expired" }, 410);
+    return c.json({ error: "This link has expired. Ask for a new one." }, 410);
   }
   const strength = validatePasswordStrength(body.password, row.email);
   if (!strength.ok) return c.json({ error: strength.error }, 400);
@@ -833,7 +833,7 @@ app.post("/reset/:token", async (c) => {
   )
     .bind(row.id)
     .run();
-  if (!claimed.meta.changes) return c.json({ error: "This link has already been used" }, 410);
+  if (!claimed.meta.changes) return c.json({ error: "This link has already been used. Ask for a new one." }, 410);
   await c.env.DB.prepare(
     `UPDATE users SET password_hash = ? WHERE id = ?`
   )
@@ -877,7 +877,7 @@ app.patch("/me", async (c) => {
     sets.push("name = ?");
     binds.push(body.name.trim() || null);
   }
-  if (!sets.length) return c.json({ error: "No fields to update" }, 400);
+  if (!sets.length) return c.json({ error: "Nothing to save. Change something first." }, 400);
   binds.push(auth.user.id);
   await c.env.DB.prepare(
     `UPDATE users SET ${sets.join(", ")} WHERE id = ?`
@@ -898,7 +898,7 @@ app.post("/me/password", async (c) => {
   if ("error" in auth) return c.json({ error: auth.error }, 401);
   const body = await c.req.json<{ current: string; next: string }>();
   if (!body.current || !body.next) {
-    return c.json({ error: "current and next are required" }, 400);
+    return c.json({ error: "Enter your current password and a new password." }, 400);
   }
   const strength = validatePasswordStrength(body.next, auth.user.email);
   if (!strength.ok) return c.json({ error: strength.error }, 400);
@@ -907,9 +907,9 @@ app.post("/me/password", async (c) => {
   )
     .bind(auth.user.id)
     .first<{ password_hash: string }>();
-  if (!row?.password_hash) return c.json({ error: "No password on file" }, 400);
+  if (!row?.password_hash) return c.json({ error: "This account has no password yet. Use the sign-in link you were sent." }, 400);
   const ok = await verifyPassword(body.current, row.password_hash);
-  if (!ok) return c.json({ error: "Current password is incorrect" }, 403);
+  if (!ok) return c.json({ error: "Your current password is not right. Try again." }, 403);
   const next = await hashPassword(body.next);
   await c.env.DB.prepare(`UPDATE users SET password_hash = ? WHERE id = ?`)
     .bind(next, auth.user.id)

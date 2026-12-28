@@ -74,6 +74,7 @@ import { canViewProductCost } from '../../auth/salesAccess';
 import { SpecialOrders } from '../../vendor/scm/components/SpecialOrders';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '../../vendor/shared/total-height';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -855,7 +856,7 @@ const StockAdjustmentForm = ({ onStartNew, existing }: { onStartNew: () => void;
          document is written in one statement, so a failure moved nothing. */
       void notify({
         title: existing ? `Couldn't save ${existing.adjustment_no}` : "Couldn't save this stock adjustment",
-        body: `${err instanceof Error ? err.message : 'Something went wrong.'} No stock was moved and your entries are still on this screen — please try again.`,
+        body: `${userErrorText(err, 'The system did not say why.')} No stock was moved and your entries are still on this screen. Please try again.`,
         tone: 'error',
       });
     } finally {

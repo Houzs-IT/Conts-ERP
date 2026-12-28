@@ -9,6 +9,7 @@ import { consumeCorrelated, correlateError, correlatedFetch, requestIdFromError,
 import { cn } from "../../lib/utils";
 import { fmtDate } from "../../vendor/shared/format";
 import { DateField } from "../../vendor/scm/components/DateField";
+import { userErrorText } from "../../lib/error-sentences";
 
 /** Generic multi-select filter (owner 2026-08-07: "add multiple choice for all
  *  dropdown also"). A native <select multiple> is unusable in a filter bar
@@ -345,7 +346,7 @@ export function ImportCsvPanel({
       if (data.imported > 0) toast.success(`Imported ${data.imported} of ${data.total_rows} row(s)`);
       onDone();
     } catch (e) {
-      toast.error((e as { message?: string } | null)?.message || "Import failed");
+      toast.error(userErrorText((e as { message?: string } | null)?.message, "Import failed"));
     } finally {
       setSubmitting(false);
     }

@@ -285,8 +285,8 @@ export async function lineSubs(sb: any, companyId: number, rows: Array<PvLineRow
   for (const r of rows) {
     if (!r.sub_department_id) continue;
     const s = resolveLineSub(loaded.list, { subDepartmentId: r.sub_department_id }, { saved: savedSub(r) });
-    if (!s.ok) return { ok: false, status: 400, body: { error: s.error, message: `Line ${r.line_no}: ${s.message}` } };
-    if (r.unit_id && s.department !== 'rental') return { ok: false, status: 400, body: { error: 'unit_needs_rental', message: `Line ${r.line_no}: a unit goes with a Rental department.` } };
+    if (!s.ok) return { ok: false, status: 400, body: { error: s.error, message: `Account ${r.debit_account_code}: ${s.message}` } };
+    if (r.unit_id && s.department !== 'rental') return { ok: false, status: 400, body: { error: 'unit_needs_rental', message: `Account ${r.debit_account_code}: a unit can only be used with the Rental department.` } };
     r.department = s.department;
   }
   return { ok: true, list: loaded.list };
@@ -312,7 +312,7 @@ export async function lineProjects(sb: any, companyId: number, rows: Array<PvLin
   if (error) return { ok: false, status: 500, body: { error: 'load_failed', reason: error.message } };
   const byId = new Map(((data ?? []) as Array<{ id: number; name: string; funding: string | null; internal_department: string | null }>).map((p) => [Number(p.id), p]));
   const missing = ids.find((id) => !byId.has(id));
-  if (missing != null) return { ok: false, status: 400, body: { error: 'project_invalid', message: `Project ${missing} is not this company's.` } };
+  if (missing != null) return { ok: false, status: 400, body: { error: 'project_invalid', message: "A project on this voucher is not one of this company's. Choose the project again." } };
   const kinds = rows.some((r) => r.project_id != null && r.sub_department_id) ? await projectRenoKind(sb, companyId, ids) : new Map<number, string>();
   const refuse = (message: string) => ({ ok: false as const, status: 400 as const, body: { error: 'project_mismatch', message } });
   for (const r of rows) {
@@ -960,13 +960,13 @@ const requireMoneyAccount = async (c: any, code: string): Promise<Response | nul
     co.companyId,
   ).maybeSingle();
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
-  if (!data) return c.json({ error: 'no_such_account', message: `${code} is not in this company's chart of accounts.` }, 400);
+  if (!data) return c.json({ error: 'no_such_account', message: `${code} is not an account of this company. Choose an account from the list.` }, 400);
   const a = data as { account_name: string; acc_money: boolean | null; is_active: boolean };
   if (!a.is_active) return c.json({ error: 'account_inactive', message: `${code} ${a.account_name} is inactive.` }, 400);
   if (a.acc_money !== true) {
     return c.json({
       error: 'not_a_money_account',
-      message: `${code} ${a.account_name} is not a bank / cash account. A voucher pays FROM money — pick one of the accounts Daily Bank shows.`,
+      message: `${code} ${a.account_name} is not a bank or cash account. Pick one of the accounts shown in Daily Bank.`,
     }, 400);
   }
   return null;
@@ -1107,7 +1107,7 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
      into itself — meaningless for an expense and a self-transfer for the
      internal-transfer shape (GL redesign item 10). Refused at typing time. */
   if (built.rows.some((r) => r.debit_account_code === creditAccountCode)) {
-    return c.json({ error: 'same_account', message: 'A line cannot debit the Paid From account itself — pick a different destination.' }, 400);
+    return c.json({ error: 'same_account', message: 'An account on this voucher is the same as Paid From. Choose a different account.' }, 400);
   }
 
   /* The AP split (owner 2026-09-03): a 405-x supplier's paper belongs to
@@ -1122,7 +1122,7 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
   if (own.control != null && own.wrong != null && built.rows.some((r) => r.debit_account_code === own.wrong)) {
     return c.json({
       error: 'wrong_ap_control',
-      message: `Supplier ${own.code} books to ${own.control} — not ${own.wrong}. Refresh the page and raise the payment again.`,
+      message: `Supplier ${own.code} is set up under ${own.control}, not ${own.wrong}. Reload the page and make the payment again.`,
     }, 400);
   }
   /* 父户不记账 (owner 2026-09-02) at TYPING time — the GL gate (engine rule 3)
@@ -1340,7 +1340,7 @@ export const updatePaymentVoucherHandler = async (c: any) => {
   if (!cur) return c.json({ error: 'not_found' }, 404);
   const before = cur as unknown as Record<string, unknown>;
   if ((before as { status: string }).status !== 'DRAFT') {
-    return c.json({ error: 'not_editable', message: 'Only a DRAFT voucher can be edited' }, 409);
+    return c.json({ error: 'not_editable', message: 'Only a draft voucher can be edited.' }, 409);
   }
   /* Phase 3: a voucher in the approval cycle is frozen — what was approved is
      what gets paid. Withdraw first; it then needs approval again. */
@@ -1441,7 +1441,7 @@ export const updatePaymentVoucherHandler = async (c: any) => {
     refundControl = re.arControl;
     body.lines = re.rows.map((r) => ({ description: r.description, debitAccountCode: r.debit_account_code, amountSen: r.amount_sen }));
   } else if (isRefund(before.purpose) && body.lines !== undefined) {
-    return c.json({ error: 'refund_lines_fixed', message: 'A refund has one line the system writes — change the refund amount instead.' }, 400);
+    return c.json({ error: 'refund_lines_fixed', message: 'A refund voucher is filled in by the system. Change the refund amount instead.' }, 400);
   }
   if (body.lines !== undefined) {
     /* Conts: a voucher made from a payment request, a staff receipt or a petty cash top-up keeps the lines it was made
@@ -1458,7 +1458,7 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       if ('resp' in fixed) return c.json(fixed.resp.body, fixed.resp.status);
       const effective = updates.credit_account_code != null ? String(updates.credit_account_code) : String(before.credit_account_code ?? '');
       if (fixed.changes.some((x) => x.code === effective)) {
-        return c.json({ error: 'same_account', message: 'A line cannot debit the Paid From account itself — pick a different destination.' }, 400);
+        return c.json({ error: 'same_account', message: 'An account on this voucher is the same as Paid From. Choose a different account.' }, 400);
       }
       for (const code of [...new Set(fixed.changes.map((x) => x.code))]) {
         const leafErr = await requireLeafAccount(c, co.companyId, code);
@@ -1490,7 +1490,7 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       ? String(updates.credit_account_code)
       : String(before.credit_account_code ?? '');
     if (built.rows.some((r) => r.debit_account_code === effectiveCredit)) {
-      return c.json({ error: 'same_account', message: 'A line cannot debit the Paid From account itself — pick a different destination.' }, 400);
+      return c.json({ error: 'same_account', message: 'An account on this voucher is the same as Paid From. Choose a different account.' }, 400);
     }
     /* 父户不记账 — the same typing-time door the create path holds, BEFORE the
        old lines are deleted, so a refused edit changes nothing — and the same
@@ -1695,9 +1695,9 @@ export const updatePvLinesHandler = async (c: any) => {
   for (const raw of body.lines as Array<Record<string, unknown>>) {
     const n = Number(raw.lineNo);
     const at = next.find((l) => l.line_no === n);
-    if (!at) return c.json({ error: 'line_unknown', message: `Line ${String(raw.lineNo)} is not on this voucher.` }, 400);
+    if (!at) return c.json({ error: 'line_unknown', message: 'One of the entries is not on this voucher. Reload the page and try again.' }, 400);
     if (raw.amountSen !== undefined && parseAmountSen(raw.amountSen) !== at.amount_sen) {
-      return c.json({ error: 'amount_fixed', message: `Line ${n}: the amount stays as it is. Cancel the voucher to pay another amount.` }, 400);
+      return c.json({ error: 'amount_fixed', message: `Account ${at.debit_account_code}: the amount cannot be changed. Cancel the voucher and make a new one to pay another amount.` }, 400);
     }
     if (raw.description !== undefined) at.description = optText(raw.description) ?? null;
     const account = optText(raw.debitAccountCode);
@@ -1720,7 +1720,7 @@ export const updatePvLinesHandler = async (c: any) => {
     if (sub !== undefined) at.sub_department_id = sub;
     if (unit !== undefined) at.unit_id = unit;
     if (project !== undefined) at.project_id = project;
-    if (at.unit_id && at.project_id != null) return c.json({ error: 'unit_and_project', message: `Line ${n}: a unit or a project, not both.` }, 400);
+    if (at.unit_id && at.project_id != null) return c.json({ error: 'unit_and_project', message: `Account ${at.debit_account_code}: choose a unit or a project, not both.` }, 400);
     if (at.unit_id) at.department = 'rental';
   }
 
@@ -1738,7 +1738,7 @@ export const updatePvLinesHandler = async (c: any) => {
     const lp = await lineProjects(sb, co.companyId, next, (r) => { const o = was.get(r.line_no); return o && o.project_id === r.project_id ? o.department : null; }, ls.list);
     if (!lp.ok) return c.json(lp.body, lp.status);
     if (next.some((r) => r.debit_account_code === pv.credit_account_code)) {
-      return c.json({ error: 'same_account', message: 'A line cannot debit the Paid From account itself — pick a different destination.' }, 400);
+      return c.json({ error: 'same_account', message: 'An account on this voucher is the same as Paid From. Choose a different account.' }, 400);
     }
     for (const code of [...new Set(changed.map((r) => r.debit_account_code))]) {
       const leafErr = await requireLeafAccount(c, co.companyId, code);
@@ -1756,7 +1756,7 @@ export const updatePvLinesHandler = async (c: any) => {
         const old = before.find((b) => b.line_no === l.line_no)!;
         const rec = l.payment_request_id ? byReq.get(l.payment_request_id) : byRec.get(String(l.staff_receipt_id));
         if ((rec ?? []).some((r) => r.charged && r.unitId === old.unit_id)) {
-          return c.json({ error: 'unit_charged', message: `Line ${l.line_no}: its unit's owner was already charged back for it. Keep the unit, and correct the owner's statement.` }, 409);
+          return c.json({ error: 'unit_charged', message: `Account ${l.debit_account_code}: the unit's owner was already charged for it. Keep the unit and correct the owner statement instead.` }, 409);
         }
       }
     }
@@ -1781,9 +1781,9 @@ export const updatePvLinesHandler = async (c: any) => {
     const apControlCode = purpose === 'SUPPLIER_PAYMENT' && supplier.code ? apControlOf(await resolveRoles(sb, companyId), supplier) : null;
     const rule = pvLines(pv, apControlCode && !pv.owner_month ? await settledDepartmentLegs(sb, companyId, id, debitLegs, apControlCode, rate) : debitLegs, supplier, apControlCode);
     const checked = await validateJournal(sb, { companyId, entryDate: pv.voucher_date, sourceType: 'PV', sourceDocNo: pv.pv_number, narration: '', lines: rule });
-    if (!checked.ok) return c.json({ error: 'journal_invalid', message: `The journal entry would not balance or names an account it cannot: ${checked.reason ?? checked.status}` }, 400);
+    if (!checked.ok) return c.json({ error: 'journal_invalid', message: `The journal entry for this change cannot be posted (${checked.reason ?? checked.status}). Check the accounts and amounts.` }, 400);
     if (Number(je.total_debit_sen ?? checked.totalSen) !== checked.totalSen) {
-      return c.json({ error: 'journal_total_changed', message: `${je.je_no} would come out at another total. Nothing was changed.` }, 409);
+      return c.json({ error: 'journal_total_changed', message: `This change would alter the total of ${je.je_no}. Nothing was changed.` }, 409);
     }
     journalRows = rule.map((l, i) => ({
       ...(companyId != null ? { company_id: companyId } : {}),
@@ -1896,7 +1896,7 @@ export const postPaymentVoucherHandler = async (c: any) => {
     company_id: number | null; owner_month?: string | null;
     supplier: { code: string | null; name: string | null } | null;
   };
-  if (pv.status === 'CANCELLED') return c.json({ error: 'cannot_post', message: 'Voucher is cancelled' }, 409);
+  if (pv.status === 'CANCELLED') return c.json({ error: 'cannot_post', message: 'This voucher is cancelled and cannot be posted.' }, 409);
 
   // Idempotency — an ACTIVE (non-reversed) PV JE already exists? (mirror
   // postPiAccounting). Flip POSTED + echo without re-writing the GL.
@@ -1941,7 +1941,7 @@ export const postPaymentVoucherHandler = async (c: any) => {
   const { data: linesRaw } = await sb.from('payment_voucher_lines')
     .select('line_no, description, debit_account_code, amount_sen, department, project_id, unit_id, sub_department_id').eq('pv_id', id).order('line_no');
   const lines = (linesRaw ?? []) as Array<{ line_no: number; description: string | null; debit_account_code: string; amount_sen: number; department?: Department | null; project_id?: number | null; unit_id?: string | null; sub_department_id?: string | null }>;
-  if (lines.length === 0) return c.json({ error: 'no_lines', message: 'Voucher has no lines to post' }, 400);
+  if (lines.length === 0) return c.json({ error: 'no_lines', message: 'This voucher has no entries. Add an entry before posting.' }, 400);
 
   /* FX conversion AT POST TIME (MYR-only today → rate 1). Each Dr leg =
      round(line.amount * rate); the single Cr leg = Σ of those rounded Dr legs,
@@ -1950,7 +1950,7 @@ export const postPaymentVoucherHandler = async (c: any) => {
   const rate = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 1;
   const debitLegs = lines.map((l) => ({ ...l, myrSen: Math.round(Number(l.amount_sen) * rate) }));
   const totalSen = debitLegs.reduce((s, l) => s + l.myrSen, 0);  // MYR amount posted to the GL
-  if (totalSen <= 0) return c.json({ error: 'zero_total', message: 'Voucher total is zero' }, 400);
+  if (totalSen <= 0) return c.json({ error: 'zero_total', message: 'This voucher total is RM 0.00. Type an amount before posting.' }, 400);
 
   const supplier = pv.supplier ?? { code: null, name: null };
   // Multi-company (mig 0061/0081): the JE + its lines belong to the PV's company.
@@ -2793,20 +2793,20 @@ export const applyAdvanceHandler = async (c: any) => {
   const wants: Want[] = (Array.isArray(body.allocations) ? body.allocations : [])
     .map((a: any): Want => ({ piId: String(a.piId ?? ''), apInvoiceId: String(a.apInvoiceId ?? ''), amountSen: Math.round(Number(a.amountSen ?? 0)) }))
     .filter((a: Want) => (a.piId !== '') !== (a.apInvoiceId !== '') && Number.isFinite(a.amountSen) && a.amountSen > 0);
-  if (wants.length === 0) return c.json({ error: 'nothing_to_apply', message: 'Name at least one invoice and a positive amount.' }, 400);
+  if (wants.length === 0) return c.json({ error: 'nothing_to_apply', message: 'Choose at least one invoice and type an amount greater than zero.' }, 400);
 
   const { data: advRaw, error: advErr } = await scopeToCompanyId(
     sb.from('acc_supplier_advances').select('id, supplier_id, pv_number, amount_sen, applied_sen').eq('pv_id', id), co.companyId,
   ).maybeSingle();
   if (advErr) return c.json({ error: 'load_failed', reason: advErr.message }, 500);
-  if (!advRaw) return c.json({ error: 'no_advance', message: 'This voucher holds no advance — nothing was paid ahead on it.' }, 404);
+  if (!advRaw) return c.json({ error: 'no_advance', message: 'This voucher has no advance payment to apply.' }, 404);
   const adv = advRaw as { id: number; supplier_id: string; pv_number: string; amount_sen: number; applied_sen: number };
   const remaining = Number(adv.amount_sen) - Number(adv.applied_sen);
   const askedSen = wants.reduce((s: number, w: { amountSen: number }) => s + w.amountSen, 0);
   if (askedSen > remaining) {
     return c.json({
       error: 'exceeds_advance',
-      message: `That applies ${fmtSen(askedSen)} but only ${fmtSen(remaining)} of this advance remains.`,
+      message: `That applies ${fmtSen(askedSen)} but only ${fmtSen(remaining)} of this advance is left. Lower the amount.`,
     }, 409);
   }
 

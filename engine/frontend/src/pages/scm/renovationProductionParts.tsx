@@ -27,9 +27,10 @@ import { RawMaterialAddPanel, type RawPick } from "./RawMaterialAddPanel";
 import { useDebouncedSearchTerm } from "../../hooks/useServerSearch";
 import { usePhotoQueue } from "../../components/PhotoAdd";
 import { dayStrip, initialDay, materialTally, mytTime, pageStart, peopleOn, photoTodayNote, photoWord, returnWarehouseOf, shortDate } from "./renovationProductionDays";
+import { userErrorText } from "../../lib/error-sentences";
 
 const FIELD = "mt-1 block h-10 w-full rounded-md border border-border bg-surface px-2.5 text-[14px] text-ink";
-const message = (e: unknown): string => (e instanceof Error ? e.message : "Something went wrong.");
+const message = (e: unknown): string => (userErrorText(e, "This was not saved. Refresh to check, then try again."));
 
 /* A number typed over a leading zero reads 020 otherwise. */
 const wholeEntry = (v: string): string => v.replace(/^0+(?=\d)/, "");

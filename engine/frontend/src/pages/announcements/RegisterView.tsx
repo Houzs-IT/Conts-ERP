@@ -27,6 +27,7 @@ import { DateField } from "../../vendor/scm/components/DateField";
 import { fmtDate, fmtDateTime } from "../../vendor/shared/format";
 import type { Department } from "../../types";
 import type { DocumentTypeOption } from "./announcementModel";
+import { userErrorText } from "../../lib/error-sentences";
 
 export type RegisteredDocument = {
   id: string;
@@ -118,7 +119,7 @@ export function RegisterView({ docTypes, className }: { docTypes: DocumentTypeOp
       );
       setFile({ r2Key: res.r2Key, name: f.name, mime: res.mime, size: res.size });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Upload failed");
+      toast.error(userErrorText(e, "Upload failed"));
     } finally {
       setUploading(false);
     }
@@ -150,7 +151,7 @@ export function RegisterView({ docTypes, className }: { docTypes: DocumentTypeOp
       setOpen(false);
       listQ.reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -172,7 +173,7 @@ export function RegisterView({ docTypes, className }: { docTypes: DocumentTypeOp
       toast.success("Document voided");
       listQ.reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 

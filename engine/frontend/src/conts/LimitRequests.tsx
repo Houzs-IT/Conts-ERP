@@ -10,6 +10,7 @@ import { useAuth } from "../auth/AuthContext";
 import { fmtSenPlain } from "../vendor/shared/format";
 import { useDecideLimit, useLimitRequests, type LimitRequest } from "./projectLimitQueries";
 import styles from "../pages/scm/SalesOrderDetail.module.css";
+import { userErrorText } from "../lib/error-sentences";
 
 const asked = (r: LimitRequest): string =>
   r.kind === "pct" ? `Limit to ${((r.pct_bp ?? 0) / 100).toFixed(1)}% of what was paid` : `${r.kind === "budget" ? "Budget" : "Limit"} + RM ${fmtSenPlain(r.amount_sen ?? 0)}`;
@@ -35,7 +36,7 @@ export function LimitRequests() {
       confirmLabel: decision === "approve" ? "Approve" : "Reject",
       danger: decision === "reject",
     }))) return;
-    try { await decide.mutateAsync({ id: r.id, decision }); } catch (e) { setNote(e instanceof Error ? e.message : "Not saved."); }
+    try { await decide.mutateAsync({ id: r.id, decision }); } catch (e) { setNote(userErrorText(e, "Not saved.")); }
   };
 
   const columns = useMemo<Column<LimitRequest>[]>(() => [

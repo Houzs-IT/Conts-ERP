@@ -7,6 +7,7 @@ import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import type { Department } from "./department";
 import { useSaveSubDepartment, useStaffDepartments, useSubDepartments, type SubDepartment, type SubDepartmentSave } from "./subDepartmentQueries";
 import { SetupCard } from "./SetupCard";
+import { userErrorText } from "../lib/error-sentences";
 
 const GROUPS: ReadonlyArray<{ department: Department; label: string }> = [
   { department: "rental", label: "Rental" },
@@ -91,7 +92,7 @@ export function SubDepartments({ canSave }: { canSave: boolean }) {
 
   const save = async (b: SubDepartmentSave) => {
     setNote(null);
-    try { await mut.mutateAsync(b); } catch (err) { setNote(err instanceof Error ? err.message : "Not saved."); }
+    try { await mut.mutateAsync(b); } catch (err) { setNote(userErrorText(err, "Not saved.")); }
   };
 
   return (

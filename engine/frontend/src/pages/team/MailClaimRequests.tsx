@@ -6,6 +6,7 @@ import { useToast } from "../../hooks/useToast";
 import { Button } from "../../components/Button";
 import { Eyebrow } from "./teamShared";
 import { fmtDate } from "../../vendor/shared/format";
+import { userErrorText } from "../../lib/error-sentences";
 
 type Requests = {
   usage: { used: number; limit: number };
@@ -40,7 +41,7 @@ export function MailClaimRequests() {
         predicate: (q) => q.queryKey[0] === "uq" && String(q.queryKey[1]).startsWith("/api/mail-center"),
       });
     } catch (e) {
-      toast.error((e instanceof Error ? e.message : "Could not save").replace(/^\d+:\s*/, ""));
+      toast.error(userErrorText(e instanceof Error ? e.message.replace(/^\d+:\s*/, "") : e, "Could not save"));
     } finally {
       setBusy(null);
     }

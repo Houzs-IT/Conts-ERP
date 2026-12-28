@@ -4,6 +4,7 @@ import { Panel, PanelSection } from "../../components/Panel";
 import { useToast } from "../../hooks/useToast";
 import { api } from "../../api/client";
 import type { Role } from "../../types";
+import { userErrorText } from "../../lib/error-sentences";
 
 /**
  * "Role settings" drawer — what the inline permission matrix does not cover:
@@ -59,7 +60,7 @@ export function RoleSettingsDrawer({
       toast.success(`Updated ${name.trim()}`);
       onSaved();
     } catch (e) {
-      toast.error((e instanceof Error && e.message) || "Save failed");
+      toast.error(userErrorText(e, "Save failed"));
     } finally {
       setBusy(false);
     }

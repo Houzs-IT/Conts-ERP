@@ -37,6 +37,7 @@ import {
 } from '../../vendor/scm/lib/rate-rule-taxonomy';
 import { ThreePLCompanies } from './ThreePLCompanies';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -294,11 +295,11 @@ const CardEditor = ({ cardId, onDeleted }: { cardId: string; onDeleted: () => vo
   if (detail.isLoading || !card) return <div style={{ padding: 24, color: 'var(--fg-muted)' }}>Loading card…</div>;
 
   const patch = (body: Record<string, unknown>) =>
-    update.mutate({ id: cardId, ...body }, { onError: (e) => notify({ title: 'Update failed', body: e instanceof Error ? e.message : 'Error', tone: 'error' }) });
+    update.mutate({ id: cardId, ...body }, { onError: (error) => notify({ title: 'Update failed', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }) });
 
   const removeCard = async () => {
     if (!(await askConfirm({ title: `Delete card "${card.name}"?`, body: 'Its rules are removed too. This cannot be undone.', confirmLabel: 'Delete', danger: true }))) return;
-    del.mutate(cardId, { onSuccess: onDeleted, onError: (e) => notify({ title: 'Delete failed', body: e instanceof Error ? e.message : 'Error', tone: 'error' }) });
+    del.mutate(cardId, { onSuccess: onDeleted, onError: (error) => notify({ title: 'Delete failed', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }) });
   };
 
   return (
@@ -389,7 +390,7 @@ const RulesEditor = ({ cardId, rules, zones }: { cardId: string; rules: RateRule
       body.bracketMax = form.bracketMax === '' ? null : Number(form.bracketMax);
     }
     if (form.ruleType === 'OUTSTATION' || form.ruleType === 'OUTSTATION_TRIP') body.zone = form.zone;
-    create.mutate(body, { onSuccess: () => set('amountRM', ''), onError: (e) => notify({ title: 'Add failed', body: e instanceof Error ? e.message : 'Error', tone: 'error' }) });
+    create.mutate(body, { onSuccess: () => set('amountRM', ''), onError: (error) => notify({ title: 'Add failed', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }) });
   };
 
   const describe = (r: RateRule): string => {
@@ -457,7 +458,7 @@ const RulesEditor = ({ cardId, rules, zones }: { cardId: string; rules: RateRule
               <td style={{ padding: '6px 8px', textAlign: 'right' }}>{centiToRM(r.amountSen)}</td>
               <td style={{ padding: '6px 8px', textAlign: 'right' }}>
                 <button type="button" className={styles.iconBtn} disabled={del.isPending}
-                  onClick={() => del.mutate(r.id, { onError: (e) => notify({ title: 'Delete failed', body: e instanceof Error ? e.message : 'Error', tone: 'error' }) })}
+                  onClick={() => del.mutate(r.id, { onError: (error) => notify({ title: 'Delete failed', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }) })}
                   aria-label="Delete rule"><Trash2 {...ICON} /></button>
               </td>
             </tr>
@@ -694,7 +695,7 @@ const CreateCardDrawer = ({ initialCarrierCompanyId, onClose, onCreated }: {
     }
     create.mutate(
       { name: form.carrierCompanyId ? undefined : form.name.trim(), carrierCompanyId: form.carrierCompanyId || null, basis: form.basis, aggregation: form.aggregation },
-      { onSuccess: (r) => onCreated(r.card.id), onError: (e) => notify({ title: 'Create failed', body: e instanceof Error ? e.message : 'Error', tone: 'error' }) },
+      { onSuccess: (value) => onCreated(value.card.id), onError: (error) => notify({ title: 'Create failed', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }) },
     );
   };
 

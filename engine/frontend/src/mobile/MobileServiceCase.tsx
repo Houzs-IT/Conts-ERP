@@ -65,6 +65,7 @@ import {
   type AssrNoteAudience as NoteAudience,
 } from "../vendor/scm/lib/assr/case-fields";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 // The core /api/assr route (NOT scm). The list returns
 // { data, page, per_page, total } with assr_cases.* columns; the detail
@@ -747,7 +748,7 @@ function CaseDetail({ id, onBack }: { id: number; onBack: () => void }) {
       // "mobile-assr-list" is not a prefix of it, so it never invalidated.
       qc.invalidateQueries({ queryKey: ["mobile-assr-list-paged"] });
     } catch (e: any) {
-      await notify({ title: failTitle, body: e?.message || "Please try again.", tone: "error" });
+      await notify({ title: failTitle, body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -846,7 +847,7 @@ function CaseDetail({ id, onBack }: { id: number; onBack: () => void }) {
     try {
       await api.openHtml(`/api/assr-print/${id}?variant=${variant}`);
     } catch (e: any) {
-      await notify({ title: "Couldn't open print view", body: e?.message || "Please try again.", tone: "error" });
+      await notify({ title: "Couldn't open print view", body: userErrorText(e, "Please try again."), tone: "error" });
     }
   };
 
@@ -1628,7 +1629,7 @@ function CaseDetail({ id, onBack }: { id: number; onBack: () => void }) {
                         if (navigator.clipboard) await navigator.clipboard.writeText(url);
                         await notify({ title: "Sales link copied", body: url });
                       } catch (e: any) {
-                        await notify({ title: "Sales link failed", body: e?.message || "Try again." });
+                        await notify({ title: "Sales link failed", body: userErrorText(e, "Try again.") });
                       }
                     }}
                     className="tinybtn"
@@ -3022,7 +3023,7 @@ function PhotoGrid({
       await api.post(`/api/assr/attachments/${attId}/archive`);
       onChanged();
     } catch (e: any) {
-      await notify({ title: "Couldn't remove file", body: e?.message || "Please try again.", tone: "error" });
+      await notify({ title: "Couldn't remove file", body: userErrorText(e, "Please try again."), tone: "error" });
     }
   };
 
@@ -3036,7 +3037,7 @@ function PhotoGrid({
       await api.patch(`/api/assr/attachments/${attId}/visibility`, { visible_to_customer: visible });
       onChanged();
     } catch (e: any) {
-      await notify({ title: "Couldn't update visibility", body: e?.message || "Please try again.", tone: "error" });
+      await notify({ title: "Couldn't update visibility", body: userErrorText(e, "Please try again."), tone: "error" });
     }
   };
 
@@ -3087,7 +3088,7 @@ function MobileItemQty({ c, it, busy, onChanged, notify }: { c: Any; it: Any; bu
       await api.patch(`/api/assr/${caseId}/items/${itemId}`, { qty: clamped });
       onChanged();
     } catch (e: any) {
-      await notify({ title: "Couldn't update quantity", body: e?.message || "Please try again.", tone: "error" });
+      await notify({ title: "Couldn't update quantity", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setSaving(false);
     }
@@ -3120,7 +3121,7 @@ function MobileItemCarton({ c, it, busy, onChanged, notify }: { c: Any; it: Any;
       await api.patch(`/api/assr/${caseId}/items/${itemId}`, { qty_carton: clamped });
       onChanged();
     } catch (e: any) {
-      await notify({ title: "Couldn't update carton quantity", body: e?.message || "Please try again.", tone: "error" });
+      await notify({ title: "Couldn't update carton quantity", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setSaving(false);
     }
@@ -3153,7 +3154,7 @@ function MobileItemRemark({ c, it, busy, onChanged, notify, field, placeholder }
       await api.patch(`/api/assr/${caseId}/items/${itemId}`, { [field]: draft.trim() || null });
       onChanged();
     } catch (e: any) {
-      await notify({ title: "Couldn't save remark", body: e?.message || "Please try again.", tone: "error" });
+      await notify({ title: "Couldn't save remark", body: userErrorText(e, "Please try again."), tone: "error" });
     }
   };
   return (
@@ -3213,7 +3214,7 @@ function MobileSupplierPick({ c, onChanged, notify, disabled }: { c: Any; onChan
       setAdding(false);
       onChanged();
     } catch (e: any) {
-      await notify({ title: "Couldn't set supplier", body: e?.message || "Please try again.", tone: "error" });
+      await notify({ title: "Couldn't set supplier", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -3237,7 +3238,7 @@ function MobileSupplierPick({ c, onChanged, notify, disabled }: { c: Any; onChan
       setNewCode("");
       onChanged();
     } catch (e: any) {
-      await notify({ title: "Couldn't create supplier", body: e?.message || "Please try again.", tone: "error" });
+      await notify({ title: "Couldn't create supplier", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }

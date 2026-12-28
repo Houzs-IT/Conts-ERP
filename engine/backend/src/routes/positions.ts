@@ -130,7 +130,7 @@ app.post("/", requirePermission("users.manage"), async (c) => {
 /** PATCH /api/positions/:id  Body: { name?, department_id?, level?, sort_order?, active? } */
 app.patch("/:id", requirePermission("users.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
 
   const db = getDb(c.env);
   const row = await db
@@ -172,7 +172,7 @@ app.patch("/:id", requirePermission("users.manage"), async (c) => {
 /** DELETE /api/positions/:id  Refuses if any user still holds it. */
 app.delete("/:id", requirePermission("users.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
 
   const db = getDb(c.env);
   const row = await db
@@ -214,7 +214,7 @@ app.delete("/:id", requirePermission("users.manage"), async (c) => {
  */
 app.get("/:id/page-access", requirePermission("users.read"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const pos = await c.env.DB.prepare(
     `SELECT p.name AS name, d.name AS department_name
        FROM positions p LEFT JOIN departments d ON d.id = p.department_id

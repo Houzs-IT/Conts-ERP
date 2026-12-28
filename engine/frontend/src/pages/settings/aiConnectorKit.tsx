@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* Conts: the pieces every card on Settings > AI Connector shares (one page layout for every system, owner 14 Dec 2026). */
 
@@ -58,4 +59,4 @@ export function Switch({ label, checked, disabled, onChange }: { label: string; 
   );
 }
 
-export const errorText = (e: unknown) => (e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.");
+export const errorText = (e: unknown) => (userErrorText(e, "Something went wrong. Please try again."));

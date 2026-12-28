@@ -34,6 +34,7 @@ import { RECEIPT_STATUS, financeReceiptFileUrl } from "./claimsQueries";
 import { monthName, shiftMonth, thisMonth } from "./months";
 import { CONTS_EMBEDDED, openInPropertyOs } from "./embed";
 import { humaniseStatusKey } from "../vendor/scm/lib/status-pill";
+import { userErrorText } from "../lib/error-sentences";
 
 /** Where a job stands, as Property OS shows it. */
 export type JobStage = "done" | "repaired" | "open";
@@ -357,7 +358,7 @@ export function MaintenanceSpend() {
     if (!jobId) return;
     say(null);
     try { await link.mutateAsync({ lineId: r.lineId, jobId }); }
-    catch (e) { say(e instanceof Error ? e.message : "Not saved. Try again."); }
+    catch (e) { say(userErrorText(e, "Not saved. Try again.")); }
   };
 
   /* Not charged: a payment that stands, with no owner charged and no payment request paid back by an owner. */

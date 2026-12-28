@@ -56,6 +56,7 @@ import { DateField } from "../../vendor/scm/components/DateField";
 import { showsVariantEditor } from '../../vendor/scm/lib/variant-editor-groups';
 
 import { fmtMoneySen } from '../../vendor/shared/format';
+import { userErrorText } from '../../lib/error-sentences';
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 
 const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
@@ -334,7 +335,7 @@ export const PurchaseConsignmentOrderNew = () => {
       { ...payload, idempotencyKey: key },
       settleOutcome(idemKeys, {
         onSuccess: (res) => navigate(`/scm/purchase-consignment-orders/${res.id}`),
-        onError:   (err) => setDialog({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.' }),
+        onError:   (err) => setDialog({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.') }),
       }),
     );
     })();

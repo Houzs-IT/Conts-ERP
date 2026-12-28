@@ -155,15 +155,15 @@ lorries.post('/', async (c) => {
     dates[col] = d.value;
   }
   const price = toIntOrNull(body.purchasePriceSen);
-  if (!price.ok) return c.json({ error: 'invalid_amount', reason: 'purchasePriceSen must be a non-negative integer (cents)' }, 400);
+  if (!price.ok) return c.json({ error: 'invalid_amount', reason: 'Enter a purchase price of RM 0 or more.' }, 400);
 
   const maxSets = toCapacityOrNull(body.maxSets);
-  if (!maxSets.ok) return c.json({ error: 'invalid_capacity', reason: 'maxSets must be a non-negative integer or blank' }, 400);
+  if (!maxSets.ok) return c.json({ error: 'invalid_capacity', reason: 'Enter a capacity in sets as a whole number of 0 or more, or leave it blank.' }, 400);
   const maxRevenue = toCapacityOrNull(body.maxRevenueSen);
-  if (!maxRevenue.ok) return c.json({ error: 'invalid_capacity', reason: 'maxRevenueSen must be a non-negative integer (cents) or blank' }, 400);
+  if (!maxRevenue.ok) return c.json({ error: 'invalid_capacity', reason: 'Enter a capacity in revenue of RM 0 or more, or leave it blank.' }, 400);
   const layerRaw = body.capacityLayer === undefined || body.capacityLayer === null || body.capacityLayer === ''
     ? 'SETS' : String(body.capacityLayer).toUpperCase();
-  if (!CAPACITY_LAYERS.has(layerRaw)) return c.json({ error: 'invalid_layer', reason: 'capacityLayer must be SETS, REVENUE or BOTH' }, 400);
+  if (!CAPACITY_LAYERS.has(layerRaw)) return c.json({ error: 'invalid_layer', reason: 'Choose a capacity limit: sets, revenue or both.' }, 400);
 
   // WS3: box dimensions -> derived capacity_m3. When all three dims are given the
   // derived value wins; otherwise fall back to an explicit capacityM3.
@@ -291,22 +291,22 @@ lorries.patch('/:id', async (c) => {
   }
   if (body.purchasePriceSen !== undefined) {
     const price = toIntOrNull(body.purchasePriceSen);
-    if (!price.ok) return c.json({ error: 'invalid_amount', reason: 'purchasePriceSen must be a non-negative integer (cents)' }, 400);
+    if (!price.ok) return c.json({ error: 'invalid_amount', reason: 'Enter a purchase price of RM 0 or more.' }, 400);
     updates.purchase_price_sen = price.value;
   }
   if (body.maxSets !== undefined) {
     const m = toCapacityOrNull(body.maxSets);
-    if (!m.ok) return c.json({ error: 'invalid_capacity', reason: 'maxSets must be a non-negative integer or blank' }, 400);
+    if (!m.ok) return c.json({ error: 'invalid_capacity', reason: 'Enter a capacity in sets as a whole number of 0 or more, or leave it blank.' }, 400);
     updates.max_sets = m.value;
   }
   if (body.maxRevenueSen !== undefined) {
     const m = toCapacityOrNull(body.maxRevenueSen);
-    if (!m.ok) return c.json({ error: 'invalid_capacity', reason: 'maxRevenueSen must be a non-negative integer (cents) or blank' }, 400);
+    if (!m.ok) return c.json({ error: 'invalid_capacity', reason: 'Enter a capacity in revenue of RM 0 or more, or leave it blank.' }, 400);
     updates.max_revenue_sen = m.value;
   }
   if (body.capacityLayer !== undefined) {
     const layer = String(body.capacityLayer ?? 'SETS').toUpperCase();
-    if (!CAPACITY_LAYERS.has(layer)) return c.json({ error: 'invalid_layer', reason: 'capacityLayer must be SETS, REVENUE or BOTH' }, 400);
+    if (!CAPACITY_LAYERS.has(layer)) return c.json({ error: 'invalid_layer', reason: 'Choose a capacity limit: sets, revenue or both.' }, 400);
     updates.capacity_layer = layer;
   }
   // purchase_invoice_* are server-owned (minted by the upload route). NOT in

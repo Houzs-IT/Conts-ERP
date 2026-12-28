@@ -6,6 +6,7 @@ import { MobileVirtualList } from "../mobile/MobileVirtualList";
 import { DataTableCardDetails } from "./DataTableCardDetails";
 import { TableLoadError } from "../conts/TableLoadError";
 import type { Column, DataTableProps } from "./dataTableTypes";
+import { userErrorText } from "../lib/error-sentences";
 
 type MenuItems = ReturnType<NonNullable<DataTableProps<unknown>["contextMenu"]>>;
 
@@ -88,7 +89,7 @@ export function DataTablePhoneCards<T>({
   if (error) {
     return (
       <div className="rounded-lg border border-err/40 bg-err/5 p-4 text-center text-sm text-err">
-        <TableLoadError error={String(error)} />
+        <TableLoadError error={userErrorText(error, "This list did not load. Try again.")} />
       </div>
     );
   }

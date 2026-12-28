@@ -30,6 +30,7 @@ import { writeFailed } from './mutation-error';
 import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /* ── Consignment Note detail (for ?fromNote prefill on the New page) ───── */
 export const useConsignmentNoteDetailForReturn = (id: string | null) => useQuery({
@@ -180,7 +181,7 @@ export const useUpdateConsignmentReturnStatus = () => {
       qc.invalidateQueries({ queryKey: ['consignment-return-detail', vars.id] });
     },
     onError: (err) => {
-      serviceNotify({ title: 'Status update failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      serviceNotify({ title: 'Status update failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     },
   });
 };

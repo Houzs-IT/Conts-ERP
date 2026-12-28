@@ -28,6 +28,7 @@ import {
   useSettle, useVoidPayout, type Claim, type CommissionData, type CommissionPayout, type CommissionRow, type CommissionScheme,
   type CommissionShare, type CommissionStage, type PersonMonth, type PersonTotal, type SchemeInput,
 } from "./commissionQueries";
+import { userErrorText } from "../lib/error-sentences";
 
 type Tab = "settle" | "overview" | "payouts" | "settings";
 
@@ -40,7 +41,7 @@ const MUTED = "var(--fg-muted)";
 const num: React.CSSProperties = { fontVariantNumeric: "tabular-nums" };
 const today = (): string => new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
 const rm = (sen: number): string => new Intl.NumberFormat("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(sen / 100);
-const errText = (e: unknown): string => (e instanceof Error ? e.message : "Not saved.");
+const errText = (e: unknown): string => (userErrorText(e, "Not saved."));
 const sum = (shares: CommissionShare[], k: "totalSen" | "earnedSen" | "paidSen" | "claimableSen"): number => shares.reduce((t, s) => t + s[k], 0);
 const ROLE = { sales: "Salesperson", manager: "Sales manager" } as const;
 const SOURCE = { SO: "Sales order", VO: "VO", OTHER: "Other change" } as const;

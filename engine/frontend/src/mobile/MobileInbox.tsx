@@ -6,6 +6,7 @@ import {
   type NotificationItem,
 } from "../hooks/useNotifications";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 // Activity-type -> icon tile (matches the design's inboxRow icon slot). The
 // feed is project-activity notifications, so the icon is derived from the row's
@@ -129,7 +130,7 @@ export function MobileInbox({
         );
       }
     } catch (e) {
-      setMarkError(e instanceof Error ? e.message : "Couldn't mark these read.");
+      setMarkError(userErrorText(e, "Couldn't mark these read."));
     } finally {
       setMarking(false);
     }

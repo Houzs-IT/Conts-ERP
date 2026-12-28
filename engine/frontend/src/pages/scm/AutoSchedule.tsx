@@ -62,6 +62,7 @@ import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { fmtSen, fmtDate } from "../../vendor/shared/format";
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -142,7 +143,7 @@ export const AutoSchedule = () => {
         });
         setTimeout(() => proposalRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
       },
-      onError: (err) => notify({ title: 'Propose failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+      onError: (err) => notify({ title: 'Propose failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 
@@ -224,10 +225,10 @@ export const AutoSchedule = () => {
   const toggleLock = (date: string) => {
     const existing = lockByDate.get(date);
     if (existing) {
-      unlockDay.mutate(existing.id, { onError: (e) => notify({ title: 'Unlock failed', body: e instanceof Error ? e.message : '', tone: 'error' }) });
+      unlockDay.mutate(existing.id, { onError: (error) => notify({ title: 'Unlock failed', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }) });
     } else {
       lockDay.mutate({ deliveryDate: date }, {
-        onError: (e) => notify({ title: 'Lock failed', body: e instanceof Error ? e.message : '', tone: 'error' }),
+        onError: (error) => notify({ title: 'Lock failed', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }),
       });
     }
   };

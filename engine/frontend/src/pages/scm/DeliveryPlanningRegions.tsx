@@ -35,6 +35,7 @@ import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import styles from './Suppliers.module.css';
 import { PageHeader } from '../../components/Layout';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -93,7 +94,7 @@ export const DeliveryPlanningRegions = ({ embedded = false }: { embedded?: boole
     if (Object.keys(patch).length === 1) { clearBuf(); return; }
     updateMutate(patch, {
       onSuccess: clearBuf,
-      onError: (err) => notify({ title: 'Update failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+      onError: (err) => notify({ title: 'Update failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 
@@ -106,7 +107,7 @@ export const DeliveryPlanningRegions = ({ embedded = false }: { embedded?: boole
     }))) return;
     del.mutate(row.id, {
       // The route returns 409 region_in_use with a plain-language reason — surface it.
-      onError: (err) => notify({ title: 'Cannot delete region', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+      onError: (err) => notify({ title: 'Cannot delete region', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 
@@ -202,7 +203,7 @@ export const DeliveryPlanningRegions = ({ embedded = false }: { embedded?: boole
           <input type="checkbox" checked={r.active}
             onChange={(e) => updateMutate(
               { id: r.id, active: e.target.checked },
-              { onError: (err) => notify({ title: 'Update failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }) },
+              { onError: (err) => notify({ title: 'Update failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }) },
             )} />
           <span style={{ fontSize: 'var(--fs-12)', color: r.active ? 'var(--c-secondary-a)' : 'var(--fg-muted)' }}>
             {r.active ? 'Active' : 'Inactive'}
@@ -297,7 +298,7 @@ const CreateRegionDrawer = ({ onClose, nextSort }: { onClose: () => void; nextSo
       active: true,
     }, {
       onSuccess: onClose,
-      onError: (err) => notify({ title: 'Create failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+      onError: (err) => notify({ title: 'Create failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 

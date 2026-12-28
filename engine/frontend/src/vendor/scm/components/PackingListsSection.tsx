@@ -30,6 +30,7 @@ import { rollupDeliveryStatus, rollupLabel, fmtM3 } from '../lib/packing-list-mo
 import { generatePackingListPdf, packingRunUrl } from '../lib/packing-list-pdf';
 import { fmtDate } from '../../shared/format';
 import { publicLinkOrigin } from '../../../conts/embed';
+import { userErrorText } from '../../../lib/error-sentences';
 
 const TONE_FOR: Record<string, 'neutral' | 'warning' | 'success'> = {
   Draft: 'neutral',
@@ -112,7 +113,7 @@ export function PackingListsSection(props: { date: string; warehouseId: string |
         columns={columns}
         rows={query.error ? null : query.data ? lists : null}
         loading={query.isLoading}
-        error={query.error ? `Could not load the packing lists for this day. ${query.error instanceof Error ? query.error.message : ''}` : null}
+        error={query.error ? `Could not load the packing lists for this day. ${userErrorText(query.error, 'Try again.')}` : null}
         emptyLabel="This day has no trips. A packing list is a trip, so one appears here for every lorry once Delivery Time Arrangement has sequenced the day."
         getRowKey={(list) => list.trip_id}
         expandable={{

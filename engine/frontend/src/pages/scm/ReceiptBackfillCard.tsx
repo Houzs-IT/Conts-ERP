@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { retryUnlessClientError } from '../../lib/retryPolicy';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
+import { userErrorText } from '../../lib/error-sentences';
 
 export type BackfillSeries = { series: string; count: number; from: string; to: string };
 export type BackfillMonth = { ym: string; payments: number; cash: number; confirmedCards: number; unlettered: number; series: BackfillSeries[] };
@@ -121,7 +122,7 @@ export const ReceiptBackfillCard = () => {
       )}
       {run.isError && (
         <div style={{ fontSize: 'var(--fs-13)', color: bad }}>
-          The run stopped: {run.error instanceof Error ? run.error.message : String(run.error)}
+          The run stopped: {userErrorText(run.error, 'Refresh to check, then try again.')}
           {progress && ` — ${progress.created} created so far; every receipt made is kept, press again for the rest.`}
         </div>
       )}

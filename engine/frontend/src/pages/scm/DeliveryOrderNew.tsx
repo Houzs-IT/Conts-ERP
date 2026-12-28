@@ -99,6 +99,7 @@ import {
   seedableMasterVariants,
 } from "../../vendor/scm/lib/so-variant-cascade";
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from "../../lib/addressLineCopy";
+import { userErrorText } from "../../lib/error-sentences";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -1094,7 +1095,7 @@ export function DeliveryOrderNew() {
              idempotency key, so trying again is safe. */
           void notify({
             title: "Couldn't create this delivery order",
-            body: `${err instanceof Error ? err.message : "Something went wrong."} Nothing was saved and your entries are still on this screen — please try again.`,
+            body: `${userErrorText(err, "The system did not say why.")} Nothing was saved and your entries are still on this screen. Please try again.`,
             tone: "error",
           });
           setAsDraft(false);
@@ -1155,7 +1156,7 @@ export function DeliveryOrderNew() {
          verify — they must look before they re-save. */
       void notify({
         title: "Couldn't finish saving this delivery order",
-        body: `${err instanceof Error ? err.message : "Something went wrong."} Some of your line changes may already have saved and some may not. Please refresh and check the delivery order before saving again.`,
+        body: `${userErrorText(err, "Refresh to check, then try again.")} Some of your line changes may already have saved and some may not. Please refresh and check the delivery order before saving again.`,
         tone: "error",
       });
     } finally {

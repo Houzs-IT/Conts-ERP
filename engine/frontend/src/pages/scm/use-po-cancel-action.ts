@@ -20,6 +20,7 @@
 import { usePrompt } from "../../vendor/scm/components/PromptDialog";
 import { serviceNotify } from "../../vendor/scm/lib/dialog-service";
 import { useCancelPurchaseOrder } from "../../vendor/scm/lib/suppliers-queries";
+import { userErrorText } from "../../lib/error-sentences";
 
 /** Under 5 characters the server refuses it too (`reason_required`); the prompt
  *  says so first, so the refusal is never the first thing the buyer sees. */
@@ -60,7 +61,7 @@ export function usePoCancelAction() {
          delivery already shipped, or a reason too short. */
       void serviceNotify({
         title: "Could not cancel this PO",
-        body: err instanceof Error ? err.message : "Something went wrong with this purchase order.",
+        body: userErrorText(err, "Something went wrong with this purchase order."),
         tone: "error",
       });
       return false;

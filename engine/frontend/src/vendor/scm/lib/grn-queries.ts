@@ -26,6 +26,7 @@ import { afterOnsiteConfirm } from './onsite-twin-queries';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 import { writeFailed, writeFailedAs, reportInBandFailure } from './mutation-error';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /* ── Batch conversions ────────────────────────────────────────────────
    BOTH hooks below have ZERO callers as of 2026-07-17 (verified across every
@@ -369,7 +370,7 @@ export const useCancelGrn = () => {
       qc.invalidateQueries({ queryKey: ['inventory'] });
     },
     onError: (err) => {
-      serviceNotify({ title: 'Cancel GRN failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      serviceNotify({ title: 'Cancel GRN failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     },
   });
 };

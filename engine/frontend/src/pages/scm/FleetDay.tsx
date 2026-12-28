@@ -101,6 +101,7 @@ import { stopStatusByRef } from '../../vendor/scm/lib/delivery-stop-status';
 import { useJobProgressMap } from '../../vendor/scm/lib/job-progress-queries';
 import { jobRefOf, jobKey } from '../../vendor/scm/lib/delivery-job';
 import { useVehiclePositions } from '../../vendor/scm/lib/vehicle-positions';
+import { userErrorText } from '../../lib/error-sentences';
 
 function driverLine(t: FleetDayTrip): string {
   const parts = [t.driver?.name, ...(t.helpers.map((h) => h.name))].filter(Boolean);
@@ -303,7 +304,7 @@ export function FleetDay() {
       setCrewPicks({});
       setThreePl({});
     } catch (e) {
-      notify({ title: 'Propose crew failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      notify({ title: 'Propose crew failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
     setProposingCrew(false);
   };
@@ -343,7 +344,7 @@ export function FleetDay() {
         helper2Id: eff.helper2Id,
       });
     } catch (e) {
-      tripFailed = e instanceof Error ? e.message : 'trip update failed';
+      tripFailed = userErrorText(e, 'trip update failed');
     }
     for (const row of rows) {
       const live = row.delivery_orders.filter((d) => {
@@ -685,7 +686,7 @@ export function FleetDay() {
       {query.isLoading && <p className="p-4 text-[13px] text-ink-muted">Loading the day…</p>}
       {query.error && (
         <p className="rounded-md border border-err/40 bg-err/5 p-4 text-[13px] text-err">
-          Could not load this day. {query.error instanceof Error ? query.error.message : ''}
+          Could not load this day. {userErrorText(query.error, 'Try again.')}
         </p>
       )}
 

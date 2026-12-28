@@ -8,6 +8,7 @@ import {
 } from "../../vendor/scm/lib/delivery-job";
 import { PodPhotoAlbum } from "./PodPhotoAlbum";
 import { DoProofOfDeliveryCard, type DoPodFields } from "../../pages/scm/DoProofOfDeliveryCard";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* The right-hand panel a single click opens on Delivery Planning, DP Orders,
    Date / Time Arrangement and Last Mile (owner, 2026-10-08): what the job is,
@@ -104,7 +105,7 @@ function JobBody({ jobRef }: { jobRef: JobRef }) {
   const [error, setError] = useState<string | null>(null);
 
   if (q.isPending) return <div className="text-[12.5px] text-ink-muted">Loading…</div>;
-  if (q.error) return <div className="text-[12.5px] text-red-600">{(q.error as Error).message}</div>;
+  if (q.error) return <div className="text-[12.5px] text-red-600">{userErrorText(q.error, "This did not load. Try again.")}</div>;
   const { context: ctx, progress: p, people = {} } = q.data;
   const who = (id: unknown) => (id == null ? null : people[String(id)] ?? `User ${String(id)}`);
   const when = (at: string | null | undefined, by: unknown) => (at ? `${hm(at)}${who(by) ? ` · ${who(by)}` : ""}` : null);
@@ -128,7 +129,7 @@ function JobBody({ jobRef }: { jobRef: JobRef }) {
         qc.invalidateQueries({ queryKey: ["delivery-job-progress"] }),
       ]);
     } catch (e) {
-      setError((e as Error).message || "Upload failed. Nothing was saved; try again.");
+      setError(userErrorText(e, "Upload failed. Nothing was saved; try again."));
     } finally { setBusy(false); }
   };
 
@@ -196,7 +197,7 @@ function SoBody({ soDocNo, doId }: { soDocNo: string; doId: string | null }) {
       </div>
       {!doId && <div className="text-[12.5px] text-ink-muted">No delivery order yet — the POD is recorded on the DO once it is cut.</div>}
       {doId && q.isPending && <div className="text-[12.5px] text-ink-muted">Loading…</div>}
-      {doId && q.error && <div className="text-[12.5px] text-red-600">{(q.error as Error).message}</div>}
+      {doId && q.error && <div className="text-[12.5px] text-red-600">{userErrorText(q.error, "This did not load. Try again.")}</div>}
       {q.data && <DoProofOfDeliveryCard h={q.data.deliveryOrder} />}
     </>
   );

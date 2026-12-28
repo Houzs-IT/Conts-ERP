@@ -70,6 +70,7 @@ import {
 } from '../../vendor/scm/lib/so-dropdown-options-queries';
 import { parseInstallmentMonths } from '../../vendor/scm/components/PaymentsTable';
 import styles from './SalesOrderMaintenance.module.css';
+import { userErrorText } from '../../lib/error-sentences';
 
 /* One section per tab, like the Property OS settings page: the tab shows only
    that section. The tab lives in ?tab= so a link or a reload keeps it. */
@@ -180,7 +181,7 @@ const LoadError = ({ what, error }: { what: string; error: unknown }) => (
     className="rounded-lg border border-err/40 bg-err-bg px-4 py-2.5 text-[12.5px] leading-relaxed text-ink-secondary"
   >
     <strong className="font-semibold text-ink">Couldn&apos;t load {what}.</strong>{' '}
-    {error instanceof Error ? error.message : 'Please try again.'}
+    {userErrorText(error, 'Please try again.')}
   </div>
 );
 
@@ -397,7 +398,7 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
         setNewState(''); setNewStateCode(''); setNewCity(''); setNewPostcode('');
         if (!lockedCountry) setNewCountry('Malaysia');
       },
-      onError: (err) => notify({ title: 'Add failed', body: String((err as Error).message ?? err), tone: 'error' }),
+      onError: (err) => notify({ title: 'Add failed', body: String(userErrorText(err, 'Refresh to check, then try again.')), tone: 'error' }),
     });
   };
 
@@ -415,7 +416,7 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
         }),
       ));
     } catch (err) {
-      notify({ title: 'Save failed partway', body: `${String((err as Error).message ?? err)}`, tone: 'error' });
+      notify({ title: 'Save failed partway', body: `${String(userErrorText(err, 'Refresh to check, then try again.'))}`, tone: 'error' });
     }
   };
 
@@ -440,7 +441,7 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
         updateLoc.mutateAsync({ id: r.id!, country: trimmed }),
       ));
     } catch (err) {
-      notify({ title: 'Move failed partway', body: `${String((err as Error).message ?? err)}`, tone: 'error' });
+      notify({ title: 'Move failed partway', body: `${String(userErrorText(err, 'Refresh to check, then try again.'))}`, tone: 'error' });
     }
   };
 
@@ -597,7 +598,7 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
                   setNewCountry('');
                   toast.success(`Added ${country}. Drill in to add states.`);
                 } catch (err) {
-                  toast.error(`Add failed: ${err instanceof Error ? err.message : 'Something went wrong.'}`);
+                  toast.error(`Add failed: ${userErrorText(err, 'Refresh to check, then try again.')}`);
                 }
               }}
             >
@@ -701,7 +702,7 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
                                           next.set(s.state, prev);
                                           return next;
                                         });
-                                        toast.error(`Region save failed: ${err instanceof Error ? err.message : 'Something went wrong.'}`);
+                                        toast.error(`Region save failed: ${userErrorText(err, 'Refresh to check, then try again.')}`);
                                       },
                                     },
                                   );
@@ -738,7 +739,7 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
                                       next.delete(s.state);
                                       return next;
                                     });
-                                    toast.error(`Save failed: ${err instanceof Error ? err.message : 'Something went wrong.'}`);
+                                    toast.error(`Save failed: ${userErrorText(err, 'Refresh to check, then try again.')}`);
                                   },
                                 },
                               );
@@ -764,7 +765,7 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
                                 { state: s.state, warehouseId: current?.warehouseId ?? null, notes },
                                 {
                                   onSuccess: () => toast.success(`Notes saved for ${s.state}`),
-                                  onError: (err) => toast.error(`Notes save failed: ${err instanceof Error ? err.message : 'Something went wrong.'}`),
+                                  onError: (err) => toast.error(`Notes save failed: ${userErrorText(err, 'Refresh to check, then try again.')}`),
                                 },
                               );
                             }}
@@ -790,7 +791,7 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
                                         return next;
                                       });
                                     },
-                                    onError: (err) => toast.error(`Clear failed: ${err instanceof Error ? err.message : 'Something went wrong.'}`),
+                                    onError: (err) => toast.error(`Clear failed: ${userErrorText(err, 'Refresh to check, then try again.')}`),
                                   },
                                 )}
                                 aria-label={`Clear warehouse for ${s.state}`}
@@ -865,7 +866,7 @@ const MaintenanceBody = ({ canEdit, activeTab }: { canEdit: boolean; activeTab: 
                   setNewState(''); setNewStateCode(''); setNewCountry('');
                   toast.success(`Added ${state}${whId ? ' with default warehouse' : ''}`);
                 } catch (err) {
-                  toast.error(`Add failed: ${err instanceof Error ? err.message : 'Something went wrong.'}`);
+                  toast.error(`Add failed: ${userErrorText(err, 'Refresh to check, then try again.')}`);
                 }
               }}
             >
@@ -1224,14 +1225,14 @@ const DropdownCategoryCard = ({
       onSuccess: () => {
         setEdits((e) => { const next = { ...e }; delete next[row.id]; return next; });
       },
-      onError: (err) => notify({ title: 'Update failed', body: `${(err as Error).message ?? err}`, tone: 'error' }),
+      onError: (err) => notify({ title: 'Update failed', body: `${userErrorText(err, 'Refresh to check, then try again.')}`, tone: 'error' }),
     });
   };
 
   const toggleActive = (row: SoDropdownOption) => {
     updateOpt.mutate(
       { id: row.id, active: !row.active },
-      { onError: (err) => notify({ title: 'Update failed', body: `${(err as Error).message ?? err}`, tone: 'error' }) },
+      { onError: (err) => notify({ title: 'Update failed', body: `${userErrorText(err, 'Refresh to check, then try again.')}`, tone: 'error' }) },
     );
   };
 
@@ -1243,7 +1244,7 @@ const DropdownCategoryCard = ({
       danger: true,
     }))) return;
     deleteOpt.mutate(row.id, {
-      onError: (err) => notify({ title: 'Delete failed', body: `${(err as Error).message ?? err}`, tone: 'error' }),
+      onError: (err) => notify({ title: 'Delete failed', body: `${userErrorText(err, 'Refresh to check, then try again.')}`, tone: 'error' }),
     });
   };
 
@@ -1266,7 +1267,7 @@ const DropdownCategoryCard = ({
     try {
       await Promise.all(sortOrderChanges.map((change) => updateOpt.mutateAsync(change)));
     } catch (err) {
-      void notify({ title: 'Reorder failed', body: err instanceof Error ? err.message : String(err), tone: 'error' });
+      void notify({ title: 'New order not saved', body: userErrorText(err, 'Try again.'), tone: 'error' });
     } finally {
       setPendingRowOrder(null);
     }
@@ -1318,7 +1319,7 @@ const DropdownCategoryCard = ({
       setNewValue('');
       setNewLabel('');
     } catch (err) {
-      void notify({ title: 'Add failed', body: err instanceof Error ? err.message : String(err), tone: 'error' });
+      void notify({ title: 'Not added', body: userErrorText(err, 'Try again.'), tone: 'error' });
     }
   };
 

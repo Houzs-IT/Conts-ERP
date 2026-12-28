@@ -9,6 +9,7 @@ import { formatDate, formatCurrency, cn } from "../../lib/utils";
 import { DateField } from "../../vendor/scm/components/DateField";
 import type { FinanceLine } from "./types";
 import { viewableMime } from "./projectHelpers";
+import { userErrorText } from "../../lib/error-sentences";
 
 // Single Cost Lines section at the bottom of the Financial Snapshot.
 // Lists every non-auto, manually-entered cost line (with or without a
@@ -113,7 +114,7 @@ function CategoryDetailLines({
       await api.del(`/api/projects/finance/lines/${line.id}`);
       onChange();
     } catch (e) {
-      toast.error((e as { message?: string } | null)?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText((e as { message?: string } | null)?.message, "Something went wrong. Please try again."));
     }
   }
   async function openFile(line: FinanceLine) {
@@ -123,7 +124,7 @@ function CategoryDetailLines({
       window.open(url, "_blank");
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
     } catch (e) {
-      toast.error((e as { message?: string } | null)?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText((e as { message?: string } | null)?.message, "Something went wrong. Please try again."));
     }
   }
   return (
@@ -417,7 +418,7 @@ function AddFinanceLineForm({
       });
       onSaved();
     } catch (e) {
-      toast.error((e as { message?: string } | null)?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText((e as { message?: string } | null)?.message, "Something went wrong. Please try again."));
     } finally {
       setSubmitting(false);
     }
@@ -571,7 +572,7 @@ export function EditFinanceLineRow({
       await api.patch(`/api/projects/finance/lines/${line.id}`, patch);
       onSaved();
     } catch (e) {
-      toast.error((e as { message?: string } | null)?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText((e as { message?: string } | null)?.message, "Something went wrong. Please try again."));
     } finally {
       setSubmitting(false);
     }

@@ -80,6 +80,7 @@ import type { PvFilePayload } from '../../vendor/scm/lib/payment-voucher-queries
 import { uploadDocFile } from '../../components/doc-attachments/docAttachmentsApi';
 import { useAccounts, postableAccounts } from '../../vendor/scm/lib/accounting-queries';
 import { AccountSelect } from '../../vendor/scm/components/AccountSelect';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const RED = 'var(--c-festive-b)';
@@ -669,7 +670,7 @@ export const PurchaseInvoiceNew = () => {
           await uploadDocFile('purchase_invoice', createRes.id, pvFileToFile(f), { caption: 'Scanned supplier bill' });
           attached += 1;
         } catch (e) {
-          attachErr = e instanceof Error ? e.message : 'The file could not be uploaded.';
+          attachErr = userErrorText(e, 'The file could not be uploaded.');
           break;
         }
       }
@@ -699,7 +700,7 @@ export const PurchaseInvoiceNew = () => {
         goLabel: grnId ? 'Back to GRN' : undefined,
       });
     } catch (err) {
-      setDialog({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.' });
+      setDialog({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.') });
     }
   };
 

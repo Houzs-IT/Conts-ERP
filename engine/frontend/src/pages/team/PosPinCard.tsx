@@ -7,6 +7,7 @@ import { Button } from "../../components/Button";
 import { cn } from "../../lib/utils";
 import { fmtDate } from "../../vendor/shared/format";
 import { Eyebrow } from "./teamShared";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* POS Access — the 2990 tablet credential, on the member's own profile.
  *
@@ -103,7 +104,7 @@ export function PosPinCard({
       setEntering(false);
       await refresh();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not set the PIN");
+      toast.error(userErrorText(e, "Could not set the PIN"));
     } finally {
       setBusy(false);
     }
@@ -123,7 +124,7 @@ export function PosPinCard({
       toast.success("POS PIN removed for " + memberName);
       await refresh();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not remove the PIN");
+      toast.error(userErrorText(e, "Could not remove the PIN"));
     } finally {
       setBusy(false);
     }

@@ -34,6 +34,7 @@ import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
 import { cn } from '../../lib/utils';
 import { planGroupTick } from './poPickerGroupTick';
 import { groupCount } from './poPickerGroupCount';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -230,7 +231,7 @@ export const PurchaseOrderFromSo = () => {
         })
         .catch((e: unknown) => setDialog({
           title: 'Could not read the sofa set',
-          body: `The other lines of SO ${row.soDocNo} could not be loaded, so nothing was ticked. Please try again.${e instanceof Error ? `\n${e.message}` : ''}`,
+          body: `The other lines of SO ${row.soDocNo} could not be loaded, so nothing was ticked. Please try again.${e instanceof Error ? `\n${userErrorText(e, '')}` : ''}`,
         }))
         .finally(() => setSetLoadingDoc(null));
       return;
@@ -341,7 +342,7 @@ export const PurchaseOrderFromSo = () => {
       .then((lines) => applyGroupTick(g, lines))
       .catch((e: unknown) => setDialog({
         title: 'Could not read this project',
-        body: `The lines of ${g.heading} could not be loaded, so nothing was ticked. Please try again.${e instanceof Error ? `\n${e.message}` : ''}`,
+        body: `The lines of ${g.heading} could not be loaded, so nothing was ticked. Please try again.${e instanceof Error ? `\n${userErrorText(e, '')}` : ''}`,
       }))
       .finally(() => setTickingGroup(null));
   };
@@ -363,7 +364,7 @@ export const PurchaseOrderFromSo = () => {
       .catch((e: unknown) => setDialog({
         title: 'Not every project could be read',
         body: `Nothing was ticked. Please try again.${e instanceof Error ? `
-${e.message}` : ''}`,
+${userErrorText(e, '')}` : ''}`,
       }))
       .finally(() => setTickingGroup(null));
   };
@@ -563,7 +564,7 @@ ${e.message}` : ''}`,
           },
           onError: (e) => setDialog({
             title: 'Add failed',
-            body: e instanceof Error ? e.message : 'Something went wrong.',
+            body: userErrorText(e, 'Refresh to check, then try again.'),
           }),
         },
       );
@@ -881,7 +882,7 @@ function ProjectGroupSection({
             groupBanner={false}
             isLoading={linesQ.isLoading}
             emptyMessage={linesQ.isError
-              ? `We couldn't load the lines of this project, so it looks empty when it may not be. Close and open it again to retry.${linesQ.error instanceof Error ? ` (${linesQ.error.message})` : ''}`
+              ? `We couldn't load the lines of this project, so it looks empty when it may not be. Close and open it again to retry.${linesQ.error instanceof Error ? ` (${userErrorText(linesQ.error, 'no detail')})` : ''}`
               : hasNoLines && (linesQ.data?.length ?? 0) > 0
                 ? 'The outstanding lines of this project are already held by the PO draft you came from.'
                 : 'No line of this project came back. The project count is taken before the stock check, so that is not the same as nothing left to purchase: open the sales order and check its balance.'}

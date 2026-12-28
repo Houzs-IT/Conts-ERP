@@ -20,6 +20,7 @@
 import { usePrompt } from "../../vendor/scm/components/PromptDialog";
 import { serviceNotify } from "../../vendor/scm/lib/dialog-service";
 import { useCancelMfgDeliveryOrder } from "../../vendor/scm/lib/delivery-order-queries";
+import { userErrorText } from "../../lib/error-sentences";
 
 /** Under 5 characters the server refuses it too (`reason_required`); the prompt
  *  says so first, so the refusal is never the first thing the person sees. */
@@ -67,7 +68,7 @@ export function useDoCancelAction() {
          already raised on it, or a reason too short. */
       void serviceNotify({
         title: "Could not cancel this delivery order",
-        body: err instanceof Error ? err.message : "Something went wrong with this delivery order.",
+        body: userErrorText(err, "Something went wrong with this delivery order."),
         tone: "error",
       });
       return false;

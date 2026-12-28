@@ -62,6 +62,7 @@ import {
 } from '../../conts/VoucherLineFor';
 import { LineNote, useUnitMoneyNote } from '../../conts/UnitMoneyNote';
 import { useSubDepartments } from '../../conts/subDepartmentQueries';
+import { userErrorText } from '../../lib/error-sentences';
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 /* The voucher's lines as one table with one heading row (chew, 25 Nov 2026), each person's column order and widths kept
@@ -331,7 +332,7 @@ export const PaymentVoucherNew = () => {
         bill.extraction.totalSen == null ? 'The TOTAL was not readable — enter it yourself.' : null,
       ].filter(Boolean).join(' '));
     } catch (e) {
-      setScanNote(e instanceof Error ? e.message : 'The bill could not be read.');
+      setScanNote(userErrorText(e, 'The bill could not be read.'));
     }
   };
   /* Multi-currency (Phase 1-A) — MYR per 1 unit of the PV currency, string-typed.
@@ -378,7 +379,7 @@ export const PaymentVoucherNew = () => {
     if (!refundSrc) { setRefundAmountSen(null); return; }
     setRefundAmountSen((prev) => (prev == null || prev > refundSrc.refundableSen ? refundSrc.refundableSen : prev));
   }, [refundSrc]);
-  const refundError = refundQ.isError ? (refundQ.error instanceof Error ? refundQ.error.message : 'The document could not be read.') : null;
+  const refundError = refundQ.isError ? (userErrorText(refundQ.error, 'The document could not be read.')) : null;
 
   /* ── Copy as new (the owner, 2026-09-03, AutoCount in hand) ─────────────
      ?copyFrom=<pvId> pre-fills CONTENT from an existing voucher — payee,
@@ -807,7 +808,7 @@ export const PaymentVoucherNew = () => {
           await uploadPvFile.mutateAsync({ pvId: res.id, file: f });
           attached += 1;
         } catch (e) {
-          attachErr = e instanceof Error ? e.message : 'The file could not be uploaded.';
+          attachErr = userErrorText(e, 'The file could not be uploaded.');
           break;
         }
       }
@@ -822,7 +823,7 @@ export const PaymentVoucherNew = () => {
         goTo: `/scm/payment-vouchers/${res.id}`,
       });
     } catch (err) {
-      setDialog({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.' });
+      setDialog({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.') });
     }
   };
 

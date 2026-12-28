@@ -24,6 +24,7 @@ import type { PaymentListingLine } from '../../vendor/scm/lib/payment-listing-pd
 import { fmtDate, fmtMoneySen, fmtSenPlain } from '../../vendor/shared/format';
 import { TAG } from '../../conts/voucherPurpose';
 import styles from './SalesOrderDetail.module.css';
+import { userErrorText } from '../../lib/error-sentences';
 
 /* The four layers' words: a posted voucher reads Approved. */
 export const LISTING_STAGES: Array<{ key: PaymentListingStage; word: string }> = [
@@ -151,7 +152,7 @@ export const PaymentListing = () => {
       const { generatePaymentListingPdf } = await import('../../vendor/scm/lib/payment-listing-pdf');
       await generatePaymentListingPdf(rows.map(printedLine), { subtitle, action: 'print' });
     } catch (e) {
-      setPrintError(`The listing could not be printed — ${e instanceof Error ? e.message : 'something went wrong.'}`);
+      setPrintError(`The listing could not be printed. ${userErrorText(e, 'Try again.')}`);
     }
   };
 
@@ -210,7 +211,7 @@ export const PaymentListing = () => {
         columns={columns}
         rows={stages.length === 0 ? [] : q.data ? rows : null}
         loading={q.isLoading && stages.length > 0}
-        error={q.isError ? `The listing could not be loaded — ${q.error instanceof Error ? q.error.message : 'something went wrong.'}` : null}
+        error={q.isError ? `The listing could not be loaded. ${userErrorText(q.error, 'Try again.')}` : null}
         emptyLabel={listingEmptyLabel(stages, all.length > 0)}
         getRowKey={(r) => r.id}
       />

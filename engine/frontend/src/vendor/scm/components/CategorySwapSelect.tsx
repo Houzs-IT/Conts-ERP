@@ -9,6 +9,7 @@ import { authedFetch } from '../lib/authed-fetch';
 import { categorySwapAllowed } from '../../shared/category-swap';
 import { allMfgCategories, mfgCategoryLabel } from '../../shared/product-categories';
 import { useConfirm } from './ConfirmDialog';
+import { userErrorText } from '../../../lib/error-sentences';
 
 export function CategorySwapSelect({ kind, id, category }: {
   kind: 'model' | 'sku';
@@ -31,7 +32,7 @@ export function CategorySwapSelect({ kind, id, category }: {
       void qc.invalidateQueries({ queryKey: ['product-models'] });
       void qc.invalidateQueries({ queryKey: ['mfg-products'] });
     },
-    onError: (e) => setError(e instanceof Error ? e.message : 'The category was not changed.'),
+    onError: (error) => setError(userErrorText(error, 'The category was not changed.')),
   });
   const choose = async (next: string) => {
     if (!categorySwapAllowed(current, next)) return;

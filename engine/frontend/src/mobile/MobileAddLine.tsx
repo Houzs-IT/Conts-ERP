@@ -41,13 +41,14 @@ import {
   type AddLineDraft,
   type AddLineHeader,
 } from "./mobile-add-line";
+import { userErrorText } from "../lib/error-sentences";
 
 const EMPTY: AddLineDraft = { itemCode: "", name: "", itemGroup: "", qty: 1, unitPriceSen: null };
 
 function refusalText(err: unknown): string {
   const zc = zeroCostRefusalFrom(err);
   if (zc) return zeroCostRefusalText(zc);
-  return err instanceof Error && err.message ? err.message : "The line was not added. Please try again.";
+  return userErrorText(err, "The line was not added. Please try again.");
 }
 
 /** Mount under a document's line items. Renders nothing for a module without

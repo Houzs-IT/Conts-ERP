@@ -13,6 +13,7 @@ import { ListSkeleton } from "../../components/Skeleton";
 import type { Position } from "../../types";
 import { Eyebrow, SegmentedTabs } from "./teamShared";
 import { TeamTitlesPolicy, type TitlePolicyPayload } from "./TeamTitlesPolicy";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* Roles & Permissions — three sections, one question each:
  *   Roles   — what a role may DO (the flat permission keys, Roles.tsx).
@@ -128,7 +129,7 @@ export function TeamRoles() {
       });
     } catch (e) {
       setCapDraft((prev) => new Map(prev).set(position.id, previous));
-      toast.error(e instanceof Error ? e.message : "Could not save the change");
+      toast.error(userErrorText(e, "Could not save the change"));
     } finally {
       setSavingId(null);
     }

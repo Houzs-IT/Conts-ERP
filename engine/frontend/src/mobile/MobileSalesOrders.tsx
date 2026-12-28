@@ -25,6 +25,7 @@ import { useDebouncedSearchTerm, useSearchResultTransition } from "../hooks/useS
 import { appendSoListFilterParams, useSoListFilters } from "../vendor/scm/lib/so-list-filter-state";
 import { MobileSoFilterSheet } from "./MobileSoFilterSheet";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 type SoRow = {
   doc_no: string; debtor_name: string | null; status: string | null;
@@ -469,7 +470,7 @@ export function MobileSalesOrders({ onScan, onOpen, onNew, onNewCase }: { onScan
         await confirmSoWithFreshVersion(docNo);
         ok += 1;
       } catch (error) {
-        failures.push(`${docNo}: ${error instanceof Error ? error.message : "Something went wrong."}`);
+        failures.push(`${docNo}: ${userErrorText(error, "Refresh to check, then try again.")}`);
       }
       setConfirmProgress((p) => p + 1);
     }

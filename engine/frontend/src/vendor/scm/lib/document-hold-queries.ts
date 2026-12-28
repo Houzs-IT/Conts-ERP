@@ -35,6 +35,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { serviceNotify } from './dialog-service';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /** The five documents a hold marker lives on. The key decides the URL and which
  *  caches are dropped, so a new document type cannot be added by a caller
@@ -103,7 +104,7 @@ export function useSetDocumentHold(docType: HoldDocType) {
          "the button does nothing" (CLAUDE.md, mutation-error.ts). */
       void serviceNotify({
         title: vars.onHold ? 'Could not put it on hold' : 'Could not take it off hold',
-        body: err instanceof Error ? err.message : `Something went wrong with this ${spec.label}.`,
+        body: userErrorText(err, `Something went wrong with this ${spec.label}.`),
         tone: 'error',
       });
     },

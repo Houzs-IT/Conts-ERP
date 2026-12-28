@@ -71,6 +71,7 @@ import { cancelledDocNoClass, cancelledRowClass } from '../../lib/scm';
 import { departmentOf } from '../../conts/department';
 import { UnitName } from '../../conts/Pickers';
 import { ApInvoiceForm, emptyApForm, formFromExtraction, scanNoteFor, type ApFormMode, type ApFormSubmit, type ApFormValues} from './ApInvoiceForm';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const myt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
@@ -403,7 +404,7 @@ export const ApInvoices = () => {
           await uploadFile.mutateAsync({ invoiceId: res.invoice.id, file: f });
           attached += 1;
         } catch (e) {
-          attachErr = e instanceof Error ? e.message : 'The file could not be uploaded.';
+          attachErr = userErrorText(e, 'The file could not be uploaded.');
           break;
         }
       }
@@ -426,7 +427,7 @@ export const ApInvoices = () => {
         tone: attachErr ? 'error' : 'info',
       });
     } catch (e) {
-      void notify({ title: 'Bill not saved', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Bill not saved', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -451,7 +452,7 @@ export const ApInvoices = () => {
         body: more ? 'Next request opened.' : `${made.length > 1 ? 'Two drafts: post each' : 'A draft: post it'} to put it on the books.`, tone: 'info',
       });
     } catch (e) {
-      void notify({ title: bills.length === 2 ? 'Neither bill was saved' : 'Bill not saved', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: bills.length === 2 ? 'Neither bill was saved' : 'Bill not saved', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -465,7 +466,7 @@ export const ApInvoices = () => {
     try {
       await post.mutateAsync(id);
     } catch (e) {
-      void notify({ title: 'Post failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Post failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
   const onCancel = async (id: string, no: string, posted: boolean) => {
@@ -478,7 +479,7 @@ export const ApInvoices = () => {
     try {
       await cancel.mutateAsync(id);
     } catch (e) {
-      void notify({ title: 'Cancel failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Cancel failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -490,7 +491,7 @@ export const ApInvoices = () => {
     try {
       await generateApListingPdf(await fetchAllApInvoices(listFilters), { kind, supplierName: filteredSupplierName });
     } catch (e) {
-      void notify({ title: 'Listing not printed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Listing not printed', body: userErrorText(e, 'Try again.'), tone: 'error' });
     } finally {
       setIsPrintingListing(false);
     }
@@ -609,12 +610,12 @@ export const ApInvoices = () => {
               fetchRows: () => fetchAllApInvoices(listFilters),
               linesOf: () => [],
               sheetName: 'AP Invoices',
-              onError: (e) => void notify({ title: 'Export failed', body: e.message, tone: 'error' }),
+              onError: (error) => void notify({ title: 'Export failed', body: userErrorText(error, 'Try again.'), tone: 'error' }),
             }}
             columns={apColumns}
             rows={listQ.data ? rows : null}
             loading={listQ.isLoading || searchTransition.isSearching}
-            error={listQ.isError ? `The list could not be loaded — ${listQ.error instanceof Error ? listQ.error.message : 'something went wrong.'}` : null}
+            error={listQ.isError ? `The list could not be loaded. ${userErrorText(listQ.error, 'Try again.')}` : null}
             emptyLabel={isFiltered
               ? 'No supplier bills match this filter. Pick another supplier or kind.'
               : 'No supplier bills yet. A purchase invoice shows here once it is posted on the Procurement side; raise an AP invoice for a bill that is not for stock.'}

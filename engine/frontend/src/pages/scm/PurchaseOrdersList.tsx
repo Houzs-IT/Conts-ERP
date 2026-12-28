@@ -93,6 +93,7 @@ import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { purchaseOrderPrintChain } from "../../lib/printChain";
 import { renoInfoFor } from "../../lib/printDocumentPdf";
 import { isBlankCell } from "../../lib/phoneCard";
+import { userErrorText } from "../../lib/error-sentences";
 
 /** As many POs as one claim takes (backend conts/po-claims.ts). */
 const MAX_CLAIM_POS = 50;
@@ -809,7 +810,7 @@ function PoLinesExpansion({ id }: { id: string }) {
         isLoading={detailQ.isLoading}
         coverage={coverageStateOf(covQ)}
         isError={Boolean(detailQ.error)}
-        errorMessage={detailQ.error instanceof Error ? detailQ.error.message : null}
+        errorMessage={detailQ.error ? userErrorText(detailQ.error, "This list did not load. Try again.") : null}
         lines={lines}
         emptyLabel="No lines on this purchase order."
         showAssignment
@@ -1020,7 +1021,7 @@ export function PurchaseOrdersList() {
     linesOf: (r: PoGridRow): readonly PoListLine[] => r.lines ?? [],
     sheetName: "Purchase Orders",
     onError: (e: Error) => {
-      void notify({ title: "Export failed", body: e.message || "The export could not be completed.", tone: "error" });
+      void notify({ title: "Export failed", body: userErrorText(e, "The export could not be completed."), tone: "error" });
     },
   };
 
@@ -1086,7 +1087,7 @@ export function PurchaseOrdersList() {
         void notify({ title: `Ticked the first ${all.ids.length} of ${all.total}`, body: "Narrow the list (a tab, a search or a filter) to tick the rest.", tone: "info" });
       }
     } catch (e) {
-      void notify({ title: "Could not tick the whole list", body: e instanceof Error ? e.message : String(e), tone: "error" });
+      void notify({ title: "Could not tick the whole list", body: userErrorText(e, "Refresh to check, then try again."), tone: "error" });
     } finally {
       setTickingAll(false);
     }
@@ -1202,7 +1203,7 @@ export function PurchaseOrdersList() {
     } catch (e) {
       notify({
         title: "PDF generation failed",
-        body: e instanceof Error ? e.message : "Something went wrong.",
+        body: userErrorText(e, "Try again."),
         tone: "error",
       });
     } finally {
@@ -1649,7 +1650,7 @@ export function PurchaseOrdersList() {
 
         {/* Phone → Cards */}
         <div className="md:hidden">
-          {error ? <ListErrorPanel message={(error as Error).message} /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />}
+          {error ? <ListErrorPanel message={userErrorText(error, "This list did not load. Try again.")} /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <CardsGrid rows={rows} onOpen={(value) => setSelected(value)} />}
           {!searchTransition.resultsAreStale && <div className="pb-24">
             <ListPager
               page={page}
@@ -1733,7 +1734,7 @@ export function PurchaseOrdersList() {
                 onFilteredRowsChange={visible.onFilteredRowsChange}
                 onColFiltersChange={onColFiltersChange}
                 loading={listLoading}
-                error={error ? (error as Error).message ?? "Failed to load" : null}
+                error={error ? userErrorText(error, "Failed to load") : null}
                 columns={columns}
                 getRowKey={(r) => r.id}
                 getRowClassName={(r) =>
@@ -1808,7 +1809,7 @@ export function PurchaseOrdersList() {
                   )}
                 </div>
               </div>
-              {error ? <ListErrorPanel message={(error as Error).message} /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <><CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />
+              {error ? <ListErrorPanel message={userErrorText(error, "This list did not load. Try again.")} /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <><CardsGrid rows={rows} onOpen={(value) => setSelected(value)} />
               <ListPager
                 page={page}
                 pageSize={pageSize}

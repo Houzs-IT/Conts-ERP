@@ -14,6 +14,7 @@ import { Panel, PanelSection } from "../../components/Panel";
 import { ListSkeleton } from "../../components/Skeleton";
 import type { TeamMember, Department } from "../../types";
 import { buildDeptNodes, type DeptNode } from "./teamShared";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* Departments — design handoff screen 05. Card grid for a company-wide
  * headcount scan; a department with no lead surfaces as a red card. Clicking
@@ -331,7 +332,7 @@ function DeptEditor({
       onSaved();
       onClose();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not save the department");
+      toast.error(userErrorText(e, "Could not save the department"));
     } finally {
       setBusy(false);
     }
@@ -352,7 +353,7 @@ function DeptEditor({
       onSaved();
       onClose();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not delete the department");
+      toast.error(userErrorText(e, "Could not delete the department"));
     } finally {
       setBusy(false);
     }

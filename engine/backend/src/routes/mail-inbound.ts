@@ -51,11 +51,11 @@ app.post("/", async (c) => {
   }
 
   if (Number(c.req.header("content-length") ?? 0) > MAX_INBOUND_BYTES) {
-    return c.json({ error: "payload too large" }, 413);
+    return c.json({ error: "The email is too large to receive." }, 413);
   }
   const raw = await c.req.text().catch(() => "");
   if (raw.length > MAX_INBOUND_BYTES) {
-    return c.json({ error: "payload too large" }, 413);
+    return c.json({ error: "The email is too large to receive." }, 413);
   }
   let payload: InboundEmailPayload | null = null;
   try {
@@ -64,7 +64,7 @@ app.post("/", async (c) => {
     payload = null;
   }
   if (!payload || typeof payload !== "object") {
-    return c.json({ error: "invalid payload" }, 400);
+    return c.json({ error: "The email could not be read." }, 400);
   }
 
   const result = await ingestInboundEmail(c.env.DB, payload, c.env);

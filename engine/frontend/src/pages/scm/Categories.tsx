@@ -815,7 +815,7 @@ function DeleteConfirm({
       onClose();
     } catch (e) {
       // 409 carries the "category_in_use" payload; surface it inline.
-      const msg = errMsg(e);
+      const msg = e instanceof Error ? e.message : String(e);
       // Best-effort extract — server returns the count + sample_models inside
       // the error body. The vendored authedFetch stringifies error bodies; we
       // look for the marker phrase to detect the gated 409.

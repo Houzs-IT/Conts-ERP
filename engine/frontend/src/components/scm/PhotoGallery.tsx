@@ -53,6 +53,7 @@ import { writeFailed } from "../../vendor/scm/lib/mutation-error";
 import { cn } from "../../lib/utils";
 import { prepareImageForUpload } from "../../lib/imagePipeline";
 import { HEIC_ACCEPT, isHeicFile, toUploadableImage } from "../../lib/heicToJpeg";
+import { userErrorText } from "../../lib/error-sentences";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -109,8 +110,7 @@ export function resolveApiAssetUrl(url: string): string {
   return API_URL.startsWith("http") ? `${API_URL}${url.slice("/api/scm".length)}` : url;
 }
 
-const errMsg = (e: unknown): string =>
-  e instanceof Error ? e.message : typeof e === "string" ? e : "Unknown error";
+const errMsg = (e: unknown): string => userErrorText(e, "The photo step did not finish. Refresh to check, then try again.");
 
 const newRid = () => `u${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 

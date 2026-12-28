@@ -11,7 +11,7 @@ import {
 // Multi-company (Phase 0c): stamp the active company on every request. Returns
 // {} when no company is selected (single-company / pre-activation), so the
 // backend falls back to its hostname default and nothing changes.
-import { sentenceForCode, wordsAndNextStep } from "../lib/error-sentences";
+import { plainFieldWords, sentenceForCode, wordsAndNextStep } from "../lib/error-sentences";
 import { companyHeader } from "../lib/activeCompany";
 // The token's storage key + the read that knows about BOTH backing stores.
 // Shared with the vendored SCM fetch layer — see lib/authToken.
@@ -211,7 +211,7 @@ function presentable(s: string): string {
   if (!v) return "";
   if (HTTP_REASON_PHRASES.has(v.toLowerCase())) return "";
   if (looksLikeInternals(v)) return "";
-  return v;
+  return plainFieldWords(v);
 }
 
 export function humanHttpMessage(status: number, body: string): string {

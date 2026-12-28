@@ -775,7 +775,7 @@ export const autocountBookDocHandler = async (
     }, 400);
   }
   if (!docNo) {
-    return c.json({ error: 'invalid_doc_no', message: '`docNo` is required.' }, 400);
+    return c.json({ error: 'invalid_doc_no', message: 'Enter the document number.' }, 400);
   }
 
   const r = await callAcRead(c.env, 'doc_read', { DocType: docType, DocNo: docNo });

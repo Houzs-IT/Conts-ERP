@@ -8,6 +8,7 @@ import { useAccounts } from "../vendor/scm/lib/accounting-queries";
 import { useUpdateSupplier, type SupplierRow } from "../vendor/scm/lib/suppliers-queries";
 import { refusalOf } from "./debtorQueries";
 import { canUseLedger } from "./ledger";
+import { userErrorText } from "../lib/error-sentences";
 
 /** What a supplier with no control of its own books to: its code's rule (405- other creditors, else trade creditors). */
 const byCode = (code: string): string => (code.startsWith("405-") ? "405-0000" : "400-0000");
@@ -46,7 +47,7 @@ function ControlPicker({ supplier, current }: { supplier: Pick<SupplierRow, "id"
     try {
       await update.mutateAsync({ id: supplier.id, controlAccount: next } as Partial<SupplierRow> & { id: string });
     } catch (err) {
-      setNote(refusalOf(err).message ?? (err instanceof Error ? err.message : "The control could not be changed."));
+      setNote(refusalOf(err).message ?? userErrorText(err, "The control could not be changed."));
     }
   };
 

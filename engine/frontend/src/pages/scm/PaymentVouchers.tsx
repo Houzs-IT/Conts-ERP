@@ -42,6 +42,7 @@ import { useServerColumnFunnels, funnelValues } from '../../hooks/useServerColum
 import { conditionDateRange } from '../../components/dataTableConditionFilters';
 import { monthLabel, shiftMonth, validMonth, withMonth } from './pvMonth';
 import { todayMyt } from '../../vendor/scm/lib/dates';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -419,7 +420,7 @@ export const PaymentVouchers = () => {
         await mut.mutateAsync(r.id);
         done += 1;
       } catch (e) {
-        failures.push(`${r.pv_number}: ${e instanceof Error ? e.message : 'Something went wrong.'}`);
+        failures.push(`${r.pv_number}: ${userErrorText(e, 'Refresh to check, then try again.')}`);
         fix = fix ?? setupPageOf(e);
       }
     }
@@ -496,7 +497,7 @@ export const PaymentVouchers = () => {
       const blob = await fetchPvPrintBundle(parts);
       deliverPdfBlob(blob, 'payment-vouchers.pdf', action);
     } catch (e) {
-      void notify({ title: 'Batch print failed — nothing was printed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Batch print failed, nothing was printed', body: userErrorText(e, 'Try again.'), tone: 'error' });
     } finally {
       setPrinting(false);
     }
@@ -505,7 +506,7 @@ export const PaymentVouchers = () => {
   const doCancelPv = async (r: PaymentVoucherRow) => {
     if (!(await askConfirm({ title: `Cancel voucher ${r.pv_number}?`, body: 'This sets status to CANCELLED and reverses the GL entry if it was posted.', confirmLabel: 'Cancel voucher', danger: true }))) return;
     cancelPv.mutate(r.id, {
-      onError: (e) => notify({ title: 'Cancel failed', body: `${e instanceof Error ? e.message : 'Something went wrong.'}`, tone: 'error' }),
+      onError: (error) => notify({ title: 'Cancel failed', body: `${userErrorText(error, 'Refresh to check, then try again.')}`, tone: 'error' }),
     });
   };
 
@@ -622,7 +623,7 @@ export const PaymentVouchers = () => {
       {error && !isLoading && (
         <div className={styles.bannerWarn}>
           <strong>Failed to load payment vouchers.</strong>{' '}
-          {error instanceof Error ? error.message : 'Something went wrong.'}
+          {userErrorText(error, 'This did not load. Try again.')}
         </div>
       )}
 
@@ -734,7 +735,7 @@ export const PaymentVouchers = () => {
           fetchRows: () => fetchPaymentVouchersForExport(listFilters),
           linesOf: () => [],
           sheetName: 'Payment Vouchers',
-          onError: (e) => void notify({ title: 'Export failed', body: e.message, tone: 'error' }),
+          onError: (error) => void notify({ title: 'Export failed', body: userErrorText(error, 'Try again.'), tone: 'error' }),
         }}
         groupBanner={false}
         onRowDoubleClick={(r) => navigate(`/scm/payment-vouchers/${r.id}`)}

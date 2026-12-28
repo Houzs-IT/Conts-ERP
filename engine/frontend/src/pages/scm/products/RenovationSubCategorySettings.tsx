@@ -13,11 +13,12 @@ import { isFixedSub, subCategoriesOf, type CatalogGroup, type SubCategoryDef } f
 import { useAddSubCategory, useDeleteSubCategory, useRenovationCatalog, useSubCategoryUses, useUpdateGroup, useUpdateSubCategory, type CatalogGroupRow } from '../../../vendor/scm/lib/renovation-catalog-queries';
 import { useConfirm } from '../../../vendor/scm/components/ConfirmDialog';
 import styles from '../Products.module.css';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /* 40px: a finger-sized target on a phone (the shared iconBtn is 22px). */
 const rowBtn = `${styles.iconBtn} min-h-[40px] min-w-[40px] items-center justify-center`;
 
-const errText = (e: unknown) => (e instanceof Error ? e.message : 'Could not save.');
+const errText = (e: unknown) => (userErrorText(e, 'Could not save.'));
 
 export function RenovationSubCategorySettings({ initialGroup, onClose }: { initialGroup: CatalogGroup | null; onClose: () => void }) {
   const catalog = useRenovationCatalog();

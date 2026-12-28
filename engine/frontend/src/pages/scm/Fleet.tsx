@@ -63,6 +63,7 @@ import { LorryDetail } from './LorryDetail';
 import styles from './Suppliers.module.css';
 import { PageHeader } from '../../components/Layout';
 import { warehouseLabel } from '../../vendor/scm/lib/warehouse-label';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -126,7 +127,7 @@ const DriversSection = () => {
               body: 'Detach them from the carrier first, then mark them in-house.',
               tone: 'error',
             }
-          : { title: 'Could not save', body: msg || 'Something went wrong.', tone: 'error' });
+          : { title: 'Could not save', body: userErrorText(msg, 'Refresh to check, then try again.'), tone: 'error' });
         opts?.onError?.(err, ...rest);
       },
     });

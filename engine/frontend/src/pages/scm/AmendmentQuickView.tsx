@@ -37,6 +37,7 @@ import { formatDate } from "../../lib/utils";
 import { SoAmendmentDiffCard } from "./so-amendment-diff-card";
 import { PoAmendmentDiffCard, poAmendmentHeaderDiffRows } from "./po-amendment-diff-card";
 import { isBlankCell } from "../../lib/phoneCard";
+import { userErrorText } from "../../lib/error-sentences";
 
 /** Which amendment the drawer shows. `label` is the row's amendment number,
  *  shown at once while the detail loads. */
@@ -212,7 +213,7 @@ function DetailState({
     return (
       <div className="rounded-lg border border-err/40 bg-err/10 px-4 py-3 text-[12.5px] text-err">
         <strong className="font-semibold">Could not load this amendment.</strong>{" "}
-        {error instanceof Error ? error.message : "Open the full page to try again."}
+        {userErrorText(error, "Open the full page to try again.")}
       </div>
     );
   }

@@ -38,7 +38,7 @@ const app = new Hono<{ Bindings: Env }>();
 // Before /:refNo — a literal segment must not be swallowed by the param route.
 app.get("/document-refs/next", async (c) => {
   const typeCode = normaliseCode(c.req.query("typeCode"));
-  if (!typeCode) return c.json({ success: false, error: "typeCode must be 2–4 letters (e.g. ANN, MEMO)." }, 400);
+  if (!typeCode) return c.json({ success: false, error: "The document type code must be 2 to 4 letters, for example ANN or MEMO." }, 400);
   const deptGiven = c.req.query("deptCode");
   let deptCode: string | null;
   let deptName: string | null = null;
@@ -64,7 +64,7 @@ app.get("/document-refs/next", async (c) => {
     }
   } else {
     deptCode = normaliseCode(deptGiven);
-    if (!deptCode) return c.json({ success: false, error: "deptCode must be 2–4 letters (e.g. OPS)." }, 400);
+    if (!deptCode) return c.json({ success: false, error: "The department code must be 2 to 4 letters, for example OPS." }, 400);
   }
   const next = await peekNextRefNo(c.env, { deptCode, typeCode });
   return c.json({ success: true, data: { ...next, deptName } });
@@ -85,7 +85,7 @@ app.post("/document-types", requirePermission("settings.manage"), async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { code?: unknown; label?: unknown; attachmentRequired?: unknown };
   const code = normaliseCode(body.code);
   const label = String(body.label ?? "").trim();
-  if (!code) return c.json({ success: false, error: "Type code must be 2–4 letters (e.g. ANN, SOP)." }, 400);
+  if (!code) return c.json({ success: false, error: "The document type code must be 2 to 4 letters, for example ANN or SOP." }, 400);
   if (!label) return c.json({ success: false, error: "Label is required." }, 400);
   if (await getDocumentType(c.env, code)) {
     return c.json({ success: false, error: `Type ${code} already exists.` }, 409);
@@ -101,7 +101,7 @@ app.post("/document-types", requirePermission("settings.manage"), async (c) => {
 
 app.patch("/document-types/:code", requirePermission("settings.manage"), async (c) => {
   const code = normaliseCode(c.req.param("code"));
-  if (!code) return c.json({ success: false, error: "Type code must be 2–4 letters." }, 400);
+  if (!code) return c.json({ success: false, error: "The document type code must be 2 to 4 letters." }, 400);
   const current = await getDocumentType(c.env, code);
   if (!current) return c.json({ success: false, error: `Type ${code} does not exist.` }, 404);
   const body = (await c.req.json().catch(() => ({}))) as { label?: unknown; attachmentRequired?: unknown; isActive?: unknown };

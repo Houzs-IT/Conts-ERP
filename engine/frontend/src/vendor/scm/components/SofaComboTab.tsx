@@ -43,6 +43,7 @@ import { useConfirm } from './ConfirmDialog';
 import { EffectiveDatedHistory } from './EffectiveDatedHistory';
 import { sortByText, sortByNumeric } from '../lib/sort-options';
 import { todayMyt } from '../lib/dates';
+import { userErrorText } from '../../../lib/error-sentences';
 
 // Seat-height columns mirror the live Maintenance pool (Products → Maintenance
 // → Sofa → Sizes; config key `sofaSizes`). This fallback only shows if that
@@ -749,7 +750,7 @@ function ComposerModal({
       /* String(e) printed "Error: <msg>" — the only surface in the tree that
          kept the constructor-name prefix. authedFetch already humanized the
          message itself. */
-      notify({ title: "Couldn't save this combo", body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      notify({ title: "Couldn't save this combo", body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 

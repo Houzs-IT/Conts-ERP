@@ -12,6 +12,7 @@ import { useMemo, useRef, useState } from 'react';
 import { FolderOpen, FileSpreadsheet, Search, Upload } from 'lucide-react';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { DOC_LABEL, mimeOf, refusal, sha256Of, uploadDocFile, type DocType } from '../../components/doc-attachments/docAttachmentsApi';
+import { userErrorText } from '../../lib/error-sentences';
 
 /* Folder and CSV names for each document type; the type's own name works too ("purchase_order", "Purchase order"). */
 const ALIASES: Record<DocType, string[]> = {
@@ -169,7 +170,7 @@ export function DocumentFilesImport() {
       setPlan(withFp.map((p) => out.get(p.key) ?? p));
       setPhase('checked');
     } catch (e) {
-      setError((e as Error).message);
+      setError(userErrorText(e, 'These files were not attached. Refresh to check, then try again.'));
       setPhase('pick');
     }
   }
@@ -186,7 +187,7 @@ export function DocumentFilesImport() {
           const r = await uploadDocFile(p.type!, p.docId!, p.file!, { source: 'import', sha256: p.sha256, lineId: p.lineId, caption: p.caption || undefined });
           setPlan((all) => all.map((x) => (x.key === p.key ? { ...x, result: r.duplicate ? 'same' : 'done' } : x)));
         } catch (e) {
-          setPlan((all) => all.map((x) => (x.key === p.key ? { ...x, result: 'failed', error: (e as Error).message } : x)));
+          setPlan((all) => all.map((x) => (x.key === p.key ? { ...x, result: 'failed', error: userErrorText(e, 'These files were not attached. Refresh to check, then try again.') } : x)));
         }
         setProgress(++done / todo.length);
       }

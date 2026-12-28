@@ -92,6 +92,7 @@ import { useSetBreadcrumbs } from "../../hooks/useBreadcrumbs";
 import { PrintPreviewModal, usePrintPreview } from "../../components/scm/PrintPreviewModal";
 import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
 import { cn, formatDate } from "../../lib/utils";
+import { userErrorText } from "../../lib/error-sentences";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -112,7 +113,7 @@ const plainError = (e: unknown): string => {
   if (typeof err?.status === "number" && typeof err?.body === "string") {
     return humanApiError(err.status, err.body);
   }
-  return err?.message ?? "Something went wrong. Please try again.";
+  return userErrorText(err, "Something went wrong. Please try again.");
 };
 
 // ─── Revision-status stepper (4 stages; SO/PO approved collapse into one) ────
@@ -344,7 +345,7 @@ function SupplierConfirmModal({
         onError: (e) =>
           notify({
             title: "Could not record the confirmation",
-            body: e instanceof Error ? e.message : "Something went wrong.",
+            body: userErrorText(e, "Refresh to check, then try again."),
             tone: "error",
           }),
       }
@@ -596,7 +597,7 @@ export function AmendmentDetail() {
       customerName: (salesOrder as { customer_name?: string | null } | null)?.customer_name ?? null,
     });
     return Promise.resolve(generateAmendmentPdf(input, { action })).catch((e: unknown) =>
-      notify({ title: "PDF generation failed", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" }),
+      notify({ title: "PDF generation failed", body: userErrorText(e, "Try again."), tone: "error" }),
     );
   };
   const print = usePrintPreview(deliverPrintPdf);
@@ -804,7 +805,7 @@ export function AmendmentDetail() {
           Couldn't load this VO
         </div>
         <p className="text-[13px] text-ink-muted">
-          {(error as Error | undefined)?.message ?? "The VO was not found."}
+          {userErrorText(error, "The VO was not found.")}
         </p>
         <div className="mt-4">
           <Button variant="secondary" onClick={goBack} icon={<ArrowLeft size={14} />}>

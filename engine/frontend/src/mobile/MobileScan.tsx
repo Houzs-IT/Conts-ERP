@@ -30,6 +30,7 @@ import {
 import { useScanJobDriver } from "../vendor/scm/lib/scan-job-driver";
 import { ScanJobRetry } from "../vendor/scm/components/ScanJobRetry";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 // Re-export the shared job helpers so existing consumers that import them from
 // MobileScan (MobileSalesOrders) keep working after the move to scan-jobs.ts.
@@ -1091,7 +1092,7 @@ export function MobileScan({
         // ran it through humanApiError, so err.message is a clean sentence —
         // "File too large…", "Unsupported file type…", "The photos could not be
         // uploaded…") instead of a blanket line that hides WHY it failed.
-        setError(err.message || "Couldn't read the slip — try again.");
+        setError(userErrorText(err, "Couldn't read the slip. Try again."));
       }
     } finally {
       setSubmitting(false);

@@ -48,6 +48,7 @@ import { PageHeader } from '../../components/Layout';
 import { soRefOfCamelStamp } from '../../lib/so-ref-search';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { SoLineStatusCell, soLineStatusText, useSoLineStatus } from './SoLineStatus';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -480,7 +481,7 @@ export const ProductionOrderFromSo = () => {
           },
           onError: (e) => setDialog({
             title: 'Add failed',
-            body: e instanceof Error ? e.message : 'Something went wrong.',
+            body: userErrorText(e, 'Refresh to check, then try again.'),
           }),
         },
       );
@@ -495,7 +496,7 @@ export const ProductionOrderFromSo = () => {
           const made = res.created ?? [];
           navigate(made.length === 1 ? `/scm/production-orders/${made[0]!.id}` : '/scm/production-orders');
         },
-        onError: (e) => setDialog({ title: 'Not transferred', body: e instanceof Error ? e.message : 'Something went wrong.' }),
+        onError: (error) => setDialog({ title: 'Not transferred', body: userErrorText(error, 'Refresh to check, then try again.') }),
       },
     );
   };

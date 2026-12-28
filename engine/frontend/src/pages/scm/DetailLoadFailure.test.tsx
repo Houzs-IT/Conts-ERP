@@ -19,7 +19,7 @@ afterEach(cleanup);
 describe("classifyLoadFailure", () => {
   it("a 404 is not found", () => {
     expect(isNotFoundError(httpError(404, "gone"))).toBe(true);
-    expect(classifyLoadFailure(httpError(404, "gone"))).toEqual({ kind: "not-found", reason: "gone" });
+    expect(classifyLoadFailure(httpError(404, "This order was deleted."))).toEqual({ kind: "not-found", reason: "This order was deleted." });
   });
 
   it("a successful answer with no record is not found", () => {

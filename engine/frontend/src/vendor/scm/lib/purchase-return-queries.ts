@@ -24,6 +24,7 @@ import { idempotentInit } from '../../../lib/idempotency';
 import { serviceNotify } from './dialog-service';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /* ── movementErrors: a SUCCESS that moved no stock ─────────────────────────
    Every purchase-return write that touches inventory answers with the document
@@ -159,7 +160,7 @@ export const useCancelPurchaseReturn = () => {
       qc.invalidateQueries({ queryKey: ['inventory'] });
     },
     onError: (err) => {
-      serviceNotify({ title: 'Cancel return failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      serviceNotify({ title: 'Cancel return failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     },
   });
 };

@@ -15,6 +15,7 @@ import { cn, formatDate } from "../lib/utils";
 import { resolutionLabel } from "../components/StatusDot";
 import type { AssrMetrics } from "../types";
 import { humaniseStatusKey } from "../vendor/scm/lib/status-pill";
+import { userErrorText } from "../lib/error-sentences";
 
 // v3.1 enriched summary (mig 074 stage names + new aggregates)
 type AssrSummaryV31 = {
@@ -633,7 +634,7 @@ function DrillPanel({
         if (!cancelled) setData(d);
       })
       .catch((e: any) => {
-        if (!cancelled) setErr(e?.message || "Failed to load");
+        if (!cancelled) setErr(userErrorText(e, "Failed to load"));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

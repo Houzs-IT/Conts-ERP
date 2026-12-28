@@ -26,6 +26,7 @@ import { DateField } from "../vendor/scm/components/DateField";
 import { SearchableSelect } from "../vendor/scm/components/SearchableSelect";
 import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
 import { useProjectSearch } from "../lib/projectSearch";
+import { userErrorText } from "../lib/error-sentences";
 
 const SALES_FILTER_KEYS = ["status", "search", "date_from", "date_to", "view"] as const;
 
@@ -262,7 +263,7 @@ export function Sales() {
       toast.success(`Submitted — ${e.customer_name}`);
       list.reload();
     } catch (err: any) {
-      toast.error(err?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(err, "Something went wrong. Please try again."));
     }
   }
   async function voidEntry(e: SalesEntry) {
@@ -272,7 +273,7 @@ export function Sales() {
       toast.success("Voided");
       list.reload();
     } catch (err: any) {
-      toast.error(err?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(err, "Something went wrong. Please try again."));
     }
   }
   async function deleteEntry(e: SalesEntry) {
@@ -282,7 +283,7 @@ export function Sales() {
       toast.success("Deleted");
       list.reload();
     } catch (err: any) {
-      toast.error(err?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(err, "Something went wrong. Please try again."));
     }
   }
 
@@ -1030,12 +1031,12 @@ export function EntryPanel({
         try {
           await api.post(`/api/sales/entries/${id}/submit`);
         } catch (e: any) {
-          toast.error(e?.message || "Saved but could not submit");
+          toast.error(userErrorText(e, "Saved but could not submit"));
         }
       }
       onSaved();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -1774,7 +1775,7 @@ function FieldConfigPanel({
       setNewType("text");
       toast.success(`Added "${label}"`);
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -1791,7 +1792,7 @@ function FieldConfigPanel({
       await udf.deleteField(key);
       toast.success(`Removed "${label}"`);
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -1923,7 +1924,7 @@ function ApprovalsView({
       );
       onChanged();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setBusyId(null);
     }

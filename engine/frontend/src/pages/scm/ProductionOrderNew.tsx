@@ -74,6 +74,7 @@ import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '..
 import { DateField } from "../../vendor/scm/components/DateField";
 import { showsVariantEditor } from '../../vendor/scm/lib/variant-editor-groups';
 import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -830,7 +831,7 @@ export const ProductionOrderNew = () => {
               if (proceed) runCreate(idempotencyKey, true);
               return;
             }
-            notify({ title: 'Save failed', body: `${err instanceof Error ? err.message : 'Something went wrong.'}`, tone: 'error' });
+            notify({ title: 'Save failed', body: `${userErrorText(err, 'Refresh to check, then try again.')}`, tone: 'error' });
           },
         },
       );

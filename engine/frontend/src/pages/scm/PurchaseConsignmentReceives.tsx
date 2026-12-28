@@ -36,6 +36,7 @@ import { PageHeader } from '../../components/Layout';
 import { FilterPills } from '../../components/FilterPills';
 import { transferFromColumnLabel } from "../../lib/convertScope";
 import { cancelledDocNoClass, cancelledRowClass } from '../../lib/scm';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -216,7 +217,7 @@ const ExpandedLines = ({ grn }: { grn: GrnRow }) => {
   if (detail.error) {
     return (
       <div style={{ padding: '8px 12px', fontSize: 'var(--fs-11)', color: 'var(--c-festive-b, var(--c-festive-b))' }}>
-        Failed to load lines: {detail.error instanceof Error ? detail.error.message : String(detail.error)}
+        Failed to load lines: {userErrorText(detail.error, 'Try again.')}
       </div>
     );
   }
@@ -284,7 +285,7 @@ export const PurchaseConsignmentReceives = () => {
       danger: true,
     }))) return;
     cancelReceive.mutate(g.id, {
-      onError: (e) => notify({ title: 'Cancel failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' }),
+      onError: (error) => notify({ title: 'Cancel failed', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 
@@ -310,7 +311,7 @@ export const PurchaseConsignmentReceives = () => {
       {error && !isLoading && (
         <div className={styles.bannerWarn}>
           <strong>Failed to load.</strong>{' '}
-          {error instanceof Error ? error.message : 'Something went wrong.'}
+          {userErrorText(error, 'This did not load. Try again.')}
         </div>
       )}
 
