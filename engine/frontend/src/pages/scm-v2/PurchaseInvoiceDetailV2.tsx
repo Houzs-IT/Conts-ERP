@@ -615,7 +615,7 @@ function PurchaseInvoiceDetailV2ReadOnly() {
       getValue: (l) => l.notes ?? "",
       render: (l) => (
         l.notes ? (
-          <span className="block truncate text-[12.5px] italic text-ink-secondary" title={l.notes}>
+          <span className="block whitespace-pre-wrap break-words text-[12.5px] italic text-ink-secondary">
             {l.notes}
           </span>
         ) : (
