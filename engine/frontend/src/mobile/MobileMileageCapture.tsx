@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
+import { FullPageButton } from "./FullPageButton";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { uploadSlipFull, ALLOWED_SLIP_MIMES } from "../vendor/scm/lib/slip";
 import "./mobile.css";
+import { fmtDate } from "../vendor/shared/format";
 
 type Vehicle = {
   id: string;
@@ -186,6 +188,7 @@ export function MobileMileageCapture({ onBack }: { onBack: () => void }) {
       <header className="hdr">
         <div className="hdr-row">
           <button className="back" onClick={onBack}><span className="chev">‹</span> Fleet</button>
+          <FullPageButton />
         </div>
         <div className="scr-title">Mileage · Day complete</div>
         <div style={{ fontSize: 11.5, color: "var(--mut)", marginTop: 2 }}>
@@ -237,7 +240,7 @@ export function MobileMileageCapture({ onBack }: { onBack: () => void }) {
               <div style={{ fontSize: 14, fontWeight: 700, color: "var(--ink)" }}>{selected.plate}</div>
               <div style={{ fontSize: 11, color: "var(--mut)" }}>
                 {[selected.driverName, selected.region].filter(Boolean).join(" · ") || "—"}
-                {selected.mileageKm != null ? ` · last ${selected.mileageKm.toLocaleString()} km${selected.mileageDate ? ` (${selected.mileageDate})` : ""}` : " · no reading yet"}
+                {selected.mileageKm != null ? ` · last ${selected.mileageKm.toLocaleString()} km${selected.mileageDate ? ` (${fmtDate(selected.mileageDate)})` : ""}` : " · no reading yet"}
               </div>
             </div>
 

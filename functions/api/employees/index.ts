@@ -6,11 +6,12 @@ import { employeeInput, renovationPersonInput, type Employee, type EmployeeInput
 import { hasPayroll } from '../../_lib/payroll';
 import { fieldEmailProblem, followLeaderTick, saveFieldEmail } from '../../_lib/fieldAccess';
 
-const MANAGE = ['management'];
-const NOT_MIGRATED = 'The employee record needs a database update (migration 0165) that has not been applied yet.';
+const MANAGE = ['management']; // everyone else follows their level in HR (functions/_lib/access.ts)
+const NOT_MIGRATED = 'The employee record needs a system update from IT.';
 /** Kept out of the audit trail's before/after: the trail shows that they changed, not what they are. */
 const PRIVATE: (keyof EmployeeInput)[] = ['bankAccount'];
 
+/** GET /api/employees — every in-house cleaner and technician with their HR record (HR > Employees, migration 0165). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -19,6 +20,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   return json({ data: await listEmployees(env) });
 };
 
+/**
+ * PUT /api/employees { cleanerId | technicianId, ...EmployeeInput } — save one person's HR record, the whole record.
+ * The first save makes the row; a person on both rosters gets one row holding both ids.
+ */
 export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -46,6 +51,7 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   if (emailProblem) return fail('VALIDATION', 'Some fields need a fix.', 422, { email: emailProblem });
 
   const e = parsed.data;
+  // Resigned people keep their record; an active one has no last day.
   const resignedAt = e.status === 'resigned' ? e.resignedAt : null;
   const cols: [string, unknown][] = [
     ['position', e.position], ['nationality', e.nationality], ['join_date', e.joinDate],
@@ -62,6 +68,7 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   const now = nowIso();
   let id = found.id;
   if (id) {
+    // Attach the other roster id if this person has since appeared on both lists and no other record holds it.
     const other = before.cleanerId && !(await one(env, 'SELECT 1 AS x FROM employees WHERE cleaner_id = ? AND id <> ?', before.cleanerId, id)) ? before.cleanerId : null;
     const otherTech = before.technicianId && !(await one(env, 'SELECT 1 AS x FROM employees WHERE technician_id = ? AND id <> ?', before.technicianId, id)) ? before.technicianId : null;
     await run(env, `UPDATE employees SET ${cols.map(([c]) => `${c} = ?`).join(', ')}, cleaner_id = COALESCE(cleaner_id, ?), technician_id = COALESCE(technician_id, ?), updated_at = ? WHERE id = ?`,
@@ -73,6 +80,8 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
       id, before.cleanerId, before.technicianId, ...cols.map(([, v]) => v), now, now);
   }
 
+  // A new basic salary takes effect from the date the form gives (the start of this month by default); payroll pays each
+  // month on the salary in force on its last day (migration 0168).
   if (e.payBasis === 'monthly' && e.basicSalarySen > 0 && (!before.id || before.basicSalarySen !== e.basicSalarySen) && await hasPayroll(env)) {
     const asked = b?.salaryEffectiveFrom;
     const from = typeof asked === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : `${mytToday().slice(0, 7)}-01`;
@@ -125,8 +134,8 @@ const isRenovationSave = (body: Record<string, unknown> | null): boolean =>
   body?.department === 'renovation' || typeof body?.renovatorId === 'string';
 
 async function saveRenovationRoster(env: Env, session: Session, body: Record<string, unknown> | null): Promise<{ renovatorId: string; isNew: boolean } | Response> {
-  if (!(await hasRenovationDepartment(env))) return fail('NOT_MIGRATED', 'The Renovation department needs a database update (migration 0315) that has not been applied yet.', 503);
-  if (!(await hasRenovatorBrand(env))) return fail('NOT_MIGRATED', 'The Renovation brand needs a database update (migration 0324) that has not been applied yet.', 503);
+  if (!(await hasRenovationDepartment(env))) return fail('NOT_MIGRATED', 'The Renovation department needs a system update from IT.', 503);
+  if (!(await hasRenovatorBrand(env))) return fail('NOT_MIGRATED', 'The Renovation brand needs a system update from IT.', 503);
   const roster = renovationPersonInput.safeParse(body);
   if (!roster.success) {
     return fail('VALIDATION', 'Some fields need a fix.', 422, Object.fromEntries(roster.error.issues.map(i => [String(i.path[0] ?? 'form'), i.message])));

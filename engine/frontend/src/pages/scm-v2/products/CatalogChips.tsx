@@ -1,5 +1,6 @@
 import type { CatalogGroup } from '../../../vendor/shared/renovation-catalog';
 import { useRenovationCatalog } from '../../../vendor/scm/lib/renovation-catalog-queries';
+import { useVisibleSkuCategories } from '../../../vendor/scm/lib/mfg-products-queries';
 
 const rowClass = 'flex gap-1.5 max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden sm:flex-wrap';
 
@@ -24,14 +25,18 @@ export function CatalogChips({
   onSub: (s: string | null) => void;
 }) {
   const catalog = useRenovationCatalog();
-  const subs = group ? catalog.pickable(group, sub) : [];
+  /* A salesperson on one brand sees only the groups and sub-categories that hold SKUs offered to them. */
+  const visible = useVisibleSkuCategories().data;
+  const limit = visible?.limited ? visible : null;
+  const subs = (group ? catalog.pickable(group, sub) : []).filter((s) => !limit || limit.subs.includes(s.code) || s.code === sub);
+  const groups = catalog.groups.filter((g) => !limit || limit.groups.includes(g.code) || g.code === group);
   return (
     <div className="space-y-2">
       <div role="group" aria-label="Category group" className={rowClass}>
         <button type="button" className={chipClass(group === null)} aria-pressed={group === null} onClick={() => { onGroup(null); onSub(null); }}>
           All
         </button>
-        {catalog.groups.map((g) => (
+        {groups.map((g) => (
           <button
             key={g.code}
             type="button"

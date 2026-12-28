@@ -1,4 +1,5 @@
 import { useEscapeLayer } from '../../../lib/escapeStack';
+import { leaveAloneLabel } from '../../../lib/dialogWords';
 import {
   createContext, useCallback, useContext, useState,
   type CSSProperties, type ReactNode,
@@ -28,7 +29,7 @@ const btnBase: CSSProperties = {
   padding: 'var(--space-2) var(--space-4)', borderRadius: 'var(--radius-md)', cursor: 'pointer',
 };
 const ghostBtn: CSSProperties = { ...btnBase, border: '1px solid var(--line)', background: 'var(--c-paper)', color: 'var(--c-ink)' };
-const primaryBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-orange)', background: 'var(--c-orange)', color: '#fff' };
+const primaryBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-orange)', background: 'var(--c-orange)', color: 'var(--fg-on-orange)' };
 const dangerBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-danger, #c0392b)', background: 'var(--c-danger, #c0392b)', color: '#fff' };
 
 export type ConfirmOpts = {
@@ -59,7 +60,7 @@ const labelStyle: CSSProperties = {
 };
 
 export const ConfirmDialog = ({
-  title, body, confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger, input,
+  title, body, confirmLabel = 'Confirm', cancelLabel = leaveAloneLabel(title), danger, input,
   value = '', onValueChange, onConfirm, onCancel,
 }: ConfirmDialogProps) => {
   const blocked = Boolean(input?.required) && value.trim() === '';

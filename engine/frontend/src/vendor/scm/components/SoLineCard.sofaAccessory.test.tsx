@@ -10,6 +10,7 @@ vi.mock('../lib/mfg-products-queries', async (orig) => ({
   useModelAllowedOptionsByCode: () => ({ data: null }),
   useSkuCategoryByCode: () => ({ data: 'FABRIC_ACCESSORY' }),
   useSkuPhotoThumbByCode: () => ({ data: null }),
+  useSkuUomByCode: () => ({ data: null }),
 }));
 vi.mock('../lib/fabric-queries', async (orig) => ({
   ...(await orig<typeof import('../lib/fabric-queries')>()),

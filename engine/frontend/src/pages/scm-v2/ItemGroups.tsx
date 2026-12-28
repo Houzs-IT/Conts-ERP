@@ -1,3 +1,22 @@
+// ----------------------------------------------------------------------------
+// Item Groups tab — the product-group ↔ ledger-account registry the posting
+// rules read (GL redesign item 1, owner 2026-09-05).
+//
+// One row per group × four account slots, for the ACTIVE company. A group the
+// company has not bound yet opens with the SUGGESTED defaults pre-filled and
+// marked 建议 — nothing is written until the owner presses Save: 他要求"绑定表先给我
+// 过目,我改完确认才生效", and the group's dialog IS that sign-off.
+//
+// New groups are born HERE and born BOUND (create refuses without all four
+// accounts) — the server extends the category enums in the same breath, so a
+// group created here is immediately pickable on a product.
+//
+// Conts (chew 10 Nov 2026: "做成好看的table"): the bindings read as the finance
+// pages' table, every account with its full name; a group is bound in its own
+// dialog, its sub-categories under it. An account with accounts under it is
+// never offered: posting refuses a header (chew: 有子科目的就直接让父账户不显示).
+// ----------------------------------------------------------------------------
+
 import { useMemo, useState } from 'react';
 import { getActiveCompanyId } from '../../lib/activeCompany';
 import { PiBackfillCard } from './PiBackfill';
@@ -24,6 +43,7 @@ const SLOTS: Array<{ key: keyof ItemGroupBinding; label: string; wants: 'EXPENSE
 
 export type BindingColumn = 'sales_account' | 'sales_return_account' | 'purchase_account' | 'purchase_return_account';
 const isSalesColumn = (column: BindingColumn): boolean => column === 'sales_account' || column === 'sales_return_account';
+/** Whether this binding may point at the advance (a liability): RENOVATION's sales side only. */
 export const offersAdvance = (group: string, column: BindingColumn): boolean =>
   isSalesColumn(column) && group.trim().toUpperCase() === 'RENOVATION';
 /** Which accounts one binding may pick: its ledger side, active, never a control account (`controls`: the AR / AP and
@@ -46,6 +66,7 @@ export function accountsForSubCategory<A extends { account_code: string; account
 ): A[] {
   const side = column === 'sales_account' ? 'INCOME' : 'EXPENSE';
   const parents = new Set(accounts.map((a) => a.parent_code).filter(Boolean));
+  /* The server's rules (verifyAccounts): active, not a header, not a control account. */
   return accounts.filter((a) => a.is_active !== false && a.account_type === side
     && !parents.has(a.account_code) && !controls.has(a.account_code));
 }
@@ -53,8 +74,19 @@ const COLUMN_OF: Record<keyof ItemGroupBinding, BindingColumn> = {
   purchase: 'purchase_account', sales: 'sales_account', salesReturn: 'sales_return_account', purchaseReturn: 'purchase_return_account',
 };
 
+/* The picker's section headers are the CHART's sections (owner 2026-09-05:
+   不能这样做一个header 分类吗; 2026-09-06: stored on the account, his to move
+   by dragging on the chart page) — read off each account row, ordered by
+   the vocabulary the same API hands down. Nothing here decides a section. */
 const UNSHELVED = 'Unsectioned';
 
+/* The defaults the owner approved in outline (2026-09-05): sofa/bedding/dining
+   purchases into their 601 children, bedlines into 602; furniture sales into
+   501, bedlines & accessories into 502; returns into 510 / 612. SUGGESTIONS
+   ONLY — they sit unsaved in the form until he presses Save. A suggestion is
+   offered only when every one of its four accounts can be picked in this
+   company's chart (Conts, 10 Nov 2026): on another chart the same code can mean
+   something else, or nothing. */
 export const SUGGESTED: Record<string, ItemGroupBinding> = {
   SOFA:      { purchase: '601-0003', sales: '501-0000', salesReturn: '510-0000', purchaseReturn: '612-0000' },
   BEDFRAME:  { purchase: '601-0001', sales: '501-0000', salesReturn: '510-0000', purchaseReturn: '612-0000' },
@@ -65,11 +97,15 @@ export const SUGGESTED: Record<string, ItemGroupBinding> = {
   DIFFUSER:  { purchase: '601-0004', sales: '501-0000', salesReturn: '510-0000', purchaseReturn: '612-0000' },
   CARPET:    { purchase: '601-0004', sales: '501-0000', salesReturn: '510-0000', purchaseReturn: '612-0000' },
   SERVICE:   { purchase: '601-0004', sales: '501-0000', salesReturn: '510-0000', purchaseReturn: '612-0000' },
+  /* Sofa Accessory (2026-09-14): still an accessory in the books — same accounts as ACCESSORY. */
   FABRIC_ACCESSORY: { purchase: '601-0004', sales: '502-0000', salesReturn: '510-0000', purchaseReturn: '612-0000' },
 };
 
 const EMPTY: ItemGroupBinding = { purchase: '', sales: '', salesReturn: '', purchaseReturn: '' };
 
+/* Index reads through here so a missing key TYPES as undefined — the compiler
+   has noUncheckedIndexedAccess off, and "absent binding" is this screen's
+   whole subject matter. */
 const pick = <T,>(rec: Record<string, T>, key: string): T | undefined => rec[key];
 
 const complete = (b: ItemGroupBinding | undefined): b is ItemGroupBinding => !!b && SLOTS.every((s) => b[s.key].trim() !== '');
@@ -91,6 +127,11 @@ export const ItemGroupsTab = () => {
   const activeCo = getActiveCompanyId() ?? companies.at(0)?.id ?? null;
   const coKey = activeCo == null ? '' : String(activeCo);
 
+  /* One option list per ledger side, sectioned the AutoCount way: a purchase
+     slot sees only EXPENSE accounts (Cost of goods sold first, then
+     Expenses), a sales slot only INCOME (Sales / Sales adjustments / Other
+     incomes). 397 accounts collapse to the relevant page. */
+  /* The control accounts (AR / AP and the other debtors / creditors) — never offered (the server refuses them too). */
   const rolesQ = useAccountRoles();
   const controls = useMemo(() => {
     const r = rolesQ.data?.roles as Record<string, string> | undefined;
@@ -112,9 +153,11 @@ export const ItemGroupsTab = () => {
     const all = accountsQ.data?.accounts ?? [];
     const build = (group: string, column: BindingColumn): ComboOption[] => toOptions(accountsForBinding(group, column, all, controls));
     return {
+      /* A sub-category's own sales / purchase account: its side only, never a parent. */
       SUB_SALES: toOptions(accountsForSubCategory('sales_account', all, controls)),
       SUB_PURCHASE: toOptions(accountsForSubCategory('purchase_account', all, controls)),
       EXPENSE: build('', 'purchase_account'), INCOME: build('', 'sales_account'),
+      /* RENOVATION's sales side: income and liability accounts (the advance). */
       RENOVATION_SALES: build('RENOVATION', 'sales_account'),
     };
   }, [accountsQ.data, controls]);
@@ -128,11 +171,13 @@ export const ItemGroupsTab = () => {
     return m;
   }, [groupsQ.data]);
 
+  /* Which group's dialog is open (its code), and the New group dialog. */
   const [openCode, setOpenCode] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
 
   const savedOf = (g: ItemGroup): ItemGroupBinding | undefined => pick(g.bindings, coKey);
   const statusOf = (g: ItemGroup): GroupStatus => (!g.isActive ? 'off' : complete(savedOf(g)) ? 'bound' : 'unbound');
+  /** The suggested defaults for an unbound group — only when every one of them can be picked here. */
   const suggestionFor = (code: string): ItemGroupBinding | undefined => {
     const s = pick(SUGGESTED, code);
     return s && SLOTS.every((slot) => optionsFor(code, slot).some((o) => o.value === s[slot.key])) ? s : undefined;
@@ -169,9 +214,10 @@ export const ItemGroupsTab = () => {
     {
       key: 'actions', label: '', width: '96px', disableSort: true, disableFilter: true, getValue: () => '',
       render: (g) => {
-        const verb = statusOf(g) === 'unbound' ? 'Bind' : 'Edit';
+        const verb = statusOf(g) === 'unbound' ? 'Set' : 'Edit';
+        /* Quiet on purpose: ten filled buttons down a column read as a wall (chew 10 Nov 2026, the keeper list). */
         return (
-          <Button variant="secondary" className="h-8 px-3" aria-label={`${verb} ${g.code}`} onClick={() => setOpenCode(g.code)}>
+          <Button variant="secondary" className="h-8 px-3" aria-label={`${verb === 'Set' ? 'Set accounts' : verb} ${g.code}`} onClick={() => setOpenCode(g.code)}>
             {verb}
           </Button>
         );
@@ -180,7 +226,7 @@ export const ItemGroupsTab = () => {
   ];
 
   if (groupsQ.isLoading) return <div className="text-[13px] text-ink-muted">Loading…</div>;
-  if (groupsQ.isError || !groupsQ.data) return <div className="text-[13px] text-ink-muted">Item groups did not load. Refresh to retry.</div>;
+  if (groupsQ.isError || !groupsQ.data) return <div className="text-[13px] text-ink-muted">Item groups did not load. Refresh to try again.</div>;
   if (activeCo == null) return <div className="text-[13px] text-ink-muted">No company grants resolve for this session.</div>;
 
   const rows = groupsQ.data.groups;
@@ -193,7 +239,7 @@ export const ItemGroupsTab = () => {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <div className="text-[13px] text-ink-muted" style={{ maxWidth: 760 }}>
-          <span className="font-semibold text-ink" data-testid="groups-bound">{boundCount} of {live.length} groups bound</span>
+          <span className="font-semibold text-ink" data-testid="groups-bound">{boundCount} of {live.length} groups set</span>
           {companies.length > 1 && <> · company <b>{companyCode}</b></>}
           {' '}— a group needs all four accounts before its sales and purchases can post. Accounts that have accounts under
           them are not offered: pick one of the accounts under it.
@@ -242,11 +288,14 @@ export const ItemGroupsTab = () => {
         />
       )}
 
+      {/* Bindings feed the backfill — the historical PIs repost right where
+          the groups were just signed off (item 3's door, owner-pressed). */}
       <PiBackfillCard />
     </div>
   );
 };
 
+/** One bound account: its code, and its full name under it (names wrap, never cut). */
 const AccountCell = ({ code, name }: { code: string | undefined; name: ReadonlyMap<string, string> }) => {
   if (!code) return <span className="text-ink-muted">—</span>;
   return (
@@ -258,14 +307,15 @@ const AccountCell = ({ code, name }: { code: string | undefined; name: ReadonlyM
 };
 
 const StatusBadge = ({ status }: { status: GroupStatus }) => {
-  if (status === 'bound') return <Badge tone="success" size="sm" caseless>Bound</Badge>;
+  if (status === 'bound') return <Badge tone="success" size="sm" caseless>Accounts set</Badge>;
   if (status === 'off') return <Badge tone="neutral" size="sm" caseless>Off</Badge>;
-  return <Badge tone="error" size="sm" caseless>Not bound</Badge>;
+  return <Badge tone="error" size="sm" caseless>Not set</Badge>;
 };
 
 const fieldLabel = 'text-[13px] font-semibold text-ink';
 const hint = 'text-[12px] text-ink-muted';
 
+/* ── One group: its four accounts, turning it off, and its sub-categories ───── */
 const GroupDialog = ({
   group, saved, suggestion, optionsFor, subs, coKey, salesOptions, purchaseOptions, bind, patchGroup, bindSub, activeCo, onClose,
 }: {
@@ -347,6 +397,7 @@ const GroupDialog = ({
   );
 };
 
+/* ── New group — born bound ──────────────────────────────────────────────── */
 const NewGroupDialog = ({
   optionsByWants, pending, error, onClose, onCreate,
 }: {
@@ -365,7 +416,7 @@ const NewGroupDialog = ({
 
   return (
     <Modal title="New group" onClose={onClose} width="min(760px, 100%)" ariaLabel="New item group">
-      <p className={hint} style={{ margin: 0 }}>All four accounts must be bound before you can create it — a group without them cannot post.</p>
+      <p className={hint} style={{ margin: 0 }}>All four accounts must be set before you can create it; a group without them cannot post.</p>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 12 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <span className={fieldLabel}>Code</span>
@@ -396,6 +447,9 @@ const NewGroupDialog = ({
   );
 };
 
+/* ── A group's sub-categories — each may carry its own sales / purchase account ──
+   Renovation revenue (spec 2.4): a renovation line books to its sub-category's account, else its group's. An empty
+   picker means "uses the group's account"; Save writes this company's two sides, Use group clears both. */
 const SubCategoryTable = ({
   subs, coKey, salesOptions, purchaseOptions, pending, onSave,
 }: {
@@ -404,6 +458,7 @@ const SubCategoryTable = ({
   salesOptions: ComboOption[];
   purchaseOptions: ComboOption[];
   pending: boolean;
+  /** `saved` runs once the server accepts — only then is the draft dropped, so a refused save keeps the picks. */
   onSave: (code: string, binding: SubCategoryBinding, saved: () => void) => void;
 }) => {
   type Draft = { sales: string; purchase: string };

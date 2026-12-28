@@ -34,6 +34,7 @@ import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
 import { sortByText } from '../../vendor/scm/lib/sort-options';
 import styles from './SalesOrderDetail.module.css';
+import { DetailLoadFailure } from './DetailLoadFailure';
 import { PageHeader } from '../../components/Layout';
 import { PrintPreviewModal, usePrintPreview } from '../../components/scm-v2/PrintPreviewModal';
 import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
@@ -184,10 +185,7 @@ export const PurchaseConsignmentReceiveDetail = () => {
           <ArrowLeft {...ICON} />
           <span>Back</span>
         </Link>
-        <div className={styles.bannerWarn}>
-          <strong>Purchase consignment receive not found.</strong>
-          {detail.error instanceof Error ? ` ${detail.error.message}` : null}
-        </div>
+        <DetailLoadFailure noun="Purchase consignment receive" error={detail.isError ? detail.error : null} onRetry={() => void detail.refetch()} retrying={detail.isFetching} />
       </div>
     );
   }
@@ -772,7 +770,7 @@ const SupplierCard = ({
 
 function InfoCell({ label, value }: { label: string; value: string | null | undefined }) {
   return (
-    <div>
+    <div className={value ? undefined : "max-md:!hidden"}>
       <div style={{
         fontSize: "var(--fs-11)",
         textTransform: "uppercase",

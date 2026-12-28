@@ -70,6 +70,30 @@ describe("renovation SO instalments", () => {
   });
 });
 
+/* Owner, 27 Dec 2026 (walk W1-14): a VO grew the contract, so every later instalment grew with it and nobody could see
+   why. Each instalment now says how much of it came from the variation orders. */
+describe("the variation-order line under an instalment", () => {
+  const withVo = (voNos: string[], shares: number[]) => {
+    const base = view();
+    return { ...base, instalments: base.instalments.map((i, k) => ({ ...i, voShareSen: shares[k], voNos })) };
+  };
+
+  it("names the one variation order that grew it", () => {
+    const rows = instalmentRows(withVo(["VO-2612-003"], [120_000, 120_000, 140_000, 20_000]));
+    expect(rows[0]!.voNote).toBe("Includes RM 1,200.00 from VO-2612-003.");
+  });
+
+  it("counts them once there is more than one", () => {
+    const rows = instalmentRows(withVo(["VO-A", "VO-B", "VO-C"], [340_000, 0, 0, 0]));
+    expect(rows[0]!.voNote).toBe("Includes RM 3,400.00 from 3 variation orders.");
+    expect(rows[1]!.voNote).toBeUndefined();
+  });
+
+  it("says nothing when no variation order was approved", () => {
+    expect(instalmentRows(view()).every((r) => r.voNote === undefined)).toBe(true);
+  });
+});
+
 describe("an order with no instalment schedule", () => {
   it("shows four payments filled oldest first", async () => {
     const { paymentSlots } = await import("./renovationSoInstalments");

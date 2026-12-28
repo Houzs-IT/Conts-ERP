@@ -64,7 +64,7 @@ quotes.post('/', async (c) => {
     (await resolveCallerStaffId(supabase, c.get('houzsUser')?.id)) ?? c.get('user').id;
 
   if (activeCompanyId(c) == null) {
-    return c.json({ error: 'company_unresolved' }, 409);
+    return c.json({ error: 'company_unresolved', message: 'The system could not tell which company you are working in just now. Wait a few seconds and press Save again; nothing was saved.' }, 409);
   }
 
   let body: any;

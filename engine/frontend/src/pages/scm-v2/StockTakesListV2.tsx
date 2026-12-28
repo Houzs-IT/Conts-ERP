@@ -337,7 +337,7 @@ export function StockTakesListV2() {
         <PageHeader
           eyebrow="Warehouse"
           title="Stock takes"
-          description="Physical-count reconciliation — OPEN (counting) → POSTED (variance booked as ADJUSTMENT movements) → CANCELLED."
+          description="Count what is on the shelf and compare it with the system: Open while counting, then Confirmed (the stock is corrected) or Cancelled."
           primaryAction={
             <Button variant="primary" icon={<Plus size={14} />} onClick={goNew}>
               New Take
@@ -395,7 +395,7 @@ export function StockTakesListV2() {
             contextMenu={takeContextMenu}
             exportName="stock-takes"
             emptyLabel={filtersActive ? "No takes match — try Reset layout." : "No stock takes yet."}
-            search={{ value: search, onChange: setSearch, placeholder: "Search take, warehouse, scope, notes…", scope: "server", totalRecords: filtered.length }}
+            search={{ value: search, onChange: setSearch, placeholder: "Search take, warehouse, what was counted, notes…", scope: "server", totalRecords: filtered.length }}
             resetFilters={{ active: filtersActive, onReset: resetLayout, label: "Reset layout" }}
           />
         ) : (

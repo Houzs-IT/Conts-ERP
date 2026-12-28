@@ -1,4 +1,5 @@
 import { absorbSessionPass } from "./authToken";
+import { requestStarted } from "../conts/pageTiming";
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$/;
 
@@ -53,6 +54,7 @@ export async function correlatedFetch(input: RequestInfo | URL, init: RequestIni
   const clientRequestId = createRequestId();
   const headers = new Headers(init.headers);
   headers.set("X-Request-Id", clientRequestId);
+  const answered = requestStarted();
   try {
     const response = await fetch(input, { ...init, headers });
     responseClientIds.set(response, clientRequestId);
@@ -60,6 +62,8 @@ export async function correlatedFetch(input: RequestInfo | URL, init: RequestIni
     return response;
   } catch (error) {
     throw correlateError(error, clientRequestId);
+  } finally {
+    answered();
   }
 }
 

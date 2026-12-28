@@ -15,9 +15,24 @@ import { AmbientSnow } from "../components/AmbientSnow";
 import { consumeCorrelated, correlatedFetch } from "../lib/requestCorrelation";
 import { readRememberedEmail } from "../lib/rememberedEmail";
 
+// NOTE: this module is lazy-loaded by auth/AuthGate.tsx — every screen here is
+// unauthenticated-only UI, kept out of the initial bundle on purpose. AuthGate
+// (the eager half: session splash + screen selection) lives in its own file.
+
+// Logo lives in /public; the wordmark is black-on-transparent so it gets
+// inverted to cream on the Nature Black canvas.
 const LOGO_WORDMARK_SRC = "/logo-wordmark.png";
+// brightness(0) flattens any anti-aliased edge to pure black, invert(1)
+// lifts it to white — turns the black PNG into a clean cream mark on dark.
 const INVERT_TO_CREAM = { filter: "brightness(0) invert(1)" } as const;
 
+/**
+ * Shared shell for the unauthenticated screens. The Nature Black brand
+ * panel fills the whole viewport (cream wordmark + tagline + a faint
+ * building-mark watermark); the form rides in a frosted "liquid glass"
+ * floating card. Two columns on lg+ (brand left, card right); stacked and
+ * centred below lg.
+ */
 function AuthShell({
   eyebrow,
   title,
@@ -39,7 +54,10 @@ function AuthShell({
           "radial-gradient(130% 115% at 26% -12%, #1d2519 0%, #141b13 46%, #0c110b 100%)",
       }}
     >
+      {/* Fine paper grain over the gradient for depth */}
       <div className="slab-grain pointer-events-none absolute inset-0 opacity-70" />
+      {/* Two slow, counter-drifting pine glows = a living aurora behind the
+          brand (no yellow). Parallax wrappers shift them with the cursor. */}
       <div className="pointer-events-none absolute left-[10%] top-[14%] h-[560px] w-[560px]">
         <div
           className="auth-drift absolute inset-0 rounded-full blur-[150px]"
@@ -58,7 +76,10 @@ function AuthShell({
           }}
         />
       </div>
+      {/* Ambient drifting snow — same particle effect as the mobile login */}
       <AmbientSnow />
+      {/* Faint building wordmark watermark, bottom-left — the bundled Houzs
+          asset, so HOUZS-only (another company's canvas stays clean). */}
       {branding.companyCode === HOUZS_COMPANY_CODE && (
         <img
           src={LOGO_WORDMARK_SRC}
@@ -71,6 +92,7 @@ function AuthShell({
       )}
 
       <div className="relative z-10 mx-auto flex min-h-screen max-w-6xl flex-col items-center justify-center gap-14 px-6 py-12 lg:flex-row lg:justify-between lg:gap-10 lg:px-16">
+        {/* Brand lockup — children rise in sequence */}
         <div className="w-full max-w-2xl text-center lg:text-left">
           <div
             className="animate-rise mb-7 flex items-center justify-center gap-2 lg:justify-start"
@@ -81,6 +103,9 @@ function AuthShell({
               {branding.companyName}
             </span>
           </div>
+          {/* wordmark: rises in (entrance) → floats gently → a metallic
+              sheen sweeps across it. Nested so the three motions don't
+              fight over the `animation` property. */}
           <div
             className="animate-rise mx-auto inline-block lg:mx-0"
             style={{ animationDelay: "120ms" }}
@@ -93,6 +118,8 @@ function AuthShell({
                 uploadedImgClassName="block h-24 w-auto max-w-[560px] object-contain drop-shadow-[0_10px_36px_rgba(0,0,0,0.5)] sm:h-28 xl:h-36"
                 textClassName="font-display block text-5xl font-bold tracking-tight text-sidebar-ink drop-shadow-[0_10px_36px_rgba(0,0,0,0.5)] sm:text-6xl xl:text-7xl"
               />
+              {/* wide, blurred light band sweeping across — soft feathered
+                  edges (no hard rectangle) */}
               <span className="auth-sheen pointer-events-none absolute -inset-y-12 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/35 to-transparent blur-2xl" />
             </div>
           </div>
@@ -105,6 +132,8 @@ function AuthShell({
           </p>
         </div>
 
+        {/* Liquid-glass floating card — dimmer frosted panel so it doesn't
+            glare against the dark canvas */}
         <div
           className="animate-rise w-full max-w-[348px]"
           style={{ animationDelay: "360ms" }}
@@ -116,8 +145,11 @@ function AuthShell({
                 "0 28px 70px -30px rgba(0,0,0,0.85), inset 0 1px 1px rgba(255,255,255,0.85), inset 0 -14px 30px rgba(255,255,255,0.10)",
             }}
           >
+            {/* specular highlight catching the glass rim (top-left) */}
             <span className="pointer-events-none absolute -left-10 -top-14 h-40 w-48 rounded-full bg-white/45 blur-3xl" />
+            {/* faint counter-highlight, bottom-right */}
             <span className="pointer-events-none absolute -bottom-12 -right-10 h-32 w-40 rounded-full bg-white/15 blur-3xl" />
+            {/* brass hairline along the very top edge */}
             <span className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-accent/55 to-transparent" />
 
             <div className="relative">
@@ -163,6 +195,12 @@ function TextInput(props: React.InputHTMLAttributes<HTMLInputElement>) {
   );
 }
 
+/* Nick 2026-07-09 — password fields need an eye toggle so operators can
+   verify what they typed. Wraps TextInput, flips its `type` between
+   "password" and "text", parks a small icon button inside the input's
+   right-pad (pr-10). Used by Login + Bootstrap + Set-password screens
+   below; MobileLogin has its own copy of the pattern for its inline
+   input. */
 function PasswordInput(
   props: Omit<React.InputHTMLAttributes<HTMLInputElement>, "type">,
 ) {
@@ -188,6 +226,9 @@ function PasswordInput(
   );
 }
 
+// ──────────────────────────────────────────────────────────
+// Login
+// ──────────────────────────────────────────────────────────
 export function LoginScreen() {
   const { login, verifyTotpLogin } = useAuth();
   // Remember the account: pre-fill the last email that signed in on THIS device
@@ -200,6 +241,7 @@ export function LoginScreen() {
   const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // Set once a password login returns a 2FA challenge — switches to the code step.
   const [challenge, setChallenge] = useState<string | null>(null);
   const [code, setCode] = useState("");
 
@@ -228,6 +270,12 @@ export function LoginScreen() {
     try {
       await verifyTotpLogin(challenge!, code.trim());
     } catch (e: any) {
+      /* A 2FA 401 is not one thing: wrong code, expired 30s window, an EXPIRED
+         CHALLENGE ("start again" — retyping codes is futile), or 2FA broken for
+         the account. The backend sends a distinct plain sentence for each, and
+         the old blanket "That code didn't work" here overwrote them all — the
+         expired-challenge case told people to keep trying codes forever. Show
+         the server's sentence; the fallback only covers a non-HTTP throw. */
       setErr(e?.message || "That code didn't work — try the current code or a backup code.");
     } finally {
       setBusy(false);
@@ -288,6 +336,11 @@ export function LoginScreen() {
           <TextInput
             type="email"
             name="email"
+            /* Login USERNAME token — NOT "email" (a contact-info token that
+               makes browsers offer the address book / "Manage addresses"
+               instead of the saved login, so the paired password is never
+               offered). "username" pairs with current-password below so the
+               browser's password manager fills BOTH in one click. */
             autoComplete="username"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -334,6 +387,9 @@ export function LoginScreen() {
   );
 }
 
+// ──────────────────────────────────────────────────────────
+// Forgot password (self-service)
+// ──────────────────────────────────────────────────────────
 export function ForgotPasswordScreen() {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
@@ -409,6 +465,9 @@ export function ForgotPasswordScreen() {
   );
 }
 
+// ──────────────────────────────────────────────────────────
+// Bootstrap (first owner)
+// ──────────────────────────────────────────────────────────
 export function BootstrapScreen() {
   const { bootstrap } = useAuth();
   const [name, setName] = useState("");
@@ -483,9 +542,14 @@ export function BootstrapScreen() {
   );
 }
 
+// ──────────────────────────────────────────────────────────
+// Accept invitation
+// ──────────────────────────────────────────────────────────
 export function AcceptInviteScreen() {
   const { acceptInvite } = useAuth();
   const navigate = useNavigate();
+  // Token arrives via the real public route (/invite/:token); the old
+  // email links used a #invite= hash, still accepted for backward-compat.
   const { token: routeToken } = useParams<{ token: string }>();
   const baseUrl =
     (import.meta.env.VITE_API_URL as string) ||
@@ -495,10 +559,19 @@ export function AcceptInviteScreen() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // Invitation metadata (email + role/position + preset name) fetched
+  // from the preflight endpoint so the invitee sees who they're joining
+  // as instead of pasting an opaque token.
   const [meta, setMeta] = useState<{ email: string; role_name: string } | null>(
     null
   );
 
+  // Why the link in hand cannot be used (expired, already used, unknown).
+  const [refused, setRefused] = useState<string | null>(null);
+
+  // Resolve the token from the path param first (/invite/:token), falling
+  // back to the legacy #invite= hash, then preflight it so we can pre-fill
+  // the name/email and show the role they're invited as.
   useEffect(() => {
     let t = routeToken ? decodeURIComponent(routeToken) : "";
     if (!t) {
@@ -509,7 +582,11 @@ export function AcceptInviteScreen() {
     setToken(t);
     correlatedFetch(`${baseUrl}/api/auth/invite/${encodeURIComponent(t)}`)
       .then(async (r) => {
-        if (!r.ok) return;
+        if (!r.ok) {
+          const body = await consumeCorrelated(r, () => r.json() as Promise<{ error?: string }>).catch(() => null);
+          setRefused(body?.error ?? "This invitation could not be opened");
+          return;
+        }
         const d = await consumeCorrelated(r, () => r.json() as Promise<{
           email: string;
           name: string | null;
@@ -519,7 +596,7 @@ export function AcceptInviteScreen() {
         if (d.name) setName(d.name);
       })
       .catch(() => {
-        /* fall back to the manual token form below */
+        setRefused("Could not check this invitation. Check your connection and reload the page");
       });
   }, [baseUrl, routeToken]);
 
@@ -534,12 +611,28 @@ export function AcceptInviteScreen() {
     setBusy(true);
     try {
       await acceptInvite(token, name, password);
+      // RootApp reads the live Router location, so this crosses from the
+      // invite-only tree into the authenticated staff/mobile shell.
       navigate("/", { replace: true });
     } catch (e: any) {
       setErr(e?.message || "Couldn't accept invitation");
     } finally {
       setBusy(false);
     }
+  }
+
+  if (refused) {
+    return (
+      <AuthShell eyebrow="Join Workspace" title="This invitation cannot be used" subtitle={`${refused}.`}>
+        <p className="text-[12px] text-ink-muted">
+          Ask the person who invited you to send a new invitation, then open the link in the newest email. If you
+          already set up your account, sign in instead.
+        </p>
+        <Button variant="brass" className="mt-4 w-full" onClick={() => navigate("/", { replace: true })}>
+          Go to sign in
+        </Button>
+      </AuthShell>
+    );
   }
 
   return (
@@ -549,7 +642,7 @@ export function AcceptInviteScreen() {
       subtitle={
         meta
           ? `You've been invited to join as ${meta.role_name}. Set your name and password to continue.`
-          : "Paste the invitation token you were given and set your password."
+          : "Paste the invitation code you were given and set your password."
       }
     >
       <form onSubmit={submit} className="space-y-4">
@@ -571,7 +664,7 @@ export function AcceptInviteScreen() {
             <TextInput
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              placeholder="paste your token"
+              placeholder="paste your code"
               className="font-mono text-[11px]"
               required
               autoFocus

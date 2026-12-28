@@ -15,7 +15,13 @@ import path from 'node:path';
 import ts from 'typescript';
 import { ROOT, runCheck, read } from './_lib.mjs';
 
+/* ------------------------------------------------------------------ the words ------------------------------------ */
+
+// side: 'rental' rules do not apply to supply chain screens, where the same English word names a different thing
+// (a stock adjustment, a customer's order). source: where the chosen word comes from.
+// `bad` patterns are matched case-insensitively against one user-facing string; `to` is the suggested word.
 export const RULES = [
+  // Rental side: Airbnb's host words.
   { concept: 'A guest\'s reservation (the record)', term: 'Reservation', source: 'Airbnb', side: 'rental', bad: [
     { re: /\bbookings\b(?!\.com)/, to: 'reservations' },
     { re: /\bbooking\b(?!\.com|\s+requests?\b|\s+sites?\b)/, to: 'reservation' },
@@ -62,6 +68,11 @@ export const RULES = [
     { re: /\bbooking value\b/, to: 'guest total' },
     { re: /\bGBV\b/, to: 'guest total' },
   ] },
+  // Performance adds up host payouts, the Dashboard's Reservation Income. It called that "Guest total" while the
+  // Reservations list showed the real guest total, RM 1,478 higher for the same reservations.
+  { concept: 'Host payouts added up on Performance', term: 'Reservation Income', source: 'Owner, 19 Nov 2026', side: 'rental', only: ['src/pages/AnalyticsPage.tsx'], bad: [
+    { re: /\bguest totals?\b/, to: 'Reservation Income', exact: true },
+  ] },
   { concept: 'What the channel keeps', term: 'Service fee', source: 'Airbnb', side: 'rental', bad: [
     { re: /\bsite fees?\b/, to: 'service fee' },
     { re: /\bplatform fees?\b/, to: 'service fee' },
@@ -84,6 +95,7 @@ export const RULES = [
     { re: /^Inbox$/, to: 'Messages' },
   ] },
 
+  // Owner money: the owner's own Owner Income Report.
   { concept: 'Money to the owner for a month (the final line)', term: 'Net Payout to Owner', source: 'Owner report', side: 'rental', bad: [
     { re: /\bnet owner payouts?\b/, to: 'Net Payout to Owner', exact: true },
     { re: /^net (?:owner )?payout(?: to owner)?\b/, to: 'Net Payout to Owner', exact: true },
@@ -105,6 +117,7 @@ export const RULES = [
     { re: /\bincome reports?\b(?! \{)/, to: 'owner statement', note: 'the PDF title "Owner Income Report" stays' },
   ] },
 
+  // Operations.
   { concept: 'One cleaning of one unit', term: 'Cleaning job', source: 'Plain', side: 'rental', bad: [
     { re: /\bhousekeeping\b/, to: 'cleaning' },
     { re: /\bturnovers?\b/, to: m => (/s$/i.test(m) ? 'cleaning jobs' : 'cleaning job') },
@@ -125,6 +138,19 @@ export const RULES = [
     { re: /\bmy tasks\b/, to: 'My jobs' },
   ] },
 
+  // One name per thing (experience lift, card W-B, 26 Dec 2026; docs/vocabulary/rename-map.csv).
+  { concept: 'Leave the app on this device', term: 'Sign out', source: 'Plain (the sign-in page says Sign in)', side: 'all', bad: [
+    { re: /\blog out\b/, to: 'sign out' },
+  ] },
+  { concept: 'What a person does in the company', term: 'Position', source: 'Users and roles (walk W8-21)', side: 'all', bad: [
+    { re: /\bextra roles?\b/, to: 'extra positions' },
+    { re: /^edit roles$/, to: 'Edit user', exact: true },
+  ] },
+  { concept: 'A change to a sales order after it is confirmed', term: 'Variation order (VO)', source: 'Experience lift W-B (walk W1-12)', side: 'all', bad: [
+    { re: /^VOs$/, to: 'Variation orders', exact: true },
+  ] },
+
+  // Jargon, everywhere.
   { concept: 'Words for engineers', term: '(say what happens)', source: 'Plain', side: 'all', how: 'reword', bad: [
     { re: /\bwebhooks?\b/, to: 'live updates' },
     { re: /\bpayloads?\b/, to: 'details' },
@@ -141,8 +167,11 @@ export const RULES = [
   ] },
 ];
 
+/** The owner decided every term above on this date (PR #168). */
 const DECIDED = '2026-10-11';
 
+/** Single labels the word rules cannot catch, because the same word is right elsewhere ("Confirmed" on a sales
+ *  order): the status pills and menu entries that change. [old, new, term, where]. */
 const LABEL_ROWS = [
   ['Confirmed', 'Upcoming', 'Reservation status', 'src/lib/status.ts (booking.confirmed, calendar.confirmed)'],
   ['Checked in', 'Currently hosting', 'Reservation status', 'src/lib/status.ts (booking.checked_in)'],
@@ -160,28 +189,40 @@ const LABEL_ROWS = [
   ['Block', 'Repair', 'Blocked nights', 'src/lib/vocabulary.ts (CHANNEL.maintenance_block label: the reason shown on a blocked night)'],
 ];
 
+/** Screens and API folders of the supply chain workspace: rental words do not apply there. */
 const SUPPLY = /(SalesOrder|SalesInvoice|SalesReturn|DeliveryOrder|DeliveryPlanning|DeliveryDate|DeliveryTime|DeliveryZone|DeliveryResidence|Purchase|Goods|Stock|Racks|Warehouse|Supplier|Customer|Fabric|Product|Mrp|DpOrders|LastMile|LoadingList|Driver|Vehicle|Fleet|ThreePL|Consignment|CreditNote|PaymentVoucher|Unbilled|Adjustments|Categories|RateCard|Accounting|SupplyChain|scmEngine|ShortStock)|\/(sales-orders|sales-invoices|sales-returns|delivery-\w+|purchase-\w+|goods-receipts|stock\w*|racks|warehouses|suppliers|customers|fabrics|products|product-models|mrp|loading-list|drivers?|driver-leave|vehicles|fleet-health|coverage-fleet|threepl-companies|consignment-notes|credit-notes|payment-vouchers|unbilled-deliveries|categories|rate-cards|rate-card-compute|accounting|supply-chain|so-amendments|residence-rules|scm-util|stock-ops|transport|fabric|racks)(\/|\.ts|$)/i;
 export const isSupply = rel => SUPPLY.test(rel);
+// Meeting rooms are shared with Houzs and Hookka (functions/_lib/meetingsHub.ts): there a room is a meeting room and a
+// booking a room booking, not a unit or a guest's reservation, so the rental words do not apply.
 const SHARED = /(\/meetings\/|Meeting|meetingsHub|lib\/meetings\.ts)/;
 export const isShared = rel => SHARED.test(rel);
 
+/** Words that must stay as they are, whatever the rules say. */
 const KEEP = [
   /Booking\.com/i, /\bOwner stay/i, /\bOwner Income Report\b/, /\bPayout Before O2 Adjustment\b/, /\bHotel ID\b/,
   /\bNet Income Before Deduct Management Fees\b/, /\bNet Payout to Owner\b/i, /\bNET PAYOUT TO OWNER\b/,
-  /\{(?:property|adr)\}/,
+  /\{(?:property|adr)\}/, // message template tokens, filled in when the message is sent
 ];
 
+/** Files whose strings are fixed by someone else: column headers of the HostPlatform and Airbnb export files
+ *  (the import matches them exactly), and the owner report's own wording. */
 export const allow = {
   'src/lib/statementTerms.ts': 'The owner report\'s own wording, kept exactly as printed.',
   'scripts/checks/vocabulary.mjs': 'This check names the words it bans.',
+  // The printed Owner Income Report copies the owner's own sample word for word (owner's rule), old words included.
   'src/pages/OwnerIncomeReportPage.tsx': 'The printed report copies the owner\'s sample word for word.',
   'src/lib/statementPdf.ts': 'The same printed report, drawn as a PDF file, in the same words.',
   'functions/_lib/ownerReport.ts': 'The printed report\'s default terms copy the owner\'s sample word for word.',
+  // The overall owner report keeps the owner workbook's own column names (revenue, GP, LT/GRR), as the owner asked (22 Oct 2026).
   'src/pages/OwnerOverallReportPage.tsx': 'The owner workbook\'s overall report sheet, in its own column names.',
   'src/pages/OwnerOverallDetail.tsx': 'The unit drawer of that same overall report sheet, in the sheet\'s words.',
+  // The month's locks are that report's columns, named as chew named them (Unit report locks, 13 Nov 2026): Revenue is
+  // the lock on the report's Total revenue column, here and on the work pages' lock bars.
   'src/pages/ownerReportLocks.tsx': 'The Unit report\'s lock cells, in the report\'s column names (Revenue).',
   'src/lib/lockStages.ts': 'The Unit report\'s lock categories, in the report\'s column names (Revenue).',
   'functions/_lib/stageLocks.ts': 'The Unit report\'s lock categories and their messages, in the report\'s column names (Revenue).',
+  // The Owner Showcase is shown to prospective owners in the words of Loo Wen Wei's approved design pack (CONTS-0006,
+  // 26 Oct 2026): Airbnb's guest-facing words (property, booking, check-outs), not the ERP's working vocabulary.
   'src/pages/showcase/OwnerShowcasePage.tsx': 'The sales presentation copies the approved design pack word for word.',
   'src/pages/showcase/screens.tsx': 'The sales presentation copies the approved design pack word for word.',
   'src/pages/showcase/CalendarScreen.tsx': 'The sales presentation copies the approved design pack word for word.',
@@ -193,6 +234,8 @@ export const allow = {
   'src/pages/showcase/sampleOwner.ts': 'The sample owner\'s example cases and statements, in the design pack\'s words.',
 };
 
+/** Files being reworked elsewhere that apply these words themselves when their rework lands: the check skips them
+ *  and `--pending` lists what is left in them. Empty since the units-owners rework merged (11 Oct 2026). */
 export const PENDING_REWORK = [];
 const pending = rel => PENDING_REWORK.some(p => rel === p || (p.endsWith('/') && rel.startsWith(p)));
 
@@ -204,6 +247,8 @@ function excusedLines(text) {
   return out;
 }
 const SKIP_KIND = /^const:\w*(COLUMNS|HEADERS|HEADER|COLS)$/;
+
+/* ------------------------------------------------------------- the user-facing strings -------------------------- */
 
 const SKIP_FILE = /(^|\/)reno[^/]*$|renovation|(^|\/)(fallback|demo|mock|fixtures?)\.\w+$|\.d\.ts$/i;
 
@@ -243,17 +288,17 @@ function looksHuman(s, strong) {
   if (!t || !/[A-Za-z]/.test(t)) return false;
   if (/^(https?:|mailto:|tel:|\/|\.\/|#|data:)/.test(t)) return false;
   if (SQL_START.test(t) || SQLISH.test(t)) return false;
-  if (/^[a-z_]+(, ?[a-z_]+)+,?$/.test(t)) return false;
-  if (/\b\d+px\b|\bsolid\b|\{color\.|\{space\.|\{radius\./.test(t)) return false;
-  if (/^[a-z0-9_.:\-/[\]=!&>%#()@* ]+$/.test(t) && /(^|\s)[a-z0-9]+[-:][a-z0-9]/.test(t)) return false;
-  if (/^[a-z]+[A-Z]\w*$/.test(t)) return false;
-  if (/^\w+\.\w+(\.\w+)*$/.test(t)) return false;
-  if (/^[\w-]+\/[\w./+-]+$/.test(t)) return false;
+  if (/^[a-z_]+(, ?[a-z_]+)+,?$/.test(t)) return false; // column lists
+  if (/\b\d+px\b|\bsolid\b|\{color\.|\{space\.|\{radius\./.test(t)) return false; // inline css
+  if (/^[a-z0-9_.:\-/[\]=!&>%#()@* ]+$/.test(t) && /(^|\s)[a-z0-9]+[-:][a-z0-9]/.test(t)) return false; // tailwind classes
+  if (/^[a-z]+[A-Z]\w*$/.test(t)) return false; // camelCase
+  if (/^\w+\.\w+(\.\w+)*$/.test(t)) return false; // dotted keys
+  if (/^[\w-]+\/[\w./+-]+$/.test(t)) return false; // mime types, paths
   if (/^#?[0-9a-f]{3,8}$/i.test(t) || /^(rgb|hsl|var|calc|url)\(/.test(t)) return false;
   if (/^[\d\s.,:%+\-x]+$/.test(t)) return false;
   if (!strong) {
-    if (/^[a-z0-9_.:\-/[\]=!&>%#()@*]+$/.test(t)) return false;
-    if (/^[A-Z0-9_]+$/.test(t) && t.length > 1) return false;
+    if (/^[a-z0-9_.:\-/[\]=!&>%#()@*]+$/.test(t)) return false; // codes and keys
+    if (/^[A-Z0-9_]+$/.test(t) && t.length > 1) return false; // ENUM_CODES
     if (!/^[A-Z]/.test(t) && !/\s/.test(t)) return false;
   }
   return true;
@@ -275,6 +320,7 @@ function attrKind(attr) {
 const PASS_THROUGH = [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.PlusToken];
 const COMPARE = [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.InKeyword];
 
+/** Where a string literal ends up: null when it is code, else its kind and whether the place is surely for people. */
 function classify(node, sf) {
   let n = node, p = node.parent;
   while (p && (ts.isConditionalExpression(p) || ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isArrayLiteralExpression(p) ||
@@ -314,6 +360,7 @@ function classify(node, sf) {
   return { kind: 'other', strong: false };
 }
 
+/** Every string in a .ts/.tsx file that people may read: { string, line, kind }. */
 export function extractStrings(text, rel) {
   const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, rel.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const out = [];
@@ -337,15 +384,19 @@ export function extractStrings(text, rel) {
   return out;
 }
 
+/* ------------------------------------------------------------------ matching ------------------------------------- */
+
 const caseLike = (from, to) => (from.length > 4 && /^[A-Z]{2,}/.test(from) && from === from.toUpperCase() ? to.toUpperCase()
   : /^[A-Z]/.test(from) ? to.charAt(0).toUpperCase() + to.slice(1) : to);
 
+/** The banned words in one string, each with the rule it breaks and a suggested replacement. */
 export function findBanned(s, rel) {
   const hits = [];
   let masked = s;
   for (const k of KEEP) masked = masked.replace(new RegExp(k.source, 'g' + (k.flags.includes('i') ? 'i' : '')), m => '\u0000'.repeat(m.length));
   for (const rule of RULES) {
     if (rule.side === 'rental' && (isSupply(rel) || isShared(rel))) continue;
+    if (rule.only && !rule.only.includes(rel)) continue;
     for (const b of rule.bad) {
       const re = new RegExp(b.re.source, 'gi');
       for (const m of masked.matchAll(re)) {
@@ -362,6 +413,8 @@ export function suggest(s, rel) {
   for (const h of findBanned(s, rel).reverse()) out = out.slice(0, h.index) + h.to + out.slice(h.index + h.word.length);
   return out;
 }
+
+/* ------------------------------------------------------------------ the check ------------------------------------ */
 
 export const def = {
   name: 'vocabulary',
@@ -388,9 +441,13 @@ export const def = {
       { path: 'src/pages/W.tsx', text: "const s = `Sent to the OTA at ${t}`; toast({ title: s });" },
       { path: 'src/pages/V.tsx', text: "<p>Waiting for the webhook.</p>" },
       { path: 'src/pages/U.tsx', text: "// vocab-ok: short\n<p>New booking</p>" },
+      { path: 'src/pages/AnalyticsPage.tsx', text: "<TotalsRow items={[{ label: 'Guest total', value: v }]} />" },
+      { path: 'src/pages/T.tsx', text: "<Button onClick={logout}>Log out</Button>" },
+      { path: 'src/components/S.tsx', text: "<legend>Extra roles</legend>" },
     ],
     good: [
       { path: 'src/pages/X.tsx', text: "export const A = () => <h1>New reservation</h1>;" },
+      { path: 'src/pages/ReservationsPage.tsx', text: "<Field label=\"Guest total\" />" },
       { path: 'src/pages/Y.tsx', text: "if (r.state === 'checked_out' || r.channel === 'booking_com') toast({ title: 'Checkout moved.' });" },
       { path: 'src/pages/Z.tsx', text: "<p>Linked to Booking.com. Owner stay blocked 3 nights. Your price stays the same.</p>" },
       { path: 'functions/api/x.ts', text: "await run(env, 'UPDATE reservations SET state = ? WHERE id = ?', s, id);" },
@@ -400,6 +457,8 @@ export const def = {
     ],
   },
 };
+
+/* ------------------------------------------------------------------ reports -------------------------------------- */
 
 const csvCell = s => (/[",\n]/.test(s) ? `"${String(s).replace(/"/g, '""')}"` : String(s));
 

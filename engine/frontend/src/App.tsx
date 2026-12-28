@@ -1,4 +1,5 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { lazyPage as lazy } from "./conts/pageTiming";
 import { BackTrailRecorder } from "./lib/backTrail";
 import { Routes, Route, Navigate, useParams, useLocation } from "react-router-dom";
 import { CONTS_HOME, CONTS_EXTRAS, isContsHiddenPath } from "./conts/navOnly";
@@ -464,6 +465,17 @@ export default function App() {
       <IosInstallGuide />
       <AndroidInstallGuide />
       <Layout>
+        <StaffRoutes />
+      </Layout>
+      </BreadcrumbsProvider>
+      </NotificationsProvider>
+    </GlobalSearchProvider>
+  );
+}
+
+/** Every staff page behind its own guard: the computer shell's content, also shown inside the phone's frame. */
+export function StaffRoutes() {
+  return (
         <RouteCrashBoundary>
         <Suspense fallback={<PageSkeleton />}>
         <ContsModuleGate>
@@ -903,9 +915,5 @@ export default function App() {
         </ContsModuleGate>
         </Suspense>
         </RouteCrashBoundary>
-      </Layout>
-      </BreadcrumbsProvider>
-      </NotificationsProvider>
-    </GlobalSearchProvider>
   );
 }

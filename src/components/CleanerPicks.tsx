@@ -5,9 +5,10 @@ import Icon from './Icon';
 import { Button } from './Button';
 import { cx } from '../lib/design-tokens';
 import { dayLabel, mytDay } from './ops/OpsUi';
+import { cleanerLoad } from '../lib/cleanerLoad';
 
 export const cleanerHint = (c: Cleaner, day?: string) => (c.employmentType === 'outsourced' ? (c.vendorName ?? 'Outsourced')
-  : `${c.userId ? '' : 'No app access · '}${c.busy} open ${!day || day === mytDay(0) ? 'today' : `on ${dayLabel(day)}`}`);
+  : `${c.userId ? '' : 'No app access · '}${cleanerLoad(c.busy, c.overdue, !day || day === mytDay(0) ? 'today' : `on ${dayLabel(day)}`)}`);
 
 export function CleanerChecklist({ cleaners, value, onChange, label = 'Cleaners', error, day }: {
   cleaners: Cleaner[]; value: string[]; onChange: (ids: string[]) => void; label?: string; error?: string | null; day?: string;

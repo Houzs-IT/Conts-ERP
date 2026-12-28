@@ -10,11 +10,9 @@ export interface NightSelection {
   x: number; y: number;
 }
 
-const rangeLabel = (a: string, b: string) => {
-  if (a === b) return dateShort(a);
-  const [da, ma] = dateShort(a).split(' '), [db, mb] = dateShort(b).split(' ');
-  return ma === mb ? `${da}–${db} ${mb}` : `${dateShort(a)} – ${dateShort(b)}`;
-};
+/* The board shows the year, so the nights read "24/12 – 26/12". Splitting the label on a space dated from month names:
+   with numeric dates it printed "24/12–26/12 undefined". */
+const rangeLabel = (a: string, b: string) => (a === b ? dateShort(a) : `${dateShort(a)} – ${dateShort(b)}`);
 
 export function SelectionPopover({ sel, phone, canSetRates, onBook, onBlock, onPrice, onClose }: {
   sel: NightSelection; phone: boolean; canSetRates: boolean;

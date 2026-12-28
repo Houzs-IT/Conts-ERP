@@ -99,6 +99,7 @@ vi.mock("../components/DataTable", () => ({
 
 import { MaintenanceSpend, lineCount, ownerPays, ownerPaysInFull, statusLabel, type JobCharge, type SpendRow } from "./MaintenanceSpend";
 import { checkCharges, markupPercent, senOf } from "./ChargeOwnerDialog";
+import { humaniseStatusKey } from "../vendor/scm/lib/status-pill";
 
 const draw = () => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -113,12 +114,13 @@ describe("maintenance spend", () => {
     expect(lineCount(1)).toBe("1 receipt line");
     expect(lineCount(8)).toBe("8 receipt lines");
     expect(statusLabel("HANDED_IN")).toBe("Waiting for a check");
-    expect(statusLabel("SOMETHING_NEW")).toBe("SOMETHING_NEW");
+    expect(statusLabel("SOMETHING_NEW")).toBe(humaniseStatusKey("SOMETHING_NEW"));
+    expect(statusLabel("SOMETHING_NEW")).not.toBe("SOMETHING_NEW");
   });
 
   it("says what the owner pays, from the job or the claim", () => {
     const [lock, basin, socket, paint] = SPEND.rows as SpendRow[];
-    expect(ownerPays(lock!)).toEqual({ sen: 3500, why: "Charged, billed 2026-11-21" });
+    expect(ownerPays(lock!)).toEqual({ sen: 3500, why: "Charged, billed 21/11/2026" });
     expect(ownerPays(basin!)).toEqual({ sen: null, why: "Not yet: repair finished, not Done · quote 45.00" });
     expect(ownerPays(socket!, 2)).toEqual({ sen: null, why: "Choose the job first" });
     expect(ownerPays(socket!, 0)).toEqual({ sen: null, why: "No job" });
@@ -133,7 +135,7 @@ describe("maintenance spend", () => {
     answer = SPEND;
     draw();
     const lock = await rowOf("CLM-2611-003");
-    expect(lock.textContent).toContain("2026-11-20");
+    expect(lock.textContent).toContain("20/11/2026");
     expect(lock.textContent).toContain("CONTINEW B-33-02");
     expect(cell(lock, "job").textContent).toContain("Smartlock low battery");
     expect(cell(lock, "job").textContent).toContain("Done");
@@ -181,8 +183,8 @@ describe("maintenance spend", () => {
     expect(JSON.parse(String(post.init!.body))).toEqual({ jobId: "job-socket" });
     expect(asked.at(-1)!.title).toBe("Which job is CLM-2611-076's RM 11.20 for?");
     expect(asked.at(-1)!.options).toEqual([
-      { value: "job-socket", label: "No power at the bedroom socket", detail: "Reported 2026-11-26 · Open" },
-      { value: "job-paint", label: "Repaint the living room wall", detail: "Reported 2026-10-02 · Done" },
+      { value: "job-socket", label: "No power at the bedroom socket", detail: "Reported 26/11/2026 · Open" },
+      { value: "job-paint", label: "Repaint the living room wall", detail: "Reported 02/10/2026 · Done" },
     ]);
   });
 
@@ -317,7 +319,7 @@ describe("paid by finance, and Charge owner", () => {
     expect(payment.textContent).toContain("SINKING FUND NOV26");
     expect(payment.textContent).toContain("Not charged");
     expect(payment.textContent).toContain("RM 38.99");
-    expect(payment.textContent).toContain("2026-11-04");
+    expect(payment.textContent).toContain("04/11/2026");
     expect(payment.textContent).toContain("LAW HUI SHAN");
     expect(payment.textContent).toContain("SKYLINE KL A-40-05");
     expect((within(dialog).getByLabelText("Unit 1") as HTMLSelectElement).value).toBe("u-a4005");
@@ -492,7 +494,7 @@ describe("a staff claim's line, opened with a double-click", () => {
   it("says what the owner pays and why, in whole sentences", () => {
     const [lock, basin, socket, paint] = SPEND.rows as SpendRow[];
     expect(ownerPaysInFull(lock!)).toBe(
-      "The owner is charged RM 35.00 through the job, billed 2026-11-21. This receipt is part of the job's cost, so it is not charged on its own.");
+      "The owner is charged RM 35.00 through the job, billed 21/11/2026. This receipt is part of the job's cost, so it is not charged on its own.");
     expect(ownerPaysInFull(basin!)).toBe(
       "Not yet: the repair is finished but the job is not Done yet, and the owner is charged through the job only once it is marked Done. "
       + "The job's quote is RM 45.00. Set Who pays and the amount in the job, then mark it Done.");
@@ -524,7 +526,7 @@ describe("a staff claim's line, opened with a double-click", () => {
     expect(line.textContent).toContain("Receipt line");
     expect(line.textContent).toContain("Waiting for a check");
     expect(line.textContent).toContain("RM 5.50");
-    expect(line.textContent).toContain("2026-11-28");
+    expect(line.textContent).toContain("28/11/2026");
     expect(line.textContent).toContain("CONTINEW B-17-03A");
     expect(line.textContent).toContain("Kim");
     expect(line.textContent).toContain("No photo or file came with this receipt.");
@@ -558,7 +560,7 @@ describe("a staff claim's line, opened with a double-click", () => {
     expect(within(part(dialog, "Job")).getByText("Done")).toBeTruthy();
     const owner = part(dialog, "What the owner pays");
     expect(owner.textContent).toContain("RM 35.00");
-    expect(owner.textContent).toContain("through the job, billed 2026-11-21");
+    expect(owner.textContent).toContain("through the job, billed 21/11/2026");
   });
 
   it("puts a line with no job on its job from the dialog, and shows the job there at once", async () => {

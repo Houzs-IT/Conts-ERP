@@ -39,6 +39,8 @@ export type ScopedPo = {
   receivable: boolean;
   candidateLines: number;
   outstandingLines: number;
+  /** An in-house PO received by completing its production order: no line goes on a goods receipt. */
+  inHouse?: boolean;
 };
 
 export type OutstandingScope = {

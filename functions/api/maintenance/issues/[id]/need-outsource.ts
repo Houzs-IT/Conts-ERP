@@ -18,7 +18,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (session.role !== 'technician') return fail('FORBIDDEN', 'Need outsource is for the technician on the job, from the phone. On the desk, arrange a contractor on the job itself.', 403);
-  if (!(await phoneOutcomesReady(env))) return fail('NOT_CONFIGURED', 'Need outsource needs a database update (migration 0465) that is not applied yet.', 501);
+  if (!(await phoneOutcomesReady(env))) return fail('NOT_CONFIGURED', 'Need outsource needs a system update from IT.', 501);
 
   const id = String(params.id);
   const b = await request.json<any>().catch(() => null);

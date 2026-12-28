@@ -459,6 +459,9 @@ export type ReceiptRow = {
   moneyAccount: string; totalSen: number; status: string;
   debtorId?: string; notes?: string | null;
   soRef?: string | null; soCustomerSoNo?: string | null;
+  /** CUSTOMER rows (Conts, backend conts/customer-money.ts): one per official receipt, so `number` is the receipt's;
+      `statusLabel` is the words to show; the row opens its order (`soDocNo`), or its invoice when it names no order. */
+  statusLabel?: string; docNo?: string | null; soDocNo?: string | null; invoiceId?: string | null;
 };
 export const useReceipts = (month?: string) => baseQuery<{ month: string | null; receipts: ReceiptRow[] }>(
   ['receipts', month ?? 'all'], `/receipts${month ? `?month=${month}` : ''}`,

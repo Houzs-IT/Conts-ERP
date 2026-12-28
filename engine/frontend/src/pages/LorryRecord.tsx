@@ -12,6 +12,7 @@ import {
   DOC_TYPES, DOC_LABEL, STATUS_TONE,
   type VehicleDetailPayload, type DocView,
 } from "./FleetHealth";
+import { fmtDate } from "../vendor/shared/format";
 
 const Section = ({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) => (
   <section className="rounded-lg border border-border bg-surface">
@@ -170,7 +171,7 @@ export function LorryRecord() {
                           <AttachmentStrip docId={doc.id} files={doc.files ?? []} onChanged={refresh} />
                         </div>
                         <div className="text-right">
-                          <div className="tabular-nums text-ink">{doc.expiryDate ?? "—"}</div>
+                          <div className="tabular-nums text-ink">{fmtDate(doc.expiryDate)}</div>
                           <div className={cn(
                             "text-[10.5px]",
                             doc.tone === "crit" ? "text-err" : doc.tone === "warn" ? "text-warning-text" : "text-ink-muted",

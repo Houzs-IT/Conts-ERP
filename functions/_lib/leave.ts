@@ -5,7 +5,7 @@ import type { Employee } from './hrFields';
 import { ALLOWANCE_TYPES, balance, chargeableDays, parseHolidays, type Balance, type LeaveStatus, type LeaveType, type PublicHoliday } from './leaveRules';
 
 export const hasLeaves = (env: Env): Promise<boolean> => hasColumn(env, 'leaves', 'id');
-export const NOT_MIGRATED = 'Leave needs a database update (migration 0167) that has not been applied yet.';
+export const NOT_MIGRATED = 'Leave needs a system update from IT.';
 export const HOLIDAYS_KEY = 'hr.public_holidays';
 
 export async function readHolidays(env: Env): Promise<PublicHoliday[]> {

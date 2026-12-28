@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Switch as SharedSwitch } from '../components/Switch';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { Card } from '../components/Card';
@@ -11,7 +11,7 @@ import { Select } from '../components/Select';
 import { StaleBanner, TableSkeleton } from '../components/DataState';
 import { useToast } from '../components/Toast';
 import { useApi } from '../lib/useApi';
-import { useSeedOnce } from '../lib/useSeedOnce';
+import { rebaseForm, saveBlocked } from '../lib/formRebase';
 import { api, errorMessage } from '../lib/api';
 import { cx } from '../lib/design-tokens';
 import { useDevice } from '../lib/deviceClass';
@@ -22,8 +22,31 @@ import { useDepartments } from '../components/permissions/shared';
 import { refreshNavCounts } from '../lib/navBadges';
 import AgreementTemplateSettings from './settings/AgreementTemplate';
 
+/* ------------------------------------------------------------------ *
+ * Settings — organisation-wide defaults (routes.json → SYSTEM →
+ * SettingsPage): Company, Management fee, Operations defaults, Owner
+ * report, Approvals, Security. Only settings something in the system
+ * reads are shown (owner, 11 Oct 2026); BUTTONS.md §14: every field
+ * saves through PUT /api/settings and every write is audited.
+ *
+ * One category at a time (owner, 16 Oct 2026), at /system/settings/<key>:
+ * the desktop menu nests the categories under Settings and the phone
+ * Settings tab lists them (SETTINGS_SECTIONS); each shows as label | control
+ * rows no wider than max-w-4xl.
+ *
+ * Each section owns its own Save button and dirty state so one edit
+ * never commits another section's half-finished change. Drafts live in
+ * this page, so moving between categories keeps an unsaved edit. There is no
+ * backend in dev, so a save is applied to a local overlay first and the
+ * real PUT is attempted in a swallowed try/catch — the interaction is
+ * always visible whether or not the endpoint answers.
+ * ------------------------------------------------------------------ */
+
+// The agreement template has its own versioned store and screen (settings/AgreementTemplate.tsx), not these rows.
 type SectionKey = Exclude<SettingsSectionKey, 'agreement' | 'services'>;
 
+/* The booking sites' commission and default uplift (owner, 24 Nov 2026). An uplift is the default for units with no rule of
+   their own, so changing it changes the prices sent to that site. */
 const SITE_PRICE_ROWS = [
   { key: 'airbnbCommission', label: 'Airbnb service fee', description: 'What Airbnb keeps of the guest price; used to show what is left for us.' },
   { key: 'bookingComCommission', label: 'Booking.com service fee', description: 'What Booking.com keeps of the guest price.' },
@@ -36,15 +59,23 @@ const SITE_PRICE_KEYS = SITE_PRICE_ROWS.map(r => r.key);
 
 interface Settings {
   company: { legalName: string; companyNumber: string; address: string; supportPhone: string; supportEmail: string };
+  /** Statements use the fee for a unit whose contract has none (functions/_lib/ownerStatement.ts). */
+  /** airbnb/bookingCom/agoda Commission and Uplift: percent (owner, 24 Nov 2026; functions/_lib/unitPricing.ts). */
   locale: { managementFeePct: number; airbnbCommission: number; bookingComCommission: number; agodaCommission: number; airbnbUplift: number; bookingComUplift: number; agodaUplift: number };
+  /** The housekeeping board's standard times (functions/api/housekeeping/board.ts). */
   operations: { checkIn: string; checkOut: string };
+  /** The Owner Income Report's wording; miscChargeMonthly is sen. Terms are one per line. */
   report: { paymentTerms: string; monthlyTerms: string; yearTerms: string; miscChargeMonthly: number };
+  /** Maker-checker, off by default (owner, 11 Oct 2026); limits in sen (functions/_lib/approvals.ts). */
   approvals: { enabled: boolean; expenseThreshold: number; financeAdminLimit: number };
   security: {
     staffInactivityTimeoutMins: number; ownerInactivityTimeoutMins: number;
     absoluteTimeoutHours: number; lockoutAttempts: number; lockoutMinutes: number;
+    /** Comma-separated roles that must use two-step sign-in. Read only: it applies until the departments below are saved. */
     require2faRoles: string;
+    /** Comma-separated department ids that must use two-step sign-in (the setting saved by department). */
     require2faDepartments?: string;
+    /** Owner logins have no department, so they are ticked on their own. */
     require2faOwners?: boolean;
   };
   generatedAt: string;
@@ -66,6 +97,7 @@ const FALLBACK: Settings = {
   security: { staffInactivityTimeoutMins: 10080, ownerInactivityTimeoutMins: 480, absoluteTimeoutHours: 720, lockoutAttempts: 5, lockoutMinutes: 15, require2faRoles: '' },
 };
 
+/* -------------------------------- options -------------------------------- */
 const INACTIVITY = [
   { value: 15, label: '15 minutes' },
   { value: 30, label: '30 minutes' },
@@ -83,10 +115,13 @@ const ABSOLUTE = [
   { value: 720, label: '30 days' },
 ];
 
+/** Accessible switch. On-state is neutral ink, never a status tone. */
 function Switch({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
   return <SharedSwitch checked={checked} label={label} onChange={onChange} />;
 }
 
+/** One setting: what it is and what it affects on the left third, its control on the right two thirds.
+ *  Stacks when the panel is narrow (container query on the Card below). */
 function Row({ label, description, children }: { label: string; description?: ReactNode; children: ReactNode }) {
   return (
     <div className="grid gap-x-8 gap-y-2.5 px-5 py-4 @lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] [border-top:1px_solid_var(--color-line-soft)] first:[border-top:none]">
@@ -99,8 +134,9 @@ function Row({ label, description, children }: { label: string; description?: Re
   );
 }
 
-function Panel({ dirty, busy, onSave, onDiscard, saveLabel, children, readOnly }: {
-  dirty: boolean; busy: boolean; readOnly?: boolean;
+/** The chosen category's rows and its own Save / Discard. */
+function Panel({ dirty, busy, blocked, onSave, onDiscard, saveLabel, children, readOnly }: {
+  dirty: boolean; busy: boolean; blocked: string | null; readOnly?: boolean;
   onSave: () => void; onDiscard: () => void; saveLabel: string; children: ReactNode;
 }) {
   return (
@@ -112,7 +148,7 @@ function Panel({ dirty, busy, onSave, onDiscard, saveLabel, children, readOnly }
         <div className="flex items-center justify-end gap-2 flex-wrap px-5 py-3 bg-muted [border-top:1px_solid_var(--color-line-soft)]">
           {dirty && <StatusBadge tone="warning" label="Unsaved changes" size="sm" />}
           {dirty && <Button variant="secondary" size="sm" onClick={onDiscard} disabled={busy}>Discard</Button>}
-          <Button variant="primary" size="sm" onClick={onSave} loading={busy} disabled={!dirty} disabledReason="No changes to save.">
+          <Button variant="primary" size="sm" onClick={onSave} loading={busy} disabled={!dirty || blocked !== null} disabledReason={blocked ?? 'No changes to save.'}>
             {saveLabel}
           </Button>
         </div>
@@ -121,6 +157,7 @@ function Panel({ dirty, busy, onSave, onDiscard, saveLabel, children, readOnly }
   );
 }
 
+/** A multi-line field; its label is the row's. */
 function TextArea({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return (
     <textarea aria-label={label} value={value} rows={5} maxLength={4000} onChange={e => onChange(e.target.value)}
@@ -129,21 +166,26 @@ function TextArea({ label, value, onChange }: { label: string; value: string; on
 }
 
 const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+// Number fields hold null while emptied for retyping; saving is refused until they are back in range.
 const inRange = (v: number | null, lo: number, hi: number) => v != null && Number.isInteger(v) && v >= lo && v <= hi;
 const held = (v: number | null) => v as number;
 
 export default function SettingsPage() {
   const { data, loading, error, reload } = useApi<Settings>('/settings', FALLBACK);
   const toast = useToast();
+  // Two-step sign-in is required by department (the managed list under Users and roles > Permissions).
   const { data: deptData } = useDepartments();
   const departments = deptData?.departments ?? [];
+  // PUT /api/settings accepts management only; everyone else reads.
   const readOnly = useSession().user?.role !== 'management';
   const navigate = useNavigate();
   const { section } = useParams();
   const phone = useDevice().cls === 'phone';
+  // With no category named, a phone goes back to the list on its Settings tab and a desk opens the first one.
   const current = SETTINGS_SECTIONS.find(s => s.key === section);
 
   const base = data ?? FALLBACK;
+  // Committed local state: the last-saved values overlaid on what the API returned.
   const [saved, setSaved] = useState<Partial<Settings>>({});
   const committed: Settings = useMemo(() => ({
     ...base,
@@ -156,8 +198,17 @@ export default function SettingsPage() {
     security: { ...base.security, ...saved.security },
   }), [base, saved]);
 
+  // Working draft the fields edit against.
   const [draft, setDraft] = useState<Settings>(committed);
-  useSeedOnce(data, 'settings', () => setDraft(committed));
+  // A newer answer (the fresh copy after the kept one, a retry) fills every field not being edited, so Save never sends
+  // an older value back and typing is never wiped.
+  const filledFrom = useRef(committed);
+  useEffect(() => {
+    const before = filledFrom.current;
+    if (before === committed) return;
+    filledFrom.current = committed;
+    setDraft(d => rebaseForm(d, before, committed));
+  }, [committed]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<SectionKey | null>(null);
 
@@ -225,7 +276,7 @@ export default function SettingsPage() {
     setBusy(k);
     const value = draft[k];
     try {
-      await api.put('/settings', { [k]: value });
+      await api.put('/settings', { [k]: value }); // audited server-side; see BUTTONS §14
       setSaved(s => ({ ...s, [k]: value }) as Partial<Settings>);
       toast({ tone: 'success', ...MESSAGES[k] });
       if (k === 'approvals') void refreshNavCounts();
@@ -359,21 +410,21 @@ export default function SettingsPage() {
     </> },
 
     security: { saveLabel: 'Save security', rows: <>
-      <Row label="Staff inactivity timeout" description="A staff account is signed out after this long with no activity.">
+      <Row label="Sign staff out when not used for" description="A staff account is signed out after this long with no activity.">
         <div className="max-w-[240px]">
-          <Select label="Staff inactivity timeout" size="md" value={String(draft.security.staffInactivityTimeoutMins)}
+          <Select label="Sign staff out when not used for" size="md" value={String(draft.security.staffInactivityTimeoutMins)}
             onChange={v => patch('security', { staffInactivityTimeoutMins: Number(v) })} options={INACTIVITY_OPTIONS} />
         </div>
       </Row>
-      <Row label="Owner inactivity timeout" description="An owner-portal account is signed out after this long with no activity. Owners only check in briefly, so it is usually shorter.">
+      <Row label="Sign owners out when not used for" description="An owner-portal account is signed out after this long with no activity. Owners only check in briefly, so it is usually shorter.">
         <div className="max-w-[240px]">
-          <Select label="Owner inactivity timeout" size="md" value={String(draft.security.ownerInactivityTimeoutMins)}
+          <Select label="Sign owners out when not used for" size="md" value={String(draft.security.ownerInactivityTimeoutMins)}
             onChange={v => patch('security', { ownerInactivityTimeoutMins: Number(v) })} options={INACTIVITY_OPTIONS} />
         </div>
       </Row>
-      <Row label="Absolute session timeout" description="Maximum session length before a fresh sign-in is required, however active.">
+      <Row label="Longest time signed in" description="Maximum session length before a fresh sign-in is required, however active.">
         <div className="max-w-[240px]">
-          <Select label="Absolute session timeout" size="md" value={String(draft.security.absoluteTimeoutHours)}
+          <Select label="Longest time signed in" size="md" value={String(draft.security.absoluteTimeoutHours)}
             onChange={v => patch('security', { absoluteTimeoutHours: Number(v) })} options={ABSOLUTE.map(o => ({ value: String(o.value), label: o.label }))} />
         </div>
       </Row>
@@ -432,7 +483,7 @@ export default function SettingsPage() {
           <Card><TableSkeleton rows={5} cols={2} /></Card>
         ) : (
           <Panel
-            readOnly={readOnly} dirty={dirty(key)} busy={busy === key} saveLabel={ROWS[key].saveLabel}
+            readOnly={readOnly} dirty={dirty(key)} busy={busy === key} blocked={saveBlocked(data, error)} saveLabel={ROWS[key].saveLabel}
             onSave={() => save(key)} onDiscard={() => discard(key)}
           >
             {ROWS[key].rows}

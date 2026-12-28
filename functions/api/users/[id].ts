@@ -1,18 +1,20 @@
+import { tellConnect } from '../../_lib/connectNotify';
 import { type Env, all, one, run, json, fail, audit, nowIso, transaction } from '../../_lib/db';
-import { requireSession, isFieldRole } from '../../_lib/auth';
-import { isRenovationWorkerPosition } from '../../_lib/fieldPin';
+import { requireSession, isFieldRole, cancelResetLinks, revokeSessions } from '../../_lib/auth';
+import { hasRealEmail, isRenovationWorkerPosition } from '../../_lib/fieldPin';
+import { notify } from '../../_lib/notify';
 import { checkPhone } from '../../_lib/validate';
 import { forgetRules, isFieldKind, isSide, roleForKind, sideFits, userRolesReady } from '../../_lib/access';
-import { loadDepartment, otherManagers, parseExtraPositions } from '../../_lib/accessRules';
+import { loadDepartment, otherManagers, parseExtraPositions, THEIR_OWN_PLACE } from '../../_lib/accessRules';
 import { followLogin } from '../../_lib/fieldAccess';
-import { endEngineAccess, roleMayUseEngine } from '../../_lib/engineAccessEnd';
+import { endEngineAccess, pushEngineRights, renameEngineAccount, roleMayUseEngine } from '../../_lib/engineAccessEnd';
 
 interface Before {
   role: string; is_active: number; manager_id: string | null; full_name: string; email: string; phone: string | null;
   department_id: string | null; position_id: string | null; department: string | null; position: string | null; side: string;
 }
 
-export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
+export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (session.role !== 'management') return fail('FORBIDDEN', 'Only management can change user accounts.', 403);
@@ -36,6 +38,16 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
 
   const before = await one<Before>(env, 'SELECT role, is_active, manager_id, full_name, email, phone, department_id, position_id, department, position, side FROM users WHERE id = ?', id);
   if (!before) return fail('NOT_FOUND', 'That account no longer exists.', 404);
+  const isEmailChange = b.email !== undefined && b.email.trim().toLowerCase() !== before.email.toLowerCase();
+  // The sign-in email receives the reset link, so changing it is a way into the account: never on another management
+  // account, as with a reset link (users/[id]/reset-link.ts; owner, 24 Nov 2026).
+  if (isEmailChange && before.role === 'management' && id !== session.userId) {
+    return fail('FORBIDDEN', 'You cannot change the sign-in email of another management account.', 403, { email: 'Only they can change this.' });
+  }
+  // An owner's email lives on the owner record too (statements go there), and only the owner's profile updates both.
+  if (isEmailChange && before.role === 'owner') {
+    return fail('VALIDATION', 'Change an owner\'s email on their profile under Owners, so their statements follow it.', 422, { email: 'Change it under Owners.' });
+  }
   const isFieldLogin = isFieldRole(before.role);
   if (isFieldLogin && (b.email !== undefined || b.side !== undefined || b.extraPositionIds !== undefined
       || (b.departmentId !== undefined && b.departmentId !== before.department_id))) {
@@ -66,6 +78,11 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     job = { departmentId: department.id, positionId: position?.id ?? null, department: department.name, position: position?.name ?? null, side, role: before.role === 'renovator' ? 'renovator' : roleForKind(department.kind), moved };
   }
 
+  if (job && before.role === 'management' && id !== session.userId && !before.email.toLowerCase().endsWith('@staging.invalid')
+    && (job.departmentId !== before.department_id || job.positionId !== before.position_id || job.role !== before.role)) {
+    return fail('FORBIDDEN', THEIR_OWN_PLACE, 403, { departmentId: 'Only they can change this.' });
+  }
+
   // Extra roles: only a desk (staff) account holds them, and only desk positions; Management is Full already.
   let extraRoles: { before: string[]; after: string[] } | null = null;
   const becomesManagement = job?.role === 'management' && before.role !== 'management';
@@ -74,17 +91,17 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     if (current.length) extraRoles = { before: current.map(r => r.position_id), after: [] };
   }
   if (extras?.ok) {
-    if (!(await userRolesReady(env))) return fail('NOT_READY', 'Extra roles need database migration 0349 first.', 409);
+    if (!(await userRolesReady(env))) return fail('NOT_READY', 'Extra positions need a system update from IT first.', 409);
     const role = job?.role ?? before.role;
     if (extras.value.length && (role === 'management' || role === 'owner')) {
-      return fail('VALIDATION', 'Only desk staff can hold extra roles. Management has full access already.', 422, { extraPositionIds: 'Not for this account.' });
+      return fail('VALIDATION', 'Only desk staff can hold extra positions. Management has full access already.', 422, { extraPositionIds: 'Not for this account.' });
     }
     const found = extras.value.length
       ? await all<{ id: string; kind: string }>(env,
         `SELECT p.id, d.kind FROM positions p JOIN departments d ON d.id = p.department_id WHERE p.id IN (${extras.value.map(() => '?').join(', ')})`, ...extras.value)
       : [];
     if (found.length !== extras.value.length || found.some(p => p.kind !== 'staff')) {
-      return fail('VALIDATION', 'Extra roles must be desk positions from the list.', 422, { extraPositionIds: 'Choose desk positions only.' });
+      return fail('VALIDATION', 'Extra positions must be desk positions from the list.', 422, { extraPositionIds: 'Choose desk positions only.' });
     }
     const mainPosition = job ? job.positionId : before.position_id;
     const current = await all<{ position_id: string }>(env, 'SELECT position_id FROM user_roles WHERE user_id = ? ORDER BY position_id', id);
@@ -140,10 +157,61 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     });
   });
   if (job || extraRoles) forgetRules();
+  if (isEmailChange) await cancelResetLinks(env, id);
+  // The old address is told, so a change nobody asked for is noticed. The mail does not say the new one.
+  if (isEmailChange && hasRealEmail(before.email)) {
+    await notify(env, {
+      template: 'account.email_changed', recipient: before.email, channel: 'email', subject: 'Your Conts ERP sign-in email was changed',
+      body: 'The email you use to sign in to Conts ERP was changed just now, and this address no longer opens it. If you did not ask for this, tell management.',
+      entityTable: 'users', entityId: id, idempotencyKey: crypto.randomUUID(), urgent: true,
+    }).catch(() => {});
+  }
+  // Switched off: every sign-in and AI app connection ends for good, so switching back on revives none of them.
+  if (b.isActive === false && before.is_active) await revokeSessions(env, id);
+  if (b.isActive === false && before.is_active) tellConnect({ env, request, waitUntil }, before);
   // Switched off, or moved to a role with no supply chain: their engine sessions end now (DC-02), after the commit
   // because it waits on the engine. The email and role as they were name the engine account.
   const hadEngine = !!before.is_active && roleMayUseEngine(before.role);
   const hasEngine = (b.isActive ?? !!before.is_active) && roleMayUseEngine(job?.role ?? before.role);
-  if (hadEngine && !hasEngine) await endEngineAccess(env, id, { email: before.email, role: before.role });
+  const email = isEmailChange ? b.email!.trim().toLowerCase() : before.email;
+  if (isEmailChange) await renameEngineAccount(env, id, { email: before.email, newEmail: email, role: before.role });
+  if (hadEngine && !hasEngine) await endEngineAccess(env, id, { email, role: before.role });
+  else if (hasEngine && (job || extraRoles)) await pushEngineRights(env, [id]);
+  return json({ ok: true });
+};
+
+/** DELETE /api/users/:id: "Cancel invitation". Only an account that has never signed in, so there is nothing of the
+ *  person's to lose; anything used is switched off instead. The email is free to invite again. */
+export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params, waitUntil }) => {
+  const { session, response } = await requireSession(request, env);
+  if (!session) return response!;
+  if (session.role !== 'management') return fail('FORBIDDEN', 'Only management can change user accounts.', 403);
+
+  const id = String(params.id);
+  const user = await one<{ email: string; full_name: string; role: string; must_change_password: number | boolean; last_login_at: string | null }>(env,
+    'SELECT email, full_name, role, must_change_password, last_login_at FROM users WHERE id = ?', id);
+  if (!user) return fail('NOT_FOUND', 'That account no longer exists.', 404);
+  const alreadyUsed = () => fail('ALREADY_USED', 'This person has already signed in, so there is no invitation to cancel. Switch the account off instead.', 409);
+  if (user.last_login_at || !user.must_change_password) return alreadyUsed();
+  if (isFieldRole(user.role)) return fail('VALIDATION', 'Cleaners and technicians are managed on HR > Employees. Switch the account off instead.', 422);
+
+  try {
+    const cancelled = await transaction(env, async tx => {
+      // Locks the row: they may be signing in for the first time at this very moment.
+      if (!(await one<{ id: string }>(tx, 'SELECT id FROM users WHERE id = ? AND last_login_at IS NULL FOR UPDATE', id))) return false;
+      await run(tx, 'UPDATE owners SET user_id = NULL WHERE user_id = ?', id);
+      await run(tx, 'DELETE FROM users WHERE id = ?', id);
+      await audit(tx, { actorId: session.userId, actorLabel: session.fullName, action: 'user.cancel_invite', entityTable: 'users', entityId: id,
+        before: { email: user.email, fullName: user.full_name, role: user.role } });
+      return true;
+    });
+    if (!cancelled) return alreadyUsed();
+    tellConnect({ env, request, waitUntil }, user);
+  } catch (e) {
+    // Something already names this account (a job assigned to them, say): keep it.
+    if ((e as { code?: string }).code !== '23503') throw e;
+    return fail('IN_USE', 'Other records already use this account, so it cannot be removed. Switch it off instead.', 409);
+  }
+  forgetRules();
   return json({ ok: true });
 };

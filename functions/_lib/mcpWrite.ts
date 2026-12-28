@@ -30,9 +30,10 @@
  * Pure apart from `WriteDeps`, so the whole propose -> confirm path is unit-tested with a stand-in ERP
  * (src/lib/mcpWrite.test.mjs). mcpActionTools.ts supplies the real deps.
  */
+import { codeWord, dateWords } from './mcpWords';
 import { serverFault } from './mcpRedact';
-import { ACTIONS_OFF, actionBodyAllowed, outsideRecipients, validConfirmationId, type ActionKind } from './mcpActions';
-import { OUTSIDE_APPROVAL_NOTE, addressesIn, approvalReplyText, dailyLimitRefusal, hasUnsafeText, textRefusal } from './mcpCatalog';
+import { ACTIONS_OFF, NOT_OPEN_TEXT, actionBodyAllowed, outsideRecipients, validConfirmationId, type ActionKind } from './mcpActions';
+import { OUTSIDE_APPROVAL_NOTE, addressesIn, approvalReplyText, hasUnsafeText, textRefusal } from './mcpCatalog';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {});
@@ -43,31 +44,40 @@ const enc = encodeURIComponent;
 // Never only dots: ".." in a Mail Center address would climb a level (security review, 14 Dec 2026).
 const SAFE_ID = /^(?!\.+$)[A-Za-z0-9._-]{1,80}$/;
 
+/* ---------- switches ---------- */
+
 export const WRITE_ACTIONS = ['mail_reply', 'note'] as const;
 export type WriteAction = typeof WRITE_ACTIONS[number];
 export const WRITE_ACTION_LABELS: Record<WriteAction, string> = {
   mail_reply: 'Reply to Mail Center emails',
   note: 'Add notes to reservations and cleaning jobs',
 };
+/** The settings key of one action's switch ('1' = on). */
 export const writeSettingKey = (a: WriteAction) => `mcp.action.${a}`;
 export const actionOffMessage = (a: WriteAction) =>
   `"${WRITE_ACTION_LABELS[a]}" is switched off by your admin. Management can turn it on under AI write actions on System > AI Connector.`;
-export const NOT_READY = 'This AI action is not set up on this system yet (its database update, migration 0396, has not been applied).';
+export const NOT_READY = 'This AI action is not set up on this system yet (IT still has a system update to do).';
 
 export type WriteKind = 'mail_reply' | 'reservation_note' | 'cleaning_note';
 export const WRITE_KINDS: readonly WriteKind[] = ['mail_reply', 'reservation_note', 'cleaning_note'];
 export const isWriteKind = (k: unknown): k is WriteKind => (WRITE_KINDS as readonly unknown[]).includes(k);
 export const switchForKind = (k: WriteKind): WriteAction => (k === 'mail_reply' ? 'mail_reply' : 'note');
 
+/** The ERP endpoint each kind writes through, and the read that gates it (P1 and the propose pre-check use the same
+ *  module gate the session middleware applies to that method + path). */
 export const WRITE_ROUTES: Record<WriteKind, { method: 'POST' | 'PATCH'; path: (ref: string) => string; label: string }> = {
   mail_reply: { method: 'POST', path: () => '/api/supply-chain/engine-session', label: 'Mail Center: reply' },
   reservation_note: { method: 'PATCH', path: ref => `/api/reservations/${enc(ref)}/details`, label: 'Reservation: staff notes' },
   cleaning_note: { method: 'PATCH', path: ref => `/api/housekeeping/tasks/${enc(ref)}`, label: 'Cleaning job: notes for the cleaner' },
 };
 
+/* ---------- notes (pure) ---------- */
+
 export const MAX_NOTE = 500;
+/** What each route keeps (it silently cuts longer text, so a note that would not fit is refused instead). */
 export const NOTE_CAP: Record<'reservation_note' | 'cleaning_note', number> = { reservation_note: 2000, cleaning_note: 1000 };
 
+/** The note the person asked for: one line, at most MAX_NOTE characters. */
 export function noteText(args: Obj): { ok: true; text: string } | { ok: false; error: string } {
   const text = str(args.note ?? args.text).replace(/\s+/g, ' ').trim();
   if (!text) return { ok: false, error: 'Write the note.' };
@@ -75,8 +85,10 @@ export function noteText(args: Obj): { ok: true; text: string } | { ok: false; e
   return { ok: true, text };
 }
 
+/** "[Note 2026-11-27 Lim Wei (via AI Connector): ...]" */
 export const noteLine = (text: string, who: string, today: string) => `[Note ${today} ${who.trim() || 'staff'} (via AI Connector): ${text}]`;
 
+/** The stored notes with one line appended, or why it does not fit (the route would cut it). */
 export function appendNote(existing: string, line: string, cap: number): { ok: true; value: string } | { ok: false; error: string } {
   const cur = existing.trim();
   const value = cur ? `${cur}\n${line}` : line;
@@ -101,8 +113,11 @@ export function readCleaning(v: unknown): CleaningView | null {
   return { id: str(t.id), kind: str(t.kind).replace(/_/g, ' '), state: str(t.state), unit: [str(t.propertyName), str(t.unitNumber)].filter(Boolean).join(' '), notes: str(t.instructions) };
 }
 
+/* ---------- mail reply (pure) ---------- */
+
 export interface WaitingThread { id: string; subject: string; mailbox: string; fromEmail: string; fromName: string; lastAt: string | null; snippet: string; newestMessageId: string | null }
 
+/** GET /api/supply-chain/mail-waiting?list=1 -> 'not_opened' | 'not_listed' (an engine from before ?list=1) | threads. */
 export function readWaiting(v: unknown): { kind: 'not_opened'; note: string } | { kind: 'not_listed' } | { kind: 'ok'; threads: WaitingThread[] } {
   const b = obj(v);
   if (b.opened === false || b.count === null) return { kind: 'not_opened', note: str(b.note) };
@@ -119,9 +134,12 @@ export function readWaiting(v: unknown): { kind: 'not_opened'; note: string } | 
 export const OPEN_MAIL_FIRST = 'Open Mail Center in the ERP first (Mail, once) so your mailbox is set up. The AI Connector never creates a mailbox.';
 export const MAX_REPLY = 20_000;
 
+/** `recipients` is the exact list the reply is sent to (independent review of 4ec5f9a7): passed to the engine as its
+ *  explicit `to`, so it can never become whoever wrote to the thread last. `to` is the same, for display. */
 export type MailPayload = { threadId: string; text: string; afterMessageId: string; to: string; recipients: string[]; subject: string; mailbox?: string };
 const EMAIL_ONE = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/;
 
+/** propose_mail_reply's checks against the waiting threads read as the person. */
 export function buildMailReply(args: Obj, threads: WaitingThread[]): { ok: true; payload: MailPayload; summary: string } | { ok: false; error: string; status: number } {
   const id = str(args.thread_id ?? args.threadId).trim();
   const text = str(args.body ?? args.text).replace(/\r\n/g, '\n').trim();
@@ -136,11 +154,13 @@ export function buildMailReply(args: Obj, threads: WaitingThread[]): { ok: true;
   if (!t.newestMessageId) return { ok: false, status: 409, error: 'That email cannot be answered from here (its messages could not be checked for a colleague\'s reply). Open it in Mail Center.' };
   const bad = textRefusal(text, 'The reply');
   if (bad) return { ok: false, status: 400, error: bad };
+  // The exact recipient: the thread's sender address, one valid address or nothing (never a display name).
   const recipients = addressesIn(t.fromEmail);
   if (recipients.length !== 1 || !EMAIL_ONE.test(recipients[0])) return { ok: false, status: 409, error: 'That email has no single sender address to answer. Reply in Mail Center.' };
   if (hasUnsafeText(t.subject) || hasUnsafeText(t.mailbox)) return { ok: false, status: 409, error: 'That email\'s subject contains a hidden or control character, so its reply cannot be shown safely. Reply in Mail Center.' };
   const subject = /^re:/i.test(t.subject) ? t.subject : `Re: ${t.subject}`;
   const to = recipients[0];
+  // No text of the incoming email in the summary (independent review of 4ec5f9a7): it is the outside sender's words.
   const summary = [
     'Reply in Mail Center',
     `From: ${t.mailbox || 'the email\'s mailbox'}`,
@@ -150,9 +170,12 @@ export function buildMailReply(args: Obj, threads: WaitingThread[]): { ok: true;
     text,
     '',
     'It leaves the company once sent and cannot be called back. If a colleague replies to this email before you confirm, it is NOT sent (Mail Center\'s reply guard). It is kept in the email\'s thread in Mail Center.',
+    'Nothing is sent yet. To send it, say yes here.',
   ].filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
   return { ok: true, payload: { threadId: t.id, text, afterMessageId: t.newestMessageId, to, recipients, subject: t.subject, mailbox: t.mailbox }, summary };
 }
+
+/* ---------- outcomes (pure) ---------- */
 
 const errorOf = (b: unknown, status: number): string => {
   const fault = serverFault(status, b, 'AI Connector write');
@@ -163,6 +186,7 @@ const errorOf = (b: unknown, status: number): string => {
   return `the request failed (${status})`;
 };
 
+/** What the ERP's own route answered, in plain words. A 401 / 403 is the ERP's own refusal, said as such. */
 export function describeWrite(kind: WriteKind, status: number, body: unknown, label: string): { ok: boolean; message: string } {
   const b = obj(body);
   if (kind === 'mail_reply') {
@@ -184,6 +208,8 @@ export function describeWrite(kind: WriteKind, status: number, body: unknown, la
   return { ok: false, message: `Not saved. The ERP answered: ${errorOf(body, status)}` };
 }
 
+/* ---------- propose -> confirm, I/O through deps ---------- */
+
 export type ReadValue =
   | { ok: true; status: number; value: unknown }
   | { ok: false; status: number; message: string };
@@ -192,25 +218,34 @@ export interface PendingRow { id: string; kind: ActionKind; payload: unknown; su
 export interface WriteDeps {
   userName: string;
   origin: string;
+  /** A GET as the person (mcpServer.ts readValue: path gate, in-process GET, credential stripping). */
   read: (path: string, q?: Record<string, unknown>) => Promise<ReadValue>;
+  /** The session middleware's own module gate for this method + path and person (access.ts accessFor + refusalFor). */
   canWrite: (method: string, path: string) => Promise<boolean>;
+  /** Migrations 0380 + 0396 applied. */
   ready: () => Promise<boolean>;
   mainOn: () => Promise<boolean>;
   switches: () => Promise<Record<WriteAction, boolean>>;
   /** tier 'high': it goes outside the company, so it is only ever approved in the ERP (needs migration 0475). */
   createPending: (kind: WriteKind, payload: unknown, summary: string, tier?: 'high') => Promise<{ id: string; expiresAt: string }>;
+  /** Whether the in-app approval is set up (migration 0475). */
   approvalReady: () => Promise<boolean>;
   /** Null when a send outside the company is allowed for this person now: the main switch, the "High-risk actions"
    *  switch and the module's switch (independent review of 4ec5f9a7, item 7). Else why not. */
   outsideSendRefusal: (kind: 'email' | 'meeting' | 'mail_reply') => Promise<string | null>;
+  /** A proposal's tier and whether it was sent for approval; null when it is not open. */
   pendingTier: (id: string) => Promise<{ tier: 'high' | 'normal' | null; armed: boolean } | null>;
+  /** Sends a high proposal for approval in the ERP once: its new expiry, or null. */
   arm: (id: string) => Promise<string | null>;
   peekPending: (id: string) => Promise<ActionKind | null>;
-  consumePending: (id: string) => Promise<PendingRow | 'limit' | null>;
+  /** Claims it once (single use; no daily ceiling): the row, or null. */
+  consumePending: (id: string) => Promise<PendingRow | null>;
   finishPending: (id: string, outcome: 'done' | 'failed', result: string) => Promise<void>;
-  confirmedToday: () => Promise<{ normal: number; high: number }>;
+  /** THE one in-process write as the person: a single-use permit for exactly this method, path and body fence. */
   write: (actionId: string, req: { method: 'PATCH'; path: string; body: Obj; fence: 'reservation_note' | 'cleaning_note' }) => Promise<{ status: number; body: unknown }>;
+  /** Mail Center: the sign-on (single-use permit), the engine reply, sign out. */
   engineReply: (actionId: string, threadId: string, body: Obj) => Promise<{ status: number; body: unknown }>;
+  /** The ERP audit trail (audit_log), as the person. */
   audit: (action: string, entityTable: string, entityId: string, after: Obj) => Promise<void>;
   now: () => number;
 }
@@ -220,6 +255,7 @@ export type WriteOutcome = { ok: boolean; status: number; target: string; messag
 const myToday = (now: number) => new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
 const CONFIRM_NOTE = 'Nothing has been done yet. Show this summary to the person and ask them to confirm. Only call confirm_action after they explicitly say yes; otherwise call cancel_action. It lapses in 10 minutes.';
 
+/** Refused before anything is read: not set up, the main switch, the action's own switch. */
 async function blockedFor(d: WriteDeps, a: WriteAction): Promise<{ status: number; message: string } | null> {
   if (!(await d.ready())) return { status: 503, message: NOT_READY };
   if (!(await d.mainOn())) return { status: 403, message: ACTIONS_OFF };
@@ -229,6 +265,8 @@ async function blockedFor(d: WriteDeps, a: WriteAction): Promise<{ status: numbe
 
 const noAccess = (what: string) => `Not available to your role: your ERP account cannot change ${what}.`;
 
+/** The record a note goes on, by "reservation:<id>" / "cleaning:<id>" (from search), a bare id, or a reservation
+ *  reference found with search. Read as the person. */
 async function findNoteTarget(d: WriteDeps, kind: 'reservation_note' | 'cleaning_note', raw: string): Promise<{ ok: true; value: unknown } | { ok: false; status: number; message: string }> {
   const q = raw.trim();
   const label = kind === 'reservation_note' ? 'reservation' : 'cleaning job';
@@ -247,6 +285,7 @@ async function findNoteTarget(d: WriteDeps, kind: 'reservation_note' | 'cleaning
     const direct = await open(q);
     if (direct.ok || direct.status === 403 || kind === 'cleaning_note') return direct;
   }
+  // A reservation reference (or guest name) through the ERP's own search.
   const s = await d.read('/api/search', { q: q.slice(0, 60) });
   if (!s.ok) return { ok: false, status: s.status, message: s.status === 403 ? "You don't have access to reservations." : s.message };
   const hits = (Array.isArray(s.value) ? arr(s.value) : arr(obj(s.value).data)).filter(h => h.kind === 'reservation');
@@ -257,6 +296,8 @@ async function findNoteTarget(d: WriteDeps, kind: 'reservation_note' | 'cleaning
   return { ok: false, status: 404, message: `No reservation matches "${q}". Use search first and pass the id it gives.` };
 }
 
+/** propose_mail_reply / propose_note: switches -> the ERP's own gate -> read as the person -> validate -> ONE pending
+ *  action. Nothing is written to the ERP here. */
 export async function proposeWrite(d: WriteDeps, tool: 'propose_mail_reply' | 'propose_note', args: Obj): Promise<WriteOutcome> {
   if (tool === 'propose_mail_reply') {
     const target = 'propose mail_reply';
@@ -276,12 +317,13 @@ export async function proposeWrite(d: WriteDeps, tool: 'propose_mail_reply' | 'p
     const { threadId, to } = p.payload;
     // The Connect rule (owner, 14 Dec 2026): a reply leaving the company is never sent from the chat.
     const outside = outsideRecipients('mail_reply', p.payload);
-    if (outside.length && !(await d.approvalReady())) return { ok: false, status: 503, target, message: 'Not proposed: a reply outside the company needs the in-app approval, which is not set up on this system yet (migration 0475). Reply in Mail Center instead.' };
+    if (outside.length && !(await d.approvalReady())) return { ok: false, status: 503, target, message: 'Not proposed: a reply outside the company needs the in-app approval, which is not set up on this system yet. Reply in Mail Center instead.' };
     const sw = outside.length ? await d.outsideSendRefusal('mail_reply') : null;
     if (sw) return { ok: false, status: 403, target, message: sw };
     const summary = outside.length ? `${p.summary}\n\nOUTSIDE the company: ${outside.join(', ')}. ${OUTSIDE_APPROVAL_NOTE}` : p.summary;
     const row = await d.createPending('mail_reply', p.payload, summary, outside.length ? 'high' : undefined);
     if (outside.length) await d.audit('ai_connector.proposed', 'email_threads', threadId, { via: 'AI Connector', confirmationId: row.id, kind: 'mail_reply', to, outside, subject: p.payload.subject });
+    // The log line names the thread and the recipient, never the text.
     return { ok: true, status: 200, target: `propose mail_reply: thread ${threadId} to ${cut(to, 60)}`, message: '', body: { confirmationId: row.id, summary, expiresAt: row.expiresAt, instruction: outside.length ? `${CONFIRM_NOTE} ${OUTSIDE_APPROVAL_NOTE}` : CONFIRM_NOTE } };
   }
 
@@ -302,13 +344,13 @@ export async function proposeWrite(d: WriteDeps, tool: 'propose_mail_reply' | 'p
     if (!r) return { ok: false, status: 502, target, message: 'That reservation could not be read.' };
     ({ id: ref, notes: existing } = r);
     label = r.ref;
-    summary = `Add to the staff notes of reservation ${r.ref} (${[r.guest, r.unit, r.checkIn ? `${r.checkIn} to ${r.checkOut}` : '', r.state].filter(Boolean).join(' · ')}):\n"${t.text}"\nIt is added as a new line with today's date and your name, after the notes already there. Staff notes are internal: guests and owners do not see them.`;
+    summary = `Add to the staff notes of reservation ${r.ref} (${[r.guest, r.unit, r.checkIn ? `${dateWords(r.checkIn) ?? r.checkIn} to ${dateWords(r.checkOut) ?? r.checkOut}` : '', codeWord(r.state)].filter(Boolean).join(' · ')}):\n"${t.text}"\nIt is added as a new line with today's date and your name, after the notes already there. Staff notes are internal: guests and owners do not see them.\nNothing is saved yet. To save it, say yes here.`;
   } else {
     const c = readCleaning(found.value);
     if (!c) return { ok: false, status: 502, target, message: 'That cleaning job could not be read.' };
     ({ id: ref, notes: existing } = c);
     label = [c.unit, c.kind].filter(Boolean).join(' ') || c.id;
-    summary = `Add to the notes for the cleaner on the cleaning job ${label} (${c.state}):\n"${t.text}"\nIt is added as a new line with today's date and your name, after the notes already there. The cleaner sees it on the job in the field app.`;
+    summary = `Add to the notes for the cleaner on the cleaning job ${label} (${codeWord(c.state)}):\n"${t.text}"\nIt is added as a new line with today's date and your name, after the notes already there. The cleaner sees it on the job in the field app.\nNothing is saved yet. To save it, say yes here.`;
   }
   if (!(await d.canWrite('PATCH', WRITE_ROUTES[kind].path(ref)))) return { ok: false, status: 403, target, message: noAccess(kind === 'reservation_note' ? 'reservations' : 'cleaning jobs') };
   const fits = appendNote(existing, line, NOTE_CAP[kind]);
@@ -334,16 +376,13 @@ export async function confirmWrite(d: WriteDeps, rawId: string): Promise<WriteOu
   if (tier?.tier === 'high') {
     if (tier.armed) return { ok: false, status: 409, target, message: 'This already waits for approval in the ERP. Nothing more can be done from the chat: the person approves or rejects it on System > AI Connector, "AI actions waiting for your approval".' };
     const expiresAt = await d.arm(cid);
-    if (!expiresAt) return { ok: false, status: 404, target, message: 'That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.' };
+    if (!expiresAt) return { ok: false, status: 404, target, message: NOT_OPEN_TEXT };
     await d.audit('ai_connector.sent_for_approval', 'mcp_pending_actions', cid, { via: 'AI Connector', confirmationId: cid, kind: peek, expiresAt });
     const message = approvalReplyText(d.origin ?? '', expiresAt, 'it goes outside the company');
     return { ok: true, status: 202, target: `sent for approval ${target}`, message, body: { done: false, awaitingApproval: true, expiresAt, message } };
   }
-  const limit = dailyLimitRefusal('normal', await d.confirmedToday());
-  if (limit) return { ok: false, status: 429, target, message: limit };
   const row = await d.consumePending(cid);
-  if (row === 'limit') return { ok: false, status: 429, target, message: dailyLimitRefusal('normal', { normal: Infinity, high: Infinity }) ?? 'Daily limit reached.' };
-  if (!row || !isWriteKind(row.kind)) return { ok: false, status: 404, target, message: 'That confirmation is not open: it was already used or cancelled, lapsed after 10 minutes, or belongs to another connection. Propose it again.' };
+  if (!row || !isWriteKind(row.kind)) return { ok: false, status: 404, target, message: NOT_OPEN_TEXT };
   const kind = row.kind;
   const p = obj(row.payload);
   let r: { ok: boolean; message: string; status: number; after?: Obj };
@@ -366,6 +405,7 @@ async function doNote(d: WriteDeps, actionId: string, kind: 'reservation_note' |
   const ref = str(p.ref);
   const label = str(p.label) || ref;
   if (!SAFE_ID.test(ref)) return { ok: false, status: 400, message: 'Not saved: the record id is not valid.' };
+  // Appended to what is stored NOW (read as the person), so a note added since the proposal survives.
   const api = kind === 'reservation_note' ? '/api/reservations' : '/api/housekeeping/tasks';
   const cur = await d.read(`${api}/${enc(ref)}`);
   if (!cur.ok) return { ok: false, status: cur.status, message: cur.status === 401 || cur.status === 403 ? `Not saved: the ERP refused it for your account (${cur.message}).` : `Not saved: the record could not be read now (${cur.message}).` };
@@ -380,8 +420,10 @@ async function doNote(d: WriteDeps, actionId: string, kind: 'reservation_note' |
   return { ...out, status: res.status, after: { noteChars: str(p.text).length } };
 }
 
+/** The Mail Center reply itself, for the ERP's approval page too (as the signed-in person). */
 export const runMailReply = (d: Pick<WriteDeps, 'read' | 'engineReply'>, actionId: string, p: Obj) => doMailReply(d, actionId, p);
 
+/** The recipients stored with a reply proposal: every one a single valid address, else null (an old or altered row). */
 export function storedRecipients(p: Obj): string[] | null {
   const r = Array.isArray(p.recipients) ? p.recipients.map(x => str(x).trim().toLowerCase()) : [];
   return r.length && r.every(a => EMAIL_ONE.test(a) && !hasUnsafeText(a)) ? r : null;
@@ -391,6 +433,8 @@ async function doMailReply(d: Pick<WriteDeps, 'read' | 'engineReply'>, actionId:
   const threadId = str(p.threadId);
   const recipients = storedRecipients(p);
   if (!SAFE_ID.test(threadId) || !str(p.afterMessageId) || !recipients) return { ok: false, status: 400, message: 'Not sent: the email to answer is not valid. Propose it again.' };
+  // Never a new mailbox: Mail Center must already be open for this person (read-only check) BEFORE the sign-on, which
+  // would otherwise give a first-time person a mailbox. The same read lists the thread's newest message.
   const w = await d.read('/api/supply-chain/mail-waiting', { list: '1' });
   if (!w.ok) return { ok: false, status: w.status, message: w.status === 401 || w.status === 403 ? 'Not sent: your account does not have access to Mail Center.' : `Not sent: Mail Center could not be checked (${w.message}).` };
   const waiting = readWaiting(w.value);
@@ -411,6 +455,8 @@ async function doMailReply(d: Pick<WriteDeps, 'read' | 'engineReply'>, actionId:
   const rb = obj(res.body);
   return { ...out, status: res.status, after: { to: str(p.to), subject: cut(str(p.subject), 120), messageId: str(rb.messageId) || null, queued: rb.queued === true } };
 }
+
+/* ---------- tool definitions ---------- */
 
 const ACT = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
 const CONFIRM_DESC = 'It does NOT change anything: it checks everything and returns a summary and a confirmationId. Show this summary to the person and ask them to confirm. Only call confirm_action after they explicitly say yes.';

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { isString, useListMemory } from '../../hooks/useListMemory';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@2990s/design-system';
 import { Download } from 'lucide-react';
@@ -140,7 +141,8 @@ export const JournalTab = () => {
 
   const rangeOk = p.from <= p.to;
   const askedEntry = params.get('entry') ?? '';
-  const [search, setSearch] = useState(askedEntry);
+  const [search, setSearch] = useListMemory('journal-entries', 'search', askedEntry, isString);
+  useEffect(() => { if (askedEntry) setSearch(askedEntry); }, [askedEntry, setSearch]);
   const { requestTerm } = useDebouncedSearchTerm(search);
   const [pageIndex, setPageIndex] = useState(0);
   const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:journal-entries', 50);
@@ -228,7 +230,7 @@ export const JournalTab = () => {
 
       {!rangeOk && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>From is later than To — adjust the dates.</div>}
       {rangeOk && q.isLoading && <div style={soft}>Loading the journal…</div>}
-      {rangeOk && q.isError && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>The journal did not load — adjust the filters to retry.</div>}
+      {rangeOk && q.isError && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>The journal did not load — adjust the filters to try again.</div>}
       {q.data && rows.length === 0 && <div style={soft}>No entries in the period.</div>}
       {q.data && rows.length > 0 && visible.length === 0 && <div style={soft}>No entry matches.</div>}
       {visible.length > 0 && (

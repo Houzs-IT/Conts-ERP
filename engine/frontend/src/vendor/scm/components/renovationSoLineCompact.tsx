@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Image as ImageIcon, ImagePlus } from 'lucide-react';
+import { GridColumnGrip, useGridColumns, type GridTable } from '../../../components/GridColumnGrip';
 import { anchoredPanelStyle, useFixedWidthPanel } from '../../../lib/anchoredPanel';
 import styles from './renovationSoLineCompact.module.css';
 
@@ -11,17 +12,27 @@ export function qtyForAmount(amountSen: number, unitPriceSen: number, discountSe
   return isDecimalQty ? Math.max(0.001, Math.round(exactQty * 1000) / 1000) : Math.max(1, Math.round(exactQty));
 }
 
+/** The same columns as .row in the style sheet. */
+const LINE_TABLE: GridTable = {
+  name: 'so-lines',
+  columns: [
+    { least: 22, px: 22 }, { least: 134 }, { least: 72 }, { least: 72, px: 88 }, { least: 64, px: 84 }, { least: 72, px: 86 },
+    { least: 100, px: 106 }, { least: 100, px: 106 }, { least: 72, px: 88 }, { least: 32, px: 32 }, { least: 60, px: 60 },
+  ],
+};
+
 export function RenovationLineHead() {
+  useGridColumns(LINE_TABLE);
   return (
-    <div className={styles.head} aria-hidden="true">
+    <div className={styles.head} aria-hidden="true" data-grid-head="">
       <span className={styles.center}>#</span>
-      <span>Item</span>
-      <span>Remarks</span>
-      <span className={styles.right}>Qty</span>
-      <span className={styles.right}>Unit price</span>
-      <span className={styles.right}>Disc</span>
-      <span>Processing</span>
-      <span>Delivery</span>
+      <span>Item<GridColumnGrip table={LINE_TABLE} i={1} /></span>
+      <span>Remarks<GridColumnGrip table={LINE_TABLE} i={2} /></span>
+      <span className={styles.right}>Qty<GridColumnGrip table={LINE_TABLE} i={3} /></span>
+      <span className={styles.right}>Unit price<GridColumnGrip table={LINE_TABLE} i={4} /></span>
+      <span className={styles.right}>Disc<GridColumnGrip table={LINE_TABLE} i={5} /></span>
+      <span>Processing<GridColumnGrip table={LINE_TABLE} i={6} /></span>
+      <span>Delivery<GridColumnGrip table={LINE_TABLE} i={7} /></span>
       <span className={styles.right}>Amount</span>
       <span className={styles.center}>Photos</span>
       <span />

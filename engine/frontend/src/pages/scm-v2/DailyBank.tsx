@@ -1,7 +1,18 @@
+// ----------------------------------------------------------------------------
+// Daily Bank — "today, where is the money, and how much can actually move"
+// (accounting module phase 2B; brief §3.6, owner decision 2b).
+//
+// Reads one live endpoint (/accounting/daily-bank) computed from the ledger —
+// no cache, so this board, the Trial Balance and the GL can never disagree.
+// Get Image draws the board onto a canvas (no DOM capture dependency) and
+// copies a PNG to the clipboard for WhatsApp, with a download fallback.
+// ----------------------------------------------------------------------------
+
 import { useEffect, useMemo, useState } from 'react';
 import { Calendar, Camera, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useDailyBank, useDailyClose, useSaveDailyClose, useConfirmDailyClose, type DailyBankBoard } from './accounting-phase1-queries';
-import { fmtSen } from '../../vendor/shared/format';
+import { fmtDate, fmtSen } from '../../vendor/shared/format';
+import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import styles from './Suppliers.module.css';
 import { PageHeader } from '../../components/Layout';
 import { DateField } from "../../vendor/scm/components/DateField";
@@ -50,6 +61,7 @@ export const DailyBank = () => {
     try {
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
       if (!blob) throw new Error('no blob');
+      // Clipboard first — the owner pastes straight into WhatsApp.
       if ('write' in navigator.clipboard && typeof ClipboardItem !== 'undefined') {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         setShot('copied');
@@ -111,7 +123,7 @@ export const DailyBank = () => {
           display: 'flex', gap: 'var(--space-5)', flexWrap: 'wrap',
         }}>
           <div>
-            <div className={styles.subtitle}>Can actually move ({totals.date})</div>
+            <div className={styles.subtitle}>Can actually move ({fmtDate(totals.date)})</div>
             <div style={{ fontSize: 'var(--fs-24, 24px)', fontWeight: 900, color: 'var(--c-secondary-a, #2F5D4F)' }}>{fmt(totals.availableSen)}</div>
           </div>
           <div>
@@ -119,6 +131,8 @@ export const DailyBank = () => {
             <div style={{ fontSize: 'var(--fs-24, 24px)', fontWeight: 700 }}>{fmt(totals.totalTransitSen)}</div>
           </div>
           <div>
+            {/* Checked vouchers awaiting the second yes — daily bank 的
+                pending 就是第一层的checked (owner, 2026-09-02). */}
             <div className={styles.subtitle}>Checked, awaiting approval</div>
             <div style={{ fontSize: 'var(--fs-24, 24px)', fontWeight: 700 }}>{fmt(totals.pendingApprovalSen)}</div>
           </div>
@@ -164,7 +178,7 @@ export const DailyBank = () => {
           border: '1px dashed var(--c-line, rgba(34,31,32,0.3))',
           borderRadius: 'var(--radius-md)',
         }} className="space-y-1">
-          <b>Settlement in transit (by acquirer)</b>
+          <b>Card money not paid in yet</b>
           {board.transit.map((t) => (
             <div key={t.accountCode} style={{ fontSize: 'var(--fs-13)', display: 'flex', gap: 'var(--space-3)' }}>
               <span className={styles.codeChip}>{t.acquirerCode}</span>
@@ -183,6 +197,8 @@ export const DailyBank = () => {
   );
 };
 
+/* ── The PNG the owner sends to WhatsApp — drawn, not captured ─────────────── */
+
 const drawBoard = (b: DailyBankBoard): HTMLCanvasElement => {
   const W = 720;
   const P = 28;
@@ -191,7 +207,7 @@ const drawBoard = (b: DailyBankBoard): HTMLCanvasElement => {
     6 + b.blocks.reduce((s, bl) => s + 2 + bl.receipts.length + bl.payouts.length, 0) + b.transit.length + 3;
   const H = P * 2 + rows * lineH;
   const canvas = document.createElement('canvas');
-  const scale = 2;
+  const scale = 2; // crisp on phone screens
   canvas.width = W * scale;
   canvas.height = H * scale;
   const ctx = canvas.getContext('2d')!;
@@ -208,7 +224,7 @@ const drawBoard = (b: DailyBankBoard): HTMLCanvasElement => {
   };
   const nl = (n = 1) => { y += lineH * n; };
 
-  text(`DAILY BANK — ${b.date}`, P, { bold: true, size: 20 });
+  text(`DAILY BANK — ${fmtDate(b.date)}`, P, { bold: true, size: 20 });
   nl(1.5);
   text(`Can actually move: ${fmtSen(b.availableSen)}`, P, { bold: true, size: 17, color: '#2F5D4F' });
   nl();
@@ -231,7 +247,7 @@ const drawBoard = (b: DailyBankBoard): HTMLCanvasElement => {
   }
 
   if (b.transit.length > 0) {
-    text('Settlement in transit (by acquirer):', P, { bold: true, size: 14 });
+    text('Card money not paid in yet:', P, { bold: true, size: 14 });
     nl();
     for (const t of b.transit) {
       text(`${t.acquirerCode}  ${t.accountName}`, P + 14, { size: 13 });
@@ -245,6 +261,17 @@ const drawBoard = (b: DailyBankBoard): HTMLCanvasElement => {
   return canvas;
 };
 
+/* ── The daily close (cashup) — count the drawer against the system ────────── */
+
+/* What each row of the close is, in words: cash, transfer, or a card company's code (experience walk W6-4: the
+   table printed the stored bucket, "cash", under a column headed "Bucket"). */
+const closeRowWord = (bucket: string): string =>
+  (bucket === 'cash' ? 'Cash' : bucket === 'transfer' ? 'Transfer' : `Card (${humaniseStatusKey(bucket)})`);
+
+/* Where a row stands, in words; it printed the stored DRAFT / CONFIRMED. */
+const closeStatusWord = (r: { status: string; countedSen: number | null }): string =>
+  (r.status === 'CONFIRMED' ? 'Confirmed' : r.countedSen == null ? 'Not counted yet' : 'Counted, not confirmed');
+
 const DailyCloseView = ({ date }: { date: string }) => {
   const q = useDailyClose(date);
   const saveM = useSaveDailyClose();
@@ -252,6 +279,7 @@ const DailyCloseView = ({ date }: { date: string }) => {
   const rows = useMemo(() => q.data?.rows ?? [], [q.data]);
   const [counts, setCounts] = useState<Record<string, string>>({});
 
+  // Re-seed the inputs whenever the day (or its saved counts) change.
   useEffect(() => {
     const seed: Record<string, string> = {};
     for (const r of rows) seed[r.bucket] = r.countedSen == null ? '' : (r.countedSen / 100).toFixed(2);
@@ -277,13 +305,13 @@ const DailyCloseView = ({ date }: { date: string }) => {
   return (
     <div className="space-y-3">
       <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-ink-soft, #666)' }}>
-        Count what is actually in hand for {date}. Confirming posts the CASH difference into Cash Over/Short the
-        same day; card and transfer differences are settlement timing and are settled by the acquirer reconciliation.
+        Count the money in hand for {fmtDate(date)}. Confirming books any cash difference to Cash Over/Short the same
+        day; a card or transfer difference clears when the bank or the card company pays the money in.
       </div>
       <table style={{ width: '100%', fontSize: 'var(--fs-13)', borderCollapse: 'collapse', maxWidth: 720 }}>
         <thead>
           <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--c-line, rgba(34,31,32,0.12))' }}>
-            <th style={{ padding: '6px 8px' }}>Bucket</th>
+            <th style={{ padding: '6px 8px' }}>Type</th>
             <th style={{ padding: '6px 8px', textAlign: 'right' }}>System</th>
             <th style={{ padding: '6px 8px', textAlign: 'right' }}>Counted (RM)</th>
             <th style={{ padding: '6px 8px', textAlign: 'right' }}>Difference</th>
@@ -296,7 +324,7 @@ const DailyCloseView = ({ date }: { date: string }) => {
             const diff = counted == null ? null : counted - r.systemSen;
             return (
               <tr key={r.bucket} style={{ borderBottom: '1px solid var(--c-line, rgba(34,31,32,0.06))' }}>
-                <td style={{ padding: '6px 8px', fontWeight: r.bucket === 'cash' ? 700 : 400 }}>{r.bucket}</td>
+                <td style={{ padding: '6px 8px', fontWeight: r.bucket === 'cash' ? 700 : 400 }}>{closeRowWord(r.bucket)}</td>
                 <td style={{ padding: '6px 8px', textAlign: 'right' }}>{fmt(r.systemSen)}</td>
                 <td style={{ padding: '6px 8px', textAlign: 'right' }}>
                   <input
@@ -311,7 +339,7 @@ const DailyCloseView = ({ date }: { date: string }) => {
                   {diff == null ? '—' : fmt(diff)}
                 </td>
                 <td style={{ padding: '6px 8px' }}>
-                  <span className={`${styles.statusPill} ${r.status === 'CONFIRMED' ? styles.statusActive : styles.statusInactive}`}>{r.status}</span>
+                  <span className={`${styles.statusPill} ${r.status === 'CONFIRMED' ? styles.statusActive : styles.statusInactive}`}>{closeStatusWord(r)}</span>
                 </td>
               </tr>
             );

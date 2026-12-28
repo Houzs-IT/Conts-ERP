@@ -1,20 +1,32 @@
 import React, { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from './Button';
+import { leaveAloneLabel } from '../lib/dialogWords';
+import { DIALOG_OVER_LAYER } from '../lib/layers';
 
 export interface ConfirmSpec {
   title: string;
   body?: ReactNode;
+  /** Context line: what this affects, what it costs, when it happens. */
   meta?: ReactNode;
   confirmLabel: string;
   busyLabel?: string;
+  /** The button that backs out. Default "Cancel", or "Go back" when the title starts with Cancel. */
   cancelLabel?: string;
+  /** Destructive or money-moving actions: the confirm button is red. */
   danger?: boolean;
+  /** Ask why before going ahead. The reason is passed to onConfirm and should be written to the audit log. */
   reason?: { label?: string; placeholder?: string; optional?: boolean; maxLength?: number };
+  /** Extra actions rendered left of confirm, e.g. Block dates or Create reservation on the calendar. */
   extraActions?: { label: string; onClick: () => void; variant?: 'secondary' | 'danger' }[];
   onConfirm: (reason: string) => Promise<void> | void;
 }
 
+/**
+ * The one confirmation dialog. It names the action and its target; a destructive one says the consequence and how to
+ * undo it. Focus moves into the dialog and returns to the trigger; Escape and the backdrop cancel unless it is busy.
+ * Pass `busy` when the caller tracks it; otherwise the dialog shows busy while onConfirm's promise runs.
+ */
 export function ConfirmDialog({ spec, busy: busyProp, onClose }: { spec: ConfirmSpec | null; busy?: boolean; onClose: () => void }) {
   const ref = useRef<HTMLFormElement>(null);
   const returnTo = useRef<Element | null>(null);
@@ -49,8 +61,8 @@ export function ConfirmDialog({ spec, busy: busyProp, onClose }: { spec: Confirm
   }
 
   return createPortal(
-    <div role="alertdialog" aria-modal="true" aria-label={spec.title}
-      className="fixed inset-0 z-[80] grid place-items-center p-4 sm:p-6 bg-[var(--color-surface-scrim)] [animation:fade-in_var(--motion-standard)_var(--ease-out)_both]">
+    <div role="alertdialog" aria-modal="true" aria-label={spec.title} style={{ zIndex: DIALOG_OVER_LAYER }}
+      className="fixed inset-0 grid place-items-center p-4 sm:p-6 bg-[var(--color-surface-scrim)] [animation:fade-in_var(--motion-standard)_var(--ease-out)_both]">
       <div onClick={busy ? undefined : onClose} className="absolute inset-0" />
       <form ref={ref} onSubmit={e => { e.preventDefault(); void go(); }}
         className="relative w-full max-w-[440px] bg-card rounded-card shadow-[var(--shadow-overlay)] overflow-hidden [animation:dialog-in_var(--motion-slow)_var(--ease-out)_both]">
@@ -68,7 +80,7 @@ export function ConfirmDialog({ spec, busy: busyProp, onClose }: { spec: Confirm
           )}
         </div>
         <div className="py-[14px] px-[22px] border-0 border-t border-solid border-line bg-page flex items-center justify-end gap-[9px] flex-wrap">
-          <Button type="button" size="sm" variant="secondary" onClick={onClose} disabled={busy} disabledReason="Working on it.">{spec.cancelLabel ?? 'Cancel'}</Button>
+          <Button type="button" size="sm" variant="secondary" onClick={onClose} disabled={busy} disabledReason="Working on it.">{spec.cancelLabel ?? leaveAloneLabel(spec.title)}</Button>
           {spec.extraActions?.map(a => (
             <Button key={a.label} type="button" size="sm" variant={a.variant ?? 'secondary'} onClick={a.onClick} disabled={busy} disabledReason="Working on it.">{a.label}</Button>
           ))}
@@ -83,6 +95,11 @@ export function ConfirmDialog({ spec, busy: busyProp, onClose }: { spec: Confirm
   );
 }
 
+/**
+ * Ask from an event handler: `const [dialog, ask] = useConfirm();` then
+ * `const r = await ask({ title, confirmLabel, danger: true }); if (r === null) return;` and render `{dialog}`.
+ * Resolves with the reason ('' when none was asked) or null when the person backed out.
+ */
 export function useConfirm(): [ReactNode, (spec: Omit<ConfirmSpec, 'onConfirm'>) => Promise<string | null>] {
   const [state, setState] = useState<{ spec: ConfirmSpec; resolve: (v: string | null) => void } | null>(null);
   const ask = useCallback((spec: Omit<ConfirmSpec, 'onConfirm'>) => new Promise<string | null>(resolve => {

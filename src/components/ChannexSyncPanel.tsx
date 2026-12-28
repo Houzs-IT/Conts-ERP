@@ -11,6 +11,7 @@ import { useConfirm } from './ConfirmDialog';
 import { date, timeWithZone } from '../lib/format';
 import { useSession } from '../lib/session';
 import { cx } from '../lib/design-tokens';
+import { ItDetails } from './ItDetails';
 
 interface Call { kind: string; calledAt: string; status: number; taskId: string | null; rows: number; fullSync: boolean; unit: string | null }
 interface Status { notifications?: { secretSet: boolean; registered: boolean | null } | null; configured: boolean; restricted?: boolean; linkedUnits: number; queued: number; failed: number; oldestQueuedAt: string | null; recentCalls: Call[]; callsTotal?: number }
@@ -79,13 +80,15 @@ export default function ChannexSyncPanel({ onState }: { onState?: (state: Channe
       <div className="px-[22px] pb-3 text-copy text-muted-ink">
         {data.configured
           ? `${data.linkedUnits} ${data.linkedUnits === 1 ? 'unit' : 'units'} linked. Changes are sent in batches a few seconds after the last edit, and retried if Channex is busy.`
-          : 'Channex is not connected on this environment yet. Management adds the Channex key (CHANNEX_API_KEY) once in Cloudflare; then units can be connected from their Channels card.'}
+          : 'Not set up yet. Ask IT to add the Channex key; then units can be connected from their Channels card.'}
+        {!data.configured && <ItDetails text="The Channex key is the CHANNEX_API_KEY secret of this Cloudflare Pages site." />}
       </div>
       {n && n.registered === false && (
         <div className="mx-[22px] mb-3 p-3 rounded-card border border-solid border-line bg-page flex items-center justify-between gap-3 flex-wrap text-copy">
-          <span>{n.secretSet
+          <div>{n.secretSet
             ? 'Live updates are off. Channex is not sending reservations to this site yet.'
-            : 'Live updates cannot be turned on yet: the notification secret (CHANNEX_WEBHOOK_SECRET) is not set on this site.'}</span>
+            : 'Live updates cannot be turned on yet. Ask IT to add the Channex notification secret.'}
+            {!n.secretSet && <ItDetails text="The notification secret is the CHANNEX_WEBHOOK_SECRET secret of this Cloudflare Pages site." />}</div>
           {n.secretSet && <Button size="sm" variant="primary" loading={hookBusy} onClick={() => void turnOnNotifications()}>Turn on live updates</Button>}
         </div>
       )}
@@ -103,7 +106,7 @@ export default function ChannexSyncPanel({ onState }: { onState?: (state: Channe
                     <td className="py-2 px-[22px] text-copy">{c.unit ?? '—'}</td>
                     <td className="py-2 px-[22px] text-copy">{c.kind === 'availability' ? 'Availability' : 'Prices and restrictions'}{c.fullSync ? ' (all 500 days)' : ''}</td>
                     <td className="py-2 px-[22px] text-copy tabular-nums">{c.rows}</td>
-                    <td className={cx('py-2 px-[22px] text-copy', ok ? 'text-[var(--color-ink-2)]' : 'text-danger')}>{ok ? 'Accepted' : c.status === 429 ? 'Busy, retrying' : c.status === 0 ? 'No connection, retrying' : `Refused (${c.status})`}</td>
+                    <td className={cx('py-2 px-[22px] text-copy', ok ? 'text-[var(--color-ink-2)]' : 'text-danger')}>{ok ? 'Accepted' : c.status === 429 ? 'Busy, trying again' : c.status === 0 ? 'No connection, trying again' : `Refused (${c.status})`}</td>
                     <td className="py-2 px-[22px] text-meta whitespace-nowrap [font-family:var(--font-mono,ui-monospace,monospace)] select-all">{c.taskId ?? '—'}</td>
                   </tr>
                 );

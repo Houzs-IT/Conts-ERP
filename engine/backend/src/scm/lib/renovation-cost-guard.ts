@@ -3,6 +3,7 @@
      - on the way out, every line's cost and supplier are blanked for someone who may not see product cost;
      - on the way in, a line that person saved takes its cost and supplier from the database: the stored line by its
        id, or for a new line the product's main supplier binding, the same pick the product lookup offers. */
+import { UUID_RE } from './doc-ref';
 import type { RenoDb } from './renovation-db';
 import type { NormSection } from './renovation-validate';
 
@@ -49,12 +50,12 @@ export function previousLines(doc: unknown): PreviousLine[] {
     product's main supplier binding. */
 export async function keepLineCosts(db: RenoDb, sections: NormSection[], companyId: number, previous: PreviousLine[] = []): Promise<NormSection[]> {
   const lines = sections.flatMap((s) => s.lines);
-  const ids = lines.map((l) => l.id).filter((id): id is string => typeof id === 'string' && id.length > 0);
+  const ids = lines.map((l) => l.id).filter((id): id is string => typeof id === 'string' && UUID_RE.test(id));
   const stored = new Map<string, Kept>();
   if (ids.length > 0) {
     const rows = await db.q<{ id: string; unit_cost_sen: number | string; supplier_id: string | null }>(
       `select id::text as id, unit_cost_sen, supplier_id::text as supplier_id from scm.reno_doc_lines
-        where company_id = $1 and id::text = any(string_to_array($2, ','))`,
+        where company_id = $1 and id = any(string_to_array($2, ',')::uuid[])`,
       [companyId, ids.join(',')],
     );
     for (const r of rows) stored.set(r.id, { unitCostSen: Number(r.unit_cost_sen), supplierId: r.supplier_id });

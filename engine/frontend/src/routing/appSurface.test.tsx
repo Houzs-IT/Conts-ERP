@@ -42,7 +42,6 @@ describe("app surface routing", () => {
       render(
         <MemoryRouter
           initialEntries={[entry]}
-          future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
         >
           <SurfaceProbe />
         </MemoryRouter>,

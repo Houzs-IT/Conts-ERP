@@ -4,7 +4,7 @@ import { can, type Level } from './access';
 import type { PublicHoliday } from './leaveRules';
 
 export const holidaysReady = (env: Env): Promise<boolean> => hasColumn(env, 'public_holidays', 'id');
-export const HOLIDAYS_NOT_MIGRATED = 'The shared public holiday list needs a database update (migration 0202) that has not been applied yet.';
+export const HOLIDAYS_NOT_MIGRATED = 'The shared public holiday list needs a system update from IT.';
 export const OLD_HOLIDAYS_KEY = 'hr.public_holidays';
 
 export const MY_STATES = [

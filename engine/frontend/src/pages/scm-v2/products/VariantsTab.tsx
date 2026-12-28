@@ -19,6 +19,8 @@ import {
   type MfgProductRow,
 } from "../../../vendor/scm/lib/mfg-products-queries";
 import { authedFetch } from "../../../vendor/scm/lib/authed-fetch";
+import { useConfirm } from "../../../vendor/scm/components/ConfirmDialog";
+import { deactivateSkuConfirm } from "./deactivateSkuConfirm";
 import { SearchableSelect, type SearchableSelectOption } from "../../../vendor/scm/components/SearchableSelect";
 import { classifyLoadError, errMsg } from "../../../components/scm-v2/PhotoGallery";
 import { cn } from "../../../lib/utils";
@@ -148,6 +150,7 @@ export function VariantsTab() {
   const [saveOk, setSaveOk] = useState(false);
   const priceMut = useUpdateMfgProductPrices();
   const statusMut = useUpdateMfgProductStatus();
+  const askConfirm = useConfirm();
 
   const dirty = Object.keys(staged).length > 0;
   const stageEdit = (id: string, patch: StagedEdit) => {
@@ -164,6 +167,9 @@ export function VariantsTab() {
   };
 
   const saveEdits = async () => {
+    const deactivatedCount = Object.values(staged).filter((edit) => edit.status === "INACTIVE").length;
+    const skuLabel = deactivatedCount === 1 ? "1 SKU" : `${deactivatedCount} SKUs`;
+    if (deactivatedCount > 0 && !(await askConfirm(deactivateSkuConfirm(skuLabel)))) return;
     setSaving(true);
     setSaveError(null);
     setSaveOk(false);
@@ -232,7 +238,7 @@ export function VariantsTab() {
           <ul className="mt-1.5 list-disc space-y-1 pl-4">
             <li>
               Reads + writes the same <span className="font-money">mfg_products</span> table the
-              SKU Master grid uses — there's no separate "variants" entity. A
+              SKU Master grid uses — there is no separate variants list. A
               SKU under a sofa base model IS a variant.
             </li>
             <li>
@@ -245,7 +251,7 @@ export function VariantsTab() {
               Selling column). Blank clears the override and falls back to base.
             </li>
             <li>
-              Renaming a variant axis cascades through{" "}
+              Renaming a variant axis changes everywhere through{" "}
               <span className="font-money">sofa_compartments</span> — needs{" "}
               <span className="font-money">BACKEND-CHECKLIST · A6</span> (sofa-compartment
               rename). Until that ships, rename one row at a time via SKU Master.
@@ -299,7 +305,7 @@ export function VariantsTab() {
               {dirty
                 ? `${Object.keys(staged).length} variant${
                     Object.keys(staged).length === 1 ? "" : "s"
-                  } staged · changes commit on Save.`
+                  } staged · changes are saved when you press Save.`
                 : "No changes."}
               {saveError && (
                 <span className="ml-2 inline-flex items-center gap-1 font-semibold text-err">
@@ -471,7 +477,7 @@ function AxesBar({
           );
         })}
       </Axis>
-      <Axis title="Colour" empty="No fabrics in this model's allowed_options.">
+      <Axis title="Colour" empty="No fabrics in this model's allowed options.">
         {colours.map((c) => {
           const isOn = pickedColours.has(c);
           return (
@@ -577,7 +583,7 @@ function VariantsTable({
           <Sparkles size={20} />
         </div>
         <div className="mt-3 text-[14px] font-bold text-ink">
-          Variants endpoint not yet wired
+          Variants are not switched on yet
         </div>
         <p className="mx-auto mt-1.5 max-w-[420px] text-[12px] leading-relaxed text-ink-muted">
           The mfg-products read isn't responding. See{" "}

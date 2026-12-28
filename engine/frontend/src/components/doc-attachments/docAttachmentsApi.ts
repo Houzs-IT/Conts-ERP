@@ -1,3 +1,8 @@
+/* Photos and documents on every document of the transaction flow (owner, 16 Oct 2026; migration 0119). The
+   server side is engine/backend/src/scm/routes/doc-attachments.ts: each document answers on its own prefix, so the
+   document's own access rules decide who may look and who may add or remove. */
+
+import { humanApiError } from '../../vendor/scm/lib/authed-fetch';
 import { fmtDateTime } from '@2990s/shared';
 import { authedFetch, API_URL } from '../../vendor/scm/lib/authed-fetch';
 import { readAuthPass, readAuthToken } from '../../lib/authToken';
@@ -20,13 +25,30 @@ export interface DocFile {
   source: 'upload' | 'import' | 'legacy' | 'pod' | 'evidence';
   by: string | null;
   at: string;
+  /** The line it is on; null for the whole document. */
   lineId: string | null;
+  /** Shown here, kept elsewhere: a delivery's proof-of-delivery photo, a voucher's bill, or a file on the line upstream. */
   readOnly: boolean;
+  /** For a file carried from upstream: where it is kept, e.g. "Sales order SO-2610-0003". */
   from?: string;
+  /** A file the page adds from another document (a voucher's AP invoice): the document that serves it. */
   home?: { type: DocType; id: string };
 }
 
 export interface LineFiles { id: string; lineNo: number; sku: string; description: string; files: DocFile[] }
+
+const counted = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** The count beside "Photos & documents": "6 files (5 photos, 1 video)", one kind alone as itself ("5 photos"). It read
+ *  "(6, 5 photos)", which nobody could parse (experience walk W4-8). */
+export function fileCountWords(files: ReadonlyArray<Pick<DocFile, 'kind'>>): string {
+  const photos = files.filter((f) => f.kind === 'image').length;
+  const videos = files.filter((f) => f.kind === 'video').length;
+  const documents = files.length - photos - videos;
+  const kinds = [photos && counted(photos, 'photo'), videos && counted(videos, 'video'), documents && counted(documents, 'document')]
+    .filter((k): k is string => typeof k === 'string');
+  return kinds.length > 1 ? `${counted(files.length, 'file')} (${kinds.join(', ')})` : kinds[0] ?? '';
+}
 
 export interface DocFilesResponse { ready: boolean; doc?: { type: DocType; id: string; no: string }; files: DocFile[]; lines?: LineFiles[] }
 
@@ -38,6 +60,7 @@ export const DOC_LABEL: Record<DocType, string> = {
   payment_voucher: 'Payment voucher', ap_invoice: 'AP invoice',
 };
 
+/* Where each document lives under /api/scm, and its page in the app. */
 const PREFIX: Record<DocType, string> = {
   quotation: '/renovation/quotations', sales_order: '/mfg-sales-orders', variation_order: '/renovation/variation-orders',
   purchase_order: '/mfg-purchase-orders', production_order: '/production-orders', delivery_order: '/delivery-orders-mfg', goods_received: '/grns',
@@ -70,8 +93,10 @@ export function docPagePath(type: DocType, id: string): string {
 }
 
 const base = (type: DocType, id: string) => `${PREFIX[type]}/${encodeURIComponent(id)}/attachments`;
+/** The path api.fetchBlobUrl / MediaLightbox stream a file from (its last segment is the file id). */
 export const filesBaseUrl = (type: DocType, id: string) => `/api/scm${base(type, id)}`;
 
+/** Where one file is served from: the document it is kept on when the page added it from there, else the one shown. */
 export const fileBaseUrl = (f: DocFile, type: DocType, id: string) => (f.home ? filesBaseUrl(f.home.type, f.home.id) : filesBaseUrl(type, id));
 
 export const ACCEPT = 'image/*,video/*,application/pdf,.heic,.heif';
@@ -80,6 +105,7 @@ export const MAX_VIDEO_MB = 95;
 
 export const docFilesKey = (type: DocType, id: string) => ['doc-attachments', type, id] as const;
 
+/** A line as people know it: "Line 2 · TILE-600 Floor tile". */
 export const lineLabel = (l: Pick<LineFiles, 'lineNo' | 'sku' | 'description'>) =>
   [`Line ${l.lineNo}`, [l.sku, l.description && l.description !== l.sku ? l.description : ''].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
 
@@ -87,17 +113,19 @@ export async function listDocFiles(type: DocType, id: string): Promise<DocFilesR
   try {
     return await authedFetch<DocFilesResponse>(base(type, id));
   } catch (e) {
+    /* Before migration 0119 every call answers 409 not_ready: the panel says so instead of failing. */
     if (/not switched on|not_ready/i.test(String((e as Error | null)?.message ?? e))) return { ready: false, files: [] };
     throw e;
   }
 }
 
+/** One file's bytes, with the session (the PDFs read photos through this). */
 export async function fetchDocFileBlob(type: DocType, id: string, fileId: string): Promise<Blob> {
   const pass = readAuthPass();
   const res = await correlatedFetch(`${API_URL}${base(type, id)}/${encodeURIComponent(fileId)}`, {
     headers: { authorization: `Bearer ${readAuthToken()}`, ...(pass ? { 'x-session-pass': pass } : {}), ...companyHeader() },
   });
-  if (!res.ok) throw new Error(`attachment ${res.status}`);
+  if (!res.ok) throw new Error(humanApiError(res.status, await res.text().catch(() => '')));
   return res.blob();
 }
 
@@ -107,6 +135,7 @@ export const setCaption = (type: DocType, id: string, fileId: string, caption: s
 export const removeDocFile = (type: DocType, id: string, fileId: string) =>
   authedFetch<{ ok: true }>(`${base(type, id)}/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
 
+/** The browser's type for a file, with the phone formats some browsers leave blank. */
 export function mimeOf(file: File): string {
   const t = (file.type || '').toLowerCase();
   if (t) return t === 'image/jpg' ? 'image/jpeg' : t;
@@ -115,6 +144,7 @@ export function mimeOf(file: File): string {
     pdf: 'application/pdf', mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', '3gp': 'video/3gpp' } as Record<string, string>)[ext] ?? '';
 }
 
+/** Why a file cannot be attached, or null when it can. */
 export function refusal(file: File): string | null {
   const m = mimeOf(file);
   const video = /^video\/(mp4|quicktime|webm|3gpp)$/.test(m);
@@ -125,6 +155,7 @@ export function refusal(file: File): string | null {
   return null;
 }
 
+/** The file's SHA-256: the same file attached twice to one document is recognised (the import relies on it). */
 export async function sha256Of(file: Blob): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -132,12 +163,16 @@ export async function sha256Of(file: Blob): Promise<string> {
 
 export interface UploadResult { ok: true; duplicate: boolean; id?: string; message?: string }
 
+/* XHR rather than fetch: a phone video takes a while and the person should see it moving. The raw bytes are the
+   body (no base64, no multipart), so the server streams them straight into storage. */
 export async function uploadDocFile(
   type: DocType, id: string, file: File,
   opts: { caption?: string; source?: 'upload' | 'import' | 'pod'; sha256?: string; lineId?: string | null; onProgress?: (fraction: number) => void } = {},
 ): Promise<UploadResult> {
   const sha256 = opts.sha256 ?? (await sha256Of(file));
   const mime = mimeOf(file);
+  /* Phone photos are shrunk to a sensible size first (the same step line photos use); the fingerprint is the
+     original's, so the same photo is still recognised. */
   const body = mime.startsWith('image/') ? (await prepareImageForUpload(file)).file : file;
   const sendMime = body === file ? mime : (body.type || mime);
   const q = new URLSearchParams({ name: file.name, sha256, source: opts.source ?? 'upload' });
@@ -158,7 +193,7 @@ export async function uploadDocFile(
       let json: Record<string, unknown> = {};
       try { json = JSON.parse(xhr.responseText) as Record<string, unknown>; } catch { /* plain text answer */ }
       if (xhr.status >= 200 && xhr.status < 300) resolve(json as unknown as UploadResult);
-      else reject(new Error(String(json.message ?? json.error ?? `Upload failed (${xhr.status}).`)));
+      else reject(new Error(humanApiError(xhr.status, xhr.responseText)));
     };
     xhr.onerror = () => reject(new Error('The upload did not reach the server. Check the connection and try again.'));
     xhr.send(body);

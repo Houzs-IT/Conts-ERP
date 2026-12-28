@@ -1131,14 +1131,20 @@ suppliers.delete('/:id/bindings/:bindingId', async (c) => {
   {
     const { data: usedBy, error: usedErr } = await supabase
       .from('purchase_order_items')
-      .select('id')
+      .select('id, purchase_orders(po_number)')
       .eq('binding_id', bindingId)
-      .limit(1);
+      .limit(50);
     if (usedErr) return c.json({ error: 'binding_use_check_failed', reason: usedErr.message }, 500);
     if (usedBy && usedBy.length > 0) {
+      /* Name the orders, so whoever asked can open them (staff, 24 Dec 2026: "it gives no info"). */
+      const pos = [...new Set((usedBy as Array<{ purchase_orders: { po_number: string | null } | Array<{ po_number: string | null }> | null }>)
+        .flatMap((r) => (Array.isArray(r.purchase_orders) ? r.purchase_orders : r.purchase_orders ? [r.purchase_orders] : []))
+        .map((p) => p.po_number).filter((n): n is string => !!n))];
+      const named = pos.length === 0 ? 'a purchase order' : `${pos.length === 1 ? 'purchase order' : 'purchase orders'} ${pos.slice(0, 10).join(', ')}${pos.length > 10 ? ` and ${pos.length - 10} more` : ''}`;
       return c.json({
         error: 'binding_in_use',
-        reason: "This supplier binding has been used on a purchase order, so it can't be removed. It stays as the record of what was ordered.",
+        reason: `This supplier binding has been used on ${named}, so it can't be removed. It stays as the record of what was ordered.`,
+        purchaseOrders: pos,
       }, 409);
     }
   }

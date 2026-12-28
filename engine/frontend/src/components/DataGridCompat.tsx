@@ -83,6 +83,7 @@ export type DataGridCompatProps<T> = {
   onSortChange?: (sort: { key: string; dir: "asc" | "desc" } | null) => void;
   onColFiltersChange?: (colFilters: Record<string, string[]>) => void;
   exportLines?: DataTableLineExport<T, never>;
+  mobileCard?: DataTableProps<T>["mobileCard"];
 };
 
 const cellText = (v: ReactNode): string =>
@@ -183,6 +184,7 @@ export function DataGridCompat<T>({
   onSortChange,
   onColFiltersChange,
   exportLines,
+  mobileCard,
 }: DataGridCompatProps<T>) {
   const tableColumns = useMemo(() => columns.map((c) => gridColumnToTableColumn(c, serverSort)), [columns, serverSort]);
   const layoutSeeds = useMemo(
@@ -192,6 +194,7 @@ export function DataGridCompat<T>({
   return (
     <DataTable<T>
       tableId={storageKey}
+      mobileCard={mobileCard}
       legacyGridKey={storageKey}
       columns={tableColumns}
       rows={rows}

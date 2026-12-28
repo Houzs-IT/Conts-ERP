@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { oneOf, useListMemory } from "../hooks/useListMemory";
 import { Link, useNavigate } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
 import { Button } from "../components/Button";
@@ -18,7 +19,7 @@ const ringgitToSen = (v: string): number | null => {
 };
 
 export function PettyCash() {
-  const [tab, setTab] = useState<Tab>("floats");
+  const [tab, setTab] = useListMemory<Tab>("petty-cash", "tab", "floats", oneOf("floats", "overrides"));
   const floats = useFloats();
   const opts = usePettyOptions();
   const { can } = useAuth();

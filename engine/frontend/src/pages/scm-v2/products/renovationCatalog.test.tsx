@@ -34,6 +34,7 @@ vi.mock('../../../vendor/scm/lib/authed-fetch', async (orig) => ({
       return { photo: {} };
     }
     if (path === '/renovation-catalog' && h.catalog) return h.catalog;
+    if (path === '/renovation-catalog/sub-categories/uses') return { uses: { DELIVERY: { text: 'Used by 2 SKUs', canDelete: false }, STYLING: { text: 'Empty', canDelete: true } } };
     h.fetched.push(path);
     return { photos: [] };
   },
@@ -67,7 +68,7 @@ import { SUB_CATEGORIES, UOMS, type CatalogGroup } from '../../../vendor/shared/
 const wrap = (ui: React.ReactNode) =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <NotifyProvider>{ui}</NotifyProvider>
+      <ConfirmProvider><NotifyProvider>{ui}</NotifyProvider></ConfirmProvider>
     </QueryClientProvider>,
   );
 
@@ -127,6 +128,15 @@ describe('RenovationSubCategorySettings', () => {
     expect((screen.getByLabelText('Move Delivery down') as HTMLButtonElement).disabled).toBe(false);
   });
 
+  test('each row says what uses it, and only an empty one has a bin', async () => {
+    h.catalog = { canEdit: true, subCategories: SUB_CATEGORIES.map((x) => ({ ...x, active: true })) };
+    wrap(<RenovationSubCategorySettings initialGroup="SERVICE" onClose={() => {}} />);
+    expect(await screen.findByText('Used by 2 SKUs')).toBeTruthy();
+    expect(screen.queryByLabelText('Delete Delivery')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Delete Styling'));
+    expect(await screen.findByText('Delete Styling?')).toBeTruthy();
+  });
+
   test('Works trades can be renamed, hidden and added to', async () => {
     h.catalog = { canEdit: true, subCategories: SUB_CATEGORIES.map((x) => ({ ...x, active: true })) };
     wrap(<RenovationSubCategorySettings initialGroup="WORKS" onClose={() => {}} />);
@@ -179,7 +189,7 @@ describe('RenovationNewSku', () => {
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'EL-PT' } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Lighting point' } });
     fireEvent.change(screen.getByLabelText('Trade *'), { target: { value: 'ELECTRICAL' } });
-    expect((screen.getByLabelText('Unit') as HTMLSelectElement).value).toBe('POINT');
+    expect((screen.getByLabelText('UOM') as HTMLSelectElement).value).toBe('POINT');
     fireEvent.click(screen.getByText('Create SKU'));
     expect(h.create).toHaveBeenCalledTimes(1);
     expect(h.create.mock.calls[0][0]).toMatchObject({ code: 'EL-PT', name: 'Lighting point', category: 'WORKS', subCategory: 'ELECTRICAL', uom: 'POINT' });
@@ -190,7 +200,17 @@ describe('RenovationNewSku', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Kitchen' } });
     fireEvent.click(screen.getByText('Create SKU'));
     expect(h.create).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert').textContent).toMatch(/sub-category/);
+    expect(screen.getByRole('alert').textContent).toBe('Fill in Sub-category.');
+  });
+  test('names every missing field at once, marks each, and the sentence follows what is typed (walk W3-11)', () => {
+    wrap(<RenovationNewSku initialGroup="WORKS" initialSub={null} onClose={() => {}} onCreated={() => {}} />);
+    fireEvent.click(screen.getByText('Create SKU'));
+    expect(h.create).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe('Fill in 3 fields: Code, Name and Trade.');
+    for (const label of ['Code', 'Name', 'Trade *']) expect(screen.getByLabelText(label).getAttribute('aria-invalid')).toBe('true');
+    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'EL-PT' } });
+    expect(screen.getByRole('alert').textContent).toBe('Fill in 2 fields: Name and Trade.');
+    expect(screen.getByLabelText('Code').getAttribute('aria-invalid')).toBeNull();
   });
 });
 
@@ -234,18 +254,38 @@ describe('RenovationSkuMaster', () => {
     fireEvent.click(screen.getAllByText('HK-1')[0]);
     expect(open.mock.calls[0][0].id).toBe('a');
     expect(screen.getAllByTitle('Cost derived from supplier').length).toBeGreaterThan(0);
-    expect(screen.getAllByTitle('No supplier cost — fix in Binding')).toHaveLength(1);
+    expect(screen.getAllByTitle('No supplier price yet')).toHaveLength(1);
   });
 
-  test('each row offers Edit and Deactivate without opening the SKU first', () => {
+  test('each row offers Edit and Make inactive without opening the SKU first, and Make inactive asks before it saves', async () => {
     h.patch.mockClear();
     h.rows = [sku({ id: 'a', code: 'HK-1', name: 'Hacking', category: 'WORKS', category_group: 'WORKS', sub_category: 'HACKING', uom: 'LOT' })];
     wrap(<RenovationSkuMaster onImport={() => {}} onOpenSuppliers={() => {}} />);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Deactivate HK-1' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Make inactive HK-1' })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByText('Make HK-1 inactive?')).toBeNull());
+    expect(h.patch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Make inactive HK-1' })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Make inactive' }));
+    await vi.waitFor(() => expect(h.patch).toHaveBeenCalledTimes(1));
     expect(h.patch.mock.calls[0][0]).toEqual({ id: 'a', status: 'INACTIVE' });
     expect(screen.queryByRole('dialog', { name: 'SKU HK-1' })).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: 'Edit HK-1' })[0]);
     expect(screen.getByRole('dialog', { name: 'SKU HK-1' })).toBeTruthy();
+  });
+
+  test('the panel closes from its footer without touching the status, and Make inactive asks first', async () => {
+    h.rows = [sku({ id: 'a', code: 'HK-1', category: 'WORKS', category_group: 'WORKS', sub_category: 'HACKING', uom: 'LOT' })];
+    wrap(<RenovationSkuMaster onImport={() => {}} onOpenSuppliers={() => {}} />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit HK-1' })[0]);
+    const drawer = screen.getByRole('dialog', { name: 'SKU HK-1' });
+    expect(within(drawer).getAllByRole('button').slice(-2).map((button) => button.textContent)).toEqual(['Close', 'Save']);
+    fireEvent.click(within(drawer).getByText('Make inactive'));
+    expect(await screen.findByText('Make HK-1 inactive?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(drawer).getByText('Close'));
+    expect(screen.queryByRole('dialog', { name: 'SKU HK-1' })).toBeNull();
+    expect(h.patch).not.toHaveBeenCalled();
   });
 
   test('moving a SKU to another sub-category sends the pair', () => {
@@ -289,14 +329,14 @@ describe('PhotoGallery on a SKU', () => {
 describe('AddSupplierBinding — first supplier', () => {
   test('defaults to main when the SKU has no supplier yet', () => {
     wrap(<AddSupplierBinding productCode="HK-1" productName="Hacking" hasBindings={false} />);
-    fireEvent.click(screen.getByText('+ Add supplier binding'));
+    fireEvent.click(screen.getByText('+ Add supplier price'));
     fireEvent.change(screen.getByLabelText('Supplier'), { target: { value: 'sup-1' } });
     fireEvent.click(screen.getByText('Add'));
     expect(h.bind.mock.calls[0][0]).toMatchObject({ isMainSupplier: true });
   });
   test('stays secondary by default once the SKU has a supplier', () => {
     wrap(<AddSupplierBinding productCode="HK-1" productName="Hacking" hasBindings />);
-    fireEvent.click(screen.getByText('+ Add supplier binding'));
+    fireEvent.click(screen.getByText('+ Add supplier price'));
     fireEvent.change(screen.getByLabelText('Supplier'), { target: { value: 'sup-1' } });
     fireEvent.click(screen.getByText('Add'));
     expect(h.bind.mock.calls[0][0]).toMatchObject({ isMainSupplier: false });
@@ -325,7 +365,7 @@ describe('units from SKU Master > Units', () => {
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'EL-2' } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Switch point' } });
     fireEvent.change(screen.getByLabelText('Trade *'), { target: { value: 'ELECTRICAL' } });
-    expect((screen.getByLabelText('Unit') as HTMLSelectElement).value).toBe('UNIT');
+    expect((screen.getByLabelText('UOM') as HTMLSelectElement).value).toBe('UNIT');
     fireEvent.click(screen.getByText('Create SKU'));
     expect(h.create.mock.calls[0][0]).toMatchObject({ subCategory: 'ELECTRICAL', uom: 'UNIT' });
 

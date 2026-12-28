@@ -12,6 +12,8 @@ export interface Cleaner {
   employeeId?: string | null;
   isActive: boolean;
   busy: number;
+  /** Jobs still open from an earlier day (functions/api/housekeeping/cleaners.ts). */
+  overdue?: number;
 }
 
 export const CLEANER_FALLBACK: { data: Cleaner[] } = {

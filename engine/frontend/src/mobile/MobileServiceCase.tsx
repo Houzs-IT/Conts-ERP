@@ -141,7 +141,7 @@ const SLA_TONE: Record<SlaTone, { fg: string; bg: string }> = {
 const slaStateOf = (r: Any): { tone: SlaTone; label: string } => {
   if (stageOf(r) === "completed") return { tone: "done", label: "Closed" };
   const h = hoursToDeadline(r);
-  if (h == null || !isFinite(h)) return { tone: "ok", label: "No SLA" };
+  if (h == null || !isFinite(h)) return { tone: "ok", label: "No deadline" };
   if (h < 0) {
     const days = Math.floor(-h / 24);
     return { tone: "breach", label: days >= 1 ? `${days}d overdue` : `${Math.abs(Math.round(h))}h overdue` };
@@ -216,7 +216,7 @@ export function MobileServiceCase({ onBack, startNew = false }: { onBack?: () =>
 const SORT_MENU = [
   { key: "no", label: "Newest", by: "assr_no", dir: "desc" },
   { key: "old", label: "Oldest", by: "assr_no", dir: "asc" },
-  { key: "sla", label: "SLA", by: "hours_to_deadline", dir: "asc" },
+  { key: "sla", label: "Deadline", by: "hours_to_deadline", dir: "asc" },
   { key: "stuck", label: "Stuck", by: "days_in_stage", dir: "desc" },
   { key: "updated", label: "Updated", by: "updated_at", dir: "desc" },
   { key: "priority", label: "Priority", by: "priority", dir: "asc" },
@@ -427,7 +427,7 @@ function CaseList({
 
       <div ref={scrollRef} className="scroll hz-scroll" style={{ padding: 14, paddingBottom: 120 }}>
         {isLoading && <div style={{ textAlign: "center", color: "var(--mut2)", fontSize: 12, padding: "26px 0" }}>Loading…</div>}
-        {error && <div style={{ textAlign: "center", color: "var(--red)", fontSize: 12, padding: "26px 0" }}>Couldn't load service cases. Pull to retry.</div>}
+        {error && <div style={{ textAlign: "center", color: "var(--red)", fontSize: 12, padding: "26px 0" }}>Couldn't load service cases. Pull to try again.</div>}
         {!isLoading && !error && (
           <>
             {!searchTransition.resultsAreStale && (
@@ -1034,7 +1034,7 @@ function CaseDetail({ id, onBack }: { id: number; onBack: () => void }) {
                     Deadline {dm(get(c, "deadlineAt", "deadline_at"))} · {(PRIORITY_META[priorityOf(c)] ?? PRIORITY_META.normal).label}
                   </div>
                   <div style={{ fontSize: 15, fontWeight: 800, color: sla?.overdue ? RED : isCompleted ? GREY : GREEN, marginTop: 2 }}>
-                    {isCompleted ? "Closed" : sla ? sla.label : "No SLA deadline"}
+                    {isCompleted ? "Closed" : sla ? sla.label : "No deadline"}
                   </div>
                 </div>
 
@@ -1230,7 +1230,7 @@ function CaseDetail({ id, onBack }: { id: number; onBack: () => void }) {
                         {st === "done" && (
                           <span style={{ fontSize: 10.5, color: GREEN, fontWeight: 600 }}>{h?.skipped ? "Skipped" : dm(get(h ?? {}, "exitedAt", "exited_at", "enteredAt", "entered_at"))}</span>
                         )}
-                        {st === "current" && <span style={{ fontSize: 9.5, fontWeight: 700, color: "#fff", background: BROWN, padding: "2px 7px", borderRadius: 999 }}>CURRENT</span>}
+                        {st === "current" && <span style={{ fontSize: 9.5, fontWeight: 700, color: "#fff", background: BROWN, padding: "2px 7px", borderRadius: 999 }}>Current</span>}
                         {st === "future" && <span style={{ fontSize: 10.5, color: GREY }}>Not started</span>}
                         <span style={{ color: "#c2c6bd", fontSize: 15, transform: open ? "rotate(90deg)" : "none", transition: "transform .15s" }}>›</span>
                       </button>
@@ -1260,7 +1260,7 @@ function CaseDetail({ id, onBack }: { id: number; onBack: () => void }) {
                     { key: "phone", label: "Phone", value: get(c, "phone", "customerPhone", "customer_phone"), type: "text" },
                     { key: "customer_email", label: "Email", value: get(c, "customerEmail", "customer_email"), type: "text" },
                     { key: "location", label: "Location", value: get(c, "location", "customerState", "customer_state"), type: "text" },
-                    { key: "sales_agent", label: "Agent", value: get(c, "salesAgent", "sales_agent", "agent"), type: "text" },
+                    { key: "sales_agent", label: "Salesperson", value: get(c, "salesAgent", "sales_agent", "agent"), type: "text" },
                   ]}
                   onSave={(body) => patchCase(body, "Couldn't save customer")}
                   readView={
@@ -1585,7 +1585,7 @@ function CaseDetail({ id, onBack }: { id: number; onBack: () => void }) {
 
 function SheetShell({ title, onClose, children }: { title?: string; onClose: () => void; children: React.ReactNode }) {
   return (
-    <div className="hz-m" style={{ position: "fixed", inset: 0, zIndex: 40, background: "rgba(17,20,15,.4)", display: "flex", flexDirection: "column", justifyContent: "flex-end" }} onClick={onClose}>
+    <div role="dialog" className="hz-m" style={{ position: "fixed", inset: 0, zIndex: 40, background: "rgba(17,20,15,.4)", display: "flex", flexDirection: "column", justifyContent: "flex-end" }} onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} style={{ background: "#fff", borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: "10px 18px", paddingBottom: "calc(env(safe-area-inset-bottom) + 24px)", maxHeight: "80%", overflowY: "auto" }}>
         <div style={{ width: 38, height: 4, borderRadius: 999, background: DIM, margin: "4px auto 14px" }} />
         {title && <div style={{ fontSize: 17, fontWeight: 700, color: INK, marginBottom: 14 }}>{title}</div>}
@@ -1840,7 +1840,7 @@ function NewCaseSheet({ onClose, onOpen }: { onClose: () => void; onOpen: (id: n
   const valid = (reno ? !!project : !!docNo.trim()) && complaint.trim() && complainedDate.trim() && category.trim();
 
   return (
-    <div className="hz-m" style={{ position: "fixed", inset: 0, zIndex: 40, background: "rgba(17,20,15,.4)", display: "flex", flexDirection: "column", justifyContent: "flex-end" }} onClick={onClose}>
+    <div role="dialog" className="hz-m" style={{ position: "fixed", inset: 0, zIndex: 40, background: "rgba(17,20,15,.4)", display: "flex", flexDirection: "column", justifyContent: "flex-end" }} onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} style={{ background: "var(--app-bg)", borderTopLeftRadius: 18, borderTopRightRadius: 18, maxHeight: "92%", display: "flex", flexDirection: "column", paddingBottom: "env(safe-area-inset-bottom)" }}>
         <header className="hdr" style={{ borderTopLeftRadius: 18, borderTopRightRadius: 18 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>

@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { PasswordField } from '../components/Field';
 import { useToast } from '../components/Toast';
-import { api, errorMessage } from '../lib/api';
+import { ApiFailure, api, errorMessage } from '../lib/api';
 import { dateTimeShort } from '../lib/format';
-import { bulkApprovable, secretNotReady } from '../lib/aiApprovalRules';
+import { afterRefusal, decidedLine, bulkApprovable, secretNotReady } from '../lib/aiApprovalRules';
 import { refreshNavCounts } from '../lib/navBadges';
 
 /**
@@ -18,24 +18,33 @@ type Message = { from?: string; to: string[]; cc?: string[]; bcc?: string[]; sub
 type Approval = {
   id: string; kind: string; status: 'waiting' | 'expired' | 'approved' | 'rejected' | 'failed' | 'running';
   action: string; actionId: string | null; target: string; request: string;
+  /** What else it does by itself, one sentence each. */
+  also?: string[];
+  /** An email, invitation or reply, field by field (never a free-text summary: independent review of 4ec5f9a7). */
   message: Message | null; outside: string[];
+  /** A change: one row per field, as it is now and as it would be. */
   fields: { field: string; now: unknown; after: unknown }[] | null; list: unknown[] | null;
+  /** The records it changes, worked out by a trial run that saved nothing; or why they could not be listed. */
+  records?: { field: string; now: unknown; after: unknown }[] | null; recordsNote?: string | null;
+  /** Whether this takes a row away, judged by the route (an archive or a cancel does too, not only a DELETE). */
   removes: boolean;
+  /** A removal: what it takes away, and whether it can be found again in the ERP afterwards. */
   removal: { takes: string; permanent: boolean; afterwards: string } | null;
+  /** A password, PIN or door code you type here. The AI never sent one, and Approve waits for it. */
   needsSecret: { kind: string; label: string; min: number; optional?: true } | null;
+  /** Some text carries a hidden or control character: shown, never approvable. */
   unsafe: boolean; app: string;
   proposedAt: string; sentAt: string; expiresAt: string; decidedAt: string | null; result: string | null;
 };
 
 const when = (iso: string | null | undefined) => (iso ? dateTimeShort(iso) : '-');
 const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v, null, 1));
-const STATUS: Record<Approval['status'], string> = {
-  waiting: 'Waiting for you', expired: 'Expired: it can no longer run', approved: 'Approved and done', rejected: 'Rejected: nothing was changed',
-  failed: 'Approved, but the ERP refused it', running: 'Running',
-};
 
+
+/** The rules the button follows, shared with src/lib/aiApprovalRules.ts so they are tested as themselves. */
 export { secretNotReady, bulkApprovable };
 
+/** A value as plain preformatted text in its own bordered box: its line breaks are its own, never a new label. */
 function Val({ v, label }: { v: unknown; label: string }) {
   return (
     <pre aria-label={label} className="m-0 min-w-0 whitespace-pre-wrap break-words font-mono text-[12px] leading-5 text-ink rounded-control border border-solid border-line bg-page px-2 py-1">{show(v)}</pre>
@@ -83,9 +92,17 @@ function Details({ a }: { a: Approval }) {
       </dl>
     );
   }
-  if (a.list) return <dl className="m-0 grid gap-1"><Label>New list</Label><dd className="m-0"><Val v={a.list} label="New list" /></dd></dl>;
+  // A list that replaces another: the rows that go first, each by name, then the list that is saved.
+  if (a.list && a.removal && a.fields?.length) return <div className="grid gap-3"><FieldRows rows={a.fields} />{newList(a.list)}</div>;
+  if (a.list) return newList(a.list);
   const rows = a.fields ?? [];
-  if (!rows.length) return <p className="m-0 text-copy text-muted-ink">No fields: the action itself.</p>;
+  if (!rows.length) return <p className="m-0 text-copy text-muted-ink">There is nothing to fill in for this one.</p>;
+  return <FieldRows rows={rows} />;
+}
+
+const newList = (list: unknown[]) => <dl className="m-0 grid gap-1"><Label>New list</Label><dd className="m-0"><Val v={list} label="New list" /></dd></dl>;
+
+function FieldRows({ rows }: { rows: { field: string; now: unknown; after: unknown }[] }) {
   return (
     <table className="w-full table-fixed border-collapse text-copy">
       <thead>
@@ -96,7 +113,7 @@ function Details({ a }: { a: Approval }) {
       <tbody>
         {rows.map((r, i) => (
           <tr key={`${i}-${r.field}`} className="align-top">
-            <td className="py-1 break-all"><code className="text-ink">{r.field}</code></td>
+            <td className="py-1 break-words text-ink">{r.field}</td>
             <td className="py-1 pl-2"><Val v={r.now} label={`${r.field} now`} /></td>
             <td className="py-1 pl-2"><Val v={r.after} label={`${r.field} after`} /></td>
           </tr>
@@ -106,6 +123,7 @@ function Details({ a }: { a: Approval }) {
   );
 }
 
+/** `showEmpty`: always shown, with an empty line (management's page shows its four sections in a fixed order). */
 export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {}) {
   const toast = useToast();
   const [rows, setRows] = useState<Approval[] | null>(null);
@@ -130,18 +148,19 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
   }, [rows]);
 
   const decide = useCallback(async (a: Approval, decision: 'approve' | 'reject') => {
-    if (busy) return;
+    if (busy) return; // one click at a time; the server claims it once as well
     const secret = typed[a.id] ?? '';
     if (decision === 'approve' && secretNotReady(a.needsSecret, secret)) return;
     setBusy(a.id);
     try {
-      const r = await api.post<{ message: string }>(`/ai-connector/approvals/${encodeURIComponent(a.id)}`, {
+      const r = await api.post<{ message: string; partly?: boolean }>(`/ai-connector/approvals/${encodeURIComponent(a.id)}`, {
         decision, ...(decision === 'approve' && a.needsSecret ? { secret } : {}),
       });
-      toast({ tone: 'success', title: decision === 'approve' ? 'Approved' : 'Rejected', body: r.message });
+      toast({ tone: r.partly ? 'warning' : 'success', title: r.partly ? 'Partly done' : decision === 'approve' ? 'Approved' : 'Rejected', body: r.message });
     } catch (e) {
-      toast({ tone: 'critical', title: decision === 'approve' ? 'Not done' : 'Not rejected', body: errorMessage(e) });
+      toast({ tone: 'critical', title: decision !== 'approve' ? 'Not rejected' : e instanceof ApiFailure && (e.status === 0 || e.status >= 500) ? 'Check whether it was done' : 'Not done', body: errorMessage(e) });
     } finally {
+      // The typed password, PIN or code is dropped as soon as the click is over, whatever the outcome.
       setTyped(t => { const { [a.id]: _gone, ...rest } = t; return rest; });
       setBusy(null);
       setTick(t => t + 1);
@@ -163,7 +182,7 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
         <div className="min-w-0">
           <div className="text-copy font-medium text-ink break-words">{a.action}{a.target ? `: ${a.target}` : ''}</div>
           <div className="text-meta text-muted-ink">
-            Proposed by you through {a.app} on {when(a.proposedAt)} · sent for approval {when(a.sentAt)} · {a.status === 'waiting' ? `expires ${when(a.expiresAt)}` : STATUS[a.status]}
+            Proposed by you through {a.app} on {when(a.proposedAt)} · sent for approval {when(a.sentAt)} · {a.status === 'waiting' ? `expires ${when(a.expiresAt)}` : decidedLine(a.status, a.result)}
             {a.decidedAt && a.status !== 'waiting' && a.status !== 'expired' ? ` (${when(a.decidedAt)})` : ''}
           </div>
           {a.request && <div className="text-meta text-muted-ink">{a.request}</div>}
@@ -186,12 +205,26 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
       {a.unsafe && <div role="alert" className="rounded-control border border-solid border-danger-line bg-danger-bg text-danger text-copy p-2">Some text in this action contains a hidden or control character that can make it look like something else. It cannot be approved here: Reject it, and do it in the ERP yourself.</div>}
       {a.removal && (
         <div className="rounded-control border border-solid border-danger-line bg-danger-bg p-3 flex flex-col gap-1">
-          <div className="text-copy font-semibold text-danger">This takes away: {a.removal.takes}</div>
-          <div className="text-copy text-ink">{a.removal.afterwards}</div>
-          <div className="text-meta text-muted-ink">Every field of the row as it is now is below. It is read again when you click Approve: if it has changed or gone, nothing is done.</div>
+          <div className="text-copy font-semibold text-danger">{a.status === 'waiting' ? 'This takes away' : a.status === 'approved' ? 'This took away' : 'This would have taken away'}: {a.removal.takes}</div>
+          {a.status === 'waiting' && <div className="text-copy text-ink">{a.removal.afterwards}</div>}
+          {a.status === 'waiting' && <div className="text-meta text-muted-ink">The record as it is now is below. It is read again when you click Approve: if it has changed or gone, nothing is done.</div>}
         </div>
       )}
       <Details a={a} />
+      {a.status === 'waiting' && !!a.also?.length && (
+        <div className="flex flex-col gap-0.5">
+          <div className="text-copy font-semibold text-ink">What else happens</div>
+          <ul className="m-0 pl-5 text-copy text-ink">{a.also.map(l => <li key={l}>{l}</li>)}</ul>
+        </div>
+      )}
+      {!!a.records?.length && (
+        <div className="flex flex-col gap-1 min-w-0">
+          <div className="text-copy font-semibold text-ink">Records it changes</div>
+          {a.status === 'waiting' && <div className="text-meta text-muted-ink">Worked out by a trial run that saved nothing. It is worked out again when you click Approve: if anything differs, nothing is done.</div>}
+          <FieldRows rows={a.records} />
+        </div>
+      )}
+      {a.recordsNote && <p className="m-0 text-copy text-ink">{a.recordsNote}</p>}
       {a.status === 'waiting' && a.needsSecret && (
         <div className="rounded-control border border-solid border-line bg-page p-3 flex flex-col gap-2 max-w-sm">
           <PasswordField
@@ -205,7 +238,8 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
           <p className="m-0 text-meta text-muted-ink">The AI app never sent this and never sees it. It is not kept on the waiting action, in the activity trail, or anywhere else.</p>
         </div>
       )}
-      {a.result && a.status !== 'waiting' && <p className="m-0 text-meta text-muted-ink whitespace-pre-wrap break-words">{a.result}</p>}
+      {a.status === 'failed' && <p className="m-0 text-copy text-ink whitespace-pre-wrap break-words">{afterRefusal(a.result)}</p>}
+      {a.result && a.status === 'approved' && <p className="m-0 text-meta text-muted-ink whitespace-pre-wrap break-words">{a.result}</p>}
     </div>
     );
   };

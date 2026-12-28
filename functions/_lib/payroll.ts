@@ -11,7 +11,7 @@ import type { PcbStatus } from './pcb';
 import { computePay, parsePayRules, type PayFigures, type PayInput, type PayRules, type PunchDay, type ApprovedLeave } from './payrollCalc';
 
 export const hasPayroll = (env: Env): Promise<boolean> => hasColumn(env, 'payslips', 'id');
-export const NOT_MIGRATED = 'Payroll needs a database update (migration 0168) that has not been applied yet.';
+export const NOT_MIGRATED = 'Payroll needs a system update from IT.';
 export const RULES_KEY = 'hr.pay_rules';
 export const isPeriod = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
 

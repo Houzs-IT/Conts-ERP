@@ -1,15 +1,28 @@
-import { memo, useState, type ReactNode } from 'react';
+/* AuditHistoryPanel — the reusable "who changed what, when" drawer.
+
+   Stage 1 of the system-wide audit trail. This is the Sales Order History
+   drawer lifted out of SalesOrderDetail.tsx unchanged in appearance; the only
+   difference is that the entity's vocabulary (action + field labels, money
+   fields, status pill) now arrives as props instead of being hardcoded.
+
+   The panel is read-only by construction: it renders entries and offers no
+   edit or delete affordance, which is what the append-only requirement needs
+   from the view layer. Fetching stays with the caller so each module keeps its
+   own query key and permission gate. */
+
+import { memo, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { History, X, ChevronDown, ChevronRight } from 'lucide-react';
 import { fmtSen, fmtDate, fmtDateTime } from '@2990s/shared';
 import { Button } from '../Button';
 import {
-  auditActionLabel,
+  auditActionSentence,
   auditFieldLabel,
   type AuditFieldChange,
   type AuditLabelDictionary,
   type AuditLogEntry,
 } from './audit-labels';
+import { historyRows } from './audit-rows';
 import styles from './AuditHistoryPanel.module.css';
 
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -50,6 +63,10 @@ const relTime = (iso: string): string => {
   return fmtDate(iso);
 };
 
+/* What the server actually said, for the failure line. authedFetch throws an
+   Error whose message carries the route's `reason`; anything else is shown as
+   its own string rather than swallowed, because an unrenderable error is still
+   better than a blank. */
 const reasonOf = (error: unknown): string => {
   if (error instanceof Error && error.message) return error.message;
   const s = typeof error === 'string' ? error : String(error ?? '');
@@ -57,19 +74,40 @@ const reasonOf = (error: unknown): string => {
 };
 
 export type AuditHistoryPanelProps = {
+  /* Identifies the record in the drawer title, e.g. the SO doc no. */
   recordLabel: string;
+  /* The drawer's heading before the record, "History" unless what is kept is narrower (a SKU keeps only its
+     active / inactive changes, W3-7). */
+  title?: string;
+  /* Entity name for the dialog's accessible label, e.g. "Sales order". */
   entityName: string;
   entries: AuditLogEntry[];
   isLoading?: boolean;
+  /* The read's failure, if it failed. REQUIRED to be passed explicitly by every
+     binding (they all pass `q.error`), because the alternative is the bug this
+     prop exists to end: react-query leaves `data` undefined on a failure, so a
+     `?? []` turns a server refusal into "No history yet." — and on an audit
+     trail, "nobody touched this document" is the worst wrong answer there is.
+     Found on staging 2026-09-13 against a 500 reading "permission denied for
+     table entity_audit_log". Optional in the TYPE only so the panel keeps
+     rendering for a caller that has no error to report; every caller in this
+     tree passes it. */
   error?: unknown;
   labels: AuditLabelDictionary;
+  /* Per-entry vocabulary for a drawer that mixes documents, e.g. the SO drawer
+     showing its POs' rows. Falls back to `labels`. */
   labelsFor?: (entry: AuditLogEntry) => AuditLabelDictionary;
   onClose: () => void;
+  /* Optional per-entry badge, e.g. the SO status pill on a status change.
+     Returning null renders nothing. */
   renderBadge?: (entry: AuditLogEntry, changes: AuditFieldChange[]) => ReactNode;
 };
 
+/* Memoized: once opened, expanding an entry changes internal state that would
+   otherwise re-render the whole host page. Callers should keep onClose stable. */
 export const AuditHistoryPanel = memo(({
   recordLabel,
+  title = 'History',
   entityName,
   entries,
   isLoading = false,
@@ -80,7 +118,17 @@ export const AuditHistoryPanel = memo(({
   renderBadge,
 }: AuditHistoryPanelProps) => {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const rows = useMemo(() => historyRows(entries), [entries]);
 
+  /* Portal-anchored to <body> so the drawer's `position: fixed` latches to the
+     VIEWPORT. Rendered in place it did not: Layout wraps every page in
+     <PullToRefresh className="… animate-rise">, whose content div carries BOTH an
+     inline `transform: translateY(0px)` and the filled `rise` animation — and a
+     transform other than `none` makes an element the containing block for its
+     fixed descendants. The drawer therefore anchored to the page content box
+     instead of the screen: it parked over the sticky PageHeader, scrolled away
+     with the page, and its inset:0 backdrop dimmed only the content box. Same
+     hazard ModalOverlay's portal already documents. */
   return createPortal(
     <>
       <div className={styles.historyBackdrop} onClick={onClose} />
@@ -88,9 +136,9 @@ export const AuditHistoryPanel = memo(({
         <header className={styles.historyPanelHead}>
           <h3 className={styles.historyPanelTitle}>
             <History {...SM_ICON} />
-            History · {recordLabel}
+            {title} · {recordLabel}
             <span className={styles.historyPanelCount}>
-              ({entries.length})
+              ({rows.length})
             </span>
           </h3>
           <Button variant="ghost" onClick={onClose}>
@@ -99,6 +147,9 @@ export const AuditHistoryPanel = memo(({
         </header>
         <div className={styles.historyPanelBody}>
           {error ? (
+            /* BEFORE isLoading on purpose: react-query keeps the last error
+               while it retries, so reading isLoading first would flicker a
+               permanent refusal between "Loading…" and "No history yet." */
             <p className={styles.historyError}>
               This change log could not be loaded, so what you see here is not
               proof that nothing was changed. Try again in a moment; if it keeps
@@ -106,19 +157,19 @@ export const AuditHistoryPanel = memo(({
             </p>
           ) : isLoading ? (
             <p className={styles.historyLoading}>Loading…</p>
-          ) : entries.length === 0 ? (
+          ) : rows.length === 0 ? (
             <p className={styles.historyEmpty}>
               No history yet.
             </p>
           ) : (
-            entries.map((e) => {
-              const name = e.actor_name_snapshot ?? '(unknown)';
+            rows.map((e) => {
+              const name = e.actor_name_snapshot ?? 'Someone';
               const hue = hashHue(name);
-              const fc: AuditFieldChange[] = Array.isArray(e.field_changes) ? e.field_changes : [];
+              const fc: AuditFieldChange[] = e.field_changes;
               const key = String(e.id);
               const isExpanded = !!expanded[key];
               const dict = labelsFor?.(e) ?? labels;
-              const label = auditActionLabel(e.action, dict);
+              const sentence = auditActionSentence(e.action, dict);
               const badge = renderBadge?.(e, fc) ?? null;
               return (
                 <div key={key} className={styles.historyItem}>
@@ -127,13 +178,13 @@ export const AuditHistoryPanel = memo(({
                     style={{ background: `hsl(${hue}, 50%, 60%)` }}
                     aria-hidden
                   >
-                    {initialsFor(name)}
+                    {initialsFor(e.actor_name_snapshot)}
                   </span>
                   <div>
                     <div className={styles.historyLine}>
                       <span className={styles.historyActor}>{name}</span>
-                      {' performed '}
-                      <strong>{label}</strong>
+                      {' '}
+                      <strong>{sentence}</strong>
                       {badge}
                     </div>
                     <div className={styles.historyMeta}>

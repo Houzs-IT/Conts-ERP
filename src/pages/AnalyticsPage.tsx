@@ -13,15 +13,30 @@ import { useUrlState, SearchBox } from './finance/listKit';
 import { Select } from '../components/Select';
 import { EmptyState } from '../components/States';
 
+/* -----------------------------------------------------------------------------
+ * Analytics / Revenue — `/performance/analytics` and `/finance/revenue`.
+ *
+ * A read-only performance view: one dataset per range, four metrics to look at
+ * it through, the units at each end of the current metric, and where the money
+ * comes from by channel. There are no mutating controls on this screen (it is
+ * absent from BUTTONS.md and the routes.json actionCatalogue), so the only
+ * interactive state is local: the metric and range switches. The range switch
+ * re-reads `/api/analytics?range=`; with no backend in dev the read fails and we
+ * fall back to the local dataset for the active range so the toggle still moves.
+ *
+ * Every delta carries a backend-supplied `tone`. The sign of the number never
+ * decides the colour — an expected seasonal easing is neutral, not red (guide 12).
+ * -------------------------------------------------------------------------- */
+
 type Metric = 'revenue' | 'occupancy' | 'adr' | 'revpar';
 type Range = '3m' | '12m' | 'ytd';
 
 interface Point {
   period: string;
-  revenue: number;
-  occupancy: number;
-  adr: number;
-  revpar: number;
+  revenue: number;     // integer sen
+  occupancy: number;   // percent, e.g. 86.2
+  adr: number;         // integer sen
+  revpar: number;      // integer sen
   isCurrent?: boolean;
 }
 interface Delta { value: number; unit: 'percent' | 'points'; direction: 'up' | 'down' | 'flat'; tone: Tone; note?: string }
@@ -29,18 +44,25 @@ interface UnitRow {
   unitId: string; unitNumber: string; propertyName: string; buildingId?: string; nights?: number;
   occupancy: number; adr: number; revpar: number; revenue: number; rating: number | null;
 }
-interface ChannelShare { channel: BookingChannel; revenue: number; share: number }
-interface Totals { grossBookingValue: number; collectedRevenue: number; managementFees: number; netOwnerPayout: number }
+interface ChannelShare { channel: BookingChannel; revenue: number; share: number } // share is percent
+/** grossBookingValue is the Reservation Income (host payouts), the Dashboard's figure; otherUnitsIncome is what the units it leaves out brought in. */
+interface Totals { grossBookingValue: number; collectedRevenue: number; managementFees: number; netOwnerPayout: number; otherUnitsIncome?: number;
+  /** The statement engine's own income and owner costs for the range, and that the split is an estimate (functions/_lib/ownerEstimate.ts). */
+  statementIncome?: number; ownerCosts?: number; estimate?: boolean }
 
 interface AnalyticsPayload {
   generatedAt: string; currency: string; range: Range;
   points: Point[];
   deltas: Record<Metric, Delta>;
   totals: Totals;
+  /** The whole window (older payloads lack it; the current month's point stands in). */
   summary?: { revenue: number; occupancy: number; adr: number; revpar: number; nights: number; listedUnits: number };
   units: UnitRow[];
   channelMix: ChannelShare[];
 }
+
+/* ------------------------------------------------------------------- data -- */
+/* RevPAR is derived from ADR and occupancy so the three never drift apart. */
 
 const pt = (period: string, revenue: number, occupancy: number, adr: number, isCurrent?: boolean): Point =>
   ({ period, revenue, occupancy, adr, revpar: Math.round((adr * occupancy) / 100), isCurrent });
@@ -72,6 +94,8 @@ const DATA: Record<Range, AnalyticsPayload> = {
       pt('2026-08', 11600000, 84.1, 27100),
       pt('2026-09', 12200000, 86.2, 27600, true),
     ],
+    // Revenue is down against the previous quarter — but a known post-peak easing,
+    // so the backend keeps it neutral rather than red.
     deltas: {
       revenue:   { value: 3.1,  unit: 'percent', direction: 'down', tone: 'neutral', note: 'Expected easing after the mid-year peak.' },
       occupancy: { value: 3.8,  unit: 'points',  direction: 'up',   tone: 'success' },
@@ -134,23 +158,27 @@ const DATA: Record<Range, AnalyticsPayload> = {
   },
 };
 
+/* ---------------------------------------------------------------- metrics -- */
+
 const compactMoney = rmCompact;
 
+/** Any row that carries the four metric figures — both a trend Point and a UnitRow do. */
 type MetricBearing = { revenue: number; occupancy: number; adr: number; revpar: number };
 
 const METRICS: Record<Metric, {
   label: string;
   pick: (p: MetricBearing) => number;
-  full: (v: number) => string;
-  bar: (v: number) => string;
+  full: (v: number) => string;   // headline / row value
+  bar: (v: number) => string;    // compact label above a bar
 }> = {
-  revenue:   { label: 'Earnings',   pick: p => p.revenue,   full: v => rm(v), bar: compactMoney },
+  revenue:   { label: 'Reservation Income',   pick: p => p.revenue,   full: v => rm(v), bar: compactMoney },
   occupancy: { label: 'Occupancy', pick: p => p.occupancy, full: v => `${v.toFixed(1)}%`,      bar: v => `${v.toFixed(0)}%` },
   adr:       { label: 'Avg nightly price',       pick: p => p.adr,       full: v => rm(v), bar: compactMoney },
   revpar:    { label: 'Earnings per night (all nights)',    pick: p => p.revpar,    full: v => rm(v), bar: compactMoney },
 };
 
 const METRIC_ORDER: Metric[] = ['revenue', 'occupancy', 'adr', 'revpar'];
+/** Columns on the best / weakest lists. */
 const RANK_COLS = ['revenue', 'occupancy', 'adr', 'rating'] as const;
 const RANK_COL_LABEL: Record<(typeof RANK_COLS)[number], string> = { revenue: 'Earnings', occupancy: 'Occupancy', adr: 'Nightly', rating: 'Rating' };
 
@@ -167,6 +195,8 @@ const RANGE_SUB: Record<Range, string> = {
 const ARROW: Record<'up' | 'down' | 'flat', string> = { up: '↑', down: '↓', flat: '→' };
 const deltaText = (d: Delta) => d.note && d.value === 0 ? 'no earlier figures' : `${ARROW[d.direction]} ${d.value.toFixed(1)}${d.unit === 'points' ? ' pts' : '%'}`;
 
+/* ------------------------------------------------------------------- page -- */
+
 export default function AnalyticsPage() {
   const url = useUrlState();
   const metric: Metric = (METRIC_ORDER as string[]).includes(url.get('metric')) ? url.get('metric') as Metric : 'revenue';
@@ -175,6 +205,8 @@ export default function AnalyticsPage() {
   const setRange = (k: Range) => url.set({ range: k === '12m' ? null : k });
 
   const q = useApi<AnalyticsPayload>(`/analytics?range=${range}`, DATA[range]);
+  // No backend in dev: a range change fails to refetch, so fall back to the local
+  // dataset for the active range and keep the toggle visibly live.
   const d = (q.error ? null : q.data) ?? (import.meta.env.DEV ? DATA[range] : EMPTY);
 
   const m = METRICS[metric];
@@ -183,8 +215,12 @@ export default function AnalyticsPage() {
   const current = points.find(p => p.isCurrent) ?? points[points.length - 1];
   const headline = d.summary ? m.pick(d.summary) : current ? m.pick(current) : 0;
 
+  // Best and weakest are ranked by whichever metric is in focus, so the switch
+  // drives all three panels at once.
   const ranked = [...d.units].sort((a, b) => m.pick(b) - m.pick(a));
   const best = ranked.slice(0, 4);
+  // Units with no booked nights in the window are not "weak performers", they were not selling (not
+  // connected, blocked or new): they are counted separately rather than filling the weakest list.
   const idle = d.units.filter(u => (u.nights ?? (u.revenue > 0 ? 1 : 0)) === 0).length;
   const weakest = ranked.filter(u => (u.nights ?? (u.revenue > 0 ? 1 : 0)) > 0).slice(-4).reverse();
 
@@ -196,11 +232,12 @@ export default function AnalyticsPage() {
     <>
       <PageHeader
         title="Performance"
-        sub={`${RANGE_SUB[range]} · guest totals, each reservation split by night into the months it covers`}
+        sub={`${RANGE_SUB[range]} · Reservation Income, each reservation split by night into the months it covers`}
       />
 
       {q.error && <StaleBanner message={`Showing the last figures we have. ${q.error}`} onRetry={q.reload} />}
 
+      {/* Metric switch + trend chart --------------------------------------- */}
       <Card style={{ padding: 0 }}>
         <div className="flex flex-col gap-5 p-4 sm:p-6">
           <div className="flex items-start justify-between gap-[14px] flex-wrap">
@@ -213,8 +250,12 @@ export default function AnalyticsPage() {
               <span className="text-meta text-muted-ink [text-wrap:pretty]">
                 vs {range === 'ytd' ? 'the same period last year' : 'the prior window'}
               </span>
+              <span className="text-meta text-muted-ink [text-wrap:pretty]">
+                Occupancy is booked nights over the days each unit was live, the same rule as the Dashboard; rent to rent is left out.
+              </span>
             </div>
 
+            {/* Range toggle — re-reads /api/analytics?range= */}
             <Segmented label="Range" options={RANGES} value={range} onChange={setRange} />
           </div>
 
@@ -235,18 +276,27 @@ export default function AnalyticsPage() {
             })} />
           )}
 
+          {/* The four totals are distinct definitions and are never merged. */}
           <TotalsRow items={[
-            { label: 'Guest total', value: money(d.totals.grossBookingValue) },
-            { label: 'Earnings', value: money(d.totals.collectedRevenue) },
-            { label: 'Operator share', value: money(d.totals.managementFees) },
-            { label: 'Net Payout to Owner', value: money(d.totals.netOwnerPayout) },
+            { label: 'Reservation Income', value: money(d.totals.grossBookingValue) },
+            { label: 'Recorded as paid', value: money(d.totals.collectedRevenue) },
+            { label: d.totals.estimate ? 'Operator share (estimate)' : 'Operator share', value: money(d.totals.managementFees) },
+            { label: d.totals.estimate ? 'Net Payout to Owner (estimate)' : 'Net Payout to Owner', value: money(d.totals.netOwnerPayout) },
           ]} />
           <span className="text-meta text-muted-ink -mt-2 [text-wrap:pretty]">
-            Operator share and Net Payout to Owner come from the owner statements for these months. A month with no statements adds nothing yet.
+            Reservation Income is each reservation's host payout (from October 2026; earlier months, the payout recorded), the same figure as the
+            Dashboard, not what the guest paid; Recorded as paid is what has been recorded as received so far.
+            {!blank && (d.totals.otherUnitsIncome ?? 0) > 0 && ` Reservations in rent to rent and non-rental units brought in ${rm(d.totals.otherUnitsIncome ?? 0)} more; it is left out here, as on the Dashboard.`}
+          </span>
+          <span className="text-meta text-muted-ink -mt-2 [text-wrap:pretty]">
+            Operator share and Net Payout to Owner are worked out like the owner statements, the Owners page and the Dashboard, for every month of the range
+            {!blank && d.totals.statementIncome != null ? `: gross income ${rm(d.totals.statementIncome)} less owner costs ${rm(d.totals.ownerCosts ?? 0)} is the operator share plus the owners' share; the net payout also adds minimum top-ups, fixed rents and Owner Adjustments` : ''}.
+            They are estimates until each month's statement is final, and are not a sum of the statements already saved.
           </span>
         </div>
       </Card>
 
+      {/* Best / weakest, ranked by the active metric ----------------------- */}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(300px,1fr))] gap-5">
         {[{ key: 'best', title: 'Best performing', rows: best }, { key: 'weak', title: 'Weakest performing', rows: weakest }].map(g => (
           <Card key={g.key}>
@@ -284,8 +334,9 @@ export default function AnalyticsPage() {
 
       <UnitTable units={d.units} metric={metric} loading={loading} range={range} />
 
+      {/* Channel mix ------------------------------------------------------- */}
       <Card>
-        <CardHeader title="Where earnings came from" right={<span className="text-meta text-muted-ink">share of guest total</span>} />
+        <CardHeader title="Where earnings came from" right={<span className="text-meta text-muted-ink">share of Reservation Income</span>} />
         <div className="flex flex-col gap-0">
           {loading ? <TableSkeleton rows={4} cols={2} /> : (d.channelMix ?? []).map(c => (
             <div key={c.channel} className="flex items-center gap-[14px] px-5 py-[13px] [border-top:1px_solid_var(--color-line-soft)]">
@@ -298,6 +349,7 @@ export default function AnalyticsPage() {
                     {'  ·  '}{rm(c.revenue)}
                   </span>
                 </div>
+                {/* Channel colour is identity, not status — every row is also labelled. */}
                 <div aria-hidden className="h-2 rounded-full overflow-hidden" style={{ background: CHANNEL_META[c.channel].tint }}>
                   <div className="h-full rounded-full" style={{ width: `${c.share}%`, background: CHANNEL_META[c.channel].hex }} />
                 </div>
@@ -310,6 +362,9 @@ export default function AnalyticsPage() {
   );
 }
 
+/* --------------------------------------------------------------- pieces -- */
+
+/** Every listed unit for the window, sortable and filterable by any column, with a building filter and totals. */
 function UnitTable({ units, metric, loading, range }: { units: UnitRow[]; metric: Metric; loading: boolean; range: Range }) {
   const url = useUrlState();
   const q = url.get('uq').toLowerCase();
@@ -321,6 +376,7 @@ function UnitTable({ units, metric, loading, range }: { units: UnitRow[]; metric
     return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1])).map(([value, label]) => ({ value, label }));
   }, [units]);
 
+  // Largest first by the metric in focus until someone sorts by a column.
   const rows = useMemo(() => {
     const m = METRICS[metric];
     return units.filter(u =>

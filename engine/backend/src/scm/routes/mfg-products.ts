@@ -1,12 +1,34 @@
+// ----------------------------------------------------------------------------
+// /mfg-products — Manufacturer SKU master (HOOKKA port).
+//
+// Separate from /products (the retail/POS catalogue). Wires into the
+// Products & Maintenance page in apps/backend.
+//
+// Endpoints:
+//   GET  /mfg-products?category=BEDFRAME&search=hilton
+//   GET  /mfg-products/:id
+//   PATCH /mfg-products/:id   body: { basePriceSen?, price1Sen?, ..., notes? }
+//
+// CREATE is intentionally deferred to a follow-up — most SKUs come from
+// the Excel import. Inline create in the UI hits POST /mfg-products once
+// we add a `create_mfg_product_with_history` RPC (mirrors the retail
+// /products POST pattern at apps/api/src/routes/products.ts:37).
+// ----------------------------------------------------------------------------
+
 import { Hono, type Context } from 'hono';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { supabaseAuth } from '../middleware/auth';
 import { escapeForOr } from '../lib/postgrest-search';
-import { paginateAll } from '../lib/paginate-all';
+import { chunkIn, paginateAll, type PageResult } from '../lib/paginate-all';
+import { pgrestIn } from '../lib/pgrest-in-list';
+import { inArm } from '../lib/so-ref-search';
 import { findSkuUsage, usageCheckFailedBody } from '../lib/sku-usage';
+import { SKU_NEVER_DELETED, skusAreNeverDeleted } from '../lib/sku-never-deleted';
+import { callerCompanySide, parseCompanySide, parseBrandingFilter, writeCompanySide, writeCompanySides } from '../lib/sku-company-side';
 import { productToBindingPatch, type ProductSeatCost } from '../lib/cost-anchor-sync';
 import { autoDeriveEnabled, mergeRetailOntoDerivedSeatGrid } from '../lib/auto-derive-cost';
-import { resolveProductCostAnchor, comparableCostSen, type SupplierBindingCost } from '../lib/derive-product-cost-from-suppliers';
+import { resolveProductCostAnchor, comparableCostSen, mainSupplierIdOf, type SupplierBindingCost } from '../lib/derive-product-cost-from-suppliers';
+import { CUSTOMER_SUPPLIER_CODE, isCustomerGoods } from '../lib/renovation-flow-rules';
 import { readMfgProductBindings } from '../lib/supplier-bindings';
 import { moduleCodeFromSku, normalizeSofaTier, parseDefaultFreeGifts } from '../shared';
 import { canEditSku, canWriteScmConfig, canViewScmProductCost, hasHouzsPerm, SKU_EDIT_KEY } from '../lib/houzs-perms';
@@ -32,6 +54,7 @@ import {
 } from './mfg-product-photos';
 import { loadCategoryGroups, loadSubCategories, loadUoms } from './renovation-catalog-settings';
 import { resolveDefaultParty, type BindingForParty } from '../lib/default-supply-party';
+import { assertAuditWritable, auditUnavailableBody, recordEntityAudit, statusChange, type AuditActor } from '../lib/entity-audit';
 
 export const mfgProducts = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -57,6 +80,7 @@ async function requireRole(c: AppContext): Promise<{ ok: true } | { ok: false; r
   return { ok: true };
 }
 
+// Allowed values for the `field` column on master_price_history.
 const PRICE_FIELDS = new Set(['base_price_sen', 'price1_sen', 'cost_price_sen', 'sell_price_sen', 'pwp_price_sen']);
 
 /* ── Cost anchor (migration 0177; sofa one-way 2026-07-20) ─────────────────
@@ -89,6 +113,9 @@ async function syncAnchorBindingFromProduct(
   companyId: number | null,
 ): Promise<void> {
   try {
+    // The anchor binding for this code (at most one — enforced app-side).
+    // Multi-company: item_code is shared across companies, so pin to the
+    // active company or the maybeSingle() could resolve the other company's row.
     let bindingQ = supabase
       .from('supplier_material_bindings')
       .select('id, price_matrix')
@@ -99,6 +126,8 @@ async function syncAnchorBindingFromProduct(
     const { data: binding } = await bindingQ.maybeSingle();
     if (!binding) return;
 
+    // Category drives the mapping lane — read it off the product row we just
+    // updated (passed in so we don't re-query mfg_products).
     let prodQ = supabase
       .from('mfg_products')
       .select('category')
@@ -129,24 +158,81 @@ async function syncAnchorBindingFromProduct(
   }
 }
 
+// ── GET / ──────────────────────────────────────────────────────────────
 export const PICKER_LIMIT_MAX = 200;
+/** Codes one ?code= lookup may name; a longer document sends a second request. */
+export const CODE_LOOKUP_MAX = 100;
+/** Item codes a typed supplier SKU may add to one search. */
+const SUPPLIER_SKU_MATCH_CAP = 200;
+const LIST_SORTS: Readonly<Record<string, { col: string; ascending: boolean }>> = {
+  'code:asc': { col: 'code', ascending: true },
+  'name:asc': { col: 'name', ascending: true },
+  'base_price_sen:desc': { col: 'base_price_sen', ascending: false },
+};
 export const listMfgProductsHandler = async (c: AppContext) => {
   const category = c.req.query('category');
-  const search = c.req.query('search');
+  /* ?page= (a page index from 0) with ?pageSize= and ?q= is the paged contract the phone lists speak; it answers
+     { products, total, page, pageSize }. It is ?limit= / ?offset= / ?search= / ?withTotal=1 under other names. */
+  const pageRaw = c.req.query('page');
+  const paged = pageRaw !== undefined && pageRaw !== '';
+  const page = paged ? Math.max(0, Math.trunc(Number(pageRaw)) || 0) : 0;
+  const pageSizeRaw = Number(c.req.query('pageSize'));
+  const pageSize = Number.isFinite(pageSizeRaw) && pageSizeRaw > 0 ? Math.min(PICKER_LIMIT_MAX, Math.trunc(pageSizeRaw)) : 50;
+  const search = (paged ? c.req.query('q') : undefined) ?? c.req.query('search');
+  /* ?code= (repeated, so a code holding a comma cannot split): exactly these SKUs, for a document to show the names
+     and categories of the lines it already holds without the whole master. A GET for the same reason as
+     /product-models/by-code-batch: a POST here needs `edit` on Products. */
+  const lookupCodes = [...new Set((c.req.queries('code') ?? []).map((x) => x.trim()).filter(Boolean))];
+  if (lookupCodes.length > CODE_LOOKUP_MAX) return c.json({ error: 'bad_request', reason: `at most ${CODE_LOOKUP_MAX} codes per request` }, 400);
+  /* ?supplierId=: the SKUs this supplier is bound to, so a purchase screen knows which of the supplier's items are
+     still offered without the whole master. */
+  const supplierId = c.req.query('supplierId')?.trim() || null;
+  /* ?bySupplierSku=1: a search also finds a SKU by any supplier's own code for it (the purchase order's item window). */
+  const bySupplierSku = c.req.query('bySupplierSku') === '1';
+  const sort = LIST_SORTS[c.req.query('sort') ?? ''] ?? LIST_SORTS['code:asc']!;
+  // B1 — the SKU Master screen asks for the per-row cost-anchor STATE (its cost
+  // column marker). OPT-IN via ?anchorState=1 so the SO / PO / GRN catalog pickers
+  // that load this SAME list stay a plain column read with no extra binding query.
   const wantAnchorState = c.req.query('anchorState') === '1';
+  /* Renovation SKU Master (Conts): ?group= / ?sub= filter on the derived
+     category_group / sub_category; ?status=all includes INACTIVE (a photo-group
+     SKU waits there for its photo); ?withPhotos=1 and ?withMain=1 add the
+     primary photo and the default PO party. All opt-in, so the pickers that load
+     this same list are unchanged. */
   const group = c.req.query('group')?.trim().toUpperCase() || null;
   const sub = c.req.query('sub')?.trim().toUpperCase() || null;
   const allStatuses = c.req.query('status') === 'all';
   const wantPhotos = c.req.query('withPhotos') === '1';
   const wantMain = c.req.query('withMain') === '1';
+  /* ?limit= (audit 20 Nov 2026): the search-as-you-type pickers ask for the first matches only, in code order, instead
+     of the whole catalogue. Without it, every row as before. */
   const limitRaw = Number(c.req.query('limit'));
-  const pickLimit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(PICKER_LIMIT_MAX, Math.floor(limitRaw)) : null;
+  const pickLimit = paged ? pageSize : Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(PICKER_LIMIT_MAX, Math.floor(limitRaw)) : null;
   const offsetRaw = Math.floor(Number(c.req.query('offset')));
-  const pickOffset = pickLimit != null && Number.isFinite(offsetRaw) && offsetRaw > 0 ? offsetRaw : 0;
-  const wantTotal = pickLimit != null && c.req.query('withTotal') === '1';
+  const pickOffset = paged ? page * pageSize : pickLimit != null && Number.isFinite(offsetRaw) && offsetRaw > 0 ? offsetRaw : 0;
+  const wantTotal = paged || (pickLimit != null && c.req.query('withTotal') === '1');
   const supabase = c.get('supabase');
+  /* Branding (lib/sku-company-side): a salesperson on one brand is offered that brand's SKUs and the unbranded ones;
+     ?branding= is the SKU Master's own filter (conts, dream_crafter or none). */
+  const mySide = await callerCompanySide(c).catch(() => null);
+  const brandingFilter = parseBrandingFilter(c.req.query('branding'));
 
+  // PR #104 — Commander 2026-05-26: dropped fabric_usage_sen /
+  // production_time_minutes / fabric_color from the public shape. The
+  // columns still exist in the DB (historical data preserved) but
+  // 2990's retail catalogue doesn't surface or write them anymore.
+  // PostgREST caps a single response at 1000 rows even without a .limit(), so
+  // the ACTIVE SKU master (1141 rows live) was silently truncated to 1000.
+  // Page through with .range() and concatenate the lot.
   const s = search ? escapeForOr(search) : '';
+  /* A failed read of the supplier codes leaves the search as it was: code, name, description and barcode. */
+  let supplierSkuArm: string[] = [];
+  if (s && bySupplierSku) {
+    const { data: hits } = await scopeToCompany(
+      supabase.from('supplier_material_bindings').select('item_code').eq('material_kind', 'mfg_product').ilike('supplier_sku', `%${s}%`), c,
+    ).limit(SUPPLIER_SKU_MATCH_CAP);
+    supplierSkuArm = inArm('code', [...new Set(((hits ?? []) as Array<{ item_code: string | null }>).map((h) => String(h.item_code ?? '')).filter(Boolean))]);
+  }
   /* 防呆 — cost_price_sen IS NOT IN THIS SELECT, AND ITS ABSENCE IS THE GATE.
      There is no canViewScmProductCost strip below because there is nothing to
      strip: unlike GET /:id (select('*'), so it needs one), this select is an
@@ -165,32 +251,67 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      records why it cannot be stripped blind (the sofa chain resolves a CHARGED
      price through the same field, so a blind strip reprices a build). That one
      needs the owner's ruling, not a strip. */
-  const read = (from: number, to: number) => {
+  const read = (from: number, to: number, onlyCodes?: readonly string[]) => {
     let q = supabase
       .from('mfg_products')
       .select(
         'id, code, name, category, description, base_model, size_code, size_label, base_price_sen, price1_sen, sell_price_sen, pwp_price_sen, ' +
           'unit_m3_milli, status, pos_active, one_shot, source_doc_no, included_addons, sku_code, model_id, ' +
           'branding, barcode, sub_assemblies, pieces, seat_height_prices, default_variants, updated_at, ' +
-          'category_group, sub_category, uom, ' +
+          'category_group, sub_category, uom, company_side, ' +
+          // Commander 2026-05-29 — surface the Model's allowed_options so the SO
+          // line editor can hide variant choices the SKU doesn't allow, which
+          // heads off SOME variant_not_allowed refusals on save. NOT all of
+          // them, and the old wording ("instead of letting them be picked and
+          // failing on save") claimed otherwise: hiding options can only help a
+          // field that has a picker. `total_height` is computed from divan +
+          // leg + gap with no input on the form, and `size_code` /
+          // `compartment` are read off the product row, so those refuse on save
+          // no matter what this select returns (2026-08-18).
           'model:product_models(allowed_options)',
         wantTotal ? { count: 'exact' } : undefined,
       )
-      .order('code', { ascending: true });
+      // A SKU with no price comes last, not first, when the dearest is asked for first.
+      .order(sort.col, sort.col === 'code' ? { ascending: true } : { ascending: sort.ascending, nullsFirst: false });
+    // code is unique in a company, so pages of a list sorted by name or price neither skip nor repeat a row.
+    if (sort.col !== 'code') q = q.order('code', { ascending: true });
+    if (onlyCodes) q = pgrestIn(q, 'code', onlyCodes);
     if (!allStatuses) q = q.eq('status', 'ACTIVE');
     if (category) q = q.in('category', categoriesInGroup(category));
     if (group) q = q.eq('category_group', group);
     if (sub) q = q.eq('sub_category', sub);
-    if (s) q = q.or(`code.ilike.%${s}%,name.ilike.%${s}%,description.ilike.%${s}%,barcode.ilike.%${s}%`);
-    q = scopeToCompany(q, c);
+    if (mySide) q = q.or(`company_side.is.null,company_side.eq.${mySide}`);
+    if (brandingFilter === 'none') q = q.is('company_side', null);
+    else if (brandingFilter) q = q.eq('company_side', brandingFilter);
+    // 0166 — barcode rides the same OR-chain so a scanner blast into the SKU
+    // Master search box finds the row (escapeForOr keeps the grammar safe).
+    // The phone list's search box also read the brand (AKEMI, NESTHOUZ...), so its paged search does too.
+    if (s) q = q.or([`code.ilike.%${s}%`, `name.ilike.%${s}%`, `description.ilike.%${s}%`, `barcode.ilike.%${s}%`, ...(paged ? [`branding.ilike.%${s}%`] : []), ...supplierSkuArm].join(','));
+    q = scopeToCompany(q, c); // multi-company: mfg_products are per-company
     return q.range(from, to);
   };
-  const { data, error, count } = pickLimit != null
-    ? await read(pickOffset, pickOffset + pickLimit)
-    : { ...(await paginateAll(read)), count: null };
+  type ListRead = { data: unknown[] | null; error: { message: string } | null; count: number | null };
+  const readList = async (): Promise<ListRead> => {
+    if (supplierId) {
+      const bound = await paginateAll<{ item_code: string | null }>((from, to) =>
+        scopeToCompany(supabase.from('supplier_material_bindings').select('item_code').eq('supplier_id', supplierId), c)
+          .order('item_code').order('id').range(from, to));
+      if (bound.error) return { data: null, error: bound.error, count: null };
+      const boundCodes = [...new Set((bound.data ?? []).map((b) => String(b.item_code ?? '')).filter(Boolean))];
+      const rows = await chunkIn<Record<string, unknown>>(boundCodes, (batch, from, to) => read(from, to, batch) as unknown as PromiseLike<PageResult<Record<string, unknown>>>);
+      return { data: rows.error ? null : rows.data.sort((a, b) => String(a.code).localeCompare(String(b.code))), error: rows.error, count: null };
+    }
+    if (lookupCodes.length > 0) return { ...(await read(0, lookupCodes.length - 1, lookupCodes)), count: null } as unknown as ListRead;
+    if (pickLimit != null) return (await read(pickOffset, pickOffset + pickLimit)) as unknown as ListRead; // one row past the limit tells the picker there are more
+    return { ...(await paginateAll(read)), count: null } as unknown as ListRead;
+  };
+  /* A supplier's SKUs and a code lookup answer every row they name: no page, no "more". */
+  const listLimit = supplierId || lookupCodes.length > 0 ? null : pickLimit;
+  const { data, error, count } = await readList();
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
-  const more = pickLimit != null && (data ?? []).length > pickLimit;
-  const products: Array<Record<string, unknown>> = ((pickLimit != null ? (data ?? []).slice(0, pickLimit) : (data ?? [])) as unknown as Array<Record<string, unknown> & { model?: { allowed_options: unknown } | Array<{ allowed_options: unknown }> | null }>)
+  // Flatten the joined model → a plain allowed_options field on each product.
+  const more = listLimit != null && (data ?? []).length > listLimit;
+  const products: Array<Record<string, unknown>> = ((listLimit != null ? (data ?? []).slice(0, listLimit) : (data ?? [])) as unknown as Array<Record<string, unknown> & { model?: { allowed_options: unknown } | Array<{ allowed_options: unknown }> | null }>)
     .map(({ model, ...p }) => {
       const m = Array.isArray(model) ? model[0] : model;
       return { ...p, allowed_options: m?.allowed_options ?? null };
@@ -221,16 +342,24 @@ export const listMfgProductsHandler = async (c: AppContext) => {
         arr.push({ supplier_id: b.supplier_id, is_main_supplier: b.is_main_supplier, unit_price_sen: b.unit_price_sen, price_matrix: b.price_matrix });
         byCode.set(b.item_code, arr);
       }
+      /* A customer-supplied SKU (main supplier CUSTOMER) costs 0 by design: no "Gap" marker. A failed read of the
+         CUSTOMER row only leaves those SKUs marked as before. */
+      const { data: customer } = await scopeToCompany(supabase.from('suppliers').select('id').eq('code', CUSTOMER_SUPPLIER_CODE), c).maybeSingle();
+      const customerId = (customer as { id: string } | null)?.id ?? null;
       for (const p of products) {
+        const rows = byCode.get(String(p.code)) ?? [];
         p.costAnchorState = resolveProductCostAnchor(
           (p.category as string | null) ?? null,
-          byCode.get(String(p.code)) ?? [],
+          rows,
+          { customerSupplied: customerId != null && mainSupplierIdOf(rows) === customerId },
         ).state;
       }
     }
   }
   if (wantPhotos && products.length > 0) {
     const photos = await primaryPhotosFor(supabase, products.map((p) => String(p.id)), Number(activeCompanyId(c)));
+    // A failed photo read leaves the fields off (the screen shows no thumbnail),
+    // it never claims "0 photos".
     if (photos.ok) {
       for (const p of products) {
         const ph = photos.byProduct.get(String(p.id));
@@ -260,6 +389,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
         const list = byCode.get(String(p.code)) ?? [];
         const party = resolveDefaultParty(list);
         p.supplierCount = list.length;
+        // Every supplier's own code for the SKU, so the PO item picker finds it by a supplier's SKU.
         p.supplierSkus = [...new Set(list.map((b) => b.supplier_sku).filter(Boolean))];
         p.mainSupplierId = party?.supplierId ?? null;
         p.mainSupplierName = party ? (names.get(party.supplierId) ?? null) : null;
@@ -267,6 +397,17 @@ export const listMfgProductsHandler = async (c: AppContext) => {
       }
     }
   }
+  /* Perf (go-live) — the 1141-row SKU master is the catalog picker every SO /
+     PO / GRN / DO "new" page loads, and it changes rarely (price/config edits,
+     not per-order). A short PRIVATE max-age lets the browser reuse the payload
+     across a burst of page opens without a fresh 2-page paginate round-trip,
+     while staying per-user (never shared/CDN) and short enough that a
+     commander price edit shows within a minute. Follows the existing
+     `private, max-age` header convention used elsewhere in this router. */
+  // The SKU Master's all-status view changes as people edit it: never cached.
+  /* SKUs by company (lib/sku-company-side): each row says its company, and a caller on one company does not see the
+     other company's. A read that fails leaves the list as it is: the limit is about what is offered, not a secret. */
+  const shown: Array<Record<string, unknown>> = products.map(({ company_side, ...p }) => ({ ...p, companySide: company_side ?? null }));
   c.header('cache-control', allStatuses ? 'no-store' : 'private, max-age=60');
   /* Multi-company (fix/so-product-company-scope): the 60s PRIVATE cache is keyed
      by URL only, but the ACTIVE company travels in the X-Company-Id REQUEST header
@@ -279,9 +420,33 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      stale one. Vary partitions the private cache per active company so a switch
      misses and refetches the correct list. See BUG-HISTORY.md 2026-07-19. */
   c.header('vary', 'X-Company-Id');
-  return c.json(pickLimit != null ? { products, more, ...(wantTotal ? { total: count ?? products.length } : {}) } : { products });
+  return c.json(listLimit != null ? { products: shown, more, ...(wantTotal ? { total: count ?? products.length } : {}), ...(paged ? { page, pageSize } : {}) } : { products: shown });
 };
 mfgProducts.get('/', listMfgProductsHandler);
+
+// ── GET /bound-codes ─────────────────────────────────────────────────────
+// Company-scoped set of mfg_product item codes that already carry at least one
+// supplier binding. Powers the SKU Master "no supplier binding" filter so staff
+// can find SKUs still missing a supplier and fill them one by one. Read-only,
+// selects only item_code (cheap) and paginates so >1000 bindings are not
+// silently truncated. Declared before GET /:id so the static path wins.
+/* The groups and sub-categories that hold at least one SKU this caller is offered. A salesperson on one brand sees
+   only those (owner, 25 Dec 2026: "only see their brand's products and categories"); everyone else is not limited. */
+mfgProducts.get('/visible-categories', async (c) => {
+  const mySide = await callerCompanySide(c).catch(() => null);
+  if (!mySide) return c.json({ limited: false, groups: [], subs: [] });
+  const { data, error } = await scopeToCompany(
+    c.get('supabase').from('mfg_products').select('category_group, sub_category').eq('status', 'ACTIVE').or(`company_side.is.null,company_side.eq.${mySide}`),
+    c,
+  ).limit(5000);
+  if (error) return c.json({ limited: false, groups: [], subs: [] });
+  const rows = (data as unknown as Array<{ category_group: string | null; sub_category: string | null }> | null) ?? [];
+  return c.json({
+    limited: true,
+    groups: [...new Set(rows.map((r) => r.category_group).filter((g): g is string => Boolean(g)))],
+    subs: [...new Set(rows.map((r) => r.sub_category).filter((s2): s2 is string => Boolean(s2)))],
+  });
+});
 
 mfgProducts.get('/bound-codes', async (c) => {
   const supabase = c.get('supabase');
@@ -306,8 +471,16 @@ mfgProducts.get('/bound-codes', async (c) => {
   return c.json({ codes });
 });
 
+// ── POST / ─────────────────────────────────────────────────────────────
+// Create a new mfg_product. id is text PK — we generate a short uuid-ish
+// id since the existing import uses Excel-style ids like 'mfg-xxxxxxx'.
+/* The `mfg_product_category` enum list lives in shared/product-categories.ts
+   (one home, mirrored to the frontend); re-exported here for the routes that
+   have always imported it from this file. */
 export { MFG_PRODUCT_CATEGORIES };
 const VALID_CATEGORIES = new Set<string>(MFG_PRODUCT_CATEGORIES);
+/* Exported so the renovation create rules (sub-category, unit, photo-gated
+   status) can be driven by a test. */
 const SKU_CREATE_KEY = 'scm.products.create_sku';
 const SKU_CREATE_PATH = /\/mfg-products\/?$/;
 const SKU_PRICE_FIELDS = ['basePriceSen', 'price1Sen', 'costPriceSen'] as const;
@@ -337,6 +510,29 @@ export const skuEditBypass = (c: AppContext): boolean => {
 
 export const skuWriteBypass = (c: AppContext): boolean => skuCreateBypass(c) || skuEditBypass(c);
 
+type SkuStatusEvent = {
+  id: string;
+  code: string;
+  action: 'CREATE' | 'UPDATE';
+  from: string | null;
+  to: string;
+  source?: 'web' | 'import';
+};
+
+const recordSkuStatusChange = async (c: AppContext, companyId: number, event: SkuStatusEvent): Promise<void> => {
+  await recordEntityAudit(c.get('supabase'), {
+    entityType: 'MFG_PRODUCT',
+    entityId: event.id,
+    entityDocNo: event.code,
+    action: event.action,
+    actor: c.get('houzsUser') as AuditActor | undefined,
+    companyId,
+    fieldChanges: statusChange(event.from, event.to),
+    statusSnapshot: event.to,
+    source: event.source,
+  });
+};
+
 export const createMfgProductHandler = async (c: AppContext) => {
   const isConfigWriter = canWriteScmConfig(c);
   if (!isConfigWriter && !hasHouzsPerm(c, SKU_CREATE_KEY)) {
@@ -355,11 +551,14 @@ export const createMfgProductHandler = async (c: AppContext) => {
   const category = String(body.category ?? '').trim();
   if (!code)  return c.json({ error: 'code_required' }, 400);
   if (!name)  return c.json({ error: 'name_required' }, 400);
+  /* The enum list is the fast path; a category staff added at run time is in the master list. */
   let liveGroups: string[] = [];
   if (!VALID_CATEGORIES.has(category)) {
     try { liveGroups = (await loadCategoryGroups(c.get('supabase'))).map((g) => g.code); } catch (e) { return c.json({ error: 'load_failed', reason: (e as Error).message }, 500); }
     if (!liveGroups.includes(category)) return c.json({ error: 'invalid_category', allowed: [...VALID_CATEGORIES, ...liveGroups] }, 400);
   }
+  /* Renovation catalog: a new group (WORKS, BUILTIN, ...) needs a sub-category of
+     that group; a legacy Houzs category may carry one but does not need it. */
   const subCategory = typeof body.subCategory === 'string' && body.subCategory.trim() ? body.subCategory.trim().toUpperCase() : null;
   const pair = subCategory ? validateCategoryPair(category, subCategory, (await loadSubCategories(c.get('supabase'))).filter((s) => s.active !== false), liveGroups) : validateCategoryPair(category, null, undefined, liveGroups);
   if (!pair.ok) return c.json({ error: pair.error }, 400);
@@ -367,13 +566,18 @@ export const createMfgProductHandler = async (c: AppContext) => {
   if (uom) {
     let uoms: Awaited<ReturnType<typeof loadUoms>>;
     try { uoms = await loadUoms(c.get('supabase')); } catch (e) { return c.json({ error: 'load_failed', reason: (e as Error).message }, 500); }
+    // A hidden unit cannot be picked for a new SKU.
     if (!isUom(uom, uoms.filter((u) => u.active !== false))) return c.json({ error: 'invalid_uom' }, 400);
   }
 
+  // Company is the only scope boundary (service role bypasses RLS), and
+  // ensureModelForSku needs it — require it up front.
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
 
   const supabase = c.get('supabase');
+  // Generate a stable id matching the existing seed convention. crypto is
+  // global in CF Workers; fall back if absent.
   const rand = (typeof crypto !== 'undefined' && crypto.randomUUID)
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -394,11 +598,23 @@ export const createMfgProductHandler = async (c: AppContext) => {
     cost_price_sen: body.costPriceSen == null ? 0 : Number(body.costPriceSen),
     unit_m3_milli: body.unitM3Milli == null ? 0 : Number(body.unitM3Milli),
     branding: (body.branding as string) ?? null,
+    // 0166 — optional free-text barcode on create.
     barcode: typeof body.barcode === 'string' && body.barcode.trim() ? body.barcode.trim() : null,
+    /* PR #104 — fabric_usage_sen / production_time_minutes /
+       fabric_color removed (not used by 2990's retail catalogue). */
   };
   if (subCategory) row.sub_category = subCategory;
   if (uom) row.uom = uom;
+  if (body.companySide !== undefined) {
+    const side = parseCompanySide(body.companySide);
+    if (side === 'invalid') return c.json({ error: 'invalid_branding', reason: 'Branding must be The Conts, Dream Crafter or left open to everyone.' }, 400);
+    if (side) row.company_side = side;
+  }
 
+  // Every SKU belongs to a Model (owner 2026-09-18) — find-or-create it and
+  // stamp model_id so this bare create is uniform with the New-SKU/Model dialog
+  // and the batch import. A variant (base_model set) links to the shared model;
+  // a flat product is its own 1:1 model.
   const ensured = await ensureModelForSku(supabase, {
     companyId: co.companyId,
     code,
@@ -423,16 +639,25 @@ export const createMfgProductHandler = async (c: AppContext) => {
     if (error.code === '42501') return c.json({ error: 'forbidden', reason: error.message }, 403);
     return c.json({ error: 'insert_failed', reason: error.message }, 500);
   }
+  await recordSkuStatusChange(c, co.companyId, { id, code, action: 'CREATE', from: null, to: 'ACTIVE' });
   return c.json({ ...(data as Record<string, unknown>), status: row.status }, 201);
 };
 mfgProducts.post('/', createMfgProductHandler);
 
+// ── POST /batch-import ─────────────────────────────────────────────────
+// Bulk upsert from a CSV import. Body: { rows: [{ code, name, category, ... }] }.
+// Upserts by code (ON CONFLICT DO UPDATE). Returns count inserted/updated.
+/* Exported so the import's field rules (what an existing SKU takes from a
+   sheet) can be driven by a test. */
 export const batchImportMfgProductsHandler = async (c: AppContext) => {
   const isConfigWriter = canWriteScmConfig(c);
   if (!canEditSku(c)) return c.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, 403);
   let body: { rows?: Array<Record<string, unknown>>; dryRun?: boolean };
   try { body = (await c.req.json()) as typeof body; } catch { return c.json({ error: 'invalid_json' }, 400); }
   const list = body.rows ?? [];
+  /* dryRun: judge every row against the database exactly as the import would,
+     write nothing, and say which rows are new, changed (field by field) or
+     unchanged. The Import SKUs preview shows this before Confirm. */
   const dryRun = body.dryRun === true;
   if (list.length === 0) return c.json({ error: 'rows_required' }, 400);
   if (list.length > 500) return c.json({ error: 'too_many', message: 'Max 500 rows per import' }, 400);
@@ -442,6 +667,11 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const supabase = c.get('supabase');
+  const hasStatusCell = list.some((row) => String(row.status ?? '').trim() !== '');
+  if (!dryRun && hasStatusCell) {
+    const preflight = await assertAuditWritable(supabase, { entityType: 'MFG_PRODUCT', action: 'UPDATE', companyId: co.companyId });
+    if (!preflight.ok) return c.json(auditUnavailableBody(), 409);
+  }
   let upserted = 0;
   let created = 0;
   let unchanged = 0;
@@ -449,6 +679,7 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
   const plannedByCode = new Map<string, Record<string, unknown>>();
   const failures: Array<{ code: string; reason: string }> = [];
 
+  /* Only a sheet naming a category outside the enum list needs the master list. */
   let liveCategories: Awaited<ReturnType<typeof loadCategoryGroups>> = [];
   if (list.some((r) => String(r.category ?? '').trim() && !parseMfgCategory(String(r.category)))) {
     try { liveCategories = await loadCategoryGroups(supabase); } catch (e) { return c.json({ error: 'load_failed', reason: (e as Error).message }, 500); }
@@ -461,6 +692,9 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
   try { uomList = await loadUoms(supabase); } catch (e) { return c.json({ error: 'load_failed', reason: (e as Error).message }, 500); }
   const modelsMoved: ImportModelMove[] = [];
   const moveFailed = new Map<string, string>();
+  // One find-or-create per (category, model_code) for the WHOLE batch: many
+  // SKUs share a base_model, so the first new SKU mints the model and the rest
+  // reuse its id from here instead of a read (and a possible insert) per row.
   const modelIdCache = new Map<string, string>();
 
   // Data-loss-safe upsert (Wei Siang). Only fields PRESENT and non-empty in
@@ -473,13 +707,36 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
     const code = String(r.code ?? '').trim();
     const name = String(r.name ?? '').trim();
     const categoryCell = String(r.category ?? '').trim();
+    /* Read as a person types it (any case, or the label "Sofa Accessory").
+       A filled cell that is not a category is REPORTED: it used to be dropped
+       without a word, so a batch category edit could save everything except
+       the category and still say "updated" (owner 2026-09-15). */
     const category = parseMfgCategory(categoryCell, liveCategories);
     if (!code) {
       failures.push({ code, reason: 'missing code' });
       continue;
     }
+    /* NAME AND CATEGORY ARE REQUIRED TO CREATE, NOT TO UPDATE.
+     *
+     * The owner states the contract in one sentence (2026-09-07):
+     * 「如果没有 Code 在系统里面的 import,就是等于开 Code。然后如果我有 Code 在
+     *   系统里面,它 match 得到,就是代表我要更改东西」— a code the system does not
+     * hold is a NEW SKU, a code it holds is an EDIT.
+     *
+     * Demanding both on every row contradicted the data-loss-safe rule written
+     * twenty lines above: every OTHER column is written only when the cell is
+     * filled, precisely so an edited export cannot wipe what it does not carry.
+     * Name and category were the two exceptions, which made the commonest real
+     * file — a price-only edit — impossible to import at all. It failed as
+     * `missing code/name or invalid category`, reading like a broken file
+     * rather than a rule.
+     *
+     * The existence read moved UP for this; the write branch below reuses it. */
     const { data: stored } = await supabase.from('mfg_products')
       .select('id, name, description, base_model, size_label, branding, base_price_sen, price1_sen, unit_m3_milli, seat_height_prices, category, sub_category, uom, status').eq('code', code).eq('company_id', activeCompanyId(c)).maybeSingle();
+    /* The same code again in one file: apply writes the earlier row first and
+       reads it back here, so the dry run judges this row against that planned
+       state too (a code new to the system is "new" once, then "changed"). */
     const existing = (dryRun ? plannedByCode.get(code) : undefined) ?? stored;
 
     if (categoryCell && !category) {
@@ -502,9 +759,13 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
       continue;
     }
 
+    /* Renovation columns (Conts): sub category and uom, read as typed (code or
+       label). Filled-cell-only like the rest; an unreadable cell is reported. */
     const subCell = String(r.sub_category ?? r.subCategory ?? '').trim();
     const uomCell = String(r.uom ?? '').trim();
     const prev = existing as { category?: string; sub_category?: string | null; uom?: string | null; status?: string } | null;
+    /* A hidden sub-category or unit is not read from a sheet, except the one the
+       SKU already has: the page's own export writes it back unchanged. */
     const subHidden = parseSubCategory(subCell, subList);
     const sub = parseSubCategory(subCell, subList.filter((s) => s.active !== false))
       ?? (subHidden && subHidden === prev?.sub_category ? subHidden : null);
@@ -519,6 +780,7 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
       failures.push({ code, reason: `"${uomCell}" is not a unit — use ${activeUoms.map((u) => (u.printLabel === u.code ? u.code : `${u.code} (${u.printLabel})`)).join(', ')}.` });
       continue;
     }
+    // Status is ACTIVE or INACTIVE, typed in any case; anything else is reported, not sent to the database.
     const statusCell = String(r.status ?? '').trim().toUpperCase();
     if (statusCell && statusCell !== 'ACTIVE' && statusCell !== 'INACTIVE') {
       failures.push({ code, reason: `status "${String(r.status).trim()}" is not a status — use Active or Inactive.` });
@@ -542,22 +804,29 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
       }
     }
     const row: Record<string, unknown> = { code };
+    /* Present-and-non-empty only, exactly like every other column. On a create
+       the guard above has already proved both are there. */
     if (name) row.name = name;
     if (category) row.category = category;
     if (sub) row.sub_category = sub;
     else if (categoryChanged) row.sub_category = null;
     if (uom) row.uom = uom;
 
+    // String fields — include only when the cell actually has a value.
     if (statusCell)            row.status = statusCell;
     if (hasVal(r.description)) row.description = String(r.description);
     if (hasVal(r.base_model))  row.base_model = String(r.base_model);
     if (hasVal(r.size_label))  row.size_label = String(r.size_label);
     if (hasVal(r.branding))    row.branding = String(r.branding);
 
+    // Numeric (sen / milli) fields — include only when present. No ?? 0
+    // default, so a blank cell leaves the stored number untouched on update.
     if (hasVal(r.base_price_sen)) row.base_price_sen = Number(r.base_price_sen);
     if (hasVal(r.price1_sen))     row.price1_sen = Number(r.price1_sen);
     if (hasVal(r.unit_m3_milli))  row.unit_m3_milli = Number(r.unit_m3_milli);
 
+    // Sofa per (size × tier) prices — JSONB array. Accept either camelCase
+    // (frontend import) or snake_case.
     type SeatEntry = { height: string; priceSen: number; tier?: string };
     const seatRaw = (r.seatHeightPrices ?? r.seat_height_prices) as unknown;
     const rawSeat = (Array.isArray(seatRaw) ? seatRaw : []) as SeatEntry[];
@@ -598,6 +867,7 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
     } else if (incomingSeat.length > 0) {
       row.seat_height_prices = incomingSeat;
     }
+    /* New, changed or unchanged — the same verdict the preview showed. */
     const verdict = diffSkuImportRow(existing as Record<string, unknown> | null, row);
     if (dryRun) {
       plannedByCode.set(code, { ...((existing as Record<string, unknown> | null) ?? { id: '(planned)' }), ...row });
@@ -609,11 +879,19 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
       });
       continue;
     }
+    /* Nothing differs: no write, so the SKU is not touched at all. A row whose
+       model an earlier row of this file already moved still counts as saved. */
     if (existing && verdict.status === 'unchanged' && !(category && plan.moves.has(code))) {
       unchanged += 1;
       continue;
     }
 
+    // Never rewrite the PK id on re-import: UPDATE an existing SKU by code (id +
+    // any omitted column left untouched), INSERT a brand-new SKU with a fresh id.
+    // `existing` was read above, where it also decides create-vs-edit.
+    /* A SKU on a model changes category only with its model: the model and every
+       SKU of it move first, once per model, and a failed move writes nothing for
+       this row (owner 2026-09-15). */
     const move = existing && category ? plan.moves.get(code) : undefined;
     if (move) {
       let moveError = moveFailed.get(move.modelId);
@@ -632,9 +910,18 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
       }
     }
     let error;
+    let statusEvent: SkuStatusEvent | null = null;
     if (existing) {
       ({ error } = await supabase.from('mfg_products').update(row).eq('code', code).eq('company_id', activeCompanyId(c)));
+      if (statusCell && statusCell !== prev?.status) {
+        statusEvent = { id: String(existing.id), code, action: 'UPDATE', from: prev?.status ?? null, to: statusCell, source: 'import' };
+      }
     } else {
+      // Every NEW SKU belongs to a Model (owner 2026-09-18). name + category are
+      // guaranteed present on a create by the guard above; base_model links a
+      // variant's SKUs to one shared model, a flat product is its own 1:1 model.
+      // Only the INSERT branch touches model_id — an UPDATE of an existing SKU
+      // never has its model_id changed.
       const skuCategory = String(row.category);
       const skuBaseModel = typeof row.base_model === 'string' ? row.base_model : null;
       const cacheKey = `${skuCategory}|${modelCodeForSku(skuBaseModel, code)}`;
@@ -660,18 +947,21 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
         : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       const id = `mfg-${rand.replace(/-/g, '').slice(0, 12)}`;
       ({ error } = await supabase.from('mfg_products').insert({ ...row, id, company_id: activeCompanyId(c) }));
+      statusEvent = { id, code, action: 'CREATE', from: null, to: statusCell || 'ACTIVE', source: 'import' };
     }
     if (error) {
       failures.push({ code, reason: error.message });
     } else {
       upserted += 1;
       if (!existing) created += 1;
+      if (statusEvent) await recordSkuStatusChange(c, co.companyId, statusEvent);
     }
   }
 
   if (dryRun) {
     const counts = { new: 0, changed: 0, unchanged: 0 };
     for (const p of planRows) counts[p.status] += 1;
+    /* A category change on a modelled SKU moves its whole model on apply. */
     const modelsToMove = [...new Map(planRows.flatMap((p) => {
       const m = plan.moves.get(p.code);
       return m ? [[m.modelId, m] as const] : [];
@@ -682,15 +972,35 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
 };
 mfgProducts.post('/batch-import', batchImportMfgProductsHandler);
 
+// ── DELETE /:id ────────────────────────────────────────────────────────
+// PR #82 (Commander 2026-05-26) — SKU Master multi-select delete needs a
+// per-row DELETE endpoint. Bulk delete = N parallel DELETE calls from the
+// client (matches the pattern PR #62 used for fabric_trackings wipe).
+//
+// PR #94 (Commander 2026-05-26) — `?force=true` query flag. Test SKUs that
+// have lingering inventory_stock_lots / inventory_movements / supplier_
+// material_bindings rows from earlier QA reject the plain DELETE with a
+// 23503 FK violation. Force mode wipes those side-tables first (by
+// item_code / item_code) then drops the SKU row. Front-end exposes
+// it as a follow-up "Force delete" button after a normal delete fails so
+// commander never destroys side data unintentionally.
 export const deleteMfgProductHandler = async (c: any) => {
   const gate = await requireRole(c);
   if (!gate.ok) return gate.res;
+  if (await skusAreNeverDeleted(c.env)) return c.json(SKU_NEVER_DELETED, 409);
   const id    = c.req.param('id');
   const force = c.req.query('force') === 'true';
   const supabase = c.get('supabase');
+  /* Multi-company: a delete (and its force-cleanup) must act only on THIS
+     company's SKU. Resolve the active company strictly up front — a delete
+     across all companies on an unresolved context is exactly the trade the
+     write helpers refuse. Scope the load so a blind id from another company
+     reads as not-found. */
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
 
+  // Resolve the SKU code up front — needed for both the usage guard and the
+  // force-cleanup side tables (which key off code, not id).
   const { data: row, error: loadErr } = await scopeToCompanyId(supabase
     .from('mfg_products')
     .select('code')
@@ -700,6 +1010,10 @@ export const deleteMfgProductHandler = async (c: any) => {
   if (!row)    return c.json(NOT_THIS_COMPANY, 404);
   const code = row.code;
 
+  // Lock USED SKUs: if findSkuUsage finds this code on any document it checks,
+  // block the delete, NOT EVEN by force. Deleting it would orphan live order
+  // lines / wipe stock history.
+  // Unused SKUs (setup-phase typos) stay deletable.
   const used = await findSkuUsage(supabase, code);
   /* A probe that could not run is NOT "unused". Refusing here costs a retry;
      proceeding costs the stock-movement history this guard exists to protect
@@ -719,20 +1033,31 @@ export const deleteMfgProductHandler = async (c: any) => {
     // delete to the active company (resolved strictly above).
     const cid = co.companyId;
     const cleanup: Array<{ table: string; column: string; value: string; scoped: boolean }> = [
+      // Inventory side — movements key off item_code (per-company; company_id NOT NULL).
+      // inventory_stock_lots has no company_id column (legacy/absent table) — leave unscoped;
+      // its delete is a swallowed no-op on deployments where it doesn't exist.
       { table: 'inventory_stock_lots',         column: 'item_code',  value: code, scoped: false },
       { table: 'inventory_movements',          column: 'item_code',  value: code, scoped: true  },
+      // Procurement side — supplier ↔ material bindings key off item_code (per-company).
       { table: 'supplier_material_bindings',   column: 'item_code', value: code, scoped: true  },
     ];
     for (const c2 of cleanup) {
       let delQ = supabase.from(c2.table).delete().eq(c2.column, c2.value);
       if (c2.scoped) delQ = delQ.eq('company_id', cid);
       const { error: delErr } = await delQ;
+      // Best-effort: missing table / no-rows-affected is fine. RLS denial we
+      // surface so commander knows force isn't actually clearing.
       if (delErr && delErr.code === '42501') {
         return c.json({ error: 'forbidden', reason: `${c2.table}: ${delErr.message}` }, 403);
       }
+      // Other errors (e.g. relation does not exist on a fresh deployment)
+      // get swallowed — the SKU delete below will surface anything still
+      // blocking.
     }
   }
 
+  // SKU photos (migration 0062): the rows cascade with the SKU, so read the R2
+  // keys first and remove the objects once the delete has succeeded.
   const photoKeys = await photoKeysFor(supabase, id, co.companyId);
   const { error } = await scopeToCompanyId(supabase.from('mfg_products').delete().eq('id', id), co.companyId);
   if (!error && photoKeys.length > 0 && c.env?.SO_ITEM_PHOTOS) {
@@ -741,6 +1066,8 @@ export const deleteMfgProductHandler = async (c: any) => {
   if (error) {
     if (error.code === '42501') return c.json({ error: 'forbidden', reason: error.message }, 403);
     if (error.code === '23503') {
+      // PR #94 — Echo the actual constraint name back so the UI can suggest
+      // force-delete with a meaningful hint.
       return c.json({
         error:      'product_in_use',
         reason:     'Product is referenced by an order / PO / GRN line; remove those first or use force delete.',
@@ -754,11 +1081,15 @@ export const deleteMfgProductHandler = async (c: any) => {
 };
 mfgProducts.delete('/:id', deleteMfgProductHandler);
 
+// ── SKU photos (renovation catalog, migration 0062) ─────────────────────
+// The public GET that streams a photo is mounted outside the auth gate in
+// public-images.ts; these are the authed list / upload / edit routes.
 mfgProducts.get('/:id/photos', listMfgProductPhotosHandler);
 mfgProducts.post('/:id/photos', uploadMfgProductPhotoHandler);
 mfgProducts.patch('/:id/photos/:photoId', patchMfgProductPhotoHandler);
 mfgProducts.delete('/:id/photos/:photoId', deleteMfgProductPhotoHandler);
 
+// ── GET /:id ───────────────────────────────────────────────────────────
 mfgProducts.get('/:id', async (c) => {
   const id = c.req.param('id');
   const supabase = c.get('supabase');
@@ -774,6 +1105,9 @@ mfgProducts.get('/:id', async (c) => {
 
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   if (!data) {
+    // Same cross-company honesty as the supplier detail: a product that lives in
+    // another company the caller may see gets "switch to view", not the alarming
+    // "could no longer be found" (owner ask 2026-07-24; detailMissResponse).
     return c.json(await detailMissResponse(c, supabase.from('mfg_products').select('company_id').eq('id', id), 'product'), 404);
   }
 
@@ -791,6 +1125,8 @@ mfgProducts.get('/:id', async (c) => {
     for (const k of PRODUCT_FINANCE_KEYS) delete product[k];
   }
 
+  // Side-load the per-dept config row (one-to-one on item_code) so the
+  // UI can show working times without a second roundtrip.
   const { data: cfg } = await supabase
     .from('product_dept_configs')
     .select('*')
@@ -801,6 +1137,12 @@ mfgProducts.get('/:id', async (c) => {
   return c.json({ product, deptConfig: cfg ?? null });
 });
 
+// ── PATCH /:id ─────────────────────────────────────────────────────────
+// Updates base/price1/cost prices. Each numeric change emits a row to
+// `master_price_history` for the audit drawer.
+/* Exported so the swallowed-read guard below (the duplicate-code probe that
+   gates the cascade rename) can be driven by a test — same reason
+   deleteMfgProductHandler is exported. */
 export const patchMfgProductHandler = async (c: AppContext) => {
   const isConfigWriter = canWriteScmConfig(c);
   if (!canEditSku(c)) return c.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, 403);
@@ -810,6 +1152,7 @@ export const patchMfgProductHandler = async (c: AppContext) => {
     price1Sen?: number | null;
     costPriceSen?: number | null;
     sellPriceSen?: number | null;
+    /** PWP (换购) SELLING base price (migration 0128). Selling-side, like sellPriceSen. */
     pwpPriceSen?: number | null;
     notes?: string;
     defaultVariants?: unknown;
@@ -817,14 +1160,32 @@ export const patchMfgProductHandler = async (c: AppContext) => {
     pieces?: unknown;
     seatHeightPrices?: Array<{ height: string; priceSen: number; tier?: 'PRICE_1' | 'PRICE_2' | 'PRICE_3'; sellingPriceSen?: number }>;
     branding?: string | null;
+    /** The company the SKU belongs to (lib/sku-company-side): 'conts', 'dream_crafter', or null for both. */
+    companySide?: string | null;
+    /** PR #87 — per-SKU active toggle. Commander uses this from the Model
+        detail "SKU variants" table to mark individual SKUs as no longer sold
+        without having to delete the row (preserves stock + history). */
     status?: 'ACTIVE' | 'INACTIVE';
+    /** D5 (cost/sell split Phase 2) — selling-only POS catalog visibility.
+        Master Account (POS) writes this; SEPARATE from `status` (cost/PO).
+        The Backend cost editor never sends it. */
     posActive?: boolean;
+    /** D7 (Phase 3) — permanent free gifts ({addonId, qty}[]). Master Account
+        sets; Configurator renders "× N INCLUDED". Display-only, no inventory. */
     includedAddons?: Array<{ addonId: string; qty: number }>;
+    /** 0170 — Default Free Gift (accessory). [{giftProductId, qty, campaignName?}]. */
     defaultFreeGifts?: Array<{ giftProductId: string; qty: number; campaignName?: string | null }>;
+    /* PR #89 (Commander 2026-05-26) — inline edit of SKU code + name from
+       SKU Master. Unique-constraint on code → 23505 surfaces as 409. */
     code?: string;
     name?: string;
+    /** 0166 — free-text SKU barcode. Empty string clears to NULL. */
     barcode?: string | null;
+    /** Any other valid category (shared/category-swap.ts), and only on a SKU
+        with no model — a modelled SKU moves with its model. */
     category?: string;
+    /** Renovation catalog (migration 0061): sub-category of the SKU's group, and
+        its unit. A new group needs a sub-category; null clears it on a legacy SKU. */
     subCategory?: string | null;
     uom?: string;
   };
@@ -836,6 +1197,10 @@ export const patchMfgProductHandler = async (c: AppContext) => {
 
   const supabase = c.get('supabase');
   const user = c.get('user');
+  /* Multi-company: pricing + the code-rename cascade below both write, so
+     resolve the active company strictly and scope the load — a blind id from
+     another company is not found, and the rename cascade can never rewrite the
+     other company's snapshots. */
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
 
@@ -862,6 +1227,7 @@ export const patchMfgProductHandler = async (c: AppContext) => {
     updates.sell_price_sen = body.sellPriceSen;
     priceChanges.push({ field: 'sell_price_sen', oldValueSen: current.sell_price_sen, newValueSen: body.sellPriceSen });
   }
+  // PWP (换购) selling base price (migration 0128) — selling-side, audited like the others.
   if (body.pwpPriceSen !== undefined && body.pwpPriceSen !== current.pwp_price_sen) {
     updates.pwp_price_sen = body.pwpPriceSen;
     priceChanges.push({ field: 'pwp_price_sen', oldValueSen: current.pwp_price_sen, newValueSen: body.pwpPriceSen });
@@ -883,6 +1249,7 @@ export const patchMfgProductHandler = async (c: AppContext) => {
     const trimmed = typeof body.branding === 'string' ? body.branding.trim() : null;
     updates.branding = trimmed ? trimmed : null;
   }
+  // 0166 — barcode edit from the SKU drawers. Trimmed; empty clears to NULL.
   if (body.barcode !== undefined) {
     const trimmed = typeof body.barcode === 'string' ? body.barcode.trim() : null;
     updates.barcode = trimmed ? trimmed : null;
@@ -900,9 +1267,15 @@ export const patchMfgProductHandler = async (c: AppContext) => {
     }
     updates.category = String(body.category).toUpperCase();
   }
+  // PR #87 — per-SKU active toggle. Stored as 'ACTIVE' | 'INACTIVE' to match
+  // the rest of the schema (matches mfg_products.status default in inserts).
   if (body.status === 'ACTIVE' || body.status === 'INACTIVE') {
     updates.status = body.status;
   }
+  /* Renovation catalog. The pair (category, sub-category) is checked as it will
+     be stored: a category change without a sub-category clears the old one (the
+     database re-derives a legacy category's implied sub), so a stale sub can
+     never sit under another group. */
   {
     const categoryChanged = typeof updates.category === 'string';
     const finalCategory = String(updates.category ?? current.category ?? '');
@@ -919,20 +1292,28 @@ export const patchMfgProductHandler = async (c: AppContext) => {
     }
     if (body.uom !== undefined) {
       const uom = typeof body.uom === 'string' ? body.uom.trim().toUpperCase() : '';
+      // A hidden unit stays valid on the SKU that already has it.
       const pickable = (await loadUoms(supabase)).filter((u) => u.active !== false || u.code === current.uom);
       if (!isUom(uom, pickable)) return c.json({ error: 'invalid_uom' }, 400);
       updates.uom = uom;
     }
   }
+  // D5 — selling-only POS catalog visibility. Independent of status (cost/PO).
   if (typeof body.posActive === 'boolean') {
     updates.pos_active = body.posActive;
   }
+  // D7 — permanent free gifts (display-only). Master Account sets the array.
   if (Array.isArray(body.includedAddons)) {
     updates.included_addons = body.includedAddons;
   }
+  // 0170 — Default Free Gift (accessory). Coerce via the shared parser so a
+  // malformed entry can never poison the column.
   if (Array.isArray(body.defaultFreeGifts)) {
     updates.default_free_gifts = parseDefaultFreeGifts(body.defaultFreeGifts);
   }
+  /* PR #89 — code + name inline edit from SKU Master. code is unique;
+     duplicate triggers 23505 below. Both trimmed; empty rejected to keep
+     the NOT NULL invariants on the schema. */
   if (body.code !== undefined) {
     const trimmed = typeof body.code === 'string' ? body.code.trim() : '';
     if (!trimmed) return c.json({ error: 'code_required' }, 400);
@@ -943,7 +1324,11 @@ export const patchMfgProductHandler = async (c: AppContext) => {
     if (!trimmed) return c.json({ error: 'name_required' }, 400);
     updates.name = trimmed;
   }
+  // Sofa tier matrix — diff per (height × tier) slot so the audit trail
+  // captures each change instead of a single opaque blob write.
   if (Array.isArray(body.seatHeightPrices)) {
+    // Light validation: a present sellingPriceSen must be a finite, non-negative
+    // integer (sen). priceSen (cost) keeps its existing tolerant handling.
     for (const s of body.seatHeightPrices) {
       if (s.sellingPriceSen != null &&
           (!Number.isInteger(s.sellingPriceSen) || s.sellingPriceSen < 0)) {
@@ -996,6 +1381,9 @@ export const patchMfgProductHandler = async (c: AppContext) => {
         priceChanges.push({ field: `seat_height:${k}`, oldValueSen: oldVal, newValueSen: newVal });
       }
     }
+    // SELLING side (POS Edit-Price grid writes sellingPriceSen; Chairman
+    // 2026-06-01). Diffed against the MERGED array so the audit reflects what is
+    // actually stored (an omitted slot now carries its prior selling forward).
     const oldSellMap = new Map(oldArr.map((s) => [keyOf(s), s.sellingPriceSen ?? null] as const));
     const newSellMap = new Map(mergedArr.map((s) => [keyOf(s), s.sellingPriceSen ?? null] as const));
     for (const k of new Set([...oldSellMap.keys(), ...newSellMap.keys()])) {
@@ -1010,8 +1398,23 @@ export const patchMfgProductHandler = async (c: AppContext) => {
   const touchesSellingSetup = priceChanges.length > 0 || body.includedAddons !== undefined || body.defaultFreeGifts !== undefined;
   if (!isConfigWriter && touchesSellingSetup) return c.json(SKU_PRICE_REFUSAL, 403);
 
+  if (body.companySide !== undefined) {
+    const side = parseCompanySide(body.companySide);
+    if (side === 'invalid') return c.json({ error: 'invalid_branding', reason: 'Branding must be The Conts, Dream Crafter or left open to everyone.' }, 400);
+    if (!(await writeCompanySide(c, co.companyId, String(id), side))) {
+      return c.json({ error: 'branding_not_ready', reason: 'Branding for a SKU is not switched on yet: the database update for it has not been applied.' }, 409);
+    }
+    if (Object.keys(updates).length === 1) return c.json({ ok: true, changed: 1 });
+  }
   if (Object.keys(updates).length === 1) {
+    // only updated_at — nothing meaningful to write
     return c.json({ ok: true, changed: 0 });
+  }
+
+  const nextStatus = typeof updates.status === 'string' && updates.status !== current.status ? updates.status : null;
+  if (nextStatus) {
+    const preflight = await assertAuditWritable(supabase, { entityType: 'MFG_PRODUCT', entityId: id, action: 'UPDATE', companyId: co.companyId });
+    if (!preflight.ok) return c.json(auditUnavailableBody(), 409);
   }
 
   /* SKU-code rename cascade (2990 PR #720, Owner 2026-07-13 MAKOTA→MAKOTO
@@ -1059,9 +1462,15 @@ export const patchMfgProductHandler = async (c: AppContext) => {
             + `rather than cascaded onto stock and documents unchecked — try again (${dupErr.message}).`,
         }, 409);
       }
+      // `dup` is an array here — the `if (dupErr) return` above is what makes it
+      // one, and a `dup &&` guard would read an unreadable probe as "no duplicate".
       if (dup.length > 0) {
         return c.json({ error: 'duplicate_code', reason: 'Another SKU already uses that code.' }, 409);
       }
+      /* The column list, and the columns that deliberately keep the old code,
+         live in lib/product-code-rename.ts, pinned against production by
+         tests/productCodeRenameCoverage.test.ts. `kind` scopes the tables that
+         also store fabrics and raw materials. */
       for (const t of PRODUCT_CODE_CASCADE) {
         let q = scopeToCompanyId(
           supabase.from(t.table)
@@ -1072,6 +1481,8 @@ export const patchMfgProductHandler = async (c: AppContext) => {
         if (t.kind) q = q.eq('material_kind', 'mfg_product');
         const { error: cErr, count } = await q;
         if (cErr) {
+          // Missing table on a fresh DB is fine; anything else aborts BEFORE the
+          // product row flips, so the same rename can simply be retried.
           if (/does not exist/i.test(cErr.message)) continue;
           return c.json({
             error: 'rename_cascade_failed',
@@ -1089,23 +1500,42 @@ export const patchMfgProductHandler = async (c: AppContext) => {
       return c.json({ error: 'forbidden', reason: updErr.message }, 403);
     }
     if (updErr.code === '23505') {
+      // PR #89 — only the `code` column has a UNIQUE constraint that the
+      // inline editor can collide with, so safe to label it that way.
       return c.json({ error: 'duplicate_code', reason: 'Another SKU already uses that code.' }, 409);
     }
     return c.json({ error: 'update_failed', reason: updErr.message }, 500);
   }
 
+  /* Cost anchor (0177) — mirror the new COST onto this SKU's anchor binding
+     (if any). Only fires when base_price_sen / price1_sen actually changed
+     (the two cost fields the mapping reads). Uses the FINAL values: the
+     written value if it changed, else the unchanged current value. Best-effort
+     — runs after the product write committed. */
   const costFieldChanged = priceChanges.some(
     (ch) =>
       ch.field === 'base_price_sen' ||
       ch.field === 'price1_sen' ||
+      // SOFA per-(height,tier) COST slots (field `seat_height:<h>|<tier>`) — the
+      // authoritative sofa cost the binding's price_matrix mirrors. This does
+      // NOT match the selling side (`seat_height_selling:…`): the ':' vs '_'
+      // boundary keeps them disjoint, so a POS selling-price edit never fires a
+      // cost sync.
       ch.field.startsWith('seat_height:'),
   );
+  /* Rename-aware: bindings + price history were cascade-renamed above, so all
+     post-write side effects must address the SKU by its FINAL code. */
   const finalCode = typeof updates.code === 'string' ? (updates.code as string) : (current.code as string);
+  if (nextStatus) {
+    await recordSkuStatusChange(c, co.companyId, { id: String(id), code: finalCode, action: 'UPDATE', from: current.status, to: nextStatus });
+  }
   // Auto-derive stage 2b: when the flag is ON the SUPPLIER side is authoritative
   // and the product cost is derived from it, so a product edit must NOT push back
   // onto the binding (that would overwrite the supplier's real price with a
   // derived value). Fall through to the is_cost_anchor mirror only while OFF.
   if (costFieldChanged && !(await autoDeriveEnabled(supabase, activeCompanyId(c)))) {
+    // Use the FINAL values. `'key' in updates` (not ??) so an explicit clear to
+    // null is honoured rather than falling back to the old value.
     await syncAnchorBindingFromProduct(supabase, finalCode, {
       base_price_sen: 'base_price_sen' in updates
         ? (updates.base_price_sen as number | null)
@@ -1113,13 +1543,22 @@ export const patchMfgProductHandler = async (c: AppContext) => {
       price1_sen: 'price1_sen' in updates
         ? (updates.price1_sen as number | null)
         : current.price1_sen,
+      // Sofa cost grid — the MERGED array when this PATCH touched it, else the
+      // unchanged current grid (so a base_price_sen-only edit still re-mirrors
+      // the full sofa matrix rather than dropping it).
       seat_height_prices: 'seat_height_prices' in updates
         ? (updates.seat_height_prices as ProductSeatCost[])
         : ((current.seat_height_prices as ProductSeatCost[] | null) ?? null),
     }, activeCompanyId(c) ?? null);
   }
 
+  // Audit trail. Best-effort — if these fail the price update has already
+  // committed, so we log and move on (matches the audit-dlq pattern used
+  // elsewhere in 2990s).
   for (const ch of priceChanges) {
+    // PRICE_FIELDS covers the flat columns; `seat_height*` carries the per-(height,
+    // tier) cost + selling diffs (the old guard silently dropped ALL seat_height
+    // rows — fixed here in one line; master_price_history.field is free-text).
     if (!PRICE_FIELDS.has(ch.field) && !ch.field.startsWith('seat_height')) continue;
     await supabase.from('master_price_history').insert({
       company_id: activeCompanyId(c),
@@ -1135,15 +1574,41 @@ export const patchMfgProductHandler = async (c: AppContext) => {
   return c.json({
     ok: true,
     changed: priceChanges.length,
+    // Rename cascade — rows re-pointed per table.column (absent on non-rename patches).
     ...(Object.keys(cascadeCounts).length > 0 ? { renamed: cascadeCounts } : {}),
   });
 };
+/* Set the branding of many SKUs at once (owner, 25 Dec 2026: every product gets a branding choice). */
+mfgProducts.post('/branding', async (c) => {
+  if (!canEditSku(c)) return c.json({ error: 'forbidden', reason: 'Only people who may edit SKUs can change their branding.' }, 403);
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  let body: { ids?: unknown; companySide?: unknown };
+  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json', reason: 'The request could not be read. Please try again.' }, 400); }
+  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter((x): x is string => typeof x === 'string' && x.length > 0))] : [];
+  if (ids.length === 0) return c.json({ error: 'ids_required', reason: 'Tick at least one SKU first.' }, 400);
+  if (ids.length > 500) return c.json({ error: 'too_many', reason: 'Change at most 500 SKUs at a time.' }, 400);
+  const side = parseCompanySide(body.companySide ?? null);
+  if (side === 'invalid') return c.json({ error: 'invalid_branding', reason: 'Branding must be The Conts, Dream Crafter or left open to everyone.' }, 400);
+  const changed = await writeCompanySides(c, co.companyId, ids, side);
+  if (changed == null) return c.json({ error: 'branding_not_ready', reason: 'Branding for a SKU is not switched on yet: the database update for it has not been applied.' }, 409);
+  return c.json({ ok: true, changed });
+});
 mfgProducts.patch('/:id', patchMfgProductHandler);
 
+// ── POST /:id/activate-one-shot ───────────────────────────────────────────────
+// Re-activate a one-shot SKU (minted from a remark + extra charge) so it is
+// selectable again in POS. Flips pos_active=true; for SOFA it also adds the
+// custom compartment code to the Model's allowed_options.compartments so the
+// configurator palette shows it (art/price auto-flow via the shared helpers).
 mfgProducts.post('/:id/activate-one-shot', async (c) => {
   const gate = await requireRole(c);
   if (!gate.ok) return gate.res;
   const id = c.req.param('id');
+  /* Multi-company: this handler uses the service-role admin client (RLS
+     bypassed), so the company_id predicate on every read/write below IS the
+     isolation boundary. Resolve the active company strictly and scope the SKU
+     and its Model so a blind id from another company can't be activated. */
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const admin = createClient(c.env.SUPABASE_URL, c.env.SUPABASE_SERVICE_ROLE_KEY, {
@@ -1178,6 +1643,7 @@ mfgProducts.post('/:id/activate-one-shot', async (c) => {
   return c.json({ ok: true });
 });
 
+// ── GET /:id/price-history ────────────────────────────────────────────
 mfgProducts.get('/:id/price-history', async (c) => {
   const id = c.req.param('id');
   const supabase = c.get('supabase');
@@ -1209,6 +1675,10 @@ mfgProducts.get('/:id/price-history', async (c) => {
   return c.json({ history: canViewScmProductCost(c) ? history : stripProductPriceHistory(history) });
 });
 
+// ── GET /:id/suppliers ────────────────────────────────────────────────
+// PR #38 — Returns every supplier that carries this product (via
+// supplier_material_bindings), with their supplier-side SKU + price +
+// lead time + is_main flag. Used by the Products page double-click drawer.
 mfgProducts.get('/:id/suppliers', async (c) => {
   const id = c.req.param('id');
   const supabase = c.get('supabase');
@@ -1238,13 +1708,21 @@ mfgProducts.get('/:id/suppliers', async (c) => {
 
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
+  /* The COST ANCHOR (auto-derive stage 2b, display side). Classify the same
+     bindings the write path runs (resolveProductCostAnchor -> the one audited
+     rule) so the drawer can name which supplier the cost is anchored to and
+     whether the suppliers agree — without a second copy of the money logic. The
+     cost figure itself is finance data, so it is stripped for callers who cannot
+     view SKU cost, exactly like GET /:id/price-history; the anchor supplier NAME
+     and STATE are not the cost value and stay visible so a gap is still spottable. */
   const rows = (data ?? []) as Array<{
     supplier_id: string;
     is_main_supplier: boolean | null;
     unit_price_sen: number | null;
     price_matrix: unknown;
-    suppliers?: { name?: string | null } | null;
+    suppliers?: { name?: string | null; code?: string | null } | null;
   }>;
+  const mainRow = rows.find((r) => r.is_main_supplier) ?? rows.at(0);
   const resolved = resolveProductCostAnchor(
     (product as { category: string | null }).category,
     rows.map((r) => ({
@@ -1253,6 +1731,7 @@ mfgProducts.get('/:id/suppliers', async (c) => {
       unit_price_sen: r.unit_price_sen,
       price_matrix: r.price_matrix,
     })),
+    { customerSupplied: isCustomerGoods((product as { code: string }).code, mainRow?.suppliers?.code ?? null) },
   );
   const anchorSupplierName =
     resolved.anchorSupplierId != null
@@ -1270,6 +1749,12 @@ mfgProducts.get('/:id/suppliers', async (c) => {
   return c.json({ product, suppliers: data ?? [], anchor });
 });
 
+// ── GET /:id/cost-history ──────────────────────────────────────────────
+// The DERIVED product cost timeline (scm.mfg_product_cost_history, append-only,
+// written by auto-derive stage 2b) — newest first, with the supplier whose whole
+// set anchored each derived cost. Powers the drawer's History → Cost (anchor) tab.
+// Cost figures are finance data, so they are stripped for callers who cannot view
+// SKU cost, exactly like GET /:id/price-history.
 mfgProducts.get('/:id/cost-history', async (c) => {
   const id = c.req.param('id');
   const supabase = c.get('supabase');
@@ -1297,6 +1782,7 @@ mfgProducts.get('/:id/cost-history', async (c) => {
     seat_height_prices: unknown;
   } & Record<string, unknown>>;
 
+  // Resolve the anchor supplier names in one company-scoped read.
   const supplierIds = [...new Set(rows.map((r) => r.source_supplier_id).filter((v): v is string => !!v))];
   const nameById = new Map<string, string>();
   if (supplierIds.length > 0) {
@@ -1315,6 +1801,7 @@ mfgProducts.get('/:id/cost-history', async (c) => {
   const history = rows.map((r) => ({
     id: r.id,
     effectiveFrom: r.effective_from,
+    // cost fields are finance data — null them for non-cost callers.
     basePriceSen: canCost ? r.base_price_sen : null,
     price1Sen: canCost ? r.price1_sen : null,
     seatHeightPrices: canCost ? r.seat_height_prices : null,
@@ -1327,6 +1814,11 @@ mfgProducts.get('/:id/cost-history', async (c) => {
   return c.json({ history });
 });
 
+// ── GET /:id/supplier-price-history ────────────────────────────────────
+// Every supplier's cost change for this SKU over time (scm.supplier_binding_price_history,
+// append-only, snapshotted by recordSupplierPriceHistorySafe) — newest first, with a
+// per-supplier direction (raised / lowered) computed on the same dearness the anchor
+// ranks on. Powers the drawer's History → Supplier price tab. Finance-gated.
 mfgProducts.get('/:id/supplier-price-history', async (c) => {
   const id = c.req.param('id');
   const supabase = c.get('supabase');
@@ -1362,11 +1854,16 @@ mfgProducts.get('/:id/supplier-price-history', async (c) => {
     suppliers?: { code?: string | null; name?: string | null } | null;
   }>;
 
+  /* DIRECTION (raised / lowered). Rows arrive newest-first; for each supplier the
+     NEXT-OLDER row is the prior price, so compare each row's comparable cost with
+     the previous row for that same supplier. The oldest row per supplier (binding
+     added) has no prior -> null. */
   const priorBySupplier = new Map<string, number>();
   const withDir = rows.map((r) => {
     const cur = comparableCostSen(category, { unit_price_sen: r.unit_price_sen, price_matrix: r.price_matrix });
     return { r, cur };
   });
+  // walk OLDEST-first to know the prior, then the rows stay newest-first for output.
   for (let i = withDir.length - 1; i >= 0; i--) {
     const { r, cur } = withDir[i];
     const prior = priorBySupplier.get(r.supplier_id);
@@ -1394,8 +1891,24 @@ mfgProducts.get('/:id/supplier-price-history', async (c) => {
   return c.json({ history });
 });
 
+// ── Effective-dated SELLING price (Pricing "Option B", ph.2) ──────────────────
+// Schedule a product's selling price BY DATE, and read the timeline back. Backed
+// by scm.mfg_product_price_history (migration 0187); the resolver
+// (lib/product-pricing-history.ts) returns the as-of price, falling back to the
+// flat mfg_products.sell_price_sen when no row applies — so with the table empty
+// every price resolves exactly as today. Append-only: a correction is a NEW row,
+// never an UPDATE/DELETE. See docs/pricing-effective-dating-design.md.
+//
+// ⚠️ SCOPE BOUNDARY: these routes only STORE/READ scheduled prices. The order
+// read-integration (mfg-pricing-recompute.ts takes the as-of price on a document's
+// own date — design phase 3) is deliberately NOT wired here, so no existing order
+// changes how it is priced.
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+// ── POST /:id/price-changes ───────────────────────────────────────────────────
+// Append ONE { effectiveFrom, sellPriceSen, notes? } row. Editor-gated (requireRole
+// / canWriteScmConfig — the SCM area guard's openRead lets reads through, so writes
+// carry the app-layer gate, exactly like PATCH). Company-stamped strictly.
 export const createPriceChangeHandler = async (c: any) => {
   const gate = await requireRole(c);
   if (!gate.ok) return gate.res;
@@ -1412,6 +1925,8 @@ export const createPriceChangeHandler = async (c: any) => {
   if (!ISO_DATE.test(effectiveFrom)) {
     return c.json({ error: 'effective_from_required', message: 'YYYY-MM-DD' }, 400);
   }
+  // Phase 1 always writes the selling price (the nullable column is reserved for
+  // future multi-column snapshots). Integer sen, >= 0.
   const sellPriceSen = body.sellPriceSen;
   if (typeof sellPriceSen !== 'number' || !Number.isInteger(sellPriceSen) || sellPriceSen < 0) {
     return c.json({ error: 'sell_price_required', message: 'integer sen >= 0' }, 400);
@@ -1420,9 +1935,14 @@ export const createPriceChangeHandler = async (c: any) => {
   const supabase = c.get('supabase');
   const houzsUser = c.get('houzsUser');
   const systemUser = c.get('user');
+  /* Multi-company: this WRITE stamps company_id, so resolve the active company
+     STRICTLY and refuse when unknown — never append across every company. */
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
 
+  // Resolve the SKU by id, scoped to the active company (same detail-scoping
+  // pattern as PATCH/DELETE). A blind id from another company reads as a miss;
+  // detailMissResponse turns that into an honest cross-company hint.
   const { data: product, error: loadErr } = await scopeToCompanyId(
     supabase.from('mfg_products').select('code, sell_price_sen').eq('id', id),
     co.companyId,
@@ -1445,6 +1965,11 @@ export const createPriceChangeHandler = async (c: any) => {
 
   const today = todayMyt();
 
+  /* AUTO-BASELINE (Hookka trick): when scheduling the FIRST future-dated price for
+     a product with NO history yet, also snapshot the CURRENT flat price at today,
+     so the timeline reads "today = current, <future> = new" rather than implying
+     the new price was always in effect. Skipped when the flat price is null — a
+     null baseline row says nothing, and reads already fall back to the null flat. */
   let baselined = false;
   const toInsert: Array<Record<string, unknown>> = [];
   if (effectiveFrom > today && currentSellPriceSen != null) {
@@ -1477,6 +2002,7 @@ export const createPriceChangeHandler = async (c: any) => {
     created_by: createdBy,
   });
 
+  // Single insert (atomic when a baseline rides along); the DB owns id + created_at.
   const { data, error } = await supabase
     .from('mfg_product_price_history')
     .insert(toInsert)
@@ -1491,6 +2017,7 @@ export const createPriceChangeHandler = async (c: any) => {
     id: string; effective_from: string; sell_price_sen: number | null;
     notes: string | null; created_by: string | null; created_at: string;
   }>;
+  // The baseline (if any) is dated today; the scheduled row is the future date.
   const created = inserted.find((r) => r.effective_from === effectiveFrom) ?? inserted.at(-1) ?? null;
 
   return c.json({
@@ -1517,6 +2044,8 @@ mfgProducts.post('/:id/price-changes', createPriceChangeHandler);
 export const listPriceChangesHandler = async (c: any) => {
   const id = c.req.param('id');
   const supabase = c.get('supabase');
+  // Both the history filter and the resolver need a concrete companyId, so resolve
+  // it strictly here too (same as the write) rather than degrading.
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
 
@@ -1541,6 +2070,7 @@ export const listPriceChangesHandler = async (c: any) => {
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
   const today = todayMyt();
+  // Current as-of price = the newest row effective <= today, else the flat value.
   const asOf = await resolveSellPriceSenAsOf(supabase, co.companyId, code, today);
   const pending = await resolvePendingSellPriceAfter(supabase, co.companyId, code, today);
 

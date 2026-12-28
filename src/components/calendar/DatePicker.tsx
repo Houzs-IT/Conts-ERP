@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Icon from '../Icon';
 import { cx } from '../../lib/design-tokens';
-import { dateShort, monthLabel, plural, weekdayDate, year } from '../../lib/format';
+import { date, dateShort, monthLabel, plural, weekdayDate } from '../../lib/format';
 
+/* Day arithmetic on bare YYYY-MM-DD strings, in UTC so no time zone can shift a day. */
 export const addDaysIso = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 export const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
 const weekday = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay();
+/** Monday of the week the day falls in. */
 export const mondayOf = (d: string) => addDaysIso(d, -((weekday(d) + 6) % 7));
 const firstOfMonth = (d: string) => `${d.slice(0, 7)}-01`;
 const monthLength = (d: string) => { const [y, m] = d.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };
@@ -13,13 +15,14 @@ const shiftMonth = (d: string, n: number) => { const [y, m] = d.split('-').map(N
 const ymd = /^\d{4}-\d{2}-\d{2}$/;
 export const isDay = (v: string | null | undefined): v is string => !!v && ymd.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`));
 
+/** "24/12/2026 – 22/01/2027", each end a whole date (W7-13: the years used to trail at the end, "24/12 – 22/01 2026 2027");
+ *  "24/12 – 22/01" where there is no room for the year (the phone). One day is one date. */
 export function rangeLabel(first: string, last: string, withYear = true) {
-  const y = withYear ? ` ${year(last)}` : '';
-  if (first === last) return `${dateShort(first)}${y}`;
-  if (first.slice(0, 7) === last.slice(0, 7)) return `${Number(first.slice(8))}–${dateShort(last)}${y}`;
-  return `${dateShort(first)} – ${dateShort(last)}${year(first) !== year(last) && withYear ? ` ${year(first)}` : ''}${y}`;
+  const day = withYear ? date : dateShort;
+  return first === last ? day(first) : `${day(first)} – ${day(last)}`;
 }
 
+/** One month of days, Monday first. Days between `from` and `to` are shaded; `today` is ringed. */
 export function MonthGrid({ month, today, from, to, onPick, onMonth }: {
   month: string; today: string; from?: string; to?: string; onPick: (day: string) => void; onMonth: (month: string) => void;
 }) {
@@ -58,6 +61,7 @@ export function MonthGrid({ month, today, from, to, onPick, onMonth }: {
   );
 }
 
+/** A popover anchored under its trigger on desktop, a sheet along the bottom on phones. Escape or a click outside closes it. */
 export function Popover({ open, onClose, phone, children, align = 'left', label }: {
   open: boolean; onClose: () => void; phone: boolean; children: ReactNode; align?: 'left' | 'right'; label: string;
 }) {
@@ -89,13 +93,22 @@ const sizeBtn = (on: boolean) => cx('h-9 md:h-8 px-2.5 rounded-pill border borde
   on ? 'bg-black text-white border-black font-semibold' : 'bg-card text-ink border-line hover:bg-muted font-medium');
 
 export const MAX_WINDOW = 92;
+/** The spans the board can show. Month is the calendar month, 1st to last; the arrows then step a month at a time. */
 const VIEWS: { key: string; label: string; days?: number }[] = [
   { key: '7', label: '1 week', days: 7 }, { key: '14', label: '2 weeks', days: 14 }, { key: '30', label: '30 days', days: 30 },
   { key: 'month', label: 'Month' }, { key: '60', label: '60 days', days: 60 }, { key: '90', label: '90 days', days: 90 },
 ];
 const isMonthWindow = (start: string, days: number) => start.endsWith('-01') && days === monthLength(start);
+/** How many days before today a window opens on when it follows today: today then sits near the left edge with
+ *  the last two check-outs still in view, as on Airbnb's multi-calendar. */
 export const LEAD_DAYS = 2;
 
+/**
+ * The Calendar's date control: [<] [11 Oct – 9 Nov 2026 v] [>] [Today] [View: 30 days v]. The arrows step back or
+ * forward a whole window (a month in Month view), so earlier dates are a click or two away; the label opens a month
+ * picker to jump to any day, past or future, and quick ranges. The view (1 week to 90 days, or a calendar month) is a
+ * visible menu beside it from md up, and inside the picker on phones.
+ */
 export function CalendarRangeControl({ start, days, today, phone, onChange, isDefault }: {
   start: string; days: number; today: string; phone: boolean; isDefault: boolean;
   onChange: (start: string | null, days: number) => void;

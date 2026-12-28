@@ -26,7 +26,7 @@
  * revenue_summary, housekeeping_today, booking_pace, channel_mix, cancellations_summary, reviews_summary,
  * vacancy_summary, company_report, data_gaps; owner_statement_summary takes `owner`; daily_brief reads the Mail Center
  * waiting count (GET /api/supply-chain/mail-waiting). Period tools share one `period` convention (resolvePeriod).
- * Rate limit per person on tools/call only: 60 a minute, 3000 a day, counted from mcp_calls (limitVerdict), each call
+ * Rate limit per person on tools/call only: 60 a minute, no daily limit, counted from mcp_calls (limitVerdict), each call
  * of a JSON-RPC batch counted (batches capped at MAX_BATCH, api/mcp/index.ts); over it the AI app gets a normal tool
  * result with isError, never a 500. When the counts cannot be read the call is refused (fail closed, security review
  * 14 Dec 2026). The admin leak check reads through readEndpoint, never
@@ -39,11 +39,13 @@
  * module_overview, glossary, explain_error, onboarding, tailored to The Conts or Dream Crafter; canDo is the ERP's own
  * gate. Unanswered questions are logged (note no-guide) and listed on System > AI Connector.
  */
-import { type Env } from './db';
+import { type Env, one } from './db';
 import { MCP_INNER_HEADER, mcpInnerSecret, recallVerified, rememberVerified } from './mcpInner';
 import { SEES_NOTHING, finishResult, redactForRole, seesFrom, stripQuoted, type Sees } from './mcpRedact';
 import { classifyPath, moduleCatalog, readablePaths, redactSecrets, withholdSignInLinks, type RouteInfo } from './mcpAccess';
-import { logCall, reserveCall, type McpIdentity } from './mcpStore';
+import { feedbackReady, feedbackStore, logCall, reserveCall, type McpIdentity } from './mcpStore';
+import { clientVersionOf, errorClassOf, questionOf, reportWrongAnswer, WRONG_ANSWER_TOOL, type HubConfig, type Reporter } from './mcpWrongAnswer';
+import { companyOf } from './meetingsHub';
 import { dispatchGet } from './mcpDispatch';
 import { apiRoutes } from './apiRoutes.generated';
 import { originOf } from './mcpDiscovery';
@@ -55,11 +57,14 @@ import { actionsEnabled, catalogSwitches, changeReady, mcpActionsReady, writeKin
 import { scmEngineConfigured } from './scmEngine';
 import { AnswerCache, QUICK_OUTPUT_SCHEMA, STRUCTURED_TOOLS, cacheKey, noAccessText, parseQuickText, readToolAllowed, withLinksAndRm } from './mcpVisibility';
 import { MORE_TOOLS, runMoreTool } from './mcpMoreTools';
+import { checkReadAlarm, sizeOf } from './mcpReadAlarm';
 import { CONTS4_TOOLS, runConts4Tool } from './mcpConts4Tools';
 import { GET_DOCUMENT_TOOLS, runGetDocumentTool } from './mcpGetDocumentTools';
 import { AUDIT_TRAIL_TOOLS, runAuditTrailTool } from './mcpAuditTrailTool';
+import { METRIC_DEFINITION_TOOL, metricDefinition } from './mcpMetrics';
 import { HOWTO_TOOLS, SCREEN_TOOLS, SHOW_ME_TOOLS, runHowtoTool } from './mcpHowtoTools';
-import { LIMIT_UNKNOWN_TEXT, RATE_LIMITED_STATUS, rateDecision, todayStays } from './mcpMore';
+import { BAD_MONTH, argRefusal } from './mcpArgs';
+import { LIMIT_UNKNOWN_TEXT, RATE_LIMITED_STATUS, limitVerdict, todayStays } from './mcpMore';
 import {
   FETCH_SPECS, PROMPTS, PROMPT_TOOLS, docTitle, findById, monthEnd, myToday, normaliseMonth, parseFetchId, pickFields, prevMonth, promptText,
   searchResults, summariseReservations, summariseBusiness, summariseToday, validRange,
@@ -100,7 +105,9 @@ Only when no quick answer fits: list_modules, then list_endpoints for a module, 
 Quick answers give money in RM. In erp_get replies money is in sen (RM x 100) where a field ends in Sen or is an amount. Dates are YYYY-MM-DD, Malaysia time.
 If a call says "not available to your role" or names a missing access, tell the person their account does not have access to that data.
 HELP ("how do I...", "where is...", "what does X mean", an error message): how_to {question} gives click-by-click steps with ERP links for the person's own company (The Conts' short-stay rental, or Dream Crafter's renovation); end-to-end chains (a reservation to the owner's payout, a renovation project from quotation to handover) come back as one flow. module_overview {module} explains a module; glossary {term} explains a term or abbreviation; explain_error {text} explains an ERP error message (read it off a screenshot if needed); onboarding {role} gives a new starter's first-week reading path. "Where do I open X?": where_is {thing} (sidebar path + a link that outlines the button). What a screen or button does: explain_screen. "Show me where": show_me {guide_id, step} or {path, label} returns a screenshot of The Conts' screen (test data: say so) with the button's box, the same picture with a red box drawn on it (as an attached SVG file), and the live-page link that outlines the button.
-SCREENSHOTS: when the person sends a screenshot or photo of the ERP, read the address bar (the path after the domain, e.g. /owners/payouts) and the visible button, tab and heading labels, then call explain_screen {path, visible_text: [labels]}. Explain the page from its answer, not from guesses; point at buttons by their exact label and give the link. Follow the guide's steps and labels exactly; if canDo is false, tell the person to ask their supervisor or management for the permission. Guides are in English; answer in the person's language.`;
+SCREENSHOTS: when the person sends a screenshot or photo of the ERP, read the address bar (the path after the domain, e.g. /owners/payouts) and the visible button, tab and heading labels, then call explain_screen {path, visible_text: [labels]}. Explain the page from its answer, not from guesses; point at buttons by their exact label and give the link. Follow the guide's steps and labels exactly; if canDo is false, tell the person to ask their supervisor or management for the permission. Guides are in English; answer in the person's language.
+WHAT A FIGURE MEANS: metric_definition {id or question} says how a quick answer's figure is worked out, where it is read from, how fresh it is and who looks after it. A figure it does not list is not defined: say so, never work one out from other numbers.
+WRONG NUMBER: when the person says a number they see in the ERP disagrees with a number you gave, call report_wrong_answer {question, mcp_value, staff_value, metric_id?, call_id?, note?} once. It files an IT request (no confirmation needed, nothing in the ERP changes); tell them the IT request number it returns. If it says IT must set the hub key, tell them exactly that.`;
 
 const RO = { readOnlyHint: true, openWorldHint: false };
 const NO_ARGS = { type: 'object', properties: {}, additionalProperties: false };
@@ -129,7 +136,7 @@ const TOOLS = [
   { name: 'whoami', title: 'Who am I connected as', description: 'The ERP account this connection uses.', inputSchema: NO_ARGS, annotations: RO },
   { name: 'list_modules', title: 'List ERP modules', description: 'The ERP modules (API path prefixes) with how many read endpoints each has. Use when no quick answer fits.', inputSchema: NO_ARGS, annotations: RO },
   {
-    name: 'list_endpoints', title: 'List read endpoints',
+    name: 'list_endpoints', title: 'List what a module can read',
     description: 'Every readable GET address under a module prefix (e.g. /api/reservations), with :id style placeholders.',
     inputSchema: { type: 'object', properties: { prefix: { type: 'string', description: 'Module prefix from list_modules' } }, required: ['prefix'], additionalProperties: false },
     annotations: RO,
@@ -153,6 +160,7 @@ const TOOLS = [
   ...MORE_TOOLS,
   ...CONTS4_TOOLS,
   ...HOWTO_TOOLS,
+  METRIC_DEFINITION_TOOL,
   ...SCREEN_TOOLS,
   ...SHOW_ME_TOOLS,
   ...ACTION_TOOLS,
@@ -160,6 +168,7 @@ const TOOLS = [
   ...CHANGE_TOOLS,
   ...GET_DOCUMENT_TOOLS,
   ...AUDIT_TRAIL_TOOLS,
+  WRONG_ANSWER_TOOL,
   {
     name: 'search', title: 'Search the ERP',
     description: 'Find reservations (by reference, guest name or phone), guests, units, buildings, owners, maintenance and cleaning jobs, expenses and utility bills, and supply chain records, by number or name. Returns ids to open with fetch.',
@@ -380,6 +389,7 @@ function structured(name: string, r: ToolResult, origin: string): ToolResult {
 async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unknown>) => void, id: McpIdentity, token: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const t0 = Date.now();
   let status = 200, note = '', target = '';
+  let question: string | null = null, metricIds: string[] | null = null;
   let logId: string | null = null;
   let result: ToolResult;
   const read = (path: string, q?: Record<string, unknown>) => readValue(request, env, waitUntil, token, path, q);
@@ -389,19 +399,19 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
   args = stripQuoted(args);
   try {
     const ctx = { request, env, waitUntil, id, token, origin: originOf(request), read };
-    // Counts read at the door with the token (one query), plus the calls this same request already made (a batch);
-    // without them, one count query. A failed count refuses the call (fail closed, security review 14 Dec 2026).
     // Counted and logged in ONE locked step (reserveCall), so parallel calls cannot pass on the same count. A failed
     // count refuses the call (fail closed).
     const reserved = await reserveCall(env, { tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name }).catch(e => { console.error('AI Connector rate count failed', e); return null; });
     logId = reserved?.logId ?? null;
-    const over = reserved ? reserved.over : rateDecision(null, 0);
+    const over = reserved ? reserved.over : limitVerdict(null);
     // Round 4c P1: a read tool hidden from this person's tools/list answers "no access" when called directly (the same
     // gate the list uses). Action tools keep their own plain refusals (switched off, the ERP's permission).
     const hidden = !over && !ACTION_NAMES.has(name) && TOOLS.some(t => t.name === name) && !(await (await toolAccess(env, id))(name));
-    const key = over || hidden ? null : cacheKey(id.user.id, id.user.role, name, args);
+    // An argument the tool does not take is refused, never dropped: after the limit and the access check, so neither changes.
+    const wrong = over || hidden ? null : argRefusal(TOOLS, name, args);
+    const key = over || hidden || wrong ? null : cacheKey(id.user.id, id.user.role, name, args);
     const cached = key ? answerCache.get(key) : null;
-    const acted = over || hidden || cached ? null : (await runMoreTool(name, args, ctx)) ?? (await runConts4Tool(name, args, ctx)) ?? (await runHowtoTool(name, args, ctx)) ?? (await runActionTool(name, args, ctx)) ?? (await runGetDocumentTool(name, args, ctx)) ?? (await runAuditTrailTool(name, args, ctx));
+    const acted = over || hidden || wrong || cached ? null : (await runMoreTool(name, args, ctx)) ?? (await runConts4Tool(name, args, ctx)) ?? (await runHowtoTool(name, args, ctx)) ?? (await runActionTool(name, args, ctx)) ?? (await runGetDocumentTool(name, args, ctx)) ?? (await runAuditTrailTool(name, args, ctx));
     if (over) {
       result = text(over, true);
       status = RATE_LIMITED_STATUS;
@@ -411,11 +421,27 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
       status = 403;
       note = 'no access';
       target = name;
+    } else if (wrong) {
+      result = text(wrong, true);
+      status = 400;
+      note = 'unknown argument';
+      target = name;
     } else if (cached) {
       ({ result, target } = cached);
       note = cached.note ? `cached,${cached.note}` : 'cached';
     } else if (acted) {
       ({ result, status, note, target } = acted);
+    } else if (name === WRONG_ANSWER_TOOL.name) {
+      // Phase 2: files one hub ticket with Conts's own hub key; writes nothing in the ERP but mcp_feedback.
+      const o = await wrongAnswer(env, id, args);
+      ({ status, note, target } = o);
+      question = o.questionRedacted;
+      metricIds = o.metricIds;
+      result = o.ok && o.structured ? text(JSON.stringify({ message: o.text, ...o.structured })) : text(o.text, !o.ok);
+    } else if (name === METRIC_DEFINITION_TOOL.name) {
+      const o = metricDefinition(args);
+      ({ note, target } = o);
+      result = text(JSON.stringify(o.body));
     } else if (name === 'whoami') {
       const actions = (await mcpActionsReady(env)) && (await actionsEnabled(env));
       const sw = actions && (await writeKindsReady(env)) ? await writeSwitches(env) : null;
@@ -423,9 +449,10 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
       const mods = cat ? Object.entries(cat.modules).filter(([, v]) => v).map(([k]) => k) : [];
       const on = ['meetings', 'email', ...(sw?.mail_reply ? ['Mail Center replies'] : []), ...(sw?.note ? ['notes on reservations and cleaning jobs'] : []),
         ...(mods.length ? [`changes in ${mods.join(', ')}${cat?.high ? ' (high-risk ones too, each approved by the person in the ERP)' : ''}`] : [])];
-      result = text(JSON.stringify({ name: id.user.fullName, email: id.user.email, readOnly: !actions, actions: actions ? `${on.join(', ')}, each confirmed by you first, only where your ERP access allows` : 'off' }));
+      result = text(JSON.stringify({ system: 'The Conts ERP', address: originOf(request), name: id.user.fullName, email: id.user.email, role: id.user.role, readOnly: !actions, actions: actions ? `${on.join(', ')}, each confirmed by you first, only where your ERP access allows` : 'off', highRisk: cat?.high ? 'on: each one also needs your Approve in The Conts ERP, System > AI Connector' : 'off' }));
     } else if (name === 'list_modules') {
-      result = text(JSON.stringify({ readOnly: true, modules: moduleCatalog(mcpRouteInfo()), tip: 'Try a quick answer first (business_summary, reservations_summary, today_summary, occupancy_summary, arrears_summary, owner_statement_summary, attendance_today, payables_summary, daily_brief, unit_overview, leases_expiring, revenue_summary, housekeeping_today, booking_pace, channel_mix, cancellations_summary, reviews_summary, vacancy_summary, company_report, data_gaps, search). Else call list_endpoints with a prefix, then erp_get with "fields". A module your account cannot open answers "not available to your role".' }));
+      const actions = (await mcpActionsReady(env)) && (await actionsEnabled(env));
+      result = text(JSON.stringify({ system: 'The Conts ERP', readOnly: !actions, changes: actions ? 'These are the read addresses. For a change call list_write_actions, then propose_change.' : 'AI actions are switched off.', modules: moduleCatalog(mcpRouteInfo()), tip: 'Try a quick answer first (business_summary, reservations_summary, today_summary, occupancy_summary, arrears_summary, owner_statement_summary, attendance_today, payables_summary, daily_brief, unit_overview, leases_expiring, revenue_summary, housekeeping_today, booking_pace, channel_mix, cancellations_summary, reviews_summary, vacancy_summary, company_report, data_gaps, search). Else call list_endpoints with a prefix, then erp_get with "fields". A module your account cannot open answers "not available to your role".' }));
     } else if (name === 'list_endpoints') {
       const prefix = String(args.prefix ?? '');
       target = prefix.slice(0, 300);
@@ -442,12 +469,15 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
     } else if (name === 'business_summary') {
       const today = myToday();
       const month = normaliseMonth(args.month, today);
-      target = `business:${month}`;
+      target = `business:${month ?? 'bad month'}`;
+      if (!month) { result = text(BAD_MONTH, true); status = 400; }
+      else {
       const [cur, prev, ch] = await Promise.all([
         read('/api/dashboard/kpis', { period: month }), read('/api/dashboard/kpis', { period: prevMonth(month) }), read('/api/dashboard/channels', { period: month }),
       ]);
       // Only the month itself must open; the comparison and the channel split are extras.
       ({ result, status, note } = quickResult(() => summariseBusiness(month, today, cur.ok ? cur.value : null, prev.ok ? prev.value : null, ch.ok ? ch.value : null), [cur]));
+      }
     } else if (name === 'reservations_summary') {
       const today = myToday();
       const range = validRange(args.from ?? `${today.slice(0, 7)}-01`, args.to ?? monthEnd(today.slice(0, 7)));
@@ -497,11 +527,14 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
         if (!r.ok) { result = text(r.message, true); status = r.status; note = r.note; }
         else if (!doc) { result = text('That record was not found, or your account cannot see it.', true); status = 404; }
         else {
-          let body = JSON.stringify(doc);
-          if (body.length > MAX_RESULT_CHARS) body = body.slice(0, MAX_RESULT_CHARS);
+          const full = JSON.stringify(doc);
+          const cut = full.length > MAX_RESULT_CHARS;
+          // A record too large for one reply says so inside the text and beside it (drill, 25 Dec 2026).
+          const body = cut ? `${full.slice(0, MAX_RESULT_CHARS)}\n[Cut: ${MAX_RESULT_CHARS} of ${full.length} characters shown. This is not the whole record; read the part you need with erp_get and fields.]` : full;
           result = text(JSON.stringify({
             id: `${f.kind}:${f.rowId}`, title: docTitle(f.kind, doc), text: body, url: originOf(request) + spec.page(f.rowId),
             metadata: { kind: f.kind, source: r.target, fieldsRemoved: r.removed },
+            ...(cut ? { truncated: true, shownCharacters: MAX_RESULT_CHARS, fullCharacters: full.length } : {}),
           }));
         }
       }
@@ -518,8 +551,33 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
   if (ckey && !note.startsWith('cached') && !result.isError && status === 200) answerCache.set(ckey, { result, target, note });
   if (STRUCTURED_TOOLS.has(name) && !result.isError) result = structured(name, result, originOf(request));
   result = finishResult(name, result, await seesForToken(env, token));
-  waitUntil(logCall(env, { logId, tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0 }));
+  waitUntil(logCall(env, { logId, tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0, size: sizeOf(result.content),
+    questionRedacted: question ?? (questionOf(args) || null), metricIds, errorClass: errorClassOf(status, !result.isError, note),
+    clientVersion: clientVersionOf(request.headers.get('user-agent')) })
+    .then(() => checkReadAlarm(env, { id: id.user.id, fullName: id.user.fullName })));
   return result;
+}
+
+/** report_wrong_answer for the signed-in person: the reporter from the ERP's own user row (as meetingsHub.ts), the hub
+ *  key IT Support already uses, mcp_feedback as the local record. */
+async function wrongAnswer(env: Env, id: McpIdentity, args: Record<string, unknown>) {
+  if (!(await feedbackReady(env))) {
+    return { ok: false, status: 503, text: 'Wrong-answer reports are not set up on this ERP yet (database update 0536 is pending). Tell IT directly for now.', note: 'mcp_feedback missing', target: WRONG_ANSWER_TOOL.name, questionRedacted: questionOf(args), metricIds: null, structured: undefined };
+  }
+  const me = await one<{ email: string | null; full_name: string | null; side: string | null; department: string | null }>(env,
+    `SELECT u.email, u.full_name, CASE WHEN d.side IN ('conts','dream_crafter') THEN d.side ELSE u.side END AS side, d.name AS department
+       FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE u.id = ?`, id.user.id);
+  const reporter: Reporter = {
+    id: id.user.id, reporterId: id.user.id, name: me?.full_name || id.user.fullName || id.user.email, email: me?.email || id.user.email,
+    company: companyOf(me?.side), department: me?.department ?? null,
+  };
+  const base = (env.IT_HUB_URL ?? '').trim().replace(/\/+$/, '');
+  const key = (env.IT_HUB_API_KEY ?? '').trim();
+  const hub: HubConfig | null = base && key ? { base, key } : null;
+  return reportWrongAnswer({
+    reporter, hub, store: feedbackStore(env), fetch: (input, init) => fetch(input, init), now: new Date(), mcpVersion: SERVER_INFO.version,
+    newId: () => `mcpf_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`,
+  }, args);
 }
 
 export interface RpcReq { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> }

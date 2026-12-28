@@ -10,7 +10,7 @@ export interface DeviceInfo {
 
 const KEY = "tc_force_device";
 
-function forced(): DeviceClass | null {
+export function forced(): DeviceClass | null {
   try {
     const q = new URLSearchParams(window.location.search).get("device");
     if (q && ["phone", "tablet", "dual", "desktop"].includes(q)) sessionStorage.setItem(KEY, q);
@@ -21,7 +21,7 @@ function forced(): DeviceClass | null {
   }
 }
 
-function touch(): boolean {
+export function touch(): boolean {
   try {
     return matchMedia("(pointer: coarse)").matches || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
   } catch {

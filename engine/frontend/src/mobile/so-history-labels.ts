@@ -1,5 +1,5 @@
 export const HIST_FIELD_LABEL: Record<string, string> = {
-  debtorName: "Customer", debtorCode: "Customer code", agent: "Agent",
+  debtorName: "Customer", debtorCode: "Customer code", agent: "Salesperson",
   phone: "Phone", email: "Email", soDate: "SO date", status: "Status",
   paymentMethod: "Payment method", depositSen: "Deposit",
   processingDate: "Processing Date", customerSoNo: "Ref No.",

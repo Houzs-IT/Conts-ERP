@@ -11,7 +11,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (isFieldRole(session.role)) return fail('FORBIDDEN', 'The office submits invoices.', 403);
-  if (!(await hasJobInvoices(env))) return fail('NOT_CONFIGURED', 'Job invoices need a database update (migration 0127) that is not applied yet.', 501);
+  if (!(await hasJobInvoices(env))) return fail('NOT_CONFIGURED', 'Job invoices need a system update from IT.', 501);
   const b = await request.json<any>().catch(() => null);
   if (b?.kind !== 'maintenance' && b?.kind !== 'cleaning') return fail('VALIDATION', 'Say which kind of job.', 422);
   const fields: Record<string, string> = {};

@@ -94,7 +94,7 @@ export default function OwnerIncomeReportPage() {
             {r.state === 'provisional'
               ? <>This draft owner statement was made before unit figures were kept. Generate the month again (Owner statements, or Generate owner report on the owner's page) and the report fills in.</>
               : <>This month was paid from the owner workbook before Property OS, so it carries the payout, not the unit figures an Owner Income Report needs.{' '}
-                <a href={`/api/statements/${encodeURIComponent(id)}/pdf?format=legacy`} target="_blank" rel="noreferrer">Open the owner statement as it was paid</a>.</>}
+                <a href={`/api/statements/${encodeURIComponent(id)}/pdf?format=legacy`} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer">Open the owner statement as it was paid</a>.</>}
           </div>
         )
         : (
@@ -167,7 +167,7 @@ export function StatementsPrintPage() {
         <div className="oir-note">
           {legacy.length > 0 && <>
             <p>{legacy.length} {legacy.length === 1 ? 'month was' : 'months were'} paid from the owner workbook before Property OS, so there is no Owner Income Report to print. Open each as it was paid:</p>
-            <ul>{legacy.map(r => <li key={r.statementId}><a href={`/api/statements/${encodeURIComponent(r.statementId)}/pdf?format=legacy`} target="_blank" rel="noreferrer">{r.owner.name}, {r.period}</a></li>)}</ul>
+            <ul>{legacy.map(r => <li key={r.statementId}><a href={`/api/statements/${encodeURIComponent(r.statementId)}/pdf?format=legacy`} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer">{r.owner.name}, {r.period}</a></li>)}</ul>
           </>}
           {failed.length > 0 && <p>{failed.length} {failed.length === 1 ? 'statement' : 'statements'} could not be opened. Reload the page to try again.</p>}
         </div>

@@ -22,6 +22,7 @@ import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { formatDate } from "../../lib/utils";
 import { SoAmendmentDiffCard } from "./so-amendment-diff-card";
 import { PoAmendmentDiffCard, poAmendmentHeaderDiffRows } from "./po-amendment-diff-card";
+import { isBlankCell } from "../../lib/phoneCard";
 
 export type AmendmentQuickViewTarget = { kind: "so" | "po"; id: string; label: string };
 
@@ -41,7 +42,7 @@ export function AmendmentQuickView({
     <ResizableDetailDrawer
       open={target != null}
       onClose={onClose}
-      ariaLabel={target ? `Amendment ${target.label}` : "Amendment details"}
+      ariaLabel={target ? `${target.kind === "so" ? "Variation order" : "PO amendment"} ${target.label}` : "Amendment details"}
     >
       {target?.kind === "so" && <SoAmendmentBody key={target.id} target={target} onClose={onClose} />}
       {target?.kind === "po" && <PoAmendmentBody key={target.id} target={target} onClose={onClose} />}
@@ -63,7 +64,7 @@ function SoAmendmentBody({ target, onClose }: { target: AmendmentQuickViewTarget
     <QuickViewFrame
       target={target}
       title={String(a?.amendment_no ?? target.label)}
-      subtitle="VO"
+      subtitle="Variation order"
       onClose={onClose}
     >
       <DetailState isLoading={q.isLoading} error={q.error} ready={a != null}>
@@ -80,7 +81,7 @@ function SoAmendmentBody({ target, onClose }: { target: AmendmentQuickViewTarget
               laneFlagNote={a.lane_flag_note ?? null}
               resolution={a.resolution ?? null}
               rejectionReason={a.rejection_reason ?? null}
-              extra={boundPos ? { k: "Bound POs", v: boundPos } : null}
+              extra={boundPos ? { k: "Purchase orders", v: boundPos } : null}
             />
             <div className="mt-3">
               <ChangeApproverButton amendment={{ id: String(a.id), amendment_no: a.amendment_no, status: a.status, lane: a.lane }} variant="desktop" />
@@ -304,7 +305,7 @@ function Changes({
 
 function MetaItem({ k, v }: { k: string; v: ReactNode }) {
   return (
-    <div>
+    <div className={isBlankCell(v) ? "max-sm:hidden" : undefined}>
       <dt className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">{k}</dt>
       <dd className="mt-0.5 text-[13px] font-semibold text-ink">{v}</dd>
     </div>

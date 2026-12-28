@@ -1,3 +1,7 @@
+/* Columns and small cells of the renovation SKU Master: photo, code, name,
+   group, sub-category, unit, main supplier (the default PO party) and status.
+   Photos are optional (owner, 20 Oct 2026): a SKU with none shows a blank thumb. */
+import { skuBrandingLabel } from '../../../vendor/scm/lib/mfg-products-queries';
 import { costMarker } from '../costMarker';
 import { ImageOff } from 'lucide-react';
 import type { Column } from '../../../components/DataTable';
@@ -36,6 +40,8 @@ export function SkuThumb({ row, size = 40 }: { row: MfgProductRow; size?: number
   return <img src={resolveApiAssetUrl(src)} alt="" loading="lazy" style={box} className="rounded border border-border object-cover" />;
 }
 
+/* Export and Copy write the stored codes under the importer's own headings, so
+   the exported sheet goes straight back in through Import SKUs unchanged. */
 export function renovationSkuColumns(opts: {
   showCost: boolean;
   subLabel: (code: string | null | undefined) => string;
@@ -44,11 +50,12 @@ export function renovationSkuColumns(opts: {
   const { subLabel, uomPrint } = opts;
   const cols: Column<MfgProductRow>[] = [
     { key: 'photo', label: 'Photo', width: '76px', className: 'text-clip', disableSort: true, disableFilter: true, render: (r) => <SkuThumb row={r} /> },
-    { key: 'code', label: 'Product Code', exportLabel: 'code', width: '150px', getValue: (r) => r.code, render: (r) => <span className="font-money text-[13px]">{r.code}</span> },
-    { key: 'name', label: 'Description', exportLabel: 'name', width: '260px', getValue: (r) => r.name, render: (r) => <span className="text-[13px]">{r.name}</span> },
+    { key: 'code', label: 'Code', exportLabel: 'code', width: '150px', getValue: (r) => r.code, render: (r) => <span className="font-money text-[13px]">{r.code}</span> },
+    { key: 'name', label: 'Name', exportLabel: 'name', width: '260px', getValue: (r) => r.name, render: (r) => <span className="text-[13px]">{r.name}</span> },
     { key: 'group', label: 'Group', exportLabel: 'category', exportValue: (r) => r.category, width: '120px', getValue: (r) => groupLabel(r), render: (r) => groupLabel(r) },
     { key: 'sub', label: 'Sub-category', exportLabel: 'sub_category', exportValue: (r) => r.sub_category ?? '', width: '170px', getValue: (r) => subLabel(r.sub_category), render: (r) => subLabel(r.sub_category) || <span className="text-ink-muted">—</span> },
-    { key: 'uom', label: 'Unit', exportLabel: 'uom', exportValue: (r) => r.uom ?? 'UNIT', width: '90px', getValue: (r) => uomPrint(r.uom ?? 'UNIT'), render: (r) => uomPrint(r.uom ?? 'UNIT') },
+    { key: 'company', label: 'Branding', exportLabel: 'branding', exportValue: (r) => skuBrandingLabel(r.companySide), width: '130px', getValue: (r) => skuBrandingLabel(r.companySide), render: (r) => skuBrandingLabel(r.companySide) },
+    { key: 'uom', label: 'UOM', exportLabel: 'uom', exportValue: (r) => r.uom ?? 'UNIT', width: '90px', getValue: (r) => uomPrint(r.uom ?? 'UNIT'), render: (r) => uomPrint(r.uom ?? 'UNIT') },
     {
       key: 'main',
       label: 'Main supplier',
@@ -77,6 +84,7 @@ export function renovationSkuColumns(opts: {
       render: (r) => (
         <span className="whitespace-nowrap">
           {r.mainCostSen != null ? fmtSen(r.mainCostSen) : <span className="text-ink-muted">—</span>}
+          {/* The main supplier's price is the cost: green when it is set. A client-supplied item costs us nothing. */}
           {r.mainSupplierName !== 'Customer' && costMarker((r.mainCostSen ?? 0) > 0 ? 'ok' : 'empty')}
         </span>
       ),

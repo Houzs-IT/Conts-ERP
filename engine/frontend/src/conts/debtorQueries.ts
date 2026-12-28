@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { authedFetch } from "../vendor/scm/lib/authed-fetch";
+import { authedFetch, humanApiError } from "../vendor/scm/lib/authed-fetch";
 
 export type Debtor = {
   id: string; code: string; name: string; control_account: string; customer_id: string | null;
@@ -36,7 +36,8 @@ export function refusalOf(err: unknown): { status?: number; error?: string; mess
   const e = err as Error & { status?: number; body?: string };
   try {
     const body = e.body ? (JSON.parse(e.body) as { error?: string; message?: string }) : {};
-    return { status: e.status, ...body };
+    // The body read by the screen rules: the server's own sentence when it is plain words, never raw internals.
+    return { status: e.status, ...body, message: e.body ? humanApiError(e.status ?? 400, e.body) : (e.message || body.message) };
   } catch {
     return { status: e.status, message: e.message };
   }

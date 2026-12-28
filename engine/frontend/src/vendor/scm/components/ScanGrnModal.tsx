@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Camera, CheckCircle2, Loader2, Plus, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
@@ -83,7 +83,7 @@ export function ScanGrnModal({ onClose }: { onClose: () => void }) {
         setFiles([]);
       }
     } catch {
-      setError('The delivery order could not be queued. Please try again.');
+      setError('The delivery order could not be sent for reading. Please try again.');
     } finally {
       setSubmitting(false);
     }

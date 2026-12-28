@@ -172,7 +172,7 @@ export function OutsideBillingView({ tabs }: { tabs: ReactNode }) {
                       : p.confirmed ? <StatusBadge tone="success" size="sm">{p.receiptNo ?? 'Confirmed'}</StatusBadge>
                       : <StatusBadge tone="warning" size="sm">Waiting for finance</StatusBadge>}
                     <button type="button" className="bg-transparent border-0 p-0 text-gold-ink font-medium cursor-pointer [font-family:inherit]" onClick={() => printDoc(`/housekeeping/cleaning-invoices/${inv.id}/print?payment=${p.id}`).catch(e => toast({ tone: 'critical', title: 'Could not print', body: errorMessage(e, 'Try again.') }))}>Print receipt</button>
-                    {p.hasSlip && <a className="text-gold-ink font-medium" href={`/api/housekeeping/cleaning-invoices/${inv.id}/payments/${p.id}/slip`} target="_blank" rel="noopener noreferrer">Slip</a>}
+                    {p.hasSlip && <a className="text-gold-ink font-medium" href={`/api/housekeeping/cleaning-invoices/${inv.id}/payments/${p.id}/slip`} download={window.Capacitor ? '' : undefined} target="_blank" rel="noopener noreferrer">Slip</a>}
                   </div>
                 ))}
               </div>

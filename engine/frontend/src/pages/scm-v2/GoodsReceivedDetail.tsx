@@ -39,6 +39,7 @@ import { SkeletonDetailPage } from '../../vendor/scm/components/Skeleton';
 import { RelationshipMapButton } from '../../vendor/scm/components/RelationshipMapButton';
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
 import styles from './SalesOrderDetail.module.css';
+import { DetailLoadFailure } from './DetailLoadFailure';
 import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '../../vendor/shared/total-height';
 import { DateField } from "../../vendor/scm/components/DateField";
 
@@ -268,10 +269,7 @@ export const GoodsReceivedDetail = () => {
           <ArrowLeft {...ICON} />
           <span>Back</span>
         </Link>
-        <div className={styles.bannerWarn}>
-          <strong>Goods received note not found.</strong>
-          {detail.error instanceof Error ? ` ${detail.error.message}` : null}
-        </div>
+        <DetailLoadFailure noun="Goods received note" error={detail.isError ? detail.error : null} onRetry={() => void detail.refetch()} retrying={detail.isFetching} />
       </div>
     );
   }
@@ -489,7 +487,7 @@ export const GoodsReceivedDetail = () => {
                   title: `Cancel GRN ${grn.grn_number}?`,
                   body: isDraft
                     ? 'This voids the draft. Nothing was committed, so no stock or PO change is reversed. Line items stay for audit.'
-                    : `This reverses the receipt — stock is taken back out and the source PO's received qty is rolled back. Line items stay for audit.`,
+                    : `This reverses the receipt — stock is taken back out and the source PO's received qty is reduced again. Line items stay for audit.`,
                   confirmLabel: 'Cancel GRN',
                   danger: true,
                 }))) return;
@@ -1112,7 +1110,7 @@ const SupplierCard = ({
                 return wh ? wh.code : null;
               })()} />
             <div style={{ gridColumn: 'span 2' }}>
-              <InfoCell label="Notes" value={grn.notes || null} />
+              <InfoCell label="Remarks" value={grn.notes || null} />
             </div>
           </div>
         ) : (
@@ -1179,7 +1177,7 @@ const SupplierCard = ({
             </span>
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
-            <span className={styles.fieldLabel}>Notes</span>
+            <span className={styles.fieldLabel}>Remarks</span>
             <input className={styles.fieldInput} value={draft.notes} disabled={locked}
               onChange={(e) => onField('notes', e.target.value)} />
           </label>
@@ -1224,7 +1222,7 @@ const SupplierCard = ({
 
 function InfoCell({ label, value }: { label: string; value: string | null | undefined }) {
   return (
-    <div>
+    <div className={value ? undefined : "max-md:!hidden"}>
       <div style={{
         fontSize: "var(--fs-11)",
         textTransform: "uppercase",

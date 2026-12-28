@@ -45,9 +45,12 @@ import {
   useModelAllowedOptionsByCode,
   useSkuCategoryByCode,
   useSkuPhotoThumbByCode,
+  useSkuUomByCode,
   type MfgProductRow,
   type SpecialAddonRow,
 } from '../lib/mfg-products-queries';
+import { isMeasuredUom, wholeQtyWords } from '../lib/so-line-measure';
+import { pickerDetails } from '../lib/sku-picker-details';
 import { cleanPastedSearchText, exactProductMatch } from '../lib/product-search-text';
 import { useFabricTrackingsLite, useFabricColoursSearch, type FabricLite, type FabricColourRow } from '../lib/fabric-queries';
 import { useFabricLibrary } from '../lib/queries';
@@ -83,6 +86,7 @@ const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 
 const fmtRm = (centi: number, currency = 'MYR'): string => fmtMoneySen(centi, currency);
+
 
 /* The tallest either portalled picker on this card wants to be. Matches
    `.suggestList { max-height: 460px }` in SoLineCard.module.css, which is now
@@ -212,6 +216,8 @@ const SoLineCardInner = ({
   compact = false,
   actions,
   decimalQty = false,
+  keepTypedQty = false,
+  followSkuUnit = false,
   quotationPhotos = false,
 }: {
   index:     number;
@@ -298,6 +304,13 @@ const SoLineCardInner = ({
   actions?: ReactNode;
   /** Quotation only: Qty takes up to 3 decimals (5.5 FT), saved as the line's measure. SO lines stay whole numbers. */
   decimalQty?: boolean;
+  /** The typed qty stands (owner, 26 Dec 2026): a decimal on a line counted in whole units is kept, red, with the reason
+      under the box, and the page's save waits for it (experience walk W1-17: 2.5 on a PCS item silently became 2). Off,
+      the box drops the decimal and says so in a pop-up, as before. */
+  keepTypedQty?: boolean;
+  /** A line picked while its SKU sold per UNIT keeps that unit; once the SKU sells by length or area, its qty takes a
+      decimal and the line moves to the SKU's unit (staff, 24 Dec 2026: changed to FT in Products, still "whole numbers"). */
+  followSkuUnit?: boolean;
   quotationPhotos?: boolean;
 }) => {
   const notify = useNotify();
@@ -424,6 +437,10 @@ const SoLineCardInner = ({
      right configurator the moment it's opened — not only future lines. */
   const skuCategoryQ = useSkuCategoryByCode(draft.itemCode || undefined);
   const skuPhotoThumbUrl = useSkuPhotoThumbByCode(draft.itemCode || undefined).data ?? null;
+  const skuUomNow = useSkuUomByCode(followSkuUnit ? draft.itemCode || undefined : undefined).data ?? null;
+  const skuNowMeasured = followSkuUnit && !isMeasuredUom(draft.uom) && isMeasuredUom(skuUomNow);
+  const qtyTakesDecimal = decimalQty || skuNowMeasured;
+  const qtyNotWhole = keepTypedQty && !qtyTakesDecimal && !Number.isInteger(draft.qty);
   const resolvedCategory = String((picked ? variantCategoryOf(picked.category, picked.sub_category) : '') || (skuCategoryQ.data ?? '')).toLowerCase();
   const category = resolvedCategory || draft.itemGroup.toLowerCase();
 
@@ -1152,8 +1169,17 @@ const SoLineCardInner = ({
                       {multiMode && (
                         <input type="checkbox" readOnly checked={ticked} style={{ pointerEvents: 'none' }} />
                       )}
-                      <div className={styles.suggestItemMeta}>
-                        {p.name}
+                      <div className={styles.suggestItemMeta} style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
+                        <span style={{ flex: 1, minWidth: 0 }}>{p.name}</span>
+                        {/* The selling price and main supplier beside the name, the rest behind the "!" (staff, 24 Dec 2026). */}
+                        {typeof p.sell_price_sen === 'number' && p.sell_price_sen > 0 && (
+                          <span style={{ color: 'var(--fg-muted)', fontSize: 11, whiteSpace: 'nowrap' }}>{fmtRm(p.sell_price_sen)}</span>
+                        )}
+                        <span
+                          aria-label={`Details of ${p.name}`}
+                          title={pickerDetails(p)}
+                          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 16, height: 16, borderRadius: 8, border: '1px solid var(--fg-muted)', color: 'var(--fg-muted)', fontSize: 10, fontWeight: 700, cursor: 'help', flexShrink: 0 }}
+                        >!</span>
                       </div>
                     </li>
                   );
@@ -1195,17 +1221,34 @@ const SoLineCardInner = ({
 
         {/* 4. Qty: a small count, so it gets up/down arrows; the Unit Price
              beside it is typed (Houzs DEV-62). */}
+        {/* The unit sits beside the qty so "2.5" reads as 2.5 FT, not 2.5 pieces (staff list, 24 Dec 2026). */}
+        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
         <NumberInput
           sign="unsigned"
-          decimal={decimalQty}
+          decimal={qtyTakesDecimal || keepTypedQty}
           step={1}
           min={1}
           className={styles.numericInput}
+          style={qtyNotWhole ? { borderColor: 'var(--c-festive-b)', color: 'var(--c-festive-b)' } : undefined}
+          aria-label={`Qty for line ${index + 1}`}
           value={draft.qty === 0 ? null : draft.qty}
           disabled={!isEditing}
-          onValueChange={(n) => onChange({ qty: n == null ? 0 : Math.round(n * 1000) / 1000 })}
+          onValueChange={(n) => {
+            const qty = n == null ? 0 : Math.round(n * 1000) / 1000;
+            onChange({ qty, ...(skuNowMeasured && skuUomNow && !Number.isInteger(qty) ? { uom: skuUomNow } : {}) });
+          }}
           onBlur={() => { if (draft.qty <= 0) onChange({ qty: 1 }); }}
+          onDecimalRefused={() => void notify({
+            title: 'Whole numbers only',
+            body: `${draft.description || draft.itemCode || 'This item'} is sold per ${skuUomNow || draft.uom || 'UNIT'}, so its qty is a whole number. Only an item sold by length or area (FT, M, SQFT...) takes a qty like 2.5; to sell this one by the foot, change its UOM to FT in Procurement > Products (open the item, UOM).`,
+            tone: 'info',
+          })}
         />
+        <span title="UOM" style={{ flex: 'none', maxWidth: 38, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 11, fontWeight: 600, color: 'var(--c-ink)', opacity: 0.6 }}>{(draft.uom || skuUomNow || '').toUpperCase()}</span>
+        </span>
+        {qtyNotWhole && <span role="alert" style={{ fontSize: 11, lineHeight: 1.3, color: 'var(--c-festive-b)' }}>{wholeQtyWords(draft.uom || skuUomNow)}</span>}
+        </span>
 
         {/* 5. Unit Price — D4: locked to the SKU Master sell price below admin.
              Uses a distinctive brass-tinted `.priceInput` (2026-07-09) so the

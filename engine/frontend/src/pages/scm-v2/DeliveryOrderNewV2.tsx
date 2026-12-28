@@ -1301,7 +1301,7 @@ export function DeliveryOrderNewV2() {
               />
             </div>
             <div>
-              <Label text="Expected delivery" />
+              <Label text="Delivery date" />
               <TextInput
                 value={expectedDate}
                 onChange={setExpectedDate}
@@ -1319,7 +1319,7 @@ export function DeliveryOrderNewV2() {
             </div>
           </div>
           <div className="mt-4">
-            <Label text="Note" />
+            <Label text="Remarks" />
             <TextArea
               value={note}
               onChange={setNote}

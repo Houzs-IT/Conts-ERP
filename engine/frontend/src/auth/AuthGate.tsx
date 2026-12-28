@@ -1,4 +1,5 @@
-import { useEffect, useState, lazy, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { lazyPage as lazy } from "../conts/pageTiming";
 import { LazySlot } from "../components/LazySlot";
 import { useAuth } from "./AuthContext";
 import {
@@ -7,7 +8,7 @@ import {
   hostDefaultCompanyCode,
   shortCompanyName,
 } from "../lib/branding";
-import { useIsMobile } from "../mobile/useIsMobile";
+import { useIsMobile, useShowsPhoneShell } from "../mobile/useIsMobile";
 import { CONTS_EMBEDDED, PHONE_DESIGNED, tellSignedOut } from "../conts/embed";
 
 const MobileApp = lazy(() =>
@@ -58,6 +59,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return () => { window.removeEventListener("popstate", moved); window.removeEventListener("conts:moved", moved); };
   }, []);
   const phoneShell = mobileEnabled || (isMobile && CONTS_EMBEDDED && hostDefaultCompanyCode() === HOUZS_COMPANY_CODE && PHONE_DESIGNED.test(path));
+  useShowsPhoneShell(phoneShell && !loading && !!user);
 
   const [hash, setHash] = useState(() => window.location.hash);
   useEffect(() => {

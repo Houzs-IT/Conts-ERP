@@ -67,7 +67,8 @@ interface Payload {
   data: Row[]; total: number; page: number; pageSize: number; generatedAt: string; today: string; view: ViewKey; todo: TodoKey | null;
   counts: Record<ViewKey, number>;
   todos: Record<TodoKey, { count: number; outstanding: number }>;
-  totals: { bookings: number; nights: number; gross: number; fees: number; payout?: number; outstanding: number };
+  /** `cancelled`: rows listed but left out of these totals (cancelled and no-show, on tabs that list them with others). */
+  totals: { bookings: number; nights: number; gross: number; fees: number; payout?: number; outstanding: number; cancelled?: number };
   buildings: { id: string; name: string }[];
   paymentsReady: boolean;
   facets?: Record<'ch' | 'building' | 'st' | 'country', { value: string; count: number; label?: string }[]>;
@@ -438,6 +439,7 @@ export default function BookingsPage() {
             {todoMeta?.money && <Total label={todo === 'unpaid' ? 'Owed by guests' : 'Owed by channels'} value={rm(totals.outstanding)}
               title={todo === 'unpaid' ? 'Guest total less what has been received, for these direct reservations.' : 'The host payout expected less what has arrived, for these past reservations.'} />}
             {todo === 'payout' && canMoney && <span className="text-muted-ink">Tick the reservations the channel has paid out, then mark them received.</span>}
+            {!!totals.cancelled && <span className="text-muted-ink">{plural(totals.cancelled, 'cancelled reservation')} listed, not counted in these totals.</span>}
           </dl>
         )}
         renderCard={b => {
@@ -634,7 +636,8 @@ function CreateReservationModal({ units: UNITS, prefill, onClose, onCreate }: {
       <form onSubmit={submit} className="px-[22px] py-4 flex flex-col gap-[14px] overflow-y-auto min-h-0">
         <ChoiceChips<Kind> label="What is this" value={kind} onChange={setKind}
           options={[{ value: 'direct', label: 'Direct' }, { value: 'ota', label: 'From a channel' }, { value: 'owner_stay', label: 'Owner stay' }]} />
-        <UnitPicker units={UNITS} value={unitId} onChange={setUnitId} />
+        {/* Every field the save needs carries the star, not only the Stay (walk W7-17). */}
+        <UnitPicker units={UNITS} value={unitId} onChange={setUnitId} required />
         {kind === 'ota' && (
           <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
             <ChoiceChips<BookingChannel> label="Channel" value={site} onChange={setSite}
@@ -643,7 +646,7 @@ function CreateReservationModal({ units: UNITS, prefill, onClose, onCreate }: {
               help="Reservations normally arrive from the channel by themselves. Type one in only if it did not." />
           </div>
         )}
-        <Field label={owner ? 'Who is staying (optional)' : 'Guest name'} placeholder={owner ? unitOwner ?? 'The owner' : 'Jane Tan'} value={guestName} onChange={e => setGuestName(e.target.value)} required={!owner} />
+        <Field label={owner ? 'Who is staying (optional)' : <>Guest name<span className="ds-req text-danger ml-1.5" aria-hidden>*</span></>} placeholder={owner ? unitOwner ?? 'The owner' : 'Jane Tan'} value={guestName} onChange={e => setGuestName(e.target.value)} required={!owner} />
         {!owner && (
           <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
             <PhoneInput label="Phone" value={phone} onChange={setPhone} error={fieldErrors['guest.phone']} />

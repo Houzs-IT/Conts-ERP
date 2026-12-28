@@ -1,5 +1,8 @@
 import { type Env, all } from './db';
-import { UPLIFT_FALLBACK, setDefaultUplifts } from './channelPrice';
+import { UPLIFT_FALLBACK, setDefaultUplifts, fixUpliftsWhen } from './channelPrice';
+import { inReview } from './reviewSide';
+
+fixUpliftsWhen(inReview);
 import { hasColumn } from './auth';
 import { holidayDatesByUnit } from './holidays';
 import {
@@ -61,6 +64,7 @@ const SETTING_OF: Record<string, string> = { airbnb: 'airbnb', booking_com: 'boo
 let pricingSeen: { at: number; commission: Record<string, number> } | null = null;
 
 export async function applyPricingDefaults(env: Env): Promise<Record<string, number>> {
+  if (env.REVIEW) return { ...COMMISSION_FALLBACK };
   if (pricingSeen && Date.now() - pricingSeen.at < 60_000) return pricingSeen.commission;
   const commission: Record<string, number> = { ...COMMISSION_FALLBACK };
   const uplift: Record<string, number> = { ...UPLIFT_FALLBACK };

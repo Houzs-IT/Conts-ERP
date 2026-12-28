@@ -22,6 +22,7 @@ import { passKeyStatus, fieldPassKeyDay, type PassKeyDay } from '../lib/passKeyS
 import { useSession } from '../lib/session';
 import { ChoiceChips } from '../components/ChoiceChips';
 import { TASK_CATEGORIES, CHECK_TARGETS } from '../lib/maintenanceTaskTypes';
+import { PhoneFilters } from '../components/ops/PhoneFilters';
 
 /* GET /api/field/repairs and /api/field/repairs/:id (functions/api/field/repairs*.ts). No amounts: the server never sends any. */
 interface Repair {
@@ -217,6 +218,7 @@ export default function FieldRepairsPage({ above, linkRepair, onLinked }: { abov
             onChange={e => setUnitSearch(e.target.value)} placeholder={tr.unitSearchPh} maxLength={40} />
         </FormRow>
       )}
+      <PhoneFilters label={t.common.filter} on={[buildingOptions.length > 1 && building, category].filter(Boolean).length}>
       {buildingOptions.length > 1 && (
         <FormRow label={tr.building}>
           <select className={cx(INPUT, 'h-11')} value={building} onChange={e => chooseBuilding(e.target.value)}>
@@ -233,6 +235,7 @@ export default function FieldRepairsPage({ above, linkRepair, onLinked }: { abov
           </select>
         </FormRow>
       )}
+      </PhoneFilters>
       <Button size="touch" variant="secondary" icon={<Icon name="TriangleAlert" size="sm" />} onClick={() => setReporting(true)}>{tr.reportProblem}</Button>
       {error && <StaleBanner message={error} onRetry={reload} />}
       {loading && !data ? <><Skeleton height={120} /><Skeleton height={120} /></>

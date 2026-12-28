@@ -1,12 +1,32 @@
+// ----------------------------------------------------------------------------
+// NotifyDialog / NotifyProvider / useNotify — app-wide in-app *alert* modal.
+// Commander 2026-05-29: "我不要 window.alert，要在界面里面" — every informational
+// or error message shows in-app, never a naked browser alert(). Same calm look
+// as ConfirmDialog, but a single OK button. `tone: 'error'` tints the title red.
+//
+// Mounted ONCE at the app root (main.tsx), inside ConfirmProvider. Any component:
+//
+//   const notify = useNotify();
+//   ...
+//   await notify({ title: 'Saved', body: 'The supplier was updated.' });
+//   notify({ title: 'Update failed', body: err.message, tone: 'error' }); // fire-and-forget ok
+//
+// notify() resolves once the user dismisses (OK / backdrop), so callers may await
+// it to sequence a follow-up, or ignore the promise for a plain toast.
+// ----------------------------------------------------------------------------
+
 import { useEscapeLayer } from '../../../lib/escapeStack';
 import {
   createContext, useCallback, useContext, useState,
   type CSSProperties, type ReactNode,
 } from 'react';
+import { Link } from 'react-router-dom';
 
 const backdrop: CSSProperties = {
   position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.28)',
   display: 'flex', alignItems: 'center', justifyContent: 'center',
+  // 3001 — above every page modal (~1000) AND just above the confirm (3000),
+  // so a notify raised over a confirm still shows on top. Wei Siang 2026-06-20.
   zIndex: 3001, padding: 'var(--space-4)',
 };
 const card: CSSProperties = {
@@ -28,18 +48,23 @@ const btnBase: CSSProperties = {
   fontFamily: 'var(--font-button)', fontSize: 'var(--fs-13)', fontWeight: 700,
   padding: 'var(--space-2) var(--space-4)', borderRadius: 'var(--radius-md)', cursor: 'pointer',
 };
-const primaryBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-orange)', background: 'var(--c-orange)', color: '#fff' };
+const primaryBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-orange)', background: 'var(--c-orange)', color: 'var(--fg-on-orange)' };
+const linkBtn: CSSProperties = { ...btnBase, border: '1px solid var(--line)', background: 'var(--c-paper)', color: 'var(--c-ink)', textDecoration: 'none' };
 
 export type NotifyOpts = {
   title: string;
   body?: ReactNode;
   okLabel?: string;
+  /** 'error' tints the title red (for failures); 'info' (default) keeps it ink. */
   tone?: 'info' | 'error';
+  /** Conts: a page that clears the failure ("Set it now", conts/setupPages.ts), opened by a button beside OK. */
+  link?: { label: string; to: string };
 };
 
 export type NotifyDialogProps = NotifyOpts & { onClose: () => void };
 
-export const NotifyDialog = ({ title, body, okLabel = 'OK', tone, onClose }: NotifyDialogProps) => {
+export const NotifyDialog = ({ title, body, okLabel = 'OK', tone, link, onClose }: NotifyDialogProps) => {
+  // Esc dismisses this message alone, not the form under it.
   useEscapeLayer(onClose);
   return (
   <div style={backdrop} onClick={onClose} role="presentation">
@@ -47,6 +72,8 @@ export const NotifyDialog = ({ title, body, okLabel = 'OK', tone, onClose }: Not
       <h2 style={tone === 'error' ? titleErrStyle : titleStyle}>{title}</h2>
       {body != null && <div style={bodyStyle}>{body}</div>}
       <div style={actions}>
+        {/* Closes as it opens the page: the next screen may sit under the same provider, which would keep it open. */}
+        {link && <Link to={link.to} style={linkBtn} onClick={onClose}>{link.label}</Link>}
         <button type="button" style={primaryBtn} onClick={onClose} autoFocus>{okLabel}</button>
       </div>
     </div>
@@ -58,10 +85,13 @@ type NotifyFn = (opts: NotifyOpts) => Promise<void>;
 
 const NotifyContext = createContext<NotifyFn | null>(null);
 
+/* Mount once at the app root. Holds the live message state, renders the modal,
+   and hands every descendant a notify() through context. */
 export function NotifyProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<(NotifyOpts & { resolve: () => void }) | null>(null);
   const notify = useCallback<NotifyFn>(
     (opts) => new Promise<void>((resolve) => {
+      // A new message supersedes any open one (resolve the old immediately).
       setState((prev) => { prev?.resolve(); return { ...opts, resolve }; });
     }),
     [],
@@ -76,6 +106,7 @@ export function NotifyProvider({ children }: { children: ReactNode }) {
           body={state.body}
           okLabel={state.okLabel}
           tone={state.tone}
+          link={state.link}
           onClose={close}
         />
       )}
@@ -83,6 +114,7 @@ export function NotifyProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/* Show an in-app message: `await notify({ title, body })` (or fire-and-forget). */
 export function useNotify(): NotifyFn {
   const notify = useContext(NotifyContext);
   if (!notify) throw new Error('useNotify must be used within <NotifyProvider>');

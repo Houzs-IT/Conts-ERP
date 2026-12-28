@@ -15,16 +15,16 @@ describe("statusFor", () => {
   });
 
   test("the label is Title Case, matching status-pill.ts", () => {
-    expect(statusFor("READY_TO_SHIP").label).toBe("Ready to Ship");
-    expect(statusFor("IN_PRODUCTION").label).toBe("In Production");
+    expect(statusFor("READY_TO_SHIP").label).toBe("Ready to ship");
+    expect(statusFor("IN_PRODUCTION").label).toBe("In production");
     expect(statusFor("SHIPPED").label).toBe("Shipped");
-    expect(statusFor("ON_HOLD").label).toBe("On Hold");
+    expect(statusFor("ON_HOLD").label).toBe("On hold");
     expect(statusFor("CLOSED").label).toBe("Closed");
   });
 
   test("the tabs are the owner's stages, in his order", () => {
     expect(SO_STATUS_TABS.map((t) => t.label)).toEqual(
-      ["All", "Draft", "Contract", "In Progress", "Completed", "Closed", "On Hold", "Cancelled"],
+      ["All", "Draft", "Contract", "In progress", "Completed", "Closed", "On hold", "Cancelled"],
     );
   });
 
@@ -37,8 +37,8 @@ describe("statusFor", () => {
   });
 
   test("case does not matter — the column is read straight off the row", () => {
-    expect(statusFor("ready_to_ship").label).toBe("Ready to Ship");
-    expect(statusFor("Ready_To_Ship").label).toBe("Ready to Ship");
+    expect(statusFor("ready_to_ship").label).toBe("Ready to ship");
+    expect(statusFor("Ready_To_Ship").label).toBe("Ready to ship");
   });
 
   test("an unknown status falls back to the raw value, deliberately", () => {

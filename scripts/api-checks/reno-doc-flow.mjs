@@ -90,7 +90,7 @@ check('a new quotation starts from the project: customer, phone, email, site add
 check('and its property: type, layout with counts, sq ft', h?.propertyType === 'Condo' && h?.layoutLabel === '3 bed 2 bath' && h?.bedrooms === 3 && h?.bathrooms === 2 && h?.builtUpSqft === 1100, show(r));
 
 let version = r.json.quotation.version;
-r = await call('PUT', `${RS}/quotations/${quotationId}`, { version, header: { ...h, siteAddress: 'B-8-2 TEST Vista Harmoni\nJalan Ampang\n50450 Kuala Lumpur', builtUpSqft: 1150.5, layoutLabel: '4 bed 3 bath', bedrooms: 4, bathrooms: 3 } });
+r = await call('PUT', `${RS}/quotations/${quotationId}`, { version, header: { ...h, siteAddress: 'B-8-2 TEST Vista Harmoni\nJalan Ampang\n50450 Kuala Lumpur', state: 'Kuala Lumpur', city: 'Kuala Lumpur', postcode: '50450', builtUpSqft: 1150.5, layoutLabel: '4 bed 3 bath', bedrooms: 4, bathrooms: 3 } });
 check('the quotation saves its own site address, layout and sq ft', r.status === 200, show(r));
 r = await call('PUT', `${RS}/quotations/${quotationId}`, { version: r.json?.version, header: { builtUpSqft: 10.123 } });
 check('a sq ft with 3 decimals is refused (422)', r.status === 422, show(r));

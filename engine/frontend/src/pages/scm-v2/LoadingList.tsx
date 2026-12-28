@@ -8,7 +8,8 @@
 // screen is the queue that tells them what to scan. Backed by GET
 // /api/scm/loading-list, whose payload carries no money by construction
 // (backend routes/loading-list.ts).
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { isString, oneOf, useListMemory } from '../../hooks/useListMemory';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Loader2, PackageSearch, Search, Truck, MapPin, CalendarDays, QrCode } from 'lucide-react';
@@ -58,8 +59,8 @@ const useLoadingList = (status: StatusFilter) =>
   });
 
 export const LoadingList = () => {
-  const [status, setStatus] = useState<StatusFilter>('to_load');
-  const [search, setSearch] = useState('');
+  const [status, setStatus] = useListMemory<StatusFilter>('loading-list', 'status', 'to_load', oneOf('to_load', 'loaded', 'all'));
+  const [search, setSearch] = useListMemory('loading-list', 'search', '', isString);
   const listQ = useLoadingList(status);
 
   const rows = useMemo(() => {
@@ -106,13 +107,13 @@ export const LoadingList = () => {
 
       {listQ.isLoading && (
         <div className="flex items-center gap-2 rounded-md border border-line bg-surface px-4 py-6 text-sm">
-          <Loader2 size={16} className="animate-spin" /> Loading the queue…
+          <Loader2 size={16} className="animate-spin" /> Loading the waiting list…
         </div>
       )}
 
       {listQ.isError && (
         <div className="rounded-md border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900">
-          Could not load the queue. Refresh, or tell the dispatcher if it keeps failing.
+          Could not load the waiting list. Refresh, or tell the dispatcher if it keeps failing.
         </div>
       )}
 

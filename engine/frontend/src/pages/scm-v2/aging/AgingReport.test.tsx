@@ -93,6 +93,39 @@ describe('AR / AP aging', () => {
     expect(screen.getAllByText('61-90').length).toBeGreaterThan(0);
   });
 
+  /* W5-28: a bill posted with no journal read "RM 700.00 outstanding" on AP invoices and nothing here. */
+  test('the creditor side says how many bills are not in the ledger yet, and for how much; the debtor side never does', () => {
+    data = { ...data, notInLedger: { count: 2, sen: 120_000 } };
+    const ap = draw('ap');
+    const line = within(screen.getByRole('list', { name: 'Aging notes' })).getByText(/Bills not in the ledger yet: 2, 1,200\.00 still owing/);
+    expect(line.textContent).toContain('not in this aging or in the Supplier ledger');
+    ap.unmount();
+    draw('ar');
+    expect(within(screen.getByRole('list', { name: 'Aging notes' })).queryByText(/Bills not in the ledger yet/)).toBeNull();
+  });
+
+  test('no such bills, no such line', () => {
+    data = { ...data, notInLedger: { count: 0, sen: 0 } };
+    draw('ap');
+    expect(within(screen.getByRole('list', { name: 'Aging notes' })).queryByText(/Bills not in the ledger yet/)).toBeNull();
+  });
+
+  /* W5-39: money received but not yet confirmed is still owed in the ledger; the debtor side says how much. */
+  test('the debtor side says how much of the total is received and waiting for finance; the creditor side never does', () => {
+    data = { ...data, unconfirmedReceived: { count: 2, sen: 86_400 } };
+    const ar = draw('ar');
+    expect(within(screen.getByRole('list', { name: 'Aging notes' })).getByText(/of which RM 864\.00 received, waiting for finance to confirm \(2 payments\)/)).toBeTruthy();
+    ar.unmount();
+    draw('ap');
+    expect(within(screen.getByRole('list', { name: 'Aging notes' })).queryByText(/waiting for finance to confirm/)).toBeNull();
+  });
+
+  test('nothing waiting, no such line', () => {
+    data = { ...data, unconfirmedReceived: { count: 0, sen: 0 } };
+    draw('ar');
+    expect(within(screen.getByRole('list', { name: 'Aging notes' })).queryByText(/waiting for finance to confirm/)).toBeNull();
+  });
+
   test('a failed read says so', () => {
     state.fail = true;
     draw('ap');

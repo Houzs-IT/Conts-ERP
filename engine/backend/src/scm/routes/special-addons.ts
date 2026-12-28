@@ -5,6 +5,7 @@ import { canWriteScmConfig } from '../lib/houzs-perms';
 import { todayMyt } from '../lib/my-time';
 import { activeCompanyId, scopeToCompany,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { patchOf } from '../lib/patch-schema';
 import type { Env, Variables } from '../env';
 
 type AppCtx = Context<{ Bindings: Env; Variables: Variables }>;
@@ -36,7 +37,7 @@ const createSchema = z.object({
   active:          z.boolean().default(true),
   sortOrder:       z.number().int().default(0),
 });
-const patchSchema = createSchema.partial();
+const patchSchema = patchOf(createSchema);
 
 type OptionGroup = z.infer<typeof groupSchema>;
 

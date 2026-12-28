@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, FileText, Loader2, Upload, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { compressAllForOcr } from '../../shared/image-compress';

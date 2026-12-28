@@ -39,11 +39,12 @@ import { sendWithContentKey, unansweredSaveQuestion, useContentBoundIdempotencyK
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
-import { fmtSen } from '../../vendor/shared/format';
+import { fmtSen, fmtDate } from '../../vendor/shared/format';
 import { DebtorBillForm, emptyBillForm, type BillFormMode, type BillFormSubmit, type BillFormValues } from './DebtorBillForm';
 import { generateDebtorBillPdf } from '../../vendor/scm/lib/debtor-bill-pdf';
 import { DebtorPartyForm } from './DebtorPartyForm';
 import { debtorPartyBody, debtorPartyFrom, emptyDebtorParty, partyAddressLines, type DebtorPartyValues } from '../../vendor/scm/lib/debtor-party';
+import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -351,13 +352,13 @@ export const OtherDebtors = () => {
                       {detail.bills.map((b) => (
                         <tr key={b.id} style={{ borderBottom: '1px solid var(--border-weak, #f0eee8)', opacity: b.status === 'CANCELLED' ? 0.55 : 1 }}>
                           <td style={{ padding: '4px 8px', fontFamily: 'var(--font-mono)' }}>{b.bill_number}</td>
-                          <td style={{ padding: '4px 8px', whiteSpace: 'nowrap' }}>{b.bill_date}</td>
+                          <td style={{ padding: '4px 8px', whiteSpace: 'nowrap' }}>{fmtDate(b.bill_date)}</td>
                           <td style={{ padding: '4px 8px', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={b.notes ?? undefined}>{b.notes ?? '—'}</td>
                           <td style={{ padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--font-mono)' }}>{fmtRm(b.total_sen)}</td>
                           <td style={{ padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--font-mono)', color: 'var(--fg-muted)' }}>
                             received {fmtRm(b.received_sen)}
                           </td>
-                          <td style={{ padding: '4px 8px', fontSize: 'var(--fs-11)' }}>{b.status}</td>
+                          <td style={{ padding: '4px 8px', fontSize: 'var(--fs-11)' }}>{humaniseStatusKey(b.status)}</td>
                           <td style={{ padding: '4px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                             <button type="button" aria-label={`Print ${b.bill_number}`} title="Print the invoice"
                               onClick={() => void generateDebtorBillPdf({ bill: b, debtor: detail.debtor, accountName: accountNameOf }, { action: 'print' })}
@@ -403,7 +404,7 @@ export const OtherDebtors = () => {
                         return (
                           <tr key={r.id} style={{ borderBottom: '1px solid var(--border-weak, #f0eee8)' }}>
                             <td style={{ padding: '4px 8px', fontFamily: 'var(--font-mono)' }}>{r.receipt_number}</td>
-                            <td style={{ padding: '4px 8px' }}>{r.receipt_date}</td>
+                            <td style={{ padding: '4px 8px' }}>{fmtDate(r.receipt_date)}</td>
                             <td style={{ padding: '4px 8px', fontFamily: 'var(--font-mono)' }}>{r.bank_account_code}</td>
                             <td style={{ padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--font-mono)' }}>{fmtRm(r.total_sen)}</td>
                             <td style={{ padding: '4px 8px', fontSize: 'var(--fs-11)', fontWeight: 600 }}>{stage}</td>

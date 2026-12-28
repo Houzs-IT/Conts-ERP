@@ -1,3 +1,20 @@
+// ----------------------------------------------------------------------------
+// CreditNotes — /scm/credit-notes (owner 2026-09-05: CN/DN approved; 2026-09-12:
+// 这个要做). One page for the three notes: CN to a customer (they owe less),
+// DN to a customer (they owe more), SCN from a supplier (we owe less). A note
+// is raised as a DRAFT — the customer from the sales order or the invoice it
+// answers, or the name typed; the supplier picked — with lines that land on
+// RETURN INWARDS / PURCHASES RETURN unless the line says otherwise, then
+// posted through the one gate, or cancelled (contra). The server refuses
+// what it refuses; this page only shows the reason.
+//
+// A CN or an SCN knocks off the party's open invoices from its detail
+// (CreditNoteKnockOff.tsx, ported from Houzs): a draft's ticks are the plan the
+// post carries out, a posted note's are carried out at once; Used / Left on
+// the list say how much of each note's credit has been taken.
+// ----------------------------------------------------------------------------
+
+import { oneOf, useListMemory } from '../../hooks/useListMemory';
 import { useMemo, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
@@ -27,10 +44,13 @@ import { DocAttachments, LineFilesButton } from '../../components/doc-attachment
 import { NoteKnockOff } from './CreditNoteKnockOff';
 
 const KIND_WORD: Record<NoteKind, string> = { CN: 'Credit note', DN: 'Debit note', SCN: 'Supplier credit note' };
+/* The kind filter's tabs, off the one label map — not a second list of kinds. */
 const KIND_TABS: Array<NoteKind | 'ALL'> = ['ALL', ...(Object.keys(KIND_WORD) as NoteKind[])];
 const myt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 const errText = (e: unknown): string => (e instanceof Error && e.message ? e.message : 'That was not accepted.');
 
+/* The chart's names for the print (docs/bugs/0834) — read when a print is
+   asked for, not on every page open. */
 const accountNamer = async (): Promise<(code: string) => string | null> => {
   const r = await authedFetch<{ accounts: Array<{ account_code: string; account_name: string }> }>('/accounting/accounts');
   const names = new Map(r.accounts.map((a) => [a.account_code, a.account_name]));
@@ -54,6 +74,8 @@ const emptyLine = (rid: number): FormLine => ({ rid, description: '', accountCod
 const emptyForm = (kind: NoteKind = 'CN'): FormValues => ({ kind, noteDate: myt(), soDocNo: '', partyName: '', supplierId: '', sourceDocNo: '', reason: '', lines: [emptyLine(1)] });
 const toSen = (rm: string): number => Math.round(Number(rm) * 100);
 
+/* The body the server takes, off the form — the lines with a sen amount; an
+   account left blank lets the server land it on the kind's default. */
 export const bodyOf = (v: FormValues): { kind: NoteKind; noteDate: string; reason: string | null; sourceDocNo: string | null; soDocNo?: string; partyName?: string; supplierId?: string; lines: CreditNoteLineInput[] } => ({
   kind: v.kind,
   noteDate: v.noteDate,
@@ -72,8 +94,8 @@ const StatusPill = ({ status }: { status: NoteStatus }) => (
 );
 
 export const CreditNotes = () => {
-  const [kind, setKind] = useState<NoteKind | 'ALL'>('ALL');
-  const [status, setStatus] = useState<NoteStatus | 'ALL'>('ALL');
+  const [kind, setKind] = useListMemory<NoteKind | 'ALL'>('credit-notes', 'kind', 'ALL', oneOf('ALL', 'CN', 'DN', 'SCN'));
+  const [status, setStatus] = useListMemory<NoteStatus | 'ALL'>('credit-notes', 'status', 'ALL', oneOf('ALL', 'DRAFT', 'POSTED', 'CANCELLED'));
   const [openId, setOpenId] = useState<string | null>(null);
   const [form, setForm] = useState<{ mode: 'new' | 'edit'; id?: string; values: FormValues } | null>(null);
   const [page, setPage] = useState(0);
@@ -86,6 +108,9 @@ export const CreditNotes = () => {
   const [printError, setPrintError] = useState<string | null>(null);
   const toggle = (id: string) => setTicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
+  /* The ticked notes as ONE document in LIST order, a page each (owner
+     2026-09-12: 要批量打印; docs/bugs/0834) — each note's lines and the
+     chart's names read for it. */
   const printTicked = async (action: PdfAction) => {
     const targets = rows.filter((n) => ticked.has(n.id));
     if (targets.length === 0 || printing) return;
@@ -102,15 +127,15 @@ export const CreditNotes = () => {
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="Finance" title="Credit & debit notes"
-        description="A credit note to a customer, a debit note to a customer, a credit note from a supplier. Raised as a draft, posted to the ledger, cancelled by contra."
+      <PageHeader eyebrow="Finance" title="Credit / debit notes"
+        description="A credit note to a customer, a debit note to a customer, a credit note from a supplier. Raised as a draft, then posted to the books; cancelling a posted note reverses it."
         primaryAction={<Button size="sm" onClick={() => setForm({ mode: 'new', values: emptyForm() })}><Plus size={16} strokeWidth={1.75} /> New note</Button>} />
       <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center', flexWrap: 'wrap' }}>
         <div role="tablist" aria-label="Note kind" style={{ display: 'inline-flex', border: '1px solid var(--badge-pill-edge, #e3e1da)', borderRadius: 6, overflow: 'hidden' }}>
           {KIND_TABS.map((k) => (
             <button key={k} type="button" role="tab" aria-selected={kind === k} onClick={() => { setKind(k); goToPage(0); }}
               style={{ padding: '4px 12px', fontSize: 'var(--fs-12)', border: 'none', cursor: 'pointer', background: kind === k ? 'var(--badge-pill-chosen-bg, var(--c-ink, #221f20))' : 'transparent', color: kind === k ? 'var(--badge-pill-chosen-fg, #fff)' : 'inherit' }}>
-              {k === 'ALL' ? 'All' : k}
+              {k === 'ALL' ? 'All' : KIND_WORD[k]}
             </button>
           ))}
         </div>
@@ -178,7 +203,7 @@ const NOTE_COLUMNS: Column<CreditNote>[] = [
   { key: 'number', label: 'Number', render: (n) => <span className={cancelledDocNoClass(n.status)} style={{ fontFamily: 'var(--font-mono)' }}>{n.note_number}</span>, getValue: (n) => n.note_number },
   { key: 'kind', label: 'Kind', render: (n) => n.kind, getValue: (n) => n.kind },
   { key: 'date', label: 'Date', render: (n) => fmtDateOrDash(n.note_date), getValue: (n) => n.note_date, exportFormat: 'date' },
-  { key: 'party', label: 'Party', render: (n) => n.party_name ?? n.party_code ?? '—', getValue: (n) => n.party_name ?? n.party_code ?? '' },
+  { key: 'party', label: 'Customer or supplier', render: (n) => n.party_name ?? n.party_code ?? '—', getValue: (n) => n.party_name ?? n.party_code ?? '' },
   {
     key: 'reference', label: 'Reference',
     render: (n) => [n.so_doc_no, n.source_doc_no].filter(Boolean).join(' · ') || '—',
@@ -286,6 +311,8 @@ const NoteDetail = ({ id, onClose, onEdit }: { id: string; onClose: () => void; 
 const NoteForm = ({ mode, id, initial, onClose, onSaved }: { mode: 'new' | 'edit'; id?: string; initial: FormValues; onClose: () => void; onSaved: (id: string) => void }) => {
   const [v, setV] = useState<FormValues>(initial);
   const [postAfter, setPostAfter] = useState(false);
+  /* D19 (#1126): the note this form already created. When the post after it fails, the form stays open on a saved
+     draft; the next Save must update that draft and post it, never create a second note. */
   const [createdId, setCreatedId] = useState<string | null>(null);
   const accountsQ = useAccounts();
   const suppliersQ = useSuppliers();

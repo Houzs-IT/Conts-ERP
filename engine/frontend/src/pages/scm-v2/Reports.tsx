@@ -103,7 +103,7 @@ export const PnLTab = () => {
   const period = `${fmtDate(from)} – ${fmtDate(to)}`;
   const sheet = (): ReportSheet | null => (q.data && lay ? {
     title: 'P&L',
-    subtitle: `${period}${department ? ` · ${departmentLabel(department)}` : ''}${subName ? ` · ${subName}` : ''} · % of sales · ${lay.stored ? 'on the saved layout' : "on the chart's own tree"}${level === 'all' ? '' : ` · level ${level}`}`,
+    subtitle: `${period}${department ? ` · ${departmentLabel(department)}` : ''}${subName ? ` · ${subName}` : ''} · % of sales · ${lay.stored ? 'on the saved layout' : 'on the chart of accounts'}${level === 'all' ? '' : ` · level ${level}`}`,
     meta: [{ label: 'Period', value: period }, ...(department ? [{ label: 'Department', value: departmentLabel(department) }] : []), ...(subName ? [{ label: 'Sub-department', value: subName }] : [])],
     tables: [statementTable(linesVisible(pnlLines(q.data), level, tree.open), '% of sales')],
   } : null);
@@ -134,13 +134,13 @@ export const PnLTab = () => {
       {editing && <ReportLayoutEditor report="pnl" onClose={() => setEditing(false)} />}
       {monthly && <MonthlyReport<PnlResponse> report="pnl" title="P&L" withCumulative fetchColumn={(col: MonthColumn) => fetchPnl(col.from, col.to, department, subDepartment)} keyParts={[department, subDepartment]} department={department} linesOf={pnlLines} fmt={fmtSenPlain} pctTitle="% of sales" />}
       {!monthly && q.isLoading && <div style={soft}>Working the period out…</div>}
-      {!monthly && q.isError && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--badge-error-fg, #a33)' }}>The statement did not load — adjust the dates to retry.</div>}
+      {!monthly && q.isError && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--badge-error-fg, #a33)' }}>The statement did not load — adjust the dates to try again.</div>}
       {!monthly && q.data && lay && (
         <div style={{ ...card, padding: 0, overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--fs-13)' }}>
             <thead>
               <tr style={{ borderBottom: '1px solid var(--border-weak, #e3e1da)' }}>
-                <th style={{ padding: '6px 10px', textAlign: 'left', ...soft }}>{lay.stored ? 'On the saved layout' : 'On the chart\'s own tree'}</th>
+                <th style={{ padding: '6px 10px', textAlign: 'left', ...soft }}>Accounts</th>
                 <th style={{ padding: '6px 10px', textAlign: 'right', ...soft }}>Amount</th>
                 <th style={{ padding: '6px 10px', textAlign: 'right', ...soft }}>% of sales</th>
               </tr>
@@ -151,7 +151,7 @@ export const PnLTab = () => {
               {q.data.stock?.closingProvisional && (
                 <tr>
                   <td colSpan={3} style={{ padding: '4px 10px 8px', fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
-                    Closing stock is what the shelves hold as of {q.data.stock.asOf} — provisional until the month-end close books it.
+                    Closing stock is what the shelves hold as of {fmtDate(q.data.stock.asOf)} — provisional until the month-end close books it.
                   </td>
                 </tr>
               )}
@@ -208,7 +208,7 @@ export const BalanceSheetTab = () => {
   const base = lay ? lay.baseSen : null;
   const sheet = (): ReportSheet | null => (q.data && lay ? {
     title: 'Balance Sheet',
-    subtitle: `As at ${fmtDate(asOf)} · % of total assets · ${lay.stored ? 'on the saved layout' : "on the chart's own tree"}${level === 'all' ? '' : ` · level ${level}`}`,
+    subtitle: `As at ${fmtDate(asOf)} · % of total assets · ${lay.stored ? 'on the saved layout' : 'on the chart of accounts'}${level === 'all' ? '' : ` · level ${level}`}`,
     meta: [{ label: 'As at', value: fmtDate(asOf) }],
     tables: [statementTable(linesVisible(balanceSheetLines(q.data), level, tree.open), '% of total assets')],
   } : null);
@@ -231,13 +231,13 @@ export const BalanceSheetTab = () => {
       {editing && <ReportLayoutEditor report="balance_sheet" onClose={() => setEditing(false)} />}
       {monthly && <MonthlyReport<BsResponse> report="balance-sheet" title="Balance sheet (as at month end)" withCumulative={false} fetchColumn={fetchBsColumn} linesOf={balanceSheetLines} fmt={fmtSenPlain} pctTitle="% of total assets" />}
       {!monthly && q.isLoading && <div style={soft}>Adding the ledger up…</div>}
-      {!monthly && q.isError && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--badge-error-fg, #a33)' }}>The statement did not load — pick the date again to retry.</div>}
+      {!monthly && q.isError && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--badge-error-fg, #a33)' }}>The statement did not load — pick the date again to try again.</div>}
       {!monthly && q.data && lay && (
         <div style={{ ...card, padding: 0, overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--fs-13)' }}>
             <thead>
               <tr style={{ borderBottom: '1px solid var(--border-weak, #e3e1da)' }}>
-                <th style={{ padding: '6px 10px', textAlign: 'left', ...soft }}>{lay.stored ? 'On the saved layout' : 'On the chart\'s own tree'}</th>
+                <th style={{ padding: '6px 10px', textAlign: 'left', ...soft }}>Accounts</th>
                 <th style={{ padding: '6px 10px', textAlign: 'right', ...soft }}>Amount</th>
                 <th style={{ padding: '6px 10px', textAlign: 'right', ...soft }}>% of total assets</th>
               </tr>
@@ -258,7 +258,7 @@ export const BalanceSheetTab = () => {
               ))}
               <tr style={{ borderTop: '2px solid var(--c-ink, #221f20)' }}>
                 <td style={{ padding: '8px 10px', fontWeight: 700 }}>
-                  {q.data.totals.checkSen === 0 ? 'BALANCED' : 'OUT OF BALANCE'}
+                  {q.data.totals.checkSen === 0 ? 'Total liabilities and equity (balanced)' : 'Out of balance by'}
                 </td>
                 <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', color: q.data.totals.checkSen === 0 ? 'var(--c-good, #2f5d4f)' : 'var(--badge-error-fg, #a33)' }}>
                   {q.data.totals.checkSen === 0 ? fmtSenPlain(q.data.totals.assetsSen) : fmtSenPlain(q.data.totals.checkSen)}

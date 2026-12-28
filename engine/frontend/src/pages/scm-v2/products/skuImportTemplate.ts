@@ -1,7 +1,19 @@
-import type { SheetData } from 'write-excel-file';
+// ----------------------------------------------------------------------------
+// skuImportTemplate — a blank sheet for creating SKUs through Import SKUs
+// (2990-0025, Sim: "need have import template for item master create").
+//
+// The import already creates a SKU for a code it does not hold; what a person
+// lacked was a file to start from. Export SKUs is a lean PRICE sheet with no
+// description / model / branding / status, so it was the wrong start for a
+// new item. Sheet 1 is the header row only — the importer reads the first
+// sheet and its first row as headers — so an example row can never be imported
+// by mistake. Sheet 2 says what goes in each column.
+// ----------------------------------------------------------------------------
+import type { SheetData } from 'write-excel-file/browser';
 import { MFG_CATEGORY_LABELS, MFG_PRODUCT_CATEGORIES } from '../../../vendor/shared/product-categories';
 import type { BatchImportResult } from '../../../vendor/scm/lib/mfg-products-queries';
 import { RENOVATION_GROUPS, SUB_CATEGORIES, UOMS } from '../../../vendor/shared/renovation-catalog';
+import { XLSX_FONT } from '../../../vendor/scm/lib/xlsx-font';
 
 type TemplateCol = { key: string; required: boolean; note: string; width: number };
 
@@ -23,6 +35,7 @@ export function skuTemplateColumns(sofaSizes: string[]): TemplateCol[] {
   ];
 }
 
+/** Conts renovation SKU Master: the headings its importer reads (RenovationImportHint), same order as its Export. */
 export function renovationTemplateColumns(): TemplateCol[] {
   const groups = RENOVATION_GROUPS.map((g) => g.label).join(', ');
   const uoms = UOMS.map((u) => u.code).join(', ');
@@ -36,6 +49,7 @@ export function renovationTemplateColumns(): TemplateCol[] {
   ];
 }
 
+/** The sub-categories a person may write, by group, for the How to fill sheet. */
 function renovationSubRows(): SheetData {
   return RENOVATION_GROUPS.map((g) => [
     { value: g.label, type: String },
@@ -44,6 +58,7 @@ function renovationSubRows(): SheetData {
   ]);
 }
 
+/** Both sheets as write-excel-file matrices — pure, so a test reads them without a workbook. */
 export function skuTemplateSheets(cols: TemplateCol[]): [SheetData, SheetData] {
   const head = (value: string) => ({ value, type: String, fontWeight: 'bold' as const });
   const skus: SheetData = [cols.map((c) => head(c.key))];
@@ -55,11 +70,12 @@ export function skuTemplateSheets(cols: TemplateCol[]): [SheetData, SheetData] {
       { value: c.note, type: String, wrap: true },
     ]),
     [],
-    [{ value: 'Fill sheet SKUs only. A blank cell never clears a saved value. Up to 500 SKUs per file.', type: String, span: 3 }],
+    [{ value: 'Fill sheet SKUs only. A blank cell never clears a saved value. Up to 500 SKUs per file.', type: String, columnSpan: 3 }],
   ];
   return [skus, guide];
 }
 
+/** "2 new SKUs · 3 updated". An API from before the split sends only `upserted`, all of it once read as "updated". */
 export function savedSummary(r: Pick<BatchImportResult, 'upserted' | 'created' | 'unchanged'>): string {
   const created = r.created ?? 0;
   const updated = r.upserted - created;
@@ -75,12 +91,10 @@ export function savedSummary(r: Pick<BatchImportResult, 'upserted' | 'created' |
 export async function downloadSkuImportTemplate(sofaSizes: string[], renovation = false): Promise<void> {
   const cols = renovation ? renovationTemplateColumns() : skuTemplateColumns(sofaSizes);
   const [skus, guide] = skuTemplateSheets(cols);
-  if (renovation) guide.push([], [{ value: 'Sub-categories by group', type: String, fontWeight: 'bold' as const, span: 3 }], ...renovationSubRows());
-  const writeXlsxFile = (await import('write-excel-file')).default;
-  await writeXlsxFile([skus, guide], {
-    fileName: 'SKU-import-template.xlsx',
-    sheets: ['SKUs', 'How to fill'],
-    columns: [cols.map((c) => ({ width: c.width })), [{ width: 16 }, { width: 20 }, { width: 80 }]],
-    stickyRowsCount: 1,
-  });
+  if (renovation) guide.push([], [{ value: 'Sub-categories by group', type: String, fontWeight: 'bold' as const, columnSpan: 3 }], ...renovationSubRows());
+  const writeXlsxFile = (await import('write-excel-file/browser')).default;
+  await writeXlsxFile([
+    { data: skus, sheet: 'SKUs', columns: cols.map((c) => ({ width: c.width })), stickyRowsCount: 1 },
+    { data: guide, sheet: 'How to fill', columns: [{ width: 16 }, { width: 20 }, { width: 80 }], stickyRowsCount: 1 },
+  ], XLSX_FONT).toFile('SKU-import-template.xlsx');
 }

@@ -1,14 +1,26 @@
+// The pages this browser tab has open, as a row of tabs under the top bar (chew, 20 Nov 2026: like the 2990 system's
+// "Payment Backdate Requests | Finance | Payment Requests | Sales report" strip). Each page is one tab, named as the top
+// bar names it; the same page with another filter or tab (?query) keeps its one tab and the last query. A tab is closed
+// with its x; past MAX the one used longest ago goes. sessionStorage, per browser tab, like the browser's own tabs.
+
 export interface PageTab { path: string; title: string; at: number }
 
 export const PAGE_TABS_KEY = 'conts.pageTabs.v1';
 export const MAX_TABS = 12;
 
+/** The page a tab stands for: the path without its query or hash, no trailing slash. */
 export const pageOf = (p: string) => p.split('?')[0]!.split('#')[0]!.replace(/(.)\/+$/, '$1');
 
+/** A Finance page (finance, 11 Dec 2026: no open-page tabs in the Finance module): its address is under /finance or
+ *  /supply/finance. It shows no tab row and is not kept as a tab. */
 export const isFinancePage = (path: string): boolean => /^\/(supply\/)?finance(\/|$)/.test(pageOf(path));
 
+/** Which tab a path belongs to. The Supply menu opens the same pages under /supply ("/supply/finance/payment-vouchers"
+ *  is "/finance/payment-vouchers", "/supply/my-claims" is "/my-claims"), so one page is one tab whichever menu opened
+ *  it (finance, 9 Dec 2026: Payment vouchers, AP invoices and My claims each showed twice). */
 export const tabKey = (p: string) => pageOf(p).replace(/^\/supply(?=\/)/, '');
 
+/** One tab per page: a row saved before tabKey (both menus' copies) keeps the one used last, where the first stood. */
 export function dedupe(tabs: PageTab[]): PageTab[] {
   const last = new Map<string, PageTab>();
   for (const t of tabs) {
@@ -42,6 +54,22 @@ export function writeTabs(tabs: PageTab[]) {
   try { sessionStorage.setItem(PAGE_TABS_KEY, JSON.stringify(tabs)); } catch { /* storage blocked: the row lives for this page only */ }
 }
 
+/** Whose row this is: snapshotOwner (lib/snapshots.ts), so the person and their rights. */
+export const PAGE_TABS_OWNER_KEY = 'conts.pageTabs.owner.v1';
+
+/** The row belongs to whoever opened it. When someone else signs in on this browser tab, or the same person with other
+ *  rights, the row starts empty, so nobody is handed pages they cannot open (experience walk, 25 Dec 2026: a
+ *  salesperson signing in after management got management's tabs and an "Access denied" page). */
+export function claimTabs(owner: string) {
+  try {
+    if (sessionStorage.getItem(PAGE_TABS_OWNER_KEY) === owner) return;
+    sessionStorage.removeItem(PAGE_TABS_KEY);
+    sessionStorage.setItem(PAGE_TABS_OWNER_KEY, owner);
+  } catch { /* storage blocked: the row lives for this page only */ }
+}
+
+/** The row after visiting `path`: its page's tab takes the new query and title where it stands, or a new tab goes on
+ *  the end; past MAX the tab used longest ago (never this one) goes. */
 export function visit(tabs: PageTab[], path: string, title: string, now: number): PageTab[] {
   const page = tabKey(path);
   const i = tabs.findIndex(t => tabKey(t.path) === page);
@@ -54,6 +82,17 @@ export function visit(tabs: PageTab[], path: string, title: string, now: number)
   return next;
 }
 
+/** The row after the frame said its record at `enginePath` was not found: a tab whose address opens that record
+ *  through `?engine=` (a menu tab that keeps its last query) goes back to the menu's list (experience walk W8-42). */
+export function forgetEngineRecord(tabs: PageTab[], menu: string, enginePath: string): PageTab[] {
+  return tabs.map(t => {
+    if (tabKey(t.path) !== tabKey(menu)) return t;
+    const q = t.path.split('?')[1]?.split('#')[0];
+    return q !== undefined && new URLSearchParams(q).get('engine') === enginePath ? { ...t, path: menu } : t;
+  });
+}
+
+/** The row without `path`'s tab, and where to go when it was the open one: the tab to its right, else to its left. */
 export function close(tabs: PageTab[], path: string, current: string): { tabs: PageTab[]; go: string | null } {
   const page = tabKey(path);
   const i = tabs.findIndex(t => tabKey(t.path) === page);

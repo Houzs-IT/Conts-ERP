@@ -16,7 +16,7 @@ import { DateField } from "../vendor/scm/components/DateField";
 type LineDraft = { _key: string; itemCode: string; productName: string; variantKey?: string; qty: number; notes?: string };
 
 const humanizeVariantKey = (k: string): string =>
-  k ? k.split("|").map((s) => s.replace("=", " ")).join(" · ") : "(unclassified)";
+  k ? k.split("|").map((s) => s.replace("=", " ")).join(" · ") : "No options";
 
 const UNPICKED = "__UNPICKED__";
 
@@ -60,7 +60,7 @@ function MobileTransferLine({
           {!fromWarehouseId ? "Pick source first"
             : bucketsQ.isLoading ? "Loading…"
             : variantBuckets.length === 0 ? "No stock at source"
-            : "Pick variant / bucket…"}
+            : "Pick variant…"}
         </option>
         {variantBuckets.map((v) => (
           <option key={v.variantKey || "__plain__"} value={v.variantKey}>
@@ -76,7 +76,7 @@ function MobileTransferLine({
         </div>
         <span className={`avail${over ? " over" : ""} tnum`}>
           {!fromWarehouseId ? "pick source"
-            : line.variantKey === undefined ? "pick bucket"
+            : line.variantKey === undefined ? "pick variant"
             : avail == null ? "avail —"
             : `avail ${avail}`}
         </span>
@@ -239,7 +239,7 @@ function MobileStockTransferForm({
 
         {needsBucket && (
           <div className="st-warn">
-            Pick the variant bucket on every line — that is the exact stock (fabric / height / special) the transfer moves.
+            Pick which stock each line moves: an item with options is kept as separate stock for each option.
           </div>
         )}
 
@@ -248,7 +248,7 @@ function MobileStockTransferForm({
 
       <div className="actbar">
         <button className="btn" disabled={!canCreate} style={{ opacity: canCreate ? 1 : 0.5 }} onClick={submit}>
-          {create.isPending ? "Creating…" : "Create transfer"}
+          {create.isPending ? "Moving…" : "Move stock"}
         </button>
       </div>
 

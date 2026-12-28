@@ -154,7 +154,7 @@ export function JobMoneyPanel({ kind, jobId, unitId, catalog, itemsLocked, onCha
             {d.invoices.map(i => (
               <li key={i.id} className="flex items-center gap-2 py-1.5 [border-top:1px_solid_var(--color-line-soft)] flex-wrap">
                 <span className="flex-1 min-w-[160px]"><b>{i.supplier ?? 'Supplier'}</b> <span className="text-muted-ink">· {i.invoiceNo} · {dayText(i.date)}</span></span>
-                {i.documentId && <a className="text-gold-ink" href={`/api/documents/${encodeURIComponent(i.documentId)}/download`} target="_blank" rel="noopener">File</a>}
+                {i.documentId && <a className="text-gold-ink" href={`/api/documents/${encodeURIComponent(i.documentId)}/download`} download={window.Capacitor ? '' : undefined} target="_blank" rel="noopener">File</a>}
                 <b className="tabular-nums">{rm(i.amount)}</b>
                 {d.money && <button type="button" onClick={() => void removeInvoice(i)} className="bg-transparent border-0 p-0 text-muted-ink cursor-pointer [font-family:inherit] text-meta">Take back</button>}
               </li>

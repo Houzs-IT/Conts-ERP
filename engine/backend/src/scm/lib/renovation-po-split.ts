@@ -236,7 +236,7 @@ export async function raisePos(
     await db.q(
       `update scm.mfg_sales_order_items i set po_qty_picked = coalesce((select sum(pi.qty) from scm.purchase_order_items pi
           join scm.purchase_orders p on p.id = pi.purchase_order_id where pi.so_item_id = i.id and p.status::text <> 'CANCELLED'), 0)
-        where i.id::text = any(string_to_array($1, ','))`,
+        where i.id = any(string_to_array($1, ',')::uuid[])`,
       [g.lines.map((l) => l.soItemId).join(',')],
     );
     if (tplLines.length && g.supplierCode !== 'INHOUSE') {

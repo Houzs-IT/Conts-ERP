@@ -6,7 +6,7 @@ import { api } from '../../api/client';
 import { MediaLightbox } from '../MediaLightbox';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import {
-  ACCEPT, MAX_FILE_MB, MAX_VIDEO_MB, docFilesKey, fileBaseUrl, formatSize, formatWhen, lineLabel, listDocFiles, refusal,
+  ACCEPT, MAX_FILE_MB, MAX_VIDEO_MB, docFilesKey, fileBaseUrl, fileCountWords, formatSize, formatWhen, lineLabel, listDocFiles, refusal,
   removeDocFile, setCaption, uploadDocFile, type DocFile, type DocType,
 } from './docAttachmentsApi';
 
@@ -194,7 +194,6 @@ export function DocAttachments({ docType, docId, lineId, canEdit = true, title, 
   }
 
   if (!docId) return null;
-  const photos = files.filter((f) => f.kind === 'image').length;
 
   return (
     <section
@@ -210,7 +209,7 @@ export function DocAttachments({ docType, docId, lineId, canEdit = true, title, 
         <div className="min-w-0">
           <h3 className="flex items-center gap-1.5 text-[14px] font-semibold text-ink">
             <Paperclip size={15} /> {heading}
-            {files.length > 0 && <span className="text-[12px] font-normal text-ink-muted">({files.length}{photos && photos !== files.length ? `, ${photos} photo${photos === 1 ? '' : 's'}` : ''})</span>}
+            {files.length > 0 && <span className="text-[12px] font-normal text-ink-muted">{fileCountWords(files)}</span>}
           </h3>
           {hint && <p className="mt-0.5 text-[12px] text-ink-muted">{hint}</p>}
         </div>

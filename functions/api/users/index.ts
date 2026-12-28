@@ -1,7 +1,8 @@
+import { startTempPassword } from '../../_lib/tempPassword';
 import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/db';
 import { requireSession, hashPassword } from '../../_lib/auth';
 import { notify } from '../../_lib/notify';
-import { buildInviteEmail, signInUrlFor } from '../../_lib/inviteMail';
+import { INVITE_SENT_SQL, buildInviteEmail, signInUrlFor } from '../../_lib/inviteMail';
 import { twoFactorTables } from '../../_lib/twoFactor';
 import { userJobReady } from '../../_lib/userJob';
 import { hasEmployeeIds, isRenovationWorkerPosition } from '../../_lib/fieldPin';
@@ -25,11 +26,17 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     : [];
   const extraOf = new Map<string, { positionId: string; departmentId: string }[]>();
   for (const r of extraRows) extraOf.set(r.user_id, [...(extraOf.get(r.user_id) ?? []), { positionId: r.position_id, departmentId: r.department_id }]);
+  // The position and department by their ids, as Permissions files people (walk W8-22: a person whose position text was
+  // empty read "No position" here and "Sales Executive" there). The text columns, kept for the engine's pickers, only
+  // fill in for an account placed before the managed list.
+  const placeName = (table: 'positions' | 'departments', idColumn: string, text: string) =>
+    `${job ? 'COALESCE(' : '('}(SELECT x.name FROM ${table} x WHERE x.id = users.${idColumn})${job ? `, users."${text}"` : ''}) AS "${text}"`;
   const rows = await all<any>(env, `
-    SELECT id, full_name, email, phone, ${emp ? 'employee_id' : 'NULL AS employee_id'}, ${job ? 'department, position' : 'NULL AS department, NULL AS position'}, ${side ? 'side' : "'both' AS side"}, role, department_id, position_id, manager_id, is_active, must_change_password, last_login_at, locale, created_at,
+    SELECT id, full_name, email, phone, ${emp ? 'employee_id' : 'NULL AS employee_id'}, ${placeName('departments', 'department_id', 'department')}, ${placeName('positions', 'position_id', 'position')}, ${side ? 'side' : "'both' AS side"}, role, department_id, position_id, manager_id, is_active, must_change_password, last_login_at, locale, created_at,
       COALESCE(locked_until::timestamptz > now(), false) AS is_locked, ${totp ? 'totp_enabled_at IS NOT NULL' : 'false'} AS two_step,
       (SELECT max(a.occurred_at) FROM audit_log a WHERE a.entity_table = 'users' AND a.entity_id = users.id
-         AND a.action IN ('user.invite', 'user.resend_invite')) AS last_invited_at
+         AND a.action IN ('user.invite', 'user.resend_invite')) AS last_invited_at,
+      ${INVITE_SENT_SQL('users.id')} AS invite_sent_at
     FROM users ORDER BY role, full_name`);
   return json({
     generatedAt: nowIso(),
@@ -40,6 +47,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       id: r.id, fullName: r.full_name, email: r.email, employeeId: r.employee_id ?? null, phone: r.phone ?? null, department: r.department ?? null, position: r.position ?? null, side: isSide(r.side) ? r.side : 'both', departmentId: r.department_id ?? null, positionId: r.position_id ?? null, extraRoles: extraOf.get(r.id) ?? [], role: r.role, managerId: r.manager_id,
       isActive: !!r.is_active, mustChangePassword: !!r.must_change_password, isLocked: !!r.is_locked, twoStep: !!r.two_step, lastLoginAt: r.last_login_at,
       lastInvitedAt: r.last_invited_at ?? r.created_at,
+      // When the newest invitation email really went out; null when it failed or has not gone yet.
+      inviteSentAt: r.invite_sent_at ?? null,
       locale: r.locale, createdAt: r.created_at,
     })),
   });
@@ -101,6 +110,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'en-MY', 1, ?, ?, ?, ?, ?, ?, ?)`,
     id, email, fullName, phone, await hashPassword(temp), role, managerId, now, now,
     department.id, position?.id ?? null, department.name, position?.name ?? null, side);
+  await startTempPassword(env, id);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'user.invite', entityTable: 'users', entityId: id,
     after: { email, role, side, departmentId: department.id, positionId: position?.id ?? null, department: department.name, position: position?.name ?? null } });
 

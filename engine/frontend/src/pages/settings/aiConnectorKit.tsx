@@ -11,8 +11,6 @@ export interface ActionSwitch {
 }
 export interface ActionsState {
   enabled: boolean;
-  perDay: number;
-  perDayHigh: number;
   confirmMinutes: number;
   list: ActionSwitch[];
 }

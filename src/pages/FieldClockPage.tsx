@@ -68,7 +68,11 @@ export default function FieldClockPage() {
       if (!res.photoKept) toast({ tone: 'warning', title: t.clock.photoNotSaved, body: t.clock.photoNotSavedBody });
       if (!pos) toast({ tone: 'warning', title: t.clock.noLocation, body: t.clock.noLocationBody });
       reload();
-    } catch (e) { notifyFailure(e); }
+    } catch (e) {
+      notifyFailure(e);
+      // The punch can be saved and only its answer lost on a weak signal: read today again, so the button is right.
+      reload();
+    }
     finally {
       setBusy(false);
       if (camera.current) camera.current.value = '';

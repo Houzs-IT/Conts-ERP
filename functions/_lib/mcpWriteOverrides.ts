@@ -48,6 +48,7 @@ export const WRITE_OVERRIDES: Readonly<Record<string, WriteOverride>> = {
   'PATCH /api/employees/renovators/:id': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },
   'PATCH /api/housekeeping/cleaners/:id': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },
   'PATCH /api/maintenance/technicians/:id': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },
+  'PATCH /api/owners/:id': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: 'Only a new sign-in email ends the owner\'s portal sessions, and no AI app may send that field (NEVER_FIELDS); no record of theirs is removed.' } },
   'PATCH /api/expenses/utilities/bills/:id': { allowDelete: { tables: ['owner_adjustments'], why: 'internal recompute', reason: 'The owner\'s share of the bill (its one charge adjustment) is written again from the new owner part; the bill itself is kept.' } },
   // Carding the 34, 24 Dec 2026: the same re-planning the PATCH routes below are already vetted for. A new stay, or
   // an imported one, plans its own pass-key and cleaning jobs; what the re-plan clears is a job nobody has touched.

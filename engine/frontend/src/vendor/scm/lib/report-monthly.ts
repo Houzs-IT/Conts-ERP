@@ -134,7 +134,7 @@ export const balanceSheetLines = (r: BsLike): FlatLine[] => {
     ...block('equity', 'Equity', r.layout.equity, 'Total equity', t.equitySen),
     fixedLine('row:retained', 'Retained earnings', 'row', t.retainedEarningsSen ?? 0, pctOfBase(t.retainedEarningsSen ?? 0, b)),
     fixedLine('row:earnings', 'Profit this year', 'row', t.currentYearEarningsSen ?? t.earningsSen, pctOfBase(t.currentYearEarningsSen ?? t.earningsSen, b)),
-    fixedLine('net:check', t.checkSen === 0 ? 'BALANCED' : 'OUT OF BALANCE', 'net', t.checkSen === 0 ? t.assetsSen : t.checkSen, t.checkSen === 0 ? pctOfBase(t.assetsSen, b) : null),
+    fixedLine('net:check', t.checkSen === 0 ? 'Total liabilities and equity (balanced)' : 'Out of balance by', 'net', t.checkSen === 0 ? t.assetsSen : t.checkSen, t.checkSen === 0 ? pctOfBase(t.assetsSen, b) : null),
   ];
 };
 

@@ -253,7 +253,7 @@ export const Amendments = () => {
     <div className={quick ? 'md:pr-[540px]' : undefined}>
       <PageHeader
         eyebrow="Sales"
-        title="VO"
+        title="Variation orders"
         description={
           isLoading
             ? 'Loading VOs…'

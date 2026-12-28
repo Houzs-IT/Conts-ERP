@@ -23,16 +23,20 @@ import { statusLabel } from '../lib/status';
 import { Eyebrow, Figure, StatRow, StatTile } from '../components/Metric';
 import { AdjustDialog, SectionHead } from './owners/OwnerMoney';
 import { go } from '../lib/go';
+import { notYetSent, signedRm, statementLine } from '../lib/statementCounts';
+import { TERMS } from '../lib/statementTerms';
 
 interface Statement {
   id: string; period?: string; ownerName: string; unitsLabel: string; state: StatementState;
   grossBookingValue: number; managementFee: number; expensesTotal: number; netPayout: number;
+  /** Owner Adjustments, signed: what turns a payout of RM 1,395.00 into RM 0.00. */
+  adjustmentsTotal?: number;
 }
 interface PeriodSummary { period: string; count: number; net: number; provisional: number; finalised: number; sent: number; paid: number }
 interface Payload {
   data: Statement[]; summary: { notSent: number }; generatedAt: string; period?: string | null;
   filtersApplied: Record<string, string>; total?: number; page?: number; pageSize?: number;
-  totals?: { gross: number; fee: number; expenses: number; net: number };
+  totals?: { gross: number; fee: number; expenses: number; adjustments?: number; net: number };
   periods?: PeriodSummary[];
 }
 
@@ -53,6 +57,7 @@ const PAGE_SIZE = 200;
 const SIZES = [50, 100, 200, 500];
 const STATE_ORDER: StatementState[] = ['provisional', 'finalised', 'sent', 'paid'];
 
+/** `embedded`: shown as the Owners list's Statements tab (owner, 11 Oct 2026), under the Owners title, not as a page of its own. */
 export default function StatementsPage({ embedded = false }: { embedded?: boolean }) {
   const url = useUrlState();
   const thisMonth = todayMyt().slice(0, 7);
@@ -64,6 +69,7 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
   const query = new URLSearchParams({ pageSize: String(size), ...(pickedPeriod ? { period: pickedPeriod } : {}), ...(stateFilter ? { state: stateFilter } : {}), ...(q ? { q } : {}), ...(page > 1 ? { page: String(page) } : {}) });
   const { data, loading, error, reload } = useApi<Payload>(`/statements?${query}`, FALLBACK);
   const toast = useToast();
+  // Make final is a power given one by one (owner statement close part 3); the server checks it too.
   const mayMakeFinal = mayWork(useSession().user, 'makeFinal');
 
   const [edits, setEdits] = useState<Record<string, Partial<Statement>>>({});
@@ -73,6 +79,7 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
   const [adjustTarget, setAdjustTarget] = useState<Statement | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // The server opens on the latest period that has statements; the URL holds a period only once one is picked.
   const viewPeriod = pickedPeriod || data?.period || shiftMonth(thisMonth, -1);
   const setViewPeriod = (p: string) => url.set({ period: p, page: null });
   const periodRows = data?.periods ?? [];
@@ -82,6 +89,7 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
     () => (data?.data ?? []).map(r => ({ ...r, ...edits[r.id], period: r.period ?? viewPeriod })).filter(r => r.period === viewPeriod),
     [data, edits, viewPeriod],
   );
+  // Every month that has statements, plus the last three and the current one.
   const PERIODS = useMemo(() => {
     const set = new Set<string>(periodRows.map(p => p.period));
     for (let i = -3; i <= 0; i++) set.add(shiftMonth(thisMonth, i));
@@ -90,10 +98,11 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
   }, [periodRows, thisMonth, viewPeriod]);
   const lockedPeriods = useMemo(() => new Set(periodRows.filter(p => p.sent + p.paid > 0).map(p => p.period)), [periodRows]);
 
-  const notSent = current?.finalised ?? rows.filter(r => r.state === 'finalised').length;
+  const notSent = current ? notYetSent(current) : rows.filter(r => r.state === 'provisional' || r.state === 'finalised').length;
   const totals = data?.totals ?? {
     gross: rows.reduce((n, r) => n + r.grossBookingValue, 0), fee: rows.reduce((n, r) => n + r.managementFee, 0),
-    expenses: rows.reduce((n, r) => n + r.expensesTotal, 0), net: rows.reduce((n, r) => n + r.netPayout, 0),
+    expenses: rows.reduce((n, r) => n + r.expensesTotal, 0), adjustments: rows.reduce((n, r) => n + (r.adjustmentsTotal ?? 0), 0),
+    net: rows.reduce((n, r) => n + r.netPayout, 0),
   };
   const total = data?.total ?? rows.length;
   const filtered = !!(stateFilter || q);
@@ -163,11 +172,13 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
     }
   }
 
+  // Manual adjustment — a labelled +/- line on a still-editable statement. The net
+  // moves by exactly the amount; gross, fee and expenses are untouched (server rebalances).
   async function runAdjust(target: Statement, label: string, amountSen: number) {
     setBusy(true);
     try {
       const res = await api.post<{ netPayout: number; adjustmentsTotal: number }>(`/statements/${encodeURIComponent(target.id)}/adjust`, { label, amount: amountSen });
-      setEdits(e => ({ ...e, [target.id]: { ...e[target.id], netPayout: res.netPayout } }));
+      setEdits(e => ({ ...e, [target.id]: { ...e[target.id], netPayout: res.netPayout, adjustmentsTotal: res.adjustmentsTotal } }));
       setAdjustTarget(null);
       reload();
       toast({ tone: 'success', title: 'Adjustment recorded.', body: `${personName(target.ownerName)} — Net Payout to Owner is now ${rm(res.netPayout)}.` });
@@ -177,6 +188,7 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
     } finally { setBusy(false); }
   }
 
+  /** Every statement under the period, status and search, for the table's Export. The endpoint pages at up to 500. */
   async function fetchAll(onProgress: (got: number, of: number) => void) {
     const r = await fetchAllPages<Statement>(async (pg, sz) => {
       const p = await api.get<Payload>(`/statements?${new URLSearchParams({ period: viewPeriod, pageSize: String(sz), page: String(pg), ...(stateFilter ? { state: stateFilter } : {}), ...(q ? { q } : {}) })}`);
@@ -198,6 +210,8 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
       render: r => <span className="tabular-nums whitespace-nowrap text-muted-ink">&minus; {rm(r.managementFee)}</span> },
     { key: 'expenses', label: 'Deductions', type: 'money', value: r => r.expensesTotal, width: 120,
       render: r => <span className="tabular-nums whitespace-nowrap text-muted-ink">&minus; {rm(r.expensesTotal)}</span> },
+    { key: 'adjustments', label: TERMS.adjustments, type: 'money', value: r => r.adjustmentsTotal ?? 0, width: 140,
+      render: r => <span className="tabular-nums whitespace-nowrap text-muted-ink">{r.adjustmentsTotal ? signedRm(r.adjustmentsTotal) : '—'}</span> },
     { key: 'net', label: 'Net Payout to Owner', type: 'money', value: r => r.netPayout, width: 130,
       render: r => <span className={cx('tabular-nums whitespace-nowrap font-semibold', r.netPayout < 0 ? TONE.critical.text : '')}>{rm(r.netPayout)}</span> },
     { key: 'status', label: 'Status', type: 'status', value: r => r.state, width: 120,
@@ -297,7 +311,7 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
               <span className="flex flex-col gap-[3px] min-w-0 flex-1">
                 <span className="text-[13px] font-medium truncate">{personName(s.ownerName)}</span>
                 <span className="text-[12px] text-muted-ink truncate">{s.unitsLabel}</span>
-                <span className="text-[12px] text-muted-ink tabular-nums">Income {rm(s.grossBookingValue)} · operator share {rm(s.managementFee)} · deductions {rm(s.expensesTotal)}</span>
+                <span className="text-[12px] text-muted-ink tabular-nums">{statementLine(s)}</span>
               </span>
               <span className="flex flex-col items-end gap-[5px] shrink-0">
                 <span className="text-[13px] font-semibold tabular-nums">{rm(s.netPayout)}</span>
@@ -311,10 +325,11 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
                 <span className="text-copy font-semibold">Total · {plural(total, 'owner')}{filtered ? ' · filtered' : ''}</span>
                 <span className="text-meta text-muted-ink">Every deduction carries a category, date and amount.</span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-x-4 gap-y-3">
                 <Sum label="Gross Income" value={rm(totals.gross)} />
                 <Sum label="To Operator" value={rm(totals.fee)} minus />
                 <Sum label="Deductions" value={rm(totals.expenses)} minus />
+                <Sum label={TERMS.adjustments} value={rm(Math.abs(totals.adjustments ?? 0))} minus={(totals.adjustments ?? 0) < 0} plus={(totals.adjustments ?? 0) > 0} />
                 <Sum label="Net Payout to Owner" value={rm(totals.net)} strong />
               </div>
             </div>
@@ -355,17 +370,19 @@ export default function StatementsPage({ embedded = false }: { embedded?: boolea
   );
 }
 
-function Sum({ label, value, minus, strong }: { label: string; value: string; minus?: boolean; strong?: boolean }) {
+/** One figure in the totals strip: deductions keep their minus sign (owner adjustments their own sign), the net reads strongest. */
+function Sum({ label, value, minus, plus, strong }: { label: string; value: string; minus?: boolean; plus?: boolean; strong?: boolean }) {
   return (
     <div className="flex flex-col gap-1 min-w-0">
       <Eyebrow>{label}</Eyebrow>
       <span className={cx('inline-flex items-baseline gap-1 text-[15px] tracking-[-0.015em] text-ink', strong ? 'font-semibold' : 'font-medium')}>
-        {minus && <span className="text-muted-ink">&minus;</span>}<Figure value={value} />
+        {minus && <span className="text-muted-ink">&minus;</span>}{plus && <span className="text-muted-ink">+</span>}<Figure value={value} />
       </span>
     </div>
   );
 }
 
+/** Form dialog — pick the period, then draw provisional statements. Local to this page. */
 function GenerateDialog({ initialPeriod, periods, lockedPeriods, onClose, onGenerate }: {
   initialPeriod: string; periods: string[]; lockedPeriods: Set<string>;
   onClose: () => void; onGenerate: (period: string) => Promise<void> | void;

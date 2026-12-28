@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties, type ReactElement } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from 'react';
 import { Check, Plus, Search } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { Modal } from './Modal';
@@ -20,12 +20,26 @@ export interface ItemPickerDialogProps {
   title: string;
   subtitle: string;
   rows: readonly ItemPickerRow[];
+  /** 'add' keeps the window open for more picks; 'replace' picks one item and closes. */
   mode?: ItemPickerMode;
+  /** The code already on the line being replaced, marked as Current. */
   currentCode?: string;
   onPick: (row: ItemPickerRow) => void;
   onClose: () => void;
+  /** Set when the server searches: `rows` is its answer to the text and category this reports, and the window
+      filters nothing itself. Without it `rows` is the whole list and the window searches it. */
+  onQuery?: (query: ItemPickerQuery) => void;
+  /** With onQuery: the categories offered (one page of rows cannot say which exist). */
+  categories?: readonly CategoryOption[];
+  /** With onQuery: more items match than the rows shown. */
+  hasMore?: boolean;
+  /** With onQuery: the answer for the text on screen has not arrived yet. */
+  isSearching?: boolean;
 }
 
+export interface ItemPickerQuery { search: string; category: string }
+
+// The full catalogue is ~1,100 SKUs; painting all of them makes typing in the search box lag.
 const RENDER_CAP = 80;
 const TOUCH_PX = 44; // ds-allow-hardcode: touch-target floor
 const INPUT_FONT_PX = 16; // ds-allow-hardcode: below 16px iOS zooms into the input
@@ -54,12 +68,16 @@ const currentBadge: CSSProperties = {
 const matches = (row: ItemPickerRow, query: string): boolean =>
   [row.code, row.name, row.supplierSku ?? ''].some((text) => text.toLowerCase().includes(query));
 
-export function ItemPickerDialog({ title, subtitle, rows, mode = 'add', currentCode, onPick, onClose }: ItemPickerDialogProps): ReactElement {
+export function ItemPickerDialog({ title, subtitle, rows, mode = 'add', currentCode, onPick, onClose, onQuery, categories, hasMore, isSearching }: ItemPickerDialogProps): ReactElement {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
   const [addedByKey, setAddedByKey] = useState<Record<string, number>>({});
+  const isServerSearched = onQuery !== undefined;
+  // Pass a stable onQuery (a state setter): a new one each render reports the same query again.
+  useEffect(() => { onQuery?.({ search: search.trim(), category }); }, [search, category, onQuery]);
 
   const categoryOptions = useMemo<CategoryOption[]>(() => {
+    if (isServerSearched) return [{ value: '', label: 'All categories' }, ...(categories ?? [])];
     const counts = new Map<string, number>();
     for (const { categoryLabel } of rows) counts.set(categoryLabel, (counts.get(categoryLabel) ?? 0) + 1);
     const sorted = [...counts].sort(([a], [b]) => a.localeCompare(b));
@@ -67,12 +85,13 @@ export function ItemPickerDialog({ title, subtitle, rows, mode = 'add', currentC
       { value: '', label: `All categories (${rows.length})` },
       ...sorted.map(([label, count]) => ({ value: label, label: `${label} (${count})` })),
     ];
-  }, [rows]);
+  }, [rows, isServerSearched, categories]);
 
   const filtered = useMemo(() => {
+    if (isServerSearched) return rows;
     const query = search.trim().toLowerCase();
     return rows.filter((row) => (!category || row.categoryLabel === category) && (!query || matches(row, query)));
-  }, [rows, search, category]);
+  }, [rows, search, category, isServerSearched]);
   const shown = filtered.slice(0, RENDER_CAP);
   const addedTotal = Object.values(addedByKey).reduce((sum, n) => sum + n, 0);
 
@@ -108,7 +127,7 @@ export function ItemPickerDialog({ title, subtitle, rows, mode = 'add', currentC
       </div>
 
       <div style={list}>
-        {shown.length === 0 && <p style={{ ...muted, padding: 'var(--space-5)', textAlign: 'center', margin: 0 }}>No items match.</p>}
+        {shown.length === 0 && <p style={{ ...muted, padding: 'var(--space-5)', textAlign: 'center', margin: 0 }}>{isSearching ? 'Searching…' : 'No items match.'}</p>}
         {shown.map((row, index) => {
           const addedCount = addedByKey[row.key] ?? 0;
           const isCurrent = isReplace && row.code === currentCode;
@@ -148,6 +167,9 @@ export function ItemPickerDialog({ title, subtitle, rows, mode = 'add', currentC
       </div>
       {filtered.length > shown.length && (
         <p style={{ ...muted, margin: 0 }}>Showing {shown.length} of {filtered.length}. Search or pick a category to narrow.</p>
+      )}
+      {isServerSearched && hasMore && shown.length > 0 && (
+        <p style={{ ...muted, margin: 0 }}>Showing the first {shown.length}. Search or pick a category to find the others.</p>
       )}
 
       {isReplace ? (

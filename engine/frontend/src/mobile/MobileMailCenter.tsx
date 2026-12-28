@@ -926,7 +926,7 @@ function LabelPicker({
   const appliedLc = new Set(applied.map((l) => l.toLowerCase()));
   const available = catalog.filter((l) => !appliedLc.has((l.name ?? "").toLowerCase()));
   return (
-    <div
+    <div role="dialog"
       onClick={onClose}
       style={{ position: "fixed", inset: 0, zIndex: 2000, background: "rgba(0,0,0,0.32)", display: "flex", alignItems: "flex-end" }}
     >
@@ -1726,7 +1726,7 @@ function OutboxSheet({ id, onClose }: { id: string; onClose: () => void }) {
 
   const [bg, fg] = outboxTone(data?.status ?? "PENDING");
   return (
-    <div
+    <div role="dialog"
       onClick={onClose}
       style={{ position: "fixed", inset: 0, zIndex: 2000, background: "rgba(0,0,0,0.32)", display: "flex", alignItems: "flex-end" }}
     >

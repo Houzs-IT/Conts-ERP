@@ -1,4 +1,5 @@
-import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
+import { Suspense, useMemo, useState, type ReactNode } from 'react';
+import { lazyPage } from '../../lib/lazyPage';
 import Icon from '../../components/Icon';
 import PageHeader from '../../components/PageHeader';
 import { Button } from '../../components/Button';
@@ -30,9 +31,9 @@ import { OwnerPaidTick } from '../owners/ExpenseEntry';
 import { UnitPicker } from '../../components/UnitPicker';
 import { useUnitRoster } from '../../lib/useUnitRoster';
 
-const UtilitiesModal = lazy(() => import('../owners/ExpenseEntry').then(m => ({ default: m.UtilitiesModal })));
-const AddUtilityBill = lazy(() => import('../../components/AddUtilityBill').then(m => ({ default: m.AddUtilityBill })));
-const ScanBills = lazy(() => import('./ScanBills'));
+const UtilitiesModal = lazyPage(() => import('../owners/ExpenseEntry').then(m => ({ default: m.UtilitiesModal })));
+const AddUtilityBill = lazyPage(() => import('../../components/AddUtilityBill').then(m => ({ default: m.AddUtilityBill })));
+const ScanBills = lazyPage(() => import('./ScanBills'));
 
 interface Unit { id: string; buildingId: string; building: string; number: string; owner: string | null; purpose?: string }
 interface Listing { months: string[]; units: Unit[]; bills: GridBill[]; nights: Record<string, Record<string, number>> }

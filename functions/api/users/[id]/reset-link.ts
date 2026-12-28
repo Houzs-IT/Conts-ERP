@@ -1,5 +1,6 @@
 import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
+import { accountOrigin } from '../../../_lib/door';
 
 const MANAGE = ['management'];
 const MINUTES = 60;
@@ -33,6 +34,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     hash, id, expiresAt, nowIso());
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'user.reset_link', entityTable: 'users', entityId: id, after: { expiresAt } });
 
-  const link = `${new URL(request.url).origin}/reset-password?token=${token}`;
+  const link = `${accountOrigin(request, user.role)}/reset-password?token=${token}`;
   return json({ link, expiresAt, email: user.email });
 };

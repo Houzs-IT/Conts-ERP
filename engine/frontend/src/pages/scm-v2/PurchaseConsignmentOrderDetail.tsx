@@ -39,11 +39,13 @@ import { RelationshipMapButton } from '../../vendor/scm/components/RelationshipM
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
 import { sortByText } from '../../vendor/scm/lib/sort-options';
 import styles from './SalesOrderDetail.module.css';
+import { DetailLoadFailure } from './DetailLoadFailure';
 import { PageHeader } from '../../components/Layout';
 import { PrintPreviewModal, usePrintPreview } from '../../components/scm-v2/PrintPreviewModal';
 import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '../../vendor/shared/total-height';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { fmtDate } from '../../vendor/shared/format';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -236,10 +238,7 @@ export const PurchaseConsignmentOrderDetail = () => {
           <ArrowLeft {...ICON} />
           <span>Back</span>
         </Link>
-        <div className={styles.bannerWarn}>
-          <strong>Purchase consignment order not found.</strong>
-          {detail.error instanceof Error ? ` ${detail.error.message}` : null}
-        </div>
+        <DetailLoadFailure noun="Purchase consignment order" error={detail.isError ? detail.error : null} onRetry={() => void detail.refetch()} retrying={detail.isFetching} />
       </div>
     );
   }
@@ -578,7 +577,7 @@ export const PurchaseConsignmentOrderDetail = () => {
                     <td className={styles.tableRight}>{fmtRm(it.unit_price_sen, po.currency)}</td>
                     <td className={styles.tableRight}>{(it.discount_sen ?? 0) > 0 ? fmtRm(it.discount_sen, po.currency) : '—'}</td>
                     <td className={styles.priceCell}>{fmtRm(it.line_total_sen, po.currency)}</td>
-                    <td className={styles.tableRight}>{it.delivery_date ?? '—'}</td>
+                    <td className={styles.tableRight}>{fmtDate(it.delivery_date)}</td>
                     <td>{renderReceived(it)}</td>
                     <td className={styles.tableRight} style={{ fontWeight: balance > 0 ? 600 : 400, color: balance > 0 ? 'var(--c-festive-b, var(--c-festive-b))' : 'var(--fg-muted)' }}>
                       {balance > 0 ? balance : '—'}
@@ -779,7 +778,7 @@ const SupplierCard = ({
 
 function InfoCell({ label, value }: { label: string; value: string | null | undefined }) {
   return (
-    <div>
+    <div className={value ? undefined : "max-md:!hidden"}>
       <div style={{
         fontSize: "var(--fs-11)",
         textTransform: "uppercase",

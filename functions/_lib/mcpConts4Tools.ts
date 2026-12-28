@@ -2,7 +2,7 @@ import type { Outcome, ReadValue, ToolCtx } from './mcpActionTools';
 import { myToday } from './mcpQuick';
 import { addDays } from './mcpMore';
 import {
-  LIVE_STATES, MIX_CHANNELS, PERIODS, companyKey, portfolioPeriods, resolvePeriod, summariseCancellations, summariseChannelMix,
+  LIVE_STATES, MIX_CHANNELS, companyKey, portfolioPeriods, resolvePeriod, summariseCancellations, summariseChannelMix,
   summariseContsReport, summariseDreamCrafterReport, summariseGaps, summariseHousekeeping, summariseLeases, summarisePace,
   summariseRevenue, summariseReviews, summariseUnit, summariseVacancy, unitHits, type ContsReportInput, type PaceInput, type Period,
 } from './mcpConts4';
@@ -164,7 +164,7 @@ async function reviewsSummary(c: ToolCtx, args: Record<string, unknown>): Promis
   if (typeof p === 'string') return refuse(p, 400, 'reviews', 'invalid');
   const [now, prev, waiting] = await Promise.all([
     c.read('/api/reviews', { from: p.from, to: p.to, pageSize: 200 }),
-    c.read('/api/reviews', { from: p.previous.from, to: p.previous.to, pageSize: 200 }),
+    c.read('/api/reviews', { from: (p.previousToDate ?? p.previous).from, to: (p.previousToDate ?? p.previous).to, pageSize: 200 }),
     c.read('/api/reviews', { reply: 'needs_reply', pageSize: 1 }),
   ]);
   if (!now.ok) return refuse(why('Reviews', now), now.status, `reviews:${p.label}`, now.note);
@@ -271,7 +271,7 @@ export const CONTS4_READS: Record<string, string[]> = {
 const RO = { readOnlyHint: true, openWorldHint: false };
 const NO_ARGS = { type: 'object', properties: {}, additionalProperties: false };
 export const PERIOD_PROPS = {
-  period: { type: 'string', enum: [...PERIODS], description: 'today | week (Mon-Sun) | month | last_month | quarter | year | custom (from + to). Compared with the period before. Default: this month.' },
+  period: { type: 'string', description: 'today | week (Mon-Sun) | month | last_month | quarter | year | custom (from + to), or one month, quarter or year: 2026-11, 2026-q3, 2026. Compared with the period before. Default: this month.' },
   month: { type: 'string', description: 'YYYY-MM: that month.' },
   quarter: { type: 'string', description: 'YYYY-qN, e.g. 2026-q3: that quarter.' },
   year: { type: 'string', description: 'YYYY.' },

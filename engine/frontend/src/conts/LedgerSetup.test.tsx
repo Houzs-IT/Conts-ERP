@@ -218,6 +218,8 @@ describe("Ledger setup — Posting rules", () => {
     expect(rules.getByText(/310-0010/)).toBeTruthy();
     expect(rules.getByText(/1 customer or supplier control has sub-accounts/)).toBeTruthy();
     expect(rules.getByText(/Controls with sub-accounts/).parentElement!.textContent).toContain("301-0000");
+    // The page is named as its menu entry and the refusals name it (owner, 26 Dec 2026).
+    expect(rules.getByRole("link", { name: "Bank and voucher numbering" }).getAttribute("href")).toBe("/scm/settlement-setup");
     const bank = rules.getByText("Default bank — receiving").closest("tr")!;
     expect(bank.getAttribute("data-problem")).toBe("not_money");
     expect(bank.textContent).toContain("must be a bank or cash account");
@@ -306,7 +308,7 @@ describe("Ledger setup — Opening balances, a moved start date", () => {
       controls: [], banks: [], balanced: false,
     };
     page();
-    expect(screen.getByText(/The opening journal is dated 2026-11-30/)).toBeTruthy();
+    expect(screen.getByText(/The opening journal is dated 30\/11\/2026/)).toBeTruthy();
     openingCheck = undefined;
     settings = { ledgerStartDate: null, fiscalYearEndMonth: 8 };
   });

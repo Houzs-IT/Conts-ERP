@@ -1,3 +1,25 @@
+// ----------------------------------------------------------------------------
+// PromptDialog / PromptProvider / usePrompt — app-wide in-app *text prompt*
+// modal, replacing the naked browser window.prompt() (Commander "no 裸奔": even a
+// one-field ask stays in-app, on-brand, and validatable). Same calm card as
+// ConfirmDialog with a single text field, optional inline validation, and a
+// Cancel + Confirm pair.
+//
+// Mounted ONCE at the app root (main.tsx). Any component:
+//
+//   const prompt = usePrompt();
+//   const reason = await prompt({
+//     title: 'Reason for override?',
+//     placeholder: 'At least 10 characters',
+//     validate: (v) => v.trim().length < 10 ? 'Please give a fuller reason (≥ 10 chars).' : null,
+//   });
+//   if (reason == null) return;            // cancelled / dismissed
+//
+// prompt() resolves the entered string on Confirm (only when validate passes),
+// and null on Cancel / backdrop / a superseding prompt.
+// ----------------------------------------------------------------------------
+
+import { leaveAloneLabel } from '../../../lib/dialogWords';
 import {
   createContext, useCallback, useContext, useEffect, useRef, useState,
   type CSSProperties, type KeyboardEvent, type ReactNode,
@@ -6,12 +28,15 @@ import {
 const backdrop: CSSProperties = {
   position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.28)',
   display: 'flex', alignItems: 'center', justifyContent: 'center',
+  // 3001 — above every page modal (~1000), matching the other system dialogs
+  // so a prompt raised from inside a modal isn't hidden behind it. 2026-06-20.
   zIndex: 3001, padding: 'var(--space-4)',
 };
 const card: CSSProperties = {
   background: 'var(--c-paper)', border: '1px solid var(--line-strong)',
   borderRadius: 'var(--radius-xl)', boxShadow: 'var(--shadow-3)',
   width: 'min(440px, 95vw)', padding: 'var(--space-5)',
+  boxSizing: 'border-box', maxHeight: '100%', overflowY: 'auto',
 };
 const titleStyle: CSSProperties = {
   fontFamily: 'var(--font-title)', fontWeight: 700, fontSize: 'var(--fs-18, 18px)',
@@ -37,7 +62,7 @@ const btnBase: CSSProperties = {
   padding: 'var(--space-2) var(--space-4)', borderRadius: 'var(--radius-md)', cursor: 'pointer',
 };
 const ghostBtn: CSSProperties = { ...btnBase, border: '1px solid var(--line)', background: 'var(--c-paper)', color: 'var(--c-ink)' };
-const primaryBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-orange)', background: 'var(--c-orange)', color: '#fff' };
+const primaryBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-orange)', background: 'var(--c-orange)', color: 'var(--fg-on-orange)' };
 
 export type PromptOpts = {
   title: string;
@@ -46,7 +71,9 @@ export type PromptOpts = {
   placeholder?: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  /** Return an error string to block Confirm (kept open), or null when valid. */
   validate?: (value: string) => string | null;
+  /** Render a textarea instead of a single-line input. */
   multiline?: boolean;
   renderField?: (field: { value: string; onChange: (value: string) => void }) => ReactNode;
 };
@@ -57,7 +84,7 @@ export type PromptDialogProps = PromptOpts & {
 };
 
 export const PromptDialog = ({
-  title, body, defaultValue = '', placeholder, confirmLabel = 'Confirm', cancelLabel = 'Cancel',
+  title, body, defaultValue = '', placeholder, confirmLabel = 'Confirm', cancelLabel = leaveAloneLabel(title),
   validate, multiline, renderField, onConfirm, onCancel,
 }: PromptDialogProps) => {
   const [value, setValue] = useState(defaultValue);
@@ -75,6 +102,7 @@ export const PromptDialog = ({
   };
 
   const submitOnEnter = (event: KeyboardEvent<HTMLDivElement>) => {
+    // A menu portalled out of the field still bubbles its keys here; only the field's own input submits.
     const isOwnInput = event.target instanceof HTMLInputElement && fieldRef.current?.contains(event.target);
     if (event.key === 'Enter' && isOwnInput) { event.preventDefault(); submit(); }
   };
@@ -126,6 +154,9 @@ type PromptFn = (opts: PromptOpts) => Promise<string | null>;
 
 const PromptContext = createContext<PromptFn | null>(null);
 
+/* Mount once at the app root. Holds the live prompt state, renders the modal,
+   and hands every descendant a prompt() through context. The `key` on
+   PromptDialog resets its internal field state for each new prompt. */
 export function PromptProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<(PromptOpts & { id: number; resolve: (v: string | null) => void }) | null>(null);
   const lastPromptId = useRef(0);
@@ -161,6 +192,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/* Ask for a value in-app: `const v = await prompt({…}); if (v == null) return;` */
 export function usePrompt(): PromptFn {
   const prompt = useContext(PromptContext);
   if (!prompt) throw new Error('usePrompt must be used within <PromptProvider>');

@@ -1,6 +1,6 @@
 import type { FlatLine } from "../vendor/scm/lib/report-monthly";
 import { fmtSenPlain } from "../vendor/shared/format";
-import type { PnlView } from "./profitAndLoss";
+import type { PnlView } from "./profitAndLossData";
 
 export type Basis = "records" | "ledger";
 export type BasisView = Extract<PnlView, "rental" | "cleaning" | "maintenance">;

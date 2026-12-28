@@ -27,6 +27,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     WHERE id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND state = 'finalised' RETURNING id`, new Date().toISOString(), JSON.stringify(asked.map(r => r.id)))).map(r => r.id)) : new Set<string>();
   const notFinal = rows.filter(r => !changed.has(r.id));
   const sendable = rows.filter(r => changed.has(r.id));
+  // Marked sent, but the email has not gone out: named, so nobody believes the owner has it (drill, 25 Dec 2026).
+  const notEmailed: { id: string; reason: string }[] = [];
 
   if (sendable.length) {
     // The database side in a handful of writes for the whole selection (a month is about 100 owners); it was
@@ -65,7 +67,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     for (const r of sendable) {
       const owner = byId.get(r.id);
       if (!owner) continue;
-      await notify(env, {
+      const mail = await notify(env, {
         template: 'owner.statement_ready',
         recipient: owner.email,
         channel: 'email',
@@ -73,6 +75,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         body: `Your statement is ready. Net payout ${rmText(owner.net_payout)}. Sign in to the owner portal to see every line.`,
         entityTable: 'owner_statements', entityId: r.id,
       });
+      if (mail.state !== 'sent') notEmailed.push({ id: r.id, reason: mail.reason ?? (mail.state === 'queued' ? 'Waiting to be sent.' : 'The email could not be sent.') });
     }
   }
 
@@ -80,5 +83,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   return json({
     sent: sendable.length,
     failed: notFinal.map(r => ({ id: r.id, reason: 'Not sent. This statement is still a draft. Mark it final first.' })),
+    notEmailed,
   });
 };

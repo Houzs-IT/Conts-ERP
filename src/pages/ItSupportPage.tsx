@@ -346,7 +346,7 @@ function OneRequest({ code }: { code: string }) {
               {s.attachments.length > 0 && (
                 <div className="flex gap-2 flex-wrap">
                   {s.attachments.map(a => (
-                    <a key={a.id} href={`/api/it-support/attachments/${a.id}`} target="_blank" rel="noreferrer"
+                    <a key={a.id} href={`/api/it-support/attachments/${a.id}`} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer"
                       className="inline-flex items-center gap-1.5 text-meta text-ink border border-solid border-line rounded-control px-2 py-1 no-underline hover:bg-muted">
                       <Icon name="Paperclip" size="sm" /> {a.filename}
                     </a>
@@ -385,7 +385,10 @@ const inTab = (status: string, tab: Tab) => tab === 'all' || (tab === 'resolved'
 const isTab = (s: string | null): s is Tab => s === 'all' || s === 'active' || s === 'resolved';
 const URGENCY_RANK = ['urgent', 'high', 'medium', 'low'];
 
-function List({ tab, onTab, onOpen, onNew }: { tab: Tab; onTab: (t: Tab) => void; onOpen: (code: string) => void; onNew: () => void }) {
+/** `onConnection` hears whether IT Support is connected here: null once the hub answered, the reason when it is not. */
+function List({ tab, onTab, onOpen, onNew, onConnection }: {
+  tab: Tab; onTab: (t: Tab) => void; onOpen: (code: string) => void; onNew: () => void; onConnection: (off: string | null) => void;
+}) {
   const [rows, setRows] = useState<RequestRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [off, setOff] = useState<string | null>(null);
@@ -393,9 +396,12 @@ function List({ tab, onTab, onOpen, onNew }: { tab: Tab; onTab: (t: Tab) => void
 
   const load = useCallback(() => {
     api.get<{ tickets: RequestRow[] }>('/it-support/tickets')
-      .then(r => { setRows(r.tickets); setError(null); setOff(null); })
-      .catch(e => { if (notConnected(e)) setOff(errorMessage(e)); else setError(errorMessage(e, 'Your IT requests could not load. Try again in a moment.')); });
-  }, []);
+      .then(r => { setRows(r.tickets); setError(null); setOff(null); onConnection(null); })
+      .catch(e => {
+        if (notConnected(e)) { setOff(errorMessage(e)); onConnection(errorMessage(e)); }
+        else setError(errorMessage(e, 'Your IT requests could not load. Try again in a moment.'));
+      });
+  }, [onConnection]);
   useEffect(() => {
     load();
     const t = window.setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60_000);
@@ -464,6 +470,8 @@ export default function ItSupportPage() {
   const tabParam = params.get('tab');
   const tab: Tab = isTab(tabParam) ? tabParam : 'all';
   const [sent, setSent] = useState(0);
+  // Not connected here: Report a problem stays off, so nobody fills in a whole request the hub cannot take (walk W8-31).
+  const [off, setOff] = useState<string | null>(null);
   const go = (next: Record<string, string>) => setParams(next);
 
   if (isNew) {
@@ -485,8 +493,8 @@ export default function ItSupportPage() {
   return (
     <>
       <PageHeader title="IT Support" sub="Report a problem with the system or ask for a change, and follow what IT is doing about it."
-        primary={<Button variant="primary" onClick={() => go({ new: '1' })}>Report a problem</Button>} />
-      <List key={sent} tab={tab} onTab={t => go(t === 'all' ? {} : { tab: t })} onOpen={c => go({ request: c })} onNew={() => go({ new: '1' })} />
+        primary={<Button variant="primary" disabled={!!off} disabledReason={off ?? undefined} onClick={() => go({ new: '1' })}>Report a problem</Button>} />
+      <List key={sent} tab={tab} onTab={t => go(t === 'all' ? {} : { tab: t })} onOpen={c => go({ request: c })} onNew={() => go({ new: '1' })} onConnection={setOff} />
     </>
   );
 }

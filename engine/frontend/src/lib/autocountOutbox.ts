@@ -932,14 +932,14 @@ export function acHeadline(d: AcOutboxResponse | null): { tone: AcTone; text: st
       tone: "muted",
       text:
         "Whether sending to AutoCount is switched on for this company could not be established,"
-        + " so this list cannot say whether a save would queue anything.",
+        + " so this list cannot say whether a save would send anything.",
     };
   }
   if (!d.writeback.on) {
     return {
       tone: "muted",
       text:
-        "Sending to AutoCount is switched off. Saving a document queues nothing and sends nothing"
+        "Sending to AutoCount is switched off. Saving a document sends nothing"
         + (d.counts.total > 0 ? "; everything below already happened." : "."),
     };
   }
@@ -954,7 +954,7 @@ export function acHeadline(d: AcOutboxResponse | null): { tone: AcTone; text: st
     return {
       tone: "muted",
       text:
-        "The queue was too long to count in one pass, so this line cannot say whether everything"
+        "The waiting list was too long to count in one pass, so this line cannot say whether everything"
         + " reached AutoCount. Filter to Not accepted or Held back to check the documents that matter.",
     };
   }
@@ -962,7 +962,7 @@ export function acHeadline(d: AcOutboxResponse | null): { tone: AcTone; text: st
     return {
       tone: "muted",
       text:
-        "Sending is switched on and nothing has ever been queued. Save a document and it will appear here.",
+        "Sending is switched on and nothing has ever been sent. Save a document and it will appear here.",
     };
   }
   return {

@@ -2,18 +2,56 @@ import type { Context } from "hono";
 import type { Env } from "../types";
 import { clientIp } from "../middleware/rateLimit";
 
+// ── Audit trail ───────────────────────────────────────────────
+//
+// Append-only ledger of security-relevant mutations (role / permission edits,
+// user invites + status flips, finance edits, order voids). One row per action
+// in audit_events (mig 096 / 0006) carrying the actor, the entity, a one-line
+// summary and a JSON before/after blob.
+//
+// Design:
+//   • Best-effort. A failed audit insert is logged and swallowed — it must
+//     never break the mutation it was recording. Callers don't await a result.
+//   • Append-only. The app has no UPDATE/DELETE path on this table; tampering
+//     would have to happen at the database, which is itself outside the app.
+//   • Context-aware. audit(c, ...) lifts actor / ip / request-id off the Hono
+//     context so call sites only spell out what's specific to the action.
+
 export interface AuditInput {
-  action: string;
-  entityType?: string | null;
+  action: string; // 'role.update', 'user.invite', 'finance.update', ...
+  entityType?: string | null; // 'role','position','user','project_finance','order'
   entityId?: string | number | null;
-  summary?: string | null;
-  meta?: unknown;
+  summary?: string | null; // human one-liner
+  meta?: unknown; // serialized to JSON (before/after, request detail)
   actorId?: number | null;
   actorEmail?: string | null;
   ip?: string | null;
   requestId?: string | null;
 }
 
+/** Columns that prove who someone is. The history says that one changed, never what it is. */
+const SECRET_KEY = /^(password_hash|pin_hash|pos_pin_hash|totp_secret|backup_codes)$/;
+
+/** The detail of a history entry without those values: on the way in, and on the way out for entries written before. */
+export function metaWithoutSecrets(meta: unknown): unknown {
+  if (Array.isArray(meta)) return meta.map(metaWithoutSecrets);
+  if (meta === null || typeof meta !== "object") return meta;
+  return Object.fromEntries(
+    Object.entries(meta).map(([k, v]) => [k, SECRET_KEY.test(k) ? "(changed)" : metaWithoutSecrets(v)]),
+  );
+}
+
+/** A stored entry as it is given to a reader. `meta` stays the JSON text it is stored as. */
+export function auditRowForReader<T extends { meta?: unknown }>(row: T): T {
+  if (typeof row.meta !== "string") return { ...row, meta: metaWithoutSecrets(row.meta) };
+  try {
+    return { ...row, meta: JSON.stringify(metaWithoutSecrets(JSON.parse(row.meta))) };
+  } catch {
+    return row;
+  }
+}
+
+/** Low-level insert. Never throws. Prefer `audit(c, ...)` from a route. */
 export async function writeAudit(env: Env, e: AuditInput): Promise<void> {
   try {
     await env.DB.prepare(
@@ -28,7 +66,7 @@ export async function writeAudit(env: Env, e: AuditInput): Promise<void> {
         e.entityType ?? null,
         e.entityId == null ? null : String(e.entityId),
         e.summary ?? null,
-        e.meta == null ? null : JSON.stringify(e.meta),
+        e.meta == null ? null : JSON.stringify(metaWithoutSecrets(e.meta)),
         e.ip ?? null,
         e.requestId ?? null,
       )
@@ -68,6 +106,7 @@ export async function writeAudit(env: Env, e: AuditInput): Promise<void> {
   }
 }
 
+/** Route-level helper: fills actor / ip / request-id from the context. */
 export async function audit(
   c: Context<{ Bindings: Env }>,
   e: AuditInput,

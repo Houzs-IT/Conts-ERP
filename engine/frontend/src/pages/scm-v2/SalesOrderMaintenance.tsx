@@ -90,7 +90,7 @@ export const SalesOrderMaintenance = () => {
       <PageHeader
         eyebrow="Reference data"
         title="Sales order maintenance"
-        description="Reference data behind sales orders: venues, warehouses, brands, payment terms, letterheads and dropdowns."
+        description="Reference data behind sales orders: venues, warehouses, brands, payment schedules, letterheads and dropdowns."
         primaryAction={
           <Link
             to="/scm/sales-orders"
@@ -109,7 +109,7 @@ export const SalesOrderMaintenance = () => {
           { value: 'geo', label: 'Geo & warehouses' },
           { value: 'brands', label: 'Brands' },
           { value: 'package-templates', label: 'Package templates' },
-          { value: 'payment-terms', label: 'Payment terms' },
+          { value: 'payment-terms', label: 'Payment schedules' },
           { value: 'letterheads', label: 'Letterheads' },
           { value: 'dropdowns', label: 'Dropdowns' },
           { value: 'handover', label: 'Salesperson handover', show: canAttributeOther },
@@ -906,7 +906,7 @@ const DROPDOWN_CARDS: Array<{ category: SoDropdownCategory; title: string; help:
     category: 'payment_method',
     title:    'Payment Method',
     help: 'One list for everything — the POS handover cards and the Payments ' +
-          'cascade on New SO / SO Detail both read these four rows. Rename a ' +
+          'choices on New SO / SO Detail both read these four rows. Rename a ' +
           'label or reorder anytime and every screen follows. The four are ' +
           'wired to order logic, so they can\'t be removed, turned off, or ' +
           'added to; the Value column is the fixed key each app maps on.',
@@ -952,7 +952,7 @@ const DropdownsSection = ({ canEdit }: { canEdit: boolean }) => {
           </>
         ) : (
           <>
-            <strong>Dropdowns.</strong> Edit the values commander sees in the
+            <strong>Dropdowns.</strong> Edit the choices shown in the
             Customer Type / Building Type / Relationship / Payment Method
             selects on New SO and Edit SO. Used to be hardcoded in code — now
             editable here. Toggle <em>Active</em> off to hide a value from new

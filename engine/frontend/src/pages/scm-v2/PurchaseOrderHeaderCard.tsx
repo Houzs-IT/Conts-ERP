@@ -38,6 +38,7 @@ export type PoHeaderDateKey = keyof PoHeaderDates;
 export interface PoHeaderProject {
   value: number | null;
   onChange: (projectId: number | null) => void;
+  /** The project the lines bring, which the PO is saved with; nothing to choose then. */
   fromLines: string | null;
   hint: string;
 }
@@ -56,6 +57,7 @@ export interface PurchaseOrderHeaderCardProps {
   project: PoHeaderProject;
   notes: string;
   onNotesChange: (notes: string) => void;
+  /* CONTS-0138: the delivery date is not known yet. Ticked, the date gives way to ASAP. */
   expectedAsap?: boolean;
   onExpectedAsapChange?: (asap: boolean) => void;
 }
@@ -111,14 +113,15 @@ export function PurchaseOrderHeaderCard({
         <div className={layout.top}>
           <div className={layout.stack}>
             <label className={styles.field}>
-              <RequiredLabel text="Creditor" />
+              <RequiredLabel text="Supplier" />
+              {/* Type-to-search: a plain select over every supplier was a long scroll (Hookka #HK supplier picker, owner 8 Nov). */}
               <SearchableSelect
                 value={supplierId}
                 onChange={onCreditorChange}
                 clearable
                 options={creditorOptions}
                 placeholder="Type a supplier code or name"
-                ariaLabel="Creditor"
+                ariaLabel="Supplier"
                 className={control}
               />
             </label>
@@ -136,10 +139,10 @@ export function PurchaseOrderHeaderCard({
                 <DateField fullWidth value={dates.poDate} onChange={(iso) => onDateChange('poDate', iso)} className={dateControl} />
               </label>
               <div className={styles.field}>
-                <span className={styles.fieldLabel}>Expected Delivery</span>
+                <span className={styles.fieldLabel}>Delivery date</span>
                 {expectedAsap
-                  ? <input type="text" readOnly aria-label="Expected Delivery" value="ASAP" className={dateControl} />
-                  : <DateField fullWidth aria-label="Expected Delivery" value={dates.expectedAt} onChange={(iso) => onDateChange('expectedAt', iso)} className={dateControl} />}
+                  ? <input type="text" readOnly aria-label="Delivery date" value="ASAP" className={dateControl} />
+                  : <DateField fullWidth aria-label="Delivery date" value={dates.expectedAt} onChange={(iso) => onDateChange('expectedAt', iso)} className={dateControl} />}
                 {onExpectedAsapChange && (
                   <label className={layout.caption}>
                     <input type="checkbox" checked={expectedAsap} onChange={(e) => onExpectedAsapChange(e.target.checked)} /> ASAP
@@ -158,6 +161,7 @@ export function PurchaseOrderHeaderCard({
           </div>
         </div>
 
+        {/* Mig 0026: supplier-revised header delivery dates. Optional; they fan down to lines without their own revised date. */}
         <div className={layout.row4}>
           {SUPPLIER_DATE_SLOTS.map(({ key, label }) => (
             <label key={key} className={styles.field}>
@@ -184,7 +188,7 @@ export function PurchaseOrderHeaderCard({
         </div>
 
         <label className={`${styles.field} ${layout.notes}`}>
-          <span className={styles.fieldLabel}>Notes</span>
+          <span className={styles.fieldLabel}>Remarks</span>
           <textarea
             value={notes}
             onChange={(e) => onNotesChange(e.target.value)}

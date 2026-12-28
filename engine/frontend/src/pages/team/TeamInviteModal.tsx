@@ -371,7 +371,7 @@ export function TeamInviteModal({
               {sent.activated
                 ? "The member can sign in right away with the password you set."
                 : sent.email_sent
-                  ? "They'll receive a link to set their password. You can also share the link directly."
+                  ? "They'll receive a link to set their password. If it does not arrive, resend the invitation from their row."
                   : "Email didn't go out automatically — share the invite link below directly."}
             </p>
           </div>
@@ -647,7 +647,7 @@ export function TeamInviteModal({
             {deptPositions.length === 0 ? (
               <p className="mb-0 mt-2 text-[12px] text-ink-muted">
                 {deptId == null
-                  ? "Pick a department first — positions are department-scoped."
+                  ? "Pick a department first — positions belong to a department."
                   : "This department has no positions yet."}
               </p>
             ) : (

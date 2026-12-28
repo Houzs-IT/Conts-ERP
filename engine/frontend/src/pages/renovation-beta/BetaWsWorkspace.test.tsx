@@ -213,7 +213,7 @@ describe("Beta project workspace", () => {
     expect(await screen.findByRole("button", { name: "2 photos" })).toBeTruthy();
     expect(screen.getByText("Electrical wiring & ceiling frame")).toBeTruthy();
     expect(screen.getByText("Site measure")).toBeTruthy();
-    expect(screen.getByText("B - Pending 3D design")).toBeTruthy();
+    expect(screen.getByText("Pending 3D design")).toBeTruthy();
     expect(screen.getByText("2D · by Yi Xuan")).toBeTruthy();
     expect(screen.getByText("Site briefing · Alex")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Start 3D today" })).toBeTruthy();
@@ -308,6 +308,12 @@ describe("Beta project workspace", () => {
     expect(within(dlg).getByLabelText("Photos or videos after the fix")).toBeTruthy();
     expect(within(dlg).getByText("Before · 1")).toBeTruthy();
     expect(within(dlg).getByText("After · 0")).toBeTruthy();
+  });
+
+  /* Experience walk W2-25: "+ Report a problem" on the Defects queue lands here with ?report=1. */
+  it("opens the report form at once when the Defects queue sent the person to report a problem", async () => {
+    open("/renovation/projects/7?tab=defects&report=1");
+    expect(await screen.findByRole("form", { name: "Report a problem" })).toBeTruthy();
   });
 
   it("asks for the area from the project's areas, with Other for one typed by hand", async () => {

@@ -81,7 +81,7 @@ describe('StockTransferNew — the next step after Post', () => {
     const qtyInput = document.querySelector('tbody input[aria-label^="Qty for"]') as HTMLInputElement;
     fireEvent.focus(qtyInput);
     fireEvent.change(qtyInput, { target: { value: qty } });
-    fireEvent.click(screen.getByRole('button', { name: /Post Transfer/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Move stock/ }));
   };
 
   test('"New stock transfer" starts a blank form, and the second post carries a NEW idempotency key', async () => {
@@ -117,7 +117,7 @@ describe('StockTransferNew — the next step after Post', () => {
     draw();
     fillAndPost('3');
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Stay here' }));
-    expect(screen.queryByRole('button', { name: /Post Transfer/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Move stock/ })).toBeNull();
     expect(screen.getByRole('button', { name: /New stock transfer/ })).toBeTruthy();
     expect(transferCalls).toHaveLength(1);
   });

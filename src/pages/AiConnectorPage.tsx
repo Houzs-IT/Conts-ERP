@@ -19,10 +19,11 @@ type Me = { allowed: boolean; isAdmin: boolean; pendingRequest: { id: string; cr
 type Person = { userId: string; name: string; position: string };
 type Overview = {
   connectorUrl: string;
+  /** The four-section page: the main switch and one row per write switch. */
   actions?: ActionsState;
   writeActions?: { ready: boolean; list: { key: string; label: string; enabled: boolean }[] };
   writeCatalog?: { ready: boolean; high: boolean; modules: { key: string; label: string; enabled: boolean; normal: number; high: number }[] };
-  limits?: { perMinute: number; perDay: number };
+  limits?: { perMinute: number };
   tools?: { name: string; title: string }[];
   stats: { connectedPeople: number; callsToday: number; refusedToday: number; waiting: number };
   requests: (Person & { id: string; reason: string; createdAt: string | null })[];
@@ -30,11 +31,14 @@ type Overview = {
   allowed: (Person & { approvedAt: string | null })[];
   calls: { id: string; userId: string; name: string; app: string; tool: string; target: string; status: number; ok: boolean; note: string; ms: number; at: string | null }[];
   staff: Person[];
+  /** Help questions no guide answered in the last 30 days (personal data removed when logged). */
   noGuide?: { tool: string; question: string; count: number; lastAt: string | null }[];
 };
 type LeakRow = { path: string; outcome: 'opened' | 'refused' | 'error'; status: number; hidden: string[]; sensitive: string[] };
 
 const when = (iso: string | null | undefined) => (iso ? dateTimeShort(iso) : '-');
+/** A lookup's name as the AI app shows it, never its code name. */
+const toolName = (name: string, tools: Overview['tools']) => (tools?.find(t => t.name === name)?.title ?? name.charAt(0).toUpperCase() + name.slice(1).replace(/_/g, ' ')).replace(/ \(quick answer\)$/, '');
 const ROW = 'flex flex-wrap items-center justify-between gap-3 py-3 border-0 border-t border-solid border-line first:border-t-0';
 
 function ConnectorUrl({ url }: { url: string }) {
@@ -88,6 +92,7 @@ function LeakCheck({ people }: { people: Person[] }) {
     try {
       let offset = 0;
       const all: LeakRow[] = [];
+      // One page of 20 per request, so progress shows and no single request runs the whole sweep.
       for (let guard = 0; guard < 100; guard++) {
         const d = await api.post<{ total: number; next: number; done: boolean; rows: LeakRow[] }>('/ai-connector/admin/leak-check', { userId: who, offset });
         all.push(...d.rows);
@@ -167,7 +172,7 @@ function AdminView({ ov, reload }: { ov: Overview; reload: () => void }) {
         <StatTile label="Refused (24 h)" value={String(ov.stats.refusedToday)} />
       </StatRow>
 
-      <Section title="Waiting for approval" sub="Staff who pressed Request access.">
+      <Section title="Staff asking for access" sub="They pressed Request access.">
         {ov.requests.length === 0 ? <Empty>No one is waiting.</Empty> : (
           <div>
             {ov.requests.map(r => (
@@ -232,9 +237,9 @@ function AdminView({ ov, reload }: { ov: Overview; reload: () => void }) {
       </Section>
 
       {ov.limits && (
-        <Section title="Limits" sub="Fixed for everyone; the admin leak check is not counted.">
+        <Section title="Limits" sub="Fixed for everyone.">
           <p className="m-0 text-copy text-ink">
-            Each person can make up to {ov.limits.perMinute} lookups a minute and {ov.limits.perDay} a day. Over that, their AI app is told to wait a minute, or that the daily limit is reached, until it frees up.
+            Each person can make up to {ov.limits.perMinute} lookups a minute, so an AI app stuck in a loop is stopped. Over that, it is told to wait a minute. There is no daily limit.
           </p>
           {ov.tools && ov.tools.length > 0 && (
             <p className="m-0 text-meta text-muted-ink">What a connected AI app can use: {ov.tools.map(t => t.title).join(' · ')}.</p>
@@ -251,7 +256,7 @@ function AdminView({ ov, reload }: { ov: Overview; reload: () => void }) {
               {ov.noGuide.map(g => (
                 <li key={`${g.tool}:${g.question}`} className={ROW}>
                   <span className="min-w-0 break-words text-copy text-ink">{g.question}</span>
-                  <span className="shrink-0 text-meta text-muted-ink">{g.tool} · {g.count}x · {when(g.lastAt)}</span>
+                  <span className="shrink-0 text-meta text-muted-ink">{toolName(g.tool, ov.tools)} · {g.count}x · {when(g.lastAt)}</span>
                 </li>
               ))}
             </ul>
@@ -271,7 +276,7 @@ function AdminView({ ov, reload }: { ov: Overview; reload: () => void }) {
                   <tr key={k.id} className="border-0 border-t border-solid border-line align-top">
                     <td className="py-2 pr-3 whitespace-nowrap text-muted-ink tabular-nums">{when(k.at)}</td>
                     <td className="py-2 pr-3">{k.name} <span className="text-muted-ink">· {k.app}</span></td>
-                    <td className="py-2 pr-3 font-mono text-[12px] break-all">{k.tool}{k.target ? ` ${k.target}` : ''}</td>
+                    <td className="py-2 pr-3 break-words">{toolName(k.tool, ov.tools)}{k.target ? <span className="text-muted-ink"> · {k.target}</span> : null}</td>
                     <td className={k.ok ? 'py-2 text-success' : 'py-2 text-danger'}>{k.ok ? 'OK' : k.note || 'Refused'}</td>
                   </tr>
                 ))}
@@ -284,6 +289,11 @@ function AdminView({ ov, reload }: { ov: Overview; reload: () => void }) {
   );
 }
 
+/**
+ * System > AI Connector (owner, 25 Nov 2026). Everyone at a desk: connect their own Claude or ChatGPT (read-only, their
+ * own access), ask for access, see and stop their connections. Management: approve people, see who is connected and
+ * what was looked up, disconnect anyone, and run the leak check. Every rule is the server's (functions/api/ai-connector).
+ */
 export default function AiConnectorPage() {
   const toast = useToast();
   const [me, setMe] = useState<Me | null>(null);

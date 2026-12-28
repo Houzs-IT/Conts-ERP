@@ -9,6 +9,7 @@ import { todayMyt } from '../../../vendor/scm/lib/dates';
 import { fmtDate, fmtDateOrDash, fmtSenPlain } from '../../../vendor/shared/format';
 import { DataTable, type Column } from '../../../components/DataTable';
 import { DepartmentSelect, type Department } from '../../../conts/department';
+import { unconfirmedReceivedLine } from '../../../conts/customerMoneyWords';
 import styles from '../Suppliers.module.css';
 import {
   OVERDUE_BUCKET, UNAPPLIED_LABEL, agingInvoiceLines, agingPartyCounts, bucketLabel, linesIn, partiesIn, soOfGroup,
@@ -136,11 +137,19 @@ export function agingNotes(side: AgingSide, d: AgingReportData): string[] {
   const notes = [
     `In the books (${d.controls.map((k) => k.code).join(' + ') || 'no control'}) as at ${fmtDateOrDash(d.asOf)}: ${fmtSenPlain(books)} · difference ${fmtSenPlain(d.differenceSen)}.`,
   ];
+  /* The ledger only moves when finance confirms a payment, so money already received can still read as owed here. */
+  const waiting = side === 'ar' ? unconfirmedReceivedLine(d.unconfirmedReceived, fmtSenPlain) : null;
+  if (waiting) notes.push(`Total owed ${fmtSenPlain(d.totals.balanceSen)}, ${waiting}. It stays in this aging until finance confirms it on Official receipts.`);
   if (d.opening.unsplitSen !== 0) {
     notes.push(`${fmtSenPlain(d.opening.unsplitSen)} of the opening balance is not explained by the opening ${side === 'ar' ? 'invoices and credits' : 'bills and advances'}: it is one line, “Opening balance not split”.`);
   }
   if (d.outside.count > 0) {
     notes.push(`${d.outside.count} migrated ${side === 'ar' ? 'customer' : 'supplier'} invoice(s) are open for ${fmtSenPlain(d.outside.sen)} — they were never booked in this ledger, so they are not in this aging.`);
+  }
+  /* A posted bill with no journal is owed on the AP invoices list and absent here: say so, with the amount, so the
+     two screens can be read together (the list marks the same bills "Not in the ledger yet"). */
+  if (side === 'ap' && (d.notInLedger?.count ?? 0) > 0) {
+    notes.push(`Bills not in the ledger yet: ${d.notInLedger!.count}, ${fmtSenPlain(d.notInLedger!.sen)} still owing, across all suppliers. They are posted as documents but have no journal, so they are not in this aging or in the Supplier ledger. AP invoices marks each one “Not in the ledger yet”.`);
   }
   return notes;
 }
@@ -254,7 +263,7 @@ export const AgingReport = ({ side }: { side: AgingSide }) => {
           <option value="day">Columns by days</option>
         </select>
         <select aria-label="Accounts" value={control} onChange={(e) => setControl(e.target.value)} style={selectStyle} className={PHONE_TAP_TARGET}>
-          <option value="all">All {side === 'ar' ? 'customer' : 'supplier'} controls</option>
+          <option value="all">All {side === 'ar' ? 'customer' : 'supplier'} accounts</option>
           {hasOther && <option value="trade">All but {side === 'ar' ? 'Other Debtors' : 'Other Creditors'}</option>}
           {accounts.map((a) => <option key={a.code} value={a.code}>{a.code} {a.name}</option>)}
         </select>

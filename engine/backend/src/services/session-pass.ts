@@ -119,26 +119,26 @@ export function authUserFromPass(claims: SessionPassClaims): AuthUser {
   };
 }
 
+/** A pass that passed every local check. Whether it is on the revocation board
+ *  is still being asked: `revoked` is that answer, on its way. */
+export interface VerifiedPass {
+  user: AuthUser;
+  /** passIsRevoked for this pass. Never rejects (it fails open on a read error,
+   *  see session-revocation.ts). The pass must NOT be honoured before this has
+   *  answered false. */
+  revoked: Promise<boolean>;
+}
+
 /**
- * The request-path entry point (stage 3): turn a signed pass into an AuthUser
- * with NO database read, or return null so the caller falls back to the DB
- * session path.
+ * Every check of tryPassAuth that needs no key-value read (secret, signature,
+ * expiry, claims version, binding to this token), with the revocation board's
+ * answer handed back as a promise instead of awaited.
  *
- * Returns null on ANY doubt, and every one of these is a SAFE fall-through to
- * the authoritative DB path — which is exactly why the whole feature turns off
- * by simply not setting the secret:
- *   • no secret set  → the feature is off;
- *   • no pass sent   → a legacy client, or a request before stage-3 rollout;
- *   • bad / expired signature;
- *   • an older claims shape (SESSION_PASS_CLAIMS_VERSION) — re-minted by the
- *     DB path with the fields the old shape lacked;
- *   • the pass is on the revocation board (logged out, or the user's authz
- *     changed after it was issued).
- * The caller (middleware/auth.ts) then runs the existing getUserBySession path,
- * so a revoked or unverifiable pass never grants access — it only ever SKIPS
- * the DB when it is genuinely valid and current.
+ * For the middleware, which gives the board a short time and then asks the
+ * database as well (middleware/auth.ts). A caller that simply wants the user
+ * uses tryPassAuth. Null means the same as there: fall back to the DB path.
  */
-export async function tryPassAuth(
+export async function verifyPass(
   env: unknown,
   pass: string,
   /** The opaque session token from the request's Authorization header. The pass
@@ -147,7 +147,7 @@ export async function tryPassAuth(
    *  to the caller. */
   token: string,
   nowMs: number,
-): Promise<AuthUser | null> {
+): Promise<VerifiedPass | null> {
   const secret = sessionSigningSecret(env);
   if (!secret || !pass || !token) return null;
   const r = await verifySessionToken(pass, secret, nowMs);
@@ -164,6 +164,42 @@ export async function tryPassAuth(
   // A pass with no sid is not trusted on the fast path either.
   if (!claims.sid || claims.sid !== (await sidFor(token))) return null;
   const iat = typeof claims.iat === 'number' ? claims.iat : 0;
-  if (await passIsRevoked(env as Env, claims.uid, claims.sid, iat)) return null;
-  return authUserFromPass(claims);
+  return {
+    user: authUserFromPass(claims),
+    revoked: passIsRevoked(env as Env, claims.uid, claims.sid, iat),
+  };
+}
+
+/**
+ * The request-path entry point (stage 3): turn a signed pass into an AuthUser
+ * with NO database read, or return null so the caller falls back to the DB
+ * session path.
+ *
+ * Returns null on ANY doubt, and every one of these is a SAFE fall-through to
+ * the authoritative DB path — which is exactly why the whole feature turns off
+ * by simply not setting the secret:
+ *   • no secret set  → the feature is off;
+ *   • no pass sent   → a legacy client, or a request before stage-3 rollout;
+ *   • bad / expired signature;
+ *   • an older claims shape (SESSION_PASS_CLAIMS_VERSION) — re-minted by the
+ *     DB path with the fields the old shape lacked;
+ *   • the pass is on the revocation board (logged out, or the user's authz
+ *     changed after it was issued).
+ * The caller then runs the existing getUserBySession path, so a revoked or
+ * unverifiable pass never grants access — it only ever SKIPS the DB when it is
+ * genuinely valid and current.
+ *
+ * Waits for the board however long it takes. middleware/auth.ts does not: it
+ * uses verifyPass and asks the database too when the board is slow.
+ */
+export async function tryPassAuth(
+  env: unknown,
+  pass: string,
+  /** The session token this pass must be bound to — see verifyPass. */
+  token: string,
+  nowMs: number,
+): Promise<AuthUser | null> {
+  const verified = await verifyPass(env, pass, token, nowMs);
+  if (!verified || (await verified.revoked)) return null;
+  return verified.user;
 }

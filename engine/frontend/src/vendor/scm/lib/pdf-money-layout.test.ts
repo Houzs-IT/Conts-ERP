@@ -1,3 +1,22 @@
+// Money-document layout regression cover for the jsPDF 4 / jspdf-autotable 5
+// upgrade.
+//
+// Eight PDF renderers (SO, SI, PO, GRN, DO, DR, PR, PI) locate their totals
+// block with the same expression:
+//
+//   const lastY = (doc.lastAutoTable?.finalY ?? y) + 6;
+//
+// `y` there is the line-item table's OWN startY. So if `lastAutoTable.finalY`
+// ever stops being published — renamed, moved, or not set because the plugin
+// was not applied — the optional chain swallows it and the totals block is
+// drawn back at the top of the table, ON TOP of the line items. No exception,
+// no failing typecheck: just a customer invoice whose TOTAL overprints
+// the goods. That is the failure this file exists to catch.
+//
+// The pre-existing dependencySecurity.test.ts smoke covers the Delivery Order,
+// which is the one document that deliberately renders no money. These tests
+// cover documents that DO render a totals block, and assert position, not just
+// that bytes came out.
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import {
@@ -8,6 +27,9 @@ import {
 
 type JsPdf = import('jspdf').jsPDF;
 
+/* Every text draw in order, with the y it landed on. autoTable paints its own
+   cells through the same doc.text, so one spy sees both the table rows and the
+   totals block and they are directly comparable. */
 type TextDraw = { text: string; y: number };
 
 function captureTextDraws(doc: JsPdf): TextDraw[] {
@@ -24,6 +46,8 @@ function captureTextDraws(doc: JsPdf): TextDraw[] {
   return draws;
 }
 
+/* Fails loudly with the labels that WERE drawn — a renamed label should read as
+   a broken test, not as a silently-passing comparison against undefined. */
 function yOf(draws: TextDraw[], label: string): number {
   const hit = draws.find((d) => d.text === label);
   if (!hit) {
@@ -34,6 +58,11 @@ function yOf(draws: TextDraw[], label: string): number {
   return hit.y;
 }
 
+/* Item codes are matched whole-cell, so they MUST be short enough not to wrap
+   inside their column — autoTable hands a wrapped cell to doc.text as
+   ['SKU-ROW-', 'ONE'] and no fragment would equal the code. Keeping the codes
+   tiny is the fix; this throws with the drawn text if one ever wraps anyway,
+   so the failure names the cause instead of comparing against an empty list. */
 function rowYsFor(draws: TextDraw[], codes: string[]): number[] {
   const ys = codes.map((code) => {
     const hit = draws.find((d) => d.text === code);
@@ -60,6 +89,11 @@ afterEach(() => {
 });
 
 describe('money PDFs place the totals block below the line items', () => {
+  /* Library-level contract. This is the single fact all eight renderers rely
+     on, so proving it once protects the five renderers not rendered below.
+     The second table also covers sales-order-pdf.ts, which reads finalY twice
+     (line items, then the payments ledger) and needs the field REFRESHED per
+     table rather than stuck on the first one. */
   test('jspdf-autotable publishes lastAutoTable.finalY and refreshes it per table', async () => {
     const { jsPDF } = await import('jspdf');
     const autoTable = (await import('jspdf-autotable')).default;
@@ -79,6 +113,7 @@ describe('money PDFs place the totals block below the line items', () => {
     const firstFinalY = readFinalY(doc);
     expect(typeof firstFinalY).toBe('number');
     expect(Number.isFinite(firstFinalY)).toBe(true);
+    // Strictly below startY: a table that drew three rows consumed height.
     expect(firstFinalY).toBeGreaterThan(firstStartY);
 
     const secondStartY = firstFinalY! + 10;
@@ -90,10 +125,11 @@ describe('money PDFs place the totals block below the line items', () => {
 
     const secondFinalY = readFinalY(doc);
     expect(secondFinalY).toBeGreaterThan(secondStartY);
+    // Not stuck on the first table — the SO's second read must move.
     expect(secondFinalY).toBeGreaterThan(firstFinalY!);
   });
 
-  test('a real Sales Invoice draws Subtotal / GRAND TOTAL below the last line item', async () => {
+  test('a real Sales Invoice draws Subtotal / TOTAL below the last line item', async () => {
     setBrandingCache({ ...DEFAULT_BRANDING, logoR2Key: '' }, 'HOUZS');
 
     const [{ jsPDF }, { default: autoTable }, { renderSalesInvoiceInto }] =
@@ -106,6 +142,8 @@ describe('money PDFs place the totals block below the line items', () => {
     const doc = new jsPDF({ unit: 'mm', format: 'a4' });
     const draws = captureTextDraws(doc);
 
+    // Pure ASCII on purpose: no CJK font fetch, no logo fetch, no fabric
+    // catalog lookup (no variants) — this test is about geometry only.
     const itemCodes = ['SKU-A', 'SKU-B', 'SKU-C'];
     await renderSalesInvoiceInto(
       doc,
@@ -139,6 +177,8 @@ describe('money PDFs place the totals block below the line items', () => {
       })),
     );
 
+    // Everything asserted below is on page 1; a page break would reset y and
+    // make the comparisons meaningless, so pin it.
     expect(doc.getNumberOfPages()).toBe(1);
 
     const itemRowYs = rowYsFor(draws, itemCodes);
@@ -149,9 +189,12 @@ describe('money PDFs place the totals block below the line items', () => {
     expect(finalY).toBeGreaterThan(lastItemRowY);
 
     const subtotalY = yOf(draws, 'Subtotal');
-    const grandTotalY = yOf(draws, 'GRAND TOTAL');
+    const grandTotalY = yOf(draws, 'TOTAL');
     const outstandingY = yOf(draws, 'Outstanding');
 
+    // THE assertion. Under the failure this file guards against, `?? y` would
+    // put Subtotal back at the table's startY — above every row below — and
+    // this comparison flips.
     expect(subtotalY).toBeGreaterThan(lastItemRowY);
     expect(subtotalY).toBeGreaterThan(finalY!);
     expect(grandTotalY).toBeGreaterThan(subtotalY);
@@ -226,12 +269,15 @@ describe('money PDFs place the totals block below the line items', () => {
       }],
     );
 
+    /* Conts prints a line by its description, no Item Code column (owner, 16 Nov 2026). */
     const itemRowYs = rowYsFor(draws, itemCodes.map((_, idx) => `Sales order line ${idx + 1}`));
     const lastItemRowY = Math.max(...itemRowYs);
 
+    // First finalY read: the PAYMENTS RECEIVED heading sits below the items.
     const paymentsHeadingY = yOf(draws, 'PAYMENTS RECEIVED');
     expect(paymentsHeadingY).toBeGreaterThan(lastItemRowY);
 
+    // Second finalY read: the totals sit below the payments ledger row.
     const paymentRowY = yOf(draws, 'APPROVAL-XYZ');
     expect(paymentRowY).toBeGreaterThan(paymentsHeadingY);
 

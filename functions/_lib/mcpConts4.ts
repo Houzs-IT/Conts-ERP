@@ -1,4 +1,15 @@
-import { rm, pctChange, prevMonth, monthEnd, validRange, kpiFigures } from './mcpQuick';
+/**
+ * AI Connector round 4 for The Conts (owner, 26 Nov 2026: "complete each system"), the pure parts: the `period`
+ * convention every period tool takes, and the shaping of unit_overview, leases_expiring, revenue_summary,
+ * housekeeping_today, booking_pace, channel_mix, cancellations_summary, reviews_summary, vacancy_summary, the owner part
+ * of owner_statement_summary, company_report and data_gaps. The tools are in mcpConts4Tools.ts; every read there goes
+ * through the same readValue as erp_get (as the person, credential fields stripped), so these functions only ever see
+ * what the person's own ERP screens would show. A money field an endpoint leaves out for the person's role stays out:
+ * nothing here works money back from other figures. Money arrives in sen and leaves as RM (2 dp).
+ *
+ * Pure, so it is unit-tested (src/lib/mcpConts4.test.mjs).
+ */
+import { rm, pctChange, prevMonth, monthEnd, validRange, kpiFigures, kpiChange, RUNNING_NOTE } from './mcpQuick';
 import { addDays, daysBetween, rowsOf } from './mcpMore';
 
 type Obj = Record<string, unknown>;
@@ -12,12 +23,17 @@ const cut = (v: unknown, n: number) => { const s = str(v).replace(/\s+/g, ' ').t
 const pct = (n: number, d: number) => (d ? Math.round((n / d) * 1000) / 10 : 0);
 const enc = encodeURIComponent;
 
+/* ---------- the period convention ---------- */
+
 export const PERIODS = ['today', 'week', 'month', 'last_month', 'quarter', 'year', 'custom'] as const;
 export type PeriodName = typeof PERIODS[number];
 
 export interface Period {
   period: PeriodName; label: string; from: string; to: string; days: number; inProgress: boolean;
   previous: { label: string; from: string; to: string };
+  /** While the period runs: the same number of days of the one before, for records that carry their own date. */
+  previousToDate?: { label: string; from: string; to: string };
+  /** Set when the period is one calendar month / quarter / year (the endpoints that take those). */
   month?: string; quarter?: string; year?: string;
   prevMonth?: string; prevQuarter?: string; prevYear?: string;
 }
@@ -30,7 +46,10 @@ const quarterRange = (y: number, q: number) => ({ from: `${y}-${String(q * 3 - 2
 const prevQ = (y: number, q: number) => (q === 1 ? { y: y - 1, q: 4 } : { y, q: q - 1 });
 
 function build(p: Omit<Period, 'days' | 'inProgress'>, today: string): Period {
-  return { ...p, days: daysBetween(p.from, p.to) + 1, inProgress: p.from <= today && today <= p.to };
+  const inProgress = p.from <= today && today <= p.to;
+  const same = inProgress ? addDays(p.previous.from, daysBetween(p.from, today)) : '';
+  const to = same < p.previous.to ? same : p.previous.to;
+  return { ...p, days: daysBetween(p.from, p.to) + 1, inProgress, ...(inProgress ? { previousToDate: { label: `${p.previous.from} to ${to}`, from: p.previous.from, to } } : {}) };
 }
 
 function monthPeriod(ym: string, today: string, name: PeriodName): Period {
@@ -45,18 +64,36 @@ function yearPeriod(y: number, today: string): Period {
   return build({ period: 'year', label: String(y), from: `${y}-01-01`, to: `${y}-12-31`, year: String(y), prevYear: String(y - 1), previous: { label: String(y - 1), from: `${y - 1}-01-01`, to: `${y - 1}-12-31` } }, today);
 }
 
+/**
+ * Every period tool's `period` (today | week | month | last_month | quarter | year | custom), with the previous period
+ * of the same length to compare with. `month` (YYYY-MM), `quarter` (YYYY-qN), `year` (YYYY) pick a named one; `from` +
+ * `to` make it custom. Default: `fallback` (this month unless said). An error message for anything unusable.
+ */
 export function resolvePeriod(a: Record<string, unknown>, today: string, fallback: PeriodName = 'month'): Period | { error: string } {
-  const raw = str(a.period).trim().toLowerCase().replace(/[\s-]+/g, '_');
-  const month = str(a.month).trim(), quarter = str(a.quarter).trim(), year = str(a.year).trim();
+  // Houzs ERP and HRIS take period "2026-11", so the same words work here (drill, 25 Dec 2026).
+  const said = str(a.period).trim();
+  const named = MONTH_RE.test(said) ? 'month' : QUARTER_RE.test(said) ? 'quarter' : /^\d{4}$/.test(said) ? 'year' : null;
+  if (named && str(a[named]).trim() && str(a[named]).trim().toLowerCase() !== said.toLowerCase()) return { error: `period and ${named} name two different ones. Give only one of them.` };
+  const raw = named ?? said.toLowerCase().replace(/[\s-]+/g, '_');
+  const pick = (k: 'month' | 'quarter' | 'year') => (named === k ? said : str(a[k]).trim());
+  const month = pick('month'), quarter = pick('quarter'), year = pick('year');
   const hasRange = !!(str(a.from) || str(a.to));
   const name: string = raw || (hasRange ? 'custom' : MONTH_RE.test(month) ? 'month' : QUARTER_RE.test(quarter) ? 'quarter' : /^\d{4}$/.test(year) ? 'year' : fallback);
-  if (!(PERIODS as readonly string[]).includes(name)) return { error: `period must be one of: ${PERIODS.join(', ')}.` };
+  if (!(PERIODS as readonly string[]).includes(name)) return { error: `period must be one of: ${PERIODS.join(', ')}, or a month such as 2026-11.` };
   const p = name as PeriodName;
+  // A month, quarter or year that was given but cannot be read is refused, never replaced by the current one (drill, 25
+  // Dec 2026). The same for one that the chosen period would leave out.
+  if (month && !MONTH_RE.test(month)) return { error: 'Give month as YYYY-MM, for example 2026-11.' };
+  if (quarter && !QUARTER_RE.test(quarter)) return { error: 'Give quarter as YYYY-qN, for example 2026-q3.' };
+  if (year && !/^\d{4}$/.test(year)) return { error: 'Give year as YYYY, for example 2026.' };
+  const unused = [['month', month, 'month'], ['quarter', quarter, 'quarter'], ['year', month.startsWith(year) || quarter.startsWith(year) ? '' : year, 'year'], ['from and to', hasRange ? 'x' : '', 'custom']].find(([, v, own]) => v && own !== p);
+  if (unused) return { error: `period ${p} does not use ${unused[0]}. Give period ${unused[2]}, or leave ${unused[0]} out.` };
   if (p === 'today') {
     const y = addDays(today, -1);
     return build({ period: p, label: today, from: today, to: today, previous: { label: y, from: y, to: y } }, today);
   }
   if (p === 'week') {
+    // Monday to Sunday, Malaysia time.
     const dow = new Date(`${today}T00:00:00Z`).getUTCDay();
     const from = addDays(today, -((dow + 6) % 7));
     return build({ period: p, label: `week of ${from}`, from, to: addDays(from, 6), previous: { label: `week of ${addDays(from, -7)}`, from: addDays(from, -7), to: addDays(from, -1) } }, today);
@@ -76,14 +113,20 @@ export function resolvePeriod(a: Record<string, unknown>, today: string, fallbac
   return build({ period: 'custom', label: `${r.from} to ${r.to}`, from: r.from, to: r.to, previous: { label: `${pf} to ${pt}`, from: pf, to: pt } }, today);
 }
 
+/** The month or quarter a Portfolio read takes for a period (it knows only those two), or null. */
 export function portfolioPeriods(p: Period): { cur: string; prev: string } | null {
   if (p.month && p.prevMonth) return { cur: p.month, prev: p.prevMonth };
   if (p.quarter && p.prevQuarter) return { cur: p.quarter, prev: p.prevQuarter };
   return null;
 }
 
-const periodOut = (p: Period) => ({ period: p.period, label: p.label, from: p.from, to: p.to, ...(p.inProgress ? { inProgress: true } : {}), comparedWith: p.previous });
+const periodOut = (p: Period) => ({ period: p.period, label: p.label, from: p.from, to: p.to, ...(p.inProgress ? { inProgress: true } : {}), comparedWith: p.previous, ...(p.inProgress ? { comparisonNote: RUNNING_NOTE } : {}) });
+/** The same, for figures taken from records with their own date: compared with the same days of the period before. */
+const periodToDateOut = (p: Period) => ({ ...periodOut({ ...p, inProgress: false, previous: p.previousToDate ?? p.previous }), ...(p.inProgress ? { inProgress: true, comparisonNote: 'This period is not finished: it is compared with the same number of days of the period before.' } : {}) });
 
+/* ---------- unit_overview: /api/search?kind=unit + /api/units/detail + /api/lettings?unitId + /api/reservations?todo=unpaid ---------- */
+
+/** The unit hits of /api/search (kind=unit): the best match for `q` first (exact label, then the label ending with it). */
 export function unitHits(search: unknown, q: string): { id: string; label: string }[] {
   const hits = arr(search).filter(h => h.kind === 'unit' && h.id).map(h => ({ id: str(h.id), label: str(h.label) }));
   const want = q.trim().toLowerCase();
@@ -136,6 +179,8 @@ export function summariseUnit(origin: string, today: string, detail: unknown, le
   };
 }
 
+/* ---------- leases_expiring: /api/contracts + /api/lettings ---------- */
+
 export function summariseLeases(today: string, days: number, origin: string, contracts: unknown, lettings: unknown) {
   const until = addDays(today, days);
   const out: Obj = {
@@ -165,6 +210,8 @@ export function summariseLeases(today: string, days: number, origin: string, con
   return out;
 }
 
+/* ---------- revenue_summary: /api/portfolio/performance (period and the one before) + /api/dashboard/kpis ---------- */
+
 type Agg = { units: number; nights: number; revenue: number; unitDays: number };
 const aggOut = (a: Agg, money: boolean) => ({
   units: a.units, nights: a.nights, occupancyPct: pct(a.nights, a.unitDays),
@@ -193,8 +240,8 @@ export function summariseRevenue(p: Period, cur: unknown, prev: unknown, kpis: u
   const change: Obj = {};
   if (b) {
     change.occupancyPoints = Math.round((t.occupancyPct - b.occupancyPct) * 10) / 10;
-    change.nightsPct = pctChange(t.nights, b.nights);
-    if (money) for (const k of ['revenueRm', 'adrRm', 'revparRm'] as const) change[k.replace(/Rm$/, 'Pct')] = pctChange(num((t as Obj)[k]), num((b as Obj)[k]));
+    if (!p.inProgress) change.nightsPct = pctChange(t.nights, b.nights);
+    if (money) for (const k of p.inProgress ? (['adrRm', 'revparRm'] as const) : (['revenueRm', 'adrRm', 'revparRm'] as const)) change[k.replace(/Rm$/, 'Pct')] = pctChange(num((t as Obj)[k]), num((b as Obj)[k]));
   }
   const dash = kpis ? kpiFigures(kpis) : null;
   return {
@@ -209,6 +256,8 @@ export function summariseRevenue(p: Period, cur: unknown, prev: unknown, kpis: u
     ...(dash && Object.keys(dash).length ? { dashboard: dash } : {}),
   };
 }
+
+/* ---------- housekeeping_today: /api/tasks (cleaning today, cleaning overdue) + /api/maintenance/issues + /api/dashboard/today ---------- */
 
 export function summariseHousekeeping(today: string, origin: string, todayTasks: unknown, overdueTasks: unknown, maintenance: unknown, dashToday: unknown) {
   const out: Obj = { date: today, note: 'Cleaning jobs for today and those left over from earlier days, and maintenance jobs due today or overdue. Only what your account can see.' };
@@ -254,11 +303,15 @@ export function summariseHousekeeping(today: string, origin: string, todayTasks:
   return out;
 }
 
+/* ---------- booking_pace: /api/reservations (stays in the next 90 days, now / a month ago / a year ago) ---------- */
+
 export const PACE_WINDOWS = [30, 60, 90] as const;
+/** The live states the pace counts (no inquiries, cancellations or no-shows). */
 export const LIVE_STATES = 'pending,confirmed,checked_in,checked_out';
 
 type Fig = { bookings: number; nights: number; guestTotalRm: number };
 
+/** Bookings, nights inside [start, start + days) and the guest total pro-rated to those nights, for the rows given. */
 export function windowFigures(rows: Obj[], start: string, days: number): Fig {
   const end = addDays(start, days);
   let bookings = 0, nights = 0, gross = 0;
@@ -306,6 +359,8 @@ export function summarisePace(today: string, now: PaceInput, lastMonth: PaceInpu
   };
 }
 
+/* ---------- channel_mix: /api/reservations per channel + the period before + /api/dashboard/channels ---------- */
+
 export const MIX_CHANNELS: Record<string, string> = { airbnb: 'Airbnb', booking_com: 'Booking.com', agoda: 'Agoda', direct: 'Direct' };
 
 export function summariseChannelMix(p: Period, per: { channel: string; reply: unknown }[], prev: unknown, dashChannels: unknown) {
@@ -323,11 +378,13 @@ export function summariseChannelMix(p: Period, per: { channel: string; reply: un
       channel: MIX_CHANNELS[r.channel] ?? r.channel, bookings: r.bookings, bookingsSharePct: pct(r.bookings, allBookings), nights: r.nights,
       avgLengthOfStayNights: r.bookings ? Math.round((r.nights / r.bookings) * 10) / 10 : 0,
       ...(money ? { guestTotalRm: rm(r.gross), guestTotalSharePct: pct(r.gross, allGross), adrRm: r.nights ? rm(r.gross / r.nights) : 0 } : {}),
-      ...(prev ? { previousBookings: before.get(r.channel) ?? 0, bookingsChangePct: pctChange(r.bookings, before.get(r.channel) ?? 0) } : {}),
+      ...(prev ? { previousBookings: before.get(r.channel) ?? 0, ...(p.inProgress ? {} : { bookingsChangePct: pctChange(r.bookings, before.get(r.channel) ?? 0) }) } : {}),
     })),
     ...(dashChannels ? { dashboardIncomeByChannel: arr(obj(dashChannels).channels).map(c => ({ channel: str(c.label ?? c.key), sharePct: num(c.share), incomeRm: rm(c.revenue) })) } : {}),
   };
 }
+
+/* ---------- cancellations_summary: /api/reservations view=all (by status) + view=cancelled + cancelled during ---------- */
 
 export function summariseCancellations(p: Period, origin: string, all: unknown, cancelled: unknown, prevAll: unknown, during: unknown) {
   const st = (reply: unknown) => new Map(arr(obj(obj(reply).facets).st).map(f => [str(f.value), num(f.count)]));
@@ -362,6 +419,8 @@ export function summariseCancellations(p: Period, origin: string, all: unknown, 
   return out;
 }
 
+/* ---------- reviews_summary: /api/reviews in the period, the period before, and those needing a reply ---------- */
+
 export function summariseReviews(p: Period, origin: string, inPeriod: unknown, prev: unknown, needsReply: unknown) {
   const r = obj(inPeriod), rows = rowsOf(r), total = num(r.total) || rows.length, badMax = num(r.badMax) || 3;
   const avg = (xs: Obj[]) => (xs.length ? Math.round((xs.reduce((s, x) => s + num(x.rating), 0) / xs.length) * 100) / 100 : null);
@@ -372,7 +431,7 @@ export function summariseReviews(p: Period, origin: string, inPeriod: unknown, p
   const prevRows = prev ? rowsOf(prev) : [];
   const bad = rows.filter(x => num(x.rating) <= badMax);
   return {
-    ...periodOut(p),
+    ...periodToDateOut(p),
     note: `Guest reviews dated in the period, all channels, ratings out of 5 (Booking.com's 10-point score halved). Bad = ${badMax} stars or fewer.${rows.length < total ? ` Averages are over the newest ${rows.length} of ${total}.` : ''}`,
     reviews: total,
     averageRating: avg(rows),
@@ -389,6 +448,8 @@ export function summariseReviews(p: Period, origin: string, inPeriod: unknown, p
     link: `${origin}/performance/reviews`,
   };
 }
+
+/* ---------- vacancy_summary: /api/reservations/calendar (today + N days) + /api/units ---------- */
 
 export function summariseVacancy(today: string, days: number, origin: string, calendar: unknown, units: unknown) {
   const cal = obj(calendar);
@@ -435,6 +496,8 @@ export function summariseVacancy(today: string, days: number, origin: string, ca
   };
 }
 
+/* ---------- owner_statement_summary {owner}: /api/statements?period=all&q= + /api/payouts?q= ---------- */
+
 export function summariseOwnerPayouts(origin: string, owner: string, statements: unknown, payouts: unknown) {
   const out: Obj = { search: owner };
   if (statements) {
@@ -462,7 +525,10 @@ export function summariseOwnerPayouts(origin: string, owner: string, statements:
   return out;
 }
 
+/* ---------- company_report ---------- */
+
 export const COMPANIES: Record<string, string> = { conts: 'The Conts (short-stay rentals)', dream_crafter: 'Dream Crafter (supply chain)' };
+/** "The Conts", "conts", "dream crafter", "DC" -> a COMPANIES key; null when unknown. Default conts. */
 export function companyKey(raw: unknown): string | null {
   const s = str(raw).trim().toLowerCase().replace(/[^a-z]/g, '');
   if (!s || s === 'theconts' || s === 'conts' || s === 'tc') return 'conts';
@@ -470,6 +536,7 @@ export function companyKey(raw: unknown): string | null {
   return null;
 }
 
+/** Owner statements summed over the months of a period, from /api/statements?period=all (its `periods` list). */
 export function statementMonths(reply: unknown, from: string, to: string) {
   const months = arr(obj(reply).periods).filter(x => { const m = str(x.period); return m >= from.slice(0, 7) && m <= to.slice(0, 7); });
   return { months: months.length, statements: months.reduce((s, x) => s + num(x.count), 0), netPayoutToOwnersRm: rm(months.reduce((s, x) => s + num(x.net), 0)), paid: months.reduce((s, x) => s + num(x.paid), 0) };
@@ -489,9 +556,7 @@ export function summariseContsReport(p: Period, i: ContsReportInput) {
   };
   if (i.kpis) {
     const now = kpiFigures(i.kpis), before = i.prevKpis ? kpiFigures(i.prevKpis) : null;
-    const change: Obj = {};
-    if (before) for (const [k, v] of Object.entries(now)) if (k in before && k !== 'activeUnits') change[k] = k === 'occupancyPct' ? Math.round((v - before[k]) * 10) / 10 : pctChange(v, before[k]);
-    out.headline = { thisPeriod: now, previous: before, change: before ? change : null };
+    out.headline = { thisPeriod: now, previous: before, change: before ? kpiChange(now, before, p.inProgress) : null };
   }
   if (i.perf) {
     const r = summariseRevenue(p, i.perf, i.prevPerf ?? null, null);
@@ -513,15 +578,17 @@ export function summariseContsReport(p: Period, i: ContsReportInput) {
     out.ownerStatements = { statements: num(s.total), guestTotalRm: rm(t.gross), operatorShareRm: rm(t.fee), expensesRm: rm(t.expenses), netPayoutToOwnersRm: rm(t.net) };
   } else if (i.statementsAll) {
     const now = statementMonths(i.statementsAll, p.from, p.to), before = statementMonths(i.statementsAll, p.previous.from, p.previous.to);
-    out.ownerStatements = { ...now, previous: before, netPayoutChangePct: pctChange(now.netPayoutToOwnersRm, before.netPayoutToOwnersRm) };
+    out.ownerStatements = { ...now, previous: before, ...(p.inProgress ? {} : { netPayoutChangePct: pctChange(now.netPayoutToOwnersRm, before.netPayoutToOwnersRm) }) };
   }
   if (i.reservations) {
     const now = resTotals(i.reservations), before = i.prevReservations ? resTotals(i.prevReservations) : null;
-    out.reservations = { ...now, ...(before ? { previous: before, reservationsChangePct: pctChange(now.reservations, before.reservations), nightsChangePct: pctChange(now.nights, before.nights) } : {}) };
+    out.reservations = { ...now, ...(before ? { previous: before, ...(p.inProgress && p.year ? { comparedWith: 'the same days of last year' } : {}), ...(p.inProgress && !p.year ? {} : { reservationsChangePct: pctChange(now.reservations, before.reservations), nightsChangePct: pctChange(now.nights, before.nights) }) } : {}) };
   }
   return out;
 }
 
+/** Dream Crafter from its sales and purchase invoices (the Sales invoices and Purchase invoices lists): invoiced, paid,
+ *  open in the period against the period before, top customers / suppliers. */
 export function summariseDreamCrafterReport(p: Period, origin: string, sales: unknown, purchases: unknown) {
   const live = (r: Obj) => !['DRAFT', 'CANCELLED'].includes(str(r.status));
   const inRange = (r: Obj, from: string, to: string) => { const d = ymd(r.invoiceDate); return !!d && d >= from && d <= to; };
@@ -531,19 +598,23 @@ export function summariseDreamCrafterReport(p: Period, origin: string, sales: un
     for (const r of xs) per.set(str(r[who]) || 'Unknown', (per.get(str(r[who]) || 'Unknown') ?? 0) + num(r.totalSen));
     return { invoices: xs.length, totalRm: rm(xs.reduce((s, r) => s + num(r.totalSen), 0)), paidRm: rm(xs.reduce((s, r) => s + num(r.paidSen), 0)), stillOpenRm: rm(xs.reduce((s, r) => s + num(r.outstandingSen), 0)), top: [...per.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, sen]) => ({ name, totalRm: rm(sen) })) };
   };
-  const out: Obj = { company: COMPANIES.dream_crafter, ...periodOut(p), note: 'Dream Crafter invoices dated in the period (cancelled left out), against the period before. Money in RM.' };
+  const then = p.previousToDate ?? p.previous;
+  const out: Obj = { company: COMPANIES.dream_crafter, ...periodToDateOut(p), note: 'Dream Crafter invoices dated in the period (cancelled left out), against the period before. Money in RM.' };
   if (sales) {
-    const rows = rowsOf(sales), now = fig(rows, p.from, p.to, 'customerName'), before = fig(rows, p.previous.from, p.previous.to, 'customerName');
+    const rows = rowsOf(sales), now = fig(rows, p.from, p.to, 'customerName'), before = fig(rows, then.from, then.to, 'customerName');
     out.sales = { ...now, previous: { invoices: before.invoices, totalRm: before.totalRm }, changePct: pctChange(now.totalRm, before.totalRm), link: `${origin}/sales/invoices` };
   }
   if (purchases) {
-    const rows = rowsOf(purchases), now = fig(rows, p.from, p.to, 'supplierName'), before = fig(rows, p.previous.from, p.previous.to, 'supplierName');
+    const rows = rowsOf(purchases), now = fig(rows, p.from, p.to, 'supplierName'), before = fig(rows, then.from, then.to, 'supplierName');
     out.purchases = { ...now, previous: { invoices: before.invoices, totalRm: before.totalRm }, changePct: pctChange(now.totalRm, before.totalRm), link: `${origin}/procurement/purchase-invoices` };
   }
   if (sales && purchases) out.grossDifferenceRm = Math.round((num(obj(out.sales).totalRm) - num(obj(out.purchases).totalRm)) * 100) / 100;
   return out;
 }
 
+/* ---------- data_gaps: /api/units + /api/owners + /api/reviews?matched=no + /api/tasks?assignee=none + /api/lettings ---------- */
+
+/** The stand-in owner a unit is put under when nobody is known yet (functions/_lib/hostplatformImport.ts PLACEHOLDER_OWNER). */
 export const PLACEHOLDER_OWNER = 'Owner to be confirmed';
 
 export function summariseGaps(today: string, origin: string, i: { units?: unknown; owners?: unknown; reviews?: unknown; cleaning?: unknown; lettings?: unknown }) {

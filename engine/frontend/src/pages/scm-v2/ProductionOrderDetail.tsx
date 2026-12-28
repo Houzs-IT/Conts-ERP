@@ -942,7 +942,7 @@ export const ProductionOrderDetail = () => {
           <div className={styles.bannerWarn} style={{ margin: 'var(--space-2) var(--space-3)' }}>
             <span>
               ⚠ <strong>{driftCount}</strong> line{driftCount === 1 ? "'s" : 's'} source SO changed after this
-              Production Order was raised. Check the red notes below, sync the specs, then <strong>re-send to the
+              Production Order was raised. Check the red notes below, copy the new details across, then <strong>re-send to the
               supplier</strong> — otherwise the factory keeps building to the old spec.
             </span>
           </div>
@@ -1091,7 +1091,7 @@ export const ProductionOrderDetail = () => {
                   <td className={styles.tableRight}>{fmtRm(it.unit_price_sen, po.currency)}</td>
                   <td className={styles.tableRight}>{(it.discount_sen ?? 0) > 0 ? fmtRm(it.discount_sen, po.currency) : '—'}</td>
                   <td className={styles.priceCell}>{fmtRm(it.line_total_sen, po.currency)}</td>
-                  <td className={styles.tableRight}>{it.delivery_date ?? '—'}</td>
+                  <td className={styles.tableRight}>{fmtDate(it.delivery_date)}</td>
                 </tr>
               ))}
             </tbody>
@@ -1307,7 +1307,7 @@ const SupplierCard = ({
 
 function InfoCell({ label, value }: { label: string; value: string | null | undefined }) {
   return (
-    <div>
+    <div className={value ? undefined : "max-md:!hidden"}>
       <div style={{
         fontSize: "var(--fs-11)",
         textTransform: "uppercase",
@@ -1341,7 +1341,7 @@ const PoRevisionsTab = ({ poId, currency }: { poId: string; currency: string }) 
         ) : revisions.length === 0 ? (
           <p className={styles.muted}>
             No prior revisions — this Production Order hasn't been amended yet. Approved
-            amendments snapshot the previous version here.
+            amendments keep the earlier version here.
           </p>
         ) : (
           <table className={styles.table}>
@@ -1367,7 +1367,7 @@ const PoRevisionsTab = ({ poId, currency }: { poId: string; currency: string }) 
                           color: 'var(--c-burnt)', fontWeight: 600, fontSize: 'var(--fs-13)',
                           textDecoration: 'underline',
                         }}>
-                        {isOpen ? 'Hide snapshot' : 'View snapshot'}
+                        {isOpen ? 'Hide this version' : 'View this version'}
                       </button>
                       {isOpen && (
                         <PoRevisionSnapshot snapshot={r.snapshot} currency={currency} />

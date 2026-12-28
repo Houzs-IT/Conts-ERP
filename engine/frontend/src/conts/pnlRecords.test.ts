@@ -4,7 +4,7 @@ import {
   CLEANS_LABEL, JOBS_LABEL, REPAIRS_LABEL, checkLines, cleaningRecords, maintenanceRecords, recordsSideOf, withRecordsIncome,
   type CleaningCharge, type MaintenanceCharge,
 } from "./pnlRecords";
-import { PNL_VIEWS } from "./profitAndLoss";
+import { PNL_VIEWS } from "./profitAndLossData";
 
 const line = (id: string, kind: FlatLine["kind"], depth: number, amountSen: number, code?: string): FlatLine =>
   ({ id, label: id, kind, depth, amountSen, pct: null, ...(code ? { code } : {}) });

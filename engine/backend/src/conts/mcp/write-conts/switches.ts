@@ -1,5 +1,13 @@
+// Conts only (Dream Crafter AI Connector writes): the AI action switches on Settings > AI Connector, one look for every
+// system (owner, 14 Dec 2026; houzs-hub docs/ai-connector-page-spec.md). Every switch the page shows: the main "Allow AI
+// actions" (mcp.write.enabled), one per module (mcp.write.<module>) and the high-risk one (mcp.write.high), each row with
+// the words the page shows (name, what it changes, the permission it needs), so the page never writes module text.
+//
+// Changing switches (one, or "Turn all on" / "Turn all off") is ONE SQL statement: the rows are locked, only the
+// switches that differ are written, and each writes its audit_events row in that same statement, so a failed audit row
+// leaves every switch as it was. Turn all sends `expected`, the switches its dialog listed: when the switches it would
+// change are not exactly those, nothing changes (the route answers 409). A switch already in place writes no row.
 import type { WriteDb } from "../write/types";
-import { DAILY_WRITE_LIMIT } from "../write/limits";
 import { HIGH_SWITCH, MAIN_SWITCH, moduleSwitch } from "../write/flow";
 import { PROPOSAL_TTL_MS } from "../write/store";
 import { WRITE_CATALOG } from "./catalog.generated";
@@ -8,10 +16,12 @@ import { WRITE_MODULES } from "./modules";
 export const MAIN_SWITCH_NAME = "Allow AI actions";
 export const HIGH_SWITCH_NAME = "High-risk actions";
 export const STALE_MESSAGE = "The switches changed since you opened this. Check the list again.";
+/** The audit_events action of one switch change (the Settings > Activity trail reads it too). */
 export const SWITCH_AUDIT_ACTION = "settings.ai_connector_write";
 export const HISTORY_PAGE_SIZE = 25;
 export const HISTORY_MAX_PAGE = 400;
 
+/** What each module's switch lets the AI change, in the app's own words. */
 export const MODULE_CHANGES: Readonly<Record<string, string>> = {
   service_cases: "Service cases: details, status, their orders and approvals.",
   renovation: "Renovation projects: details, schedules, site receipts, amendments and handover.",
@@ -33,6 +43,7 @@ export const MODULE_CHANGES: Readonly<Record<string, string>> = {
 
 const moduleName = (label: string) => label.replace(/\s*\(.*\)$/, "");
 
+/** The permission most of the module's actions need first, then any others some actions need. */
 export function moduleNeedsText(module: string): string {
   const counts = new Map<string, number>();
   for (const e of WRITE_CATALOG) {
@@ -47,6 +58,7 @@ export function moduleNeedsText(module: string): string {
 
 export interface SwitchDef { key: string; label: string; name: string; changes: string; needs: string; isHighRisk: boolean }
 
+/** Every switch, main first, then the rows of "AI write actions" in page order (the high-risk one last). */
 export const SWITCHES: readonly SwitchDef[] = [
   { key: MAIN_SWITCH, label: MAIN_SWITCH_NAME, name: MAIN_SWITCH_NAME, changes: "", needs: "", isHighRisk: false },
   ...Object.entries(WRITE_MODULES).map(([module, label]): SwitchDef => ({
@@ -65,20 +77,22 @@ export const SWITCH_KEYS: readonly string[] = SWITCHES.map((s) => s.key);
 const BY_KEY = new Map(SWITCHES.map((s) => [s.key, s]));
 export const switchName = (key: string): string => BY_KEY.get(key)?.name ?? key;
 
+/** The page's `actions`: the main switch and one row per write switch. */
 export function actionsState(on: ReadonlySet<string>) {
   return {
     enabled: on.has(MAIN_SWITCH),
-    perDay: DAILY_WRITE_LIMIT.normal,
-    perDayHigh: DAILY_WRITE_LIMIT.high,
     confirmMinutes: PROPOSAL_TTL_MS / 60_000,
     list: SWITCHES.filter((s) => s.key !== MAIN_SWITCH).map((s) => ({ ...s, enabled: on.has(s.key) })),
   };
 }
 
+/* ---------- changing switches: one statement ---------- */
+
 /** Missing rows read as off, so seeding them off changes nothing; it gives the next statement a row to lock, so two
  *  admins at once cannot both see "off" and both write an off-to-on row. */
 export const SEED_SWITCHES_SQL = `INSERT INTO app_settings (key, value) SELECT k, '{"value":false}' FROM jsonb_array_elements_text(?::text::jsonb) AS k ORDER BY k ON CONFLICT (key) DO NOTHING`;
 
+/** Whether a stored value is on, as services/email.ts setSetting stores it ({"value": true}) or a bare true / 1. */
 const ON_SQL = `(COALESCE(locked.value, '') ~ '^\\s*(true|1|"true"|"1")\\s*$' OR COALESCE(locked.value, '') ~ '"value"\\s*:\\s*(true|1|"true"|"1")\\s*[,}]')`;
 
 /** ONE statement: the switches and their audit rows commit together or not at all. Rows are locked first, in key order
@@ -142,6 +156,9 @@ export async function setActionSwitches(db: WriteDb, req: SwitchRequest, nowText
   return { matches: row?.ok === true, wouldChange: parseList(row?.would_change), changed: parseList(row?.changed) };
 }
 
+/* ---------- Change history ---------- */
+
+/** The page asked for, a whole number from 1 to HISTORY_MAX_PAGE. */
 export const historyPage = (raw: string | undefined | null): number => Math.min(HISTORY_MAX_PAGE, Math.max(1, Math.floor(Number(raw ?? 1)) || 1));
 
 export const HISTORY_SQL = `SELECT a.id, a.created_at, COALESCE(NULLIF(u.name, ''), a.actor_email, '') AS who, a.entity_id, a.meta
@@ -151,6 +168,7 @@ export const HISTORY_COUNT_SQL = `SELECT count(*) AS n FROM audit_events WHERE a
 
 export interface HistoryRow { id: number | string; created_at: string | Date; who: string | null; entity_id: string | null; meta: string | null }
 
+/** One row of Change history. Rows from before this page carry only the new value: before is its opposite. */
 export function historyChange(r: HistoryRow) {
   let meta: Record<string, unknown> = {};
   try {

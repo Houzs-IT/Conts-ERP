@@ -10,6 +10,8 @@ export type ReturnColumnValues<R, L> = {
   doc?: (row: R) => ExportCell;
   line?: (line: L) => ExportCell;
   render?: (row: R) => ReactNode;
+  /** The on-screen header when it differs from the file's (AutoCount's) caption, which the file keeps. */
+  label?: string;
   width?: string;
   mono?: boolean;
 };
@@ -46,10 +48,12 @@ export function returnGridColumns<R, L>(
       alwaysVisible: spec.key === alwaysVisibleKey ? true : undefined,
       exportFormat: spec.format,
     };
+    const screenLabel = v.label ? { label: v.label, exportLabel: spec.label } : {};
     if (spec.level === "document") {
       const doc = v.doc!;
       return {
         ...base,
+        ...screenLabel,
         getValue: (r: R) => doc(r),
         exportValue: (r: R) => doc(r),
         render: v.render ?? ((r: R) => (
@@ -86,6 +90,6 @@ export function returnGridColumns<R, L>(
       column.lineValue = (_r: R, l: L) => pick(l);
       column.exportFormat = spec.format;
     }
-    return { ...column, ...(v.render ? { render: v.render } : {}), align: base.align };
+    return { ...column, ...(v.render ? { render: v.render } : {}), ...screenLabel, align: base.align };
   });
 }

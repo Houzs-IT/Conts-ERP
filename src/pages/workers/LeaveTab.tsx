@@ -1,4 +1,5 @@
-import { useMemo, useState, lazy, Suspense } from 'react';
+import { useMemo, useState, Suspense } from 'react';
+import { lazyPage } from '../../lib/lazyPage';
 import { useSearchParams } from 'react-router-dom';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Button } from '../../components/Button';
@@ -19,7 +20,15 @@ import type { LeavesPayload, LeavePerson } from '../../../functions/api/leaves/i
 import type { LeaveView } from '../../../functions/_lib/leave';
 import { LEAVE_TYPE_LABEL, type AllowanceType } from '../../../functions/_lib/leaveRules';
 import { TableSkeleton } from '../../components/DataState';
-const HolidayList = lazy(() => import('../../components/HolidayList').then(m => ({ default: m.HolidayList })));
+// Loaded when shown: imported directly by both Pricing and HR it became a chunk every page's preload list names
+// (scripts/checks/entry-bundle.mjs).
+const HolidayList = lazyPage(() => import('../../components/HolidayList').then(m => ({ default: m.HolidayList })));
+
+/* ------------------------------------------------------------------ *
+ * HR > Workers > Leave: requests waiting for a decision, each person's
+ * annual and medical balance, every request in the year, and the public
+ * holiday list (HR phase 3). People apply on the portal's Me screen.
+ * ------------------------------------------------------------------ */
 
 type Request = LeaveView & { name: string };
 
@@ -204,6 +213,7 @@ function DecideModal({ leave, decision, onClose, onDone }: { leave: Request; dec
   );
 }
 
+/** The company's one public holiday list (shared with Pricing): leave balances leave out the ones marked Staff day off. */
 function HolidaysModal({ onDone }: { onDone: () => void }) {
   return (
     <Modal title="Public holidays" eyebrow="Leave" size="lg" sub="One list for the whole company, kept here and on Pricing. Balances leave out the ones marked Staff day off." onClose={onDone}

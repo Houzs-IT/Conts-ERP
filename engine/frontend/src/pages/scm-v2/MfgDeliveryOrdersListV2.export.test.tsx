@@ -1,3 +1,18 @@
+/* The Delivery Orders list's ONE Export (owner 2026-09-15: "exactly like
+ * AutoCount — one row per line, the columns I show").
+ *
+ * Mounts the real page with its data hooks faked; the network and the sheet
+ * writer are the seams asserted:
+ *   - there is ONE Export, and it asks /delivery-orders-mfg/export/rows with the
+ *     list's tab and search, no page;
+ *   - the file's columns are the grid's visible columns, in on-screen order;
+ *   - the file holds one row per LINE of every delivery order the server
+ *     matched, not the page on screen, and the grid's funnel applies;
+ *   - no money cell is in sen;
+ *   - the "AutoCount: LISTING ITEM DETAIL" layout exports AutoCount's columns
+ *     and no price;
+ *   - a stopped read writes no file.
+ */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -103,6 +118,7 @@ const mount = (url: string) =>
   );
 
 beforeEach(() => {
+  // The SCREEN holds one delivery order; the filtered set holds three with four lines.
   h.rows = [all[0]!];
   h.aoa = [];
   h.written = [];
@@ -135,6 +151,10 @@ const exportNow = async () => {
   return { header, body, cell };
 };
 
+/** Where the screen says the owner's word (25 Dec 2026) the file keeps AutoCount's caption; every other column is the same. */
+const FILE_CAPTION: Readonly<Record<string, string>> = { "Doc. No.": "Doc No", Customer: "Debtor Name", "Customer Delivery Date": "Delivery Date" };
+
+/** The grid's header captions, left to right, as the operator sees them. */
 const gridHeader = (): string[] =>
   Array.from(document.querySelectorAll("table thead th"))
     .map((th) => th.textContent.trim())
@@ -159,7 +179,9 @@ describe("Delivery Orders list: the ONE Export", () => {
     const onScreen = gridHeader();
     const { header, body, cell } = await exportNow();
     expect(onScreen.length).toBeGreaterThan(5);
-    expect(header).toEqual(onScreen);
+    expect(onScreen).toEqual(expect.arrayContaining(["Customer", "Customer Delivery Date"]));
+    expect(header).toEqual(onScreen.map((caption) => FILE_CAPTION[caption] ?? caption));
+    // 2 + 1 + 1 lines across the three delivery orders the server matched.
     expect(body).toHaveLength(4);
     expect(body.map((r) => cell(r, "Doc No"))).toEqual(["DO-000601", "DO-000601", "DO-000602", "DO-000603"]);
     expect(body.map((r) => cell(r, "Item Code"))).toEqual(["AK-CODY (K)", "AK-BASTION (Q)", "AK-CODY (K)", "HOK-5530 SOFA"]);
@@ -184,6 +206,8 @@ describe("Delivery Orders list: the ONE Export", () => {
     primeInVisitColFilters("delivery-orders-v2", { item_code: ["AK-BASTION (Q)"] });
     mount("/scm/delivery-orders");
     const { body, cell } = await exportNow();
+    // The funnel keeps a WHOLE delivery order that has a Bastion line — on the
+    // screen page or beyond it — and drops the ones that have none.
     expect(body.map((r) => cell(r, "Doc No"))).toEqual(["DO-000601", "DO-000601", "DO-000604"]);
     expect(body.map((r) => cell(r, "Item Code"))).toEqual(["AK-CODY (K)", "AK-BASTION (Q)", "AK-BASTION (Q)"]);
   });
@@ -226,6 +250,7 @@ describe("Delivery Orders list: the ONE Export", () => {
   });
 
   it("refuses to hand over a short file past the export's document limit", async () => {
+    // A full 20,000-document window that still says there is more.
     const many = Array.from({ length: 20000 }, (_, i) => ({ id: `d-many-${i}`, do_number: `HC-DO-${i}`, status: "DELIVERED", lines: [] }));
     h.authed.mockImplementation(async () => ({ deliveryOrders: many, total: 20000, lineCount: 0, next: 20000 }));
     mount("/scm/delivery-orders");

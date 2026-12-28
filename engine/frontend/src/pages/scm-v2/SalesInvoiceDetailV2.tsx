@@ -701,6 +701,16 @@ export function SalesInvoiceDetailV2() {
   };
   const doConfirm = async () => {
     if (!salesInvoice) return;
+    /* Confirm posts revenue with the SAVED invoice date: with the details still open, a typed date was ignored. */
+    if (editingHeader) {
+      void notify({
+        title: "Save your changes first",
+        body: "You changed the invoice details. Press Save (or Cancel to drop the changes), then Confirm, so the invoice is issued with the date you see.",
+        tone: "info",
+      });
+      headerSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
     if (
       await askConfirm({
         title: `Confirm ${salesInvoice.invoice_number}?`,
@@ -967,7 +977,7 @@ export function SalesInvoiceDetailV2() {
     },
     {
       key: "disc",
-      label: "Disc",
+      label: "Discount",
       width: "88px",
       align: "right",
       getValue: (l) => l.discount_sen,
@@ -1260,7 +1270,7 @@ export function SalesInvoiceDetailV2() {
                 <DateField fullWidth value={hdrDueDate} onChange={(iso) => setHdrDueDate(iso)} />
               </label>
               <label className="flex flex-col gap-1 sm:col-span-3">
-                <span className="text-[12px] text-ink-muted">Notes</span>
+                <span className="text-[12px] text-ink-muted">Remarks</span>
                 <textarea
                   value={hdrNotes}
                   rows={2}
@@ -1517,7 +1527,7 @@ export function SalesInvoiceDetailV2() {
               {paymentRetryDrafts.length > 0 && (
                 <div className="mb-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-[12px] text-ink" role="status">
                   This invoice exists, but {paymentRetryDrafts.length} payment row{paymentRetryDrafts.length === 1 ? "" : "s"} were not confirmed saved.
-                  The editor includes a temporary retry copy; Save payments to confirm it on the server.
+                  The editor includes a temporary copy; Save payments to confirm it on the server.
                 </div>
               )}
               <Section

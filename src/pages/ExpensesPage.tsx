@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { Suspense, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { lazyPage } from '../lib/lazyPage';
 import { useSession } from '../lib/session';
 import { Modal as SharedModal } from '../components/Modal';
 import Icon from '../components/Icon';
@@ -33,10 +34,10 @@ import { ReceiptCell } from '../components/ReceiptCell';
 import { FileRow, FileDropRow } from '../components/Attachments';
 import { receiptRequired, missingReceipt } from '../lib/receipts';
 
-const ContractorClaims = lazy(() => import('./finance/ContractorClaims'));
-const UtilityListing = lazy(() => import('./finance/UtilityListing'));
-const AddUtilityBill = lazy(() => import('../components/AddUtilityBill').then(m => ({ default: m.AddUtilityBill })));
-const UtilitiesModal = lazy(() => import('./owners/ExpenseEntry').then(m => ({ default: m.UtilitiesModal })));
+const ContractorClaims = lazyPage(() => import('./finance/ContractorClaims'));
+const UtilityListing = lazyPage(() => import('./finance/UtilityListing'));
+const AddUtilityBill = lazyPage(() => import('../components/AddUtilityBill').then(m => ({ default: m.AddUtilityBill })));
+const UtilitiesModal = lazyPage(() => import('./owners/ExpenseEntry').then(m => ({ default: m.UtilitiesModal })));
 
 type Category =
   | 'internet' | 'electricity' | 'water' | 'cleaning'

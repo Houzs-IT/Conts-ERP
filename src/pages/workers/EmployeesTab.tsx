@@ -160,7 +160,7 @@ export default function EmployeesTab({ onPinReset }: { onPinReset?: () => void }
         defaultSort="empNo:asc" filtered={!!needle} onClearFilters={() => setQuery('')}
         inlineFiltersTarget={columnFiltersSlot}
         toolbar={<ListToolbar bare className="w-full" after={<span ref={setColumnFiltersSlot} className="contents" />}
-          search={{ value: query, onChange: setQuery, placeholder: 'Name or employee no', label: 'Search employees' }} />}
+          search={{ value: query, onChange: setQuery, placeholder: 'Name or employee ID', label: 'Search employees' }} />}
         rowKey={e => e.cleanerId ?? e.technicianId ?? e.renovatorId ?? e.name} pageSize={0} noun={['employee', 'employees']} exportName="employee-master"
         rowTone={e => (e.status !== 'active' || !e.isActive ? 'muted' : null)}
         onRowClick={mayEdit ? e => setForm({ person: e }) : undefined}
@@ -252,6 +252,24 @@ function EmployeeForm({ person, onClose, onSaved }: {
   const salaryChanged = !creating && !daily && d.basicSalarySen > 0 && d.basicSalarySen !== start.basicSalarySen;
   const canHaveEmail = creating ? giveAccess : !!person.userId;
   const typedEmail = email.trim();
+  // Saving someone as Resigned asks whether their app sign-in goes too, ticked at first.
+  const [switchOffToo, setSwitchOffToo] = useState(true);
+  const resigning = !!person && person.status === 'active' && d.status === 'resigned';
+  const canSwitchOff = resigning && person.isActive && !!person.userId && (!!person.renovatorId || mayRoster);
+
+  async function switchOffSignIn(ids: { cleanerId: string | null; technicianId: string | null; renovatorId: string | null }): Promise<void> {
+    if (!canSwitchOff || !switchOffToo) return;
+    const entries = [
+      ...(ids.cleanerId ? [{ api: ROSTER.cleaning, id: ids.cleanerId }] : []),
+      ...(ids.technicianId ? [{ api: ROSTER.maintenance, id: ids.technicianId }] : []),
+      ...(ids.renovatorId ? [{ api: RENOVATION_ACCESS_API, id: ids.renovatorId }] : []),
+    ];
+    try {
+      for (const r of entries) await api.patch(`${r.api}/${r.id}`, { isActive: false });
+    } catch {
+      toast({ tone: 'warning', title: 'Saved, but their app sign-in is still on.', body: 'Use Switch off on the list.' });
+    }
+  }
 
   async function saveEmailAfterAccess(body: Record<string, unknown>): Promise<void> {
     try {
@@ -288,6 +306,7 @@ function EmployeeForm({ person, onClose, onSaved }: {
           given = { name: roster.name, phone: roster.phone, employeeId, pin };
           if (typedEmail) await saveEmailAfterAccess({ ...renovationBody, renovatorId: saved.renovatorId });
         }
+        await switchOffSignIn({ cleanerId: person?.cleanerId ?? null, technicianId: person?.technicianId ?? null, renovatorId: person?.renovatorId ?? null });
         toast({ tone: 'success', title: creating ? 'Employee added.' : 'Employee saved.', body: roster.name });
         onSaved(given);
         return;
@@ -325,6 +344,7 @@ function EmployeeForm({ person, onClose, onSaved }: {
       }
       await api.put('/employees', { ...d, cleanerId, technicianId, ...(salaryChanged ? { salaryEffectiveFrom: salaryFrom } : {}), ...(!creating && canHaveEmail ? { email: typedEmail } : {}) });
       if (creating && given && typedEmail) await saveEmailAfterAccess({ ...d, cleanerId, technicianId });
+      await switchOffSignIn({ cleanerId, technicianId, renovatorId: null });
       toast({ tone: 'success', title: creating ? 'Employee added.' : 'Employee saved.', body: roster.name });
       onSaved(given);
     } catch (e) {
@@ -342,7 +362,7 @@ function EmployeeForm({ person, onClose, onSaved }: {
       </>}>
       <div className="flex flex-col gap-[18px]">
         <Section title="Details">
-          <Field label="Employee No" value={person?.employeeId ?? ''} readOnly placeholder={creating ? 'Given with app access' : 'No app access yet'}
+          <Field label="Employee ID" value={person?.employeeId ?? ''} readOnly placeholder={creating ? 'Given with app access' : 'No app access yet'}
             help={creating ? undefined : 'Given with app access: use Give app access on the list.'} />
           <Field label="Name" value={name} onChange={e => setName(e.target.value)} placeholder="Nurul Huda" error={errors.name} />
           <PhoneInput label="Phone" value={phone} onChange={setPhone} error={errors.phone} />
@@ -411,7 +431,7 @@ function EmployeeForm({ person, onClose, onSaved }: {
           )}
           <MoneyInput label="Eff. allowance (RM)" valueSen={d.efficiencyAllowanceSen || null} onChangeSen={v => set('efficiencyAllowanceSen', v ?? 0)}
             help="Paid once production time is decided." error={errors.efficiencyAllowanceSen} />
-          <NumberInput label="Eff. threshold %" value={d.efficiencyThresholdPct} onChange={v => set('efficiencyThresholdPct', v ?? 100)} min={0} max={200} error={errors.efficiencyThresholdPct} />
+          <NumberInput label="Efficiency target %" value={d.efficiencyThresholdPct} onChange={v => set('efficiencyThresholdPct', v ?? 100)} min={0} max={200} error={errors.efficiencyThresholdPct} />
         </Section>
 
         <Section title="How they are paid">
@@ -449,7 +469,15 @@ function EmployeeForm({ person, onClose, onSaved }: {
         )}
 
         {errors.form && <p className="m-0 text-meta text-danger">{errors.form}</p>}
-        {person && person.status === 'active' && d.status === 'resigned' && (
+        {canSwitchOff ? (
+          <label className="flex items-center gap-2.5 min-h-10 cursor-pointer">
+            <input type="checkbox" className="size-4 accent-[var(--color-ink)]" checked={switchOffToo} onChange={e => setSwitchOffToo(e.target.checked)} />
+            <span className="flex flex-col">
+              <span className="text-copy font-medium">Also switch off their app sign-in?</span>
+              <span className="text-meta text-muted-ink">They are signed out and get no new jobs. The record is kept.</span>
+            </span>
+          </label>
+        ) : resigning && (
           <p className="m-0 text-meta text-muted-ink">Resigning keeps the record. To stop their app sign-in and new jobs, use Switch off on the list.</p>
         )}
       </div>

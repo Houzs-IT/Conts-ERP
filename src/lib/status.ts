@@ -41,7 +41,7 @@ export const STATUS_VOCAB = {
   },
   readiness: {
     occupied: { label: 'Occupied', tone: 'info' },
-    dirty: { label: 'Dirty', tone: 'warning' },
+    dirty: { label: 'Needs cleaning', tone: 'warning' },
     cleaning: { label: 'Cleaning', tone: 'warning' },
     inspection: { label: 'Inspection', tone: 'warning' },
     ready: { label: 'Ready', tone: 'success' },

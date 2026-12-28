@@ -115,6 +115,8 @@ export type StockAdjustmentLine = {
   qty: number;
   reason_code: string | null;
   notes: string | null;
+  /** The cost a found line was entered at; only for a caller who sees cost. */
+  unit_cost_sen?: number | null;
 };
 
 export type StockAdjustmentDoc = {

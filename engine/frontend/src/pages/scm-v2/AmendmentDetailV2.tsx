@@ -469,7 +469,7 @@ export function AmendmentDetailV2() {
     amendment?.amendment_no != null ? String(amendment.amendment_no) : null;
 
   useSetBreadcrumbs([
-    { label: "VO", to: "/scm/amendments" },
+    { label: "Variation orders", to: "/scm/amendments" },
     { label: amendmentNo ?? "VO" },
   ]);
 

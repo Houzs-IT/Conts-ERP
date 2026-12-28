@@ -1,3 +1,12 @@
+// Vendored SLICE of apps/backend/src/lib/mfg-products-queries.ts — only the
+// MaintenanceConfig read that SupplyCategoryPicker needs. The real module is
+// ~900 lines (products CRUD, models, fabrics, special add-ons, …); none of
+// that is pulled in by the Suppliers slice. `useMaintenanceConfig` is copied
+// verbatim (same query key, same /maintenance-config/resolved endpoint — now
+// served under /api/scm via the repointed authedFetch). The MaintenanceConfig
+// type is reduced to the one field the picker reads (`supplierCategories`);
+// extend it as later pages need more.
+
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { writeFailed } from './mutation-error';
@@ -14,12 +23,34 @@ import type {
 import { MFG_PRODUCT_CATEGORIES, mfgCategoryLabel, type MfgProductCategory } from '../../shared/product-categories';
 import { fmtSen } from '../../shared/format';
 
+/* HOUZS VENDOR — Products wave. The Maintenance editor reads/writes priced
+   pool options ({ value, priceSen, costSen?, sellingPriceSen?, active? }). The
+   source module's `PricedOption` is byte-identical to mfg-pricing's
+   `MfgPricedOption` (the type the rich MaintenanceConfig fields already use),
+   so re-export it under the source name the page imports. */
 export type PricedOption = MfgPricedOption;
 
+/* HOUZS VENDOR — Products wave. Sofa price tier (PRICE_1/2/3); identical to
+   mfg-pricing's MfgFabricTier. SeatHeightPrice already carries `tier?:
+   MfgFabricTier` below; the page imports SofaPriceTier by name. */
 export type SofaPriceTier = MfgFabricTier;
 
+// HOUZS VENDOR NOTE: the Suppliers slice reduced MaintenanceConfig to just
+// `supplierCategories` (all SupplyCategoryPicker reads). The PO New form feeds
+// the SAME resolved config into computeMfgPoUnitCost (from @2990s/shared/
+// mfg-pricing), which needs the RICH shape (divanHeights / legHeights / gaps /
+// sofaSizes / …). So the vendored type now INTERSECTS the rich pricing-engine
+// MaintenanceConfig with the supplier-categories field, keeping both consumers
+// type-safe (and matching the source module, where the full shape carries
+// supplierCategories too). An index signature was dropped — it would have
+// widened every rich field back to `unknown` and broken the engine call.
 export type MaintenanceConfig = MfgMaintenanceConfig & {
-  supplierCategories?: MaintPoolEntry[];
+  supplierCategories?: MaintPoolEntry[]; // ['Sofa','Bedframe','Mattress',...]
+  // HOUZS VENDOR — ProductModels wave. The Model list + detail pages read the
+  // rich product-model maintenance pools (size/compartment pools, branding,
+  // SKU code/name format templates, size-label overrides). Mirrored verbatim
+  // from the source MaintenanceConfig (apps/backend/src/lib/mfg-products-
+  // queries.ts), all optional on the wire.
   bedframeSizes?:    MaintPoolEntry[];
   sofaCompartments?: MaintPoolEntry[];
   mattressSizes?:    MaintPoolEntry[];
@@ -46,6 +77,11 @@ export type MaintenanceConfig = MfgMaintenanceConfig & {
   mattressNameFormat?: string;
 };
 
+// HOUZS VENDOR — Products wave. The Maintenance tab's effective-date drawer
+// reads effectiveFrom / hasPendingPriceChange / pendingEffectiveFrom off the
+// resolved row, so the shape now mirrors the source MaintenanceResolved
+// (apps/backend/src/lib/mfg-products-queries.ts). No vendored consumer read the
+// earlier guessed `scope`/`source` fields, so dropping them is safe.
 export type MaintenanceResolved = {
   data: MaintenanceConfig | null;
   effectiveFrom: string | null;
@@ -64,6 +100,14 @@ export type MaintenanceHistoryRow = {
   isPending: boolean;
 };
 
+/**
+ * Maintenance config resolved at the given scope.
+ *
+ * PR #208 — accepts an `opts.enabled` flag so callers can defer the fetch
+ * (e.g. PO pages waiting for the supplier id before scoping the query, or
+ * the supplier-pricing tab fetching the master fallback only when the
+ * supplier scope is empty). Defaults to enabled when `scope` is truthy.
+ */
 export function useMaintenanceConfig(
   scope = 'master',
   opts?: { enabled?: boolean },
@@ -75,40 +119,83 @@ export function useMaintenanceConfig(
       authedFetch<MaintenanceResolved>(`/maintenance-config/resolved?scope=${encodeURIComponent(scope)}`),
     enabled,
     staleTime: 60_000,
+    // See useMfgProducts comment — settle errors fast for the migration-pending case.
     retry: retryUnlessClientError,
     retryDelay: 800,
   });
 }
 
+/* ═══════════════════════════════════════════════════════════════════════════
+   HOUZS VENDOR — PO-page additions. The PO New form needs the SKU catalogue
+   (useMfgProducts) + the Special Add-ons pool (useSpecialAddons). Copied from
+   apps/backend/src/lib/mfg-products-queries.ts; MfgProductRow is reduced to the
+   fields the PO form reads (id/code/name/category). Both call the vendored
+   authedFetch (→ /api/scm). The source module also pulls in verified-save /
+   supabase / humanApiError for its CRUD mutations — none of that is needed for
+   these two read hooks, so it is intentionally left out.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* FABRIC_ACCESSORY is shown as "Sofa Accessory" (owner 2026-09-14). The code has no
+   'sofa' in it on purpose: 41 readers test a group with includes('sofa'), and a pillow
+   would become a SOFA main product to all of them. tasks/PLAN-sofa-accessories-category.md */
 export type MfgCategory = MfgProductCategory;
+/* The category list and the one label per category live in
+   vendor/shared/product-categories.ts (mirror of the backend's). */
 export { MFG_PRODUCT_CATEGORIES, mfgCategoryLabel };
 
+/** MfgProductRow — the PO New form only reads id/code/name/category off each
+    SKU. The ProductModels wave reads a few more SKU columns (size_code for the
+    supplier-sku suffix, model_id to group SKUs under a Model, base_price_sen /
+    branding for the Model list summary). All extras are OPTIONAL so the PO-page
+    callers stay unaffected. The full source row carries ~30 columns the
+    vendored pages never touch. */
 export type MfgProductRow = {
   id: string;
   code: string;
   name: string;
   category: MfgCategory;
+  /* Renovation catalog (Conts, migration 0061): the derived group, the
+     sub-category (a Works SKU's trade) and the unit. */
   category_group?: string | null;
   sub_category?: string | null;
   uom?: string | null;
+  /* Opt-in list extras (?withPhotos=1 / ?withMain=1). mainCostSen only reaches
+     cost viewers. */
   primaryPhotoUrl?: string | null;
   primaryThumbUrl?: string | null;
   photoCount?: number;
   mainSupplierId?: string | null;
   mainSupplierName?: string | null;
+  /** The company the SKU belongs to; null or absent: both companies. */
+  companySide?: 'conts' | 'dream_crafter' | null;
   mainCostSen?: number | null;
   supplierCount?: number;
+  /** withMain only: every bound supplier's own SKU code for this item. */
   supplierSkus?: string[];
   size_code?: string | null;
   size_label?: string | null;
+  // HOUZS VENDOR — Products wave. These four are REQUIRED in the source row and
+  // the SKU Master grid treats them as non-optional (price math + status badge),
+  // so they match the source shape. The /mfg-products endpoint always returns
+  // them; no vendored caller constructs a partial MfgProductRow literal (the
+  // ProductModels seeder uses a `Pick<…, 'code'|'category'|'size_code'>`), so
+  // promoting them to required is safe for the PO / SO / ProductModels callers.
   base_price_sen: number | null;
   price1_sen: number | null;
   status: 'ACTIVE' | 'INACTIVE';
   branding?: string | null;
   model_id?: string | null;
+  // HOUZS VENDOR — SO line editor (SoLineCard) additions. The SKU picker
+  // defaults the selling unit price from sell_price_sen, prices sofa seat
+  // heights off seat_height_prices, and filters variant dropdowns by the
+  // picked Model's allowed_options. All optional so the PO-page + ProductModels
+  // callers stay unaffected.
   sell_price_sen?: number | null;
   seat_height_prices?: SeatHeightPrice[] | null;
   allowed_options?: ModelAllowedOptions | null;
+  // HOUZS VENDOR — Products wave (SkuMasterTab). The SKU Master grid + New SKU
+  // drawer + CSV round-trip read the rest of the source row. unit_m3_milli is
+  // required in the source (the grid sorts on it); the rest are optional.
   description?: string | null;
   base_model?: string | null;
   pwp_price_sen?: number | null;
@@ -121,7 +208,11 @@ export type MfgProductRow = {
   updated_at?: string;
   one_shot?: boolean;
   source_doc_no?: string | null;
-  costAnchorState?: 'ok' | 'conflict' | 'empty' | 'service';
+  /* B1 — the derived-cost anchor state for the SKU Master cost-column marker
+     (teal ok / amber suppliers-differ / red gap / service). Present ONLY when the
+     list was fetched with anchorState (the SKU Master screen); undefined for the
+     SO/PO catalogue pickers that don't ask. */
+  costAnchorState?: ProductCostAnchorState;
 };
 
 /** Sofa-only seat-height price row off the SKU's seat_height_prices JSONB.
@@ -129,6 +220,8 @@ export type MfgProductRow = {
  *  treated as PRICE_2 by the pricing engine). */
 export type SeatHeightPrice = { height: string; priceSen: number; tier?: MfgFabricTier };
 
+/** The Model's Modular (allowed_options) pools — single ON/OFF authority for
+ *  what a SKU may sell with. `fabrics` holds fabric COLOUR codes. */
 export type ModelAllowedOptions = {
   sizes?: string[] | null;
   compartments?: string[] | null;
@@ -153,7 +246,11 @@ export function useMfgProducts(opts?: {
   category?: MfgCategory;
   search?: string;
   enabled?: boolean;
+  /* B1 — ask the server for each row's costAnchorState (the SKU Master cost
+     marker). Opt-in and separately cache-keyed so the SO/PO pickers keep their
+     lean, un-annotated list. */
   anchorState?: boolean;
+  /** Adds each row's main supplier and its cost (cost viewers only). */
   withMain?: boolean;
 }) {
   return useQuery({
@@ -171,6 +268,11 @@ export function useMfgProducts(opts?: {
       return res.products;
     },
     enabled: opts?.enabled ?? true,
+    /* HOUZS VENDOR perf deviation (owner 2026-07-03, "Loading Catalog is
+       slow"): the catalog is stable reference data, so cache it 5 min and
+       keep the previous page's rows on screen while a new (category, search)
+       key fetches — the mobile SKU picker no longer blanks to "Loading
+       Catalog" on every open/keystroke. */
     staleTime: 5 * 60_000,
     placeholderData: keepPreviousData,
     retry: retryUnlessClientError,
@@ -178,20 +280,41 @@ export function useMfgProducts(opts?: {
   });
 }
 
+/** First matches the search-as-you-type pickers show (server cap 200). */
 export const SKU_PICKER_LIMIT = 50;
 
-export function useMfgProductSearch(opts: { search: string; category?: string; enabled?: boolean; limit?: number }) {
+/* Search-as-you-type picker read (audit 20 Nov 2026): the server searches and answers the first `limit` ACTIVE SKUs in
+   code order, plus whether there are more, instead of the whole catalogue loading into every picker. The same
+   fields as matchesProductQuery (code, name, description, barcode). Disabled until there is something to ask:
+   a search of 2+ characters, or a category. */
+export function useMfgProductSearch(opts: {
+  search: string; category?: string; enabled?: boolean; limit?: number; withMain?: boolean;
+  /** Ask with nothing typed too (the first SKUs in code order) and from the first character, for a window that opens on a list. */
+  browse?: boolean;
+  /** Also find a SKU by any supplier's own code for it. */
+  bySupplierSku?: boolean;
+  /** The answer says how many SKUs match in all. */
+  withTotal?: boolean;
+}) {
   const search = opts.search.trim();
   const category = opts.category ?? '';
   const limit = opts.limit ?? SKU_PICKER_LIMIT;
-  const ready = search.length >= 2 || category !== '';
+  const minChars = opts.browse === true ? 1 : 2;
+  const ready = opts.browse === true || search.length >= minChars || category !== '';
+  const withMain = opts.withMain === true;
+  const bySupplierSku = opts.bySupplierSku === true;
+  const withTotal = opts.withTotal === true;
   return useQuery({
-    queryKey: ['mfg-products', activeCompanyKey(), 'picker', category || 'all', search, limit],
+    queryKey: ['mfg-products', activeCompanyKey(), 'picker', category || 'all', search.length >= minChars ? search : '', limit, withMain ? 'main' : '', bySupplierSku ? 'supplier-sku' : '', withTotal ? 'total' : ''],
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams({ limit: String(limit) });
-      if (search.length >= 2) params.set('search', search);
+      if (search.length >= minChars) params.set('search', search);
       if (category) params.set('category', category);
-      return authedFetch<{ products: MfgProductRow[]; more?: boolean }>(`/mfg-products?${params.toString()}`, { signal });
+      /* The main supplier rides along for the SO picker's details (staff, 24 Dec 2026); its cost only reaches cost viewers. */
+      if (withMain) params.set('withMain', '1');
+      if (bySupplierSku) params.set('bySupplierSku', '1');
+      if (withTotal) params.set('withTotal', '1');
+      return authedFetch<{ products: MfgProductRow[]; more?: boolean; total?: number }>(`/mfg-products?${params.toString()}`, { signal });
     },
     enabled: (opts.enabled ?? true) && ready,
     staleTime: 5 * 60_000,
@@ -201,11 +324,87 @@ export function useMfgProductSearch(opts: { search: string; category?: string; e
   });
 }
 
+/* A document's own SKUs (27 Dec 2026): a screen that only needs the name, category or unit of the codes already on its
+   lines asks for those codes, not for the whole master (18,000 SKUs read 1,000 at a time). `anyStatus` is for a saved
+   document, whose line may hold a SKU made inactive since; without it only ACTIVE SKUs answer, the same ones the
+   whole list held. A person on one company is not answered the other company's SKUs, as in the list. */
+const SKU_LOOKUP_BATCH = 50; // the route takes 100; 50 keeps a batch of long codes well inside the address length
+export async function fetchMfgProductsByCodes(codes: readonly string[], opts?: { anyStatus?: boolean; signal?: AbortSignal }): Promise<MfgProductRow[]> {
+  const wanted = [...new Set(codes.map((code) => code.trim()).filter(Boolean))];
+  const batches: string[][] = [];
+  for (let i = 0; i < wanted.length; i += SKU_LOOKUP_BATCH) batches.push(wanted.slice(i, i + SKU_LOOKUP_BATCH));
+  const answers = await Promise.all(batches.map((batch) => {
+    const params = new URLSearchParams();
+    for (const code of batch) params.append('code', code);
+    if (opts?.anyStatus) params.set('status', 'all');
+    return authedFetch<{ products: MfgProductRow[] }>(`/mfg-products?${params.toString()}`, { signal: opts?.signal });
+  }));
+  return answers.flatMap((answer) => answer.products);
+}
+
+const NO_SKUS: ReadonlyMap<string, MfgProductRow> = new Map();
+export function useMfgProductsByCodes(codes: readonly string[], opts?: { anyStatus?: boolean; enabled?: boolean }) {
+  const wanted = [...new Set(codes.map((code) => code.trim()).filter(Boolean))].sort();
+  const anyStatus = opts?.anyStatus === true;
+  const query = useQuery({
+    queryKey: ['mfg-products', activeCompanyKey(), 'by-code', anyStatus ? 'any' : 'active', wanted],
+    queryFn: async ({ signal }): Promise<ReadonlyMap<string, MfgProductRow>> =>
+      new Map((await fetchMfgProductsByCodes(wanted, { anyStatus, signal })).map((p) => [p.code, p])),
+    enabled: (opts?.enabled ?? true) && wanted.length > 0,
+    staleTime: 5 * 60_000,
+    // A line added or a code retyped keeps the SKUs already known on screen while the new set is read.
+    placeholderData: keepPreviousData,
+    retry: retryUnlessClientError,
+    retryDelay: 800,
+  });
+  return { ...query, byCode: wanted.length > 0 ? query.data ?? NO_SKUS : NO_SKUS };
+}
+
+/* The ACTIVE SKUs one supplier is bound to: which of the supplier's items a purchase screen still offers, with each
+   one's category and unit. */
+const supplierSkusQuery = (supplierId: string | null) => ({
+  queryKey: ['mfg-products', activeCompanyKey(), 'supplier', supplierId] as const,
+  queryFn: async ({ signal }: { signal?: AbortSignal }): Promise<MfgProductRow[]> =>
+    (await authedFetch<{ products: MfgProductRow[] }>(`/mfg-products?supplierId=${encodeURIComponent(supplierId ?? '')}`, { signal })).products,
+  staleTime: 5 * 60_000,
+  retry: retryUnlessClientError,
+  retryDelay: 800,
+});
+export function useSupplierSkus(supplierId: string | null) {
+  return useQuery({ ...supplierSkusQuery(supplierId), enabled: Boolean(supplierId) });
+}
+/** Loads a supplier's SKUs into the cache useSupplierSkus reads, for a handler that must decide before switching. */
+export function useFetchSupplierSkus(): (supplierId: string) => Promise<MfgProductRow[]> {
+  const qc = useQueryClient();
+  return (supplierId) => qc.fetchQuery(supplierSkusQuery(supplierId));
+}
+
+/** How many ACTIVE SKUs this person is offered, for a line that says the size of the list. */
+export function useMfgProductCount(opts?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: ['mfg-products', activeCompanyKey(), 'count'],
+    queryFn: async ({ signal }) => (await authedFetch<{ total?: number }>('/mfg-products?limit=1&withTotal=1', { signal })).total ?? null,
+    enabled: opts?.enabled ?? true,
+    staleTime: 5 * 60_000,
+    retry: retryUnlessClientError,
+    retryDelay: 800,
+  });
+}
+
+/* Renovation SKU Master (Conts): every status (a photo-group SKU waits INACTIVE
+   for its photo), with the primary photo and the default PO party. Its own
+   cache key and never stale, so the SO/PO pickers' lean list is untouched. */
 export const SKU_MASTER_PAGE_SIZE = 100;
 export type RenovationSkuPage = { products: MfgProductRow[]; total: number };
-export function useRenovationSkus(opts: { group?: string | null; sub?: string | null; search?: string; page?: number }) {
+export type SkuBranding = 'conts' | 'dream_crafter';
+/** The SKU Master's branding filter: one brand, the unbranded ones ('none'), or every SKU (null). */
+export type SkuBrandingFilter = SkuBranding | 'none' | null;
+export const skuBrandingLabel = (side: SkuBranding | null | undefined): string =>
+  side === 'conts' ? 'The Conts' : side === 'dream_crafter' ? 'Dream Crafter' : 'All (open to everyone)';
+
+export function useRenovationSkus(opts: { group?: string | null; sub?: string | null; search?: string; page?: number; branding?: SkuBrandingFilter }) {
   return useQuery({
-    queryKey: ['mfg-products', activeCompanyKey(), 'renovation', opts.group ?? 'all', opts.sub ?? 'all', opts.search ?? '', opts.page ?? 'all'],
+    queryKey: ['mfg-products', activeCompanyKey(), 'renovation', opts.group ?? 'all', opts.sub ?? 'all', opts.search ?? '', opts.page ?? 'all', opts.branding ?? 'any'],
     queryFn: async ({ signal }): Promise<RenovationSkuPage> => {
       const params = new URLSearchParams({ status: 'all', withPhotos: '1', withMain: '1' });
       if (opts.page != null) {
@@ -216,6 +415,7 @@ export function useRenovationSkus(opts: { group?: string | null; sub?: string | 
       if (opts.group) params.set('group', opts.group);
       if (opts.sub) params.set('sub', opts.sub);
       if (opts.search) params.set('search', opts.search);
+      if (opts.branding) params.set('branding', opts.branding);
       const res = await authedFetch<{ products: MfgProductRow[]; total?: number }>(`/mfg-products?${params.toString()}`, { signal });
       return { products: res.products, total: res.total ?? res.products.length };
     },
@@ -225,6 +425,8 @@ export function useRenovationSkus(opts: { group?: string | null; sub?: string | 
   });
 }
 
+/* Catalog fields of one SKU: group / sub-category / unit / status / name.
+   A refusal's message rides the thrown error. */
 export type MfgProductCatalogPatch = {
   category?: MfgCategory;
   subCategory?: string | null;
@@ -232,6 +434,8 @@ export type MfgProductCatalogPatch = {
   status?: 'ACTIVE' | 'INACTIVE';
   name?: string;
   description?: string;
+  /** The company the SKU belongs to: 'conts', 'dream_crafter', or null for both (staff list 24 Dec 2026). */
+  companySide?: 'conts' | 'dream_crafter' | null;
 };
 export function useUpdateMfgProductCatalog() {
   const qc = useQueryClient();
@@ -244,6 +448,12 @@ export function useUpdateMfgProductCatalog() {
   });
 }
 
+/** Client-side product search — matches the SAME fields the `/mfg-products?search`
+ *  server filter does: code / name / description / barcode, case-insensitive
+ *  substring (backend routes/mfg-products.ts:204). The SKU pickers filter the
+ *  cached list with THIS instead of firing a per-keystroke `?search=` request,
+ *  which stalled or dropped the connection while the Worker was slow (owner
+ *  2026-09-23: "product code search slow"). Pure, so it is unit-tested. */
 export function matchesProductQuery(
   p: Pick<MfgProductRow, 'code' | 'name' | 'description' | 'barcode'>,
   query: string,
@@ -276,6 +486,10 @@ export function useMfgProductBoundCodes() {
   });
 }
 
+/* ─── Special Add-ons (migration 0134) — SO-parity read (Loo 2026-06-06).
+   The SO/PO line editor's Specials accordion reads THESE (the same
+   GET /special-addons the POS uses) instead of legacy maintenance_config
+   string pools. Shapes mirror apps/pos/src/lib/queries.ts. */
 export interface SpecialAddonChoice { label: string; extraSen: number; }
 export interface SpecialAddonGroup { label: string; required: boolean; choices: SpecialAddonChoice[]; }
 export interface SpecialAddonRow {
@@ -283,7 +497,7 @@ export interface SpecialAddonRow {
   code: string;
   label: string;
   soDescription: string;
-  categories: string[];
+  categories: string[];          // UPPERCASE mfg categories, e.g. ['BEDFRAME']
   sellingPriceSen: number;
   costPriceSen: number;
   optionGroups: SpecialAddonGroup[];
@@ -301,6 +515,9 @@ export const useSpecialAddons = () =>
     },
   });
 
+/* HOUZS VENDOR — ProductModels wave. The Model Detail page flips a SKU's
+   ACTIVE/INACTIVE status from the SKU table. Copied verbatim from
+   apps/backend/src/lib/mfg-products-queries.ts (PATCH /mfg-products/:id). */
 export function useUpdateMfgProductStatus() {
   const qc = useQueryClient();
   return useMutation({
@@ -318,26 +535,54 @@ export function useUpdateMfgProductStatus() {
   });
 }
 
+/* HOUZS VENDOR — SO line editor (SoLineCard) read. Routes through GET
+   /api/scm/product-models/by-code/:code (backend/src/scm/routes/product-models.ts),
+   which resolves the SKU's model_id → product_models.allowed_options. Returns
+   null for legacy/unknown codes (no Model link) or when no models are seeded yet
+   — so the SO variant dropdowns render UNRESTRICTED for those lines (the exact
+   verbatim fallback the source already takes). Freshly-picked products still
+   carry allowed_options inline off useMfgProducts, so that path is unaffected. */
+/* The raw by-code payload — allowed_options pools + the SKU's REAL category.
+   `category` (owner 2026-07-13) lets the SO line editor recognise a sofa/
+   bedframe line whose persisted itemGroup came in generic (scan / backdoor
+   drafts) and render the right configurator. Null for legacy/unknown codes. */
 type ModelByCodeResult = {
   allowedOptions: ModelAllowedOptions | null;
   category: MfgCategory | null;
   photoThumbUrl: string | null;
+  /** The SKU's unit as it is now (a line keeps the unit it was picked with). */
+  uom: string | null;
 };
 
-type RawByCode = { allowedOptions?: ModelAllowedOptions | null; category?: string | null; photoThumbUrl?: string | null };
+type RawByCode = { allowedOptions?: ModelAllowedOptions | null; category?: string | null; photoThumbUrl?: string | null; uom?: string | null };
 
 const normaliseByCode = (res: RawByCode): ModelByCodeResult => ({
   allowedOptions: res.allowedOptions ?? null,
   category: res.category ? (res.category.toUpperCase() as MfgCategory) : null,
   photoThumbUrl: res.photoThumbUrl ?? null,
+  uom: res.uom ?? null,
 });
 
+/* ── by-code request coalescer ───────────────────────────────────────────────
+   WHY: this question is asked once per LINE (every SoLineCard / PoLineCard /
+   MobileNewSO line card calls a hook below), and it can only be asked once the
+   order has loaded and its item codes are known. Asked one code at a time that
+   was a second, N-wide serial hop — one GET /product-models/by-code/:code per
+   line — which on a phone is the dominant cost of opening an order (owner's
+   capture 2026-07-17: one authed-fetch per product, 171 requests for one SO).
+
+   Only the TRANSPORT changes: React Query still keys the cache per code, so
+   staleTime, the shared cache and both select() consumers behave exactly as
+   before, and no call site moves. Codes requested in the same tick fold into
+   ONE GET /product-models/by-code-batch. Desktop and mobile both converge
+   because both already route through these hooks. */
 type ByCodeJob = {
   code: string;
   resolve: (r: ModelByCodeResult) => void;
   reject: (e: unknown) => void;
 };
 
+/* Matches the route's own cap; a longer order simply sends a second batch. */
 const BY_CODE_BATCH_MAX = 100;
 
 let byCodeQueue: ByCodeJob[] = [];
@@ -363,6 +608,11 @@ async function flushByCodeQueue(): Promise<void> {
       );
       for (const job of chunk) {
         const row = res.results?.[job.code];
+        /* No entry for a code we asked for means the batch did not ANSWER the
+           question — it does not mean "this SKU has no Model". Those two must
+           never collapse into one value: the second renders the variant
+           dropdowns UNRESTRICTED, which would silently widen what an operator
+           may pick. Fail loudly; React Query surfaces it like any other error. */
         if (!row) {
           job.reject(new Error(`by-code-batch returned no entry for ${job.code}`));
           continue;
@@ -380,6 +630,10 @@ function loadModelByCode(code: string): Promise<ModelByCodeResult> {
     byCodeQueue.push({ code, resolve, reject });
     if (byCodeFlushScheduled) return;
     byCodeFlushScheduled = true;
+    /* A microtask, not a timer: React commits every line card together, so the
+       line hooks enqueue within the same task and the batch closes without
+       costing a frame. Anything that enqueues later just forms its own batch —
+       fewer requests than today either way. */
     queueMicrotask(() => { void flushByCodeQueue(); });
   });
 }
@@ -394,7 +648,7 @@ const modelByCodeQueryOptions = (itemCode: string | undefined) => ({
   queryKey: ['model-allowed-options-by-code', itemCode] as const,
   staleTime: 60_000,
   queryFn: async (): Promise<ModelByCodeResult> => {
-    if (!itemCode) return { allowedOptions: null, category: null, photoThumbUrl: null };
+    if (!itemCode) return { allowedOptions: null, category: null, photoThumbUrl: null, uom: null };
     return loadModelByCode(itemCode);
   },
 });
@@ -402,13 +656,26 @@ const modelByCodeQueryOptions = (itemCode: string | undefined) => ({
 export const useModelAllowedOptionsByCode = (itemCode: string | undefined) =>
   useQuery({
     ...modelByCodeQueryOptions(itemCode),
+    // Same query (one fetch, shared cache) as useSkuCategoryByCode; select the
+    // allowed_options slice so existing callers keep their ModelAllowedOptions.
     select: (r: ModelByCodeResult) => r.allowedOptions,
   });
 
+/* The SKU's REAL category resolved from its item code (via the SAME by-code
+   query as useModelAllowedOptionsByCode — one network round-trip serves both).
+   The SO line editor uses this to drive the variant configurator off the SKU's
+   true category when a saved line's itemGroup is generic (owner 2026-07-13). */
 export const useSkuCategoryByCode = (itemCode: string | undefined) =>
   useQuery({
     ...modelByCodeQueryOptions(itemCode),
     select: (r: ModelByCodeResult) => r.category,
+  });
+
+/** The SKU's unit as it is now, from the same by-code query. */
+export const useSkuUomByCode = (itemCode: string | undefined) =>
+  useQuery({
+    ...modelByCodeQueryOptions(itemCode),
+    select: (byCode: ModelByCodeResult) => byCode.uom,
   });
 
 export const useSkuPhotoThumbByCode = (itemCode: string | undefined) =>
@@ -416,6 +683,18 @@ export const useSkuPhotoThumbByCode = (itemCode: string | undefined) =>
     ...modelByCodeQueryOptions(itemCode),
     select: (byCode: ModelByCodeResult) => byCode.photoThumbUrl,
   });
+
+/* ════════════════════════════════════════════════════════════════════════════
+   HOUZS VENDOR — Products wave. Everything below was copied verbatim from
+   apps/backend/src/lib/mfg-products-queries.ts so the Products page (SKU Master
+   + Maintenance) and SpecialAddonsTab compile + work. The only deviations:
+     • useUpdateMfgProductPrices routes verified-save through the vendored
+       verified-save (localStorage token, /api/scm base) — see verified-save.ts.
+     • The `addons` (Order Add-ons) hooks in the source hit a supabase `addons`
+       table directly; here they route through GET/POST/PATCH/DELETE
+       /api/scm/addons (backend/src/scm/routes/addons.ts → scm.addons), wired
+       2026-06-20 in the SCM stub-wiring sweep.
+   ════════════════════════════════════════════════════════════════════════════ */
 
 export function useUpdateMfgProductPrices() {
   const qc = useQueryClient();
@@ -444,6 +723,8 @@ export function useUpdateMfgProductPrices() {
       if (body.price1Sen    !== undefined) expect.price1_sen     = body.price1Sen;
       if (body.costPriceSen !== undefined) expect.cost_price_sen = body.costPriceSen;
       if (body.barcode      !== undefined) expect.barcode        = body.barcode;
+      // SKU Master edits the code and description too; read those back as well
+      // (the server stores them trimmed).
       if (body.code         !== undefined) expect.code           = body.code.trim();
       if (body.name         !== undefined) expect.name           = body.name.trim();
 
@@ -494,9 +775,13 @@ export function useMfgProductPriceHistory(id: string | null) {
   });
 }
 
+/* Effective-dated SELLING price (Pricing "Option B", ph.2) — the /price-changes
+   timeline. Distinct from the audit drawer above (master_price_history): these
+   are the DATED prices the owner schedules, backed by scm.mfg_product_price_history.
+   Money is integer sen. */
 export type MfgProductPriceChangeRow = {
   id: string;
-  effective_from: string;
+  effective_from: string;      // YYYY-MM-DD
   sell_price_sen: number | null;
   notes: string | null;
   created_by: string | null;
@@ -505,7 +790,9 @@ export type MfgProductPriceChangeRow = {
 
 export type MfgProductPriceChanges = {
   history: MfgProductPriceChangeRow[];
+  /** The price in effect as-of today (a scheduled row <= today, else the flat value). */
   currentSellPriceSen: number | null;
+  /** The next scheduled price strictly after today — powers the "Next: RM X from <date>" badge. */
   pending: { sellPriceSen: number; effectiveFrom: string } | null;
 };
 
@@ -528,12 +815,15 @@ export function useCreateMfgProductPriceChange() {
         { method: 'POST', body: JSON.stringify(body) },
       );
     },
+    // Append-only write — the whole timeline (rows + current + pending) can move,
+    // so orphan every /price-changes query rather than guessing the affected id.
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['mfg-product-price-changes'] });
     },
   });
 }
 
+/* PR #38 — Suppliers carrying a given product (via supplier_material_bindings). */
 export type ProductSupplierRow = {
   id: string;
   supplier_id: string;
@@ -550,9 +840,15 @@ export type ProductSupplierRow = {
     phone: string | null;
   } | null;
 };
-export type ProductCostAnchorState = 'ok' | 'conflict' | 'empty' | 'service';
+/* The derived-cost ANCHOR for a SKU (auto-derive stage 2b, display side). Says
+   which supplier the Product Maintenance cost is anchored to and in what state,
+   so the drawer / SKU-master column can show it and flag a missing-price gap.
+   costSen is null when the caller cannot view SKU cost (finance-gated server-side). */
+/** 'customer': customer-supplied (main supplier CUSTOMER), cost 0 by design, so never a gap. */
+export type ProductCostAnchorState = 'ok' | 'conflict' | 'empty' | 'service' | 'customer';
 export type ProductCostAnchor = {
   state: ProductCostAnchorState;
+  /** For state 'empty': 'no_supplier_binding' | 'no_supplier_with_cost'. null otherwise. */
   reason: string | null;
   anchorSupplierId: string | null;
   anchorSupplierName: string | null;
@@ -580,8 +876,8 @@ export function useMfgProductSuppliers(id: string | null) {
    timeline above. */
 export type MfgProductCostHistoryRow = {
   id: string;
-  effectiveFrom: string;
-  basePriceSen: number | null;
+  effectiveFrom: string;            // YYYY-MM-DD
+  basePriceSen: number | null;      // null when finance-gated OR that lane unchanged
   price1Sen: number | null;
   seatHeightPrices: unknown | null;
   sourceSupplierId: string | null;
@@ -605,10 +901,10 @@ export type SupplierPriceHistoryRow = {
   supplierCode: string | null;
   supplierName: string | null;
   isMainSupplier: boolean;
-  unitPriceSen: number | null;
+  unitPriceSen: number | null;      // null when finance-gated
   priceMatrix: unknown | null;
-  comparableSen: number | null;
-  direction: 'up' | 'down' | null;
+  comparableSen: number | null;     // the dearness the anchor ranks on; null when gated
+  direction: 'up' | 'down' | null;  // raised / lowered vs this supplier's prior row
   effectiveFrom: string;
   notes: string | null;
   createdBy: string | null;
@@ -623,7 +919,10 @@ export function useMfgProductSupplierPriceHistory(id: string | null) {
   });
 }
 
+/** Body shape for POST /mfg-products. id + status default server-side. */
 export type NewMfgProductInput = {
+  /** Branding: null or absent = open to everyone. */
+  companySide?: 'conts' | 'dream_crafter' | null;
   code: string;
   name: string;
   category: MfgCategory;
@@ -640,9 +939,30 @@ export type NewMfgProductInput = {
   branding?: string;
   fabricColor?: string;
   barcode?: string;
+  /** Renovation catalog: required for a new group (WORKS, BUILTIN, ...). */
   subCategory?: string;
   uom?: string;
 };
+
+/** Groups and sub-categories with at least one SKU the caller is offered; limited=false means show them all. */
+export function useVisibleSkuCategories() {
+  return useQuery({
+    queryKey: ['mfg-products', activeCompanyKey(), 'visible-categories'],
+    queryFn: ({ signal }) => authedFetch<{ limited: boolean; groups: string[]; subs: string[] }>(`/mfg-products/visible-categories`, { signal }),
+    staleTime: 60_000,
+    retry: retryUnlessClientError,
+  });
+}
+
+/** Sets the branding of many SKUs at once. */
+export function useSetSkuBranding() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { ids: string[]; companySide: SkuBranding | null }) =>
+      authedFetch<{ ok: boolean; changed: number }>(`/mfg-products/branding`, { method: 'POST', body: JSON.stringify(body) }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['mfg-products'] }); },
+  });
+}
 
 export function useCreateMfgProduct() {
   const qc = useQueryClient();
@@ -657,6 +977,7 @@ export function useCreateMfgProduct() {
   });
 }
 
+/* CSV round-trip import — bulk upsert by code. */
 export type BatchImportRow = {
   code: string;
   name: string;
@@ -670,16 +991,20 @@ export type BatchImportRow = {
   price1_sen?: number;
   unit_m3_milli?: number;
   seatHeightPrices?: SeatHeightPrice[];
+  /** Renovation catalog columns ("sub category", "uom"), read as typed. */
   sub_category?: string;
   uom?: string;
 };
 
 export type BatchImportResult = {
   upserted: number;
+  /* Of `upserted`, the rows whose code was new. */
   created?: number;
+  /* Rows that matched what was stored, so nothing was written. */
   unchanged?: number;
   failed: number;
   failures: Array<{ code: string; reason: string }>;
+  /* A category change on a SKU that belongs to a model moves the model and all its SKUs. */
   modelsMoved?: ImportModelMove[];
 };
 
@@ -691,6 +1016,8 @@ export type ImportModelMove = {
   skuCount: number;
 };
 
+/* What an import WOULD do, judged by the server against the database as it
+   stands (dryRun: nothing is written). Hookka d36177ca0: see the plan, then apply. */
 export type SkuImportChange = { field: string; from: unknown; to: unknown };
 export type SkuImportPlanRow = {
   code: string;
@@ -754,6 +1081,8 @@ export function useMaintenanceConfigHistory(scope = 'master') {
   });
 }
 
+/* ─── Special Add-ons CRUD — same /special-addons Worker routes the read hook
+   above uses, so POS and Backend write the one shared table. */
 export interface SpecialAddonInput {
   code: string;
   label: string;
@@ -793,6 +1122,11 @@ export const useDeleteSpecialAddon = () => {
   });
 };
 
+/* ─── Specials effective-dated history + Save-with-effective-date (owner
+   2026-06-22). Mirrors useMaintenanceConfigHistory / useSaveMaintenanceConfig
+   so the Specials / Sofa Specials Maintenance tabs get the SAME Edit -> Save
+   (effective-date) + History chrome as the other pools. A snapshot row carries
+   the WHOLE add-on set; SO costing keeps reading the live /special-addons table. */
 export interface SpecialAddonSnapshotEntry extends SpecialAddonInput {}
 export type SpecialAddonsHistoryRow = {
   id: string;
@@ -876,6 +1210,9 @@ export function useSaveMaintenanceConfig() {
   });
 }
 
+/* ─── Sofa Compartment photo upload / delete. Multipart POST — never set
+   content-type by hand (fetch picks the FormData boundary; authedFetch only
+   stamps content-type for string bodies, so FormData slips past correctly). */
 export function useUploadSofaCompartmentPhoto() {
   const qc = useQueryClient();
   return useMutation({
@@ -909,6 +1246,11 @@ export function useDeleteSofaCompartmentPhoto() {
   });
 }
 
+/* ─── Order Add-ons (whole-order one-time fees: Dispose, Lift).
+   Wired 2026-06-20 — the source read/wrote the supabase `addons` table directly
+   under RLS; here the same CRUD routes through GET/POST/PATCH/DELETE
+   /api/scm/addons (backend/src/scm/routes/addons.ts → scm.addons). The API
+   returns AdminAddonRow verbatim (category has no DB column → always null). */
 export interface AdminAddonRow {
   id: string;
   label: string;

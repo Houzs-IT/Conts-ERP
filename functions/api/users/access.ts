@@ -2,6 +2,7 @@ import { type Env, json, fail, run, audit, nowIso, transaction } from '../../_li
 import { requireSession } from '../../_lib/auth';
 import { type Setting, forgetRules } from '../../_lib/access';
 import { loadDepartments, loadRuleBook, parseRuleChanges, permissionBody, ruleKeyLabel } from '../../_lib/accessRules';
+import { pushEngineRights } from '../../_lib/engineAccessEnd';
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
@@ -55,5 +56,6 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
     }
   });
   forgetRules();
+  await pushEngineRights(env);
   return json(await permissionBody(env, true));
 };

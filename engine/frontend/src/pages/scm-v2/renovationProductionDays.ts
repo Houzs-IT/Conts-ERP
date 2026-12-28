@@ -1,5 +1,6 @@
 import type { MaterialRow, MaterialStatus } from "../../vendor/scm/lib/production-order-queries";
 import { parseProvenanceNote, provenanceNoteRe } from "../../vendor/shared/transfer-vocabulary";
+import { fmtDayMonth } from "../../vendor/shared/format";
 
 export interface StripPhoto { id: string; at: string; by: string | null }
 export interface StripDay<P extends StripPhoto = StripPhoto> { date: string; label: string; photos: P[]; future: boolean }
@@ -9,6 +10,12 @@ export const mytTime = (iso: string): string => {
   const [h = "0", m = "00"] = new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString().slice(11, 16).split(":");
   return `${Number(h)}:${m}`;
 };
+/** The line beside Complete when no progress photo was added today (owner, 26 Dec 2026, plan decision 5: a reminder that
+ *  never stops Complete). Null when one was, and while the photos have not answered (undefined), so it never flashes. */
+export function photoTodayNote(photos: readonly StripPhoto[] | undefined, today: string): string | null {
+  if (!photos) return null;
+  return photos.some((p) => mytDate(p.at) === today) ? null : "No photo today yet";
+}
 const addDay = (date: string): string => new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 const isWorkday = (date: string, holidays: ReadonlySet<string>): boolean => new Date(`${date}T00:00:00Z`).getUTCDay() !== 0 && !holidays.has(date);
 
@@ -41,7 +48,8 @@ export const pageStart = (selected: number, count: number, size: number): number
   count <= size ? 0 : Math.min(Math.max(0, selected - (size - 4)), count - size);
 
 export const photoWord = (n: number): string => `${n} photo${n === 1 ? "" : "s"}`;
-export const shortDate = (date: string): string => date.slice(5).replace("-", "/");
+/** A day chip reads "17/12", day first like every other date on the page, never month first (W4-4). */
+export const shortDate = (date: string): string => fmtDayMonth(date);
 export const peopleOn = (photos: readonly StripPhoto[]): string => [...new Set(photos.map((p) => p.by).filter(Boolean))].join(", ");
 
 export type ReadyWord = { ready: boolean; tally: string; readyCount: number; total: number; arrivingOn: string | null };

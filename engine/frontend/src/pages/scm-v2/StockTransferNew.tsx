@@ -1,3 +1,21 @@
+// ----------------------------------------------------------------------------
+// StockTransferNew — full-page form at /inventory/transfers/new.
+//
+// Mirrors PurchaseOrderNew chrome: back link + title + Cancel/Save in the
+// headerRow, header card with From/To/Date/Notes, items grid below with
+// SKU picker + live current-balance lookup against the From warehouse.
+// PR-DRAFT-removal (2026-05-27): Save creates as POSTED directly + writes
+// inventory_movements inline; routes to /inventory/transfers/:id afterward.
+//
+// HOUZS VENDOR — verbatim from apps/backend/src/pages/StockTransferNew.tsx.
+// Import boundary only: react-router → react-router-dom; ConfirmDialog/
+// NotifyDialog + useWarehouses ← vendored; balances/transfer hooks ←
+// vendored stock-queries; mfg-products-queries via vendored slice; css
+// colocated. Back/Cancel → list. Save → a result dialog: open the saved
+// transfer, or "New stock transfer", which REMOUNTS the form (FreshMount) so
+// the next transfer gets its own idempotency key (staff request 2026-09-14).
+// ----------------------------------------------------------------------------
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, Save, X, Plus, Trash2, AlertTriangle } from 'lucide-react';
@@ -43,10 +61,23 @@ const todayISO = () => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
-const humanizeVariantKey = (k: string): string => variantKeyLabel(k, '(unclassified)');
+/* Humanise a variant_key ("fabriccode=bf-16|gap=16|legheight=2") into a compact
+   bucket label for the picker. '' = the unclassified / plain-SKU bucket, which
+   is a REAL pickable value, so it gets a word rather than a blank.
 
+   The rule itself moved to `vendor/scm/lib/variant-key-label.ts` on 2026-08-22:
+   the Stock Transfer and Stock Take PDFs print the same key, and a second
+   hand-written copy of a display rule is the drift `warehouse-label.ts` already
+   documents the cost of. */
+const humanizeVariantKey = (k: string): string => variantKeyLabel(k, 'No options');
+
+// Sentinel for the "no bucket picked yet" option — distinct from '' (which is a
+// real, pickable unclassified bucket).
 const UNPICKED = '__UNPICKED__';
 
+// One transfer line. Owns its OWN inventory-bucket query so each line offers only
+// its SKU's real variant buckets (with on-hand qty) at the From warehouse — the
+// operator moves the exact bucket, keeping stock + MRP accurate (owner 2026-07-20).
 function TransferLineRow({
   line, fromWarehouseId, skus, onPickCode, setLine, removeLine, canRemove, onAvail,
 }: {
@@ -57,9 +88,12 @@ function TransferLineRow({
   setLine: (key: string, patch: Partial<LineDraft>) => void;
   removeLine: (key: string) => void;
   canRemove: boolean;
+  /** Reports this line's on-hand qty at the From warehouse (undefined = not known yet) so the form can warn before saving. */
   onAvail: (key: string, avail: number | undefined) => void;
 }) {
   const bucketsQ = useInventoryBuckets(line.itemCode || null, fromWarehouseId || null);
+  // The line stores only variant_key (the backend picks the batch FIFO), so sum
+  // the (variant_key, batch) buckets up to one row per variant_key.
   const variantBuckets = useMemo(() => {
     const m = new Map<string, number>();
     for (const b of (bucketsQ.data ?? [])) {
@@ -111,7 +145,7 @@ function TransferLineRow({
               : !line.itemCode ? 'Pick SKU first'
               : bucketsQ.isLoading ? 'Loading…'
               : variantBuckets.length === 0 ? 'No stock at source'
-              : 'Pick variant / bucket…'}
+              : 'Pick variant…'}
           </option>
           {variantBuckets.map((v) => (
             <option key={v.variantKey || '__plain__'} value={v.variantKey}>
@@ -184,16 +218,22 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
   const [created, setCreated] = useState<{ id: string; transferNo: string } | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
 
+  // ── Header state ─────────────────────────────────────────────────────
   const [fromWarehouseId, setFromWarehouseId] = useState<string>('');
   const [toWarehouseId,   setToWarehouseId]   = useState<string>('');
   const [transferDate,    setTransferDate]    = useState<string>(todayISO());
   const [notes,           setNotes]           = useState<string>('');
 
+  // ── Lines ────────────────────────────────────────────────────────────
   const [lines, setLines] = useState<LineDraft[]>([blankLine()]);
 
+  // ── Data ─────────────────────────────────────────────────────────────
   const warehouses = useWarehouses();
   const allSkus    = useMfgProducts();
+  // Per-line variant buckets (available stock at the From warehouse) are pulled
+  // inside <TransferLineRow> so each line offers only its own SKU's real buckets.
 
+  // ── Helpers ──────────────────────────────────────────────────────────
   const skuByCode = useMemo(
     () => new Map((allSkus.data ?? []).map((p) => [p.code, p])),
     [allSkus.data],
@@ -208,20 +248,25 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
     setLine(key, {
       itemCode: code,
       productName: sku?.name ?? '',
+      // A new SKU invalidates any previously picked variant bucket.
       variantKey: undefined,
     });
   };
 
   const addLine    = () => setLines((cur) => [...cur, blankLine()]);
+  // Insert adds a line — disabled once the transfer is posted (form locked).
   useAddLineHotkey(addLine, created == null);
   const removeLine = (key: string) =>
     setLines((cur) => (cur.length <= 1 ? cur : cur.filter((l) => l._key !== key)));
 
+  // On-hand per line at the From warehouse, reported by each row's own bucket query.
   const [availByKey, setAvailByKey] = useState<Record<string, number | undefined>>({});
   const onAvail = useCallback((key: string, avail: number | undefined) => {
     setAvailByKey((cur) => (cur[key] === avail ? cur : { ...cur, [key]: avail }));
   }, []);
   const fromCode = (warehouses.data ?? []).find((w) => w.id === fromWarehouseId)?.code ?? 'the source warehouse';
+  /* The same rule the server enforces (lib/stock-transfer-availability.ts): a
+     bucket's lines together may not ask for more than the From warehouse holds. */
   const overdrawn = useMemo(() => {
     const byBucket = new Map<string, { itemCode: string; variantKey: string; qty: number; avail: number }>();
     for (const l of lines) {
@@ -240,9 +285,12 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
     });
   }, [lines, availByKey, fromCode]);
 
+  // ── Validation ───────────────────────────────────────────────────────
   const sameWarehouse = Boolean(
     fromWarehouseId && toWarehouseId && fromWarehouseId === toWarehouseId,
   );
+  // A line is valid only once its variant BUCKET is picked (variantKey set).
+  // Transferring without it would move the unclassified bucket and desync stock.
   const validLines = lines.filter((l) => l.itemCode.trim() && l.qty > 0 && l.variantKey !== undefined);
   const needsBucket = lines.some((l) => l.itemCode.trim() && l.qty > 0 && l.variantKey === undefined);
 
@@ -259,12 +307,14 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
     if (!canSave) {
       notify({
         title: needsBucket
-          ? 'Pick the variant bucket for every line — that is the exact stock the transfer moves.'
+          ? 'Pick which stock each line moves.'
           : 'Pick From + To warehouses (must differ), date, and at least one valid line.',
         tone: 'error',
       });
       return;
     }
+    // Over-quantity is refused server-side per (item, variant) bucket at the From
+    // warehouse; this is the same check made early so the operator is not sent there.
     if (overdrawn.length > 0) {
       void notify({ title: 'Not enough stock to transfer', body: overdrawn.join(' '), tone: 'error' });
       return;
@@ -316,15 +366,18 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
               </Button>
               <Button variant="primary" size="md" onClick={onSave} disabled={create.isPending}>
                 <Save {...ICON} />
-                {create.isPending ? 'Posting…' : 'Post Transfer'}
+                {create.isPending ? 'Moving…' : 'Move stock'}
               </Button>
             </div>
           )
         }
       />
 
+      {/* Posted: the fields stay readable but cannot be edited — there is no
+          Post left to press, so nothing typed here could ever be saved. */}
       <fieldset disabled={created != null} className="space-y-4" style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
 
+      {/* ── Header card ──────────────────────────────────────────────── */}
       <section className={styles.card}>
         <div className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Transfer</h2>
@@ -399,6 +452,7 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
         </div>
       </section>
 
+      {/* ── Items card ──────────────────────────────────────────────── */}
       <section className={styles.card}>
         <div className={styles.cardHeader}>
           <h2 className={styles.cardTitle}>Items</h2>
@@ -409,7 +463,7 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
             <thead>
               <tr>
                 <th style={{ width: '22%' }}>SKU *</th>
-                <th>Variant bucket *</th>
+                <th>Which stock *</th>
                 <th style={{ width: 110, textAlign: 'right' }}>Available</th>
                 <th style={{ width: 110, textAlign: 'right' }}>Qty *</th>
                 <th style={{ width: 200 }}>Remarks</th>
@@ -437,6 +491,7 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
             <AddLineButton variant="ghost" onClick={addLine} />
           </div>
 
+          {/* Not once posted: the refetched balance then already excludes this transfer's own units. */}
           {overdrawn.length > 0 && created == null && (
             <div role="alert" style={{
               marginTop: 'var(--space-3)',
@@ -469,9 +524,8 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
             }}>
               <AlertTriangle size={16} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: 2 }} />
               <span>
-                <strong>Pick the variant bucket on every line.</strong>
-                {' '}That is the exact stock (fabric / height / special) the transfer moves —
-                a transfer with no bucket would desync stock and MRP.
+                <strong>Pick which stock each line moves.</strong>
+                {' '}An item with options (size, colour) is kept as separate stock for each option, so say which one moves.
               </span>
             </div>
           )}
@@ -481,7 +535,7 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
 
       {created && resultOpen && (
         <ActionResultDialog
-          title={`Stock transfer ${created.transferNo} posted`}
+          title={`Stock moved: ${created.transferNo}`}
           body="The stock has moved. Open the transfer, or start the next one."
           primaryLabel="Open transfer"
           onPrimary={() => navigate(`/scm/stock-transfers/${created.id}`)}

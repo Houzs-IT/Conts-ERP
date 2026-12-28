@@ -22,6 +22,7 @@ export const ENTITY_TYPES = [
   'CREDIT_NOTE',
   'STAFF_RECEIPT',
   'LEDGER_OWNER_CHARGE',
+  'MFG_PRODUCT',
 ] as const;
 export type EntityType = (typeof ENTITY_TYPES)[number];
 

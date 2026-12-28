@@ -1,3 +1,10 @@
+/* The Sales Orders list's ONE Export (owner 2026-09-15): every order the tab,
+ * search, filters and sort match — not the page on screen — one row per line,
+ * the grid's visible columns under AutoCount's captions, money in ringgit.
+ *
+ * Mounts the real page with its data hooks faked; the network and the sheet
+ * writer are the seams asserted. Same harness as DeliveryReturnsListV2.export.test.tsx.
+ */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -127,7 +134,8 @@ const exportNow = async (url: string) => {
 describe("Sales Orders list: the ONE Export", () => {
   it("writes AutoCount's SALES ORDER DETAILS-SALES columns, one row per line of every order the server holds", async () => {
     const { header, body, cell } = await exportNow("/scm/sales-orders");
-    expect(header).toEqual(["Doc. No.", "Project Name", "Project Code", ...SO_DEFAULT_COLUMNS.filter((c) => c !== "Doc. No." && c !== "Curr. Code")]);
+    /* Doc. No. is pinned first, Project ID beside it (a Conts column, so the file says what the screen says); the rest in AutoCount's order, less Curr. Code. */
+    expect(header).toEqual(["Doc. No.", "Project Name", "Project ID", ...SO_DEFAULT_COLUMNS.filter((c) => c !== "Doc. No." && c !== "Curr. Code")]);
     expect(body).toHaveLength(6);
     expect(cell(body[0]!, "Doc. No.")).toBe("SO-013001");
     expect(cell(body[0]!, "Agent")).toBe("NICO TAN");

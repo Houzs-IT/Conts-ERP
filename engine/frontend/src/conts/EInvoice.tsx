@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useListMemory } from "../hooks/useListMemory";
 import { Link } from "react-router-dom";
 import { Button } from "@2990s/design-system";
 import { PageHeader } from "../components/Layout";
@@ -11,6 +12,7 @@ import {
   LHDN_STATES, STATUS_LABEL, formOf, previewDescription, useEInvoiceSettings, useOutbox, useOutboxRow, useRefreshOutbox, useSaveEInvoiceSettings,
   type EInvoiceSettings, type EInvoiceSeller, type OutboxRow, type OutboxStatus,
 } from "./einvoiceQueries";
+import { fmtDate } from "../vendor/shared/format";
 
 const rm = (sen: number): string => (sen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const STATUS_COLOR: Record<OutboxStatus, string> = {
@@ -29,7 +31,7 @@ const SELLER_FIELDS: Array<[keyof EInvoiceSeller, string, boolean]> = [
 const COLUMNS: Column<OutboxRow>[] = [
   { key: "doc", label: "Document", render: (r) => <span style={{ fontFamily: "var(--font-mono)" }}>{r.docNumber}</span>, getValue: (r) => r.docNumber },
   { key: "kind", label: "Kind", render: (r) => (r.docKind === "INVOICE" ? "Invoice" : "Credit note"), getValue: (r) => r.docKind },
-  { key: "date", label: "Date", render: (r) => r.date ?? "—", getValue: (r) => r.date ?? "" },
+  { key: "date", label: "Date", render: (r) => fmtDate(r.date), getValue: (r) => r.date ?? "" },
   { key: "customer", label: "Customer", render: (r) => <span>{r.debtorName ?? "—"}<span style={{ color: "var(--fg-muted)" }}> {r.debtorCode ?? ""}</span></span>, getValue: (r) => `${r.debtorName ?? ""} ${r.debtorCode ?? ""}` },
   { key: "amount", label: "Amount (RM)", align: "right", render: (r) => <span style={{ fontVariantNumeric: "tabular-nums" }}>{rm(r.amountSen)}</span>, getValue: (r) => r.amountSen },
   { key: "status", label: "Status", render: (r) => <span style={{ fontWeight: 600, color: STATUS_COLOR[r.status] }}>{STATUS_LABEL[r.status]}</span>, getValue: (r) => STATUS_LABEL[r.status] },
@@ -47,7 +49,7 @@ export function EInvoice() {
   const save = useSaveEInvoiceSettings();
   const refresh = useRefreshOutbox();
   const canWrite = useAuth().can("scm.payment_voucher.post");
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useListMemory<string>("e-invoice", "status", "", (v): v is string => typeof v === "string" && (v === "" || v in STATUS_LABEL));
   const outbox = useOutbox(status);
   const [v, setV] = useState<EInvoiceSettings | null>(null);
   const [note, setNote] = useState<{ field?: string; text: string; ok?: boolean } | null>(null);
@@ -197,7 +199,7 @@ export function EInvoice() {
           columns={COLUMNS}
           rows={outbox.data ? outbox.data.rows : null}
           loading={outbox.isLoading}
-          error={outbox.isError ? "The outbox did not load." : null}
+          error={outbox.isError ? "The sending list did not load." : null}
           emptyLabel="No renovation invoices or credit notes prepared yet."
           getRowKey={(r) => r.id}
           onRowClick={(r) => setOpenRow(r.id)}

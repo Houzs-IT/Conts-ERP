@@ -5,7 +5,8 @@ import styles from './NumberInput.module.css';
 export type NumberSign = 'signed' | 'unsigned';
 
 export const cleanNumericText = (raw: string, sign: NumberSign, decimal: boolean): string => {
-  let s = raw.replace(decimal ? /[^\d.-]/g : /[^\d-]/g, '');
+  /* A whole-number field stops at the dot: dropping only the dot read "2.5" as 25, ten times the qty (CONTS-0149). */
+  let s = (decimal ? raw : raw.split('.')[0]).replace(decimal ? /[^\d.-]/g : /[^\d-]/g, '');
   if (sign === 'signed') {
     const neg = s.startsWith('-');
     s = s.replace(/-/g, '');
@@ -44,11 +45,13 @@ export type NumberInputProps = {
   onClick?: (e: MouseEvent<HTMLInputElement>) => void;
   step?: number;
   min?: number;
+  /** A whole-number field was given a decimal point; the box keeps the whole part. */
+  onDecimalRefused?: () => void;
 };
 
 export const NumberInput = ({
   value, onValueChange, sign, decimal,
-  className, style, placeholder, disabled, title, 'aria-label': ariaLabel, onKeyDown, onBlur, onClick, step, min,
+  className, style, placeholder, disabled, title, 'aria-label': ariaLabel, onKeyDown, onBlur, onClick, step, min, onDecimalRefused,
 }: NumberInputProps) => {
   const [draft, setDraft] = useState(() => fmt(value));
   const focused = useRef(false);
@@ -78,6 +81,7 @@ export const NumberInput = ({
       aria-label={ariaLabel}
       onFocus={() => { focused.current = true; }}
       onChange={(e) => {
+        if (!decimal && e.target.value.includes('.')) onDecimalRefused?.();
         const text = cleanNumericText(e.target.value, sign, decimal);
         setDraft(text);
         onValueChange(parseNumericText(text));

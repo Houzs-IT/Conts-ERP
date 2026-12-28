@@ -7,9 +7,11 @@ const AUDIT = /\baudit\w*\s*\(|INSERT\s+INTO\s+audit_log/i;
 
 export const allow = {
   'functions/api/[[path]].ts': 'Catch-all 404; changes nothing.',
+  'functions/api/client-errors.ts': 'Stores faults seen on a screen (client_errors); no business record changes.',
   'functions/api/auth/forgot-password.ts': 'Sends a reset email; no record the business reads changes.',
   'functions/api/messages/threads/[id].ts': 'Only flips a conversation\'s read / unread flag for the inbox view.',
   'functions/api/notifications/index.ts': 'Only marks bell notifications as seen.',
+  'functions/api/page-speed.ts': 'Passes the browser\'s page timings on to the IT Hub; nothing in Conts is stored or changed.',
   'functions/api/rate-cards/compute.ts': 'POST carries the inputs of a price calculation; nothing is stored.',
   'functions/api/supply-chain/mcp-recheck.ts': 'Answers the Dream Crafter AI Connector whether one person may still use it; reads only, nothing in Conts changes.',
   'functions/api/supply-chain/pnl-rental-split.ts': 'Answers the engine\'s Profit and loss · Rental with the Unit report\'s totals by contract type; reads only, nothing changes.',
@@ -19,7 +21,7 @@ export const allow = {
   'functions/api/properties/[id]/channels/lookup.ts': 'Read-only check of a Hotel ID with Channex for a building, sent as POST; nothing is stored.',
   'functions/api/table-layouts/columns.ts': 'Keeps a person\'s own column order for a list, a display preference saved on each header drag; no business record changes.',
   'functions/api/system/health/hub-report.ts':'Reads the live health and sends it to the IT Hub, every 5 minutes; nothing in Conts is stored or changed.',
-  'functions/api/mcp/proactive/tick.ts': 'The AI Connector brief / alert tick: writes only its own debounce keys and send log (mcp_proactive_keys / mcp_proactive_sends, never the email) and the notification_log row of each email; no business record changes.',
+  'functions/api/mcp/proactive/tick.ts': 'The AI Connector brief / alert tick: writes only its own debounce keys and send log (mcp_proactive_keys / mcp_proactive_sends, never the text) and each person\'s own in-app notices; no business record changes.',
   'functions/api/mcp/index.ts': 'POST carries an AI Connector read (JSON-RPC); reads change nothing, and each one is logged in mcp_calls.',
   'functions/api/mcp/oauth/register.ts': 'Stores the OAuth registration of an AI app (name and return addresses), which grants nothing; connecting is audited when the person presses Allow (ai_connector.connect).',
   'functions/api/mcp/oauth/token.ts': 'Issues the tokens of the AI app after the person pressed Allow, which is audited there (ai_connector.connect); each later use is logged in mcp_calls.',

@@ -59,13 +59,13 @@ describe('sales order PDF: column ticks', () => {
     expect(drawn.some((text) => text.includes('RM 3,000.00'))).toBe(true);
   });
 
-  test('unticking Amount blanks the line amount under SubTotal (RM) and keeps the room subtotal and totals', async () => {
+  test('unticking Amount blanks the line amount under Subtotal (RM) and keeps the room subtotal and totals', async () => {
     const amounts = (drawn: string[]) => drawn.filter((text) => text.includes('RM 3,000.00')).length;
     const shown = await printedText();
     const drawn = await printedText({ price: false, discount: false, amount: false });
     expect(drawn.filter((text) => text.includes('Unit Price') || text === 'Discount' || text.includes('RM 1,500.00'))).toEqual([]);
     expect(drawn).toContain('2 POINT');
-    expect(drawn).toContain('SubTotal (RM)');
+    expect(drawn).toContain('Subtotal (RM)');
     expect(drawn).not.toContain('Amount (RM)');
     expect(drawn).toContain('Subtotal - Wiring works');
     expect(amounts(drawn)).toBe(amounts(shown) - 1);
@@ -80,9 +80,9 @@ describe('sales order PDF: column ticks', () => {
     expect(drawn.some((text) => text.includes('RM 3,000.00'))).toBe(true);
   });
 
-  test('unticking Amount and Subtotal removes the SubTotal (RM) column; the Total still prints', async () => {
+  test('unticking Amount and Subtotal removes the Subtotal (RM) column; the Total still prints', async () => {
     const drawn = await printedText({ amount: false, subtotal: false });
-    expect(drawn).not.toContain('SubTotal (RM)');
+    expect(drawn).not.toContain('Subtotal (RM)');
     expect(drawn).not.toContain('Amount (RM)');
     expect(drawn).not.toContain('Subtotal - Wiring works');
     expect(drawn).toContain('Unit Price');
@@ -90,15 +90,15 @@ describe('sales order PDF: column ticks', () => {
     expect(drawn.some((text) => text.includes('RM 3,000.00'))).toBe(true);
   });
 
-  test('unticking Unit prints the bare qty; unticking Qty prints the unit alone', async () => {
+  test('unticking UOM prints the bare qty; unticking Qty prints the UOM alone', async () => {
     expect(await printedText({ unit: false })).toContain('2');
     expect(await printedText({ unit: false })).not.toContain('2 POINT');
     const unitOnly = await printedText({ qty: false });
     expect(unitOnly).toContain('POINT');
-    expect(unitOnly).toContain('Unit');
+    expect(unitOnly).toContain('UOM');
   });
 
-  test('unticking Qty and Unit drops the column', async () => {
+  test('unticking Qty and UOM drops the column', async () => {
     const drawn = await printedText({ qty: false, unit: false });
     expect(drawn).not.toContain('Qty');
     expect(drawn).not.toContain('2 POINT');
@@ -154,10 +154,14 @@ describe('sales order PDF: original total and per-line price (0129, 0130)', () =
     expect(drawn.some((text) => text.includes('RM 20,000.00'))).toBe(true);
   });
 
-  test('original total row prints the sum before the discount row when price and amount are unticked', async () => {
+  test('the total discount prints under Subtotal, not as an item row (owner, 24 Dec 2026)', async () => {
     const drawn = await printedQuote({ original: true, price: false, discount: false, amount: false });
-    expect(drawn).toContain('Original total');
+    /* Subtotal already is the sum before the total discount, so no Original total row repeats it. */
+    expect(drawn).not.toContain('Original total');
+    expect(drawn).toContain('Subtotal');
     expect(drawn.some((text) => text.includes('RM 26,600.00'))).toBe(true);
+    expect(drawn).toContain('Total discount');
+    expect(drawn.some((text) => text.includes('- RM 6,600.00'))).toBe(true);
     expect(drawn.some((text) => text.includes('RM 20,000.00'))).toBe(true);
     expect(drawn).not.toContain('Unit Price');
     expect(drawn.some((text) => text.includes('Three-seater sofa'))).toBe(true);
@@ -187,10 +191,10 @@ describe('sales order PDF: original total and per-line price (0129, 0130)', () =
     expect(drawn.some((text) => text.includes('RM 20,000.00'))).toBe(true);
   });
 
-  test('pricedLineIds shows the unit price on that line only: the discount line keeps its price, the sofa loses it', async () => {
-    const drawn = await printedQuote({ price: false, discount: false, amount: false }, ['disc']);
+  test('pricedLineIds shows the unit price on that line only: the sofa keeps its price, the discount sits with the totals', async () => {
+    const drawn = await printedQuote({ price: false, discount: false, amount: false }, ['sofa']);
     expect(drawn).toContain('Unit Price');
-    expect(drawn.some((text) => text.includes('6,600.00'))).toBe(true);
-    expect(drawn.some((text) => text.includes('26,600.00') && !text.includes('Original'))).toBe(false);
+    expect(drawn.some((text) => text.includes('26,600.00'))).toBe(true);
+    expect(drawn.some((text) => text.includes('- RM 6,600.00'))).toBe(true);
   });
 });

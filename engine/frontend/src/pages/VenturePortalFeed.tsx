@@ -1,3 +1,25 @@
+// ---------------------------------------------------------------------------
+// Venture Portal Feed — the live sales-order feed to the Venture Portal, and
+// everything needed to run it, on one screen.
+//
+// THE ORDER OF THE PAGE IS THE ORDER OF THE QUESTION somebody arrives with:
+// is it working (the verdict), is it on and for whom (the switch), is it wired
+// up (the connection), and then the queue itself with the reason on the row.
+// AutoCount Sync is built the same way and for the same reason.
+//
+// EVERY DECISION IS IN lib/venturePortalFeed.ts, not here. This file renders.
+// The mobile screen renders the same verdicts and calls the same actions, so a
+// rule cannot be fixed on one surface and missed on the other — the owner's
+// standing rule, and a bug class this repo keeps paying for.
+//
+// WHAT IS DELIBERATELY NOT ON THIS PAGE: a box to type the key into. It is
+// minted by the server, revealed once, and afterwards the API answers with its
+// length, its last four characters and when it was set — so outside that one
+// reveal there is no code path here that could render it. Also no payload viewer
+// — a delivery carries a customer's name and every line's cost, and this screen
+// is about whether the feed works, not a window onto the orders themselves.
+// ---------------------------------------------------------------------------
+
 import { useCallback, useMemo, useState } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 
@@ -6,6 +28,11 @@ import { Button } from "../components/Button";
 import { FilterPills } from "../components/FilterPills";
 import { ListSkeleton } from "../components/Skeleton";
 import { cn } from "../lib/utils";
+/* ONE DATE FORMAT, ONE PLACE THAT WRITES IT (owner 2026-08-18). A bare
+   toLocaleString here would render the device's format, so a delivery stamped
+   09/12 would read as 12 September on one machine and 9 December on another —
+   and this page's whole job is telling somebody WHEN something last got
+   through. backend/scripts/check-date-formatting.mjs gates it. */
 import { fmtDateTime } from "../vendor/shared/format";
 import {
   VP_DEFAULT_RECEIVER_URL,
@@ -45,7 +72,7 @@ const TABS: ReadonlyArray<{ id: VpRowStatus | "all"; label: string }> = [
   { id: "failed", label: "Not delivered" },
   { id: "pending", label: "Waiting" },
   { id: "sent", label: "Delivered" },
-  { id: "skipped", label: "Out of scope" },
+  { id: "skipped", label: "Not included" },
   { id: "all", label: "Everything" },
 ];
 
@@ -141,11 +168,17 @@ export function VenturePortalFeed() {
   const canManage = s?.canManage ?? false;
   const verdict = useMemo(() => vpVerdict(s), [s]);
 
+  /* Draft state, seeded from the server on first load and then owned by the
+     form. Deliberately NOT re-synced on every poll: overwriting a half-typed
+     address every fifteen seconds is the classic version of this bug. */
   const [urlDraft, setUrlDraft] = useState<string | null>(null);
   const [sinceDraft, setSinceDraft] = useState<string | null>(null);
   const [companiesDraft, setCompaniesDraft] = useState<string | null>(null);
   const [everyCompany, setEveryCompany] = useState<boolean | null>(null);
 
+  /* The receiver address arrives PRE-FILLED with the portal's own when nothing
+     is stored, so the owner never types a URL. vpReceiverHint says plainly that
+     it is only an offer until Save address is pressed. */
   const url = urlDraft ?? vpReceiverDraft(s);
   const since = sinceDraft ?? s?.connection.since ?? "";
   const scope = s?.feed.scope;
@@ -175,6 +208,9 @@ export function VenturePortalFeed() {
         }
       />
 
+      {/* THE VERDICT. First, and in words rather than counts — a large waiting
+          number is a busy queue and one order waiting since Tuesday is a feed
+          that stopped, and those are the same number. */}
       <div className={cn("rounded-lg border p-4", BANNER_TONE[verdict.tone])}>
         <div className="flex items-start gap-2">
           {verdict.tone === "bad" ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> : null}
@@ -257,7 +293,7 @@ export function VenturePortalFeed() {
 
             <Card
               title="Connection"
-              description="Where deliveries go, and the API key the portal checks. The key is generated here and shown once."
+              description="Where deliveries go, and the access key the portal checks. The key is made here and shown once."
             >
               <Field label="Receiver address" hint={vpReceiverHint(s)}>
                 <input
@@ -271,7 +307,7 @@ export function VenturePortalFeed() {
 
               <Field
                 label="Do not send orders dated before"
-                hint="Leave empty to send every order in scope, however old. Setting this keeps years of history out of somebody's commission."
+                hint="Leave empty to send every order that counts, however old. Setting this keeps years of history out of somebody's commission."
               >
                 <input
                   className={inputClass}
@@ -292,12 +328,18 @@ export function VenturePortalFeed() {
                 </Button>
               ) : null}
 
-              <Field label="API key" hint={vpKeyLine(s)}>
+              {/* THE KEY. No input box: there is nothing here for anybody to
+                  type, which is the change the owner asked for — 「我这边只需要
+                  填那个 API key」, and the one place it is typed is the portal. */}
+              <Field label="Access key" hint={vpKeyLine(s)}>
                 <div className="rounded-md border border-border bg-canvas px-3 py-2 font-mono text-sm text-ink-muted">
                   {s.connection.secret.set ? `····${s.connection.secret.tail}` : "not set"}
                 </div>
               </Field>
 
+              {/* THE ONE-TIME REVEAL. Shown only while the shared layer is
+                  holding a freshly minted key; after Done it is gone from the
+                  browser and the server will not answer it again. */}
               {actions.revealedKey ? (
                 <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3">
                   <p className="text-xs font-semibold text-warning-text">Copy this now</p>
@@ -326,8 +368,8 @@ export function VenturePortalFeed() {
                     {actions.busy === "generate"
                       ? "Generating"
                       : s.connection.secret.set
-                        ? "Generate a new API key"
-                        : "Generate API key"}
+                        ? "Make a new access key"
+                        : "Make access key"}
                   </Button>
                   <Button variant="secondary" disabled={actions.busy === "probe"} onClick={() => void actions.probe()}>
                     {actions.busy === "probe" ? "Testing" : "Test connection"}
@@ -338,8 +380,8 @@ export function VenturePortalFeed() {
           </div>
 
           <Card
-            title="The queue"
-            description={`Waiting ${s.queue.pending} · delivered ${s.queue.sent} · not delivered ${s.queue.failed} · out of scope ${s.queue.skipped}. A save sends its own order; a sweep every five minutes collects anything left over, up to ${s.queue.batch} at a time.`}
+            title="Waiting list"
+            description={`Waiting ${s.queue.pending} · delivered ${s.queue.sent} · not delivered ${s.queue.failed} · not included ${s.queue.skipped}. A save sends its own order; a check every five minutes collects anything left over, up to ${s.queue.batch} at a time.`}
           >
             {s.queue.lastSent ? (
               <p className="text-xs text-ink-muted">
@@ -367,6 +409,10 @@ export function VenturePortalFeed() {
               </div>
             ) : null}
 
+            {/* Counts come from the SERVER's aggregate, not from the loaded
+                page — the list is server-filtered and capped at 100, so
+                counting what is on screen would understate a real backlog.
+                FilterPills' own comment asks for exactly this. */}
             <FilterPills
               options={TABS.map((t) => ({
                 value: t.id,

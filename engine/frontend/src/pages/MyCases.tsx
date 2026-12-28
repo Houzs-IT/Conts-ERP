@@ -16,6 +16,7 @@ import { Send, User, Package, MessageSquare, Search, X } from "lucide-react";
 import { api } from "../api/client";
 import { formatPhone } from "../vendor/shared/phone";
 import { ASSR_STAGE_LABEL } from "../vendor/scm/lib/assr-stage-labels";
+import { ASSR_STAGES } from "../vendor/scm/lib/assr/stages";
 import { useQuery } from "../hooks/useQuery";
 import { useToast } from "../hooks/useToast";
 import { PageHeader } from "../components/Layout";
@@ -24,6 +25,7 @@ import { Skeleton } from "../components/Skeleton";
 import { Button } from "../components/Button";
 import { formatDate, formatDateTime, cn } from "../lib/utils";
 import type { AssrDetail, AssrStage } from "../types";
+import { humaniseStatusKey } from "../vendor/scm/lib/status-pill";
 
 type MyCase = {
   id: number;
@@ -42,14 +44,19 @@ type MyCase = {
   sales_agent: string | null;
 };
 
+/* The stage words come from the stage table, the same as the case page (W2-32); this screen keeps its own chip order. */
+const SHORT: Record<string, string> = Object.fromEntries(ASSR_STAGES.map((s) => [s.key, s.short]));
 const STAGE_LABEL: Record<string, string> = {
-  pending_review: "Review",
-  under_verification: "Verification",
-  pending_solution: "Solution",
-  pending_supplier_pickup: "Pickup / Return",
-  pending_item_ready: "Pending Item Ready",
-  pending_delivery_service: "Delivery / Service",
-  completed: "Completed",
+  pending_review: SHORT.pending_review,
+  under_verification: SHORT.under_verification,
+  pending_solution: SHORT.pending_solution,
+  pending_supplier_pickup: SHORT.pending_supplier_pickup,
+  pending_item_ready: SHORT.pending_item_ready,
+  pending_delivery_service: SHORT.pending_delivery_service,
+  completed: SHORT.completed,
+  // Read, not retyped. This exact string had six hand-written homes and the
+  // customer portal's copy — the only one a customer reads — had none at all
+  // and printed the raw slug.
   voided: ASSR_STAGE_LABEL.voided,
 };
 
@@ -67,11 +74,11 @@ function StagePill({ stage }: { stage: string }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider",
+        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold",
         STAGE_COLOR[stage] ?? STAGE_COLOR.pending_review,
       )}
     >
-      {STAGE_LABEL[stage] ?? stage}
+      {STAGE_LABEL[stage] ?? humaniseStatusKey(stage)}
     </span>
   );
 }
@@ -85,9 +92,15 @@ export function MyCases() {
   const cases = listQ.data?.cases ?? [];
   const userName = listQ.data?.user_name ?? null;
 
+  // Search + filter run CLIENT-SIDE: /api/assr/my-cases returns the rep's whole
+  // set in one shot (≤200 rows, no pagination), so there's nothing to page
+  // through — filtering the loaded array is exact and instant.
   const [q, setQ] = useState("");
   const [stageFilter, setStageFilter] = useState("all");
 
+  // Count per stage + the stages actually present, in canonical pipeline order
+  // (STAGE_LABEL is already ordered) so the filter row only offers stages the
+  // rep has cases in.
   const counts = useMemo(() => {
     const m: Record<string, number> = {};
     for (const c of cases) m[c.stage] = (m[c.stage] ?? 0) + 1;
@@ -103,6 +116,10 @@ export function MyCases() {
     return cases.filter((c) => {
       if (stageFilter !== "all" && c.stage !== stageFilter) return false;
       if (!term) return true;
+      // Covers the same fields the card surfaces: case no / SO / Ref /
+      // customer / issue text / item code / the matched sales-agent name.
+      // Ref No included 2026-08-12 (Nico): reps identify a case by its
+      // ref (HC…/ZNT…/PG…) more often than by anything else.
       return [c.assr_no, c.doc_no, c.ref_no, c.customer_name, c.complaint_issue, c.item_code, c.sales_agent]
         .some((f) => f && f.toLowerCase().includes(term));
     });
@@ -118,7 +135,7 @@ export function MyCases() {
         title="My cases"
         description={
           userName
-            ? `Service cases where you're the sales agent (matched on "${userName}").`
+            ? "Cases for your customers."
             : "Service cases where you're the sales agent."
         }
       />
@@ -135,12 +152,13 @@ export function MyCases() {
         </div>
       ) : cases.length === 0 ? (
         <div className="mt-6 rounded-lg border border-dashed border-border bg-bg/40 p-8 text-center text-[13px] text-ink-muted">
-          No cases matched your name on the sales_agent field yet. If a case
+          No cases carry your name as salesperson yet. If a case
           you raised isn&rsquo;t showing here, tell IT the name spelling used
           on the sales order.
         </div>
       ) : (
         <>
+          {/* Search + stage filter (client-side over the loaded set). */}
           <div className="mt-6 space-y-3">
             <div className="relative">
               <Search
@@ -174,7 +192,7 @@ export function MyCases() {
               {stagesPresent.map((s) => (
                 <FilterChip
                   key={s}
-                  label={STAGE_LABEL[s] ?? s}
+                  label={STAGE_LABEL[s] ?? humaniseStatusKey(s)}
                   count={counts[s]}
                   active={stageFilter === s}
                   onClick={() => setStageFilter(s)}
@@ -274,6 +292,8 @@ function FilterChip({
   );
 }
 
+// ── Detail (route target `/my-cases/:id`) ─────────────────────
+
 export function MyCaseDetail() {
   const { id: idStr } = useParams();
   const nav = useNavigate();
@@ -303,6 +323,9 @@ export function MyCaseDetail() {
     }
   }, [comment, id, detail, toast]);
 
+  // "Nudge office" — one-tap ping that lands in the timeline so ops
+  // sees the row bubble up. Server rate-limits to one nudge per hour
+  // per case; on 429 we tell the rep it was already sent recently.
   const nudge = useCallback(async () => {
     setNudging(true);
     try {

@@ -107,6 +107,13 @@ const draw = () => render(<MemoryRouter><SettlementSetup /></MemoryRouter>);
 const merchantRow = (code: string) =>
   screen.getByLabelText(`${code} for Houzs Century`).closest('tr') as HTMLElement;
 
+/* Conts (owner, 26 Dec 2026): one name for the page, the one its menu entry and the refusals that send finance here use. */
+test('the page is called Bank and voucher numbering', () => {
+  draw();
+  expect(screen.getByRole('heading', { name: 'Bank and voucher numbering' })).toBeTruthy();
+  expect(screen.queryByText(/Reconciliation setup|Recon setup/)).toBeNull();
+});
+
 describe('the maintenance table', () => {
   test('companies are the columns, merchants and banks are the rows', () => {
     draw();

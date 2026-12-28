@@ -17,7 +17,7 @@ import {
   type MapFocus,
   type MapLatLng,
 } from '../../vendor/scm/lib/delivery-map-model';
-import { todayMY } from '../../vendor/shared/format';
+import { todayMY, fmtDate } from '../../vendor/shared/format';
 import { Button } from '../../components/Button';
 import { Badge } from '../../components/Badge';
 import { cn } from '../../lib/utils';
@@ -309,7 +309,7 @@ export function Trips() {
       if (!r.configured) {
         notify({
           title: 'Route optimisation is off',
-          body: 'GOOGLE_MAPS_API_KEY is not set, so nothing was sent to Google (and nothing was billed). Set it to enable routing.',
+          body: 'The Google Maps key is not set up, so nothing was sent to Google (and nothing was billed). Ask IT to add it.',
         });
         return;
       }
@@ -499,7 +499,7 @@ export function Trips() {
               <ul style={{ margin: 0, paddingLeft: 18, fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
                 {assign.overflow.map((o) => (
                   <li key={o.key}>
-                    <strong>{o.date}</strong> · {o.group === 'KLANG_VALLEY' ? 'Klang Valley (mixed)' : o.group} · {o.orders.join(', ')} — {o.sets} sets · {fmtRm(o.revenueSen)}
+                    <strong>{fmtDate(o.date)}</strong> · {o.group === 'KLANG_VALLEY' ? 'Klang Valley (mixed)' : o.group} · {o.orders.join(', ')} — {o.sets} sets · {fmtRm(o.revenueSen)}
                   </li>
                 ))}
                 {assign.unassigned.map((u, i) => (
@@ -549,7 +549,7 @@ export function Trips() {
                       {t.is_outsourced && <Badge tone="warning" caseless>outsourced</Badge>}
                     </span>
                     <span className="text-[12px] text-ink-secondary">
-                      {t.trip_date ?? '—'}
+                      {fmtDate(t.trip_date)}
                       {t.total_distance_km != null && ` · ${t.total_distance_km} km`}
                     </span>
                   </button>
@@ -567,7 +567,7 @@ export function Trips() {
               <>
                 <div className="flex flex-wrap items-center gap-2 border-b border-border px-5 py-3">
                   <span className="font-mono text-[13px] font-semibold">{trip.trip_no}</span>
-                  <span className="text-[12px] text-ink-secondary">{trip.trip_date ?? '—'}</span>
+                  <span className="text-[12px] text-ink-secondary">{fmtDate(trip.trip_date)}</span>
                   <span className="flex-1" />
                   <Button
                     variant="secondary"
@@ -605,7 +605,7 @@ export function Trips() {
                         return (
                           <span className="text-[11.5px] text-ink-secondary">
                             Last seen {secs == null ? '—' : secs < 60 ? `${secs}s ago` : `${Math.round(secs / 60)} min ago`}
-                            {secs != null && secs > 90 && ' · stale'}
+                            {secs != null && secs > 90 && ' · old'}
                           </span>
                         );
                       })()}
@@ -614,7 +614,7 @@ export function Trips() {
                       <LiveTripMap apiKey={mapsKey} markers={liveMarkers} />
                     ) : (
                       <div className="flex h-[120px] items-center justify-center rounded-lg border border-dashed border-border bg-surface-dim px-4 text-center text-[12px] text-ink-muted">
-                        Set VITE_GOOGLE_MAPS_API_KEY to show the live driver map. The last-seen time above still updates.
+                        The live driver map is not switched on yet. Ask IT to add the Google Maps key. The last-seen time above still updates.
                       </div>
                     )}
                   </div>
@@ -725,7 +725,7 @@ const RunCard = ({ run, onApply, applyBusy, onFocus, focused = false }: {
       onClick={onFocus}
       title={onFocus ? (focused ? 'Click to unfocus this trip on the map' : 'Click to focus this trip on the map') : undefined}
       style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 14px', background: focused ? 'rgba(37,99,235,0.08)' : 'var(--bg-subtle, rgba(0,0,0,0.03))', cursor: onFocus ? 'pointer' : undefined }}>
-      <strong style={{ fontSize: 'var(--fs-13)' }}>{run.date}</strong>
+      <strong style={{ fontSize: 'var(--fs-13)' }}>{fmtDate(run.date)}</strong>
       <span style={{ fontSize: 'var(--fs-11)', padding: '2px 8px', borderRadius: 999, background: 'var(--bg, rgba(0,0,0,0.06))', fontWeight: 700 }}>
         Trip {run.runNo}
       </span>

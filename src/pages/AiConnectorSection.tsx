@@ -18,4 +18,4 @@ export function Section({ title, sub, right, children, id }: { title: ReactNode;
 export const Empty = ({ children }: { children: ReactNode }) => <p className="m-0 text-copy text-muted-ink">{children}</p>;
 
 export type ActionSwitch = { key: string; label: string; name: string; changes: string; needs: string; isHighRisk: boolean; enabled: boolean };
-export type ActionsState = { ready: boolean; enabled: boolean; perDay: number; perDayHigh: number; confirmMinutes: number; list: ActionSwitch[] };
+export type ActionsState = { ready: boolean; enabled: boolean; confirmMinutes: number; list: ActionSwitch[] };

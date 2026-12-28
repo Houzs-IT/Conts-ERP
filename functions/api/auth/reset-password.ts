@@ -1,8 +1,11 @@
-import { type Env, one, run, json, fail, nowIso, audit } from '../../_lib/db';
+import { tellConnect } from '../../_lib/connectNotify';
+import { clearTries } from '../../_lib/tries';
+import { type Env, one, run, json, fail, nowIso, audit, transaction } from '../../_lib/db';
 import { endEngineAccess } from '../../_lib/engineAccessEnd';
-import { signSession, cookie, hashPassword, sessionLimits, securitySettings, revokeSessions, startSession } from '../../_lib/auth';
+import { signSession, cookie, hashPassword, sessionLimits, securitySettings, revokeSessions, startSession, cancelResetLinks } from '../../_lib/auth';
 import { logLogin, signChallenge, twoFactorAvailable, twoFactorTables } from '../../_lib/twoFactor';
-import { doorFor, doorRefusal, hasViewAsHere, homeFor } from '../../_lib/door';
+import { doorFor, doorRefusal, homeFor } from '../../_lib/door';
+import { accountDetails } from '../../_lib/signIn';
 import { placeOf } from '../../_lib/userSide';
 import { notify } from '../../_lib/notify';
 import { employeeIdOfUser, secretProblem } from '../../_lib/fieldPin';
@@ -25,8 +28,8 @@ async function lookupValid(env: Env, request: Request, hash: string) {
   if (!row) return { response: invalid() };
 
   const [user, employeeId] = await Promise.all([
-    one<{ id: string; email: string; full_name: string; role: string; is_active: number }>(
-      env, 'SELECT id, email, full_name, role, is_active FROM users WHERE id = ?', row.user_id),
+    one<{ id: string; email: string; full_name: string; role: string; locale: string | null; is_active: number }>(
+      env, 'SELECT id, email, full_name, role, locale, is_active FROM users WHERE id = ?', row.user_id),
     employeeIdOfUser(env, row.user_id),
   ]);
   if (row.used_at || new Date(row.expires_at) < new Date()) {
@@ -66,7 +69,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
  * password, and signs the person straight in (same as login.ts) so the link takes
  * them into the app rather than back to a plain sign-in form.
  */
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
   const body = await request.json<{ token?: unknown; password?: unknown }>().catch(() => null);
   const token = typeof body?.token === 'string' ? body.token : '';
   if (!token) return fail('VALIDATION', 'This reset link is missing its token.', 422);
@@ -81,17 +84,25 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (problem) return fail('VALIDATION', isPinAccount ? 'The PIN does not meet the rules.' : 'Password does not meet the requirements.', 422, { password: problem });
 
   const newHash = await hashPassword(password);
-  await run(env,
-    'UPDATE users SET password_hash = ?, must_change_password = 0, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?',
-    newHash, nowIso(), user.id);
+  // The link is marked used in the same step that checks it is not, before the password changes: opened twice at once,
+  // it works once. Marked rather than deleted, so a repeat click gets the same clear answer, not a confusing 404.
+  const isMine = await transaction(env, async tx => {
+    const claimed = await one(tx, 'UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL RETURNING token_hash', nowIso(), hash);
+    if (!claimed) return false;
+    await run(tx,
+      'UPDATE users SET password_hash = ?, must_change_password = 0, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?',
+      newHash, nowIso(), user.id);
+    await cancelResetLinks(tx, user.id);
+    return true;
+  });
+  if (!isMine) return fail('INVALID_TOKEN', 'This reset link is invalid or has expired. Request a new one.', 400);
+  tellConnect({ env, request, waitUntil }, user);
   // Every session from before the reset ends; the one issued below is newer, so it is kept.
   await revokeSessions(env, user.id);
   // And the supply chain engine's (DC-02): the reset may be someone locking out whoever had the old password.
   await endEngineAccess(env, user.id);
-  // Marked spent rather than deleted: a repeat click of the same link then gets the
-  // same clear "expired, request a new one" answer instead of a confusing 404.
-  await run(env, 'UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ?', nowIso(), hash);
   await clearPinRequest(env, user.id);
+  await clearTries(env, user.id);
 
   await audit(env, {
     actorId: user.id, actorLabel: user.full_name, action: 'account.password_reset_completed',
@@ -120,15 +131,18 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return json({ twoStep: true, challenge: await signChallenge(env, user.id), backupOnly: !twoFactorAvailable(env) }, 200, { 'cache-control': 'no-store' });
   }
   await logLogin(env, request, { userId: user.id, email: user.email, result: 'success', method: 'reset_link' });
-  const { ttlHours, absoluteDays } = sessionLimits(await securitySettings(env), user.role);
+  const settings = await securitySettings(env);
+  const { ttlHours, absoluteDays } = sessionLimits(settings, user.role);
   const [sid, place] = await Promise.all([startSession(env, request, user.id, absoluteDays), placeOf(env, user.id)]);
   const { side, departmentId, positionId, kind } = place;
+  // A reset link has no "Keep me signed in" tick, so this sign-in is a short one.
   const sessionToken = await signSession(env.SESSION_SECRET, {
-    userId: user.id, email: user.email, role: user.role, side, departmentId, positionId, kind, fullName: user.full_name, sid,
+    userId: user.id, email: user.email, role: user.role, side, departmentId, positionId, kind, fullName: user.full_name, sid, short: true,
   }, ttlHours, absoluteDays);
 
   return json({
-    user: { id: user.id, fullName: user.full_name, email: user.email, role: user.role, mustChangePassword: false, locale: 'en-MY', employeeId, ...(hasViewAsHere(env, request) && { hasViewAs: true }) },
+    // Two-step sign-in is off here (it answered with a challenge above), and the reset cleared must_change_password.
+    user: await accountDetails(env, request, { ...user, must_change_password: 0, totp_enabled_at: null }, place, settings),
     home: homeFor({ role: user.role, kind, side, department: place.department }, request),
   }, 200, { 'set-cookie': cookie(request, sessionToken, ttlHours * 3600) });
 };

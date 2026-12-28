@@ -43,7 +43,7 @@ export function usePoCancelAction() {
     if (reason == null) return false;
     try {
       await cancel.mutateAsync({ id, reason: reason.trim() });
-      void serviceNotify({ title: `PO ${poNumber} cancelled`, body: "Its sales-order lines are released back to the picker." });
+      void serviceNotify({ title: `PO ${poNumber} cancelled`, body: "Its lines can be ordered again." });
       return true;
     } catch (err) {
       void serviceNotify({

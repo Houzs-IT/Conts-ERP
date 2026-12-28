@@ -1,5 +1,6 @@
 import type { Env } from './db';
 import { inDemo } from './db';
+import { sideKey } from './reviewSide';
 
 /**
  * A heavy read whose answer is the same for everyone with the same scope, kept for SCOPE_CACHE_MS (performance,
@@ -37,7 +38,9 @@ export async function scopeCached<T extends object>(
 ): Promise<T & { cachedAt: string }> {
   if (inDemo()) return { ...(await compute()), cachedAt: new Date(now()).toISOString() };
 
-  const hit = memory.get(scope);
+  // The two sides never share an answer (their SESSION_SECRET already keeps the Cache API keys apart).
+  const mine = `${sideKey(env)}|${scope}`;
+  const hit = memory.get(mine);
   if (hit && now() - hit.at < SCOPE_CACHE_MS) return JSON.parse(hit.body);
 
   const cache = defaultCache();
@@ -48,7 +51,7 @@ export async function scopeCached<T extends object>(
       if (found) {
         const body = await found.text();
         const at = Date.parse((JSON.parse(body) as { cachedAt?: string }).cachedAt ?? '');
-        if (Number.isFinite(at) && now() - at < SCOPE_CACHE_MS) { remember(scope, at, body); return JSON.parse(body); }
+        if (Number.isFinite(at) && now() - at < SCOPE_CACHE_MS) { remember(mine, at, body); return JSON.parse(body); }
       }
     } catch { /* the cache is a speed-up only */ }
   }
@@ -56,7 +59,7 @@ export async function scopeCached<T extends object>(
   const at = now();
   const value = { ...(await compute()), cachedAt: new Date(at).toISOString() };
   const body = JSON.stringify(value);
-  remember(scope, at, body);
+  remember(mine, at, body);
   if (cache && key) {
     const put = cache.put(key, new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': `max-age=${SCOPE_CACHE_MS / 1000}` } })).catch(() => {});
     if (waitUntil) waitUntil(put); else await put;

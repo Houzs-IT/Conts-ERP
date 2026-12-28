@@ -1,7 +1,8 @@
 import { type Env, run, one, json, fail, audit, nowIso, transaction } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
 import { forgetRules } from '../../../_lib/access';
-import { cleanName, isRecord, isSort, isUniqueViolation, loadPosition, parsePositionMove } from '../../../_lib/accessRules';
+import { pushEngineRights } from '../../../_lib/engineAccessEnd';
+import { cleanName, isRecord, isSort, isUniqueViolation, loadPosition, otherManagersHere, parsePositionMove, THEIR_OWN_PLACE } from '../../../_lib/accessRules';
 
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
@@ -67,6 +68,8 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
     targetName = target.name;
   }
 
+  if (count > 0 && await otherManagersHere(env, 'position_id', id, session.userId) > 0) return fail('FORBIDDEN', THEIR_OWN_PLACE, 403);
+
   await transaction(env, async tx => {
     if (count > 0) await run(tx, 'UPDATE users SET position_id = ?, position = ?, updated_at = ? WHERE position_id = ?', targetId, targetName, nowIso(), id);
     await run(tx, `DELETE FROM access_rules WHERE scope = 'position' AND scope_id = ?`, id);
@@ -78,5 +81,6 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
     });
   });
   forgetRules();
+  await pushEngineRights(env);
   return json({ ok: true, moved: count });
 };

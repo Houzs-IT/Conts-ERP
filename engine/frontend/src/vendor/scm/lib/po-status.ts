@@ -1,15 +1,16 @@
 import type { PoStatus } from './suppliers-queries';
+import { humaniseStatusKey } from './status-pill';
 
 export const PO_STATUS_LABEL: Record<PoStatus, string> = {
   DRAFT: 'Draft',
   SUBMITTED: 'Submitted',
-  PARTIALLY_RECEIVED: 'Partially Received',
+  PARTIALLY_RECEIVED: 'Partially received',
   RECEIVED: 'Received',
   CANCELLED: 'Cancelled',
 };
 
 export function poStatusLabel(status: PoStatus): string {
-  return PO_STATUS_LABEL[status] ?? status.replace(/_/g, ' ');
+  return PO_STATUS_LABEL[status] ?? humaniseStatusKey(status);
 }
 
 export function poDisplayNumber(

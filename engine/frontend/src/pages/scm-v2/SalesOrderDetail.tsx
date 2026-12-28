@@ -196,6 +196,7 @@ import {
 import { RevisionsTab } from './so-revisions-tab';
 import { CONTRACT_DISCOUNT_CODE, DISCOUNT_LINE_NOTE, contractDiscountSen } from '../../mobile/contractLineEdits';
 import styles from './SalesOrderDetail.module.css';
+import { DetailLoadFailure } from './DetailLoadFailure';
 import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { soInfoApi, useSoInfoLists, useSoRooms } from '../projects/renovation/customerPropertyApi';
 import {
@@ -217,6 +218,7 @@ import { CancelRequestPanel } from "../../vendor/scm/components/CancelRequestPan
 import { ADD_LINE_LABEL } from '../../vendor/scm/lib/add-line-handoff';
 import { useAddLineHandoff } from '../../vendor/scm/lib/useAddLineHandoff';
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
+import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 
 /** `rows` in the order `keys` names; rows it does not name keep their own order, after the named ones. */
 function sortByKeys<T extends { key: string }>(rows: readonly T[], keys: readonly string[]): T[] {
@@ -312,17 +314,23 @@ const STATUS_CLASS: Record<string, string> = {
 const SO_STATUS_LABEL: Record<string, string> = {
   DRAFT:         'Draft',
   CONFIRMED:     'Submitted',
-  IN_PRODUCTION: 'In Production',
+  IN_PRODUCTION: 'In production',
   READY_TO_SHIP: 'Stock Ready',
   SHIPPED:       'Arranged',
   DELIVERED:     'Delivered',
   INVOICED:      'Invoiced',
   CLOSED:        'Closed',
-  ON_HOLD:       'On Hold',
+  ON_HOLD:       'On hold',
   CANCELLED:     'Cancelled',
 };
 
 const fmtRm = (centi: number, currency = 'MYR'): string => fmtMoneySen(centi, currency);
+
+/* What the order's latest document is, read from its number: the header said "Current TC-SI-2611-008" without saying it
+   is an invoice (experience walk W1-20). */
+const LATEST_DOC_WORD: Readonly<Record<string, string>> = { SI: 'Latest invoice', DO: 'Latest delivery order', CN: 'Latest credit note', DR: 'Latest return' };
+const latestDocWord = (docNo: string): string =>
+  LATEST_DOC_WORD[/(?:^|-)(SI|DO|CN|DR)-/.exec(docNo)?.[1] ?? ''] ?? 'Latest document';
 
 /* Task #99 (UI perf) — Local debounce hook lifted to ../lib/hooks.ts as
    useDebouncedValue so SoLineCard's product picker (Task #102) can reuse
@@ -967,6 +975,7 @@ export const SalesOrderDetail = () => {
      lost update rather than a fix. */
   const [versionConflict, setVersionConflict] = useState<SoVersionConflict | null>(null);
   const customerCardRef = useRef<CustomerCardHandle | null>(null);
+  const [contactDraft, setContactDraft] = useState<ContactDraft | null>(null);
 
   /* One idempotency key per AMENDMENT INTENT (see lib/idempotency.ts). The
      intent is this edit session: the operator opened the order to request one
@@ -995,6 +1004,19 @@ export const SalesOrderDetail = () => {
     const removed = Object.keys(originalDraftsRef.current).filter((id) => !(id in editingDrafts));
     return { drafts: editingDrafts, adds: addingDrafts, removed };
   }, [editingDrafts, addingDrafts]);
+  /* Print and Save as package read the SAVED order: while editing they printed or packaged the old lines, so the
+     sheet did not match the screen (staff list, 25 Dec 2026). Ask for a save first, as the VO screen does. */
+  const askSaveFirst = (what: 'print' | 'package'): boolean => {
+    if (!isEditing) return false;
+    void notify({
+      title: 'Save your changes first',
+      body: what === 'print'
+        ? 'The PDF prints the saved order. Press Save (or Cancel to drop the changes), then Print PDF, so the paper matches the screen.'
+        : 'A package is made from the saved order. Press Save (or Cancel to drop the changes), then Save as package.',
+      tone: 'info',
+    });
+    return true;
+  };
   const lineDraftDirty = isEditing && (
     addingDrafts.length > 0
     || lineDraftValue.removed.length > 0
@@ -1060,13 +1082,13 @@ export const SalesOrderDetail = () => {
     const deliv = header?.customer_delivery_date ? String(header.customer_delivery_date).slice(0, 10) : '';
     return {
       isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...customerCardRef.current?.fairDayKeys(),
-      phone: customerCardRef.current?.getPhone() ?? header?.phone, origPhone: header?.phone ?? '', debtorName: header?.debtor_name,
-      address1: header?.address1, postcode: header?.postcode, customerState: header?.customer_state,
+      phone: header?.phone, origPhone: header?.phone ?? '', debtorName: header?.debtor_name,
+      address1: header?.address1, postcode: header?.postcode, customerState: header?.customer_state, ...contactDraft,
       items: editedDraftGroups.map((d) => ({ itemCode: d.itemCode, itemGroup: d.itemGroup, variants: d.variants, qty: d.qty })),
       origItemGroups: items.map((it) => it.item_group),
       processingDate: proc, customerDeliveryDate: deliv, origProcessingDate: proc, origDeliveryDate: deliv,
     };
-  }, [editedDraftGroups, header, items]);
+  }, [editedDraftGroups, header, items, contactDraft]);
   const liveEditDraft = useMemo(() => buildEditValidateDraft(), [buildEditValidateDraft]);
   /* Not until the lines are in the draft: for the first moment of Edit the form is still filling, and "Can't save" over
      a blank form read as a broken order (owner, 3 Nov 2026). */
@@ -1092,14 +1114,18 @@ export const SalesOrderDetail = () => {
       field: 'Line items',
     };
   }, [addingDrafts, items, editingDrafts, renoLines, renoRooms, renoRowRoom]);
+  /* A line just added is still being filled: it counts on the "Can't save" pill only once Save has been pressed, so
+     adding a line does not flash the pill and push Save onto a second row (walk W1-23). Save itself still refuses it. */
+  const [saveTried, setSaveTried] = useState(false);
+  useEffect(() => { if (!isEditing) setSaveTried(false); }, [isEditing]);
   const editClientExtras = useMemo<SaveProblem[]>(() => {
-    const blankAddProblem = blankStagedAddProblem('saving');
+    const blankAddProblem = saveTried ? blankStagedAddProblem('saving') : null;
     const blankLine = Object.values(editingDrafts).some((d) => !d.itemCode.trim());
     return [
       ...(blankLine ? [{ code: 'line_unpicked', message: 'Every line must have a product selected before saving.', field: 'Line items' }] : []),
       ...(blankAddProblem ? [blankAddProblem] : []),
     ];
-  }, [editingDrafts, blankStagedAddProblem]);
+  }, [editingDrafts, blankStagedAddProblem, saveTried]);
   const editBlockingProblems = useMemo(() => [...editBackendProblems, ...editClientExtras], [editBackendProblems, editClientExtras]);
   const openEditBlockingList = () => {
     void notify({ title: saveProblemsTitle(editBlockingProblems.length), body: <SaveProblemsList problems={editBlockingProblems} />, tone: 'error' });
@@ -1502,7 +1528,7 @@ export const SalesOrderDetail = () => {
       .filter((line) => line.item_code !== CONTRACT_DISCOUNT_CODE && !line.cancelled)
       .reduce((sumSen, line) => sumSen + line.total_sen + line.discount_sen, 0);
     if (discountSen !== undefined && discountSen > contractWorkSen) {
-      setSaveError(`The discount cannot be more than the contract's work, ${fmtMoney(contractWorkSen, header.currency)}.`);
+      setSaveError(`The total discount cannot be more than the contract's work, ${fmtMoney(contractWorkSen, header.currency)}.`);
       return;
     }
     for (const l of discount.lineChanges) {
@@ -1556,7 +1582,7 @@ export const SalesOrderDetail = () => {
       notify({
         title: 'Saved',
         body: vo
-          ? `${vo.voNo} raised and applied: ${edits.length + adds.length} line change${edits.length + adds.length === 1 ? '' : 's'}.${discountSen !== undefined ? ` Discount set to ${fmtMoney(discountSen, header.currency)}.` : ''}${vo.flags ? ` ${vo.flags} PO line${vo.flags === 1 ? '' : 's'} flagged for purchasing to change.` : ''}`
+          ? `${vo.voNo} raised and applied: ${edits.length + adds.length} line change${edits.length + adds.length === 1 ? '' : 's'}.${discountSen !== undefined ? ` Total discount set to ${fmtMoney(discountSen, header.currency)}.` : ''}${vo.flags ? ` ${vo.flags} PO line${vo.flags === 1 ? '' : 's'} flagged for purchasing to change.` : ''}`
           : lines.length ? `${lines.length} line${lines.length === 1 ? '' : 's'} updated.${poFlags ? ` ${poFlags} PO line${poFlags === 1 ? '' : 's'} flagged for purchasing to tell the supplier.` : ''}` : contractRoomsMoved && !headerMoved && !handle.hasDirectHeaderChanges() ? 'Rooms saved.' : 'Order information saved.',
         tone: 'info',
       });
@@ -1595,7 +1621,7 @@ export const SalesOrderDetail = () => {
         method: 'POST',
         body: JSON.stringify({
           isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...handle.fairDayKeys(),
-          processingDate: '', customerDeliveryDate: '', phone: handle.getPhone(), origPhone: header.phone ?? '', debtorName: header.debtor_name,
+          processingDate: '', customerDeliveryDate: '', phone: contactDraft?.phone ?? header.phone, origPhone: header.phone ?? '', debtorName: contactDraft?.debtorName ?? header.debtor_name,
           items: items.map((it) => ({ itemCode: it.item_code, itemGroup: it.item_group, variants: {}, qty: it.qty })),
           origItemGroups: items.map((it) => it.item_group),
         }),
@@ -2081,10 +2107,7 @@ export const SalesOrderDetail = () => {
   if (detail.isError || !header) {
     return (
       <div className="mx-auto max-w-lg px-4 py-16 text-center">
-        <div className="mb-2 font-display text-[18px] font-extrabold text-err">Couldn't load {docNo}</div>
-        <p className="text-[13px] text-ink-muted">
-          {detail.error instanceof Error ? detail.error.message : 'The sales order was not found.'}
-        </p>
+        <DetailLoadFailure noun="Sales order" error={detail.isError ? detail.error : null} onRetry={() => void detail.refetch()} retrying={detail.isFetching} />
         <div className="mt-4">
           <Button variant="secondary" onClick={() => void navigate(scmListReturnTo('/scm/sales-orders'))} icon={<ArrowLeft {...SM_ICON} />}>
             Back to Sales Orders
@@ -2467,7 +2490,8 @@ export const SalesOrderDetail = () => {
      their stock coverage laid over them, for the read-only table, the totals and the PDF. */
   const statusShown = displayStatusFor(header);
   const isContractDiscountLine = (line: (typeof lineRows)[number]) => line.item_code === CONTRACT_DISCOUNT_CODE;
-  const documentDiscountSen = -lineRows.filter(isContractDiscountLine).reduce((sumSen, line) => sumSen + line.total_sen, 0);
+  // `|| 0` keeps "no discount" a plain 0, not -0 (which prints as "RM -0.00").
+  const documentDiscountSen = -lineRows.filter(isContractDiscountLine).reduce((sumSen, line) => sumSen + line.total_sen, 0) || 0;
   const subtotalSen = lineRows.filter((line) => !isContractDiscountLine(line)).reduce((sumSen, line) => sumSen + line.total_sen + line.discount_sen, 0);
   const discountSen = (header.discount_sen ?? lineRows.reduce((sumSen, line) => sumSen + line.discount_sen, 0)) + documentDiscountSen;
   const totalSen = header.local_total_sen;
@@ -2484,7 +2508,7 @@ export const SalesOrderDetail = () => {
     `SO date ${fmtDate(header.so_date)}`,
     `${lineRows.length} line${lineRows.length === 1 ? '' : 's'}`,
     /* The "Current SO-…" echo only when the order HAS been superseded by a different doc no (owner 2026-07-16). */
-    ...(currentDocNo && currentDocNo !== header.doc_no ? [`Current ${currentDocNo}`] : []),
+    ...(currentDocNo && currentDocNo !== header.doc_no ? [`${latestDocWord(currentDocNo)} ${currentDocNo}`] : []),
     ...(customerRef !== '—' ? [<>Ref <span className="font-mono font-semibold text-ink-secondary">{customerRef}</span></>] : []),
     ...(customerCreditSen > 0 ? [`Customer credit balance: ${fmtSen(customerCreditSen)}`] : []),
   ];
@@ -2499,6 +2523,7 @@ export const SalesOrderDetail = () => {
     if (savePressRef.current) return;
     savePressRef.current = true;
     setSavePressed(true);
+    setSaveTried(true);
     void (amendmentMode ? submitAmendment : saveEdit)().finally(() => { savePressRef.current = false; setSavePressed(false); });
   };
 
@@ -2511,22 +2536,22 @@ export const SalesOrderDetail = () => {
         meta={headerMeta}
         onBack={() => { void goBack(); }}
         /* mig 0324 — the hold marker sits BESIDE the status, never instead of it. */
-        chips={<><HoldChip onHold={(header as { on_hold?: boolean | null }).on_hold} reason={(header as { hold_reason?: string | null }).hold_reason} /><ProductionOrderChips soDocNo={header.doc_no} />{header.so_kind === 'RENOVATION' && (can('scm.access') || pageAccess('scm.sales.orders') !== 'none') && <ContractQuickLinks docNo={header.doc_no} />}</>}
+        chips={<><HoldChip onHold={(header as { on_hold?: boolean | null }).on_hold} reason={(header as { hold_reason?: string | null }).hold_reason} /><ProductionOrderChips soDocNo={header.doc_no} label="Production order" />{header.so_kind === 'RENOVATION' && (can('scm.access') || pageAccess('scm.sales.orders') !== 'none') && <ContractQuickLinks docNo={header.doc_no} />}</>}
         actions={
           <>
             <Button variant="ghost" icon={<History size={14} />} onClick={() => setHistoryOpen(true)}>History</Button>
             <Button variant="ghost" icon={<Share2 size={14} />} onClick={() => setRelMapOpen(true)}>Relationship Map</Button>
-            <Button variant="secondary" icon={<Printer size={14} />} onClick={print.openPreview}>Print PDF</Button>
+            <Button variant="secondary" icon={<Printer size={14} />} onClick={() => { if (!askSaveFirst('print')) print.openPreview(); }}>Print PDF</Button>
             {!isEditing && (
               <TurnOrderButton docNo={header.doc_no} soKind={header.so_kind} status={header.status}
                 turned={(auditQ.data ?? []).some((e) => e.action === 'turned_into_contract')} />
             )}
             {header.so_kind === 'RENOVATION' && contractQ.data && can('scm.renovation.quote') && (
               <>
-                <Button variant="secondary" icon={<FileDown size={14} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>
+                <Button variant="secondary" icon={<FileDown size={14} />} onClick={() => { if (!askSaveFirst('package')) setIsSavingPackage(true); }}>Save as package</Button>
                 <SaveAsPackageDialog docNo={contractQ.data.docNo} defaultName={`${contractQ.data.header.building || contractQ.data.debtorName} ${contractQ.data.header.unitNo}`.trim()}
                   sections={contractQ.data.sections} open={isSavingPackage} onClose={() => setIsSavingPackage(false)}
-                  onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); if (openIt) navigate(`/scm/renovation/packages/${id}`); else void notify({ title: replaced ? `Lines in ${code} replaced` : `${code} saved as a draft package`, tone: 'info' }); }} />
+                  onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); if (openIt) navigate(`/scm/renovation/packages/${id}`); else void notify({ title: replaced ? `Lines in ${code} replaced` : `${code} saved as a package, ready to use`, tone: 'info' }); }} />
               </>
             )}
             {isEditing ? (
@@ -2642,7 +2667,7 @@ export const SalesOrderDetail = () => {
               <span>
                 <strong>Draft — not yet confirmed.</strong>{' '}
                 {printLayoutState.renoMode
-                  ? 'Confirm it and it becomes its project\'s contract. It needs its project, payment terms and price first.'
+                  ? 'Confirm it and it becomes its project\'s contract. It needs its project, payment schedule and price first.'
                   : 'Review and Confirm to make it a live order (it stays out of MRP / PO / DO until then).'}
               </span>
             </span>
@@ -2660,6 +2685,11 @@ export const SalesOrderDetail = () => {
               </Button>
               <Button variant="primary"
                 onClick={async () => {
+                  /* Confirm checks the saved order, not this form: while editing, what is on screen may not be saved. */
+                  if (isEditing) {
+                    void notify({ title: 'Save your changes first', body: editBlockingProblems.length > 0 ? 'The order cannot be saved yet. Tap the red "Can\'t save" button to see what to fix, press Save, then confirm.' : 'Press Save (or Cancel to leave the edit), then confirm the order.', tone: 'error' });
+                    return;
+                  }
                   if (!(printLayoutState.renoMode ? await confirmRenovationDraft(header) : await askConfirm({
                     title: `Confirm ${header.doc_no}?`,
                     body: 'This turns the draft into a live, confirmed sales order — it will appear in MRP / PO / DO flows and KPIs.',
@@ -2852,6 +2882,7 @@ export const SalesOrderDetail = () => {
                 amendmentMode={amendmentMode}
                 onDeliveryDateChange={cascadeDeliveryDateToLines}
                 onRenoLayout={setRenoLayout}
+                onContactDraftChange={setContactDraft}
               />
               <SoRecentActivityCard header={header} auditEntries={auditQ.data ?? []} lineCount={lineRows.length} />
               <AmendmentHistorySection
@@ -2866,6 +2897,7 @@ export const SalesOrderDetail = () => {
                 header={header}
                 subtotalSen={subtotalSen}
                 discountSen={discountSen}
+                totalDiscountSen={documentDiscountSen}
                 totalSen={totalSen}
                 slipImageKey={slipImageKey}
                 renoMode={renoMode}
@@ -2989,7 +3021,7 @@ export const SalesOrderDetail = () => {
           {paymentRetryDrafts.length > 0 && (
             <div className={styles.bannerWarn} role="status">
               This order exists, but {paymentRetryDrafts.length} payment row{paymentRetryDrafts.length === 1 ? '' : 's'} were not confirmed saved.
-              The rows below are a temporary retry copy; save each payment to confirm it on the server.
+              The rows below are a temporary copy; save each payment to confirm it on the server.
             </div>
           )}
           <div ref={paymentsRef}>
@@ -3013,12 +3045,13 @@ export const SalesOrderDetail = () => {
               nextAmountSen={instalments.length > 0
                 ? (paid) => nextInstalmentSen(instalments, Math.max(paid - waitingRecordedSen, instalmentsQ.data?.receivedSen ?? 0))
                 : undefined}
+              title={instalmentsQ.data ? 'Payment schedule' : undefined}
               aboveRows={<>
                 {canEditInstalments && (isEditingInstalments
                   ? <SoInstalmentsEdit docNo={header.doc_no} view={instalmentsQ.data} totalSen={instalmentsQ.data.revisedContractSen}
                       brandId={termsBrandId} canCustomise={can('scm.renovation.terms')} onClose={() => setIsEditingInstalments(false)}
                       onError={(message) => { void notify({ title: 'Payment percentages did not save', body: message, tone: 'error' }); }} />
-                  : <div className="mb-2 flex justify-end"><Button variant="secondary" className="min-h-11 md:h-7 md:min-h-0" onClick={() => setIsEditingInstalments(true)}>Change payment term</Button></div>)}
+                  : <div className="mb-2 flex justify-end"><Button variant="secondary" className="min-h-11 md:h-7 md:min-h-0" onClick={() => setIsEditingInstalments(true)}>Change payment schedule</Button></div>)}
                 {!isEditingInstalments && <SoInstalments
                   rows={instalments.length > 0 ? instalments : instalmentsQ.data ? paymentSlots(printPaymentsQ.data ?? []) : []}
                   money={(sen) => fmtMoney(sen, header.currency)}
@@ -3158,6 +3191,8 @@ export const SalesOrderDetail = () => {
    Customer info card — editable, with debtor autocomplete
    ════════════════════════════════════════════════════════════════════════ */
 
+type ContactDraft = { debtorName: string; phone: string; address1: string; postcode: string; customerState: string };
+
 /* PR-A — Imperative handle for the page-level Edit/Save framework.
    The parent calls save() with onSuccess/onError callbacks; reset() reverts
    the local form to the current header snapshot (used by Cancel). */
@@ -3182,10 +3217,6 @@ type CustomerCardHandle = {
   reset: () => void;
   /** Header fields the SO PATCH or an amendment would carry (not the Order information block). */
   hasHeaderPatchChanges: () => boolean;
-  /** Owner 2026-06-03 — current (possibly edited) phone value, so the page
-      Save can enforce the compulsory-phone rule before any write, mirroring
-      the New SO guard. */
-  getPhone: () => string;
   /** Owner 2026-07-16 — the FROZEN header fields this edit changed (Delivery
       Date / Processing Date / State / Postcode), for the amendment payload.
       Empty when the operator only touched directly-editable fields. */
@@ -3234,6 +3265,7 @@ type CustomerCardProps = {
   onDeliveryDateChange?: (date: string) => void;
   /** Renovation mode: the layout chosen under Order information (room generation reads it). */
   onRenoLayout?: (layout: RoomLayout | null) => void;
+  onContactDraftChange?: (contact: ContactDraft) => void;
 };
 
 /* Task #99 (UI perf) — Wrap the CustomerCard in memo so parent page state
@@ -3253,6 +3285,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
   amendmentMode = false,
   onDeliveryDateChange,
   onRenoLayout,
+  onContactDraftChange,
 }, ref) => {
   // PR #39 — POS-aligned customer + address form. Maps:
   //   • address1, address2 → free-text lines (POS "Address line 1/2")
@@ -3474,6 +3507,9 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
     if (reno) onRenoLayout?.(roomLayoutOf(renoInfo));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the layout fields are the trigger
   }, [reno, renoLayoutKey]);
+  useEffect(() => {
+    onContactDraftChange?.({ debtorName: form.customerName, phone: form.phone, address1: form.address1, postcode: form.postcode, customerState: form.state });
+  }, [onContactDraftChange, form.customerName, form.phone, form.address1, form.postcode, form.state]);
   const renoChanged = () => reno && JSON.stringify(toRenovationBlock(renoInfo)) !== renoLoaded.current;
   /* Imported-order venue seeding (owner 2026-08-10 "点 edit 的时候它不会不见掉"):
      AutoCount-migrated rows carry the venue as TEXT but nothing the picker's
@@ -3797,11 +3833,20 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
      Order information; a refusal of either keeps the editor open with its words. */
   const trySaveWithReno: typeof trySave = (cb, opts) => {
     if (!reno) { trySave(cb, opts); return; }
+    /* Never written before it has loaded: a blank block would clear the order's project and property. */
+    if (renoChanged() && !renoLoaded.current) {
+      const msg = 'The order information is still loading. Wait a moment, then save again.';
+      if (cb?.onError) cb.onError(msg);
+      else void notify({ title: 'Not saved yet', body: msg, tone: 'error' });
+      return;
+    }
     setRenoTried(true);
     /* Checked only when the block is being written: the imported contracts came without a layout or size, and a VO on
        their lines alone must not ask for them. */
     /* Nor on an order with a project: those fields are the project's, and the order only follows them. */
-    const miss = renoChanged() && !renoProject ? missingFields(blockValue, false) : new Set<string>();
+    /* Nor on a draft: it saves with what is known so far, and Confirm asks for the rest (owner, 21 Dec 2026). Asking
+       here kept a whole draft unsaved for one empty Property type (TC-SO-2612-016). */
+    const miss = renoChanged() && !renoProject && (header.status as string) !== 'DRAFT' ? missingFields(blockValue, false) : new Set<string>();
     if (miss.size > 0) {
       const msg = `Fill in: ${[...miss].join(', ')}.`;
       if (cb?.onError) cb.onError(msg);
@@ -3842,7 +3887,6 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
         renoLoaded.current = JSON.stringify(toRenovationBlock(renoQ.data.info));
       }
     },
-    getPhone: () => form.phone ?? '',
     getLockedHeaderChanges: () =>
       buildAmendmentHeaderChanges(lockedHeaderNow, lockedHeaderOriginal),
     hasDirectHeaderChanges: () => hasHeaderChanges(directHeaderPatch()) || renoChanged(),
@@ -4509,7 +4553,7 @@ const HistoryPanel = memo(({
         className={`${styles.statusPill} ${STATUS_CLASS[status as SoStatus] ?? ''}`}
         style={HISTORY_STATUS_PILL_STYLE}
       >
-        {SO_STATUS_LABEL[status] ?? status.replace(/_/g, ' ')}
+        {SO_STATUS_LABEL[status] ?? humaniseStatusKey(status)}
       </span>
     );
   }, [renderDocTag]);

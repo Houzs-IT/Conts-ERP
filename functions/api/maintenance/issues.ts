@@ -4,7 +4,7 @@ import { requireSession, isFieldRole } from '../../_lib/auth';
 import { notify } from '../../_lib/notify';
 import { resolveUnit } from '../../_lib/ops';
 import { windowsFor, staysOverlapping, type RepairWindow } from '../../_lib/cleaning';
-import { onOpenTab, onOfficeTab, openOrder, isUrgent, needsSupport, awaitingOwner, typeOf } from '../../../src/lib/maintenanceOrder';
+import { onOpenTab, onOfficeTab, openOrder, isUrgent, needsSupport, awaitingOwner, typeOf, OPEN_JOB_SQL } from '../../../src/lib/maintenanceOrder';
 import { CATEGORIES, URGENCIES, SOURCES, CHARGE_TO, JOB_TYPES, SEVERITIES, DAY, assigneeUserId, pickAssignee, hasTechnicianList, hasBilling, hasBuildingJobs, jobPlaceJoin, toInstant, hasJobType, urgencyOf, approvalRules, ruleNeedsApproval, hasJobKind, hasOfficeReason,
   mayPriceOutsource, OUTSOURCE_MONEY_ONLY, phoneOutcomesReady, selfAssignee, hasPhoneOutcomes } from '../../_lib/maintenance';
 import { checkTaskJob } from '../../../src/lib/maintenanceTaskTypes';
@@ -26,7 +26,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const limit = Math.max(1, Math.min(200, Number(sp.get('limit')) || 50));
   const where: string[] = [], args: unknown[] = [];
   if (state) { where.push('m.state = ?'); args.push(state); }
-  if (firstView) where.push(`m.state != 'resolved'`);
+  if (firstView) where.push(OPEN_JOB_SQL('m'));
   if (unitId) { where.push('m.unit_id = ?'); args.push(unitId); }
   const placeJoin = await jobPlaceJoin(env);
   const kinds = await hasJobKind(env);
@@ -115,7 +115,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       generatedAt: nowIso(), billing, jobTypes, partial: true,
       data: pageIds.map(id => shape(byId.get(id), windows, billing, purchases)),
       summary: {
-        open: openTab.length, urgent: openTab.filter(isUrgent).length, support: openTab.filter(needsSupport).length,
+        // open: every job not done (the first view reads only those); toWork: the To work on tab, one part of it.
+        open: facts.length, toWork: openTab.length, urgent: facts.filter(isUrgent).length, support: openTab.filter(needsSupport).length,
         office: facts.filter(onOfficeTab).length,
         approval: facts.filter(awaitingOwner).length, passKeys: openTab.filter(i => typeOf(i) === 'pass_key').length,
         monthCost: money ? Number(cost?.sen ?? 0) : null,
@@ -144,14 +145,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if ((b.mine !== undefined && !mine) || (b.handToOffice !== undefined && !handOver) || mine === handOver) {
       return fail('VALIDATION', 'Say whether you will do it or hand it to the office.', 422, { mine: "I'll do it, or Hand to the office." });
     }
-    if (!(await phoneOutcomesReady(env))) return fail('NOT_CONFIGURED', 'This needs a database update (migration 0465) that is not applied yet.', 501);
+    if (!(await phoneOutcomesReady(env))) return fail('NOT_CONFIGURED', 'This needs a system update from IT.', 501);
     if (mine && b.taskTypeId == null) return fail('VALIDATION', 'Pick what you will do from the job list.', 422, { taskTypeId: 'Pick what you will do.' });
     if (handOver && b.taskTypeId != null) return fail('VALIDATION', 'A problem handed to the office has no job from the list: the office picks it.', 422, { taskTypeId: 'Leave it to the office.' });
   }
   let kind: { id: string; name: string; direct_outsource: number } | null = null;
   if (b && b.taskTypeId != null) {
     if (field && !mine) return fail('FORBIDDEN', 'The office adds jobs from the job list.', 403);
-    if (!(await hasJobKind(env))) return fail('NOT_CONFIGURED', 'Adding a job from the job list needs a database update (migration 0461) that is not applied yet.', 501);
+    if (!(await hasJobKind(env))) return fail('NOT_CONFIGURED', 'Adding a job from the job list needs a system update from IT.', 501);
     const row = typeof b.taskTypeId === 'string' ? await one<{ id: string; code: string | null; name: string; active: number; needs_check_target: number; needs_free_text: number; direct_outsource: number }>(env,
       'SELECT id, code, name, active, needs_check_target, needs_free_text, direct_outsource FROM maintenance_task_types WHERE id = ?', b.taskTypeId) : null;
     const { value, errors } = checkTaskJob(row && { id: row.id, code: row.code, name: row.name, active: !!row.active,

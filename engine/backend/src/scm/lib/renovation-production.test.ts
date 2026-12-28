@@ -29,16 +29,16 @@ describe('progress', () => {
   const running = { status: 'SUBMITTED', plan_start: '2026-11-03', expected_at: '2026-11-10', actual_start_at: '2026-11-03T02:00:00Z' };
   it('reads Day 4 of 7 on the 6th', () => {
     const p = progressOf(running, '2026-11-06', none);
-    expect(p).toMatchObject({ label: 'Day 4 of 7', dayNo: 4, daysLeft: 3, pct: 57, statusLabel: 'In Progress', overdue: false });
+    expect(p).toMatchObject({ label: 'Day 4 of 7', dayNo: 4, daysLeft: 3, pct: 57, statusLabel: 'In progress', overdue: false });
   });
   it('a Sunday inside the plan adds no day', () => {
     expect(progressOf(running, '2026-11-08', none).dayNo).toBe(progressOf(running, '2026-11-07', none).dayNo);
   });
-  it('keeps counting past plan finish and reads Overdue', () => {
+  it('says how late it is past plan finish and reads Overdue', () => {
     const p = progressOf(running, '2026-11-13', none);
     expect(p.overdue).toBe(true);
     expect(p.statusLabel).toBe('Overdue');
-    expect(p.label).toBe('Day 10 of 7');
+    expect(p.label).toBe('3 days late');
     expect(p.pct).toBe(100);
   });
   it('a pending order has no progress but can be overdue', () => {

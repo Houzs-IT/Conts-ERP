@@ -2573,7 +2573,7 @@ export function MobileNewSO({
                     ? "Changing a date here submits a VO — it applies once approved."
                     : "Set both dates together, or leave both empty to keep this a draft."}
                 </div>
-                <Field label="Note" scanned={scanned("note", note)}>
+                <Field label="Remarks" scanned={scanned("note", note)}>
                   <input className="fld-i" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Internal notes — SO detail only" />
                 </Field>
                 <div style={{ display: "flex", gap: 9 }}>
@@ -2839,7 +2839,7 @@ export function MobileNewSO({
       )}
       {!loading && isDraftOnly && (
         <p style={{ margin: 0, padding: "0 16px 9px", textAlign: "center", fontSize: 11.5, lineHeight: 1.45, color: "var(--mut)" }}>
-          Saved as a draft here. Add its project and payment terms on the computer, then confirm it there.
+          Saved as a draft here. Add its project and payment schedule on the computer, then confirm it there.
         </p>
       )}
       {!loading && (

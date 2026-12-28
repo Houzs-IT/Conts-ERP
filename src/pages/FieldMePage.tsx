@@ -3,6 +3,7 @@ import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import { StatusBadge } from '../components/StatusBadge';
 import { StaleBanner } from '../components/DataState';
+import PrivacyRow from '../components/PrivacyRow';
 import { Select } from '../components/Select';
 import { Field } from '../components/Field';
 import { DateField } from '../components/inputs';
@@ -118,6 +119,7 @@ export default function FieldMePage() {
         </section>
       )}
       {loading && !data && <span className="text-copy text-muted-ink">{t.common.loading}</span>}
+      <PrivacyRow />
     </div>
   );
 }

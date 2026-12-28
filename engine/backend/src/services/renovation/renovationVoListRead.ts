@@ -1,3 +1,8 @@
+/* What the VO list shows for each renovation VO (owner, 6 Nov 2026): what changed, the net, the contract before and
+   after, the PO impact, and on opening a row each Added, Changed and Removed line with its Before, After and Amount.
+   One batched read per table over the list's rows: the Workers plan caps outside calls per request.
+   A value the record does not hold stays null. Imported VOs may have no before value, and it is never worked back. */
+
 import { chunkIn } from "../../scm/lib/paginate-all";
 import { amendmentChanges, asObject, type AmendmentChange, type AmendmentChangeInput } from "./renovationVoChanges";
 
@@ -13,6 +18,7 @@ export interface VoListLine {
   room: string | null;
   itemCode: string | null;
   description: string;
+  /** null: Added has none, or the record does not hold it. */
   before: VoListSide | null;
   after: VoListSide | null;
   amountSen: number | null;
@@ -61,6 +67,7 @@ const num = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
+/** The old line's money, or null when the snapshot does not hold it. */
 function snapshotTotal(o: Record<string, unknown>): number | null {
   const stored = num(o.total_sen);
   if (stored !== null) return stored;
@@ -71,6 +78,7 @@ function snapshotTotal(o: Record<string, unknown>): number | null {
 
 const changeOf = (ch: AmendmentChange): VoLineChange => (!ch.old ? "Added" : !ch.neu ? "Removed" : "Changed");
 
+/** A VO's stored lines as the rows of its dropdown. `amendmentChanges` joins a REMOVE and its ADD back into one change. */
 export function voListLines(lines: readonly VoAmendmentLine[], items: ReadonlyMap<string, VoSoItem>): VoListLine[] {
   const byId = new Map(lines.map((l) => [l.id, l]));
   const inputs: AmendmentChangeInput[] = lines.map((l) => {
@@ -88,6 +96,7 @@ export function voListLines(lines: readonly VoAmendmentLine[], items: ReadonlyMa
     const rows = ch.lineIds.map((id) => byId.get(id)!);
     const removed = rows.find((r) => String(r.change_type).toUpperCase() !== "ADD") ?? null;
     const added = rows.find((r) => String(r.change_type).toUpperCase() !== "REMOVE") ?? null;
+    /* A removed or changed line's before lives only in old_snapshot. Reading it off the SO line would show the after. */
     const snap = removed ? asObject(removed.old_snapshot) : null;
     const uomOf = (id: string | null | undefined): string | null => (id ? items.get(id)?.uom ?? null : null);
     const before: VoListSide | null = snap && ch.old ? {
@@ -119,7 +128,9 @@ export function voListLines(lines: readonly VoAmendmentLine[], items: ReadonlyMa
 interface VoHead { id: string; amendment_id: string; net_sen: number | null; signed_name: string | null; signed_at: string | null }
 interface PoFlag { vo_id: string; purchase_order_item_id: string; action: "AMEND" | "CANCEL"; new_qty: number | null; status: string }
 
-export async function voListDetails(sb: Sb, amendmentIds: readonly string[], finance: boolean): Promise<Map<string, VoListDetail>> {
+/** Keyed by so_amendments.id. An amendment that is not a renovation VO has no entry. Every amount here is a selling
+ *  price (net, contract before and after, line prices and amounts), never a cost. */
+export async function voListDetails(sb: Sb, amendmentIds: readonly string[]): Promise<Map<string, VoListDetail>> {
   const out = new Map<string, VoListDetail>();
   if (amendmentIds.length === 0) return out;
   const must = <T>(r: { data: T[]; error: { message: string } | null }): T[] => {
@@ -144,6 +155,7 @@ export async function voListDetails(sb: Sb, amendmentIds: readonly string[], fin
     for (const r of rows) items.set(r.id, r);
   }
 
+  /* The contract as it stood before each VO, frozen when the VO was applied (renovation-vo.ts applyVo). */
   const revisions = must(await chunkIn<{ amendment_id: string; before: unknown }>(ids, (b, from, to) =>
     sb.from("so_revisions").select("amendment_id, before:snapshot->header->local_total_sen").in("amendment_id", b).range(from, to)));
   const beforeOf = new Map(revisions.map((r) => [r.amendment_id, num(r.before)]));
@@ -170,18 +182,14 @@ export async function voListDetails(sb: Sb, amendmentIds: readonly string[], fin
     const netSen = num(h.net_sen);
     out.set(h.amendment_id, {
       added: count("Added"), changed: count("Changed"), removed: count("Removed"),
-      netSen: finance ? netSen : null,
-      beforeSen: finance ? beforeSen : null,
-      afterSen: finance && beforeSen !== null && netSen !== null ? beforeSen + netSen : null,
+      netSen,
+      beforeSen,
+      afterSen: beforeSen !== null && netSen !== null ? beforeSen + netSen : null,
       signedName: h.signed_name, signedAt: h.signed_at,
       poFixes: flags.filter((f) => f.vo_id === h.id).map((f) => ({
         poNumber: poOfLine.get(f.purchase_order_item_id) ?? null, action: f.action, newQty: num(f.new_qty), open: f.status === "OPEN",
       })),
-      lines: finance ? voLines : voLines.map((l) => ({
-        ...l, amountSen: null,
-        before: l.before && { ...l.before, unitPriceSen: null },
-        after: l.after && { ...l.after, unitPriceSen: null },
-      })),
+      lines: voLines,
     });
   }
   return out;
