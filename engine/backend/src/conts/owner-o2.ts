@@ -17,11 +17,16 @@
 // The rest names nothing (a renovation balance, a one-off), or puts an earlier month's share right: it stays in the share,
 // and finance moves it with a journal where it belongs elsewhere (chew: no kind to choose on a typed one, "不要先").
 //
-// Read by the month's entries (owner-invoices.ts), by the bills owners paid (owner-bills.ts) and by the Profit and loss ·
-// Rental page (o2-paid-back.ts), so the page and the ledger put a charge on the same account.
+// On a unit we only manage (`tenantPays`) there is no share: its rent is money we hold for its owner, on 405-0004. What
+// names nothing there goes with our fee, and a typed credit for a bill the tenant pays is the tenant's money passed on: it
+// stays where the tenant's payment is, no cost of ours.
+//
+// Read by the month's entries (owner-invoices.ts, month-entries.ts), by the bills owners paid (owner-bills.ts) and by the
+// Profit and loss · Rental page (o2-paid-back.ts), so the page and the ledger put a charge on the same account.
 // ----------------------------------------------------------------------------
 import { isDepartment, type Department } from '../acc/rules';
 import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
+import { FOR_OWNERS, OWNER_CLEANING } from '../scm/shared/unit-money';
 import { cleaningTeam, loadSubDepartments, maintenanceTeam, type SubDepartment } from './sub-departments';
 import { ACCRUAL_EXPENSE } from './utility-accrual';
 
@@ -32,6 +37,8 @@ export const SHARE_ACCOUNT = '652-0000';
 export const RENT_ACCOUNT = '651-0000';
 /** What a unit was short, until it is deducted. */
 export const OWED_BY_OWNERS = '305-0001';
+/** Our fee on a unit we only manage. */
+export const FEE_ACCOUNT = '550-0100';
 
 /** An owner credit or charge of the Unit report, a charge below zero, in sen. */
 export type O2Item = {
@@ -41,8 +48,10 @@ export type O2Item = {
   amount: number;
   /** Its words. */
   text?: string | null;
-  /** Made from a utility bill: the bill's kind (pos.expenses.category). */
+  /** Made from a utility bill: the bill's kind (pos.expenses.category). Or, on a unit we only manage, one of its bills. */
   bill?: string | null;
+  /** On a unit we only manage alone: the kinds of bill its tenant pays, or none of them. */
+  tenantPays?: readonly string[];
   /** A late change to a locked month, or a final month put right. */
   late?: boolean;
   /** What a unit was short: above zero where it is moved on, below where it is taken off (functions/_lib/carryOver.ts). */
@@ -61,7 +70,13 @@ export type SortedO2 = {
 export const otherTeamsOf = (list: readonly SubDepartment[]): Set<string> =>
   new Set([cleaningTeam(list)?.id, maintenanceTeam(list)?.id].filter((id): id is string => id != null));
 
-const BILL_ACCOUNT: Record<string, string> = { electricity: '650-0020', water: '650-0010', internet: '650-0030', sewerage: '650-0130' };
+type Place = { code: string; team?: 'cleaning' };
+/** A bill's expense, by its kind. Cleaning and the rest are bills of a unit we only manage: an owner pays for the one as
+ *  after a stay of their own, and gives back the other, a payment made for them. */
+const BILLS: Partial<Record<string, Place>> = {
+  electricity: { code: '650-0020' }, water: { code: '650-0010' }, internet: { code: '650-0030' }, sewerage: { code: '650-0130' },
+  cleaning: { code: OWNER_CLEANING, team: 'cleaning' }, additional: { code: '650-0120' },
+};
 
 /** A repair or a purchase, not a bill: "WATER HEATER", "REPLACE WIFI ROUTER". */
 const A_JOB = /\b(?:repair|replac|install|fix|heater|pump|leak|tank|filter|dispenser|proof|router|wiring|motor|tap\b|pipe)/i;
@@ -72,10 +87,10 @@ const A_JOB = /\b(?:repair|replac|install|fix|heater|pump|leak|tank|filter|dispe
  *                        一个account专门记录这种收入吗？");
  *    utilities           the bill's expense;
  *    management's fees   a building's, paid for owners and claimed back ("两边留 Rental"). */
-const WORDS: ReadonlyArray<{ words: RegExp; code: string; team?: 'cleaning'; bill?: true }> = [
+const WORDS: ReadonlyArray<Place & { words: RegExp; bill?: true }> = [
   { words: /^\s*(?:o2:)?\s*long[ -]?term rent/i, code: RENT_ACCOUNT },
   { words: /\b(?:penalty|compound)\b/i, code: '900-P006' },
-  { words: /^\s*(?:o2:)?\s*(?:owner(?:'?s)? stay\s+)?cleaning (?:fee|charge)/i, code: '570-0010', team: 'cleaning' },
+  { words: /^\s*(?:o2:)?\s*(?:owner(?:'?s)? stay\s+)?cleaning (?:fee|charge)/i, code: OWNER_CLEANING, team: 'cleaning' },
   { words: /\b(?:indah water|iwk)\b/i, code: '650-0130', bill: true },
   { words: /\b(?:tnb|electricity|electric bill)\b/i, code: '650-0020', bill: true },
   { words: /\b(?:wi-?fi|unifi|internet)\b/i, code: '650-0030', bill: true },
@@ -158,7 +173,7 @@ async function readChart(sb: any, companyId: number): Promise<Map<string, ChartA
  *  read: a charge is never left in the share because its payment could not be read. */
 export async function sortO2(sb: any, companyId: number, items: readonly O2Item[]): Promise<SortedO2> {
   const tied = items.filter((x) => x.amount < 0 && !x.late && !x.carried && !x.bill && x.id != null).map((x) => x.id!);
-  if (tied.length === 0 && !items.some((x) => x.carried || (!x.late && (x.bill || kindByWords(x.text))))) {
+  if (tied.length === 0 && !items.some((x) => x.carried || x.tenantPays || (!x.late && (x.bill || kindByWords(x.text))))) {
     return { parts: items.map(() => []), chart: new Map(), otherTeams: new Set() };
   }
   const [payments, teams, chart] = await Promise.all([paymentsOf(sb, companyId, tied), loadSubDepartments(sb, companyId), readChart(sb, companyId)]);
@@ -167,15 +182,18 @@ export async function sortO2(sb: any, companyId: number, items: readonly O2Item[
 
   const partsOf = (x: O2Item): O2Part[] => {
     if (x.amount === 0) return [];
-    const whole = (code: string, subId: string | null = null): O2Part[] => [{ code, department: 'rental', subId, projectId: null, amount: x.amount }];
-    if (x.carried) return whole(OWED_BY_OWNERS);
-    if (x.late) return [];
-    if (x.bill) { const code = BILL_ACCOUNT[x.bill]; if (code) return whole(code); }
+    const whole = ({ code, team }: Place): O2Part[] => [{ code, department: 'rental', subId: team ? cleaning : null, projectId: null, amount: x.amount }];
+    const unnamed = x.tenantPays ? whole({ code: FEE_ACCOUNT }) : [];
+    if (x.carried) return whole({ code: OWED_BY_OWNERS });
+    if (x.late) return unnamed;
+    const bill = x.bill ? BILLS[x.bill] : undefined;
+    if (bill) return whole(bill);
     const payment = x.id != null ? payments.get(x.id) : undefined;
     /* A payment waiting on a utility's accrual is that bill's expense. */
     if (payment?.length) return placeCharge(-x.amount, payment).flatMap((l) => (l.code ? [{ code: ACCRUAL_EXPENSE[l.code] ?? l.code, department: isDepartment(l.department) ? l.department : 'supply', subId: l.subId, projectId: l.projectId, amount: -l.takenSen }] : []));
     const kind = kindByWords(x.text);
-    return kind ? whole(kind.code, kind.team === 'cleaning' ? cleaning : null) : [];
+    if (!kind) return unnamed;
+    return whole(x.amount > 0 && x.tenantPays?.some((b) => BILLS[b]?.code === kind.code) ? { code: FOR_OWNERS } : kind);
   };
   return { parts: items.map(partsOf), chart, otherTeams: otherTeamsOf(teams.list) };
 }

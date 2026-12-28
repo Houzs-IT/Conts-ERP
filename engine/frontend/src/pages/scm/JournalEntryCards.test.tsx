@@ -67,8 +67,8 @@ import { JeDetailCard, NewJournalForm, jeSourceWord, journalSaveProblems, seedFr
 const renderCard = (ui: ReactElement) => render(<ConfirmProvider>{ui}</ConfirmProvider>);
 
 test('where an entry came from, in words: a document, what the books take by themselves, and taken back', () => {
-  expect(['PV', 'RNT', 'OWB', 'PV_REVERSAL', 'RNT_REVERSAL', 'SOPAY'].map(jeSourceWord)).toEqual(
-    ['Payment voucher', 'Rent in its month', 'Bill an owner paid for us', 'Payment voucher reversal', 'Rent in its month reversal', 'Sopay']);
+  expect(['PV', 'RNT', 'OWM', 'OWB', 'PV_REVERSAL', 'RNT_REVERSAL', 'SOPAY'].map(jeSourceWord)).toEqual(
+    ['Payment voucher', 'Rent in its month', 'Listing management', 'Bill an owner paid for us', 'Payment voucher reversal', 'Rent in its month reversal', 'Sopay']);
 });
 
 describe('an entry opened', () => {

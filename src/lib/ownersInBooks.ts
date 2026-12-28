@@ -5,10 +5,10 @@ import { date, dateShort, plural, rm } from './format';
 
 export const OWNERS_OWED_FROM = '2026-11';
 
-/** What the month owes owners, PS and LT, or an entry beside it that owes nobody anything: R2R, the rent of the units we rent
- *  to let on, income in the month. */
+/** What the month owes owners, PS and LT, or an entry beside it that owes nobody anything, income in the month: LM, our fee on
+ *  the units we only manage, and R2R, the rent of the units we rent to let on. */
 export interface OwedStanding {
-  kind: 'PS' | 'LT' | 'R2R'; ref: string; state: 'none' | 'missing' | 'changed' | 'recorded' | 'refused';
+  kind: 'PS' | 'LT' | 'LM' | 'R2R'; ref: string; state: 'none' | 'missing' | 'changed' | 'recorded' | 'refused';
   invoice: { id: string; no: string; totalSen: number; paidSen: number; units: number } | null;
   units: number; totalSen: number; message: string | null;
 }
@@ -20,18 +20,18 @@ export interface OwedUnit { kind: 'PS' | 'LT'; statementId: string | null; unitI
 export interface PayingBank { code: string; name: string; isDefault: boolean }
 export interface OwnersInBooks {
   month: string; kinds: OwedStanding[]; billsLeft: number; waiting: number;
-  leftOff: { unitId: string; why: 'below_zero' | 'managed'; payoutSen: number }[];
+  leftOff: { unitId: string; why: 'below_zero' | 'without_rent'; payoutSen: number }[];
   units: OwedUnit[]; banks: PayingBank[]; may: { record: boolean; pay: boolean; approve: boolean };
 }
 
 /** The two suppliers owners are in the books; and what an entry is. */
-const NAME: Record<OwedStanding['kind'], string> = { PS: 'Profit sharing', LT: 'Long term rental', R2R: "Tenants' rent" };
+const NAME: Record<OwedStanding['kind'], string> = { PS: 'Profit sharing', LT: 'Long term rental', LM: 'Listing management', R2R: "Tenants' rent" };
 
 /** One kind: "Profit sharing PS NOV26: RM 766.00 for 2 units", then how it stands. Null when nothing is owed. */
 export function standingText(s: OwedStanding): { what: string; how: string; ok: boolean } | null {
   if (s.state === 'none') return null;
   const what = `${NAME[s.kind]} ${s.ref}: ${rm(s.totalSen)} for ${plural(s.units, 'unit')}`;
-  const entry = s.kind === 'R2R';
+  const entry = s.kind === 'LM' || s.kind === 'R2R';
   if (s.state === 'recorded') return { what, how: entry ? 'counted as income' : s.invoice && s.invoice.paidSen > 0 ? `${rm(s.invoice.paidSen)} paid` : 'not paid yet', ok: true };
   if (s.state === 'refused') return { what, how: s.message ?? 'The books refused it.', ok: false };
   if (entry && s.state === 'changed') return { what, how: 'changed since it was recorded', ok: false };
@@ -45,12 +45,12 @@ export const toRecord = (b: OwnersInBooks): boolean => b.billsLeft > 0 || b.kind
 /** Under it: what else to know, a sentence each. `codeOf`: a unit's code on the report. */
 export function booksNotes(b: OwnersInBooks, codeOf: (unitId: string) => string): string[] {
   const codes = (why: OwnersInBooks['leftOff'][number]['why']) => b.leftOff.filter(l => l.why === why).map(l => codeOf(l.unitId));
-  const below = codes('below_zero'), managed = codes('managed');
+  const below = codes('below_zero'), bare = codes('without_rent');
   return [
     b.billsLeft ? `${plural(b.billsLeft, 'bill')} owners paid for us ${b.billsLeft === 1 ? 'is' : 'are'} not in the books yet.` : '',
     b.waiting ? `${plural(b.waiting, 'statement')} ${b.waiting === 1 ? 'is' : 'are'} still a draft, and ${b.waiting === 1 ? 'goes' : 'go'} in once final.` : '',
     below.length ? `Nothing is owed on ${below.join(', ')}: the owner's payout is below zero. Made final again, what is short is deducted next month.` : '',
-    managed.length ? `Not recorded here yet: the rent and fee of ${plural(managed.length, 'unit')} we only manage (${managed.join(', ')}).` : '',
+    bare.length ? `${bare.join(', ')}: made final before the rent or the operator share was on the statement, so not in the books. Unlock the final and the income, then lock it and make it final again.` : '',
   ].filter(Boolean);
 }
 
@@ -78,10 +78,15 @@ export function paidText(lines: readonly OwedUnit[]): string {
   return [...by.map(paidByText), ...(left.length ? [by.length ? `${rm(left.reduce((n, l) => n + (l.sen ?? l.dueSen ?? 0), 0))} not paid` : 'Not paid'] : [])].join('; ');
 }
 
+/** Why a unit's owner is paid neither by the bank file nor by Paid, or null: a unit we only manage and let by the month has a
+ *  voucher of its own each month, when its tenant's rent comes in, before the month is final. */
+export const ownVoucher = (r: { group: string; contract: string; payout: number }): string | null =>
+  (r.group === 'MANAGE' && r.contract === 'LT' && r.payout > 0 ? "Paid by a voucher of its own, when the tenant's rent comes in" : null);
+
 /** Why a row cannot be ticked as paid, or null when it can. `final`: whether its owner's statement is. */
-export function payProblem(lines: readonly OwedUnit[], o: { final: boolean; leftOff?: OwnersInBooks['leftOff'][number]['why'] }): string | null {
+export function payProblem(lines: readonly OwedUnit[], o: { final: boolean; ownVoucher?: string | null }): string | null {
   const left = unpaidLines(lines);
-  if (!lines.length) return o.leftOff === 'managed' ? 'A unit we only manage is not paid from here yet' : o.final ? 'Nothing is owed for this month' : 'The statement is not final yet';
+  if (!lines.length) return o.ownVoucher ?? (o.final ? 'Nothing is owed for this month' : 'The statement is not final yet');
   if (!left.length) return vouchersOf(lines).map(paidByText).join('; ');
   if (left.some(l => l.dueSen === null)) return 'The statement is not final yet';
   if (left.some(l => l.sen === null)) return 'Not in the books yet: press Record in the books first';

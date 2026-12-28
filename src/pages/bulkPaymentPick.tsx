@@ -13,8 +13,9 @@ import templateUrl from '../assets/bulk-payment-template.xls?url';
  *  (src/assets/bulk-payment-template.xls, the bank's file with its rows cleared) with one P line per ticked unit.
  *  Bank details come from each unit's owner profile (GET /api/portfolio/bank-details), loaded once when ticking starts;
  *  a unit that cannot be paid from the file (no bank details, a bank DuitNow has no code for, no payout) has its box
- *  greyed out with the reason beside it, and so has one already paid (`paidOff`). One file pays RM 50,000 at most (chew,
- *  8 Dec 2026): more is split over several files (splitFiles), each listed under the bar, and Download saves them all.
+ *  greyed out with the reason beside it, and so has one already paid, or paid by a voucher of its own (`paidOff`). One
+ *  file pays RM 50,000 at most (chew, 8 Dec 2026): more is split over several files (splitFiles), each listed under the
+ *  bar, and Download saves them all.
  *  Paid (ownerPaidPick.tsx) ticks the units with the same boxes. */
 export interface PickUnit { unitId: string; code: string; group: PayGroup; payout: number }
 interface Bank { unitId: string; bank: string | null; accountNumber: string | null; holder: string | null }

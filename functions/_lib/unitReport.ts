@@ -53,9 +53,9 @@ export const baseBelowZero = (month: string, m: UnitMonth): { ownerBaseSen?: num
  *  19 Nov 2026: list it anyway, its contract is added later), never left out. */
 export function groupOf(types: readonly ContractTypeRow[], u: UnitRow, m: Pick<UnitMonth, 'terms'>, month: string): { group: ReportGroup; code: string | null } {
   if (m.terms.source !== 'contract') return { group: 'NONE', code: null };
-  // The stored code belongs to the current contract; a month under an earlier one reads its code from that model.
-  const stored = unitForMonth(u, month).contract_id === u.contract_id ? u.contract_code : null;
-  const code = codeOf(types, m.terms.model as RevenueModel, stored);
+  // The code of the contract the month is under. An earlier one's counts too: a unit we only manage stays one in the
+  // months before its contract was renewed, which its model alone does not say (a share, as PS).
+  const code = codeOf(types, m.terms.model as RevenueModel, unitForMonth(u, month).contract_code);
   const group = types.find(type => type.code === code)?.hasFixedOwnerAmount ? 'MANAGE' : MODEL_GROUP[m.terms.model as RevenueModel];
   return { group: group ?? 'NONE', code: code || null };
 }
