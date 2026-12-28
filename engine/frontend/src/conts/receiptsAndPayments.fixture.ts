@@ -73,4 +73,42 @@ export const MONEY: MoneyInOut = {
   ],
   cardSen: 12_345,
   autocount: ["2026-10"],
+  untyped: null,
+};
+
+const typed = (type: MoneyFigure["type"], ...of: Parameters<typeof figure>): MoneyFigure => ({ ...figure(...of), type });
+/* Rental's own statement of the same months, with figures of its own: TOWER A-1 went from a long-term contract to profit
+   sharing in November, and GARDEN 1-2 has no contract. */
+export const RENTAL_MONEY: MoneyInOut = {
+  ...MONEY,
+  rows: [
+    row("income", "Income"),
+    row("income/550-0010", "550-0010 · AIRBNB", "row"),
+    row("deductions", "Less: Deductions"),
+    row("deductions/utilities", "Utilities"),
+    row("deductions/utilities/420-0010", "420-0010 · ELECTRICITY", "row"),
+    row("sum:net-income", "Net income", "total"),
+    row("owners", "Less: Owners' part"),
+    row("owners/651-0000", "651-0000 · LONG TERM RENTAL", "row"),
+    row("owners/652-0000", "652-0000 · PROFIT SHARING", "row"),
+    row("sum:operator", "Operator income", "total"),
+    row("expenses", "Less: Expenses"),
+    row("expenses/running", "Non-operating expense"),
+    row("expenses/running/900-W002", "900-W002 · SOFTWARE", "row"),
+    row("sum:operating", "Net cash from operating", "total"),
+    row("sum:before-loans", "Net cash change before loans", "total"),
+    row("sum:net", "Receipts less payments", "total"),
+  ],
+  figures: [
+    typed("lt", "rental", "2026-10", "income/550-0010", 50_000, "TOWER A-1"),
+    typed("ps", "rental", "2026-10", "income/550-0010", 25_000, "TOWER A-2"),
+    typed("ps", "rental", "2026-11", "income/550-0010", 30_000, "TOWER A-1"),
+    typed("ps", "rental", "2026-11", "income/550-0010", 20_000, "TOWER A-2"),
+    typed("none", "rental", "2026-11", "income/550-0010", 40_000, "GARDEN 1-2"),
+    typed("ps", "rental", "2026-11", "deductions/utilities/420-0010", -6_000, "TOWER A-2"),
+    typed("lt", "rental", "2026-10", "owners/651-0000", -45_000, "TOWER A-1"),
+    typed("ps", "rental", "2026-11", "owners/652-0000", -35_000, "TOWER A-1"),
+    typed("noUnit", "rental", "2026-11", "expenses/running/900-W002", -4_000, "SUPPLIER FIVE"),
+  ],
+  revenue: "income",
 };

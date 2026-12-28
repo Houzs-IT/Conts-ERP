@@ -275,10 +275,11 @@ export type RentalLedger = { columns: Record<RentalColumn, Parameters<typeof pnl
 /** The four contract types' columns, to stand beside the period's own; each % is of its own income. */
 export const typeLines = (r: RentalLedger): Array<{ key: string; lines: FlatLine[] }> => COLUMNS.map((k) => ({ key: k, lines: lessLines(pnlLines(r.columns[k]), []) }));
 
-/** What the four columns do not have, in words. */
-export function typeNotes({ left }: RentalLedger): string[] {
+/** What the four columns do not have, in words. `called`: what the two sides are on the statement; on Receipts and payments
+    they are receipts and payments. */
+export function typeNotes({ left }: Pick<RentalLedger, "left">, called: Record<keyof Side, string> = { incomeSen: "income", costSen: "costs" }): string[] {
   const words = (what: string, { incomeSen, costSen }: Side): string[] => {
-    const sides = [...(incomeSen ? [`income of ${rm(incomeSen)}`] : []), ...(costSen ? [`costs of ${rm(costSen)}`] : [])];
+    const sides = [...(incomeSen ? [`${called.incomeSen} of ${rm(incomeSen)}`] : []), ...(costSen ? [`${called.costSen} of ${rm(costSen)}`] : [])];
     return sides.length ? [`${sides.join(" and ")} ${what}`] : [];
   };
   const parts = [...words("with no unit", left.noUnit), ...words("on units kept for the company's own use", left.own), ...words("on units with no contract that month", left.none)];

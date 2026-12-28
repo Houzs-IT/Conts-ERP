@@ -15,13 +15,16 @@
      · a bill's line for a unit a renovation team uses is Renovation's, as the bill's own entry has it;
      · a row's money goes by the customer or supplier and, under them, the unit or project, or by the unit or project alone,
        else by whom it went to, the words on it or its document; an identity number after a name is left out;
+     · Rental's own statement has the same money in the categories of its Profit and loss, each figure with the contract type
+       its unit was on that month, and is there without the types when Property OS cannot give them;
      · an account's own lines add up to its figure, name by name, each with the bank or cash account it moved; both are read
        with the statements' key. */
 import { Hono } from 'hono';
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fakeSb, type Row } from '../src/scm/lib/fake-postgrest';
 import { moneyEntries, moneyEntriesHandler, moneyInOut, moneyInOutHandler, movesOf, type MoneyInOut, type Side } from '../src/conts/money-in-out';
 import type { Part } from '../src/conts/money-statement';
+import type { UnitPlace } from '../src/conts/pnl-rental-split';
 
 const CO = 1;
 const CLEANING = 'sub-cleaning', MAINTENANCE = 'sub-maintenance';
@@ -446,11 +449,90 @@ describe("an account's own lines", () => {
   });
 });
 
+describe("Rental's own statement", () => {
+  /* A-2 is a unit we only manage: a tenant's rent, kept for its owner, and passed on by AutoCount, on the rent's own account,
+     then by a voucher. A-1's tenant gets some rent back. */
+  const accounts = [...ACCOUNTS, account('550-0060', 'RENT', 'INCOME', 'SALES'), account('405-0004', 'RENT KEPT FOR OWNERS', ...OWED), account('652-0000', "OWNERS' SHARE", 'EXPENSE', 'COST OF GOODS SOLD')];
+  const own = (over: Partial<typeof TABLES> = {}) => world({ accounts, v_gl_entries: [
+    ...LINES,
+    ...entry('JE-60', '2026-11-20', 'RCT R-60', [['310-0010', 180_000], ['405-0004', -180_000, { ...RENTAL, ...UNIT_2 }]]),
+    ...entry('JE-61', '2026-11-21', 'ACJ AC-61', [['550-0060', 100_000, { ...RENTAL, ...UNIT_2 }], ['310-0010', -100_000]]),
+    ...entry('JE-62', '2026-12-21', 'PV PV-62', [['405-0004', 70_000, { ...RENTAL, ...UNIT_2 }], ['310-0010', -70_000]]),
+    ...entry('JE-63', '2026-11-22', 'PV PV-63', [['550-0060', 5_000, { ...RENTAL, ...UNIT_1 }], ['310-0010', -5_000]]),
+    ...entry('JE-64', '2026-12-10', 'PV PV-64', [['652-0000', 90_000, { ...RENTAL, ...UNIT_1 }], ['310-0010', -90_000]]),
+  ], ...over });
+  /* A-1 was let long term until the end of November. */
+  const PLACES: Record<string, Record<string, UnitPlace>> = { '2026-11': { 'u-1': 'lt', 'u-2': 'lm' }, '2026-12': { 'u-1': 'ps', 'u-2': 'lm' } };
+  const places = new Map(Object.entries(PLACES));
+  const statement = (sb = own(), types: Parameters<typeof moneyInOut>[4] = { ok: true, places }) => moneyInOut(sb, CO, '2026-11-01', '2026-12-31', types);
+
+  test('its Profit and loss’s categories in order, with the running totals between them', async () => {
+    expect(labels(await statement())).toEqual([
+      'Income', '  550-0010 · STAYS', '  550-0060 · RENT', '  405-0004 · RENT KEPT FOR OWNERS',
+      'Less: Deductions', '  Utilities', '    420-0010 · ACCRUED ELECTRICITY',
+      '= Net income',
+      "Less: Owners' part", "  652-0000 · OWNERS' SHARE", '  405-0004 · RENT KEPT FOR OWNERS, passed on to owners', '  550-0060 · RENT, passed on to owners',
+      '= Operator income',
+      'Less: Expenses', '  Airbnb cost', '    400-0000 · TRADE CREDITORS', '  Other expense', '    900-B001 · CARD CHARGES', '  Non-operating expense', '    Office and admin', '      900-W002 · SOFTWARE',
+      '= Net cash from operating',
+      'Less: Assets bought and deposits paid', '  330-0001 · DEPOSITS PAID',
+      '= Net cash change before loans',
+      '= Receipts less payments',
+    ]);
+  });
+
+  test("each figure with the contract type its unit was on in the money's own month", async () => {
+    const r = await statement();
+    expect([r.revenue, r.untyped]).toEqual(['income', null]);
+    const at = (month: string) => r.figures.filter((f) => f.month === month).map((f) => [f.row, f.type, f.sen]).sort();
+    expect(at('2026-11')).toEqual([
+      ['assets-out/330-0001', 'noUnit', -40_000],
+      ['deductions/utilities/420-0010', 'noUnit', 2_500],
+      ['expenses/running/office/900-W002', 'lm', -40_000],
+      ['expenses/selling/900-B001', 'noUnit', -9_000],
+      ['income/405-0004', 'lm', 180_000],
+      ['income/550-0010', 'lm', -60_000],
+      ['income/550-0010', 'lt', 200_000],
+      // Paid back to the tenant: no owner's.
+      ['income/550-0060', 'lt', -5_000],
+      ['owners/550-0060', 'lm', -100_000],
+    ]);
+    expect(at('2026-12')).toEqual([['expenses/airbnb/400-0000', 'ps', -9_000], ['owners/405-0004', 'lm', -70_000], ['owners/652-0000', 'ps', -90_000]]);
+    // A unit Property OS does not know has no contract.
+    const unknown = await statement(own(), { ok: true, places: new Map([['2026-11', {}], ['2026-12', PLACES['2026-12']!]]) });
+    expect(new Set(unknown.figures.filter((f) => f.month === '2026-11').map((f) => f.type))).toEqual(new Set(['none', 'noUnit']));
+  });
+
+  test("is Rental's part of the company's, to the sen, and no one else's", async () => {
+    const [r, all] = [await statement(), await report(own())];
+    expect(new Set(r.figures.map((f) => f.part))).toEqual(new Set(['rental']));
+    for (const month of r.months) expect(sides(r, 'rental', month)).toEqual(sides(all, 'rental', month));
+    // The rest is the same answer: the departments there are, and what the bank and cash accounts held.
+    expect([r.parts, r.accounts, r.cardSen]).toEqual([all.parts, all.accounts, all.cardSen]);
+  });
+
+  test('is there without the types when they cannot be had', async () => {
+    const r = await statement(own(), Promise.resolve({ ok: false, status: 502, reason: 'The Unit report could not be reached.' }));
+    expect(r.untyped).toBe('The Unit report could not be reached.');
+    expect(r.figures.every((f) => !('type' in f))).toBe(true);
+    expect(figures(r)).toEqual(figures(await statement()));
+  });
+
+  test("a row's own lines add up to its figure", async () => {
+    const r = await statement();
+    for (const { id } of r.rows.filter((x) => x.kind === 'row')) {
+      const lines = await moneyEntries(own(), CO, '2026-11-01', '2026-12-31', 'rental', id);
+      expect([id, lines.reduce((s, e) => s + e.amountSen, 0)]).toEqual([id, figures(r)[id]]);
+    }
+    expect(await moneyEntries(own(), CO, '2026-11-01', '2026-12-31', 'rental', 'owners/550-0060')).toMatchObject([{ jeNo: 'JE-61', names: ['TOWER A-2'], amountSen: -100_000 }]);
+  });
+});
+
 describe('who reads it', () => {
-  const app = (perms: string[], missing: Record<string, string[]> = {}) => {
+  const app = (perms: string[], missing: Record<string, string[]> = {}, email = 'a@b.c') => {
     const a = new Hono();
     a.use('*', async (c, next) => {
-      c.set('houzsUser' as never, { name: 'x', email: 'a@b.c', permissions_set: new Set(perms) } as never);
+      c.set('houzsUser' as never, { name: 'x', email, permissions_set: new Set(perms) } as never);
       c.set('supabase' as never, world({}, missing) as never);
       c.set('companyId' as never, CO as never);
       c.set('allowedCompanyIds' as never, [CO] as never);
@@ -458,10 +540,12 @@ describe('who reads it', () => {
     });
     a.get('/r', moneyInOutHandler as never);
     a.get('/e', moneyEntriesHandler as never);
-    return async (path: string): Promise<[number, Record<string, unknown>]> => { const res = await a.request(path); return [res.status, await res.json() as Record<string, unknown>]; };
+    const env = { CONTS_SSO_SECRET: 'x'.repeat(40), PUBLIC_APP_URL: 'https://erp.example.com' };
+    return async (path: string): Promise<[number, Record<string, unknown>]> => { const res = await a.request(path, undefined, env); return [res.status, await res.json() as Record<string, unknown>]; };
   };
   const BOOKS = ['scm.payment_voucher.post'];
   const PERIOD = 'from=2026-11-01&to=2026-11-30';
+  afterEach(() => vi.unstubAllGlobals());
 
   test("the statements' key, a period of whole days, and an account of the report", async () => {
     for (const path of ['/r', '/e']) {
@@ -473,6 +557,31 @@ describe('who reads it', () => {
     expect((await app(BOOKS)(`/e?${PERIOD}&view=overall&row=tax/491-0001`))[1]).toMatchObject({ entries: [{ jeNo: 'JE-08', amountSen: -5_000 }] });
     expect((await app(BOOKS)(`/e?${PERIOD}&view=rental&row=tax/491-0001`))[1]).toEqual({ entries: [] });
     for (const query of ['view=overall', 'view=nowhere&row=tax/491-0001']) expect((await app(BOOKS)(`/e?${PERIOD}&${query}`))[0]).toBe(400);
+  });
+
+  test("Rental's asks Property OS for the units' contract types in every month, and only Rental's does", async () => {
+    const asked: Array<Record<string, unknown>> = [];
+    const units = { 'u-1': 'ps', 'u-2': 'lm' };
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { months: string[] };
+      asked.push(body);
+      return new Response(JSON.stringify({ months: Object.fromEntries(body.months.map((m) => [m, { units }])) }));
+    });
+    const types = (body: Record<string, unknown>) => new Set((body as unknown as MoneyInOut).figures.map((f) => f.type));
+    const [status, rental] = await app(BOOKS)('/r?from=2026-10-15&to=2026-12-31&view=rental');
+    expect([status, rental.untyped, types(rental)]).toEqual([200, null, new Set(['ps', 'lm', 'noUnit'])]);
+    expect(asked).toMatchObject([{ months: ['2026-10', '2026-11', '2026-12'], unitsOnly: true }]);
+    expect(types((await app(BOOKS)(`/r?${PERIOD}`))[1])).toEqual(new Set([undefined]));
+    // Without the statements' key nothing is asked.
+    expect((await app([])(`/r?${PERIOD}&view=rental`))[0]).toBe(403);
+    expect(asked).toHaveLength(1);
+  });
+
+  test("Rental's comes without the types, and says why, when Property OS does not answer or the person has no email", async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ error: { message: 'Not open to you.' } }), { status: 403 }));
+    const refused = await app(BOOKS)(`/r?${PERIOD}&view=rental`);
+    expect([refused[0], refused[1].untyped, (refused[1] as unknown as MoneyInOut).figures.length > 0]).toEqual([200, 'Not open to you.', true]);
+    expect((await app(BOOKS, {}, '')(`/r?${PERIOD}&view=rental`))[1].untyped).toBe('Your account has no email to ask the Unit report with.');
   });
 
   test('a read that fails is said, never a smaller figure', async () => {

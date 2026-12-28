@@ -3,7 +3,12 @@
 // page's format, with the subtotals of the owner's own cash flow (money-statement.ts).
 //
 //   GET /accounting/reports/money-in-out?from=YYYY-MM-DD&to=YYYY-MM-DD
+//   GET /accounting/reports/money-in-out?from=&to=&view=rental                             Rental's own statement
 //   GET /accounting/reports/money-in-out/entries?from=&to=&view=overall&row=<a row's id>   what one figure is made of
+//
+// Rental's own statement (owner, 28 Dec 2026: the categories of its Profit and loss) has its own headings, and says of each
+// figure which contract type its unit was on in the month of the money, as Property OS has it (pnl-rental-split.ts). When that
+// cannot be had, the statement is there without the types, and `untyped` says why.
 //
 // Money is what the bank and cash accounts hold: every account the chart marks as money, petty cash included. An entry
 // moves it by the net of its lines on those accounts:
@@ -39,10 +44,12 @@ import { canReadBooks } from '../scm/lib/houzs-perms';
 import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
 import { tagLabels } from '../scm/routes/accounting-ledger';
 import { readWindows } from '../scm/routes/accounting-reports';
+import { FOR_OWNERS, RENT } from '../scm/shared/unit-money';
 import { CLEANING_DEBTOR } from './cleaning-billing';
 import { CLEANING_PROJECT, keptBills, paidFor, shareOver, type Cost } from './autocount-payments';
-import { BEFORE_LOANS, LOANS, NET, PARTS, REVENUE, headingOf, isSomeones, isSuppliers, rowId, statementRows, type Part, type Placed, type StatementRow } from './money-statement';
+import { BEFORE_LOANS, LOANS, NET, PARTS, isSomeones, isSuppliers, rowId, statementOf, type Part, type Placed, type StatementRow } from './money-statement';
 import { ownUseOf } from './own-use';
+import { NO_EMAIL, askUnitPlaces, askerEmail, placeOf, type LinePlace } from './pnl-rental-split';
 import { cleaningTeam, loadSubDepartments, maintenanceTeam } from './sub-departments';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped throughout the acc layer */
@@ -145,14 +152,16 @@ async function billsPaidBy(sb: Db, companyId: number, vouchers: readonly string[
 
 /** One amount of a receipt or a payment: how much, on which row, whose. `sen` is above zero when money came in and below when
     it went out, `side` which of the two its entry is; `who` is whom it came from or went to, `place` the unit or project it
-    was for, `bank` the bank or cash account it moved, `names` what it goes by under its row, one under the other. */
+    was for and `unitId` the unit's id, `bank` the bank or cash account it moved, `names` what it goes by under its row, one under
+    the other. */
 type Amount = Placed & {
   side: Side; sen: number; part: Part;
-  line: GlLine; who: string | null; place: string | null; note: string | null; bank: string; names: string[];
+  line: GlLine; who: string | null; place: string | null; unitId: string | null; note: string | null; bank: string; names: string[];
 };
 type Moved = { outsideSen: number; betweenSen: number };
 type Books = {
   accounts: Map<string, Account>; parts: Part[];
+  /** The asked department's, on its own statement; every one's on the company's. */
   amounts: Amount[];
   /** The building each unit and project is in, by its name. */
   buildings: Record<string, string>;
@@ -204,7 +213,7 @@ const nameOnly = (name: string | null): string | null => name?.replace(/\s*\((?:
 const oneName = (name: string): string => name.toUpperCase().replace(/[.\s]+/g, ' ').trim();
 const NO_PLACE = 'No unit or project';
 
-async function readBooks(sb: Db, companyId: number, from: string, to: string): Promise<Books> {
+async function readBooks(sb: Db, companyId: number, from: string, to: string, asked: Part | null): Promise<Books> {
   const [chart, teams, roles] = await Promise.all([
     paginateAll<{ account_code: string; account_name: string | null; account_type: string; section: string | null; acc_money: boolean | null }>((f, t) =>
       sb.from('accounts').select('account_code, account_name, account_type, section, acc_money').eq('company_id', companyId).order('account_code').range(f, t)),
@@ -284,7 +293,11 @@ async function readBooks(sb: Db, companyId: number, from: string, to: string): P
       const tags: Tags = { ...line, ...of };
       /* The Cleaning team's customers pay in Rental (cleaning-billing.ts). */
       const part = cleaning && line.party_code === CLEANING_DEBTOR ? 'cleaning' : partOf(tags);
+      if (asked !== null && part !== asked) return;
       const { name, section } = accounts.get(code ?? '') ?? { name: code, section: '' };
+      /* The rent of a unit we only manage, paid to its owner: AutoCount (until November 2026) had it on the rent's own account. */
+      const passedOn = side === 'out' && (code === FOR_OWNERS || (code === RENT && line.source_type === 'ACJ'));
+      const account = code === null ? AHEAD.name : `${code} · ${name}`;
       const who = nameOnly(line.party_name || payee);
       const place = unitOrProject(tags);
       /* A unit let under two listings is one name (owner, 28 Dec 2026); `place` still says which of the two. */
@@ -292,8 +305,8 @@ async function readBooks(sb: Db, companyId: number, from: string, to: string): P
       const note = wordsOf(tags);
       const names = who && (code === null || isSomeones(code)) ? [oneName(who), unit ?? NO_PLACE] : [unit ?? (who ? oneName(who) : note || line.source_doc_no || line.je_no)];
       amounts.push({
-        ...headingOf({ code, section, part, sen }), key: code ?? AHEAD.key, label: code === null ? AHEAD.name : `${code} · ${name}`,
-        side, sen, part, line, who, place, note, bank, names,
+        ...statementOf(asked).headingOf({ code, section, part, sen, passedOn }), key: code ?? AHEAD.key, label: asked === 'rental' && passedOn ? `${account}, passed on to owners` : account,
+        side, sen, part, line, who, place, unitId: tags.unit_id, note, bank, names,
       });
     };
     const bySupplier = settles(lines);
@@ -317,8 +330,9 @@ async function readBooks(sb: Db, companyId: number, from: string, to: string): P
 /* ── The report ────────────────────────────────────────────────────────── */
 
 /** What came to a row in a month (YYYY-MM) under one name, or under one name and what is under that: in sen, money out below
-    zero. `side`: whether it was on a receipt or a payment; a receipt may have a cost taken off it. */
-export type MoneyFigure = { part: Part; month: string; side: Side; row: string; names: string[]; sen: number };
+    zero. `side`: whether it was on a receipt or a payment; a receipt may have a cost taken off it. `type`: on Rental's own
+    statement, the contract type its unit was on that month, or why it is in no type's column. */
+export type MoneyFigure = { part: Part; month: string; side: Side; row: string; names: string[]; sen: number; type?: LinePlace };
 /** What a bank or cash account held, and what came in, went out and moved between the company's own, in each month. */
 export type MoneyAccount = { code: string; name: string; months: Record<string, { openingSen: number; inSen: number; outSen: number; betweenSen: number; closingSen: number }> };
 export type MoneyInOut = {
@@ -339,17 +353,30 @@ export type MoneyInOut = {
   cardSen: number;
   /** The months with payments AutoCount made, which are read by their amounts. */
   autocount: string[];
+  /** On Rental's own statement, why its figures have no contract type; else null. */
+  untyped: string | null;
 };
+/** Each unit's contract type in each month, or why it cannot be had. */
+type UnitTypes = Awaited<ReturnType<typeof askUnitPlaces>>;
 
-export async function moneyInOut(sb: Db, companyId: number, from: string, to: string): Promise<MoneyInOut> {
-  const books = await readBooks(sb, companyId, from, to);
+/** Every month a period has days in (YYYY-MM), oldest first. */
+const monthsOf = (from: string, to: string): string[] => Array.from({ length: monthsBetween(from.slice(0, 7), to.slice(0, 7)) }, (_, i) => addMonths(from.slice(0, 7), i));
+
+/** The company's statement, with every department's figures; with `rental`, Rental's own, with Rental's alone. */
+export async function moneyInOut(sb: Db, companyId: number, from: string, to: string, rental?: UnitTypes | Promise<UnitTypes>): Promise<MoneyInOut> {
+  const own = rental ? 'rental' : null;
+  const statement = statementOf(own);
+  const [books, types] = await Promise.all([readBooks(sb, companyId, from, to, own), rental]);
   const figures = new Map<string, MoneyFigure>();
   for (const a of books.amounts) {
-    const at = { part: a.part, month: a.line.entry_date.slice(0, 7), side: a.side, row: rowId(a), names: a.names };
+    const at = {
+      part: a.part, month: a.line.entry_date.slice(0, 7), side: a.side, row: rowId(a), names: a.names,
+      ...(types?.ok ? { type: placeOf(types.places, a.line.entry_date, a.unitId) } : {}),
+    };
     const id = JSON.stringify(at);
     figures.set(id, { ...at, sen: (figures.get(id)?.sen ?? 0) + a.sen });
   }
-  const months = Array.from({ length: monthsBetween(from.slice(0, 7), to.slice(0, 7)) }, (_, i) => addMonths(from.slice(0, 7), i));
+  const months = monthsOf(from, to);
   const accounts = [...books.accounts].filter(([, a]) => a.money).map(([code, { name }]): MoneyAccount => {
     let held = books.opening.get(code) ?? 0;
     return { code, name, months: Object.fromEntries(months.map((month) => {
@@ -363,9 +390,9 @@ export async function moneyInOut(sb: Db, companyId: number, from: string, to: st
     })) };
   }).filter((a) => Object.values(a.months).some((m) => Object.values(m).some((sen) => sen !== 0)));
   return {
-    from, to, months, parts: books.parts, rows: statementRows([...new Map(books.amounts.map((a) => [rowId(a), a])).values()]),
-    figures: [...figures.values()], buildings: books.buildings, revenue: REVENUE, loans: LOANS, beforeLoans: BEFORE_LOANS, net: NET,
-    accounts, cardSen: books.cardSen, autocount: [...books.autocount].sort(),
+    from, to, months, parts: books.parts, rows: statement.rows([...new Map(books.amounts.map((a) => [rowId(a), a])).values()]),
+    figures: [...figures.values()], buildings: books.buildings, revenue: statement.revenue, loans: LOANS, beforeLoans: BEFORE_LOANS, net: NET,
+    accounts, cardSen: books.cardSen, autocount: [...books.autocount].sort(), untyped: types && !types.ok ? types.reason : null,
   };
 }
 
@@ -377,10 +404,10 @@ export type MoneyEntry = {
   names: string[]; who: string | null; place: string | null; note: string | null; bank: string; amountSen: number;
 };
 
-/** What an account's figure is made of, oldest first. */
+/** What an account's figure is made of, on a department's own statement or the company's, oldest first. */
 export async function moneyEntries(sb: Db, companyId: number, from: string, to: string, part: Part | null, row: string): Promise<MoneyEntry[]> {
-  const books = await readBooks(sb, companyId, from, to);
-  const own = books.amounts.filter((a) => rowId(a) === row && (part === null || a.part === part));
+  const books = await readBooks(sb, companyId, from, to, part);
+  const own = books.amounts.filter((a) => rowId(a) === row);
   const named = await resolveJournalRefs(sb, companyId, own.map(({ line }) => ({ jeNo: line.je_no, sourceType: line.source_type, sourceDocNo: line.source_doc_no })));
   if (!named.ok) throw new Error(named.reason);
   return own
@@ -409,10 +436,17 @@ function asked(c: Ctx): Asked | Response {
 }
 const failed = (c: Ctx, e: unknown): Response => c.json({ error: 'load_failed', message: `Receipts and payments could not be read: ${(e as Error).message}` }, 500);
 
+/** The units' contract types over the period, for the person asking. */
+async function unitTypes(c: Ctx, from: string, to: string): Promise<UnitTypes> {
+  const email = askerEmail(c);
+  return email ? askUnitPlaces(c.env, email, monthsOf(from, to)) : { ok: false, status: 403, reason: NO_EMAIL.message };
+}
+
 export const moneyInOutHandler = async (c: Ctx): Promise<Response> => {
   const q = asked(c);
   if (q instanceof Response) return q;
-  try { return c.json(await moneyInOut(q.sb, q.companyId, q.from, q.to)); } catch (e) { return failed(c, e); }
+  const rental = c.req.query('view') === 'rental' ? unitTypes(c, q.from, q.to) : undefined;
+  try { return c.json(await moneyInOut(q.sb, q.companyId, q.from, q.to, rental)); } catch (e) { return failed(c, e); }
 };
 
 export const moneyEntriesHandler = async (c: Ctx): Promise<Response> => {

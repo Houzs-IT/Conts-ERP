@@ -287,7 +287,7 @@ function useFits(watch: boolean) {
 /** The statement. `pct`: a % beside each amount (the P&L's profits). `names`: what a click on a line's name does, null where
     nothing. `under`: what is open right under a line, as wide as can be seen, starting where its name does. `pinHead`: a long
     one keeps its months at the top of the page while its lines go by, where it is not wider than the page. `layered`: one with
-    subtotals under subtotals, each on a band, its names stepping in less on a phone. */
+    subtotals under subtotals, each on a band, its names stepping in less on a phone and its columns closer once there are many. */
 export function StatementTable<L extends StatementLine>({ title, heading, columns, lines, pct: withPct = false, names, under, pinHead = false, layered = false }: {
   title: string; heading: string; columns: readonly StatementColumn[]; lines: readonly L[]; pct?: boolean;
   names?: (line: L) => NameClick | null;
@@ -299,6 +299,7 @@ export function StatementTable<L extends StatementLine>({ title, heading, column
   /* Under the app's own bars, or at the very top inside Property OS (embed.css). A cell that stays put leaves its border
      behind, so its line is a shadow. */
   const pinned = fits ? { className: "sticky top-14 lg:top-[52px]", style: { zIndex: 2, borderBottom: 0, boxShadow: `inset 0 -1px 0 ${C.border}` } } : null;
+  const closer = layered && columns.length > 6;
   return (
     <div ref={scroller} style={fits ? { ...card, overflowX: "clip", overflowY: "clip" } : card}>
       <table ref={table} aria-label={title} style={{ width: "100%", borderCollapse: "collapse" }}>
@@ -306,9 +307,9 @@ export function StatementTable<L extends StatementLine>({ title, heading, column
           <tr>
             <th className={pinned?.className} style={{ ...th, textAlign: "left", position: "sticky", left: 0, zIndex: 2, background: C.surface, boxShadow: `1px 0 0 ${C.rule}`, ...pinned?.style }}>{heading}</th>
             {columns.map((c) => (
-              <th key={c.key} colSpan={withPct ? 2 : 1} className={pinned?.className} style={{ ...th, background: c.cumulative ? C.band : C.surface, borderLeft: `1px solid ${C.rule}`, ...pinned?.style }}>
+              <th key={c.key} colSpan={withPct ? 2 : 1} className={pinned?.className} style={{ ...th, ...(closer ? { padding: "10px 8px" } : {}), background: c.cumulative ? C.band : C.surface, borderLeft: `1px solid ${C.rule}`, ...pinned?.style }}>
                 {c.label}
-                {c.sub && <div style={{ fontSize: 11, letterSpacing: 0, textTransform: "none", fontWeight: 400, color: C.muted, marginTop: 2 }}>{c.sub}</div>}
+                {c.sub && <div style={{ fontSize: 11, letterSpacing: 0, textTransform: "none", fontWeight: 400, color: C.muted, marginTop: 2, ...(layered ? { whiteSpace: "normal", textWrap: "balance" } : {}) }}>{c.sub.replace(" ·", "\u00a0·")}</div>}
               </th>
             ))}
           </tr>
@@ -322,7 +323,7 @@ export function StatementTable<L extends StatementLine>({ title, heading, column
                 <tr style={{ background: look.bg }}>
                   <td style={{ ...td, textAlign: "left", padding: indent(l.depth, layered), fontWeight: look.weight, position: "sticky", left: 0, zIndex: 1, background: look.bg, boxShadow: `1px 0 0 ${C.rule}`, whiteSpace: "normal", minWidth: NAMES_WIDTH }}><LineName line={l} click={names?.(l) ?? null} /></td>
                   {columns.map((c) => {
-                    const own: CSSProperties = { ...td, ...(withPct ? {} : { paddingRight: 12 }), borderLeft: `1px solid ${C.rule}` };
+                    const own: CSSProperties = { ...td, ...(closer ? { padding: 8 } : withPct ? {} : { paddingRight: 12 }), borderLeft: `1px solid ${C.rule}` };
                     if (c.beside) { const { shown, color } = besideText(l, c); return <td key={c.key} style={{ ...own, color }}>{shown}</td>; }
                     const { amountSen, text, pct } = cellOf(l, c.key);
                     const band = c.cumulative && l.kind !== "net" && l.kind !== "total" ? { background: C.band } : {};
