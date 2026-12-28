@@ -27,9 +27,11 @@ import { dateOrNull } from '../lib/date-coerce';
 import { paginateAll } from '../lib/paginate-all';
 import { todayMyt } from '../lib/my-time';
 import { postJournal, reverseJournal } from '../../acc/engine';
-import { DEFAULT_DEPARTMENT, isDepartment, splitByDepartment, type Department, type RuleLine } from '../../acc/rules';
+import { bookedTags, DEFAULT_DEPARTMENT, isDepartment, splitByDepartment, type Department, type OwnUse, type RuleLine } from '../../acc/rules';
 import { readLineTags, unknownTags } from '../../conts/line-tags';
+import { ownUseOf } from '../../conts/own-use';
 import { plannedRents, saveRents } from '../../conts/receipt-rents';
+import { staysAfter } from '../../conts/stay-months-routes';
 import { checkProjectsFit, resolveLinesSub, type SubDepartment } from '../../conts/sub-departments';
 import { keepReceived } from '../../conts/unit-money';
 
@@ -85,18 +87,19 @@ const lineRows = (companyId: number, receiptId: string, lines: readonly ReceiptL
 
 /** Dr the bank, Cr each line. The bank is debited per department (one line when the receipt has one), so each
     department's books balance on their own. */
-function receiptRuleLines(bank: string, payer: string, receiptNumber: string, lines: ReceiptLine[]): RuleLine[] {
+function receiptRuleLines(bank: string, payer: string, receiptNumber: string, lines: ReceiptLine[], own: OwnUse): RuleLine[] {
+  const credits = lines.map((l) => ({
+    accountCode: l.code, debitSen: 0, creditSen: l.amountSen,
+    partyType: null, partyCode: null, partyName: null,
+    notes: l.description ?? receiptNumber, projectId: l.projectId, ...bookedTags(l, own),
+  }));
   return [
-    ...splitByDepartment(lines.map((l) => ({ department: l.department, sen: l.amountSen }))).map((part) => ({
+    ...splitByDepartment(credits.map((l) => ({ department: l.department, sen: l.creditSen }))).map((part) => ({
       accountCode: bank, debitSen: part.sen, creditSen: 0,
       partyType: null, partyCode: null, partyName: payer,
       notes: `Receipt ${receiptNumber} — ${payer}`, department: part.department,
     })),
-    ...lines.map((l) => ({
-      accountCode: l.code, debitSen: 0, creditSen: l.amountSen,
-      partyType: null, partyCode: null, partyName: null,
-      notes: l.description ?? receiptNumber, department: l.department, projectId: l.projectId, unitId: l.unitId, subDepartmentId: l.subDepartmentId ?? null,
-    })),
+    ...credits,
   ];
 }
 import { requireLeafAccount } from './accounting-chart';
@@ -240,11 +243,12 @@ export const createReceiptHandler = async (c: any): Promise<Response> => {
       sourceType: 'RCT',
       sourceDocNo: no,
       narration: `Receipt ${no} — ${payer}`,
-      lines: receiptRuleLines(bank, payer, no, lines),
+      lines: receiptRuleLines(bank, payer, no, lines, await ownUseOf(tx, coId, lines.map((l) => l.unitId))),
     });
     if (!r.ok) return c.json({ error: 'post_failed', reason: (r as { reason?: string }).reason ?? r.status }, 500);
     try { await saveRents(tx, coId, no, plannedRents(no, receiptDate, lines)); }
     catch (e) { return c.json({ error: 'post_failed', reason: (e as Error).message }, 500); }
+    staysAfter(c, coId, lines.map((l) => l.code));
     return c.json({ ok: true, receipt: { id, receiptNumber: no, totalSen }, ...(moved.length ? { moved } : {}) }, 201);
   });
 };
@@ -275,6 +279,7 @@ export const voidReceiptHandler = async (c: any): Promise<Response> => {
     const { error: upErr } = await tx.from('acc_receipts')
       .update({ status: 'CANCELLED' }).eq('company_id', receipt.company_id).eq('id', receipt.id);
     if (upErr) return c.json({ error: 'save_failed', reason: upErr.message }, 500);
+    staysAfter(c, receipt.company_id);
     return c.json({ ok: true });
   });
 };
@@ -417,7 +422,7 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
       entryDate: oldDate,
     });
     if (!rev.ok) return c.json({ error: 'reverse_failed', status: rev.status, reason: (rev as { reason?: string }).reason ?? rev.status }, 500);
-    const ruleLines = receiptRuleLines(bank, payer, receipt.receipt_number, lines);
+    const ruleLines = receiptRuleLines(bank, payer, receipt.receipt_number, lines, await ownUseOf(tx, coId, lines.map((l) => l.unitId)));
     const r = await postJournal(tx, {
       companyId: coId,
       entryDate: receiptDate,
@@ -429,6 +434,7 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
     if (!r.ok) return c.json({ error: 'post_failed', status: r.status, reason: (r as { reason?: string }).reason ?? r.status }, 500);
     try { await saveRents(tx, coId, receipt.receipt_number, plannedRents(receipt.receipt_number, receiptDate, lines)); }
     catch (e) { return c.json({ error: 'post_failed', reason: (e as Error).message }, 500); }
+    staysAfter(c, coId);
     return c.json({ ok: true, reposted: true, jeNo: r.jeNo, receipt: { id: receipt.id, receiptNumber: receipt.receipt_number, totalSen, receiptDate }, ...(moved.length ? { moved } : {}) });
   });
 };

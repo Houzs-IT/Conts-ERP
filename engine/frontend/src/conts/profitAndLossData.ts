@@ -34,6 +34,8 @@ export const PNL_VIEWS: readonly PnlViewInfo[] = [
 /** The view an address names; anything else is Overall. */
 export const viewOf = (v: string | null | undefined): PnlView => PNL_VIEWS.find((x) => x.id === v)?.id ?? "overall";
 export const viewInfo = (v: PnlView): PnlViewInfo => PNL_VIEWS.find((x) => x.id === v)!;
+/** Its place in the company, as a title writes it: "Overall (whole company)", "Airbnb › Rental". */
+export const viewName = (v: PnlView): string => viewInfo(v).title.replace(/^Profit and loss · /, "");
 
 const TEAM_NAME: Record<Team, RegExp> = { cleaning: /\bclean/i, maintenance: /\bmainten/i };
 

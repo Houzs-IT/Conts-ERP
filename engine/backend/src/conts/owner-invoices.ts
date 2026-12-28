@@ -30,6 +30,7 @@ import { findDuplicateSupplierBill } from '../scm/lib/duplicate-supplier-bill';
 import { chunkIn } from '../scm/lib/paginate-all';
 import { fmtSen } from '../scm/shared/format';
 import type { ManagedUnit, MonthRent } from './month-entries';
+import { onUsersTeams } from './own-use';
 import { OWED_FOR_BILLS } from './owner-bills';
 import { bookedAtEntry, RENT_ACCOUNT, SHARE_ACCOUNT, sortO2, type O2Item, type O2Part, type SortedO2 } from './owner-o2';
 import { ownerLineKey, unitsPaid } from './owner-vouchers';
@@ -152,7 +153,7 @@ export async function planOwnerMonth(db: any, companyId: number, m: OwnerMonth):
       ...own.flatMap((l) => movedO2(k.account, l.unitId, o2At.get(l.at) ?? [], sorted.chart)),
       ...(hadO2?.lines ?? []).filter((l) => l.unitId && keptUnits.has(l.unitId)),
     ];
-    const wantO2 = o2Lines.length ? { docNo: `${OWNER_O2_SOURCE}-${m.month}-${kind}`, entryDate: day, narration: `O2 of ${ref}, on the accounts it belongs to`, lines: o2Lines } : null;
+    const wantO2 = o2Lines.length ? (await onUsersTeams(db, companyId, [{ docNo: `${OWNER_O2_SOURCE}-${m.month}-${kind}`, entryDate: day, narration: `O2 of ${ref}, on the accounts it belongs to`, lines: o2Lines }]))[0]! : null;
 
     const plan: KindPlan = {
       month: m.month, kind, ref, day, supplier: await supplierOf(db, companyId, kind), had, want, hadO2, wantO2, refused: null,
@@ -227,20 +228,21 @@ async function saveInvoice(tx: any, companyId: number, p: KindPlan, names: Reado
     company_id: companyId, invoice_id: id, line_no: i + 1, description: words(l), debit_account_code: account, amount_sen: l.amountSen, department: 'rental', unit_id: l.unitId, owner_statement_id: l.statementId,
   })))).error);
   const control = apControlOf(await resolveRoles(tx, companyId), supplier);
-  await book(tx, companyId, 'API', {
+  const [entry] = await onUsersTeams(tx, companyId, [{
     docNo: no, entryDate: p.day, narration: `AP invoice ${no} — ${supplier.name ?? supplier.code} (${p.ref})`,
     lines: [
       ...lines.map((l): RuleLine => ({ accountCode: account, debitSen: l.amountSen, creditSen: 0, department: 'rental', unitId: l.unitId, notes: words(l) })),
       ...lines.map((l): RuleLine => ({ accountCode: control, debitSen: 0, creditSen: l.amountSen, partyType: 'SUPPLIER', partyCode: supplier.code, partyName: supplier.name, department: 'rental', unitId: l.unitId, notes: words(l) })),
     ],
-  });
+  }]);
+  await book(tx, companyId, 'API', entry!);
   return { id: id!, no, paidSen: paid, lines };
 }
 
-/** LM and R2R are entries and no bills (month-entries.ts): our fee on the units we only manage, and the rent from the
- *  tenants of the units we rent to let on. */
+/** LM, R2R and STAY are entries and no bills: our fee on the units we only manage, and the rent from the tenants of the units
+ *  we rent to let on (month-entries.ts); and what is moved between months by the nights guests stayed (stay-months.ts). */
 export type Standing = {
-  kind: OwnerKind | 'LM' | 'R2R'; ref: string; day: string;
+  kind: OwnerKind | 'LM' | 'R2R' | 'STAY'; ref: string; day: string;
   /** none: nothing is owed; missing: not in the ledger yet; changed: the Unit report says otherwise now. */
   state: 'none' | 'missing' | 'changed' | 'recorded' | 'refused';
   invoice: { id: string; no: string; totalSen: number; paidSen: number; units: number } | null;

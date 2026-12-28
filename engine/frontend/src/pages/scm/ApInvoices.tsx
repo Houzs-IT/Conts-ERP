@@ -364,13 +364,20 @@ export const ApInvoices = () => {
     mode: 'edit', initial: fromDetail(d, false), invoiceId: d.invoice.id, invoiceNumber: d.invoice.invoice_number,
     posted: d.invoice.status !== 'DRAFT', paidSen: Number(d.invoice.paid_sen),
   });
+  /* &edit=1 opens its form as well: Open and fix on the Formal invoices tab (finance, 28 Dec 2026). */
+  useEffect(() => {
+    if (searchParams.get('edit') !== '1' || !detail || detail.invoice.id !== searchParams.get('open')) return;
+    if (canCreate && byHand && detail.invoice.status !== 'CANCELLED') openEdit(detail);
+    setSearchParams((p) => { p.delete('edit'); return p; }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail, searchParams]);
   const openCopy = (d: Detail) => setForm({ mode: 'copy', initial: fromDetail(d, true), invoiceNumber: d.invoice.invoice_number });
 
   const submitForm = async (values: ApFormSubmit, pendingFiles: PvFilePayload[]) => {
     if (!form) return;
     try {
       if (form.mode === 'edit' && form.invoiceId) {
-        const res = await update.mutateAsync({ id: form.invoiceId, body: values });
+        const res = await update.mutateAsync({ id: form.invoiceId, body: values, replaced: form.initial.provisional === true && !values.provisional });
         setForm(null);
         void notify({
           title: `${res.invoice.invoice_number} saved`,

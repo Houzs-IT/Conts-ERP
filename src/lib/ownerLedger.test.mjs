@@ -145,6 +145,14 @@ test("the tenants' rent of the units we rent to let on is an entry, not a bill: 
   assert.equal(toRecord(books({ kinds: [standing('PS', 'recorded'), standing('R2R', 'missing')] })), true);
 });
 
+test('stays paid in another month are an entry too: what the month was given by the nights, or what was taken out of it', () => {
+  const text = (state, totalSen = 41300) => { const t = standingText(standing('STAY', state, { invoice: null, units: 2, totalSen })); return t && [t.what, t.how, t.ok]; };
+  assert.deepEqual(text('recorded'), ['Stays paid in another month STAY NOV26: RM 413.00 for 2 units', "added to the month's income, by the nights stayed", true]);
+  assert.deepEqual(text('recorded', -41300), ['Stays paid in another month STAY NOV26: RM 413.00 for 2 units', "taken out of the month's income, by the nights stayed", true]);
+  assert.deepEqual([text('missing')[1], text('changed')[1], text('none')], ['not in the books yet', 'changed since it was recorded', null]);
+  assert.equal(toRecord(books({ kinds: [standing('PS', 'recorded'), standing('STAY', 'missing')] })), true);
+});
+
 test('what is still to record, and what else to know', () => {
   assert.equal(toRecord(books({ kinds: [standing('PS', 'recorded'), standing('LT', 'none')] })), false);
   assert.equal(toRecord(books({ kinds: [standing('PS', 'changed')] })), true);

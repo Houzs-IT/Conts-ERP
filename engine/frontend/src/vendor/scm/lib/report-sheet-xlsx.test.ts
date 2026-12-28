@@ -73,6 +73,8 @@ describe('sheetMatrix', () => {
     expect(columnWidths(named('X'.repeat(50)))[0]).toEqual({ width: 62 });
     expect(columnWidths(named('X'.repeat(90)))[0]).toEqual({ width: 80 });
     expect(columnWidths(named('X'.repeat(90), []))[0]).toEqual({ width: 46 });
+    const long = named('X'.repeat(90));
+    expect(columnWidths({ ...long, tables: [{ ...long.tables[0]!, longNames: true }] })[0]).toEqual({ width: 108 });
   });
 
   /* Conts: the P&L's statement with a small table under it (By department; Compared with the ledger). */

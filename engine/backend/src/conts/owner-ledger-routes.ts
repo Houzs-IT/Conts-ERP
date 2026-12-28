@@ -81,8 +81,8 @@ function monthOf(b: Raw): OwnerMonth {
 }
 
 /** Reads the call, or says what is wrong with it; field staff keep no books. */
-async function readCall<T>(c: Ctx, parse: (b: Raw) => T): Promise<{ call: T; raw: Raw; companyId: number } | { no: Response }> {
-  if ((c.get('staff') as Staff).field) return { no: c.json({ error: 'forbidden', message: "Owners' entries are made by the office." }, 403) };
+export async function readCall<T>(c: Ctx, parse: (b: Raw) => T): Promise<{ call: T; raw: Raw; companyId: number } | { no: Response }> {
+  if ((c.get('staff') as Staff).field) return { no: c.json({ error: 'forbidden', message: 'These entries are made by the office.' }, 403) };
   const co = requireActiveCompanyId(c);
   if (!co.ok) return { no: c.json(co.refusal, 409) };
   try {

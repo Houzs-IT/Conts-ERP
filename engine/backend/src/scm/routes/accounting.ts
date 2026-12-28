@@ -41,6 +41,7 @@ import { cleaningChecksHandler } from '../../acc/cleaning-checks';
 import { maintenanceChargeHandler } from '../../acc/maintenance-charge';
 import { rentalSplitHandler } from '../../conts/pnl-rental-split';
 import { rentalLedgerHandler } from '../../conts/pnl-rental-ledger';
+import { moneyEntriesHandler, moneyInOutHandler } from '../../conts/money-in-out';
 import { setFinanceChargesHandler } from '../../conts/finance-payments';
 import { chooseJobHandler, maintenanceSpendHandler } from '../../conts/maintenance-spend';
 import {
@@ -103,6 +104,7 @@ import { projectsOfPurchaseInvoice } from '../../conts/project-limit';
 import { spreadOverProjects } from '../lib/po-project';
 import * as pettyCash from '../../conts/petty-cash-routes';
 import * as formalInvoice from '../../conts/formal-invoice-routes';
+import { readFormalInvoiceHandler, replaceQuotationHandler } from '../../conts/formal-invoice-check';
 import { listStaffEmailsHandler, putStaffEmailHandler } from '../../conts/staff-emails';
 import { financeTodoCountHandler, financeTodoHandler, todoSettingsGetHandler, todoSettingsPutHandler } from '../../conts/finance-todo-routes';
 import * as paymentRequests from '../../conts/payment-request-routes';
@@ -293,6 +295,9 @@ accounting.get('/reports/maintenance-charge', maintenanceChargeHandler);
 accounting.get('/reports/rental-split', rentalSplitHandler);
 /* ...and the ledger's own lines in the same columns, by the unit on each line (chew 22 Dec 2026) — conts/pnl-rental-ledger.ts. */
 accounting.get('/reports/rental-ledger', rentalLedgerHandler);
+/* Receipts and payments by department, and what a figure is made of (owner 28 Dec 2026) — conts/money-in-out.ts. */
+accounting.get('/reports/money-in-out', moneyInOutHandler);
+accounting.get('/reports/money-in-out/entries', moneyEntriesHandler);
 /* Maintenance spend: the month's receipt lines for maintenance jobs or on Maintenance (chew 4 Dec 2026) — conts/maintenance-spend.ts. */
 accounting.get('/reports/maintenance-spend', maintenanceSpendHandler);
 /* ...and a no-job line put on one of its unit's jobs there ("就放在到时让他们选job", chew 4 Dec 2026). */
@@ -339,6 +344,9 @@ accounting.put('/petty-cash/receipts/:id/recoveries', pettyCash.setReceiptRecove
 accounting.get('/formal-invoices', formalInvoice.financeFormalInvoicesHandler);
 accounting.post('/petty-cash/receipts/:id/formal-invoice', formalInvoice.receiptFormalInvoiceHandler);
 accounting.post('/payment-requests/:id/formal-invoice', formalInvoice.requestFormalInvoiceHandler);
+/* The Check button: what the invoice sent says, and the quotation replaced with it (conts/formal-invoice-check.ts). */
+accounting.post('/payment-requests/:id/formal-invoice/read', readFormalInvoiceHandler);
+accounting.post('/payment-requests/:id/formal-invoice/replace', replaceQuotationHandler);
 accounting.get('/petty-cash/overrides', pettyCash.listOverridesHandler);
 accounting.put('/petty-cash/overrides', pettyCash.putOverridesHandler);
 accounting.get('/staff-banks', pettyCash.listStaffBanksHandler);

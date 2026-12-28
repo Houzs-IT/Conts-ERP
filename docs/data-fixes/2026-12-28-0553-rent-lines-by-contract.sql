@@ -1,3 +1,10 @@
+-- APPLIED to production on 28 Dec 2026 (14:13 Malaysian time) as migration 0553_rent_lines_by_contract
+-- (migrate-production.yml, --only=0553_rent_lines_by_contract, the dry run first), after #2133 was merged. Kept here, not
+-- in migrations-pg: a one-off change of production rows; public.pos_migrations keeps its row. The run ended green: 11
+-- journals for 9 AutoCount lines; 9 receipt and voucher lines moved, 9 of them in the books; 0 long-term rents name
+-- another month and stay. Checked the same afternoon (read only): every entry in the ledger balances, no line on a bank
+-- account changed and the bank lines matched before still are, no receipt or voucher is left that the rule would put on
+-- another account, and what was there before is in backup.rent_lines_0553.
 -- 0553_rent_lines_by_contract: the rent and the owners' money booked before the engine kept them by the unit's contract
 -- (engine/backend/src/scm/shared/unit-money.ts; chew agreed on it, 22 Dec 2026) go on the accounts it gives. Until then
 -- they are all on 550-0060 LONG TERM INCOME: rent counts in the month it came in, not the one it is for, and November's
@@ -24,7 +31,6 @@
 -- It stops, and nothing changes, when the nine lines are not as they were checked on production on 28 Dec 2026, when an
 -- account cannot be booked to, or when a posted document's line is not in the books. What it did is listed in
 -- backup.rent_lines_0553, and it refuses to run when that is there. On an empty database it does nothing.
--- A one-off change of production rows: once applied it moves to docs/data-fixes.
 --
 -- REVERSAL, in one transaction, while the documents have not been saved again since:
 --   delete from scm.journal_entry_lines where journal_entry_id in (select row_id from backup.rent_lines_0553 where what = 'journal');

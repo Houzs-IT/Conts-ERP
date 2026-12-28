@@ -89,6 +89,7 @@ export const SCREENS_NOT_LISTED: Readonly<Record<string, string>> = {
   "/scm/credit-notes": "Finance menu page (credit and debit notes); the finance screens have no help entries yet.",
   "/scm/department-spend": "Finance menu page (spend by department); the finance screens have no help entries yet.",
   "/scm/pnl": "Finance menu page (profit and loss); the finance screens have no help entries yet.",
+  "/scm/receipts-and-payments": "Finance menu page (receipts and payments); the finance screens have no help entries yet.",
   "/scm/maintenance-spend": "Finance menu page (maintenance charged to owners); the finance screens have no help entries yet.",
   "/scm/ai-usage": "Finance menu page (AI usage cost); the finance screens have no help entries yet.",
   "/scm/deposit-invoices": "Finance menu page (deposit invoices); the finance screens have no help entries yet.",

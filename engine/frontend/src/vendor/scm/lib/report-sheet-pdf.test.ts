@@ -81,6 +81,14 @@ describe('the printed table', () => {
     expect(pageFor(months(8)).format).toBe('a3');
   });
 
+  /* Conts: the entries that are open on Receipts and payments print under their line, a sentence each. */
+  it('turns a statement with long names sideways, and gives them what the figures leave', () => {
+    const long = (n: number): ReportSheet => ({ title: '', subtitle: '', meta: [], tables: [{ longNames: true, columns: Array.from({ length: n }, () => ({ label: '', kind: 'amount' as const })), rows: [] }] });
+    expect(pageFor(long(4))).toEqual({ format: 'a4', orientation: 'landscape', fontSize: 7, labelW: 149 });
+    expect(columnRoom(pageFor(long(4)), 269, Array(4).fill(20))).toEqual({ labelW: 149, figureW: 30 });
+    expect([7, 13].map((n) => pageFor(long(n)).labelW)).toEqual([80, 132]);
+  });
+
   it('lets the names give way to the figures, so that no amount breaks onto a second line', () => {
     const upright = pageFor({ title: '', subtitle: '', meta: [], tables: [{ columns: Array(4).fill({ label: '', kind: 'amount' }), rows: [] }] });
     expect(columnRoom(upright, 182, [28, 28, 28, 28])).toEqual({ labelW: 62 });

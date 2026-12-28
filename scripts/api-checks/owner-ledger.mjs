@@ -3,7 +3,8 @@
 //     under the unit's main listing. Several writes at once go together.
 //   - Make final: the month goes a few seconds after, each final unit on a line. A draft waits. A unit we rent to let on
 //     is there with its rent. One that is short is there at nothing, with what goes to the next month among its O2. One we
-//     only manage is beside them, with our fee, every bill we paid for it and its O2. Unlock final sends nothing.
+//     only manage is beside them, with our fee, every bill we paid for it and its O2. Then what guests paid goes to the
+//     months they stayed. Unlock final sends nothing.
 //   - /api/statements/owner-ledger says how the month stands and records it: with Make final's power only. The books'
 //     own words come back when they refuse, and are asked again while busy.
 //   - Paid (/api/statements/owner-payments) sends the ticked units to the engine as the person who pressed it, each for
@@ -25,8 +26,8 @@ const db = async (text, ...values) => {
 const NOV = '2026-11', now = new Date().toISOString();
 const SIGN_ON = '/api/conts-sso', PAY = '/api/scm/payment-vouchers/owners', SIGN_OUT = '/api/auth/logout';
 
-/* The books: every call kept, and answered as the engine does (engine/backend/src/conts/owner-ledger-routes.ts and
-   owner-payments.ts). `say` answers instead once it is set, for one call at a time. */
+/* The books: every call kept, and answered as the engine does (engine/backend/src/conts/owner-ledger-routes.ts,
+   stay-months-routes.ts and owner-payments.ts). `say` answers instead once it is set, for one call at a time. */
 const calls = [];
 const say = [];
 const BANKS = [{ code: 'CHECK-BANK', name: 'CHECK BANK', isDefault: true }];
@@ -37,6 +38,7 @@ const standing = (kind, body) => {
 const answer = {
   '/bills': () => ({ booked: 0, takenBack: 0, left: 0 }),
   '/month': body => ({ month: body.month, kinds: ['PS', 'LT', 'LM'].map(k => standing(k, body)), ...(body.check ? { banks: BANKS } : {}) }),
+  '/stay-months': () => ({ kinds: [{ kind: 'STAY', ref: 'STAY CHECK', day: '2026-11-30', state: 'recorded', invoice: null, units: 1, totalSen: -4200, message: null }] }),
   [SIGN_ON]: () => ({ token: 'check-token' }),
   [PAY]: body => ({ month: body.month, vouchers: [{ kind: 'PS', ref: 'PS CHECK', id: 'old-pv', pvNumber: 'CHECK-PV-1', units: body.units.length, totalSen: body.units.reduce((n, u) => n + u.amountSen, 0), posted: true, problem: null }] }),
   [SIGN_OUT]: () => ({ ok: true }),
@@ -44,7 +46,7 @@ const answer = {
 const books = createServer(async (req, res) => {
   const chunks = [];
   for await (const c of req) chunks.push(c);
-  const path = req.url.replace('/api/claims-forward/owner-ledger', ''), body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
+  const path = req.url.replace(/^\/api\/claims-forward(\/owner-ledger)?/, ''), body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
   // Anything else the site asks the engine for (a page left open, say) is not part of this check.
   if (!answer[path]) return res.writeHead(404, { 'content-type': 'application/json' }).end('{}');
   calls.push({ path, body, as: req.headers.authorization ?? null });
@@ -140,9 +142,11 @@ from = calls.length;
 const final = await call('POST', '/api/statements/finalise', { statementIds: ids });
 check('three statements are made final', final.json?.finalised === 3, final.text);
 const month = await until(from, c => c.path === '/month');
-check('the bills go first, then the month', calls[from]?.path === '/bills' && !!month, JSON.stringify(calls.slice(from).map(c => c.path)));
+const stays = await until(from, c => c.path === '/stay-months');
+check('the bills go first, then the month, and last its stays', calls[from]?.path === '/bills' && !!month && calls.at(-1) === stays
+  && JSON.stringify(stays?.body) === JSON.stringify({ month: NOV, check: false }), JSON.stringify([calls.slice(from).map(c => c.path), stays?.body]));
 const tenantPays = Object.fromEntries((calls[from]?.body.credits ?? []).filter(c => mine([c.unitId]).length).map(c => [c.unitId, c.tenantPays ?? null]));
-check('a credit on one we only manage says which bills its tenant pays; on any other, nothing', JSON.stringify(tenantPays) === JSON.stringify({ [SHARE]: null, [MANAGED]: ['electricity'] }), JSON.stringify(tenantPays));
+check('a credit on one we only manage says which bills its tenant pays; on any other, nothing', JSON.stringify([tenantPays[SHARE], tenantPays[MANAGED], Object.keys(tenantPays).length]) === JSON.stringify([null, ['electricity'], 2]), JSON.stringify(tenantPays));
 const lines = m => (m?.body.lines ?? []).filter(l => mine([l.unitId]).length).map(l => [l.kind, l.unitId, l.payoutSen, l.o2.length, !!l.statementId]).sort();
 /* What the share is owed: the three credits, less the owner's 75% of the water bill. */
 check('a line for the share with both listings, the rent of the one we let on, and the one that is short at nothing; not the one we only manage',
@@ -165,11 +169,11 @@ check('the draft waits', month?.body.waitingStatements.includes(rentId) && month
 const read = await call('GET', `/api/statements/owner-ledger?month=${NOV}`);
 const leftOff = r => JSON.stringify(r.json.leftOff.filter(l => mine([l.unitId]).length).map(l => [l.unitId, l.why]).sort());
 check('it says how the month stands, and that nothing is left off', read.status === 200 && read.json.billsLeft === 0 && read.json.waiting >= 1 && leftOff(read) === '[]'
-  && read.json.kinds.map(k => k.kind).join() === 'PS,LT,LM', read.text);
-check('nothing is written by looking', calls.slice(-2).every(c => c.body.check === true));
+  && read.json.kinds.map(k => k.kind).join() === 'PS,LT,LM,STAY', read.text);
+check('nothing is written by looking', calls.slice(-3).every(c => c.body.check === true) && new Set(calls.slice(-3).map(c => c.path)).size === 3);
 await db(`UPDATE statement_lines SET category = 'accommodation' WHERE statement_id = $1 AND line_type = 'gross'`, ids[2]);
 const bare = await call('GET', `/api/statements/owner-ledger?month=${NOV}`);
-check('one we only manage that was made final before its rent was on the statement is left off, and said', leftOff(bare) === JSON.stringify([[MANAGED, 'without_rent']]) && managed(calls.at(-1)).length === 0, bare.text);
+check('one we only manage that was made final before its rent was on the statement is left off, and said', leftOff(bare) === JSON.stringify([[MANAGED, 'without_rent']]) && managed(calls.findLast(c => c.path === '/month')).length === 0, bare.text);
 await db(`UPDATE statement_lines SET category = 'long_term_rent' WHERE statement_id = $1 AND line_type = 'gross'`, ids[2]);
 check('before November 2026 is in AutoCount', (await call('GET', '/api/statements/owner-ledger?month=2026-10')).status === 422);
 const asFinance = await call('GET', `/api/statements/owner-ledger?month=${NOV}`, undefined, 'finance_admin');
@@ -182,12 +186,15 @@ check('nobody else sees it', outside.status === 403, outside.text);
 say.push([409, { error: 'busy', message: 'Busy.' }]);
 from = calls.length;
 const post = await call('POST', '/api/statements/owner-ledger', { month: NOV });
-check('Record in the books: asked again while busy, then done', post.status === 200 && post.json.kinds?.[0]?.state === 'recorded' && calls.slice(from, from + 3).map(c => c.path).join() === '/bills,/bills,/month', `${post.text} ${JSON.stringify(calls.slice(from).map(c => c.path))}`);
+check('Record in the books: asked again while busy, then done', post.status === 200 && post.json.kinds?.[0]?.state === 'recorded' && calls.slice(from, from + 4).map(c => c.path).join() === '/bills,/bills,/month,/stay-months', `${post.text} ${JSON.stringify(calls.slice(from).map(c => c.path))}`);
 const [log] = await db(`SELECT after_state FROM audit_log WHERE action = 'owner_ledger.record' AND entity_id = $1 ORDER BY occurred_at DESC LIMIT 1`, NOV);
 check('it is in the history', JSON.parse(log?.after_state ?? '{}')['PS CHECK']?.state === 'recorded', JSON.stringify(log));
 say.push([200, { booked: 0, takenBack: 0, left: 0 }], [409, { error: 'not_booked', message: 'Nothing was recorded. Check: the period is closed.' }]);
 const no = await call('POST', '/api/statements/owner-ledger', { month: NOV });
 check("the books' reason comes back", no.status === 409 && /the period is closed/.test(no.text), no.text);
+say.push([200, { booked: 0, takenBack: 0, left: 0 }], [200, { month: NOV, kinds: [] }], [409, { error: 'not_booked', message: 'Nothing was recorded. Check: no such account.' }]);
+const noStays = await call('POST', '/api/statements/owner-ledger', { month: NOV });
+check('also when it is the stays they refuse', noStays.status === 409 && /no such account/.test(noStays.text), noStays.text);
 
 /* ---- paid ---- */
 const owed = lines(month).find(l => l[1] === SHARE)[2], LEASED = 64700;

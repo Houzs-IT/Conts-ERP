@@ -83,6 +83,17 @@ describe('a renovation instalment invoice', () => {
   });
 });
 
+describe('what the invoice no longer says (finance, 28 Dec 2026)', () => {
+  test('no status and no Terms line; the due date stays', async () => {
+    const d = await render({ ...SI, due_date: '2026-12-20' }, null);
+    expect(d).toContain('Due');
+    expect(joined(d)).toContain('20/12/2026');
+    expect(d).not.toContain('Status');
+    expect(joined(d)).not.toContain('Submitted');
+    expect(joined(d)).not.toContain('Terms:');
+  });
+});
+
 describe('a combined print', () => {
   test('numbers each invoice from Page 1', async () => {
     setBrandingCache({ ...DEFAULT_BRANDING, logoR2Key: '' }, 'HOUZS');
