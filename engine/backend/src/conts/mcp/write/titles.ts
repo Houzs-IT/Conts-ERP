@@ -43,6 +43,7 @@ export const TITLES: Readonly<Partial<Record<string, string>>> = {
   "POST /api/scm/accounting/opening/receivables": "Post the opening customer balances",
   "POST /api/scm/accounting/payment-requests/:id/close": "Close {a payment request}",
   "POST /api/scm/accounting/payment-requests/:id/formal-invoice": "Attach the formal invoice to {a payment request}",
+  "POST /api/scm/accounting/payment-requests/:id/formal-invoice/read": "Read the formal invoice sent for {a payment request}",
   "POST /api/scm/accounting/payment-requests/:id/reject": "Reject {a payment request}",
   "PATCH /api/scm/accounting/payment-requests/:id/supplier": "Change the supplier on {a payment request}",
   "POST /api/scm/accounting/petty-cash/floats": "Open a petty cash float",

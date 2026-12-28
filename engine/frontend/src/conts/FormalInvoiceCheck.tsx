@@ -19,8 +19,8 @@ const AT_ONCE = 2;
 
 /** What each invoice sent says, by request: as kept, else read now, two at a time and once a visit. Only for someone who
  *  may check them (`edit`). */
-export function useFormalReads(requests: PaymentRequest[] | undefined, edit: boolean): Record<string, ReadState> {
-  const [got, setGot] = useState<Record<string, ReadState>>({});
+export function useFormalReads(requests: PaymentRequest[] | undefined, edit: boolean): Partial<Record<string, ReadState>> {
+  const [got, setGot] = useState<Partial<Record<string, ReadState>>>({});
   const tried = useRef(new Set<string>());
   const waiting = useRef<PaymentRequest[]>([]);
   const running = useRef(0);
@@ -35,19 +35,20 @@ export function useFormalReads(requests: PaymentRequest[] | undefined, edit: boo
     for (const q of fresh) tried.current.add(key(q));
     waiting.current.push(...fresh);
     setGot((g) => ({ ...g, ...Object.fromEntries(fresh.map((q) => [q.id, "reading" as const])) }));
+    const here = () => live.current;
     const work = async () => {
       running.current += 1;
-      for (let q = waiting.current.shift(); q && live.current; q = waiting.current.shift()) {
+      for (let q = waiting.current.shift(); q && here(); q = waiting.current.shift()) {
         const id = q.id;
         let said: ReadState = "failed";
         try { said = (await authedFetch<{ read: FormalRead }>(`${requestsPath}/${id}/formal-invoice/read`, { method: "POST", body: "{}" })).read; } catch { /* said as not read; the next visit tries again */ }
-        if (live.current) setGot((g) => ({ ...g, [id]: said }));
+        if (here()) setGot((g) => ({ ...g, [id]: said }));
       }
       running.current -= 1;
     };
     while (running.current < Math.min(AT_ONCE, waiting.current.length + running.current)) void work();
   }, [requests, edit]);
-  const out: Record<string, ReadState> = {};
+  const out: Partial<Record<string, ReadState>> = {};
   for (const q of requests ?? []) {
     const r = q.formalRead ?? got[q.id];
     if (r && quotationOf(q)) out[q.id] = r;

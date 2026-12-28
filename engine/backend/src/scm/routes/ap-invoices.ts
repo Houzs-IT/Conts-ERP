@@ -705,13 +705,13 @@ export async function createApInvoiceCore(c: any, body: any, from: { paymentRequ
    history left in. Three guards: money already paid caps the new total, a
    bill with money on it keeps its supplier, a cancelled bill is left alone. */
 export const updateApInvoiceHandler = async (c: any): Promise<Response> => {
-  let body: any;
+  let body: unknown;
   try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
   return updateApInvoice(c, c.req.param('id'), body);
 };
 
 /** The edit itself; also the Check button of the Formal invoices tab (conts/formal-invoice-check.ts). */
-export const updateApInvoice = async (c: any, id: string, body: any): Promise<Response> => {
+export const updateApInvoice = async (c: Parameters<typeof updateApInvoiceHandler>[0], id: string, body: any): Promise<Response> => {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.create') && !hasHouzsPerm(c, 'scm.payment_voucher.write')) {
     return c.json(NO_PERM('edit an AP invoice'), 403);
   }

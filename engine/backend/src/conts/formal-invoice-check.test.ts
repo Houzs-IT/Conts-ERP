@@ -5,6 +5,7 @@
      · refused when the total differs, the paper is not an invoice, it was read from other papers, or by who may not edit;
      · each paper is read once; trouble at the reader keeps nothing;
      · asked for again, what was sent no longer counts as the formal invoice. */
+/* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they test */
 import { Hono } from 'hono';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 const effects: Array<() => Promise<void>> = [];
@@ -21,7 +22,6 @@ import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { keptReads, readFormalInvoiceHandler, readProblem, replaceQuotationHandler, type FormalReading } from './formal-invoice-check';
 import { formalInvoicePapersHandler } from './formal-invoice-files';
 import { requestFormalInvoiceHandler } from './formal-invoice-routes';
-/* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they test */
 
 const CO = 1;
 const KEYS = ['scm.payment_voucher.create', 'scm.payment_voucher.write', 'scm.payment_voucher.post'];
