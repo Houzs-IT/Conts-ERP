@@ -527,13 +527,15 @@ interface PersonRules { id: string; email: string; role: string; kind: Departmen
 
 /** Every active desk account (owners and field accounts left out) with the rules their levels come from. Read in two
  *  queries however many people; `ids` keeps only those. */
-async function peopleRules(env: Env, ids?: string[]): Promise<PersonRules[]> {
+async function peopleRules(env: Env, only: { ids?: string[]; area?: Area } = {}): Promise<PersonRules[]> {
   const withRoles = await userRolesReady(env);
   const [people, rows, extraRoles] = await Promise.all([
     all<{ id: string; email: string; role: string; department_side: string | null; department_id: string | null; position_id: string | null; kind: string | null }>(env,
       `SELECT u.id, u.email, u.role, ${narrowedSideSql('u', 'd')} AS department_side, u.department_id, u.position_id, d.kind
          FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE u.is_active = 1 AND u.role <> 'owner'`),
-    all<{ scope: string; scope_id: string; area: string; level: string }>(env, 'SELECT scope, scope_id, area, level FROM access_rules'),
+    all<{ scope: string; scope_id: string; area: string; level: string }>(env,
+      `SELECT scope, scope_id, area, level FROM access_rules${only.area ? ' WHERE area IN (?, ?)' : ''}`,
+      ...(only.area ? [only.area.key, groupKey(only.area.group)] : [])),
     withRoles
       ? all<{ user_id: string; position_id: string; department_id: string; department_side: string | null }>(env,
         `SELECT r.user_id, r.position_id, p.department_id, ${narrowedSideSql('u', 'd')} AS department_side
@@ -547,7 +549,7 @@ async function peopleRules(env: Env, ids?: string[]): Promise<PersonRules[]> {
   };
   const out: PersonRules[] = [];
   for (const p of people) {
-    if (ids && !ids.includes(p.id)) continue;
+    if (only.ids && !only.ids.includes(p.id)) continue;
     const kind = kindOf({ role: p.role, kind: isKind(p.kind) ? p.kind : null });
     if ((kind !== 'management' && kind !== 'staff') || hasNoDeskAreas(p.role)) continue;
     const extra = extraRoles.filter(r => r.user_id === p.id && r.position_id !== p.position_id)
@@ -568,14 +570,14 @@ export async function peopleWithAccess(env: Env, areaKey: string, min: Level, by
   const found = BY_KEY.get(areaKey);
   if (!found) return [];
   const area = byName ? { ...found, ownGrant: true } : found;
-  return (await peopleRules(env))
+  return (await peopleRules(env, { area }))
     .filter(p => RANK[resolveFor(p.rules, { kind: p.kind }, area).level] >= RANK[min])
     .map(p => ({ id: p.id, kind: p.kind }));
 }
 
 /** Every area's level for each active desk account (levelsFor, for many people at once). */
 export async function levelsOfPeople(env: Env, ids?: string[]): Promise<{ id: string; email: string; role: string; levels: Record<string, Level> }[]> {
-  return (await peopleRules(env, ids)).map(({ id, email, role, kind, rules }) => ({
+  return (await peopleRules(env, { ids })).map(({ id, email, role, kind, rules }) => ({
     id, email, role, levels: Object.fromEntries(AREAS.map(a => [a.key, resolveFor(rules, { kind }, a).level])),
   }));
 }
