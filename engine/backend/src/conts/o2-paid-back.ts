@@ -6,11 +6,12 @@
 // What is `left` is on no line of the page: one that names nothing, and one for another department's or team's payment.
 // One on a balance sheet account was never a cost, so taking it back changes no profit: it is in neither.
 //
-// A Make final writes the same to the ledger (owner-bills.ts, owner-invoices.ts), and the page starts from the ledger:
-// o2Booked says what those entries have done there already, so the page takes nothing off twice.
+// A Make final writes the same to the ledger (owner-bills.ts, owner-invoices.ts, month-entries.ts), and the page starts
+// from the ledger: o2Booked says what those entries have done there already, so the page takes nothing off twice.
 // ----------------------------------------------------------------------------
 import { countsInTheBooks } from '../acc/reversal-pairs';
 import { paginateAll } from '../scm/lib/paginate-all';
+import { MANAGED_SOURCE } from './month-entries';
 import { OWNER_BILL_SOURCE } from './owner-bills';
 import { OWNER_O2_SOURCE } from './owner-invoices';
 import { otherTeamsOf, sortO2, type O2Item } from './owner-o2';
@@ -51,7 +52,7 @@ export async function o2Booked(sb: any, companyId: number, from: string, to: str
     loadSubDepartments(sb, companyId),
     paginateAll<Record<string, any>>((f, t) => sb.from('v_gl_entries')
       .select('line_id, account_code, account_name, account_type, debit_sen, credit_sen, sub_department_id, posted, reversed, reversed_by_je')
-      .eq('company_id', companyId).in('source_type', [OWNER_BILL_SOURCE, OWNER_O2_SOURCE]).eq('department', 'rental')
+      .eq('company_id', companyId).in('source_type', [OWNER_BILL_SOURCE, OWNER_O2_SOURCE, MANAGED_SOURCE]).eq('department', 'rental')
       .gte('entry_date', from).lte('entry_date', to).order('line_id').range(f, t)),
   ]);
   if (!teams.ok) throw new Error(`departments: ${teams.error}`);

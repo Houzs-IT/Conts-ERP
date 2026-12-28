@@ -33,7 +33,14 @@ vi.mock('../../conts/subDepartmentQueries', () => ({
     { id: 's-co', department: 'shared', name: 'Company', fixedKey: 'company', staffDepartmentId: null, active: true, sort: 10 },
   ] } }),
 }));
-vi.mock("../../conts/Pickers", () => ({ ProjectPicker: () => null, UnitPicker: () => null }));
+vi.mock("../../conts/Pickers", () => ({
+  ProjectPicker: () => null,
+  UnitPicker: ({ value, onChange, ariaLabel }: { value: string | null; onChange: (v: string | null) => void; ariaLabel: string }) => <input aria-label={ariaLabel} value={value ?? ''} onChange={(e) => onChange(e.target.value || null)} />,
+}));
+/* The unit list, with the contracts a line's note goes by (conts/UnitMoneyNote.tsx): u-let is let by the month. */
+vi.mock('../../conts/projectLimitQueries', () => ({
+  useUnitOptions: () => ({ data: { units: [{ id: 'u-let', building: 'MAPLE', unitNumber: 'Z-12-03', contracts: [{ kind: 'let', startsOn: '2026-01-01', endsOn: null, current: true }] }] } }),
+}));
 vi.mock('../../components/doc-attachments/DocAttachments', () => ({ DocAttachments: () => null, LineFilesButton: () => null })); // has its own tests and API check
 vi.mock('../../vendor/scm/lib/accounting-queries', async (importOriginal) => ({
   /* The real pure helpers stay (postableAccounts — docs/bugs/0693); only the hooks are stubbed. */
@@ -44,6 +51,8 @@ vi.mock('../../vendor/scm/lib/accounting-queries', async (importOriginal) => ({
   useAccounts: () => ({ data: { accounts: [
     { account_code: '310-0010', account_name: 'MAYBANK', account_type: 'ASSET', parent_code: null, is_active: true, acc_money: true },
     { account_code: '700-0000', account_name: 'Other Income', account_type: 'INCOME', parent_code: null, is_active: true, acc_money: false },
+    { account_code: '471-0000', account_name: 'RENTAL RECEIVED IN ADVANCE', account_type: 'LIABILITY', parent_code: null, is_active: true, acc_money: false },
+    { account_code: '550-0060', account_name: 'LONG TERM INCOME', account_type: 'INCOME', parent_code: null, is_active: true, acc_money: false },
   ] }, isLoading: false }),
   useReceipts: (month?: string) => { receiptsAsked.push(month); return { data: LIST, isLoading: false }; },
   useCreateReceipt: () => ({ mutateAsync: createAsync, isPending: false }),
@@ -197,6 +206,27 @@ describe('the unified money-in list', () => {
       lines: [{ description: '车险赔偿', creditAccountCode: '700-0000', amountSen: 88800, department: 'rental', subDepartmentId: 's-gen' }],
       idempotencyKey: expect.any(String),
     }));
+  });
+
+  /* The server puts it there (backend conts/unit-money.ts, conts/receipt-rents.ts); the form says so first. */
+  test('a long-term tenant\'s rent says the month it is income in, as its description is typed', () => {
+    draw();
+    fireEvent.click(screen.getByText('New receipt'));
+    const date = screen.getByLabelText('Receipt date') as HTMLInputElement;
+    fireEvent.focus(date);
+    fireEvent.change(date, { target: { value: '28112026' } });
+    fireEvent.blur(date);
+    fireEvent.focus(screen.getAllByRole('combobox')[1]!);
+    fireEvent.mouseDown(screen.getByText('550-0060 · LONG TERM INCOME'));
+    fireEvent.change(screen.getByLabelText('Line 1 department'), { target: { value: 's-gen' } });
+    expect(screen.queryByRole('note')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Line 1 unit'), { target: { value: 'u-let' } });
+    expect(screen.getByRole('note').textContent).toMatch(/^Income in Nov 2026, the month it came in\./);
+    fireEvent.change(screen.getByPlaceholderText('Description'), { target: { value: 'ROOM 3 RENTAL DEC26' } });
+    expect(screen.getByRole('note').textContent).toBe('Kept on 471-0000 RENTAL RECEIVED IN ADVANCE: income in Dec 2026.');
+    /* No unit once the line is another department's, so nothing to say. */
+    fireEvent.change(screen.getByLabelText('Line 1 department'), { target: { value: 's-co' } });
+    expect(screen.queryByRole('note')).toBeNull();
   });
 
   test('the form opens on today and every control wears the one field dress (格子整齐)', () => {

@@ -49,6 +49,8 @@ vi.mock('../../conts/projectLimitQueries', () => ({
     { id: 7, code: 'RN-7', name: 'ASTER HILL A-08-11', funding: 'customer', internal_department: null },
     { id: 8, code: 'RN-8', name: 'OWN UNIT B-2-3', funding: 'internal', internal_department: 'rental' },
   ] } }),
+  /* The unit list, with the contracts a line's note goes by (UnitMoneyNote.tsx): u-managed is one we only manage. */
+  useUnitOptions: () => ({ data: { units: [{ id: 'u-managed', building: 'MAPLE', unitNumber: 'Z-12-03', contracts: [{ kind: 'managed', startsOn: '2026-01-01', endsOn: null, current: true }] }] } }),
 }));
 vi.mock('../../vendor/scm/lib/payment-voucher-queries', () => ({
   useCreatePaymentVoucher: () => ({ mutateAsync, isPending: false }),
@@ -87,6 +89,8 @@ vi.mock('../../vendor/scm/lib/accounting-queries', async (importOriginal) => ({
     { account_code: '900-A002', account_name: 'Advertisement', account_type: 'EXPENSE', is_active: true, acc_money: false },
     { account_code: '400-0000', account_name: 'Account Payable', account_type: 'LIABILITY', is_active: true, acc_money: false },
     { account_code: '405-0000', account_name: 'Other Creditos', account_type: 'LIABILITY', is_active: true, acc_money: false },
+    { account_code: '405-0004', account_name: 'Rent collected for owners', account_type: 'LIABILITY', is_active: true, acc_money: false },
+    { account_code: '550-0060', account_name: 'Long term income', account_type: 'INCOME', is_active: true, acc_money: false },
   ] }, isLoading: false }),
   useAccountRoles: () => ({ data: { roles: { BANK_DEFAULT: '310-0010', ...(payFromRole ? { BANK_PAY_DEFAULT: payFromRole } : {}), AP: '400-0000', AP_OTHER: '405-0000', AR: '300-0000' }, overridden: {} }, isLoading: false }),
   useSaveBankDefault: () => ({ mutate: vi.fn(), isPending: false }),
@@ -714,6 +718,23 @@ describe('each line says what it is for', () => {
     save();
     await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
     expect(sent().lines).toEqual([expect.objectContaining({ department: 'rental', subDepartmentId: 's-cln', unitId: null, projectId: null })]);
+  });
+
+  /* The account moves on the server (conts/unit-money.ts); the form says so and sends what was chosen. */
+  test('an owner paid for a unit we only manage: the line says what it is taken from, for that unit alone', async () => {
+    mutateAsync.mockClear();
+    scanned([{ description: 'RENTAL DEC 2026', amountSen: 120000 }]);
+    setDept(1, 's-gen');
+    const box = screen.getByLabelText('line 1 amount').closest('[data-line]')!.querySelector('[data-land] input[role="combobox"]')!;
+    fireEvent.focus(box);
+    fireEvent.mouseDown(screen.getByText('550-0060 · Long term income'));
+    fireEvent.change(screen.getByLabelText('Line 1 unit'), { target: { value: 'u-a31' } });
+    expect(screen.queryByRole('note')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Line 1 unit'), { target: { value: 'u-managed' } });
+    expect(screen.getByRole('note').textContent).toBe('Taken from 405-0004 Rent collected for owners: we only manage this unit.');
+    save();
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+    expect(sent().lines).toEqual([expect.objectContaining({ debitAccountCode: '550-0060', unitId: 'u-managed' })]);
   });
 
   test('In-house Reno with no project saves: the brand\'s own cost', async () => {

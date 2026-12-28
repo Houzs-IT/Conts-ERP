@@ -60,6 +60,7 @@ import {
   DepartmentTag, LinePaysSelect, LineSubSelect, LineTarget, claimLinksOf, lineDepartment, missingAccount, missingTarget, paidByLines, purposeOfNew, purposeOfSaved, purposePayload,
   repurpose, useProjectSides, voucherLineCss, type LinePays, type PurposeDraft,
 } from '../../conts/VoucherLineFor';
+import { LineNote, useUnitMoneyNote } from '../../conts/UnitMoneyNote';
 import { useSubDepartments } from '../../conts/subDepartmentQueries';
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -357,6 +358,9 @@ export const PaymentVoucherNew = () => {
   const [paying, setPaying]                       = useState<LinePays[]>([]);
   /* Each Project line's project: its funding and side set the line's tag before the save. */
   const sideOf = useProjectSides();
+  /* What a unit's line will do when it is saved: the account it is taken from. */
+  const unitNote = useUnitMoneyNote('out', accounts);
+  const noteOf = (l: DraftLine) => unitNote({ account: l.debitAccountCode, words: l.description, unitId: purposePayload(l, sideOf(l.projectId)).unitId }, voucherDate);
   /* Each line's sub-department (SOP 1.1; chew 4 Nov 2026). */
   const subs = useSubDepartments().data?.subDepartments ?? [];
   const [dialog, setDialog] = useState<{ title: string; body: string; goTo?: string } | null>(null);
@@ -1132,13 +1136,14 @@ export const PaymentVoucherNew = () => {
               <LineTableHead columns={lineCols} thStyle={lineTh} extra={PV_ACTIONS_W} />
               <tbody>
                 {lines.map((l, idx) => {
+                  const note = noteOf(l);
                   const cell: Record<string, React.ReactNode> = {
                     department: <LineSubSelect n={idx + 1} line={l} subs={subs} className={styles.fieldInput} onChange={(id) => setPurpose(l.rid, { subDepartmentId: id })} />,
                     for: <LineTarget n={idx + 1} line={l} subs={subs} inputClass={styles.fieldInput}
                       onUnit={(u) => setPurpose(l.rid, { unitId: u })} onProject={(p) => setPurpose(l.rid, { projectId: p })} />,
                     account: <span data-land style={{ display: 'block' }}><AccountSelect accounts={accounts} value={l.debitAccountCode} ariaLabel="Account *"
                       onChange={(v) => setLine(l.rid, { debitAccountCode: v })} className={styles.fieldInput}
-                      placeholder={accountsQ.isLoading ? 'Loading accounts…' : '— Expense / charge account —'} /></span>,
+                      placeholder={accountsQ.isLoading ? 'Loading accounts…' : '— Expense / charge account —'} /><LineNote words={note} /></span>,
                     description: <>
                       <input type="text" value={l.description} onChange={(e) => setLine(l.rid, { description: e.target.value })}
                         aria-label={`line ${idx + 1} description`} placeholder="e.g. Sea freight — Shenzhen → Klang" className={styles.fieldInput} style={{ width: '100%' }} />
@@ -1150,8 +1155,8 @@ export const PaymentVoucherNew = () => {
                       inputClassName={styles.fieldInput} selectOnFocus />,
                     tag: <DepartmentTag n={idx + 1} department={lineDepartment(l, sideOf(l.projectId))} />,
                   };
-                  /* With what it pays under the description, the fields sit level from the top. */
-                  const td: React.CSSProperties = paying.length > 1 ? { ...lineTd, verticalAlign: 'top' } : lineTd;
+                  /* With what it pays under the description, or a note under the account, the fields sit level from the top. */
+                  const td: React.CSSProperties = paying.length > 1 || note ? { ...lineTd, verticalAlign: 'top' } : lineTd;
                   return (
                     <tr key={l.rid} data-line={l.rid} onKeyDown={(e) => { if (e.key === 'Insert') { e.preventDefault(); addLineAndLand(l.rid); } }}>
                       {lineCols.cols.map((c) => <td key={c.key} style={td}>{cell[c.key]}</td>)}
@@ -1196,6 +1201,7 @@ export const PaymentVoucherNew = () => {
                   className={styles.fieldInput}
                   placeholder={accountsQ.isLoading ? 'Loading accounts…' : '— Expense / charge account —'}
                 />
+                <LineNote words={noteOf(l)} />
               </label>
               <div className={voucherLineCss.cell}>
                 <label className={voucherLineCss.cell}>

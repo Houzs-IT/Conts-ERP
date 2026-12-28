@@ -99,12 +99,12 @@ describe('the payments owners paid back', () => {
     const own = (line_id: string, source_type: string, entry_date: string, account_code: string, account_type: string, sides: [number, number], over: Row = {}) =>
       entry(line_id, account_code, sides[0], { source_type, entry_date, account_name: account_code, account_type, credit_sen: sides[1], posted: true, reversed: false, reversed_by_je: null, ...over });
     const sb = world({ v_gl_entries: [
-      own('1', 'OWO', '2026-11-30', '601-0001', 'EXPENSE', [0, 9_000]), own('2', 'OWO', '2026-11-30', '601-0001', 'EXPENSE', [0, 1_000]), own('3', 'OWB', '2026-11-08', '900-P006', 'EXPENSE', [700, 0]),
+      own('1', 'OWO', '2026-11-30', '601-0001', 'EXPENSE', [0, 9_000]), own('2', 'OWO', '2026-11-30', '601-0001', 'EXPENSE', [0, 1_000]), own('3', 'OWB', '2026-11-08', '900-P006', 'EXPENSE', [700, 0]), own('9', 'OWM', '2026-11-30', '601-0001', 'EXPENSE', [0, 400]),
       // Not a cost, another team's, taken back, another month's, another kind of entry's.
       own('4', 'OWB', '2026-11-08', '405-0005', 'LIABILITY', [0, 700]), own('5', 'OWO', '2026-11-30', '601-0001', 'EXPENSE', [0, 50], { sub_department_id: MAINTENANCE }),
       own('6', 'OWO', '2026-11-30', '601-0001', 'EXPENSE', [0, 60], { reversed: true, reversed_by_je: 'x' }), own('7', 'OWO', '2026-12-01', '601-0001', 'EXPENSE', [0, 70]), own('8', 'PV', '2026-11-30', '601-0001', 'EXPENSE', [80, 0]),
     ] });
-    expect(await o2Booked(sb, CO, '2026-11-01', '2026-11-30')).toEqual([{ code: '601-0001', name: '601-0001', amountSen: 10_000 }, { code: '900-P006', name: '900-P006', amountSen: -700 }]);
+    expect(await o2Booked(sb, CO, '2026-11-01', '2026-11-30')).toEqual([{ code: '601-0001', name: '601-0001', amountSen: 10_400 }, { code: '900-P006', name: '900-P006', amountSen: -700 }]);
   });
 
   test('nothing to place reads nothing; a read that fails is an error, never a figure without it', async () => {

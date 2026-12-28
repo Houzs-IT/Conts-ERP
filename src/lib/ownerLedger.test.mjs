@@ -10,11 +10,11 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
 const { mayChangeOwnerBills, ownersMonthOf } = await import('../../functions/_lib/ownerLedger.ts');
-const { booksNotes, paidNotice, paidText, payProblem, rowLines, standingText, toRecord, unpaidLines, vouchersToMake } = await import('./ownersInBooks.ts');
+const { booksNotes, ownVoucher, paidNotice, paidText, payProblem, rowLines, standingText, toRecord, unpaidLines, vouchersToMake } = await import('./ownersInBooks.ts');
 
-const unit = (statementId, unitId, payout, more = {}) => ({ statementId, state: 'finalised', unitId, model: 'management', payout, ...more });
+const unit = (statementId, unitId, payout, more = {}) => ({ statementId, state: 'finalised', unitId, model: 'management', payout, ours: 0, ...more });
 const o2 = (statementId, unitId, amountSen, more = {}) => ({ statementId, unitId, id: `o2-${unitId}-${amountSen}`, amountSen, text: 'A repair', bill: null, late: false, carried: false, ...more });
-const month = (units, o2s = [], f = {}) => ownersMonthOf('2026-11', units, o2s, { mainOf: new Map(), managed: new Set(), leases: new Map(), ...f });
+const month = (units, o2s = [], f = {}) => ownersMonthOf('2026-11', units, o2s, { mainOf: new Map(), managed: new Map(), managedLines: [], leases: new Map(), rentOut: new Map(), ...f });
 
 test('a line for each unit of a final statement: a share, or a rent, with its O2', () => {
   const m = month([unit('s1', 'u1', 71100), unit('s2', 'u2', 82200, { model: 'long_term' }), unit('s3', 'u3', 9300, { model: null })], [o2('s1', 'u1', -4400), o2('s1', 'u1', 0)]);
@@ -47,6 +47,15 @@ test("a unit rented to let on: its rent, on no statement of its own, goes with t
   assert.deepEqual([waiting.lines, waiting.waitingUnits], [[], ['u1', 'r1']]);
 });
 
+test("its tenant's rent is income in the month once its unit is final, or the month has a final one when it is on none", () => {
+  const rentOut = new Map([['r1', 284500], ['r2', 0]]);
+  const rents = units => { const m = month(units, [], { rentOut }); return [m.rents, m.waitingUnits]; };
+  assert.deepEqual(rents([unit('s1', 'u1', 71100)]), [[{ unitId: 'r1', amountSen: 284500 }], []]);
+  assert.deepEqual(rents([unit('s1', 'u1', 71100, { state: 'provisional' })]), [[], ['u1', 'r1']]);
+  assert.deepEqual(rents([unit('s1', 'u1', 71100), unit('s9', 'r1', -12500, { model: 'master_lease', state: 'provisional' })]), [[], ['r1']]);
+  assert.deepEqual(rents([unit('s9', 'r1', -12500, { model: 'master_lease' })]), [[{ unitId: 'r1', amountSen: 284500 }], []]);
+});
+
 test('with O2 it is on a statement, without the rent: both make its line, and a draft of it waits', () => {
   const leases = new Map([['r1', 271300]]), onStatement = state => unit('s9', 'r1', -12500, { model: 'master_lease', state });
   assert.deepEqual(month([onStatement('sent')], [o2('s9', 'r1', -12500)], { leases }).lines.map(l => [l.kind, l.statementId, l.payoutSen, l.o2.length]), [['LT', 's9', 258800, 1]]);
@@ -54,10 +63,45 @@ test('with O2 it is on a statement, without the rent: both make its line, and a 
   assert.deepEqual([waiting.lines.map(l => l.unitId), waiting.waitingUnits], [['u1'], ['r1']]);
 });
 
-test('below zero is not a bill, nor is a unit we only manage; one at zero is on it only with O2', () => {
-  const m = month([unit('s1', 'u1', -2700), unit('s2', 'u2', -900, { model: 'long_term' }), unit('s3', 'u3', 0), unit('s4', 'u4', 0)], [o2('s4', 'u4', -600)], { managed: new Set(['u2']) });
-  assert.deepEqual(m.leftOff, [{ unitId: 'u1', why: 'below_zero', payoutSen: -2700 }, { unitId: 'u2', why: 'managed', payoutSen: -900 }]);
+test('below zero is not a bill; one at zero is on it only with O2', () => {
+  const m = month([unit('s1', 'u1', -2700), unit('s3', 'u3', 0), unit('s4', 'u4', 0)], [o2('s4', 'u4', -600)]);
+  assert.deepEqual(m.leftOff, [{ unitId: 'u1', why: 'below_zero', payoutSen: -2700 }]);
   assert.deepEqual(m.lines.map(l => [l.unitId, l.payoutSen]), [['u4', 0]]);
+});
+
+/* chew agreed, 22 Dec 2026: the rent of a unit we only manage is its owner's money, and only our fee on it is income. */
+const onIt = (statementId, unitId, kind, amountSen, more = {}) => ({ statementId, unitId, rent: false, kind, amountSen, text: kind, ...more });
+const rentOf = (statementId, unitId) => onIt(statementId, unitId, 'long_term_rent', 91000, { rent: true });
+
+test('a unit we only manage is on neither bill: our fee, every bill we paid for it, and its O2', () => {
+  const managed = new Map([['m1', { let: true, tenantPays: ['electricity'] }]]);
+  const lines = [rentOf('s1', 'm1'), onIt('s1', 'm1', 'internet', 2100), onIt(null, 'm1', 'electricity', 3300), onIt('s1', 'm1', 'water', 0), onIt(null, 'other', 'water', 700)];
+  const m = month([unit('s1', 'm1', 79800, { ours: 9100 }), unit('s2', 'u1', 71100, { ours: 23700 })], [o2('s1', 'm1', -400)], { managed, managedLines: lines });
+  assert.deepEqual(m.managed.map(({ o2: its, ...x }) => [x, its.map(i => i.amountSen)]), [
+    [{ unitId: 'm1', feeSen: 9100, tenantPays: ['electricity'], bills: [{ kind: 'internet', amountSen: 2100, text: 'internet' }, { kind: 'electricity', amountSen: 3300, text: 'electricity' }] }, [-400]],
+  ]);
+  assert.deepEqual([m.lines.map(l => l.unitId), m.leftOff], [['u1'], []]);
+});
+
+test('its draft waits; made final before its rent or our fee was on it, it is left off, and one its contract does not cover is not', () => {
+  const managed = new Map([['m1', { let: true, tenantPays: [] }]]), lines = [onIt('s1', 'm1', 'internet', 2100)];
+  const waiting = month([unit('s1', 'm1', 0, { state: 'provisional' })], [], { managed, managedLines: lines });
+  assert.deepEqual([waiting.managed, waiting.waitingUnits, waiting.leftOff], [[], ['m1'], []]);
+  const bare = month([unit('s1', 'm1', -2100)], [], { managed, managedLines: lines });
+  assert.deepEqual([bare.managed, bare.leftOff], [[], [{ unitId: 'm1', why: 'without_rent', payoutSen: -2100 }]]);
+  const over = month([unit('s1', 'm1', -2100)], [], { managed: new Map([['m1', { let: false, tenantPays: [] }]]), managedLines: lines });
+  assert.deepEqual([over.managed.map(x => [x.feeSen, x.bills.length]), over.leftOff], [[[0, 1]], []]);
+});
+
+test('on two final statements, or let under two listings, it is one unit, and a bill on neither statement goes once', () => {
+  const managed = new Map(['m1', 'm1b'].map(id => [id, { let: true, tenantPays: ['water'] }]));
+  const lines = [rentOf('s1', 'm1'), rentOf('s2', 'm1'), rentOf('s2', 'm1b'), onIt(null, 'm1', 'water', 500), onIt(null, 'm1b', 'water', 60)];
+  const units = [unit('s1', 'm1', 100, { ours: 10 }), unit('s2', 'm1', 200, { ours: 20 }), unit('s2', 'm1b', 300, { ours: 30 })];
+  const sent = f => month(units, [], { managed, managedLines: lines, ...f }).managed.map(x => [x.unitId, x.feeSen, x.bills.map(b => b.amountSen)]);
+  assert.deepEqual(sent({}), [['m1', 30, [500]], ['m1b', 30, [60]]]);
+  assert.deepEqual(sent({ mainOf: new Map([['m1b', 'm1']]) }), [['m1', 60, [500, 60]]]);
+  const half = month([unit('s1', 'm1', 100, { ours: 10 }), unit('s1', 'u1b', 5500)], [], { managed, managedLines: lines, mainOf: new Map([['u1b', 'm1']]) });
+  assert.deepEqual([half.managed.map(x => x.unitId), half.lines.map(l => [l.unitId, l.payoutSen])], [['m1'], [['u1b', 5500]]]);
 });
 
 test('a unit that was short is at zero, with what it moved on among its O2', () => {
@@ -88,14 +132,27 @@ test('how a kind stands, in words', () => {
   assert.equal(standingText(standing('LT', 'none')), null);
 });
 
+test('the units we only manage are an entry, not a bill: what is ours is income, or still to go in', () => {
+  const text = state => { const t = standingText(standing('LM', state, { invoice: null, units: 2, totalSen: 18200 })); return [t.what, t.how, t.ok]; };
+  assert.deepEqual(text('recorded'), ['Listing management LM NOV26: RM 182.00 for 2 units', 'counted as income', true]);
+  assert.deepEqual([text('missing')[1], text('changed')[1]], ['not in the books yet', 'changed since it was recorded']);
+});
+
+test("the tenants' rent of the units we rent to let on is an entry, not a bill: income, or still to go in", () => {
+  const text = (state, more = {}) => { const t = standingText(standing('R2R', state, { invoice: null, units: 2, totalSen: 276000, ...more })); return t && [t.what, t.how, t.ok]; };
+  assert.deepEqual(text('recorded'), ["Tenants' rent R2R NOV26: RM 2,760.00 for 2 units", 'counted as income', true]);
+  assert.deepEqual([text('missing')[1], text('changed')[1], text('none')], ['not in the books yet', 'changed since it was recorded', null]);
+  assert.equal(toRecord(books({ kinds: [standing('PS', 'recorded'), standing('R2R', 'missing')] })), true);
+});
+
 test('what is still to record, and what else to know', () => {
   assert.equal(toRecord(books({ kinds: [standing('PS', 'recorded'), standing('LT', 'none')] })), false);
   assert.equal(toRecord(books({ kinds: [standing('PS', 'changed')] })), true);
   assert.equal(toRecord(books({ billsLeft: 1 })), true);
   assert.deepEqual(booksNotes(books({}), String), []);
-  assert.deepEqual(booksNotes(books({ billsLeft: 2, waiting: 1, leftOff: [{ unitId: 'u1', why: 'below_zero', payoutSen: -1 }, { unitId: 'u2', why: 'managed', payoutSen: -1 }] }), id => id.toUpperCase()), [
+  assert.deepEqual(booksNotes(books({ billsLeft: 2, waiting: 1, leftOff: [{ unitId: 'u1', why: 'below_zero', payoutSen: -1 }, { unitId: 'u2', why: 'without_rent', payoutSen: -1 }] }), id => id.toUpperCase()), [
     '2 bills owners paid for us are not in the books yet.', '1 statement is still a draft, and goes in once final.',
-    "Nothing is owed on U1: the owner's payout is below zero. Made final again, what is short is deducted next month.", 'Not recorded here yet: the rent and fee of 1 unit we only manage (U2).',
+    "Nothing is owed on U1: the owner's payout is below zero. Made final again, what is short is deducted next month.", 'U2: made final before the rent or the operator share was on the statement, so not in the books. Unlock the final and the income, then lock it and make it final again.',
   ]);
 });
 
@@ -120,8 +177,13 @@ test('why a unit cannot be ticked as paid, or that it can', () => {
   assert.equal(why([owed('u1', 71100, { dueSen: null })]), 'The statement is not final yet'); // unlocked since
   assert.equal(why([], { final: false }), 'The statement is not final yet');
   assert.equal(why([]), 'Nothing is owed for this month');
-  assert.equal(why([], { leftOff: 'below_zero' }), 'Nothing is owed for this month');
-  assert.match(why([], { leftOff: 'managed' }), /only manage/);
+  assert.equal(why([], { ownVoucher: 'Paid another way' }), 'Paid another way');
+  assert.equal(why([owed('u1', 71100)], { ownVoucher: 'Paid another way' }), null); // the bills have it
+});
+
+test('a unit we only manage and let by the month has a voucher of its own; one with nothing to pay needs none', () => {
+  const own = (group, contract, payout = 100) => !!ownVoucher({ group, contract, payout });
+  assert.deepEqual([own('MANAGE', 'LT'), own('MANAGE', 'LT', 0), own('MANAGE', 'PS'), own('LT', 'LT'), own('RTR', 'LT'), own('PS', 'PS')], [true, false, false, false, false, false]);
 });
 
 test('the Paid column in words: the day and the voucher, or what is still to be paid', () => {
