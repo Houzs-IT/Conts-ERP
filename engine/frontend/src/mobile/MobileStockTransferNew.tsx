@@ -102,7 +102,7 @@ function MobileTransferLine({
           style={{ fontSize: 13, cursor: "text" }}
           value={line.notes ?? ""}
           onChange={(event) => setNotes(line._key, event.target.value)}
-          placeholder="Remarks (optional) — shown as Description 2"
+          placeholder="Remarks (optional), shown as Description 2"
         />
       </div>
     </div>

@@ -1436,7 +1436,7 @@ export function EntryPanel({
       {/* Remarks */}
       <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
         <Field label="Remarks">
-          <GrowingTextarea value={remarks} onChange={(event) => setRemarks(event.target.value)} className={`${inputCls} min-h-9 py-[7px]`} placeholder="—" />
+          <GrowingTextarea value={remarks} onChange={(event) => setRemarks(event.target.value)} className={`${inputCls} min-h-9 py-[7px]`} placeholder="-" />
         </Field>
         <Field label="Total">
           <div className="flex h-9 items-center rounded-md border border-border bg-bg/40 px-3 font-mono text-[13px] font-bold text-ink">

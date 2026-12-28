@@ -92,7 +92,7 @@ describe('MobileStockTransferNew — the next step after Create', () => {
     fireEvent.click(screen.getByText('+ Add item'));
     fireEvent.click(screen.getByText('pick CH-1'));
     fireEvent.change(selects()[2]!, { target: { value: '' } });
-    fireEvent.change(screen.getByPlaceholderText('Remarks (optional) — shown as Description 2'), {
+    fireEvent.change(screen.getByPlaceholderText('Remarks (optional), shown as Description 2'), {
       target: { value: 'DO-4596 ART0496' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Move stock' }));

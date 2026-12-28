@@ -102,9 +102,9 @@ export const StockAdjustmentDetail = () => {
                 {net > 0 ? '+' : ''}{fmtQty(net)}
               </span>
             </div>
-            <div className={styles.field}>
+            <div className={`${styles.field} whitespace-pre-wrap break-words`}>
               <span className={styles.fieldLabel}>Notes</span>
-              <span className="whitespace-pre-wrap break-words">{doc.notes || '—'}</span>
+              <span>{doc.notes || '—'}</span>
             </div>
           </div>
         </div>
@@ -130,7 +130,7 @@ export const StockAdjustmentDetail = () => {
             </thead>
             <tbody>
               {doc.lines.map((l, i) => (
-                <tr key={l.id}>
+                <tr key={l.id} className="whitespace-pre-wrap break-words">
                   <td>{i + 1}</td>
                   <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
                     <Link to={`/scm/inventory/stock-card/${encodeURIComponent(l.item_code)}?warehouseId=${doc.warehouse_id}`}>{l.item_code}</Link>
@@ -145,7 +145,7 @@ export const StockAdjustmentDetail = () => {
                     )}
                   </td>
                   <td>{l.reason_code ? adjustmentReasonLabel(l.reason_code) : '—'}</td>
-                  <td className="whitespace-pre-wrap break-words">{l.notes || '—'}</td>
+                  <td>{l.notes || '—'}</td>
                 </tr>
               ))}
             </tbody>

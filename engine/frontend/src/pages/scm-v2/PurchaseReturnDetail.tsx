@@ -737,7 +737,7 @@ const SupplierCard = ({
 /* Read-only label/value cell for the supplier auto-fill card. */
 function InfoCell({ label, value }: { label: string; value: string | null | undefined }) {
   return (
-    <div className={value ? undefined : "max-md:!hidden"}>
+    <div className={value ? "whitespace-pre-wrap break-words" : "max-md:!hidden"}>
       <div style={{
         fontSize: "var(--fs-11)",
         textTransform: "uppercase",
@@ -745,7 +745,7 @@ function InfoCell({ label, value }: { label: string; value: string | null | unde
         color: "var(--fg-muted)",
         marginBottom: 2,
       }}>{label}</div>
-      <div className="whitespace-pre-wrap break-words" style={{ color: value ? "var(--fg)" : "var(--fg-muted)" }}>{value || "—"}</div>
+      <div style={{ color: value ? "var(--fg)" : "var(--fg-muted)" }}>{value || "—"}</div>
     </div>
   );
 }

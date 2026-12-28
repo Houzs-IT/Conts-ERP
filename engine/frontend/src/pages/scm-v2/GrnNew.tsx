@@ -939,7 +939,7 @@ export const GrnNew = () => {
             </label>
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Remarks</span>
-              <GrowingTextarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Receiving notes — visible on the GRN detail page" className={styles.fieldInput} style={{ minHeight: 60 }} />
+              <GrowingTextarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Receiving notes, visible on the GRN detail page" className={styles.fieldInput} style={{ minHeight: 60 }} />
             </label>
 
             {/* Multi-currency + landed cost (Phase 1-A). Currency defaults to MYR

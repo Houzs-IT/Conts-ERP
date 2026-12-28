@@ -1230,7 +1230,7 @@ export function DeliveryPlanningBoard({
     },
     {
       key: 'dp_remark', label: 'Remarks', width: 200, defaultHidden: true,
-      accessor: (o) => <TextEditCell key={o.dp_remark ?? ''} order={o} isMultiline value={o.dp_remark} onCommit={(v) => updateFields.mutate({ type: 'so', id: o.so_doc_no, dpRemark: v })} placeholder="Remarks…" />,
+      accessor: (order) => <TextEditCell key={order.dp_remark ?? ''} order={order} isMultiline value={order.dp_remark} onCommit={(remark) => updateFields.mutate({ type: 'so', id: order.so_doc_no, dpRemark: remark })} placeholder="Remarks…" />,
       searchValue: (o) => o.dp_remark ?? '',
       exportValue: (o) => o.dp_remark ?? '',
     },

@@ -2575,7 +2575,7 @@ export function MobileNewSO({
                     : "Set both dates together, or leave both empty to keep this a draft."}
                 </div>
                 <Field label="Remarks" scanned={scanned("note", note)}>
-                  <GrowingTextarea className="fld-i" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Internal notes — SO detail only" />
+                  <GrowingTextarea className="fld-i" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Internal notes, SO detail only" />
                 </Field>
                 <div style={{ display: "flex", gap: 9 }}>
                   {/* FIX A — Country derives from the picked State (my_localities). */}
