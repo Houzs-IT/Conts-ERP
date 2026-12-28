@@ -133,7 +133,7 @@ const ACTIONS_W = 50;
 
 export const ApInvoiceForm = ({
   mode, initial, suppliers, suppliersLoading = false, lineAccounts, posted = false, paidSen = 0, saving, onSubmit, onCancel,
-  initialFiles, initialNote,
+  initialFiles, initialNote, half,
 }: {
   mode: ApFormMode;
   initial: ApFormValues;
@@ -151,6 +151,10 @@ export const ApInvoiceForm = ({
   saving: boolean;
   onSubmit: (values: ApFormSubmit, pendingFiles: PvFilePayload[]) => void | Promise<void>;
   onCancel: () => void;
+  /** One of the two invoices a payment request is split into (conts/SplitApInvoiceForm.tsx): the supplier, the scan and
+      the buttons are the split's own; every change is handed up. `restSen`: what the first leaves of the request, given
+      to this one's only line until its amount is typed. */
+  half?: { index: number; onChange: (index: number, values: ApFormValues, submit: ApFormSubmit, ready: boolean) => void; restSen: number | null };
 }) => {
   const [v, setV] = useState<ApFormValues>(initial);
   const set = (patch: Partial<ApFormValues>) => setV((prev) => ({ ...prev, ...patch }));
@@ -217,8 +221,16 @@ export const ApInvoiceForm = ({
   const total = v.lines.reduce((s, l) => s + (l.amountSen > 0 ? l.amountSen : 0), 0);
   const belowPaid = posted && total < paidSen;
   const supplierLocked = posted && paidSen > 0;
-  const ready = !!v.supplierId && !!v.invoiceDate && total > 0 && !belowPaid
+  const ready = (!!half || !!v.supplierId) && !!v.invoiceDate && total > 0 && !belowPaid
     && v.lines.filter((l) => l.amountSen > 0).every((l) => !!l.debitAccountCode && !!l.department);
+
+  const amountTyped = useRef(false);
+  const halfIndex = half?.index, halfChange = half?.onChange, restSen = half?.restSen ?? null;
+  useEffect(() => { if (halfIndex != null) halfChange?.(halfIndex, v, toSubmit(v), ready); }, [halfIndex, halfChange, v, ready]);
+  useEffect(() => {
+    if (restSen == null || amountTyped.current) return;
+    setV((prev) => (prev.lines.length === 1 && prev.lines[0]!.amountSen !== restSen ? { ...prev, lines: [{ ...prev.lines[0]!, amountSen: restSen }] } : prev));
+  }, [restSen]);
 
   /* ── Scan bill (OCR) — the voucher's reader fills THIS form: the supplier
      from the server's match, the bill's own number, its dates and lines; the
@@ -231,7 +243,7 @@ export const ApInvoiceForm = ({
   const [dragOver, setDragOver] = useState(false);
   /* F3 / Ctrl+S = the save button (owner 2026-09-08: 像 autocount 按 f3);
      a form that is not ready ignores it, as the button would. */
-  useSaveHotkey(() => { if (ready) void onSubmit(toSubmit(v), pendingFiles); }, !saving);
+  useSaveHotkey(() => { if (ready) void onSubmit(toSubmit(v), pendingFiles); }, !saving && !half);
   const applyExtraction = (ex: BillExtraction, match: { id: string } | null, memory: VendorMemory | null) => {
     setV((prev) => ({ ...prev, ...formFromExtraction(ex, match, memory) }));
   };
@@ -266,7 +278,7 @@ export const ApInvoiceForm = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', fontSize: 'var(--fs-13)' }}>
-      {mode !== 'edit' && (
+      {mode !== 'edit' && !half && (
         <div
           aria-label="Drop the bill here"
           onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
@@ -311,15 +323,15 @@ export const ApInvoiceForm = ({
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 2fr) minmax(170px, 1fr) minmax(150px, 1fr) minmax(150px, 1fr)', gap: 'var(--space-3)' }}>
-        <label className={styles.field}>
+      <div style={{ display: 'grid', gridTemplateColumns: `${half ? '' : 'minmax(280px, 2fr) '}minmax(170px, 1fr) minmax(150px, 1fr) minmax(150px, 1fr)`, gap: 'var(--space-3)' }}>
+        {!half && <label className={styles.field}>
           <span className={styles.fieldLabel}>Supplier *</span>
           <SearchCombo
             options={sortByText(suppliers).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` }))}
             value={v.supplierId} onChange={(id) => set({ supplierId: id })} aria-label="AP invoice supplier" className={styles.fieldInput}
             disabled={supplierLocked}
             placeholder={suppliersLoading ? 'Loading suppliers…' : 'Type to find the supplier'} />
-        </label>
+        </label>}
         <label className={styles.field}>
           <span className={styles.fieldLabel}>Supplier's invoice no.</span>
           <input ref={refRef} className={styles.fieldInput} value={v.supplierRef} onChange={(e) => set({ supplierRef: e.target.value })} aria-label="Supplier invoice ref" placeholder="As printed on the bill" />
@@ -350,11 +362,11 @@ export const ApInvoiceForm = ({
             placeholder="One account for every line — or choose per line" onChange={chooseBillAccount} />
         </label>
       )}
-      <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', fontSize: 'var(--fs-13)' }}>
+      {!half && <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', fontSize: 'var(--fs-13)' }}>
         <input type="checkbox" checked={v.provisional === true} onChange={(e) => set({ provisional: e.target.checked })} aria-label="Quotation, no formal invoice yet" />
         Quotation (no formal invoice yet)
         <span style={soft}>— booked now; replaced by the formal invoice when it comes (SOP 3.8)</span>
-      </label>
+      </label>}
 
       {/* The lines, in the owner's order: account number, description, amount.
           Insert anywhere in the table adds a line and lands on it. */}
@@ -371,7 +383,7 @@ export const ApInvoiceForm = ({
                 onChange={(e) => patchLine(l.rid, { description: e.target.value })} />,
               amount: <MoneyInput bare valueSen={l.amountSen} inputClassName={styles.fieldInput} selectOnFocus aria-label={`line ${l.rid} amount`}
                 placeholder="0.00" style={{ width: '100%' }}
-                onCommit={(sen) => patchLine(l.rid, { amountSen: sen ?? 0 })}
+                onCommit={(sen) => { if ((sen ?? 0) !== l.amountSen) amountTyped.current = true; patchLine(l.rid, { amountSen: sen ?? 0 }); }}
                 onKeyDown={(e) => { if (e.key === 'Enter') hopFrom(l.rid); }} />,
               department: <SubDepartmentSelect className={styles.fieldInput} style={{ width: '100%' }} label={`line ${l.rid} department`}
                 value={{ department: l.department, subDepartmentId: l.subDepartmentId ?? null }} onChange={(v) => patchLine(l.rid, v)} />,
@@ -411,14 +423,14 @@ export const ApInvoiceForm = ({
       </table>
       </div>
 
-      <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end', alignItems: 'center' }}>
+      {!half && <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end', alignItems: 'center' }}>
         {belowPaid && <span style={{ fontSize: 'var(--fs-12)', color: 'var(--c-festive-b, #B8331F)' }}>The total cannot fall below the {fmtSen(paidSen)} already paid.</span>}
         <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>{SAVE_HOTKEY_HINT}</span>
         <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
         <Button variant="primary" size="sm" onClick={() => void onSubmit(toSubmit(v), pendingFiles)} disabled={saving || !ready}>
           {saving ? 'Saving…' : saveLabel}
         </Button>
-      </div>
+      </div>}
     </div>
   );
 };

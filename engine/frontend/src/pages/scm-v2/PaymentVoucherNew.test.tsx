@@ -70,6 +70,8 @@ vi.mock('../../vendor/scm/lib/ap-invoice-queries', () => ({
     { kind: 'API', id: 'api-1', invoiceNumber: '2990-API-2609-001', supplierId: 'sup-1', supplierCode: 'S001', supplierName: 'Foshan Chairs', supplierInvoiceRef: 'RENT-9', invoiceDate: '2026-09-03', dueDate: null, currency: 'MYR', totalSen: 42000, paidSen: 0, outstandingSen: 42000, status: 'POSTED' },
     /* What owners are owed for a month: paid on the Unit report, so not offered here. */
     { kind: 'API', id: 'api-own', invoiceNumber: '2990-API-2609-009', supplierId: 'sup-own', supplierCode: 'S009', supplierName: 'Owner Shares', supplierInvoiceRef: 'PS SEP26', invoiceDate: '2026-09-30', dueDate: null, currency: 'MYR', totalSen: 90000, paidSen: 0, outstandingSen: 90000, status: 'POSTED', ownerMonth: '2026-09' },
+    { kind: 'API', id: 'api-a', invoiceNumber: '2990-API-2612-001', supplierId: 'sup-split', supplierCode: 'S009', supplierName: 'Owner Shares', supplierInvoiceRef: 'PS SEP26', invoiceDate: '2026-09-30', dueDate: null, currency: 'MYR', totalSen: 50000, paidSen: 0, outstandingSen: 50000, status: 'POSTED' },
+    { kind: 'API', id: 'api-b', invoiceNumber: '2990-API-2612-002', supplierId: 'sup-split', supplierCode: 'S009', supplierName: 'Owner Shares', supplierInvoiceRef: 'PS SEP26', invoiceDate: '2026-09-30', dueDate: null, currency: 'MYR', totalSen: 47000, paidSen: 0, outstandingSen: 47000, status: 'POSTED' },
   ] }, isLoading: false }),
 }));
 /* The company's pay-from bank (BANK_PAY_DEFAULT); unset = the receive bank. */
@@ -231,6 +233,14 @@ describe('opened from a purchase invoice', () => {
     const payload = mutateAsync.mock.calls[0]![0];
     expect(payload.supplierId).toBe('sup-1');
     expect(payload.allocations).toEqual([{ piId: 'pi-1', amountSen: 255000 }]);
+  });
+
+  /* Finance, 24 Dec 2026: Make voucher on a request booked as two AP invoices pays both on one voucher. */
+  test('two AP invoices of a split request are both ticked in full', () => {
+    draw('/scm/payment-vouchers/new?type=ap&supplier=sup-split&pi=api-a,api-b&amount=100');
+    expect(screen.getByText(/Applying RM 970\.00/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Pay 2990-API-2612-002 in full'));
+    expect(screen.getByText(/Applying RM 500\.00/)).toBeTruthy();
   });
 
   test('an operator who unticks it is not overruled', () => {
