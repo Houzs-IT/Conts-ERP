@@ -124,7 +124,7 @@ describe('whose, and which month', () => {
   });
 
   test('with no journal to go by they stay on what was owed: one taken back is none, nor is the opening', async () => {
-    const opening = entry('OP', '2026-08-31', 'OPENING', [['901-S001', 5_000], ['410-0010', -5_000]]);
+    const opening = [...entry('OP', '2026-08-31', 'OPENING', [['901-S001', 5_000], ['410-0010', -5_000]]), ...entry('OP-2', '2026-08-31', 'OPENING_SALARIES', [['902-S001', 3_000, 'cleaning'], ['410-0010', -3_000, 'cleaning']])];
     const undone = NOVEMBER.map((l) => ({ ...l, reversed: true, reversed_by_je: 'x' }));
     expect(spent(await report(opening, undone, paid('PV-1', '2026-12-05', ['410-0010', 5_000], ['460-0010', 700])))).toEqual({ '410-0010': 5_000, '460-0010': 700 });
   });
