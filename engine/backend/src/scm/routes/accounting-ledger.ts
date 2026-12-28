@@ -138,20 +138,24 @@ type Read<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 /** What each unit and project the lines name is called: a unit as building and unit (Property OS's code, else the number
     it was imported with, as the voucher's unit list shows it), a project by name. One that is not found shows its id.
-    `building`: which one each of those names is in, by the name. */
-export async function tagLabels(sb: Parameters<typeof resolveJournalRefs>[0], companyId: number, lines: ReadonlyArray<Pick<GlLine, 'unit_id' | 'project_id'>>): Promise<Read<{ unit: Map<string, string>; building: Map<string, string>; project: Map<string, string> }>> {
+    `mainOf`: a unit's second listing to the unit it is, `building`: which one each is in; both by those names. */
+export async function tagLabels(sb: Parameters<typeof resolveJournalRefs>[0], companyId: number, lines: ReadonlyArray<Pick<GlLine, 'unit_id' | 'project_id'>>): Promise<Read<{ unit: Map<string, string>; mainOf: Map<string, string>; building: Map<string, string>; project: Map<string, string> }>> {
   const unitIds = [...new Set(lines.map((l) => l.unit_id).filter((u): u is string => !!u).map(String))];
   const projectIds = [...new Set(lines.map((l) => l.project_id).filter((p) => p != null && p !== '').map(Number))];
   const unit = new Map<string, string>();
+  const mainOf = new Map<string, string>();
   const building = new Map<string, string>();
   const project = new Map<string, string>();
   for (const ids of chunks(unitIds)) {
-    const { data, error } = await sb.schema('public').from('conts_units').select('id, building, unit_number, unit_code').in('id', ids);
+    const { data, error } = await sb.schema('public').from('conts_units').select('id, building, unit_number, unit_code, main_unit_code').in('id', ids);
     if (error) return { ok: false, reason: `units: ${error.message}` };
-    for (const u of (data ?? []) as Array<{ id: string; building: string | null; unit_number: string | null; unit_code: string | null }>) {
-      const name = `${u.building ?? ''} ${u.unit_code || u.unit_number || ''}`.trim() || String(u.id);
+    for (const u of (data ?? []) as Array<{ id: string; building: string | null; unit_number: string | null; unit_code: string | null; main_unit_code: string | null }>) {
+      const called = (code: string | null): string => `${u.building ?? ''} ${code || ''}`.trim() || String(u.id);
+      const name = called(u.unit_code || u.unit_number);
+      const main = u.main_unit_code ? called(u.main_unit_code) : name;
       unit.set(String(u.id), name);
-      if (u.building) building.set(name, u.building);
+      if (main !== name) mainOf.set(name, main);
+      if (u.building) for (const n of [name, main]) building.set(n, u.building);
     }
   }
   for (const ids of chunks(projectIds)) {
@@ -163,7 +167,7 @@ export async function tagLabels(sb: Parameters<typeof resolveJournalRefs>[0], co
       if (p.building?.trim() && !building.has(name)) building.set(name, p.building.trim());
     }
   }
-  return { ok: true, value: { unit, building, project } };
+  return { ok: true, value: { unit, mainOf, building, project } };
 }
 
 const byDateThenEntry = (a: GlLine, b: GlLine): number =>
