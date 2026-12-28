@@ -237,6 +237,27 @@ export function settlementDepartments(
   return splitByDepartment(parts).filter((p) => p.sen !== 0);
 }
 
+/** The showrooms and warehouses a renovation team uses, each with that team, and the Rental (general) team; read by
+    conts/own-use.ts. What such a unit costs is that team's (chew agreed, 22 Dec 2026). */
+export type OwnUse = { teamOf: ReadonlyMap<string, string>; rentalGeneral: string | null };
+export const NO_OWN_USE: OwnUse = { teamOf: new Map(), rentalGeneral: null };
+type LineTags<D = Department> = { department?: D | null; unitId?: string | null; subDepartmentId?: string | null };
+
+/** The tags a Rental line takes because a renovation team uses its unit, else null: also for a line on a team somebody
+    chose (Maintenance, Cleaning…), which stays there. */
+export function usersTags(l: LineTags<string>, own: OwnUse): { department: 'supply'; subDepartmentId: string } | null {
+  const team = l.unitId ? own.teamOf.get(l.unitId) : undefined;
+  const general = l.department === 'rental' && (l.subDepartmentId == null || l.subDepartmentId === own.rentalGeneral);
+  return team && general ? { department: 'supply', subDepartmentId: team } : null;
+}
+
+/** A document line's tags as the ledger keeps them. Its unit only on a Rental line (chew 2 Nov 2026), and on one that
+    goes to the team that uses the unit: the document keeps Rental and the unit, as it was typed. */
+export function bookedTags(l: LineTags, own: OwnUse): { department: Department; unitId: string | null; subDepartmentId: string | null } {
+  const department = l.department ?? DEFAULT_DEPARTMENT;
+  return { department, unitId: department === 'rental' ? l.unitId ?? null : null, subDepartmentId: l.subDepartmentId ?? null, ...usersTags(l, own) };
+}
+
 export type RuleLine = {
   accountCode: string;
   debitSen: number;
@@ -387,25 +408,25 @@ export function apInvoiceLines(
   inv: { invoice_number: string },
   supplier: { code: string | null; name: string | null; control_account?: string | null },
   debits: Array<{ accountCode: string; myrSen: number; description: string | null; department?: Department | null; projectId?: number | null; unitId?: string | null; subDepartmentId?: string | null }>,
+  own: OwnUse = NO_OWN_USE,
 ): RuleLine[] {
+  const costs = debits.map((d) => ({
+    accountCode: d.accountCode,
+    debitSen: d.myrSen,
+    creditSen: 0,
+    partyType: null,
+    partyCode: null,
+    partyName: null,
+    notes: d.description ?? `AP invoice ${inv.invoice_number}`,
+    projectId: d.projectId ?? null,
+    // A Rental line's unit, as on a voucher (pvLines): the bill's line names it (from its payment request), and
+    // the ledger keeps it (chew, 4 Dec 2026: the General Ledger shows each line's unit).
+    ...bookedTags(d, own),
+  }));
   return [
-    ...debits.map((d) => ({
-      accountCode: d.accountCode,
-      debitSen: d.myrSen,
-      creditSen: 0,
-      partyType: null,
-      partyCode: null,
-      partyName: null,
-      notes: d.description ?? `AP invoice ${inv.invoice_number}`,
-      department: d.department ?? DEFAULT_DEPARTMENT,
-      projectId: d.projectId ?? null,
-      // A Rental line's unit, as on a voucher (pvLines): the bill's line names it (from its payment request), and
-      // the ledger keeps it (chew, 4 Dec 2026: the General Ledger shows each line's unit). Only Rental lines carry one.
-      unitId: (d.department ?? DEFAULT_DEPARTMENT) !== 'rental' ? null : (d.unitId ?? null),
-      subDepartmentId: d.subDepartmentId ?? null,
-    })),
+    ...costs,
     // Conts: the supplier's AP is credited per department (one line when the bill has one), so each balances.
-    ...splitByDepartment(debits.map((d) => ({ department: d.department, sen: d.myrSen }))).map((part) => ({
+    ...splitByDepartment(costs.map((l) => ({ department: l.department, sen: l.debitSen }))).map((part) => ({
       accountCode: apControlOf(roles, supplier),
       debitSen: 0,
       creditSen: part.sen,
@@ -464,8 +485,9 @@ export function pvLines(
       side's Cr leg does — owner 2026-09-06, AutoCount in hand: the payment
       must read Dr 405-H001 / Cr bank. null (an expense voucher) stamps none. */
   apControlCode: string | null = null,
+  own: OwnUse = NO_OWN_USE,
 ): RuleLine[] {
-  const lines: RuleLine[] = debitLegs.map((l) => {
+  const debits = debitLegs.map((l) => {
     const onControl = apControlCode != null && l.debit_account_code === apControlCode && !!supplier.code;
     return {
       accountCode: l.debit_account_code,
@@ -475,18 +497,18 @@ export function pvLines(
       partyCode: onControl ? supplier.code : null,
       partyName: onControl ? (supplier.name ?? pv.payee_name) : null,
       notes: `${l.description ?? 'Payment'} — ${pv.pv_number}`,
-      department: l.department ?? DEFAULT_DEPARTMENT,
       // A direct expense keeps its line's project; settling a bill carries none (the bill booked the cost).
       projectId: onControl ? null : (l.project_id ?? null),
-      // A Rental line's unit, the same way; only Rental lines carry one (chew 2 Nov 2026). Paying owners settles each
-      // unit's own debt, so there the control keeps it, as the bill's side has it.
-      unitId: (onControl && !pv.owner_month) || (l.department ?? DEFAULT_DEPARTMENT) !== 'rental' ? null : (l.unit_id ?? null),
-      // And its sub-department (SOP 1.1): the cost's; a leg settling bills carries none (the bill's lines do).
-      subDepartmentId: onControl ? null : (l.sub_department_id ?? null),
+      // Its unit the same way. Paying owners settles each unit's own debt, so there the control keeps it, as the bill's
+      // side has it. And its sub-department (SOP 1.1): the cost's; a leg settling bills carries none (the bill's lines do).
+      ...bookedTags({
+        department: l.department, unitId: onControl && !pv.owner_month ? null : l.unit_id, subDepartmentId: onControl ? null : l.sub_department_id,
+      }, own),
     };
   });
+  const lines: RuleLine[] = [...debits];
   // Conts: the bank is credited per department (one line when the voucher has one department, as before).
-  for (const part of splitByDepartment(debitLegs.map((l) => ({ department: l.department, sen: l.myrSen })))) {
+  for (const part of splitByDepartment(debits.map((l) => ({ department: l.department, sen: l.debitSen })))) {
     lines.push({
       accountCode: pv.credit_account_code,
       debitSen: 0,

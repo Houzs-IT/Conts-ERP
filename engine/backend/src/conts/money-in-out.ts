@@ -38,7 +38,7 @@ import { addMonths, monthsBetween } from '../acc/dashboard';
 import { resolveJournalRefs } from '../acc/journal-refs';
 import { REPORT_BLOCKS, layOutBlock, type LaidLine, type LaidNode, type Layout, type LayoutItem } from '../acc/report-layout';
 import { countsInTheBooks } from '../acc/reversal-pairs';
-import { DEFAULT_DEPARTMENT, resolveRoles } from '../acc/rules';
+import { DEFAULT_DEPARTMENT, resolveRoles, usersTags } from '../acc/rules';
 import { defaultSectionFor } from '../scm/lib/account-sections';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { mapBounded } from '../scm/lib/concurrency';
@@ -48,6 +48,7 @@ import { tagLabels } from '../scm/routes/accounting-ledger';
 import { allowedIds, resolveLayout } from '../scm/routes/accounting-report-layouts';
 import { readWindows } from '../scm/routes/accounting-reports';
 import { FOR_OWNERS, RENT, RENT_AHEAD } from '../scm/shared/unit-money';
+import { ownUseOf } from './own-use';
 import { cleaningTeam, loadSubDepartments, maintenanceTeam } from './sub-departments';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped throughout the acc layer */
@@ -175,7 +176,12 @@ async function billsPaidBy(sb: Db, companyId: number, vouchers: readonly string[
   type Line = Omit<Tags, 'notes'> & { id: string; invoice_id: string; debit_account_code: string; amount_sen: number; description: string | null };
   const billLines = need('bill lines', await chunkIn<Line>(billIds, (batch, f, t) =>
     sb.from('ap_invoice_lines').select('id, invoice_id, debit_account_code, amount_sen, department, sub_department_id, unit_id, project_id, description').eq('company_id', companyId).in('invoice_id', batch).order('id').range(f, t)));
-  for (const l of billLines) add(String(l.invoice_id), { code: String(l.debit_account_code), sen: Number(l.amount_sen), tags: { ...l, notes: l.description } });
+  /* What a unit a renovation team uses costs is that team's, as the bill's own entry has it. */
+  const own = await ownUseOf(sb, companyId, billLines.map((l) => l.unit_id));
+  for (const l of billLines) {
+    const team = usersTags({ department: l.department, unitId: l.unit_id, subDepartmentId: l.sub_department_id }, own);
+    add(String(l.invoice_id), { code: String(l.debit_account_code), sen: Number(l.amount_sen), tags: { ...l, ...(team ? { department: team.department, sub_department_id: team.subDepartmentId } : {}), notes: l.description } });
+  }
   const pis = need('purchase invoices', await chunkIn<{ id: string; invoice_number: string; autocount_pi_no: string | null }>(piIds, (batch, f, t) =>
     sb.from('purchase_invoices').select('id, invoice_number, autocount_pi_no').eq('company_id', companyId).in('id', batch).order('id').range(f, t)));
   /* One brought in from AutoCount is in the ledger under its number there. */

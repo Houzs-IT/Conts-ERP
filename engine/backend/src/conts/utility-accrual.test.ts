@@ -3,7 +3,8 @@
      · paid, or its payment cancelled: nothing more and nothing less; synced again: nothing more;
      · rejected or withdrawn: reversed on its own day; sent again: booked again; a bill changed: that day's entry again;
      · the day: the bill's date in the month it is for, else that month's last day (wifi's period into the next month);
-     · a kind whose expense account the chart lacks is skipped; a day before the ledger start is booked on the start. */
+     · a kind whose expense account the chart lacks is skipped; a day before the ledger start is booked on the start;
+     · of a unit a renovation team uses, both sides are that team's. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { settleRequest } from './claims-voucher-hooks';
@@ -63,6 +64,30 @@ describe('sent: the cost is booked at once, against the accrual', () => {
     const sb = world();
     await settleRequest(sb, 'Q1');
     expect(live(sb)).toEqual(BOTH);
+  });
+});
+
+/* chew agreed, 22 Dec 2026: what a showroom or a warehouse costs is the cost of the team that uses it. */
+describe('a unit a renovation team uses', () => {
+  const team = (id: string, department: string, fixed_key: string): Row => ({ id, company_id: 1, department, name: id, fixed_key, staff_department_id: null, active: true, sort: 0, reno_review: false });
+  const used = (sb: Sb) => Object.assign(sb.tables, { acc_sub_departments: [team('t-general', 'rental', 'rental_general'), team('t-dc', 'supply', 'dreamcrafter')], conts_own_use_units: [{ id: 'U1', used_by: 'dream_crafter' }] });
+  const teams = (sb: Sb) => [...new Set(sb.tables.journal_entry_lines.map(l => `${l.unit_id} ${l.department} ${l.sub_department_id ?? '-'}`))].sort();
+
+  test("the bill and its accrual are the team's; another unit's stay Rental's; synced again, nothing more", async () => {
+    const sb = world();
+    used(sb);
+    await syncUtilityCost(sb, 'Q1');
+    expect(live(sb)).toEqual(BOTH);
+    expect(teams(sb)).toEqual(['U1 supply t-dc', 'U2 rental -']);
+    expect(await syncUtilityCost(sb, 'Q1')).toEqual({ posted: [], reversed: [] });
+  });
+
+  test('booked before the unit was theirs, it is not booked again', async () => {
+    const sb = world();
+    await syncUtilityCost(sb, 'Q1');
+    used(sb);
+    expect(await syncUtilityCost(sb, 'Q1')).toEqual({ posted: [], reversed: [] });
+    expect(teams(sb)).toEqual(['U1 rental -', 'U2 rental -']);
   });
 });
 

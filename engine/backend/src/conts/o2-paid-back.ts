@@ -10,8 +10,10 @@
 // from the ledger: o2Booked says what those entries have done there already, so the page takes nothing off twice.
 // ----------------------------------------------------------------------------
 import { countsInTheBooks } from '../acc/reversal-pairs';
+import { usersTags } from '../acc/rules';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { MANAGED_SOURCE } from './month-entries';
+import { ownUseOf } from './own-use';
 import { OWNER_BILL_SOURCE } from './owner-bills';
 import { OWNER_O2_SOURCE } from './owner-invoices';
 import { otherTeamsOf, sortO2, type O2Item } from './owner-o2';
@@ -29,12 +31,13 @@ const BALANCE_SHEET = new Set(['ASSET', 'LIABILITY', 'EQUITY']);
 export async function o2PaidBack(sb: any, companyId: number, items: readonly OwnerItem[]): Promise<O2PaidBack> {
   const left = { chargesSen: 0, creditsSen: 0 };
   const { parts, chart, otherTeams } = await sortO2(sb, companyId, items satisfies readonly O2Item[]);
+  const own = await ownUseOf(sb, companyId, items.flatMap((x, i) => (parts[i]!.length > 0 ? [x.unitId] : [])));
   const back = new Map<string, number>();
   items.forEach((x, i) => {
     let rest = x.amount;
     for (const p of parts[i]!) {
       const type = chart.get(p.code)?.type ?? '';
-      const rental = p.department === 'rental' && !(p.subId && otherTeams.has(p.subId));
+      const rental = p.department === 'rental' && !(p.subId && otherTeams.has(p.subId)) && !usersTags({ department: p.department, unitId: x.unitId, subDepartmentId: p.subId }, own);
       if (rental && BALANCE_SHEET.has(type)) rest -= p.amount;
       else if (rental && type === 'EXPENSE') { rest -= p.amount; back.set(p.code, (back.get(p.code) ?? 0) - p.amount); }
     }

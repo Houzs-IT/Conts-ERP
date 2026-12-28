@@ -358,9 +358,9 @@ export const PaymentVoucherNew = () => {
   const [paying, setPaying]                       = useState<LinePays[]>([]);
   /* Each Project line's project: its funding and side set the line's tag before the save. */
   const sideOf = useProjectSides();
-  /* What a unit's line will do when it is saved: the account it is taken from. */
+  /* What a unit's line will do when it is saved: the account it is taken from, the team it is counted under. */
   const unitNote = useUnitMoneyNote('out', accounts);
-  const noteOf = (l: DraftLine) => unitNote({ account: l.debitAccountCode, words: l.description, unitId: purposePayload(l, sideOf(l.projectId)).unitId }, voucherDate);
+  const noteOf = (l: DraftLine) => unitNote({ account: l.debitAccountCode, words: l.description, ...purposePayload(l, sideOf(l.projectId)) }, voucherDate);
   /* Each line's sub-department (SOP 1.1; chew 4 Nov 2026). */
   const subs = useSubDepartments().data?.subDepartments ?? [];
   const [dialog, setDialog] = useState<{ title: string; body: string; goTo?: string } | null>(null);

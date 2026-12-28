@@ -16,7 +16,7 @@ import { useSession } from '../../lib/session';
 import { api, ApiFailure, errorMessage, notifyFailure } from '../../lib/api';
 import { buildingName, personName } from '../../lib/format';
 import { cx } from '../../lib/design-tokens';
-import { PURPOSES, USED_BY, offeredTypes, optionsOfType, type ContractTypeOptions } from '../../lib/revenueModel';
+import { PURPOSES, USED_BY, offeredTypes, optionsOfType, usedByHelp, type ContractTypeOptions } from '../../lib/revenueModel';
 import { useContractTypes } from '../../lib/useContractTypes';
 import { BedsEditor, BaysEditor } from './UnitExtras';
 import { BuildingModal, useOwnerOptions } from './UnitForms';
@@ -236,7 +236,7 @@ export default function AddUnitPage(): ReactElement {
                       options={[...(form.purpose ? [] : [{ value: '', label: 'Pick one' }]), ...PURPOSES.map(p => ({ value: p.value, label: p.label }))]} />
                     {fieldError('purpose')}
                   </Labeled>
-                  <Labeled label="Used by" help="Optional: which business uses the unit.">
+                  <Labeled label="Used by" help={usedByHelp(form.purpose)}>
                     <Select label="Used by" value={form.usedBy} onChange={v => edit({ usedBy: v })} options={[{ value: '', label: 'Not set' }, ...USED_BY]} />
                     {fieldError('usedBy')}
                   </Labeled>

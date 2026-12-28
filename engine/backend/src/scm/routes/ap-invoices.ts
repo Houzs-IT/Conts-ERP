@@ -45,7 +45,7 @@ import { escapeForOr } from '../lib/postgrest-search';
 import { inArm } from '../lib/so-ref-search';
 import { pageWithTruncation } from '../lib/outstanding-po-lines';
 import { postJournal, reverseJournal } from '../../acc/engine';
-import { apInvoiceLines, DEFAULT_DEPARTMENT, isDepartment, resolveRoles, type Department } from '../../acc/rules';
+import { apInvoiceLines, DEFAULT_DEPARTMENT, isDepartment, resolveRoles, type Department, type RuleLine } from '../../acc/rules';
 import { requireLeafAccount } from './accounting-chart';
 import { learnVendorMemory } from './payment-vouchers';
 import {
@@ -61,6 +61,7 @@ import { requestOfParts } from '../../conts/request-bills';
 import { formalInvoiceBookedBestEffort } from '../../conts/formal-invoice';
 import { formalInvoicePapersHandler } from '../../conts/formal-invoice-files';
 import { flagBillsNotInLedger } from '../../conts/bills-not-in-ledger';
+import { ownUseOf } from '../../conts/own-use';
 import { paidFrom } from '../../conts/unit-money';
 
 const isUniqueClash = (e: { code?: string; message?: string } | null | undefined) => !!e && (e.code === '23505' || /duplicate key/i.test(String(e.message ?? '')));
@@ -167,6 +168,17 @@ async function loadSupplier(c: any, supplierId: string): Promise<{ supplier: { i
   if (error) return { resp: c.json({ error: 'load_failed', reason: error.message }, 500) };
   if (!data) return { resp: c.json({ error: 'supplier_unknown', message: 'That supplier is not in the company you are working in.' }, 400) };
   return { supplier: data as { id: string; code: string | null; name: string | null } };
+}
+
+/** A saved bill's lines, as its entry is made from them. */
+type BillLine = { description: string | null; debit_account_code: string; amount_sen: number; department?: string | null; project_id?: number | null; unit_id?: string | null; sub_department_id?: string | null };
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the PostgREST client, untyped as every read in this file
+async function billEntry(sb: any, companyId: number, invoiceNumber: string, supplier: { code: string | null; name: string | null }, lines: readonly BillLine[]): Promise<RuleLine[]> {
+  const [roles, own] = await Promise.all([resolveRoles(sb, companyId), ownUseOf(sb, companyId, lines.map((l) => l.unit_id))]);
+  return apInvoiceLines(roles, { invoice_number: invoiceNumber }, supplier, lines.map((l) => ({
+    accountCode: l.debit_account_code, myrSen: Number(l.amount_sen), description: l.description, department: isDepartment(l.department) ? l.department : DEFAULT_DEPARTMENT,
+    projectId: l.project_id ?? null, unitId: l.unit_id ?? null, subDepartmentId: l.sub_department_id ?? null,
+  })), own);
 }
 
 /* ── GET / — both kinds, one list ─────────────────────────────────────────── */
@@ -839,16 +851,14 @@ export const updateApInvoice = async (c: Parameters<typeof updateApInvoiceHandle
     if ('resp' in sup) return sup.resp;
     const { data: lineRows, error: lErr } = await scopeToCompany(tx.from('ap_invoice_lines').select(LINE).eq('invoice_id', inv.id), c).order('line_no');
     if (lErr) return c.json({ error: 'load_failed', reason: lErr.message }, 500);
-    const lines = (lineRows ?? []) as Array<{ description: string | null; debit_account_code: string; amount_sen: number; department?: string | null; project_id?: number | null; unit_id?: string | null; sub_department_id?: string | null }>;
-    const roles = await resolveRoles(tx, co.companyId);
+    const lines = (lineRows ?? []) as BillLine[];
     const je = await postJournal(tx, {
       companyId: co.companyId,
       entryDate: String(after.invoice_date),
       sourceType: 'API',
       sourceDocNo: String(inv.invoice_number),
       narration: `AP invoice ${inv.invoice_number} — ${sup.supplier.name ?? sup.supplier.code ?? 'supplier'}${after.supplier_invoice_ref ? ` (${after.supplier_invoice_ref})` : ''} — edited`,
-      lines: apInvoiceLines(roles, { invoice_number: String(inv.invoice_number) }, sup.supplier,
-        lines.map((l) => ({ accountCode: l.debit_account_code, myrSen: Number(l.amount_sen), description: l.description, department: isDepartment(l.department) ? l.department : DEFAULT_DEPARTMENT, projectId: l.project_id ?? null, unitId: l.unit_id ?? null, subDepartmentId: l.sub_department_id ?? null }))),
+      lines: await billEntry(tx, co.companyId, String(inv.invoice_number), sup.supplier, lines),
     });
     if (!je.ok) return c.json({ error: 'post_failed', status: je.status, reason: (je as { reason?: string }).reason ?? je.status }, 500);
     return c.json({ ok: true, invoice: after, reposted: true, jeNo: je.jeNo });
@@ -869,20 +879,18 @@ export const postApInvoiceHandler = async (c: any): Promise<Response> => {
   const sb = c.get('supabase');
   const { data: lineRows, error: lErr } = await scopeToCompany(sb.from('ap_invoice_lines').select(LINE).eq('invoice_id', inv.id), c).order('line_no');
   if (lErr) return c.json({ error: 'load_failed', reason: lErr.message }, 500);
-  const lines = (lineRows ?? []) as Array<{ description: string | null; debit_account_code: string; amount_sen: number; department?: string | null; project_id?: number | null; unit_id?: string | null; sub_department_id?: string | null }>;
+  const lines = (lineRows ?? []) as BillLine[];
   if (lines.length === 0) return c.json({ error: 'lines_required', message: 'This bill has no lines to post.' }, 400);
   const sup = await loadSupplier(c, String(inv.supplier_id));
   if ('resp' in sup) return sup.resp;
 
-  const roles = await resolveRoles(sb, co.companyId);
   const je = await postJournal(sb, {
     companyId: co.companyId,
     entryDate: String(inv.invoice_date),
     sourceType: 'API',
     sourceDocNo: String(inv.invoice_number),
     narration: `AP invoice ${inv.invoice_number} — ${sup.supplier.name ?? sup.supplier.code ?? 'supplier'}${inv.supplier_invoice_ref ? ` (${inv.supplier_invoice_ref})` : ''}`,
-    lines: apInvoiceLines(roles, { invoice_number: String(inv.invoice_number) }, sup.supplier,
-      lines.map((l) => ({ accountCode: l.debit_account_code, myrSen: Number(l.amount_sen), description: l.description, department: isDepartment(l.department) ? l.department : DEFAULT_DEPARTMENT, projectId: l.project_id ?? null, unitId: l.unit_id ?? null, subDepartmentId: l.sub_department_id ?? null }))),
+    lines: await billEntry(sb, co.companyId, String(inv.invoice_number), sup.supplier, lines),
   });
   if (!je.ok) return c.json({ error: 'post_failed', status: je.status, reason: (je as { reason?: string }).reason ?? je.status }, 500);
 
