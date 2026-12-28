@@ -54,7 +54,7 @@ export function CleaningPriceTable({ onSaved }: { onSaved: () => void }) {
             {d.since ? `In force since ${dayText(d.since)}. ` : ''}King, Queen and Single beds count; floor mattresses and sofa beds do not. A unit's own prices, below, win over the table.
           </p>
           {!d.since && !d.next && <p className="m-0 mt-1 text-meta text-warning">No prices yet. Until the table has prices in force, every unit keeps its own cleaning price.</p>}
-          {!d.guestPrices && <p className="m-0 mt-1 text-meta text-muted-ink">The guest's charge shows once its database update (migration 0257) is applied.</p>}
+          {!d.guestPrices && <p className="m-0 mt-1 text-meta text-muted-ink">The guest's charge shows once IT has done the system update.</p>}
         </div>
         {d.mayEdit && !editing && <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>Change prices</Button>}
       </div>

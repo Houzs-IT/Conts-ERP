@@ -20,6 +20,7 @@
  *  Units kept for the company's own use and units with no contract that month are in no column (`leftOut` counts them).
  *  Amounts in sen. */
 import { overallFigures, type OverallInput, type ReportGroup } from './ownerOverall';
+import { isCarryRef } from './carryOver';
 
 export const RENTAL_COLUMNS = ['ps', 'lt', 'lm', 'r2r'] as const;
 export type RentalColumn = typeof RENTAL_COLUMNS[number];
@@ -53,11 +54,12 @@ const LONG_TERM_RENT = /^\s*(o2:)?\s*long[ -]?term rent/i;
 
 /** What an owner credit or charge is to the page:
  *    settled   counted already: a utility bill's (the bill is in Utilities, or its owner's own part is on neither side), a
- *              share's late change (the row's late), a final month put right (that month's own figures follow it);
+ *              share's late change (the row's late), a final month put right (that month's own figures follow it), a balance
+ *              carried on (carryOver.ts: what it is of is in the month it is from);
  *    late, rentBack   the company's own money, as above;
  *    other     anything else, listed for the engine. */
 export function o2Kind(a: Pick<OwnerItem, 'description' | 'reference' | 'fromBill' | 'lockedAs'>): 'settled' | 'late' | 'rentBack' | 'other' {
-  if (a.fromBill || a.reference?.startsWith('final-unlock:')) return 'settled';
+  if (a.fromBill || a.reference?.startsWith('final-unlock:') || isCarryRef(a.reference)) return 'settled';
   if (a.reference?.startsWith('stage-lock:')) return a.lockedAs === 'LT' || a.lockedAs === 'RTR' ? 'late' : 'settled';
   return LONG_TERM_RENT.test(a.description) ? 'rentBack' : 'other';
 }

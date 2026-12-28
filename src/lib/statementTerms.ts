@@ -107,7 +107,9 @@ export function deductionTerm(category: string | null | undefined, description?:
 /** Words a statement line used to carry that are not for the owner: the import's source tag and the unit name
  *  glued to the front ("Regalia A33A-09 (1): Utilities (owner workbook)"). */
 const SOURCE_TAG = /\s*\((?:owner workbook)(?:, no breakdown)?\)\s*$/i;
-export const isSourceReference = (ref: string | null | undefined) => !!ref && /^owner workbook$/i.test(ref.trim());
+/** A reference nobody is to read: the import's source tag, or what the system finds a late change, an Unlock final or a
+ *  balance carried on by (functions/_lib/ownerLocks.ts, src/lib/carryOver.ts). */
+export const isSourceReference = (ref: string | null | undefined) => !!ref && /^(?:owner workbook$|(?:stage-lock|stage-lock-carried|final-unlock|carry):)/i.test(ref.trim());
 
 export interface TermLine { line_type: string; category: string | null; description: string | null }
 

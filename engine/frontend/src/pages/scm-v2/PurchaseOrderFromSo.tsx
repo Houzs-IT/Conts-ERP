@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Save, X, CheckSquare, Square, Filter, ChevronRight } from 'lucide-react';
@@ -32,6 +33,7 @@ import { SoLineStatusCell, soLineStatusText, useSoLineStatus, type LineStatus } 
 import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
 import { cn } from '../../lib/utils';
 import { planGroupTick } from './poPickerGroupTick';
+import { groupCount } from './poPickerGroupCount';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -514,16 +516,14 @@ ${e.message}` : ''}`,
         const locked = isRowLocked(r);
         const cap = effectiveRemaining(r);
         return (
-          <input
-            type="number"
-            min={0}
-            max={cap}
-            value={on ? p!.qty : ''}
+          <NumberInput
+            sign="unsigned"
+            decimal={false}
+            value={on ? p!.qty : null}
             placeholder={String(cap)}
             disabled={locked}
             onClick={(e) => e.stopPropagation()}
-            onChange={(e) =>
-              setQty(r.soItemId, Math.min(cap, Math.max(0, Number(e.target.value) || 0)))}
+            onValueChange={(n) => setQty(r.soItemId, Math.min(cap, Math.max(0, n ?? 0)))}
             style={{ ...FILTER_INPUT, width: 64, textAlign: 'right', ...(locked ? { cursor: 'not-allowed', background: 'var(--c-cream)' } : null) }}
           />
         );
@@ -841,7 +841,7 @@ function ProjectGroupSection({
     if (boxRef.current) boxRef.current.indeterminate = isMixed;
   }, [isMixed]);
 
-  const countLabel = isFiltered ? `${group.matching} of ${group.total}` : String(group.total);
+  const count = groupCount(group, isFiltered, lines ? lines.length : null);
   const hasNoLines = lines != null && lines.length === 0;
 
   return (
@@ -870,7 +870,7 @@ function ProjectGroupSection({
         >
           <ChevronRight size={12} className={cn('shrink-0 text-ink-muted transition-transform', isOpen && 'rotate-90')} aria-hidden />
           <span className="min-w-0 break-words">{group.heading}</span>
-          <span className="shrink-0 font-mono text-[10px] font-normal normal-case tracking-normal text-ink-muted">({countLabel})</span>
+          <span className="shrink-0 font-mono text-[10px] font-normal normal-case tracking-normal text-ink-muted" title={count.why}>({count.label})</span>
           {pickedHere > 0 && (
             <span className="ml-auto shrink-0 pl-2 text-[11px] font-semibold normal-case tracking-normal text-primary">{pickedHere} picked</span>
           )}

@@ -1230,6 +1230,35 @@ describe('company 1: a bound line is planned from its own purchase order only', 
     expect(row.qtyNeeded).toBe(5);
     expect(row.shortage).toBe(0);
     expect(res.totals.shortageUnits).toBe(0);
+    /* Goods received for the line are stock waiting for delivery, not a finished job. */
+    expect(row.lines[0]!.done).toBeUndefined();
+  });
+
+  test('Works received in full on its own PO is Done, not stock, and leaves Qty Needed (walk W3-16)', async () => {
+    /* RN-PLASTER_CEILING: Works keep no stock, so the row read "Stock 0" while its line was chipped "stock". Its own PO
+       received in full is the job finished. A bound GOODS line received the same way (the test above) stays stock. */
+    const works = (qty: number): Row => ({ ...demandRed(qty), id: 'si-works', item_code: 'RN-PLASTER_CEILING', item_group: 'works', variants: {} });
+    const ownPo = (received: number): Row => ({
+      item_code: 'RN-PLASTER_CEILING', item_group: 'works', variants: {}, qty: 120, received_qty: received,
+      delivery_date: '2026-10-01', supplier_delivery_date_2: null, supplier_delivery_date_3: null, supplier_delivery_date_4: null,
+      warehouse_id: 'W1', so_item_id: 'si-works',
+      po: { po_number: 'PO-WORKS', status: 'SUBMITTED', expected_at: '2026-10-01', supplier_delivery_date_2: null, supplier_delivery_date_3: null,
+        supplier_delivery_date_4: null, purchase_location_id: 'W1', supplier_id: null },
+    });
+    const product = { id: 'p2', code: 'RN-PLASTER_CEILING', name: 'Plaster ceiling', category: 'WORKS' };
+
+    const done = await computeMrp(asSb(world({ mfg_sales_order_items: [works(120)], purchase_order_items: [ownPo(120)], mfg_products: [product] })), co1);
+    const row = done.skus.find((s) => s.itemCode === 'RN-PLASTER_CEILING')!;
+    expect(row.stock).toBe(0);
+    expect(row.lines[0]).toMatchObject({ source: 'stock', done: true, shortageQty: 0 });
+    expect(row.qtyNeeded).toBe(0);
+
+    /* Half received: the rest is still on its PO, so it is neither done nor stock. */
+    const half = await computeMrp(asSb(world({ mfg_sales_order_items: [works(120)], purchase_order_items: [ownPo(60)], mfg_products: [product] })), co1);
+    const open = half.skus.find((s) => s.itemCode === 'RN-PLASTER_CEILING')!;
+    expect(open.lines[0]!.done).toBeUndefined();
+    expect(open.lines[0]).toMatchObject({ source: 'po', poNumber: 'PO-WORKS' });
+    expect(open.qtyNeeded).toBe(120);
   });
 
   test('its own PO is still OUTSTANDING: covered on that PO, and the PO is named', async () => {

@@ -56,7 +56,7 @@ export default function UsersSignIns({ people }: { people: { id: string; fullNam
 
   return (
     <div className="flex flex-col gap-3">
-      {data?.notMigrated && <p className="m-0 text-meta text-muted-ink">Sign-ins are not being recorded yet: the database update for the sign-in record (migration 0098) has not been applied.</p>}
+      {data?.notMigrated && <p className="m-0 text-meta text-muted-ink">Sign-ins are not being recorded yet: IT still has a system update to do.</p>}
       <DataTable<SignIn> id="users.signins" urlPrefix="si." columns={columns} rows={data ? data.data : null} rowKey={s => s.id}
         loading={loading} error={error} onRetry={reload} noun={['sign-in', 'sign-ins']} exportName="sign-ins"
         server={{ total: data?.total ?? 0, page: data?.page ?? page, pageSize: data?.pageSize ?? pageSize, sizes: SIZES, defaultPageSize: 25, fetchAll }}

@@ -32,6 +32,10 @@ export type ApListRow = {
   paidSen: number;
   outstandingSen: number;
   status: string;
+  /** Conts: false when the bill is posted as a document but no journal carries it, so the Supplier ledger and the
+      Creditor ageing do not count it; null where the question does not apply (a draft, a cancelled bill). */
+  inLedger?: boolean | null;
+  notInLedgerReason?: 'no_journal' | 'migrated' | null;
   /** Conts (chew, 15 Nov 2026): a quotation booked before its formal invoice (SOP 3.8). */
   provisional?: boolean;
   /** Conts (finance, 10 Dec 2026): the projects and units its lines are on, by name (none on a purchase invoice). */
@@ -161,13 +165,19 @@ const invalidate = (qc: ReturnType<typeof useQueryClient>) => {
 
 export type ApInvoiceLineInput = { description?: string; debitAccountCode: string; amountSen: number; unitId?: string | null; sourceRequestLineId?: string | null };
 
+/** One bill of a split request: its own number, dates, lines, and which of the request's papers it takes. */
+export type SplitBillBody = { supplierInvoiceRef?: string; invoiceDate: string; dueDate?: string | null; notes?: string; lines: ApInvoiceLineInput[]; fileIds: string[] };
+
 export const useCreateApInvoice = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ idempotencyKey, ...body }: { supplierId: string; supplierInvoiceRef?: string; invoiceDate: string; dueDate?: string | null; notes?: string; provisional?: boolean; lines: ApInvoiceLineInput[];
       /** Conts: the payment request this bill is made from (it takes the bill on save). */
-      paymentRequestId?: string; idempotencyKey?: string }) =>
-      authedFetch<{ ok: boolean; invoice: ApInvoiceHeader }>(`/ap-invoices`, idempotentInit(idempotencyKey, { method: 'POST', body: JSON.stringify(body) })),
+      paymentRequestId?: string; idempotencyKey?: string }
+      /* The request booked as two bills (finance, 24 Dec 2026), or the second of them made again after one was cancelled. */
+      | { supplierId: string; paymentRequestId: string; splitBills: SplitBillBody[]; idempotencyKey?: string }
+      | (SplitBillBody & { supplierId: string; paymentRequestId: string; secondBill: true; idempotencyKey?: string })) =>
+      authedFetch<{ ok: boolean; invoice: ApInvoiceHeader; invoices?: ApInvoiceHeader[] }>(`/ap-invoices`, idempotentInit(idempotencyKey, { method: 'POST', body: JSON.stringify(body) })),
     onSuccess: () => { invalidate(qc); void qc.invalidateQueries({ queryKey: ['payment-requests'] }); },
   });
 };

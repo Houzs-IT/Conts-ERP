@@ -26,7 +26,38 @@
 
 interface PagesContext {
   request: Request;
-  env: { API_ORIGIN?: string };
+  env: { API_ORIGIN?: string; CLIENT_IP_PROOF_SECRET?: string };
+}
+
+// The person's address. The Worker sees this proxy's address, the same for everyone, so with
+// CLIENT_IP_PROOF_SECRET set (the same value on the Worker) the proxy passes the person's CF-Connecting-IP with an HMAC
+// over it and the time; the Worker takes it only when that checks out (backend/src/middleware/clientIpProof.ts). Both
+// headers are always removed from the incoming request first.
+const CLIENT_IP_HEADER = "X-Client-Ip";
+const CLIENT_IP_PROOF_HEADER = "X-Client-Ip-Proof";
+
+function b64url(bytes: ArrayBuffer): string {
+  let s = "";
+  for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export async function clientIpProof(secret: string, ip: string, nowSeconds: number): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${nowSeconds}.${ip}`));
+  return `${nowSeconds}.${b64url(sig)}`;
+}
+
+export async function upstreamHeaders(request: Request, secret: string | undefined, nowSeconds: number): Promise<Headers> {
+  const headers = new Headers(request.headers);
+  headers.delete(CLIENT_IP_HEADER);
+  headers.delete(CLIENT_IP_PROOF_HEADER);
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (secret && ip) {
+    headers.set(CLIENT_IP_HEADER, ip);
+    headers.set(CLIENT_IP_PROOF_HEADER, await clientIpProof(secret, ip, nowSeconds));
+  }
+  return headers;
 }
 
 const DEFAULT_API_ORIGIN = "https://conts-scm-engine.invalid";
@@ -37,7 +68,8 @@ export const onRequest = async ({ request, env }: PagesContext): Promise<Respons
   // project at the staging Worker) — unset means production.
   const origin = env.API_ORIGIN || DEFAULT_API_ORIGIN;
   const upstream = `${origin}${url.pathname}${url.search}`;
-  // Forward the request verbatim (method, headers, streamed body). fetch()
-  // sets the Host header from the upstream URL. Responses stream back.
-  return fetch(upstream, request);
+  // Forward the request (method, headers, streamed body), with the address headers above. fetch() sets the Host header
+  // from the upstream URL. Responses stream back.
+  const headers = await upstreamHeaders(request, env.CLIENT_IP_PROOF_SECRET, Math.floor(Date.now() / 1000));
+  return fetch(upstream, new Request(request, { headers }));
 };

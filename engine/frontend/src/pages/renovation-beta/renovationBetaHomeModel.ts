@@ -5,11 +5,12 @@ import type { DesignProject } from "./renovationBetaBoard";
 
 export type HomeSort = "newest" | "oldest" | "due" | "handover" | "building";
 
-/** The VO column: open VOs first; a project whose VOs are all approved still says it has some. */
+/** The VO column: drafts first; a project whose VOs are all approved still says it has some. Approved and draft are the
+    two words every VO count uses (owner, 26 Dec 2026; walk W2-14). */
 export function voCell(vo: { count: number; approved: number } | null | undefined): string | null {
   if (!vo?.count) return null;
-  const open = vo.count - vo.approved;
-  return open > 0 ? `${open} open` : `${vo.count} approved`;
+  const draft = vo.count - vo.approved;
+  return draft > 0 ? `${draft} draft` : `${vo.count} approved`;
 }
 
 export const HOME_SORTS: ReadonlyArray<readonly [HomeSort, string]> = [

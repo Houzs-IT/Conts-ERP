@@ -48,6 +48,7 @@ export const WRITE_OVERRIDES: Readonly<Record<string, WriteOverride>> = {
   'PATCH /api/employees/renovators/:id': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },
   'PATCH /api/housekeeping/cleaners/:id': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },
   'PATCH /api/maintenance/technicians/:id': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: SESSIONS } },
+  'PATCH /api/owners/:id': { allowDelete: { tables: ['user_sessions'], why: 'internal recompute', reason: 'Only a new sign-in email ends the owner\'s portal sessions, and no AI app may send that field (NEVER_FIELDS); no record of theirs is removed.' } },
   'PATCH /api/expenses/utilities/bills/:id': { allowDelete: { tables: ['owner_adjustments'], why: 'internal recompute', reason: 'The owner\'s share of the bill (its one charge adjustment) is written again from the new owner part; the bill itself is kept.' } },
   // Carding the 34, 24 Dec 2026: the same re-planning the PATCH routes below are already vetted for. A new stay, or
   // an imported one, plans its own pass-key and cleaning jobs; what the re-plan clears is a job nobody has touched.
@@ -73,6 +74,9 @@ export const WRITE_OVERRIDES: Readonly<Record<string, WriteOverride>> = {
   'POST /api/reservations/:id/cancel': { allowDelete: { tables: ['maintenance_issues', 'tasks'], why: 'internal recompute', reason: `A cancel, not a delete: the reservation is kept. ${AUTO_JOBS}` } },
   'POST /api/reservations/:id/duplicate': { allowDelete: { tables: ['maintenance_issues'], why: 'internal recompute', reason: AUTO_JOBS } },
   'POST /api/reservations/:id/unit-move': { allowDelete: { tables: ['company_late_changes', 'owner_adjustments'], why: 'internal recompute', reason: 'The late changes of a locked month are worked out again for the old and the new unit (ownerLocks.ts syncLate); the reservation is kept.' } },
+  // Make final, 28 Dec 2026: the balance of a unit that is short is one charge the system writes on a later month
+  // (carryOver.ts), as the late changes above are. Nothing of it exists before the first Make final of a month.
+  'POST /api/statements/finalise': { allowDelete: { tables: ['owner_adjustments'], why: 'internal recompute', reason: 'The balance a month carried to a later one is written again from the new figures when that month is made final once more. Only that charge of the system\'s own is replaced, and only while no final statement or O2 lock has it: one that somebody typed is never touched.' } },
   // POST /api/units/:id/channex-setup is not allowed: its queue flush also deletes sent rows and the call log for every
   // unit (review of #1765), so it is never through the AI Connector.
   // the lines of a new record (a fresh id: nothing to drop)

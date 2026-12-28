@@ -127,7 +127,7 @@ const sectionsA = () => N([
 // Expected: 5323 + 360 + 540 + 300 + 1065 + 3231 - 550 + 0 + 100 = 10369, document discount 69 -> 10300.
 const qa = await tx((d) => M.createQuotation(d, actor, {
   projectId: proj.id, brandId: brand.id, sections: sectionsA(),
-  header: { customerName: 'MR FOO', customerPhone: '+60123456789', attention: 'MR FOO', building: 'AVA', unitNo: 'B31-09', preparedBy: 'MK', docDiscountSen: RM(69), docDiscountLabel: 'SHOWROOM DISCOUNT' },
+  header: { customerName: 'MR FOO', customerPhone: '+60123456789', attention: 'MR FOO', building: 'AVA', unitNo: 'B31-09', siteAddress: 'B31-09 AVA\nJalan Ampang', state: 'Selangor', city: 'Ampang', postcode: '68000', preparedBy: 'MK', docDiscountSen: RM(69), docDiscountLabel: 'SHOWROOM DISCOUNT' },
 }));
 check('quotation numbered QT-YYMM-NNN', /^QT-\d{4}-\d{3}$/.test(qa.quoteNo), qa.quoteNo);
 let q = await M.getQuotation(db, qa.id, 1);
@@ -159,6 +159,66 @@ const tq = await tx((d) => M.createQuotation(d, actor, { projectId: proj2.id, te
 const tqv = await M.getQuotation(db, tq.id, 1);
 check('quotation from package template carries its lines and discount', tqv.revision.totals.finalSen === RM(10300), `${tqv.revision.totals.finalSen}`);
 await refusal('template names are unique', 'name_taken', () => tx((d) => M.createTemplate(d, actor, { name: 'test skyline type a' })));
+
+/* ---------- cancel (owner, 26 Dec 2026: quotations are never deleted; a draft or sent one is cancelled) ---------- */
+const [projC] = await db.q(`insert into public.projects (name, stage) values ('TEST cancel', 'design') returning id`);
+const oneLine = () => N([{ heading: 'X', lines: [{ kind: 'ITEM', itemCode: 'RN-SERVICE', unitPriceSen: 100 }] }]);
+/* Read outside a transaction: this check's pool has one connection, which an open transaction holds. */
+const versionOf = async (id) => (await M.getQuotation(db, id, 1)).quotation.version;
+const cx = await tx((d) => M.createQuotation(d, actor, { projectId: projC.id, sections: oneLine(), header: { customerName: 'CANCEL CHECK' } }));
+const cxStart = await versionOf(cx.id);
+const cxs = await tx((d) => M.setQuotationStatus(d, actor, cx.id, 'CANCELLED', cxStart, 'Customer went with another contractor'));
+const cxv = await M.getQuotation(db, cx.id, 1);
+check('a draft quotation cancels, keeps its number and is no longer editable',
+  cxs.status === 'CANCELLED' && cxv.quotation.status === 'CANCELLED' && cxv.quotation.quoteNo === cx.quoteNo && cxv.editable === false);
+const [cxAudit] = await db.q(`select note, field_changes::text as changes from scm.entity_audit_log
+  where entity_type = 'reno_quotation' and entity_id = $1 and action = 'STATUS'`, [cx.id]);
+check('the cancel is audited as a status change, with its reason', cxAudit?.note === 'Customer went with another contractor'
+  && cxAudit.changes.includes('"to": "CANCELLED"') && cxAudit.changes.includes('"from": "DRAFT"'), JSON.stringify(cxAudit));
+const underCancelled = await M.listQuotations(db, 1, { status: 'CANCELLED' });
+check('the list finds it under Cancelled', underCancelled.length === 1 && underCancelled[0].id === cx.id);
+check('it is out of the open (draft or sent) quotations',
+  !(await M.listQuotations(db, 1, { projectId: projC.id })).some((r) => r.id === cx.id && (r.status === 'DRAFT' || r.status === 'SENT')));
+await refusal('a cancelled quotation cannot be revised', 'quotation_cancelled', () => tx((d) => M.newRevision(d, actor, cx.id, cxv.quotation.version)));
+await refusal('a cancelled quotation cannot be sent again', 'bad_transition', () => tx((d) => M.setQuotationStatus(d, actor, cx.id, 'SENT', cxv.quotation.version)));
+await refusal('a cancelled quotation cannot be edited', 'not_editable', () => tx((d) => M.saveRevision(d, actor, cx.id, { version: cxv.quotation.version, header: { preparedBy: 'X' } })));
+const cy = await tx((d) => M.createQuotation(d, actor, { projectId: projC.id, sections: oneLine() }));
+const cyStart = await versionOf(cy.id);
+const cySent = await tx((d) => M.setQuotationStatus(d, actor, cy.id, 'SENT', cyStart));
+check('a sent quotation cancels', (await tx((d) => M.setQuotationStatus(d, actor, cy.id, 'CANCELLED', cySent.version))).status === 'CANCELLED');
+const cz = await tx((d) => M.createQuotation(d, actor, { projectId: projC.id, sections: oneLine() }));
+const czStart = await versionOf(cz.id);
+let czs = await tx((d) => M.setQuotationStatus(d, actor, cz.id, 'SENT', czStart));
+czs = await tx((d) => M.setQuotationStatus(d, actor, cz.id, 'ACCEPTED', czs.version));
+await refusal('an accepted quotation cannot be cancelled', 'not_cancellable', () => tx((d) => M.setQuotationStatus(d, actor, cz.id, 'CANCELLED', czs.version)));
+/* Code that reaches a database before 0545: the old status list refuses the word, answered in plain words. */
+await db.q(`alter table scm.reno_quotations drop constraint reno_quotations_status_check`);
+await db.q(`alter table scm.reno_quotations add constraint reno_quotations_status_check
+  check (status in ('DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED')) not valid`);
+const cw = await tx((d) => M.createQuotation(d, actor, { projectId: projC.id, sections: oneLine() }));
+const cwStart = await versionOf(cw.id);
+await refusal('before 0545 a cancel is refused in words, nothing changed', 'cancel_not_ready',
+  () => tx((d) => M.setQuotationStatus(d, actor, cw.id, 'CANCELLED', cwStart)));
+await db.q(`alter table scm.reno_quotations drop constraint reno_quotations_status_check`);
+await db.q(`alter table scm.reno_quotations add constraint reno_quotations_status_check
+  check (status in ('DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED'))`);
+check('and the quotation stays a draft', (await M.getQuotation(db, cw.id, 1)).quotation.status === 'DRAFT');
+/* The banner on a cancelled quotation: who, on which Malaysian day and why, from its latest status change to Cancelled. */
+const cxBanner = (await M.getQuotation(db, cx.id, 1)).cancellation;
+check('a cancelled quotation reads who cancelled it, on which day and why', cxBanner?.by === actor.name && cxBanner.on === M.todayKl()
+  && cxBanner.reason === 'Customer went with another contractor', JSON.stringify(cxBanner));
+check('cancelled with no reason: the reason reads as none', (await M.getQuotation(db, cy.id, 1)).cancellation?.reason === null);
+check('a quotation that is not cancelled carries no cancellation', (await M.getQuotation(db, cz.id, 1)).cancellation === null
+  && (await M.getQuotation(db, cw.id, 1)).cancellation === null);
+await db.q(`insert into scm.entity_audit_log (company_id, entity_type, entity_id, entity_doc_no, action, actor_name_snapshot, field_changes, note, source, created_at)
+  values (1, 'reno_quotation', $1, $2, 'STATUS', 'Someone Earlier', '[{"field": "status", "from": "DRAFT", "to": "CANCELLED"}]'::jsonb, 'an older reason', 'renovation', now() - interval '3 days'),
+         (1, 'reno_quotation', $1, $2, 'STATUS', 'Someone Later', '[{"field": "status", "from": "CANCELLED", "to": "SENT"}]'::jsonb, 'not a cancel', 'renovation', now() + interval '1 minute')`,
+  [cx.id, cx.quoteNo]);
+const cxLatest = (await M.getQuotation(db, cx.id, 1)).cancellation;
+check('the latest cancel row is read, never an older one or a later move to another status',
+  cxLatest?.by === actor.name && cxLatest.reason === 'Customer went with another contractor', JSON.stringify(cxLatest));
+const [klDay] = await db.q(`select (timestamptz '2026-12-25 16:30:00+00' at time zone 'Asia/Kuala_Lumpur')::date::text as d`);
+check('the day is the Malaysian one (16:30 UTC on 25 Dec is 26 Dec in Kuala Lumpur)', klDay.d === '2026-12-26', klDay.d);
 
 /* ---------- convert ---------- */
 await refusal('draft quotation cannot convert', 'not_accepted', () => tx((d) => M.convertQuotationToSo(d, actor, tq.id, { version: tqv.quotation.version })));
@@ -289,16 +349,34 @@ check('approved VO keeps its net and amendment link', appliedVo.status === 'APPR
 await refusal('approved VO cannot be edited', 'not_editable', () => tx((d) => M.saveVo(d, actor, vo.id, { version: appliedVo.version, sections: [] })));
 bv = await M.billingView(db, conv.docNo, 1);
 check('next instalment catches up: 60% x 5,187 - 3,090 = 22.20', bv.instalments[1].amountSen === Math.round(RM(5187) * 0.6) - RM(3090), `${bv.instalments[1].amountSen}`);
+await refusal('a quotation with no delivery address cannot convert', 'delivery_address_missing', async () => {
+  const sections = N([{ heading: 'X', lines: [{ kind: 'ITEM', itemCode: 'RN-SERVICE', unitPriceSen: 100 }] }]);
+  const created = await tx((conn) => M.createQuotation(conn, actor, { projectId: proj3.id, sections, header: { customerName: 'NO ADDRESS', customerPhone: '+60123456789', unitNo: 'B31-09' } }));
+  const saved = await M.getQuotation(db, created.id, 1);
+  const sent = await tx((conn) => M.setQuotationStatus(conn, actor, created.id, 'SENT', saved.quotation.version));
+  const accepted = await tx((conn) => M.setQuotationStatus(conn, actor, created.id, 'ACCEPTED', sent.version));
+  await tx((conn) => M.convertQuotationToSo(conn, actor, created.id, { version: accepted.version }));
+});
+await refusal('a quotation with no unit cannot convert', 'unit_missing', async () => {
+  const sections = N([{ heading: 'X', lines: [{ kind: 'ITEM', itemCode: 'RN-SERVICE', unitPriceSen: 100 }] }]);
+  const header = { customerName: 'NO UNIT', customerPhone: '+60123456789', siteAddress: 'B31-09 AVA\nJalan Ampang', state: 'Selangor', city: 'Ampang', postcode: '68000' };
+  const created = await tx((conn) => M.createQuotation(conn, actor, { projectId: proj3.id, sections, header }));
+  const saved = await M.getQuotation(db, created.id, 1);
+  const sent = await tx((conn) => M.setQuotationStatus(conn, actor, created.id, 'SENT', saved.quotation.version));
+  const accepted = await tx((conn) => M.setQuotationStatus(conn, actor, created.id, 'ACCEPTED', sent.version));
+  await tx((conn) => M.convertQuotationToSo(conn, actor, created.id, { version: accepted.version }));
+});
 
 /* ---------- the spec's vector: 100k on 15/50/30/5, VO +10k after #2 ---------- */
 const plan = [{ seq: 1, label: '1ST', pctBp: 1500 }, { seq: 2, label: '2ND', pctBp: 5000 }, { seq: 3, label: '3RD', pctBp: 3000 }, { seq: 4, label: '4TH', pctBp: 500 }];
 const inst = (rows) => { const r = M.normaliseInstalments(rows); if (!r.ok) throw new Error(r.problems.join('; ')); return r.value; };
 async function contractOf(projectId, lines) {
-  const x = await tx((d) => M.createQuotation(d, actor, { projectId, sections: N([{ heading: 'WORKS', lines }]), instalments: inst(plan), header: { customerName: 'VECTOR', customerPhone: '+60123456789' } }));
-  const xv = await M.getQuotation(db, x.id, 1);
-  let xs = await tx((d) => M.setQuotationStatus(d, actor, x.id, 'SENT', xv.quotation.version));
-  xs = await tx((d) => M.setQuotationStatus(d, actor, x.id, 'ACCEPTED', xs.version));
-  return (await tx((d) => M.convertQuotationToSo(d, actor, x.id, { version: xs.version }))).docNo;
+  const quotation = { projectId, sections: N([{ heading: 'WORKS', lines }]), instalments: inst(plan), header: { customerName: 'VECTOR', customerPhone: '+60123456789', unitNo: 'B31-09', siteAddress: 'B31-09 AVA\nJalan Ampang', state: 'Selangor', city: 'Ampang', postcode: '68000' } };
+  const created = await tx((conn) => M.createQuotation(conn, actor, quotation));
+  const saved = await M.getQuotation(db, created.id, 1);
+  const sent = await tx((conn) => M.setQuotationStatus(conn, actor, created.id, 'SENT', saved.quotation.version));
+  const accepted = await tx((conn) => M.setQuotationStatus(conn, actor, created.id, 'ACCEPTED', sent.version));
+  return (await tx((conn) => M.convertQuotationToSo(conn, actor, created.id, { version: accepted.version }))).docNo;
 }
 async function billNext(docNo, opts = {}) {
   const v = await M.billingView(db, docNo, 1);

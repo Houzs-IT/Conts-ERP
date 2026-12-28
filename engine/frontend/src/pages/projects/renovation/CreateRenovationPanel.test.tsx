@@ -3,6 +3,7 @@
 //   • a customer project must name its brand before it can be created, and the brand goes with it (by id);
 //   • an internal Renovation project names its brand the same way;
 //   • an internal Rental project has none.
+// Walk W2-7: every missing field is named at once, in one sentence, and marked at the field.
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
@@ -51,7 +52,7 @@ describe("New renovation project — the brand", () => {
     open();
     fireEvent.change(screen.getByLabelText("Customer name"), { target: { value: "Tan Mei Ling" } });
     fireEvent.click(screen.getByText("Create project"));
-    expect((await screen.findByRole("alert")).textContent).toBe("Choose the brand: Dream Crafter or The Conts.");
+    expect((await screen.findByRole("alert")).textContent).toBe("Fill in Brand.");
     expect(create).not.toHaveBeenCalled();
   });
 
@@ -73,7 +74,7 @@ describe("New renovation project — the brand", () => {
     pick("Counts to", "supply");
     pick("Budget (RM)", "5000");
     fireEvent.click(screen.getByText("Create project"));
-    expect((await screen.findByRole("alert")).textContent).toBe("Choose the brand: Dream Crafter or The Conts.");
+    expect((await screen.findByRole("alert")).textContent).toBe("Fill in Brand.");
     pick("Brand", "1");
     fireEvent.click(screen.getByText("Create project"));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
@@ -90,5 +91,27 @@ describe("New renovation project — the brand", () => {
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create.mock.calls[0][0]).toMatchObject({ funding: "internal", internalDepartment: "rental" });
     expect(create.mock.calls[0][0]).not.toHaveProperty("brandId");
+  });
+});
+
+describe("New renovation project — every missing field at once (walk W2-7)", () => {
+  test("Create with gaps names them all in one sentence, marks each, and creates nothing", async () => {
+    render(<CreateRenovationPanel onClose={() => {}} onCreated={() => {}} />);
+    fireEvent.click(screen.getByText("Create project"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Fill in 3 fields: Brand, Customer name and Project PIC.");
+    expect(screen.getByLabelText("Brand").getAttribute("aria-invalid")).toBe("true");
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  test("the sentence follows what is filled in, and goes once nothing is missing", async () => {
+    render(<CreateRenovationPanel onClose={() => {}} onCreated={() => {}} />);
+    fireEvent.click(screen.getByText("Create project"));
+    await screen.findByRole("alert");
+    pick("Brand", "2");
+    expect(screen.getByRole("alert").textContent).toBe("Fill in 2 fields: Customer name and Project PIC.");
+    expect(screen.getByLabelText("Brand").getAttribute("aria-invalid")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Customer name"), { target: { value: "Tan Mei Ling" } });
+    fireEvent.change(screen.getByLabelText("Project PIC"), { target: { value: "9" } });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

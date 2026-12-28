@@ -59,6 +59,7 @@ test('what an owner credit or charge is', () => {
   assert.equal(kind({ reference: 'stage-lock:lk-1', lockedAs: 'RTR' }), 'late');
   assert.equal(kind({ reference: 'stage-lock:lk-1' }), 'settled');
   assert.equal(kind({ reference: 'final-unlock:st-1' }), 'settled');
+  assert.equal(kind({ description: 'Balance carried from November 2026', reference: 'carry:2026-11:u-1' }), 'settled');
   // A long-term unit's rent, taken back from another owner.
   assert.equal(kind({ description: 'LONG TERM RENTAL' }), 'rentBack');
   assert.equal(kind({ description: 'O2: Long-term rent, March' }), 'rentBack');

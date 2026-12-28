@@ -144,7 +144,7 @@ function erp(records) {
         return { id, expiresAt: new Date(NOW + 600_000).toISOString() };
       },
       peekPending: async () => null, arm: async () => null, consumePending: async () => null,
-      finishPending: async () => {}, confirmedToday: async () => ({ normal: 0, high: 0 }),
+      finishPending: async () => {},
       write: async (cid, req) => { st.writes.push({ cid, ...req }); return { status: 200, body: { ok: true } }; },
       audit: async (row) => { st.audits.push(row); }, origin: 'https://zztest.example',
     },
@@ -291,7 +291,7 @@ test('the staff holiday list names every day the sent list would delete, and lea
   assert.match(card.afterwards, /cannot be found again/);
   assert.match(card.afterwards, /one state only/, 'and it says which days it never touches');
   // The chat says the same, including the list that would be sent.
-  assert.match(r.body.summary, /2027-08-31/);
+  assert.match(r.body.summary, /31\/08\/2027/);
   assert.match(r.body.summary, /ZZTEST National Day/);
   assert.match(r.body.summary, /holds 2 rows/);
   assert.doesNotMatch(r.body.summary, /ZZTEST Harvest/, 'a state holiday is never at stake here');
@@ -350,12 +350,18 @@ test('the summary the AI picks an action by agrees with its handler', () => {
 /* ---------- 12. the working-hours grid names every row its save would drop ---------- */
 
 test('saving the hours grid names each row the "removed" list deletes, and nothing it merely rewrites', async () => {
-  const rows = [
-    { id: 'ZZTEST-W1', employeeName: 'ZZTEST Siti', workDate: '2026-12-20', hours: 8, department: 'ZZTEST Cleaning' },
-    { id: 'ZZTEST-W2', employeeName: 'ZZTEST Ahmad', workDate: '2026-12-20', hours: 6, department: 'ZZTEST Cleaning' },
-    { id: 'ZZTEST-W3', employeeName: 'ZZTEST Siti', workDate: '2026-12-21', hours: 4, department: 'ZZTEST Cleaning' },
-  ];
-  const { st, deps } = erp({ '/api/working-hours': { rows } });
+  // The page's own answer (functions/api/working-hours): its people come BEFORE its hours. This test used to feed a
+  // shape the page never answers, so it passed while the real card said nothing would go (drill, 26 Dec 2026).
+  const page = {
+    from: '2026-12-01', to: '2026-12-26', people: [{ id: 'ZZTEST-E1', name: 'ZZTEST Siti' }, { id: 'ZZTEST-E2', name: 'ZZTEST Ahmad' }],
+    entries: [
+      { id: 'ZZTEST-W1', employeeId: 'ZZTEST-E1', date: '2026-12-20', hours: 8, department: 'cleaning' },
+      { id: 'ZZTEST-W2', employeeId: 'ZZTEST-E2', date: '2026-12-20', hours: 6, department: 'cleaning' },
+      { id: 'ZZTEST-W3', employeeId: 'ZZTEST-E1', date: '2026-12-21', hours: 4, department: 'cleaning' },
+    ],
+    punches: [], holidays: [],
+  };
+  const { st, deps } = erp({ '/api/working-hours': page });
   const r = await X.proposeChange(deps, {
     action_id: 'working_hours_set', target: {},
     changes: { rows: [{ id: 'ZZTEST-W1', hours: 9 }], removed: ['ZZTEST-W2'] },
@@ -364,16 +370,23 @@ test('saving the hours grid names each row the "removed" list deletes, and nothi
   const card = [...st.pending.values()][0].payload.removal;
   assert.deepEqual(card.rows.map(x => x.field), ['ZZTEST-W2'], 'only the row on the removed list');
   assert.match(card.rows[0].now, /ZZTEST Ahmad/);
-  assert.match(card.rows[0].now, /2026-12-20/);
+  assert.match(card.rows[0].now, /20\/12\/2026/);
   assert.equal(card.rows[0].after, R.REMOVED);
   assert.match(r.body.summary, /ZZTEST Ahmad/);
   assert.doesNotMatch(card.rows.map(x => x.field).join(), /ZZTEST-W1/, 'a row the save rewrites is not a removal');
   assert.equal(st.writes.length, 0);
   // Nothing removed: the card says so rather than staying silent.
-  const b = erp({ '/api/working-hours': { rows } });
+  const b = erp({ '/api/working-hours': page });
   const r2 = await X.proposeChange(b.deps, { action_id: 'working_hours_set', target: {}, changes: { rows: [{ id: 'ZZTEST-W1', hours: 9 }], removed: [] } });
   assert.equal(r2.ok, true, r2.message);
   assert.match(r2.body.summary, /Nothing is taken away/);
+  // A row the page does not show (another month) is refused, never left off the card.
+  const c = await X.proposeChange(erp({ '/api/working-hours': page }).deps, { action_id: 'working_hours_set', target: {}, changes: { rows: [], removed: ['ZZTEST-W2', 'ZZTEST-OLD'] } });
+  assert.equal(c.ok, false);
+  assert.match(c.message, /1 of the rows to remove is not in the working-hours grid/);
+  // An answer without the hours is refused too, not read as "nothing goes".
+  const { entries: _gone, ...without } = page;
+  assert.equal((await X.proposeChange(erp({ '/api/working-hours': without }).deps, { action_id: 'working_hours_set', target: {}, changes: { rows: [], removed: [] } })).ok, false);
 });
 
 /* ---------- 13. a person's own permissions: each one named before it is taken off them ---------- */
@@ -429,7 +442,7 @@ test('a change that signs someone out says so on the card, and nothing of theirs
   assert.equal(r.ok, true, r.message);
   const card = [...st.pending.values()][0].payload.removal;
   assert.match(card.takes, /every sign-in this person has open/i);
-  assert.match(card.takes, /extra desk roles/i, 'and the roles a move to another position drops');
+  assert.match(card.takes, /extra desk roles/i, 'and the roles that go when this makes them Management');
   assert.equal(card.part, true);
   assert.equal(card.permanent, false, 'they can sign in again');
   assert.match(card.afterwards, /record itself stays/i);
@@ -441,16 +454,14 @@ test('a change that signs someone out says so on the card, and nothing of theirs
 
 test('the sign-out routes are vetted the repo\'s own way, and the department card names the roles it drops', () => {
   // What they clear is written down in mcpWriteOverrides.ts, exactly as the sibling PATCH routes already were.
-  for (const k of ['POST /api/users', 'PATCH /api/users/:id', 'POST /api/housekeeping/cleaners/:id/access', 'POST /api/maintenance/technicians/:id/access']) {
+  for (const k of ['POST /api/users', 'PATCH /api/users/:id']) {
     const [m, p] = k.split(' ');
     assert.equal(C.deletesRowsUnallowed(m, p), false, `${k}: its sign-in clear-out is written down`);
     assert.equal(C.CATALOG.find(e => e.method === m && e.path === p).tier, 'high', k);
   }
   // A create has no record to read first, so it carries no card at all; the rest say what ends.
   assert.equal(C.catalogEntry('users_create').removal, undefined);
-  for (const id of ['users_update', 'housekeeping_cleaners_access', 'maintenance_technicians_access']) {
-    assert.match(C.catalogEntry(id).removal.takes, /sign-in/i, id);
-  }
+  assert.match(C.catalogEntry('users_update').removal.takes, /sign-in/i);
   assert.match(C.catalogEntry('departments_update').removal.takes, /extra desk roles/i);
   assert.match(C.catalogEntry('departments_update').removal.takes, /Management/);
   // And the rule that shut them is untouched: nothing opened deletes rows with no card and no written allowance.
@@ -461,10 +472,11 @@ test('the sign-out routes are vetted the repo\'s own way, and the department car
 
 test('a route that writes its own rows again is vetted in mcpWriteOverrides, never let through by a weaker rule', () => {
   // Each of these clears rows it writes again in the same save: the automatic jobs a stay plans, a penalty's own
-  // lines, a job's own cost line, a category choice, a unit's own price. The reason is written down, in the repo's
-  // own two words ("own lines", "internal recompute"), and says what the person would see.
+  // lines, a job's own cost line, a category choice, a unit's own price, the balance a final statement carries to a
+  // later month. The reason is written down, in the repo's own two words ("own lines", "internal recompute"), and
+  // says what the person would see.
   for (const k of ['POST /api/reservations', 'POST /api/reservations/import', 'POST /api/maintenance/issues/:id/complete',
-    'POST /api/penalties', 'PUT /api/penalties/:id', 'PUT /api/users/:id/category-access',
+    'POST /api/penalties', 'PUT /api/penalties/:id', 'PUT /api/users/:id/category-access', 'POST /api/statements/finalise',
     'PUT /api/departments/:id/category-access', 'PUT /api/housekeeping/unit-prices']) {
     const [m, p] = k.split(' ');
     assert.equal(C.deletesRowsUnallowed(m, p), false, `${k}: what it clears is written down`);

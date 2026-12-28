@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-// CONTS-0138 (Hub, 22 Dec 2026): Expected Delivery can be ASAP when the buyer
+// CONTS-0138 (Hub, 22 Dec 2026): the Delivery date can be ASAP when the buyer
 // does not know the date yet. Ticked, the date input gives way to a read-only
 // ASAP; unticked, the date input is back, as before.
 vi.mock('../../conts/projectLimitQueries', () => ({
@@ -29,7 +29,7 @@ function show(expectedAsap: boolean) {
   return onExpectedAsapChange;
 }
 
-describe('the New PO header’s Expected Delivery ASAP option', () => {
+describe('the New PO header’s Delivery date ASAP option', () => {
   it('offers an ASAP tick box beside the date', () => {
     show(false);
     expect(screen.getByRole('checkbox', { name: 'ASAP' })).toBeTruthy();
@@ -44,12 +44,12 @@ describe('the New PO header’s Expected Delivery ASAP option', () => {
   it('shows ASAP in place of the date when ticked', () => {
     show(true);
     expect(screen.getByRole('checkbox', { name: 'ASAP' })).toHaveProperty('checked', true);
-    expect((screen.getByLabelText('Expected Delivery') as HTMLInputElement).value).toBe('ASAP');
+    expect((screen.getByLabelText('Delivery date') as HTMLInputElement).value).toBe('ASAP');
   });
 
   it('keeps the date input when not ticked', () => {
     show(false);
-    expect(screen.getByLabelText('Expected Delivery').getAttribute('readonly')).toBeNull();
+    expect(screen.getByLabelText('Delivery date').getAttribute('readonly')).toBeNull();
     expect(screen.queryByDisplayValue('ASAP')).toBeNull();
   });
 });

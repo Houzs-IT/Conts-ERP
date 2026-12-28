@@ -315,7 +315,7 @@ export const ALL_NAV_TABS: NavTab[] = [
         // Lead Time tab. Old /assr?view=lead_time URL still works
         // (redirects in ServiceCases.tsx).
         to: "/assr?view=settings",
-        label: "Service maintenance",
+        label: "Case settings",
         icon: Wrench,
         perm: "service_cases.manage",
         hideForSalesRep: true,
@@ -382,7 +382,7 @@ export const ALL_NAV_TABS: NavTab[] = [
       },
       {
         to: "/projects?view=maintenance",
-        label: "Project maintenance",
+        label: "Project settings",
         icon: Wrench,
         pageAccessFull: "projects.maintenance",
       },
@@ -451,7 +451,7 @@ export const ALL_NAV_TABS: NavTab[] = [
         to: "/scm/amendments",
         // Owner 2026-07-27 — spelled out so the sales side reads unambiguously
         // against the Procurement group's "PO Amendments".
-        label: "VO",
+        label: "Variation orders",
         icon: History,
         salesRepOnly: true,
       },
@@ -509,7 +509,7 @@ export const ALL_NAV_TABS: NavTab[] = [
           // rep-only leaf above instead, so this carries hideForSalesRep like its
           // DO / SI siblings — belt-and-braces against the parent's flag being
           // removed, which would otherwise render the row TWICE for a rep.
-          { to: "/scm/amendments", label: "VO", icon: History, anyPerm: ["*", "scm.access", "scm.amendment.create", "scm.amendment.supplier_confirm", "scm.amendment.approve_so", "scm.amendment.approve_po", "scm.so_cancel.approve_l1", "scm.so_cancel.approve_l2"], anyAccess: ["scm.sales.amendments"], hideForSalesRep: true, badge: "amendment-approvals" },
+          { to: "/scm/amendments", label: "Variation orders", icon: History, anyPerm: ["*", "scm.access", "scm.amendment.create", "scm.amendment.supplier_confirm", "scm.amendment.approve_so", "scm.amendment.approve_po", "scm.so_cancel.approve_l1", "scm.so_cancel.approve_l2"], anyAccess: ["scm.sales.amendments"], hideForSalesRep: true, badge: "amendment-approvals" },
           { to: "/scm/delivery-orders", label: "Delivery orders", icon: Send, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.delivery"], hideForSalesRep: true },
           { to: "/scm/sales-invoices", label: "Sales invoices", icon: FileText, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.invoices"], hideForSalesRep: true },
           { to: "/scm/delivery-returns", label: "Delivery returns", icon: RotateCcw, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.returns"], hideForSales: true },
@@ -548,7 +548,7 @@ export const ALL_NAV_TABS: NavTab[] = [
           { to: "/scm/purchase-orders", label: "Purchase orders", icon: ClipboardList, anyPerm: ["*", "scm.access"], anyAccess: ["scm.procurement.po"], hideForSalesRep: true },
           { to: "/scm/po-amendments", label: "PO amendments", icon: History, anyPerm: ["*", "scm.access", "scm.po_amendment.create", "scm.po_amendment.approve"], anyAccess: ["scm.procurement.po"], hideForSalesRep: true, badge: "po-amendment-approvals" },
           { to: "/scm/cancel-requests", label: "Cancellation requests", icon: ClipboardCheck, anyPerm: ["*", "scm.access", "scm.so_cancel.approve_l1", "scm.so_cancel.approve_l2"], anyAccess: ["scm.procurement.po", "scm.sales.orders"], hideForSalesRep: true },
-          { to: "/scm/grns", label: "Goods receipt", icon: PackageCheck, anyPerm: ["*", "scm.access"], anyAccess: ["scm.procurement.grn"], hideForSalesRep: true },
+          { to: "/scm/grns", label: "Goods receipts", icon: PackageCheck, anyPerm: ["*", "scm.access"], anyAccess: ["scm.procurement.grn"], hideForSalesRep: true },
           { to: "/scm/purchase-invoices", label: "Purchase invoices", icon: ReceiptText, anyPerm: ["*", "scm.access"], anyAccess: ["scm.procurement.pi"], hideForSalesRep: true },
           { to: "/scm/purchase-returns", label: "Purchase returns", icon: Undo2, anyPerm: ["*", "scm.access"], anyAccess: ["scm.procurement.pr"], hideForSalesRep: true },
         ],
@@ -653,7 +653,7 @@ export const ALL_NAV_TABS: NavTab[] = [
           // Warehouses page to its own nav item, sitting under Warehouses. Same
           // gate as Inventory (the rack overview / floor plan + stock I/O page).
           { to: "/scm/warehouses/racks", label: "Racks & bins", icon: Boxes, anyPerm: ["*", "scm.access"], anyAccess: ["scm.warehouse.inventory"], hideForSalesRep: true },
-          { to: "/scm/inventory", label: "Inventory", icon: Package, anyPerm: ["*", "scm.access"], anyAccess: ["scm.warehouse.inventory"], hideForSalesRep: true },
+          { to: "/scm/inventory", label: "Stock", icon: Package, anyPerm: ["*", "scm.access"], anyAccess: ["scm.warehouse.inventory"], hideForSalesRep: true },
           // Stock ADJUSTMENT is its own permission now (owner 2026-07-18):
           // POST /inventory/adjustments is gated on scm.warehouse.adjustments by a
           // real area-guard sub-mount (scm/index.ts) — adjusting stock changes
@@ -661,8 +661,8 @@ export const ALL_NAV_TABS: NavTab[] = [
           // nav on that same key so a position with inventory-view but no
           // adjustments grant (e.g. Storekeeper) sees Inventory but NOT Adjustments.
           { to: "/scm/stock-adjustments", label: "Adjustments", icon: SlidersHorizontal, anyPerm: ["*", "scm.access"], anyAccess: ["scm.warehouse.adjustments"], hideForSalesRep: true },
-          { to: "/scm/stock-transfers", label: "Transfers", icon: ArrowLeftRight, anyPerm: ["*", "scm.access"], anyAccess: ["scm.warehouse.transfers"], hideForSalesRep: true },
-          { to: "/scm/stock-takes", label: "Stock take", icon: ClipboardCheck, anyPerm: ["*", "scm.access"], anyAccess: ["scm.warehouse.stock_take"], hideForSalesRep: true },
+          { to: "/scm/stock-transfers", label: "Stock transfers", icon: ArrowLeftRight, anyPerm: ["*", "scm.access"], anyAccess: ["scm.warehouse.transfers"], hideForSalesRep: true },
+          { to: "/scm/stock-takes", label: "Stock takes", icon: ClipboardCheck, anyPerm: ["*", "scm.access"], anyAccess: ["scm.warehouse.stock_take"], hideForSalesRep: true },
         ],
       },
     ],
@@ -733,7 +733,7 @@ export const ALL_NAV_TABS: NavTab[] = [
           { to: "/scm/maintenance-spend", label: "Maintenance spend", icon: FileText, anyPerm: ["*", "scm.access", "scm.payment_voucher.create", "scm.payment_voucher.write"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/other-debtors", label: "Other debtors", icon: SettingsIcon, anyPerm: ["*", "scm.access", "scm.payment_voucher.create"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/outstanding", label: "Outstanding", icon: AlertCircle, anyPerm: ["*", "scm.access"], anyAccess: ["scm.finance.outstanding"] },
-          { to: "/scm/unbilled-deliveries", label: "Not yet billed", icon: HandCoins, anyPerm: ["*", "scm.access"], anyAccess: ["scm.finance.outstanding"] },
+          { to: "/scm/unbilled-deliveries", label: "Delivered, not yet billed", icon: HandCoins, anyPerm: ["*", "scm.access"], anyAccess: ["scm.finance.outstanding"] },
           // Credit and debit notes (owner 2026-09-12; docs/bugs/0827) — the
           // customer's CN / DN and the supplier's SCN; the PV key family, like
           // the AP invoice they sit beside.
@@ -748,7 +748,7 @@ export const ALL_NAV_TABS: NavTab[] = [
           { to: "/scm/payment-vouchers", label: "Payment vouchers", icon: Wallet, anyPerm: ["*", "scm.access", "scm.payment_voucher.create", "scm.payment_voucher.write", "scm.payment_voucher.post", "scm.payment_voucher.cancel"], anyAccess: ["scm.finance.accounting"] },
           // Payment listing (ported from Houzs): each day's vouchers to pay and post, one line each with its bank, printable.
           { to: "/scm/payment-listing", label: "Payment listing", icon: FileText, anyPerm: ["*", "scm.access", "scm.payment_voucher.create", "scm.payment_voucher.write", "scm.payment_voucher.post", "scm.payment_voucher.cancel"], anyAccess: ["scm.finance.accounting"] },
-          { to: "/scm/ap-invoices", label: "AP invoices", icon: FileText, anyPerm: ["*", "scm.access", "scm.payment_voucher.create"], anyAccess: ["scm.finance.accounting"] },
+          { to: "/scm/ap-invoices", label: "Supplier bills", icon: FileText, anyPerm: ["*", "scm.access", "scm.payment_voucher.create"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/payment-requests", label: "Payment requests", icon: FileText, anyPerm: ["*", "scm.access", "scm.payment_voucher.create", "scm.payment_voucher.write"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/staff-banks", label: "Staff bank details", icon: FileText, anyPerm: ["*", "scm.payment_voucher.approve"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/staff-emails", label: "Staff emails", icon: FileText, anyPerm: ["*", "scm.payment_voucher.approve"], anyAccess: ["scm.finance.accounting"] },
@@ -763,8 +763,8 @@ export const ALL_NAV_TABS: NavTab[] = [
         groupId: "scm-finance-bank",
         children: [
           { to: "/scm/daily-bank", label: "Daily bank", icon: Landmark, anyPerm: ["*", "scm.access"], anyAccess: ["scm.finance.accounting"] },
-          { to: "/scm/merchant-recon", label: "Merchant recon", icon: CreditCard, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
-          { to: "/scm/bank-recon", label: "Bank recon", icon: Banknote, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
+          { to: "/scm/merchant-recon", label: "Merchant reconciliation", icon: CreditCard, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
+          { to: "/scm/bank-recon", label: "Bank reconciliation", icon: Banknote, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
           // Unmatched payments (ported from Houzs): customer payments not confirmed or not on the bank yet, and bank lines nothing is matched to.
           { to: "/scm/unmatched-payments", label: "Unmatched payments", icon: AlertCircle, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
         ],
@@ -825,7 +825,7 @@ export const ALL_NAV_TABS: NavTab[] = [
           { to: "/scm/finance/rules", label: "To do rules", icon: ListChecks, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/chart-of-accounts", label: "Chart of accounts", icon: SettingsIcon, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/accounting?tab=groups", label: "Item groups", icon: SettingsIcon, anyPerm: ["*", "scm.access"], anyAccess: ["scm.finance.accounting"] },
-          { to: "/scm/settlement-setup", label: "Recon setup", icon: SettingsIcon, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
+          { to: "/scm/settlement-setup", label: "Bank and voucher numbering", icon: SettingsIcon, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/currencies", label: "Currencies", icon: DollarSign, anyPerm: ["*", "scm.currency.manage"] },
         ],
       },

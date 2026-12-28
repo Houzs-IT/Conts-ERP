@@ -18,6 +18,7 @@ import { runEach, skippedNote } from '../lib/bulk';
 import Icon from '../components/Icon';
 import ChannelMark from '../components/ChannelMark';
 import { CentreModal, ModalActions } from '../components/booking/BookingDrawer';
+import { ConnectTemplatePanel } from '../components/ConnectTemplatePanel';
 import { cx } from '../lib/design-tokens';
 import { useApi } from '../lib/useApi';
 import { guestsListPath } from '../lib/screenQueries';
@@ -820,17 +821,20 @@ function MessageModal({ g, onClose, onSend }: { g: Guest; onClose: () => void; o
   const [busy, setBusy] = useState(false);
   return (
     <CentreModal eyebrow="Reservations" title={`Message ${g.fullName}`} sub={`Goes to the guest's latest conversation on ${threadName(g.channel)}.`} onClose={() => { if (!busy) onClose(); }}>
-      <form onSubmit={async (e: FormEvent) => { e.preventDefault(); if (!body.trim()) return; setBusy(true); await onSend(body.trim()); setBusy(false); }} className="px-[22px] py-4 flex flex-col gap-[14px] overflow-y-auto min-h-0">
-        <div className="flex flex-col gap-[6px]">
-          <label htmlFor="msg-body" className={labelClass}>Message</label>
-          <textarea id="msg-body" required value={body} onChange={e => setBody(e.target.value)} rows={4}
-            placeholder={`Hi ${greetName(g.fullName)}, just checking that everything is fine…`} className={cx(fieldBase, 'p-[10px_12px] resize-y')} />
-        </div>
-        <ModalActions>
-          <Button type="button" size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button type="submit" size="sm" variant="primary" loading={busy} disabled={!body.trim()} disabledReason="Write a message first.">Send message</Button>
-        </ModalActions>
-      </form>
+      <div className="px-[22px] py-4 flex flex-col gap-[14px] overflow-y-auto min-h-0">
+        <form onSubmit={async (e: FormEvent) => { e.preventDefault(); if (!body.trim()) return; setBusy(true); await onSend(body.trim()); setBusy(false); }} className="flex flex-col gap-[14px]">
+          <div className="flex flex-col gap-[6px]">
+            <label htmlFor="msg-body" className={labelClass}>Message</label>
+            <textarea id="msg-body" required value={body} onChange={e => setBody(e.target.value)} rows={4}
+              placeholder={`Hi ${greetName(g.fullName)}, just checking that everything is fine…`} className={cx(fieldBase, 'p-[10px_12px] resize-y')} />
+          </div>
+          <div className="flex items-center justify-end flex-wrap gap-2">
+            <Button type="button" size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+            <Button type="submit" size="sm" variant="primary" loading={busy} disabled={!body.trim()} disabledReason="Write a message first.">Send message</Button>
+          </div>
+        </form>
+        <ConnectTemplatePanel guestId={g.id} guestName={g.fullName} onSent={onClose} />
+      </div>
     </CentreModal>
   );
 }
@@ -922,7 +926,7 @@ function EditGuestModal({ g, onClose, onSaved }: { g: Guest; onClose: () => void
         <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3">
           <NativeSelect id="eg-idtype" label="ID type" value={idType} onChange={setIdType} options={Object.entries(ID_TYPES).map(([value, label]) => ({ value, label }))} placeholder="Not given" />
           <Field label="ID number" value={idNumber} onChange={e => setIdNumber(e.target.value)} autoComplete="off"
-            placeholder={r.hasIdNumber ? `${r.idNumberMasked} on file` : 'e.g. 900101-14-5678'} help={r.hasIdNumber ? 'Leave empty to keep the one on file.' : undefined} />
+            placeholder={r.hasIdNumber ? `${r.idNumberMasked} on file` : 'e.g. 800101-14-0022'} help={r.hasIdNumber ? 'Leave empty to keep the one on file.' : undefined} />
           <DateField label="Date of birth" value={dob} min="1900-01-01" max={todayMyt()} onChange={setDob} error={errors.dateOfBirth} />
         </div>
         <ModalActions>

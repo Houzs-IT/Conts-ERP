@@ -48,6 +48,10 @@ export type Receipt = {
   supplierId?: string | null; purchaseOrderId?: string | null; poNumber?: string | null;
 };
 export type RequestStatus = "RENO_REVIEW" | "SUBMITTED" | "PART_PAID" | "PAID" | "REJECTED" | "CLOSED" | "WITHDRAWN";
+/** An AP invoice a request is paid through. */
+export type RequestBill = { id: string; invoiceNumber: string; status: string; provisional: boolean; totalSen: number; paidSen: number;
+  /** The unposted vouchers paying the bill (an AP Payment names no request; finance, 10 Dec 2026). */
+  draftVouchers?: { id: string; pvNumber: string }[] };
 export type PaymentRequest = {
   id: string; requestNo: string; type: "PAYMENT" | "DEPOSIT"; requesterUserId: string; requesterName: string; supplierId: string | null;
   payeeName: string; payeeToCheck: boolean; purchaseOrderId: string | null; wantedOn: string | null; owesFormalInvoice: boolean;
@@ -63,9 +67,9 @@ export type PaymentRequest = {
    *  bill); a balance's deposit, a deposit's balance requests; what was first asked, once the bill changed it. */
   /** Made from utility bills (Utility bills): paid by voucher against the accrual, never through an AP invoice. */
   fromBills?: boolean;
-  apInvoice?: { id: string; invoiceNumber: string; status: string; provisional: boolean; totalSen: number; paidSen: number;
-    /** The unposted vouchers paying the bill (an AP Payment names no request; finance, 10 Dec 2026). */
-    draftVouchers?: { id: string; pvNumber: string }[] } | null;
+  apInvoice?: RequestBill | null;
+  /** The request booked as two AP invoices (finance, 24 Dec 2026), in order; one alone once the other is cancelled. */
+  splitInvoices?: RequestBill[];
   /** A petty cash top-up still open: its float, and what it needs now (the amount asked may be older). */
   topUp?: { floatId: string; departmentName: string; accountCode: string | null; floatSen: number; balanceSen: number; toPaySen: number } | null;
   parentRequestNo?: string | null;

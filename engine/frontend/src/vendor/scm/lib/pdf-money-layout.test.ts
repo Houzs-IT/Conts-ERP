@@ -10,7 +10,7 @@
 // ever stops being published — renamed, moved, or not set because the plugin
 // was not applied — the optional chain swallows it and the totals block is
 // drawn back at the top of the table, ON TOP of the line items. No exception,
-// no failing typecheck: just a customer invoice whose GRAND TOTAL overprints
+// no failing typecheck: just a customer invoice whose TOTAL overprints
 // the goods. That is the failure this file exists to catch.
 //
 // The pre-existing dependencySecurity.test.ts smoke covers the Delivery Order,
@@ -129,7 +129,7 @@ describe('money PDFs place the totals block below the line items', () => {
     expect(secondFinalY).toBeGreaterThan(firstFinalY!);
   });
 
-  test('a real Sales Invoice draws Subtotal / GRAND TOTAL below the last line item', async () => {
+  test('a real Sales Invoice draws Subtotal / TOTAL below the last line item', async () => {
     setBrandingCache({ ...DEFAULT_BRANDING, logoR2Key: '' }, 'HOUZS');
 
     const [{ jsPDF }, { default: autoTable }, { renderSalesInvoiceInto }] =
@@ -189,7 +189,7 @@ describe('money PDFs place the totals block below the line items', () => {
     expect(finalY).toBeGreaterThan(lastItemRowY);
 
     const subtotalY = yOf(draws, 'Subtotal');
-    const grandTotalY = yOf(draws, 'GRAND TOTAL');
+    const grandTotalY = yOf(draws, 'TOTAL');
     const outstandingY = yOf(draws, 'Outstanding');
 
     // THE assertion. Under the failure this file guards against, `?? y` would

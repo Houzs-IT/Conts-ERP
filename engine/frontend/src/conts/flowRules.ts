@@ -37,3 +37,8 @@ export function contsLineIdentity(input: { code?: string | null; description?: s
   const sub = [code !== primary ? code : "", variant !== primary ? variant : ""].filter(Boolean).join(" · ");
   return { primary, secondary: sub || null };
 }
+
+/** Conts (owner, 24 Dec 2026): quotations and sales orders print no signature boxes, only a line saying the document is
+    computer-generated. Off restores Houzs's customer and company signature boxes. */
+export const CONTS_NO_SIGNATURE_BOXES = true as boolean;
+export const COMPUTER_GENERATED_NOTE = 'This is a computer-generated document. No signature is required.';

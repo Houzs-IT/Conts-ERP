@@ -10,7 +10,8 @@ type Db = any;
 
 const EXT: Record<string, string> = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
-export type PapersFrom = { requestIds?: string[]; receiptIds?: string[] };
+/** `fileIds`: only these of the requests' papers (each half of a split bill takes its own); every one when left out. */
+export type PapersFrom = { requestIds?: string[]; receiptIds?: string[]; fileIds?: string[] };
 export type PapersTo = { table: 'acc_pv_files' | 'acc_ap_invoice_files'; fkColumn: 'pv_id' | 'ap_invoice_id'; keyPrefix: string; docId: string };
 
 /** The voucher's files table (routes/pv-files.ts PV_FILES), for `copyPapers`. */
@@ -26,7 +27,10 @@ export async function copyPapers(c: Ctx, sb: Db, companyId: number, from: Papers
   const recIds = [...new Set(from.receiptIds ?? [])];
   const papers: Array<{ r2_key: string; file_name: string; mime: string }> = [];
   try {
-    if (reqIds.length) papers.push(...(((await sb.from('payment_request_files').select('r2_key, file_name, mime, created_at').in('request_id', reqIds)).data ?? []) as typeof papers));
+    if (reqIds.length) {
+      const all = ((await sb.from('payment_request_files').select('id, r2_key, file_name, mime, created_at').in('request_id', reqIds)).data ?? []) as Array<(typeof papers)[number] & { id: string }>;
+      papers.push(...all.filter(f => !from.fileIds || from.fileIds.includes(f.id)));
+    }
     if (recIds.length) papers.push(...(((await sb.from('staff_receipt_files').select('r2_key, file_name, mime, created_at').in('receipt_id', recIds)).data ?? []) as typeof papers));
   } catch { return 0; }
   if (papers.length === 0) return 0;

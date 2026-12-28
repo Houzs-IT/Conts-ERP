@@ -48,7 +48,7 @@ export default function BanksPage() {
         The Bank list on Edit payout details, Add owner and Other accounts. The code is saved on each owner, so it cannot be
         changed once added; the name is what the screens and the payouts Excel show. A hidden bank stays on the owners who have it.
       </p>
-      {banks.data && !banks.data.ready && <p className="m-0 mb-3 text-meta text-warning">The bank list cannot be changed on this database yet.</p>}
+      {banks.data && !banks.data.ready && <p className="m-0 mb-3 text-meta text-warning">The bank list cannot be changed on this system yet.</p>}
       {banks.error && <StaleBanner message={banks.data ? `Showing the last list we have. ${banks.error}` : banks.error} onRetry={banks.reload} />}
       {banks.loading && !banks.data ? <SkeletonRows rows={9} /> : !banks.data ? null : (
         <Card>

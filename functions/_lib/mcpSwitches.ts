@@ -15,7 +15,7 @@
  */
 import { AREAS } from './access';
 import { ACTIONS_SETTING_KEY, ACTION_TTL_MS } from './mcpActions';
-import { CATALOG, DAILY_LIMITS, HIGH_SWITCH_KEY, MODULE_LABELS, WRITE_MODULES, moduleSwitchKey, type WriteModule } from './mcpCatalog';
+import { CATALOG, HIGH_SWITCH_KEY, MODULE_LABELS, WRITE_MODULES, moduleSwitchKey, type WriteModule } from './mcpCatalog';
 import { MCP_ACTION_HEADER, MCP_INNER_HEADER } from './mcpInner';
 import { WRITE_ACTIONS, WRITE_ACTION_LABELS, writeSettingKey, type WriteAction } from './mcpWrite';
 
@@ -107,14 +107,13 @@ export interface Readiness { actions: boolean; named: boolean; catalog: boolean 
 export const availableSwitches = (r: Readiness): SwitchDef[] =>
   !r.actions ? [] : SWITCHES.filter(s => s.group === 'main' || (s.group === 'named' ? r.named : r.catalog));
 
-/** The overview's `actions`: the main switch, the daily limits and one row per write switch. */
+/** The overview's `actions`: the main switch and one row per write switch. There is no daily ceiling to report
+ *  (owner 25 Dec 2026): what the page states instead is the confirmation and the approval, which did not change. */
 export function actionsState(r: Readiness, on: ReadonlySet<string>) {
   const list = availableSwitches(r).filter(s => s.group !== 'main');
   return {
     ready: r.actions,
     enabled: r.actions && on.has(MAIN_SWITCH_KEY),
-    perDay: DAILY_LIMITS.normal,
-    perDayHigh: DAILY_LIMITS.high,
     confirmMinutes: ACTION_TTL_MS / 60_000,
     list: list.map(s => ({ key: s.key, label: s.label, name: s.name, changes: s.changes, needs: s.needs, isHighRisk: s.isHighRisk, enabled: on.has(s.key) })),
   };
@@ -214,7 +213,7 @@ export async function switchesAllRoute(request: Request, deps: RouteDeps): Promi
   if (typeof body?.enabled !== 'boolean' || !expected) return failJson('VALIDATION', 'Say enabled (true or false) and expected, the switches you were shown.', 422);
   const ready = await deps.readiness();
   const keys = availableSwitches(ready).map(s => s.key);
-  if (!keys.length) return failJson('NOT_CONFIGURED', 'AI actions are not set up on this system yet: their database update (migration 0380) has not been applied.', 503);
+  if (!keys.length) return failJson('NOT_CONFIGURED', 'AI actions are not set up on this system yet: IT still has a system update to do.', 503);
   const outcome = await setSwitches(deps.store(), { keys, enabled: body.enabled, expected, note: body.enabled ? 'Turn all on' : 'Turn all off' });
   if (!outcome.matches) return failJson('SWITCHES_CHANGED', STALE_MESSAGE, 409, { wouldChange: outcome.wouldChange, actions: await deps.state() });
   return okJson({ ok: true, changed: outcome.changed.map(c => c.key), actions: await deps.state() });

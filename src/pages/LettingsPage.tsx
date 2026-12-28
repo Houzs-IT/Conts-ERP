@@ -90,7 +90,7 @@ export default function LettingsPage() {
         rowTone={r => (r.remind ? 'warning' : r.status === 'closed' ? 'muted' : null)}
         viewParams={['state', 'q']} filtered={filter !== 'all' || !!q} onClearFilters={() => url.set({ state: null, q: null, page: null })}
         noun={['letting', 'lettings']} exportName="agent-to-let"
-        empty={{ title: data?.ready === false ? 'Agent to let needs the latest database update.' : 'No units to let yet.', body: 'Record a unit we are finding a long-term tenant for.', icon: 'KeyRound' }}
+        empty={{ title: data?.ready === false ? 'Agent to let needs the latest system update from IT.' : 'No units to let yet.', body: 'Record a unit we are finding a long-term tenant for.', icon: 'KeyRound' }}
         header={<div className="py-3 px-[22px] max-md:px-4 [border-bottom:1px_solid_var(--color-line)]">
           <FilterBar<Filter> label="Letting status" value={filter} onChange={k => url.set({ state: k === 'all' ? null : k, page: null })}
             views={[{ key: 'all', label: 'All', count: data ? counts.all : undefined }, { key: 'looking', label: 'Looking', count: counts.looking }, { key: 'rented', label: 'Rented', count: counts.rented },

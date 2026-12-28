@@ -68,6 +68,11 @@ export const RULES = [
     { re: /\bbooking value\b/, to: 'guest total' },
     { re: /\bGBV\b/, to: 'guest total' },
   ] },
+  // Performance adds up host payouts, the Dashboard's Reservation Income. It called that "Guest total" while the
+  // Reservations list showed the real guest total, RM 1,478 higher for the same reservations.
+  { concept: 'Host payouts added up on Performance', term: 'Reservation Income', source: 'Owner, 19 Nov 2026', side: 'rental', only: ['src/pages/AnalyticsPage.tsx'], bad: [
+    { re: /\bguest totals?\b/, to: 'Reservation Income', exact: true },
+  ] },
   { concept: 'What the channel keeps', term: 'Service fee', source: 'Airbnb', side: 'rental', bad: [
     { re: /\bsite fees?\b/, to: 'service fee' },
     { re: /\bplatform fees?\b/, to: 'service fee' },
@@ -131,6 +136,18 @@ export const RULES = [
   ] },
   { concept: 'Work for one cleaner or technician', term: 'Job', source: 'Plain', side: 'rental', bad: [
     { re: /\bmy tasks\b/, to: 'My jobs' },
+  ] },
+
+  // One name per thing (experience lift, card W-B, 26 Dec 2026; docs/vocabulary/rename-map.csv).
+  { concept: 'Leave the app on this device', term: 'Sign out', source: 'Plain (the sign-in page says Sign in)', side: 'all', bad: [
+    { re: /\blog out\b/, to: 'sign out' },
+  ] },
+  { concept: 'What a person does in the company', term: 'Position', source: 'Users and roles (walk W8-21)', side: 'all', bad: [
+    { re: /\bextra roles?\b/, to: 'extra positions' },
+    { re: /^edit roles$/, to: 'Edit user', exact: true },
+  ] },
+  { concept: 'A change to a sales order after it is confirmed', term: 'Variation order (VO)', source: 'Experience lift W-B (walk W1-12)', side: 'all', bad: [
+    { re: /^VOs$/, to: 'Variation orders', exact: true },
   ] },
 
   // Jargon, everywhere.
@@ -379,6 +396,7 @@ export function findBanned(s, rel) {
   for (const k of KEEP) masked = masked.replace(new RegExp(k.source, 'g' + (k.flags.includes('i') ? 'i' : '')), m => '\u0000'.repeat(m.length));
   for (const rule of RULES) {
     if (rule.side === 'rental' && (isSupply(rel) || isShared(rel))) continue;
+    if (rule.only && !rule.only.includes(rel)) continue;
     for (const b of rule.bad) {
       const re = new RegExp(b.re.source, 'gi');
       for (const m of masked.matchAll(re)) {
@@ -423,9 +441,13 @@ export const def = {
       { path: 'src/pages/W.tsx', text: "const s = `Sent to the OTA at ${t}`; toast({ title: s });" },
       { path: 'src/pages/V.tsx', text: "<p>Waiting for the webhook.</p>" },
       { path: 'src/pages/U.tsx', text: "// vocab-ok: short\n<p>New booking</p>" },
+      { path: 'src/pages/AnalyticsPage.tsx', text: "<TotalsRow items={[{ label: 'Guest total', value: v }]} />" },
+      { path: 'src/pages/T.tsx', text: "<Button onClick={logout}>Log out</Button>" },
+      { path: 'src/components/S.tsx', text: "<legend>Extra roles</legend>" },
     ],
     good: [
       { path: 'src/pages/X.tsx', text: "export const A = () => <h1>New reservation</h1>;" },
+      { path: 'src/pages/ReservationsPage.tsx', text: "<Field label=\"Guest total\" />" },
       { path: 'src/pages/Y.tsx', text: "if (r.state === 'checked_out' || r.channel === 'booking_com') toast({ title: 'Checkout moved.' });" },
       { path: 'src/pages/Z.tsx', text: "<p>Linked to Booking.com. Owner stay blocked 3 nights. Your price stays the same.</p>" },
       { path: 'functions/api/x.ts', text: "await run(env, 'UPDATE reservations SET state = ? WHERE id = ?', s, id);" },

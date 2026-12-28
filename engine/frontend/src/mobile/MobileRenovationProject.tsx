@@ -2,10 +2,12 @@
    flag, SO, contract / received, arrivals, key holder), a project's detail (the
    same responsive screen as desktop), and the site receipt. In exhibition mode the original MobilePMS opens instead. */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, PackageCheck, Plus } from "lucide-react";
 import { useQuery } from "../hooks/useQuery";
 import { useAuth } from "../auth/AuthContext";
+import { api } from "../api/client";
+import { useNotifications } from "../hooks/useNotifications";
 import { simpleApi } from "../pages/projects/renovation/simpleApi";
 import { money, supplyLabel, supplyTone } from "../pages/projects/renovation/renovationModel";
 import { Pill } from "../pages/projects/renovation/renovationUi";
@@ -43,6 +45,18 @@ function MobileRenovationProjects({ onBack, initialProjectId, initialView }: { o
   const board = useQuery(["renovation", "board-rows"], () => simpleApi.boardRows());
   const rows = board.data?.data ?? [];
   const current = rows.find((r) => r.id === projectId);
+  const { reload: reloadNotifications, unreadByProject } = useNotifications();
+  const loadedProjectId = current?.id;
+  const unreadActivityCount = loadedProjectId ? unreadByProject[loadedProjectId] ?? 0 : 0;
+
+  useEffect(() => {
+    if (!loadedProjectId || unreadActivityCount === 0) return;
+    api.post(`/api/projects/${loadedProjectId}/read`)
+      .then(reloadNotifications)
+      .catch((markReadError: unknown) => {
+        console.warn("[projects] mark as read failed:", markReadError instanceof Error ? markReadError.message : markReadError);
+      });
+  }, [loadedProjectId, unreadActivityCount, reloadNotifications]);
 
   if (projectId && receiving) {
     return (

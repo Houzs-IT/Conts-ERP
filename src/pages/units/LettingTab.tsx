@@ -112,7 +112,7 @@ export default function LettingTab({ unitId, canEdit, money }: { unitId: string;
       </div>
       {loading && !data ? <div className="p-5 text-copy text-muted-ink">Loading…</div>
         : error ? <div className="p-5 text-copy text-muted-ink">{error}</div>
-        : data?.ready === false ? <div className="p-5 text-copy text-muted-ink">Agent to let needs the latest database update.</div>
+        : data?.ready === false ? <div className="p-5 text-copy text-muted-ink">Agent to let needs the latest system update from IT.</div>
         : list.length === 0 ? <div className="p-5 text-copy text-muted-ink">This unit is not being let for the owner.</div>
         : list.map(l => (
           <div key={l.id} className="flex flex-wrap items-start justify-between gap-3 py-4 px-5 [border-top:1px_solid_var(--color-line-soft)] first:[border-top:none]">

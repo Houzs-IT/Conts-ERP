@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Switch as SharedSwitch } from '../components/Switch';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { Card } from '../components/Card';
@@ -11,7 +11,7 @@ import { Select } from '../components/Select';
 import { StaleBanner, TableSkeleton } from '../components/DataState';
 import { useToast } from '../components/Toast';
 import { useApi } from '../lib/useApi';
-import { useSeedOnce } from '../lib/useSeedOnce';
+import { rebaseForm, saveBlocked } from '../lib/formRebase';
 import { api, errorMessage } from '../lib/api';
 import { cx } from '../lib/design-tokens';
 import { useDevice } from '../lib/deviceClass';
@@ -135,8 +135,8 @@ function Row({ label, description, children }: { label: string; description?: Re
 }
 
 /** The chosen category's rows and its own Save / Discard. */
-function Panel({ dirty, busy, onSave, onDiscard, saveLabel, children, readOnly }: {
-  dirty: boolean; busy: boolean; readOnly?: boolean;
+function Panel({ dirty, busy, blocked, onSave, onDiscard, saveLabel, children, readOnly }: {
+  dirty: boolean; busy: boolean; blocked: string | null; readOnly?: boolean;
   onSave: () => void; onDiscard: () => void; saveLabel: string; children: ReactNode;
 }) {
   return (
@@ -148,7 +148,7 @@ function Panel({ dirty, busy, onSave, onDiscard, saveLabel, children, readOnly }
         <div className="flex items-center justify-end gap-2 flex-wrap px-5 py-3 bg-muted [border-top:1px_solid_var(--color-line-soft)]">
           {dirty && <StatusBadge tone="warning" label="Unsaved changes" size="sm" />}
           {dirty && <Button variant="secondary" size="sm" onClick={onDiscard} disabled={busy}>Discard</Button>}
-          <Button variant="primary" size="sm" onClick={onSave} loading={busy} disabled={!dirty} disabledReason="No changes to save.">
+          <Button variant="primary" size="sm" onClick={onSave} loading={busy} disabled={!dirty || blocked !== null} disabledReason={blocked ?? 'No changes to save.'}>
             {saveLabel}
           </Button>
         </div>
@@ -200,9 +200,15 @@ export default function SettingsPage() {
 
   // Working draft the fields edit against.
   const [draft, setDraft] = useState<Settings>(committed);
-  // The form starts from the loaded values, not the built-in defaults, so nothing invented can be saved over the real settings.
-  // Filled once, not on every answer (the kept copy, then the fresh one), so a late answer never wipes typing.
-  useSeedOnce(data, 'settings', () => setDraft(committed));
+  // A newer answer (the fresh copy after the kept one, a retry) fills every field not being edited, so Save never sends
+  // an older value back and typing is never wiped.
+  const filledFrom = useRef(committed);
+  useEffect(() => {
+    const before = filledFrom.current;
+    if (before === committed) return;
+    filledFrom.current = committed;
+    setDraft(d => rebaseForm(d, before, committed));
+  }, [committed]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<SectionKey | null>(null);
 
@@ -404,21 +410,21 @@ export default function SettingsPage() {
     </> },
 
     security: { saveLabel: 'Save security', rows: <>
-      <Row label="Staff inactivity timeout" description="A staff account is signed out after this long with no activity.">
+      <Row label="Sign staff out when not used for" description="A staff account is signed out after this long with no activity.">
         <div className="max-w-[240px]">
-          <Select label="Staff inactivity timeout" size="md" value={String(draft.security.staffInactivityTimeoutMins)}
+          <Select label="Sign staff out when not used for" size="md" value={String(draft.security.staffInactivityTimeoutMins)}
             onChange={v => patch('security', { staffInactivityTimeoutMins: Number(v) })} options={INACTIVITY_OPTIONS} />
         </div>
       </Row>
-      <Row label="Owner inactivity timeout" description="An owner-portal account is signed out after this long with no activity. Owners only check in briefly, so it is usually shorter.">
+      <Row label="Sign owners out when not used for" description="An owner-portal account is signed out after this long with no activity. Owners only check in briefly, so it is usually shorter.">
         <div className="max-w-[240px]">
-          <Select label="Owner inactivity timeout" size="md" value={String(draft.security.ownerInactivityTimeoutMins)}
+          <Select label="Sign owners out when not used for" size="md" value={String(draft.security.ownerInactivityTimeoutMins)}
             onChange={v => patch('security', { ownerInactivityTimeoutMins: Number(v) })} options={INACTIVITY_OPTIONS} />
         </div>
       </Row>
-      <Row label="Absolute session timeout" description="Maximum session length before a fresh sign-in is required, however active.">
+      <Row label="Longest time signed in" description="Maximum session length before a fresh sign-in is required, however active.">
         <div className="max-w-[240px]">
-          <Select label="Absolute session timeout" size="md" value={String(draft.security.absoluteTimeoutHours)}
+          <Select label="Longest time signed in" size="md" value={String(draft.security.absoluteTimeoutHours)}
             onChange={v => patch('security', { absoluteTimeoutHours: Number(v) })} options={ABSOLUTE.map(o => ({ value: String(o.value), label: o.label }))} />
         </div>
       </Row>
@@ -477,7 +483,7 @@ export default function SettingsPage() {
           <Card><TableSkeleton rows={5} cols={2} /></Card>
         ) : (
           <Panel
-            readOnly={readOnly} dirty={dirty(key)} busy={busy === key} saveLabel={ROWS[key].saveLabel}
+            readOnly={readOnly} dirty={dirty(key)} busy={busy === key} blocked={saveBlocked(data, error)} saveLabel={ROWS[key].saveLabel}
             onSave={() => save(key)} onDiscard={() => discard(key)}
           >
             {ROWS[key].rows}

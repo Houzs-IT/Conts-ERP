@@ -3,6 +3,9 @@
 # upload, which Cloudflare cannot switch to its own Git integration, so this workflow
 # does the same upload from GitHub. Needs one repository secret: CLOUDFLARE_API_TOKEN
 # (Account > Cloudflare Pages > Edit, limited to the "Conts ERP" account).
+# Publishes only when every check in ci.yml passes and no migrations-pg file is pending on production. The checks take
+# about 6 minutes: apply a merged migration (migrate-production.yml) meanwhile. If the run stopped because one was
+# pending, apply it, then start this workflow by hand. Going back to the previous version: docs/GOING-BACK.md.
 name: Deploy Property OS
 on:
   push:
@@ -11,6 +14,9 @@ on:
       - 'src/**'
       - 'functions/**'
       - 'engine/frontend/src/vendor/shared/format.ts'
+      - 'engine/frontend/src/conts/page-speed.ts'
+      - 'engine/frontend/src/lib/columnResize.ts'
+      - 'engine/frontend/src/lib/dragX.ts'
       - 'public/**'
       - 'index.html'
       - 'vite.config.ts'
@@ -24,15 +30,46 @@ on:
   workflow_dispatch:
 concurrency: deploy-property-os
 jobs:
+  # Did the pull request already pass these checks on the very same files?
+  proved:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      passed: ${{ steps.look.outputs.passed }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: look
+        run: node scripts/ci-already-passed.mjs ci.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  tests:
+    needs: proved
+    if: ${{ !cancelled() && needs.proved.outputs.passed != 'true' }}
+    uses: ./.github/workflows/ci.yml
   deploy:
+    needs: [proved, tests]
+    # Publishes only on a pass: the checks just run, or the pull request's on these files.
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || (needs.tests.result == 'skipped' && needs.proved.outputs.passed == 'true')) }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Stop if production has pending migrations
+        # Read-only (--check never writes). Code merged before its migration would hit missing tables.
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DB_URL }}
+        run: |
+          [ -n "$DATABASE_URL" ] || { echo "::error::PROD_DB_URL secret is not set"; exit 1; }
+          node scripts/migrate-pg.mjs --check || { echo "::error::Migrations are pending on production. Nothing was published. Apply them, then start this workflow by hand."; exit 1; }
       # A Pages deployment serves only its own files, and Vite names every chunk by its content, so the moment a deploy
       # lands the chunks an open tab still asks for are gone (Hookka 44b86b3c4, Houzs c9ad7527a). The previous build's
       # assets are carried into this deployment, so a tab opened before the deploy keeps working for one more deploy.

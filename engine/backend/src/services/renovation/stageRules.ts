@@ -7,7 +7,7 @@
      carpentry      the booked carpentry measure's day has passed (or ticked done)
      briefing       the booked site briefing's day has passed (or ticked done)
      w3d / w2d      the newest 3D / 2D file is approved and every amendment note on it is answered
-     payment_2      the second instalment is fully received
+     payment_2      the second instalment is recorded on the sales order, before finance confirms it
      variants       the project's sales orders have lines and every one carries its category-required variants
      any other work its newest calendar booking's day has passed (or it is ticked done)
 
@@ -16,6 +16,7 @@
    not draft or cancelled, less delivery returns): every renovation line ends in a delivery order, a bought item when it
    arrives on site, an on-site works line when its site receipt raises the DO, a service when Complete is pressed. */
 
+import { secondPaymentMoney } from "./beta";
 import type { WorkType } from "./workTypes";
 
 export type DesignKind = "3d" | "2d";
@@ -33,8 +34,9 @@ export interface StageInputs {
   hasSo: boolean;
   /** The project's money as the Beta workspace reads it (projectPayments.ts); null when there is no sales order. On a
       renovation contract receivedSen is only money finance has confirmed (chew, 21 Nov 2026); waitingSen is the money
-      recorded on it that finance has not confirmed yet (absent = none). */
-  payment: { contractSen: number; receivedSen: number; waitingSen?: number; paidInstalments: number } | null;
+      recorded on it that finance has not confirmed yet (absent = none). paidInstalments are confirmed,
+      recordedInstalments still wait for finance (beta.ts stepMoneyOf). */
+  payment: { contractSen: number; receivedSen: number; waitingSen?: number; paidInstalments: number; recordedInstalments?: number } | null;
   workTypes: readonly WorkType[];
   /** The first recorded site measure (project_design_records kind site_measure). */
   measuredOn: string | null;
@@ -134,8 +136,9 @@ export function designSteps(i: StageInputs, today: string): DesignStepStatus[] {
       }
       case "payment_2": {
         if (!i.payment) return { ...head, done: false, date: null, state: "No sales order" };
-        const done = i.payment.paidInstalments >= 2;
-        return { ...head, done, date: null, state: done ? "Received" : "Waiting payment" };
+        const money = secondPaymentMoney(i.payment.paidInstalments, i.payment.recordedInstalments ?? 0);
+        const state = money === "received" ? "Received" : money === "recorded" ? "Finance to confirm" : "Waiting payment";
+        return { ...head, done: money != null, date: null, state };
       }
       default: {
         const e = i.works.find((x) => x.type === w.code);

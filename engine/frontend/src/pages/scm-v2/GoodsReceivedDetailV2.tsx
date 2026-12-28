@@ -253,7 +253,7 @@ function ReceivedHeroCard({ header, items }: { header: GrnHeader; items: GrnItem
       <div className="mt-4 space-y-2 border-t border-white/10 pt-4">
         <HeroLine k="Qty received" v={String(receivedQty)} />
         <HeroLine k="Qty on PO" v={String(orderedQty)} />
-        <HeroLine k="Total value" v={fmtMoney(total, header.currency)} strong />
+        <HeroLine k="Total" v={fmtMoney(total, header.currency)} strong />
         {isForeign && (
           <>
             <HeroLine k={`Rate (MYR / 1 ${header.currency})`} v={String(rate)} />
@@ -566,8 +566,8 @@ function GoodsReceivedDetailV2ReadOnly() {
     },
     {
       key: "eta",
-      label: "ETA",
-      width: "96px",
+      label: "Delivery date",
+      width: "132px",
       align: "right",
       getValue: (l) => l.delivery_date ?? "",
       render: (l) => (
@@ -763,7 +763,7 @@ function GoodsReceivedDetailV2ReadOnly() {
               </div>
               {grn.notes && (
                 <div className="mt-4 rounded-lg border border-warning-text/25 bg-warning-bg px-4 py-3">
-                  <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">Note</div>
+                  <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">Remarks</div>
                   <p className="mt-1.5 text-[13px] leading-relaxed text-warning-text">{grn.notes}</p>
                 </div>
               )}

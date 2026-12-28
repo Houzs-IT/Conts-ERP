@@ -6,6 +6,7 @@ import { approvalsEnabled, submit } from '../../../../_lib/approvals';
 import { o2LockProblem, releaseProblem, releaseMonthsProblem } from '../../../../_lib/lockGuards';
 import { monthLabel } from '../../../../_lib/stageLocks';
 import { monthlyParts, MAX_MONTHLY_PARTS } from '../../../../../src/lib/monthlyRelease';
+import { isCarryRef } from '../../../../../src/lib/carryOver';
 
 const LOCKED = ['finalised', 'sent', 'paid'];
 
@@ -28,7 +29,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const ownerId = String(params.id), id = String(params.adjId);
 
   const cur = await one<Current>(env, `
-    SELECT a.kind, a.amount, a.description, a.state, a.occurred_on, a.unit_id, a.statement_id, s.state AS statement_state, s.period_start
+    SELECT a.kind, a.amount, a.description, a.state, a.occurred_on, a.reference, a.unit_id, a.statement_id, s.state AS statement_state, s.period_start
     FROM owner_adjustments a LEFT JOIN owner_statements s ON s.id = a.statement_id WHERE a.id = ? AND a.owner_id = ?`, id, ownerId);
   if (!cur) return fail('NOT_FOUND', 'That adjustment no longer exists.', 404);
 
@@ -96,7 +97,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
 };
 
 interface Current {
-  kind: string; amount: number; description: string; state: string; occurred_on: string; unit_id: string | null;
+  kind: string; amount: number; description: string; state: string; occurred_on: string; reference: string | null; unit_id: string | null;
   statement_id: string | null; statement_state: string | null; period_start: string | null;
 }
 
@@ -105,7 +106,8 @@ interface Current {
  *  workbook's monthly "RENOVATION BALANCE DEDUCTION", dated the month's first day so that month's statement deducts it,
  *  "<description> (i of n)", the last one what is left (src/lib/monthlyRelease.ts). The held debt is settled, its note
  *  saying where it went. Every month must still be open for the debt: not final for the owner, its O2 not locked.
- *  Nothing is forgiven, so no approval is asked. */
+ *  Nothing is forgiven, so no approval is asked. A balance carried from an earlier month (src/lib/carryOver.ts) is known by
+ *  its reference, to that month's next Make final and to the books, so the charges take it over from the settled debt. */
 async function releaseMonthly(env: Env, session: Session, ownerId: string, id: string, cur: Current, b: any): Promise<Response> {
   const total = -Number(cur.amount);
   if (!(total > 0)) return fail('VALIDATION', 'Only a debt, an amount the owner owes, can be deducted each month.', 422, { monthly: 'Only for a debt.' });
@@ -129,15 +131,15 @@ async function releaseMonthly(env: Env, session: Session, ownerId: string, id: s
   const settledNote = `Deducted monthly, ${monthLabel(month)} to ${monthLabel(last.month)}: ${n} charges of ${rmText(monthly)}`
     + `${last.amount !== monthly ? `, the last ${rmText(last.amount)}` : ''}.`;
   const rows = parts.map((p, i) => ({ id: `adj-monthly-${crypto.randomUUID()}`, amount: -p.amount, description: `${description} (${i + 1} of ${n})`, occurredOn: `${p.month}-01` }));
-  const at = nowIso();
+  const at = nowIso(), carried = isCarryRef(cur.reference) ? cur.reference : null;
   const made = await transaction(env, async tx => {
-    const settled = await one(tx, `UPDATE owner_adjustments SET state = 'settled', statement_id = NULL, settled_note = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND state = 'held' RETURNING id`,
-      settledNote, at, id, ownerId);
+    const settled = await one(tx, `UPDATE owner_adjustments SET state = 'settled', statement_id = NULL, settled_note = ?, reference = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND state = 'held' RETURNING id`,
+      settledNote, carried ? null : cur.reference, at, id, ownerId);
     if (!settled) return false;
     await run(tx, `
       INSERT INTO owner_adjustments (id, owner_id, unit_id, kind, amount, description, occurred_on, reference, state, source, created_by, created_at, updated_at)
-      SELECT x->>'id', ?, ?, 'charge', (x->>'amount')::int, x->>'description', x->>'occurredOn', NULL, 'open', 'manual', ?, ?, ?
-      FROM jsonb_array_elements(?::text::jsonb) x`, ownerId, cur.unit_id, session.userId, at, at, JSON.stringify(rows));
+      SELECT x->>'id', ?, ?, 'charge', (x->>'amount')::int, x->>'description', x->>'occurredOn', ?, 'open', 'manual', ?, ?, ?
+      FROM jsonb_array_elements(?::text::jsonb) x`, ownerId, cur.unit_id, carried, session.userId, at, at, JSON.stringify(rows));
     // Each part's history starts here (what audit() writes, one row per part in one statement).
     await run(tx, `
       INSERT INTO audit_log (actor_id, actor_label, action, entity_table, entity_id, before_state, after_state, source, occurred_at)
@@ -158,13 +160,14 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   if (!mayChangeAdjustments(session)) return fail('FORBIDDEN', 'Only management, finance and operations managers can remove owner adjustments.', 403);
   const ownerId = String(params.id), id = String(params.adjId);
 
-  const cur = await one<{ kind: string; amount: number; description: string; occurred_on: string; state: string; unit_id: string | null; statement_id: string | null; statement_state: string | null; period_start: string | null }>(env, `
-    SELECT a.kind, a.amount, a.description, a.occurred_on, a.state, a.unit_id, a.statement_id, s.state AS statement_state, s.period_start
+  const cur = await one<{ kind: string; amount: number; description: string; occurred_on: string; reference: string | null; state: string; unit_id: string | null; statement_id: string | null; statement_state: string | null; period_start: string | null }>(env, `
+    SELECT a.kind, a.amount, a.description, a.occurred_on, a.reference, a.state, a.unit_id, a.statement_id, s.state AS statement_state, s.period_start
     FROM owner_adjustments a LEFT JOIN owner_statements s ON s.id = a.statement_id WHERE a.id = ? AND a.owner_id = ?`, id, ownerId);
   if (!cur) return fail('NOT_FOUND', 'That adjustment no longer exists.', 404);
   if (cur.statement_id && LOCKED.includes(cur.statement_state ?? '')) {
     return fail('ON_FINAL_STATEMENT', `The ${String(cur.period_start).slice(0, 7)} statement already carries this adjustment and is final.`, 409);
   }
+  if (isCarryRef(cur.reference)) return fail('CARRIED', 'This is what an earlier month could not deduct, so it cannot be removed. Hold it, or mark it settled outside.', 409);
   if (await one(env, `SELECT 1 AS x FROM approval_requests WHERE kind = 'debt_write_off' AND status = 'pending' AND payload->>'adjustmentId' = ?`, id)) {
     return fail('ALREADY_REQUESTED', 'A write-off of this debt is waiting for approval. Reject it first.', 409);
   }

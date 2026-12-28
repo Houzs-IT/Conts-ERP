@@ -347,8 +347,8 @@ export function MobilePurchaseDocNew({
           <ProjectPicker list="purchaseOrders" value={header.projectId} onChange={(projectId) => set({ projectId })} inputClass="cal-sel" placeholder="For every line, unless it names its own" />
         ))}
 
-        {field("column", "Notes", (
-          <input className="cal-sel" value={header.notes} onChange={(e) => set({ notes: e.target.value })} aria-label="Notes" placeholder="Optional" />
+        {field("column", "Remarks", (
+          <input className="cal-sel" value={header.notes} onChange={(e) => set({ notes: e.target.value })} aria-label="Remarks" placeholder="Optional" />
         ))}
 
         <div className="sc-sl"><span className="t">Items</span><span className="ln" /></div>

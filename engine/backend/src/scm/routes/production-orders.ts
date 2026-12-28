@@ -34,10 +34,10 @@ import { proxyFallbackPayload, type PhotoUrlPayload } from '../lib/photoProxyFal
 import { unknownProductCodeRefusal } from '../lib/validate-item-codes';
 import { recordEntityAudit, diffFields, compactChanges, fieldChange, statusChange } from '../lib/entity-audit';
 import { PO_LINE_AUDIT_FIELDS, PO_LINE_AUDIT_SELECT } from '../lib/entity-audit-fields';
-import { eager } from '../lib/concurrency';
+import { eager, mapBounded } from '../lib/concurrency';
 import { skuCategoryResolver, lineIdentityFields } from '../lib/sku-category';
 import { readMfgProductBindings } from '../lib/supplier-bindings';
-import { VALID_STATUSES, addPoLineHandler, parseBulkSupplierDateBody, createMfgPurchaseOrderHandler, cancelPurchaseOrderHandler, reopenPurchaseOrderHandler } from './mfg-purchase-orders';
+import { VALID_STATUSES, addPoLineHandler, parseBulkSupplierDateBody, createMfgPurchaseOrderHandler, cancelPurchaseOrderHandler, reopenPurchaseOrderHandler, BULK_SUPPLIER_DATE_CONCURRENCY, splitBulkDateOutcomes, type BulkDateOutcome } from './mfg-purchase-orders';
 import { computeMrp } from './mrp';
 import { postGrnAndRollup, recordGrnCreate } from './grns';
 import { createDoFromSoLinesHandler, deductInventoryForDo, patchDeliveryOrderStatusHandler, soDeliverableRemaining } from './delivery-orders-mfg';
@@ -58,6 +58,8 @@ import { voChangeWaiting } from '../lib/renovation-po-change-guard';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
 import { resolveCreatorStaffId } from '../lib/salesScope';
 import { heldSoBehindLines, soOnHoldResponse } from '../lib/source-document-gates';
+import { projectChange, projectOfSoLines, readNamedProject } from '../lib/po-project';
+import { listProjectsHandler } from '../../conts/project-limit-routes';
 import { actualMinutesByOrder, entryAddHandler, entryDeleteHandler, entryEditHandler, hoursGetHandler, stopRunningTimers, timerStartHandler, timerStopHandler } from './production-hours';
 
 export const productionOrders = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -518,6 +520,7 @@ export async function rawSkusHandler(c: Context<{ Bindings: Env; Variables: Vari
   return c.json({ skus: skus.map((s) => ({ ...s, suppliers: suppliersOf.get(s.code) ?? [] })), total: count ?? skus.length, more: rows.length > limit });
 }
 productionOrders.get('/raw-skus', rawSkusHandler);
+productionOrders.get('/project-options', listProjectsHandler);
 
 const rawSkuOf = async (sb: any, companyId: number, code: string) => {
   const { data } = await scopeToCompanyId(sb.from('mfg_products').select('code, name, uom, category').eq('code', code), companyId).limit(1);
@@ -1024,6 +1027,13 @@ const createProductionOrder = async (c: any) => {
     if (!VALID_KINDS.has(it.materialKind as string)) return refuseWithoutWriting(c, { error: 'invalid_material_kind', reason: `Line ${i + 1}` }, 400);
     if (!it.itemCode || !it.materialName) return refuseWithoutWriting(c, { error: 'item_code_required', reason: `Line ${i + 1}` }, 400);
   }
+  const formProject = await readNamedProject(supabase, activeCompanyId(c), body.projectId);
+  if (!formProject.ok) return refuseWithoutWriting(c, formProject.body, formProject.status);
+  const soItemIds = items.map((orderLine) => orderLine.soItemId).filter((soItemId): soItemId is string => typeof soItemId === 'string' && soItemId !== '');
+  const soProject = await projectOfSoLines(supabase, activeCompanyId(c), soItemIds);
+  if (soProject.error) return refuseWithoutWriting(c, { error: 'load_failed', reason: soProject.error }, 500);
+  const orderProject = soProject.projectId == null ? formProject : await readNamedProject(supabase, activeCompanyId(c), soProject.projectId);
+  if (!orderProject.ok) return refuseWithoutWriting(c, orderProject.body, orderProject.status);
   let subtotal = 0;
   const itemRows = items.map((it) => {
     const qty = Math.max(0, Number(it.qty ?? 0));
@@ -1049,7 +1059,7 @@ const createProductionOrder = async (c: any) => {
     company_id: activeCompanyId(c), supplier_id: supplierId, status: asDraft ? 'DRAFT' : 'SUBMITTED', submitted_at: asDraft ? null : new Date().toISOString(),
     currency, expected_at: expectedAt, supplier_delivery_date_2: headerD2, supplier_delivery_date_3: headerD3, supplier_delivery_date_4: headerD4,
     production_time_days: productionTime(body.productionTimeDays), production_time_hours: productionTime(body.productionTimeHours),
-    plan_start: dateOrNull(body.planStart),
+    plan_start: dateOrNull(body.planStart), project_id: orderProject.project?.id ?? null,
     notes: (body.notes as string | undefined) ?? null, subtotal_sen: subtotal, tax_sen: 0, total_sen: subtotal, created_by: await resolveCreatorStaffId(supabase, c.get('houzsUser')?.id, user.id), purchase_location_id: purchaseLocationId,
   };
   /* The column's default is the database's UTC date, a day behind in Malaysia until 8am. */
@@ -1075,7 +1085,7 @@ const createProductionOrder = async (c: any) => {
   await recordEntityAudit(supabase, {
     entityType: 'PRODUCTION_ORDER', entityId: header.id, entityDocNo: header.po_number, action: 'CREATE', actor: c.get('houzsUser'), companyId: activeCompanyId(c),
     statusSnapshot: String(headerInsert.status),
-    fieldChanges: compactChanges([fieldChange('status', null, headerInsert.status), fieldChange('supplierId', null, supplierId), fieldChange('totalSen', null, subtotal), fieldChange('lineCount', null, itemRows.length)]),
+    fieldChanges: compactChanges([fieldChange('status', null, headerInsert.status), fieldChange('supplierId', null, supplierId), fieldChange('totalSen', null, subtotal), fieldChange('lineCount', null, itemRows.length), ...await projectChange(supabase, null, orderProject.project)]),
   });
   return c.json({ id: header.id, poNumber: header.po_number }, 201);
 };
@@ -1217,7 +1227,8 @@ productionOrders.patch('/:id', async (c) => {
   return c.json({ purchaseOrder: data });
 });
 
-productionOrders.post('/bulk-supplier-date', async (c) => {
+/** Exported for its test, which mounts it without the router's sign-in middleware. */
+export async function bulkSupplierDateHandler(c: Context): Promise<Response> {
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
   const sb = c.get('supabase');
@@ -1226,21 +1237,27 @@ productionOrders.post('/bulk-supplier-date', async (c) => {
   const parsed = parseBulkSupplierDateBody(body);
   if (!parsed.ok) return c.json(parsed.payload, parsed.status);
   const { slot, date, poIds, applyToLines } = parsed.req;
-  const updated: Array<{ id: string; poNumber: string | null }> = [];
-  const skipped: Array<{ id: string; poNumber: string | null; reason: string }> = [];
-  for (const id of poIds) {
-    const { data: beforeRow } = await scopeToCompanyId(sb.from('production_orders').select(PO_AUDIT_SELECT).eq('id', id), co.companyId).maybeSingle();
-    if (!beforeRow) { skipped.push({ id, poNumber: null, reason: 'Not found in this company.' }); continue; }
-    const before = beforeRow as unknown as Record<string, unknown>;
-    const poNumber = (before.po_number as string | null) ?? null;
-    const written = await cascadePoSupplierDate(sb, {
-      companyId: co.companyId, poId: id, before, slot: slot as SupplierDateSlot, date, applyToLines, actor: c.get('houzsUser') ?? null, note: null,
-    });
-    if (!written.ok) { skipped.push({ id, poNumber, reason: written.reason }); continue; }
-    updated.push({ id, poNumber });
-  }
+  /* A few orders at a time, each on its own (BULK_SUPPLIER_DATE_CONCURRENCY): one that fails is named in `skipped`
+     with its reason and the rest still go through. Results come back in the order picked. */
+  const outcomes = await mapBounded(poIds, BULK_SUPPLIER_DATE_CONCURRENCY, async (id): Promise<BulkDateOutcome> => {
+    let poNumber: string | null = null;
+    try {
+      const { data: beforeRow } = await scopeToCompanyId(sb.from('production_orders').select(PO_AUDIT_SELECT).eq('id', id), co.companyId).maybeSingle();
+      if (!beforeRow) return { id, poNumber: null, reason: 'Not found in this company.' };
+      const before = beforeRow as unknown as Record<string, unknown>;
+      poNumber = (before.po_number as string | null) ?? null;
+      const written = await cascadePoSupplierDate(sb, {
+        companyId: co.companyId, poId: id, before, slot: slot as SupplierDateSlot, date, applyToLines, actor: c.get('houzsUser') ?? null, note: null,
+      });
+      return written.ok ? { id, poNumber, reason: null } : { id, poNumber, reason: written.reason };
+    } catch (e) {
+      return { id, poNumber, reason: `Not saved: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  });
+  const { updated, skipped } = splitBulkDateOutcomes(outcomes);
   return c.json({ slot, date, applyToLines, updated, skipped, slotColumn: SUPPLIER_DATE_SLOT_COL[slot as SupplierDateSlot] });
-});
+}
+productionOrders.post('/bulk-supplier-date', bulkSupplierDateHandler);
 
 /* A finished or cancelled order's lines stay as they were (audit item 10): they are what its GR and DO were raised from. */
 const linesClosed = (status: string): boolean => status === 'RECEIVED' || status === 'CANCELLED';
@@ -1835,9 +1852,10 @@ productionOrders.post('/:id/complete', async (c) => {
   }).eq('id', o.id);
   if (problem) return c.json({ error: 'step_failed', step, message: problem }, 409);
   /* The work is done: whoever is still on the clock is stopped now, and again after each later step (Start time is
-     refused once completion has begun, production-hours.ts; this catches a timer that slipped in between). */
-  await stopRunningTimers(sb, o.id, actorName(c));
-  return c.json({ ok: true, step });
+     refused once completion has begun, production-hours.ts; this catches a timer that slipped in between). The count
+     goes back so the screen can say it (experience walk W4-10). */
+  const stoppedClocks = await stopRunningTimers(sb, o.id, actorName(c));
+  return c.json({ ok: true, step, stoppedClocks });
 });
 
 

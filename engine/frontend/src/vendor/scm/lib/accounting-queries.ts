@@ -526,6 +526,9 @@ export type ReceiptRow = {
   debtorId?: string; notes?: string | null;
   /** CUSTOMER rows: the order's raw reference pair (resolve with soRefOfCamelStamp). */
   soRef?: string | null; soCustomerSoNo?: string | null;
+  /** CUSTOMER rows (Conts, backend conts/customer-money.ts): one per official receipt, so `number` is the receipt's;
+      `statusLabel` is the words to show; the row opens its order (`soDocNo`), or its invoice when it names no order. */
+  statusLabel?: string; docNo?: string | null; soDocNo?: string | null; invoiceId?: string | null;
 };
 /** No month = every month (owner 2026-09-08: 月份只是筛选); `month` echoes the
     filter, null when none. */

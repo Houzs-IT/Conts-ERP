@@ -8,8 +8,8 @@ import { pgSwitchStore, readActionsState, switchReadiness } from '../../../../_l
  *  action and module, High-risk actions) in ONE transaction with their audit rows, and only when the switches it
  *  would change are exactly `expected` (the ones its dialog listed); otherwise nothing changes (409). Never through
  *  the AI Connector: the write catalog excludes it (mcpCatalogData.ts) and the session middleware refuses a
- *  connector token here. The person's yes, their own permissions, Approve for high-risk actions and the daily limits
- *  are untouched (functions/_lib/mcpSwitches.ts). */
+ *  connector token here. The person's yes, their own permissions and Approve for high-risk actions are
+ *  untouched (functions/_lib/mcpSwitches.ts). */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   let session: Parameters<typeof actorOf>[0] | null = null;
   return switchesAllRoute(request, {

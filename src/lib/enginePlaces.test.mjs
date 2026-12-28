@@ -9,7 +9,7 @@ globalThis.sessionStorage = {
   removeItem: k => store.delete(k),
 };
 
-const { lastEnginePath, rememberEnginePath, isResume, RESUME, ENGINE_PLACES_KEY, keepEngineSignIn, keptEngineSignIn, forgetEngineSignIn, engineSignInOwner } = await import('./enginePlaces.ts');
+const { lastEnginePath, rememberEnginePath, forgetEnginePath, isResume, RESUME, ENGINE_PLACES_KEY, keepEngineSignIn, keptEngineSignIn, forgetEngineSignIn, engineSignInOwner } = await import('./enginePlaces.ts');
 
 test('each menu keeps its own last record', () => {
   store.clear();
@@ -59,4 +59,17 @@ test('a forgotten or broken engine sign-in is not used', () => {
   assert.equal(keptEngineSignIn(owner, DAY_MS), null);
   store.set('conts.engineSignIn.v1', JSON.stringify({ owner, signedInAt: Date.now(), session: { site: 'x' } }));
   assert.equal(keptEngineSignIn(owner, DAY_MS), null);
+});
+
+// Experience walk W8-42: /sales/orders kept reopening a sales order that did not exist.
+test('a record the frame could not find is forgotten; a menu left elsewhere keeps its place', () => {
+  store.clear();
+  rememberEnginePath('/sales/orders', '/scm/sales-orders/999999');
+  rememberEnginePath('/purchasing/orders', '/scm/purchase-orders/abc');
+  forgetEnginePath('/sales/orders', '/scm/sales-orders/999999');
+  assert.equal(lastEnginePath('/sales/orders'), null);
+  assert.equal(lastEnginePath('/purchasing/orders'), '/scm/purchase-orders/abc');
+  rememberEnginePath('/sales/orders', '/scm/sales-orders/123');
+  forgetEnginePath('/sales/orders', '/scm/sales-orders/999999');
+  assert.equal(lastEnginePath('/sales/orders'), '/scm/sales-orders/123');
 });

@@ -42,7 +42,7 @@ class FakeQuery {
     if (this.op === 'insert') { this.rows.push(...this.inserted); return this.inserted; }
     const hit = this.rows.filter((r) => this.preds.every((p) => p(r)));
     if (this.op === 'update') for (const r of hit) Object.assign(r, this.patch);
-    return hit;
+    return hit.map((row) => ({ ...row }));
   }
   private result() {
     if (this.failRead && this.op === 'select') return { data: null, count: null, error: { message: 'read failed' } };
@@ -56,7 +56,7 @@ class FakeQuery {
   }
 }
 
-function harness(opts: { failPhotoRead?: boolean; perms?: string[]; contsBoxes?: Record<string, string> } = {}) {
+function harness(opts: { failPhotoRead?: boolean; isAuditDown?: boolean; perms?: string[]; contsBoxes?: Record<string, string> } = {}) {
   const contsAccess = opts.contsBoxes ? parseContsAccess({ ...Object.fromEntries(CONTS_AREAS.map((area) => [area, 'none'])), ...opts.contsBoxes }) : null;
   const contsKeys = contsAccess ? contsPermissions(contsAccess) : null;
   const tables: Record<string, Row[]> = {
@@ -77,6 +77,7 @@ function harness(opts: { failPhotoRead?: boolean; perms?: string[]; contsBoxes?:
   const app = new Hono();
   app.use('*', async (c, next) => {
     c.set('supabase' as never, {
+      rpc: async () => ({ data: !opts.isAuditDown, error: null }),
       from: (t: string) => new FakeQuery((tables[t] ||= []), t === 'mfg_product_photos' && !!opts.failPhotoRead),
     } as never);
     c.set('companyId' as never, CO as never);
@@ -138,6 +139,49 @@ describe('POST /mfg-products — renovation categories', () => {
     const r = await send('POST', '/mfg-products', { code: 'MAT-1', name: 'Mattress Q', category: 'MATTRESS' });
     expect(r.status).toBe(201);
     expect(sku('MAT-1').status).toBe('ACTIVE');
+  });
+});
+
+describe('SKU status history', () => {
+  const statusRows = (tables: Record<string, Row[]>) => (tables.entity_audit_log ?? []).map((entry) => ({
+    id: entry.entity_id, action: entry.action, who: entry.actor_name_snapshot, changes: entry.field_changes, source: entry.source,
+  }));
+
+  test('a create and a deactivation each record who, from what, to what', async () => {
+    const { send, sku, tables } = harness();
+    await send('POST', '/mfg-products', { code: 'EL-9', name: 'Point', category: 'WORKS', subCategory: 'ELECTRICAL' });
+    const id = String(sku('EL-9').id);
+    expect((await send('PATCH', `/mfg-products/${id}`, { status: 'INACTIVE' })).status).toBe(200);
+    expect(statusRows(tables)).toEqual([
+      { id, action: 'CREATE', who: 'Tester', changes: [{ field: 'status', from: null, to: 'ACTIVE' }], source: 'web' },
+      { id, action: 'UPDATE', who: 'Tester', changes: [{ field: 'status', from: 'ACTIVE', to: 'INACTIVE' }], source: 'web' },
+    ]);
+  });
+
+  test('saving the status a SKU already has, or only its name, records nothing', async () => {
+    const { send, tables } = harness();
+    await send('PATCH', '/mfg-products/p-hack', { status: 'ACTIVE' });
+    await send('PATCH', '/mfg-products/p-hack', { name: 'Hacking' });
+    expect(statusRows(tables)).toEqual([]);
+  });
+
+  test('an import records only the rows whose status moved', async () => {
+    const { send, tables } = harness();
+    await send('POST', '/mfg-products/batch-import', { rows: [
+      { code: 'HK-1', status: 'Inactive' },
+      { code: 'TV-55', status: 'Inactive', name: 'TV 55 inch' },
+    ] });
+    expect(statusRows(tables)).toEqual([
+      { id: 'p-hack', action: 'UPDATE', who: 'Tester', changes: [{ field: 'status', from: 'ACTIVE', to: 'INACTIVE' }], source: 'import' },
+    ]);
+  });
+
+  test('a status change is refused, and nothing is saved, when the history cannot be written', async () => {
+    const { send, sku } = harness({ isAuditDown: true });
+    const refused = await send('PATCH', '/mfg-products/p-hack', { status: 'INACTIVE' });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe('audit_trail_unavailable');
+    expect(sku('HK-1').status).toBe('ACTIVE');
   });
 });
 

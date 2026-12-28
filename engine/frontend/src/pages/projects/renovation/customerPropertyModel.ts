@@ -96,6 +96,24 @@ export const EMPTY_CUSTOMER_PROPERTY: CustomerPropertyValue = {
 
 const numText = (n: number | null | undefined) => (n == null ? "" : String(n));
 
+export function layoutAndRoomCounts(info: Pick<CustomerPropertyValue, "layoutLabel" | "bedrooms" | "bathrooms">): { layout: string; layoutCounts: string } {
+  if (!info.layoutLabel) {
+    const hasCounts = info.bedrooms !== "" || info.bathrooms !== "";
+    return { layout: hasCounts ? `${info.bedrooms || "?"} bed ${info.bathrooms || "?"} bath` : "", layoutCounts: "" };
+  }
+  const isMissingCounts = info.bedrooms !== "" && !info.layoutLabel.toLowerCase().includes("bed");
+  return { layout: info.layoutLabel, layoutCounts: isMissingCounts ? ` (${info.bedrooms} bed, ${info.bathrooms || "?"} bath)` : "" };
+}
+
+export function propertyPrintRows(info: Pick<CustomerPropertyValue, "building" | "unitNo" | "layoutLabel" | "bedrooms" | "bathrooms">): Array<[string, string]> {
+  const { layout, layoutCounts } = layoutAndRoomCounts(info);
+  return [
+    ["Building", info.building],
+    ["Unit No.", info.unitNo],
+    ["Layout", `${layout}${layoutCounts}`],
+  ];
+}
+
 /** The block filled from a project (opening an SO from a project, or picking one). */
 export function fromProject(p: ProjectShared): CustomerPropertyValue {
   return {
@@ -127,7 +145,7 @@ export function projectGaps(p: ProjectShared): string[] {
   if (!p.customerPhone.trim()) gaps.push("phone");
   if (!p.address1.trim()) gaps.push("address");
   if (!p.building.trim() && !p.unitNo.trim()) gaps.push("building and unit");
-  if (!p.propertyType.trim() || !p.layoutLabel.trim() || p.builtUpSqft == null) gaps.push("property");
+  if (!p.propertyType.trim() || !p.layoutLabel.trim()) gaps.push("property");
   return gaps;
 }
 
@@ -167,7 +185,7 @@ export function toProjectBody(v: CustomerPropertyValue) {
 export function missingFields(v: CustomerPropertyValue, isNew: boolean): Set<string> {
   const head = {
     customerName: v.customerName, phone: v.customerPhone, address1: v.address1,
-    address2: v.address2, state: v.state, city: v.city, postcode: v.postcode, isNew,
+    address2: v.address2, state: v.state, city: v.city, postcode: v.postcode, unitNo: v.unitNo, isNew,
   };
   const bedrooms = parseBedrooms(v.bedrooms).count;
   const bathrooms = parseCount(v.bathrooms);

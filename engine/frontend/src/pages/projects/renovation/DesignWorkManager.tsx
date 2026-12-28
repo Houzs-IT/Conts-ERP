@@ -18,7 +18,7 @@ const RULE_TEXT: Record<WorkTypeRow["rule"], string> = {
   measure: "Done once the booked measure day has passed, or a measure is recorded",
   approve_3d: "Done when Record approval is pressed",
   approve_2d: "Done when Record approval is pressed",
-  payment_2: "Done when the second payment is received (no longer a work)",
+  payment_2: "Done when the second payment is recorded (no longer a work)",
 };
 
 export function DesignWorkManager() {

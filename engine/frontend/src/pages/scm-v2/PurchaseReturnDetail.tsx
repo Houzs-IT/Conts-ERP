@@ -63,6 +63,7 @@ import { DateField } from '../../vendor/scm/components/DateField';
 import { RelationshipMapButton } from '../../vendor/scm/components/RelationshipMapButton';
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
 import styles from './SalesOrderDetail.module.css';
+import { DetailLoadFailure } from './DetailLoadFailure';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -234,10 +235,7 @@ export const PurchaseReturnDetail = () => {
           <ArrowLeft {...ICON} />
           <span>Back</span>
         </Link>
-        <div className={styles.bannerWarn}>
-          <strong>Purchase return not found.</strong>
-          {detail.error instanceof Error ? ` ${detail.error.message}` : null}
-        </div>
+        <DetailLoadFailure noun="Purchase return" error={detail.isError ? detail.error : null} onRetry={() => void detail.refetch()} retrying={detail.isFetching} />
       </div>
     );
   }
@@ -657,7 +655,7 @@ const SupplierCard = ({
               <InfoCell label="Reason" value={pr.reason || null} />
             </div>
             <div style={{ gridColumn: 'span 2' }}>
-              <InfoCell label="Notes" value={pr.notes || null} />
+              <InfoCell label="Remarks" value={pr.notes || null} />
             </div>
           </div>
         ) : (
@@ -691,7 +689,7 @@ const SupplierCard = ({
               onChange={(e) => onField('reason', e.target.value)} />
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
-            <span className={styles.fieldLabel}>Notes</span>
+            <span className={styles.fieldLabel}>Remarks</span>
             <input className={styles.fieldInput} value={draft.notes} disabled={locked}
               onChange={(e) => onField('notes', e.target.value)} />
           </label>
@@ -738,7 +736,7 @@ const SupplierCard = ({
 /* Read-only label/value cell for the supplier auto-fill card. */
 function InfoCell({ label, value }: { label: string; value: string | null | undefined }) {
   return (
-    <div>
+    <div className={value ? undefined : "max-md:!hidden"}>
       <div style={{
         fontSize: "var(--fs-11)",
         textTransform: "uppercase",

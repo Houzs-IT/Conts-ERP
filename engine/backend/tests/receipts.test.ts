@@ -36,6 +36,7 @@ class FakeQuery {
   neq(col: string, val: unknown) { this.preds.push((r) => String(r[col]) !== String(val)); return this; }
   gte(col: string, val: unknown) { this.preds.push((r) => String(r[col]) >= String(val)); return this; }
   lt(col: string, val: unknown) { this.preds.push((r) => String(r[col]) < String(val)); return this; }
+  lte(col: string, val: unknown) { this.preds.push((r) => String(r[col]) <= String(val)); return this; }
   in(col: string, vals: unknown[]) {
     const s = new Set((vals ?? []).map(String));
     this.preds.push((r) => s.has(String(r[col])));
@@ -114,8 +115,13 @@ const baseTables = (): Record<string, Row[]> => ({
     { id: 'dr1', company_id: CO, receipt_number: 'HC-ODR-2609-001', receipt_date: `${thisMonth}-02`, bank_account_code: '310-0010', total_sen: 20000, status: 'POSTED', debtor_id: 'd1', debtor: { name: 'AHMAD' } },
   ],
   mfg_sales_order_payments: [
-    { id: 'p1', company_id: CO, so_doc_no: 'HC-SO-2609-004', paid_at: `${thisMonth}-01T10:00:00Z`, method: 'EDC', amount_sen: 350000, is_deposit: true },
+    { id: 'p1', company_id: CO, so_doc_no: 'HC-SO-2609-004', paid_at: `${thisMonth}-01`, method: 'EDC', amount_sen: 350000, is_deposit: true },
   ],
+  /* The payment's official receipt: the customer rows of the list come from here (conts/customer-money.ts). */
+  acc_official_receipts: [
+    { id: 5, company_id: CO, or_number: 'HCDraftOR-2609-002', status: 'DRAFT', payment_source: 'SOPAY', payment_id: 'p1', doc_no: 'HC-SO-2609-004', customer_name: 'TAN MEI LING', method: 'EDC', amount_sen: 350000, paid_at: `${thisMonth}-01`, channel_account_code: null },
+  ],
+  sales_invoice_payments: [],
   journal_entries: [],
   journal_entry_lines: [],
 });
@@ -148,7 +154,12 @@ describe('the general receipt — record and post, one motion', () => {
     const body = await list.json() as { receipts: Array<Row> };
     expect(body.receipts.map((r) => r.kind).sort()).toEqual(['CUSTOMER', 'DEBTOR', 'GENERAL']);
     expect(body.receipts.find((r) => r.kind === 'GENERAL')).toMatchObject({ payer: 'ALLIANZ INSURANCE', totalSen: 88800, status: 'POSTED' });
-    expect(body.receipts.find((r) => r.kind === 'CUSTOMER')).toMatchObject({ number: 'HC-SO-2609-004', totalSen: 350000, status: 'RECEIVED' });
+    /* The customer row is the payment's official receipt: its number, the customer, and the words Official receipts
+       uses. It was the order's number, "Customer deposit" and "RECEIVED" (walk finding W5-36). */
+    expect(body.receipts.find((r) => r.kind === 'CUSTOMER')).toMatchObject({
+      number: 'HCDraftOR-2609-002', payer: 'TAN MEI LING', totalSen: 350000, soDocNo: 'HC-SO-2609-004',
+      status: 'WAITING_CONFIRM', statusLabel: 'Received - waiting for finance to confirm',
+    });
     expect(body.receipts.find((r) => r.kind === 'DEBTOR')).toMatchObject({ payer: 'AHMAD' });
   });
 
@@ -156,16 +167,18 @@ describe('the general receipt — record and post, one motion', () => {
      narrows it; a malformed month is refused rather than read as "this month". */
   test('no month asked for lists every month; ?month= narrows; junk is a 400', async () => {
     const tables = baseTables();
-    tables.mfg_sales_order_payments.push({ id: 'p0', company_id: CO, so_doc_no: 'HC-SO-2601-009', paid_at: '2026-01-15T10:00:00Z', method: 'cash', amount_sen: 12000, is_deposit: false });
+    /* January's payment has no official receipt: it is still listed, by its order's number, and marked. */
+    tables.mfg_sales_order_payments.push({ id: 'p0', company_id: CO, so_doc_no: 'HC-SO-2601-009', paid_at: '2026-01-15', method: 'cash', amount_sen: 12000, is_deposit: false });
     const app = harness(tables);
 
     const all = await (await app.request('/')).json() as { month: string | null; receipts: Array<Row> };
     expect(all.month).toBeNull();
-    expect(all.receipts.map((r) => r.number).sort()).toEqual(['HC-ODR-2609-001', 'HC-SO-2601-009', 'HC-SO-2609-004']);
+    expect(all.receipts.map((r) => r.number).sort()).toEqual(['HC-ODR-2609-001', 'HC-SO-2601-009', 'HCDraftOR-2609-002']);
 
     const jan = await (await app.request('/?month=2026-01')).json() as { month: string | null; receipts: Array<Row> };
     expect(jan.month).toBe('2026-01');
     expect(jan.receipts.map((r) => r.number)).toEqual(['HC-SO-2601-009']);
+    expect(jan.receipts[0]).toMatchObject({ status: 'NO_RECEIPT', statusLabel: 'Received - no receipt yet', totalSen: 12000 });
 
     expect((await (await app.request('/?month=all')).json() as { receipts: Row[] }).receipts).toHaveLength(3);
     expect((await app.request('/?month=2026-13')).status).toBe(400);

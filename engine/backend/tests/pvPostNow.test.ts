@@ -101,7 +101,12 @@ describe('Post now', () => {
     const { app, sb } = harness({ acc_bank_letters: [] });
     const res = await postNow(app);
     expect(res.status).toBe(409);
-    expect(((await res.json()) as { error: string }).error).toBe('bank_letter_missing');
+    /* The code is what the screens read to offer "Set it now" (frontend conts/setupPages.ts); the sentence names the
+       page by its menu name (owner, 26 Dec 2026). */
+    expect(await res.json()).toEqual({
+      error: 'bank_letter_missing',
+      message: '310-0010 has no voucher letter yet, so nothing was posted. Set its letter on Bank and voucher numbering, then post again.',
+    });
     untouched(sb);
   });
 

@@ -14,11 +14,13 @@ export function inviteExpiry(inv: Invitation): "expired" | "expiring" | "pending
   return "pending";
 }
 
-/**
- * The link Copy Link places on the clipboard. Prefer the server-built
- * canonical link (PUBLIC_APP_URL) so copies always carry
- * erp.houzscentury.com regardless of which origin the admin's browser is on.
- */
-export function inviteLink(inv: Invitation): string {
-  return inv.invite_url || `${window.location.origin}/#invite=${inv.token}`;
+/** Copies an invitation link the server replied (only when its email did not go). False when the browser refuses:
+ *  the caller then shows the link, because it cannot be read again later. */
+export async function copyInviteLink(link: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(link);
+    return true;
+  } catch {
+    return false;
+  }
 }

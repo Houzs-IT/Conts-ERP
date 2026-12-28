@@ -26,10 +26,12 @@ export async function targetWithinActorCompanies(
   const theirs = (r.results ?? [])
     .map((x) => Number(x.company_id))
     .filter((n) => Number.isFinite(n) && n > 0);
-  // A target with NO grants is the WIDEST reach, not the safest — see the guide.
+  // A target with NO grants reaches EVERY company (middleware/companyContext.ts), so the actor must hold them all. With
+  // one company on file they do: nobody made by the Property OS sign-on or invited here carries a grant row.
+  const every = (c.get("companies") ?? []).map((co) => co.id);
+  const reach = theirs.length > 0 ? theirs : every;
   const held = new Set(mine);
-  const outside = theirs.length === 0 ? [-1] : theirs.filter((cid) => !held.has(cid));
-  if (outside.length === 0) return { ok: true };
+  if (reach.length > 0 && reach.every((cid) => held.has(cid))) return { ok: true };
   return {
     ok: false,
     body: {

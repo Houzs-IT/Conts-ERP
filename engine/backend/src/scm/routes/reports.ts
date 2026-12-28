@@ -396,8 +396,9 @@ reports.get('/delivery-order-detail-listing', async (c) => {
   const debtorCode  = c.req.query('debtorCode');
   const itemCode    = c.req.query('itemCode');
 
-  /* Same own+downline scope the DO list handler applies (delivery-orders-mfg.ts
-     `.in('salesperson_id', scopeIds)`); resolved once, outside the pager. */
+  /* Own+downline scope on each DO's own salesperson; resolved once, outside the
+     pager. The DO list itself follows the sales order since 26 Dec 2026
+     (salesScope.applyDoScope); this report still keeps the DO's snapshot. */
   const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));
 
   // PostgREST's 1000-row cap silently truncated this listing — page through.

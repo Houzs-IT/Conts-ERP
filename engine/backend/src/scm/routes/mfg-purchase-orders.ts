@@ -72,7 +72,7 @@ import {
   LEAD_OVERRIDE_SELECT,
 } from '../lib/lead-time';
 import { takesOnSiteDefault, groupKeyFor, loadPoGroupFacts } from '../lib/po-grouping';
-import { findOverConvertOffender, soLineHeadroom, type OverConvertOffender, loadBoundOrderedQty, boundAwarePicked, isBoundForCompany } from '../lib/po-over-convert';
+import { findOverConvertOffender, soLineHeadroom, type OverConvertOffender, loadBoundOrderedQty, boundAwarePicked, isBoundForCompany, overConvertMessage } from '../lib/po-over-convert';
 import {
   planAllocationCreate,
   planAllocationQtyUpdate,
@@ -107,7 +107,7 @@ import { recordEntityAudit, diffFields, compactChanges, fieldChange, statusChang
 import { PO_LINE_AUDIT_FIELDS, PO_LINE_AUDIT_SELECT } from '../lib/entity-audit-fields';
 import { computeMrp, mrpLineCoverage } from './mrp';
 import { lineStockOf } from './renovation-doc-trail';
-import { eager } from '../lib/concurrency';
+import { eager, mapBounded } from '../lib/concurrency';
 import { createStepTimer, type StepTimer } from '../lib/step-timer';
 import { provenanceNote } from '../shared/transfer-vocabulary';
 import type { Env, Variables } from '../env';
@@ -1314,7 +1314,7 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
       if (!confirmOverConvert) {
         const offender = findOverConvertOffender(items, soRows);
         if (offender) {
-          return refuseWithoutWriting(c, { error: 'qty_exceeds_remaining', ...offender }, 409);
+          return refuseWithoutWriting(c, { error: 'qty_exceeds_remaining', ...offender, message: overConvertMessage(offender) }, 409);
         }
       }
     }
@@ -1858,7 +1858,7 @@ export async function convertSosToPosCore(c: PoConvertContext): Promise<PoConver
       // pooled picker decides). A company-1 BOUND line is capped on every path against
       // every live PO on it, MRP-origin included (owner 2026-09-14; lib/bound-line-ordered.ts).
       if ((!fromMrp || isBoundForCompany(activeCompanyId(c) ?? null, row, unitBound)) && p.qty > remaining)
-        return c.json({ error: 'qty_exceeds_remaining', soItemId: p.soItemId, requested: p.qty, remaining }, 409);
+        return c.json({ error: 'qty_exceeds_remaining', soItemId: p.soItemId, requested: p.qty, remaining, message: overConvertMessage({ requested: p.qty, remaining }) }, 409);
       pickedItems.push({ row, qty: p.qty, pickSupplierId: p.supplierId ?? null });
     }
   } else {
@@ -2788,9 +2788,25 @@ mfgPurchaseOrders.patch('/:id', async (c) => {
    operator the rest of the batch. Every updated PO still writes its own audit
    row, exactly as the single PATCH does. */
 
-/* Cap the batch. The handler walks POs sequentially (each needs its own lock
-   check + audit row), so an unbounded list is a request that never returns. */
+/* Cap one request. The screen sends a long pick in groups of 25 (owner, 26 Dec 2026: a batch of 50 seemed to hang),
+   so a request this size only comes from another caller; an unbounded list is a request that never returns. */
 const BULK_SUPPLIER_DATE_MAX = 100;
+/* Orders done at once inside one request. Each order is its own lock check, writes and audit row, and none reads
+   another's, so a few run side by side: one by one, 50 orders were some 250 database round trips in a row. Bounded like
+   every other fan-out here (scm/lib/concurrency.ts) so a batch never drains the connection pool. */
+export const BULK_SUPPLIER_DATE_CONCURRENCY = 6;
+
+/** One order's answer in a bulk date request: `reason` null when it was updated. */
+export type BulkDateOutcome = { id: string; poNumber: string | null; reason: string | null };
+export function splitBulkDateOutcomes(outcomes: readonly BulkDateOutcome[]): {
+  updated: Array<{ id: string; poNumber: string | null }>;
+  skipped: Array<{ id: string; poNumber: string | null; reason: string }>;
+} {
+  return {
+    updated: outcomes.filter((o) => o.reason === null).map(({ id, poNumber }) => ({ id, poNumber })),
+    skipped: outcomes.flatMap((o) => (o.reason === null ? [] : [{ id: o.id, poNumber: o.poNumber, reason: o.reason }])),
+  };
+}
 
 /* Request validation, split out so it can be tested without a Hono context or
    a database. Rejects with the exact {status, payload} the handler returns. */
@@ -2823,7 +2839,7 @@ export function parseBulkSupplierDateBody(
     ? [...new Set(body.poIds.filter((v): v is string => typeof v === 'string' && v.trim() !== '').map((v) => v.trim()))]
     : [];
   if (poIds.length === 0) {
-    return { ok: false, status: 400, payload: { error: 'no_purchase_orders', reason: 'Pick at least one purchase order.' } };
+    return { ok: false, status: 400, payload: { error: 'no_purchase_orders', reason: 'Pick at least one order.' } };
   }
   if (poIds.length > BULK_SUPPLIER_DATE_MAX) {
     return {
@@ -2831,7 +2847,7 @@ export function parseBulkSupplierDateBody(
       status: 400,
       payload: {
         error: 'too_many_purchase_orders',
-        reason: `Up to ${BULK_SUPPLIER_DATE_MAX} purchase orders per batch — you sent ${poIds.length}.`,
+        reason: `Up to ${BULK_SUPPLIER_DATE_MAX} orders per request — you sent ${poIds.length}.`,
       },
     };
   }
@@ -2861,41 +2877,46 @@ mfgPurchaseOrders.post('/bulk-supplier-date', async (c) => {
   if (!parsed.ok) return c.json(parsed.payload, parsed.status);
   const { slot, date, poIds, applyToLines } = parsed.req;
 
-  const updated: Array<{ id: string; poNumber: string | null }> = [];
-  const skipped: Array<{ id: string; poNumber: string | null; reason: string }> = [];
+  /* Each order on its own: one that is locked, already dated or fails to save is named in `skipped` with its reason,
+     and the rest still go through. Results come back in the order picked. */
+  const outcomes = await mapBounded(poIds, BULK_SUPPLIER_DATE_CONCURRENCY, async (id): Promise<BulkDateOutcome> => {
+    let poNumber: string | null = null;
+    try {
+      const { data: beforeRow } = await scopeToCompanyId(
+        sb.from('purchase_orders').select(PO_AUDIT_SELECT).eq('id', id), co.companyId,
+      ).maybeSingle();
+      if (!beforeRow) return { id, poNumber: null, reason: 'Not found in this company.' };
+      const before = beforeRow as unknown as Record<string, unknown>;
+      poNumber = (before.po_number as string | null) ?? null;
 
-  for (const id of poIds) {
-    const { data: beforeRow } = await scopeToCompanyId(
-      sb.from('purchase_orders').select(PO_AUDIT_SELECT).eq('id', id), co.companyId,
-    ).maybeSingle();
-    if (!beforeRow) { skipped.push({ id, poNumber: null, reason: 'Not found in this company.' }); continue; }
-    const before = beforeRow as unknown as Record<string, unknown>;
-    const poNumber = (before.po_number as string | null) ?? null;
+      const childLock = await poHasDownstream(sb, id);
+      if (childLock) return { id, poNumber, reason: childLock.message };
+      const recorded = recordedSupplierDate(before, slot);
+      if (recorded) return { id, poNumber, reason: `Supplier Date ${slot} already recorded (${recorded}).` };
 
-    const childLock = await poHasDownstream(sb, id);
-    if (childLock) { skipped.push({ id, poNumber, reason: childLock.message }); continue; }
-    const recorded = recordedSupplierDate(before, slot);
-    if (recorded) { skipped.push({ id, poNumber, reason: `Supplier Date ${slot} already recorded (${recorded}).` }); continue; }
+      /* Header + every line + the audit row, in lib/po-supplier-date-cascade.ts —
+         the one writer the PO line import's estimate dates share. */
+      const written = await cascadePoSupplierDate(sb, {
+        companyId: co.companyId, poId: id, before, slot, date, applyToLines, actor: c.get('houzsUser') ?? null, note: null, requireEmpty: true,
+      });
+      if (!written.ok) return { id, poNumber, reason: written.reason };
+      /* ERP -> AutoCount edit, ONE PER PO THAT ACTUALLY MOVED — inside the loop
+         and after the early returns, so a PO that was skipped (not found, downstream-
+         locked, or a failed write) queues nothing. A bulk route that queued one
+         edit for the whole batch would be wrong in both directions: it would send
+         POs that did not change and would name only one of the ones that did.
 
-    /* Header + every line + the audit row, in lib/po-supplier-date-cascade.ts —
-       the one writer the PO line import's estimate dates share. */
-    const written = await cascadePoSupplierDate(sb, {
-      companyId: co.companyId, poId: id, before, slot, date, applyToLines, actor: c.get('houzsUser') ?? null, note: null, requireEmpty: true,
-    });
-    if (!written.ok) { skipped.push({ id, poNumber, reason: written.reason }); continue; }
-    /* ERP -> AutoCount edit, ONE PER PO THAT ACTUALLY MOVED — inside the loop
-       and after `continue`s, so a PO that was skipped (not found, downstream-
-       locked, or a failed write) queues nothing. A bulk route that queued one
-       edit for the whole batch would be wrong in both directions: it would send
-       POs that did not change and would name only one of the ones that did.
-
-       This matters because `applyToLines` cascades the date down to every line
-       (purchase_order_items.delivery_date), and DeliveryDate is a real AutoCount
-       detail field — so the account book's own promised dates were left behind
-       by every bulk date change the ERP has ever made. */
-    await queueAcPoEdit(c, id);
-    updated.push({ id, poNumber });
-  }
+         This matters because `applyToLines` cascades the date down to every line
+         (purchase_order_items.delivery_date), and DeliveryDate is a real AutoCount
+         detail field — so the account book's own promised dates were left behind
+         by every bulk date change the ERP has ever made. */
+      await queueAcPoEdit(c, id);
+      return { id, poNumber, reason: null };
+    } catch (e) {
+      return { id, poNumber, reason: `Not saved: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  });
+  const { updated, skipped } = splitBulkDateOutcomes(outcomes);
 
   return c.json({ slot, date, applyToLines, updated, skipped });
 });
@@ -3189,7 +3210,7 @@ export const addPoLineHandler = async (c: any) => {
      its own headroom is the raw remainder (ownCurrentQty = 0). */
   if (it.confirmOverConvert !== true) {
     const over = await soLineOverConvertRefusal(sb, soItemId, qty, 0);
-    if (over) return c.json({ error: 'qty_exceeds_remaining', ...over }, 409);
+    if (over) return c.json({ error: 'qty_exceeds_remaining', ...over, message: overConvertMessage(over) }, 409);
   }
 
   const row: Record<string, unknown> = {
@@ -3411,7 +3432,7 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
       ? Number(prev.qty ?? 0)
       : 0;
     const over = await soLineOverConvertRefusal(sb, nextSoItemId, qty, ownCurrentQty);
-    if (over) return c.json({ error: 'qty_exceeds_remaining', ...over }, 409);
+    if (over) return c.json({ error: 'qty_exceeds_remaining', ...over, message: overConvertMessage(over) }, 409);
   }
 
   const save = (db: typeof sb) => scopeToCompanyId(db.from('purchase_order_items').update(coerceEmptyDates(updates)).eq('id', itemId), co.companyId);

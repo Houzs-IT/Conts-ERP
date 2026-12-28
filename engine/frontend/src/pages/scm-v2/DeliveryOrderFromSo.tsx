@@ -24,6 +24,7 @@
 // Routing: /scm/delivery-orders/from-so → /scm/delivery-orders/new.
 // ----------------------------------------------------------------------------
 
+import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { writeScmHandoff } from '../../lib/scmHandoffStorage';
@@ -361,18 +362,14 @@ export const DeliveryOrderFromSo = () => {
         const on = Boolean(p?.picked);
         const locked = isRowLocked(r);
         return (
-          <input
-            type="number"
-            min={0}
-            max={r.remaining}
-            value={on ? p!.qty : ''}
+          <NumberInput
+            sign="unsigned"
+            decimal={false}
+            value={on ? p!.qty : null}
             placeholder={String(r.remaining)}
             disabled={locked}
-            /* Always editable: typing a qty auto-selects the row (no need to
-               tick the checkbox first). */
             onClick={(e) => e.stopPropagation()}
-            onChange={(e) =>
-              setQty(r, Math.min(r.remaining, Math.max(0, Number(e.target.value) || 0)))}
+            onValueChange={(n) => setQty(r, Math.min(r.remaining, Math.max(0, n ?? 0)))}
             style={{ ...QTY_INPUT, width: 76, textAlign: 'right', ...(locked ? { cursor: 'not-allowed', background: 'var(--c-cream)' } : null) }}
           />
         );

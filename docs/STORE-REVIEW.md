@@ -1,0 +1,77 @@
+# Store review account
+
+Apple and Google reviewers sign in to erp.theconts.com. They see invented data kept in the Postgres schema `review`,
+reached through the database login `pos_review`, which has no rights on the real tables. Real staff are unaffected.
+Off until the secret `REVIEW_DATABASE_URL` is set: until then the three reserved sign-ins are refused.
+
+Reserved sign-ins: office `store.reviewer@theconts.com`; cleaner `EMP-9001`; technician `EMP-9002`.
+
+## Switch it on
+
+The normal way is the Actions workflow **Build the store review copy** (`.github/workflows/review-copy.yml`): it uses
+the connection string and Cloudflare token GitHub already holds, so nobody pastes anything.
+
+Steps marked (owner) need the owner's hands.
+
+1. Merge and publish the app as usual. Nothing changes yet. There is no migration.
+2. Actions > Build the store review copy > Run workflow, `mode` = `plan`. It changes nothing, and says what is missing.
+   From a terminal: `gh workflow run review-copy.yml -R Houzs-IT/Conts-ERP -f mode=plan`.
+   Only if it prints `Not set yet: the repository secret ...`, make exactly the ones it names, on a Mac where `gh` is
+   signed in (nobody thinks one up or types it):
+   `node scripts/review-signin-secrets.mjs REVIEW_PASSWORD REVIEW_PIN --apply`.
+   It stores them as repository secrets and keeps them in `~/.conts-review/store-sign-in.txt` for steps 5 and 6.
+   If it says `the present one is kept`, the copy already holds that sign-in: do not make a new one.
+3. Run it again with `mode` = `apply` and `confirm` = `BUILD-REVIEW-COPY`:
+   `gh workflow run review-copy.yml -R Houzs-IT/Conts-ERP -f mode=apply -f confirm=BUILD-REVIEW-COPY`.
+   It builds the copy, reads it back on a new connection, makes the password of `pos_review` itself and hands the app
+   the secret `REVIEW_DATABASE_URL`. The log is public: it shows no connection string, address or password.
+4. Publish the app once (a Pages secret takes effect from the next deployment): Actions > Deploy Property OS >
+   Run workflow, or `gh workflow run deploy-property-os.yml -R Houzs-IT/Conts-ERP`.
+5. (owner) Sign in at erp.theconts.com with each of the three sign-ins and look around. Sign out.
+   For the steps in the store note:
+   - Payslip: sign in as the cleaner, open Pay, pick last month in the Month box, then Save payslip as PDF. It is an
+     invented, paid slip for Demo Cleaner (the current month shows only an estimate).
+   - Owner statement: sign in as the office account, open Owners, open an owner, press Generate statement (or
+     Statement PDF once it exists). No statement is stored in the copy; it is built from the invented stays and bills.
+6. (owner) Put the three sign-ins in App Store Connect (App Review Information) and Play Console (App access).
+
+If a run says the app did not get the login, or the deployed app refuses a reviewer although the copy is built, run the
+workflow again with `app_login` = `new`, then publish (step 4).
+
+By hand on a Mac, only if Actions cannot be used: double-click `scripts/review-setup.command`. It asks for the admin
+connection string, the passwords and whether to connect the app.
+
+The login `pos_review` may hold at most 10 connections at once, so nobody knocking on the reviewer's address can take
+the ones real staff need; past that the reviewer is told the server is busy. The limit is on the database login; the
+pooler's own limit on client connections is shared by every login and is not changed by this.
+
+To switch it off: `npx wrangler pages secret delete REVIEW_DATABASE_URL --project-name theconts-os` and publish.
+To remove it altogether, as the admin: `drop schema review cascade; drop role pos_review;`.
+
+## Keeping the copy in step
+
+The copy is built from the structure of `pos` as it stands, so it does not follow later migrations by itself.
+
+- After a migration, and before each store submission: run the workflow with `mode` = `apply` again (step 3). It
+  rebuilds `review` only, puts fresh dates in the invented data, keeps the sign-ins and the app's login, so nothing
+  needs publishing and nothing is asked of the owner. To change the reviewer's password or PIN, delete
+  `~/.conts-review`, run `scripts/review-signin-secrets.mjs` with `--apply` (step 2) and then the workflow.
+- `DATABASE_URL=... node scripts/review-setup.mjs --check` lists columns the copy lacks. It compares columns only;
+  a changed constraint or function also needs a rebuild.
+- A screen that needs a column the copy lacks fails for the reviewer only.
+- A view or function that reaches another schema is copied empty. A default, constraint or trigger that does, or
+  something the script does not copy (a partitioned table, a procedure), stops the build and says so; CI
+  (`store-review`) runs it on every pull request.
+
+## What the reviewer does not have
+
+Supply chain, Service cases, Projects, the ledger, Mail Center, meetings and rooms, claims, the AI Connector,
+integrations, system health, import, Demo mode, password and two-step changes. No email, WhatsApp, push, booking
+channel, calendar import, IT Hub, HR or AI call is made: none of those keys are given to a reviewer request and
+`fetch` refuses. No background job runs for it. Screens that read the books (owner payouts due, unit ledger rent,
+utility payment requests) show nothing.
+
+Channel prices for the reviewer always use the built-in default shares (Airbnb 12%, Booking.com 18%, Agoda 16%)
+and commissions, not what Settings > Pricing says on either side.
+
+Files the reviewer uploads go under `store-review/` in the same R2 bucket; delete that prefix whenever you like.

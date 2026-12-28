@@ -88,6 +88,11 @@ describe("Site progress", () => {
     ]);
   });
 
+  it("a payment recorded on the sales order is not waited for, though finance is still to confirm it", () => {
+    const recorded: BetaPayments = { ...payments, instalments: payments.instalments.map((i) => (i.seq === 2 ? { ...i, waitingSen: 50, stepMoney: "recorded" } : i)) };
+    expect(siteStepsPlus(steps, [task(2, "hardware", null)], recorded, new Map()).map((r) => r.waitsFor)).toEqual([null, null, "Waits for 3rd payment"]);
+  });
+
   it("says nothing about payments when they are hidden", () => {
     expect(siteStepsPlus(steps, [task(2, "hardware", null)], { state: "hidden" }, new Map()).every((r) => r.waitsFor == null)).toBe(true);
   });

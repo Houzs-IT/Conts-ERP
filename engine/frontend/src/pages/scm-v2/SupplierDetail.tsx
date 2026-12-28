@@ -35,6 +35,7 @@ import { SupplierLeadTimes } from './SupplierLeadTimes';
 import { FabricTracking } from './FabricTracking';
 import { setActiveCompanyId } from '../../lib/activeCompany';
 import { Button } from '../../components/Button';
+import { DetailLoadFailure } from './DetailLoadFailure';
 import { PageHeader } from '../../components/Layout';
 import { StatCard } from '../../components/StatCard';
 import {
@@ -373,10 +374,7 @@ export const SupplierDetail = () => {
             </Button>
           </div>
         ) : (
-          <div className="flex flex-col gap-1 rounded-md border border-err/40 bg-err/10 px-4 py-3 text-[13px] text-err">
-            <strong>Supplier not found or failed to load.</strong>
-            {detail.error instanceof Error ? ` ${detail.error.message}` : null}
-          </div>
+          <DetailLoadFailure noun="Supplier" error={detail.isError ? detail.error : null} onRetry={() => void detail.refetch()} retrying={detail.isFetching} />
         )}
       </div>
     );
@@ -388,7 +386,7 @@ export const SupplierDetail = () => {
       <PageHeader back
         eyebrow="Supplier"
         title={`${supplier.code} — ${supplier.name}`}
-        description="Supplier scorecard, SKU mappings and recent purchase order history."
+        description="Supplier scorecard, supplier prices and recent purchase orders."
         primaryAction={
           <Link to={scmListReturnTo("/scm/suppliers")} className={BACK_LINK_CLASS}>
             <ArrowLeft size={14} />
@@ -426,7 +424,7 @@ export const SupplierDetail = () => {
           active={activeTab === 'sku-pricing'}
           onClick={() => setActiveTab('sku-pricing')}
         >
-          SKU Pricing
+          Supplier prices
           <span className={TAB_COUNT_CLASS}>
             {bindings.length}
           </span>
@@ -743,7 +741,7 @@ const SupplierSkuPricingPanel = ({
             ? <ChevronDown {...SM_ICON} style={{ color: 'var(--fg-muted)' }} />
             : <ChevronRight {...SM_ICON} style={{ color: 'var(--fg-muted)' }} />}
           <Package {...ICON} style={{ color: 'rgb(var(--eng-primary-ink))' }} />
-          SKU mappings
+          Supplier prices
           <span className={styles.cardTitleCount}>
             {bindings.length === 0
               ? '(no codes yet)'
@@ -768,18 +766,18 @@ const SupplierSkuPricingPanel = ({
             variant="secondary"
             onClick={() => exportBindingsCsv(bindings, supplierCode, sofaHeights, products.data ?? [])}
             disabled={bindings.length === 0}
-            title="Download CSV of every SKU mapping for this supplier"
+            title="Download a CSV of every price this supplier has"
           >
             <Download {...ICON} />
-            <span>Export Bindings</span>
+            <span>Export prices</span>
           </Button>
           <Button
             variant="secondary"
             onClick={() => setImporting(true)}
-            title="Update existing bindings from a CSV (rows matched by internal_code)"
+            title="Update the prices from a CSV (rows matched by internal_code)"
           >
             <Upload {...ICON} />
-            <span>Import Bindings</span>
+            <span>Import prices</span>
           </Button>
           {/* TODO port item 11: the price list follows what was actually paid. */}
           <Button
@@ -793,7 +791,7 @@ const SupplierSkuPricingPanel = ({
           </Button>
           <Button variant="primary" onClick={() => setSkuDialog({ mode: 'multi' })}>
             <Plus {...ICON} />
-            <span>Add SKU Mappings</span>
+            <span>Add SKUs</span>
           </Button>
         </span>
       </header>
@@ -809,7 +807,7 @@ const SupplierSkuPricingPanel = ({
       )}
       {open && (bindings.length === 0 ? (
         <div className={styles.cardBody}>
-          <p className={styles.emptyRow}>No SKU mappings yet for this supplier.</p>
+          <p className={styles.emptyRow}>No prices yet for this supplier.</p>
         </div>
       ) : (
         byCategory.map(([category, rows]) => (
@@ -870,9 +868,9 @@ const SupplierPricingPanel = ({
           singleCostColumn
           emptyHint={
             <>
-              No supplier-specific surcharges yet. The master / selling-price
-              config will be used by default; commander can override below
-              by editing + saving a row scoped to this supplier.
+              No supplier-specific surcharges yet. The master selling-price
+              setup will be used by default; you can change it below
+              by editing + saving a row for this supplier only.
             </>
           }
         />
@@ -882,7 +880,7 @@ const SupplierPricingPanel = ({
 };
 
 const InfoCell = ({ label, value }: { label: string; value: string }) => (
-  <div className={styles.infoCell}>
+  <div className={`${styles.infoCell} ${value && value !== '—' ? '' : 'max-md:!hidden'}`}>
     <span className={styles.infoLabel}>{label}</span>
     <span className={styles.infoValue}>{value}</span>
   </div>
@@ -978,7 +976,7 @@ const SkuMappingsTable = ({
   if (bindings.length === 0) {
     return (
       <div className={styles.cardBody}>
-        <p className={styles.emptyRow}>No SKU mappings yet for this supplier.</p>
+        <p className={styles.emptyRow}>No prices yet for this supplier.</p>
       </div>
     );
   }
@@ -1266,7 +1264,7 @@ const DefaultSkuMappingsTable = ({
       selectable={bulkDelete.selectable}
       toolbar={bulkDelete.toolbar}
       groupBanner={false}
-      emptyMessage="No SKU mappings yet for this supplier."
+      emptyMessage="No prices yet for this supplier."
     />
   );
 };
@@ -1405,7 +1403,7 @@ const SofaSkuMappingsTable = ({
         selectable={bulkDelete.selectable}
         toolbar={bulkDelete.toolbar}
         groupBanner={false}
-        emptyMessage="No SKU mappings yet for this supplier."
+        emptyMessage="No prices yet for this supplier."
       />
     </div>
   );
@@ -1475,7 +1473,7 @@ const BedframeSkuMappingsTable = ({
       selectable={bulkDelete.selectable}
       toolbar={bulkDelete.toolbar}
       groupBanner={false}
-      emptyMessage="No SKU mappings yet for this supplier."
+      emptyMessage="No prices yet for this supplier."
     />
   );
 };
@@ -1581,7 +1579,7 @@ const AnchorCell = ({
               body:
                 `Product-Maintenance cost will be kept equal to this supplier’s cost ` +
                 `(editing either side updates the other).` +
-                (sofaSkipped ? `\n\nNote: sofa per-height cost is not auto-synced.` : ''),
+                (sofaSkipped ? `\n\nNote: sofa per-height cost is not updated automatically.` : ''),
               confirmLabel: 'Anchor',
             });
             if (!ok) return;
@@ -1906,7 +1904,7 @@ const AutoSuffixButton = ({
     const productsByCode = new Map((products.data ?? []).map((p) => [p.code, p]));
     const ok = await askConfirm({
       title: `Auto-suffix ${candidates.length} binding${candidates.length === 1 ? '' : 's'}?`,
-      body: 'Each row will get its per-SKU suffix appended to its current supplier_sku (e.g. "5539" → "5539-1A(LHF)").',
+      body: 'Each row will get its per-SKU suffix appended to its current supplier code (e.g. "5539" → "5539-1A(LHF)").',
       confirmLabel: 'Auto-suffix',
     });
     if (!ok) return;
@@ -1930,7 +1928,7 @@ const AutoSuffixButton = ({
       <span>
         {running
           ? 'Auto-suffixing…'
-          : `Auto-suffix supplier_sku · ${candidates.length}`}
+          : `Auto-suffix supplier code · ${candidates.length}`}
       </span>
     </Button>
   );

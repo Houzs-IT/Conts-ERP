@@ -1,4 +1,6 @@
 // Refusals that send only a code (audit 20 Nov 2026, item 15) used to read "Some of the details weren't accepted".
+import { sentenceForCode } from '../../../lib/error-sentences';
+import { wordsAndNextStep } from '../../../lib/error-sentences';
 import { describe, expect, test } from "vitest";
 import { codeToWords, humanApiError } from "./authed-fetch";
 
@@ -36,9 +38,9 @@ describe("bare refusal codes get a plain sentence", () => {
 });
 
 describe("an unknown code falls back to its own words", () => {
-  test("an uncurated code reads as words, not the generic line", () => {
-    expect(say("some_new_field_required")).toBe("Some new field required");
-    expect(say("weird_thing", 422)).toBe("Weird thing");
+  test("an uncurated code reads as words and what to do, not the generic line", () => {
+    expect(say("some_new_field_required")).toBe(wordsAndNextStep(400, "some_new_field_required"));
+    expect(say("weird_thing", 422)).toBe(wordsAndNextStep(422, "weird_thing"));
   });
 
   test("a server sentence still wins over the code's words", () => {
@@ -46,9 +48,10 @@ describe("an unknown code falls back to its own words", () => {
       .toBe("The cheque date is in the future.");
   });
 
-  test("only refused inputs get the words: a 409 or 500 code keeps its status sentence", () => {
-    expect(say("load_failed", 500)).toMatch(/system hit a problem/);
-    expect(say("some_clash", 409)).toMatch(/clashes/);
+  test("a 500 keeps its status sentence; a 409 code says its words and to refresh (owner, 25 Dec 2026)", () => {
+    expect(say("load_failed", 500)).toBe(sentenceForCode("load_failed")); // a written code beats the bare status line
+    expect(say("zz_unwritten_failure", 500)).toMatch(/system hit a problem/);
+    expect(say("some_clash", 409)).toBe(wordsAndNextStep(409, "some_clash"));
   });
 
   test("codeToWords", () => {

@@ -19,6 +19,7 @@
 // and null on Cancel / backdrop / a superseding prompt.
 // ----------------------------------------------------------------------------
 
+import { leaveAloneLabel } from '../../../lib/dialogWords';
 import {
   createContext, useCallback, useContext, useEffect, useRef, useState,
   type CSSProperties, type KeyboardEvent, type ReactNode,
@@ -35,6 +36,7 @@ const card: CSSProperties = {
   background: 'var(--c-paper)', border: '1px solid var(--line-strong)',
   borderRadius: 'var(--radius-xl)', boxShadow: 'var(--shadow-3)',
   width: 'min(440px, 95vw)', padding: 'var(--space-5)',
+  boxSizing: 'border-box', maxHeight: '100%', overflowY: 'auto',
 };
 const titleStyle: CSSProperties = {
   fontFamily: 'var(--font-title)', fontWeight: 700, fontSize: 'var(--fs-18, 18px)',
@@ -60,7 +62,7 @@ const btnBase: CSSProperties = {
   padding: 'var(--space-2) var(--space-4)', borderRadius: 'var(--radius-md)', cursor: 'pointer',
 };
 const ghostBtn: CSSProperties = { ...btnBase, border: '1px solid var(--line)', background: 'var(--c-paper)', color: 'var(--c-ink)' };
-const primaryBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-orange)', background: 'var(--c-orange)', color: '#fff' };
+const primaryBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-orange)', background: 'var(--c-orange)', color: 'var(--fg-on-orange)' };
 
 export type PromptOpts = {
   title: string;
@@ -82,7 +84,7 @@ export type PromptDialogProps = PromptOpts & {
 };
 
 export const PromptDialog = ({
-  title, body, defaultValue = '', placeholder, confirmLabel = 'Confirm', cancelLabel = 'Cancel',
+  title, body, defaultValue = '', placeholder, confirmLabel = 'Confirm', cancelLabel = leaveAloneLabel(title),
   validate, multiline, renderField, onConfirm, onCancel,
 }: PromptDialogProps) => {
   const [value, setValue] = useState(defaultValue);

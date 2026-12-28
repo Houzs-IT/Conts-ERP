@@ -55,7 +55,7 @@ export function defaultSubDepartment(list: readonly SubDepartment[], department:
 }
 
 /** A Rental team by its name: an active one before a retired one, then the list's order. The Profit and loss page's
-    Cleaning and Maintenance views find theirs the same way (engine/frontend/src/conts/profitAndLoss.ts teamOf). */
+    Cleaning and Maintenance views find theirs the same way (engine/frontend/src/conts/profitAndLossData.ts teamOf). */
 const rentalTeam = (list: readonly SubDepartment[], name: RegExp): SubDepartment | null =>
   list.filter((s) => s.department === 'rental' && !s.fixedKey && name.test(s.name)).sort((a, b) => Number(b.active) - Number(a.active) || a.sort - b.sort)[0] ?? null;
 /** The ledger's Cleaning sub-department: cleaning billed to an outside client books its income to it (scm/lib/post-si-revenue). */

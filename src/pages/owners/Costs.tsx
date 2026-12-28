@@ -26,6 +26,7 @@ import { OwnerPaidTick, UtilitiesModal, type UnitChoice } from './ExpenseEntry';
 import { AdjustmentActions, ADJUSTMENT_KIND, ADJUSTMENT_STATE } from './Adjustments';
 import { ReceiptCell } from '../../components/ReceiptCell';
 import { receiptRequired, missingReceipt } from '../../lib/receipts';
+import { isCarryRef } from '../../lib/carryOver';
 import { Link } from 'react-router-dom';
 import { requestsNote, sendUtilityRequests, type ToPay } from '../../lib/utilityRequests';
 import type { UnitPriceData } from '../units/UnitCleaning';
@@ -360,7 +361,7 @@ export function costLines(items: CostItem[], adjustments: AdjustmentItem[]): Cos
     lines.push({
       id: a.id, unitLabel: a.unitLabel, date: a.occurredOn, description: a.description,
       kindLabel: a.isMaintenanceFee ? 'Maintenance fee (condo)' : ADJUSTMENT_KIND[a.kind] ?? a.kind,
-      how: a.source === 'owner_workbook' ? 'Imported' : a.source === 'airbnb_recon' ? 'Airbnb reconciliation' : a.isMaintenanceFee ? 'Bill' : 'Manual',
+      how: a.source === 'owner_workbook' ? 'Imported' : a.source === 'airbnb_recon' ? 'Airbnb reconciliation' : a.isMaintenanceFee ? 'Bill' : isCarryRef(a.reference) ? 'Earlier month' : 'Manual',
       amount: Math.abs(a.amount), effect: a.amount < 0 ? 'after' : 'credit', payer: 'Owner', receiptDocumentId: null,
       expenseId: null, unitId: a.unitId, missingReceipt: false,
     });

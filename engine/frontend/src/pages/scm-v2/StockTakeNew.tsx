@@ -129,12 +129,12 @@ export const StockTakeNew = () => {
 
   const onCreate = async () => {
     if (!canCreate) {
-      notify({ title: 'Pick a warehouse, assignee, date, and (for Category/Prefix scopes) a scope value.', tone: 'error' });
+      notify({ title: 'Pick a warehouse, assignee, date, and (for Category or Prefix) what to count.', tone: 'error' });
       return;
     }
     if (previewCount === 0) {
       const proceed = await askConfirm({
-        title: 'No SKUs match this scope at the chosen warehouse.',
+        title: 'No SKUs match this choice at the chosen warehouse.',
         body: 'The count sheet will be empty. Continue?',
         confirmLabel: 'Create',
       });
@@ -349,7 +349,7 @@ export const StockTakeNew = () => {
                   Pick a warehouse to preview the count sheet size.
                 </span>
               ) : balances.isLoading ? (
-                <span style={{ color: 'var(--fg-muted)' }}>Counting in-scope SKUs…</span>
+                <span style={{ color: 'var(--fg-muted)' }}>Counting matching SKUs…</span>
               ) : (
                 <>
                   Count sheet will contain{' '}

@@ -19,11 +19,14 @@ import { useAuth } from '../../auth/AuthContext';
 import { refusalOf, useQuotation, useQuotations, type QuotationListRow } from '../../lib/renovation/api';
 import { fmtDate, rm, StatusPill } from './shared';
 import { quotationLines } from '../scm-v2/renovationQuotationForm';
+import { lineDiscountNote, quotationTotals } from './DocParts';
+import { cancelledNotice } from './renovationQuotationCancel';
 import { cn } from '../../lib/utils';
 
 const FILTERS = [
   { value: '', label: 'All' }, { value: 'DRAFT', label: 'Draft' }, { value: 'SENT', label: 'Sent' },
   { value: 'ACCEPTED', label: 'Accepted' }, { value: 'REJECTED', label: 'Rejected' }, { value: 'EXPIRED', label: 'Expired' },
+  { value: 'CANCELLED', label: 'Cancelled' },
 ];
 
 /* The same columns, names and order as the Sales Orders list (owner, 5 Nov 2026: "它就是 sales order 来的"). */
@@ -102,8 +105,9 @@ const COLUMNS: Column<QuotationListRow>[] = [
     render: (r) => <span className="font-mono font-semibold text-primary">{r.docNo}</span> },
   { key: 'date', label: 'Date', width: '136px', getValue: (r) => r.docDate, filterType: 'date', dateValue: (r) => r.docDate, filterLabel: fmtDate,
     render: (r) => <span className="inline-block min-w-[92px] whitespace-nowrap text-ink-secondary">{fmtDate(r.docDate)}</span> },
-  { key: 'customer', label: 'Debtor Name', getValue: (r) => r.customerName || '', render: (r) => <span className="font-semibold">{r.customerName || '—'}</span> },
-  { key: 'branding', label: 'Branding', width: '150px', getValue: (r) => r.brandName ?? '',
+  { key: 'customer', label: 'Customer', getValue: (quotation) => quotation.customerName || '',
+    render: (quotation) => <span className="font-semibold">{quotation.customerName || '-'}</span> },
+  { key: 'branding', label: 'Brand', width: '150px', getValue: (r) => r.brandName ?? '',
     render: (r) => (r.brandName ? <Badge tone={brandingToneForLabel(r.brandName)} variant="soft" size="xs">{r.brandName.toUpperCase()}</Badge> : <span className="text-ink-muted">—</span>) },
   { key: 'projectCode', label: 'Project ID', getValue: (r) => r.projectCode ?? '', render: (r) => <span className="font-mono text-[12px] text-ink-secondary">{r.projectCode ?? '—'}</span> },
   { key: 'project', label: 'Project Name', getValue: (r) => r.projectName ?? (r.projectId ? `#${r.projectId}` : ''),
@@ -134,12 +138,14 @@ function Heading({ children }: { children: ReactNode }) {
 }
 
 // Quick view from the list, the same shape as the sales order list's drawer; the editor stays the full page.
-function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClose: () => void }) {
+export function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClose: () => void }) {
   const navigate = useNavigate();
   const view = useQuotation(row?.id);
   const rev = view.data?.revision;
   const h = rev?.header;
-  const t = rev?.totals;
+  /* The figures every quotation screen shows and the PDF prints (DocParts quotationTotals). */
+  const t = rev ? quotationTotals(rev.sections, rev.header.docDiscountSen) : null;
+  const note = t ? lineDiscountNote(t.lineDiscountSen) : null;
   const openFull = () => row && navigate(`/scm/renovation/quotations/${row.id}`);
   return (
     <ResizableDetailDrawer open={!!row} onClose={onClose} ariaLabel={row ? `Quotation ${row.docNo}` : 'Quotation details'}>
@@ -161,6 +167,9 @@ function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClo
           <div className="flex-1 overflow-y-auto px-5 py-5">
             <div className="text-[19px] font-bold text-ink">{row.customerName || '—'}</div>
             <div className="mt-1.5 text-[12.5px] text-ink-muted">Dated {fmtDate(row.docDate)} · revision {row.currentRev}</div>
+            {view.data?.quotation.status === 'CANCELLED' && (
+              <div className="mt-4 rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">{cancelledNotice(view.data.cancellation)}</div>
+            )}
 
             <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border border-border bg-surface-2 px-4 py-4">
               <Meta k="Project" v={row.projectName ?? (row.projectId ? `#${row.projectId}` : 'Not linked yet')} />
@@ -208,18 +217,19 @@ function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClo
             </div>
 
             <div className="mt-4 space-y-1.5 rounded-lg border border-border bg-surface px-5 py-4 text-[12px]">
-              {t && t.totalDiscountSen > 0 && <>
-                <div className="flex justify-between"><span className="text-ink-muted">List price</span><span className="font-money font-semibold">{rm(t.listSen)}</span></div>
-                <div className="flex justify-between"><span className="text-ink-muted">Discounts</span><span className="font-money font-semibold text-err">-{rm(t.totalDiscountSen)}</span></div>
+              {t && <>
+                <div className="flex justify-between"><span className="text-ink-muted">Subtotal</span><span className="font-money font-semibold">{rm(t.subtotalSen)}</span></div>
+                {note && <div className="-mt-1 text-[11.5px] text-ink-muted">{note}</div>}
+                <div className="flex justify-between"><span className="text-ink-muted">Total discount</span><span className="font-money font-semibold">{rm(t.totalDiscountSen)}</span></div>
               </>}
               <div className="flex justify-between">
                 <span className="text-[13px] font-semibold text-ink">Total</span>
-                <span className="font-money text-[15px] font-bold text-ink">{rm(t?.finalSen ?? row.totalSen)}</span>
+                <span className="font-money text-[15px] font-bold text-ink">{rm(t?.totalSen ?? row.totalSen)}</span>
               </div>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-surface px-5 py-3">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-surface px-5 py-3">
             <Button variant="primary" icon={<Edit3 size={14} />} onClick={openFull}>{view.data?.editable ? 'Edit quotation' : 'View quotation'}</Button>
           </div>
         </>
@@ -228,18 +238,31 @@ function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClo
   );
 }
 
+const LIST_VIEW_KEY = 'renovation-quotations.list-view';
+function savedListView(): { status: string; q: string } {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(LIST_VIEW_KEY) ?? 'null') as { status?: unknown; q?: unknown } | null;
+    return { status: typeof v?.status === 'string' ? v.status : '', q: typeof v?.q === 'string' ? v.q : '' };
+  } catch {
+    return { status: '', q: '' };
+  }
+}
+
 const sumSen = (rows: QuotationListRow[]) => rows.reduce((s, r) => s + r.totalSen, 0);
 
 export function QuotationsList() {
   const navigate = useNavigate();
-  const [status, setStatus] = useState('');
-  const [q, setQ] = useState('');
+  /* Kept for the session, so coming back from a quotation finds the list as it was left (staff, 24 Dec 2026). */
+  const [status, setStatus] = useState(() => savedListView().status);
+  const [q, setQ] = useState(() => savedListView().q);
+  useEffect(() => {
+    try { sessionStorage.setItem(LIST_VIEW_KEY, JSON.stringify({ status, q })); } catch { /* storage off: the list just starts fresh */ }
+  }, [status, q]);
   const [params] = useSearchParams();
   const newFor = Number(params.get('newFor')) || null;
   useEffect(() => { if (newFor) navigate(`/scm/renovation/quotations/new?projectId=${newFor}`, { replace: true }); }, [newFor, navigate]);
   const [selected, setSelected] = useState<QuotationListRow | null>(null);
   // Every status is loaded at once so the cards and pill counts stay whole; the pills filter on screen.
-  // ponytail: the server returns the newest 200, move status to the server when a company outgrows that.
   const list = useQuotations({ q: q || null });
   const { can } = useAuth();
   const canQuote = can('scm.renovation.quote');
@@ -273,6 +296,12 @@ export function QuotationsList() {
         <StatCard compact pending={pending} {...failed} label="Rejected / Expired" value={rm(sumSen([...of('REJECTED'), ...of('EXPIRED')]))} subtitle={`${of('REJECTED').length + of('EXPIRED').length} quotations`} tone="error" />
       </div>
 
+      {list.data?.cutAt && (
+        <div className="mb-3 rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">
+          Only the newest {list.data.cutAt.toLocaleString('en-MY')} quotations are shown and counted here. Search to find an older one.
+        </div>
+      )}
+
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <FilterPills
           options={FILTERS.map((f) => ({ ...f, count: pending ? undefined : f.value ? of(f.value).length : all.length }))}
@@ -301,7 +330,7 @@ export function QuotationsList() {
         onRowClick={setSelected}
         onRowDoubleClick={(r) => navigate(`/scm/renovation/quotations/${r.id}`)}
         expandable={{ render: (r) => <QuotationLinesExpansion id={r.id} /> }}
-        mobileCard={{ primary: 'docNo', cells: ['status', 'customer', 'unit', 'date', 'total'] }}
+        mobileCard={{ primary: 'docNo', sub: 'customer', state: 'status', cells: ['unit', 'date', 'total'] }}
         emptyLabel={q || status ? 'No quotations match.' : 'No quotations yet.'}
         search={{
           value: q,

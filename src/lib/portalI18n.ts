@@ -54,7 +54,8 @@ const hmParts = (min: number): [number, string] => [Math.floor(min / 60), String
 const en = {
   nav: { portal: 'Portal', jobs: 'Jobs', clock: 'Clock', pay: 'Pay', me: 'Me', receipts: 'Receipts', settings: 'Settings', backToday: 'Back to today' },
   common: {
-    loading: 'Loading…', back: 'Back', send: 'Send',
+    filter: 'Filter',
+    loading: 'Loading…', back: 'Back', send: 'Send', privacy: 'Privacy policy',
     days: (n: number): string => `${n} ${n === 1 ? 'day' : 'days'}`,
     hm: (min: number): string => { const [h, m] = hmParts(min); return `${h}h ${m}m`; },
     mins: (min: number): string => `${min} min`,
@@ -75,6 +76,16 @@ const en = {
     goodDay: 'Have a good day.',
     photoNotSaved: 'Your photo was not saved.', photoNotSavedBody: 'The punch counts. Tell the office if this keeps happening.',
     noLocation: 'No location with this punch.', noLocationBody: 'Turn on location for this site so the office can see where you clocked.',
+  },
+  removal: {
+    title: 'Request account removal',
+    lead: 'Ask IT to remove your account.',
+    who: 'Your request goes to the company\'s IT team, who will contact you.',
+    removes: 'The company removes your account and the personal details it no longer needs.',
+    records: 'Records the law requires the company to keep are kept until that period ends.',
+    confirm: 'Send request', keep: 'Cancel',
+    sent: (d: string): string => `Request sent on ${d}. IT will contact you.`,
+    failed: 'Your request was not sent. Try again, or email it@houzscentury.com.',
   },
   me: {
     title: 'Me', language: 'Language',
@@ -115,6 +126,7 @@ const en = {
   jobs: {
     newJob: 'New',
     notOnList: 'That job is no longer on your list.',
+    startOn: (day: string): string => `You can start this job on ${day}.`,
     title: 'My jobs',
     summary: (left: number, done: number): string => `${left} to do, ${done} done`,
     day: 'Day', today: 'Today', tomorrow: 'Tomorrow',
@@ -279,7 +291,8 @@ export const wordFor = (words: Record<string, string>, code: string): string => 
 const ms: PortalStrings = {
   nav: { portal: 'Portal', jobs: 'Kerja', clock: 'Kehadiran', pay: 'Gaji', me: 'Saya', receipts: 'Resit', settings: 'Tetapan', backToday: 'Kembali ke hari ini' },
   common: {
-    loading: 'Memuatkan…', back: 'Kembali', send: 'Hantar',
+    filter: 'Tapis',
+    loading: 'Memuatkan…', back: 'Kembali', send: 'Hantar', privacy: 'Dasar privasi',
     days: n => `${n} hari`,
     hm: min => { const [h, m] = hmParts(min); return `${h}j ${m}m`; },
     mins: min => `${min} min`,
@@ -300,6 +313,16 @@ const ms: PortalStrings = {
     goodDay: 'Selamat bekerja.',
     photoNotSaved: 'Foto anda tidak disimpan.', photoNotSavedBody: 'Kehadiran tetap dikira. Beritahu pejabat jika ini berulang.',
     noLocation: 'Tiada lokasi bersama daftar ini.', noLocationBody: 'Hidupkan lokasi untuk laman ini supaya pejabat dapat melihat di mana anda mendaftar.',
+  },
+  removal: {
+    title: 'Minta padam akaun',
+    lead: 'Minta IT memadam akaun anda.',
+    who: 'Permintaan anda dihantar kepada pasukan IT syarikat, yang akan menghubungi anda.',
+    removes: 'Syarikat akan memadam akaun anda dan butiran peribadi yang tidak lagi diperlukan.',
+    records: 'Rekod yang diwajibkan oleh undang-undang untuk disimpan oleh syarikat akan disimpan sehingga tempoh itu tamat.',
+    confirm: 'Hantar permintaan', keep: 'Batal',
+    sent: (d: string): string => `Permintaan dihantar pada ${d}. IT akan menghubungi anda.`,
+    failed: 'Permintaan anda tidak dihantar. Cuba lagi, atau e-mel it@houzscentury.com.',
   },
   me: {
     title: 'Saya', language: 'Bahasa',
@@ -340,6 +363,7 @@ const ms: PortalStrings = {
   jobs: {
     newJob: 'Baru',
     notOnList: 'Kerja itu tiada lagi dalam senarai anda.',
+    startOn: (day: string): string => `Anda boleh mulakan kerja ini pada ${day}.`,
     title: 'Kerja saya',
     summary: (left, done) => `${left} belum siap, ${done} siap`,
     day: 'Hari', today: 'Hari ini', tomorrow: 'Esok',
@@ -496,7 +520,8 @@ const ms: PortalStrings = {
 const zh: PortalStrings = {
   nav: { portal: '员工入口', jobs: '工作', clock: '打卡', pay: '薪水', me: '我', receipts: '收据', settings: '设置', backToday: '返回今天' },
   common: {
-    loading: '加载中…', back: '返回', send: '提交',
+    filter: '筛选',
+    loading: '加载中…', back: '返回', send: '提交', privacy: '隐私政策',
     days: n => `${n} 天`,
     hm: min => { const [h, m] = hmParts(min); return `${h}小时${m}分`; },
     mins: min => `${min} 分钟`,
@@ -517,6 +542,16 @@ const zh: PortalStrings = {
     goodDay: '祝你今天顺利。',
     photoNotSaved: '你的照片没有保存。', photoNotSavedBody: '打卡有效。如果一直这样，请告诉办公室。',
     noLocation: '这次打卡没有定位。', noLocationBody: '请为本网站开启定位，办公室才能看到你在哪里打卡。',
+  },
+  removal: {
+    title: '申请删除账号',
+    lead: '请 IT 删除您的账号。',
+    who: '您的申请会发给公司的 IT 团队，他们会联系您。',
+    removes: '公司会删除您的账号，以及不再需要的个人资料。',
+    records: '法律要求公司保存的记录，会保存到期限结束为止。',
+    confirm: '发送申请', keep: '取消',
+    sent: (d: string): string => `申请已于 ${d} 发送。IT 会联系您。`,
+    failed: '申请没有发送出去。请再试一次，或发电邮至 it@houzscentury.com。',
   },
   me: {
     title: '我的', language: '语言',
@@ -557,6 +592,7 @@ const zh: PortalStrings = {
   jobs: {
     newJob: '新',
     notOnList: '这项工作已不在你的列表上。',
+    startOn: (day: string): string => `这项工作要到 ${day} 才能开始。`,
     title: '我的工作',
     summary: (left, done) => `待做 ${left}，已完成 ${done}`,
     day: '日期', today: '今天', tomorrow: '明天',
@@ -713,7 +749,8 @@ const zh: PortalStrings = {
 const my: PortalStrings = {
   nav: { portal: 'ဝန်ထမ်းပေါ်တယ်', jobs: 'အလုပ်များ', clock: 'အချိန်မှတ်', pay: 'လစာ', me: 'ကျွန်ုပ်', receipts: 'ပြေစာများ', settings: 'ဆက်တင်', backToday: 'ယနေ့သို့ ပြန်သွားရန်' },
   common: {
-    loading: 'တင်နေသည်…', back: 'ပြန်သွား', send: 'ပို့ရန်',
+    filter: 'စစ်ထုတ်',
+    loading: 'တင်နေသည်…', back: 'ပြန်သွား', send: 'ပို့ရန်', privacy: 'ကိုယ်ရေးအချက်အလက် မူဝါဒ',
     days: n => `${n} ရက်`,
     hm: min => { const [h, m] = hmParts(min); return `${h} နာရီ ${m} မိနစ်`; },
     mins: min => `${min} မိနစ်`,
@@ -734,6 +771,16 @@ const my: PortalStrings = {
     goodDay: 'ကောင်းသောနေ့ ဖြစ်ပါစေ။',
     photoNotSaved: 'သင့်ဓာတ်ပုံ မသိမ်းရပါ။', photoNotSavedBody: 'အချိန်မှတ်ခြင်းမှာ အကျုံးဝင်ပါသည်။ ထပ်ဖြစ်နေပါက ရုံးကို ပြောပါ။',
     noLocation: 'ဤအချိန်မှတ်ခြင်းတွင် တည်နေရာ မပါပါ။', noLocationBody: 'သင် ဘယ်နေရာတွင် အချိန်မှတ်သည်ကို ရုံးက မြင်နိုင်ရန် ဤဆိုက်အတွက် တည်နေရာကို ဖွင့်ပါ။',
+  },
+  removal: {
+    title: 'အကောင့်ဖျက်ရန် တောင်းဆိုမည်',
+    lead: 'သင့်အကောင့်ကို ဖျက်ပေးရန် IT ကို တောင်းဆိုပါ။',
+    who: 'သင့်တောင်းဆိုချက်ကို ကုမ္ပဏီ၏ IT အဖွဲ့ထံ ပို့ပါမည်။ IT အဖွဲ့က သင့်ကို ဆက်သွယ်ပါမည်။',
+    removes: 'ကုမ္ပဏီသည် သင့်အကောင့်နှင့် မလိုအပ်တော့သော ကိုယ်ရေးအချက်အလက်များကို ဖျက်ပါမည်။',
+    records: 'ဥပဒေအရ ကုမ္ပဏီ သိမ်းထားရမည့် မှတ်တမ်းများကို ထိုကာလ ကုန်ဆုံးသည်အထိ သိမ်းထားပါမည်။',
+    confirm: 'တောင်းဆိုချက် ပို့မည်', keep: 'မလုပ်တော့ပါ',
+    sent: (d: string): string => `တောင်းဆိုချက်ကို ${d} တွင် ပို့ပြီးပါပြီ။ IT က သင့်ကို ဆက်သွယ်ပါမည်။`,
+    failed: 'တောင်းဆိုချက် မပို့ဖြစ်ပါ။ ထပ်စမ်းပါ၊ သို့မဟုတ် it@houzscentury.com သို့ အီးမေးလ်ပို့ပါ။',
   },
   me: {
     title: 'ကျွန်ုပ်', language: 'ဘာသာစကား',
@@ -774,6 +821,7 @@ const my: PortalStrings = {
   jobs: {
     newJob: 'အသစ်',
     notOnList: 'ထိုအလုပ်သည် သင့်စာရင်းတွင် မရှိတော့ပါ။',
+    startOn: (day: string): string => `ဤအလုပ်ကို ${day} တွင် စတင်နိုင်ပါသည်။`,
     title: 'ကျွန်ုပ်၏ အလုပ်များ',
     summary: (left, done) => `လုပ်ရန် ${left}၊ ပြီးပြီ ${done}`,
     day: 'နေ့', today: 'ယနေ့', tomorrow: 'မနက်ဖြန်',

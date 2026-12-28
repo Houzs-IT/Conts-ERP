@@ -290,8 +290,9 @@ export function MobileModuleForm({
               });
         id = readId(resp, schema);
       }
-      // Refresh the list this record belongs to.
+      // Refresh the list this record belongs to. A server-paged list (Suppliers, Products) is under its own key.
       await qc.invalidateQueries({ queryKey: ["mobile-module"] });
+      await qc.invalidateQueries({ queryKey: ["mobile-module-paged"] });
       if (onSaved) onSaved(id);
       else onBack();
     } catch (e) {
