@@ -415,6 +415,11 @@ export const ApInvoiceForm = ({
         <span style={soft}>— booked now; replaced by the formal invoice when it comes (SOP 3.8)</span>
       </label>}
 
+      {shownProblems.length > 0 && (
+        <div id={problemsId} role="alert" style={{ fontSize: 'var(--fs-12)', color: 'var(--c-festive-b)' }}>
+          {shownProblems.map((problem) => <div key={`${problem.rid}-${problem.field}`}>{problem.message}</div>)}
+        </div>
+      )}
       {/* The lines, in the owner's order: account number, description, amount.
           Insert anywhere in the table adds a line and lands on it. */}
       <div style={{ overflowX: 'auto' }}>
@@ -480,9 +485,6 @@ export const ApInvoiceForm = ({
           {saving ? 'Saving…' : saveLabel}
         </Button>
       </div>}
-      <div id={problemsId} role="alert" style={{ fontSize: 'var(--fs-12)', color: 'var(--c-festive-b)' }}>
-        {shownProblems.map((problem) => <div key={`${problem.rid}-${problem.field}`}>{problem.message}</div>)}
-      </div>
     </div>
   );
 };

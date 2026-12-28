@@ -1170,6 +1170,11 @@ export const PaymentVoucherNew = () => {
                 onChange={(v) => { setAllAccount(v); if (v) setLines((ls) => ls.map((x) => ({ ...x, debitAccountCode: v }))); }} />
             </label>
           )}
+          {shownProblems.length > 0 && (
+            <div id={lineProblemsId} role="alert" style={{ fontSize: 'var(--fs-13)', color: WRONG_LINE_COLOR }}>
+              {shownProblems.map((problem) => <div key={`${problem.rid}-${problem.box}`}>{problem.message}</div>)}
+            </div>
+          )}
           <div ref={linesBox}>
           {linesWide ? (
             <div style={{ overflowX: 'auto' }}>
@@ -1282,9 +1287,6 @@ export const PaymentVoucherNew = () => {
           )}
           </div>
           <AddLineButton variant="block" onClick={addLine} />
-          <div id={lineProblemsId} role="alert" style={{ fontSize: 'var(--fs-13)', color: WRONG_LINE_COLOR }}>
-            {shownProblems.map((problem) => <div key={`${problem.rid}-${problem.box}`}>{problem.message}</div>)}
-          </div>
         </div>
       </section>
       )}

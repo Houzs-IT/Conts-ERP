@@ -525,6 +525,11 @@ export const Receipts = () => {
                 </table>
               )
             )}
+            {shownProblems.length > 0 && (
+              <div id={problemsId} role="alert" style={{ color: 'var(--c-festive-b)' }}>
+                {shownProblems.map((problem) => <div key={`${problem.rid}-${problem.field}`}>{problem.message}</div>)}
+              </div>
+            )}
             {!debtorMode && lines.map((l, lineIndex) => (
               <div key={l.rid} data-line={l.rid} style={{ display: 'grid', gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 'var(--space-2)', alignItems: 'center' }}>
                 <input placeholder="Description" value={l.description} className={styles.fieldInput}
@@ -552,9 +557,6 @@ export const Receipts = () => {
                 <LineNote words={noteOf({ account: l.creditAccountCode, words: l.description, unitId: l.department === 'rental' ? l.unitId : null }, receiptDate)} />
               </div>
             ))}
-            <div id={problemsId} role="alert" style={{ color: 'var(--c-festive-b)' }}>
-              {shownProblems.map((problem) => <div key={`${problem.rid}-${problem.field}`}>{problem.message}</div>)}
-            </div>
             <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
               {!debtorMode && (
                 <Button variant="ghost" size="sm" onClick={() => setLines((p) => [...p, { rid: Math.max(...p.map((x) => x.rid)) + 1, description: '', creditAccountCode: '', amountSen: 0, ...nextLineSub(p.map((x) => ({ department: x.department, subDepartmentId: x.subDepartmentId ?? null }))), projectId: null, unitId: null }])}>

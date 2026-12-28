@@ -176,6 +176,11 @@ export const DebtorBillForm = ({ mode, initial, accounts, receivedSen = 0, savin
         </label>
       </div>
 
+      {shownProblems.length > 0 && (
+        <div id={problemsId} role="alert" style={{ color: WRONG_BOX_BORDER }}>
+          {shownProblems.map((problem) => <div key={`${problem.rid}-${problem.field}`}>{problem.message}</div>)}
+        </div>
+      )}
       <table ref={tableRef} style={{ width: '100%', borderCollapse: 'collapse' }}
         onKeyDown={(e) => { if (e.key === 'Insert') { e.preventDefault(); addLine(true); } }}>
         <thead>
@@ -230,10 +235,6 @@ export const DebtorBillForm = ({ mode, initial, accounts, receivedSen = 0, savin
           </tr>
         </tfoot>
       </table>
-
-      <div id={problemsId} role="alert" style={{ color: WRONG_BOX_BORDER }}>
-        {shownProblems.map((problem) => <div key={`${problem.rid}-${problem.field}`}>{problem.message}</div>)}
-      </div>
 
       <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end', alignItems: 'center' }}>
         {belowReceived && <span style={{ fontSize: 'var(--fs-12)', color: 'var(--c-festive-b, #B8331F)' }}>The total cannot fall below the {fmtSen(receivedSen)} already received.</span>}
