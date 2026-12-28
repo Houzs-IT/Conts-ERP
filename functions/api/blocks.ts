@@ -5,13 +5,15 @@ import { resolveUnit } from '../_lib/ops';
 import { syncAvailabilityIfLinked, channexMappingFor } from '../_lib/channexSync';
 import { channexConfigured } from '../_lib/channex';
 import { checkDate, invalid, type Fields } from '../_lib/validate';
+import { ensureTurnovers } from '../_lib/cleaning';
 
 const KINDS = ['maintenance', 'owner_stay', 'other'] as const;
 const KIND_LABEL: Record<typeof KINDS[number], string> = { maintenance: 'Maintenance', owner_stay: 'Owner stay', other: 'Blocked' };
 
 /** POST /api/blocks { unitId, from, to, kind?, reason?, issueId? } — takes a unit off sale.
  *  With dates it also holds them on the calendar (`to` is the check-out day). `kind` says why: maintenance (the
- *  default), owner_stay (held as an owner stay, channel owner_stay) or other (a note is then required).
+ *  default), owner_stay (held as an owner stay, channel owner_stay, with a cleaning job for the day the owner leaves) or
+ *  other (a note is then required).
  *  `reason` is the note shown on the hold. With only an issueId (from a maintenance job) it marks the unit and
  *  the job as blocking, with no calendar dates yet. */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
@@ -53,6 +55,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     // On the block itself too, so its History says who made it.
     await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'reservation.block', entityTable: 'reservations', entityId: id,
       after: { unitId: unit.id, channel: kind === 'owner_stay' ? 'owner_stay' : 'maintenance_block', checkIn: b.from, checkOut: b.to, reason: note || null } });
+    // The same turnover as an owner stay entered as a reservation (chew agreed, 22 Dec 2026); a repair or other block gets none.
+    if (kind === 'owner_stay') await ensureTurnovers(env, { reservationIds: [id] });
     // The repair job this block is for, so closing the job gives the nights back (migration 0095; skipped without it).
     if (b.issueId) await run(env, 'UPDATE reservations SET maintenance_issue_id = ? WHERE id = ? AND EXISTS (SELECT 1 FROM maintenance_issues WHERE id = ? AND unit_id = ?)', String(b.issueId), id, String(b.issueId), unit.id).catch(() => {});
   } else if (!b.issueId) {

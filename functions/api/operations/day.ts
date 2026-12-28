@@ -5,6 +5,7 @@ import { CLEAN_KINDS_SQL, LIVE_STAY_SQL, windowsOnDay, mytToday, isDay } from '.
 import { hasAssigneeUser, jobPlaceJoin } from '../../_lib/maintenance';
 import { hasPassKeyJobs } from '../../_lib/passKeyJobs';
 import { nightStatus } from '../../_lib/unitNight';
+import { STAY_NAME_SQL } from '../../_lib/ownStay';
 
 // The last time the booking was moved into a state, from the audit trail: when the guest was recorded in or out.
 const MOVED_AT = (state: string) => `(SELECT a.occurred_at FROM audit_log a WHERE a.entity_table = 'reservations' AND a.entity_id = r.id
@@ -36,7 +37,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const [arrivals, departures, cleans, urgent, repairs, maintenance, available] = await Promise.all([
     all<any>(env, `
     SELECT r.id, r.state, r.channel, r.check_in_time, r.check_out, r.guests_count, u.id AS unit_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, u.readiness,
-           p.id AS property_id, p.name AS property_name, COALESCE(NULLIF(g.full_name, ''), CASE WHEN r.channel = 'owner_stay' THEN 'Owner stay' ELSE 'Guest' END) AS guest_name,
+           p.id AS property_id, p.name AS property_name, ${STAY_NAME_SQL('r', 'g')} AS guest_name,
            -- A clean still open on the unit (one under way first), else the clean of the check-in day: an older job nobody
            -- finished leaves the unit not ready for the guest either.
            COALESCE((SELECT t.state FROM tasks t WHERE ${OPEN_CLEAN('t', 'r.unit_id', 'r.check_in')} ORDER BY (t.state = 'in_progress') DESC, ${when}, t.created_at LIMIT 1),
@@ -49,7 +50,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
     all<any>(env, `
     SELECT r.id, r.state, r.channel, r.check_out_time, u.id AS unit_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.id AS property_id, p.name AS property_name,
-           COALESCE(NULLIF(g.full_name, ''), CASE WHEN r.channel = 'owner_stay' THEN 'Owner stay' ELSE 'Guest' END) AS guest_name,
+           ${STAY_NAME_SQL('r', 'g')} AS guest_name,
            c.id AS task_id, c.state AS task_state, COALESCE(c.guest_left_at, ${MOVED_AT('checked_out')}) AS left_at
     FROM reservations r JOIN units u ON u.id = r.unit_id JOIN properties p ON p.id = u.property_id LEFT JOIN guests g ON g.id = r.guest_id
     LEFT JOIN LATERAL (

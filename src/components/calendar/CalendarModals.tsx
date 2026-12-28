@@ -33,7 +33,7 @@ export function SetPriceModal({ m, onClose, onSave }: { m: { unit: CalendarUnit;
 export type BlockKind = 'maintenance' | 'owner_stay' | 'other';
 const BLOCK_KINDS: { key: BlockKind; label: string; help: string }[] = [
   { key: 'maintenance', label: 'Repair', help: 'Repairs or works. Shown as blocked.' },
-  { key: 'owner_stay', label: 'Owner stay', help: 'The owner is staying. Shown as an owner stay.' },
+  { key: 'owner_stay', label: 'Owner stay', help: 'The owner is staying. A cleaning job is planned for the day they leave.' },
   { key: 'other', label: 'Other', help: 'Any other reason. Add a note.' },
 ];
 

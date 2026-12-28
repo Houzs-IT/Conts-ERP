@@ -714,7 +714,7 @@ function CreateReservationModal({ units: UNITS, prefill, onClose, onCreate }: {
               help={datesValid ? `${fmtNights(nights)} · ${dateRange(checkIn, checkOut)}` : 'What the guest pays for the whole stay.'} />
           )}
         </div>
-        {owner && <p className="m-0 text-meta text-muted-ink">An owner stay holds the nights and earns nothing. It shows on the calendar and the unit page.</p>}
+        {owner && <p className="m-0 text-meta text-muted-ink">An owner stay holds the nights and earns nothing. A cleaning job is planned for the day the owner leaves. The stay shows on the calendar and the unit page.</p>}
         <div className="flex flex-col gap-[6px]">
           <label htmlFor="cr-notes" className="text-meta font-medium text-muted-ink">Notes (optional)</label>
           <textarea id="cr-notes" value={notes} onChange={e => setNotes(e.target.value)} rows={2} maxLength={2000} placeholder="e.g. Arrives late, around 21:00"

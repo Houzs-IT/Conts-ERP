@@ -167,6 +167,8 @@ export const GUIDES: HowToGuide[] = [
         differences: [
           'Pick "Owner stay"; the name box becomes "Who is staying (optional)" and there is no guest total.',
           'The button is "Save owner stay". Owner stays show on the calendar and the unit page, not in the Reservations list.',
+          // functions/_lib/cleaning.ts ensureTurnovers, chargeClean; src/lib/cleanPayer.ts payerFor
+          'A cleaning job is planned for the day the owner leaves. Its cost is only a record on the unit, not on the owner statement: to charge the owner, add an owner adjustment (O2), or record the payment in Money received.',
         ],
       },
       {

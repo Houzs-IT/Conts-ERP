@@ -10,6 +10,7 @@ import { hasCleanPrices } from './cleaningPrices';
 import { cleaningMoney, maintenanceMoney } from './jobProfit';
 import { companyLateFor } from './ownerLocks';
 import { unitWithCarry } from './carryOver';
+import { OWN_STAY_RECORD_SQL } from './ownStay';
 
 export type Item = { label: string; amount: number };
 export type PnlRow = { label: string; amount: number; type: string; items?: Item[] };
@@ -49,10 +50,11 @@ export async function unitMonthPnl(env: Env, q: Query, unitId: string, month: st
     statementSettings(q),
     loadInputs(q, from, toEx, { unitId }),
     unitExample(q, unitId, month),
-    // Every cost on the unit in the month, whoever paid it, with the cleaning job kind so it classifies as the statement does.
+    // Every cost on the unit in the month, whoever paid it, with the cleaning job kind so it classifies as the statement
+    // does. The record of the clean after the owner's own stay is no cost of the unit: it shows on the Costs card only.
     all<any>(env, `SELECT e.id, e.category, e.charge_to, e.description, e.amount, e.incurred_on, t.kind AS task_kind
       FROM expenses e LEFT JOIN tasks t ON t.id = e.task_id
-      WHERE e.unit_id = ? AND e.incurred_on >= ? AND e.incurred_on < ? ORDER BY e.incurred_on`, unitId, from, toEx),
+      WHERE e.unit_id = ? AND e.incurred_on >= ? AND e.incurred_on < ? AND NOT ${OWN_STAY_RECORD_SQL('e')} ORDER BY e.incurred_on`, unitId, from, toEx),
     // The company's share of late changes to an earlier, locked month that counts this month (part 2b, choice A).
     companyLateFor(env, [unitId], month, month),
   ]);

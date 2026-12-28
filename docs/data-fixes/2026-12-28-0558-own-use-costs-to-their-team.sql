@@ -1,3 +1,9 @@
+-- APPLIED to production on 28 Dec 2026 (17:33 Malaysian time) as migration 0558_own_use_costs_to_their_team
+-- (migrate-production.yml, --only=0558_own_use_costs_to_their_team, the dry run first), after #2144 was merged and 0557
+-- applied. Kept here, not in migrations-pg: a one-off change of production rows; public.pos_migrations keeps its row. The
+-- run ended green: 4 units set; 239 ledger lines of these units moved in 83 entries, with 18 lines beside them and 2 of
+-- vouchers that pay their bills. Checked the same evening (read only): every account's total, every line's amount and the
+-- money accounts are as they were, each entry's departments balance, and what was there before is in backup.own_use_0558.
 -- 0558_own_use_costs_to_their_team: what the showrooms and warehouses cost, booked on Rental until now, goes to the team
 -- that uses each (chew agreed on it, 22 Dec 2026). What is booked from now on goes there by itself (engine: acc/rules.ts
 -- usersTags, conts/own-use.ts).

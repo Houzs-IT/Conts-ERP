@@ -43,7 +43,7 @@ import { statusOf } from '../lib/status';
 import { cleanRowTone, type CleanRowTone } from '../lib/cleanRowTone';
 import { StatusBadge } from '../components/StatusBadge';
 import { ChoiceChips } from '../components/ChoiceChips';
-import { CLEAN_PAYERS, CLEAN_PAYER_LABEL, isCleanPayer, payerEffect, payerLock, type CleanPayer } from '../lib/cleanPayer';
+import { CLEAN_PAYERS, CLEAN_PAYER_LABEL, OWNER_STAY, isCleanPayer, payerEffect, payerLabel, payerLock, type CleanPayer } from '../lib/cleanPayer';
 import { KeyFacts } from '../components/KeyFacts';
 import { PhoneJobCard, PhoneJobList, PhoneStayTime } from '../components/ops/PhoneJobCard';
 import { CleanProof, stageCounts, stageOf } from '../components/ops/CleanProof';
@@ -93,8 +93,9 @@ interface Detail {
   cost: { amount: number; source: 'unit' | 'history' | 'default' | 'job' | 'table'; charged: boolean; cleanerPay?: number | null; priceSet?: boolean;
     /** What the clean is charged and paid as each type the office picks between: a change of type re-prices it. */
     asKind?: Record<string, { amount: number; cleanerPay: number | null }> | null;
-    /** Who pays (migration 0455): the charge's payer once charged, else the job's choice; null for an external job. */
-    payer?: { chargeTo: string; chargeId: string | null; ready: boolean; mayChange: boolean; fixed: string | null } | null } | null;
+    /** Who pays (migration 0455): the charge's payer once charged, else the job's choice, or the company's record after the
+     *  owner's own stay (ownStay); null for an external job. */
+    payer?: { chargeTo: string; chargeId: string | null; ready: boolean; ownStay?: boolean; mayChange: boolean; fixed: string | null } | null } | null;
   external?: { address: string; clientName: string | null; clientPhone: string | null } | null;
   damage: { id: string; title: string; state: string; reportedAt: string }[];
   day?: string | null;
@@ -808,7 +809,7 @@ function CleanCard({ r, now, active, busy, assigning, savingIn, cleaners, onSele
         <div className="flex flex-col gap-0.5 min-w-0">
           <CardLine icon="Users" className="text-muted-ink">
             {r.previous ? <>
-              <GuestName name={r.previous.guestName} />
+              <GuestName name={r.previous.guestName} /><OwnStayMark stay={r.previous} />
               <span className="whitespace-nowrap">Checkout by <b className="text-ink [font-variant-numeric:tabular-nums]">{r.previous.checkOutTime}</b></span>
               {r.previous.lateCheckOut && <LateBadge unpaid={r.previous.lateCheckOutUnpaid} />}
             </> : <span>No guest leaving</span>}
@@ -858,7 +859,7 @@ function DepartureCard({ d, now, future, busy, savingIn, onGuestLeft, onCheckIn,
         <span className="flex-none"><StatusBadge tone="critical" size="sm">No cleaning job</StatusBadge></span>
       </div>
       <CardLine icon="Users" className="text-muted-ink">
-        <GuestName name={d.guestName} />
+        <GuestName name={d.guestName} /><OwnStayMark stay={d} />
         <span className="whitespace-nowrap">Checkout by <b className="text-ink [font-variant-numeric:tabular-nums]">{d.checkOutTime}</b></span>
         {d.lateCheckOut && <LateBadge unpaid={d.lateCheckOutUnpaid} />}
         {d.state === 'checked_out' && <StatusBadge tone="gold" size="sm">Out</StatusBadge>}
@@ -907,6 +908,10 @@ const shortDay = (day: string) => dayLabel(day).replace(/^\w+\s/, '');
 /** A guest's name on one line, cut short with the full name on hover, so long names no longer break the card's lines. */
 function GuestName({ name, className }: { name: string; className?: string }) {
   return <span dir="auto" title={name} className={cx('min-w-0 max-w-full truncate text-ink', className)}>{name}</span>;
+}
+/** Beside the name of an owner staying in their own unit, unless the name already says so: that clean is charged apart. */
+function OwnStayMark({ stay }: { stay: Pick<Guest, 'channel' | 'guestName'> }) {
+  return stay.channel === OWNER_STAY && stay.guestName !== 'Owner stay' ? <span className="flex-none"><StatusBadge tone="neutral" size="sm">Owner stay</StatusBadge></span> : null;
 }
 /** The late checkout badge; a request not yet paid says so on hover. */
 function LateBadge({ unpaid }: { unpaid?: boolean }) {
@@ -1123,6 +1128,7 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
         <div className="rounded-control bg-muted p-2.5 flex flex-col gap-0.5 min-w-0">
           <span className="text-meta text-muted-ink">Leaving</span>
           {row.previous ? <><b className="[font-variant-numeric:tabular-nums]">{row.previous.checkOutTime}</b><GuestName name={row.previous.guestName} />
+            <OwnStayMark stay={row.previous} />
             {row.previous.lateCheckOut && <span className="text-meta text-warning">{row.previous.lateCheckOutUnpaid ? 'Late checkout, not paid yet' : 'Late checkout'}</span>}
             {row.guestOut ? <span className="text-meta text-gold-ink font-medium">{row.guestLeftAuto ? `Guest out · ${autoLabel(row)}` : `Guest out${row.guestLeftAt ? ` at ${hm(row.guestLeftAt)}` : ''}`}</span>
               : !done && row.day <= mytDay(0) && <Button size="sm" variant="secondary" className="mt-1 self-start" onClick={onGuestLeft}>Guest left</Button>}</>
@@ -1242,7 +1248,8 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
 /** The clean's amount: what it is charged (the cleaning fee on the unit's costs, or the external job's price) and what the
  *  cleaner is paid. The office may type its own figure until the clean is charged. Paid by (migration 0455; chew, 8 Dec
  *  2026): the owner, on the owner statement as before, or the company, whose charge stays on the unit's costs as the
- *  record and off the owner statement; chosen before or after the clean is done. */
+ *  record and off the owner statement; chosen before or after the clean is done. After the owner's own stay it is no
+ *  choice: that record, and the owner is charged apart (src/lib/cleanPayer.ts payerFor). */
 function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
   taskId: string; cost: NonNullable<Detail['cost']>; external: boolean; done: boolean; kindName: string; onSaved: () => void;
 }) {
@@ -1291,6 +1298,7 @@ function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
       )}
       <span className="text-meta text-muted-ink">
         {external ? 'The price of this external job.'
+          : company && payer.ownStay ? `${cost.charged ? 'Recorded on the unit' : 'Recorded on the unit when complete'}: ${kindName}.`
           : company ? `${cost.charged ? 'Recorded on the unit' : 'Recorded on the unit when complete'}, paid by the company: ${kindName}. Not on the owner statement.`
           : cost.charged ? `Charged to the unit: ${kindName}.` : `Charged to the unit when complete: ${kindName} (${COST_SOURCE[cost.source] ?? cost.source}).`}
         {cost.cleanerPay != null ? ` Internal cost ${rm(cost.cleanerPay)}.` : ''}
@@ -1298,7 +1306,7 @@ function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
       {payer && (payerLocked
         ? <div className="flex items-baseline gap-2 pt-1">
             <span className="flex-1 font-semibold">Paid by</span>
-            <span>{isCleanPayer(payer.chargeTo) ? CLEAN_PAYER_LABEL[payer.chargeTo] : payer.chargeTo}</span>
+            <span>{payerLabel(payer.chargeTo, payer.ownStay)}</span>
           </div>
         : <div className="pt-1">
             <ChoiceChips<CleanPayer> label="Paid by" value={isCleanPayer(payer.chargeTo) ? payer.chargeTo : ''} disabled={paying}
@@ -1763,7 +1771,7 @@ function HistoryEditModal({ row, onClose, onSaved, onDelete }: { row: HistoryRow
           )}
           {payer && (payerLocked
             ? <FormRow label="Paid by" hint={payerLocked}>
-                <span>{isCleanPayer(payer.chargeTo) ? CLEAN_PAYER_LABEL[payer.chargeTo] : payer.chargeTo}</span>
+                <span className="text-copy">{payerLabel(payer.chargeTo, payer.ownStay)}</span>
               </FormRow>
             : <ChoiceChips<CleanPayer> label="Paid by" value={form.payer} disabled={busy} onChange={p => set({ payer: p })}
                 options={CLEAN_PAYERS.map(p => ({ value: p, label: CLEAN_PAYER_LABEL[p] }))}
@@ -1775,7 +1783,8 @@ function HistoryEditModal({ row, onClose, onSaved, onDelete }: { row: HistoryRow
             </p>
           ) : charged != null && (
             <p className="m-0 text-meta text-muted-ink">
-              {start?.payer === 'the_conts' ? `Recorded on the unit at ${rm(charged)}, paid by the company: not on the owner statement.` : `Charged to the unit at ${rm(charged)}.`}
+              {start?.payer !== 'the_conts' ? `Charged to the unit at ${rm(charged)}.`
+                : payer?.ownStay ? `Recorded on the unit at ${rm(charged)}.` : `Recorded on the unit at ${rm(charged)}, paid by the company: not on the owner statement.`}
               {' '}A new type changes the charge and the cleaner's pay to that type's price; a new day does not.
             </p>
           )}

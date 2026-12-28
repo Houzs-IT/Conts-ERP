@@ -55,6 +55,8 @@ export const WRITE_OVERRIDES: Readonly<Record<string, WriteOverride>> = {
   'POST /api/reservations': { allowDelete: { tables: ['maintenance_issues'], why: 'internal recompute', reason: AUTO_JOBS } },
   'POST /api/reservations/import': { allowDelete: { tables: ['maintenance_issues'], why: 'internal recompute', reason: AUTO_JOBS } },
   'POST /api/import/hostplatform-api': { allowDelete: { tables: ['maintenance_issues', 'tasks'], why: 'internal recompute', reason: AUTO_JOBS } },
+  // Nights held for the owner's own stay plan their cleaning job the same way (28 Dec 2026); a repair block plans none.
+  'POST /api/blocks': { allowDelete: { tables: ['maintenance_issues'], why: 'internal recompute', reason: `Only for an owner's own stay, which has just been made and has no job yet. ${AUTO_JOBS}` } },
   // The job's own cost line is written again from what it is signed off with; the job and its items are kept.
   'POST /api/maintenance/issues/:id/complete': { allowDelete: { tables: ['expenses'], why: 'internal recompute', reason: 'The one cost line this job put on the owner is written again from the amount it is signed off with; the job itself, its items and every other cost are kept.' } },
   // A penalty's lines are its own: the draft is saved by writing them again, and a create has none to drop.
