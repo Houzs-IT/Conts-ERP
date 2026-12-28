@@ -6,9 +6,10 @@ import { date, dateShort, plural, rm } from './format';
 export const OWNERS_OWED_FROM = '2026-11';
 
 /** What the month owes owners, PS and LT, or an entry beside it that owes nobody anything, income in the month: LM, our fee on
- *  the units we only manage, and R2R, the rent of the units we rent to let on. */
+ *  the units we only manage, R2R, the rent of the units we rent to let on, and STAY, what guests who stayed in the month paid in
+ *  another, less what was paid in it for the nights of others. */
 export interface OwedStanding {
-  kind: 'PS' | 'LT' | 'LM' | 'R2R'; ref: string; state: 'none' | 'missing' | 'changed' | 'recorded' | 'refused';
+  kind: 'PS' | 'LT' | 'LM' | 'R2R' | 'STAY'; ref: string; state: 'none' | 'missing' | 'changed' | 'recorded' | 'refused';
   invoice: { id: string; no: string; totalSen: number; paidSen: number; units: number } | null;
   units: number; totalSen: number; message: string | null;
 }
@@ -25,14 +26,14 @@ export interface OwnersInBooks {
 }
 
 /** The two suppliers owners are in the books; and what an entry is. */
-const NAME: Record<OwedStanding['kind'], string> = { PS: 'Profit sharing', LT: 'Long term rental', LM: 'Listing management', R2R: "Tenants' rent" };
+const NAME: Record<OwedStanding['kind'], string> = { PS: 'Profit sharing', LT: 'Long term rental', LM: 'Listing management', R2R: "Tenants' rent", STAY: 'Stays paid in another month' };
 
 /** One kind: "Profit sharing PS NOV26: RM 766.00 for 2 units", then how it stands. Null when nothing is owed. */
 export function standingText(s: OwedStanding): { what: string; how: string; ok: boolean } | null {
   if (s.state === 'none') return null;
-  const what = `${NAME[s.kind]} ${s.ref}: ${rm(s.totalSen)} for ${plural(s.units, 'unit')}`;
-  const entry = s.kind === 'LM' || s.kind === 'R2R';
-  if (s.state === 'recorded') return { what, how: entry ? 'counted as income' : s.invoice && s.invoice.paidSen > 0 ? `${rm(s.invoice.paidSen)} paid` : 'not paid yet', ok: true };
+  const what = `${NAME[s.kind]} ${s.ref}: ${rm(s.kind === 'STAY' ? Math.abs(s.totalSen) : s.totalSen)} for ${plural(s.units, 'unit')}`;
+  const entry = s.kind !== 'PS' && s.kind !== 'LT';
+  if (s.state === 'recorded') return { what, how: s.kind === 'STAY' ? (s.totalSen < 0 ? "taken out of the month's income, by the nights stayed" : "added to the month's income, by the nights stayed") : entry ? 'counted as income' : s.invoice && s.invoice.paidSen > 0 ? `${rm(s.invoice.paidSen)} paid` : 'not paid yet', ok: true };
   if (s.state === 'refused') return { what, how: s.message ?? 'The books refused it.', ok: false };
   if (entry && s.state === 'changed') return { what, how: 'changed since it was recorded', ok: false };
   if (!s.invoice) return { what, how: 'not in the books yet', ok: false };

@@ -237,10 +237,10 @@ async function saveInvoice(tx: any, companyId: number, p: KindPlan, names: Reado
   return { id: id!, no, paidSen: paid, lines };
 }
 
-/** LM and R2R are entries and no bills (month-entries.ts): our fee on the units we only manage, and the rent from the
- *  tenants of the units we rent to let on. */
+/** LM, R2R and STAY are entries and no bills: our fee on the units we only manage, and the rent from the tenants of the units
+ *  we rent to let on (month-entries.ts); and what is moved between months by the nights guests stayed (stay-months.ts). */
 export type Standing = {
-  kind: OwnerKind | 'LM' | 'R2R'; ref: string; day: string;
+  kind: OwnerKind | 'LM' | 'R2R' | 'STAY'; ref: string; day: string;
   /** none: nothing is owed; missing: not in the ledger yet; changed: the Unit report says otherwise now. */
   state: 'none' | 'missing' | 'changed' | 'recorded' | 'refused';
   invoice: { id: string; no: string; totalSen: number; paidSen: number; units: number } | null;

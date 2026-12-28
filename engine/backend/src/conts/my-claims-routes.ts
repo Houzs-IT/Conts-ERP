@@ -34,6 +34,7 @@ import { auditWrites } from '../middleware/auditWrites';
 import { cleaningBillingRoutes } from './cleaning-billing';
 import { airbnbJournalRoutes } from './airbnb-journal';
 import { ownerLedgerRoutes } from './owner-ledger-routes';
+import { stayMonthRoutes } from './stay-months-routes';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { Hono } from 'hono';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
@@ -567,5 +568,6 @@ export function myClaimsRouter(source: 'session' | 'forward') {
   if (source === 'forward') cleaningBillingRoutes(r);
   if (source === 'forward') airbnbJournalRoutes(r);
   if (source === 'forward') ownerLedgerRoutes(r);
+  if (source === 'forward') stayMonthRoutes(r);
   return r;
 }
