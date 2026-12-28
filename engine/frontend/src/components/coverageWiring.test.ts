@@ -12,7 +12,7 @@ import { describe, expect, test } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const DIR = 'src/pages/scm-v2';
+const DIR = 'src/pages/scm';
 const files = readdirSync(DIR).filter((f) => f.endsWith('.tsx') && !f.includes('.test.'));
 
 /** A surface that runs one of these fetches its assignment columns separately. */

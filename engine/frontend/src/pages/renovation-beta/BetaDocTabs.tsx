@@ -21,7 +21,7 @@ import { clockOf, dayTitle } from "./renovationBetaPhotosModel";
 import { betaMediaApi } from "./renovationBetaMediaApi";
 import { betaSiteApi, type SiteDelivery, type SitePhoto } from "./renovationBetaSiteApi";
 import { BETA, TONES } from "./renovationBetaTheme";
-import { doStatusWords } from "../scm-v2/renovationDoStatus";
+import { doStatusWords } from "../scm/renovationDoStatus";
 import { statusLabel } from "../../vendor/scm/lib/status-pill";
 import { BetaLoading } from "./BetaLoading";
 import { DocsDownloadAll } from "./BetaDocsDownload";

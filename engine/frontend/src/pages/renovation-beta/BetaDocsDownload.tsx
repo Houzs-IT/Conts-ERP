@@ -1,9 +1,9 @@
 /* Download all on the project's DO and GR tabs: every document on one PDF, through the Print preview every batch print
-   goes through (components/scm-v2/PrintPreviewModal.tsx). */
+   goes through (components/scm/PrintPreviewModal.tsx). */
 
 import type { ReactElement } from "react";
 import { FileDown } from "lucide-react";
-import { PrintPreviewBatchModal, usePrintPreview } from "../../components/scm-v2/PrintPreviewModal";
+import { PrintPreviewBatchModal, usePrintPreview } from "../../components/scm/PrintPreviewModal";
 import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
 import { errorText } from "../projects/renovation/renovationModel";
 import { btnStyle } from "./BetaWsUi";

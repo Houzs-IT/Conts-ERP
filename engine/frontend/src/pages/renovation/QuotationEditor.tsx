@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { FileCheck2, FileDown, Printer, Save, Send } from 'lucide-react';
-import { QuotationSoPrint } from '../scm-v2/renovationQuotationPrint';
+import { QuotationSoPrint } from '../scm/renovationQuotationPrint';
 import { PageHeader } from '../../components/Layout';
 import { Button } from '../../components/Button';
 import { useAuth } from '../../auth/AuthContext';

@@ -44,9 +44,9 @@ const feSrc = (rel: string) =>
    and it is asserted below, so a new consumer fails this file rather than
    quietly inheriting the null-shaped staff object unguarded. */
 const BRIDGE_CONSUMERS = [
-  "pages/scm-v2/ConsignmentOrderNew.tsx",
-  "pages/scm-v2/SalesOrderNew.tsx",
-  "pages/scm-v2/SalesOrderDetail.tsx",
+  "pages/scm/ConsignmentOrderNew.tsx",
+  "pages/scm/SalesOrderNew.tsx",
+  "pages/scm/SalesOrderDetail.tsx",
 ] as const;
 
 describe("the bridge names nobody", () => {
@@ -78,7 +78,7 @@ describe("no page renders a person out of the bridge", () => {
      Scanned from the tree rather than trusted, so a new consumer is a red test
      and not an unguarded page. */
   test("BRIDGE_CONSUMERS is every page that takes staff off the bridge", () => {
-    const roots = ["pages/scm-v2", "mobile", "pages", "components", "vendor/scm/components"];
+    const roots = ["pages/scm", "mobile", "pages", "components", "vendor/scm/components"];
     const seen = new Set<string>();
     const walk = (relDir: string) => {
       let entries: string[];

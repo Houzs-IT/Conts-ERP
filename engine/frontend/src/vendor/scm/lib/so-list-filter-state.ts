@@ -1,6 +1,6 @@
 // The Sales Order list's second-level filters as state — the ONE logic layer
 // behind the phone "Filter" sheet (mobile/MobileSoFilterSheet.tsx) and the
-// desktop filter bar (pages/scm-v2/SoListFilterBar.tsx). Those two files differ
+// desktop filter bar (pages/scm/SoListFilterBar.tsx). Those two files differ
 // only in how they draw; everything that decides WHAT is filtered lives here or
 // in the shared model (../../shared/so-list-filter-model.ts, byte-identical to
 // the backend parser).

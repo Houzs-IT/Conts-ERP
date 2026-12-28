@@ -321,7 +321,7 @@ describe("columns drawer", () => {
 describe("Sales Orders column groups", () => {
   it("puts every declared column in a group, and none in the fallback", async () => {
     const source = await import("node:fs").then((fs) =>
-      fs.readFileSync("src/pages/scm-v2/MfgSalesOrdersList.tsx", "utf8"),
+      fs.readFileSync("src/pages/scm/MfgSalesOrdersList.tsx", "utf8"),
     );
     const start = source.indexOf("const columns: Column<SoRow, SoListLine>[] = [");
     expect(start).toBeGreaterThan(0);
@@ -330,11 +330,11 @@ describe("Sales Orders column groups", () => {
     const groups = [...columnsBlock.matchAll(/\bgroup: "([^"]+)"/g)].map((m) => m[1]);
 
     /* Since 2026-09-15 the finance money columns and the line columns are built
-       by pages/scm-v2/so-do-list-columns.tsx (shared with the Delivery Order
+       by pages/scm/so-do-list-columns.tsx (shared with the Delivery Order
        list). The page passes the finance group by name; every line column is in
        "Lines". They count toward the page's columns here. */
     const shared = await import("node:fs").then((fs) =>
-      fs.readFileSync("src/pages/scm-v2/so-do-list-columns.tsx", "utf8"),
+      fs.readFileSync("src/pages/scm/so-do-list-columns.tsx", "utf8"),
     );
     expect(columnsBlock).toContain('financeColumns<SoRow, SoListLine>("Finance")');
     const financeBlock = shared.slice(shared.indexOf("const FINANCE_MONEY"), shared.indexOf("/** A line unit price"));

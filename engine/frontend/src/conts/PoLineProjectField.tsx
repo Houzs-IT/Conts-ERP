@@ -1,7 +1,7 @@
 // Conts only (not part of Houzs's code): the Project box of a purchase order line (chew, 16 Dec 2026: "per item line
 // 可能多个project呢？"), the same on New PO and in the PO editor. Left empty, the line is for the PO's project.
 import { PO_LINE_CONTROL, PoLineFieldLabel } from "../vendor/scm/components/PoLineCardShell";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { ProjectPicker } from "./Pickers";
 
 export function PoLineProjectField({ lineNumber, value, orderProject, poProject, disabled, onChange }: {

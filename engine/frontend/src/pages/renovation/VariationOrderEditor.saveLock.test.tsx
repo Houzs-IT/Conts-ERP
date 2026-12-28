@@ -27,7 +27,7 @@ vi.mock('./DocEditor', async (importOriginal) => ({
   DocEditor: () => null,
 }));
 vi.mock('../../components/doc-attachments/DocAttachments', () => ({ DocAttachments: () => null }));
-vi.mock('../scm-v2/renovationQuotationPrint', () => ({ QuotationSoPrint: () => null }));
+vi.mock('../scm/renovationQuotationPrint', () => ({ QuotationSoPrint: () => null }));
 vi.mock('../../lib/renovation/renovationPackagesApi', () => ({ usePackages: () => ({ data: { packages: [] } }) }));
 vi.mock('../../lib/renovation/renovationFormDraft', () => ({ useRenovationDraft: () => ({ offered: null, stale: false, clear: vi.fn(), answer: vi.fn() }) }));
 vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: () => true }) }));

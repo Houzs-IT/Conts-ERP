@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACCOUNTING_TAB_TITLES } from '../pages/scm-v2/accounting-tabs';
+import { ACCOUNTING_TAB_TITLES } from '../pages/scm/accounting-tabs';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..');
 

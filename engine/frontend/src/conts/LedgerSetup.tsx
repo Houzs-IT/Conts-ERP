@@ -11,7 +11,7 @@ import { Button as TabButton } from "../components/Button";
 import { Badge } from "../components/Badge";
 import { PageHeader } from "../components/Layout";
 import { DateField } from "../vendor/scm/components/DateField";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { useAuth } from "../auth/AuthContext";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { Link, useSearchParams } from "react-router-dom";

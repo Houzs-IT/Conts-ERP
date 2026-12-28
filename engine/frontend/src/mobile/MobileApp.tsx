@@ -98,8 +98,8 @@ const MobileChangeLog = lazy(() => import("./MobileChangeLog").then((m) => ({ de
 // its provider shell (Scm2990Shell) as a full-screen overlay. It's a desktop-
 // oriented layout (owner accepted this — the ask was to give directors the
 // entry on their phone, matching desktop; see BUG-HISTORY 2026-07-15).
-const ScmSalesOrderMaintenance = lazy(() => import("../pages/scm-v2/SalesOrderMaintenance").then((m) => ({ default: m.SalesOrderMaintenance })));
-const Scm2990Shell = lazy(() => import("../pages/scm-v2/Scm2990Shell"));
+const ScmSalesOrderMaintenance = lazy(() => import("../pages/scm/SalesOrderMaintenance").then((page) => ({ default: page.SalesOrderMaintenance })));
+const Scm2990Shell = lazy(() => import("../pages/scm/Scm2990Shell"));
 import "./mobile.css";
 import { LazySlot } from "../components/LazySlot";
 

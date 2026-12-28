@@ -13,7 +13,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { FileDown, Package, Search } from 'lucide-react';
 import { Button } from '../../components/Button';
-import { ModalOverlay } from '../../components/scm-v2/DocumentRelationshipMapModal';
+import { ModalOverlay } from '../../components/scm/DocumentRelationshipMapModal';
 import { refusalOf, type DocSection } from '../../lib/renovation/api';
 import {
   createPackage, expandPackage, KIND_LONG, kindHasAreas, NO_AREA, nextPackageCode, pkgKeys, savePackage, searchPackages, STATUS_LABEL, usePackages, type ExpandedPackage, type PackageHit, type PackageKind,

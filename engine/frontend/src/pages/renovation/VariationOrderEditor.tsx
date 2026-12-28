@@ -6,10 +6,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Package, Printer, Save, Send } from 'lucide-react';
-import { QuotationSoPrint } from '../scm-v2/renovationQuotationPrint';
+import { QuotationSoPrint } from '../scm/renovationQuotationPrint';
 import { PageHeader } from '../../components/Layout';
 import { Button } from '../../components/Button';
-import { ModalOverlay } from '../../components/scm-v2/DocumentRelationshipMapModal';
+import { ModalOverlay } from '../../components/scm/DocumentRelationshipMapModal';
 import { useAuth } from '../../auth/AuthContext';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';

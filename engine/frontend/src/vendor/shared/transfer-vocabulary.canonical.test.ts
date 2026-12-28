@@ -12,7 +12,7 @@ import {
   transferToColumnLabel,
   transferToLabel,
 } from './transfer-vocabulary';
-import { parsePoNoteSos } from '../../pages/scm-v2/po-relationship-map';
+import { parsePoNoteSos } from '../../pages/scm/po-relationship-map';
 import { TRANSFER_DOC, transferFromLabel as ruleFromLabel, transferToLabel as ruleToLabel } from '../../lib/convertScope';
 
 // ---------------------------------------------------------------------------

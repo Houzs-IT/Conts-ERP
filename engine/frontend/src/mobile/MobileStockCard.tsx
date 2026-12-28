@@ -19,7 +19,7 @@ import {
  * Mobile Stock Card — per-SKU on-hand, the merged per-lot stock view
  * (each open lot with its warehouse, attributes, qty, unit cost, SOURCE
  * doc, received date, reservation + reserving SO's delivery date), and the
- * movement ledger. Phone twin of desktop pages/scm-v2/Inventory.tsx's Stock
+ * movement ledger. Phone twin of desktop pages/scm/Inventory.tsx's Stock
  * Breakdown drawer; reuses the SAME shared feed + transform
  * (useInventoryReservations + buildStockBreakdown) so owned vs CONSIGNMENT is
  * split by the lot's SOURCE (never the warehouse flag) and consignment stays

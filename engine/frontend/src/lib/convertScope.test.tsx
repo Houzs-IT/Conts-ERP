@@ -115,7 +115,7 @@ describe("no site hand-builds a convert link", () => {
   const EXEMPT = [
     "src/lib/convertScope.tsx",
     "src/lib/convertScope.test.tsx",
-    "src/pages/scm-v2/convert-scope-pickers.test.tsx",
+    "src/pages/scm/convert-scope-pickers.test.tsx",
   ];
 
   // Resolved from THIS file, not process.cwd(): the scan must find the same

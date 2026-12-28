@@ -20,10 +20,10 @@ import {
   isLocked,
 } from './so-detail-gates';
 
-import rawDetail from '../../../pages/scm-v2/SalesOrderDetail.tsx?raw';
+import rawDetail from '../../../pages/scm/SalesOrderDetail.tsx?raw';
 import rawMobileDetail from '../../../mobile/MobileSODetail.tsx?raw';
 import rawMobileNewSo from '../../../mobile/MobileNewSO.tsx?raw';
-import rawRowMenus from '../../../pages/scm-v2/row-menus.ts?raw';
+import rawRowMenus from '../../../pages/scm/row-menus.ts?raw';
 import rawAuthedFetch from './authed-fetch.ts?raw';
 import { humanApiError } from './authed-fetch';
 

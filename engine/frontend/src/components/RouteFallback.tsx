@@ -175,7 +175,7 @@ function markHardRecover(kind: RecoverKind): boolean {
  *   • components/AnnouncementBanner.tsx lazy-loads AnnouncementMedia inside the
  *     persistent banner mounted above the routes in App.tsx;
  *   • mobile/MobileApp.tsx lazy-loads MobileAnnouncementPopup, an overlay;
- *   • pages/scm-v2/ProductModelDetail.tsx:50 lazy-loads AssignSupplierDialog,
+ *   • pages/scm/ProductModelDetail.tsx:50 lazy-loads AssignSupplierDialog,
  *     a dialog opened from inside a detail page.
  *
  * What actually protects unsaved work is only this: every path here ends in

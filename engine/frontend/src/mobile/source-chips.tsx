@@ -117,7 +117,7 @@ export function SourcePosRowMobile({
      INTO (`converted_po_nos`). Procurement provenance, NOT a goods source — so
      it wears the muted dress, exactly like the "bought for" chips on the
      purchase-doc rows. Desktop twin: the PO No. column's muted chip in
-     pages/scm-v2/MfgSalesOrdersList.tsx - keep the two in lockstep. */
+     pages/scm/MfgSalesOrdersList.tsx - keep the two in lockstep. */
   raised?: string[];
   label?: string;
   /* SO lines: the MRP incoming-PO coverage for an un-arrived remainder

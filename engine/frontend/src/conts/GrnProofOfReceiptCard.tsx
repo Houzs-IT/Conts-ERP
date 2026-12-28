@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Camera } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fmtDate } from "@2990s/shared";
-import { PodPhotoAlbum } from "../components/scm-v2/PodPhotoAlbum";
+import { PodPhotoAlbum } from "../components/scm/PodPhotoAlbum";
 import {
   docFilesKey, filesBaseUrl, formatWhen, listDocFiles, refusal, uploadDocFile,
 } from "../components/doc-attachments/docAttachmentsApi";

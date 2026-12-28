@@ -83,10 +83,10 @@ describe('every surface reads these rules, none keeps its own copy', () => {
   const code = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 
   const DESKTOP: Array<[string, string]> = [
-    ['pages/scm-v2/PurchaseOrderEdit.tsx', 'purchaseOrderLinesLocked'],
-    ['pages/scm-v2/GoodsReceivedEdit.tsx', 'goodsReceiptLinesLocked'],
-    ['pages/scm-v2/PurchaseInvoiceEdit.tsx', 'purchaseInvoiceLinesLocked'],
-    ['pages/scm-v2/SalesInvoiceDetail.tsx', 'salesInvoiceLinesOpen'],
+    ['pages/scm/PurchaseOrderEdit.tsx', 'purchaseOrderLinesLocked'],
+    ['pages/scm/GoodsReceivedEdit.tsx', 'goodsReceiptLinesLocked'],
+    ['pages/scm/PurchaseInvoiceEdit.tsx', 'purchaseInvoiceLinesLocked'],
+    ['pages/scm/SalesInvoiceDetail.tsx', 'salesInvoiceLinesOpen'],
   ];
 
   for (const [file, fn] of DESKTOP) {

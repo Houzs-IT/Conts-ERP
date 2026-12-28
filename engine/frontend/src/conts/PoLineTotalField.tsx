@@ -5,7 +5,7 @@ import { useRef } from "react";
 import { MoneyInput } from "../vendor/scm/components/MoneyInput";
 import { PO_LINE_CONTROL, PoLineFieldLabel } from "../vendor/scm/components/PoLineCardShell";
 import { fmtMoneySen } from "../vendor/shared/format";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { keptTotalSen, lineAmountSen, roundingOf, type PricedLine } from "./poLineTotal";
 
 /** What a money box holds, in sen, read as the box reads it; null when it holds no amount. */

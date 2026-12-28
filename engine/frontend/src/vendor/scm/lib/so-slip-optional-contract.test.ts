@@ -29,10 +29,10 @@ import * as soFormValidate from './so-form-validate';
 const read = (rel: string): string =>
   readFileSync(resolve(process.cwd(), rel), 'utf8');
 
-const desktopSource = read('src/pages/scm-v2/SalesOrderNew.tsx');
+const desktopSource = read('src/pages/scm/SalesOrderNew.tsx');
 const mobileSource = read('src/mobile/MobileNewSO.tsx');
-const guidedSource = read('src/pages/scm-v2/SalesOrderNewGuided.tsx');
-const fromProductsSource = read('src/pages/scm-v2/SalesOrderNewFromProducts.tsx');
+const guidedSource = read('src/pages/scm/SalesOrderNewGuided.tsx');
+const fromProductsSource = read('src/pages/scm/SalesOrderNewFromProducts.tsx');
 const tableSource = read('src/vendor/scm/components/PaymentsTable.tsx');
 
 /** Body of a top-level `function name(` / `const name =` up to the next one. */

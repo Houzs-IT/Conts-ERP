@@ -48,7 +48,7 @@ import { RolesTab } from "./Roles";
 import { PositionsTab } from "./Positions";
 import { MailboxesTab } from "./MailboxesTab";
 import { PhoneInput } from "../vendor/scm/components/PhoneInput";
-import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPreviewModal";
+import { PrintPreviewModal, usePrintPreview } from "../components/scm/PrintPreviewModal";
 import { fmtDate } from "../vendor/shared/format";
 
 type TeamTabValue =

@@ -36,7 +36,7 @@ vi.mock('./DocParts', async (importOriginal) => ({
 }));
 vi.mock('./QuotationCustomerCard', () => ({ QuotationCustomerCard: () => null }));
 vi.mock('../../lib/renovation/renovationFormDraft', () => ({ useRenovationDraft: () => ({ offered: null, stale: false, answer: vi.fn(), clear: vi.fn() }) }));
-vi.mock('../scm-v2/renovationQuotationPrint', () => ({ QuotationSoPrint: () => null }));
+vi.mock('../scm/renovationQuotationPrint', () => ({ QuotationSoPrint: () => null }));
 
 import { PromptProvider } from '../../vendor/scm/components/PromptDialog';
 import { QuotationEditor } from './QuotationEditor';

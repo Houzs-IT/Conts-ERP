@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 import { fmtMoneySen } from "@2990s/shared";
 import { Section } from "../components/DetailLayout";
 import { Button } from "../components/Button";
-import { RenovationDocBlock } from "../pages/scm-v2/RenovationDocInfo";
+import { RenovationDocBlock } from "../pages/scm/RenovationDocInfo";
 import { inputCls } from "../pages/renovation/shared";
 import type { RenoDocInfo } from "../vendor/scm/lib/renovation-doc-print";
 import { ProjectPicker } from "./Pickers";

@@ -10,7 +10,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { FilePenLine } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
 import { Button } from "../components/Button";
-import { ModalOverlay } from "../components/scm-v2/DocumentRelationshipMapModal";
+import { ModalOverlay } from "../components/scm/DocumentRelationshipMapModal";
 import { contractPostingWarning, refusalOf } from "../lib/renovation/api";
 import { formatDate } from "../lib/utils";
 import { useSoRooms } from "../pages/projects/renovation/customerPropertyApi";

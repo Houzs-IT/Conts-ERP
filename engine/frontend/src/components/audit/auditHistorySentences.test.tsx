@@ -7,15 +7,15 @@ import { dirname, join, resolve } from 'node:path';
 import { AuditHistoryPanel } from './AuditHistoryPanel';
 import { auditActionSentence, type AuditLabelDictionary, type AuditLogEntry } from './audit-labels';
 import { historyRows, realChanges } from './audit-rows';
-import { SO_AUDIT_LABELS } from '../../pages/scm-v2/so-audit-labels';
+import { SO_AUDIT_LABELS } from '../../pages/scm/so-audit-labels';
 import {
   DELIVERY_ORDER_AUDIT_LABELS, PRODUCTION_ORDER_AUDIT_LABELS, PURCHASE_INVOICE_AUDIT_LABELS, PURCHASE_ORDER_AUDIT_LABELS,
   SALES_INVOICE_AUDIT_LABELS,
-} from '../../pages/scm-v2/document-audit-labels';
+} from '../../pages/scm/document-audit-labels';
 import {
   GRN_AUDIT_LABELS, PAYMENT_VOUCHER_AUDIT_LABELS, SKU_AUDIT_LABELS, STOCK_ADJUSTMENT_AUDIT_LABELS, STOCK_TAKE_AUDIT_LABELS,
   STOCK_TRANSFER_AUDIT_LABELS,
-} from '../../pages/scm-v2/entity-audit-labels';
+} from '../../pages/scm/entity-audit-labels';
 
 afterEach(cleanup);
 

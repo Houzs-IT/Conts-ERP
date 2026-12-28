@@ -10,7 +10,7 @@ import { PageHeader } from "../components/Layout";
 import { DataTable, type Column } from "../components/DataTable";
 import { Modal } from "../vendor/scm/components/Modal";
 import { useAuth } from "../auth/AuthContext";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { refusalOf } from "./debtorQueries";
 import {
   LHDN_STATES, STATUS_LABEL, formOf, previewDescription, useEInvoiceSettings, useOutbox, useOutboxRow, useRefreshOutbox, useSaveEInvoiceSettings,

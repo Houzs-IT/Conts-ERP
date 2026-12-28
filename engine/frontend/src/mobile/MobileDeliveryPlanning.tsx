@@ -763,7 +763,7 @@ function MetaChip({ children }: { children: ReactNode }) {
 }
 
 /* HC "Remark 4" delivery sub-status → pill tone. Mirrors the desktop board's
-   SUBSTATUS_TONE (pages/scm-v2/DeliveryPlanning.tsx) verbatim. The VALUES are
+   SUBSTATUS_TONE (pages/scm/DeliveryPlanning.tsx) verbatim. The VALUES are
    already shared via HC_SUBSTATUS_VALUES, but the display tone is desktop-local,
    so it is replicated here rather than pulling the whole desktop screen into the
    mobile bundle. Unknown / blank → muted. */

@@ -8,7 +8,7 @@ import { PageHeader } from "../components/Layout";
 import { DataTable, type Column } from "../components/DataTable";
 import { DateField } from "../vendor/scm/components/DateField";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 
 type Result = {
   from: string; to: string;

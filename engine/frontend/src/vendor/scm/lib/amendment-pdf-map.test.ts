@@ -222,8 +222,8 @@ describe('the amendment document prints the status the amendment lists show', ()
 describe('no amendment surface hand-writes the printed status', () => {
   const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
   const SURFACES = [
-    'pages/scm-v2/AmendmentDetail.tsx',
-    'pages/scm-v2/PoAmendmentDetail.tsx',
+    'pages/scm/AmendmentDetail.tsx',
+    'pages/scm/PoAmendmentDetail.tsx',
     'mobile/MobileSODetail.tsx',
     'mobile/MobilePoAmendmentDetail.tsx',
   ];

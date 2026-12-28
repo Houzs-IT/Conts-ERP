@@ -1,6 +1,6 @@
 // ----------------------------------------------------------------------------
 // The PO revision inbox — which rows the PO Amendments queue lists, from BOTH
-// flows, for the desktop queue (pages/scm-v2/PoAmendments.tsx) and the phone
+// flows, for the desktop queue (pages/scm/PoAmendments.tsx) and the phone
 // queue (mobile/MobilePoAmendments.tsx) alike:
 //   · every direct po_amendments row (raised from a PO), and
 //   · every SO amendment that revises a BOUND PO (owner 2026-07-27, "这个应该

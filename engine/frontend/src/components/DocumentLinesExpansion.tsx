@@ -1,6 +1,6 @@
 // DocumentLinesExpansion — shared inline per-line breakdown rendered under a
 // document row when the DataTable chevron is toggled. It is the DRY twin of the
-// SO list's SoLinesExpansion (frontend/src/pages/scm-v2/MfgSalesOrdersList.tsx):
+// SO list's SoLinesExpansion (frontend/src/pages/scm/MfgSalesOrdersList.tsx):
 // Group pill + item CODE/variant identity + Qty + Amount. The SO/DO list keeps
 // its own richer variant (Stock pill + Incoming PO/ETA columns) because those
 // fields ride the SO detail payload; the six purchase/sales document lists that

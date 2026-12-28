@@ -69,7 +69,7 @@ import { sortByNumeric } from '../lib/sort-options';
 import { posRemarkSpecialOf } from '../lib/pos-remark-special';
 import { seedFollowerVariants } from '../lib/so-variant-cascade';
 import { useAnchoredPanel, anchoredPanelStyle } from '../../../lib/anchoredPanel';
-import { resolveApiAssetUrl } from '../../../components/scm-v2/PhotoGallery';
+import { resolveApiAssetUrl } from '../../../components/scm/PhotoGallery';
 import { useNotify } from './NotifyDialog';
 import { SpecialOrders } from './SpecialOrders';
 import styles from './SoLineCard.module.css';

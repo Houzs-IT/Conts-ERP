@@ -30,7 +30,7 @@ import {
 } from "../vendor/scm/lib/amendment-routing";
 import { humanApiError } from "../vendor/scm/lib/authed-fetch";
 import { generateAmendmentPdf } from "../vendor/scm/lib/amendment-pdf";
-import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPreviewModal";
+import { PrintPreviewModal, usePrintPreview } from "../components/scm/PrintPreviewModal";
 import type { PdfAction } from "../vendor/scm/lib/pdf-common";
 import { amendmentPrintedStatus, poAmendmentToPdfInput } from "../vendor/scm/lib/amendment-pdf-map";
 import { amendmentVariantSummaries } from "../vendor/scm/lib/so-amendment-line-diff";
@@ -38,7 +38,7 @@ import "./mobile.css";
 
 /* ------------------------------------------------------------------ *
  * Mobile PO amendment job card — the phone twin of desktop
- * pages/scm-v2/PoAmendmentDetail.tsx. View the before -> after diff and, for
+ * pages/scm/PoAmendmentDetail.tsx. View the before -> after diff and, for
  * an approver on the go, run the single-approver gate (approve / reject /
  * withdraw). Print reuses the shared amendment PDF (poAmendmentToPdfInput).
  * ------------------------------------------------------------------ */

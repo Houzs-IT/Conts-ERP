@@ -24,7 +24,7 @@
 //
 // HOUZS VENDOR — verbatim from apps/backend/src/components/PcLineCard.tsx. Import
 // boundary only: ../lib/* + ./PcVariantEditor + ./MoneyInput stay (the vendored
-// siblings), and the SalesOrderDetail.module.css resolves to pages/scm-v2/ (same
+// siblings), and the SalesOrderDetail.module.css resolves to pages/scm/ (same
 // path PcVariantEditor uses). NOTE: the Supplier Date 2/3/4 inputs (migration
 // 0181) ride through on the draft only — Houzs's consignment schema lacks those
 // columns, so the consignment-order Detail page neither seeds nor sends them.
@@ -41,7 +41,7 @@ import { PcVariantEditor } from './PcVariantEditor';
 import { MoneyInput } from './MoneyInput';
 import { NumberInput } from './NumberInput';
 import { DiscountInput } from './DiscountInput';
-import styles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
+import styles from '../../../pages/scm/SalesOrderDetail.module.css';
 import { DateField } from "./DateField";
 import { showsVariantEditor } from '../lib/variant-editor-groups';
 

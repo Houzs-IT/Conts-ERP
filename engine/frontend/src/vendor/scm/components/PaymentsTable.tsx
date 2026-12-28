@@ -73,8 +73,8 @@ import {
 import { formatDate } from '../../../lib/utils';
 import { contentKeyFor, createContentBoundKey, newIdempotencyKey, sendWithContentKey, settleOutcome, unansweredSaveQuestion, type ContentBoundKey } from '../../../lib/idempotency';
 import { serviceConfirm } from '../lib/dialog-service';
-import detailStyles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
-import paymentsStyles from '../../../pages/scm-v2/Payments.module.css';
+import detailStyles from '../../../pages/scm/SalesOrderDetail.module.css';
+import paymentsStyles from '../../../pages/scm/Payments.module.css';
 import { useUnsavedWork } from '../../../lib/unsavedWork';
 
 import { fmtMoneySen } from '../../../vendor/shared/format';

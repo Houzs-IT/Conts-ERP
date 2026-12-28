@@ -1,11 +1,11 @@
 /* Print a renovation document (quotation, contract sales order, variation order) through the app's one Print preview
-   (components/scm-v2/PrintPreviewModal): the same card, size and View full PDF / Print now / Download PDF as every
+   (components/scm/PrintPreviewModal): the same card, size and View full PDF / Print now / Download PDF as every
    other document (owner, 3 Nov 2026: the print screens differed from one document to the next). The format picker and
    compact rows sit above the card as the preview's options. The PDF is drawn by lib/renovation/renovation-doc-pdf.ts
    from the same layout its tests pin. */
 
 import { useState } from 'react';
-import { PrintPreviewModal, type PrintPreviewRow } from '../../components/scm-v2/PrintPreviewModal';
+import { PrintPreviewModal, type PrintPreviewRow } from '../../components/scm/PrintPreviewModal';
 import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { PRINT_FORMAT_LIST, PRINT_FORMATS, type PrintFormat } from '../../lib/renovation/print-formats';
 import type { PrintDoc, PrintLineInput } from '../../lib/renovation/print-model';

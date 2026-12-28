@@ -4,7 +4,7 @@ import { JOB_PROGRESS_KEY } from "../vendor/scm/lib/job-progress-queries";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { uploadSlipFull, ALLOWED_SLIP_MIMES } from "../vendor/scm/lib/slip";
 import "./mobile.css";
-import { PodPhotoAlbum } from "../components/scm-v2/PodPhotoAlbum";
+import { PodPhotoAlbum } from "../components/scm/PodPhotoAlbum";
 import {
   jobKey, LEG_LABEL, detailRows, str, hm,
   type JobRef, type JobProgress, type JobResponse,

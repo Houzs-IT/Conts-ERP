@@ -46,7 +46,7 @@ describe('one name for a variation order', () => {
 
   /* A PO amendment can still be waiting for its approver (an issued PO's change needs approval), so its card's
      "Requesting" column is right there; only a variation order applies at once. */
-  const PO_AMENDMENT_CARD = 'pages/scm-v2/po-amendment-diff-card.tsx';
+  const PO_AMENDMENT_CARD = 'pages/scm/po-amendment-diff-card.tsx';
 
   it('no engine screen uses a retired name for it', () => {
     const wrong = files.flatMap(([rel, text]) => RETIRED

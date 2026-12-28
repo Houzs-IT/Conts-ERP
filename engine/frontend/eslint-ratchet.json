@@ -126,27 +126,27 @@
       "@typescript-eslint/no-unnecessary-condition": 1,
       "no-restricted-syntax": 1
     },
-    "src/components/scm-v2/DetailListingShell.tsx": {
+    "src/components/scm/DetailListingShell.tsx": {
       "@typescript-eslint/no-floating-promises": 1
     },
-    "src/components/scm-v2/HeroImageEditor.tsx": {
+    "src/components/scm/HeroImageEditor.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 3
     },
-    "src/components/scm-v2/PhotoGallery.tsx": {
+    "src/components/scm/PhotoGallery.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 3
     },
-    "src/components/scm-v2/PoAmendmentCreateModal.tsx": {
+    "src/components/scm/PoAmendmentCreateModal.tsx": {
       "@typescript-eslint/no-floating-promises": 3,
       "@typescript-eslint/no-unnecessary-condition": 7
     },
-    "src/components/scm-v2/PoBulkSupplierDateModal.tsx": {
+    "src/components/scm/PoBulkSupplierDateModal.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 3
     },
-    "src/components/scm-v2/PoLineAllocationsModal.tsx": {
+    "src/components/scm/PoLineAllocationsModal.tsx": {
       "@typescript-eslint/no-floating-promises": 3,
       "@typescript-eslint/no-unnecessary-condition": 6
     },
-    "src/components/scm-v2/ProductionBulkSupplierDateModal.tsx": {
+    "src/components/scm/ProductionBulkSupplierDateModal.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 3
     },
     "src/components/useAnnouncementBanner.ts": {
@@ -562,499 +562,499 @@
     "src/pages/renovation/renovationPackageAdd.ts": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/AmendmentDetail.tsx": {
+    "src/pages/scm/AmendmentDetail.tsx": {
       "@typescript-eslint/no-floating-promises": 7,
       "@typescript-eslint/no-unnecessary-condition": 4,
       "no-restricted-syntax": 2
     },
-    "src/pages/scm-v2/Amendments.tsx": {
+    "src/pages/scm/Amendments.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/ApInvoices.test.tsx": {
+    "src/pages/scm/ApInvoices.test.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 3
     },
-    "src/pages/scm-v2/ApInvoices.tsx": {
+    "src/pages/scm/ApInvoices.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/AutoSchedule.tsx": {
+    "src/pages/scm/AutoSchedule.tsx": {
       "@typescript-eslint/no-floating-promises": 4
     },
-    "src/pages/scm-v2/Categories.tsx": {
+    "src/pages/scm/Categories.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 2
     },
-    "src/pages/scm-v2/ConsignmentNoteDetail.tsx": {
+    "src/pages/scm/ConsignmentNoteDetail.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 10,
       "no-restricted-syntax": 3
     },
-    "src/pages/scm-v2/ConsignmentNoteFromOrder.tsx": {
+    "src/pages/scm/ConsignmentNoteFromOrder.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 6
     },
-    "src/pages/scm-v2/ConsignmentNoteNew.tsx": {
+    "src/pages/scm/ConsignmentNoteNew.tsx": {
       "@typescript-eslint/no-floating-promises": 2,
       "@typescript-eslint/no-unnecessary-condition": 7
     },
-    "src/pages/scm-v2/ConsignmentNotes.tsx": {
+    "src/pages/scm/ConsignmentNotes.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 21
     },
-    "src/pages/scm-v2/ConsignmentOrderDetail.tsx": {
+    "src/pages/scm/ConsignmentOrderDetail.tsx": {
       "@typescript-eslint/no-floating-promises": 3,
       "@typescript-eslint/no-unnecessary-condition": 14,
       "no-restricted-syntax": 2
     },
-    "src/pages/scm-v2/ConsignmentOrderNew.tsx": {
+    "src/pages/scm/ConsignmentOrderNew.tsx": {
       "@typescript-eslint/no-floating-promises": 9,
       "@typescript-eslint/no-unnecessary-condition": 10
     },
-    "src/pages/scm-v2/ConsignmentOrders.tsx": {
+    "src/pages/scm/ConsignmentOrders.tsx": {
       "@typescript-eslint/no-floating-promises": 4,
       "@typescript-eslint/no-unnecessary-condition": 35,
       "no-restricted-syntax": 5
     },
-    "src/pages/scm-v2/ConsignmentReturnDetail.tsx": {
+    "src/pages/scm/ConsignmentReturnDetail.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 10,
       "no-restricted-syntax": 2
     },
-    "src/pages/scm-v2/ConsignmentReturnFromNote.tsx": {
+    "src/pages/scm/ConsignmentReturnFromNote.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 15
     },
-    "src/pages/scm-v2/ConsignmentReturnNew.tsx": {
+    "src/pages/scm/ConsignmentReturnNew.tsx": {
       "@typescript-eslint/no-floating-promises": 2,
       "@typescript-eslint/no-unnecessary-condition": 8
     },
-    "src/pages/scm-v2/ConsignmentReturns.tsx": {
+    "src/pages/scm/ConsignmentReturns.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 20
     },
-    "src/pages/scm-v2/Currencies.tsx": {
+    "src/pages/scm/Currencies.tsx": {
       "@typescript-eslint/no-floating-promises": 3
     },
-    "src/pages/scm-v2/DeliveryOrderDetail.tsx": {
+    "src/pages/scm/DeliveryOrderDetail.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 5,
       "no-restricted-syntax": 2
     },
-    "src/pages/scm-v2/DeliveryOrderFromSo.tsx": {
+    "src/pages/scm/DeliveryOrderFromSo.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 6
     },
-    "src/pages/scm-v2/DeliveryOrderNew.tsx": {
+    "src/pages/scm/DeliveryOrderNew.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 3
     },
-    "src/pages/scm-v2/DeliveryPlanning.tsx": {
+    "src/pages/scm/DeliveryPlanning.tsx": {
       "@typescript-eslint/no-floating-promises": 6,
       "@typescript-eslint/no-unnecessary-condition": 3
     },
-    "src/pages/scm-v2/DeliveryPlanningRegions.tsx": {
+    "src/pages/scm/DeliveryPlanningRegions.tsx": {
       "@typescript-eslint/no-floating-promises": 2,
       "@typescript-eslint/no-unnecessary-condition": 2
     },
-    "src/pages/scm-v2/DeliveryRateCards.tsx": {
+    "src/pages/scm/DeliveryRateCards.tsx": {
       "@typescript-eslint/no-floating-promises": 5,
       "@typescript-eslint/no-unnecessary-condition": 3
     },
-    "src/pages/scm-v2/DeliveryResidenceRules.tsx": {
+    "src/pages/scm/DeliveryResidenceRules.tsx": {
       "@typescript-eslint/no-floating-promises": 3,
       "@typescript-eslint/no-unnecessary-condition": 2
     },
-    "src/pages/scm-v2/DeliveryReturnFromDo.tsx": {
+    "src/pages/scm/DeliveryReturnFromDo.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 15
     },
-    "src/pages/scm-v2/DeliveryReturnNew.tsx": {
+    "src/pages/scm/DeliveryReturnNew.tsx": {
       "@typescript-eslint/no-floating-promises": 4,
       "@typescript-eslint/no-unnecessary-condition": 38
     },
-    "src/pages/scm-v2/DeliveryReturnsList.tsx": {
+    "src/pages/scm/DeliveryReturnsList.tsx": {
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 3,
       "no-restricted-syntax": 5
     },
-    "src/pages/scm-v2/DeliveryZones.tsx": {
+    "src/pages/scm/DeliveryZones.tsx": {
       "@typescript-eslint/no-floating-promises": 5,
       "@typescript-eslint/no-unnecessary-condition": 2
     },
-    "src/pages/scm-v2/DpOrders.tsx": {
+    "src/pages/scm/DpOrders.tsx": {
       "@typescript-eslint/no-floating-promises": 3,
       "@typescript-eslint/no-unnecessary-condition": 3
     },
-    "src/pages/scm-v2/DriverLeave.tsx": {
+    "src/pages/scm/DriverLeave.tsx": {
       "@typescript-eslint/no-floating-promises": 4
     },
-    "src/pages/scm-v2/FabricTracking.tsx": {
+    "src/pages/scm/FabricTracking.tsx": {
       "@typescript-eslint/no-floating-promises": 2
     },
-    "src/pages/scm-v2/FairReport.tsx": {
+    "src/pages/scm/FairReport.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 6
     },
-    "src/pages/scm-v2/Fleet.tsx": {
+    "src/pages/scm/Fleet.tsx": {
       "@typescript-eslint/no-floating-promises": 5,
       "@typescript-eslint/no-unnecessary-condition": 16
     },
-    "src/pages/scm-v2/FleetDay.tsx": {
+    "src/pages/scm/FleetDay.tsx": {
       "@typescript-eslint/no-floating-promises": 9,
       "@typescript-eslint/no-unnecessary-condition": 2
     },
-    "src/pages/scm-v2/FleetRunSheet.tsx": {
+    "src/pages/scm/FleetRunSheet.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 2
     },
-    "src/pages/scm-v2/GoodsReceivedEdit.tsx": {
+    "src/pages/scm/GoodsReceivedEdit.tsx": {
       "@typescript-eslint/no-explicit-any": 3,
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 5
     },
-    "src/pages/scm-v2/GoodsReceivedDetailV2.tsx": {
+    "src/pages/scm/GoodsReceivedDetail.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 4,
       "no-restricted-syntax": 2
     },
-    "src/pages/scm-v2/GoodsReceivedList.tsx": {
+    "src/pages/scm/GoodsReceivedList.tsx": {
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 3,
       "no-restricted-syntax": 5
     },
-    "src/pages/scm-v2/GrnFromPo.tsx": {
+    "src/pages/scm/GrnFromPo.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 22
     },
-    "src/pages/scm-v2/GrnNew.tsx": {
+    "src/pages/scm/GrnNew.tsx": {
       "@typescript-eslint/no-explicit-any": 1,
       "@typescript-eslint/no-unnecessary-condition": 7
     },
-    "src/pages/scm-v2/HrCommission.tsx": {
+    "src/pages/scm/HrCommission.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 4
     },
-    "src/pages/scm-v2/HrSettings.tsx": {
+    "src/pages/scm/HrSettings.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 22
     },
-    "src/pages/scm-v2/Inventory.tsx": {
+    "src/pages/scm/Inventory.tsx": {
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 18
     },
-    "src/pages/scm-v2/LorryCapacity.tsx": {
+    "src/pages/scm/LorryCapacity.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 5
     },
-    "src/pages/scm-v2/LorryDetail.tsx": {
+    "src/pages/scm/LorryDetail.tsx": {
       "@typescript-eslint/no-floating-promises": 11,
       "@typescript-eslint/no-unnecessary-condition": 16
     },
-    "src/pages/scm-v2/MfgDeliveryOrdersList.tsx": {
+    "src/pages/scm/MfgDeliveryOrdersList.tsx": {
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 5,
       "no-restricted-syntax": 5
     },
-    "src/pages/scm-v2/MfgSalesOrdersList.tsx": {
+    "src/pages/scm/MfgSalesOrdersList.tsx": {
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 8,
       "no-restricted-syntax": 12
     },
-    "src/pages/scm-v2/Mrp.tsx": {
+    "src/pages/scm/Mrp.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 5
     },
-    "src/pages/scm-v2/Outstanding.tsx": {
+    "src/pages/scm/Outstanding.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 2
     },
-    "src/pages/scm-v2/PaymentVoucherDetail.test.tsx": {
+    "src/pages/scm/PaymentVoucherDetail.test.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/PaymentVoucherDetail.tsx": {
+    "src/pages/scm/PaymentVoucherDetail.tsx": {
       "@typescript-eslint/no-explicit-any": 4,
       "@typescript-eslint/no-floating-promises": 7,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/PaymentVoucherNew.tsx": {
+    "src/pages/scm/PaymentVoucherNew.tsx": {
       "@typescript-eslint/no-explicit-any": 2,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/PaymentVoucherScan.test.tsx": {
+    "src/pages/scm/PaymentVoucherScan.test.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/PaymentVoucherScan.tsx": {
+    "src/pages/scm/PaymentVoucherScan.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/PaymentVouchers.tsx": {
+    "src/pages/scm/PaymentVouchers.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 4
     },
-    "src/pages/scm-v2/PoAmendmentDetail.tsx": {
+    "src/pages/scm/PoAmendmentDetail.tsx": {
       "@typescript-eslint/no-floating-promises": 5,
       "@typescript-eslint/no-unnecessary-condition": 4,
       "no-restricted-syntax": 2
     },
-    "src/pages/scm-v2/ProductModelDetail.tsx": {
+    "src/pages/scm/ProductModelDetail.tsx": {
       "@typescript-eslint/no-floating-promises": 3,
       "@typescript-eslint/no-unnecessary-condition": 8
     },
-    "src/pages/scm-v2/ProductModels.tsx": {
+    "src/pages/scm/ProductModels.tsx": {
       "@typescript-eslint/no-floating-promises": 3,
       "@typescript-eslint/no-unnecessary-condition": 22
     },
-    "src/pages/scm-v2/ProductionHours.tsx": {
+    "src/pages/scm/ProductionHours.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/ProductionOrderEdit.tsx": {
+    "src/pages/scm/ProductionOrderEdit.tsx": {
       "@typescript-eslint/no-explicit-any": 2,
       "@typescript-eslint/no-floating-promises": 8,
       "@typescript-eslint/no-unnecessary-condition": 10
     },
-    "src/pages/scm-v2/ProductionOrderDetailV2.tsx": {
+    "src/pages/scm/ProductionOrderDetail.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 13,
       "no-restricted-syntax": 2
     },
-    "src/pages/scm-v2/ProductionOrderFromSo.tsx": {
+    "src/pages/scm/ProductionOrderFromSo.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 17
     },
-    "src/pages/scm-v2/ProductionOrderNew.tsx": {
+    "src/pages/scm/ProductionOrderNew.tsx": {
       "@typescript-eslint/no-floating-promises": 5,
       "@typescript-eslint/no-unnecessary-condition": 3
     },
-    "src/pages/scm-v2/ProductionOrdersList.tsx": {
+    "src/pages/scm/ProductionOrdersList.tsx": {
       "@typescript-eslint/no-floating-promises": 2,
       "@typescript-eslint/no-unnecessary-condition": 9,
       "no-restricted-syntax": 5
     },
-    "src/pages/scm-v2/Products.tsx": {
+    "src/pages/scm/Products.tsx": {
       "@typescript-eslint/no-floating-promises": 12,
       "@typescript-eslint/no-unnecessary-condition": 33
     },
-    "src/pages/scm-v2/PurchaseConsignmentOrderDetail.tsx": {
+    "src/pages/scm/PurchaseConsignmentOrderDetail.tsx": {
       "@typescript-eslint/no-floating-promises": 2,
       "@typescript-eslint/no-unnecessary-condition": 8,
       "no-restricted-syntax": 2
     },
-    "src/pages/scm-v2/PurchaseConsignmentOrderNew.tsx": {
+    "src/pages/scm/PurchaseConsignmentOrderNew.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 2
     },
-    "src/pages/scm-v2/PurchaseConsignmentOrders.tsx": {
+    "src/pages/scm/PurchaseConsignmentOrders.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 21
     },
-    "src/pages/scm-v2/PurchaseConsignmentReceiveDetail.tsx": {
+    "src/pages/scm/PurchaseConsignmentReceiveDetail.tsx": {
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 4,
       "no-restricted-syntax": 2
     },
-    "src/pages/scm-v2/PurchaseConsignmentReceiveFromOrder.tsx": {
+    "src/pages/scm/PurchaseConsignmentReceiveFromOrder.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 7
     },
-    "src/pages/scm-v2/PurchaseConsignmentReceiveNew.tsx": {
+    "src/pages/scm/PurchaseConsignmentReceiveNew.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 7
     },
-    "src/pages/scm-v2/PurchaseConsignmentReceives.tsx": {
+    "src/pages/scm/PurchaseConsignmentReceives.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/PurchaseConsignmentReturnDetail.tsx": {
+    "src/pages/scm/PurchaseConsignmentReturnDetail.tsx": {
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 3,
       "no-restricted-syntax": 2
     },
-    "src/pages/scm-v2/PurchaseConsignmentReturnFromReceive.tsx": {
+    "src/pages/scm/PurchaseConsignmentReturnFromReceive.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 7
     },
-    "src/pages/scm-v2/PurchaseConsignmentReturnNew.tsx": {
+    "src/pages/scm/PurchaseConsignmentReturnNew.tsx": {
       "@typescript-eslint/no-floating-promises": 2,
       "@typescript-eslint/no-unnecessary-condition": 7
     },
-    "src/pages/scm-v2/PurchaseConsignmentReturns.tsx": {
+    "src/pages/scm/PurchaseConsignmentReturns.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/PurchaseInvoiceEdit.tsx": {
+    "src/pages/scm/PurchaseInvoiceEdit.tsx": {
       "@typescript-eslint/no-explicit-any": 3,
       "@typescript-eslint/no-floating-promises": 2,
       "@typescript-eslint/no-unnecessary-condition": 7
     },
-    "src/pages/scm-v2/PurchaseInvoiceDetailV2.tsx": {
+    "src/pages/scm/PurchaseInvoiceDetail.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 6,
       "no-restricted-syntax": 2
     },
-    "src/pages/scm-v2/PurchaseInvoiceFromGrn.tsx": {
+    "src/pages/scm/PurchaseInvoiceFromGrn.tsx": {
       "@typescript-eslint/no-floating-promises": 2,
       "@typescript-eslint/no-unnecessary-condition": 8
     },
-    "src/pages/scm-v2/PurchaseInvoiceNew.tsx": {
+    "src/pages/scm/PurchaseInvoiceNew.tsx": {
       "@typescript-eslint/no-explicit-any": 3,
       "@typescript-eslint/no-unnecessary-condition": 6
     },
-    "src/pages/scm-v2/PurchaseInvoicesList.tsx": {
+    "src/pages/scm/PurchaseInvoicesList.tsx": {
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 3,
       "no-restricted-syntax": 5
     },
-    "src/pages/scm-v2/PurchaseOrderEdit.tsx": {
+    "src/pages/scm/PurchaseOrderEdit.tsx": {
       "@typescript-eslint/no-explicit-any": 2,
       "@typescript-eslint/no-floating-promises": 8,
       "@typescript-eslint/no-unnecessary-condition": 10
     },
-    "src/pages/scm-v2/PurchaseOrderDetailV2.tsx": {
+    "src/pages/scm/PurchaseOrderDetail.tsx": {
       "@typescript-eslint/no-floating-promises": 4,
       "@typescript-eslint/no-unnecessary-condition": 20,
       "no-restricted-syntax": 4
     },
-    "src/pages/scm-v2/PurchaseOrderFromSo.tsx": {
+    "src/pages/scm/PurchaseOrderFromSo.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 17
     },
-    "src/pages/scm-v2/PurchaseOrderNew.tsx": {
+    "src/pages/scm/PurchaseOrderNew.tsx": {
       "@typescript-eslint/no-floating-promises": 5,
       "@typescript-eslint/no-unnecessary-condition": 3
     },
-    "src/pages/scm-v2/PurchaseOrdersList.tsx": {
+    "src/pages/scm/PurchaseOrdersList.tsx": {
       "@typescript-eslint/no-floating-promises": 2,
       "@typescript-eslint/no-unnecessary-condition": 10,
       "no-restricted-syntax": 5
     },
-    "src/pages/scm-v2/PurchaseReturnDetailV2.tsx": {
+    "src/pages/scm/PurchaseReturnDetail.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 2,
       "no-restricted-syntax": 2
     },
-    "src/pages/scm-v2/PurchaseReturnNew.tsx": {
+    "src/pages/scm/PurchaseReturnNew.tsx": {
       "@typescript-eslint/no-explicit-any": 2,
       "@typescript-eslint/no-floating-promises": 2,
       "@typescript-eslint/no-unnecessary-condition": 6
     },
-    "src/pages/scm-v2/PurchaseReturnsList.tsx": {
+    "src/pages/scm/PurchaseReturnsList.tsx": {
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 4,
       "no-restricted-syntax": 5
     },
-    "src/pages/scm-v2/RawMaterialAddPanel.tsx": {
+    "src/pages/scm/RawMaterialAddPanel.tsx": {
       "@typescript-eslint/no-floating-promises": 2
     },
-    "src/pages/scm-v2/RenovationQuotationDetail.tsx": {
+    "src/pages/scm/RenovationQuotationDetail.tsx": {
       "no-restricted-syntax": 1
     },
-    "src/pages/scm-v2/SalesInvoiceDetail.tsx": {
+    "src/pages/scm/SalesInvoiceDetail.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 6,
       "no-restricted-syntax": 2
     },
-    "src/pages/scm-v2/SalesInvoiceFromDo.tsx": {
+    "src/pages/scm/SalesInvoiceFromDo.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 6
     },
-    "src/pages/scm-v2/SalesInvoiceNew.tsx": {
+    "src/pages/scm/SalesInvoiceNew.tsx": {
       "@typescript-eslint/no-floating-promises": 4,
       "@typescript-eslint/no-unnecessary-condition": 42
     },
-    "src/pages/scm-v2/SalesInvoicesList.tsx": {
+    "src/pages/scm/SalesInvoicesList.tsx": {
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 9,
       "no-restricted-syntax": 5
     },
-    "src/pages/scm-v2/SalesOrderDetail.tsx": {
+    "src/pages/scm/SalesOrderDetail.tsx": {
       "@typescript-eslint/no-floating-promises": 12,
       "@typescript-eslint/no-unnecessary-condition": 35,
       "no-restricted-syntax": 1
     },
-    "src/pages/scm-v2/SalesOrderDetailListing.tsx": {
+    "src/pages/scm/SalesOrderDetailListing.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 60
     },
-    "src/pages/scm-v2/SalesOrderMaintenance.tsx": {
+    "src/pages/scm/SalesOrderMaintenance.tsx": {
       "@typescript-eslint/no-floating-promises": 6,
       "@typescript-eslint/no-unnecessary-condition": 15
     },
-    "src/pages/scm-v2/SalesOrderNew.tsx": {
+    "src/pages/scm/SalesOrderNew.tsx": {
       "@typescript-eslint/no-explicit-any": 1,
       "@typescript-eslint/no-unnecessary-condition": 30
     },
-    "src/pages/scm-v2/SalesOrderNewFromProducts.tsx": {
+    "src/pages/scm/SalesOrderNewFromProducts.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 7
     },
-    "src/pages/scm-v2/SalesOrderNewGuided.tsx": {
+    "src/pages/scm/SalesOrderNewGuided.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 2
     },
-    "src/pages/scm-v2/SkuCompositionPage.tsx": {
+    "src/pages/scm/SkuCompositionPage.tsx": {
       "@typescript-eslint/no-floating-promises": 1
     },
-    "src/pages/scm-v2/SoFromProducts.tsx": {
+    "src/pages/scm/SoFromProducts.tsx": {
       "@typescript-eslint/no-floating-promises": 5,
       "@typescript-eslint/no-unnecessary-condition": 13
     },
-    "src/pages/scm-v2/StockAdjustmentNew.tsx": {
+    "src/pages/scm/StockAdjustmentNew.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 3
     },
-    "src/pages/scm-v2/StockAdjustments.tsx": {
+    "src/pages/scm/StockAdjustments.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/StockCard.tsx": {
+    "src/pages/scm/StockCard.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 3
     },
-    "src/pages/scm-v2/StockTakeDetail.tsx": {
+    "src/pages/scm/StockTakeDetail.tsx": {
       "@typescript-eslint/no-floating-promises": 8,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/StockTakeNew.tsx": {
+    "src/pages/scm/StockTakeNew.tsx": {
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 2
     },
-    "src/pages/scm-v2/StockTakesList.tsx": {
+    "src/pages/scm/StockTakesList.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/StockTransferDetail.tsx": {
+    "src/pages/scm/StockTransferDetail.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/StockTransferNew.tsx": {
+    "src/pages/scm/StockTransferNew.tsx": {
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 2
     },
-    "src/pages/scm-v2/StockTransfersList.tsx": {
+    "src/pages/scm/StockTransfersList.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/SupplierBindingsCsv.tsx": {
+    "src/pages/scm/SupplierBindingsCsv.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 2
     },
-    "src/pages/scm-v2/SupplierDetail.tsx": {
+    "src/pages/scm/SupplierDetail.tsx": {
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 15
     },
-    "src/pages/scm-v2/Suppliers.tsx": {
+    "src/pages/scm/Suppliers.tsx": {
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 41
     },
-    "src/pages/scm-v2/ThreePLCompanies.tsx": {
+    "src/pages/scm/ThreePLCompanies.tsx": {
       "@typescript-eslint/no-floating-promises": 6
     },
-    "src/pages/scm-v2/Trips.tsx": {
+    "src/pages/scm/Trips.tsx": {
       "@typescript-eslint/no-floating-promises": 11,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/UnbilledDeliveries.tsx": {
+    "src/pages/scm/UnbilledDeliveries.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/WarehouseRacks.tsx": {
+    "src/pages/scm/WarehouseRacks.tsx": {
       "@typescript-eslint/no-floating-promises": 10,
       "@typescript-eslint/no-unnecessary-condition": 10
     },
-    "src/pages/scm-v2/Warehouses.tsx": {
+    "src/pages/scm/Warehouses.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 5
     },
-    "src/pages/scm-v2/deliveryReturnWhy.test.ts": {
+    "src/pages/scm/deliveryReturnWhy.test.ts": {
       "no-restricted-syntax": 1
     },
-    "src/pages/scm-v2/keepUntouchedDates.test.ts": {
+    "src/pages/scm/keepUntouchedDates.test.ts": {
       "no-restricted-syntax": 1
     },
-    "src/pages/scm-v2/products/VariantsTab.tsx": {
+    "src/pages/scm/products/VariantsTab.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/renovationDoDelivered.tsx": {
+    "src/pages/scm/renovationDoDelivered.tsx": {
       "no-restricted-syntax": 1
     },
-    "src/pages/scm-v2/renovationProductionParts.tsx": {
+    "src/pages/scm/renovationProductionParts.tsx": {
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-unnecessary-condition": 5
     },
-    "src/pages/scm-v2/renovationQuotationForm.test.ts": {
+    "src/pages/scm/renovationQuotationForm.test.ts": {
       "no-restricted-syntax": 1
     },
-    "src/pages/scm-v2/renovationQuotationForm.ts": {
+    "src/pages/scm/renovationQuotationForm.ts": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/renovationQuotationPrint.tsx": {
+    "src/pages/scm/renovationQuotationPrint.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1,
       "no-restricted-syntax": 1
     },
-    "src/pages/scm-v2/renovationSoInstalments.test.ts": {
+    "src/pages/scm/renovationSoInstalments.test.ts": {
       "no-restricted-syntax": 1
     },
-    "src/pages/scm-v2/renovationVoRow.tsx": {
+    "src/pages/scm/renovationVoRow.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/pages/scm-v2/soPdfDownload.test.ts": {
+    "src/pages/scm/soPdfDownload.test.ts": {
       "no-restricted-syntax": 2
     },
-    "src/pages/scm-v2/soPdfDownload.ts": {
+    "src/pages/scm/soPdfDownload.ts": {
       "no-restricted-syntax": 4
     },
-    "src/pages/scm-v2/soPrintPreview.tsx": {
+    "src/pages/scm/soPrintPreview.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1,
       "no-restricted-syntax": 1
     },

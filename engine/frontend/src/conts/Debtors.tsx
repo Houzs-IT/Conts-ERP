@@ -11,7 +11,7 @@ import { DataTable, type Column } from "../components/DataTable";
 import { Modal } from "../vendor/scm/components/Modal";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useAuth } from "../auth/AuthContext";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { refusalOf, useDebtors, useSaveDebtor, type Debtor, type DebtorControl, type DebtorInput } from "./debtorQueries";
 
 type Row = Debtor & { controlLabel: string };

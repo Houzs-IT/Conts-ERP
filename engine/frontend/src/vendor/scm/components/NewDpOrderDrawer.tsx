@@ -45,7 +45,7 @@ import { useNotify } from './NotifyDialog';
 // precedent as DataGrid's activeCompany subscription.
 import { api } from '../../../api/client';
 import { useProjectSearch } from '../../../lib/projectSearch';
-import styles from '../../../pages/scm-v2/Suppliers.module.css';
+import styles from '../../../pages/scm/Suppliers.module.css';
 import { DateField } from "./DateField";
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL } from '../../../lib/addressLineCopy';
 

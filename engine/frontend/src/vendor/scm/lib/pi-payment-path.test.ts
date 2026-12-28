@@ -10,7 +10,7 @@ import {
 } from './pi-payment-path';
 import { stripComments } from '../../../auth/sourceScan.testutil';
 
-const PAGES = resolve(dirname(fileURLToPath(import.meta.url)), '../../../pages/scm-v2');
+const PAGES = resolve(dirname(fileURLToPath(import.meta.url)), '../../../pages/scm');
 
 const pi = (over: Record<string, unknown> = {}) => ({
   id: 'pi-1', status: 'POSTED', total_sen: 255_000, paid_sen: 0, supplier: { id: 'sup-1' }, ...over,
@@ -79,7 +79,7 @@ describe('canOpenApPayment — the doors ScmGuard opens for the AP Payment route
    route that refuses anything but a positive amount. Both buttons now lead to the
    AP Payment, or are gone. */
 describe('the desktop purchase invoice screens pay through the AP Payment', () => {
-  for (const file of ['PurchaseInvoiceDetailV2.tsx', 'PurchaseInvoicesList.tsx']) {
+  for (const file of ['PurchaseInvoiceDetail.tsx', 'PurchaseInvoicesList.tsx']) {
     it(`${file}: Record payment opens the AP Payment, and nothing records a payment in place`, () => {
       const src = stripComments(readFileSync(resolve(PAGES, file), 'utf8'));
       expect(src).toMatch(/navigate\(apPaymentHrefFor\(/);

@@ -18,7 +18,7 @@ import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { fmtSenPlain, fmtDate } from "../vendor/shared/format";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { monthName } from "./months";
 import { UnitPicker } from "./Pickers";
 

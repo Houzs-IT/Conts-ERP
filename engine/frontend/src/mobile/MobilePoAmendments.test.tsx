@@ -38,7 +38,7 @@ vi.mock('../hooks/useStaffLookup', () => ({
 }));
 
 import { MobilePoAmendments } from './MobilePoAmendments';
-import { PoAmendments } from '../pages/scm-v2/PoAmendments';
+import { PoAmendments } from '../pages/scm/PoAmendments';
 
 afterEach(() => {
   localStorage.clear();

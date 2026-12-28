@@ -83,16 +83,16 @@ describe('every document that CAN add a line offers it from the page you start o
   };
 
   const DETAIL_PAGES = [
-    'pages/scm-v2/GoodsReceivedDetailV2.tsx',
-    'pages/scm-v2/PurchaseInvoiceDetailV2.tsx',
-    'pages/scm-v2/PurchaseOrderDetailV2.tsx',
-    'pages/scm-v2/SalesOrderDetail.tsx',
+    'pages/scm/GoodsReceivedDetail.tsx',
+    'pages/scm/PurchaseInvoiceDetail.tsx',
+    'pages/scm/PurchaseOrderDetail.tsx',
+    'pages/scm/SalesOrderDetail.tsx',
   ];
   const EDITORS = [
-    'pages/scm-v2/GoodsReceivedEdit.tsx',
-    'pages/scm-v2/PurchaseInvoiceEdit.tsx',
-    'pages/scm-v2/PurchaseOrderEdit.tsx',
-    'pages/scm-v2/SalesOrderDetail.tsx',
+    'pages/scm/GoodsReceivedEdit.tsx',
+    'pages/scm/PurchaseInvoiceEdit.tsx',
+    'pages/scm/PurchaseOrderEdit.tsx',
+    'pages/scm/SalesOrderDetail.tsx',
   ];
 
   for (const page of DETAIL_PAGES) {
@@ -121,10 +121,10 @@ describe('every document that CAN add a line offers it from the page you start o
        word on the button is still the shared one, which is the part the owner
        reads; asserting the ABSENCE of `addLineHref` here stops a later sweep
        "fixing" this page into a link to a page that does not exist. */
-    const page = read('pages/scm-v2/SalesInvoiceDetail.tsx');
+    const page = read('pages/scm/SalesInvoiceDetail.tsx');
     expect(page).toContain('useSalesInvoiceAddLine');
     expect(page).not.toContain('addLineHref');
-    expect(read('pages/scm-v2/SalesInvoiceAddLine.tsx')).toContain('ADD_LINE_LABEL');
+    expect(read('pages/scm/SalesInvoiceAddLine.tsx')).toContain('ADD_LINE_LABEL');
   });
 
   it('the PHONE offers it on the same four purchase / sales documents, by the same word', () => {

@@ -176,7 +176,7 @@ export const PRODUCTION_STORAGE_CALLERS = [
   // compact-columns default per page (dmap-open.<page>.v1 /
   // dmap-compact.<page>.v1, both DEVICE_PREF) — layout preferences, no
   // identity or company data, same class as the ResizableDrawer widths.
-  "components/scm-v2/DeliveryMapPanel.tsx",
+  "components/scm/DeliveryMapPanel.tsx",
   "components/RouteFallback.tsx",
   // The banner's local-ack memo moved into the shared hook (desktop + mobile
   // pop-ups answer "have I seen this?" the same way); AnnouncementBanner.tsx is
@@ -246,9 +246,9 @@ export const PRODUCTION_STORAGE_CALLERS = [
   "pages/renovation-beta/boardCache.ts",
   "pages/renovation-beta/renovationBetaBoardApi.ts",
   "pages/renovation-beta/renovationPoColumns.ts",
-  "pages/scm-v2/ProductModels.tsx",
-  "pages/scm-v2/SoFromProducts.tsx",
-  "pages/scm-v2/SupplierDetail.tsx",
-  "pages/scm-v2/receiptPoAutofill.ts",
+  "pages/scm/ProductModels.tsx",
+  "pages/scm/SoFromProducts.tsx",
+  "pages/scm/SupplierDetail.tsx",
+  "pages/scm/receiptPoAutofill.ts",
   "vendor/scm/components/dataGridLayoutStorage.ts",
 ] as const;

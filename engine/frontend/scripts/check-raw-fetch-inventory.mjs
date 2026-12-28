@@ -88,7 +88,7 @@ export const EXPECTED_RAW_FETCH_CALLS = [
   {
     // Reads a blob: URL that api.fetchBlobUrl already downloaded with the session;
     // no network request is made.
-    file: "pages/scm-v2/ApInvoices.tsx",
+    file: "pages/scm/ApInvoices.tsx",
     functionName: "readPapers",
     callee: "fetch",
     argument: "url",

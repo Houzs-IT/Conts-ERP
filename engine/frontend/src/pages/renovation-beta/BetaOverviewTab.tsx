@@ -21,7 +21,7 @@ import {
   type PaymentTotals, type TodoAction, type TodoRow,
 } from "./renovationBetaModel";
 import { downloadAsPdf } from "./renovationBetaPdf";
-import { downloadSoPdf } from "../scm-v2/soPdfDownload";
+import { downloadSoPdf } from "../scm/soPdfDownload";
 import { sheetSetAt, sheetsApi } from "./renovationBetaSheets";
 import { BETA, GLASS, TONES } from "./renovationBetaTheme";
 import { useQuery } from "../../hooks/useQuery";

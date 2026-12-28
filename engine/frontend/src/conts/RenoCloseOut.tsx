@@ -3,7 +3,7 @@
 // building deposit back, the advance cleared. Closed when all four are done; worked out on each read, never clicked.
 import { useMemo, useState } from "react";
 import { DataTable, type Column } from "../components/DataTable";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 import type { CloseOutCheck, RenoProjectRow } from "./renoProjectsQueries";
 import { fmtDate } from "../vendor/shared/format";
 

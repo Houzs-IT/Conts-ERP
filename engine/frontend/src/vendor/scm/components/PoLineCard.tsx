@@ -27,7 +27,7 @@
 // HOUZS VENDOR — verbatim from apps/backend/src/components/PoLineCard.tsx. Import
 // boundary only: ../lib/* + ./MoneyInput stay (the vendored siblings), the
 // @2990s/shared import is verbatim, and the SalesOrderDetail.module.css resolves
-// to pages/scm-v2/ (same path PcVariantEditor uses). The Supplier Date 2/3/4
+// to pages/scm/ (same path PcVariantEditor uses). The Supplier Date 2/3/4
 // inputs (Houzs mig 0026) write through the line draft; PurchaseOrderNew +
 // PurchaseOrderEdit now seed them from supplier_delivery_date_2/3/4 and send
 // supplierDeliveryDate2/3/4 on create + item add/update.
@@ -50,7 +50,7 @@ import { NumberInput } from './NumberInput';
 import { DiscountInput } from './DiscountInput';
 import { SearchableSelect } from './SearchableSelect';
 import { SoLineBinderSelect } from './SoLineBinderSelect';
-import styles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
+import styles from '../../../pages/scm/SalesOrderDetail.module.css';
 import { DateField } from "./DateField";
 import { extraFabricCodesOf, purchaseLineVariantCategory, showsVariantEditor } from '../lib/variant-editor-groups';
 import { CurtainExtraFabrics } from './CurtainExtraFabrics';

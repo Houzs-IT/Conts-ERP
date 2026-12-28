@@ -4,7 +4,7 @@ import {
   ALLOWED_SLIP_MIMES, MAX_SLIP_SIZE_BYTES,
   uploadSlipFull, type SlipUploadPhase,
 } from '../lib/slip';
-import paymentsStyles from '../../../pages/scm-v2/Payments.module.css';
+import paymentsStyles from '../../../pages/scm/Payments.module.css';
 
 const IMAGE_SLIP_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
