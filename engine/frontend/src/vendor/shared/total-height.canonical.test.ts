@@ -215,7 +215,7 @@ describe('Total Height is decided in exactly one place', () => {
      it from arriving as a private copy. */
   const CALL_SITES = [
     'src/mobile/MobileNewSO.tsx',
-    'src/pages/scm-v2/GoodsReceivedDetail.tsx',
+    'src/pages/scm-v2/GoodsReceivedEdit.tsx',
     'src/pages/scm-v2/GrnNew.tsx',
     'src/pages/scm-v2/PurchaseConsignmentOrderDetail.tsx',
     'src/pages/scm-v2/PurchaseConsignmentOrderNew.tsx',
@@ -223,9 +223,9 @@ describe('Total Height is decided in exactly one place', () => {
     'src/pages/scm-v2/PurchaseConsignmentReceiveNew.tsx',
     'src/pages/scm-v2/PurchaseConsignmentReturnDetail.tsx',
     'src/pages/scm-v2/PurchaseConsignmentReturnNew.tsx',
-    'src/pages/scm-v2/PurchaseInvoiceDetail.tsx',
+    'src/pages/scm-v2/PurchaseInvoiceEdit.tsx',
     'src/pages/scm-v2/PurchaseInvoiceNew.tsx',
-    'src/pages/scm-v2/PurchaseOrderDetail.tsx',
+    'src/pages/scm-v2/PurchaseOrderEdit.tsx',
     'src/pages/scm-v2/PurchaseOrderNew.tsx',
     'src/pages/scm-v2/PurchaseReturnNew.tsx',
     'src/pages/scm-v2/StockAdjustmentNew.tsx',

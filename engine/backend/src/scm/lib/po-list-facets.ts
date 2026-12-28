@@ -22,7 +22,7 @@ const OWN_FILTER: Record<PoFacetCol, 'creditorNames' | 'creditorCodes' | 'curren
 
 type FacetRow = { supplier_id: string | null; po_date: string | null; currency: string | null; supplier: { name: string | null; code: string | null } | null };
 
-/* The same keys the grid's funnel shows (PurchaseOrdersListV2 getValue +
+/* The same keys the grid's funnel shows (PurchaseOrdersList getValue +
    dataTableRows.filterKeyOf), so a server count lands on the option it names. */
 function keyOf(col: PoFacetCol, r: FacetRow): string {
   const v =

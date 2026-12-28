@@ -196,7 +196,7 @@ export function quickActionAccess(
  *
  * WHY IT IS A HELPER AND NOT A `pageAccess(...)` CALL AT EACH SITE. It was four
  * hand-copies, and they disagreed — which is how the bug the owner reported got
- * in. `DeliveryOrderDetailV2`, `MfgDeliveryOrdersListV2` and `SalesInvoicesListV2`
+ * in. `DeliveryOrderDetail`, `MfgDeliveryOrdersList` and `SalesInvoicesList`
  * each inlined `["edit","full"].includes(pageAccess(...))`; the SO quick-view
  * drawer's "Deliver" button checked NOTHING (status only) and navigated a
  * salesperson to a route that then rendered <Forbidden>; and the entire mobile

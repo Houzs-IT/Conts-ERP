@@ -17,8 +17,8 @@
        live: mounted once in `Scm2990Shell`, reached by a hook. Same pattern,
        same z-index band, same "one dialog" invariant.
 
-     · The COST, in lines. `MfgDeliveryOrdersListV2.tsx` is at its file-size
-       ceiling exactly (2004 of 2004 on 2026-08-23) and `MfgSalesOrdersListV2`
+     · The COST, in lines. `MfgDeliveryOrdersList.tsx` is at its file-size
+       ceiling exactly (2004 of 2004 on 2026-08-23) and `MfgSalesOrdersList`
        has three lines of headroom. Mounting a modal and its three handlers in
        each of the ten lists does not fit, and `scripts/file-size-ceilings.json`
        may only ever FALL. An imperative `printDocument(target)` costs each list

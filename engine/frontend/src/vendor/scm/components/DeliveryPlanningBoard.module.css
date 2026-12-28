@@ -2,7 +2,7 @@
    Delivery Planning — design-system reskin (2026-07-16)
 
    STAGE 4 of the Delivery / TMS module. The page frame is now FULL-BLEED
-   and matches the PO/SO V2 pages (PurchaseOrdersListV2 / Inventory / Mrp):
+   and matches the PO/SO V2 pages (PurchaseOrdersList / Inventory / Mrp):
    the header is the shared <PageHeader>, and the state-tab rail + the
    "Failed to load" banner are Tailwind token markup inline in the TSX.
 

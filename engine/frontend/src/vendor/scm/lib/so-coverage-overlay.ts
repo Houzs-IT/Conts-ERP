@@ -6,7 +6,7 @@
    Since the SO detail deferred its MRP run to `GET /:docNo/coverage` (#2834),
    the base detail payload hard-codes the MRP-derived fields:
        coverage_po: null      coverage_eta: null      ready_source_pos: []
-   They are filled by the follow-up coverage call. `SalesOrderDetailV2` makes
+   They are filled by the follow-up coverage call. `SalesOrderDetail` makes
    that call; the LIST drill-down did not, so its "Incoming PO" column went
    permanently blank — chips 3 and 4 both come from those fields. Owner,
    2026-09-01: 「明明我的 PO No. 那边是有的，可是 Incoming PO 却没有」and then
@@ -70,7 +70,7 @@ export function overlaySoLineCoverage<T extends CoverageOverlayFields>(
       coverage_eta: cov.coverage_eta,
       ready_source_pos: cov.ready_source_pos,
       /* BOTH, on purpose. `stock_status_effective` is what the pill reads and
-         is the fix; `stock_status` stays written because SalesOrderDetailV2's
+         is the fix; `stock_status` stays written because SalesOrderDetail's
          Stock column sorts and exports on `stock_state ?? stock_status`, and
          dropping it there would silently re-stale that column instead. */
       stock_status_effective: cov.stock_status_effective ?? l.stock_status_effective,

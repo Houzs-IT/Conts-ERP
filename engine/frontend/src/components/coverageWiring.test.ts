@@ -25,8 +25,8 @@ describe('a second query is always declared to the cells that depend on it', () 
     expect(withSecond.length).toBeGreaterThan(0);
   });
 
-  test.each(['PurchaseOrdersListV2.tsx', 'GoodsReceivedListV2.tsx', 'PurchaseInvoicesListV2.tsx',
-             'MfgSalesOrdersListV2.tsx', 'SalesOrderDetail.tsx'])(
+  test.each(['PurchaseOrdersList.tsx', 'GoodsReceivedList.tsx', 'PurchaseInvoicesList.tsx',
+             'MfgSalesOrdersList.tsx', 'SalesOrderDetail.tsx'])(
     '%s is known to fetch coverage separately', (f) => {
       expect(withSecond).toContain(f);
     });

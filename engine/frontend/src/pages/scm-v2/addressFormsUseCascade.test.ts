@@ -3,7 +3,7 @@
  * The owner, 2026-09-14, on the Delivery Order convert screen: the State, City
  * and Postcode boxes were free text while the Sales Order form offers them as
  * dropdowns — 「它应该跟 Sales Order 的方法一样，是 dropdown 的格式」.
- * DeliveryOrderNewV2 was the only document form left that way; nothing noticed,
+ * DeliveryOrderNew was the only document form left that way; nothing noticed,
  * because each form wires the shared cascade by hand.
  *
  * This scans every form that labels both a State and a Postcode field and
@@ -48,7 +48,7 @@ const forms = ROOTS.flatMap((r) => walk(join(SRC, r)))
 
 describe('address forms use the shared State picker', () => {
   it('finds the address forms — a scan that matches nothing must not pass', () => {
-    expect(forms.map((f) => f.rel)).toContain('pages/scm-v2/DeliveryOrderNewV2.tsx');
+    expect(forms.map((f) => f.rel)).toContain('pages/scm-v2/DeliveryOrderNew.tsx');
     expect(forms.length).toBeGreaterThan(8);
   });
 
@@ -61,7 +61,7 @@ describe('address forms use the shared State picker', () => {
   });
 
   it('the Delivery Order form runs the same State -> City -> Postcode cascade as the Sales Order', () => {
-    const doForm = forms.find((f) => f.rel === 'pages/scm-v2/DeliveryOrderNewV2.tsx')!;
+    const doForm = forms.find((f) => f.rel === 'pages/scm-v2/DeliveryOrderNew.tsx')!;
     expect(doForm.text).toMatch(/useAddressCascade\(/);
     expect(doForm.text).toMatch(/pickCity\(/);
     expect(doForm.text).toMatch(/pickPostcode\(/);
@@ -72,10 +72,10 @@ describe('address forms use the shared State picker', () => {
        enough if the boxes behave differently: the order form's City is typeable
        and its Postcode is the shared field (searchable, with the Singapore lookup). */
     const so = forms.find((f) => f.rel === 'pages/scm-v2/SalesOrderNew.tsx');
-    const doForm = forms.find((f) => f.rel === 'pages/scm-v2/DeliveryOrderNewV2.tsx')!;
+    const doForm = forms.find((f) => f.rel === 'pages/scm-v2/DeliveryOrderNew.tsx')!;
     for (const widget of ['<StatePicker', '<SearchableSelect', '<AddressPostcodeField']) {
       if (so) expect(so.text, `SalesOrderNew no longer uses ${widget} — update this test`).toContain(widget);
-      expect(doForm.text, `DeliveryOrderNewV2 must use ${widget} like the Sales Order`).toContain(widget);
+      expect(doForm.text, `DeliveryOrderNew must use ${widget} like the Sales Order`).toContain(widget);
     }
   });
 

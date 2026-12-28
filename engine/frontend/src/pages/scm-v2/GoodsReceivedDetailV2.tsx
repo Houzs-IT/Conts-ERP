@@ -1,4 +1,4 @@
-// GoodsReceivedDetailV2 — Theme C redesign of the GRN detail page. Stock-in
+// GoodsReceivedDetail - Theme C redesign of the GRN detail page. Stock-in
 // doc: goods land at a warehouse, PO's received_qty rolls up. Aside hero =
 // Received value + qty landed, tinted green once posted.
 
@@ -284,19 +284,18 @@ function HeroLine({ k, v, strong }: { k: string; v: string; strong?: boolean }) 
 // ─── Legacy inline editor (lazy) ───────────────────────────────────────────
 // V2 is READ-ONLY by design. The variant-capable draft editor (editable
 // Description + per-category BEDFRAME/SOFA variant editor) lives in the legacy
-// ./GoodsReceivedDetail page — we forward to it whenever ?edit=1 lands on this
-// route so the Edit button actually opens editable fields. Mirrors how
-// SalesOrderDetailV2 forwards ?edit=1 to ./SalesOrderDetail. Lazy-loaded so the
+// ./GoodsReceivedEdit page - we forward to it whenever ?edit=1 lands on this
+// route so the Edit button actually opens editable fields. Lazy-loaded so the
 // editor bundle only ships when someone actually clicks Edit.
 const GoodsReceivedDetailInlineEditor = lazy(() =>
-  import("./GoodsReceivedDetail").then((m) => ({ default: m.GoodsReceivedDetail })),
+  import("./GoodsReceivedEdit").then((page) => ({ default: page.GoodsReceivedEdit })),
 );
 
 /* Thin router — the only hooks it calls are useSearchParams and useLocation
    (both unconditional, at the top), so Rules of Hooks
    are respected when the ?edit=1 flip swaps between the read-only body and the
    lazy inline editor (the two children have different hook counts). */
-export function GoodsReceivedDetailV2() {
+export function GoodsReceivedDetail() {
   const [params] = useSearchParams();
   const location = useLocation();
   if (params.get("edit") === "1") {
@@ -313,10 +312,10 @@ export function GoodsReceivedDetailV2() {
       </LazySlot>
     );
   }
-  return <GoodsReceivedDetailV2ReadOnly />;
+  return <GoodsReceivedDetailReadOnly />;
 }
 
-function GoodsReceivedDetailV2ReadOnly() {
+function GoodsReceivedDetailReadOnly() {
   const [moreOpen, setMoreOpen] = useState(false);
   const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
@@ -397,7 +396,7 @@ function GoodsReceivedDetailV2ReadOnly() {
      read it as missing (docs/bugs/0853). */
   const goAddLine = () => docRef && navigate(addLineHref(GOODS_RECEIVED_REF.pagePath(docRef)));
   // Render + download the GRN PDF via the shared jspdf generator (client-side),
-  // mirroring the V1 GoodsReceivedDetail handler. The old `?print=1` navigation
+  // mirroring the V1 GoodsReceivedEdit handler. The old `?print=1` navigation
   // was dead — nothing consumed that param — so the button did nothing.
   const deliverPrintPdf = (action: PdfAction) => {
     if (!grn) return;
@@ -447,7 +446,7 @@ function GoodsReceivedDetailV2ReadOnly() {
       getValue: (l) => l.item_code || l.item_code || "",
       /* Item CODE first, then the variant subtitle; description dropped (owner 2026-07-24) — the shared order-line rule
          (vendor/shared/line-identity.ts). Swept on SHAPE, not vocabulary: this
-         was the pre-#647 SalesOrderDetailV2 cell exactly (bold description, then
+         was the pre-#647 SalesOrderDetail cell exactly (bold description, then
          the code and `· description2` on one muted line). The WAREHOUSE pill is
          not a duplicate and stays; its row now renders when the pill or the
          variant is present. The code still BINDS via getValue above. */
@@ -900,4 +899,4 @@ function Divider() {
   );
 }
 
-export default GoodsReceivedDetailV2;
+export default GoodsReceivedDetail;

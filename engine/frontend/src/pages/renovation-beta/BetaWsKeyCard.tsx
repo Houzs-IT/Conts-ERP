@@ -8,13 +8,13 @@ import { useQuery } from "../../hooks/useQuery";
 import { daysBetween, keyDraftRefusal, keyLogRows, type KeyDraft } from "../projects/renovation/keyLog";
 import { PersonSelect } from "../projects/renovation/PersonSelect";
 import { errorText } from "../projects/renovation/renovationModel";
-import { simpleApi, type KeyMove, type ProjectDetailV2 } from "../projects/renovation/simpleApi";
+import { simpleApi, type KeyMove, type RenovationProjectDetail } from "../projects/renovation/simpleApi";
 import { WS, WsBtn, WsCard, WsField, btnStyle, inputStyle } from "./BetaWsUi";
 import { dayMonth, dayMonthYear } from "./renovationBetaModel";
 import { BETA } from "./renovationBetaTheme";
 import { BetaLoading } from "./BetaLoading";
 
-interface Props { d: ProjectDetailV2; canWrite: boolean; today: string; onDone: (text: string) => void }
+interface Props { d: RenovationProjectDetail; canWrite: boolean; today: string; onDone: (text: string) => void }
 
 const days = (n: number): string => `${n} day${n === 1 ? "" : "s"}`;
 

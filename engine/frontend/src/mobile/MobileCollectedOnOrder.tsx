@@ -1,5 +1,5 @@
 /* The phone's "Collected on <SO>" card on a delivery order — desktop parity
-   with DeliveryOrderDetailV2's aside card, over the same component and the same
+   with DeliveryOrderDetail's aside card, over the same component and the same
    query, so the two surfaces cannot start disagreeing about money.
 
    Its own file for two reasons. MobileModuleDetail renders EIGHT module kinds

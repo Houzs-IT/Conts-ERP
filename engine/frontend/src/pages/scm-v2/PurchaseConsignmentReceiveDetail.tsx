@@ -2,7 +2,7 @@
 // PurchaseConsignmentReceiveDetail — full-page route at
 // /scm/purchase-consignment-receives/:id.
 //
-// Faithful clone of GoodsReceivedDetail.tsx: a draft-style View → Edit →
+// Faithful clone of GoodsReceivedEdit.tsx: a draft-style View → Edit →
 // Save/Back machine. It reuses the SAME shared components UNCHANGED —
 // MoneyInput, ItemGroupPill, the supplier picker + supplier / warehouse data
 // hooks. Only the queries are repointed at `/purchase-consignment-receives`

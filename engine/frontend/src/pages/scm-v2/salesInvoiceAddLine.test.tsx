@@ -12,7 +12,7 @@
  * WHY THE SURFACE IS DIFFERENT HERE, and why that is not a shortcut. The four
  * siblings put the button on the detail page and hand the operator to an
  * EDITOR page through `add-line-handoff.ts`. The sales invoice has exactly one
- * page — `SalesInvoiceDetailV2.tsx` — so there is nothing to hand off TO. A
+ * page - `SalesInvoiceDetail.tsx` - so there is nothing to hand off TO. A
  * second editor page would be a whole surface built to carry one button. The
  * add row therefore lives on the detail page itself, in the Line items section
  * header where the lines already are, and still spells the action with the
@@ -80,7 +80,7 @@ vi.mock("../../components/scm-v2/DocumentRelationshipMapModal", () => ({
 }));
 vi.mock("../../auth/AuthContext", () => ({ useAuth: () => ({ can: () => true, pageAccess: () => access.current }) }));
 
-import { SalesInvoiceDetailV2 } from "./SalesInvoiceDetailV2";
+import { SalesInvoiceDetail } from "./SalesInvoiceDetail";
 import { ADD_LINE_LABEL } from "../../vendor/scm/lib/add-line-handoff";
 
 /** Mutable so one test can drop the operator to read-only without a new mock. */
@@ -133,7 +133,7 @@ function setup(overrides: { status?: string; pageAccess?: "full" | "view" } = {}
   return render(
     <MemoryRouter initialEntries={[`/scm/sales-invoices/${ID}`]}>
       <Routes>
-        <Route path="/scm/sales-invoices/:id" element={<SalesInvoiceDetailV2 />} />
+        <Route path="/scm/sales-invoices/:id" element={<SalesInvoiceDetail />} />
       </Routes>
     </MemoryRouter>,
   );

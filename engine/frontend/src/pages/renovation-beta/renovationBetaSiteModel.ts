@@ -1,7 +1,7 @@
 /* Pure rules for Site & photos, the Defects pipeline and Site progress (BRIEF-beta-oct24 sections 5, 6 and 8).
    No React, no calls; today is passed in as a Malaysian YYYY-MM-DD so the rules can be tested on fixed dates. */
 
-import type { TaskViewV2 } from "../projects/renovation/simpleApi";
+import type { RenovationTaskView } from "../projects/renovation/simpleApi";
 import type { BetaPayments } from "./renovationBetaApi";
 import { ord } from "./renovationBetaBoard";
 import { defectColumn, defectDaysLate, slaDayText, type DefectColumn, type RenovationDays, type SiteStep, type StepSlaDays } from "./renovationBetaModel";
@@ -97,9 +97,9 @@ function unpaidFor(stage: string, payments: BetaPayments): string | null {
 
 /** Adds the photo count and the payment a step is waiting for to each Site progress row. */
 export function siteStepsPlus(
-  steps: readonly SiteStep[], tasks: readonly TaskViewV2[], payments: BetaPayments, photos: ReadonlyMap<string, number>,
+  steps: readonly SiteStep[], tasks: readonly RenovationTaskView[], payments: BetaPayments, photos: ReadonlyMap<string, number>,
 ): SiteStepPlus[] {
-  const byId = new Map<string, TaskViewV2>(tasks.map((t) => [`task-${t.id}`, t]));
+  const byId = new Map<string, RenovationTaskView>(tasks.map((t) => [`task-${t.id}`, t]));
   return steps.map((s) => {
     if (s.id === "handover") return { ...s, photos: 0, waitsFor: unpaidFor("handover", payments) };
     const t = byId.get(s.id);

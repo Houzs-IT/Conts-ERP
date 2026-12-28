@@ -4,7 +4,7 @@
 //
 // The Sales Order list's Branding pill is
 //   header branding (unless isPlaceholderBrandText) || brandingLabel(first_item_category, first_item_branding, company)
-// (MfgSalesOrdersListV2.tsx / MobileSalesOrders.tsx `brandOf`). The two inputs
+// (MfgSalesOrdersList.tsx / MobileSalesOrders.tsx `brandOf`). The two inputs
 // were computed INLINE in the GET /mfg-sales-orders list handler, interleaved
 // with its readiness aggregation, so nothing else could run the exact rule. The
 // header-branding backfill (backend/scripts/backfill-so-header-branding.mjs,

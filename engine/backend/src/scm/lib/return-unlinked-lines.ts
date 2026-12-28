@@ -324,7 +324,7 @@ export function unlinkedReturnResponse(
  *  · It used to say *"Pick those items from the Goods Receipt instead of adding
  *    them by hand"* — on the screen where this fires most, the invoice DETAIL
  *    editor, there is no receipt-line picker at all and its add payload cannot
- *    carry a `grnItemId` (`PurchaseInvoiceDetail.tsx`: *"New free-entry line —
+ *    carry a `grnItemId` (`PurchaseInvoiceEdit.tsx`: *"New free-entry line -
  *    full insert payload (grnItemId null)"*). A correctly-refused operator was
  *    dead-ended, and the way out of a dead end is to retype the code until it
  *    stops matching, which is the double-bill itself. It now names the route that

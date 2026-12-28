@@ -5,7 +5,7 @@
 // of 2990's apps/backend/src/pages/Amendments.tsx.
 //
 // Row-click routing (Houzs 2026-07-15): a double-click now opens the amendment
-// job card (AmendmentDetailV2, /scm/amendments/:id) — the before/after diff +
+// job card (AmendmentDetail, /scm/amendments/:id) - the before/after diff +
 // revision-status hero + gate actions. That detail page hands off into the SO
 // editor (/scm/sales-orders/:docNo?edit=1, which hosts the pending banner + the
 // legacy line editor) or the bound-PO editor for the later gates, so the queue

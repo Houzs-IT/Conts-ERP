@@ -12,14 +12,14 @@
  * button on the V2 detail page that hands the operator to a SEPARATE V1 editor
  * page through `vendor/scm/lib/add-line-handoff.ts` — that contract exists
  * because the add row lives on another page. The sales invoice has exactly one
- * page, `SalesInvoiceDetailV2.tsx`; there is nothing to hand off TO, and
+ * page, `SalesInvoiceDetail.tsx`; there is nothing to hand off TO, and
  * building a second editor page to carry one button would be a whole surface of
  * new code, new permissions and new drift for an affordance that fits in a row.
  * So the add row opens in place, in the Line items section where the lines
  * already are. `ADD_LINE_LABEL` is still the word on the button, so the owner
  * reads ONE name across all five documents that can do this.
  *
- * WHY A HOOK RETURNING ELEMENTS. `SalesInvoiceDetailV2.tsx` sits ~30 lines
+ * WHY A HOOK RETURNING ELEMENTS. `SalesInvoiceDetail.tsx` sits ~30 lines
  * under the repo's 2,000-line ceiling (`scripts/check-file-size.mjs` charges
  * GROWTH), and the affordance needs TWO slots in that file — the Section's
  * `actions` header and its body. A hook handing back both costs the detail page

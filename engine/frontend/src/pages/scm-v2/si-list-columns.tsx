@@ -6,7 +6,7 @@
  * included) follow in the chooser, hidden. The export writes whatever is
  * visible, one row per line. Money columns export ringgit (exportValue) while
  * the grid keeps sen for sort and funnel. Its own module because
- * SalesInvoicesListV2.tsx sits at the 2,000-line cap. */
+ * SalesInvoicesList.tsx sits at the 2,000-line cap. */
 
 import { fmtSen } from "@2990s/shared";
 import type { Column } from "../../components/DataTable";

@@ -17,7 +17,7 @@ import { todayMyt } from "../scm/lib/my-time";
 import { FLOW_STEP_KEYS, type FlowStepKey } from "../scm/shared/renovation-stages";
 import { BOARD_CHECKLIST_KEYS, isMissingRelation, loadProjectRows, loadRenovationFacts, type Db } from "../services/renovation/load";
 import { computeProjectView } from "../services/renovation/view";
-import { boardRowOf, type BoardRowV2 } from "../services/renovation/boardRow";
+import { boardRowOf, type RenovationBoardRow } from "../services/renovation/boardRow";
 import { activeSteps } from "../services/renovation/flow";
 import { isTaskFlagged } from "../services/renovation/tradeTasks";
 import { SUPPLY_CONDITION_LABEL } from "../services/renovation/conditions";
@@ -44,7 +44,7 @@ async function optional<T>(p: Promise<{ results?: T[] }>): Promise<T[]> {
   }
 }
 
-export interface MonitorRow extends BoardRowV2 {
+export interface MonitorRow extends RenovationBoardRow {
   createdAt: string | null;
   siteMeasured: boolean;
   has2d: boolean;

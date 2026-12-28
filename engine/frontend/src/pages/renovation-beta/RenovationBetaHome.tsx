@@ -16,7 +16,7 @@ import { HOME_SORTS, keepOrder, onBrandList, matchesSearch, orderOf, sortFromPar
 import { boardApi, boardKey, readLastProject, rememberLastProject } from "./renovationBetaBoardApi";
 import { CARD, ErrorBanner, INK_SOFT, MUTED, useIsPhone } from "./BetaCalParts";
 import { BetaSkin, useBetaPreload } from "./BetaWsUi";
-import { simpleApi, type BoardRowV2 } from "../projects/renovation/simpleApi";
+import { simpleApi, type RenovationBoardRow } from "../projects/renovation/simpleApi";
 import { flowStepWord, mytDay, slaDayText } from "./renovationBetaModel";
 import { motion } from "motion/react";
 import { fmtDate } from "@2990s/shared";
@@ -114,13 +114,13 @@ type Sla = { step: string; text: string; over: boolean } | null;
 
 /** The project's step and its day against the step SLA: "Renovation · Day 1 of 45", red once past the SLA. The same
     words the workspace stepper shows (slaDayText). */
-function slaOf(r: BoardRowV2 | undefined, today: string): Sla {
+function slaOf(r: RenovationBoardRow | undefined, today: string): Sla {
   if (!r) return null;
   const over = r.sla?.overdueBy != null && r.sla.overdueBy > 0;
   return { step: flowStepWord(r.step.key, r.step.label) ?? r.step.label, text: slaDayText(r.sla, today) ?? "", over };
 }
 
-type TableRow = { r: HomeRow; sla: Sla; so: ProjectSo | undefined; board: BoardRowV2 | undefined };
+type TableRow = { r: HomeRow; sla: Sla; so: ProjectSo | undefined; board: RenovationBoardRow | undefined };
 
 /** "2 of 12 lines" and the SKUs still waiting for a variant; every SKU is in the hover text. */
 export function MissingVariants({ v }: { v: HomeRow["p"]["variants"] }): ReactElement {

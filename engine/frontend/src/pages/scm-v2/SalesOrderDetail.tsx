@@ -709,8 +709,8 @@ export const SalesOrderDetail = () => {
     : null;
 
   /* Owner 2026-07-16 — the breadcrumb is this page's Back (the rail no longer
-     carries one). VERBATIM the crumbs SalesOrderDetailV2ReadOnly pushes, and
-     it has to be repeated here rather than inherited: SalesOrderDetailV2 is a
+     carries one). VERBATIM the crumbs SalesOrderDetailReadOnly pushes, and
+     it has to be repeated here rather than inherited: SalesOrderDetail is a
      thin router that renders EITHER the read-only body OR this editor on
      `?edit=1`, so on the edit route that component never mounts and its
      useSetBreadcrumbs never runs. Without this the top bar fell back to
@@ -4667,7 +4667,7 @@ const changeTypeLabel = (t: string): string =>
    diff character-by-character. The moved field is now struck on the Before side
    and emphasised on the After side; untouched fields stay plain, so the eye
    lands on the ask. Inline styles because this table is CSS-modules, not
-   Tailwind (the AmendmentDetailV2 job card does the same with utility classes);
+   Tailwind (the AmendmentDetail job card does the same with utility classes);
    #0c3f39 is this stylesheet's own brand-dark (see .codeCell) rather than a
    var(--ink)-style token — the desktop app defines no such variable, it is
    scoped to .hz-m in mobile.css, so it would silently resolve to nothing here. */

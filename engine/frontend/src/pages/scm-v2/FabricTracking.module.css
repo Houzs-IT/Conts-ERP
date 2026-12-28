@@ -2,7 +2,7 @@
    Fabric Converter — design-system reskin (2026-07-16)
 
    The page frame is now FULL-BLEED and matches the PO/SO V2 pages
-   (PurchaseOrdersListV2 / SalesOrderMaintenance / SalesOrderDetailListing):
+   (PurchaseOrdersList / SalesOrderMaintenance / SalesOrderDetailListing):
    the header is the shared <PageHeader>, the toolbar CTAs are the local
    <Button>, and the search row + both dialogs are plain Tailwind token
    slabs — all inline in the TSX.

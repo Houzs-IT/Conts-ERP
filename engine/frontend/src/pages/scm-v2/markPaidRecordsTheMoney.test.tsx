@@ -110,7 +110,7 @@ vi.mock("../../components/scm-v2/DocumentRelationshipMapModal", () => ({
 }));
 vi.mock("../../auth/AuthContext", () => ({ useAuth: () => ({ can: () => true, pageAccess: () => "full" }) }));
 
-import { SalesInvoiceDetailV2 } from "./SalesInvoiceDetailV2";
+import { SalesInvoiceDetail } from "./SalesInvoiceDetail";
 import { readSiPaymentIntent, siPaymentIntentSearch, stripSiPaymentIntent } from "./siPaymentIntent";
 
 const ID = "11111111-2222-3333-4444-555555555555";
@@ -184,7 +184,7 @@ function setup(overrides: {
       <Routes>
         <Route
           path="/scm/sales-invoices/:id"
-          element={<><UrlProbe /><SalesInvoiceDetailV2 /></>}
+          element={<><UrlProbe /><SalesInvoiceDetail /></>}
         />
       </Routes>
     </MemoryRouter>,

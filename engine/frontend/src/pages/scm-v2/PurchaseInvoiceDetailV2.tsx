@@ -1,5 +1,5 @@
-// PurchaseInvoiceDetailV2 — Theme C redesign of the Purchase Invoice detail
-// page. Procurement-side twin of SalesInvoiceDetailV2: money-forward,
+// PurchaseInvoiceDetail - Theme C redesign of the Purchase Invoice detail
+// page. Procurement-side twin of SalesInvoiceDetail: money-forward,
 // Outstanding-as-hero, but flipped — this is what WE owe to the supplier.
 
 import { takeBack } from '../../lib/backTrail';
@@ -353,13 +353,13 @@ function HeroLine({ k, v, tone = "muted", strong }: { k: string; v: string; tone
 // ─── Legacy inline editor (lazy) ───────────────────────────────────────────
 // V2 is READ-ONLY by design. The variant-capable draft editor (one PoLineCard
 // per line — GRN-sourced lines keep code + variants read-only, free-entry lines
-// get full Create-style editing) lives in the legacy ./PurchaseInvoiceDetail
+// get full Create-style editing) lives in the legacy ./PurchaseInvoiceEdit
 // page — we forward to it whenever ?edit=1 lands on this route so the Edit
-// button actually opens editable fields. Mirrors how GoodsReceivedDetailV2 /
-// SalesOrderDetailV2 forward ?edit=1 to their legacy editor. Lazy-loaded so the
+// button actually opens editable fields. Mirrors how GoodsReceivedDetail /
+// SalesOrderDetail forward ?edit=1 to their legacy editor. Lazy-loaded so the
 // editor bundle only ships when someone actually clicks Edit.
 const PurchaseInvoiceDetailInlineEditor = lazy(() =>
-  import("./PurchaseInvoiceDetail").then((m) => ({ default: m.PurchaseInvoiceDetail })),
+  import("./PurchaseInvoiceEdit").then((page) => ({ default: page.PurchaseInvoiceEdit })),
 );
 
 // ─── Main page ─────────────────────────────────────────────────────────────
@@ -368,7 +368,7 @@ const PurchaseInvoiceDetailInlineEditor = lazy(() =>
    (both unconditional, at the top), so Rules of Hooks
    are respected when the ?edit=1 flip swaps between the read-only body and the
    lazy inline editor (the two children have different hook counts). */
-export function PurchaseInvoiceDetailV2() {
+export function PurchaseInvoiceDetail() {
   const [params] = useSearchParams();
   const location = useLocation();
   if (params.get("edit") === "1") {
@@ -385,10 +385,10 @@ export function PurchaseInvoiceDetailV2() {
       </LazySlot>
     );
   }
-  return <PurchaseInvoiceDetailV2ReadOnly />;
+  return <PurchaseInvoiceDetailReadOnly />;
 }
 
-function PurchaseInvoiceDetailV2ReadOnly() {
+function PurchaseInvoiceDetailReadOnly() {
   const [moreOpen, setMoreOpen] = useState(false);
   const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
@@ -473,7 +473,7 @@ function PurchaseInvoiceDetailV2ReadOnly() {
      missing (docs/bugs/0853). */
   const goAddLine = () => docRef && navigate(addLineHref(PURCHASE_INVOICE_REF.pagePath(docRef)));
   // Render + download the PI PDF via the shared jspdf generator (client-side),
-  // mirroring the V1 PurchaseInvoiceDetail handler. The old `?print=1`
+  // mirroring the V1 PurchaseInvoiceEdit handler. The old `?print=1`
   // navigation was dead — nothing consumed that param — so the button did nothing.
   const deliverPrintPdf = (action: PdfAction) => {
     if (!purchaseInvoice) return;
@@ -526,7 +526,7 @@ function PurchaseInvoiceDetailV2ReadOnly() {
       getValue: (l) => l.item_code || l.item_code || "",
       /* Item CODE first, then the variant subtitle; description dropped (owner 2026-07-24) — the shared order-line rule
          (vendor/shared/line-identity.ts). Swept on SHAPE, not vocabulary: this
-         was the pre-#647 SalesOrderDetailV2 cell exactly. The code still BINDS
+         was the pre-#647 SalesOrderDetail cell exactly. The code still BINDS
          via getValue above. */
       render: (l) => {
         const { primary, secondary } = orderLineIdentity({
@@ -1106,4 +1106,4 @@ function Divider() {
   );
 }
 
-export default PurchaseInvoiceDetailV2;
+export default PurchaseInvoiceDetail;

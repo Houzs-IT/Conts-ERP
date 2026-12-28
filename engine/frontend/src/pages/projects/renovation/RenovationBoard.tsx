@@ -11,13 +11,13 @@ import { AlertTriangle, CalendarDays, Plus } from "lucide-react";
 import { PageHeader } from "../../../components/Layout";
 import { Button } from "../../../components/Button";
 import { useQuery } from "../../../hooks/useQuery";
-import { simpleApi, type BoardRowV2 } from "./simpleApi";
+import { simpleApi, type RenovationBoardRow } from "./simpleApi";
 import { money, shortDate, supplyLabel, supplyTone } from "./renovationModel";
 import { Pill, inputClass } from "./renovationUi";
 import { CreateRenovationPanel } from "./CreateRenovationPanel";
 
 /** Search words over building, unit, project, customer, SO and sales; step filter by key; "hold" = flagged only. */
-export function matchesBoardFilter(r: Pick<BoardRowV2, "code" | "name" | "building" | "unitNo" | "customerName" | "soDocNo" | "sales" | "step" | "hold">, q: string, step: string): boolean {
+export function matchesBoardFilter(r: Pick<RenovationBoardRow, "code" | "name" | "building" | "unitNo" | "customerName" | "soDocNo" | "sales" | "step" | "hold">, q: string, step: string): boolean {
   if (step === "hold") { if (!r.hold) return false; }
   else if (step && r.step.key !== step) return false;
   if (!q.trim()) return true;
@@ -25,14 +25,14 @@ export function matchesBoardFilter(r: Pick<BoardRowV2, "code" | "name" | "buildi
   return q.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
 }
 
-export function received(r: BoardRowV2): string {
+export function received(r: RenovationBoardRow): string {
   if (r.moneyHidden) return "Hidden";
   if (!r.soDocNo) return "-";
   if (r.receivedSen == null) return "Not available";
   return `${money(r.receivedSen)}${r.receivedPct != null ? ` (${r.receivedPct}%)` : ""}`;
 }
 
-export function StatusCell({ r }: { r: Pick<BoardRowV2, "hold" | "step"> }) {
+export function StatusCell({ r }: { r: Pick<RenovationBoardRow, "hold" | "step"> }) {
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       {r.hold && <Pill tone="err">{r.hold.label}</Pill>}

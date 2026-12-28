@@ -55,16 +55,16 @@ const SRC = findSrc();
  *  are NOT here: they carry their own unrelated vocabularies, and sweeping them
  *  in would be the same over-reach this file exists to avoid. */
 const PAGES: ReadonlyArray<readonly [rel: string, docType: StatusDocType]> = [
-  ['pages/scm-v2/PurchaseOrdersListV2.tsx', 'po'],
+  ['pages/scm-v2/PurchaseOrdersList.tsx', 'po'],
   ['pages/scm-v2/PurchaseOrderDetailV2.tsx', 'po'],
-  ['pages/scm-v2/PurchaseInvoicesListV2.tsx', 'pi'],
+  ['pages/scm-v2/PurchaseInvoicesList.tsx', 'pi'],
   ['pages/scm-v2/PurchaseInvoiceDetailV2.tsx', 'pi'],
-  ['pages/scm-v2/SalesInvoicesListV2.tsx', 'si'],
-  ['pages/scm-v2/SalesInvoiceDetailV2.tsx', 'si'],
+  ['pages/scm-v2/SalesInvoicesList.tsx', 'si'],
+  ['pages/scm-v2/SalesInvoiceDetail.tsx', 'si'],
   ['pages/scm-v2/soDetailParts.tsx', 'so'],
   ['pages/scm-v2/so-list-status.ts', 'so'],
   ['pages/scm-v2/do-list-status.ts', 'do'],
-  ['pages/scm-v2/DeliveryReturnsListV2.tsx', 'dr'],
+  ['pages/scm-v2/DeliveryReturnsList.tsx', 'dr'],
   ['pages/scm-v2/DeliveryReturnDetail.tsx', 'dr'],
 ];
 
@@ -75,8 +75,8 @@ const PAGES: ReadonlyArray<readonly [rel: string, docType: StatusDocType]> = [
    it used to hand-write. Every page still listed above would change at least one
    word on screen, which is a decision and not a refactor.
 
-   GoodsReceivedListV2 · GoodsReceivedDetailV2 · PurchaseReturnsListV2
-   PurchaseReturnDetailV2 · StockTakesListV2 · StockTransfersListV2 */
+   GoodsReceivedList · GoodsReceivedDetail · PurchaseReturnsList
+   PurchaseReturnDetail · StockTakesList · StockTransfersList */
 
 /* The words those six surfaces showed BEFORE the collapse, transcribed from the
    maps this PR deleted (read the diff, not this comment, if you doubt one).
@@ -175,12 +175,12 @@ describe('the six collapsed pages still read the words they read before', () => 
 
   it('no collapsed page declares a status map any more — the collapse cannot silently revert', () => {
     const COLLAPSED = [
-      'pages/scm-v2/GoodsReceivedListV2.tsx',
+      'pages/scm-v2/GoodsReceivedList.tsx',
       'pages/scm-v2/GoodsReceivedDetailV2.tsx',
-      'pages/scm-v2/PurchaseReturnsListV2.tsx',
+      'pages/scm-v2/PurchaseReturnsList.tsx',
       'pages/scm-v2/PurchaseReturnDetailV2.tsx',
-      'pages/scm-v2/StockTakesListV2.tsx',
-      'pages/scm-v2/StockTransfersListV2.tsx',
+      'pages/scm-v2/StockTakesList.tsx',
+      'pages/scm-v2/StockTransfersList.tsx',
     ];
     const relapsed = COLLAPSED.filter((rel) => parseLocalMap(read(rel)).length > 0);
     expect(relapsed, 'these declare a local label again — put them back in PAGES or undo the relapse').toEqual([]);
@@ -286,11 +286,11 @@ describe('no page spells a status differently from status-pill.ts', () => {
 const STAGE_MAP_DOC: Record<string, StatusDocType> = {
   'pages/scm-v2/PurchaseOrderDetailV2.tsx': 'po',
   'pages/scm-v2/ProductionOrderDetailV2.tsx': 'production',
-  'pages/scm-v2/DeliveryOrderDetailV2.tsx': 'do',
+  'pages/scm-v2/DeliveryOrderDetail.tsx': 'do',
   'pages/scm-v2/DeliveryReturnDetail.tsx': 'dr',
   'pages/scm-v2/GoodsReceivedDetailV2.tsx': 'grn',
   'pages/scm-v2/PurchaseInvoiceDetailV2.tsx': 'pi',
-  'pages/scm-v2/SalesInvoiceDetailV2.tsx': 'si',
+  'pages/scm-v2/SalesInvoiceDetail.tsx': 'si',
   'pages/scm-v2/PurchaseReturnDetailV2.tsx': 'pr',
 };
 
@@ -302,7 +302,7 @@ const parseStageMap = (source: string): Entry[] | null => {
   return [...body.matchAll(/([A-Z][A-Z0-9_]*)\s*:\s*["'`]([^"'`]+)["'`]/g)].map((x) => ({ status: x[1], label: x[2] }));
 };
 
-const scmV2Files = (): string[] => {
+const scmFiles = (): string[] => {
   const dir = resolve(SRC, 'pages/scm-v2');
   return readdirSync(dir)
     .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
@@ -310,7 +310,7 @@ const scmV2Files = (): string[] => {
 };
 
 describe('the header badge spells a status the way status-pill.ts does', () => {
-  const declaring = scmV2Files().filter((rel) => parseStageMap(read(rel)) !== null);
+  const declaring = scmFiles().filter((rel) => parseStageMap(read(rel)) !== null);
 
   it('the shape scan finds real flat stage maps — it cannot pass by matching nothing', () => {
     /* Proof the regex still matches the shape it exists for. If every page is
@@ -409,9 +409,9 @@ describe('an unmapped status reads as words', () => {
    above never read it: on 26 Dec 2026 three lists still said "On Hold" on the tab beside "On hold" on the pill. */
 describe('status tabs built as text spell the status as the pill does', () => {
   const TAB_PAGES: ReadonlyArray<readonly [rel: string, docType: StatusDocType]> = [
-    ['pages/scm-v2/PurchaseOrdersListV2.tsx', 'po'],
-    ['pages/scm-v2/GoodsReceivedListV2.tsx', 'grn'],
-    ['pages/scm-v2/PurchaseInvoicesListV2.tsx', 'pi'],
+    ['pages/scm-v2/PurchaseOrdersList.tsx', 'po'],
+    ['pages/scm-v2/GoodsReceivedList.tsx', 'grn'],
+    ['pages/scm-v2/PurchaseInvoicesList.tsx', 'pi'],
   ];
   const TAB = /value:\s*"([a-z_]+)",\s*label:\s*`([^`$]+?) · \$\{/g;
 

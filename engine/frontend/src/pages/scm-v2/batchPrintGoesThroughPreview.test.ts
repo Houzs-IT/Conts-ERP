@@ -41,9 +41,9 @@ const batchPrinters = walk(SRC)
 describe("batch print goes through the Print preview", () => {
   it("the scan finds the batch printers, including the two lists that lacked the preview", () => {
     const files = batchPrinters.map((b) => b.file);
-    expect(files).toContain("pages/scm-v2/PurchaseOrdersListV2.tsx");
-    expect(files).toContain("pages/scm-v2/SalesInvoicesListV2.tsx");
-    expect(files).toContain("pages/scm-v2/GoodsReceivedListV2.tsx");
+    expect(files).toContain("pages/scm-v2/PurchaseOrdersList.tsx");
+    expect(files).toContain("pages/scm-v2/SalesInvoicesList.tsx");
+    expect(files).toContain("pages/scm-v2/GoodsReceivedList.tsx");
   });
 
   it.each(batchPrinters.map((b) => [b.file, b.src] as const))(

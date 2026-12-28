@@ -12,7 +12,7 @@
              allow-list) so any legitimate forward status (CONFIRMED,
              IN_PRODUCTION, DELIVERED, ...) stays deliverable."
 
-     CLIENT  MfgSalesOrdersListV2.tsx's row-drawer CTA switched on
+     CLIENT  MfgSalesOrdersList.tsx's row-drawer CTA switched on
              `if (s === 'confirmed')` — an ALLOW-list of exactly one value.
 
    A deny-list of three and an allow-list of one are not the same rule, and the

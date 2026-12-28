@@ -10,7 +10,7 @@ import type { ProjectView } from "./view";
 import type { SupplyCondition } from "./conditions";
 import { dayOf } from "./projectDates";
 
-export interface BoardRowV2 {
+export interface RenovationBoardRow {
   id: number;
   code: string | null;
   name: string;
@@ -54,7 +54,7 @@ export interface BoardRowV2 {
   sourceRef: string | null;
 }
 
-export function boardRowOf(f: ProjectFacts, v: ProjectView, opts: { hideMoney: boolean }): BoardRowV2 {
+export function boardRowOf(f: ProjectFacts, v: ProjectView, opts: { hideMoney: boolean }): RenovationBoardRow {
   const p = f.project;
   const holdLabel = v.hold ? HOLD_FLAG_LABEL[v.hold.flag] : null;
   const shownFlags = opts.hideMoney ? v.redFlags.filter((r) => r.code !== "billing_due") : v.redFlags;

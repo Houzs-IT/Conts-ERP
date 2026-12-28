@@ -154,7 +154,7 @@ export const SofaComboTab = ({ supplierId }: ComboTabProps) => {
   // Supplier-scoped only: derive base_model → the supplier's OWN model code so
   // each combo card can show "Booqit · 5539" — the code Hookka recognises on
   // their side. Source = this supplier's bindings (supplier_material_bindings).
-  // A binding's item_code equals the product code (see PurchaseOrderDetail
+  // A binding's item_code equals the product code (see PurchaseOrderEdit
   // pickProduct: itemCode = p.code), so we resolve base_model via products,
   // then take the supplier_sku's leading code ("5539-2A(LHF)" → "5539"; bare
   // "5539" stays "5539"). When a base_model carries several supplier codes we

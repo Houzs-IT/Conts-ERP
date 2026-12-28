@@ -6,7 +6,7 @@
    The honest answer at the time was: nowhere he would look. The photo IS kept
    on the order (`scm.mfg_sales_orders.slip_image_key`, mig 0033) and the phone
    shows it, but the DESKTOP route `/scm/sales-orders/:docNo` serves
-   SalesOrderDetailV2, which carried no reference to it at all — confirmed on
+   SalesOrderDetail, which carried no reference to it at all - confirmed on
    production, 0 hits in that page's shipped chunk. The only desktop rendering
    lived in SalesOrderDetail, the older page reached by pressing Edit. So a
    salesperson photographed a slip on the phone and the office could not see it

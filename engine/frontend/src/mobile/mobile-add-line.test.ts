@@ -91,13 +91,13 @@ describe("the modules that carry it", () => {
 describe("addLinePayload — the desktop add rows' bodies", () => {
   const draft: AddLineDraft = { itemCode: " PILLOW-STD ", name: "Standard Pillow", itemGroup: "accessory", qty: 3, unitPriceSen: 1250 };
 
-  it("PO: PurchaseOrderDetail's new-line insert", () => {
+  it("PO: PurchaseOrderEdit's new-line insert", () => {
     expect(addLinePayload("po", "po-1", draft, null)).toEqual({ poId: "po-1", materialKind: "mfg_product", itemCode: "PILLOW-STD", materialName: "Standard Pillow", qty: 3, unitPriceSen: 1250, itemGroup: "accessory", soItemId: null });
   });
-  it("GRN: GoodsReceivedDetail's manual add — qty, no PO item, the receipt date", () => {
+  it("GRN: GoodsReceivedEdit's manual add - qty, no PO item, the receipt date", () => {
     expect(addLinePayload("grn", "grn-1", draft, "2026-09-13")).toEqual({ grnId: "grn-1", purchaseOrderItemId: null, materialKind: "mfg_product", itemCode: "PILLOW-STD", materialName: "Standard Pillow", itemGroup: "accessory", qty: 3, unitPriceSen: 1250, deliveryDate: "2026-09-13" });
   });
-  it("PI: PurchaseInvoiceDetail's free-entry line", () => {
+  it("PI: PurchaseInvoiceEdit's free-entry line", () => {
     expect(addLinePayload("pi", "pi-1", draft, null)).toEqual({ id: "pi-1", materialKind: "mfg_product", itemCode: "PILLOW-STD", materialName: "Standard Pillow", qty: 3, unitPriceSen: 1250, discountSen: 0, itemGroup: "accessory" });
   });
   it("SI: SalesInvoiceAddLine's submit", () => {

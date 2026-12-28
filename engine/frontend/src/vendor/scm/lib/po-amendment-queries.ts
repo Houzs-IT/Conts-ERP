@@ -10,7 +10,7 @@
 // SO router): /api/scm/po-amendments — list + detail + create + the gate PATCHes.
 //
 // Every gate mutation invalidates the amendment list + detail AND the PO list +
-// detail queries the PurchaseOrderDetail / PO-list pages read (the PO queries live
+// detail queries the PurchaseOrderEdit / PO-list pages read (the PO queries live
 // in suppliers-queries.ts under ['mfg-purchase-orders'] / ['mfg-purchase-order-detail'])
 // — an approve re-derives the PO server-side, so those pages must refetch to show
 // the revised lines / revision.
@@ -131,7 +131,7 @@ export type CreatePoAmendmentLine = {
 
 /* Shared invalidation for every gate mutation. An approve re-derives the PO
    header/lines and bumps its revision server-side, so the PO list + PO detail
-   queries (the keys PurchaseOrdersListV2 / PurchaseOrderDetailV2 read via the
+   queries (the keys PurchaseOrdersList / PurchaseOrderDetail read via the
    vendored suppliers-queries) must refetch alongside the amendment list + detail. */
 const invalidatePoAmendmentSideEffects = (
   qc: ReturnType<typeof useQueryClient>,

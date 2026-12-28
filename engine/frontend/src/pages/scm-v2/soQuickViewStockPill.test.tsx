@@ -7,7 +7,7 @@
  * coverage-healed verdict, so the two surfaces can never hold two opinions.
  *
  * Mounts the real page and opens the drawer with a row click — the same harness
- * as MfgSalesOrdersListV2.export.test.tsx, data hooks faked.
+ * as MfgSalesOrdersList.export.test.tsx, data hooks faked.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -63,7 +63,7 @@ vi.mock("../../hooks/useBranding", () => ({
   useBranding: () => ({ companyName: "HOUZS CENTURY SDN BHD", companyCode: "HOUZS" }),
 }));
 
-import { MfgSalesOrdersListV2 } from "./MfgSalesOrdersListV2";
+import { MfgSalesOrdersList } from "./MfgSalesOrdersList";
 import { ToastProvider } from "../../hooks/useToast";
 
 const DOC = "HC-SO-013001";
@@ -82,7 +82,7 @@ const mount = () =>
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter initialEntries={["/scm/sales-orders"]}>
         <ToastProvider>
-          <MfgSalesOrdersListV2 />
+          <MfgSalesOrdersList />
         </ToastProvider>
       </MemoryRouter>
     </QueryClientProvider>,

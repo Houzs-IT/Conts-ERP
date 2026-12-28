@@ -1,7 +1,7 @@
 /* ----------------------------------------------------------------------------
    so-list-status — the Sales Order list's TAB vocabulary and its status pills.
 
-   Lifted out of MfgSalesOrdersListV2.tsx on 2026-08-21, which was ONE line under
+   Lifted out of MfgSalesOrdersList.tsx on 2026-08-21, which was ONE line under
    its size ceiling when the right-click menu arrived. Same move the delivery
    order made for its buckets: a self-contained vocabulary does not need to live
    inside a 2,300-line screen, and the screen cannot grow.

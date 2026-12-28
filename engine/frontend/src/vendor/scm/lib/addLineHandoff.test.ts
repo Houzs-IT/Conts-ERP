@@ -89,9 +89,9 @@ describe('every document that CAN add a line offers it from the page you start o
     'pages/scm-v2/SalesOrderDetail.tsx',
   ];
   const EDITORS = [
-    'pages/scm-v2/GoodsReceivedDetail.tsx',
-    'pages/scm-v2/PurchaseInvoiceDetail.tsx',
-    'pages/scm-v2/PurchaseOrderDetail.tsx',
+    'pages/scm-v2/GoodsReceivedEdit.tsx',
+    'pages/scm-v2/PurchaseInvoiceEdit.tsx',
+    'pages/scm-v2/PurchaseOrderEdit.tsx',
     'pages/scm-v2/SalesOrderDetail.tsx',
   ];
 
@@ -116,12 +116,12 @@ describe('every document that CAN add a line offers it from the page you start o
 
   it('the SALES INVOICE uses the shared word WITHOUT a handoff — it has no editor to hand off to', () => {
     /* The fifth document, added 2026-09-13. Its add row opens IN PLACE on
-       `SalesInvoiceDetailV2.tsx`, because unlike the four above it has no
+       `SalesInvoiceDetail.tsx`, because unlike the four above it has no
        separate V1 editor page and `addLineHref` would point at nothing. The
        word on the button is still the shared one, which is the part the owner
        reads; asserting the ABSENCE of `addLineHref` here stops a later sweep
        "fixing" this page into a link to a page that does not exist. */
-    const page = read('pages/scm-v2/SalesInvoiceDetailV2.tsx');
+    const page = read('pages/scm-v2/SalesInvoiceDetail.tsx');
     expect(page).toContain('useSalesInvoiceAddLine');
     expect(page).not.toContain('addLineHref');
     expect(read('pages/scm-v2/SalesInvoiceAddLine.tsx')).toContain('ADD_LINE_LABEL');

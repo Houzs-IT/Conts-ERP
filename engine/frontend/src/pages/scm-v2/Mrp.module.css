@@ -2,7 +2,7 @@
    MRP · Stock Status Report — design-system reskin (2026-07-16)
 
    The page frame is now FULL-BLEED and matches the PO/SO V2 pages
-   (PurchaseOrdersListV2 / SalesOrderMaintenance): the header is the
+   (PurchaseOrdersList / SalesOrderMaintenance): the header is the
    shared <PageHeader>, the toolbar / tabs / notes / window chip are
    Tailwind token markup, and the dialog buttons are the local
    <Button> — all inline in the TSX.

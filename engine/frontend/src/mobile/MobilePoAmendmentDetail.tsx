@@ -38,7 +38,7 @@ import "./mobile.css";
 
 /* ------------------------------------------------------------------ *
  * Mobile PO amendment job card — the phone twin of desktop
- * pages/scm-v2/PoAmendmentDetailV2.tsx. View the before -> after diff and, for
+ * pages/scm-v2/PoAmendmentDetail.tsx. View the before -> after diff and, for
  * an approver on the go, run the single-approver gate (approve / reject /
  * withdraw). Print reuses the shared amendment PDF (poAmendmentToPdfInput).
  * ------------------------------------------------------------------ */

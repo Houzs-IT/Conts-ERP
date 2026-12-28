@@ -1394,7 +1394,7 @@ salesInvoices.patch('/:id/items/:itemId', async (c) => {
      unit_cost_sen for a non-finance caller (#600), so a client that seeds its
      line draft off the detail payload and echoes it back would round-trip the
      stripped field as a genuine 0 and wipe the line's cost basis — the DR bug
-     #632, on the SI. Latent today (the routed SalesInvoiceDetailV2 has no line
+     #632, on the SI. Latent today (the routed SalesInvoiceDetail has no line
      PATCH at all), but the endpoint accepts any caller's body and the
      un-repointed 2990 POS/admin app is a live consumer of these APIs. Keep the
      stored cost instead; a finance caller is unaffected. DO NOT relax this to a

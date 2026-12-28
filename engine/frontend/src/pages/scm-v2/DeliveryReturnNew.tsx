@@ -532,7 +532,7 @@ export const DeliveryReturnNew = () => {
               canRemove={lines.length > 1}
               /* Downstream document: the items were already specified on the
               originating order and their variants ride in with them, so they
-              are NOT re-required here. Same rule DeliveryOrderNewV2 states
+              are NOT re-required here. Same rule DeliveryOrderNew states
               for the DO. Verified 2026-08-13: this document's server does no
               variant enforcement at all (findIncompleteVariantLines appears
               0 times in its route), so the default `= true` was pure

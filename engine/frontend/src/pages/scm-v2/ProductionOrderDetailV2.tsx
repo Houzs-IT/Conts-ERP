@@ -1,10 +1,10 @@
-// ProductionOrderDetailV2 — Theme C redesign of the Production Order detail
+// ProductionOrderDetail - Theme C redesign of the Production Order detail
 // page. Twin of the sales-side detail V2 template, pivoted for procurement:
 // money moves OUT to a supplier, receipt progresses through DRAFT → SUBMITTED
 // → PARTIALLY_RECEIVED → RECEIVED. No customer, no delivery address; the
 // relationship IS with the supplier.
 //
-// Route: /scm/production-orders/:id (App.tsx flips ScmProductionOrderDetailV2 here).
+// Route: /scm/production-orders/:id (App.tsx flips ScmProductionOrderDetail here).
 // Data: useProductionOrderDetail / useCancelProductionOrder /
 //       useConfirmProductionOrder / useReopenProductionOrder
 //       (vendored suppliers-queries slice).
@@ -339,12 +339,12 @@ function HeroLine({
 // ─── Legacy inline editor (lazy) ───────────────────────────────────────────
 // V2 is READ-ONLY by design. The full inline editor — which also hosts the
 // SO-amendment "Revision ready" banner (Approve Production Order + Send) + Revisions tab —
-// lives in ./ProductionOrderDetail. We forward to it whenever ?edit=1 lands on
+// lives in ./ProductionOrderEdit. We forward to it whenever ?edit=1 lands on
 // this route so the Edit button (and the Amendments queue's Production Order rows) actually
-// open editable fields + the amendment banner. Mirrors SalesOrderDetailV2's
+// open editable fields + the amendment banner. Mirrors SalesOrderDetail's
 // forward. Lazy-loaded so the editor bundle only ships when someone edits.
 const ProductionOrderDetailInlineEditor = lazy(() =>
-  import("./ProductionOrderDetail").then((m) => ({ default: m.ProductionOrderDetail })),
+  import("./ProductionOrderEdit").then((page) => ({ default: page.ProductionOrderEdit })),
 );
 
 // ─── Main page ─────────────────────────────────────────────────────────────
@@ -353,7 +353,7 @@ const ProductionOrderDetailInlineEditor = lazy(() =>
    at the top) so Rules of Hooks are respected when
    the ?edit=1 flip swaps between the read-only body and the lazy inline editor
    (the two children have different hook counts). */
-export function ProductionOrderDetailV2() {
+export function ProductionOrderDetail() {
   const [params] = useSearchParams();
   const location = useLocation();
   if (params.get("edit") === "1") {
@@ -370,10 +370,10 @@ export function ProductionOrderDetailV2() {
       </LazySlot>
     );
   }
-  return <ProductionOrderDetailV2ReadOnly />;
+  return <ProductionOrderDetailReadOnly />;
 }
 
-function ProductionOrderDetailV2ReadOnly() {
+function ProductionOrderDetailReadOnly() {
   const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -523,7 +523,7 @@ function ProductionOrderDetailV2ReadOnly() {
      missing (docs/bugs/0853). */
   const goAddLine = () => docRef && navigate(addLineHref(PRODUCTION_ORDER_REF.pagePath(docRef)));
   // Render + download the Production Order PDF via the shared jspdf generator (client-side),
-  // mirroring the V1 ProductionOrderDetail handler. The old `?print=1` navigation
+  // mirroring the V1 ProductionOrderEdit handler. The old `?print=1` navigation
   // was dead — nothing consumed that param — so the button did nothing.
   const deliverPrintPdf = (action: PdfAction) => {
     if (!purchaseOrder) return;
@@ -631,7 +631,7 @@ function ProductionOrderDetailV2ReadOnly() {
          owner precedent for the rule is sales-side, so it is not covered by the
          letter of any report. It is swept because the SHAPE is identical, not
          the vocabulary — this render was byte-for-byte the pre-#647
-         SalesOrderDetailV2 line-item cell (bold description, then the code and
+         SalesOrderDetail line-item cell (bold description, then the code and
          `· description2` sharing one muted line), i.e. the exact thing the owner
          reported. The operator already reads the description on the bold line;
          the code beneath it is the same identity twice. The V1 purchase detail
@@ -657,7 +657,7 @@ function ProductionOrderDetailV2ReadOnly() {
               </div>
             )}
             {/* The line's REMARK (purchase_order_items.notes) — the SO line's
-                twin, rendered the same way (SalesOrderDetailV2's Item cell).
+                twin, rendered the same way (SalesOrderDetail's Item cell).
                 Owner 2026-09-04: 「SO line 和 Production Order line 的 remarks」. This is not
                 a duplicate of the identity above: it is free text that appears
                 nowhere else on the row, and on the 923 of 1,117 migrated
@@ -696,7 +696,7 @@ function ProductionOrderDetailV2ReadOnly() {
        renders under the item above, where it is read. This column exists so the
        remark is SEARCHABLE, filterable and lands in the CSV export: a `render`
        has no getValue, so without it the text is invisible to every one of
-       those. Exact twin of SalesOrderDetailV2's Remark column. */
+       those. Exact twin of SalesOrderDetail's Remark column. */
     {
       key: "remark",
       label: "Remark",
@@ -1190,4 +1190,4 @@ function ProductionOrderDetailV2ReadOnly() {
   );
 }
 
-export default ProductionOrderDetailV2;
+export default ProductionOrderDetail;

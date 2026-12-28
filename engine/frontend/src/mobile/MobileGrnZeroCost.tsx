@@ -4,7 +4,7 @@
    money, and the refusal is a good one: it names the offending lines, what each
    item normally costs, and the two ways out — enter the unit price from the
    supplier's goods-received document, or tick "Received free" on that line.
-   Desktop has both controls on `GoodsReceivedDetail`. Mobile had NEITHER: the
+   Desktop has both controls on `GoodsReceivedEdit`. Mobile had NEITHER: the
    receipt screen offered "Post" and "Cancel", `zeroCostAck` appeared nowhere in
    `frontend/src/mobile`, and the convert wizard's own copy of the message told
    the receiver to "open the receipt on desktop". A receiver on the warehouse

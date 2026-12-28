@@ -2984,7 +2984,7 @@ deliveryOrdersMfg.get('/deliverable-so-lines', async (c) => {
        purpose — its own comment says "a 2990 SO may be converted while browsing
        as Houzs", because the Delivery Planning board is a shared cross-company
        queue.
-     · The Create-DO FORM (DeliveryOrderNewV2) prefilled itself from
+     · The Create-DO FORM (DeliveryOrderNew) prefilled itself from
        GET /mfg-sales-orders/:docNo, which IS wrapped in scopeToCompany. For a
        2990- mirrored SO (company_id = 2, stamped by so-mirror.ts) read while the
        active company is HOUZS, that answers 404 — so the form rendered EMPTY
@@ -5068,7 +5068,7 @@ deliveryOrdersMfg.patch('/:id/items/:itemId', async (c) => {
      unit_cost_sen for a non-finance caller (#600), so a client that seeds its
      line draft off the detail payload and echoes it back would round-trip the
      stripped field as a genuine 0 and wipe the line's cost basis — the DR bug
-     #632, on the DO. Latent today (the routed DeliveryOrderDetailV2 sends only
+     #632, on the DO. Latent today (the routed DeliveryOrderDetail sends only
      rackId on this PATCH), but the endpoint accepts any caller's body and the
      un-repointed 2990 POS/admin app is a live consumer of these APIs. Keep the
      stored cost instead; a finance caller is unaffected. DO NOT relax this to a

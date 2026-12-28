@@ -2,7 +2,7 @@
    Inventory — design-system reskin (2026-07-16)
 
    The page frame is now FULL-BLEED and matches the PO/SO V2 pages
-   (PurchaseOrdersListV2 / SalesOrderDetailListing): the header is the
+   (PurchaseOrdersList / SalesOrderDetailListing): the header is the
    shared <PageHeader> (tabs ride in its actions slot), every KPI tile
    is the shared <StatCard>, the drawer / modal headers and the
    "Failed to load" banners are Tailwind token markup, and the buttons

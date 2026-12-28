@@ -155,15 +155,15 @@ export const transferToColumnLabel = (destination: TransferDoc): string =>
    be wrong. Three columns survive the 2026-08-18 unification still reading
    "Source PO", and they are correct:
 
-     frontend/src/pages/scm-v2/SalesInvoicesListV2.tsx      (source_pos)
-     frontend/src/pages/scm-v2/MfgDeliveryOrdersListV2.tsx  (source_pos)
+     frontend/src/pages/scm-v2/SalesInvoicesList.tsx      (source_pos)
+     frontend/src/pages/scm-v2/MfgDeliveryOrdersList.tsx  (source_pos)
      frontend/src/mobile/source-chips.tsx                   (SourcePosRowMobile)
 
    They name the purchase order the GOODS came from — resolved from batch_no on
    the stock ledger, GRN-healed, and capable of reading "STOCK ADJ" when the
    stock entered through a PO-less adjustment. That is a physical fact about
    inventory, not a document transfer: a Sales Invoice is never transferred
-   FROM a Purchase Order, and SalesInvoicesListV2's own comment says so ("an SI
+   FROM a Purchase Order, and SalesInvoicesList's own comment says so ("an SI
    is born FROM a Sales Order, so 'Assigned SO' is wrong here"). Titling them
    "Transfer From (PO)" would assert a lineage that does not exist and cannot be
    clicked through. Different relationship, different words — on purpose. */

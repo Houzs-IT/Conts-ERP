@@ -16,10 +16,10 @@ import { projectInfoApi } from "./customerPropertyApi";
 import { EMPTY_CUSTOMER_PROPERTY, fromProject, missingFields, toProjectBody, type CustomerPropertyValue } from "./customerPropertyModel";
 import { errorText } from "./renovationModel";
 import { Dialog } from "./renovationUi";
-import type { ProjectDetailV2 } from "./simpleApi";
+import type { RenovationProjectDetail } from "./simpleApi";
 
 export function CustomerInfoCard({ d, canWrite, onDone, onError: _onError }: {
-  d: ProjectDetailV2; canWrite: boolean; onDone: (text: string) => void; onError: (text: string) => void;
+  d: RenovationProjectDetail; canWrite: boolean; onDone: (text: string) => void; onError: (text: string) => void;
 }) {
   const id = d.project.id;
   const info = useQuery(["renovation", "customer-info", id], () => projectInfoApi.get(id).catch(() => null), [id]);

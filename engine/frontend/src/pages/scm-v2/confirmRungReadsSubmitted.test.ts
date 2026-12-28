@@ -104,16 +104,16 @@ function productionSources(dir = SRC): string[] {
    see it was decided rather than missed. */
 const NOT_IN_SCOPE = new Set([
   'pages/scm-v2/do-list-status.ts',                    // delivery order — own vocabulary
-  'pages/scm-v2/DeliveryOrderDetailV2.tsx',            // delivery order
-  'pages/scm-v2/MfgDeliveryOrdersListV2.tsx',          // delivery order
+  'pages/scm-v2/DeliveryOrderDetail.tsx',            // delivery order
+  'pages/scm-v2/MfgDeliveryOrdersList.tsx',          // delivery order
   'vendor/scm/lib/packing-list-model.ts',              // delivery order rung
   'pages/scm-v2/ConsignmentNotes.tsx',                 // consignment — not named
   'pages/scm-v2/ConsignmentOrders.tsx',                // consignment — not named
   'pages/scm-v2/PurchaseConsignmentReturns.tsx',       // consignment — not named
   'pages/scm-v2/PurchaseReturnDetailV2.tsx',           // purchase return — not named
-  'pages/scm-v2/PurchaseReturnsListV2.tsx',            // purchase return — not named
-  'pages/scm-v2/StockTakesListV2.tsx',                 // stock take — not named
-  'pages/scm-v2/StockTransfersListV2.tsx',             // stock transfer — not named
+  'pages/scm-v2/PurchaseReturnsList.tsx',            // purchase return - not named
+  'pages/scm-v2/StockTakesList.tsx',                 // stock take - not named
+  'pages/scm-v2/StockTransfersList.tsx',             // stock transfer - not named
   'vendor/scm/lib/pms-project-status.ts',              // PMS project — a different module
   'mobile/MobilePMS.tsx',                              // PMS project
   'pages/announcements/InboxView.tsx',                 // an acknowledgement, not a document status

@@ -33,7 +33,7 @@ const ALLOWED = new Map<string, string>([
   ['vendor/scm/lib/grn-list-export.ts', "AutoCount's goods receipt captions (Agent) for the exported file."],
   ['vendor/scm/lib/pi-list-export.ts', "AutoCount's purchase invoice captions (Agent) for the exported file."],
   ['vendor/scm/lib/sales-order-pdf.ts', "The printed sales order's label column (Agent); a words-only sweep does not re-lay a PDF."],
-  ['pages/scm-v2/SalesInvoicesListV2.tsx', 'Keeps "SI No." as the exportLabel of the Doc. No. column, for the exported file.'],
+  ['pages/scm-v2/SalesInvoicesList.tsx', 'Keeps "SI No." as the exportLabel of the Doc. No. column, for the exported file.'],
   ['vendor/scm/lib/sales-invoice-pdf.ts', 'The printed invoice\'s narrow "Disc" column; a words-only sweep does not re-lay a PDF table.'],
 ]);
 

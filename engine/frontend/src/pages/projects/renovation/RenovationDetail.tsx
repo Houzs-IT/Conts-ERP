@@ -19,7 +19,7 @@ import { cn } from "../../../lib/utils";
 import { renovationApi, type ProjectDetail } from "./renovationApi";
 import { creditNoteToConfirm, errorText, money, shortDate, supplyLabel, supplyTone } from "./renovationModel";
 import { Dialog, Field, Pill, SkipReasonDialog, inputClass } from "./renovationUi";
-import { simpleApi, type ProjectDetailV2 } from "./simpleApi";
+import { simpleApi, type RenovationProjectDetail } from "./simpleApi";
 import { BrandFact, FinanceKindFact } from "./ProjectBrandFacts";
 import { SiteTasksPanel } from "./SiteTasksPanel";
 import { FlowPanel } from "./FlowPanel";
@@ -121,7 +121,7 @@ export function RenovationDetail({ id, canWrite, embedded = false }: { id: numbe
 }
 
 /** The facts worth a glance, inside the step card: only those that say something (no row of dashes). */
-function ProjectFacts({ d, canWrite, onDone, onError }: { d: ProjectDetailV2; canWrite: boolean; onDone: (t: string) => void; onError: (t: string) => void }) {
+function ProjectFacts({ d, canWrite, onDone, onError }: { d: RenovationProjectDetail; canWrite: boolean; onDone: (t: string) => void; onError: (t: string) => void }) {
   const facts: Array<[string, ReactNode]> = [];
   const handover = d.handover?.signed_at ?? d.project.handed_over_at;
   if (d.so && !d.financeHidden) {

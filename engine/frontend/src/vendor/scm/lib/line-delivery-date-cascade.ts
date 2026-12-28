@@ -11,9 +11,9 @@
 // than an assignment, and it is the half a hand-written copy forgets.
 //
 // WHY IT IS A MODULE. The same effect was written inline in SalesOrderNew
-// (PR-E) and NOT in DeliveryOrderNewV2, which is exactly how the owner found
+// (PR-E) and NOT in DeliveryOrderNew, which is exactly how the owner found
 // it: the sales order followed and the delivery order did not, on a screen that
-// looks the same. Meanwhile DeliveryOrderNewV2's own payload builder carried a
+// looks the same. Meanwhile DeliveryOrderNew's own payload builder carried a
 // comment promising "a header-change cascade skips lines they typed by hand"
 // since 0807 — describing a cascade that did not exist on that page. A rule
 // hand-copied per form is a rule that will disagree with itself; both forms now

@@ -2,7 +2,7 @@
    Sales Order Maintenance — design-system reskin (2026-07-16)
 
    The page frame is now FULL-BLEED and matches the PO/DO V2 list pages
-   (PurchaseOrdersListV2 / MfgDeliveryOrdersListV2): the header, the
+   (PurchaseOrdersList / MfgDeliveryOrdersList): the header, the
    section-jump pills and the info banners are all Tailwind utilities
    inline in the TSX (see those files for the reference patterns).
 

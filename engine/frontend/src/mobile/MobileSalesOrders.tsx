@@ -68,7 +68,7 @@ const isCancelled = (r: SoRow) => (r.status ?? "").toLowerCase() === "cancelled"
 const isDraft = (r: SoRow) => (r.status ?? "").toLowerCase() === "draft";
 const soDate = (r: SoRow) => r.so_date ?? r.created_at ?? null;
 
-/* Brand + tone — copied verbatim from the desktop list (MfgSalesOrdersListV2:
+/* Brand + tone - copied verbatim from the desktop list (MfgSalesOrdersList:
    brandOf/brandTone) so both surfaces resolve the same tone from the same
    payload. 2990/SOFA = success, BEDFRAME = accent, AKEMI/blank = neutral, any
    other brand = warning. Mirrored, not paraphrased. */
@@ -151,7 +151,7 @@ function rangeToDates(range: Range): { from?: string; to?: string } {
 
 /* Status filter → the endpoint's exact `status` value. One entry per backend
    vocabulary status (mfg-sales-orders.ts SO_STATUSES) in lifecycle order —
-   desktop parity (MfgSalesOrdersListV2 SO_STATUS_TABS). Every status is listed
+   desktop parity (MfgSalesOrdersList SO_STATUS_TABS). Every status is listed
    with its live server count so the buckets always sum to All and no order can
    hide inside an unlisted status (the old three-bucket sheet hid
    READY_TO_SHIP / DELIVERED / ... exactly like the desktop strip did). The old

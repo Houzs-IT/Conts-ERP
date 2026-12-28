@@ -1,6 +1,6 @@
 /* ActivityRow — one dot-and-line entry in a detail page's activity timeline.
 
-   Lifted out of SalesInvoiceDetailV2 unchanged. That file sat three lines under
+   Lifted out of SalesInvoiceDetail unchanged. That file sat three lines under
    the 2,000-line cap, so the change-log wiring could not be added to it without
    first taking something out, and this is the piece that was least entangled
    with the page: four props, no page state, no data fetching.

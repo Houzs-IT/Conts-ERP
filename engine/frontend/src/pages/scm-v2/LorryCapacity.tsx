@@ -46,7 +46,7 @@ const DATE_INPUT =
   'h-[30px] rounded-md border border-border bg-surface px-2 text-[12px] text-ink outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20';
 
 /* Segmented control — the FilterPills / ViewToggle slab from the reference
-   list pages (PurchaseOrdersListV2). Replaces the bespoke `.segment` pill. */
+   list pages (PurchaseOrdersList). Replaces the bespoke `.segment` pill. */
 function SegmentedControl<T extends string>({
   options, value, onChange, label,
 }: {

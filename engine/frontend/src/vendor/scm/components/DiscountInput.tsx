@@ -29,7 +29,7 @@
 //   • PcLineCard.tsx           (Purchase Consignment card)
 //   • PurchaseOrderNew.tsx     (inline)
 //   • PurchaseConsignmentOrderNew.tsx (inline)
-//   • GoodsReceivedDetail.tsx  (inline; disabled when line locked)
+//   • GoodsReceivedEdit.tsx  (inline; disabled when line locked)
 //   • PurchaseConsignmentReceiveDetail.tsx (inline; ditto)
 // ----------------------------------------------------------------------------
 import { useEffect, useRef, useState, type CSSProperties } from 'react';

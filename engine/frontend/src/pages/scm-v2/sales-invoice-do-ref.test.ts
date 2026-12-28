@@ -13,7 +13,7 @@ import { describe, expect, test } from "vitest";
 
 type SiHeader = { do_number?: string | null; delivery_order_id?: string | null };
 
-/* The function under test, mirrored from SalesInvoiceDetailV2.tsx. Kept here
+/* The function under test, mirrored from SalesInvoiceDetail.tsx. Kept here
    rather than imported because the page pulls the whole app shell; the VALUE
    being pinned is the rule, and the rule is one line. */
 const doOf = (h: SiHeader): string => h.do_number || "—";

@@ -1,6 +1,6 @@
 // ----------------------------------------------------------------------------
 // so-amendment-diff-card — one SO amendment line as WAS / REQUESTING, the card
-// the amendment job card (AmendmentDetailV2) renders per line. Its own module so
+// the amendment job card (AmendmentDetail) renders per line. Its own module so
 // the queue's quick view (AmendmentQuickView) shows the SAME card rather than a
 // second rendering of the same diff, and without pulling the job card's PDF
 // generator into the list route.

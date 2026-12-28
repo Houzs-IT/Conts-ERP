@@ -221,7 +221,7 @@ const PREDICATES = {
    *                                 owner named on 2026-07-15)
    *
    * WHY THIS EXISTS. Four frontend sites — App.tsx SoMaintenanceGuard,
-   * MfgSalesOrdersListV2 `canMaintain`, MobileApp's `directorOnly` menu row and
+   * MfgSalesOrdersList `canMaintain`, MobileApp's `directorOnly` menu row and
    * its overlay — all gated the page on `isDirectorUser` ALONE. That cohort is
    * {`*`, Super Admin, Sales Director, Finance Manager}. The cohort the API lets
    * WRITE is {`*`, flat-key holders, Procurement/Purchasing, Operation Manager,
