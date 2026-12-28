@@ -5,7 +5,7 @@
 //
 // Two owner quotes were cited here and have been removed: neither appears in any
 // message he sent in the session that produced this file. See
-// pages/scm-v2/row-menus.ts for the full provenance note.
+// pages/scm/row-menus.ts for the full provenance note.
 //
 // Same unified layout as the other nine generators: real letterhead, the shared
 // info block, the shared table look, the footer (doc no · portal · page n of m)

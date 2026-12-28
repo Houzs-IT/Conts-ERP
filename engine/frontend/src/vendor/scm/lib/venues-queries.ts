@@ -51,7 +51,7 @@ export type VenueOrigin = 'PROJECT' | 'SHOWROOM';
 /** Response of GET /mfg-sales-orders/active-venue — the venue the logged-in
  *  salesperson is BOUND to, which the New-SO form offers as a DEFAULT.
  *
- *  Declared HERE, once, because desktop (pages/scm-v2/SalesOrderNew) and mobile
+ *  Declared HERE, once, because desktop (pages/scm/SalesOrderNew) and mobile
  *  (mobile/MobileNewSO) both consume it and the two must not drift: the rule
  *  that produced it lives in ONE place on the backend
  *  (scm/lib/venue-binding.ts), and its wire shape belongs in one place too.

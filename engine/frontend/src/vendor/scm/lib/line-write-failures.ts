@@ -38,7 +38,7 @@
 //
 // PURE ON PURPOSE — no React, no fetch — so both surfaces can share it and it
 // is testable without mounting a 3,700-line screen. Desktop reaches it through
-// pages/scm-v2/so-add-lines.ts, which already owned this vocabulary and now
+// pages/scm/so-add-lines.ts, which already owned this vocabulary and now
 // backs onto it rather than keeping a second copy.
 // ----------------------------------------------------------------------------
 

@@ -26,7 +26,7 @@ import "./mobile.css";
 /*
  * MobileFairReport — the phone surface of the Fair Report (the exhibition-sales
  * report with three document-stage views: Sales Orders / Delivery / Invoices).
- * It is the phone twin of the desktop pages/scm-v2/FairReport.tsx and reuses the
+ * It is the phone twin of the desktop pages/scm/FairReport.tsx and reuses the
  * SAME read hooks (useFairReport / useFairReportDetail → GET /scm/reports/
  * fair-report[/:docNo]); the server does all the fair-anchoring, the money
  * splits and the per-stage summaries, so this screen only fetches, filters and
@@ -368,7 +368,7 @@ function InvoiceCard({ r, onOpen }: { r: FairInvoiceRow; onOpen: () => void }) {
 
 // ── per-stage summary cards ─────────────────────────────────────────────────
 // SO / DO / Invoice each get a header summary (the desktop KpiRow —
-// pages/scm-v2/FairReport.tsx:412-465 — plus the SO filtered-totals foot,
+// pages/scm/FairReport.tsx:412-465 - plus the SO filtered-totals foot,
 // 531-553). Before this only the P&L tab carried a summary card, so a manager
 // scanning the SO / Delivery / Invoice tabs saw just "<n> records" with no
 // Revenue / Outstanding / Paid / cost / margin header. Money math stays on the

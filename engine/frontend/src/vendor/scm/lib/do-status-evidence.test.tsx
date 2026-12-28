@@ -5,8 +5,8 @@
  *
  *   · frontend/src/mobile/MobilePOD.tsx            evidence — via a RAW fetch
  *   · frontend/src/mobile/MobileDeliveryPlanning.tsx   none  — raw fetch
- *   · frontend/src/pages/scm-v2/DeliveryOrderDetail.tsx   none - shared hook
- *   · frontend/src/pages/scm-v2/MfgDeliveryOrdersList.tsx none - shared hook
+ *   · frontend/src/pages/scm/DeliveryOrderDetail.tsx   none - shared hook
+ *   · frontend/src/pages/scm/MfgDeliveryOrdersList.tsx none - shared hook
  *
  * The cause was a TYPE, not four careless call sites.
  * `useUpdateMfgDeliveryOrderStatus` was declared `{ id, status }` and posted

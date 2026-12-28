@@ -14,7 +14,7 @@ import { useChoice } from "../vendor/scm/components/ChoiceDialog";
 import { useAuth } from "../auth/AuthContext";
 import { pettyPath, useFinanceAction, useFloats, useOverrides, type FloatRow } from "./claimsQueries";
 import { Money, usePettyOptions } from "./ClaimsParts";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 
 type Tab = "floats" | "overrides";
 const ringgitToSen = (v: string): number | null => {

@@ -36,7 +36,7 @@ import {
 import { fmtSen } from "../lib/scm";
 import { formatDate } from "../lib/utils";
 import { PAYMENT_METHOD_CODES, PAYMENT_METHOD_DEFAULT_LABELS } from "../vendor/scm/lib/payment-methods";
-import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPreviewModal";
+import { PrintPreviewModal, usePrintPreview } from "../components/scm/PrintPreviewModal";
 import type { PdfAction } from "../vendor/scm/lib/pdf-common";
 import { humaniseStatusKey, statusLabel, type StatusDocType } from "../vendor/scm/lib/status-pill";
 import { PROPERTY_OS_SIGN_IN, signsInThroughPropertyOs } from "../pages/team/useMemberSignIn";
@@ -1467,7 +1467,7 @@ function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, o
   };
   /* One deliver step per printable doc type; the preview dialog picks which of
      its three exits (view / print / download) runs. Phone and desktop now open
-     the SAME Print preview — see components/scm-v2/PrintPreviewModal. */
+     the SAME Print preview - see components/scm/PrintPreviewModal. */
   const printableDocTitle =
     moduleKey === "delivery-orders-mfg"
       ? "Delivery Order"

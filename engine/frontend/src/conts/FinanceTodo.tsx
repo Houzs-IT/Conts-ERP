@@ -1,4 +1,4 @@
-// Conts: /scm/finance — Finance's To do (ported from Houzs pages/scm-v2/finance/FinanceTodo.tsx, the owner's Claude
+// Conts: /scm/finance - Finance's To do (ported from Houzs pages/scm/finance/FinanceTodo.tsx, the owner's Claude
 // Design "Finance-1a-To-do"): what is waiting on you, on others, and what was done today, with the month's checklist.
 // Every job is raised on the server from the live books (backend conts/finance-todo.ts); each one says what it is,
 // how long it has waited, and links to the screen where it is handled. Houzs's money board, tasks, routines and

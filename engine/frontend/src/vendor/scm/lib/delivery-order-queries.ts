@@ -416,7 +416,7 @@ function refreshAfterDoStatus(qc: ReturnType<typeof useQueryClient>, id: string)
    backend/src/scm/routes/document-cancel-routes.ts). Its own hook so `reason`
    is REQUIRED by the type rather than an optional field on the status hook a
    caller could forget. No onError: the one caller
-   (pages/scm-v2/use-do-cancel-action.ts) reports the refusal itself, and a
+   (pages/scm/use-do-cancel-action.ts) reports the refusal itself, and a
    second notice here would say it twice. */
 export const useCancelMfgDeliveryOrder = () => {
   const qc = useQueryClient();

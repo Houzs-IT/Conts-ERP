@@ -10,7 +10,7 @@ import { fmtDate, fmtSenPlain } from "../vendor/shared/format";
 import { useSuppliers } from "../vendor/scm/lib/suppliers-queries";
 import { useDebtors } from "./debtorQueries";
 import { usePartyLedger, type PartyKind, type PartyLedgerLine } from "./partyLedgerQueries";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { unconfirmedReceivedLine } from "./customerMoneyWords";
 
 const myt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);

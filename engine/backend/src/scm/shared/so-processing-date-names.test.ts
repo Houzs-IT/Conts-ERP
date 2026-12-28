@@ -50,9 +50,9 @@ import soSaveProblemsSrc from './so-save-problems.ts?raw';
 import salesSrcRaw from '../../routes/sales.ts?raw';
 import acWritebackSrc from '../../services/autocount-writeback.ts?raw';
 import probeSoDateXorSrc from '../../../scripts/probe-so-date-xor.mjs?raw';
-import feConsignmentOrdersSrc from '../../../../frontend/src/pages/scm-v2/ConsignmentOrders.tsx?raw';
-import feSoAuditLabelsSrc from '../../../../frontend/src/pages/scm-v2/so-audit-labels.ts?raw';
-import feSoDetailSrc from '../../../../frontend/src/pages/scm-v2/SalesOrderDetail.tsx?raw';
+import feConsignmentOrdersSrc from '../../../../frontend/src/pages/scm/ConsignmentOrders.tsx?raw';
+import feSoAuditLabelsSrc from '../../../../frontend/src/pages/scm/so-audit-labels.ts?raw';
+import feSoDetailSrc from '../../../../frontend/src/pages/scm/SalesOrderDetail.tsx?raw';
 import feSoDetailGatesSrc from '../../../../frontend/src/vendor/scm/lib/so-detail-gates.ts?raw';
 const mfgSoSrc = soRouterSource();
 

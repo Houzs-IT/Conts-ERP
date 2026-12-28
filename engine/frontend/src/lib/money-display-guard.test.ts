@@ -133,7 +133,7 @@ const DATE_SHAPES: Shape[] = [
 const DATE_ALLOWED: Array<{ file: string; line: string; why: string }> = [
   { file: 'src/conts/DepartmentSpend.tsx', line: '{r.date}', why: "card W-C rewrites this page's dates with its period sentence (coordinator, 26 Dec 2026)" },
   { file: 'src/conts/irQuote.ts', line: 'q.quoteDate', why: "writes the sales order's stored note, not a screen; PR #2051 is changing this file" },
-  { file: 'src/pages/scm-v2/Trips.tsx', line: 'timeCounts.awaitingDate', why: 'a count of orders waiting for a date, not a date' },
+  { file: 'src/pages/scm/Trips.tsx', line: 'timeCounts.awaitingDate', why: 'a count of orders waiting for a date, not a date' },
 ];
 
 const DATE_SELF_TEST: Array<{ shape: number; bad: string; good: string }> = [

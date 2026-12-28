@@ -40,7 +40,7 @@
 //
 //   backend/src/scm/routes/document-flow.ts        the relationship graph
 //   backend/src/scm/routes/po-so-coverage.ts       via that re-export, x2
-//   frontend/src/pages/scm-v2/po-relationship-map.ts   the PO Relationship Map
+//   frontend/src/pages/scm/po-relationship-map.ts   the PO Relationship Map
 //   frontend/src/vendor/scm/lib/purchase-order-pdf.ts  the PRINTED PO
 //   backend/scripts/lib/doc-ref-repair-core.mjs    the 2990 doc-ref repair
 //   backend/scripts/backfill-po-so-item-links.mjs  SQL predicate + parser
@@ -155,8 +155,8 @@ export const transferToColumnLabel = (destination: TransferDoc): string =>
    be wrong. Three columns survive the 2026-08-18 unification still reading
    "Source PO", and they are correct:
 
-     frontend/src/pages/scm-v2/SalesInvoicesList.tsx      (source_pos)
-     frontend/src/pages/scm-v2/MfgDeliveryOrdersList.tsx  (source_pos)
+     frontend/src/pages/scm/SalesInvoicesList.tsx      (source_pos)
+     frontend/src/pages/scm/MfgDeliveryOrdersList.tsx  (source_pos)
      frontend/src/mobile/source-chips.tsx                   (SourcePosRowMobile)
 
    They name the purchase order the GOODS came from — resolved from batch_no on

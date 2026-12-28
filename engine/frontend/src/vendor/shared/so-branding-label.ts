@@ -11,7 +11,7 @@
 // doc comments above two separate copies of it both promised a non-blank
 // fallback:
 //
-//   frontend/src/pages/scm-v2/ConsignmentOrders.tsx (pre-fix, line 270)
+//   frontend/src/pages/scm/ConsignmentOrders.tsx (pre-fix, line 270)
 //     "· first item ACCESSORY / OTHERS → "2990" (no dedicated furniture brand)"
 //   backend/src/scm/routes/mfg-sales-orders.ts (line 1479)
 //     "MATTRESS → first_item_branding (its own brand) ?? "2990 Mattress",

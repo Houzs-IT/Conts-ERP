@@ -1,5 +1,5 @@
 import type { CellHookData } from 'jspdf-autotable';
-import { resolveApiAssetUrl } from '../../../components/scm-v2/PhotoGallery';
+import { resolveApiAssetUrl } from '../../../components/scm/PhotoGallery';
 import { correlatedFetch } from '../../../lib/requestCorrelation';
 import { loadSkuPhotoThumbUrl } from './mfg-products-queries';
 import type { PdfPhotoImage } from './pdf-item-photos';

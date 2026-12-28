@@ -9,7 +9,7 @@ import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useAuth } from "../auth/AuthContext";
 import { fmtSenPlain } from "../vendor/shared/format";
 import { useDecideLimit, useLimitRequests, type LimitRequest } from "./projectLimitQueries";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 
 const asked = (r: LimitRequest): string =>
   r.kind === "pct" ? `Limit to ${((r.pct_bp ?? 0) / 100).toFixed(1)}% of what was paid` : `${r.kind === "budget" ? "Budget" : "Limit"} + RM ${fmtSenPlain(r.amount_sen ?? 0)}`;

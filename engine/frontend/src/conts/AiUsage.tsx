@@ -8,7 +8,7 @@ import { PageHeader } from "../components/Layout";
 import { StatCard } from "../components/StatCard";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { fmtDateTime } from "../vendor/shared/format";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 
 type FeatureUsage = {
   feature: string; label: string; calls: number; failures: number; readRatePct: number | null; rm: number;

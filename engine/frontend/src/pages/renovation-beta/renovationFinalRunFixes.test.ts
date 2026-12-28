@@ -1,7 +1,7 @@
 /* Owner live check on project 99 "TESTING" (24 Oct 2026): one DO status wording on every screen, and the Site & photos
    timeline grouped per source document or defect within a day. */
 import { describe, expect, it } from "vitest";
-import { doDeliveredDay, doStatusWords } from "../scm-v2/renovationDoStatus";
+import { doDeliveredDay, doStatusWords } from "../scm/renovationDoStatus";
 import { statusTone } from "./BetaDocTabs";
 import { cardMeta, photoTimeline } from "./renovationBetaPhotosModel";
 import type { ProjectPhoto } from "./renovationBetaMediaApi";

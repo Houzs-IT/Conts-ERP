@@ -28,7 +28,7 @@ import {
   type PlanningOrder,
 } from '../lib/delivery-planning-queries';
 import { useNotify } from './NotifyDialog';
-import styles from '../../../pages/scm-v2/Suppliers.module.css';
+import styles from '../../../pages/scm/Suppliers.module.css';
 import { DateField } from "./DateField";
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;

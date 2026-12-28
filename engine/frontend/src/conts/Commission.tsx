@@ -21,7 +21,7 @@ import { StatCard } from "../components/StatCard";
 import { Modal } from "../vendor/scm/components/Modal";
 import { DateField } from "../vendor/scm/components/DateField";
 import { fmtDate } from "../vendor/shared/format";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { useDialog } from "../hooks/useDialog";
 import {
   bpFromPct, claimParts, claimsOf, personMonths, pctText, personTotals, senFromRm, stageText, useCommission, useDeleteScheme, useRecordPayout, useSaveScheme,

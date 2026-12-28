@@ -56,4 +56,4 @@ export const HIST_FIELD_LABEL: Record<string, string> = {
    divergence waiting to happen, not a presentation difference.
    (Mobile importing a pure data module out of `pages/` follows
    MobileMailCenter.tsx, which reads `pages/MailCenter/mail-labels`.) */
-export { SO_AUDIT_MONEY_FIELDS as HIST_MONEY_FIELDS } from "../pages/scm-v2/so-audit-labels";
+export { SO_AUDIT_MONEY_FIELDS as HIST_MONEY_FIELDS } from "../pages/scm/so-audit-labels";

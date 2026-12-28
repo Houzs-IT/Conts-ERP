@@ -22,7 +22,7 @@ import { exportPettyCash } from "./pettyCashExport";
 import { FormalInvoiceControl, formalInvoiceLine } from "./FormalInvoiceControl";
 import { projectLabel } from "./Pickers";
 import { useProjectOptions } from "./projectLimitQueries";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 
 const ringgitToSen = (v: string): number | null => {
   const n = Number(v.replace(/[,\s]/g, "").replace(/^RM/i, ""));

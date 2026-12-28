@@ -7,7 +7,7 @@ import { PageHeader } from "../components/Layout";
 import { Button } from "../components/Button";
 import { DataTable, type Column } from "../components/DataTable";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 
 export type StaffEmailRow = { userId: string; name: string; department: string | null; email: string | null; source: "finance" | "login" | null };
 

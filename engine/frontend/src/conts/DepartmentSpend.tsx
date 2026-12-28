@@ -10,7 +10,7 @@ import { StatCard } from "../components/StatCard";
 import { DateField } from "../vendor/scm/components/DateField";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { fmtDate } from "../vendor/shared/format";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 
 /** Days from one date to another, both counted: the length of the period the page compares with the one before it. */
 const spanDays = (from: string, to: string): number => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;

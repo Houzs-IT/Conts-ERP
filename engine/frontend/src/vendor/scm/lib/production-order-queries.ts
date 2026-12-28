@@ -622,7 +622,7 @@ export function useConfirmProductionOrder() {
 /** Cancel a Production Order. The REASON is mandatory (owner 2026-09-09: 「Production Order cancelled 不需要
  *  审批，只需要 remark 原因取消」) — the server's cancel guard refuses a body
  *  without one (400 reason_required) and records it in the cancellation ledger,
- *  so every surface has to ask for it. Use usePoCancelAction (pages/scm-v2/
+ *  so every surface has to ask for it. Use usePoCancelAction (pages/scm/
  *  use-po-cancel-action.ts) rather than calling this with words of your own. */
 export function useCancelProductionOrder() {
   const qc = useQueryClient();

@@ -41,8 +41,8 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
    WHAT IS PINNED: the two files IMPORT the declaration and do not re-type it.
    A literal cannot drift from a constant it does not contain. */
 const DO_TRANSFER_SURFACES = [
-  "frontend/src/pages/scm-v2/DeliveryOrderDetail.tsx",
-  "frontend/src/pages/scm-v2/MfgDeliveryOrdersList.tsx",
+  "frontend/src/pages/scm/DeliveryOrderDetail.tsx",
+  "frontend/src/pages/scm/MfgDeliveryOrdersList.tsx",
 ];
 
 /* Comments in both files QUOTE the old literal in order to explain it, and that
@@ -137,7 +137,7 @@ describe("the DO→Sales-Invoice transfer is offered from ONE declaration", () =
      if/else-if where a DISPATCHED row matches "Mark signed" and returns so the
      transfer is never rendered at all. */
   test("the list drawer asks do-next-step for both answers, independently", () => {
-    const src = read("frontend/src/pages/scm-v2/MfgDeliveryOrdersList.tsx");
+    const src = read("frontend/src/pages/scm/MfgDeliveryOrdersList.tsx");
     expect(src, "the drawer no longer imports both decisions")
       .toMatch(/import\s*\{[^}]*doAdvanceStep[^}]*siTransferBlockReason[^}]*\}|import\s*\{[^}]*siTransferBlockReason[^}]*doAdvanceStep[^}]*\}/s);
     const code = stripComments(src);

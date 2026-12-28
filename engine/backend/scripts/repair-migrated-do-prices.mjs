@@ -10,7 +10,7 @@
 // the Revenue tile above the list, which sums the same column.
 //
 // WHY IT IS NOT COSMETIC. The DO line's unit price prefills a NEW Sales Invoice
-// (scm/lib/do-line-remaining.ts:326 -> pages/scm-v2/SalesInvoiceFromDo.tsx:321),
+// (scm/lib/do-line-remaining.ts:326 -> pages/scm/SalesInvoiceFromDo.tsx:321),
 // the SI price-drift guard SKIPS a zero on purpose ("an agreed price of 0 has
 // no ratio to drift from", sales-invoices.ts:512), and `migrated_no_stock`
 // gates the sales invoice (post-si-revenue.ts:49) and the purchase invoice

@@ -34,7 +34,7 @@ vi.mock("../vendor/scm/components/PromptDialog", () => ({ usePrompt: () => vi.fn
 vi.mock("../vendor/scm/components/PaymentsTable", async (orig) => ({ ...(await orig<typeof import("../vendor/scm/components/PaymentsTable")>()), PaymentsTable: () => null }));
 vi.mock("../vendor/scm/components/SoLineCard", async (orig) => ({ ...(await orig<typeof import("../vendor/scm/components/SoLineCard")>()), SoLineCard: () => null }));
 
-import { SalesOrderNew } from "../pages/scm-v2/SalesOrderNew";
+import { SalesOrderNew } from "../pages/scm/SalesOrderNew";
 import { accountToSend, copiedAccount } from "./orderCustomerAccount";
 
 const SOURCE = { doc_no: "TC-SO-2611-900", debtor_code: "302-L900", debtor_name: "MR LIM", phone: "+60123456789" };

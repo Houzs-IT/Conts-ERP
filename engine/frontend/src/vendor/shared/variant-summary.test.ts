@@ -16,7 +16,7 @@ import { buildVariantSummary, foldRedundantSpecials } from "./variant-summary";
  *    identical. They were already two hand-maintained copies of one module
  *    with NOTHING guarding them, and this change had to land in both: the
  *    Worker stamps description2 from the backend copy while the SO detail page
- *    (pages/scm-v2/SalesOrderDetail.tsx) recomputes the same summary in the
+ *    (pages/scm/SalesOrderDetail.tsx) recomputes the same summary in the
  *    browser from this one and PREFERS its result. A fix applied to one copy
  *    would look correct on whichever surface the author happened to open.
  */

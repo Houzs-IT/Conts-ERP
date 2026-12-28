@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { Camera, Check } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { readStockTakeSheet, type SheetProposal, type SheetUnmatched } from '../lib/stock-queries';
-import styles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
+import styles from '../../../pages/scm/SalesOrderDetail.module.css';
 
 const READ_AT_ONCE = 3;
 const MAX_EDGE = 2400; // px — sharp enough for handwriting, small enough for the reader

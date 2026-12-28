@@ -34,7 +34,7 @@ import {
 } from '../lib/fabric-queries';
 import { DataGridCompat, type GridColumn } from '../../../components/DataGridCompat';
 import { useConfirm } from './ConfirmDialog';
-import styles from '../../../pages/scm-v2/FabricTracking.module.css';
+import styles from '../../../pages/scm/FabricTracking.module.css';
 
 /* Commander 2026-05-27 (Fix 6): only Price 1 and Price 2 in use today.
    Cycle collapses to a 2-state toggle; PRICE_3 in the schema stays so

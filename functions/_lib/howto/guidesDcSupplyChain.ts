@@ -4,11 +4,11 @@
  * ENGINE_PATH maps each menu address to the engine screen). Written from the engine's real screens:
  *   engine/frontend/src/pages/renovation-beta/* (Projects: All projects, the project workspace, Defects, Hand over)
  *   engine/frontend/src/pages/projects/renovation/CreateRenovationPanel.tsx (New renovation project)
- *   engine/frontend/src/pages/renovation/QuotationsList.tsx + scm-v2/SalesOrderNew.tsx (asQuotation) +
- *     scm-v2/renovationQuotationChrome.tsx (Mark sent / Accepted / Convert to sales order)
+ *   engine/frontend/src/pages/renovation/QuotationsList.tsx + scm/SalesOrderNew.tsx (asQuotation) +
+ *     scm/renovationQuotationChrome.tsx (Mark sent / Accepted / Convert to sales order)
  *   engine/frontend/src/pages/renovation/RenovationSalesOrder.tsx (Progress billing, Bill, New VO) +
  *     renovation/VariationOrderEditor.tsx (VO)
- *   engine/frontend/src/pages/scm-v2/{Suppliers,PurchaseOrderNew,PurchaseOrdersList,PurchaseInvoicesList,
+ *   engine/frontend/src/pages/scm/{Suppliers,PurchaseOrderNew,PurchaseOrdersList,PurchaseInvoicesList,
  *     PaymentVouchers,PaymentVoucherNew,SalesOrderDetail}.tsx, vendor/scm/components/PaymentsTable.tsx
  *   engine/frontend/src/conts/Commission.tsx (Commission, My commission)
  * and the engine's rules (engine/backend/src/services/renovation/flow.ts stages, projectBrand.ts brands,

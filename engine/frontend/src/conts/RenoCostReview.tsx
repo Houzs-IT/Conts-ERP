@@ -7,7 +7,7 @@ import { DataTable, type Column } from "../components/DataTable";
 import { Modal } from "../vendor/scm/components/Modal";
 import { DateField } from "../vendor/scm/components/DateField";
 import { useAuth } from "../auth/AuthContext";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 import {
   belowSpent, CHANGE_KEY, mytDay, pctFromBp, senFromRm, useAlertSettings, useChangeExpectedCost, useCostAlerts, useCostLog, useKeepAlert,
   useSaveAlertSettings, type CostAlert, type CostLogRow,

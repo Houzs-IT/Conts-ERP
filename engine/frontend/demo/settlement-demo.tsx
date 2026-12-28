@@ -22,9 +22,9 @@ import '../src/index.css';
 import '../src/vendor/design-system/tokens.css';
 import { ToastProvider } from '../src/hooks/useToast';
 import { DialogProvider } from '../src/hooks/useDialog';
-import { MerchantRecon } from '../src/pages/scm-v2/MerchantRecon';
-import { BankRecon } from '../src/pages/scm-v2/BankRecon';
-import { SettlementSetup } from '../src/pages/scm-v2/SettlementSetup';
+import { MerchantRecon } from '../src/pages/scm/MerchantRecon';
+import { BankRecon } from '../src/pages/scm/BankRecon';
+import { SettlementSetup } from '../src/pages/scm/SettlementSetup';
 import { fmtSen } from '../src/vendor/shared/format';
 
 // authedFetch refuses to run without a token; the demo server ignores it.

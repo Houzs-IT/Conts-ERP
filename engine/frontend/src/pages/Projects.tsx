@@ -99,7 +99,7 @@ import { useNotifications } from "../hooks/useNotifications";
 import { api, buildQuery } from "../api/client";
 import { formatPhone } from "../vendor/shared/phone";
 import { MediaLightbox } from "../components/MediaLightbox";
-import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPreviewModal";
+import { PrintPreviewModal, usePrintPreview } from "../components/scm/PrintPreviewModal";
 import { formatDate, formatDateTime, formatCurrency, cn, relativeTime, todayInAppTz } from "../lib/utils";
 import { DateField } from "../vendor/scm/components/DateField";
 import type {

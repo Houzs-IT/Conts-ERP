@@ -9,7 +9,7 @@ import { Avatar } from "../../components/Avatar";
 import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { ListSkeleton } from "../../components/Skeleton";
-import { PrintPreviewModal, usePrintPreview } from "../../components/scm-v2/PrintPreviewModal";
+import { PrintPreviewModal, usePrintPreview } from "../../components/scm/PrintPreviewModal";
 import type { TeamMember, Department, Position, Role } from "../../types";
 import { buildDeptNodes, inCompany, statusBadgeProps } from "./teamShared";
 import { TeamMemberProfile } from "./TeamMemberProfile";

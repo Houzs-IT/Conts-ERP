@@ -1,4 +1,4 @@
-/* Phone twin of pages/scm-v2/stock-new-next-step.test.tsx. After a transfer
+/* Phone twin of pages/scm/stock-new-next-step.test.tsx. After a transfer
    is created the phone offers "New stock transfer" beside "Done", and "New"
    must REMOUNT the screen so the next transfer gets its own idempotency key —
    resetting the fields by hand would leave the first transfer's key in place

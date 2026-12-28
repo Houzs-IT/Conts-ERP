@@ -1,5 +1,5 @@
 // MobileRelationshipMap — the PHONE surface of the living Relationship Map
-// (desktop: vendor DocumentFlowModal + scm-v2 DocumentRelationshipMapModal,
+// (desktop: vendor DocumentFlowModal + scm DocumentRelationshipMapModal,
 // PR #1676). One product, two presentations: instead of the desktop's SVG
 // stage-column canvas, the phone renders the SAME graph as a stacked chain
 // list — sales chain and procurement chain as stage-ordered card groups with

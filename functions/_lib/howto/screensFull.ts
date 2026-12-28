@@ -230,7 +230,7 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // engine/frontend/src/pages/renovation/QuotationsList.tsx, scm-v2/renovationQuotationChrome.tsx
+    // engine/frontend/src/pages/renovation/QuotationsList.tsx, scm/renovationQuotationChrome.tsx
     path: '/sales/quotations', title: 'Quotations', company: 'dream_crafter', detail: 'full',
     purpose: 'Renovation quotations and their revisions: draft, sent, accepted, converted to the sales order.',
     sidebar: 'SUPPLY CHAIN > Sales order > Quotations',
@@ -246,7 +246,7 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // engine/frontend/src/pages/scm-v2/SalesOrderDetail.tsx + renovation/RenovationSalesOrder.tsx
+    // engine/frontend/src/pages/scm/SalesOrderDetail.tsx + renovation/RenovationSalesOrder.tsx
     path: '/sales/orders', title: 'Sales orders', company: 'dream_crafter', detail: 'full',
     purpose: 'Sales orders, including renovation contracts with their progress billing, variation orders and payments.',
     sidebar: 'SUPPLY CHAIN > Sales order > Sales orders',
@@ -260,7 +260,7 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // engine/frontend/src/pages/scm-v2/Suppliers.tsx
+    // engine/frontend/src/pages/scm/Suppliers.tsx
     path: '/procurement/suppliers', title: 'Suppliers', company: 'dream_crafter', detail: 'full',
     purpose: 'Suppliers and contractors with their contacts, tax numbers and bound items.',
     sidebar: 'SUPPLY CHAIN > Procurement > Suppliers',
@@ -269,7 +269,7 @@ export const FULL_SCREENS: ScreenEntry[] = [
     actions: [{ label: 'New Supplier', kind: 'button', does: 'Opens the New supplier panel.', permission: 'area:scProcurement:edit' }],
   },
   {
-    // engine/frontend/src/pages/scm-v2/PurchaseOrdersList.tsx
+    // engine/frontend/src/pages/scm/PurchaseOrdersList.tsx
     path: '/procurement/purchase-orders', title: 'Purchase orders', company: 'dream_crafter', detail: 'full',
     purpose: 'Purchase orders to suppliers and contractors, their delivery and receipt status.',
     sidebar: 'SUPPLY CHAIN > Procurement > Purchase orders',

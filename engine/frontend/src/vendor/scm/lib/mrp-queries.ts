@@ -154,7 +154,7 @@ export type MrpResponse = {
 
 /** Stock Status Report / MRP — recomputed server-side on every call. */
 /* `category: null` is the Others tab asking for EVERYTHING and sorting the rows
-   out itself (pages/scm-v2/mrp-views.ts). It is a distinct state from a missing
+   out itself (pages/scm/mrp-views.ts). It is a distinct state from a missing
    parameter and from 'all', and it is typed rather than encoded as a magic
    string so a caller cannot pass it by accident: this page's whole bug class is
    one filter meaning two things. It joins the QUERY KEY too — 'all' and a

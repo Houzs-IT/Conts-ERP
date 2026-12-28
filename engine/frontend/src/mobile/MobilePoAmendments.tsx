@@ -26,7 +26,7 @@ import "./mobile.css";
 
 /* ------------------------------------------------------------------ *
  * Mobile PO-Amendments queue — the phone twin of desktop
- * pages/scm-v2/PoAmendments.tsx and the PO sibling of MobileAmendments.
+ * pages/scm/PoAmendments.tsx and the PO sibling of MobileAmendments.
  * The same two-source inbox as desktop (vendor/scm/lib/po-amendment-inbox.ts):
  * direct PO amendments plus the SO amendments that revise a bound PO. The
  * SIMPLIFIED status chips (Requested / Approved / Rejected / All) filter it. Tapping a

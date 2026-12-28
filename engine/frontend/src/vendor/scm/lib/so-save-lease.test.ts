@@ -38,7 +38,7 @@ describe('soVersionAfter — never adopts a version the server did not name', ()
 describe('the desktop editor and the phone both end a save here', () => {
   const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
   const surfaces = {
-    desktop: read('../../../pages/scm-v2/SalesOrderDetail.tsx'),
+    desktop: read('../../../pages/scm/SalesOrderDetail.tsx'),
     phone: read('../../../mobile/MobileNewSO.tsx'),
   };
 

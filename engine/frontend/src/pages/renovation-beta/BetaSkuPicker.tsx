@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { ImageOff, Search } from "lucide-react";
-import { resolveApiAssetUrl } from "../../components/scm-v2/PhotoGallery";
+import { resolveApiAssetUrl } from "../../components/scm/PhotoGallery";
 import { useRenovationSkus } from "../../vendor/scm/lib/mfg-products-queries";
 import type { CatalogGroup } from "../../vendor/shared/renovation-catalog";
 import { mfgCategoryLabel } from "../../vendor/shared/product-categories";

@@ -8,7 +8,7 @@ import { DataTable } from '../../components/DataTable';
 import type { Column } from '../../components/dataTableTypes';
 import { FilterPills } from '../../components/FilterPills';
 import { StatCard } from '../../components/StatCard';
-import { ModalOverlay } from '../../components/scm-v2/DocumentRelationshipMapModal';
+import { ModalOverlay } from '../../components/scm/DocumentRelationshipMapModal';
 import { useAuth } from '../../auth/AuthContext';
 import { refusalOf } from '../../lib/renovation/api';
 import { KIND_LABEL, kindHasAreas, STATUS_LABEL, usePackages, type PackageKind, type PackageRow, type PackageStatus } from '../../lib/renovation/renovationPackagesApi';

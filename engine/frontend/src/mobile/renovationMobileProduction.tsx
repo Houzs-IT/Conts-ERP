@@ -1,24 +1,24 @@
 /* A production order on the phone (owner, 6 Nov 2026): what a worker on site needs, plan first, raw materials and the day's
    photos, with one thumb action at the bottom. The dialogs, the day strip and the press logic are the desktop page's own
-   (pages/scm-v2/renovationProductionParts.tsx), so the two screens cannot disagree. */
+   (pages/scm/renovationProductionParts.tsx), so the two screens cannot disagree. */
 
 import { useMemo, useState, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { fmtDate, fmtMoneySen, fmtQty } from "@2990s/shared";
 import { Button } from "../components/Button";
-import { ModalOverlay } from "../components/scm-v2/DocumentRelationshipMapModal";
+import { ModalOverlay } from "../components/scm/DocumentRelationshipMapModal";
 import { PhotoAddButtons, PhotoUploads } from "../components/PhotoAdd";
 import { cn } from "../lib/utils";
 import { useAuth } from "../auth/AuthContext";
-import { ProductionHoursPanel } from "../pages/scm-v2/ProductionHours";
+import { ProductionHoursPanel } from "../pages/scm/ProductionHours";
 import { canOperateProductionOrders } from "../auth/salesAccess";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
 import { useConfirmProductionOrder, useProductionOrderDetail, useReopenProductionOrder, type MaterialStatus, type ProductionDetail } from "../vendor/scm/lib/production-order-queries";
-import { fmtNeed, issuedNote, materialCalculation } from "../pages/scm-v2/renovationProductionDays";
-import { AddMaterialDialog, AssignDialog, ChangeNotice, ProductionTimeDialog, ProgressPhotos, ProgressSummary, RequestMoreDialog, ReturnStockDialog, useAddPhotos, useProductionPress } from "../pages/scm-v2/renovationProductionParts";
-import { usePoCancelAction } from "../pages/scm-v2/use-production-cancel-action";
-import { useHoldAction } from "../pages/scm-v2/use-hold-action";
+import { fmtNeed, issuedNote, materialCalculation } from "../pages/scm/renovationProductionDays";
+import { AddMaterialDialog, AssignDialog, ChangeNotice, ProductionTimeDialog, ProgressPhotos, ProgressSummary, RequestMoreDialog, ReturnStockDialog, useAddPhotos, useProductionPress } from "../pages/scm/renovationProductionParts";
+import { usePoCancelAction } from "../pages/scm/use-production-cancel-action";
+import { useHoldAction } from "../pages/scm/use-hold-action";
 
 const CAPS = "text-[10px] font-semibold uppercase tracking-[.1em] text-ink-muted";
 const H2 = "m-0 text-[11px] font-semibold uppercase tracking-[.12em] text-ink-secondary";

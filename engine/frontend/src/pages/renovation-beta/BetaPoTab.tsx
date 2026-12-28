@@ -15,7 +15,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { Link } from "react-router-dom";
-import { ProductionOrderChips } from "../scm-v2/ProductionOrderChips";
+import { ProductionOrderChips } from "../scm/ProductionOrderChips";
 import { AlertTriangle, Camera, ChevronDown, ChevronRight, FileDown, GripVertical, Pencil } from "lucide-react";
 import { useAuth } from "../../auth/AuthContext";
 import { buildQueryKey, useQuery } from "../../hooks/useQuery";
@@ -48,7 +48,7 @@ import { GrowingTextarea } from "../../vendor/scm/components/GrowingTextarea";
 import { SoStockPill } from "../../components/SoSourceChips";
 import type { SoLineCoverage } from "../../vendor/scm/lib/sales-order-queries";
 import { useProjectLineStock } from "./renovationBetaStock";
-import { downloadSoPdfs } from "../scm-v2/soPdfDownload";
+import { downloadSoPdfs } from "../scm/soPdfDownload";
 import type { SoPrintRooms } from "../../vendor/scm/lib/so-print-rooms";
 import { applyHandOrder, bandParts, MIN_COLUMN_PCT, moveCategory, moveColumn, sortByDates, useHandOrder, usePoColumns, usePoColumnWidths, type PoColumn } from "./renovationPoColumns";
 

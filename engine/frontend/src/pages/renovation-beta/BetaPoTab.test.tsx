@@ -36,8 +36,8 @@ vi.mock("../../vendor/scm/lib/authed-fetch", async (importOriginal) => {
     },
   };
 });
-vi.mock("../scm-v2/soPdfDownload", () => ({ downloadSoPdfs: async (orders: unknown) => { h.pdf.push(orders); } }));
-vi.mock("../scm-v2/ProductionOrderChips", () => ({ ProductionOrderChips: () => null }));
+vi.mock("../scm/soPdfDownload", () => ({ downloadSoPdfs: async (orders: unknown) => { h.pdf.push(orders); } }));
+vi.mock("../scm/ProductionOrderChips", () => ({ ProductionOrderChips: () => null }));
 vi.mock("../../auth/AuthContext", () => ({ useAuth: () => ({ can: () => true, pageAccess: (page: string) => (page === "scm.procurement" ? h.procurement : "full") }) }));
 /* The SO line's pickers have their own test (renovationVariantPicker.test.tsx); here a pick is one button. */
 vi.mock("../../vendor/scm/components/renovationVariantPicker", async (importOriginal) => {

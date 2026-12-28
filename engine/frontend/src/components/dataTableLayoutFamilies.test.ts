@@ -15,7 +15,7 @@ describe("DataTable document-family layout manifest", () => {
      every document of the kind, so a saved sort or funnel re-ordered or hid the
      lines of every document opened after it (owner 2026-09-15). */
   test("every document line table keeps its sort and funnels for the visit only", () => {
-    const dir = "src/pages/scm-v2";
+    const dir = "src/pages/scm";
     const uses = readdirSync(dir)
       .filter((f) => f.endsWith(".tsx"))
       .flatMap((f) =>

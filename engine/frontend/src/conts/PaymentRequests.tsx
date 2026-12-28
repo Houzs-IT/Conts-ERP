@@ -33,9 +33,9 @@ import { FileButtons, Money, useChooseBank, usePettyOptions } from "./ClaimsPart
 import { recoveryOpen, recoveryUnits } from "./ownerRecovery";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
 import { fmtDate, fmtSenPlain } from "../vendor/shared/format";
-import type { ClaimsPrefill } from "../pages/scm-v2/PaymentVoucherNew";
-import type { RequestForBill } from "../pages/scm-v2/ApInvoices";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import type { ClaimsPrefill } from "../pages/scm/PaymentVoucherNew";
+import type { RequestForBill } from "../pages/scm/ApInvoices";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 
 /** One row: a payment request, or a staff claim paid back by finance. */
 type Row = { kind: "request"; id: string; q: PaymentRequest } | { kind: "claim"; id: string; c: Receipt };

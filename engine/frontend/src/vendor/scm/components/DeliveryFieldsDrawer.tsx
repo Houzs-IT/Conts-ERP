@@ -17,7 +17,7 @@
 // never a naked alert/confirm.
 //
 // HOUZS VENDOR NOTE: Suppliers.module.css path rewired from '../pages/...' to
-// '../../../pages/scm-v2/Suppliers.module.css' (the vendored components dir is
+// '../../../pages/scm/Suppliers.module.css' (the vendored components dir is
 // two levels deeper than the 2990 source's `apps/backend/src/components/`).
 // ----------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ import {
 import { useCreateAmendment } from '../lib/so-amendment-queries';
 import { procLockActive } from '../lib/so-detail-gates';
 import { useNotify } from './NotifyDialog';
-import styles from '../../../pages/scm-v2/Suppliers.module.css';
+import styles from '../../../pages/scm/Suppliers.module.css';
 import { DateField } from "./DateField";
 import { DateTimeField } from "./DateTimeField";
 

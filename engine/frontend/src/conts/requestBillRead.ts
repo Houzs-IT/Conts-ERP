@@ -5,7 +5,7 @@
 import type { BillExtraction, VendorMemory } from "../vendor/scm/lib/payment-voucher-queries";
 import { upperFill } from "../vendor/scm/lib/ocr-fill";
 import { fmtSen, fmtDate } from "../vendor/shared/format";
-import type { ApFormLine, ApFormValues } from "../pages/scm-v2/ApInvoiceForm";
+import type { ApFormLine, ApFormValues } from "../pages/scm/ApInvoiceForm";
 
 export type ReadBill = { extraction: BillExtraction; supplierMatch: { id: string; name: string } | null; memory: VendorMemory | null };
 

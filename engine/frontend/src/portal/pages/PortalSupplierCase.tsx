@@ -28,7 +28,7 @@ import { Button } from "../../components/Button";
 import { Skeleton } from "../../components/Skeleton";
 import { ASSR_STAGE_LABEL } from "../../vendor/scm/lib/assr-stage-labels";
 import { useDialog } from "../../hooks/useDialog";
-import { PrintPreviewModal, usePrintPreview } from "../../components/scm-v2/PrintPreviewModal";
+import { PrintPreviewModal, usePrintPreview } from "../../components/scm/PrintPreviewModal";
 import type { PortalStatusColor } from "../types";
 import { fmtDate } from "../../vendor/shared/format";
 import { formatCurrency } from "../../lib/utils";

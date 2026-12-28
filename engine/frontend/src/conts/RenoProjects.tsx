@@ -9,7 +9,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
 import { DataTable, type Column } from "../components/DataTable";
 import { DateField } from "../vendor/scm/components/DateField";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { TabStrip } from "../components/TabStrip";
 import { Button } from "../components/Button";
 import { useAuth } from "../auth/AuthContext";

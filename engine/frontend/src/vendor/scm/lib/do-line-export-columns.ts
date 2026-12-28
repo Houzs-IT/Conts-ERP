@@ -93,7 +93,7 @@ export type DoBookHeader = {
 };
 
 /* The word the Delivery Orders LIST pill shows for each stored status — the
-   label half of STATUS_TONE in frontend/src/pages/scm-v2/do-list-status.ts,
+   label half of STATUS_TONE in frontend/src/pages/scm/do-list-status.ts,
    keyed by the stored value. This file's canonical test asserts the two say the
    same words. LOADED reads "Confirmed" and DISPATCHED "Loaded" on screen. */
 export const DO_STATUS_WORDS: Readonly<Record<string, string>> = {

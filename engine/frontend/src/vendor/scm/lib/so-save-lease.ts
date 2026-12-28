@@ -1,6 +1,6 @@
 // ----------------------------------------------------------------------------
 // so-save-lease — how a sales-order Save ENDS. PURE: no React, no I/O.
-// Shared by the desktop editor (pages/scm-v2/SalesOrderDetail.tsx) and the phone
+// Shared by the desktop editor (pages/scm/SalesOrderDetail.tsx) and the phone
 // (mobile/MobileNewSO.tsx), so the two cannot end a save differently again.
 //
 // A Save that writes lines is several requests: reserve the lease, write the

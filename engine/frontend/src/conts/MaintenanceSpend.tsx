@@ -25,7 +25,7 @@ import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { useChoice } from "../vendor/scm/components/ChoiceDialog";
 import { Modal } from "../vendor/scm/components/Modal";
 import { fmtSenPlain, fmtDate } from "../vendor/shared/format";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 import {
   CHARGE_STATE, ChargeBadge, ChargeOwnerDialog, PLACEMENT_SHORT, SOURCE, chargeState, chargedOf, type FinanceRow,
 } from "./ChargeOwnerDialog";

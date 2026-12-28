@@ -88,28 +88,28 @@ const REPO_ROOT = (() => {
 
 const SURFACES: Array<{ file: string; anchor: string; span: number; mustCall: string; why: string }> = [
   {
-    file: 'src/pages/scm-v2/SalesInvoicesList.tsx',
+    file: 'src/pages/scm/SalesInvoicesList.tsx',
     anchor: 'const outstandingOf = (r: SiRow)',
     span: 400,
     mustCall: 'siOutstandingSen',
     why: 'the Outstanding column, the cards view and the CSV export all read this',
   },
   {
-    file: 'src/pages/scm-v2/SalesInvoicesList.tsx',
+    file: 'src/pages/scm/SalesInvoicesList.tsx',
     anchor: 'outstandingSen +=',
     span: 200,
     mustCall: 'siOutstandingSen',
     why: 'the list Outstanding KPI card — the figure that read 10,200 on production',
   },
   {
-    file: 'src/pages/scm-v2/SalesInvoicesList.tsx',
+    file: 'src/pages/scm/SalesInvoicesList.tsx',
     anchor: 'const depositSen = siDepositAppliedSen(row)',
     span: 200,
     mustCall: 'siOutstandingSen',
     why: 'the list quick-view drawer computed its own balance inline',
   },
   {
-    file: 'src/pages/scm-v2/SalesInvoiceDetail.tsx',
+    file: 'src/pages/scm/SalesInvoiceDetail.tsx',
     anchor: 'const outstandingOf = (h: SiHeader',
     span: 300,
     mustCall: 'siOutstandingSen',

@@ -11,7 +11,7 @@ export { BreadcrumbsProvider } from '../src/hooks/useBreadcrumbs';
 // Router context for nav components (Sidebar, TopNavbar, MobileTabBar,
 // Breadcrumbs, QuickActionsFAB) — same single-instance rule as above.
 export { MemoryRouter } from 'react-router-dom';
-// TanStack Query — useQuery-backed components (PnlCalendar, scm-v2 lists)
+// TanStack Query - useQuery-backed components (PnlCalendar, scm lists)
 // need the provider + the app's client from the SAME bundle instance.
 export { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 export { queryClient } from '../src/lib/queryClient';
@@ -80,7 +80,7 @@ export * from '../src/components/TabStrip';
 export * from '../src/components/TopNavbar';
 export * from '../src/components/UdfCell';
 export * from '../src/components/WorkspaceTabs';
-export * from '../src/components/scm-v2/DetailListingShell';
-export * from '../src/components/scm-v2/HeroImageEditor';
-export * from '../src/components/scm-v2/PhotoGallery';
-export * from '../src/components/scm-v2/PoAmendmentCreateModal';
+export * from '../src/components/scm/DetailListingShell';
+export * from '../src/components/scm/HeroImageEditor';
+export * from '../src/components/scm/PhotoGallery';
+export * from '../src/components/scm/PoAmendmentCreateModal';

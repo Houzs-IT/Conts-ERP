@@ -28,7 +28,7 @@ import {
   type SoDeliveryState,
   type SoLifecycleState,
 } from './so-line-export-columns';
-import { soRowStatus, statusFor } from '../../../pages/scm-v2/so-list-status';
+import { soRowStatus, statusFor } from '../../../pages/scm/so-list-status';
 import { soStatusDisplay } from './so-status';
 
 describe('the two copies of this module are the same file', () => {

@@ -32,7 +32,7 @@ import "./mobile.css";
 
 /* ------------------------------------------------------------------ *
  * Mobile SO-Amendments queue — the phone twin of desktop
- * pages/scm-v2/Amendments.tsx. One inbox of every pending SO revision;
+ * pages/scm/Amendments.tsx. One inbox of every pending SO revision;
  * status chips filter it and tapping a card opens the SO in MobileSODetail,
  * which ALREADY hosts the amendment diff / supplier-confirm / approve gates
  * (from feat/mobile-so-line-edit-amendment). This screen only lists + routes.

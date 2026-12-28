@@ -126,7 +126,7 @@ export function senToRinggit(sen: number | string | null | undefined, places: nu
 }
 
 /* The word the Sales Orders LIST pill shows for each stored status — the label
-   half of STATUS_TONE in frontend/src/pages/scm-v2/so-list-status.ts, keyed by
+   half of STATUS_TONE in frontend/src/pages/scm/so-list-status.ts, keyed by
    the stored value. This file's canonical test asserts the two say the same
    words. */
 export const SO_STATUS_WORDS: Readonly<Record<string, string>> = {

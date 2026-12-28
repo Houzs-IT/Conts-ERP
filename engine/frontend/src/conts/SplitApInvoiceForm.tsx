@@ -4,12 +4,12 @@
 // one button saves both. With one half (the other was cancelled) it makes the missing one.
 import { useCallback, useState } from "react";
 import { Button } from "@2990s/design-system";
-import { ApInvoiceForm, type ApFormSubmit, type ApFormValues } from "../pages/scm-v2/ApInvoiceForm";
+import { ApInvoiceForm, type ApFormSubmit, type ApFormValues } from "../pages/scm/ApInvoiceForm";
 import type { Account } from "../vendor/scm/lib/accounting-queries";
 import { SearchCombo } from "../vendor/scm/components/SearchCombo";
 import { sortByText } from "../vendor/scm/lib/sort-options";
 import { fmtSen } from "../vendor/shared/format";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { requestFileUrl } from "./claimsQueries";
 
 export type RequestPaper = { id: string; fileName: string; mime: string };

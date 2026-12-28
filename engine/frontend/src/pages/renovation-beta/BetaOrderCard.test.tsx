@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import type { BetaTabProps } from "./betaShared";
 
 const downloadSoPdf = vi.fn(async (..._a: unknown[]) => {});
-vi.mock("../scm-v2/soPdfDownload", () => ({ downloadSoPdf: (...a: unknown[]) => downloadSoPdf(...a) }));
+vi.mock("../scm/soPdfDownload", () => ({ downloadSoPdf: (...a: unknown[]) => downloadSoPdf(...a) }));
 
 import { OrderCard } from "./BetaOverviewTab";
 

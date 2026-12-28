@@ -2,7 +2,7 @@
 
 ## Shape
 - `package` shape on an **application** repo (not a library) — synth-entry mode from `src/components/`.
-- 48 components in scope (`src/components/*.tsx` + `src/components/scm-v2/*.tsx`).
+- 48 components in scope (`src/components/*.tsx` + `src/components/scm/*.tsx`).
 - No `.d.ts` declarations shipped — types inferred from `.tsx` via ts-morph.
 
 ## Tailwind CSS pipeline

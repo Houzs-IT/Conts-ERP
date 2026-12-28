@@ -69,7 +69,7 @@ type Entry = { label: string; tone: StatusTone };
 
 /* Every label is sentence case and the pill shows it as written (experience lift, 26 Dec 2026: no status in
    capitals on any screen). A page that spells a status itself must spell it exactly as here; the guard in
-   pages/scm-v2/localStatusMapsAgree.test.ts compares case-sensitively for that reason. */
+   pages/scm/localStatusMapsAgree.test.ts compares case-sensitively for that reason. */
 const PO: Record<string, Entry> = {
   DRAFT:              { label: 'Draft',              tone: 'pending' },
   SUBMITTED:          { label: 'Submitted',          tone: 'info' },

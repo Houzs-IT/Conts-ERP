@@ -105,7 +105,7 @@ export type ModuleConfig = {
   /** Canonical document type for the shared status map (vendor/scm/lib/status-
    *  pill.ts). When set, the list card resolves the pill's TONE (and thus badge
    *  colour) from `resolveStatusPill(statusDocType, row.status)` so a document's
-   *  status colour matches its desktop scm-v2 list. The `pill` accessor should
+   *  status colour matches its desktop scm list. The `pill` accessor should
    *  return the matching canonical label via `scmStatusLabel(statusDocType, …)`
    *  so list + detail read identically. Leave unset for non-document pills
    *  (category / code / role) that have no canonical status map. */
@@ -236,7 +236,7 @@ const badgeClass = (label: string): string => {
 
 // Canonical status TONE (vendor/scm/lib/status-pill.ts) → mobile .b-* badge
 // class, so a document badge's colour is driven by the SAME tone the desktop
-// scm-v2 pill uses instead of a label-keyed guess. info/progress map to the
+// scm pill uses instead of a label-keyed guess. info/progress map to the
 // brand/amber accents; pending (draft) reads amber like the desktop gold pill.
 const TONE_BADGE_CLASS: Record<StatusTone, string> = {
   neutral: "b-grey",

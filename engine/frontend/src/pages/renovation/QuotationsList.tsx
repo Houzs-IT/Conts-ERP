@@ -18,7 +18,7 @@ import { ResizableDetailDrawer } from '../../components/ResizableDetailDrawer';
 import { useAuth } from '../../auth/AuthContext';
 import { refusalOf, useQuotation, useQuotations, type QuotationListRow } from '../../lib/renovation/api';
 import { fmtDate, rm, StatusPill } from './shared';
-import { quotationLines } from '../scm-v2/renovationQuotationForm';
+import { quotationLines } from '../scm/renovationQuotationForm';
 import { lineDiscountNote, quotationTotals } from './DocParts';
 import { cancelledNotice } from './renovationQuotationCancel';
 import { cn } from '../../lib/utils';

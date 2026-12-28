@@ -7,7 +7,7 @@
  * document is paused, not a step in its life. Today it is written into the
  * `status` column, so holding an IN_PRODUCTION order OVERWRITES the progress,
  * and `Take Off Hold` sends every document back to CONFIRMED regardless of
- * where it actually was (frontend/src/pages/scm-v2/row-menus.ts:92).
+ * where it actually was (frontend/src/pages/scm/row-menus.ts:92).
  *
  * The fix turns the hold into a FLAG beside the status. That needs a backfill,
  * and a backfill needs to know two things this script measures and nothing else

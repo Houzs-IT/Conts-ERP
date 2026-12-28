@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { allMfgCategories, mfgCategoryLabel, parseMfgCategory, rememberCategories } from './product-categories';
 import { categoriesInGroup, categoryGroupOf, categoryMatches, isCatalogGroup, rememberSubCategories, SUB_CATEGORIES, subCategoryLabelOf, validateCategoryPair } from './renovation-catalog';
 import { badgeFor } from '../scm/lib/category-badges';
-import { rowBelongsToView, mrpGroupViews } from '../../pages/scm-v2/mrp-views';
+import { rowBelongsToView, mrpGroupViews } from '../../pages/scm/mrp-views';
 
 afterEach(() => { rememberCategories([]); rememberSubCategories(SUB_CATEGORIES); });
 

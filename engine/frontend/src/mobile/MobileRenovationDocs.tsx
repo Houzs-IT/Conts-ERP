@@ -5,12 +5,12 @@
 import { Suspense } from "react";
 import { lazyPage as lazy } from "../conts/pageTiming";
 import { Navigate, Route, Routes } from "react-router-dom";
-import Scm2990Shell from "../pages/scm-v2/Scm2990Shell";
+import Scm2990Shell from "../pages/scm/Scm2990Shell";
 import { CONTS_EMBEDDED } from "../conts/embed";
 import { MobileCrashBoundary } from "./MobileCrashBoundary";
 
 const QuotationsList = lazy(() => import("../pages/renovation/QuotationsList").then((m) => ({ default: m.QuotationsList })));
-const SalesOrderNew = lazy(() => import("../pages/scm-v2/SalesOrderNew").then((m) => ({ default: m.SalesOrderNew })));
+const SalesOrderNew = lazy(() => import("../pages/scm/SalesOrderNew").then((page) => ({ default: page.SalesOrderNew })));
 const QuotationEditor = lazy(() => import("../pages/renovation/QuotationEditor").then((m) => ({ default: m.QuotationEditor })));
 const QuotationTemplates = lazy(() => import("../pages/renovation/QuotationTemplates").then((m) => ({ default: m.QuotationTemplates })));
 const OldTemplateAddress = lazy(() => import("../pages/renovation/QuotationTemplates").then((m) => ({ default: m.OldTemplateAddress })));
