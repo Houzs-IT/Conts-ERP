@@ -30,6 +30,7 @@ import { postJournal, reverseJournal } from '../../acc/engine';
 import { DEFAULT_DEPARTMENT, isDepartment, splitByDepartment, type Department, type RuleLine } from '../../acc/rules';
 import { readLineTags, unknownTags } from '../../conts/line-tags';
 import { plannedRents, saveRents } from '../../conts/receipt-rents';
+import { staysAfter } from '../../conts/stay-months-routes';
 import { checkProjectsFit, resolveLinesSub, type SubDepartment } from '../../conts/sub-departments';
 import { keepReceived } from '../../conts/unit-money';
 
@@ -245,6 +246,7 @@ export const createReceiptHandler = async (c: any): Promise<Response> => {
     if (!r.ok) return c.json({ error: 'post_failed', reason: (r as { reason?: string }).reason ?? r.status }, 500);
     try { await saveRents(tx, coId, no, plannedRents(no, receiptDate, lines)); }
     catch (e) { return c.json({ error: 'post_failed', reason: (e as Error).message }, 500); }
+    staysAfter(c, coId, lines.map((l) => l.code));
     return c.json({ ok: true, receipt: { id, receiptNumber: no, totalSen }, ...(moved.length ? { moved } : {}) }, 201);
   });
 };
@@ -275,6 +277,7 @@ export const voidReceiptHandler = async (c: any): Promise<Response> => {
     const { error: upErr } = await tx.from('acc_receipts')
       .update({ status: 'CANCELLED' }).eq('company_id', receipt.company_id).eq('id', receipt.id);
     if (upErr) return c.json({ error: 'save_failed', reason: upErr.message }, 500);
+    staysAfter(c, receipt.company_id);
     return c.json({ ok: true });
   });
 };
@@ -429,6 +432,7 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
     if (!r.ok) return c.json({ error: 'post_failed', status: r.status, reason: (r as { reason?: string }).reason ?? r.status }, 500);
     try { await saveRents(tx, coId, receipt.receipt_number, plannedRents(receipt.receipt_number, receiptDate, lines)); }
     catch (e) { return c.json({ error: 'post_failed', reason: (e as Error).message }, 500); }
+    staysAfter(c, coId);
     return c.json({ ok: true, reposted: true, jeNo: r.jeNo, receipt: { id: receipt.id, receiptNumber: receipt.receipt_number, totalSen, receiptDate }, ...(moved.length ? { moved } : {}) });
   });
 };

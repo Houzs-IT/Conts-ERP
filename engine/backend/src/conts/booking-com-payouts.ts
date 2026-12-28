@@ -23,6 +23,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the acc layer it sits beside */
 import { postJournal } from '../acc/engine';
+import { STAY_SOURCE } from './stay-months';
 
 export const BOOKING_COM_SOURCE = 'BKG';
 export const BOOKING_COM_ACCOUNT = '550-0020';
@@ -145,13 +146,14 @@ export async function applyBookingComPayouts(
   if (stays.length === 0) return { ok: true, posted: 0, jeNos: [], left: [] };
 
   const { data: creditsRaw, error: cErr } = await sb.from('v_gl_entries')
-    .select('je_no, entry_date, source_doc_no, credit_sen, unit_id, reversed, reversed_by_je')
+    .select('je_no, entry_date, source_type, source_doc_no, credit_sen, unit_id, reversed, reversed_by_je')
     .eq('company_id', companyId).eq('account_code', BOOKING_COM_ACCOUNT)
     .gte('entry_date', addDays(stays.map((s) => s.checkIn).sort()[0]!, -1))
     .lte('entry_date', addDays(stays.map((s) => s.checkOut).sort().at(-1)!, MAX_DAYS));
   if (cErr) return { ok: false, reason: `The ${BOOKING_COM_ACCOUNT} entries could not be read: ${cErr.message}` };
+  /* What a stay was given of its own money in another month (stay-months.ts) is no payout. */
   const booked: BookedCredit[] = ((creditsRaw ?? []) as Array<Record<string, any>>)
-    .filter((r) => Number(r.credit_sen) > 0 && r.reversed !== true && r.reversed_by_je == null)
+    .filter((r) => Number(r.credit_sen) > 0 && r.source_type !== STAY_SOURCE && r.reversed !== true && r.reversed_by_je == null)
     .map((r) => ({ unitId: r.unit_id ? String(r.unit_id) : null, creditSen: Number(r.credit_sen), entryDate: day(r.entry_date), docNo: r.source_doc_no ? String(r.source_doc_no) : null }));
 
   const jeNos: string[] = [];

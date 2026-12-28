@@ -96,6 +96,7 @@ const SOURCE_WORD: Partial<Record<string, string>> = {
   SI: 'Sales invoice', PI: 'Purchase invoice', API: 'AP invoice', PV: 'Payment voucher', RCT: 'Receipt', MANUAL: 'Manual',
   /* Conts: what the books take from the Unit report and the bills by themselves (backend conts/). */
   OWB: 'Bill an owner paid for us', OWO: "Owners' O2", UTA: 'Utility bill', RNT: 'Rent in its month', OWM: 'Listing management',
+  STM: 'Stays paid in another month',
 };
 export const jeSourceWord = (sourceType: string): string => {
   const source = sourceType.replace(/_REVERSAL$/, ''), word = SOURCE_WORD[source] ?? humaniseStatusKey(source);

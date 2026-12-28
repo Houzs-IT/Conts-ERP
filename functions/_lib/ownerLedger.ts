@@ -9,6 +9,8 @@
  *    the units we rent to let on, which their tenants pay ahead, income in the month it is for; and what is ours of the
  *    units we only manage, whose rent is money we hold for their owners: our fee, and the bills we paid for them. Those
  *    owners are paid by a voucher when the rent comes in, so they are on neither bill.
+ *  - And with it, what guests paid goes to the months they stayed (recordStays; engine: conts/stay-months.ts), as it does
+ *    each time a payout goes into the books.
  *  - The units ticked as paid there pay those bills, in one voucher of each ("我还钱才是开voucher"; payOwners; engine:
  *    conts/owner-payments.ts). Which are paid is read from the books (ownersOwed), never kept here.
  *
@@ -220,9 +222,9 @@ async function ownerCredits(env: Env, known: Promise<Contracts> = contractsOf(en
 /* ------------------------------------------------------------------ to the books ------------------------------- */
 
 /** How a kind stands in the books, as the engine says it (conts/owner-invoices.ts): the owners' two bills, and the month's
- *  other entries (conts/month-entries.ts), which have no invoice. */
+ *  other entries, which have no invoice (conts/month-entries.ts; STAY: conts/stay-months.ts). */
 export interface Standing {
-  kind: OwedKind | 'LM' | 'R2R'; ref: string; day: string; state: 'none' | 'missing' | 'changed' | 'recorded' | 'refused';
+  kind: OwedKind | 'LM' | 'R2R' | 'STAY'; ref: string; day: string; state: 'none' | 'missing' | 'changed' | 'recorded' | 'refused';
   invoice: { id: string; no: string; totalSen: number; paidSen: number; units: number } | null;
   units: number; totalSen: number; message: string | null;
 }
@@ -260,8 +262,20 @@ export async function recordOwnerBills(env: Env, session: Session, until: number
   }
 }
 
-/** A month's bills to owners in the books, after the bills they paid for us. The month is read again after sending: a
- *  statement made final meanwhile goes too. */
+/** What was paid for stays, in the months the guests stayed ("哪一个月还是要跟着他租的晚上 cut off"): the engine reads both from the
+ *  books and the reservations, and moves what is not there yet, of every month (conts/stay-months.ts). `month`: the one to say
+ *  the standing of. */
+const moveStays = (env: Env, session: Session, until: number, month?: string, check = false): Promise<Answer<{ kinds: Standing[] }>> =>
+  ask(env, session, '/stay-months', { month, check }, until);
+
+/** The same once Airbnb payouts went into the books. Not done, the next one does it, or a month's Make final. */
+export async function recordStays(env: Env, session: Session): Promise<void> {
+  const r = await moveStays(env, session, Date.now() + 8_000);
+  if (!r.ok) await said('stays not moved to their months', r.res);
+}
+
+/** A month's bills to owners in the books, after the bills they paid for us, and its stays. The month is read again after
+ *  sending: a statement made final meanwhile goes too. */
 export async function recordOwners(env: Env, session: Session, month: string, until: number): Promise<Answer<Standing[]>> {
   const refused = await recordOwnerBills(env, session, until);
   if (refused) return { ok: false, res: refused };
@@ -274,9 +288,11 @@ export async function recordOwners(env: Env, session: Session, month: string, un
     kinds = r.data.kinds; sent = text;
     if (Date.now() > until) break;
   }
+  const stays = await moveStays(env, session, until, month);
+  if (stays.ok) kinds = [...kinds, ...stays.data.kinds];
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'owner_ledger.record', entityTable: 'owner_ledger', entityId: month,
     after: Object.fromEntries(kinds.map(k => [k.ref, { state: k.state, invoice: k.invoice?.no ?? null, units: k.units, total: k.totalSen }])) });
-  return { ok: true, data: kinds };
+  return stays.ok ? { ok: true, data: kinds } : stays;
 }
 
 /** A bank a voucher can be paid from (engine: conts/owner-vouchers.ts). */
@@ -303,20 +319,22 @@ export async function ownersInBooks(env: Env, session: Session, month: string): 
   const contracts = contractsOf(env);
   const [{ leftOff, ...body }, credits] = await Promise.all([ownersMonth(env, month, contracts), ownerCredits(env, contracts)]);
   const until = Date.now();
-  const [m, b, owed] = await Promise.all([
+  const [m, b, s, owed] = await Promise.all([
     ask<{ kinds: Standing[]; banks?: PayingBank[] }>(env, session, '/owner-ledger/month', { ...body, check: true }, until),
     ask<{ left: number }>(env, session, '/owner-ledger/bills', { credits, check: true }, until),
+    moveStays(env, session, until, month, true),
     ownersOwed(env, month),
   ]);
   if (!m.ok) return m.res;
   if (!b.ok) return b.res;
+  if (!s.ok) return s.res;
   const due = new Map(body.lines.map(l => [lineKey(l), l])), inBooks = new Set(owed.map(lineKey));
   const units: OwedUnit[] = [
     ...owed.map(u => ({ ...u, dueSen: due.get(lineKey(u))?.payoutSen ?? null })),
     ...body.lines.filter(l => !inBooks.has(lineKey(l))).map(l => ({ kind: l.kind, statementId: l.statementId, unitId: l.unitId, sen: null, dueSen: l.payoutSen, paidBy: null })),
   ];
   const { see: _, ...may } = mayOwners(session);
-  return json({ month, kinds: m.data.kinds, billsLeft: b.data.left, waiting: body.waitingStatements.length, leftOff, units, banks: m.data.banks ?? [], may } satisfies OwnersInBooks);
+  return json({ month, kinds: [...m.data.kinds, ...s.data.kinds], billsLeft: b.data.left, waiting: body.waitingStatements.length, leftOff, units, banks: m.data.banks ?? [], may } satisfies OwnersInBooks);
 }
 
 /* ------------------------------------------------------------------ paying them --------------------------------- */

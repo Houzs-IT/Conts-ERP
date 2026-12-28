@@ -46,6 +46,7 @@ import { postBankCredit } from '../../acc/bank-receive';
 import { formaliseReceiptsForBankMatch } from '../../acc/receipts';
 import { applyObviousReceiptConfirms, confirmReceiptForLine } from '../../acc/bank-receipt-match';
 import { applyBookingComPayouts } from '../../conts/booking-com-payouts';
+import { moveStays } from '../../conts/stay-months-routes';
 import { applyOwnersPayments } from '../../conts/owner-bank-lines';
 import { withJournalRefs } from '../../acc/journal-refs';
 import { fmtSen } from '../shared/format';
@@ -460,6 +461,7 @@ export const bankUpload = guard(async (c) => {
     ? { ok: true as const, posted: 0, jeNos: [] as string[], left: [] as string[] }
     : await applyBookingComPayouts(sb, co.companyId, { id: statementId, account_code: accountCode });
   if (!bookingCom.ok) return c.json({ error: 'match_failed', reason: bookingCom.reason, message: `The file was read, but the Booking.com payouts could not be booked: ${bookingCom.reason}` }, 500);
+  if (bookingCom.posted > 0) await moveStays(c, co.companyId);
   /* And owners paid on one voucher, a line on the bank for each unit (chew, 21 Dec 2026). */
   const owners = decisions.length === 0
     ? { ok: true as const, here: 0, left: [] as string[] }
@@ -775,6 +777,7 @@ export const bankStatementAutoMatch = guard(async (c) => {
   if (!receipts.ok) return c.json({ error: 'match_failed', reason: receipts.reason, message: `The waiting receipts could not be confirmed: ${receipts.reason}` }, 500);
   const bookingCom = await applyBookingComPayouts(sb, co.companyId, statement);
   if (!bookingCom.ok) return c.json({ error: 'match_failed', reason: bookingCom.reason, message: `The Booking.com payouts could not be booked: ${bookingCom.reason}` }, 500);
+  if (bookingCom.posted > 0) await moveStays(c, co.companyId);
   const owners = await applyOwnersPayments(sb, co.companyId, statement);
   if (!owners.ok) return c.json({ error: 'match_failed', reason: owners.reason, message: `The owners' payments could not be matched: ${owners.reason}` }, 500);
   return c.json({

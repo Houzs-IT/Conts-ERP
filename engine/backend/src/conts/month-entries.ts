@@ -31,7 +31,7 @@ export type MonthRent = { unitId: string; amountSen: number };
 /** A unit we only manage: our fee for the month, and what else comes off the money we hold for its owner, or goes onto it:
  *  its bills, each a charge, and its O2. */
 export type ManagedUnit = { unitId: string; feeSen: number; items: O2Item[] };
-type EntryKind = Exclude<Standing['kind'], 'PS' | 'LT'>;
+type EntryKind = 'LM' | 'R2R';
 /** A kind's entry, as it stands and as the month says. */
 export type EntryPlan = { kind: EntryKind; ref: string; day: string; docNo: string; had: BookedEntry[]; want: PlannedEntry | null };
 

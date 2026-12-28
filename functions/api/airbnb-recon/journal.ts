@@ -1,6 +1,7 @@
-import { type Env, all, one, run, json, fail, mytToday, nowIso, audit } from '../../_lib/db';
+import { type Env, afterResponse, all, one, run, json, fail, mytToday, nowIso, audit } from '../../_lib/db';
 import { requireSession, hasColumn, type Session } from '../../_lib/auth';
 import { can } from '../../_lib/access';
+import { recordStays } from '../../_lib/ownerLedger';
 import { forwardClaims } from '../../_lib/claimsForward';
 import { journalFor, type JournalAccounts, type JournalResult, type UnitShare } from '../../_lib/airbnbJournal';
 import { COUNTED_STATES, type Line } from '../../_lib/airbnbRecon';
@@ -18,7 +19,8 @@ import { PAYOUT_COLS, hasAirbnbRecon, loadMonth, payoutBreakdowns, type PayoutRo
    The system makes it by itself (finance, 21 Dec 2026: "只要银行对了，或者说他们记录到的，就应该会自动记录了吧"): once a
    payout is settled, the next confirm or upload in its month posts it (postSettledPayouts), as its maker; the button
    stays for one that has to go at once. Only payouts from 1 November 2026: October's are in AutoCount's books.
-   Each booking's line names its unit (unitSharesOf; airbnbJournal.ts). */
+   Each booking's line names its unit (unitSharesOf; airbnbJournal.ts). Then what is for nights in another month goes there
+   (ownerLedger.ts recordStays). */
 
 /** The first day the books take Airbnb payouts from (finance, 21 Dec 2026): October's are in AutoCount's books. */
 export const FIRST_PAYOUT_DAY = '2026-11-01';
@@ -160,6 +162,7 @@ export async function postSettledPayouts(env: Env, session: Session, month: stri
     }
     posted++;
   }
+  if (posted) await recordStays(env, session);
   return { posted, left: due.length - posted };
 }
 
@@ -189,7 +192,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 };
 
 /** POST /api/airbnb-recon/journal { payoutId } — post the payout's entry in the books. */
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!can(session, 'airbnbRecon', 'edit')) return fail('FORBIDDEN', 'Making the journal entry needs edit access to Airbnb reconciliation.', 403);
@@ -203,5 +206,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!entry.ok) return fail('NOT_READY_TO_POST', entry.reason, 409);
   const out = await postEntry(env, session, p, docNo, entry.lines, false);
   if (!out.ok) return out.res;
+  void afterResponse(waitUntil, () => recordStays(env, session));
   return json({ ok: true, jeNo: out.jeNo, totalSen: out.totalSen, status: out.status });
 };
