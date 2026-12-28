@@ -107,6 +107,7 @@ import { listStaffEmailsHandler, putStaffEmailHandler } from '../../conts/staff-
 import { financeTodoCountHandler, financeTodoHandler, todoSettingsGetHandler, todoSettingsPutHandler } from '../../conts/finance-todo-routes';
 import * as paymentRequests from '../../conts/payment-request-routes';
 import * as combinedVoucher from '../../conts/combined-voucher';
+import { openTrail } from '../../conts/books-history';
 import { assertAuditWritable, auditUnavailableBody, compactChanges, fieldChange, recordEntityAudit, type AuditActor } from '../lib/entity-audit';
 import { journalEntryEdit } from './accounting-journal-edit';
 import { reportLayoutGet, reportLayoutPut, reportLayoutReset } from './accounting-report-layouts';
@@ -940,6 +941,8 @@ export const journalEntryCreateHandler = async (c: AccCtx): Promise<Response> =>
   /* Each named project fits its line's sub-department (SOP 1.1). */
   const fit = await checkProjectsFit(sb, jeCompanyId ?? 0, subs.list, lines.map((l, i) => ({ subDepartmentId: subs.lines[i]?.subDepartmentId ?? null, department: String(l.department ?? DEFAULT_DEPARTMENT), projectId: tags[i]!.projectId })));
   if (fit) return c.json({ error: 'project_mismatch', message: fit }, 400);
+  const trail = await openTrail(c, 'JOURNAL_ENTRY', 'CREATE', jeCompanyId ?? null);
+  if ('resp' in trail) return trail.resp;
 
   /* Through the ONE gate (acc/engine), as a DRAFT — posting stays a separate,
      gated step. The engine additionally validates the chart, which this route
@@ -973,6 +976,7 @@ export const journalEntryCreateHandler = async (c: AccCtx): Promise<Response> =>
     if (r.status === 'lines_insert_failed') return c.json({ error: 'lines_insert_failed', reason: r.reason }, 500);
     return c.json({ error: 'insert_failed', reason: r.reason }, 500);
   }
+  await trail.keep('CREATE', { id: r.jeId });
   const { data: je, error: jeReadErr } = await sb.from('journal_entries').select('*').eq('id', r.jeId).maybeSingle();
   // The draft IS created at this point — a failed read-back degrades the
   // response body, never the outcome.
@@ -1034,6 +1038,8 @@ export const postJournalEntryHandler = async (c: any) => {
     }, 409);
   }
 
+  const trail = await openTrail(c, 'JOURNAL_ENTRY', 'POST', co.companyId, id);
+  if ('resp' in trail) return trail.resp;
   const { data, error } = await scopeToCompanyId(
     sb.from('journal_entries').update({ posted: true }).eq('id', id),
     co.companyId,
@@ -1046,6 +1052,7 @@ export const postJournalEntryHandler = async (c: any) => {
     return c.json({ error: 'post_failed', reason: error.message }, 500);
   }
   if (!data) return c.json(NOT_THIS_COMPANY, 404);
+  await trail.keep('POST');
   return c.json({ journalEntry: data });
 };
 
@@ -1637,6 +1644,8 @@ export const journalEntryReverseHandler = async (c: AccCtx): Promise<Response> =
   const refused = await ledgerDatesRefusal(sb, co.companyId, [row.entry_date, todayMyt()]);
   if (refused) return c.json({ error: refused.error }, refused.failed ? 500 : 409);
 
+  const trail = await openTrail(c, 'JOURNAL_ENTRY', 'REVERSE', co.companyId, id);
+  if ('resp' in trail) return trail.resp;
   const r = await reverseJournal(sb, {
     sourceType: 'MANUAL',
     jeId: id,
@@ -1644,6 +1653,7 @@ export const journalEntryReverseHandler = async (c: AccCtx): Promise<Response> =
     narration: (orig) => `Reversal of ${orig.je_no} - manual journal voided`,
   });
   if (!r.ok) return c.json({ error: r.status, reason: r.reason }, 500);
+  if (r.status === 'reversed') await trail.keep('REVERSE', { changes: [fieldChange('reversalJeNo', null, r.jeNo)] });
   return c.json({ ok: true, ...('jeNo' in r ? { jeNo: r.jeNo, jeId: r.jeId } : {}), status: r.status });
 };
 accounting.post('/journal-entries/:id/reverse', journalEntryReverseHandler);
@@ -1653,8 +1663,12 @@ export const journalEntryDiscardHandler = async (c: AccCtx): Promise<Response> =
   if (!requireGlPost(c)) return c.json({ error: "You don't have permission to post to the general ledger." }, 403);
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
-  const r = await discardDraftJournal(c.get('supabase'), co.companyId, String(c.req.param('id') ?? ''));
+  const id = String(c.req.param('id') ?? '');
+  const trail = await openTrail(c, 'JOURNAL_ENTRY', 'DELETE', co.companyId, id);
+  if ('resp' in trail) return trail.resp;
+  const r = await discardDraftJournal(c.get('supabase'), co.companyId, id);
   if (!r.ok) return c.json({ error: r.error }, r.status);
+  await trail.keep('DELETE');
   return c.json(r);
 };
 accounting.delete('/journal-entries/:id', journalEntryDiscardHandler);

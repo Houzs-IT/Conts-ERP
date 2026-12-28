@@ -62,7 +62,7 @@ export type StatusDocType =
   | 'po' | 'production' | 'grn' | 'pi' | 'pr'
   | 'so' | 'do' | 'si' | 'dr'
   | 'stockTransfer' | 'stockTake'
-  | 'soAmendment' | 'soAmendmentLane' | 'poAmendment' | 'pv'
+  | 'soAmendment' | 'soAmendmentLane' | 'poAmendment' | 'pv' | 'apInvoice' | 'journal'
   | 'dpOrder' | 'sku' | 'renovation';
 
 type Entry = { label: string; tone: StatusTone };
@@ -200,6 +200,20 @@ const PV: Record<string, Entry> = {
   CANCELLED: { label: 'Cancelled', tone: 'danger' },
 };
 
+/* Conts: a bill raised by finance and a hand-written journal, in the words their own pages show. */
+const AP_INVOICE: Record<string, Entry> = {
+  DRAFT:          { label: 'Draft',          tone: 'pending' },
+  POSTED:         { label: 'Posted',         tone: 'info' },
+  PARTIALLY_PAID: { label: 'Partially paid', tone: 'progress' },
+  PAID:           { label: 'Paid',           tone: 'success' },
+  CANCELLED:      { label: 'Cancelled',      tone: 'danger' },
+};
+const JOURNAL: Record<string, Entry> = {
+  DRAFT:    { label: 'Draft',    tone: 'pending' },
+  POSTED:   { label: 'Posted',   tone: 'success' },
+  REVERSED: { label: 'Reversed', tone: 'danger' },
+};
+
 // DP Order (delivery-planning job, mig 0129). PENDING_SCHEDULE is the whole
 // reason the DP Orders list exists (awaiting a lorry + date to mint its DP
 // number); SCHEDULED is the terminal happy path; CANCELLED closes it.
@@ -236,6 +250,7 @@ const MAPS: Record<StatusDocType, Record<string, Entry>> = {
   so: SO, do: DO, si: SI, dr: DR,
   stockTransfer: STOCK_TRANSFER, stockTake: STOCK_TAKE,
   soAmendment: SO_AMENDMENT, soAmendmentLane: SO_AMENDMENT_LANE, poAmendment: PO_AMENDMENT, pv: PV,
+  apInvoice: AP_INVOICE, journal: JOURNAL,
   dpOrder: DP_ORDER,
   sku: SKU,
   renovation: RENOVATION,

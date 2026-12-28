@@ -118,6 +118,12 @@ vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: () => true }) 
 const confirmFn = vi.fn(async (_a: unknown) => true);
 vi.mock('../../vendor/scm/components/ConfirmDialog', () => ({ useConfirm: () => confirmFn }));
 vi.mock('../../vendor/scm/components/NotifyDialog', () => ({ useNotify: () => vi.fn() }));
+/* Who entered it (owner, 28 Dec 2026); the drawer has its own tests (DocumentHistoryButton.test.tsx). */
+const historyAsked = vi.fn((_type: string, _id: string | null) => undefined);
+vi.mock('../../vendor/scm/lib/entity-audit-queries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../vendor/scm/lib/entity-audit-queries')>()),
+  useEntityAuditLog: (type: string, id: string | null) => { historyAsked(type, id); return { data: [], isLoading: false, error: null }; },
+}));
 
 import { ApInvoices } from './ApInvoices';
 
@@ -174,6 +180,18 @@ describe('both kinds on one list', () => {
     expect(JSON.stringify(confirmFn.mock.calls[0]![0])).toMatch(/Post 2990-API-2609-001/);
     fireEvent.click(within(d).getByLabelText('Close'));
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  test("the pop-out's History is that bill's, and closing it leaves the bill open", () => {
+    draw();
+    fireEvent.click(screen.getByText('2990-API-2609-001'));
+    expect(historyAsked).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog()).getByText('History'));
+    expect(historyAsked).toHaveBeenCalledWith('AP_INVOICE', 'api-1');
+    const history = screen.getByRole('dialog', { name: 'AP invoice history' });
+    expect(within(history).getByText(/Who entered it was not recorded/)).toBeTruthy();
+    fireEvent.click(within(history).getByRole('button'));
+    expect(within(dialog()).getByText('Rent September')).toBeTruthy();
   });
 
   test('the supplier filter narrows the list, and Print listing prints exactly what is shown', async () => {

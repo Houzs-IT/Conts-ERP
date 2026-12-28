@@ -17,6 +17,7 @@ import { loadLedgerSettings } from '../acc/ledger-settings';
 import { companyDocPrefix, requireActiveCompanyId } from '../scm/lib/companyScope';
 import { todayMyt } from '../scm/lib/my-time';
 import { runScmPgCommand } from '../scm/lib/pg-supabase-transaction';
+import { openTrail, trailOf } from './books-history';
 import { entryStanding, planManaged, planRents, saveEntry, type EntryPlan } from './month-entries';
 import { plannedBills, saveOwnerBills, type OwnerCredit } from './owner-bills';
 import { OWNERS_OWED_FROM, planOwnerMonth, saveOwnerMonth, standingOf, type KindPlan, type OwnerKind, type OwnerMonth } from './owner-invoices';
@@ -137,12 +138,22 @@ export async function ownerMonthHandler(c: Ctx): Promise<Response> {
       return c.json({ ...answer(bills, entries), banks });
     } catch (e) { return c.json({ error: 'read_failed', message: (e as Error).message }, 500); }
   }
-  return inTurn(c, async (tx) => {
+  /* The month's invoices were entered, changed or cancelled by whoever had it recorded (books-history.ts). */
+  const asked = await openTrail(c, 'AP_INVOICE', 'UPDATE', companyId);
+  if ('resp' in asked) return asked.resp;
+  const kept: Array<() => Promise<void>> = [];
+  const res = await inTurn(c, async (tx) => {
     const bills = await planOwnerMonth(tx, companyId, call), entries = await entriesOf(tx);
+    const moving = await Promise.all(bills.filter((p) => !p.refused && !p.sameInvoice).map(async (p) => ({ p, had: p.had, trail: await trailOf(c, 'AP_INVOICE', companyId, p.had?.id) })));
     await saveOwnerMonth(tx, companyId, bills, c.get('staff') as Staff, companyDocPrefix(c));
     for (const e of entries) await saveEntry(tx, companyId, e);
+    for (const { p, had, trail } of moving) {
+      kept.push(() => trail.keep(!had ? 'CREATE' : p.had ? 'UPDATE' : 'CANCEL', { id: p.had?.id, note: `Follows the Unit report of ${call.month}` }));
+    }
     return answer(bills, entries);
   });
+  if (res.ok) for (const keep of kept) await keep();
+  return res;
 }
 
 export function ownerLedgerRoutes(r: { post: (p: string, h: (c: Ctx) => Promise<Response>) => unknown }): void {
