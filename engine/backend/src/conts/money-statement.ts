@@ -43,6 +43,7 @@ const PLAN: ReadonlyArray<Heading | Pair | Total> = [
       { id: 'fixture', label: 'Fixture', under: ['601-'] },
       { id: 'carpentry', label: 'Carpentry', under: ['602-'] },
       '603-', '620-', '629-',
+      { id: 'salaries', label: 'Salaries', under: ['606-'] },
     ] },
     { id: 'cleaning', label: 'Cleaning cost', under: ['670-'] },
     { id: 'other', label: 'Other', under: ['604-', '601-0070', '640-0050', '650-0120', '690-', '410-0070', '320-'] },

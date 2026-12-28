@@ -31,6 +31,8 @@ import { SearchScopeHint } from '../../components/SearchScopeHint';
 import { ListPager } from '../../components/ListPager';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { useDebouncedSearchTerm } from '../../hooks/useServerSearch';
+import { PayrollJournal, UploadPayrollButton } from '../../conts/UploadPayroll';
+import type { PayrollRead } from '../../conts/payrollFile';
 import { NewJournalForm, JeDetailCard, AccountCell, jeStatus, btnStyle, type DraftSeed, type EditSeed } from './JournalEntryCards';
 import styles from './Suppliers.module.css';
 
@@ -215,13 +217,16 @@ export const JournalTab = () => {
      and a fresh key so a second Copy starts a fresh form (docs/bugs/0920).
      An EDIT carries the entry as well — the form then saves to it (docs/bugs/0932). */
   const [seed, setSeed] = useState<{ key: number; draft: DraftSeed; editing?: EditSeed } | null>(null);
+  /* Conts: the payroll files somebody chose; they open the same form, filled (conts/UploadPayroll). */
+  const [payroll, setPayroll] = useState<{ key: number; read: PayrollRead } | null>(null);
 
   return (
     <div className="space-y-3">
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-        <button type="button" style={btnStyle(true)} onClick={() => { setCreating((v) => !v); setSelectedId(null); setSeed(null); }}>
+        <button type="button" style={btnStyle(true)} onClick={() => { setCreating((v) => !v); setSelectedId(null); setSeed(null); setPayroll(null); }}>
           {creating ? 'Close journal form' : 'New manual journal'}
         </button>
+        <UploadPayrollButton onRead={(read) => { setPayroll({ key: Date.now(), read }); setCreating(false); setSelectedId(null); setSeed(null); }} />
         <span style={soft}>From</span><DateField value={p.from} onChange={(v) => update({ from: v })} aria-label="Journal from" />
         <span style={soft}>To</span><DateField value={p.to} onChange={(v) => update({ to: v })} aria-label="Journal to" />
         <select value={p.sourceType ?? ''} onChange={(e) => update({ sourceType: e.target.value })} className={styles.searchInput} style={{ maxWidth: 220 }} aria-label="Source">
@@ -255,10 +260,11 @@ export const JournalTab = () => {
       </div>
 
       {creating && <NewJournalForm key={seed?.key ?? 0} initial={seed?.draft ?? null} editing={seed?.editing ?? null} onDone={() => { setCreating(false); setSeed(null); }} />}
+      {payroll && <PayrollJournal key={payroll.key} read={payroll.read} onClose={() => setPayroll(null)} />}
       {selectedId && (
         <JeDetailCard id={selectedId} onClose={() => setSelectedId(null)}
-          onCopy={(draft) => { setSeed({ key: Date.now(), draft }); setCreating(true); setSelectedId(null); }}
-          onEdit={(editing) => { setSeed({ key: Date.now(), draft: editing, editing }); setCreating(true); setSelectedId(null); }} />
+          onCopy={(draft) => { setSeed({ key: Date.now(), draft }); setCreating(true); setSelectedId(null); setPayroll(null); }}
+          onEdit={(editing) => { setSeed({ key: Date.now(), draft: editing, editing }); setCreating(true); setSelectedId(null); setPayroll(null); }} />
       )}
 
       {!rangeOk && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>From is later than To — adjust the dates.</div>}

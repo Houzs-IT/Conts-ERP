@@ -1,0 +1,136 @@
+// Conts only (not part of Houzs's code): the month-end salary journal from HR's payroll summary (payrollFile.ts). chew, 22 Dec
+// 2026: wages count in the month they are worked for ("算 10 月"), and are owed first and paid back by the payment ("先记欠账，
+// 然后 payment 还钱"). So on the month's last day each team bears its gross pay, the employer's EPF, SOCSO and EIS, and HRDF, and
+// the net pay and what goes to each body stand as owed on 410-00x0 until a voucher pays them.
+// A line for each team and account: on the accounts AutoCount's own salary journals use, but renovation's on its own.
+import { fmtLedger } from "../vendor/scm/lib/ledger-queries";
+import { senToRm, type DraftLine, type DraftSeed } from "../pages/scm/JournalEntryCards";
+import { monthName } from "./months";
+import { companyName, payrollFaults, type Payroll, type PayrollCompany, type PayrollRow } from "./payrollFile";
+import { teamOf } from "./profitAndLossData";
+import type { FixedKey, SubDepartment } from "./subDepartmentQueries";
+
+type Accounts = { wages: string; epf: string; socso: string; eis: string; hrdf: string };
+const STAFF: Accounts = { wages: "901-S001", epf: "904-S001", socso: "905-S001", eis: "906-S001", hrdf: "911-S001" };
+const CASUAL: Accounts = { ...STAFF, wages: "902-S001" };
+const MANAGEMENT: Accounts = { ...STAFF, wages: "901-M002", epf: "902-M002", socso: "903-M002", eis: "904-M002" };
+/** Renovation's, by brand, then the people who do the work in cost of sales and those who run it in expenses (chew, 28 Dec 2026:
+    "renovation 的要份brand 然后要分成operation和management的。 management在expense， operation 在cogs"). An account has all its people cost. */
+const RENOVATION: Record<PayrollCompany, { operation: string; management: string }> = {
+  theconts: { operation: "606-0010", management: "913-S001" },
+  dreamcrafter: { operation: "606-0020", management: "914-S001" },
+};
+/** Renovation's departments, by how their names start. */
+const OPERATION = /^(OPERATION|RENOVATION|INTERIOR DESIGN)/, MANAGES = /^(PROJECT MANAGEMENT|SALES|TELEMARKETING)/;
+function renovation(company: PayrollCompany, name: string): Accounts | null {
+  const { operation, management } = RENOVATION[company];
+  const all = OPERATION.test(name) ? operation : MANAGES.test(name) ? management : null;
+  return all === null ? null : { wages: all, epf: all, socso: all, eis: all, hrdf: all };
+}
+
+/** Net pay not paid yet. */
+export const NET_PAY = "410-0010";
+/** What a month leaves owed, one line a company each: a voucher for the same body pays it back. */
+const OWED: ReadonlyArray<{ accountCode: string; label: string; of: (r: PayrollRow) => number }> = [
+  { accountCode: NET_PAY, label: "Net pay", of: (r) => r.net },
+  { accountCode: "410-0020", label: "EPF", of: (r) => r.epfEmployer + r.epfEmployee },
+  { accountCode: "410-0030", label: "SOCSO", of: (r) => r.socsoEmployer + r.socsoEmployee },
+  { accountCode: "410-0040", label: "EIS", of: (r) => r.eisEmployer + r.eisEmployee },
+  { accountCode: "410-0050", label: "PCB", of: (r) => r.pcb + r.cp38 },
+  { accountCode: "410-0080", label: "SKBBK", of: (r) => r.skbbk },
+  { accountCode: "410-0090", label: "HRDF", of: (r) => r.hrdf },
+  // No account for it, and none so far: the form asks for one.
+  { accountCode: "", label: "Zakat", of: (r) => r.zakat },
+];
+
+type Team = "general" | "cleaning" | "maintenance" | "inhouse" | "dreamcrafter" | "company";
+const FIXED: Record<Exclude<Team, "cleaning" | "maintenance">, FixedKey> = { general: "rental_general", inhouse: "theconts", dreamcrafter: "dreamcrafter", company: "company" };
+
+const DASH = / [-–] /;
+/** Whose cost a row is. The Conts' rows read "department - division"; Dream Crafter's file is one team's. A department this does
+    not know has no team, one of renovation's no accounts, and the form asks for them. */
+export function placeOf(company: PayrollCompany, name: string): { team: Team | null; accounts: Accounts | null } {
+  const [department = "", division = ""] = name.toUpperCase().split(DASH);
+  if (company === "dreamcrafter") return { team: "dreamcrafter", accounts: renovation(company, department) };
+  switch (department) {
+    case "PROPERTY MANAGEMENT": return { team: "general", accounts: /\bPT\b|PART.?TIME/.test(division) ? CASUAL : STAFF };
+    case "MAINTENANCE": return { team: "maintenance", accounts: STAFF };
+    case "CLEANING": return { team: "cleaning", accounts: /\bWORKERS?\b/.test(division) ? CASUAL : STAFF };
+    case "SALES": return { team: "inhouse", accounts: renovation(company, department) };
+    case "RENOVATION": return { team: "inhouse", accounts: renovation(company, division) };
+    case "MANAGEMENT": return { team: "company", accounts: MANAGEMENT };
+    case "HR": return { team: "company", accounts: STAFF };
+    default: return { team: null, accounts: STAFF };
+  }
+}
+
+/** The months the files have, the newest first. */
+export const payrollMonths = (payrolls: readonly Payroll[]): string[] =>
+  [...new Set(payrolls.flatMap((p) => p.months.map((m) => m.month)))].sort().reverse();
+
+export const lastDay = (month: string): string => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+/** How a row is named on a line: its division, or its department where the division says no more. */
+const shortName = (r: PayrollRow): string => r.division || (r.name.split(DASH)[1] ?? r.name.replace(/ DEPARTMENT$/i, ""));
+
+/** `at`: its place among a department's costs. */
+type Part = { accountCode: string; label: string; at: number; sen: number; names: string[] };
+
+/** A month's journal, ready for the form, and what to look at before it is saved. */
+export function payrollDraft(payrolls: readonly Payroll[], month: string, teams: readonly SubDepartment[]): { seed: DraftSeed; notices: string[]; figures: string[] } {
+  const active = teams.filter((s) => s.active);
+  const departmentOf = (team: Team | null): Pick<DraftLine, "department" | "subDepartmentId"> => {
+    const s = team === null ? null
+      : team === "cleaning" || team === "maintenance" ? teamOf(active, team)
+      : active.find((x) => x.fixedKey === FIXED[team]) ?? null;
+    return s ? { department: s.department, subDepartmentId: s.id } : { department: "" };
+  };
+  const lines: DraftLine[] = [];
+  const notices: string[] = [];
+  const figures: string[] = [];
+  const used: string[] = [];
+  for (const p of payrolls) {
+    const company = companyName(p.company);
+    const block = p.months.find((m) => m.month === month);
+    if (!block) {
+      notices.push(`${p.fileName} has no ${monthName(month)}: ${company} is not in this journal.`);
+      continue;
+    }
+    used.push(company);
+    notices.push(...payrollFaults(block).map((f) => `${company}, ${f}`));
+    /* What each team bears, team by team as the file has them; a department without a team by itself. */
+    const groups = new Map<string, { team: Team | null; parts: Part[] }>();
+    for (const row of block.rows) {
+      const { team, accounts } = placeOf(p.company, row.name);
+      const group = groups.get(team ?? row.name) ?? { team, parts: [] };
+      groups.set(team ?? row.name, group);
+      const cost: Array<[string | undefined, string, number]> = [
+        [accounts?.wages, "Gross pay", row.gross], [accounts?.wages, "Deductions", row.deductions],
+        [accounts?.epf, "Employer's EPF", row.epfEmployer], [accounts?.socso, "Employer's SOCSO", row.socsoEmployer], [accounts?.eis, "Employer's EIS", row.eisEmployer],
+        [accounts?.hrdf, "HRDF", row.hrdf],
+      ];
+      for (const [at, [accountCode = "", label, sen]] of cost.entries()) {
+        if (sen === 0) continue;
+        let part = group.parts.find((x) => x.accountCode === accountCode && x.label === label);
+        if (!part) group.parts.push(part = { accountCode, label, at, sen: 0, names: [] });
+        part.sen += sen;
+        part.names.push(shortName(row));
+      }
+      if (team === null) notices.push(`${company}, ${row.name} is a new department: pick the team on its lines.`);
+      else if (!accounts) notices.push(`${company}, ${row.name} is a new department: pick the account on its lines, ${RENOVATION[p.company].operation} for operation or ${RENOVATION[p.company].management} for management.`);
+    }
+    for (const { team, parts } of groups.values()) {
+      for (const x of parts.sort((a, b) => a.accountCode.localeCompare(b.accountCode) || a.at - b.at)) {
+        if (x.sen === 0) continue;
+        const named = team === null || x.accountCode === "" || x.label === "Gross pay" || x.label === "Deductions";
+        lines.push({ accountCode: x.accountCode, debit: senToRm(x.sen), credit: senToRm(-x.sen), notes: named ? `${x.label}: ${x.names.join(", ")}` : x.label, ...departmentOf(team) });
+      }
+    }
+    for (const { accountCode, label, of } of OWED) {
+      const sen = block.rows.reduce((t, r) => t + of(r), 0);
+      if (sen !== 0) lines.push({ accountCode, debit: senToRm(-sen), credit: senToRm(sen), notes: `${label} owed, ${company}`, ...departmentOf(p.company === "theconts" ? "company" : "dreamcrafter") });
+    }
+    const sum = (f: "net" | "cost") => fmtLedger(block.rows.reduce((t, r) => t + r[f], 0));
+    figures.push(`${company}: NettWgs ${sum("net")}, TTL CTC ${sum("cost")}`);
+  }
+  return { seed: { narration: `Salaries, ${monthName(month)}: ${used.join(", ")}`, lines, payroll: { entryDate: lastDay(month) } }, notices, figures };
+}

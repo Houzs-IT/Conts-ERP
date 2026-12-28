@@ -27,12 +27,13 @@ describe('the headings of receipts and payments', () => {
     all('cost/renovation/fixture', '601-0010 601-0050');
     all('cost/renovation/carpentry', '602-0020');
     all('cost/renovation', '603-0000 620-0000');
+    all('cost/renovation/salaries', '606-0010 606-0020');
     all('cost/cleaning', '670-0010 670-0020');
     all('cost/other', '601-0070 604-0000 640-0050 650-0120 690-0020 410-0070 320-0000');
   });
 
   test('staff, expenses, directors, tax', () => {
-    all('salary', '410-0010 410-0080 901-S001 904-S001 911-S001');
+    all('salary', '410-0010 410-0080 901-S001 904-S001 911-S001 913-S001');
     all('wages', '902-S001 903-S001 910-S001 900-S002');
     all('selling/marketing', '901-A002 904-A002 908-S001');
     all('selling/rental', '901-R001 902-R001');

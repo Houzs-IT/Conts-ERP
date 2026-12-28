@@ -122,6 +122,7 @@ export function ReceiptsAndPayments() {
     ...(period.open ? [period.open] : []),
     "Money counts on the day it came into or left a bank or cash account, petty cash included; a move between the company's own accounts is neither a receipt nor a payment.",
     "A receipt or payment is in the department its lines are tagged to; one that pays a supplier's bill is in the bill's own, under what the bill was for.",
+    "Salaries, EPF, SOCSO, EIS, PCB, SKBBK and HRDF paid are under the accounts and departments of the last month-end salary journal before the payment, in the same proportions.",
     "Gross profit and the totals under it count money received and paid, not what was billed, so they are not the Profit and loss's.",
     ...(d && d.autocount.length > 0 ? [`AutoCount's payments to suppliers (to ${monthWords(d.autocount.at(-1)!)}) do not say which bill they paid. Each is under what the supplier's bill of the same amount was for, or, where none has it, what the supplier's bills are for.`] : []),
     ...(d && view === "overall" && d.cardSen !== 0 ? [`Card and online payments of RM ${fmtSenPlain(d.cardSen)} had not reached the bank by the end of the period: they count when it receives them.`] : []),
