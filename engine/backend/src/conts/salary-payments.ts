@@ -8,7 +8,7 @@
 //   · An amount that names a team is that team's; any other is for what the ones that name a team leave.
 //   · Dream Crafter is a company of its own that pays its own staff: only an amount that names it is for them.
 //   · A month's journals count together, with the entries that only move pay from one account or team to another.
-//   · What was owed before the ledger's first journal (AutoCount's, of August 2026) is read through that first one.
+//   · What was owed when the books start (the pay of August 2026, OPENING entries) is read through the first month's journal.
 //   · What is paid in a month is shared by itself, so the month reads the same alone and in a longer period.
 // An amount with no journal to go by stays on the accrual.
 import { countsInTheBooks } from '../acc/reversal-pairs';
@@ -52,7 +52,7 @@ export async function salaryJournals(sb: Db, companyId: number, codes: Iterable<
   if (error || !data) throw new Error(`salary journals: ${error?.message ?? 'no answer'}`);
   const entries = new Map<string, { day: string; owedSen: number; pay: Pay[] }>();
   for (const l of data) {
-    if (!countsInTheBooks(l) || l.source_type === 'OPENING') continue;
+    if (!countsInTheBooks(l) || l.source_type?.startsWith('OPENING')) continue;
     const e = entries.get(l.je_no) ?? { day: l.entry_date, owedSen: 0, pay: [] };
     entries.set(l.je_no, e);
     const sen = Number(l.debit_sen ?? 0) - Number(l.credit_sen ?? 0);
