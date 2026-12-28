@@ -14,6 +14,7 @@ vi.mock("../vendor/scm/lib/accounting-queries", async (orig) => ({
 }));
 
 import { JournalTab } from "../pages/scm/JournalEntries";
+import { ConfirmProvider } from "../vendor/scm/components/ConfirmDialog";
 
 const ACCOUNTS = ["606-0010", "606-0020", "670-0030", "901-S001", "904-S001", "905-S001", "906-S001", "911-S001", "913-S001", "914-S001", "410-0010", "410-0020", "410-0030", "410-0040", "410-0080", "410-0090"];
 const TEAMS = [
@@ -23,6 +24,10 @@ const TEAMS = [
 /* What the books have of the month: net pay on 410-0010, posted and in a draft. */
 let posted: Array<{ jeNo: string; date: string; creditSen: number }> = [];
 let drafts: unknown[] = [];
+const SAVED = {
+  id: "je-9", je_no: "JE-9", entry_date: "2026-11-30", source_type: "MANUAL", source_doc_no: null, narration: "Salaries", total_debit_sen: 100, total_credit_sen: 100,
+  posted: false, posted_at: null, reversed: false, created_at: "",
+};
 
 beforeEach(() => {
   posted = [];
@@ -32,6 +37,7 @@ beforeEach(() => {
     if (path.startsWith("/accounting/accounts")) return { accounts: ACCOUNTS.map((c) => ({ account_code: c, account_name: `ACCOUNT ${c}`, account_type: "EXPENSE", parent_code: null, is_active: true, acc_money: false })) };
     if (path.startsWith("/accounting/sub-departments")) return { subDepartments: TEAMS };
     if (path.startsWith("/accounting/gl/ledger")) return { blocks: [{ code: "410-0010", lines: posted }] };
+    if (path === "/accounting/journal-entries/je-9") return { journalEntry: SAVED, lines: [] };
     return { journalEntries: path.includes("posted=false") ? drafts : [], total: 0 };
   });
 });
@@ -43,7 +49,7 @@ const conts = () => excelFile("conts.xlsx", payrollGrid(THE_CONTS, [
 ]));
 const crafter = () => excelFile("dc.xlsx", payrollGrid(DREAM_CRAFTER, [["November 2026", [payrollRow("SALES DEPARTMENT", 3_000, { hrdf: 0 })]]]));
 const page = () => render(
-  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><JournalTab /></MemoryRouter></QueryClientProvider>,
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><ConfirmProvider><JournalTab /></ConfirmProvider></MemoryRouter></QueryClientProvider>,
 );
 const upload = (...files: File[]) => fireEvent.change(screen.getByLabelText("Payroll files"), { target: { files } });
 const note = (n: number) => (screen.getByLabelText(`Line ${n} note`) as HTMLInputElement).value;
@@ -64,6 +70,17 @@ test("both companies' files fill the newest month's journal, and Save draft send
   expect(body.lines).toContainEqual({ accountCode: "670-0030", debitSen: 200_000, creditSen: 0, notes: "Gross pay: CLEANING WORKERS", department: "rental", subDepartmentId: "cleaning" });
   expect(body.lines).toContainEqual({ accountCode: "914-S001", debitSen: 300_000, creditSen: 0, notes: "Gross pay: SALES", department: "supply", subDepartmentId: "dc" });
   expect(body.lines).toContainEqual({ accountCode: "410-0010", debitSen: 0, creditSen: 261_900, notes: "Net pay owed, Dream Crafter", department: "supply", subDepartmentId: "dc" });
+});
+
+test("the draft just saved opens with Post on it, though it is not in the list, which shows this month", async () => {
+  create.mockImplementation((_: unknown, then: { onSuccess: (r: unknown) => void }) => then.onSuccess({ journalEntry: SAVED, lineCount: 0 }));
+  page();
+  upload(conts());
+  fireEvent.click(await screen.findByText("Save draft"));
+  expect(await screen.findByText("JE-9")).toBeTruthy();
+  expect(screen.getByText("Post")).toBeTruthy();
+  expect(screen.queryByText("Salary journal")).toBeNull();
+  expect(screen.queryByText("Save draft")).toBeNull();
 });
 
 test("another month of the file; a month whose net pay is recorded already is said, a draft too", async () => {

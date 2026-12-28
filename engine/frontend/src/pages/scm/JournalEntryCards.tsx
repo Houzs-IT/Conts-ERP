@@ -200,7 +200,7 @@ export const AccountCell = ({ code, name }: { code: string; name: string | null 
    being edited: Save then goes to PUT /journal-entries/:id — a posted entry
    is reversed and the corrected one posted in the same step, a draft is
    rewritten in place — and the date box opens on the entry's own day. */
-export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => void; initial?: DraftSeed | null; editing?: EditSeed | null }) => {
+export const NewJournalForm = ({ onDone, initial, editing }: { onDone: (entryId: string) => void; initial?: DraftSeed | null; editing?: EditSeed | null }) => {
   const accounts = useAccounts();
   const createM = useCreateJournalEntry();
   const editM = useEditJournalEntry();
@@ -262,16 +262,17 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
             : {}),
         })),
     };
-    /* The form closes on a save, so the number it was saved under is said (walk W6-14: it just closed). */
+    /* The form closes on a save, so the number it was saved under is said (walk W6-14: it just closed), and the page
+       is handed the entry to open. */
     if (editing) {
       editM.mutate({ id: editing.id, ...body }, {
         onSuccess: (r) => {
           toast?.success(r.replaced ? `${r.replaced.originalJeNo} reversed; the corrected entry is posted as ${r.journalEntry.je_no}.` : `Draft ${r.journalEntry.je_no} saved.`);
-          onDone();
+          onDone(r.journalEntry.id);
         },
       });
     } else {
-      createM.mutate(body, { onSuccess: (r) => { toast?.success(`Draft ${r.journalEntry.je_no} saved.`); onDone(); } });
+      createM.mutate(body, { onSuccess: (r) => { toast?.success(`Draft ${r.journalEntry.je_no} saved.`); onDone(r.journalEntry.id); } });
     }
   };
 

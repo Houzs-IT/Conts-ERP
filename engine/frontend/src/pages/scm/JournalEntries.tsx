@@ -16,7 +16,7 @@
 // what is loaded.
 // ----------------------------------------------------------------------------
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { isString, useListMemory } from '../../hooks/useListMemory';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@2990s/design-system';
@@ -199,6 +199,13 @@ export const JournalTab = () => {
   };
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /* The card opens above the list. Asked for from further down (an entry of the list, a long form just saved), it is
+     brought into view. */
+  const cardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opened = cardRef.current;
+    if (selectedId && opened && opened.getBoundingClientRect().top < 0) opened.scrollIntoView({ block: 'start' });
+  }, [selectedId]);
   const [creating, setCreating] = useState(false);
   const [toOpen, setToOpen] = useState(askedEntry);
   useEffect(() => {
@@ -219,6 +226,9 @@ export const JournalTab = () => {
   const [seed, setSeed] = useState<{ key: number; draft: DraftSeed; editing?: EditSeed } | null>(null);
   /* Conts: the payroll files somebody chose; they open the same form, filled (conts/UploadPayroll). */
   const [payroll, setPayroll] = useState<{ key: number; read: PayrollRead } | null>(null);
+  /* What was saved opens, with Post on it: the list shows this month, and a draft is often of an earlier one (the
+     month's salaries are entered the month after). */
+  const openSaved = (entryId: string) => { setCreating(false); setSeed(null); setPayroll(null); setSelectedId(entryId); };
 
   return (
     <div className="space-y-3">
@@ -259,12 +269,14 @@ export const JournalTab = () => {
         </span>
       </div>
 
-      {creating && <NewJournalForm key={seed?.key ?? 0} initial={seed?.draft ?? null} editing={seed?.editing ?? null} onDone={() => { setCreating(false); setSeed(null); }} />}
-      {payroll && <PayrollJournal key={payroll.key} read={payroll.read} onClose={() => setPayroll(null)} />}
+      {creating && <NewJournalForm key={seed?.key ?? 0} initial={seed?.draft ?? null} editing={seed?.editing ?? null} onDone={openSaved} />}
+      {payroll && <PayrollJournal key={payroll.key} read={payroll.read} onClose={() => setPayroll(null)} onSaved={openSaved} />}
       {selectedId && (
-        <JeDetailCard id={selectedId} onClose={() => setSelectedId(null)}
-          onCopy={(draft) => { setSeed({ key: Date.now(), draft }); setCreating(true); setSelectedId(null); setPayroll(null); }}
-          onEdit={(editing) => { setSeed({ key: Date.now(), draft: editing, editing }); setCreating(true); setSelectedId(null); setPayroll(null); }} />
+        <div ref={cardRef}>
+          <JeDetailCard id={selectedId} onClose={() => setSelectedId(null)}
+            onCopy={(draft) => { setSeed({ key: Date.now(), draft }); setCreating(true); setSelectedId(null); setPayroll(null); }}
+            onEdit={(editing) => { setSeed({ key: Date.now(), draft: editing, editing }); setCreating(true); setSelectedId(null); setPayroll(null); }} />
+        </div>
       )}
 
       {!rangeOk && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>From is later than To — adjust the dates.</div>}

@@ -1,3 +1,9 @@
+-- APPLIED to production on 28 Dec 2026 (21:24 Malaysian time) as migration 0561_whole_unit_rent_once
+-- (migrate-production.yml, --only=0561_whole_unit_rent_once, the dry run first), after #2150 was merged. Kept here, not in
+-- migrations-pg: a one-off change of production rows; public.pos_migrations keeps its row. November was then recorded in
+-- the books again from its Unit report. Checked the same evening (read only): the month's long-term rents are down by the
+-- whole unit's rent and by nothing else, on the invoice (its number and its day are as they were), in the ledger and on the
+-- Unit report; October and the halves did not change.
 -- 0561_whole_unit_rent_once: a unit let in two halves has its rent counted twice for its owner from November 2026: on each
 -- half, by the half's own contract, and again on the whole unit, which still has its own contract for the same rent.
 -- chew, 28 Dec 2026, on the whole unit's rent: "拿掉" (take it away). The halves stay as they are.
