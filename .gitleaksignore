@@ -1,2 +1,8 @@
 # A made-up test value (src/lib/rememberMe.test.mjs, first commit of pull request 2093), not a secret.
 eacd7e962342e93782eeb7b5c4f6bc54955ccea9:src/lib/rememberMe.test.mjs:generic-api-key:66
+# Made-up test values in two test files, not secrets.
+16fae58980c1fa4432376e30ddc8c1800870e61e:engine/backend/tests/contsSsoAuditAndPasses.test.ts:generic-api-key:10
+d1a8a7b9ec02f36d218f2135b3a83b0208b2f867:src/lib/navBadgesEngine.test.mjs:generic-api-key:29
+# The name of a browser storage key, not a secret.
+ca295f9ee100c5f7afc609bdcf234fee429d7b91:engine/frontend/src/lib/browserStorageRegistry.ts:generic-api-key:77
+ca295f9ee100c5f7afc609bdcf234fee429d7b91:engine/frontend/src/lib/transientOwner.ts:generic-api-key:5

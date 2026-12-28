@@ -526,6 +526,7 @@ export const TITLES: Readonly<Partial<Record<string, string>>> = {
   "PUT /api/scm/renovation-so-info/:docNo": "Record problems on a sales order's renovation details",
   "PUT /api/scm/renovation-so-info/:docNo/brand": "Set the brand on a renovation sales order",
   "PUT /api/scm/renovation-so-info/:docNo/line-order": "Change the line order on a renovation sales order",
+  "PUT /api/scm/renovation-so-info/:docNo/lines/:itemId/buying-note": "Set the buying note on a renovation order line",
   "PUT /api/scm/renovation-so-info/:docNo/lines/:itemId/spec": "Change the specification of a renovation order line",
   "PUT /api/scm/renovation-so-info/:docNo/rooms": "Change the rooms on a renovation order",
   "PUT /api/scm/renovation/brands/:brandId": "Set a renovation brand's details",
