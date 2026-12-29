@@ -68,6 +68,25 @@ export function claimTabs(owner: string) {
   } catch { /* storage blocked: the row lives for this page only */ }
 }
 
+const RECORD_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const parentOf = (page: string) => page.slice(0, page.lastIndexOf('/'));
+const lastPart = (page: string) => page.slice(page.lastIndexOf('/') + 1);
+
+/** The document number a record's address ends with ("TC-PO-2612-272"), or null for a list, a sub-page or an id. */
+export function documentNo(path: string): string | null {
+  const last = lastPart(pageOf(path));
+  return /^[A-Z0-9]+(-[A-Z0-9]+)*-\d+$/.test(last) && !RECORD_ID.test(last) ? last : null;
+}
+
+/** The row after the address of the open record went from its id to its document number (a supply chain record opens by
+ *  id, then shows its number): the id's tab becomes the number's, so one record is one tab. */
+export function renameRecord(tabs: PageTab[], from: string, to: string): PageTab[] {
+  const [a, b] = [tabKey(from), tabKey(to)];
+  if (!RECORD_ID.test(lastPart(a)) || !documentNo(b) || parentOf(a) !== parentOf(b)) return tabs;
+  if (tabs.some(t => tabKey(t.path) === b)) return tabs.filter(t => tabKey(t.path) !== a);
+  return tabs.map(t => (tabKey(t.path) === a ? { ...t, path: to } : t));
+}
+
 /** The row after visiting `path`: its page's tab takes the new query and title where it stands, or a new tab goes on
  *  the end; past MAX the tab used longest ago (never this one) goes. */
 export function visit(tabs: PageTab[], path: string, title: string, now: number): PageTab[] {
