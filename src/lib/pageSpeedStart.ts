@@ -2,7 +2,7 @@
 // app is mounted, to stay inside the entry budget (scripts/checks/entry-bundle.mjs); until it is here, the requests
 // still out are kept and handed to it.
 type End = () => void;
-type Meter = { requestStarted(): End; renamePage(page: string | null): void; flush(leaving: boolean): void; takeRows(rows: unknown): void };
+type Meter = { requestStarted(): End; renamePage(page: string | null): void; flush(leaving: boolean): void; takeRows(rows: unknown, requests?: unknown): void };
 
 let meter: Meter | null = null;
 const waiting = new Set<{ end?: End }>();
@@ -26,7 +26,7 @@ export function notMeasured() {
 
 /** What the supply chain screens measured (components/SupplyChainEngine.tsx). Dropped where nothing is timed: local
  *  development, staging, a preview. */
-export const takeRows = (rows: unknown) => meter?.takeRows(rows);
+export const takeRows = (rows: unknown, requests?: unknown) => meter?.takeRows(rows, requests);
 
 /** True when a failed code download is the meter's own: the app works without it, so main.tsx does not reload the page.
  *  Safari's message names no file, so while the meter is loading one without a file name is taken to be the meter's. */

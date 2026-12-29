@@ -80,6 +80,17 @@ test('a staff member\'s rows go to the hub under their own name, with nothing ex
   assert.deepEqual(sent[0].body, { person: { key: 'u-1', name: 'ZZ Test' }, rows: [row] });
 });
 
+test('the requests behind the pages go on too, also without a page; requests that are not that are left out', async () => {
+  const slow = { page: '/owners/:id', device: 'phone', path: '/api/owners/:id', slow_n: 1, failed_n: 0, worst_ms: 4000 };
+  const requests = { n: 40, over_1500: 2, over_2000: 1, failed_n: 0, slow: [slow] };
+  const alone = await post('management', { rows: [], requests: { ...requests, extra: 'no', slow: [{ ...slow, query: 'no' }] } });
+  assert.deepEqual(alone.sent[0].body, { person: { key: 'u-1', name: 'ZZ Test' }, rows: [], requests });
+  for (const bad of [{ ...requests, n: -1 }, { ...requests, slow: [{ ...slow, path: 'x' }] }, { ...requests, slow: 'x' }, 'x']) {
+    assert.deepEqual((await post('management', { rows: [row], requests: bad })).sent[0].body, { person: { key: 'u-1', name: 'ZZ Test' }, rows: [row] });
+  }
+  assert.equal((await post('management', { rows: [] })).sent.length, 0);
+});
+
 test('signed out is refused, an owner and a hub that is not set up send nothing', async () => {
   assert.equal((await post(null, { rows: [row] })).status, 401);
   for (const call of [post('owner', { rows: [row] }), post('management', { rows: [row] }, { IT_HUB_API_KEY: '' })]) {

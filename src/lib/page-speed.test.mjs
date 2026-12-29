@@ -1,18 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { afterPaintOrWait, createPageSpeed, FRAME_WAIT_MS, startPageSpeed } from "../../engine/frontend/src/conts/page-speed.ts";
+import { afterPaintOrWait, createPageSpeed, FRAME_WAIT_MS, requestPattern, startPageSpeed } from "../../engine/frontend/src/conts/page-speed.ts";
 
 function rig() {
   let clock = 0, id = 0;
   const timers = new Map(), sent = [];
   let phone = false;
   const speed = createPageSpeed({
-    send: (rows, leaving) => sent.push({ rows, leaving }),
+    send: (rows, leaving, requests) => sent.push({ rows, leaving, requests }),
     isPhone: () => phone,
     now: () => clock,
     afterPaint: (run) => { const at = clock + 20; timers.set(++id, { at, run }); },
     setTimer: (run, ms) => { timers.set(++id, { at: clock + ms, run }); return id; },
     clearTimer: (t) => timers.delete(t),
+    ownOrigin: "https://erp.example",
   });
   const pass = (ms) => {
     const end = clock + ms;
@@ -177,4 +178,43 @@ test("a row from the frame that is not one, or names a record, is left out", () 
   const row = { page: "/scm/grns", n: 1, total_ms: 1, worst_ms: 1, slow_n: 0, stuck_n: 0 };
   for (const bad of [null, "x", [null], [{ ...row, page: "/scm/sales-orders/TC-SO-2611-913" }], [{ ...row, n: -1 }], [{ ...row, total_ms: 1.5 }], [{ ...row, page: 5 }]]) r.speed.takeRows(bad);
   assert.deepEqual(r.rows(), []);
+});
+
+const entry = (path, duration, changes = {}) => ({ name: `https://engine.example${path}`, initiatorType: "fetch", startTime: 100, duration, responseStatus: 200, ...changes });
+
+test("only an address pattern leaves the browser, and only for our own servers", () => {
+  const pattern = (address) => requestPattern(address, "https://erp.example");
+  assert.equal(pattern("https://engine.example/api/scm/mfg-sales-orders/TC-SO-2611-913?search=Tan"), "/api/scm/mfg-sales-orders/:id");
+  assert.equal(pattern("/api/units/ZZ-1/photos"), "/api/units/:id/photos");
+  assert.equal(pattern("/api/suppliers/CUS%20WARDROBE"), "/api/suppliers/:id");
+  for (const address of ["https://maps.example/tiles/1", "/assets/index-abc.js", "/api/page-speed"]) assert.equal(pattern(address), null, address);
+});
+
+test("every request counts, and a slow or failed one is named by the page it was asked from", () => {
+  const r = rig();
+  r.speed.openPage("/first"); r.pass(1000); r.speed.openPage("/second"); r.pass(600); r.rows();
+  r.speed.noteRequest(entry("/api/a/1", 3000, { startTime: 900 }));
+  r.speed.noteRequest(entry("/api/b", 1600, { startTime: 1200 }));
+  r.speed.noteRequest(entry("/api/c", 40, { startTime: 1200, responseStatus: 503 }));
+  r.speed.noteRequest(entry("/api/d", 40, { startTime: 1200, responseStatus: 403 }));
+  r.speed.noteRequest(entry("/api/e", 3_600_000, { startTime: 1200 }));
+  r.speed.flush(false);
+  assert.deepEqual(r.sent[1], { rows: [], leaving: false, requests: { n: 4, over_1500: 2, over_2000: 1, failed_n: 1, slow: [
+    { page: "/first", device: "desktop", path: "/api/a/:id", slow_n: 1, failed_n: 0, worst_ms: 3000 },
+    { page: "/second", device: "desktop", path: "/api/c", slow_n: 0, failed_n: 1, worst_ms: 40 },
+  ] } });
+  r.speed.flush(false);
+  assert.equal(r.sent.length, 2);
+});
+
+test("the requests of a frame are added to this page's own, and nonsense from it is left out", () => {
+  const r = rig();
+  const slow = { page: "/scm/sales-orders/:id", device: "desktop", path: "/api/scm/mfg-sales-orders/:id", slow_n: 1, failed_n: 0, worst_ms: 4000 };
+  const asked = { n: 10, over_1500: 2, over_2000: 1, failed_n: 0, slow: [slow] };
+  r.setPhone(true);
+  r.speed.takeRows([], asked);
+  r.speed.takeRows([], { ...asked, slow: [{ ...slow, worst_ms: 9000 }, { ...slow, path: "/api/x?token=abc" }, { ...slow, slow_n: "1" }, null] });
+  for (const bad of [undefined, null, "x", { ...asked, n: -1 }, { ...asked, slow: "x" }]) r.speed.takeRows([], bad);
+  r.speed.flush(false);
+  assert.deepEqual(r.sent[0].requests, { n: 20, over_1500: 4, over_2000: 2, failed_n: 0, slow: [{ ...slow, device: "phone", slow_n: 2, worst_ms: 9000 }] });
 });
