@@ -1,7 +1,7 @@
 /**
  * Store-reviewer mode: which side a piece of work is on. Apple and Google reviewers sign in to the live address and
  * see invented data kept in the Postgres schema `review` (scripts/review-setup.mjs), reached through a database login
- * of its own (the secret REVIEW_DATABASE_URL) that has no rights on the real tables. The session middleware decides
+ * of its own (the binding REVIEW_HYPERDRIVE) that has no rights on the real tables. The session middleware decides
  * the side (functions/_lib/review.ts); this file holds what everything else needs to know about it and imports
  * nothing, so db.ts can use it.
  */

@@ -2,11 +2,13 @@
 # pastes one. Run by hand from the Actions tab; docs/STORE-REVIEW.md. "plan" (the default) changes nothing and says
 # what is still missing. "apply" runs from main only and needs the word BUILD-REVIEW-COPY: it drops and rebuilds
 # schema `review` only, so it is safe to run again (after a migration, and before a store submission).
+# The app reaches the copy through the Hyperdrive config conts-erp-review, which this makes; the token needs the
+# account permission Hyperdrive: Edit (a plan run says whether it has it).
 # Secrets: PROD_DB_URL and CLOUDFLARE_API_TOKEN are already there. REVIEW_PASSWORD and REVIEW_PIN are the reviewer's
 # sign-ins: needed only when a plan run says they are not set, and then made by scripts/review-signin-secrets.mjs.
 # A copy that already holds them keeps them.
 # These logs are public: the script prints no connection string, address or password (--public-log), makes the
-# password of pos_review itself, masks it and hands it to Cloudflare on wrangler's input. Nothing is kept.
+# password of pos_review itself, masks it and sends it to Cloudflare in a request body. Nothing is kept.
 name: Build the store review copy
 on:
   workflow_dispatch:
@@ -22,7 +24,7 @@ on:
         required: false
         default: ''
       app_login:
-        description: auto gives the app a login if it has none; new replaces it (publish the app afterwards)
+        description: auto makes the Hyperdrive config if there is none; new gives it a new password
         required: true
         default: auto
         type: choice
