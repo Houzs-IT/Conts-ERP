@@ -1,7 +1,8 @@
 import { mayWork } from '../lib/areaAccess';
 import { readDevice } from '../lib/deviceClass';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import PageHeader from '../components/PageHeader';
 import { StatusBadge } from '../components/StatusBadge';
 import { BookingDrawer, MessageGuestModal, CentreModal, ModalActions } from '../components/booking/BookingDrawer';
@@ -117,10 +118,10 @@ export default function BookingsPage() {
 
   // URL-as-state (react-router, HashRouter): tab, card, filters, sort, page and search live in the query
   // string, so a link or a refresh shows the same list. The calendar deep-links with ?create=1.
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const navigate = useNavigate();
-  function updateParams(mut: (p: URLSearchParams) => void) {
-    setParams(prev => { const next = new URLSearchParams(prev); mut(next); return next; }, { replace: true });
+  function updateParams(mut: (p: URLSearchParams) => void, options?: { replace: boolean }) {
+    setParams(prev => { const next = new URLSearchParams(prev); mut(next); return next; }, options);
   }
 
   const rawView = params.get('view');
@@ -178,10 +179,10 @@ export default function BookingsPage() {
         kind: params.get('kind') === 'owner_stay' ? 'owner_stay' : undefined,
       });
       setCreating(true);
-      updateParams(p => { p.delete('create'); p.delete('forUnit'); p.delete('checkIn'); p.delete('checkOut'); p.delete('kind'); });
+      updateParams(params => { params.delete('create'); params.delete('forUnit'); params.delete('checkIn'); params.delete('checkOut'); params.delete('kind'); }, { replace: true });
     }
     const o = params.get('open');
-    if (o) { setOpenId(o); updateParams(p => p.delete('open')); }
+    if (o) { setOpenId(o); updateParams(params => params.delete('open'), { replace: true }); }
   }, [params]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows = data?.data ?? [];

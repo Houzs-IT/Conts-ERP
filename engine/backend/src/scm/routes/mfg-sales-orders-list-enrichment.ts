@@ -47,6 +47,7 @@ import { isServiceLine } from '../shared/service-sku';
 import { soDeliverableRemaining } from './delivery-orders-mfg';
 import { normCategory } from '../lib/so-readiness';
 import { chunkIn } from '../lib/paginate-all';
+import { eager } from '../lib/concurrency';
 import { todayMyt } from '../lib/my-time';
 import {
   assembleSoListMrpEnrichment,
@@ -124,6 +125,19 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
   const visibleDocNos = [...headers.keys()];
   if (visibleDocNos.length === 0) return c.json({ enrichment: {} });
 
+  /* The three parts that need only the order numbers start here and are awaited where they are used (steps 3, 6, 7);
+     in a row they were most of this call's time. `eager` re-throws a failure at its own step, as before. */
+  const mrpRun = { didCompute: false };
+  const mrpRead = withListMemo(`so-list:${companyId}`, async () => {
+    mrpRun.didCompute = true;
+    return computeMrp(sb, {
+      catFilter: null, whFilter: null, includeUndated: true,
+      companyId, leadBuffers: await loadLeadBuffers(c.env.DB), stepTimer: mrpTimer,
+    });
+  }).catch((): MrpResult | null => null);
+  const deliverableRead = eager(soDeliverableRemaining(sb, visibleDocNos, { readLinkedBySoNumber: true }));
+  const warehousesRead = eager(loadNonSellingWarehouses(sb));
+
   /* 2. The page's SO lines — the exact columns readiness + the chip union read,
      scoped to the company (the tenant boundary; the list's own items read is
      already inside a company-scoped doc set). cancelled=false to match the list. */
@@ -153,17 +167,7 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
      critical path, now off it. Best-effort: a failure drops to stored-status
      readiness + no READY chips, identical to the list's fail-soft. */
   routeTimer.lap('items');
-  let mrp: MrpResult | null = null;
-  const mrpRun = { didCompute: false };
-  try {
-    mrp = await withListMemo(`so-list:${companyId}`, async () => {
-      mrpRun.didCompute = true;
-      return computeMrp(sb, {
-        catFilter: null, whFilter: null, includeUndated: true,
-        companyId, leadBuffers: await loadLeadBuffers(c.env.DB), stepTimer: mrpTimer,
-      });
-    });
-  } catch { mrp = null; }
+  const mrp = await mrpRead;
   routeTimer.lap(mrpRun.didCompute ? 'mrp' : 'mrp-memo');
 
   /* 4. Catalog category per code (normalised, the list's exact build) — feeds
@@ -198,7 +202,7 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
   const delivered = new Map<string, number>();
   const remaining = new Map<string, number>();
   {
-    const deliverable = await soDeliverableRemaining(sb, visibleDocNos);
+    const deliverable = (await deliverableRead)();
     for (const [itemId, line] of deliverable.entries()) {
       if (line.remaining <= 0 && line.delivered > 0) fullyShippedItemIds.add(itemId);
       delivered.set(line.docNo, (delivered.get(line.docNo) ?? 0) + line.delivered);
@@ -213,7 +217,7 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
      the list's first paint deliberately passes null and leans on the stored
      status the allocator already gated. */
   const nonSellingWarehouseIds = new Set(
-    exceptOnSite(await loadNonSellingWarehouses(sb)).keys(),
+    exceptOnSite((await warehousesRead)()).keys(),
   ) as ReadonlySet<string>;
   routeTimer.lap('warehouses');
 

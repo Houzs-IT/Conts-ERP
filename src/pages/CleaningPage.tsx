@@ -1,6 +1,7 @@
 import { maySee, mayRun, mayWork } from '../lib/areaAccess';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import PageHeader from '../components/PageHeader';
 import { Button } from '../components/Button';
 import { DateField, MoneyInput, TimeField } from '../components/inputs';
@@ -104,6 +105,9 @@ interface Detail {
 
 type Tab = 'board' | 'history' | 'prices' | 'pay' | 'profit' | 'billing';
 type DayPick = 'today' | 'tomorrow' | 'pick';
+const BOARD_PHASES = ['all', 'todo', 'doing', 'done'] as const;
+type BoardPhase = (typeof BOARD_PHASES)[number];
+const BOARD_PARAMS = ['day', 'phase', 'who', 'building', 'job'];
 
 const KIND_NAME: Record<string, string> = { turnover: 'Basic clean', deep_clean: 'Deep clean', light_clean: 'Light clean' };
 /** A job still titled by its type follows the type; a title someone typed stays. */
@@ -119,7 +123,7 @@ const isTabOpen = (user: Parameters<typeof maySee>[0], tab: Tab): boolean => {
 };
 
 export default function CleaningPage() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const { user } = useSession();
   const asked = params.get('tab');
   const isKnownTab = asked === 'history' || asked === 'prices' || asked === 'pay' || asked === 'profit' || asked === 'billing';
@@ -128,8 +132,9 @@ export default function CleaningPage() {
     const n = new URLSearchParams(p);
     if (t !== 'board') n.set('tab', t); else n.delete('tab');
     if (t !== 'history') HISTORY_PARAMS.forEach(k => n.delete(k));
+    if (t !== 'board') BOARD_PARAMS.forEach(key => n.delete(key));
     return n;
-  }, { replace: true });
+  });
 
   if (tab === 'prices') return <PricesView tabs={<TabSwitch tab={tab} onTab={setTab} />} />;
   if (tab === 'pay') return <PayView tabs={<TabSwitch tab={tab} onTab={setTab} />} />;
@@ -156,14 +161,27 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
   const navigate = useNavigate();
   const toast = useToast();
   const now = useNow(30000);
-  const [pick, setPick] = useState<DayPick>('today');
-  const [picked, setPicked] = useState(mytDay(2));
+  const [params, setParams] = useStepParams();
+  const setBoardParam = (key: string, value: string | null, options?: { replace: boolean }): void => setParams(current => {
+    if (value) current.set(key, value); else current.delete(key);
+    return current;
+  }, options);
+  const askedDay = params.get('day') ?? '';
+  const isAskedDate = /^\d{4}-\d{2}-\d{2}$/.test(askedDay);
+  const pick: DayPick = isAskedDate ? 'pick' : askedDay === 'tomorrow' ? 'tomorrow' : 'today';
+  const [lastPickedDay, setLastPickedDay] = useState(() => mytDay(2));
+  const picked = isAskedDate ? askedDay : lastPickedDay;
+  const setPick = (nextPick: DayPick): void => setBoardParam('day', nextPick === 'today' ? null : nextPick === 'tomorrow' ? 'tomorrow' : picked);
   const date = pick === 'today' ? mytDay(0) : pick === 'tomorrow' ? mytDay(1) : picked;
-  const [cleaner, setCleaner] = useState('');
-  const [building, setBuilding] = useState('');
+  const cleaner = params.get('who') ?? '';
+  const setCleaner = (cleanerId: string): void => setBoardParam('who', cleanerId);
+  const building = params.get('building') ?? '';
+  const setBuilding = (buildingId: string): void => setBoardParam('building', buildingId);
   // Status switch: All (the default, ready units on top), To do (not started, incl. checkouts with no job), In progress, Done.
-  const [phase, setPhase] = useState<'all' | 'todo' | 'doing' | 'done'>('all');
-  const [selected, setSelected] = useState<string | null>(null);
+  const phase: BoardPhase = BOARD_PHASES.find(key => key === params.get('phase')) ?? 'all';
+  const setPhase = (nextPhase: BoardPhase): void => setBoardParam('phase', nextPhase === 'all' ? null : nextPhase);
+  const selected = params.get('job');
+  const setSelected = (jobId: string | null, options?: { replace: boolean }): void => setBoardParam('job', jobId, options);
   const [creating, setCreating] = useState(false);
   const [assignFor, setAssignFor] = useState<{ buildingId: string; name: string } | null>(null);
   // Overdue jobs span several days, so a building there is assigned by its jobs, not by one day (assign-building).
@@ -257,23 +275,24 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
   const canMarkPickedDone = pickedRows.length > 0 && pickedRows.every(isOverdue);
   const boardPicks: Picks | undefined = mayBulk ? { has: id => picks.has(id), toggle: togglePicks } : undefined;
   const sel = rows.find(r => r.id === selected) ?? null;
-  useEffect(() => { if (selected && data && !rows.some(r => r.id === selected)) setSelected(null); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (selected && data && !rows.some(r => r.id === selected)) setSelected(null, { replace: true }); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ?task=<id> (from a notification): open that clean on its own day.
-  const [params, setParams] = useSearchParams();
   const linkedTask = params.get('task');
   useEffect(() => {
     if (!linkedTask) return;
     let live = true;
-    api.get<{ day: string | null }>(`/housekeeping/tasks/${encodeURIComponent(linkedTask)}`).then(t => {
+    const openLinkedTask = (day: string | null, jobId: string | null): void => {
       if (!live) return;
-      if (t.day) {
-        if (t.day === mytDay(0)) setPick('today'); else if (t.day === mytDay(1)) setPick('tomorrow'); else { setPick('pick'); setPicked(t.day); }
-      }
-      setSelected(linkedTask);
-    }).catch(() => {}).finally(() => {
-      if (live) setParams(p => { const n = new URLSearchParams(p); n.delete('task'); return n; }, { replace: true });
-    });
+      setParams(current => {
+        current.delete('task');
+        if (day === mytDay(0)) current.delete('day'); else if (day) current.set('day', day === mytDay(1) ? 'tomorrow' : day);
+        if (jobId) current.set('job', jobId);
+        return current;
+      }, { replace: true });
+    };
+    api.get<{ day: string | null }>(`/housekeeping/tasks/${encodeURIComponent(linkedTask)}`)
+      .then(task => openLinkedTask(task.day, linkedTask), () => openLinkedTask(null, null));
     return () => { live = false; };
   }, [linkedTask]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -401,7 +420,7 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
         leading={<>
           <Segmented label="Day" value={pick} onChange={setPick}
             options={[{ value: 'today', label: 'Today' }, { value: 'tomorrow', label: 'Tomorrow' }, { value: 'pick', label: 'Pick date' }]} />
-          {pick === 'pick' && <DateField aria-label="Day" value={picked} onChange={v => v && setPicked(v)} className={cx(INPUT, 'h-9 w-auto')} />}
+          {pick === 'pick' && <DateField aria-label="Day" value={picked} onChange={pickedDay => { if (pickedDay) { setLastPickedDay(pickedDay); setBoardParam('day', pickedDay); } }} className={cx(INPUT, 'h-9 w-auto')} />}
         </>}
         right={visibleDepartures.length > 0 && (
           <Button size="sm" variant="brand" loading={busy === 'plan-all'} onClick={() => void planAll()} className="max-md:w-full">
@@ -1540,8 +1559,8 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
   // Deleting: an unfinished job for whoever runs Cleaning, a finished one for management only.
   const mayDelete = mayRun(user, 'cleaning');
   const isManagement = user?.role === 'management';
-  const [params, setParams] = useSearchParams();
-  const update = (mut: (p: URLSearchParams) => void) => setParams(prev => { const n = new URLSearchParams(prev); mut(n); n.delete('page'); return n; }, { replace: true });
+  const [params, setParams] = useStepParams();
+  const update = (applyChange: (next: URLSearchParams) => void) => setParams(current => { const next = new URLSearchParams(current); applyChange(next); next.delete('page'); return next; });
   const setParam = (k: string, v: string) => update(p => { if (v) p.set(k, v); else p.delete(k); });
 
   const cleaner = params.get('cleaner') ?? '';
@@ -1550,9 +1569,19 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
   const show = SHOW.some(o => o.value === params.get('state')) ? params.get('state')! : '';
   const urlQ = params.get('q') ?? '';
   const [draft, setDraft] = useState(urlQ);
+  const lastSentSearch = useRef(urlQ);
   useEffect(() => {
-    const t = setTimeout(() => { if (draft.trim() !== urlQ) setParam('q', draft.trim()); }, 300);
-    return () => clearTimeout(t);
+    if (urlQ === lastSentSearch.current) return;
+    lastSentSearch.current = urlQ;
+    setDraft(urlQ);
+  }, [urlQ]);
+  useEffect(() => {
+    const searchTimer = setTimeout(() => {
+      if (draft.trim() === lastSentSearch.current) return;
+      lastSentSearch.current = draft.trim();
+      setParam('q', draft.trim());
+    }, 300);
+    return () => clearTimeout(searchTimer);
   }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
   const { cleaners } = useCleaners(false);
 

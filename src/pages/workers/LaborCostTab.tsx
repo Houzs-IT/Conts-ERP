@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../../lib/useStepParams';
 import { Button } from '../../components/Button';
 import Icon from '../../components/Icon';
 import { MoneyLines } from '../../components/MoneyLines';
@@ -24,7 +24,7 @@ const lastDay = (m: string): string => `${m}-${String(new Date(Date.UTC(Number(m
 
 /** From / To and a month preset (Hookka's buildPeriodOptions), kept in the address. Shared with Department Labor. */
 export function useRange(): { from: string; to: string; department: string; set: (patch: Record<string, string>) => void } {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const today = todayMyt();
   const from = params.get('from') ?? `${today.slice(0, 7)}-01`;
   const to = params.get('to') ?? today;
@@ -32,7 +32,7 @@ export function useRange(): { from: string; to: string; department: string; set:
     const n = new URLSearchParams(p);
     for (const [k, v] of Object.entries(patch)) { if (v) n.set(k, v); else n.delete(k); }
     return n;
-  }, { replace: true });
+  });
   return { from, to, department: params.get('department') ?? '', set };
 }
 

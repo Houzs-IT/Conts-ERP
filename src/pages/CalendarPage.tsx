@@ -4,7 +4,8 @@ import { Button } from '../components/Button';
 import { EmptyState } from '../components/States';
 import { usePhone } from './finance/listKit';
 import { useTreeDevice } from '../lib/treeDevice';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import PageHeader from '../components/PageHeader';
 import Icon from '../components/Icon';
 import ChannelMark from '../components/ChannelMark';
@@ -157,7 +158,7 @@ function useFolded(userId: string | undefined) {
 export default function CalendarPage() {
   // Which calendar, not how it is spaced: a fold keeps the one that is open, with its picked nights and dialogs.
   const phone = useTreeDevice() === 'phone';
-  const [params] = useSearchParams();
+  const [params] = useStepParams();
   if (phone && params.get('rates') !== '1') return <UnitMonthCalendar />;
   return <CalendarBoard />;
 }
@@ -166,8 +167,8 @@ export default function CalendarPage() {
 function CalendarBoard() {
   // The window lives in the address (?start=YYYY-MM-DD&days=N, ?b=building), so a link or a reload shows the same
   // board. With no start the window follows today, opening LEAD_DAYS before it; 30 days on a laptop, 14 on a phone.
-  const [params, setParams] = useSearchParams();
-  const setParam = (k: string, v: string | null) => setParams(p => { const n = new URLSearchParams(p); if (v == null) n.delete(k); else n.set(k, v); return n; }, { replace: true });
+  const [params, setParams] = useStepParams();
+  const setParam = (key: string, value: string | null) => setParams(current => { const next = new URLSearchParams(current); if (value == null) next.delete(key); else next.set(key, value); return next; });
   const phone = usePhone();
   const COL = phone ? PHONE_COL : DESK_COL;
   const todayIso = iso(today);
@@ -181,7 +182,7 @@ function CalendarBoard() {
     if (s) q.set('start', s); else q.delete('start');
     if (n === defaultDays) q.delete('days'); else q.set('days', String(n));
     return q;
-  }, { replace: true });
+  });
   const property = params.get('b') || 'all';
   const setProperty = (b: string) => setParam('b', b === 'all' ? null : b);
   const from = startParam ?? addDaysIso(todayIso, -LEAD_DAYS), to = addDaysIso(from, wantSpan - 1);

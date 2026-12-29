@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import Icon from './Icon';
 import { Button } from './Button';
 import { CloseButton } from './CloseButton';
@@ -201,6 +201,16 @@ export interface DataTableProps<R> {
 
 const MIN_WIDTH: Record<ColumnType, number> = { text: 160, date: 120, datetime: 150, money: 130, number: 96, ref: 130, status: 130, channel: 130, person: 160, phone: 150 };
 const RIGHT: ColumnType[] = ['money', 'number'];
+const HEADER_CHAR_PX = 8.5;
+const HEADER_PADDING_PX = 14;
+const HEADER_EDGE_PADDING_PX = 15;
+const HEADER_SORT_ICON_PX = 20;
+const HEADER_FILTER_BUTTON_PX = 26;
+const longestHeaderLineChars = (label: string): number => {
+  const words = label.split(/\s+/);
+  const splits = words.map((_, wordIndex) => Math.max(words.slice(0, wordIndex).join(' ').length, words.slice(wordIndex).join(' ').length));
+  return words.length > 1 ? Math.min(...splits) : label.length;
+};
 
 const typeOf = <R,>(c: Column<R>): ColumnType => c.type ?? (c.entity ? 'status' : 'text');
 const rawOf = <R,>(c: Column<R>, r: R): Raw => (c.value ? c.value(r) : (r as Record<string, Raw>)[c.key]);
@@ -343,7 +353,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
   const isTableShown = useWidthAtLeast(rootBox, 768) && !cardsOnly;
   const inlineFiltersHost = isTableShown ? inlineFiltersTarget ?? null : null;
   const toast = useToast();
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const P = urlPrefix;
   const SORT = `${P}sort`, PAGE = `${P}page`, SIZE = `${P}size`;
 
@@ -407,16 +417,15 @@ export function DataTable<R>(props: DataTableProps<R>) {
       } else if (value) next.set(keys[0], value); else next.delete(keys[0]);
       next.delete(PAGE);
       return next;
-    }, { replace: true });
+    }, f.kind === 'text' || f.kind === 'number' ? { replace: true } : undefined);
   }, [filterOf, filterKeys, setParams, PAGE]);
   const allFilterKeys = useMemo(() => columns.flatMap(c => filterKeys(c)), [columns, filterKeys]);
   const activeFilters = columns.filter(c => filterValue(c));
-  const clearColumnFilters = useCallback(() => setParams(() => {
-    const next = new URLSearchParams(window.location.search);
+  const clearColumnFilters = useCallback(() => setParams(next => {
     for (const k of allFilterKeys) next.delete(k);
     next.delete(PAGE);
     return next;
-  }, { replace: true }), [allFilterKeys, setParams, PAGE]);
+  }), [allFilterKeys, setParams, PAGE]);
 
   /* ---- sort ---- */
   const [sortCol, sortDir] = (params.get(SORT) ?? (server ? '' : defaultSort ?? '')).split(':') as [string | undefined, string | undefined];
@@ -431,7 +440,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
       else next.set(SORT, `${k}:asc`);
       next.delete(PAGE);
       return next;
-    }, { replace: true });
+    });
   };
 
   /* ---- client rows: filter, sort, page ---- */
@@ -473,8 +482,8 @@ export function DataTable<R>(props: DataTableProps<R>) {
   const lastPage = size ? Math.max(1, Math.ceil(total / size)) : 1;
   const page = server ? server.page : Math.min(lastPage, Math.max(1, Number(params.get(PAGE)) || 1));
   const shown = server || !size ? processed : processed.slice((page - 1) * size, page * size);
-  const goPage = (n: number) => setParams(prev => { const next = new URLSearchParams(prev); if (n <= 1) next.delete(PAGE); else next.set(PAGE, String(n)); return next; }, { replace: true });
-  const setSize = (n: number) => setParams(prev => { const next = new URLSearchParams(prev); if (n === defaultSize) next.delete(SIZE); else next.set(SIZE, String(n)); next.delete(PAGE); return next; }, { replace: true });
+  const goPage = (n: number) => setParams(prev => { const next = new URLSearchParams(prev); if (n <= 1) next.delete(PAGE); else next.set(PAGE, String(n)); return next; });
+  const setSize = (n: number) => setParams(prev => { const next = new URLSearchParams(prev); if (n === defaultSize) next.delete(SIZE); else next.set(SIZE, String(n)); next.delete(PAGE); return next; });
 
   /* ---- selection ---- */
   const canPick = useCallback((r: R) => (typeof selectable === 'function' ? selectable(r) : !!selectable), [selectable]);
@@ -545,7 +554,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
     const s = Number(params.get(SIZE));
     return { columns: layoutCols, sort: params.get(SORT) || null, pageSize: !server && s > 0 ? s : server && s > 0 ? s : null, filters };
   };
-  const applyLayout = useCallback((l: TableLayout) => {
+  const applyLayout = useCallback((l: TableLayout, options?: { replace: boolean }) => {
     // A view that keeps no columns of its own (the ready-made company views) leaves the person's order as it is.
     if (viewKeepsColumns(l)) setCols(mergeColumns(columns, l.columns));
     setParams(prev => {
@@ -555,7 +564,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
       if (l.sort) next.set(SORT, l.sort);
       if (l.pageSize && l.pageSize !== defaultSize) next.set(SIZE, String(l.pageSize));
       return next;
-    }, { replace: true });
+    }, options);
   }, [columns, managedKeys, setCols, setParams, SORT, PAGE, SIZE, defaultSize]);
   const [activeView, setActiveView] = useState<string | null>(null);
   // The default view opens by itself, once, when the address carries no filters or sort of its own.
@@ -585,7 +594,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
     const def = views.data.mine.find(v => v.isDefault) ?? views.data.company.find(v => v.isDefault);
     if (!def || urlHasState) return;
     setActiveView(def.id);
-    applyLayout(def.layout);
+    applyLayout(def.layout, { replace: true });
   }, [views.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const active = activeView ? [...(views.data?.mine ?? []), ...(views.data?.company ?? [])].find(v => v.id === activeView) ?? null : null;
 
@@ -620,7 +629,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
   const firstLoad = rows === null;
   const refreshing = !!loading && !firstLoad;
   const anyFilter = !!filtered || activeFilters.length > 0;
-  const clearEverything = () => { onClearFilters?.(); clearColumnFilters(); };
+  const clearEverything = () => { clearColumnFilters(); onClearFilters?.(); };
   const filterChip = (c: Column<R>): ReactElement => (
     <span key={c.key} className="inline-flex items-center gap-1 h-7 pl-[10px] pr-1 rounded-full bg-card border border-solid border-line text-meta max-w-full">
       <span className="text-muted-ink whitespace-nowrap">{c.label}</span>
@@ -630,7 +639,17 @@ export function DataTable<R>(props: DataTableProps<R>) {
     </span>
   );
   const pickCol = !!selectable;
-  const minWidth = visible.reduce((n, c) => n + (c.width ?? MIN_WIDTH[typeOf(c)]), 0) + (pickCol ? 44 : 0);
+  const columnWidthPx = (column: Column<R>, columnIndex: number): number => {
+    const isFirst = columnIndex === 0 && !pickCol;
+    const isLast = columnIndex === visible.length - 1;
+    const headerWidthPx = longestHeaderLineChars(column.label) * HEADER_CHAR_PX + HEADER_PADDING_PX
+      + (isFirst ? HEADER_EDGE_PADDING_PX : 0) + (isLast ? HEADER_EDGE_PADDING_PX : 0)
+      + (sortKeyOf(column) ? HEADER_SORT_ICON_PX : 0)
+      + (!inlineFiltersHost && filterOf(column) ? HEADER_FILTER_BUTTON_PX : 0);
+    return Math.max(column.width ?? MIN_WIDTH[typeOf(column)], column.label ? Math.ceil(headerWidthPx) : 0);
+  };
+  const columnWidthsPx = visible.map(columnWidthPx);
+  const minWidth = columnWidthsPx.reduce((sum, widthPx) => sum + widthPx, 0) + (pickCol ? 44 : 0);
   const filterable = columns.filter(c => filterOf(c));
   const sheetFilters = [...filterable].sort((a, b) => SHEET_ORDER[filterOf(a)!.kind] - SHEET_ORDER[filterOf(b)!.kind]);
   // Phones have no header to click, so the sortable columns are offered in a menu.
@@ -666,7 +685,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
               <label className={cx(!cardsOnly && '@3xl/dt:hidden', 'relative flex items-center flex-[1_1_96px] min-w-0')}>
                 <span className="absolute w-px h-px overflow-hidden [clip:rect(0_0_0_0)]">Sort</span>
                 <select value={sortCol ? `${sortCol}:${sortDir === 'desc' ? 'desc' : 'asc'}` : ''} aria-label="Sort"
-                  onChange={e => setParams(prev => { const next = new URLSearchParams(prev); if (e.target.value) next.set(SORT, e.target.value); else next.delete(SORT); next.delete(PAGE); return next; }, { replace: true })}
+                  onChange={event => setParams(current => { const next = new URLSearchParams(current); if (event.target.value) next.set(SORT, event.target.value); else next.delete(SORT); next.delete(PAGE); return next; })}
                   className="h-9 max-md:h-11 w-full min-w-0 pl-3 pr-7 appearance-none rounded-control border border-solid border-line bg-card text-ink font-sans text-copy cursor-pointer">
                   <option value="">Sort</option>
                   {sortChoices.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -754,7 +773,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
             <table className="w-full border-collapse [table-layout:fixed]" style={{ minWidth }}>
               <colgroup>
                 {pickCol && <col style={{ width: 44 }} />}
-                {visible.map(c => <col key={c.key} style={{ width: `${((c.width ?? MIN_WIDTH[typeOf(c)]) / (minWidth - (pickCol ? 44 : 0))) * 100}%` }} />)}
+                {visible.map((c, i) => <col key={c.key} style={{ width: `${(columnWidthsPx[i] / (minWidth - (pickCol ? 44 : 0))) * 100}%` }} />)}
               </colgroup>
               {/* The header line is an inset shadow on each cell, not a border: under border-collapse a sticky cell's
                   border stays behind while it sticks, and rows scrolling under it showed through (Hookka a55394608). */}

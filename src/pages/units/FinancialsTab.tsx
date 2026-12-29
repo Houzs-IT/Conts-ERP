@@ -1,4 +1,4 @@
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../../lib/useStepParams';
 import { Card } from '../../components/Card';
 import { Button } from '../../components/Button';
 import { Select } from '../../components/Select';
@@ -17,11 +17,11 @@ const shift = (ym: string, by: number) => {
 
 /** The month the Financials tab shows (?fmonth=, this month by default), with a stepper and a month picker. */
 export function useFinancialMonth(): [string, (m: string) => void] {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const now = todayMyt().slice(0, 7);
   const raw = params.get('fmonth');
   const month = raw && /^\d{4}-\d{2}$/.test(raw) ? raw : now;
-  const set = (m: string) => setParams(p => { const n = new URLSearchParams(p); if (m === now) n.delete('fmonth'); else n.set('fmonth', m); return n; }, { replace: true });
+  const set = (month: string) => setParams(current => { const next = new URLSearchParams(current); if (month === now) next.delete('fmonth'); else next.set('fmonth', month); return next; });
   return [month, set];
 }
 

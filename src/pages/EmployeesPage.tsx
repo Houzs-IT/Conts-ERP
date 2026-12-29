@@ -1,6 +1,6 @@
 import { Suspense, useState, type ReactNode } from 'react';
 import { lazyPage } from '../lib/lazyPage';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import PageHeader from '../components/PageHeader';
 import { StatTile, StatRow, Segmented } from '../components/Metric';
 import { EmptyState } from '../components/States';
@@ -79,10 +79,10 @@ const UNDECIDED: Partial<Record<TabKey, string>> = {
 };
 
 export default function EmployeesPage() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const asked = params.get('tab');
   const tab: TabKey = isTab(asked) ? asked : 'working-hours';
-  const setTab = (t: TabKey) => setParams(p => { const n = new URLSearchParams(p); n.set('tab', t); n.delete('month'); n.delete('day'); n.delete('year'); return n; }, { replace: true });
+  const setTab = (nextTab: TabKey) => nextTab !== tab && setParams(current => { const next = new URLSearchParams(current); next.set('tab', nextTab); next.delete('month'); next.delete('day'); next.delete('year'); return next; });
   const section = sectionOf(tab);
   const [pinResetCount, setPinResetCount] = useState(0);
   const today = useApi<{ data: AttendanceLine[] }>('/attendance');

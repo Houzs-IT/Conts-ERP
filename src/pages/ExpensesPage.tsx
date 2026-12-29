@@ -212,7 +212,7 @@ function ExpenseBills({ tabs }: { tabs: ReactNode }) {
     if (!linked) return;
     let live = true;
     api.get<Expense>(`/expenses/${encodeURIComponent(linked)}`).then(e => { if (live) setEditing(e); }).catch(notifyFailure)
-      .finally(() => { if (live) url.set({ expense: null }); });
+      .finally(() => { if (live) url.set({ expense: null }, { replace: true }); });
     return () => { live = false; };
   }, [linked]); // eslint-disable-line react-hooks/exhaustive-deps
 

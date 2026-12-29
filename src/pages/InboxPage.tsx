@@ -115,7 +115,7 @@ export default function InboxPage() {
     patchRow(open.id, { isRead: false });
     setMeta(m => (m ? { ...m, totals: { ...m.totals, unread: m.totals.unread + 1 } } : m));
     await api.patch(`/messages/threads/${open.id}`, { isRead: false }).then(() => refreshNavCounts()).catch(notifyFailure);
-    url.set({ thread: null });
+    url.set({ thread: null }, { replace: true });
   }
   // A conversation opened from a link (Reviews, a reservation) is read once it shows.
   useEffect(() => {

@@ -137,6 +137,25 @@ export async function readWorkbookGrid(file: File): Promise<unknown[][]> {
   return sheet ? XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true, defval: "" }) : [];
 }
 
+/** Rows copied in Excel and pasted, as a grid: a tab between the cells, a line per row. A cell Excel put in quotes (it holds
+ *  a tab, a line break or a quote) is read back whole. */
+export function gridOfText(text: string): string[][] {
+  const grid: string[][] = [[""]];
+  let isQuoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i], row = grid[grid.length - 1], at = row.length - 1;
+    if (isQuoted) {
+      if (ch !== '"') row[at] += ch;
+      else if (text[i + 1] === '"') { row[at] += '"'; i++; }
+      else isQuoted = false;
+    } else if (ch === '"' && row[at] === "") isQuoted = true;
+    else if (ch === "\t") row.push("");
+    else if (ch === "\n") grid.push([""]);
+    else if (ch !== "\r") row[at] += ch;
+  }
+  return grid;
+}
+
 /** An empty workbook with the template's columns, to fill from AutoCount. */
 export function downloadTemplate(kind: OpeningKind): void {
   const wb = XLSX.utils.book_new();

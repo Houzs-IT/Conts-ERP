@@ -174,6 +174,21 @@ describe('checking', () => {
     expect(res.results).toEqual([{ id: 'R1', ok: true }]);
     expect(sb.tables.staff_receipt_lines.map(l => [l.purchase_order_id, l.account_code])).toEqual([['PO1', '905-0000'], ['PO2', '905-0000']]);
   });
+  test('a claim split into its receipts keeps the PO of the line each came from (finance, 29 Dec 2026)', async () => {
+    const line = { department: 'shared', unitId: null, projectId: null, accountCode: '905-0000' };
+    const split = async (pos: string[], lines: Array<Record<string, unknown>>) => {
+      const sb = world();
+      sb.tables.staff_receipt_lines = pos.map((po, i) => ({ id: `L${i}`, receipt_id: 'R1', department: 'shared', unit_id: null, maintenance_issue_id: null, project_id: null, account_code: null,
+        amount_sen: 2000, description: po, sort: i, purchase_order_id: po }));
+      const res = await (await post(app(sb, [EDIT_KEY]), '/receipts/check', { items: [{ id: 'R1', lines: lines.map(l => ({ ...line, ...l })) }] })).json() as any;
+      expect(res.results).toEqual([{ id: 'R1', ok: true }]);
+      return sb.tables.staff_receipt_lines.map(l => [l.purchase_order_id, l.amount_sen, l.description]);
+    };
+    expect(await split(['PO1', 'PO2'], [{ id: 'L0', amountSen: 500, description: 'A' }, { id: 'L0', amountSen: 1500, description: 'B' }, { id: 'L1', amountSen: 2000, description: 'C' }]))
+      .toEqual([['PO1', 500, 'A'], ['PO1', 1500, 'B'], ['PO2', 2000, 'C']]);
+    expect(await split(['PO1'], [{ amountSen: 500 }, { amountSen: 1500 }])).toEqual([['PO1', 500, null], ['PO1', 1500, null]]);
+    expect(await split(['PO1', 'PO2'], [{ amountSen: 1 }, { amountSen: 2 }, { amountSen: 3997 }]).then(l => l.map(x => x[0]))).toEqual([null, null, null]);
+  });
   test('lines read before the receipt went with its PO to another project are not put back (chew, 16 Dec 2026)', async () => {
     const sb = world();
     const line = { department: 'shared', unitId: null, projectId: null, accountCode: '905-0000', amountSen: 4500 };

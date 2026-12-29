@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import PageHeader from '../components/PageHeader';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
@@ -478,7 +478,7 @@ function List({ tab, onTab, onOpen, onNew, onConnection }: {
 }
 
 export default function ItSupportPage() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const code = params.get('request') ?? '';
   const isNew = params.get('new') === '1';
   const tabParam = params.get('tab');
@@ -486,7 +486,7 @@ export default function ItSupportPage() {
   const [sent, setSent] = useState(0);
   // Not connected here: Report a problem stays off, so nobody fills in a whole request the hub cannot take (walk W8-31).
   const [off, setOff] = useState<string | null>(null);
-  const go = (next: Record<string, string>) => setParams(next);
+  const go = (next: Record<string, string>) => setParams(() => new URLSearchParams(next));
 
   if (isNew) {
     return (

@@ -51,11 +51,11 @@ export default function ReviewsPage() {
       {upload.fileInput}
       {upload.failure && <p role="alert" className="m-0 text-copy text-danger [overflow-wrap:anywhere]">{upload.failure}</p>}
       {upload.outcome && <ReviewUploadOutcome outcome={upload.outcome} onClose={upload.clearOutcome}
-        onOpenCleaners={() => { url.set({ tab: 'cleaners', view: null, cleaner: null, months: null, kpiCleaner: null, kpiMonth: [...upload.outcome?.months ?? []].sort().at(-1) ?? null }); upload.clearOutcome(); }} />}
+        onOpenCleaners={() => { url.set({ tab: 'cleaners', view: null, cleaner: null, months: null, kpiCleaner: null, kpiBuilding: null, kpiFind: null, kpiMonth: [...upload.outcome?.months ?? []].sort().at(-1) ?? null }); upload.clearOutcome(); }} />}
       {adding && <DemoReviewModal onClose={() => setAdding(false)} onSaved={() => { setAdding(false); setRound(n => n + 1); url.set({ tab: 'all' }); }} />}
       <TabBar id="reviews" label="Reviews views" tabs={TABS} value={tab}
         // Drill-down filters carry across tabs (a unit picked in Overview stays picked); the list's own ones do not.
-        onChange={k => url.set({ tab: k === 'overview' ? null : k, page: null, rating: null, reply: null, window: null, from: null, to: null, q: null, matched: null, hidden: null, tag: null, lowClean: null, cleaner: null, gview: null, months: null, view: null, kpiMonth: null, kpiCleaner: null, kpiShow: null })} />
+        onChange={k => url.set({ tab: k === 'overview' ? null : k, page: null, rating: null, reply: null, window: null, from: null, to: null, q: null, matched: null, hidden: null, tag: null, lowClean: null, cleaner: null, gview: null, months: null, view: null, kpiMonth: null, kpiCleaner: null, kpiShow: null, kpiBuilding: null, kpiFind: null })} />
       <div key={round} id={panelId('reviews')} role="tabpanel" className="flex flex-col gap-4 min-w-0">
         {tab === 'overview' && <ReviewsOverview />}
         {tab === 'all' && <ReviewFeed bad={false} canReply={canReply} />}

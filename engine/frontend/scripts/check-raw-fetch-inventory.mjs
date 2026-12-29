@@ -47,6 +47,14 @@ const SRC = join(FRONTEND, "src");
 // correlatedFetch; the other two calls are fixed same-origin static assets.
 export const EXPECTED_RAW_FETCH_CALLS = [
   {
+    // Reads a blob: URL that api.fetchBlobUrl already downloaded with the session;
+    // no network request is made.
+    file: "conts/SplitClaimDialog.tsx",
+    functionName: "receiptFile",
+    callee: "fetch",
+    argument: "url",
+  },
+  {
     file: "hooks/useVersionCheck.ts",
     functionName: "check",
     callee: "fetch",
