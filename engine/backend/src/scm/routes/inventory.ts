@@ -389,7 +389,7 @@ export const listInventoryHandler = async (c: any) => {
   // default = live balances, now one row per (warehouse, item_code,
   // variant_key) so the UI can break a SKU into its attribute-composition rows.
   const cols = showAll
-    ? 'warehouse_id, warehouse_code, warehouse_name, item_code, product_name, category, size_label, qty, last_movement_at, value_sen, main_supplier_code, main_supplier_name'
+    ? 'warehouse_id, warehouse_code, warehouse_name, item_code, product_name, category, size_label, qty, last_movement_at, value_sen, main_supplier_code, main_supplier_name, item_key, parent_code, parent_name, sku_status'
     : 'warehouse_id, item_code, variant_key, product_name, qty, last_movement_at';
 
   // PostgREST's default 1000-row cap silently truncates stock balances —

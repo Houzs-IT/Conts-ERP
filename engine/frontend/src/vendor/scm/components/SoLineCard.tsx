@@ -51,6 +51,7 @@ import {
 } from '../lib/mfg-products-queries';
 import { isMeasuredUom, wholeQtyWords } from '../lib/so-line-measure';
 import { pickerDetails } from '../lib/sku-picker-details';
+import { catalogItemReader, groupSkusByItem } from '../lib/sku-items';
 import { cleanPastedSearchText, exactProductMatch } from '../lib/product-search-text';
 import { useFabricTrackingsLite, useFabricColoursSearch, type FabricLite, type FabricColourRow } from '../lib/fabric-queries';
 import { useFabricLibrary } from '../lib/queries';
@@ -96,6 +97,7 @@ const fmtRm = (centi: number, currency = 'MYR'): string => fmtMoneySen(centi, cu
    comes from lib/anchoredPanel, which shortens it whenever the room on the
    chosen side is less than this. */
 const SUGGEST_LIST_MAX_H = 460;
+const SUGGEST_LIST_MIN_WIDTH_PX = 256;
 
 const isBlankVariant = (v: unknown): boolean =>
   v === undefined || v === null || String(v).trim() === '';
@@ -414,12 +416,13 @@ const SoLineCardInner = ({
      keeps it quiet until the query is real; enabled only while the picker is open. */
   const trimmedSearch = search.trim();
   const debouncedSearch = useDebouncedValue(trimmedSearch, 250);
-  const productsQuery = useMfgProductSearch({ search: debouncedSearch, enabled: showPicker && trimmedSearch.length >= 2 });
+  const productsQuery = useMfgProductSearch({ search: debouncedSearch, enabled: showPicker && trimmedSearch.length >= 2, isGroupedByItem: true });
   const settled = debouncedSearch === trimmedSearch && !productsQuery.isPlaceholderData;
   const candidates = useMemo(
     () => (trimmedSearch.length >= 2 && settled ? (productsQuery.data?.products ?? []).filter((product) => !SYSTEM_WRITTEN_ITEM_CODES.has(product.code)) : []),
     [productsQuery.data, trimmedSearch, settled],
   );
+  const candidateItems = useMemo(() => groupSkusByItem(candidates, catalogItemReader), [candidates]);
   /* Owner 2026-08-08 ("square pillow", HC-SO-2607-013) — typed text the
      catalog does not match must read as an ERROR, not sit quietly in the box:
      the operator once read the silence as "saved". True only when the line has
@@ -1136,7 +1139,7 @@ const SoLineCardInner = ({
                class's absolute top:100%/left/right. */
             <ul
               className={styles.suggestList}
-              style={{ ...anchoredPanelStyle(menuPos), right: 'auto', marginTop: 0 }}
+              style={{ ...anchoredPanelStyle(menuPos), right: 'auto', marginTop: 0, minWidth: `min(${SUGGEST_LIST_MIN_WIDTH_PX}px, calc(100vw - ${menuPos.left + 8}px))` }}
             >
               {multiEnabled && candidates.length > 0 && (
                 /* Multi-add toggle (MobileSkuPicker.onPickMany parity). onMouseDown
@@ -1156,7 +1159,39 @@ const SoLineCardInner = ({
               {candidates.length > 0 ? (
                 /* Commander 2026-05-27: picker rows show description only — one
                    scannable line per SKU. The code still binds on click. */
-                candidates.slice(0, 50).map((p) => {
+                candidateItems.slice(0, 50).map(({ key, parentCode, parentName, skus }) => {
+                  const p = skus[0];
+                  if (parentCode !== null) {
+                    return (
+                      <li key={key} role="group" aria-label={parentName ?? parentCode} className={`${styles.suggestItem} ${styles.suggestSized}`} onMouseDown={(e) => e.preventDefault()}>
+                        <span className={styles.suggestSizedName}>{parentName ?? parentCode}</span>
+                        <span className={styles.suggestItemMeta}>{parentCode}</span>
+                        <div className={styles.suggestSizes}>
+                          {skus.map((sku) => {
+                            const isOn = multiMode ? multiPicked.some((picked) => picked.id === sku.id) : sku.code === draft.itemCode;
+                            return (
+                              <button
+                                key={sku.id}
+                                type="button"
+                                className={`${styles.suggestSize} ${isOn ? styles.suggestSizeOn : ''}`}
+                                aria-label={`Pick ${sku.name}`}
+                                aria-pressed={isOn}
+                                title={pickerDetails(sku)}
+                                onClick={() => {
+                                  if (multiMode) { toggleMultiPick(sku); return; }
+                                  pickProduct(sku);
+                                  setShowPicker(false);
+                                }}
+                              >
+                                {sku.size_label}
+                                {(sku.sell_price_sen ?? 0) > 0 && <span className={styles.suggestSizePrice}>{fmtRm(sku.sell_price_sen ?? 0)}</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </li>
+                    );
+                  }
                   const ticked = multiMode && multiPicked.some((x) => x.id === p.id);
                   return (
                     <li

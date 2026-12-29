@@ -1947,7 +1947,7 @@ function DataTableInner<T, L>({
       if (w <= 0) return;
       /* A wide list squeezes every column: the one naming the row keeps its declared width, or doc numbers cut off. */
       const col = displayColumns.find((c) => c.key === th.dataset.colKey);
-      const floor = col?.alwaysVisible ? parsePxWidth(col.width) ?? 0 : 0;
+      const floor = col?.alwaysVisible || col?.shouldKeepWidth ? parsePxWidth(col.width) ?? 0 : 0;
       /* The exact width: rounded down, the longest amount no longer fitted by a fraction of a pixel and lost its end. */
       next[th.dataset.colKey!] = Math.max(MIN_COL_WIDTH, floor, w);
     }
@@ -2872,6 +2872,102 @@ function DataTableInner<T, L>({
                   const selKey = selection ? String(getRowKey(row)) : null;
                   const isRowSelected =
                     selKey != null && selection!.selectedIds.has(selKey);
+                  const subRows = isExpanded ? expandable?.subRows?.(row) ?? [] : [];
+                  const cellsOf = (cellRow: T) => (
+                    <>
+                    {displayColumns.map((c, i) => {
+                      const isSticky = i < stickyCount;
+                      const isLastSticky = isSticky && i === stickyCount - 1;
+                      const isStickyRight = stickyRight[i] !== undefined;
+                      const isFirstStickyRight =
+                        isStickyRight && i === displayColumns.length - stickyRightCount;
+                      const userW = widths[c.key];
+                      const cellStyle: React.CSSProperties = {};
+                      if (typeof userW === "number") {
+                        cellStyle.width = userW;
+                        cellStyle.minWidth = userW;
+                        cellStyle.maxWidth = userW;
+                      } else if (c.width) {
+                        cellStyle.width = c.width;
+                        // Same cap as the header cell: a px width means
+                        // "clip here", never "stretch to the longest value".
+                        const px = parsePxWidth(c.width);
+                        if (px != null) cellStyle.maxWidth = px;
+                      }
+                      if (isSticky) {
+                        cellStyle.position = "sticky";
+                        cellStyle.left = stickyLeft[i];
+                        cellStyle.zIndex = 20;
+                        cellStyle.background = stickyBg;
+                      } else if (isStickyRight) {
+                        cellStyle.position = "sticky";
+                        cellStyle.right = stickyRight[i];
+                        cellStyle.zIndex = 20;
+                        // Opaque for the same reason the left run is: the
+                        // scrolling middle passes UNDER these cells.
+                        cellStyle.background = stickyBg;
+                      }
+                      // Full raw value as a native tooltip so a clipped
+                      // cell is still readable on hover. Strings only:
+                      // numeric getValues are raw centi/ISO shapes that
+                      // would contradict the formatted cell text.
+                      const rawVal = c.getValue?.(cellRow);
+                      const cellTitle =
+                        typeof rawVal === "string" && rawVal !== ""
+                          ? rawVal
+                          : undefined;
+                      return (
+                        <Fragment key={c.key}>
+                        {i === fillerAt && fillerCount > 0 && <td aria-hidden className={cn("border-b border-border-subtle p-0 group-hover:bg-[#3f6b53]/25", fillerLine)} />}
+                        <td
+                          data-col-key={c.key}
+                          style={cellStyle}
+                          title={cellTitle}
+                          className={cn(
+                            "border-b border-border-subtle text-[13px] text-ink transition-colors",
+                            cellPad,
+                            // Single-line rule (2026-05-08) + clip rule
+                            // (owner 2026-07-24). Cells stop wrapping AND
+                            // stop painting past their own column: a value
+                            // longer than the column is cropped with an
+                            // ellipsis (full text in the title tooltip)
+                            // instead of overlapping the neighbour cell.
+                            // Render functions that genuinely need
+                            // multi-line wrap via an inner block element
+                            // or `c.className` ("whitespace-normal") —
+                            // still overflow-hidden within the column.
+                            wrapOn
+                              ? "whitespace-normal break-words align-top"
+                              : "overflow-hidden text-ellipsis whitespace-nowrap",
+                            // Pine-green tint on hover (matches the
+                            // calendar's "on track" green). Reads clearly
+                            // on both zebra shades. (Was a pale brass
+                            // `accent-soft` wash that looked yellow.)
+                            "group-hover:bg-[#3f6b53]/25",
+                            c.align === "right" && "text-right",
+                            c.align === "center" && "text-center",
+                            // Leading gutter belongs to the select /
+                            // chevron cell when present; otherwise the
+                            // first column.
+                            i === 0 && !expandable && !selection && "pl-5",
+                            i === displayColumns.length - 1 && "pr-5",
+                            // Freeze line on the last sticky column.
+                            isLastSticky && "border-r border-border shadow-freeze-r",
+                            isFirstStickyRight && "border-l border-border shadow-freeze-l",
+                            blockLine(i),
+                            c.className
+                          )}
+                        >
+                          {showDash(c.render(cellRow))}
+                        </td>
+                        </Fragment>
+                      );
+                    })}
+                    {fillerAt === displayColumns.length && fillerCount > 0 && (
+                      <td aria-hidden className={cn("border-b border-border-subtle p-0 group-hover:bg-[#3f6b53]/25", fillerLine)} />
+                    )}
+                    </>
+                  );
                   return (
                     <Fragment key={getRowKey(row)}>
                       <tr
@@ -2997,97 +3093,7 @@ function DataTableInner<T, L>({
                             )}
                           </td>
                         )}
-                        {displayColumns.map((c, i) => {
-                          const isSticky = i < stickyCount;
-                          const isLastSticky = isSticky && i === stickyCount - 1;
-                          const isStickyRight = stickyRight[i] !== undefined;
-                          const isFirstStickyRight =
-                            isStickyRight && i === displayColumns.length - stickyRightCount;
-                          const userW = widths[c.key];
-                          const cellStyle: React.CSSProperties = {};
-                          if (typeof userW === "number") {
-                            cellStyle.width = userW;
-                            cellStyle.minWidth = userW;
-                            cellStyle.maxWidth = userW;
-                          } else if (c.width) {
-                            cellStyle.width = c.width;
-                            // Same cap as the header cell: a px width means
-                            // "clip here", never "stretch to the longest value".
-                            const px = parsePxWidth(c.width);
-                            if (px != null) cellStyle.maxWidth = px;
-                          }
-                          if (isSticky) {
-                            cellStyle.position = "sticky";
-                            cellStyle.left = stickyLeft[i];
-                            cellStyle.zIndex = 20;
-                            cellStyle.background = stickyBg;
-                          } else if (isStickyRight) {
-                            cellStyle.position = "sticky";
-                            cellStyle.right = stickyRight[i];
-                            cellStyle.zIndex = 20;
-                            // Opaque for the same reason the left run is: the
-                            // scrolling middle passes UNDER these cells.
-                            cellStyle.background = stickyBg;
-                          }
-                          // Full raw value as a native tooltip so a clipped
-                          // cell is still readable on hover. Strings only:
-                          // numeric getValues are raw centi/ISO shapes that
-                          // would contradict the formatted cell text.
-                          const rawVal = c.getValue?.(row);
-                          const cellTitle =
-                            typeof rawVal === "string" && rawVal !== ""
-                              ? rawVal
-                              : undefined;
-                          return (
-                            <Fragment key={c.key}>
-                            {i === fillerAt && fillerCount > 0 && <td aria-hidden className={cn("border-b border-border-subtle p-0 group-hover:bg-[#3f6b53]/25", fillerLine)} />}
-                            <td
-                              data-col-key={c.key}
-                              style={cellStyle}
-                              title={cellTitle}
-                              className={cn(
-                                "border-b border-border-subtle text-[13px] text-ink transition-colors",
-                                cellPad,
-                                // Single-line rule (2026-05-08) + clip rule
-                                // (owner 2026-07-24). Cells stop wrapping AND
-                                // stop painting past their own column: a value
-                                // longer than the column is cropped with an
-                                // ellipsis (full text in the title tooltip)
-                                // instead of overlapping the neighbour cell.
-                                // Render functions that genuinely need
-                                // multi-line wrap via an inner block element
-                                // or `c.className` ("whitespace-normal") —
-                                // still overflow-hidden within the column.
-                                wrapOn
-                                  ? "whitespace-normal break-words align-top"
-                                  : "overflow-hidden text-ellipsis whitespace-nowrap",
-                                // Pine-green tint on hover (matches the
-                                // calendar's "on track" green). Reads clearly
-                                // on both zebra shades. (Was a pale brass
-                                // `accent-soft` wash that looked yellow.)
-                                "group-hover:bg-[#3f6b53]/25",
-                                c.align === "right" && "text-right",
-                                c.align === "center" && "text-center",
-                                // Leading gutter belongs to the select /
-                                // chevron cell when present; otherwise the
-                                // first column.
-                                i === 0 && !expandable && !selection && "pl-5",
-                                i === displayColumns.length - 1 && "pr-5",
-                                // Freeze line on the last sticky column.
-                                isLastSticky && "border-r border-border shadow-freeze-r",
-                                isFirstStickyRight && "border-l border-border shadow-freeze-l",
-                                blockLine(i),
-                                c.className
-                              )}
-                            >
-                              {showDash(c.render(row))}
-                            </td>
-                            </Fragment>
-                          );
-                        })}
-                        {fillerAt === displayColumns.length && fillerCount > 0 && (
-                          <td aria-hidden className={cn("border-b border-border-subtle p-0 group-hover:bg-[#3f6b53]/25", fillerLine)} />
-                        )}
+                        {cellsOf(row)}
                       </tr>
                       {/* Inline expanded sub-row (opt-in `expandable`). Spans
                           the full width; renders the caller's drill-down.
@@ -3096,7 +3102,21 @@ function DataTableInner<T, L>({
                           cancelled-row treatment) covers the drill-down too —
                           a full-strength expansion under a faded row would
                           read as live lines on a dead document. */}
-                      {isExpanded && expandable && (
+                      {subRows.map((subRow) => (
+                        <tr
+                          key={getRowKey(subRow)}
+                          data-rowkey={String(getRowKey(subRow))}
+                          tabIndex={onRowClick ? 0 : -1}
+                          onClick={onRowClick ? () => onRowClick(subRow) : undefined}
+                          onKeyDown={onRowClick ? (event) => { if (event.key === "Enter" && event.target === event.currentTarget) onRowClick(subRow); } : undefined}
+                          className={cn("group bg-surface-dim/20 transition-colors", onRowClick && "cursor-pointer focus:outline-none focus-visible:bg-primary/10", customClass)}
+                        >
+                          {selectColCount > 0 && <td className="border-b border-border-subtle" />}
+                          <td className="border-b border-border-subtle" />
+                          {cellsOf(subRow)}
+                        </tr>
+                      ))}
+                      {isExpanded && expandable && subRows.length === 0 && (
                         <tr className={cn("bg-surface-dim/20", customClass)}>
                           <td
                             colSpan={totalColSpan}

@@ -800,14 +800,17 @@ export function useMaterialStatus(id: string) {
   });
 }
 export type RawSkuSupplier = { code: string; name: string | null; sku?: string | null };
-export type RawSkuRow = { code: string; name: string | null; uom: string | null; suppliers: RawSkuSupplier[] };
-export type RawSkuPage = { skus: RawSkuRow[]; total: number; more: boolean };
+export type RawSkuRow = {
+  code: string; name: string | null; uom: string | null; suppliers: RawSkuSupplier[];
+  size_label?: string | null; itemKey?: string; parentCode?: string | null; parentName?: string | null;
+};
+export type RawSkuPage = { skus: RawSkuRow[]; total: number; skuTotal?: number; more: boolean };
 export function useRawSkus(enabled: boolean, searchTerm = '') {
   const term = searchTerm.trim();
   return useQuery({
     queryKey: ['production-raw-skus', term],
     enabled,
-    queryFn: () => authedFetch<RawSkuPage>(`/production-orders/raw-skus?${new URLSearchParams(term ? { q: term } : {})}`),
+    queryFn: () => authedFetch<RawSkuPage>(`/production-orders/raw-skus?${new URLSearchParams({ groupBy: 'item', ...(term ? { q: term } : {}) })}`),
     placeholderData: keepPreviousData,
     staleTime: 60_000,
     retry: retryUnlessClientError,

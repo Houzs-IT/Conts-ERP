@@ -28,9 +28,13 @@ export function SkuSearchPickerDialog({ title, subtitle, mode = 'add', currentCo
   const [query, setQuery] = useState<ItemPickerQuery>({ search: '', category: '' });
   const asked = useDebouncedValue(query, SEARCH_PAUSE_MS);
   const categories = useCategoryOptions();
-  const found = useMfgProductSearch({ search: asked.search, category: asked.category, browse: true, withMain: withSuppliers, bySupplierSku: withSuppliers });
+  const found = useMfgProductSearch({ search: asked.search, category: asked.category, browse: true, withMain: withSuppliers, bySupplierSku: withSuppliers, isGroupedByItem: true });
   const products = found.data?.products ?? NO_PRODUCTS;
-  const rows = useMemo(() => products.flatMap((product) => toRow(product) ?? []), [products, toRow]);
+  const rows = useMemo(() => products.flatMap((product) => {
+    const row = toRow(product);
+    if (!row) return [];
+    return { ...row, itemKey: product.itemKey, parentCode: product.parentCode, parentName: product.parentName, size: product.size_label };
+  }), [products, toRow]);
   const isAnswered = asked.search === query.search && asked.category === query.category && !found.isPlaceholderData && !found.isFetching;
 
   return (

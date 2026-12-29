@@ -28,10 +28,10 @@
 // Back/Close → list, Delete → /scm/stock-takes.
 // ----------------------------------------------------------------------------
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useDocNumberInAddress } from '../../lib/docRef';
-import { History, Save, X, Trash2, Send, Ban, AlertTriangle, Search, Wand2, Undo2, ChevronRight, ChevronDown, EyeOff, Rows3, List, Printer, Pencil, Plus, Camera, Download } from 'lucide-react';
+import { History, Save, X, Trash2, Send, Ban, AlertTriangle, Search, Wand2, Undo2, ChevronRight, ChevronDown, EyeOff, Rows3, List, Layers, Printer, Pencil, Plus, Camera, Download } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
@@ -55,17 +55,30 @@ import {
   STOCK_TAKE_REF,
   stockTakeAssignees,
   type StockTakeStatus,
-  type StockTakeLine,
 } from '../../vendor/scm/lib/stock-queries';
 import { usePickableStaff } from '../../vendor/scm/lib/admin-queries';
 import { useMfgProducts } from '../../vendor/scm/lib/mfg-products-queries';
 import { StaffMultiPick } from '../../vendor/scm/components/StaffMultiPick';
 import { StockTakeSheetReader, type SheetApply } from '../../vendor/scm/components/StockTakeSheetReader';
 import styles from './SalesOrderDetail.module.css';
+import paintStyles from './StockTakeSizeCounts.module.css';
 import { PageHeader } from '../../components/Layout';
 import { EntityHistoryPanel } from './EntityHistoryPanel';
 import { STOCK_TAKE_AUDIT_LABELS } from './entity-audit-labels';
-import { groupByModel } from './stock-take-grouping';
+import {
+  changedLineUpdates,
+  describeChanges,
+  groupByModel,
+  groupSheet,
+  parseCounted,
+  toDraft,
+  valueOf,
+  varianceOf,
+  type LineDraft,
+  type ModelGroup,
+  type SheetRow,
+} from './stock-take-grouping';
+import { focusNextCountBox, StockTakeSizeCounts } from './StockTakeSizeCounts';
 import { useStaffLookup } from '../../hooks/useStaffLookup';
 import { PrintPreviewModal, useOpenPrintPreviewFromUrl, usePrintPreview } from '../../components/scm/PrintPreviewModal';
 import { warehouseLabel } from '../../vendor/scm/lib/warehouse-label';
@@ -80,68 +93,6 @@ const scopeLabel = (scopeType: string, scopeValue: string | null): string => {
   if (scopeType === 'CATEGORY') return `Category · ${scopeValue ?? '—'}`;
   if (scopeType === 'CODE_PREFIX') return `Prefix · ${scopeValue ?? '—'}`;
   return scopeType;
-};
-
-// Local row state: counted_qty as string so empty input = null, not 0.
-type LineDraft = {
-  id: string;
-  itemCode: string;
-  productName: string | null;
-  variantLabel: string | null;
-  /* null while the server strips it (blind take, non-supervisor viewer). */
-  systemQty: number | null;
-  countedQtyInput: string;   // '' means uncounted
-  notes: string;
-  origCountedQty: number | null;
-  origNotes: string;
-  /* WHO/WHEN this cell was counted (mig 0270) — display-only here. */
-  countedBy: string | null;
-  countedAt: string | null;
-  /* Round 1: unit cost (sen) the post would value a variance at; null = none. */
-  estUnitCostSen: number | null;
-  addedOnCount: boolean;
-  /* Round 2: where the counter found the goods (moved there at post). */
-  rackId: string | null;
-  origRackId: string | null;
-};
-
-const toDraft = (l: StockTakeLine): LineDraft => ({
-  id:               l.id,
-  itemCode:      l.item_code,
-  productName:      l.product_name,
-  variantLabel:     l.variant_label,
-  systemQty:        l.system_qty,
-  countedQtyInput:  l.counted_qty == null ? '' : String(l.counted_qty),
-  notes:            l.notes ?? '',
-  origCountedQty:   l.counted_qty,
-  origNotes:        l.notes ?? '',
-  countedBy:        l.counted_by ?? null,
-  countedAt:        l.counted_at ?? null,
-  estUnitCostSen:   l.est_unit_cost_sen ?? null,
-  addedOnCount:     l.added_on_count === true,
-  rackId:           l.rack_id ?? null,
-  origRackId:       l.rack_id ?? null,
-});
-
-const parseCounted = (s: string): number | null => {
-  if (s.trim() === '') return null;
-  const n = Math.max(0, Math.floor(Number(s)));
-  if (!Number.isFinite(n)) return null;
-  return n;
-};
-
-/* The RM a line's variance is worth, in sen; null when there is no variance
-   to show or no cost to value it at. */
-const valueOf = (d: LineDraft): number | null => {
-  const v = varianceOf(d);
-  return v == null || d.estUnitCostSen == null ? null : v * d.estUnitCostSen;
-};
-
-/* null = "no variance to show": uncounted, OR system qty hidden (blind). */
-const varianceOf = (d: LineDraft): number | null => {
-  const c = parseCounted(d.countedQtyInput);
-  if (c == null || d.systemQty == null) return null;
-  return c - d.systemQty;
 };
 
 export const StockTakeDetail = () => {
@@ -168,9 +119,8 @@ export const StockTakeDetail = () => {
   const [lines,  setLines]  = useState<LineDraft[]>([]);
   const [search, setSearch] = useState<string>('');
   const [dirty,  setDirty]  = useState<boolean>(false);
-  /* Model view is the DEFAULT — variant-heavy categories are why it exists.
-     Flat is the toggle (owner phase 1). */
-  const [view, setView] = useState<'model' | 'flat'>('model');
+  const [view, setView] = useState<'paint' | 'model' | 'flat'>('paint');
+  const [expandedPaints, setExpandedPaints] = useState<Set<string>>(new Set());
   /* Expanded model groups (multi-line groups start collapsed to one header). */
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   /* Header edit (round 1): assignees + notes while OPEN. */
@@ -230,12 +180,19 @@ export const StockTakeDetail = () => {
     return lines.filter((l) =>
       l.itemCode.toLowerCase().includes(q) ||
       (l.productName ?? '').toLowerCase().includes(q) ||
-      (l.variantLabel ?? '').toLowerCase().includes(q),
+      (l.variantLabel ?? '').toLowerCase().includes(q) ||
+      (l.source.parent_code ?? '').toLowerCase().includes(q) ||
+      (l.source.parent_name ?? '').toLowerCase().includes(q),
     );
   }, [lines, search]);
 
-  /* Model groups over the FILTERED lines — search narrows, then groups. */
-  const groups = useMemo(() => groupByModel(filteredLines), [filteredLines]);
+  const otherSizes = detail.data?.otherSizes;
+  const sheetRows = useMemo(() => groupSheet(filteredLines, otherSizes ?? []), [filteredLines, otherSizes]);
+  const hasPaintRows = sheetRows.some((row) => row.kind === 'paint');
+  const activeView = view === 'paint' && !hasPaintRows ? 'model' : view;
+  const paintSheetRows = sheetRows.filter((row): row is Extract<SheetRow, { kind: 'paint' }> => row.kind === 'paint');
+  const paintSizeCount = paintSheetRows.reduce((sum, row) => sum + row.lines.length, 0);
+  const isAllPaint = useMemo(() => groupSheet(lines, []).every((row) => row.kind === 'paint'), [lines]);
 
   // ── Aggregates ───────────────────────────────────────────────────────
   const totals = useMemo(() => {
@@ -347,9 +304,9 @@ export const StockTakeDetail = () => {
     setDirty(true);
   };
 
-  const matchSystem = (id: string) => {
-    setLines((cur) => cur.map((l) =>
-      l.id === id && l.systemQty != null ? { ...l, countedQtyInput: String(l.systemQty) } : l,
+  const matchSystem = (...ids: string[]) => {
+    setLines((current) => current.map((draft) =>
+      ids.includes(draft.id) && draft.systemQty != null ? { ...draft, countedQtyInput: String(draft.systemQty) } : draft,
     ));
     setDirty(true);
   };
@@ -376,39 +333,36 @@ export const StockTakeDetail = () => {
     setDirty(true);
   };
 
-  const toggleGroup = (itemCode: string) => {
-    setExpanded((cur) => {
-      const next = new Set(cur);
-      if (next.has(itemCode)) next.delete(itemCode);
-      else next.add(itemCode);
-      return next;
-    });
+  const toggledSet = (key: string) => (current: Set<string>) => {
+    const next = new Set(current);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
   };
+  const toggleGroup = (itemCode: string) => setExpanded(toggledSet(itemCode));
+  const togglePaint = (itemKey: string) => setExpandedPaints(toggledSet(itemKey));
 
   // ── Mutations ────────────────────────────────────────────────────────
   const onSave = () => {
     if (!id) return;
-    // Build diff payload — only lines whose counted or notes changed.
-    const changed = lines.filter((l) => {
-      const parsedCounted = parseCounted(l.countedQtyInput);
-      return parsedCounted !== l.origCountedQty || l.notes !== l.origNotes || l.rackId !== l.origRackId;
-    });
+    const changed = changedLineUpdates(lines);
     if (changed.length === 0) { setDirty(false); return; }
     update.mutate(
       {
         id,
-        lines: changed.map((l) => ({
-          id:         l.id,
-          countedQty: parseCounted(l.countedQtyInput),
-          notes:      l.notes.trim() ? l.notes.trim() : null,
-          ...(l.rackId !== l.origRackId ? { rackId: l.rackId } : {}),
-        })),
+        lines: changed,
       },
       {
         onSuccess: () => { setDirty(false); detail.refetch(); },
         onError:   (err) => notify({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
       },
     );
+  };
+
+  const buildChangeSummary = (): string => {
+    const changes = describeChanges(lines);
+    if (changes.length === 0) return 'Every count matches the system. No stock changes.';
+    return `Only these ${isAllPaint ? 'sizes' : 'lines'} change:\n${changes.join('\n')}`;
   };
 
   const onPost = async () => {
@@ -422,7 +376,7 @@ export const StockTakeDetail = () => {
       : `Lines: ${totals.totalLines} (${totals.counted} counted, ${totals.uncounted} untouched)\n` +
         `Variance lines: ${totals.nonZeroVarianceLines}\n` +
         `Net variance: ${totals.varianceNet > 0 ? '+' : ''}${totals.varianceNet}\n` +
-        `Estimated gain / loss: ${fmtSignedRM(totals.valueNetSen)}`;
+        `Estimated gain / loss: ${fmtSignedRM(totals.valueNetSen)}\n\n${buildChangeSummary()}`;
     const proceed = await askConfirm({
       title: 'Confirm this stock take?',
       body: `${summary}\n\n${blindActive
@@ -747,22 +701,28 @@ export const StockTakeDetail = () => {
           scroll container, and a sticky header then sticks to a box that never
           scrolls (owner 2026-10-06: the header must stay on screen). */}
       <section className={styles.card} style={{ overflow: 'clip' }}>
-        <div className={styles.cardHeader}>
+        <div className={styles.cardHeader} style={{ flexWrap: 'wrap' }}>
           <h2 className={styles.cardTitle}>
             Count sheet
             <span style={{
               marginLeft: 8, fontSize: 'var(--fs-12)',
               color: 'var(--fg-muted)', fontWeight: 400,
             }}>
-              {filteredLines.length} of {lines.length} shown
+              {activeView === 'paint'
+                ? `${paintSheetRows.length} paint${paintSheetRows.length === 1 ? '' : 's'} · ${paintSizeCount} size${paintSizeCount === 1 ? '' : 's'} to count`
+                : `${filteredLines.length} of ${lines.length} shown`}
             </span>
           </h2>
-          <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
-            {/* Model / flat toggle (phase 1) — model view is the default. */}
-            <Button variant={view === 'model' ? 'secondary' : 'ghost'} size="sm" onClick={() => setView('model')}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)', alignItems: 'center' }}>
+            {hasPaintRows && (
+              <Button variant={activeView === 'paint' ? 'secondary' : 'ghost'} size="sm" aria-pressed={activeView === 'paint'} onClick={() => setView('paint')}>
+                <Layers size={14} strokeWidth={1.75} /> By paint
+              </Button>
+            )}
+            <Button variant={activeView === 'model' ? 'secondary' : 'ghost'} size="sm" aria-pressed={activeView === 'model'} onClick={() => setView('model')}>
               <Rows3 size={14} strokeWidth={1.75} /> By model
             </Button>
-            <Button variant={view === 'flat' ? 'secondary' : 'ghost'} size="sm" onClick={() => setView('flat')}>
+            <Button variant={activeView === 'flat' ? 'secondary' : 'ghost'} size="sm" aria-pressed={activeView === 'flat'} onClick={() => setView('flat')}>
               <List size={14} strokeWidth={1.75} /> Flat
             </Button>
             {isDraft && (
@@ -797,268 +757,383 @@ export const StockTakeDetail = () => {
           </div>
         </div>
         <div className={styles.cardBody}>
-          <table className={`${styles.table} ${styles.tableOwnWidths} ${styles.stickyHead}`}>
-            <thead>
-              <tr>
-                <th style={{ width: '18%' }}>SKU</th>
-                <th>Name</th>
-                <th>Variant</th>
-                {/* Blind (phase 1): the two figures the counter must not see
-                    simply do not exist in this view — the server already
-                    stripped them from the payload. */}
-                {!blindActive && <th style={{ width: 110, textAlign: 'right' }}>System Qty</th>}
-                <th style={{ width: 130, textAlign: 'right' }}>Counted Qty</th>
-                <th style={{ width: 120 }}>Rack</th>
-                {!blindActive && <th style={{ width: 110, textAlign: 'right' }}>Variance</th>}
-                {!blindActive && <th style={{ width: 110, textAlign: 'right' }}>Value (RM)</th>}
-                <th style={{ width: 130 }}>Counted By</th>
-                {isDraft && <th style={{ width: 110 }} />}
-              </tr>
-            </thead>
-            <tbody>
-              {(() => {
-                /* SKU + Name + Variant + Counted + Counted By = 5 fixed. */
-                const colCount = 6 + (blindActive ? 0 : 3) + (isDraft ? 1 : 0);
-                if (filteredLines.length === 0) {
-                  return (
-                    <tr><td colSpan={colCount} className={styles.emptyRow}>
-                      {lines.length === 0 ? 'No lines on this stock take.' : 'No lines match the search.'}
-                    </td></tr>
-                  );
-                }
+          <div data-count-sheet="">
+            {(() => {
+              /* SKU + Name + Variant + Counted + Counted By = 5 fixed. */
+              const colCount = 6 + (blindActive ? 0 : 3) + (isDraft ? 1 : 0);
+              const rackControl = (draft: LineDraft) => (
+                isDraft && (racksQ.data ?? []).length > 0 ? (
+                  <select
+                    className={styles.fieldSelect}
+                    aria-label={`Rack for ${draft.itemCode}`}
+                    value={draft.rackId ?? ''}
+                    onChange={(event) => setLine(draft.id, { rackId: event.target.value || null })}
+                    style={{ fontSize: 'var(--fs-12)' }}
+                  >
+                    <option value="">—</option>
+                    {(racksQ.data ?? []).map((rack) => <option key={rack.id} value={rack.id}>{rack.rack}</option>)}
+                  </select>
+                ) : (
+                  <span style={{ fontSize: 'var(--fs-12)' }}>{rackLabel(draft.rackId)}</span>
+                )
+              );
 
-                const lineRow = (ln: LineDraft, inGroup: boolean) => {
-                  const v = varianceOf(ln);
-                  const isUntouched = parseCounted(ln.countedQtyInput) == null;
-                  const varianceColor = v == null
-                    ? 'var(--fg-muted)'
-                    : v > 0
-                      ? 'var(--c-secondary-a, #2F5D4F)'
-                      : v < 0
-                        ? 'var(--c-festive-b, #B8331F)'
-                        : 'var(--fg-muted)';
-                  return (
-                    <tr key={ln.id}>
-                      <td>
-                        <span className={styles.codeCell} style={{
-                          fontFamily: 'var(--font-mono)',
-                          paddingLeft: inGroup ? 22 : undefined,
-                        }}>
-                          {ln.itemCode}
-                        </span>
-                        {ln.addedOnCount && (
-                          <span className={styles.chip} title="Added during the count — not on the original sheet"
-                            style={{ marginLeft: 6, fontSize: 'var(--fs-11)' }}>Added</span>
+              const lineRow = (ln: LineDraft, inGroup: boolean) => {
+                const v = varianceOf(ln);
+                const isUntouched = parseCounted(ln.countedQtyInput) == null;
+                const varianceColor = varianceColorOf(v);
+                return (
+                  <tr key={ln.id}>
+                    <td>
+                      <span className={styles.codeCell} style={{
+                        fontFamily: 'var(--font-mono)',
+                        paddingLeft: inGroup ? 22 : undefined,
+                      }}>
+                        {ln.itemCode}
+                      </span>
+                      {ln.addedOnCount && (
+                        <span className={styles.chip} title="Added during the count — not on the original sheet"
+                          style={{ marginLeft: 6, fontSize: 'var(--fs-11)' }}>Added</span>
+                      )}
+                    </td>
+                    <td style={{ fontSize: 'var(--fs-13)' }}>
+                      {ln.productName || <span className={styles.muted}>—</span>}
+                    </td>
+                    {/* Variant bucket (migration 0183) — the (item_code,
+                        variant_key) this line counts. A plain SKU shows '—'. */}
+                    <td style={{ fontSize: 'var(--fs-13)' }}>
+                      {ln.variantLabel
+                        ? <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-12)' }}>{ln.variantLabel}</span>
+                        : <span className={styles.muted}>—</span>}
+                    </td>
+                    {!blindActive && (
+                      <td className={styles.tableRight}
+                          style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)' }}>
+                        {ln.systemQty == null ? '—' : fmtQty(ln.systemQty)}
+                        {belowZeroNote(ln.systemQty) && (
+                          <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', whiteSpace: 'normal' }}>
+                            {belowZeroNote(ln.systemQty)}
+                          </div>
                         )}
                       </td>
-                      <td style={{ fontSize: 'var(--fs-13)' }}>
-                        {ln.productName || <span className={styles.muted}>—</span>}
-                      </td>
-                      {/* Variant bucket (migration 0183) — the (item_code,
-                          variant_key) this line counts. A plain SKU shows '—'. */}
-                      <td style={{ fontSize: 'var(--fs-13)' }}>
-                        {ln.variantLabel
-                          ? <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-12)' }}>{ln.variantLabel}</span>
-                          : <span className={styles.muted}>—</span>}
-                      </td>
-                      {!blindActive && (
-                        <td className={styles.tableRight}
-                            style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)' }}>
-                          {ln.systemQty == null ? '—' : fmtQty(ln.systemQty)}
-                          {belowZeroNote(ln.systemQty) && (
-                            <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', whiteSpace: 'normal' }}>
-                              {belowZeroNote(ln.systemQty)}
-                            </div>
-                          )}
-                        </td>
-                      )}
-                      <td className={styles.tableRight}>
-                        {isDraft ? (
-                          <NumberInput
-                            sign="unsigned"
-                            decimal={false}
-                            aria-label={`Counted qty for ${ln.itemCode}`}
-                            value={parseCounted(ln.countedQtyInput)}
-                            /* Digits only: a text box has no spinner and no
-                               mouse-wheel change, the two ways a count got
-                               nudged by accident. */
-                            onValueChange={(countedQty) => setLine(ln.id, { countedQtyInput: countedQty == null ? '' : String(countedQty) })}
-                            placeholder="—"
-                            className={styles.fieldInput}
-                            style={{
-                              textAlign: 'right',
-                              fontFamily: 'var(--font-mono)',
-                              color: isUntouched ? 'var(--fg-muted)' : 'var(--c-ink)',
-                            }}
-                          />
-                        ) : (
-                          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)',
-                            color: isUntouched ? 'var(--fg-muted)' : 'var(--c-ink)' }}>
-                            {isUntouched ? '—' : fmtQty(Number(ln.countedQtyInput))}
-                          </span>
-                        )}
-                      </td>
-                      {/* Round 2: where the goods actually sit — moved there at post. */}
-                      <td>
-                        {isDraft && (racksQ.data ?? []).length > 0 ? (
-                          <select
-                            className={styles.fieldSelect}
-                            aria-label={`Rack for ${ln.itemCode}`}
-                            value={ln.rackId ?? ''}
-                            onChange={(e) => setLine(ln.id, { rackId: e.target.value || null })}
-                            style={{ fontSize: 'var(--fs-12)' }}
-                          >
-                            <option value="">—</option>
-                            {(racksQ.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.rack}</option>)}
-                          </select>
-                        ) : (
-                          <span style={{ fontSize: 'var(--fs-12)' }}>{rackLabel(ln.rackId)}</span>
-                        )}
-                      </td>
-                      {!blindActive && (
-                        <td className={styles.tableRight}
-                            style={{
-                              fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)',
-                              color: varianceColor, fontWeight: v && v !== 0 ? 600 : 400,
-                            }}>
-                          {v == null
-                            ? '—'
-                            : `${v > 0 ? '+' : ''}${fmtQty(v)}`}
-                        </td>
-                      )}
-                      {!blindActive && (() => {
-                        const val = valueOf(ln);
-                        return (
-                          <td className={styles.tableRight}
-                              title={v != null && v !== 0 && val == null ? 'No cost on record for this SKU' : undefined}
-                              style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)', color: varianceColor }}>
-                            {val == null || val === 0 ? '—' : fmtSignedRM(val)}
-                          </td>
-                        );
-                      })()}
-                      {/* WHO counted this cell (mig 0270) — stamped server-side
-                          on save; a just-typed, unsaved entry still shows the
-                          previous author until Save Counts round-trips. */}
-                      <td style={{ fontSize: 'var(--fs-12)' }}
-                          title={ln.countedAt ? fmtDateTime(ln.countedAt) : undefined}>
-                        {ln.countedBy
-                          ? actorNameOf(ln.countedBy)
-                          : <span className={styles.muted}>—</span>}
-                      </td>
-                      {isDraft && (
-                        <td>
-                          {!blindActive && ln.systemQty != null && (
-                            <button
-                              type="button"
-                              onClick={() => matchSystem(ln.id)}
-                              className={styles.chip}
-                              title="Set counted = system (zero variance)"
-                              style={{ fontSize: 'var(--fs-11)', cursor: 'pointer' }}
-                            >
-                              Match
-                            </button>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  );
-                };
-
-                if (view === 'flat') return filteredLines.map((ln) => lineRow(ln, false));
-
-                /* MODEL view (default): one header row per multi-line model,
-                   collapsed until expanded; single-line models render plain. */
-                return groups.flatMap((g) => {
-                  if (g.lines.length === 1) return [lineRow(g.lines[0], false)];
-                  const isOpen = expanded.has(g.itemCode);
-                  const groupVariance = blindActive ? null : g.lines.reduce<number | null>((acc, l) => {
-                    const v = varianceOf(l);
-                    if (v == null) return acc;
-                    return (acc ?? 0) + v;
-                  }, null);
-                  const header = (
-                    <tr key={`grp-${g.itemCode}`} style={{ background: 'var(--c-cream)' }}>
-                      <td>
-                        <button
-                          type="button"
-                          onClick={() => toggleGroup(g.itemCode)}
+                    )}
+                    <td className={styles.tableRight} data-count-box="">
+                      {isDraft ? (
+                        <NumberInput
+                          sign="unsigned"
+                          decimal={false}
+                          aria-label={`Counted qty for ${ln.itemCode}`}
+                          value={parseCounted(ln.countedQtyInput)}
+                          /* Digits only: a text box has no spinner and no
+                             mouse-wheel change, the two ways a count got
+                             nudged by accident. */
+                          onValueChange={(countedQty) => setLine(ln.id, { countedQtyInput: countedQty == null ? '' : String(countedQty) })}
+                          onKeyDown={focusNextCountBox}
+                          placeholder="—"
+                          className={styles.fieldInput}
                           style={{
-                            display: 'inline-flex', alignItems: 'center', gap: 6,
-                            border: 'none', background: 'transparent', cursor: 'pointer',
-                            fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)',
-                            fontWeight: 600, color: 'var(--c-ink)', padding: 0,
+                            textAlign: 'right',
+                            fontFamily: 'var(--font-mono)',
+                            color: isUntouched ? 'var(--fg-muted)' : 'var(--c-ink)',
                           }}
-                          aria-expanded={isOpen}
-                        >
+                        />
+                      ) : (
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)',
+                          color: isUntouched ? 'var(--fg-muted)' : 'var(--c-ink)' }}>
+                          {isUntouched ? '—' : fmtQty(Number(ln.countedQtyInput))}
+                        </span>
+                      )}
+                    </td>
+                    {/* Round 2: where the goods actually sit — moved there at post. */}
+                    <td>
+                      {rackControl(ln)}
+                    </td>
+                    {!blindActive && (
+                      <td className={styles.tableRight}
+                          style={{
+                            fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)',
+                            color: varianceColor, fontWeight: v && v !== 0 ? 600 : 400,
+                          }}>
+                        {v == null
+                          ? '—'
+                          : `${v > 0 ? '+' : ''}${fmtQty(v)}`}
+                      </td>
+                    )}
+                    {!blindActive && (() => {
+                      const val = valueOf(ln);
+                      return (
+                        <td className={styles.tableRight}
+                            title={v != null && v !== 0 && val == null ? 'No cost on record for this SKU' : undefined}
+                            style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)', color: varianceColor }}>
+                          {val == null || val === 0 ? '—' : fmtSignedRM(val)}
+                        </td>
+                      );
+                    })()}
+                    {/* WHO counted this cell (mig 0270) — stamped server-side
+                        on save; a just-typed, unsaved entry still shows the
+                        previous author until Save Counts round-trips. */}
+                    <td style={{ fontSize: 'var(--fs-12)' }}
+                        title={ln.countedAt ? fmtDateTime(ln.countedAt) : undefined}>
+                      {ln.countedBy
+                        ? actorNameOf(ln.countedBy)
+                        : <span className={styles.muted}>—</span>}
+                    </td>
+                    {isDraft && (
+                      <td>
+                        {!blindActive && ln.systemQty != null && (
+                          <button
+                            type="button"
+                            onClick={() => matchSystem(ln.id)}
+                            className={styles.chip}
+                            title="Set counted = system (zero variance)"
+                            style={{ fontSize: 'var(--fs-11)', cursor: 'pointer' }}
+                          >
+                            Match
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              };
+
+              const paintRows = (paint: Extract<SheetRow, { kind: 'paint' }>) => {
+                const isOpen = expandedPaints.has(paint.key);
+                const moved = blindActive ? [] : paint.lines.filter((draft) => varianceOf(draft));
+                const valueSen = paint.lines.reduce((sum, draft) => sum + (valueOf(draft) ?? 0), 0);
+                const summaryRow = (
+                  <tr key={`paint-${paint.key}`}>
+                    <td>
+                      <div className={paintStyles.item}>
+                        <button type="button" className={paintStyles.expander} aria-expanded={isOpen}
+                          aria-label={`Rack and details for ${paint.parentName}`} onClick={() => togglePaint(paint.key)}>
                           {isOpen
                             ? <ChevronDown size={14} strokeWidth={1.75} />
                             : <ChevronRight size={14} strokeWidth={1.75} />}
-                          {g.itemCode}
+                        </button>
+                        <div className={paintStyles.itemName}>
+                          <strong>{paint.parentName}</strong>
+                          <span className={`${styles.codeCell} ${styles.muted}`}>{paint.parentCode}</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td data-label="Count by size">
+                      <StockTakeSizeCounts
+                        takeId={t.id}
+                        cells={paint.cells}
+                        isBlind={blindActive}
+                        isEditable={isDraft}
+                        isSaveNeededFirst={dirty}
+                        inputClassName={styles.fieldInput}
+                        onCount={(lineId, countedQtyInput) => setLine(lineId, { countedQtyInput })}
+                        onAdded={() => { void detail.refetch(); }}
+                      />
+                    </td>
+                    {!blindActive && (
+                      <td data-label="Variance" className={styles.tableRight}
+                          style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)' }}>
+                        {moved.length === 0 ? '—' : moved.map((draft) => {
+                          const variance = varianceOf(draft) ?? 0;
+                          return (
+                            <div key={draft.id} style={{ color: varianceColorOf(variance), fontWeight: 600 }}>
+                              {draft.source.size_label} {variance > 0 ? '+' : ''}{fmtQty(variance)}
+                            </div>
+                          );
+                        })}
+                      </td>
+                    )}
+                    {!blindActive && (
+                      <td data-label="Value (RM)" className={styles.tableRight}
+                          title={moved.some((draft) => valueOf(draft) == null) ? 'No cost on record for a changed size' : undefined}
+                          style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)', color: varianceColorOf(valueSen) }}>
+                        {valueSen === 0 ? '—' : fmtSignedRM(valueSen)}
+                      </td>
+                    )}
+                    {isDraft && (
+                      <td>
+                        {!blindActive && (
+                          <button type="button" className={`${styles.chip} ${paintStyles.match}`}
+                            aria-label={`Match every size of ${paint.parentName} to system`}
+                            onClick={() => matchSystem(...paint.lines.map((draft) => draft.id))}>
+                            Match
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+                if (!isOpen) return [summaryRow];
+                return [summaryRow, (
+                  <tr key={`paint-detail-${paint.key}`}>
+                    <td colSpan={paintColCount}>
+                      {paint.lines.map((draft) => (
+                        <div key={draft.id} className={paintStyles.detail}>
+                          <strong>{draft.source.size_label}</strong>
+                          <span className={styles.codeCell}>{draft.itemCode}</span>
+                          {draft.addedOnCount && <span className={styles.chip}>Added</span>}
+                          <span className={styles.muted} title={draft.countedAt ? fmtDateTime(draft.countedAt) : undefined}>
+                            {draft.countedBy ? `Counted by ${actorNameOf(draft.countedBy)}` : 'Not counted'}
+                          </span>
+                          <span className={paintStyles.rack}>Rack {rackControl(draft)}</span>
+                          {isDraft ? (
+                            <input className={`${styles.fieldInput} ${paintStyles.notes}`} value={draft.notes} placeholder="Notes"
+                              aria-label={`Notes for ${draft.itemCode}`} onChange={(event) => setLine(draft.id, { notes: event.target.value })} />
+                          ) : draft.notes && <span className={paintStyles.notes}>{draft.notes}</span>}
+                        </div>
+                      ))}
+                    </td>
+                  </tr>
+                )];
+              };
+
+              const modelRows = (modelGroup: ModelGroup<LineDraft>) => {
+                if (modelGroup.lines.length === 1) return [lineRow(modelGroup.lines[0], false)];
+                const isOpen = expanded.has(modelGroup.itemCode);
+                const groupVariance = blindActive ? null : modelGroup.lines.reduce<number | null>((acc, l) => {
+                  const v = varianceOf(l);
+                  if (v == null) return acc;
+                  return (acc ?? 0) + v;
+                }, null);
+                const header = (
+                  <tr key={`grp-${modelGroup.itemCode}`} style={{ background: 'var(--c-cream)' }}>
+                    <td>
+                      <button
+                        type="button"
+                        onClick={() => toggleGroup(modelGroup.itemCode)}
+                        style={{
+                          display: 'inline-flex', alignItems: 'center', gap: 6,
+                          border: 'none', background: 'transparent', cursor: 'pointer',
+                          fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)',
+                          fontWeight: 600, color: 'var(--c-ink)', padding: 0,
+                        }}
+                        aria-expanded={isOpen}
+                      >
+                        {isOpen
+                          ? <ChevronDown size={14} strokeWidth={1.75} />
+                          : <ChevronRight size={14} strokeWidth={1.75} />}
+                        {modelGroup.itemCode}
+                      </button>
+                    </td>
+                    <td style={{ fontSize: 'var(--fs-13)', fontWeight: 600 }}>
+                      {modelGroup.productName || <span className={styles.muted}>—</span>}
+                      <span style={{ marginLeft: 8, color: 'var(--fg-muted)', fontWeight: 400 }}>
+                        · {modelGroup.lines.length} lines
+                      </span>
+                    </td>
+                    <td><span className={styles.muted}>—</span></td>
+                    {!blindActive && (
+                      <td className={styles.tableRight}
+                          style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)', fontWeight: 600 }}>
+                        {modelGroup.systemTotal == null ? '—' : fmtQty(modelGroup.systemTotal)}
+                      </td>
+                    )}
+                    <td className={styles.tableRight}
+                        style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)' }}>
+                      {modelGroup.countedLines === 0
+                        ? <span className={styles.muted}>0/{modelGroup.lines.length}</span>
+                        : <>{fmtQty(modelGroup.countedTotal)} <span style={{ color: 'var(--fg-muted)' }}>({modelGroup.countedLines}/{modelGroup.lines.length})</span></>}
+                    </td>
+                    <td><span className={styles.muted}>—</span></td>
+                    {!blindActive && (
+                      <td className={styles.tableRight}
+                          style={{
+                            fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)', fontWeight: 600,
+                            color: groupVariance == null || groupVariance === 0
+                              ? 'var(--fg-muted)'
+                              : groupVariance > 0 ? 'var(--c-secondary-a, #2F5D4F)' : 'var(--c-festive-b, #B8331F)',
+                          }}>
+                        {groupVariance == null ? '—' : `${groupVariance > 0 ? '+' : ''}${fmtQty(groupVariance)}`}
+                      </td>
+                    )}
+                    {!blindActive && (() => {
+                      const gv = modelGroup.lines.reduce<number | null>((acc, l) => {
+                        const val = valueOf(l);
+                        return val == null ? acc : (acc ?? 0) + val;
+                      }, null);
+                      return (
+                        <td className={styles.tableRight} style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)', fontWeight: 600 }}>
+                          {gv == null || gv === 0 ? '—' : fmtSignedRM(gv)}
+                        </td>
+                      );
+                    })()}
+                    <td><span className={styles.muted}>—</span></td>
+                    {isDraft && (
+                      <td>
+                        <button
+                          type="button"
+                          onClick={() => zeroGroup(modelGroup.itemCode)}
+                          className={styles.chip}
+                          title="Fill every line in this model with counted qty 0"
+                          style={{ fontSize: 'var(--fs-11)', cursor: 'pointer' }}
+                        >
+                          All zero
                         </button>
                       </td>
-                      <td style={{ fontSize: 'var(--fs-13)', fontWeight: 600 }}>
-                        {g.productName || <span className={styles.muted}>—</span>}
-                        <span style={{ marginLeft: 8, color: 'var(--fg-muted)', fontWeight: 400 }}>
-                          · {g.lines.length} lines
-                        </span>
-                      </td>
-                      <td><span className={styles.muted}>—</span></td>
-                      {!blindActive && (
-                        <td className={styles.tableRight}
-                            style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)', fontWeight: 600 }}>
-                          {g.systemTotal == null ? '—' : fmtQty(g.systemTotal)}
-                        </td>
-                      )}
-                      <td className={styles.tableRight}
-                          style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)' }}>
-                        {g.countedLines === 0
-                          ? <span className={styles.muted}>0/{g.lines.length}</span>
-                          : <>{fmtQty(g.countedTotal)} <span style={{ color: 'var(--fg-muted)' }}>({g.countedLines}/{g.lines.length})</span></>}
-                      </td>
-                      <td><span className={styles.muted}>—</span></td>
-                      {!blindActive && (
-                        <td className={styles.tableRight}
-                            style={{
-                              fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)', fontWeight: 600,
-                              color: groupVariance == null || groupVariance === 0
-                                ? 'var(--fg-muted)'
-                                : groupVariance > 0 ? 'var(--c-secondary-a, #2F5D4F)' : 'var(--c-festive-b, #B8331F)',
-                            }}>
-                          {groupVariance == null ? '—' : `${groupVariance > 0 ? '+' : ''}${fmtQty(groupVariance)}`}
-                        </td>
-                      )}
-                      {!blindActive && (() => {
-                        const gv = g.lines.reduce<number | null>((acc, l) => {
-                          const val = valueOf(l);
-                          return val == null ? acc : (acc ?? 0) + val;
-                        }, null);
-                        return (
-                          <td className={styles.tableRight} style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)', fontWeight: 600 }}>
-                            {gv == null || gv === 0 ? '—' : fmtSignedRM(gv)}
-                          </td>
-                        );
-                      })()}
-                      <td><span className={styles.muted}>—</span></td>
-                      {isDraft && (
-                        <td>
-                          <button
-                            type="button"
-                            onClick={() => zeroGroup(g.itemCode)}
-                            className={styles.chip}
-                            title="Fill every line in this model with counted qty 0"
-                            style={{ fontSize: 'var(--fs-11)', cursor: 'pointer' }}
-                          >
-                            All zero
-                          </button>
-                        </td>
-                      )}
+                    )}
+                  </tr>
+                );
+                return isOpen ? [header, ...modelGroup.lines.map((l) => lineRow(l, true))] : [header];
+              };
+
+              const paintColCount = 2 + (blindActive ? 0 : 2) + (isDraft ? 1 : 0);
+              const tableClass = `${styles.table} ${styles.tableOwnWidths} ${styles.stickyHead}`;
+              const renderLineTable = (body: ReactNode) => (
+                <table className={tableClass}>
+                  <thead>
+                    <tr>
+                      <th style={{ width: '18%' }}>SKU</th>
+                      <th>Name</th>
+                      <th>Variant</th>
+                      {/* Blind (phase 1): the two figures the counter must not see
+                          simply do not exist in this view — the server already
+                          stripped them from the payload. */}
+                      {!blindActive && <th style={{ width: 110, textAlign: 'right' }}>System Qty</th>}
+                      <th style={{ width: 130, textAlign: 'right' }}>Counted Qty</th>
+                      <th style={{ width: 120 }}>Rack</th>
+                      {!blindActive && <th style={{ width: 110, textAlign: 'right' }}>Variance</th>}
+                      {!blindActive && <th style={{ width: 110, textAlign: 'right' }}>Value (RM)</th>}
+                      <th style={{ width: 130 }}>Counted By</th>
+                      {isDraft && <th style={{ width: 110 }} />}
                     </tr>
-                  );
-                  return isOpen ? [header, ...g.lines.map((l) => lineRow(l, true))] : [header];
-                });
-              })()}
-            </tbody>
-          </table>
+                  </thead>
+                  <tbody>{body}</tbody>
+                </table>
+              );
+
+              if (filteredLines.length === 0) {
+                return renderLineTable(
+                  <tr><td colSpan={colCount} className={styles.emptyRow}>
+                    {lines.length === 0 ? 'No lines on this stock take.' : 'No lines match the search.'}
+                  </td></tr>,
+                );
+              }
+              if (activeView === 'flat') return renderLineTable(filteredLines.map((ln) => lineRow(ln, false)));
+              if (activeView === 'model') {
+                return renderLineTable(sheetRows.flatMap((row) => (
+                  row.kind === 'model' ? modelRows(row.group) : groupByModel(row.lines).flatMap(modelRows)
+                )));
+              }
+
+              const plainRows = sheetRows.flatMap((row) => (row.kind === 'model' ? modelRows(row.group) : []));
+              return (
+                <>
+                  <table className={tableClass}>
+                    <thead>
+                      <tr>
+                        <th style={{ width: '22%' }}>Item</th>
+                        <th>Count by size</th>
+                        {!blindActive && <th style={{ width: 110, textAlign: 'right' }}>Variance</th>}
+                        {!blindActive && <th style={{ width: 110, textAlign: 'right' }}>Value (RM)</th>}
+                        {isDraft && <th style={{ width: 90 }} />}
+                      </tr>
+                    </thead>
+                    <tbody>{paintSheetRows.flatMap(paintRows)}</tbody>
+                  </table>
+                  {plainRows.length > 0 && <div className={paintStyles.otherLines}>{renderLineTable(plainRows)}</div>}
+                </>
+              );
+            })()}
+          </div>
 
           {isDraft && (
             <AddFoundLine
@@ -1081,9 +1156,15 @@ export const StockTakeDetail = () => {
             }}>
               <AlertTriangle size={16} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: 2 }} />
               <span>
-                <strong>{totals.uncounted} line{totals.uncounted === 1 ? '' : 's'} untouched.</strong>
-                {' '}On Confirm these stay as they are.{' '}
-                {blindActive ? 'Type a count to include them.' : 'Click "Match" or type a count to include them.'}
+                {activeView === 'paint' && isAllPaint ? (
+                  <><strong>{totals.uncounted} size{totals.uncounted === 1 ? '' : 's'} not counted.</strong> They stay as they are when you confirm.</>
+                ) : (
+                  <>
+                    <strong>{totals.uncounted} line{totals.uncounted === 1 ? '' : 's'} untouched.</strong>
+                    {' '}On Confirm these stay as they are.{' '}
+                    {blindActive ? 'Type a count to include them.' : 'Click "Match" or type a count to include them.'}
+                  </>
+                )}
               </span>
             </div>
           )}
@@ -1136,6 +1217,11 @@ export const StockTakeDetail = () => {
       />
     </div>
   );
+};
+
+const varianceColorOf = (variance: number | null): string => {
+  if (variance == null || variance === 0) return 'var(--fg-muted)';
+  return variance > 0 ? 'var(--c-secondary-a)' : 'var(--c-festive-b)';
 };
 
 // ── Small inline component for the variance summary cards ──────────────

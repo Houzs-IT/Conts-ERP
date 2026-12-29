@@ -22,6 +22,7 @@ import { escapeForOr } from '../lib/postgrest-search';
 import { chunkIn, paginateAll, type PageResult } from '../lib/paginate-all';
 import { pgrestIn } from '../lib/pgrest-in-list';
 import { inArm } from '../lib/so-ref-search';
+import { itemOfSku, loadSkuItemPage, normaliseTinSize, rowsByItem } from '../lib/sku-items';
 import { findSkuUsage, usageCheckFailedBody } from '../lib/sku-usage';
 import { SKU_NEVER_DELETED, skusAreNeverDeleted } from '../lib/sku-never-deleted';
 import { callerCompanySide, parseCompanySide, parseBrandingFilter, writeCompanySide, writeCompanySides } from '../lib/sku-company-side';
@@ -227,11 +228,13 @@ export const listMfgProductsHandler = async (c: AppContext) => {
   const s = search ? escapeForOr(search) : '';
   /* A failed read of the supplier codes leaves the search as it was: code, name, description and barcode. */
   let supplierSkuArm: string[] = [];
+  let supplierSkuCodes: string[] = [];
   if (s && bySupplierSku) {
     const { data: hits } = await scopeToCompany(
       supabase.from('supplier_material_bindings').select('item_code').eq('material_kind', 'mfg_product').ilike('supplier_sku', `%${s}%`), c,
     ).limit(SUPPLIER_SKU_MATCH_CAP);
-    supplierSkuArm = inArm('code', [...new Set(((hits ?? []) as Array<{ item_code: string | null }>).map((h) => String(h.item_code ?? '')).filter(Boolean))]);
+    supplierSkuCodes = [...new Set(((hits ?? []) as Array<{ item_code: string | null }>).map((h) => String(h.item_code ?? '')).filter(Boolean))];
+    supplierSkuArm = inArm('code', supplierSkuCodes);
   }
   /* 防呆 — cost_price_sen IS NOT IN THIS SELECT, AND ITS ABSENCE IS THE GATE.
      There is no canViewScmProductCost strip below because there is nothing to
@@ -251,7 +254,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      records why it cannot be stripped blind (the sofa chain resolves a CHARGED
      price through the same field, so a blind strip reprices a build). That one
      needs the owner's ruling, not a strip. */
-  const read = (from: number, to: number, onlyCodes?: readonly string[]) => {
+  const read = (from: number, to: number, onlyCodes?: readonly string[], isFiltered = true) => {
     let q = supabase
       .from('mfg_products')
       .select(
@@ -279,14 +282,14 @@ export const listMfgProductsHandler = async (c: AppContext) => {
     if (!allStatuses) q = q.eq('status', 'ACTIVE');
     if (category) q = q.in('category', categoriesInGroup(category));
     if (group) q = q.eq('category_group', group);
-    if (sub) q = q.eq('sub_category', sub);
+    if (sub && isFiltered) q = q.eq('sub_category', sub);
     if (mySide) q = q.or(`company_side.is.null,company_side.eq.${mySide}`);
-    if (brandingFilter === 'none') q = q.is('company_side', null);
-    else if (brandingFilter) q = q.eq('company_side', brandingFilter);
+    if (isFiltered && brandingFilter === 'none') q = q.is('company_side', null);
+    else if (isFiltered && brandingFilter) q = q.eq('company_side', brandingFilter);
     // 0166 — barcode rides the same OR-chain so a scanner blast into the SKU
     // Master search box finds the row (escapeForOr keeps the grammar safe).
     // The phone list's search box also read the brand (AKEMI, NESTHOUZ...), so its paged search does too.
-    if (s) q = q.or([`code.ilike.%${s}%`, `name.ilike.%${s}%`, `description.ilike.%${s}%`, `barcode.ilike.%${s}%`, ...(paged ? [`branding.ilike.%${s}%`] : []), ...supplierSkuArm].join(','));
+    if (s && isFiltered) q = q.or([`code.ilike.%${s}%`, `name.ilike.%${s}%`, `description.ilike.%${s}%`, `barcode.ilike.%${s}%`, ...(paged ? [`branding.ilike.%${s}%`] : []), ...supplierSkuArm].join(','));
     q = scopeToCompany(q, c); // multi-company: mfg_products are per-company
     return q.range(from, to);
   };
@@ -299,7 +302,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
       if (bound.error) return { data: null, error: bound.error, count: null };
       const boundCodes = [...new Set((bound.data ?? []).map((b) => String(b.item_code ?? '')).filter(Boolean))];
       const rows = await chunkIn<Record<string, unknown>>(boundCodes, (batch, from, to) => read(from, to, batch) as unknown as PromiseLike<PageResult<Record<string, unknown>>>);
-      return { data: rows.error ? null : rows.data.sort((a, b) => String(a.code).localeCompare(String(b.code))), error: rows.error, count: null };
+      return { data: rows.error ? null : rows.data.sort((a, b) => String(a.code).localeCompare(String(b.code))).map((sku) => ({ ...sku, ...itemOfSku(sku) })), error: rows.error, count: null };
     }
     if (lookupCodes.length > 0) return { ...(await read(0, lookupCodes.length - 1, lookupCodes)), count: null } as unknown as ListRead;
     if (pickLimit != null) return (await read(pickOffset, pickOffset + pickLimit)) as unknown as ListRead; // one row past the limit tells the picker there are more
@@ -307,15 +310,29 @@ export const listMfgProductsHandler = async (c: AppContext) => {
   };
   /* A supplier's SKUs and a code lookup answer every row they name: no page, no "more". */
   const listLimit = supplierId || lookupCodes.length > 0 ? null : pickLimit;
-  const { data, error, count } = await readList();
+  const companyId = activeCompanyId(c);
+  const itemPage = c.req.query('groupBy') === 'item' && listLimit != null && companyId != null
+    ? await loadSkuItemPage(supabase, {
+      companyId, companySide: mySide, hasAllStatuses: allStatuses, categories: category ? categoriesInGroup(category) : null,
+      group, sub, branding: brandingFilter, search: s || null, shouldSearchBrand: paged, searchCodes: supplierSkuCodes,
+      sortColumn: sort.col, limit: listLimit, offset: pickOffset,
+    })
+    : null;
+  if (itemPage && !itemPage.ok) return c.json({ error: 'load_failed', reason: itemPage.reason }, 500);
+  const readItems = async (codes: string[]): Promise<ListRead> => {
+    const found = await chunkIn<Record<string, unknown>>(codes, (batch, from, to) => read(from, to, batch, false) as unknown as PromiseLike<PageResult<Record<string, unknown>>>);
+    return { data: found.error ? null : found.data, error: found.error, count: null };
+  };
+  const { data, error, count } = itemPage ? await readItems(itemPage.items.flatMap((item) => item.codes)) : await readList();
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   // Flatten the joined model → a plain allowed_options field on each product.
-  const more = listLimit != null && (data ?? []).length > listLimit;
-  const products: Array<Record<string, unknown>> = ((listLimit != null ? (data ?? []).slice(0, listLimit) : (data ?? [])) as unknown as Array<Record<string, unknown> & { model?: { allowed_options: unknown } | Array<{ allowed_options: unknown }> | null }>)
+  const more = itemPage ? itemPage.hasMore : listLimit != null && (data ?? []).length > listLimit;
+  const listedProducts: Array<Record<string, unknown>> = ((listLimit != null && !itemPage ? (data ?? []).slice(0, listLimit) : (data ?? [])) as unknown as Array<Record<string, unknown> & { model?: { allowed_options: unknown } | Array<{ allowed_options: unknown }> | null }>)
     .map(({ model, ...p }) => {
       const m = Array.isArray(model) ? model[0] : model;
       return { ...p, allowed_options: m?.allowed_options ?? null };
     });
+  const products: Array<Record<string, unknown>> = itemPage ? rowsByItem(itemPage.items, listedProducts) : listedProducts;
 
   /* B1 — per-row cost-anchor STATE for the SKU Master cost column (teal ok /
      amber suppliers-differ / red gap / service). One BULK binding read over the
@@ -420,7 +437,8 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      stale one. Vary partitions the private cache per active company so a switch
      misses and refetches the correct list. See BUG-HISTORY.md 2026-07-19. */
   c.header('vary', 'X-Company-Id');
-  return c.json(listLimit != null ? { products: shown, more, ...(wantTotal ? { total: count ?? products.length } : {}), ...(paged ? { page, pageSize } : {}) } : { products: shown });
+  const total = itemPage ? itemPage.itemTotal : count ?? products.length;
+  return c.json(listLimit != null ? { products: shown, more, ...(wantTotal ? { total } : {}), ...(itemPage ? { skuTotal: itemPage.skuTotal } : {}), ...(paged ? { page, pageSize } : {}) } : { products: shown });
 };
 mfgProducts.get('/', listMfgProductsHandler);
 
@@ -583,6 +601,8 @@ export const createMfgProductHandler = async (c: AppContext) => {
     : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const id = `mfg-${rand.replace(/-/g, '').slice(0, 12)}`;
 
+  const sizeOnCreate = (size: unknown): string | null =>
+    typeof size !== 'string' ? null : category === RAW_CATEGORY ? normaliseTinSize(size) : size;
   const row: Record<string, unknown> = {
     id,
     code,
@@ -591,8 +611,8 @@ export const createMfgProductHandler = async (c: AppContext) => {
     status: 'ACTIVE',
     description: (body.description as string) ?? null,
     base_model: (body.baseModel as string) ?? null,
-    size_code: (body.sizeCode as string) ?? null,
-    size_label: (body.sizeLabel as string) ?? null,
+    size_code: sizeOnCreate(body.sizeCode),
+    size_label: sizeOnCreate(body.sizeLabel),
     base_price_sen: body.basePriceSen == null ? null : Number(body.basePriceSen),
     price1_sen: body.price1Sen == null ? null : Number(body.price1Sen),
     cost_price_sen: body.costPriceSen == null ? 0 : Number(body.costPriceSen),
@@ -649,6 +669,7 @@ mfgProducts.post('/', createMfgProductHandler);
 // Upserts by code (ON CONFLICT DO UPDATE). Returns count inserted/updated.
 /* Exported so the import's field rules (what an existing SKU takes from a
    sheet) can be driven by a test. */
+const RAW_CATEGORY = 'RAW';
 export const batchImportMfgProductsHandler = async (c: AppContext) => {
   const isConfigWriter = canWriteScmConfig(c);
   if (!canEditSku(c)) return c.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, 403);
@@ -816,7 +837,8 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
     if (statusCell)            row.status = statusCell;
     if (hasVal(r.description)) row.description = String(r.description);
     if (hasVal(r.base_model))  row.base_model = String(r.base_model);
-    if (hasVal(r.size_label))  row.size_label = String(r.size_label);
+    if (hasVal(r.size_label))  row.size_label = finalCategory === RAW_CATEGORY ? normaliseTinSize(String(r.size_label)) : String(r.size_label);
+    if (hasVal(r.size_label) && finalCategory === RAW_CATEGORY) row.size_code = row.size_label;
     if (hasVal(r.branding))    row.branding = String(r.branding);
 
     // Numeric (sen / milli) fields — include only when present. No ?? 0
@@ -912,6 +934,21 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
     let error;
     let statusEvent: SkuStatusEvent | null = null;
     if (existing) {
+      const storedBaseModel = String((existing as { base_model?: string | null }).base_model ?? '');
+      if (finalCategory === RAW_CATEGORY && typeof row.base_model === 'string' && row.base_model !== storedBaseModel) {
+        const ensured = await ensureModelForSku(supabase, {
+          companyId: co.companyId,
+          code,
+          name: name || String((existing as { name?: string | null }).name ?? code),
+          category: finalCategory,
+          baseModel: row.base_model,
+        });
+        if (!ensured.ok) {
+          failures.push({ code, reason: ensured.reason });
+          continue;
+        }
+        row.model_id = ensured.modelId;
+      }
       ({ error } = await supabase.from('mfg_products').update(row).eq('code', code).eq('company_id', activeCompanyId(c)));
       if (statusCell && statusCell !== prev?.status) {
         statusEvent = { id: String(existing.id), code, action: 'UPDATE', from: prev?.status ?? null, to: statusCell, source: 'import' };

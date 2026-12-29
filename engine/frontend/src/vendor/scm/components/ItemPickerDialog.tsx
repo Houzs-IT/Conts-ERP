@@ -3,6 +3,7 @@ import { Check, Plus, Search } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { Modal } from './Modal';
 import { CategoryDropdown, type CategoryOption } from './CategoryDropdown';
+import { groupSkusByItem, type SkuItemGroup, type SkuItemReader } from '../lib/sku-items';
 
 export interface ItemPickerRow {
   key: string;
@@ -12,6 +13,10 @@ export interface ItemPickerRow {
   supplierSku?: string;
   priceLabel?: string;
   uom?: string;
+  itemKey?: string;
+  parentCode?: string | null;
+  parentName?: string | null;
+  size?: string | null;
 }
 
 export type ItemPickerMode = 'add' | 'replace';
@@ -68,6 +73,18 @@ const currentBadge: CSSProperties = {
 const matches = (row: ItemPickerRow, query: string): boolean =>
   [row.code, row.name, row.supplierSku ?? ''].some((text) => text.toLowerCase().includes(query));
 
+const sizedActions: CSSProperties = { display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 'var(--space-2)', marginLeft: 'auto' };
+const sizeButton: CSSProperties = { minHeight: TOUCH_PX, minWidth: TOUCH_PX, height: 'auto', flex: 'none' };
+const sizeText: CSSProperties = { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', textAlign: 'left', lineHeight: 1.25 };
+const sizeNote: CSSProperties = { fontSize: 'var(--fs-11)', fontWeight: 400 };
+
+const pickerItemReader: SkuItemReader<ItemPickerRow> = {
+  key: (row) => (row.parentCode != null && row.itemKey ? row.itemKey : row.key),
+  parentCode: (row) => row.parentCode,
+  parentName: (row) => row.parentName,
+  size: (row) => row.size,
+};
+
 export function ItemPickerDialog({ title, subtitle, rows, mode = 'add', currentCode, onPick, onClose, onQuery, categories, hasMore, isSearching }: ItemPickerDialogProps): ReactElement {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
@@ -76,22 +93,24 @@ export function ItemPickerDialog({ title, subtitle, rows, mode = 'add', currentC
   // Pass a stable onQuery (a state setter): a new one each render reports the same query again.
   useEffect(() => { onQuery?.({ search: search.trim(), category }); }, [search, category, onQuery]);
 
+  const items = useMemo(() => groupSkusByItem(rows, pickerItemReader), [rows]);
+
   const categoryOptions = useMemo<CategoryOption[]>(() => {
     if (isServerSearched) return [{ value: '', label: 'All categories' }, ...(categories ?? [])];
     const counts = new Map<string, number>();
-    for (const { categoryLabel } of rows) counts.set(categoryLabel, (counts.get(categoryLabel) ?? 0) + 1);
+    for (const { skus: [{ categoryLabel }] } of items) counts.set(categoryLabel, (counts.get(categoryLabel) ?? 0) + 1);
     const sorted = [...counts].sort(([a], [b]) => a.localeCompare(b));
     return [
-      { value: '', label: `All categories (${rows.length})` },
+      { value: '', label: `All categories (${items.length})` },
       ...sorted.map(([label, count]) => ({ value: label, label: `${label} (${count})` })),
     ];
-  }, [rows, isServerSearched, categories]);
+  }, [items, isServerSearched, categories]);
 
   const filtered = useMemo(() => {
-    if (isServerSearched) return rows;
+    if (isServerSearched) return items;
     const query = search.trim().toLowerCase();
-    return rows.filter((row) => (!category || row.categoryLabel === category) && (!query || matches(row, query)));
-  }, [rows, search, category, isServerSearched]);
+    return items.filter(({ skus }) => skus.some((row) => (!category || row.categoryLabel === category) && (!query || matches(row, query))));
+  }, [items, search, category, isServerSearched]);
   const shown = filtered.slice(0, RENDER_CAP);
   const addedTotal = Object.values(addedByKey).reduce((sum, n) => sum + n, 0);
 
@@ -100,6 +119,44 @@ export function ItemPickerDialog({ title, subtitle, rows, mode = 'add', currentC
     onPick(row);
     if (isReplace) { onClose(); return; }
     setAddedByKey((prev) => ({ ...prev, [row.key]: (prev[row.key] ?? 0) + 1 }));
+  };
+
+  const renderSizedItem = ({ key, parentCode, parentName, skus }: SkuItemGroup<ItemPickerRow>, isFirst: boolean): ReactElement => {
+    const hasCurrent = isReplace && skus.some((row) => row.code === currentCode);
+    const supplierSkus = [...new Set(skus.flatMap((row) => row.supplierSku ?? []))].join(' · ');
+    return (
+      <div key={key} style={{ ...rowStyle, ...(isFirst && { borderTop: 'none' }), ...(hasCurrent && { background: 'var(--c-cream)' }) }}>
+        <div style={textCol}>
+          <span style={codeStyle}>{parentCode}</span>
+          <span style={muted}>{skus[0].categoryLabel} · {parentName ?? skus[0].name}</span>
+          {supplierSkus && <span style={skuStyle}>{supplierSkus}</span>}
+        </div>
+        <div style={sizedActions}>
+          {skus.map((row) => {
+            const addedCount = addedByKey[row.key] ?? 0;
+            const isCurrent = isReplace && row.code === currentCode;
+            const note = [row.priceLabel, isCurrent ? 'Current' : null].filter(Boolean).join(' · ');
+            const size = row.size ?? row.code;
+            return (
+              <Button
+                key={row.key}
+                variant={addedCount || isCurrent ? 'primary' : 'secondary'}
+                size="sm"
+                onClick={() => add(row)}
+                aria-label={`${isReplace ? 'Select' : 'Add'} ${row.name}${isCurrent ? ', current' : ''}`}
+                style={sizeButton}
+              >
+                {!isReplace && (addedCount ? <Check size={14} /> : <Plus size={14} />)}
+                <span style={sizeText}>
+                  <span>{isReplace ? 'Select ' : ''}{size}{addedCount > 1 ? ` ×${addedCount}` : ''}</span>
+                  {note && <span style={sizeNote}>{note}</span>}
+                </span>
+              </Button>
+            );
+          })}
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -128,7 +185,9 @@ export function ItemPickerDialog({ title, subtitle, rows, mode = 'add', currentC
 
       <div style={list}>
         {shown.length === 0 && <p style={{ ...muted, padding: 'var(--space-5)', textAlign: 'center', margin: 0 }}>{isSearching ? 'Searching…' : 'No items match.'}</p>}
-        {shown.map((row, index) => {
+        {shown.map((group, index) => {
+          if (group.parentCode != null) return renderSizedItem(group, index === 0);
+          const row = group.skus[0];
           const addedCount = addedByKey[row.key] ?? 0;
           const isCurrent = isReplace && row.code === currentCode;
           return (

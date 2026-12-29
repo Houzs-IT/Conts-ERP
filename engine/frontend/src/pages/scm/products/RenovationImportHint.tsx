@@ -15,6 +15,8 @@ export function RenovationImportHint() {
         <li><code>sub_category</code>: the trade or sub-category, by its name or code.</li>
         <li><code>uom</code>: the unit, e.g. UNIT, SQFT, LOT.</li>
         <li><code>status</code>: Active or Inactive.</li>
+        <li><code>base_model</code>: the item code shared by the sizes of one paint.</li>
+        <li><code>size_label</code>: the tin size in litres. 5 and 5L both save as 5L.</li>
       </ul>
       <p>
         A blank cell leaves that field as it is. A new SKU needs at least code, name and category.

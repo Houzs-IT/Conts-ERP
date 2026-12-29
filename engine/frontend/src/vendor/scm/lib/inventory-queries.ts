@@ -96,6 +96,10 @@ export type InventoryBalance = {
 
 /* PR #38 — Product totals view (one row per SKU, summed qty across warehouses) */
 export type InventoryProductTotal = {
+  item_key?: string;
+  parent_code?: string | null;
+  parent_name?: string | null;
+  sku_status?: 'ACTIVE' | 'INACTIVE';
   item_code: string;
   product_name: string;
   category: string;

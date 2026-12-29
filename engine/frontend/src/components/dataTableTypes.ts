@@ -57,6 +57,7 @@ export interface Column<T, L = never> {
   filterLabel?: (value: string) => string;
   /** Excluded from the column chooser AND pinned to the front (unreorderable). */
   alwaysVisible?: boolean;
+  shouldKeepWidth?: boolean;
   /** Opt-out of sort for columns that have getValue but aren't meaningfully
    *  sortable (e.g. a selection checkbox column).
    *
@@ -385,6 +386,7 @@ export interface DataTableProps<T, L = never> {
   expandable?: {
     /** Render the expanded sub-row body. */
     render: (row: T) => ReactNode;
+    subRows?: (row: T) => T[];
     /** Stable id for expansion state. Defaults to `getRowKey`. */
     rowKey?: (row: T) => string;
     /** Controlled expansion (opt-in). When BOTH are provided, DataTable renders

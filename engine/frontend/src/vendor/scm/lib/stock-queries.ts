@@ -548,6 +548,19 @@ export type StockTakeLine = {
   /* Best-known unit cost (sen) the post would value this variance at; null =
      no cost basis, or withheld on a blind take. */
   est_unit_cost_sen?: number | null;
+  item_key?: string;
+  parent_code?: string | null;
+  parent_name?: string | null;
+  size_label?: string | null;
+};
+
+export type StockTakeOtherSize = {
+  item_code: string;
+  product_name: string;
+  item_key: string;
+  parent_code: string | null;
+  parent_name: string | null;
+  size_label: string | null;
 };
 
 /* Server-decided viewer facts (one shared logic layer — the frontend must not
@@ -562,6 +575,7 @@ export type StockTakeViewer = {
 export type StockTakeDetail = {
   take: StockTakeRow;
   lines: StockTakeLine[];
+  otherSizes?: StockTakeOtherSize[];
   viewer?: StockTakeViewer;
 };
 

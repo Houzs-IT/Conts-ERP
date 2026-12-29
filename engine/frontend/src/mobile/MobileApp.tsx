@@ -3,6 +3,7 @@ import { lazyPage as lazy } from "../conts/pageTiming";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { ACCESS_RANK } from "../types";
 import { NotificationsProvider } from "../hooks/useNotifications";
 import { canOperateDeliveryOrders, canDriverCompleteDelivery, canOperateSalesInvoices, canOperateGoodsReceipts, canOperatePurchaseOrders, canViewFairReport, isSalesDirectorUser } from "../auth/salesAccess";
 import { memberEditFormFor, memberInviteFormFor } from "./member-invite-form";
@@ -86,6 +87,7 @@ const MobileMileageCapture = lazy(() => import("./MobileMileageCapture").then((m
 const MobileProfile = lazy(() => import("./MobileProfile").then((m) => ({ default: m.MobileProfile })));
 const MobileStockCard = lazy(() => import("./MobileStockCard").then((m) => ({ default: m.MobileStockCard })));
 const MobileStockTransferNew = lazy(() => import("./MobileStockTransferNew").then((m) => ({ default: m.MobileStockTransferNew })));
+const MobileStockTakeCount = lazy(() => import("./MobileStockTakeCount").then((m) => ({ default: m.MobileStockTakeCount })));
 const MobilePurchaseDocNew = lazy(() => import("./MobilePurchaseDocNew").then((m) => ({ default: m.MobilePurchaseDocNew })));
 const MobileRacks = lazy(() => import("./MobileRacks").then((m) => ({ default: m.MobileRacks })));
 const MobileFairReport = lazy(() => import("./MobileFairReport").then((m) => ({ default: m.MobileFairReport })));
@@ -1045,6 +1047,12 @@ function MobileAppInner() {
       canTransfer={allowed("/scm/stock-transfers")}
       onBack={() => setScreen({ t: "module", key: screen.key, title: screen.title })}
       onNewTransfer={() => setScreen({ t: "stock-transfer-new", key: screen.key, row: screen.row, title: screen.title })} />;
+  }
+  else if (screen.t === "module-detail" && screen.key === "stock-takes") {
+    overlay = <MobileStockTakeCount
+      takeId={String(screen.row?.id ?? "")}
+      canCount={can("*") || ACCESS_RANK[pageAccess("scm.warehouse.stock_take")] >= ACCESS_RANK.edit}
+      onBack={() => setScreen({ t: "module", key: screen.key, title: screen.title })} />;
   }
   else if (screen.t === "racks") overlay = <MobileRacks onBack={back} />;
   else if (screen.t === "stock-transfer-new") {

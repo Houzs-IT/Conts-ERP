@@ -292,6 +292,7 @@
 .hz-m input[type="password"], .hz-m input[type="date"], .hz-m input[type="datetime-local"],
 .hz-m input[type="time"], .hz-m input[type="month"], .hz-m input[type="week"],
 .hz-m select, .hz-m textarea { font-size: 12.5px !important; }
+.hz-m input[type="text"].count-input, .hz-m input[type="search"].count-input { font-size: 16px !important; }
 /* Native date/time inputs render oversized on iOS/Android — normalise them to
    match the app's text-input sizing (same height/font/padding) app-wide.
    NOTE: appearance is deliberately NOT stripped here. iOS Safari drops the

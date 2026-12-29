@@ -61,6 +61,7 @@ import { reconcileUncostedAfterIn } from '../lib/oversell-retrocost';
 import { resolveCallerStaffId } from '../lib/salesScope';
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { pgrestIn } from '../lib/pgrest-in-list';
+import { loadItemsOfSkus } from '../lib/sku-items';
 import { readStockTakeSheetHandler } from './stock-take-sheet-read';
 import { applyStockTakeRacks, reverseStockTakeRacks } from '../lib/stock-take-racks';
 
@@ -366,6 +367,9 @@ const estimateUnitCosts = async (
   return out;
 };
 
+const isBlindTake = (take: { blind: boolean | null; status: string }, canSupervise: boolean): boolean =>
+  take.blind === true && take.status === 'OPEN' && !canSupervise;
+
 // ── Detail ────────────────────────────────────────────────────────────
 /* Exported for the vitest harness (precedent: postStockTakeHandler below —
    the supabaseAuth bridge cannot run there, so tests mount the handler on a
@@ -402,7 +406,7 @@ export const getStockTakeDetailHandler = async (c: any) => {
      — the divergence the capabilities idiom exists to prevent. */
   const canSupervise = hasHouzsPerm(c, SUPERVISE_PERM);
   const callerStaffId = await callerStaffIdOf(sb, c);
-  const blindActive = take.blind === true && take.status === 'OPEN' && !canSupervise;
+  const blindActive = isBlindTake(take, canSupervise);
 
   /* BLIND: strip system_qty AND variance from the wire, not just the UI. The
      stored variance column equals counted − system, so leaving either field in
@@ -417,7 +421,9 @@ export const getStockTakeDetailHandler = async (c: any) => {
   const costByKey = blindActive
     ? new Map<string, number | null>()
     : await estimateUnitCosts(sb, c, take.warehouse_id, rawLines as Array<{ item_code: string; variant_key: string | null }>);
-  const lines = blindActive
+  const skuItems = await loadItemsOfSkus(rawLines.map((l) => String(l.item_code)), (query) => scopeToCompany(query, c), sb);
+  if (!skuItems.ok) return c.json({ error: 'load_failed', reason: skuItems.reason }, 500);
+  const countLines: Array<Record<string, unknown>> = blindActive
     ? rawLines.map((l) => ({ ...l, system_qty: null, variance: null, est_unit_cost_sen: null }))
     : rawLines.map((l) => ({
         ...l,
@@ -426,7 +432,8 @@ export const getStockTakeDetailHandler = async (c: any) => {
 
   return c.json({
     take: headerRes.data,
-    lines,
+    lines: countLines.map((l) => ({ ...l, ...skuItems.itemByCode.get(String(l.item_code)) })),
+    otherSizes: skuItems.otherSizes,
     viewer: {
       isAssignee: callerStaffId != null && assigneesOf(take).includes(callerStaffId),
       canSupervise,
@@ -844,12 +851,12 @@ export const addStockTakeLineHandler = async (c: any) => {
   const countedQty = Math.floor(countedRaw);
 
   const { data: prev, error: prevErr } = await scopeToCompanyId(
-    sb.from('stock_takes').select('status, take_no, company_id, warehouse_id').eq('id', id),
+    sb.from('stock_takes').select('status, take_no, company_id, warehouse_id, blind').eq('id', id),
     co.companyId,
   ).maybeSingle();
   if (prevErr) return c.json({ error: 'load_failed', reason: prevErr.message }, 500);
   if (!prev) return c.json(NOT_THIS_COMPANY, 404);
-  const head = prev as { status: string; take_no: string; company_id: number | null; warehouse_id: string };
+  const head = prev as { status: string; take_no: string; company_id: number | null; warehouse_id: string; blind: boolean | null };
   if (head.status !== 'OPEN') return c.json({ error: 'not_open' }, 409);
 
   const { data: product, error: pErr } = await sb.from('mfg_products')
@@ -906,7 +913,10 @@ export const addStockTakeLineHandler = async (c: any) => {
     note: 'Line added during the count',
     fieldChanges: compactChanges([fieldChange(itemCode, null, countedQty)]),
   });
-  return c.json({ line: inserted }, 201);
+  const line = isBlindTake(head, hasHouzsPerm(c, SUPERVISE_PERM))
+    ? { ...(inserted as unknown as Record<string, unknown>), system_qty: null, variance: null, est_unit_cost_sen: null }
+    : inserted;
+  return c.json({ line }, 201);
 };
 stockTakes.post('/:id/lines', addStockTakeLineHandler);
 

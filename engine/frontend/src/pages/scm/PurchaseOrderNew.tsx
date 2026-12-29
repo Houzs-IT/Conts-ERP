@@ -910,6 +910,7 @@ export const PurchaseOrderNew = () => {
       key: b.id, code: b.item_code, name: b.material_name, supplierSku: b.supplier_sku,
       categoryLabel: sku ? mfgCategoryLabel(sku.category) : 'Other',
       priceLabel: fmtRm(b.unit_price_sen, b.currency), uom: sku?.uom ?? undefined,
+      itemKey: sku?.itemKey, parentCode: sku?.parentCode, parentName: sku?.parentName, size: sku?.size_label,
     };
   }) : []), [isSupplierScoped, pickable, supplierSkuByCode]);
   // No supplier chosen yet: the server searches the whole list, every supplier's SKU shown and searched.

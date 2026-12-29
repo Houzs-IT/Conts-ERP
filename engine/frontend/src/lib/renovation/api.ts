@@ -270,6 +270,7 @@ export interface BrandProfile {
 export interface ProductPick {
   code: string; name: string; category: string; group: string | null; subCategory: string | null; uom: string | null;
   costSen: number; sellPriceSen: number; supplierId: string | null; supplierName: string | null;
+  itemKey?: string; parentCode?: string | null; parentName?: string | null; size_label?: string | null;
 }
 
 export interface TemplateView {
@@ -420,8 +421,8 @@ export function usePoSchedule(poId: string | undefined) {
   return useQuery({ queryKey: qk.poSchedule(poId ?? ''), queryFn: () => renoGet<PoSchedule>(`/purchase-orders/${poId}/schedule`), enabled: Boolean(poId), retry: false });
 }
 
-export function searchProducts(q: string) {
-  return renoGet<{ products: ProductPick[] }>(`/lookups/products?q=${encodeURIComponent(q)}`);
+export function searchProducts(q: string, opts: { isGroupedByItem?: boolean } = {}) {
+  return renoGet<{ products: ProductPick[] }>(`/lookups/products?q=${encodeURIComponent(q)}${opts.isGroupedByItem ? '&groupBy=item' : ''}`);
 }
 
 export function searchProjects(q: string) {
