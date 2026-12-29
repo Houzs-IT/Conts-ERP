@@ -37,7 +37,8 @@ import { api } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
 import { usePageAccess } from "../../auth/PageGuard";
 import { isDirectorUser, isSalesStaff } from "../../auth/salesAccess";
-import { classifyLoadError, errMsg } from "../../components/scm/PhotoGallery";
+import { classifyLoadError } from "../../components/scm/PhotoGallery";
+import { userErrorText } from "../../lib/error-sentences";
 import { PrintPreviewModal, usePrintPreview } from "../../components/scm/PrintPreviewModal";
 import { cn } from "../../lib/utils";
 import { ACCESS_RANK, type TeamMember } from "../../types";
@@ -418,7 +419,7 @@ function AttainmentHero({
       <div className="rounded-xl border border-err/40 bg-err/10 p-4 text-[12px] text-err">
         <div className="flex items-start gap-2">
           <AlertCircle size={14} className="mt-0.5 shrink-0" />
-          <span className="flex-1">Couldn't load attainment: {errMsg(error)}</span>
+          <span className="flex-1">Couldn't load attainment: {userErrorText(error, "Try again.")}</span>
           <Button variant="secondary" icon={<RotateCw size={12} />} onClick={onRetry}>
             Retry
           </Button>
@@ -623,7 +624,7 @@ function MonthlySalesCard({
     }
     return (
       <div className="rounded-md border border-err/40 bg-err/5 p-3 text-[12px] text-err">
-        Couldn't load monthly sales: {errMsg(q.error)}
+        Couldn't load monthly sales: {userErrorText(q.error, "Try again.")}
       </div>
     );
   }
@@ -747,7 +748,7 @@ function LeaderboardCard({
     }
     return (
       <div className="rounded-md border border-err/40 bg-err/5 p-3 text-[12px] text-err">
-        Couldn't load leaderboard: {errMsg(q.error)}
+        Couldn't load leaderboard: {userErrorText(q.error, "Try again.")}
       </div>
     );
   }

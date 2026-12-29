@@ -50,12 +50,12 @@ function parseReceiptLine(raw: unknown, i: number): ReceiptLine | { error: strin
   const l = (raw ?? {}) as { creditAccountCode?: unknown; amountSen?: unknown; description?: unknown; department?: unknown; projectId?: unknown; unitId?: unknown };
   const code = String(l?.creditAccountCode ?? '').trim();
   const amount = Number(l?.amountSen);
-  if (!code) return { error: 'bad_line', message: 'One of the entries has no account. Choose an account.' };
+  if (!code) return { error: 'bad_line', message: `Line ${i + 1}: choose an account.` };
   if (!Number.isInteger(amount) || amount <= 0) {
-    return { error: 'bad_line', message: `Account ${code} has no amount. Enter an amount above 0.` };
+    return { error: 'bad_line', message: `Line ${i + 1}: enter an amount above 0.` };
   }
   if (l?.department != null && !isDepartment(l.department)) {
-    return { error: 'bad_line', message: `Choose a department for account ${code}: Rental, Renovation or Shared.` };
+    return { error: 'bad_line', message: `Line ${i + 1}: choose a department: Rental, Renovation or Shared.` };
   }
   const department = isDepartment(l?.department) ? l.department : DEFAULT_DEPARTMENT;
   /* Conts (chew 2 Nov 2026): the project or unit the money is for, e.g. a building deposit coming back. */

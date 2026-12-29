@@ -92,7 +92,7 @@ export function PoProjectSection({ poId, reno, nameOfLine, currency, mayChange, 
             </Choice>
           ))}
           {save.error
-            ? <p role="alert" className="mt-1.5 text-[12px] text-err">{userErrorText(save.error, "This did not load. Try again.")}</p>
+            ? <p role="alert" className="mt-1.5 text-[12px] text-err">{userErrorText(save.error, "The project was not saved. Refresh to check, then try again.")}</p>
             : <p className="mt-1.5 text-[12px] text-ink-muted">{save.isPending ? "Saving…" : saved}</p>}
         </div>
       ) : (

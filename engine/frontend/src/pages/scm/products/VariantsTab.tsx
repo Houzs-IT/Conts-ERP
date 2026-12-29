@@ -49,7 +49,8 @@ import { authedFetch } from "../../../vendor/scm/lib/authed-fetch";
 import { useConfirm } from "../../../vendor/scm/components/ConfirmDialog";
 import { deactivateSkuConfirm } from "./deactivateSkuConfirm";
 import { SearchableSelect, type SearchableSelectOption } from "../../../vendor/scm/components/SearchableSelect";
-import { classifyLoadError, errMsg } from "../../../components/scm/PhotoGallery";
+import { classifyLoadError } from "../../../components/scm/PhotoGallery";
+import { userErrorText } from "../../../lib/error-sentences";
 import { cn } from "../../../lib/utils";
 import { fmtSen } from "@2990s/shared";
 
@@ -234,7 +235,7 @@ export function VariantsTab() {
           await statusMut.mutateAsync({ id, status: edit.status });
         }
       } catch (e) {
-        failures.push(`${id}: ${errMsg(e)}`);
+        failures.push(`${id}: ${userErrorText(e, "The SKU was not saved. Refresh to check, then try again.")}`);
       }
     }
     setSaving(false);
@@ -314,7 +315,7 @@ export function VariantsTab() {
         onCategory={setCategory}
         models={models}
         loading={modelsQ.isLoading}
-        error={modelsQ.error ? errMsg(modelsQ.error) : null}
+        error={modelsQ.error ? userErrorText(modelsQ.error, "The models did not load. Try again.") : null}
         selectedId={modelId}
         onPick={setModelId}
         variantCount={selectedModel ? modelSkus.length : null}
@@ -342,7 +343,7 @@ export function VariantsTab() {
           {/* Variants table */}
           <VariantsTable
             loading={skusQ.isLoading}
-            error={writesLikelyMissing ? null : skusQ.error ? errMsg(skusQ.error) : null}
+            error={writesLikelyMissing ? null : skusQ.error ? userErrorText(skusQ.error, "The SKUs did not load. Try again.") : null}
             notConfigured={Boolean(writesLikelyMissing)}
             rows={filteredSkus}
             staged={staged}

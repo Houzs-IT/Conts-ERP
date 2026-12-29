@@ -331,7 +331,7 @@ function useReturnEditor({ header, items, isEditing, onSaved }: {
       onSaved();
     } catch (error) {
       setSaveError(didHeaderSave
-        ? `The items were not saved. ${userErrorText(error, "Check them and try again.")}`
+        ? `Some items may not have been saved. ${userErrorText(error, "Refresh to check, then try again.")}`
         : userErrorText(error, "The return was not saved. Check the details and try again."));
     } finally {
       setIsSaving(false);

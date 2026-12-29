@@ -3393,8 +3393,8 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
       return c.json({
         error:    'invalid_discount',
         reason:   String(it.itemCode ?? '').trim()
-          ? `${String(it.itemCode).trim()}: discount exceeds the item total. Enter a smaller amount.`
-          : 'Discount exceeds the item total. Enter a smaller amount.',
+          ? `${String(it.itemCode).trim()}: the discount must be between 0 and the item total. Correct the discount.`
+          : 'The discount must be between 0 and the item total. Correct the discount.',
         lineIdx:  i,
         itemCode: String(it.itemCode ?? ''),
         discount: discI,
@@ -7524,7 +7524,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
     if (addLinePwpClaimed) await rollbackSinglePwpClaim(sb, addLinePwpClaimed);
     return c.json({
       error:    'invalid_discount',
-      reason:   `${itemCodeStr}: discount exceeds the item total. Enter a smaller amount.`,
+      reason:   `${itemCodeStr}: the discount must be between 0 and the item total. Correct the discount.`,
       itemCode: itemCodeStr,
       discount,
       max:      qty * unit,
@@ -8105,7 +8105,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
   if (!Number.isFinite(discount) || discount < 0 || discount > qty * unit) {
     return c.json({
       error:    'invalid_discount',
-      reason:   `${itemCodeAfter}: discount exceeds the item total. Enter a smaller amount.`,
+      reason:   `${itemCodeAfter}: the discount must be between 0 and the item total. Correct the discount.`,
       itemCode: itemCodeAfter,
       discount,
       max:      qty * unit,
@@ -11099,7 +11099,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId/stock-status', async (c) => {
 
   const prevTyped = prev as { stock_status: string; item_code: string; item_group: string; cancelled: boolean };
   if (prevTyped.cancelled) {
-    return c.json({ error: 'item_cancelled', message: `${prevTyped.item_code}: the stock type cannot be changed on a cancelled item.` }, 400);
+    return c.json({ error: 'item_cancelled', message: `${prevTyped.item_code}: the stock status cannot be changed on a cancelled item.` }, 400);
   }
   if (prevTyped.stock_status === nextStatus) {
     return c.json({ ok: true, unchanged: true });

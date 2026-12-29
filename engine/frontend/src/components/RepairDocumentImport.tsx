@@ -76,7 +76,9 @@ type Workshop = { id: string; code: string; name: string; registrationNo: string
 const money = (centi: number | null | undefined): string =>
   centi == null ? "—" : `RM${(centi / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const errText = (e: unknown): string => (userErrorText(e, "The file was not imported. Refresh to check, then try again."));
+const WORKSHOP_NOT_ADDED = "The workshop was not added. Refresh to check, then try again.";
+const errText = (e: unknown, fallback = "The file was not imported. Refresh to check, then try again."): string =>
+  userErrorText(e, fallback);
 
 /** Editable row state — every extracted value is a starting point, not a fact. */
 export type RowState = ExtractedLine & { drop: boolean };
@@ -188,7 +190,7 @@ export function RepairDocumentImport({ vehicleId, plate, onDone, onCancel }: {
         || null;
       setWorkshopId(hit ? hit.id : "");
     } catch (e) {
-      setErr(errText(e));
+      setErr(errText(e, "The document was not read. Try again."));
     } finally {
       setReading(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -227,7 +229,7 @@ export function RepairDocumentImport({ vehicleId, plate, onDone, onCancel }: {
       });
       await loadWorkshops();
       setWorkshopId(made.id);
-    } catch (e) { setErr(errText(e)); } finally { setCreatingWorkshop(false); }
+    } catch (e) { setErr(errText(e, WORKSHOP_NOT_ADDED)); } finally { setCreatingWorkshop(false); }
   };
 
   const createNamedWorkshop = async () => {
@@ -239,7 +241,7 @@ export function RepairDocumentImport({ vehicleId, plate, onDone, onCancel }: {
       await loadWorkshops();
       setWorkshopId(made.id);
       setNewWorkshopName("");
-    } catch (e) { setErr(errText(e)); } finally { setCreatingWorkshop(false); }
+    } catch (e) { setErr(errText(e, WORKSHOP_NOT_ADDED)); } finally { setCreatingWorkshop(false); }
   };
 
   const confirm = async () => {

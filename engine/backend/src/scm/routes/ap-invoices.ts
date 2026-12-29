@@ -90,19 +90,20 @@ export function buildLines(raw: unknown, maxLines = MAX_LINES): { lines: CleanLi
   const arr = Array.isArray(raw) ? raw : [];
   if (arr.length === 0 || arr.length > maxLines) return { error: 'lines_required', message: `An AP invoice takes 1 to ${maxLines} entries.` };
   const lines: CleanLine[] = [];
-  for (const line of arr) {
+  for (const [lineIndex, line] of arr.entries()) {
+    const lineLabel = `Line ${lineIndex + 1}`;
     const code = String(line?.debitAccountCode ?? '').trim();
     const amount = Number(line?.amountSen);
-    if (!code) return { error: 'bad_line', message: 'One of the entries has no account. Choose an account.' };
+    if (!code) return { error: 'bad_line', message: `${lineLabel}: choose an account.` };
     if (!Number.isInteger(amount) || amount <= 0) {
-      return { error: 'bad_line', message: `Account ${code} has no amount. Enter an amount above 0.` };
+      return { error: 'bad_line', message: `${lineLabel}: enter an amount above 0.` };
     }
     if (line?.department != null && !isDepartment(line.department)) {
-      return { error: 'bad_line', message: `Choose a department for account ${code}: Rental, Renovation or Shared.` };
+      return { error: 'bad_line', message: `${lineLabel}: choose a department: Rental, Renovation or Shared.` };
     }
     /* The project a cost belongs to (a renovation subcontractor's bill): blank = none. */
     const project = line?.projectId == null || line.projectId === '' ? null : Number(line.projectId);
-    if (project != null && !Number.isSafeInteger(project)) return { error: 'bad_line', message: `Choose a project for account ${code} from the list.` };
+    if (project != null && !Number.isSafeInteger(project)) return { error: 'bad_line', message: `${lineLabel}: choose the project from the list.` };
     const unitId = line?.unitId == null || String(line.unitId).trim() === '' ? null : String(line.unitId).trim().slice(0, 80);
     /* The read gives source_request_line_id; a line sent back as read keeps its link too (review of #1768: the
        maintenance-issue link of a request line hangs off it). */
@@ -110,7 +111,7 @@ export function buildLines(raw: unknown, maxLines = MAX_LINES): { lines: CleanLi
     const source = sourceRaw && UUID.test(String(sourceRaw)) ? String(sourceRaw).toLowerCase() : null;
     /* The stock group the line buys (chew, 18 Nov 2026), blank for none: a group code, as the item groups page names it. */
     const group = String(line?.itemGroup ?? '').trim().toUpperCase();
-    if (group && !/^[A-Z0-9_]{1,40}$/.test(group)) return { error: 'bad_line', message: `Choose a stock group for account ${code} from the list.` };
+    if (group && !/^[A-Z0-9_]{1,40}$/.test(group)) return { error: 'bad_line', message: `${lineLabel}: choose the stock group from the list.` };
     lines.push({
       description: line?.description ? String(line.description).trim() : null, code, amountSen: amount,
       department: isDepartment(line?.department) ? line.department : DEFAULT_DEPARTMENT, projectId: project, subDepartmentId: null,
@@ -147,7 +148,8 @@ async function projectRefusal(c: any, companyId: number, lines: CleanLine[]): Pr
   const { data, error } = await c.get('supabase').schema('public').from('projects').select('id').eq('company_id', companyId).in('id', ids);
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const found = new Set(((data ?? []) as Array<{ id: number }>).map((p) => Number(p.id)));
-  return ids.every((p) => found.has(p)) ? null : c.json({ error: 'bad_line', message: "A project on this bill is not one of this company's. Pick the project again." }, 400);
+  const strangerAt = lines.findIndex((l) => l.projectId != null && !found.has(l.projectId));
+  return strangerAt < 0 ? null : c.json({ error: 'bad_line', message: `Line ${strangerAt + 1}: that project is not one of this company's. Pick the project again.` }, 400);
 }
 
 async function loadInvoice(c: any, id: string): Promise<{ inv: Row } | { resp: Response }> {

@@ -78,7 +78,7 @@ export function StockTakeSheetReader({
           }
           results[i] = { page: i + 1, proposals: r.proposals, unmatched: r.unmatched };
         } catch (e) {
-          notes.push(`Page ${i + 1} could not be read: ${userErrorText(e, 'Try again.')}. Read it again.`);
+          notes.push(`Page ${i + 1} could not be read. ${userErrorText(e, 'Read it again.')}`);
         }
         setDone((d) => d + 1);
       }

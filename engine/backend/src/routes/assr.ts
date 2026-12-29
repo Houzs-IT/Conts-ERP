@@ -1460,7 +1460,8 @@ app.post("/resync-so/:docNo", requirePermission("service_cases.write"), async (c
   let so;
   try {
     so = await new AutoCountClient(c.env).getSingle(docNo);
-  } catch (e) {
+  } catch (autoCountError) {
+    console.error("[assr.resync-so] AutoCount lookup failed:", autoCountError);
     return c.json({ error: 'AutoCount could not be reached. Try again in a few minutes.' }, 502);
   }
   if (!so) return c.json({ error: "No sales order with that number is in AutoCount. Check the number and try again.", docNo }, 404);
@@ -3131,7 +3132,7 @@ app.put("/:id/attachments", requireAnyPermission(["service_cases.write", "servic
   const fileName = c.req.query("name") || null;
 
   if (!ALLOWED_EXTENSIONS.has(ext)) {
-    return c.json({ error: `Files ending in .${ext} cannot be uploaded. Use a photo, PDF or office document.` }, 400);
+    return c.json({ error: `Files ending in .${ext} cannot be uploaded. Use a photo, video or PDF.` }, 400);
   }
 
   const body = await c.req.arrayBuffer();

@@ -67,11 +67,11 @@ function buildLines(raw: unknown): { lines: CleanLine[]; total: number } | { err
   const arr = Array.isArray(raw) ? raw : [];
   if (arr.length === 0 || arr.length > 50) return { error: 'lines_required', message: 'A credit note needs between 1 and 50 entries.' };
   const lines: CleanLine[] = [];
-  for (const line of arr) {
+  for (const [lineIndex, line] of arr.entries()) {
     const code = String(line?.accountCode ?? '').trim() || null;
     const amount = Number(line?.amountSen);
     if (!Number.isInteger(amount) || amount <= 0) {
-      return { error: 'bad_line', message: `${code ? `Account ${code}` : 'One of the entries'} has no amount. Enter an amount above 0.` };
+      return { error: 'bad_line', message: `Line ${lineIndex + 1}: enter an amount above 0.` };
     }
     lines.push({ description: line?.description ? String(line.description).trim() : null, code, amountSen: amount });
   }

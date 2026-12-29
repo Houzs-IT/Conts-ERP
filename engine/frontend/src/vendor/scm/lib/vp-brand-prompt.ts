@@ -71,8 +71,8 @@ export async function askVpBrand(docNo: string, ask: VpBrandAsk | null): Promise
   } catch (e) {
     await serviceNotify({
       title: 'Brand not saved',
-      body: `${docNo} is saved, but its brand for the Venture Portal is not: ${
-        userErrorText(e, 'Refresh to check, then try again.')}. Pick it again, or Skip.`,
+      body: `${docNo} is saved, but its brand for the Venture Portal is not. ${
+        userErrorText(e, 'Refresh to check.')} Pick it again, or Skip.`,
       tone: 'error',
     });
     await askVpBrand(docNo, { ...ask, suggested: brand });

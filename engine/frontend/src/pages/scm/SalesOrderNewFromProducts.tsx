@@ -81,7 +81,8 @@ type Customer = {
 // Guarded centi→"RM …" — "—" for an absent/non-finite amount, never "RM NaN".
 const fmtRm = (sen: number | null | undefined): string => fmtSen(sen);
 
-const errMsg = (e: unknown): string => userErrorText(e, "The sales order was not created. Refresh to check, then try again.");
+const errMsg = (e: unknown, fallback = "The sales order was not created. Refresh to check, then try again."): string =>
+  userErrorText(e, fallback);
 
 const itemGroupFor = (cat: string): string => {
   const c = cat.toUpperCase();
@@ -383,7 +384,7 @@ export function SalesOrderNewFromProducts() {
           setCat={setCat}
           products={productsQ.data ?? []}
           loading={productsQ.isLoading}
-          error={productsQ.error ? errMsg(productsQ.error) : null}
+          error={productsQ.error ? errMsg(productsQ.error, "The products did not load. Try again.") : null}
           cartQty={cartQty}
           onAdd={add}
           onAdjust={adjust}

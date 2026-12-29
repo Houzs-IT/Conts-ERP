@@ -153,7 +153,7 @@ app.post("/event-types", requirePageAccess("projects.maintenance", "full"), asyn
     (body.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "")) ||
     "";
   if (!/^[a-z][a-z0-9_]{0,39}$/.test(slug)) {
-    return c.json({ error: "Use lowercase letters, numbers and underscores only, starting with a letter." }, 400);
+    return c.json({ error: "Start the name with an English letter and keep it to 40 characters or fewer." }, 400);
   }
   const existing = await c.env.DB.prepare(
     `SELECT id FROM project_event_types WHERE slug = ?`
@@ -865,13 +865,17 @@ app.post("/schedule-reconcile/scan", requirePermission("projects.write"), async 
         messages: [{ role: "user", content: [...blocks, { type: "text", text: "Extract the schedule as JSON." }] }],
       }),
     });
-    if (!resp.ok) return c.json({ error: "extract_failed", reason: 'The image could not be read. Try a clearer photo.' }, 502);
+    if (!resp.ok) {
+      console.error("[POST /schedule-reconcile/scan] vision request failed:", resp.status);
+      return c.json({ error: "extract_failed", reason: "The file could not be read right now. Try again in a few minutes." }, 502);
+    }
     const data = (await resp.json()) as { content?: { type: string; text?: string }[] };
     const text = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
     const jsonStr = (text.match(/\{[\s\S]*\}/) ?? [text])[0];
     extract = JSON.parse(jsonStr);
-  } catch (e) {
-    return c.json({ error: "extract_failed", reason: e instanceof Error ? e.message : "vision failed" }, 502);
+  } catch (scanError) {
+    console.error("[POST /schedule-reconcile/scan] vision answer could not be used:", scanError);
+    return c.json({ error: "extract_failed", reason: "The file could not be read right now. Try again in a few minutes." }, 502);
   }
   if (!extract || !Array.isArray(extract.events)) return c.json({ error: "extract_empty" }, 502);
 
@@ -921,13 +925,17 @@ app.post("/setup-invoice/scan", requirePermission("projects.write"), async (c) =
         messages: [{ role: "user", content: [...blocks, { type: "text", text: "Extract the invoice as JSON." }] }],
       }),
     });
-    if (!resp.ok) return c.json({ error: "extract_failed", reason: 'The image could not be read. Try a clearer photo.' }, 502);
+    if (!resp.ok) {
+      console.error("[POST /setup-invoice/scan] vision request failed:", resp.status);
+      return c.json({ error: "extract_failed", reason: "The file could not be read right now. Try again in a few minutes." }, 502);
+    }
     const data = (await resp.json()) as { content?: { type: string; text?: string }[] };
     const text = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
     const jsonStr = (text.match(/\{[\s\S]*\}/) ?? [text])[0];
     parsed = JSON.parse(jsonStr);
-  } catch (e) {
-    return c.json({ error: "extract_failed", reason: e instanceof Error ? e.message : "vision failed" }, 502);
+  } catch (scanError) {
+    console.error("[POST /setup-invoice/scan] vision answer could not be used:", scanError);
+    return c.json({ error: "extract_failed", reason: "The file could not be read right now. Try again in a few minutes." }, 502);
   }
 
   const projRes = await c.env.DB.prepare(
@@ -3300,7 +3308,7 @@ app.put("/:id/finance/upload", requirePermission("projects.write"), async (c) =>
   if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const ext = (c.req.query("ext") || "jpg").toLowerCase();
   const allowed = new Set(["jpg", "jpeg", "png", "webp", "pdf", "xlsx"]);
-  if (!allowed.has(ext)) return c.json({ error: "That file type cannot be uploaded. Use a photo or PDF." }, 400);
+  if (!allowed.has(ext)) return c.json({ error: "That file type cannot be uploaded. Use a photo, PDF or Excel (.xlsx) file." }, 400);
   const body = await c.req.arrayBuffer();
   if (body.byteLength > 10 * 1024 * 1024) return c.json({ error: "That file is too large. Keep it under 10 MB." }, 400);
   const mime =
@@ -3364,7 +3372,7 @@ app.put("/:id/phase-photos/upload", async (c) => {
     m4v: "video/x-m4v",
   };
   const mime = MIME_BY_EXT[ext];
-  if (!mime) return c.json({ error: "That file type cannot be uploaded. Use a photo or PDF." }, 400);
+  if (!mime) return c.json({ error: "That file type cannot be uploaded. Use a photo, PDF, Word (.docx), Excel (.xlsx) or video (MP4, MOV, WebM, M4V) file." }, 400);
   const body = await c.req.arrayBuffer();
   if (body.byteLength > 50 * 1024 * 1024) return c.json({ error: "That file is too large. Keep it under 50 MB." }, 400);
   const key = `project-phase-photos/${id}/${phase}/${Date.now()}-${crypto.randomUUID()}.${ext}`;
@@ -3638,7 +3646,7 @@ app.put("/:id/stock-transfers/upload", requirePermission("projects.write"), asyn
   if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const ext = (c.req.query("ext") || "jpg").toLowerCase();
   const allowed = new Set(["jpg", "jpeg", "png", "webp", "pdf", "xlsx"]);
-  if (!allowed.has(ext)) return c.json({ error: "That file type cannot be uploaded. Use a photo or PDF." }, 400);
+  if (!allowed.has(ext)) return c.json({ error: "That file type cannot be uploaded. Use a photo, PDF or Excel (.xlsx) file." }, 400);
   const body = await c.req.arrayBuffer();
   if (body.byteLength > 10 * 1024 * 1024) return c.json({ error: "That file is too large. Keep it under 10 MB." }, 400);
   const mime =
@@ -4868,7 +4876,7 @@ app.put("/:id/attachments", requirePermission("projects.write"), async (c) => {
     return c.json({ error: `Category must be one of: ${[...PROJECT_ATTACH_CATEGORIES].join(", ")}` }, 400);
   }
   if (!PROJECT_ATTACH_ALLOWED.has(ext)) {
-    return c.json({ error: `Files ending in .${ext} cannot be uploaded. Use a photo, PDF or office document.` }, 400);
+    return c.json({ error: `Files ending in .${ext} cannot be uploaded. Use a photo, MP4 video, PDF, DWG or SKP file.` }, 400);
   }
   const body = await c.req.arrayBuffer();
   if (body.byteLength > PROJECT_ATTACH_MAX) {

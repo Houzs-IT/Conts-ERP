@@ -13,7 +13,7 @@ import { useConfirm } from '../../../vendor/scm/components/ConfirmDialog';
 import styles from '../Products.module.css';
 import { userErrorText } from '../../../lib/error-sentences';
 
-const errText = (e: unknown) => (userErrorText(e, 'Could not save.'));
+const errText = (e: unknown, fallback = 'Could not save.') => userErrorText(e, fallback);
 const FALLBACK_UNITS = ['UNIT', 'FT'];
 
 export function RenovationUomSettings({ onClose }: { onClose: () => void }) {
@@ -94,7 +94,7 @@ export function RenovationUomSettings({ onClose }: { onClose: () => void }) {
           </p>
           {catalog.query.error && (
             <p role="alert" className="text-[12px] text-red-700">
-              Could not load the saved list, showing the built-in one: {errText(catalog.query.error)}
+              Could not load the saved list, showing the built-in one: {errText(catalog.query.error, 'Refresh to try again.')}
             </p>
           )}
 

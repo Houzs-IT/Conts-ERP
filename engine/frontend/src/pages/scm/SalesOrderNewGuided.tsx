@@ -42,7 +42,8 @@ import { authedFetch, type SaveProblem } from "../../vendor/scm/lib/authed-fetch
 // authedFetch surfaces backend errors as Error objects whose `.message` already
 // contains the human-readable string errMsg() built (status + body). We
 // just unwrap to a string for display.
-const errMsg = (e: unknown): string => userErrorText(e, "The sales order was not created. Refresh to check, then try again.");
+const errMsg = (e: unknown, fallback = "The sales order was not created. Refresh to check, then try again."): string =>
+  userErrorText(e, fallback);
 import {
   useCreateMfgSalesOrder,
   useDebtorSearch,
@@ -386,7 +387,7 @@ export function SalesOrderNewGuided() {
             <StepModel
               models={modelsQ.data ?? []}
               loading={modelsQ.isLoading}
-              error={modelsQ.error ? errMsg(modelsQ.error) : null}
+              error={modelsQ.error ? errMsg(modelsQ.error, "The products did not load. Try again.") : null}
               modelId={modelId}
               setModelId={setModelId}
             />
@@ -396,7 +397,7 @@ export function SalesOrderNewGuided() {
               model={selectedModel}
               skus={skusForModel}
               loading={skusQ.isLoading}
-              error={skusQ.error ? errMsg(skusQ.error) : null}
+              error={skusQ.error ? errMsg(skusQ.error, "The products did not load. Try again.") : null}
               moduleQty={moduleQty}
               setModuleQty={setModuleQty}
             />

@@ -288,6 +288,7 @@ export async function piLocked(sb: any, piId: string): Promise<{ error: string; 
      read must never read as an absence when the absence is what authorises the
      write. Distinguish it from the genuine not-found below. */
   if (error) {
+    console.error('[pi lock check] read failed:', piId, error.message);
     return { error: 'pi_lock_check_failed', message: 'Could not check whether this invoice can still be changed, so it is treated as locked. Try again.' };
   }
   if (!data) return null; // not found — let the handler's own load surface 404
@@ -777,7 +778,8 @@ purchaseInvoices.post('/', async (c) => {
   for (const [i, it] of items.entries()) {
     const code = String(it.accountCode ?? '').trim();
     if (!code && !String(it.itemCode ?? '').trim()) {
-      return refuseWithoutWriting(c, { error: 'line_needs_item_or_account', reason: 'An item has no item code or account. Choose an item or an account.' }, 400);
+      const lineName = String(it.materialName ?? '').trim() || String(it.description ?? '').trim() || 'An item';
+      return refuseWithoutWriting(c, { error: 'line_needs_item_or_account', reason: `${lineName} has no item code or account. Choose an item or an account.` }, 400);
     }
   }
   for (const code of [...new Set(items.map((it) => String(it.accountCode ?? '').trim()).filter(Boolean))]) {
@@ -806,7 +808,7 @@ purchaseInvoices.post('/', async (c) => {
     });
     if (!parsed.ok) {
       const b = invalidLineNumberBody(parsed.invalid);
-      return refuseWithoutWriting(c, { ...b, reason: `${String(it.itemCode ?? '').trim() || String(it.description ?? '').trim() || 'An item'}: ${b.reason}` }, 400);
+      return refuseWithoutWriting(c, { ...b, reason: `${String(it.itemCode ?? '').trim() || String(it.materialName ?? '').trim() || String(it.description ?? '').trim() || 'An item'}: ${b.reason}` }, 400);
     }
   }
   const itemRows = items.map((it) => {
@@ -1226,7 +1228,7 @@ export const cancelPurchaseInvoiceHandler = async (c: any) => {
   };
   const auditCompanyId = head.company_id ?? activeCompanyId(c);
   if (head.status === 'PAID' || (head.paid_sen ?? 0) > 0) {
-    return c.json({ error: 'cannot_cancel', message: 'This invoice already has a payment against it. Cancel that payment first.' }, 409);
+    return c.json({ error: 'cannot_cancel', message: 'This invoice already has a payment or credit note against it. Cancel that first, then cancel the invoice.' }, 409);
   }
   // Idempotent — already cancelled, echo back without re-releasing.
   if (head.status === 'CANCELLED') return c.json({ purchaseInvoice: { id, status: 'CANCELLED' } });
@@ -1281,7 +1283,7 @@ export const cancelPurchaseInvoiceHandler = async (c: any) => {
     if ((now as { status: string } | null)?.status === 'CANCELLED') {
       return c.json({ purchaseInvoice: now });
     }
-    return c.json({ error: 'cannot_cancel', message: 'This invoice already has a payment against it. Cancel that payment first.' }, 409);
+    return c.json({ error: 'cannot_cancel', message: 'This invoice already has a payment or credit note against it. Cancel that first, then cancel the invoice.' }, 409);
   }
   const cancelled = data as { id: string; status: string; invoice_number: string };
 
@@ -1534,7 +1536,7 @@ export const createPurchaseInvoiceFromGrnHandler = async (c: any) => {
   const lines = allLines
     .map((it) => ({ ...it, _remaining: (it.qty_accepted ?? 0) - (it.invoiced_qty ?? 0) - (it.returned_qty ?? 0) }))
     .filter((it) => it._remaining > 0);
-  if (lines.length === 0) return c.json({ error: 'nothing_to_invoice', message: 'This goods received note has nothing left to bill. Open it and check how much is already billed.' }, 400); // The expensive one: an operator told a note is fully billed stops looking, and an unlinked line makes a receipt read outstanding while a PI already billed it. Opposite errors, same supplier paid wrong. Report the read; let the note's own balance say what is true.
+  if (lines.length === 0) return c.json({ error: 'nothing_to_invoice', message: 'No items left to bill were found on this goods received note. Open it and check its billed quantities before treating it as fully billed.' }, 400); // The expensive one: an operator told a note is fully billed stops looking, and an unlinked line makes a receipt read outstanding while a PI already billed it. Opposite errors, same supplier paid wrong. Report the read; let the note's own balance say what is true.
 
   /* PI discount unification (audit 2026-06-11 M3) — ONE rule on every PI line
      write path: line_total_sen = qty × unit − discount, discount stored.
