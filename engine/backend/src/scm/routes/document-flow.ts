@@ -542,6 +542,158 @@ documentFlow.get('/candidate-pos/:soDocNo', async (c) => {
   return c.json({ candidates });
 });
 
+/* The main map's reads, apart from how it is drawn. The two chains share nothing but the order's lines, so they are read
+   side by side, and within a chain every read whose ids are known starts together. One after another they were some 27
+   waits, on every document that shows its order status. A failed read answers no rows: the map is advisory. */
+type FlowDb = Variables['supabase'];
+type Qty = number | string | null;
+type SoLineRow = { id: string; doc_no: string; qty: Qty };
+type DoHeaderRow = { id: string; do_number: string | null; status: string | null; so_doc_no: string | null };
+type DoLineRow = { id: string; delivery_order_id: string; so_item_id: string | null; qty: Qty };
+type SiHeaderRow = { id: string; invoice_number: string | null; status: string | null; so_doc_no: string | null; delivery_order_id: string | null };
+type SiLineRow = { sales_invoice_id: string; do_item_id: string | null; so_item_id: string | null; qty: Qty };
+type SiPaymentRow = { id: string; sales_invoice_id: string; method: string | null; approval_code: string | null; amount_sen: Qty };
+type DrHeaderRow = { id: string; return_number: string | null; status: string | null; delivery_order_id: string | null };
+type DrLineRow = { delivery_return_id: string; do_item_id: string | null; qty_returned: Qty };
+type PoHeaderRow = { id: string; po_number: string | null; status: string | null };
+type PoLineRow = { id: string; purchase_order_id: string; so_item_id: string | null; qty: Qty };
+type GrnHeaderRow = { id: string; grn_number: string | null; status: string | null; purchase_order_id: string | null };
+type PiHeaderRow = { id: string; invoice_number: string | null; status: string | null; grn_id: string | null };
+type PiLineRow = { purchase_invoice_id: string; grn_item_id: string | null; qty: Qty };
+type PrHeaderRow = { id: string; return_number: string | null; status: string | null; grn_id: string | null };
+type PrLineRow = { purchase_return_id: string; grn_item_id: string | null; qty_returned: Qty };
+type PoAmendmentRow = { id: string; po_id: string; po_number: string; amendment_no: number | string; status: string | null; created_at: string | null };
+
+const DO_HEADER_COLUMNS = 'id, do_number, status, so_doc_no';
+const SI_HEADER_COLUMNS = 'id, invoice_number, status, so_doc_no, delivery_order_id';
+const GRN_HEADER_COLUMNS = 'id, grn_number, status, purchase_order_id';
+const PI_HEADER_COLUMNS = 'id, invoice_number, status, grn_id';
+
+async function rowsOf<T>(query: PromiseLike<{ data: unknown }>): Promise<T[]> {
+  return ((await query).data ?? []) as T[];
+}
+
+/** The rows of a table whose `column` is one of `ids`; no ids, no read. */
+async function rowsIn<T>(sb: FlowDb, table: string, columns: string, column: string, ids: string[]): Promise<T[]> {
+  return ids.length === 0 ? [] : rowsOf<T>(sb.from(table).select(columns).in(column, ids));
+}
+
+const missingFrom = (known: ReadonlyArray<{ id: string }>, ids: string[]): string[] => {
+  const have = new Set(known.map((row) => row.id));
+  return ids.filter((id) => !have.has(id));
+};
+
+async function readSalesChain(sb: FlowDb, rootSos: string[], soLinesRead: Promise<SoLineRow[]>) {
+  const [doLines, doByHeader, siBySoDoc] = await Promise.all([
+    soLinesRead.then((lines) => rowsIn<DoLineRow>(sb, 'delivery_order_items', 'id, delivery_order_id, so_item_id, qty', 'so_item_id', lines.map((l) => l.id))),
+    rowsIn<DoHeaderRow>(sb, 'delivery_orders', DO_HEADER_COLUMNS, 'so_doc_no', rootSos),
+    rowsIn<SiHeaderRow>(sb, 'sales_invoices', SI_HEADER_COLUMNS, 'so_doc_no', rootSos),
+  ]);
+  const doIds = uniq([...doByHeader.map((d) => d.id), ...doLines.map((l) => l.delivery_order_id)]);
+  const [doByLine, siByHeaderDo, siLineLinks, drByHeader] = await Promise.all([
+    rowsIn<DoHeaderRow>(sb, 'delivery_orders', DO_HEADER_COLUMNS, 'id', missingFrom(doByHeader, doIds)),
+    rowsIn<SiHeaderRow>(sb, 'sales_invoices', SI_HEADER_COLUMNS, 'delivery_order_id', doIds),
+    rowsIn<SiLineRow>(sb, 'sales_invoice_items', 'sales_invoice_id, do_item_id, so_item_id, qty', 'do_item_id', doLines.map((l) => l.id)),
+    rowsIn<DrHeaderRow>(sb, 'delivery_returns', 'id, return_number, status, delivery_order_id', 'delivery_order_id', doIds),
+  ]);
+  // Invoices reachable only through line links.
+  const siKnown = [...siByHeaderDo, ...siBySoDoc];
+  const siMissing = missingFrom(siKnown, uniq(siLineLinks.map((l) => l.sales_invoice_id)));
+  const [siByLine, payments, drLineLinks] = await Promise.all([
+    rowsIn<SiHeaderRow>(sb, 'sales_invoices', SI_HEADER_COLUMNS, 'id', siMissing),
+    rowsIn<SiPaymentRow>(sb, 'sales_invoice_payments', 'id, sales_invoice_id, method, approval_code, amount_sen', 'sales_invoice_id', uniq([...siKnown.map((si) => si.id), ...siMissing])),
+    rowsIn<DrLineRow>(sb, 'delivery_return_items', 'delivery_return_id, do_item_id, qty_returned', 'delivery_return_id', uniq(drByHeader.map((d) => d.id))),
+  ]);
+  return { doLines, doHeaders: [...doByHeader, ...doByLine], doIds, siHeaders: [...siKnown, ...siByLine], siLineLinks, payments, drByHeader, drLineLinks };
+}
+
+/* (b) Note-recorded links. Notes exist in BOTH shapes and both are real:
+   the writer stamps the SO doc number VERBATIM (mfg-purchase-orders.ts:
+   `From SOs: ${docNos.join(', ')}`), so a 2990 PO raised in Houzs records
+   "2990-SO-2607-016"; but the 2990 IMPORT left its historical notes naming
+   the PRE-IMPORT number "SO-2606-033", because migrate-2990-into-houzs.mjs
+   prefixed doc-number columns and not free text inside `notes`.
+   repair-2990-doc-refs.mjs corrects those it can PROVE, and deliberately
+   leaves the ambiguous ones alone — so both shapes will coexist permanently
+   and this matcher has to accept either.
+
+   Matching only the prefix-stripped token (which is all this did) breaks on a
+   prefixed note: noteMentionsToken forbids an adjacent doc-number character,
+   and the "-" of "2990-" is one, so "SO-2607-016" does NOT match inside
+   "2990-SO-2607-016". Try the FULL doc number first, then the bare tail.
+
+   Both are safe against the colliding-tail hazard for the same reason as
+   before: the scan is `.eq('company_id', cid)`, so a bare token can only ever
+   match a note on a PO in the SAME company as the root SO. */
+async function readNoteEdges(sb: FlowDb, rootSos: string[], cid: number | null | undefined): Promise<Array<{ soDoc: string; poId: string }>> {
+  const bareTokens = rootSos.map((d) => stripCompanyPrefix(d));
+  if (cid == null || !bareTokens.some(Boolean)) return [];
+  const notedPos = await rowsOf<{ id: string; notes: string | null }>(
+    sb.from('purchase_orders').select('id, notes').eq('company_id', cid).not('notes', 'is', null));
+  const edges = notedPos.flatMap((p) => {
+    const note = p.notes ?? '';
+    return rootSos.flatMap((soDoc, i) => (noteMentionsToken(note, soDoc) || noteMentionsToken(note, bareTokens[i]) ? [{ soDoc, poId: p.id }] : []));
+  });
+  if (edges.length === 0) return edges;
+  /* FK-over-note (clobber-residue guard). A PO that carries ANY so_item_id line
+     is a modern, FK-linked purchase; its "From SOs: …" note is legacy free text,
+     authoritative only for pre-so_item_id POs with no hard link at all. When a
+     reused SO doc_no lingers in such a note (a rebuilt SO taking over a number a
+     since-renumbered order once held), the token match wrongly drags that PO's
+     whole received chain onto the SO now holding the number. So drop the note
+     edges for any PO that has a hard so_item_id link — the poItemLinks above are
+     its real provenance. Bounded by notePoIds (POs whose note already matched a
+     root SO), so this adds one small read only when notes matched at all. */
+  const { data: fkRows, error: fkErr } = await sb.from('purchase_order_items')
+    .select('purchase_order_id')
+    .in('purchase_order_id', uniq(edges.map((e) => e.poId)))
+    .not('so_item_id', 'is', null);
+  /* On a read failure leave the note edges untouched rather than guess — the
+     map is advisory and this FK-over-note guard is an enhancement, not a
+     correctness gate. */
+  if (fkErr) return edges;
+  const fkLinkedPoIds = new Set((fkRows as Array<{ purchase_order_id: string }>).map((r) => r.purchase_order_id));
+  return edges.filter((e) => !fkLinkedPoIds.has(e.poId));
+}
+
+async function readPurchaseChain(sb: FlowDb, rootSos: string[], cid: number | null | undefined, soLinesRead: Promise<SoLineRow[]>) {
+  const [poItemLinks, noteEdges] = await Promise.all([
+    soLinesRead.then((lines) => rowsIn<PoLineRow>(sb, 'purchase_order_items', 'id, purchase_order_id, so_item_id, qty', 'so_item_id', lines.map((l) => l.id))),
+    readNoteEdges(sb, rootSos, cid),
+  ]);
+  const poIds = uniq([...poItemLinks.map((l) => l.purchase_order_id), ...noteEdges.map((e) => e.poId)]);
+  const [pos, allPoItemRows, grnByHeader] = await Promise.all([
+    rowsIn<PoHeaderRow>(sb, 'purchase_orders', 'id, po_number, status', 'id', poIds),
+    rowsIn<PoLineRow>(sb, 'purchase_order_items', 'id, purchase_order_id, qty', 'purchase_order_id', poIds),
+    rowsIn<GrnHeaderRow>(sb, 'grns', GRN_HEADER_COLUMNS, 'purchase_order_id', poIds),
+  ]);
+  const [grnLineLinks, poAmendRows] = await Promise.all([
+    readGrnLinesForPoItems(sb, allPoItemRows.map((r) => r.id)),
+    pos.length === 0 ? [] : rowsOf<PoAmendmentRow>(sb.from('po_amendments')
+      .select('id, po_id, po_number, amendment_no, status, created_at')
+      .in('po_id', pos.map((p) => p.id))
+      .order('amendment_no', { ascending: true })),
+  ]);
+  // A GRN reached only by line link (its header names another PO) still needs its header row for the node.
+  const grnMissing = missingFrom(grnByHeader, uniq(grnLineLinks.map((l) => l.grn_id)));
+  const grnWanted = uniq([...grnByHeader.map((g) => g.id), ...grnMissing]);
+  const [grnByLine, piLineLinks, piOfWanted, prOfWanted] = await Promise.all([
+    rowsIn<GrnHeaderRow>(sb, 'grns', GRN_HEADER_COLUMNS, 'id', grnMissing),
+    rowsIn<PiLineRow>(sb, 'purchase_invoice_items', 'purchase_invoice_id, grn_item_id, qty', 'grn_item_id', grnLineLinks.map((l) => l.id)),
+    rowsIn<PiHeaderRow>(sb, 'purchase_invoices', PI_HEADER_COLUMNS, 'grn_id', grnWanted),
+    rowsIn<PrHeaderRow>(sb, 'purchase_returns', 'id, return_number, status, grn_id', 'grn_id', grnWanted),
+  ]);
+  const grnHeaders = [...grnByHeader, ...grnByLine];
+  const grnRead = new Set(grnHeaders.map((g) => g.id));
+  const pisByHeader = piOfWanted.filter((p) => p.grn_id !== null && grnRead.has(p.grn_id));
+  const prByHeader = prOfWanted.filter((p) => p.grn_id !== null && grnRead.has(p.grn_id));
+  const [pisByLine, prLineLinks] = await Promise.all([
+    rowsIn<PiHeaderRow>(sb, 'purchase_invoices', PI_HEADER_COLUMNS, 'id', missingFrom(pisByHeader, uniq(piLineLinks.map((l) => l.purchase_invoice_id)))),
+    rowsIn<PrLineRow>(sb, 'purchase_return_items', 'purchase_return_id, grn_item_id, qty_returned', 'purchase_return_id', uniq(prByHeader.map((p) => p.id))),
+  ]);
+  return { poItemLinks, noteEdges, poIds, pos, allPoItemRows, grnLineLinks, poAmendRows, grnHeaders, piLineLinks, pis: [...pisByHeader, ...pisByLine], prByHeader, prLineLinks };
+}
+
 documentFlow.get('/:type/:id', async (c) => {
   const sb = c.get('supabase');
   const type = c.req.param('type') as NodeType;
@@ -713,43 +865,34 @@ documentFlow.get('/:type/:id', async (c) => {
   }
 
   // ── 1. SO headers + lines ───────────────────────────────────────────────
-  const { data: soHeaders } = await sb.from('mfg_sales_orders').select('doc_no, status').in('doc_no', rootSos);
-  for (const s of (soHeaders ?? []) as any[]) {
+  const soLinesRead = rowsIn<SoLineRow>(sb, 'mfg_sales_order_items', 'id, doc_no, qty', 'doc_no', rootSos);
+  const [soHeaders, soLines, sales, purchase, { data: amendRows }] = await Promise.all([
+    rowsIn<{ doc_no: string; status: string | null }>(sb, 'mfg_sales_orders', 'doc_no, status', 'doc_no', rootSos),
+    soLinesRead,
+    readSalesChain(sb, rootSos, soLinesRead),
+    readPurchaseChain(sb, rootSos, cid, soLinesRead),
+    sb.from('so_amendments').select('id, so_doc_no, amendment_no, status, created_at').in('so_doc_no', rootSos).order('amendment_no', { ascending: true }),
+  ]);
+  for (const s of soHeaders) {
     const k = keyOf('so', s.doc_no);
     nodes.set(k, { key: k, type: 'so', id: s.doc_no, label: s.doc_no, status: s.status ?? null, isAnchor: k === anchorKey });
   }
-  const { data: soLines } = await sb.from('mfg_sales_order_items').select('id, doc_no, qty').in('doc_no', rootSos);
   const soItemQty = new Map<string, number>();   // soItemId → qty
   const soItemToDoc = new Map<string, string>(); // soItemId → SO doc_no
-  for (const l of (soLines ?? []) as any[]) {
+  for (const l of soLines) {
     soItemQty.set(l.id, Number(l.qty ?? 0));
     soItemToDoc.set(l.id, l.doc_no);
   }
-  const soItemIds = [...soItemQty.keys()];
 
   // ── 2. DOs (sales chain) ────────────────────────────────────────────────
-  const doLinesBySoItem = soItemIds.length
-    ? (await sb.from('delivery_order_items').select('id, delivery_order_id, so_item_id, qty').in('so_item_id', soItemIds)).data ?? []
-    : [];
-  const { data: doByHeader } = await sb.from('delivery_orders').select('id, do_number, status, so_doc_no').in('so_doc_no', rootSos);
-  const doIds = uniq([
-    ...((doByHeader ?? []) as any[]).map((d) => d.id),
-    ...((doLinesBySoItem) as any[]).map((l) => l.delivery_order_id),
-  ]);
-  const doHeaderById = new Map<string, any>();
-  for (const d of (doByHeader ?? []) as any[]) doHeaderById.set(d.id, d);
-  const missingDoIds = doIds.filter((d) => !doHeaderById.has(d));
-  if (missingDoIds.length) {
-    const { data: more } = await sb.from('delivery_orders').select('id, do_number, status, so_doc_no').in('id', missingDoIds);
-    for (const d of (more ?? []) as any[]) doHeaderById.set(d.id, d);
-  }
+  const doHeaderById = new Map(sales.doHeaders.map((d) => [d.id, d]));
   // do line id → { doId, qty, soItemId } ; and per-DO coverage vs SO
   const doItemMeta = new Map<string, { doId: string; qty: number; soItemId: string | null }>();
   const soToDo = new Map<string, { childQty: number; parentItems: Set<string> }>(); // `${soDocNo}|${doId}`
-  for (const l of (doLinesBySoItem) as any[]) {
+  for (const l of sales.doLines) {
     doItemMeta.set(l.id, { doId: l.delivery_order_id, qty: Number(l.qty ?? 0), soItemId: l.so_item_id ?? null });
     const soDoc = l.so_item_id ? soItemToDoc.get(l.so_item_id) : undefined;
-    if (!soDoc) continue;
+    if (!soDoc || !l.so_item_id) continue;
     const k = `${soDoc}|${l.delivery_order_id}`;
     const agg = soToDo.get(k) ?? { childQty: 0, parentItems: new Set<string>() };
     agg.childQty += Number(l.qty ?? 0);
@@ -770,31 +913,16 @@ documentFlow.get('/:type/:id', async (c) => {
   }
 
   // ── 3. Sales Invoices ───────────────────────────────────────────────────
-  const doItemIds = [...doItemMeta.keys()];
-  const siByHeaderDo = doIds.length
-    ? (await sb.from('sales_invoices').select('id, invoice_number, status, so_doc_no, delivery_order_id').in('delivery_order_id', doIds)).data ?? []
-    : [];
-  const { data: siBySoDoc } = await sb.from('sales_invoices').select('id, invoice_number, status, so_doc_no, delivery_order_id').in('so_doc_no', rootSos);
-  const siLineLinks = doItemIds.length
-    ? (await sb.from('sales_invoice_items').select('sales_invoice_id, do_item_id, so_item_id, qty').in('do_item_id', doItemIds)).data ?? []
-    : [];
-  const siById = new Map<string, any>();
-  for (const s of [...(siByHeaderDo as any[]), ...((siBySoDoc ?? []) as any[])]) siById.set(s.id, s);
-  // pull SIs reachable only through line links
-  const lineSiIds = uniq((siLineLinks as any[]).map((l) => l.sales_invoice_id)).filter((sid) => !siById.has(sid));
-  if (lineSiIds.length) {
-    const { data: more } = await sb.from('sales_invoices').select('id, invoice_number, status, so_doc_no, delivery_order_id').in('id', lineSiIds);
-    for (const s of (more ?? []) as any[]) siById.set(s.id, s);
-  }
+  const siById = new Map(sales.siHeaders.map((s) => [s.id, s]));
   for (const s of siById.values()) {
     const k = keyOf('si', s.id);
     nodes.set(k, { key: k, type: 'si', id: s.id, label: s.invoice_number ?? s.id, status: s.status ?? null, isAnchor: k === anchorKey });
   }
   // DO → SI coverage from line links: `${doId}|${siId}`
   const doToSi = new Map<string, { childQty: number; parentItems: Set<string> }>();
-  for (const l of (siLineLinks as any[])) {
+  for (const l of sales.siLineLinks) {
     const dm = l.do_item_id ? doItemMeta.get(l.do_item_id) : undefined;
-    if (!dm) continue;
+    if (!dm || !l.do_item_id) continue;
     const k = `${dm.doId}|${l.sales_invoice_id}`;
     const agg = doToSi.get(k) ?? { childQty: 0, parentItems: new Set<string>() };
     agg.childQty += Number(l.qty ?? 0);
@@ -821,40 +949,29 @@ documentFlow.get('/:type/:id', async (c) => {
   }
 
   // ── 4. AR Payments ──────────────────────────────────────────────────────
-  const siIds = [...siById.keys()];
-  if (siIds.length) {
-    const { data: pays } = await sb.from('sales_invoice_payments')
-      .select('id, sales_invoice_id, method, approval_code, amount_sen').in('sales_invoice_id', siIds);
-    for (const p of (pays ?? []) as any[]) {
-      const k = keyOf('payment', p.id);
-      const label = p.approval_code?.trim() ? p.approval_code.trim() : `${(p.method ?? 'Payment')} ${fmtSen(Number(p.amount_sen ?? 0))}`;
-      nodes.set(k, { key: k, type: 'payment', id: p.id, label, status: null, isAnchor: k === anchorKey });
-      addEdge(keyOf('si', p.sales_invoice_id), k, 'payment');
-    }
+  for (const p of sales.payments) {
+    const k = keyOf('payment', p.id);
+    const label = p.approval_code?.trim() ? p.approval_code.trim() : `${(p.method ?? 'Payment')} ${fmtSen(Number(p.amount_sen ?? 0))}`;
+    nodes.set(k, { key: k, type: 'payment', id: p.id, label, status: null, isAnchor: k === anchorKey });
+    addEdge(keyOf('si', p.sales_invoice_id), k, 'payment');
   }
 
   // ── 8. Delivery Returns (sales chain) ───────────────────────────────────
   // A Delivery Return reverses goods on a Delivery Order. It hangs off the DO,
   // mirroring how a GRN hangs off its PO. Coverage compares returned qty to the
   // DO line qty (a full return greys out blue, a partial one red).
-  if (doIds.length) {
-    const { data: drByHeader } = await sb.from('delivery_returns')
-      .select('id, return_number, status, delivery_order_id').in('delivery_order_id', doIds);
-    const drIds = uniq((drByHeader ?? []).map((d: any) => d.id));
-    const drLineLinks = drIds.length
-      ? (await sb.from('delivery_return_items').select('delivery_return_id, do_item_id, qty_returned').in('delivery_return_id', drIds)).data ?? []
-      : [];
+  {
     const doToDr = new Map<string, { childQty: number; parentItems: Set<string> }>(); // `${doId}|${drId}`
-    for (const l of (drLineLinks as any[])) {
+    for (const l of sales.drLineLinks) {
       const dm = l.do_item_id ? doItemMeta.get(l.do_item_id) : undefined;
-      if (!dm) continue;
+      if (!dm || !l.do_item_id) continue;
       const k = `${dm.doId}|${l.delivery_return_id}`;
       const agg = doToDr.get(k) ?? { childQty: 0, parentItems: new Set<string>() };
       agg.childQty += Number(l.qty_returned ?? 0);
       agg.parentItems.add(l.do_item_id);
       doToDr.set(k, agg);
     }
-    for (const d of (drByHeader ?? []) as any[]) {
+    for (const d of sales.drByHeader) {
       const k = keyOf('dr', d.id);
       nodes.set(k, { key: k, type: 'dr', id: d.id, label: d.return_number ?? d.id, status: d.status ?? null, isAnchor: k === anchorKey });
       if (d.delivery_order_id) {
@@ -874,88 +991,15 @@ documentFlow.get('/:type/:id', async (c) => {
   //       authoritative record, not a guess — so note-linked POs are surfaced as
   //       REAL nodes, and their GRN/PI chain expands (grn_items line link ∪ the
   //       header FK) below exactly like a so_item_id-linked PO's does.
-  const poItemLinks = soItemIds.length
-    ? (await sb.from('purchase_order_items').select('id, purchase_order_id, so_item_id, qty').in('so_item_id', soItemIds)).data ?? []
-    : [];
-
-  /* (b) Note-recorded links. Notes exist in BOTH shapes and both are real:
-     the writer stamps the SO doc number VERBATIM (mfg-purchase-orders.ts:
-     `From SOs: ${docNos.join(', ')}`), so a 2990 PO raised in Houzs records
-     "2990-SO-2607-016"; but the 2990 IMPORT left its historical notes naming
-     the PRE-IMPORT number "SO-2606-033", because migrate-2990-into-houzs.mjs
-     prefixed doc-number columns and not free text inside `notes`.
-     repair-2990-doc-refs.mjs corrects those it can PROVE, and deliberately
-     leaves the ambiguous ones alone — so both shapes will coexist permanently
-     and this matcher has to accept either.
-
-     Matching only the prefix-stripped token (which is all this did) breaks on a
-     prefixed note: noteMentionsToken forbids an adjacent doc-number character,
-     and the "-" of "2990-" is one, so "SO-2607-016" does NOT match inside
-     "2990-SO-2607-016". Try the FULL doc number first, then the bare tail.
-
-     Both are safe against the colliding-tail hazard for the same reason as
-     before: the scan is `.eq('company_id', cid)`, so a bare token can only ever
-     match a note on a PO in the SAME company as the root SO. */
-  const bareTokens = rootSos.map((d) => stripCompanyPrefix(d)).filter(Boolean);
-  const noteEdges: Array<{ soDoc: string; poId: string }> = [];
-  const notePoIds: string[] = [];
-  if (cid != null && bareTokens.length) {
-    const { data: notedPos } = await sb.from('purchase_orders')
-      .select('id, notes').eq('company_id', cid).not('notes', 'is', null);
-    for (const p of (notedPos ?? []) as any[]) {
-      const note = String(p.notes ?? '');
-      let matched = false;
-      for (let i = 0; i < rootSos.length; i++) {
-        const full = rootSos[i]!;
-        const t = bareTokens[i];
-        if (noteMentionsToken(note, full) || (t && noteMentionsToken(note, t))) {
-          noteEdges.push({ soDoc: full, poId: p.id });
-          matched = true;
-        }
-      }
-      if (matched) notePoIds.push(p.id);
-    }
-  }
-
-  /* FK-over-note (clobber-residue guard). A PO that carries ANY so_item_id line
-     is a modern, FK-linked purchase; its "From SOs: …" note is legacy free text,
-     authoritative only for pre-so_item_id POs with no hard link at all. When a
-     reused SO doc_no lingers in such a note (a rebuilt SO taking over a number a
-     since-renumbered order once held), the token match wrongly drags that PO's
-     whole received chain onto the SO now holding the number. So drop the note
-     edges for any PO that has a hard so_item_id link — the poItemLinks above are
-     its real provenance. Bounded by notePoIds (POs whose note already matched a
-     root SO), so this adds one small read only when notes matched at all. */
-  if (notePoIds.length) {
-    const { data: fkRows, error: fkErr } = await sb.from('purchase_order_items')
-      .select('purchase_order_id')
-      .in('purchase_order_id', uniq(notePoIds))
-      .not('so_item_id', 'is', null);
-    /* On a read failure leave the note edges untouched rather than guess — the
-       map is advisory and this FK-over-note guard is an enhancement, not a
-       correctness gate. */
-    if (!fkErr) {
-      const fkLinkedPoIds = new Set((fkRows ?? []).map((r: any) => r.purchase_order_id as string));
-      if (fkLinkedPoIds.size) {
-        const kept = noteEdges.filter((e) => !fkLinkedPoIds.has(e.poId));
-        noteEdges.length = 0;
-        noteEdges.push(...kept);
-        notePoIds.length = 0;
-        notePoIds.push(...uniq(kept.map((e) => e.poId)));
-      }
-    }
-  }
-
-  const poIds = uniq([...(poItemLinks as any[]).map((l) => l.purchase_order_id), ...notePoIds]);
+  const { poItemLinks, noteEdges, poIds, grnLineLinks } = purchase;
   if (poIds.length) {
-    const { data: pos } = await sb.from('purchase_orders').select('id, po_number, status').in('id', poIds);
-    for (const p of (pos ?? []) as any[]) {
+    for (const p of purchase.pos) {
       const k = keyOf('po', p.id);
       nodes.set(k, { key: k, type: 'po', id: p.id, label: p.po_number ?? p.id, status: p.status ?? null, isAnchor: k === anchorKey });
     }
     // SO → PO: a purchase raised against the SO is a value transfer.
     const poToSo = new Map<string, Set<string>>(); // poId → soDocNos
-    for (const l of (poItemLinks as any[])) {
+    for (const l of poItemLinks) {
       const soDoc = l.so_item_id ? soItemToDoc.get(l.so_item_id) : undefined;
       if (!soDoc) continue;
       const set = poToSo.get(l.purchase_order_id) ?? new Set<string>();
@@ -977,29 +1021,12 @@ documentFlow.get('/:type/:id', async (c) => {
      ones: a note-linked PO contributes no so_item_id line, and a supplier
      multi-receive headers one PO while receiving many, so both the header FK and
      the grn_items line link are real and only their UNION is complete. */
-  const allPoItemRows = poIds.length
-    ? (await sb.from('purchase_order_items').select('id, purchase_order_id, qty').in('purchase_order_id', poIds)).data ?? []
-    : [];
   const poItemQtyAll = new Map<string, { poId: string; qty: number }>();
-  for (const r of (allPoItemRows as any[])) poItemQtyAll.set(r.id, { poId: r.purchase_order_id, qty: Number(r.qty ?? 0) });
-  const allPoItemIds = [...poItemQtyAll.keys()];
-  const grnLineLinks = await readGrnLinesForPoItems(sb, allPoItemIds);
-  const grnByHeader = poIds.length
-    ? (await sb.from('grns').select('id, grn_number, status, purchase_order_id').in('purchase_order_id', poIds)).data ?? []
-    : [];
-  const grnById = new Map<string, any>();
-  for (const g of (grnByHeader as any[])) grnById.set(g.id, g);
-  // A GRN reached only by line link (its header names another PO) still needs
-  // its header row for the node label/status.
-  const missingGrnIds = uniq((grnLineLinks as any[]).map((l) => l.grn_id)).filter((gid) => !grnById.has(gid));
-  if (missingGrnIds.length) {
-    const { data: grnByLine, error: grnByLineErr } = await sb.from('grns').select('id, grn_number, status, purchase_order_id').in('id', missingGrnIds);
-    // Advisory map: a failed header fetch just omits those line-linked GRN nodes.
-    if (!grnByLineErr) for (const g of (grnByLine ?? []) as any[]) if (!grnById.has(g.id)) grnById.set(g.id, g);
-  }
+  for (const r of purchase.allPoItemRows) poItemQtyAll.set(r.id, { poId: r.purchase_order_id, qty: Number(r.qty ?? 0) });
+  const grnById = new Map(purchase.grnHeaders.map((g) => [g.id, g]));
   const grnItemMeta = new Map<string, { grnId: string; qty: number }>();
-  for (const l of (grnLineLinks as any[])) grnItemMeta.set(l.id, { grnId: l.grn_id, qty: Number(l.qty ?? 0) });
-  const poGrnCoverage = derivePoGrnCoverage(poItemQtyAll, grnLineLinks as any[]);
+  for (const l of grnLineLinks) grnItemMeta.set(l.id, { grnId: l.grn_id, qty: Number(l.qty ?? 0) });
+  const poGrnCoverage = derivePoGrnCoverage(poItemQtyAll, grnLineLinks);
   for (const g of grnById.values()) {
     const k = keyOf('grn', g.id);
     nodes.set(k, { key: k, type: 'grn', id: g.id, label: g.grn_number ?? g.id, status: g.status ?? null, isAnchor: k === anchorKey });
@@ -1021,37 +1048,24 @@ documentFlow.get('/:type/:id', async (c) => {
   }
 
   // ── 7. Purchase Invoices ────────────────────────────────────────────────
-  const grnIds = [...grnById.keys()];
-  const grnItemIds = [...grnItemMeta.keys()];
-  if (grnIds.length) {
+  if (grnById.size > 0) {
     /* Multi-GRN PIs (owner 2026-08-06): one supplier invoice can bill several
        notes, so the header's grn_id is just the primary ref. Discover PIs by
        the LINE link (grn_item_id ∈ this family's GRN lines) UNION the header
        FK — a header-only match still appears (e.g. a PI whose lines were all
        deleted), and a PI whose header points at another family's note is no
        longer invisible here. */
-    const piLineLinks = grnItemIds.length
-      ? (await sb.from('purchase_invoice_items').select('purchase_invoice_id, grn_item_id, qty').in('grn_item_id', grnItemIds)).data ?? []
-      : [];
     const grnToPi = new Map<string, { childQty: number; parentItems: Set<string> }>();
-    for (const l of (piLineLinks as any[])) {
+    for (const l of purchase.piLineLinks) {
       const gm = l.grn_item_id ? grnItemMeta.get(l.grn_item_id) : undefined;
-      if (!gm) continue;
+      if (!gm || !l.grn_item_id) continue;
       const k = `${gm.grnId}|${l.purchase_invoice_id}`;
       const agg = grnToPi.get(k) ?? { childQty: 0, parentItems: new Set<string>() };
       agg.childQty += Number(l.qty ?? 0);
       agg.parentItems.add(l.grn_item_id);
       grnToPi.set(k, agg);
     }
-    const piIdsFromLines = uniq((piLineLinks as any[]).map((l) => l.purchase_invoice_id));
-    const { data: pisByHeader } = await sb.from('purchase_invoices').select('id, invoice_number, status, grn_id').in('grn_id', grnIds);
-    const knownPiIds = new Set((pisByHeader ?? []).map((p: any) => p.id));
-    const missingPiIds = piIdsFromLines.filter((pid) => !knownPiIds.has(pid));
-    const { data: pisByLine } = missingPiIds.length
-      ? await sb.from('purchase_invoices').select('id, invoice_number, status, grn_id').in('id', missingPiIds)
-      : { data: [] as any[] };
-    const pis = [...((pisByHeader ?? []) as any[]), ...((pisByLine ?? []) as any[])];
-    for (const p of pis) {
+    for (const p of purchase.pis) {
       const k = keyOf('pi', p.id);
       nodes.set(k, { key: k, type: 'pi', id: p.id, label: p.invoice_number ?? p.id, status: p.status ?? null, isAnchor: k === anchorKey });
       /* One edge per NOTE this PI actually bills (from the line aggregation),
@@ -1075,24 +1089,18 @@ documentFlow.get('/:type/:id', async (c) => {
   // A Purchase Return reverses goods on a Goods Receipt. It hangs off the GRN,
   // mirroring how a Delivery Return hangs off its DO. Coverage compares returned
   // qty to the GRN line qty.
-  if (grnIds.length) {
-    const { data: prByHeader } = await sb.from('purchase_returns')
-      .select('id, return_number, status, grn_id').in('grn_id', grnIds);
-    const prIds = uniq((prByHeader ?? []).map((p: any) => p.id));
-    const prLineLinks = prIds.length
-      ? (await sb.from('purchase_return_items').select('purchase_return_id, grn_item_id, qty_returned').in('purchase_return_id', prIds)).data ?? []
-      : [];
+  {
     const grnToPr = new Map<string, { childQty: number; parentItems: Set<string> }>(); // `${grnId}|${prId}`
-    for (const l of (prLineLinks as any[])) {
+    for (const l of purchase.prLineLinks) {
       const gm = l.grn_item_id ? grnItemMeta.get(l.grn_item_id) : undefined;
-      if (!gm) continue;
+      if (!gm || !l.grn_item_id) continue;
       const k = `${gm.grnId}|${l.purchase_return_id}`;
       const agg = grnToPr.get(k) ?? { childQty: 0, parentItems: new Set<string>() };
       agg.childQty += Number(l.qty_returned ?? 0);
       agg.parentItems.add(l.grn_item_id);
       grnToPr.set(k, agg);
     }
-    for (const p of (prByHeader ?? []) as any[]) {
+    for (const p of purchase.prByHeader) {
       const k = keyOf('pr', p.id);
       nodes.set(k, { key: k, type: 'pr', id: p.id, label: p.return_number ?? p.id, status: p.status ?? null, isAnchor: k === anchorKey });
       if (p.grn_id) {
@@ -1112,10 +1120,6 @@ documentFlow.get('/:type/:id', async (c) => {
   // amendments do not exist as their own document — a PO revision is the PO leg
   // of an SO amendment (approve-po → po_revisions) — so there is nothing extra
   // to surface off the PO.
-  const { data: amendRows } = await sb.from('so_amendments')
-    .select('id, so_doc_no, amendment_no, status, created_at')
-    .in('so_doc_no', rootSos)
-    .order('amendment_no', { ascending: true });
   const amendments = ((amendRows ?? []) as any[]).map((a) => ({
     id: String(a.id),
     soDocNo: a.so_doc_no,
@@ -1133,22 +1137,14 @@ documentFlow.get('/:type/:id', async (c) => {
   // only ever reach this company's amendments (same scoping argument as the SO
   // block). Returned as a SEPARATE `poAmendments` array so the SO amendment
   // shape is untouched.
-  const poIdsInGraph = [...nodes.values()].filter((n) => n.type === 'po').map((n) => n.id);
-  let poAmendments: Array<{ id: string; poId: string; poNumber: string; amendmentNo: number | string; status: string | null; createdAt: string | null }> = [];
-  if (poIdsInGraph.length > 0) {
-    const { data: poAmendRows } = await sb.from('po_amendments')
-      .select('id, po_id, po_number, amendment_no, status, created_at')
-      .in('po_id', poIdsInGraph)
-      .order('amendment_no', { ascending: true });
-    poAmendments = ((poAmendRows ?? []) as any[]).map((a) => ({
-      id: String(a.id),
-      poId: String(a.po_id),
-      poNumber: a.po_number,
-      amendmentNo: a.amendment_no,
-      status: a.status ?? null,
-      createdAt: a.created_at ?? null,
-    }));
-  }
+  const poAmendments = purchase.poAmendRows.map((a) => ({
+    id: a.id,
+    poId: a.po_id,
+    poNumber: a.po_number,
+    amendmentNo: a.amendment_no,
+    status: a.status ?? null,
+    createdAt: a.created_at ?? null,
+  }));
 
   return c.json({ nodes: [...nodes.values()], edges, rootSos, amendments, poAmendments });
 });
