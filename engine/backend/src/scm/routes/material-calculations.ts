@@ -2,22 +2,24 @@ import { Hono, type Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { requireActiveCompanyId, scopeToCompanyId } from '../lib/companyScope';
 import { canWriteScmConfig } from '../lib/houzs-perms';
-import { readMaterialCalculation, type MaterialCalculation, type SavedMaterialCalculation } from '../lib/material-calculation';
+import { readMaterialCalculation } from '../lib/material-calculation';
 import { supabaseAuth } from '../middleware/auth';
+import type { MaterialCalculation, MaterialFormula, SavedMaterialCalculation } from '../shared/material-formula';
 
 type RouteContext = Context<{ Bindings: Env; Variables: Variables }>;
-interface CalculationRow extends Pick<MaterialCalculation, 'name' | 'measurements' | 'totals' | 'formulas'> {
-  id: string; sub_categories: string[]; starts_calculated: boolean; version: number;
+interface CalculationRow extends Pick<MaterialCalculation, 'name' | 'measurements'> {
+  id: string; sub_categories: string[]; formulas: unknown[]; version: number;
 }
 
 const TABLE = 'material_calculations';
-const COLUMNS = 'id, name, sub_categories, starts_calculated, measurements, totals, formulas, version';
+const COLUMNS = 'id, name, sub_categories, measurements, formulas, version';
 const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const VERSION_LIMIT = 2_147_483_647;
 const UNIQUE_VIOLATION = '23505';
 
-const toCalculation = ({ sub_categories: subCategories, starts_calculated: startsCalculated, ...row }: CalculationRow): SavedMaterialCalculation => ({ ...row, subCategories, startsCalculated });
-const toColumns = ({ subCategories, startsCalculated, ...calculation }: MaterialCalculation) => ({ ...calculation, sub_categories: subCategories, starts_calculated: startsCalculated });
+const isCurrentFormula = (formula: unknown): formula is MaterialFormula => typeof formula === 'object' && formula !== null && 'parts' in formula && 'subCategories' in formula;
+const toCalculation = ({ sub_categories: subCategories, formulas, ...row }: CalculationRow): SavedMaterialCalculation => ({ ...row, subCategories, formulas: formulas.filter(isCurrentFormula) });
+const toColumns = ({ subCategories, ...calculation }: MaterialCalculation) => ({ ...calculation, sub_categories: subCategories });
 
 const refuse = (c: RouteContext, status: 400 | 403 | 404 | 409, error: string, message: string) => c.json({ error, message }, status);
 const saveFailed = (c: RouteContext, failure: { code?: string; message: string }) => (failure.code === UNIQUE_VIOLATION

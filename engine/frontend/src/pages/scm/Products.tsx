@@ -119,6 +119,8 @@ import { formatPhone } from '../../vendor/shared/phone';
 import { ProductModels, NewModelDialog } from './ProductModels';
 import { VariantsTab } from './products/VariantsTab';
 import { Categories } from './Categories';
+import { CalculationTab } from './products/calculation/CalculationTab';
+import { DISCARD_CHANGES_QUESTION } from './products/calculation/calculationDraft';
 import { useBrandingPool, useProductModel } from '../../vendor/scm/lib/product-models-queries';
 import { useQueryClient } from '@tanstack/react-query';
 import { parseMoneyToSen } from '../../lib/money';
@@ -134,8 +136,8 @@ import { userErrorText } from '../../lib/error-sentences';
 
 const ICON_PROPS = { size: 16, strokeWidth: 1.75 } as const;
 
-type TopTab = 'sku' | 'modular' | 'maintenance' | 'combos' | 'variants' | 'fabric' | 'categories';
-const TOP_TABS: readonly TopTab[] = ['sku', 'modular', 'maintenance', 'combos', 'variants', 'fabric', 'categories'];
+type TopTab = 'sku' | 'modular' | 'maintenance' | 'combos' | 'variants' | 'fabric' | 'calculation' | 'categories';
+const TOP_TABS: readonly TopTab[] = ['sku', 'modular', 'maintenance', 'combos', 'variants', 'fabric', 'calculation', 'categories'];
 
 
 export const Products = () => {
@@ -146,7 +148,11 @@ export const Products = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   // Conts: a tab this instance hides (conts/catalog.ts) lands on the SKU Master too.
   const topTab: TopTab = resolveProductTab(searchParams.get('tab'), TOP_TABS);
-  const setTopTab = (next: TopTab) => {
+  const askConfirm = useConfirm();
+  const hasUnsavedCalculation = useRef(false);
+  const rememberUnsavedCalculation = useCallback((hasUnsaved: boolean) => { hasUnsavedCalculation.current = hasUnsaved; }, []);
+  const setTopTab = async (next: TopTab) => {
+    if (next !== topTab && hasUnsavedCalculation.current && !(await askConfirm(DISCARD_CHANGES_QUESTION))) return;
     const sp = new URLSearchParams(searchParams);
     if (next === 'sku') sp.delete('tab');
     else sp.set('tab', next);
@@ -193,6 +199,7 @@ export const Products = () => {
                  FabricTracking page inline; the /fabric-tracking route is kept
                  for back-compat / direct links. */
               { value: 'fabric' as const, label: 'Fabric Converter' },
+              { value: 'calculation' as const, label: 'Calculation' },
               /* Categories — brought in from the standalone /scm/categories
                  route (same pattern as Fabric Converter): the standalone
                  route stays for back-compat / direct links, but this tab is
@@ -205,7 +212,7 @@ export const Products = () => {
                 type="button"
                 role="tab"
                 data-active={topTab === t.value}
-                onClick={() => setTopTab(t.value)}
+                onClick={() => void setTopTab(t.value)}
                 className={
                   topTab === t.value
                     ? 'whitespace-nowrap rounded bg-primary px-3.5 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider text-white shadow-sm transition-all duration-150'
@@ -225,6 +232,7 @@ export const Products = () => {
       {topTab === 'combos' && <SofaComboTab />}
       {topTab === 'variants' && <VariantsTab />}
       {topTab === 'fabric' && <FabricTracking />}
+      {topTab === 'calculation' && <CalculationTab onUnsavedChange={rememberUnsavedCalculation} />}
       {topTab === 'categories' && <Categories />}
     </div>
   );

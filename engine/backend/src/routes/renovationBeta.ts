@@ -35,13 +35,13 @@ import {
   type BoardReviewRow,
 } from "../services/renovation/betaBoard";
 import { loadClientItems, loadProjectPoLines, loadProjectVos } from "../services/renovation/betaVoPo";
-import { bindSupplier, cleanLinePlan, contractLineOf, lineSupplierState, loadLineCalculationSources, loadPieceCoverage, loadProjectLines, notRawMaterials, projectLine, saveLinePlan, saveLinePlans, saveLineSupplier, supplierBinding, withoutCost } from "../services/renovation/betaLines";
+import { bindSupplier, cleanLinePlan, contractLineOf, lineSupplierState, loadProjectLines, notRawMaterials, projectLine, saveLinePlan, saveLinePlans, saveLineSupplier, supplierBinding, withoutCost } from "../services/renovation/betaLines";
 import { patchContract } from "../scm/lib/renovation-so";
 import { inRenoTx, RenoError, sqlFor } from "../scm/lib/renovation-db";
-import { calculateLine, readLineCalculationRequest, type LineCalculation } from "../scm/lib/material-calculation";
+import { readDraftQuery } from "../scm/lib/material-calculation";
 import { saveMaterialsAndFollow } from "../scm/lib/renovation-line-materials";
-import { readPaintMeasureQuery, suggestPaint, type PaintCalculation } from "../scm/lib/paint-tins";
-import { loadLinePaints, loadPaintCatalog, loadPaintingCodes, planPaintSave } from "../services/renovation/paintLines";
+import { readPaintMeasureQuery, suggestPaint, withoutPaintPrices, type PaintCalculation, type PaintCatalog } from "../scm/lib/paint-tins";
+import { loadLinePaints, loadPaintChoices, loadPaintingCodes, planPaintSave } from "../services/renovation/paintLines";
 import { issueMaterials } from "../scm/lib/renovation-production-stock";
 import { getSupabaseService } from "../db/supabase";
 import { LINK_DAYS, signClientLink } from "../services/renovation/betaClientLink";
@@ -1051,15 +1051,14 @@ app.get("/raw-materials", requirePageAccess("projects.list"), async (c) => {
 app.get("/paints", requirePageAccess("projects.list"), async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
+  const draft = readDraftQuery(c.req.query("draft"));
+  if (!draft.ok) return c.json({ error: "invalid_paint", message: draft.message }, 400);
   const canSeeCosts = isProductCostViewer(c.get("user"));
   return readOr(c, "paint", async () => {
     const scope = await categoryScope(c);
-    const [paints, paintingCodes] = await Promise.all([loadPaintCatalog(db(c), co.companyId), loadPaintingCodes(db(c), co.companyId, scope)]);
-    return {
-      paints: canSeeCosts ? paints : paints.map((paint) => ({ ...paint, tins: paint.tins.map((tin) => ({ ...tin, priceSen: null })) })),
-      canSeeCosts,
-      paintingCodes,
-    };
+    const [choices, paintingCodes] = await Promise.all([loadPaintChoices(db(c), co.companyId, draft.value), loadPaintingCodes(db(c), co.companyId, scope)]);
+    const catalog: PaintCatalog = { ...choices, canSeeCosts, paintingCodes };
+    return canSeeCosts ? catalog : withoutPaintPrices(catalog);
   });
 });
 
@@ -1067,11 +1066,14 @@ app.get("/paint-suggestion", requirePageAccess("projects.list"), async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const refused = (message: string) => c.json({ error: "invalid_paint", message }, 400);
-  const measure = readPaintMeasureQuery(c.req.query());
+  const draft = readDraftQuery(c.req.query("draft"));
+  if (!draft.ok) return refused(draft.message);
+  const measure = readPaintMeasureQuery(c.req.query("measure"));
   if (!measure.ok) return refused(measure.message);
-  const paint = (await loadPaintCatalog(db(c), co.companyId)).find(({ key }) => key === c.req.query("key"));
+  const { settings, paints } = await loadPaintChoices(db(c), co.companyId, draft.value);
+  const paint = paints.find(({ key }) => key === c.req.query("key"));
   if (!paint) return refused("That paint is no longer available. Pick it again.");
-  const suggestion = suggestPaint(measure.value, paint, isProductCostViewer(c.get("user")));
+  const suggestion = suggestPaint(measure.value, settings, paint, isProductCostViewer(c.get("user")));
   return suggestion.ok ? c.json(suggestion.value) : refused(suggestion.message);
 });
 
@@ -1096,22 +1098,13 @@ app.put("/projects/:id/lines/:itemId/materials", requirePermission("projects.wri
   const b = await body(c);
   const line = await projectLine(db(c), id, co, c.req.param("itemId"), await categoryScope(c));
   if (!line) return c.json({ error: "not_found" }, 404);
-  let calculation: LineCalculation | PaintCalculation | null = null;
+  let calculation: PaintCalculation | null = null;
   let raw = Array.isArray(b.materials) ? (b.materials as Array<Record<string, unknown>>) : null;
   if (b.paint !== undefined) {
     const planned = await planPaintSave(db(c), line.id, co, b.paint);
     if (!planned.ok) return c.json({ error: "invalid_paint", message: planned.message }, 400);
     calculation = planned.value.calculation;
     raw = planned.value.materials;
-  } else if (b.calculation) {
-    const request = readLineCalculationRequest(b.calculation);
-    if (!request.ok) return c.json({ error: "invalid_calculation", message: request.message }, 400);
-    const { current, previous } = await loadLineCalculationSources(db(c), line.id, request.value.calculationId, co);
-    const coverageByCode = await loadPieceCoverage(db(c), request.value.rows.map(({ code }) => code), co);
-    const calculated = calculateLine(request.value, current, previous, coverageByCode);
-    if (!calculated.ok) return c.json({ error: "invalid_calculation", message: calculated.message }, 400);
-    calculation = calculated.value.calculation;
-    raw = calculated.value.materials;
   }
   const isPaintSave = b.paint !== undefined;
   if (!raw) return c.json({ error: "invalid_materials", message: "Send the list of materials." }, 400);
@@ -1137,7 +1130,7 @@ app.put("/projects/:id/lines/:itemId/materials", requirePermission("projects.wri
     console.error("[renovation-beta] line materials save failed", e);
     return c.json({ error: "materials_save_failed", message: "The materials could not be saved. Try again.", detail: readDetail(e) }, 500);
   }
-  return c.json(isPaintSave ? { ok: true } : { ok: true, materials, calculation });
+  return c.json(isPaintSave ? { ok: true } : { ok: true, materials });
 });
 
 /* The supplier a line is to be bought from, picked on the SO tab before its PO (owner, 3 and 4 Nov 2026), like MRP's

@@ -1,0 +1,13 @@
+.tab { container: calculation-tab / inline-size; }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.grid > * { min-width: 0; }
+
+@container calculation-tab (min-width: 620px) {
+  .grid { grid-template-columns: 200px minmax(0, 1fr); }
+  .preview { grid-column: 1 / -1; }
+}
+
+@container calculation-tab (min-width: 1080px) {
+  .grid { grid-template-columns: 200px minmax(0, 1fr) minmax(0, 360px); }
+  .preview { grid-column: auto; }
+}

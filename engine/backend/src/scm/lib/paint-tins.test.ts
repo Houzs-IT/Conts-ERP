@@ -1,41 +1,44 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_PAINTING } from '../shared/material-formula';
 import {
-  cheapestMixes, paintLitres, readPaintMeasureQuery, readPaintSaveRequest, resolvePaintSave, suggestPaint, tinMaterials,
-  type PaintMeasure, type PaintOption,
+  cheapestMixes, paintLitres, readPaintCalculation, readPaintMeasureQuery, readPaintSaveRequest, resolvePaintSave, splitLineTins, suggestPaint, tinMaterials,
+  withoutPaintPrices, type PaintMeasure, type PaintOption,
 } from './paint-tins';
 
+const settings = { measurements: DEFAULT_PAINTING.measurements, formula: DEFAULT_PAINTING.formulas[0] };
 const tin = (litres: number, priceSen: number | null) => ({ code: `PNT-${litres}L`, litres, isPriced: priceSen !== null, priceSen });
 const paint: PaintOption = { key: 'easywash', name: 'Easywash White', coveragePerLitre: 112, tins: [tin(1, 2600), tin(5, 11000), tin(18, 35200)] };
-const wall: PaintMeasure = { need: 540, unit: 'sqft', openings: 40, coats: 2, sparePercent: 5 };
+const wall: PaintMeasure = { unit: 'sqft', litres: null, numbers: { wall: 540, openings: 40, coats: 2 }, sparePercent: 5 };
+const litresTyped = (litres: number | null): PaintMeasure => ({ unit: 'L', litres, numbers: {}, sparePercent: 5 });
 const first = (measure: PaintMeasure, option = paint) => {
-  const suggestion = suggestPaint(measure, option, true);
+  const suggestion = suggestPaint(measure, settings, option, true);
   return suggestion.ok ? suggestion.value : null;
 };
 const save = (entry: Record<string, unknown>) => readPaintSaveRequest({ isCalculated: true, paints: [{ ...wall, key: 'easywash', tins: null, ...entry }] });
 
 describe('paint tins', () => {
   it('mixes 20 L as one 18L and two 1L', () => {
-    expect(first({ ...wall, need: 20, unit: 'L' })?.mixes[0]).toMatchObject({ costSen: 40400, tins: [{ code: 'PNT-1L', count: 2 }, { code: 'PNT-18L', count: 1 }] });
+    expect(first(litresTyped(20))?.mixes[0]).toMatchObject({ costSen: 40400, tins: [{ code: 'PNT-1L', count: 2 }, { code: 'PNT-18L', count: 1 }] });
   });
 
   it('turns 540 sqft less 40 into 9.4 L as two 5L', () => {
-    expect(first(wall)).toMatchObject({ litres: 9.4, paintedSqft: 500, mixes: [{ tins: [{ code: 'PNT-5L', count: 2 }], costSen: 22000, moreSen: 0, extraLitres: 0.6 }, {}, {}] });
+    expect(first(wall)).toMatchObject({ litres: 9.4, exactLitres: 500 * 2 / 112 * 1.05, beforeWasteLitres: 500 * 2 / 112, mixes: [{ tins: [{ code: 'PNT-5L', count: 2 }], costSen: 22000, moreSen: 0, extraLitres: 0.6 }, {}, {}] });
   });
 
   it('never suggests less paint than needed for an odd tin size', () => {
     const odd = { ...paint, tins: [tin(0.45, 100), tin(5, 11000)] };
-    for (const mix of first({ ...wall, need: 9, unit: 'L' }, odd)?.mixes ?? []) expect(mix.extraLitres).toBeGreaterThanOrEqual(0);
+    for (const mix of first(litresTyped(9), odd)?.mixes ?? []) expect(mix.extraLitres).toBeGreaterThanOrEqual(0);
   });
 
   it('keeps an exact figure when rounding up', () => {
-    const litres = paintLitres({ need: 33.6, unit: 'sqft', openings: null, coats: 1, sparePercent: 0 }, 112);
+    const litres = paintLitres({ ...wall, numbers: { wall: 33.6, coats: 1 }, sparePercent: 0 }, settings, 112);
     expect(litres.ok && litres.value.litres).toBe(0.3);
   });
 
   it('leaves an unpriced tin out and hides costs', () => {
     const option = { ...paint, tins: [tin(1, 2600), tin(18, null)] };
-    expect(first({ ...wall, need: 20, unit: 'L' }, option)).toMatchObject({ hasUnpricedTin: true, mixes: [{ tins: [{ code: 'PNT-1L', count: 20 }] }] });
-    const hidden = suggestPaint(wall, paint, false);
+    expect(first(litresTyped(20), option)).toMatchObject({ hasUnpricedTin: true, mixes: [{ tins: [{ code: 'PNT-1L', count: 20 }] }] });
+    const hidden = suggestPaint(wall, settings, paint, false);
     expect(hidden.ok && hidden.value.mixes[0]).toMatchObject({ costSen: null, moreSen: null });
   });
 
@@ -60,32 +63,70 @@ describe('paint tins', () => {
     }
   });
 
+  it('takes typed litres as they are', () => {
+    expect(first(litresTyped(20))).toMatchObject({ litres: 20, exactLitres: 20, beforeWasteLitres: null });
+    expect(first(litresTyped(0))).toBeNull();
+  });
+
   it('refuses bad requests', () => {
-    for (const entry of [{ tins: [] }, { tins: [{ code: 'PNT-1L', count: 1.5 }] }, { tins: [{ code: 'PNT-1L', count: 100001 }] }, { coats: 0 }, { coats: 21 }, { sparePercent: 101 }, { need: -1 }, { need: 1e7 }, { openings: 540 }, { unit: 'm' }, { key: '' }]) {
-      expect(save(entry).ok, JSON.stringify(entry)).toBe(false);
-    }
+    const entries = [
+      { tins: [] }, { tins: [{ code: 'PNT-1L', count: 1.5 }] }, { tins: [{ code: 'PNT-1L', count: 100001 }] }, { sparePercent: 101 }, { litres: -1 }, { litres: 1001 },
+      { numbers: null }, { numbers: { wall: -1 } }, { numbers: { wall: 1e7 } }, { numbers: { 'Bad key': 1 } }, { unit: 'm' }, { key: '' },
+    ];
+    for (const entry of entries) expect(save(entry).ok, JSON.stringify(entry)).toBe(false);
     expect(readPaintSaveRequest({ isCalculated: true, paints: Array.from({ length: 51 }, () => ({ ...wall, key: 'easywash', tins: null })) }).ok).toBe(false);
-    expect(readPaintMeasureQuery({ need: 'abc', unit: 'sqft', coats: '2', sparePercent: '5' }).ok).toBe(false);
+    expect(readPaintMeasureQuery('{oops').ok).toBe(false);
+    expect(readPaintMeasureQuery(undefined).ok).toBe(false);
+    expect(readPaintMeasureQuery(JSON.stringify(wall))).toEqual({ ok: true, value: wall });
   });
 
   it('fills the cheapest tins, keeps typed ones and adds up a paint listed twice', () => {
     const request = readPaintSaveRequest({ isCalculated: true, paints: [
       { ...wall, key: 'easywash', tins: null },
-      { ...wall, need: null, key: 'easywash', tins: [{ code: 'PNT-5L', count: 1 }] },
+      { ...wall, numbers: {}, key: 'easywash', tins: [{ code: 'PNT-5L', count: 1 }] },
     ] });
-    const calculation = request.ok ? resolvePaintSave(request.value, [{ ...paint, coveragePerLitre: 112 }]) : request;
+    const calculation = request.ok ? resolvePaintSave(request.value, [paint], settings) : request;
     expect(calculation.ok && tinMaterials(calculation.value.paints)).toEqual([{ code: 'PNT-5L', qty: 3 }]);
   });
 
   it('names the paint it cannot work out', () => {
     const refusal = (entry: Record<string, unknown>, option: PaintOption) => {
       const request = save(entry);
-      const resolved = request.ok ? resolvePaintSave(request.value, [option]) : request;
+      const resolved = request.ok ? resolvePaintSave(request.value, [option], settings) : request;
       return resolved.ok ? '' : resolved.message;
     };
-    expect(refusal({ need: null }, paint)).toBe('Easywash White: Type the sqft, or type the tins.');
-    expect(refusal({}, { ...paint, coveragePerLitre: null })).toContain('no coverage');
+    expect(refusal({ numbers: { openings: 40 } }, paint)).toBe('Easywash White: Type the numbers, or type the tins.');
+    expect(refusal({ unit: 'L', litres: null }, paint)).toBe('Easywash White: Type the litres, or type the tins.');
+    expect(refusal({}, { ...paint, coveragePerLitre: null })).toContain('no cover number');
     expect(refusal({}, { ...paint, tins: [tin(5, null)] })).toContain('no tin has a supplier price');
     expect(refusal({ tins: [{ code: 'OTHER', count: 1 }] }, paint)).toContain('not sold');
+  });
+
+  it('reads a line saved before the Calculation tab', () => {
+    const older = { key: 'easywash', tins: [{ code: 'PNT-5L', count: 2 }], openings: 40, coats: 2, sparePercent: 5 };
+    const saved = readPaintCalculation({ kind: 'paint', isCalculated: true, paints: [{ ...older, need: 540, unit: 'sqft' }, { ...older, need: 9, unit: 'L' }] });
+    expect(saved?.paints).toEqual([
+      { ...wall, key: 'easywash', tins: older.tins },
+      { ...litresTyped(9), key: 'easywash', tins: older.tins },
+    ]);
+    expect(readPaintCalculation(saved)).toEqual(saved);
+    expect(readPaintCalculation({ calculationId: 'x', rows: [] })).toBeNull();
+  });
+
+  it('keeps tins of a SKU that is no longer offered', () => {
+    const materials = [
+      { code: 'PNT-5L', name: 'Easywash 5L', qty: 2 }, { code: 'SEALER-5L', name: 'Sealer 5L', qty: 1 },
+      { code: 'DROPPED', name: null, qty: 3 }, { code: 'BRUSH', name: 'Brush', qty: 4 },
+    ];
+    const calculation = { kind: 'paint' as const, isCalculated: true, paints: [{ ...wall, key: 'gone', tins: [{ code: 'DROPPED', count: 3 }] }] };
+    const split = splitLineTins({ materials, calculation, catalog: [paint], tinSizedCodes: new Set(['SEALER-5L']), sparePercent: 5 });
+    expect(split.paints).toEqual([{ key: 'easywash', unit: 'sqft', litres: null, numbers: {}, sparePercent: 5, tins: [{ code: 'PNT-5L', count: 2 }] }]);
+    expect(split.unlistedTins).toEqual([{ code: 'SEALER-5L', name: 'Sealer 5L', count: 1 }, { code: 'DROPPED', name: 'DROPPED', count: 3 }]);
+  });
+
+  it('gives no prices to someone who cannot see costs', () => {
+    const hidden = withoutPaintPrices({ paints: [paint], pieces: [{ code: 'ROLL', name: 'Roll', covers: 50, coversUnit: 'sqft', priceSen: 6500 }] });
+    expect(hidden.paints[0].tins.map(({ priceSen }) => priceSen)).toEqual([null, null, null]);
+    expect(hidden.pieces[0].priceSen).toBeNull();
   });
 });

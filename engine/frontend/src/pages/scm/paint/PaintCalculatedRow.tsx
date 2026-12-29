@@ -1,21 +1,139 @@
 import { useState, type ReactElement } from 'react';
 import { userErrorText } from '../../../lib/error-sentences';
 import { useDebouncedValue } from '../../../vendor/scm/lib/hooks';
-import { changeMeasure, changePaint, coverageProblem, measureOf } from './paintLineDraft';
+import type { Measurement } from '../../../vendor/shared/material-formula';
+import { changeMeasure, changeNumber, changePaint, changeUnit, coverageProblem, hasMeasure, mainNameOf, measureOf, type MeasureField } from './paintLineDraft';
 import { usePaintSuggestion } from './paintLineQueries';
-import type { PaintCatalog, PaintRowDraft, PaintSuggestion } from './paintLineTypes';
+import type { PaintCatalog, PaintMeasure, PaintRowDraft, PaintSuggestion } from './paintLineTypes';
+import { PaintNumberField } from './PaintNumberField';
 import { PaintSelect } from './PaintSelect';
 import { PaintTinChoice } from './PaintTinChoice';
 import { litreText } from './paintText';
+import { workingText } from './paintWorking';
 import styles from './PaintLineBlock.module.css';
 
 const SUGGESTION_DELAY_MS = 300;
 
-function workingText(need: number, openings: number, coats: number, sparePercent: number, suggestion: PaintSuggestion): string {
-  const { paintedSqft, coveragePerLitre, oneCoatLitres, allCoatsLitres, exactLitres } = suggestion;
-  if (paintedSqft === null || coveragePerLitre === null || oneCoatLitres === null || allCoatsLitres === null) return '';
-  const subtraction = openings ? `${litreText(need)} - ${litreText(openings)} = ${litreText(paintedSqft)} sqft. ` : '';
-  return `${subtraction}${litreText(paintedSqft)} / ${litreText(coveragePerLitre)} sqft per litre = ${litreText(oneCoatLitres)} L a coat, × ${litreText(coats)} = ${litreText(allCoatsLitres)} L, + ${litreText(sparePercent)}% = ${litreText(exactLitres)} L`;
+interface RowFieldsProps {
+  row: PaintRowDraft;
+  rowId: string;
+  errorField: MeasureField | null;
+  onChange: (row: PaintRowDraft) => void;
+}
+
+const shownNumber = (row: PaintRowDraft, { key, startsAt }: Measurement): string => row.numbers[key] ?? String(startsAt ?? '');
+
+function NumberInput({ measurement, row, rowId, errorField, onChange, className }: RowFieldsProps & { measurement: Measurement; className?: string }): ReactElement {
+  return (
+    <PaintNumberField
+      id={`${rowId}-number-${measurement.key}`}
+      label={measurement.label}
+      unit={measurement.unit}
+      value={shownNumber(row, measurement)}
+      placeholder={measurement.startsAt === null ? undefined : String(measurement.startsAt)}
+      isInvalid={errorField === `numbers.${measurement.key}`}
+      errorId={`${rowId}-error`}
+      className={className}
+      onType={(typed) => onChange(changeNumber(row, measurement.key, typed))}
+    />
+  );
+}
+
+function MainAmountField({ settings, row, rowId, errorField, onChange, focusAfterRender }: RowFieldsProps & {
+  settings: PaintCatalog['settings'];
+  focusAfterRender: (elementId: string) => void;
+}): ReactElement {
+  const main = settings.measurements.at(0);
+  const isLitres = row.unit === 'L';
+  const needId = `${rowId}-need`;
+  return (
+    <div className={`${styles.field} ${styles.main}`}>
+      <label className={styles.label} htmlFor={needId}>{isLitres ? 'Paint needed' : main?.label}</label>
+      <span className={styles.need}>
+        <input
+          id={needId}
+          type="text"
+          className={styles.control}
+          inputMode="decimal"
+          autoComplete="off"
+          placeholder={isLitres ? 'e.g. 20' : 'e.g. 540'}
+          value={isLitres ? row.litres : row.numbers[main?.key ?? ''] ?? ''}
+          aria-invalid={errorField === (isLitres ? 'litres' : `numbers.${main?.key}`)}
+          aria-describedby={`${rowId}-error`}
+          onChange={(event) => onChange(isLitres
+            ? changeMeasure(row, { litres: event.target.value })
+            : changeNumber(row, main?.key ?? '', event.target.value))}
+        />
+        <select
+          className={styles.control}
+          aria-label="Unit"
+          value={row.unit}
+          onChange={(event) => {
+            onChange(changeUnit(row, event.target.value === 'L' ? 'L' : 'sqft', settings));
+            focusAfterRender(needId);
+          }}
+        >
+          <option value="sqft">{main?.unit || 'sqft'}</option>
+          <option value="L">L</option>
+        </select>
+      </span>
+    </div>
+  );
+}
+
+function summaryText(details: Measurement[], measure: PaintMeasure | null, suggestion: PaintSuggestion | undefined): string {
+  if (!measure || !suggestion) return details.length ? `${details.map(({ label }) => label).join(', ')} and waste` : 'Waste';
+  const amounts = details.map(({ key, label, startsAt }) => `${label} ${litreText(measure.numbers[key] ?? startsAt ?? 0)}`);
+  return `${[...amounts, `${litreText(measure.sparePercent)}% waste`].join(', ')}: ${litreText(suggestion.litres)} L`;
+}
+
+function RowDetails({ settings, measure, suggestion, ...fields }: RowFieldsProps & {
+  settings: PaintCatalog['settings'];
+  measure: PaintMeasure | null;
+  suggestion: PaintSuggestion | undefined;
+}): ReactElement {
+  const [isOpen, setIsOpen] = useState(false);
+  const { row, rowId, errorField, onChange } = fields;
+  const details = settings.measurements.slice(1).filter(({ startsAt }) => startsAt !== null);
+  return (
+    <details className={styles.maths} open={isOpen} onToggle={(event) => setIsOpen(event.currentTarget.open)}>
+      <summary>{summaryText(details, measure, suggestion)}</summary>
+      <div className={styles.details}>
+        {details.map((measurement) => <NumberInput key={measurement.key} measurement={measurement} {...fields} />)}
+        <PaintNumberField
+          id={`${rowId}-spare`}
+          label="Waste"
+          unit="%"
+          value={row.sparePercent}
+          isInvalid={errorField === 'sparePercent'}
+          errorId={`${rowId}-error`}
+          onType={(typed) => onChange(changeMeasure(row, { sparePercent: typed }))}
+        />
+      </div>
+      {measure && suggestion && <p className={styles.help}>{workingText(settings, measure, suggestion)}</p>}
+    </details>
+  );
+}
+
+function useRowSuggestion(row: PaintRowDraft, catalog: PaintCatalog) {
+  const { settings } = catalog;
+  const paint = catalog.paints.find((option) => option.key === row.key);
+  const checked = measureOf(row, settings);
+  const areaProblem = checked.ok && paint ? coverageProblem(checked.measure, paint, settings) : '';
+  const measure = checked.ok && hasMeasure(checked.measure, settings) && !areaProblem ? checked.measure : null;
+  const signature = measure ? JSON.stringify([row.key, measure]) : '';
+  const isSettled = useDebouncedValue(signature, SUGGESTION_DELAY_MS) === signature;
+  const query = usePaintSuggestion(row.key, isSettled ? measure : null, catalog);
+  const suggestion = measure && isSettled && !query.isPlaceholderData ? query.data : undefined;
+  const serverMessage = measure && isSettled && query.error ? userErrorText(query.error, 'The tins could not be worked out. Try again.') : '';
+  return {
+    paint,
+    measure,
+    suggestion,
+    errorField: checked.ok ? null : checked.field,
+    message: (checked.ok ? '' : checked.message) || areaProblem || serverMessage,
+    isWorking: measure !== null && !suggestion && !serverMessage,
+  };
 }
 
 export function PaintCalculatedRow({ row, catalog, rowId, onChange, onRemove, focusAfterRender }: {
@@ -26,111 +144,32 @@ export function PaintCalculatedRow({ row, catalog, rowId, onChange, onRemove, fo
   onRemove: () => void;
   focusAfterRender: (elementId: string) => void;
 }): ReactElement {
-  const [isDetailOpen, setIsDetailOpen] = useState(false);
-  const paint = catalog.paints.find((option) => option.key === row.key);
-  const checked = measureOf(row);
-  const areaProblem = checked.ok && paint ? coverageProblem(checked.measure, paint) : '';
-  const measure = checked.ok && checked.measure.need !== null && !areaProblem ? checked.measure : null;
-  const problem = checked.ok ? null : checked;
-  const signature = measure ? JSON.stringify([row.key, measure]) : '';
-  const isSettled = useDebouncedValue(signature, SUGGESTION_DELAY_MS) === signature;
-  const query = usePaintSuggestion(row.key, isSettled ? measure : null);
-  const suggestion = measure && isSettled && !query.isPlaceholderData ? query.data : undefined;
-  const serverMessage = measure && isSettled && query.error ? userErrorText(query.error, 'The tins could not be worked out. Try again.') : '';
-
+  const { paint, measure, suggestion, errorField, message, isWorking } = useRowSuggestion(row, catalog);
+  const { settings } = catalog;
   const isLitres = row.unit === 'L';
-  const needId = `${rowId}-need`;
-  const errorId = `${rowId}-error`;
-  const summary = measure && suggestion && !isLitres
-    ? `${litreText(measure.coats)} ${measure.coats === 1 ? 'coat' : 'coats'}, ${litreText(measure.sparePercent)}% spare: ${litreText(suggestion.litres)} L`
-    : 'Coats and spare';
+  const fields = { row, rowId, errorField, onChange };
+  const besideMain = isLitres ? [] : settings.measurements.slice(1).filter(({ startsAt }) => startsAt === null);
 
   return (
     <li className={styles.paint}>
-      <div className={isLitres ? styles.askLitres : styles.ask}>
-        <PaintSelect id={`${rowId}-paint`} value={row.key} paints={catalog.paints} onChange={(key) => onChange(changePaint(row, key))} />
-        <div className={`${styles.field} ${styles.wall}`}>
-          <label className={styles.label} htmlFor={needId}>{isLitres ? 'Paint needed' : 'Wall'}</label>
-          <span className={styles.need}>
-            <input
-              id={needId}
-              type="text"
-              className={styles.control}
-              inputMode="decimal"
-              autoComplete="off"
-              placeholder={isLitres ? 'e.g. 20' : 'e.g. 540'}
-              value={row.need}
-              aria-invalid={problem?.field === 'need'}
-              aria-describedby={errorId}
-              onChange={(event) => onChange(changeMeasure(row, { need: event.target.value }))}
-            />
-            <select
-              className={styles.control}
-              aria-label="Unit"
-              value={row.unit}
-              onChange={(event) => {
-                onChange(changeMeasure(row, { unit: event.target.value === 'L' ? 'L' : 'sqft', need: '' }));
-                focusAfterRender(needId);
-              }}
-            >
-              <option value="sqft">sqft</option>
-              <option value="L">L</option>
-            </select>
-          </span>
+      <div className={styles.ask}>
+        <div className={styles.fields}>
+          <PaintSelect id={`${rowId}-paint`} value={row.key} paints={catalog.paints} onChange={(key) => onChange(changePaint(row, key))} />
+          <MainAmountField settings={settings} focusAfterRender={focusAfterRender} {...fields} />
+          {besideMain.map((measurement) => <NumberInput key={measurement.key} measurement={measurement} className={styles.extra} {...fields} />)}
         </div>
-        {!isLitres && (
-          <div className={`${styles.field} ${styles.openings}`}>
-            <label className={styles.label} htmlFor={`${rowId}-openings`}>Doors and windows</label>
-            <span className={styles.unitBox}>
-              <input
-                id={`${rowId}-openings`}
-                type="text"
-                className={styles.control}
-                inputMode="decimal"
-                autoComplete="off"
-                placeholder="e.g. 40"
-                value={row.openings}
-                aria-invalid={problem?.field === 'openings'}
-                aria-describedby={errorId}
-                onChange={(event) => onChange(changeMeasure(row, { openings: event.target.value }))}
-              />
-              <span className={styles.unit}>sqft</span>
-            </span>
-          </div>
-        )}
         <button type="button" className={styles.icon} aria-label={`Remove ${paint?.name ?? row.key}`} onClick={onRemove}>×</button>
       </div>
-      <p id={errorId} className={styles.error} role="status">{problem?.message || areaProblem || serverMessage}</p>
-      {!isLitres && (
-        <details className={styles.maths} open={isDetailOpen} onToggle={(event) => setIsDetailOpen(event.currentTarget.open)}>
-          <summary>{summary}</summary>
-          <div className={styles.details}>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor={`${rowId}-coats`}>Coats</label>
-              <input id={`${rowId}-coats`} type="text" className={styles.control} inputMode="decimal" autoComplete="off" value={row.coats} aria-invalid={problem?.field === 'coats'} aria-describedby={errorId}
-                onChange={(event) => onChange(changeMeasure(row, { coats: event.target.value }))} />
-            </div>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor={`${rowId}-spare`}>Spare</label>
-              <span className={styles.unitBox}>
-                <input id={`${rowId}-spare`} type="text" className={styles.control} inputMode="decimal" autoComplete="off" value={row.sparePercent} aria-invalid={problem?.field === 'sparePercent'} aria-describedby={errorId}
-                  onChange={(event) => onChange(changeMeasure(row, { sparePercent: event.target.value }))} />
-                <span className={styles.unit}>%</span>
-              </span>
-            </div>
-          </div>
-          {measure && suggestion && (
-            <p className={styles.help}>{workingText(measure.need ?? 0, measure.openings ?? 0, measure.coats, measure.sparePercent, suggestion)}</p>
-          )}
-        </details>
-      )}
+      <p id={`${rowId}-error`} className={styles.error} role="status">{message}</p>
+      {!isLitres && <RowDetails settings={settings} measure={measure} suggestion={suggestion} {...fields} />}
       {paint && (
         <PaintTinChoice
           paint={paint}
+          mainName={mainNameOf(settings)}
           canSeeCosts={catalog.canSeeCosts}
           counts={row.counts}
           suggestion={suggestion}
-          isWorking={measure !== null && !suggestion && !serverMessage}
+          isWorking={isWorking}
           rowId={rowId}
           onCounts={(counts) => onChange({ ...row, counts })}
         />

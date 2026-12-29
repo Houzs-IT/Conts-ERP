@@ -121,6 +121,12 @@ const SUB_CATEGORY_USES: readonly CodeUse[] = [
   { table: 'public.project_trade_tasks', column: 'trade_code', one: 'site task', many: 'site tasks' },
   { table: 'public.project_task_categories', column: 'trade_code', one: 'site task type', many: 'site task types' },
   { table: 'scm.acc_sub_category_accounts', column: 'sub_category_code', one: 'account setting', many: 'account settings' },
+  { table: '(select jsonb_array_elements_text(sub_categories) as code from scm.material_calculations) as calculation_works', column: 'code', one: 'calculation', many: 'calculations' },
+  {
+    table: `(select jsonb_array_elements_text(coalesce(formula->'subCategories', '[]'::jsonb)) as code
+              from scm.material_calculations cross join lateral jsonb_array_elements(formulas) as formula) as calculation_materials`,
+    column: 'code', one: 'calculation formula', many: 'calculation formulas',
+  },
 ];
 
 const SUB_CATEGORY_USES_SQL = `${SUB_CATEGORY_USES

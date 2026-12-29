@@ -1,6 +1,6 @@
 import { COVERAGE_UNITS, type CoverageUnit, type PieceCoverage } from '../../../vendor/shared/material-formula';
 import type { MfgProductRow } from '../../../vendor/scm/lib/mfg-products-queries';
-import { parseTypedAmount } from './material-formulas/formulaText';
+import { parseTypedAmount } from './calculation/typedAmount';
 
 export const PAINT_SUB_CATEGORY = 'PAINT_SEALANT';
 

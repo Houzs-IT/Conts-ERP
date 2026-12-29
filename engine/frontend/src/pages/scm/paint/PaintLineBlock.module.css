@@ -30,14 +30,16 @@
 .paint:first-child { padding-top: 0; border-top: 0; }
 .paint:last-child { padding-bottom: 0; }
 
-.ask, .askLitres, .pickAsk { display: grid; gap: var(--space-2); align-items: end; }
-.ask { grid-template-columns: minmax(0, 1fr) 190px 150px 34px; }
-.askLitres { grid-template-columns: minmax(0, 1fr) 190px 34px; }
+.ask, .pickAsk { display: grid; gap: var(--space-2); align-items: end; }
+.ask { grid-template-columns: minmax(0, 1fr) 34px; }
+.fields { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: flex-end; }
+.fields > :first-child { flex: 1 1 200px; }
+.main { flex: 0 1 190px; }
+.extra { flex: 1 1 130px; max-width: 150px; }
 .pickAsk { grid-template-columns: minmax(0, 1fr) minmax(0, 340px); align-items: start; }
 
 .field { display: flex; flex-direction: column; gap: var(--space-1); }
 .label { font-size: var(--fs-11); font-weight: 600; color: var(--fg-muted); }
-.wall, .openings { align-self: end; }
 
 .control {
   width: 100%;
@@ -99,7 +101,7 @@
 
 .maths { margin-top: var(--space-2); }
 .maths summary { min-height: 28px; line-height: 28px; font-weight: 600; cursor: pointer; }
-.details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); max-width: 320px; margin-bottom: var(--space-1); }
+.details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); align-items: end; max-width: 320px; margin-bottom: var(--space-1); }
 
 .answer { margin-top: var(--space-3); }
 .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
@@ -151,16 +153,14 @@
   .icon { width: 44px; height: 44px; }
   .check, .linkButton { min-height: 44px; }
   .maths summary { min-height: 44px; line-height: 44px; }
-  .ask { grid-template-columns: minmax(0, 1fr) 190px 150px 44px; }
-  .askLitres { grid-template-columns: minmax(0, 1fr) 190px 44px; }
+  .ask { grid-template-columns: minmax(0, 1fr) 44px; }
   .pickLine { grid-template-columns: minmax(0, 1fr) 120px 44px; }
 }
 
 @container paint-block (max-width: 640px) {
   .two, .pickAsk { grid-template-columns: minmax(0, 1fr); }
-  .ask, .askLitres { grid-template-columns: minmax(0, 1fr) 44px; }
-  .ask > :first-child, .askLitres > :first-child { grid-column: 1 / -1; }
-  .ask > .wall { grid-column: 1 / -1; }
+  .fields > :first-child, .main { flex-basis: 100%; }
+  .extra { max-width: none; }
   .pickLine { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; }
 }
 

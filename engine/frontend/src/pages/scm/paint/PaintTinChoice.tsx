@@ -24,8 +24,9 @@ function mixReason(mix: PaintMix, position: number, canSeeCosts: boolean): strin
   return `${fmtMoneySen(mix.moreSen)} more, ${extra}`;
 }
 
-export function PaintTinChoice({ paint, canSeeCosts, counts, suggestion, isWorking, rowId, onCounts }: {
+export function PaintTinChoice({ paint, mainName, canSeeCosts, counts, suggestion, isWorking, rowId, onCounts }: {
   paint: PaintOption;
+  mainName: string;
   canSeeCosts: boolean;
   counts: Record<string, string> | null;
   suggestion: PaintSuggestion | undefined;
@@ -90,7 +91,7 @@ export function PaintTinChoice({ paint, canSeeCosts, counts, suggestion, isWorki
                 ? 'Working out the tins...'
                 : suggestion
                   ? 'Add supplier prices to get a suggestion, or type the tins.'
-                  : 'Type the sqft or litres to get the cheapest tins, or type the tins yourself.'}
+                  : `Type the ${mainName} or litres to get the cheapest tins, or type the tins yourself.`}
             </p>
           )}
         </div>

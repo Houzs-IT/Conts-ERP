@@ -5,6 +5,7 @@ import { PaintLineBlock } from './PaintLineBlock';
 import { draftFromSaved, isSameDraft, lineProblem, toSaveRequest } from './paintLineDraft';
 import { linePaintsKey, savePaintLine, useLinePaints, usePaintCatalog } from './paintLineQueries';
 import type { PaintLineDraft } from './paintLineTypes';
+import { readStoredDraft } from './storedPaintDraft';
 
 interface EditedPaintLine { baseline: PaintLineDraft; draft: PaintLineDraft; closedBy: string | null }
 type EditedPaintLines = Partial<Record<string, EditedPaintLine>>;
@@ -64,10 +65,13 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
     });
   }, [savedLines, takeRowId]);
 
+  const isChanged = ({ baseline, draft }: EditedPaintLine): boolean =>
+    catalog ? !isSameDraft(baseline, draft, catalog.settings) : baseline !== draft;
+
   const changedLines = (keptItemIds: readonly string[]): Array<[string, EditedPaintLine]> =>
     keptItemIds.flatMap((itemId): Array<[string, EditedPaintLine]> => {
       const line = editedLines[itemId];
-      return line && !isSameDraft(line.baseline, line.draft) ? [[itemId, line]] : [];
+      return line && isChanged(line) ? [[itemId, line]] : [];
     });
 
   const isNewPaintLine = (itemCode: string): boolean =>
@@ -109,7 +113,7 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
     if (!pendingLine || projectId === null || !catalog) return '';
     if (savedItemId === null) return `${lineName}: the paint was not saved because the new line is not on the order yet.`;
     try {
-      await savePaintLine(projectId, savedItemId, toSaveRequest(pendingLine[1].draft, catalog.paints));
+      await savePaintLine(projectId, savedItemId, toSaveRequest(pendingLine[1].draft, catalog));
       return '';
     } catch (error) {
       return `${lineName}: the line is saved, but its paint is not. ${userErrorText(error, 'Check your connection.')} Press Edit and add the paint again.`;
@@ -119,7 +123,7 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
   const findProblem = (keptItemIds: readonly string[], nameOf: (itemId: string) => string): string => {
     if (!catalog) return '';
     for (const [itemId, line] of changedLines(keptItemIds)) {
-      const problem = lineProblem(line.draft, catalog.paints, nameOf(itemId));
+      const problem = lineProblem(line.draft, catalog, nameOf(itemId));
       if (problem) return problem;
     }
     return '';
@@ -132,7 +136,7 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
     try {
       for (const [itemId, line] of pendingLines) {
         try {
-          await savePaintLine(projectId, itemId, toSaveRequest(line.draft, catalog.paints));
+          await savePaintLine(projectId, itemId, toSaveRequest(line.draft, catalog));
         } catch (error) {
           const reason = userErrorText(error, 'Check your connection and try again.');
           return { ok: false, message: `Raw materials for ${lineNames.current[itemId] ?? 'a line'}: ${reason}` };
@@ -149,8 +153,10 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
   const unsavedDrafts: PaintDrafts = Object.fromEntries(changedLines(Object.keys(editedLines)).map(([lineId, { draft }]) => [lineId, draft]));
 
   const restoreDrafts = (drafts: PaintDrafts | undefined): void => {
-    const restored = Object.entries(drafts ?? {}).flatMap(([lineId, draft]) => (draft ? [[lineId, { ...blankLine(), draft }] as const] : []));
-    lastRowId.current = Math.max(lastRowId.current, ...restored.flatMap(([, { draft }]) => draft.rows.map(({ id }) => id)));
+    const restored = Object.entries(drafts ?? {}).flatMap(([lineId, stored]) => {
+      const draft = readStoredDraft(stored, takeRowId);
+      return draft ? [[lineId, { ...blankLine(), draft }] as const] : [];
+    });
     setEditedLines(Object.fromEntries(restored));
   };
 

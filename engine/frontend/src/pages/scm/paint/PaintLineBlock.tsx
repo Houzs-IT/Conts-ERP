@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { measureOf, newPaintRow, readTinCount, switchCalculated } from './paintLineDraft';
+import { hasMeasure, mainNameOf, measureOf, newPaintRow, readTinCount, switchCalculated } from './paintLineDraft';
 import { fetchPaintSuggestion, paintSuggestionKey } from './paintLineQueries';
-import type { PaintCatalog, PaintLineDraft, PaintRowDraft, PaintSuggestion, TinCount, UnlistedTin } from './paintLineTypes';
+import type { PaintCatalog, PaintLineDraft, PaintMeasure, PaintRowDraft, PaintSuggestion, TinCount, UnlistedTin } from './paintLineTypes';
 import { PaintCalculatedRow } from './PaintCalculatedRow';
 import { PaintPickRow } from './PaintPickRow';
 import styles from './PaintLineBlock.module.css';
@@ -54,21 +54,25 @@ export function PaintLineBlock({ lineName, draft, catalog, closedBy, canEdit, un
     setFocusTargetId(null);
   }, [focusTargetId]);
 
+  const measuredOf = (row: PaintRowDraft): PaintMeasure | null => {
+    const checked = measureOf(row, catalog.settings);
+    return checked.ok && hasMeasure(checked.measure, catalog.settings) ? checked.measure : null;
+  };
+
   const suggestedFor = (row: PaintRowDraft): TinCount[] | null => {
-    const checked = measureOf(row);
-    if (!checked.ok || checked.measure.need === null) return null;
-    const cached = queryClient.getQueryData<PaintSuggestion>(paintSuggestionKey(row.key, checked.measure));
+    const measure = measuredOf(row);
+    if (!measure) return null;
+    const cached = queryClient.getQueryData<PaintSuggestion>(paintSuggestionKey(row.key, measure, catalog));
     return cached?.mixes[0]?.tins ?? null;
   };
 
   const toggleCalculated = async (isCalculated: boolean): Promise<void> => {
     const fetches = isCalculated ? [] : draft.rows.flatMap((row) => {
-      const checked = measureOf(row);
-      if (row.counts || !checked.ok || checked.measure.need === null || suggestedFor(row)) return [];
-      const { measure } = checked;
+      const measure = measuredOf(row);
+      if (row.counts || !measure || suggestedFor(row)) return [];
       return [queryClient.fetchQuery({
-        queryKey: paintSuggestionKey(row.key, measure),
-        queryFn: ({ signal }) => fetchPaintSuggestion(row.key, measure, signal),
+        queryKey: paintSuggestionKey(row.key, measure, catalog),
+        queryFn: ({ signal }) => fetchPaintSuggestion(row.key, measure, catalog, signal),
         retry: false,
       })];
     });
@@ -78,14 +82,14 @@ export function PaintLineBlock({ lineName, draft, catalog, closedBy, canEdit, un
       if (!isMounted.current) return;
       setIsSwitching(false);
     }
-    onChange(switchCalculated(draft, isCalculated, suggestedFor));
+    onChange(switchCalculated(draft, isCalculated, suggestedFor, catalog.settings));
   };
 
   const addPaint = (): void => {
     const unused = catalog.paints.find((paint) => !draft.rows.some((row) => row.key === paint.key)) ?? catalog.paints[0];
     if (!unused) return;
     const rowNumber = takeRowId();
-    onChange({ ...draft, rows: [...draft.rows, newPaintRow(rowNumber, unused.key)] });
+    onChange({ ...draft, rows: [...draft.rows, newPaintRow(rowNumber, unused.key, catalog.settings)] });
     setFocusTargetId(`${idBase}-${rowNumber}-${draft.isCalculated ? 'need' : 'size-0'}`);
   };
 
@@ -113,7 +117,7 @@ export function PaintLineBlock({ lineName, draft, catalog, closedBy, canEdit, un
         {draft.rows.length > 0 && (
           <label className={styles.check}>
             <input type="checkbox" checked={draft.isCalculated} disabled={isSwitching} onChange={(event) => void toggleCalculated(event.target.checked)} />
-            <span>Calculate from sqft or litres (optional)</span>
+            <span>Calculate from {mainNameOf(catalog.settings)} or litres (optional)</span>
           </label>
         )}
       </div>
@@ -139,7 +143,7 @@ export function PaintLineBlock({ lineName, draft, catalog, closedBy, canEdit, un
         )}
         {catalog.paints.length > 0
           ? <button type="button" id={addId} className={styles.linkButton} onClick={addPaint}>+ Add paint</button>
-          : <p className={styles.help}>No paints are set up yet.</p>}
+          : <p className={styles.help}>No raw materials to pick yet. Choose the sub-categories in Products, Calculation.</p>}
       </fieldset>
       <UnlistedNotice tins={unlistedTins} />
     </section>

@@ -1,7 +1,7 @@
 /* The Products page with the Conts renovation switch on: only SKU Master,
    Maintenance, Combo Pricing and Variants; a hidden ?tab lands on the
    renovation SKU Master; the Fabrics maintenance list is gone. */
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
@@ -17,6 +17,10 @@ vi.mock('../../../vendor/scm/lib/product-models-queries', async (orig) => ({
   ...(await orig<typeof import('../../../vendor/scm/lib/product-models-queries')>()),
   useBrandingPool: () => ({ pool: [], distinct: [] }),
 }));
+vi.mock('../../../vendor/scm/lib/material-calculation-queries', () => ({
+  useMaterialCalculations: () => ({ data: { calculations: [], canEdit: true } }),
+  useSaveMaterialCalculation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
 
 import { Products } from '../Products';
 import { NotifyProvider } from '../../../vendor/scm/components/NotifyDialog';
@@ -31,9 +35,9 @@ const open = (url: string) =>
   );
 
 describe('Products page, Conts renovation catalog', () => {
-  test('shows SKU Master, Maintenance, Combo Pricing, Variants and Fabric Converter', () => {
+  test('shows SKU Master, Maintenance, Combo Pricing, Variants, Fabric Converter and Calculation', () => {
     open('/scm/products');
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['SKU Master', 'Maintenance', 'Combo Pricing', 'Variants', 'Fabric Converter']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['SKU Master', 'Maintenance', 'Combo Pricing', 'Variants', 'Fabric Converter', 'Calculation']);
   });
 
   test('a hidden tab in the URL opens the renovation SKU Master', () => {
@@ -47,5 +51,16 @@ describe('Products page, Conts renovation catalog', () => {
     open('/scm/products?tab=maintenance');
     expect(screen.getAllByText('Fabrics').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Brandings').length).toBeGreaterThan(0);
+  });
+
+  test('the Calculation tab asks before unsaved changes are left behind', async () => {
+    open('/scm/products?tab=calculation');
+    expect(screen.getByRole('button', { name: /^Painting/ }).getAttribute('aria-current')).toBe('true');
+    fireEvent.change(screen.getByLabelText('Selection name'), { target: { value: 'Paint work' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Variants' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    expect(screen.getByDisplayValue('Paint work')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByDisplayValue('Painting')).toBeTruthy();
   });
 });

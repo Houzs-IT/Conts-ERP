@@ -1,6 +1,7 @@
 import { skipToken, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { api } from '../../../api/client';
 import { getActiveCompanyId } from '../../../lib/activeCompany';
+import type { FormulaSettings } from '../../../vendor/shared/material-formula';
 import { authedFetch } from '../../../vendor/scm/lib/authed-fetch';
 import { matchAddedLines, type AddedLine, type OrderLineRow } from './matchAddedLines';
 import type { PaintCatalog, PaintMeasure, PaintSaveRequest, PaintSuggestion, SavedPaintLines } from './paintLineTypes';
@@ -10,11 +11,19 @@ const companyKey = (): string => String(getActiveCompanyId() ?? 'default');
 
 const isRefusedRequest = (error: Error): boolean => 'status' in error && error.status === 400;
 
-export function usePaintCatalog(isEnabled: boolean): UseQueryResult<PaintCatalog> {
+const draftQuery = (draftSettings: FormulaSettings | undefined): Record<string, string> =>
+  draftSettings ? { draft: JSON.stringify(draftSettings) } : {};
+
+export function usePaintCatalog(isEnabled: boolean, draftSettings?: FormulaSettings): UseQueryResult<PaintCatalog> {
   return useQuery({
-    queryKey: ['paint-catalog', companyKey()],
-    queryFn: () => api.get<PaintCatalog>(`${BETA_PATH}/paints`),
+    queryKey: ['paint-catalog', companyKey(), draftSettings ?? null],
+    queryFn: async ({ signal }) => {
+      const search = new URLSearchParams(draftQuery(draftSettings)).toString();
+      const catalog = await api.get<PaintCatalog>(`${BETA_PATH}/paints${search ? `?${search}` : ''}`, { signal });
+      return { ...catalog, draftSettings };
+    },
     enabled: isEnabled,
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === companyKey() ? previous : undefined),
   });
 }
 
@@ -39,29 +48,24 @@ export function useLinePaints(
   });
 }
 
-export function paintSuggestionKey(key: string, measure: PaintMeasure): readonly unknown[] {
-  const { need, unit, openings, coats, sparePercent } = measure;
-  return ['paint-suggestion', companyKey(), key, need, unit, openings, coats, sparePercent];
+type SuggestionSettings = Pick<PaintCatalog, 'settings' | 'draftSettings'>;
+
+export function paintSuggestionKey(key: string, measure: PaintMeasure, { settings }: SuggestionSettings): readonly unknown[] {
+  return ['paint-suggestion', companyKey(), key, measure, settings];
 }
 
-export function fetchPaintSuggestion(key: string, measure: PaintMeasure, signal: AbortSignal): Promise<PaintSuggestion> {
-  const query = new URLSearchParams({
-    key,
-    need: String(measure.need),
-    unit: measure.unit,
-    openings: String(measure.openings ?? 0),
-    coats: String(measure.coats),
-    sparePercent: String(measure.sparePercent),
-  });
+export function fetchPaintSuggestion(
+  key: string, measure: PaintMeasure, { draftSettings }: SuggestionSettings, signal: AbortSignal,
+): Promise<PaintSuggestion> {
+  const query = new URLSearchParams({ key, measure: JSON.stringify(measure), ...draftQuery(draftSettings) });
   return api.get<PaintSuggestion>(`${BETA_PATH}/paint-suggestion?${query.toString()}`, { signal });
 }
 
-export function usePaintSuggestion(key: string, measure: PaintMeasure | null): UseQueryResult<PaintSuggestion> {
+export function usePaintSuggestion(key: string, measure: PaintMeasure | null, catalog: SuggestionSettings): UseQueryResult<PaintSuggestion> {
   return useQuery({
-    queryKey: measure ? paintSuggestionKey(key, measure) : ['paint-suggestion', companyKey(), key, null],
-    queryFn: measure?.need ? ({ signal }) => fetchPaintSuggestion(key, measure, signal) : skipToken,
-    placeholderData: (previous, previousQuery) =>
-      measure?.need && previousQuery?.queryKey[2] === key ? previous : undefined,
+    queryKey: measure ? paintSuggestionKey(key, measure, catalog) : ['paint-suggestion', companyKey(), key, null],
+    queryFn: measure ? ({ signal }) => fetchPaintSuggestion(key, measure, catalog, signal) : skipToken,
+    placeholderData: (previous, previousQuery) => (measure && previousQuery?.queryKey[2] === key ? previous : undefined),
     retry: (failureCount, error) => !isRefusedRequest(error) && failureCount < 1,
   });
 }

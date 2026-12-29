@@ -1,21 +1,23 @@
+import { MAX_WASTE_PERCENT, solveFormula, type FormulaSettings, type Measurement } from '../../../vendor/shared/material-formula';
 import type {
-  PaintLineDraft, PaintMeasure, PaintOption, PaintRowDraft, PaintSaveRequest, PaintTinPick, SavedPaintLine, TinCount,
+  PaintCatalog, PaintLineDraft, PaintMeasure, PaintOption, PaintRowDraft, PaintSaveRequest, PaintTinPick, SavedPaintLine, TinCount,
 } from './paintLineTypes';
 
-const DEFAULT_COATS = 2;
-const DEFAULT_SPARE_PERCENT = 5;
 const MAX_LITRES = 1000;
-const MAX_COATS = 20;
-const MAX_SPARE_PERCENT = 100;
-const MAX_SQFT = 1_000_000;
+const MAX_NUMBER = 1_000_000;
 const MAX_TINS = 100_000;
 const MAX_DECIMALS = 4;
+const EXAMPLE_MAIN_NUMBER = 540;
+const EXAMPLE_OTHER_NUMBER = 40;
 const WHOLE_DIGITS = String.raw`(\d+|\d{1,3}(,\d{3})+)`;
 const WHOLE_PATTERN = new RegExp(`^${WHOLE_DIGITS}$`);
 const DECIMAL_PATTERN = new RegExp(`^(${WHOLE_DIGITS}(\\.\\d*)?|\\.\\d+)$`);
+const TOO_PRECISE = 'Use at most 4 decimal places.';
 
-type MeasureField = 'need' | 'openings' | 'coats' | 'sparePercent';
-type MeasureResult = { ok: true; measure: PaintMeasure } | { ok: false; message: string; field: MeasureField };
+type PaintList = Pick<PaintCatalog, 'paints' | 'settings'>;
+export type MeasureField = 'litres' | 'sparePercent' | `numbers.${string}`;
+type Refusal = { ok: false; message: string; field: MeasureField };
+type MeasureResult = { ok: true; measure: PaintMeasure } | Refusal;
 
 const blankPicks = (): PaintTinPick[] => [{ code: null, qty: '' }];
 
@@ -44,10 +46,13 @@ function tinCountProblem(typedCounts: readonly string[]): string {
   return refused.every((typed) => WHOLE_PATTERN.test(typed.trim())) ? 'Type up to 100,000 tins.' : 'type whole tins only.';
 }
 
-export function newPaintRow(id: number, key: string): PaintRowDraft {
+export function newPaintRow(id: number, key: string, { measurements, formula }: FormulaSettings): PaintRowDraft {
+  const startingNumbers = measurements.flatMap(({ key: numberKey, startsAt }): Array<[string, string]> => (
+    startsAt === null ? [] : [[numberKey, String(startsAt)]]
+  ));
   return {
-    id, key, need: '', unit: 'sqft', openings: '',
-    coats: String(DEFAULT_COATS), sparePercent: String(DEFAULT_SPARE_PERCENT), counts: null, picks: blankPicks(),
+    id, key, unit: 'sqft', litres: '', numbers: Object.fromEntries(startingNumbers),
+    sparePercent: String(formula.wastePercent), counts: null, picks: blankPicks(),
   };
 }
 
@@ -62,10 +67,11 @@ export function draftFromSaved(saved: SavedPaintLine, takeId: () => number): Pai
     rows: saved.paints.map((paint) => ({
       id: takeId(),
       key: paint.key,
-      need: paint.need === null ? '' : String(paint.need),
       unit: paint.unit,
-      openings: paint.openings === null ? '' : String(paint.openings),
-      coats: String(paint.coats),
+      litres: paint.litres === null ? '' : String(paint.litres),
+      numbers: Object.fromEntries(Object.entries(paint.numbers).flatMap(([numberKey, amount]): Array<[string, string]> => (
+        amount === null ? [] : [[numberKey, String(amount)]]
+      ))),
       sparePercent: String(paint.sparePercent),
       counts: paint.tins.length
         ? Object.fromEntries(paint.tins.map((tin): [string, string] => [tin.code, String(tin.count)]))
@@ -81,10 +87,18 @@ export function changePaint(row: PaintRowDraft, key: string): PaintRowDraft {
 
 export function changeMeasure(
   row: PaintRowDraft,
-  patch: Partial<Pick<PaintRowDraft, 'need' | 'unit' | 'openings' | 'coats' | 'sparePercent'>>,
+  patch: Partial<Pick<PaintRowDraft, 'litres' | 'sparePercent'>>,
 ): PaintRowDraft {
-  const hasNewUnit = patch.unit !== undefined && patch.unit !== row.unit;
-  return { ...row, ...patch, ...(hasNewUnit ? { need: '' } : {}), counts: null };
+  return { ...row, ...patch, counts: null };
+}
+
+export function changeNumber(row: PaintRowDraft, numberKey: string, typed: string): PaintRowDraft {
+  return { ...row, numbers: { ...row.numbers, [numberKey]: typed }, counts: null };
+}
+
+export function changeUnit(row: PaintRowDraft, unit: PaintRowDraft['unit'], { measurements }: FormulaSettings): PaintRowDraft {
+  if (unit === row.unit) return row;
+  return { ...changeNumber(row, measurements.at(0)?.key ?? '', ''), unit, litres: '' };
 }
 
 function picksFromCounts(counts: Record<string, string>): PaintTinPick[] {
@@ -101,98 +115,132 @@ function countsFromPicks(picks: readonly PaintTinPick[]): Record<string, string>
   return entries.length ? Object.fromEntries(entries) : null;
 }
 
+function hasTypedMeasure(row: PaintRowDraft, { measurements }: FormulaSettings): boolean {
+  if (row.unit === 'L') return row.litres.trim() !== '';
+  const main = measurements.at(0);
+  const typed = (row.numbers[main?.key ?? ''] ?? '').trim();
+  return typed !== '' && typed !== String(main?.startsAt);
+}
+
 export function switchCalculated(
   draft: PaintLineDraft,
   isCalculated: boolean,
   suggestedFor: (row: PaintRowDraft) => TinCount[] | null,
+  settings: FormulaSettings,
 ): PaintLineDraft {
   if (isCalculated === draft.isCalculated) return draft;
   const rows = draft.rows.map((row) => {
-    if (isCalculated) return { ...row, counts: row.need.trim() === '' ? countsFromPicks(row.picks) : null };
+    if (isCalculated) return { ...row, counts: hasTypedMeasure(row, settings) ? null : countsFromPicks(row.picks) };
     if (row.counts) return { ...row, picks: picksFromCounts(row.counts) };
     return { ...row, picks: picksFromTins(suggestedFor(row) ?? []) };
   });
   return { isCalculated, rows };
 }
 
-function savableMeasure(row: PaintRowDraft): PaintMeasure {
-  const typedNeed = readDecimal(row.need);
-  const maxNeed = row.unit === 'L' ? MAX_LITRES : MAX_SQFT;
-  const need = typedNeed !== null && typedNeed > 0 && typedNeed <= maxNeed ? typedNeed : null;
-  const openings = row.unit === 'L' ? null : readDecimal(row.openings);
-  const coats = readDecimal(row.coats);
-  const sparePercent = row.sparePercent.trim() === '' ? 0 : readDecimal(row.sparePercent);
+export function mainNameOf({ measurements }: FormulaSettings): string {
+  const main = measurements.at(0);
+  return main?.unit || main?.label.toLowerCase() || 'sqft';
+}
+
+export function hasMeasure({ unit, litres, numbers }: PaintMeasure, { measurements }: FormulaSettings): boolean {
+  if (unit === 'L') return litres !== null;
+  return typeof numbers[measurements.at(0)?.key ?? ''] === 'number';
+}
+
+const readWaste = (typed: string): number | null => (typed.trim() === '' ? 0 : readDecimal(typed));
+
+function savableNumber(typed: string): number | null {
+  const amount = readDecimal(typed);
+  return amount !== null && amount <= MAX_NUMBER ? amount : null;
+}
+
+function savableMeasure(row: PaintRowDraft, { measurements, formula }: FormulaSettings): PaintMeasure {
+  const litres = row.unit === 'L' ? readDecimal(row.litres) : null;
+  const sparePercent = readWaste(row.sparePercent);
   return {
-    need,
     unit: row.unit,
-    openings: openings !== null && openings < (need ?? MAX_SQFT) ? openings : null,
-    coats: coats !== null && coats > 0 && coats <= MAX_COATS ? coats : DEFAULT_COATS,
-    sparePercent: sparePercent !== null && sparePercent <= MAX_SPARE_PERCENT ? sparePercent : DEFAULT_SPARE_PERCENT,
+    litres: litres !== null && litres > 0 && litres <= MAX_LITRES ? litres : null,
+    numbers: Object.fromEntries(measurements.map(({ key }): [string, number | null] => [key, savableNumber(row.numbers[key] ?? '')])),
+    sparePercent: sparePercent !== null && sparePercent <= MAX_WASTE_PERCENT ? sparePercent : formula.wastePercent,
   };
 }
 
-export function measureOf(row: PaintRowDraft): MeasureResult {
-  const accepted: MeasureResult = { ok: true, measure: savableMeasure(row) };
-  const refuse = (field: MeasureField, message: string): MeasureResult => ({ ok: false, field, message });
-  const tooPrecise = (field: MeasureField): MeasureResult => refuse(field, 'Use at most 4 decimal places.');
-  if (row.need.trim() === '') return accepted;
-  const need = readDecimal(row.need);
-  if (hasTooManyDecimals(row.need)) return tooPrecise('need');
-  if (need === null || need <= 0) return refuse('need', 'Type a number above 0, like 540.');
-  if (row.unit === 'L') return need > MAX_LITRES ? refuse('need', 'Type up to 1,000 litres.') : accepted;
-  if (need > MAX_SQFT) return refuse('need', 'That area is too large. Check the sqft.');
-  const coats = readDecimal(row.coats);
-  if (hasTooManyDecimals(row.coats)) return tooPrecise('coats');
-  if (coats === null || coats <= 0) return refuse('coats', 'Type the coats.');
-  if (coats > MAX_COATS) return refuse('coats', 'Type up to 20 coats.');
-  if (hasTooManyDecimals(row.sparePercent)) return tooPrecise('sparePercent');
-  const sparePercent = row.sparePercent.trim() === '' ? 0 : readDecimal(row.sparePercent);
-  if (sparePercent === null) return refuse('sparePercent', 'Type the spare as a number, like 5.');
-  if (sparePercent > MAX_SPARE_PERCENT) return refuse('sparePercent', 'Type the spare from 0 to 100.');
-  if (hasTooManyDecimals(row.openings)) return tooPrecise('openings');
-  const openings = readDecimal(row.openings);
-  if (row.openings.trim() !== '' && openings === null) {
-    return refuse('openings', 'Type the doors and windows as a number, like 40.');
+const refuse = (field: MeasureField, message: string): Refusal => ({ ok: false, field, message });
+
+function litresProblem(typed: string): Refusal | null {
+  if (typed.trim() === '') return null;
+  if (hasTooManyDecimals(typed)) return refuse('litres', TOO_PRECISE);
+  const litres = readDecimal(typed);
+  if (litres === null || litres <= 0) return refuse('litres', 'Type a number above 0, like 20.');
+  return litres > MAX_LITRES ? refuse('litres', 'Type up to 1,000 litres.') : null;
+}
+
+function numberProblem(typed: string, { key, label, startsAt }: Measurement, isMain: boolean): Refusal | null {
+  if (typed.trim() === '') return null;
+  const field: MeasureField = `numbers.${key}`;
+  if (hasTooManyDecimals(typed)) return refuse(field, TOO_PRECISE);
+  const amount = readDecimal(typed);
+  const name = label.toLowerCase();
+  const example = startsAt ?? (isMain ? EXAMPLE_MAIN_NUMBER : EXAMPLE_OTHER_NUMBER);
+  if (amount === null) return refuse(field, `Type the ${name} as a number, like ${example}.`);
+  return amount > MAX_NUMBER ? refuse(field, `Type the ${name} from 0 to 1,000,000.`) : null;
+}
+
+function wasteProblem(typed: string): Refusal | null {
+  if (hasTooManyDecimals(typed)) return refuse('sparePercent', TOO_PRECISE);
+  const waste = readWaste(typed);
+  if (waste === null) return refuse('sparePercent', 'Type the waste as a number, like 5.');
+  return waste > MAX_WASTE_PERCENT ? refuse('sparePercent', 'Type the waste from 0 to 100.') : null;
+}
+
+function typedProblem(row: PaintRowDraft, { measurements }: FormulaSettings): Refusal | null {
+  if (row.unit === 'L') return litresProblem(row.litres);
+  const main = measurements.at(0);
+  if (!main || (row.numbers[main.key] ?? '').trim() === '') return null;
+  for (const [position, measurement] of measurements.entries()) {
+    const problem = numberProblem(row.numbers[measurement.key] ?? '', measurement, position === 0);
+    if (problem) return problem;
   }
-  if (openings !== null && openings >= need) return refuse('openings', 'Doors and windows must be smaller than the wall.');
-  return accepted;
+  return wasteProblem(row.sparePercent);
 }
 
-export function coverageProblem({ need, unit, openings, coats, sparePercent }: PaintMeasure, paint: PaintOption): string {
-  if (need === null || unit !== 'sqft') return '';
-  const coverage = paint.coveragePerLitre;
-  if (coverage === null || coverage <= 0) return 'This paint has no coverage yet. Add it on the SKU.';
-  const exactLitres = ((need - (openings ?? 0)) / coverage) * coats * (1 + sparePercent / 100);
-  return Math.ceil(exactLitres * 10 - 1e-9) / 10 > MAX_LITRES ? 'That is over 1,000 litres. Check the area.' : '';
+export function measureOf(row: PaintRowDraft, settings: FormulaSettings): MeasureResult {
+  return typedProblem(row, settings) ?? { ok: true, measure: savableMeasure(row, settings) };
 }
 
-function calculatedProblem(row: PaintRowDraft, paint: PaintOption): string {
-  const result = measureOf(row);
+export function coverageProblem(measure: PaintMeasure, paint: PaintOption, settings: FormulaSettings): string {
+  if (measure.unit !== 'sqft' || !hasMeasure(measure, settings)) return '';
+  const result = solveFormula(settings, measure.numbers, paint.coveragePerLitre, measure.sparePercent);
   if (!result.ok) return result.message;
-  const { need } = result.measure;
-  const areaProblem = coverageProblem(result.measure, paint);
-  if (areaProblem) return areaProblem;
+  return Math.ceil(result.amount * 10 - 1e-9) / 10 > MAX_LITRES ? 'That is over 1,000 litres. Check the numbers.' : '';
+}
+
+function calculatedProblem(row: PaintRowDraft, paint: PaintOption, settings: FormulaSettings): string {
+  const result = measureOf(row, settings);
+  if (!result.ok) return result.message;
+  const formulaProblem = coverageProblem(result.measure, paint, settings);
+  if (formulaProblem) return formulaProblem;
   if (row.counts) {
     const problem = tinCountProblem(Object.values(row.counts));
     if (problem) return problem;
     return Object.values(row.counts).some(readTinCount) ? '' : `type the quantity for ${paint.name}, or remove it.`;
   }
-  if (need === null) return `type the tins or the sqft for ${paint.name}, or remove it.`;
+  if (!hasMeasure(result.measure, settings)) return `type the tins or the ${mainNameOf(settings)} for ${paint.name}, or remove it.`;
   return paint.tins.some((tin) => tin.isPriced) ? '' : `type the tins for ${paint.name}, it has no supplier price yet.`;
 }
 
-export function rowProblem(row: PaintRowDraft, isCalculated: boolean, paint: PaintOption | undefined): string {
+export function rowProblem(row: PaintRowDraft, isCalculated: boolean, paint: PaintOption | undefined, settings: FormulaSettings): string {
   if (!paint) return 'choose another paint, or remove this one.';
-  if (isCalculated) return calculatedProblem(row, paint);
+  if (isCalculated) return calculatedProblem(row, paint, settings);
   const problem = tinCountProblem(row.picks.map((pick) => pick.qty));
   if (problem) return problem;
   if (row.picks.some((pick) => pick.code === null)) return `choose the tin size for ${paint.name}, or remove it.`;
   return row.picks.length && row.picks.every((pick) => readTinCount(pick.qty)) ? '' : `type the quantity for ${paint.name}, or remove it.`;
 }
 
-export function lineProblem(draft: PaintLineDraft, paints: readonly PaintOption[], lineName: string): string {
+export function lineProblem(draft: PaintLineDraft, { paints, settings }: PaintList, lineName: string): string {
   for (const row of draft.rows) {
-    const problem = rowProblem(row, draft.isCalculated, paints.find((paint) => paint.key === row.key));
+    const problem = rowProblem(row, draft.isCalculated, paints.find((paint) => paint.key === row.key), settings);
     if (problem) return `${lineName}: ${problem}`;
   }
   return '';
@@ -212,29 +260,31 @@ function tinsToSave(row: PaintRowDraft, isCalculated: boolean, paint: PaintOptio
     .filter((tin) => tin.count > 0);
 }
 
-export function toSaveRequest(draft: PaintLineDraft, paints: readonly PaintOption[]): PaintSaveRequest {
+export function toSaveRequest(draft: PaintLineDraft, { paints, settings }: PaintList): PaintSaveRequest {
   return {
     isCalculated: draft.isCalculated,
     paints: draft.rows.map((row) => {
       const paint = paints.find((option) => option.key === row.key);
-      return { key: row.key, ...savableMeasure(row), tins: tinsToSave(row, draft.isCalculated, paint) };
+      return { key: row.key, ...savableMeasure(row, settings), tins: tinsToSave(row, draft.isCalculated, paint) };
     }),
   };
 }
 
-function comparableDraft(draft: PaintLineDraft): string {
+function comparableDraft(draft: PaintLineDraft, settings: FormulaSettings): string {
   const rows = draft.rows.map((row) => {
-    const result = measureOf(row);
+    const result = measureOf(row, settings);
     const tins = typedTins(row, draft.isCalculated)
       ?.filter(([, qty]) => readTinCount(qty) !== 0)
       .map(([code, qty]) => [code, readTinCount(qty) ?? qty])
       .sort(([leftCode], [rightCode]) => String(leftCode).localeCompare(String(rightCode)));
-    const measure = result.ok ? result.measure : [row.need, row.unit, row.openings, row.coats, row.sparePercent];
+    const measure = result.ok
+      ? result.measure
+      : [row.unit, row.litres, settings.measurements.map(({ key }) => row.numbers[key] ?? ''), row.sparePercent];
     return [row.key, measure, tins ?? null];
   });
   return JSON.stringify([draft.isCalculated, rows]);
 }
 
-export function isSameDraft(left: PaintLineDraft, right: PaintLineDraft): boolean {
-  return comparableDraft(left) === comparableDraft(right);
+export function isSameDraft(left: PaintLineDraft, right: PaintLineDraft, settings: FormulaSettings): boolean {
+  return comparableDraft(left, settings) === comparableDraft(right, settings);
 }
