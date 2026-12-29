@@ -3,16 +3,24 @@ import { type Env, json, fail, inDemo } from './db';
 export const DEMO_NOTHING_SENT = 'Demo: nothing is sent to finance while Demo mode is on. Turn Demo mode off to send it.';
 import { type Session } from './auth';
 import { claimsAssertion, scmEngineConfigured } from './scmEngine';
+import { reviewClaims } from './reviewClaims';
+import { sendReviewRows } from './reviewRows';
 
 /** Staff receipts, petty cash and payment requests live in the engine (finance, 29 Oct 2026; design
  *  docs/superpowers/specs/2026-10-28-payment-requests-petty-cash-design.md §4.3). Property OS forwards each call, server
  *  to server, with a signed statement of who it is for; the engine checks it and limits every answer to that person.
  *  Nobody needs an engine account to hand in a receipt. */
 export async function forwardClaims(env: Env, session: Session, method: 'GET' | 'POST', enginePath: string, body?: unknown): Promise<Response> {
+  // A reviewer's claims go to the review copy of the engine when one is set (reviewSide.ts puts its settings under the
+  // usual names, never the live ones); otherwise they are answered from the app's own review copy.
+  if (env.REVIEW && !scmEngineConfigured(env)) return reviewClaims(env, session, method, enginePath, body);
   // Demo mode sends nothing to finance: a utility bill sent for payment, or sent again, would reach the real engine
   // (review, 13 Nov 2026). Reads stay live, as the session middleware reads real-only areas.
   if (method !== 'GET' && inDemo()) return fail('DEMO_MODE', DEMO_NOTHING_SENT, 409);
   if (!scmEngineConfigured(env)) return fail('NOT_CONFIGURED', 'Claims are not set up on this environment yet.', 501);
+  // The copy of the engine is another database: it is told the reviewer's units and repairs as they stand before it is
+  // asked about one. Real staff's engine reads the app's own tables.
+  if (env.REVIEW && (method === 'POST' || /^\/(jobs|units)(\?|$)/.test(enginePath))) await sendReviewRows(env, session);
   let res: Response;
   try {
     /* Each path segment is encoded again, so nothing in a path can step outside the claims routes. */

@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { settingsProblems } from './checks/engine-settings.mjs';
+import { referenceSql } from './review-engine/reference-data.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SECRETS = 'C:/dev/Conts-ERP-deploy';
@@ -173,11 +174,7 @@ const steps = {
   async seed() {
     const { default: postgres } = await import('postgres');
     const APPLY = process.argv.includes('--apply');
-    const body = fs.readFileSync(path.join(BACKEND, 'scripts/scm-schema/seed-scm-reference-data.sql'), 'utf8')
-      .replace(/^BEGIN;\s*$/m, '').replace(/^COMMIT;\s*$/m, '')
-      .replace(/ON CONFLICT \([^)]*\) DO NOTHING/g, 'ON CONFLICT DO NOTHING')
-      .replace(/INSERT INTO scm\.so_settings \(key, enabled, label\)\s*VALUES \('pos_product_remark', true, '([^']*)'\)/,
-        "INSERT INTO scm.so_settings (key, enabled, label, company_id) VALUES ('pos_product_remark', true, '$1', (SELECT id FROM public.companies ORDER BY id LIMIT 1))");
+    const body = referenceSql();
     const sql = postgres(adminUrl(), { max: 1, prepare: false, ssl: 'require', onnotice: () => {} });
     const counts = (tx) => tx`select (select count(*)::int from scm.my_localities) localities, (select count(*)::int from scm.so_dropdown_options) dropdowns,
       (select count(*)::int from scm.categories) categories, (select count(*)::int from scm.size_library) sizes, (select count(*)::int from scm.accounts) accounts`;

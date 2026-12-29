@@ -9,7 +9,7 @@ import { resolveRoles } from '../acc/rules';
 import { chunkIn } from '../scm/lib/paginate-all';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as everywhere in conts/ */
-export type UnitPaid = { unitId: string; statementId: string | null; amountSen: number; voucherId: string; pvNumber: string; posted: boolean };
+export type UnitPaid = { unitId: string; statementId: string | null; amountSen: number; voucherId: string; pvNumber: string; paidOn: string; posted: boolean };
 
 /** A line of an owners' invoice, and of the voucher that pays it. Not the line's id: the invoice is written again when it
  *  changes. */
@@ -17,14 +17,14 @@ export const ownerLineKey = (l: { unitId: string; statementId: string | null }):
 
 /** The units of a month and kind that a voucher pays, or will once approved, by their line. */
 export async function unitsPaid(db: any, companyId: number, month: string, kind: string): Promise<Map<string, UnitPaid>> {
-  const { data, error } = await db.from('payment_vouchers').select('id, pv_number, status').eq('company_id', companyId).eq('owner_month', month).eq('owner_kind', kind).neq('status', 'CANCELLED');
+  const { data, error } = await db.from('payment_vouchers').select('id, pv_number, status, voucher_date').eq('company_id', companyId).eq('owner_month', month).eq('owner_kind', kind).neq('status', 'CANCELLED');
   if (error) throw new Error(`owners' vouchers: ${error.message}`);
   const vouchers = new Map((data as Array<Record<string, any>>).map((v) => [String(v.id), v]));
   const lines = await chunkIn<Record<string, any>>([...vouchers.keys()], (part, f, t) => db.from('payment_voucher_lines').select('id, pv_id, unit_id, amount_sen, owner_statement_id').eq('company_id', companyId).in('pv_id', part).order('id').range(f, t));
   if (lines.error) throw new Error(`owners' vouchers: ${lines.error.message}`);
   return new Map(lines.data.filter((l) => l.unit_id).map((l) => {
     const v = vouchers.get(String(l.pv_id))!;
-    const paid: UnitPaid = { unitId: String(l.unit_id), statementId: l.owner_statement_id ?? null, amountSen: Number(l.amount_sen), voucherId: String(v.id), pvNumber: String(v.pv_number), posted: v.status === 'POSTED' };
+    const paid: UnitPaid = { unitId: String(l.unit_id), statementId: l.owner_statement_id ?? null, amountSen: Number(l.amount_sen), voucherId: String(v.id), pvNumber: String(v.pv_number), paidOn: String(v.voucher_date).slice(0, 10), posted: v.status === 'POSTED' };
     return [ownerLineKey(paid), paid];
   }));
 }

@@ -87,7 +87,7 @@ export default function AccountPage({ gate = false }: { gate?: boolean }) {
         <p className="m-0 text-meta text-muted-ink">To change your email, ask management.</p>
       )}
       {twoStep}
-      <PasswordCard pin={!!user?.employeeId} />
+      <PasswordCard pin={!!user?.employeeId} kept={!!user?.review} />
       {data?.devices && (
         <Card>
           <CardHeader title="Signed in now" />
@@ -323,7 +323,7 @@ function Note({ tone, children }: { tone: keyof typeof NOTE_TONE; children: Reac
 
 /* --------------------------------- password --------------------------------- */
 
-function PasswordCard({ pin }: { pin: boolean }) {
+function PasswordCard({ pin, kept }: { pin: boolean; kept: boolean }) {
   const toast = useToast();
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
@@ -360,7 +360,7 @@ function PasswordCard({ pin }: { pin: boolean }) {
             <span key={p.label} className={`inline-flex items-center gap-1.5 text-meta ${p.ok ? 'text-success' : 'text-muted-ink'}`}><Icon name={p.ok ? 'CircleCheck' : 'Circle'} size="sm" style={{ width: 13, height: 13 }} />{p.label}</span>
           ))}
         </div>
-        <span className="text-meta text-muted-ink">Changing your {word} signs your other devices out.</span>
+        <span className="text-meta text-muted-ink">{kept ? `This is the demo sign-in for the store review, so its ${word} is kept as it is.` : `Changing your ${word} signs your other devices out.`}</span>
         <div><Button type="submit" variant="primary" size="sm" loading={busy} disabled={!policy.every(p => p.ok) || !current}>{pin ? 'Change PIN' : 'Change password'}</Button></div>
       </form>
     </Card>

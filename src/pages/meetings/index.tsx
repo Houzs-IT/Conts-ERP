@@ -161,7 +161,7 @@ export function Meetings({ erpName = "Houzs ERP", embedded = false, onNotConnect
               {view === "list" && <ListView {...cal} query={query} me={me} />}
             </section>
           </div>
-          <button type="button" onClick={startNewBooking} className={cn(PRI, "fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] right-4 z-30 min-h-12 shadow-lg lg:hidden")}>+ Book a meeting room</button>
+          <button type="button" onClick={startNewBooking} className={cn(PRI, "fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] max-md:bottom-[calc(76px+env(safe-area-inset-bottom))] right-4 z-30 min-h-12 shadow-lg lg:hidden")}>+ Book a meeting room</button>
         </div>
       )}
       {tab !== "calendar" && (

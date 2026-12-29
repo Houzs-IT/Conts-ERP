@@ -1,5 +1,6 @@
 import { type Env, run, nowIso } from './db';
 import type { Layout } from './tableLayouts';
+import { sideKey } from './reviewSide';
 
 /** Company views every desk account finds under Views on day one (owner, 11 Oct 2026), so the lists open on the
  *  questions people ask instead of an empty Views menu. Each is an ordinary company view (user_id NULL): management
@@ -37,7 +38,8 @@ const done = new Set<string>();
 
 export async function seedCompanyViews(env: Env, table: string): Promise<void> {
   const seeds = SEEDS[table];
-  if (!seeds || done.has(table)) return;
+  const seen = `${sideKey(env)}:${table}`;
+  if (!seeds || done.has(seen)) return;
   const now = nowIso();
   // One statement for the whole table; ON CONFLICT also covers a company view someone already saved under the same name.
   await run(env, `INSERT INTO table_layouts (id, table_key, user_id, name, is_default, layout, created_by, created_at, updated_at)
@@ -46,5 +48,5 @@ export async function seedCompanyViews(env: Env, table: string): Promise<void> {
     WHERE NOT EXISTS (SELECT 1 FROM table_layouts t WHERE t.id = s.id)
       AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.entity_table = 'table_layouts' AND a.entity_id = s.id AND a.action = 'table_view.delete')
     ON CONFLICT DO NOTHING`, table, now, now, JSON.stringify(seeds));
-  done.add(table);
+  done.add(seen);
 }

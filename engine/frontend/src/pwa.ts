@@ -162,10 +162,14 @@ export function isStandalone(): boolean {
   );
 }
 
+/** The store review copy's screens (functions/_middleware.ts): shown inside the app, so never offered for install. */
+const isDemoCopy = (): boolean => document.querySelector('meta[name="conts-demo-copy"]') !== null;
+
 /** iOS Safari can't fire beforeinstallprompt — detect it so we can show a
  *  manual "Share → Add to Home Screen" guide instead. True only on
  *  iPhone/iPad Safari that ISN'T already installed (standalone). */
 export function isIosInstallable(): boolean {
+  if (isDemoCopy()) return false;
   const ua = window.navigator.userAgent;
   const isIos = /iphone|ipad|ipod/i.test(ua) ||
     // iPadOS 13+ reports as Mac; disambiguate by touch
@@ -182,5 +186,6 @@ export function isIosInstallable(): boolean {
  *  after the native prompt was declined) — when the event IS available,
  *  PwaBanners' one-tap Install banner takes precedence. */
 export function isAndroidInstallable(): boolean {
+  if (isDemoCopy()) return false;
   return /android/i.test(window.navigator.userAgent) && !isStandalone();
 }

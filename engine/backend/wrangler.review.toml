@@ -1,0 +1,38 @@
+# The store review copy of the engine (src/review/index.ts, docs/STORE-REVIEW.md): its own database project, Hyperdrive,
+# KV, bucket and sign-on secret. No scheduled jobs, no queue. Nothing publishes it yet: the two ids below are written by
+# whoever creates the copy's own resources, and until then this file cannot be deployed.
+#
+# Secrets to set on this Worker only: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SESSION_SIGNING_KEY, REVIEW_PROJECT_REF,
+# REVIEW_SSO_SECRET. PUBLIC_APP_URL is the copy's own screens address. The Worker answers 503 until all of them are set
+# and proved, and when any setting of the live engine is found beside them.
+name = "conts-scm-engine-review"
+main = "src/review/index.ts"
+compatibility_date = "2024-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "set-when-the-copy-is-created"
+
+[[r2_buckets]]
+binding = "POD_BUCKET"
+bucket_name = "conts-store-review"
+
+[[r2_buckets]]
+binding = "SO_ITEM_PHOTOS"
+bucket_name = "conts-store-review"
+
+[[r2_buckets]]
+binding = "PUBLIC_ASSETS"
+bucket_name = "conts-store-review"
+
+[[r2_buckets]]
+binding = "SLIPS"
+bucket_name = "conts-store-review"
+
+[[kv_namespaces]]
+binding = "SESSION_CACHE"
+id = "set-when-the-copy-is-created"
+
+[alias]
+zod = "./node_modules/zod"

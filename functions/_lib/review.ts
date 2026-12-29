@@ -4,10 +4,13 @@
  * The side of a request is decided by the server only:
  *  - the two sign-ins (and the requests that name an account) by WHO is named: the reserved reviewer identities;
  *  - the second step of a sign-in (login-2fa) by the signature of the challenge the first step handed out;
+ *  - a meeting booking link or booking made in the copy, which a guest opens without signing in, by the signature in
+ *    its address (reviewGuest.ts);
  *  - everything else by the session cookie's signature. A reviewer's cookie is signed with a key of its own derived
  *    from SESSION_SECRET, so neither side's cookie verifies on the other.
  * A reviewer request runs the same middleware and the same handlers, with an env built from an allow list: the review
- * database login, a derived session key, the file bucket under its own prefix, and none of the keys that reach
+ * database login, a derived session key, the file bucket under its own prefix, the review copy's own engine when one
+ * is set (never the live one), and none of the keys that reach
  * outside. There is no fallback: without the REVIEW_HYPERDRIVE binding, or when that login fails its checks or does
  * not answer in time, the reviewer is refused.
  */
@@ -16,7 +19,8 @@ import { readChallenge } from './twoFactor';
 import { hmac, readCookie, readSession } from './auth';
 import { employeeIdOf } from './fieldPin';
 import { routeAreas, reviewClosed } from './access';
-import { isReviewEmail, isReviewEmployeeId, runInReview } from './reviewSide';
+import { isReviewEmail, isReviewEmployeeId, runInReview, reviewEngine, engineSet, type EngineSettings } from './reviewSide';
+import { isReviewGuestPath } from './reviewGuest';
 
 export type Side = 'real' | 'review' | 'refused';
 
@@ -50,6 +54,8 @@ export async function sideOfRequest(request: Request, env: Env): Promise<Side> {
       && !!await readChallenge({ SESSION_SECRET: await reviewSecret(env.SESSION_SECRET) } as Env, body?.challenge);
   } else if (field) {
     review = await namesReviewer(request, field);
+  } else if (env.SESSION_SECRET && pathOf(request).startsWith('/api/public/meetings/') && await isReviewGuestPath(await reviewSecret(env.SESSION_SECRET), pathOf(request))) {
+    review = true;
   } else {
     const token = readCookie(request);
     if (!token || !env.SESSION_SECRET || await readSession(env.SESSION_SECRET, token)) return 'real';
@@ -84,6 +90,8 @@ export async function reviewEnv(env: Env): Promise<Env> {
     HYPERDRIVE: env.REVIEW_HYPERDRIVE!,
     SESSION_SECRET: await reviewSecret(env.SESSION_SECRET),
     ...(env.MEDIA ? { MEDIA: reviewBucket(env.MEDIA) } : {}),
+    // Never the live engine's three: the copy's, under the same names, or nothing.
+    ...reviewEngine(env),
     REVIEW: true,
   } as Env;
 }
@@ -116,18 +124,28 @@ function within<T>(work: Promise<T>, ms: number): Promise<T> {
 
 /** What a reviewer may not use at all: the supply chain engine and its forwards, anything whose only job is another
  *  system, and Demo mode (it reads real rows). */
-const REFUSED = /^\/api\/(supply-chain|claims|mcp|ai-connector|meetings|public|connect|demo|auth\/(view-as|forgot-password|forgot-pin|reset-password))(\/|$)/;
+const REFUSED = /^\/api\/(mcp|ai-connector|public(?!\/meetings\/)|connect|demo|auth\/(view-as|forgot-password|forgot-pin|reset-password))(\/|$)/;
+/** The engine's forwards: refused, unless the reviewer has the review copy's engine (reviewSide.ts), and then only the
+ *  addresses a screen calls. Claims are not here: without the copy they are answered from the app's review copy. */
+const ENGINE = /^\/api\/supply-chain(\/|$)/;
+const ENGINE_OPEN = /^\/api\/supply-chain\/(engine|engine-session|mail-waiting)$/;
 /** Refused for changes only. */
-const REFUSED_WRITES = /^\/api\/(integrations|import|account\/(password|2fa)|auth\/change-password)(\/|$)/;
+const REFUSED_WRITES = /^\/api\/(integrations|import|system|account\/(password|2fa)|auth\/change-password)(\/|$)/;
+/** Refused because the reserved sign-ins stay as the owner set them: said so, in those words. */
+const KEPT_SIGN_IN = /^\/api\/(account\/(password|2fa)|auth\/(change-password|forgot-password|forgot-pin|reset-password))(\/|$)/;
+export const SIGN_IN_KEPT = 'This is the demo sign-in for the store review, so its password, PIN and two-step sign-in are kept as they are. Nothing was changed.';
 
-export function reviewRefusal(request: Request): Response | null {
+export function reviewRefusal(request: Request, env: EngineSettings = {}): Response | null {
   const path = pathOf(request);
   const read = request.method === 'GET' || request.method === 'HEAD';
   // The one supply chain read the menu needs: it answers "no engine here".
   if (read && path === '/api/supply-chain/engine') return null;
   const areas = routeAreas(request.method, path);
-  if (REFUSED.test(path) || (!read && REFUSED_WRITES.test(path)) || (areas?.length && areas.every(reviewClosed))) {
-    return fail('REVIEW_ACCOUNT', 'Not available in the review account.', 403);
+  const on = engineSet(env);
+  if (REFUSED.test(path) || (ENGINE.test(path) && !(on && ENGINE_OPEN.test(path))) || (!read && REFUSED_WRITES.test(path)) || (areas?.length && areas.every(area => reviewClosed(area, on)))) {
+    const why = KEPT_SIGN_IN.test(path) ? SIGN_IN_KEPT : !read && /^\/api\/(integrations|system)(\/|$)/.test(path)
+      ? 'The demo shows this to look at only. Nothing was changed.' : 'Not available in the review account.';
+    return fail('REVIEW_ACCOUNT', why, 403);
   }
   return null;
 }
@@ -147,7 +165,7 @@ export function asReviewer(request: Request, env: Env,
         console.error('Review database refused', (e as { code?: string }).code ?? (e instanceof Error ? e.message : ''));
         return reviewUnavailable();
       }
-      return reviewRefusal(request);
+      return reviewRefusal(request, own);
     });
-  });
+  }, reviewEngine(env)?.SCM_ENGINE_API ?? null);
 }

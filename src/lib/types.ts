@@ -54,6 +54,8 @@ export interface SessionUser {
   /** Demo mode (src/components/DemoMode.tsx): whether this person may use the switch, and whether it is on in this browser. */
   demo?: { allowed: boolean; on: boolean };
   hasViewAs?: boolean;
+  /** The store review sign-in, which works on its own demo copy (functions/_lib/review.ts). */
+  review?: boolean;
 }
 
 export type AccessLevel = 'none' | 'view' | 'edit' | 'full';

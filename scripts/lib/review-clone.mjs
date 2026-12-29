@@ -176,6 +176,13 @@ async function outsideStubs(tx, report) {
   report.stubs.push('table renovation_brands (empty)');
 }
 
+/** The copy's own table, which pos does not have: where it keeps what an outside service would have kept for the real
+ *  screens (claims, meetings, IT requests; functions/_lib/reviewStore.ts). */
+async function standIn(tx) {
+  await tx.unsafe(`create table ${SCHEMA}.stand_in (kind text not null, id text not null, owner_id text, data jsonb not null,
+    created_at timestamptz not null default now(), primary key (kind, id))`);
+}
+
 /** The reserved sign-ins stay as the owner set them, whatever a reviewer presses (their own password, PIN, email,
  *  role or removal). The rest of their row (failed tries, last sign-in) changes as usual. */
 async function guardReviewers(tx) {
@@ -208,6 +215,7 @@ export async function buildCopy(tx) {
   await views(tx, report);
   await triggers(tx);
   await outsideStubs(tx, report);
+  await standIn(tx);
   await guardReviewers(tx);
   return report;
 }
@@ -286,7 +294,7 @@ export async function drift(sql) {
     with cols as (
       select n.nspname as s, c.relname as t, a.attname as c, format_type(a.atttypid, a.atttypmod) as type
       from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname in ('pos', ${SCHEMA}) and c.relkind in ('r', 'v') and a.attnum > 0 and not a.attisdropped and c.relname <> 'renovation_brands')
+      where n.nspname in ('pos', ${SCHEMA}) and c.relkind in ('r', 'v') and a.attnum > 0 and not a.attisdropped and c.relname not in ('renovation_brands', 'stand_in'))
     select coalesce(p.t, r.t) as table, coalesce(p.c, r.c) as column, case when r.c is null then 'missing in the copy' when p.c is null then 'gone from pos' else 'type differs' end as what
     from (select * from cols where s = 'pos') p full join (select * from cols where s = ${SCHEMA}) r on r.t = p.t and r.c = p.c
     where p.c is null or r.c is null or replace(p.type, 'pos.', '') <> replace(r.type, 'review.', '')
