@@ -58,6 +58,9 @@ const chooseFn = vi.fn(async (_o: { options: { value: string }[] }) => "310-0010
 vi.mock("../vendor/scm/components/ChoiceDialog", () => ({ useChoice: () => chooseFn }));
 vi.mock("../vendor/scm/components/ConfirmDialog", () => ({ useConfirm: () => async () => true }));
 
+const saved = vi.hoisted(() => vi.fn((_name: string, _csv: string) => undefined));
+vi.mock("../lib/csv", async (importOriginal) => ({ ...(await importOriginal<typeof import("../lib/csv")>()), downloadCSV: saved }));
+
 import { PettyCash } from "./PettyCash";
 import { PaymentRequestDetail, PaymentRequests } from "./PaymentRequests";
 
@@ -260,5 +263,26 @@ describe("Formal invoices (chew, 18 Dec 2026)", () => {
     expect(screen.queryByRole("button", { name: "Take back" })).toBeNull();
     expect(screen.getByRole("button", { name: "Formal invoice OK" })).toBeTruthy();
     requests = null;
+  });
+});
+
+/* Finance, 29 Dec 2026: the exported file read 105300 for RM 1,053.00. */
+describe("Payment requests export", () => {
+  const exported = (tab: string) => {
+    saved.mockClear();
+    const view = render(<MemoryRouter initialEntries={[`/scm/payment-requests?tab=${tab}`]}><PaymentRequests /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: /^Export$/ }));
+    view.unmount();
+    const [head, row] = String(saved.mock.calls[0]![1]).trim().split(/\r?\n/).map((l) => l.replace(/"/g, "").split(","));
+    return row![head!.indexOf("Amount")];
+  };
+  it("writes the amount in ringgit, as the list shows it, on every tab", () => {
+    claims = [{ ...claim("HANDED_IN"), vendorName: "OpenAI" }];
+    formal = { requests: [request], receipts: [] };
+    try {
+      expect(exported("claims")).toBe("100.9");
+      expect(exported("requests")).toBe("5000");
+      expect(exported("formal")).toBe("5000");
+    } finally { claims = []; formal = { requests: [], receipts: [] }; }
   });
 });

@@ -337,7 +337,7 @@ export function PaymentRequests() {
       /* The search reads what the cell shows: a claim's shop and its lines. */
       searchValue: (r) => (r.kind === "request" ? lineSummary(r.q.lines) : [r.c.vendorName, lineSummary(r.c.lines)].filter(Boolean).join(" — ")),
     },
-    { key: "amount", label: "Amount", align: "right", getValue: amount, render: (r) => (
+    { key: "amount", label: "Amount", align: "right", getValue: amount, exportValue: (r) => amount(r) / 100, exportFormat: "money", render: (r) => (
       <span>
         <Money sen={amount(r)} strong />
         {r.kind === "request" && topUpNow(r) != null && <span className="block text-xs text-ink-muted">Asked for <Money sen={r.q.amountSen} /></span>}
@@ -476,7 +476,7 @@ export function PaymentRequests() {
     { key: "on", label: "Asked on", render: askedOnText, getValue: askedOn },
     { key: "by", label: "By", render: by, getValue: by },
     { key: "from", label: "Invoice from", render: (r) => (r.kind === "request" ? r.q.payeeName : r.c.vendorName ?? "—"), getValue: (r) => (r.kind === "request" ? r.q.payeeName : r.c.vendorName ?? "") },
-    { key: "amount", label: "Amount", align: "right", render: (r) => <Money sen={amount(r)} strong />, getValue: amount },
+    { key: "amount", label: "Amount", align: "right", render: (r) => <Money sen={amount(r)} strong />, getValue: amount, exportValue: (r) => amount(r) / 100, exportFormat: "money" },
     {
       key: "files", label: "Documents", getValue: (r) => (r.kind === "request" ? r.q.files.length : r.c.files.length),
       render: (r) => (r.kind === "request"
