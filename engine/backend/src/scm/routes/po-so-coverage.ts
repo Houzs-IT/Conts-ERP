@@ -76,7 +76,7 @@ import { effectiveSoDelivery } from '../shared';
 import { parseProvenanceNote } from './document-flow';
 import { computeMrp, mrpReverseCoverage } from './mrp';
 import { loadLeadBuffers } from '../../services/agents/procurement-learning';
-import { tracePoDeliveredLedger } from '../lib/source-po-trace';
+import { tracePoDeliveredLedger, type PoDeliveredLedger } from '../lib/source-po-trace';
 import { chunkIn, paginateAll, UUID_CHUNK } from '../lib/paginate-all';
 import { eager } from '../lib/concurrency';
 import { createStepTimer, measureStep, serverTimingHeader, type StepTimer } from '../lib/step-timer';
@@ -392,6 +392,7 @@ async function resolveDeliveredSoLock(
   sb: any,
   c: Context<any>,
   poNumber: string,
+  ledgerRead: Promise<() => PoDeliveredLedger>,
 ): Promise<{ bySku: Map<string, OriginAssignment[]>; docNos: string[] }> {
   const empty = { bySku: new Map<string, OriginAssignment[]>(), docNos: [] as string[] };
   if (!poNumber) return empty;
@@ -400,7 +401,7 @@ async function resolveDeliveredSoLock(
     // batched OUT movements ∪ consumptions of this PO's lots, from the ONE
     // shared ledger resolver (lib/source-po-trace.ts) the Delivered column also
     // reads, so the two columns can never disagree.
-    const ledger = await tracePoDeliveredLedger(sb, [poNumber]);
+    const ledger = (await ledgerRead)();
     const bucketKeys = ledger.bucketsByPo.get(poNumber) ?? new Set<string>();
     const doIds = new Set<string>();
     for (const k of bucketKeys) {
@@ -484,6 +485,14 @@ poSoCoverage.get('/:type/:id', async (c) => {
       return c.json({ poNumber: null, poId: null, origins: [] as SkuOrigin[], delivered: [] as Array<{ itemCode: string; dos: DeliveredDo[] }> });
     }
 
+    /* Which DOs shipped this PO's goods, read once for both of its readers and beside the PO's own lines. */
+    const ledgerRead = eager(tracePoDeliveredLedger(sb, [po.poNumber]));
+    const doLockRead = resolveDeliveredSoLock(sb, c, po.poNumber, ledgerRead);
+    const deliveredRead = eager(resolveDeliveredBySkuForPo(sb, c, po.poNumber, ledgerRead));
+    const poHdrRead = eager(Promise.resolve(scopeToCompany(
+      sb.from('purchase_orders').select('notes'), c,
+    ).eq('id', po.poId).maybeSingle()));
+
     // The covering PO's own lines: SKUs (matched by item_code) + the exact
     // raise-link (so_item_id) where present.
     const { data: poLines } = await scopeToCompany(
@@ -517,26 +526,54 @@ poSoCoverage.get('/:type/:id', async (c) => {
     }
     // (b2) the PO's "From SOs: …" note (bulk / shared buys), via the ONE shared
     // note extractor. Tokens are validated below by the company-scoped SO lookup.
-    const { data: poHdr } = await scopeToCompany(
-      sb.from('purchase_orders').select('notes'), c,
-    ).eq('id', po.poId).maybeSingle();
+    const { data: poHdr } = (await poHdrRead)();
     const noteTokens = parseProvenanceNote((poHdr as { notes?: string | null } | null)?.notes);
     const candidateDocs = [...new Set([...exactDocs, ...noteTokens])];
+
+    routeTimer.lap('stored-candidates');
+    // ── (b) STORED ORIGIN resolution — validate candidates, build by SKU ─────
+    let storedOrigin = new Map<string, OriginAssignment[]>();
+    if (candidateDocs.length > 0) {
+      const { data: soHeaders } = await scopeToCompany(
+        sb.from('mfg_sales_orders')
+          .select('doc_no, customer_delivery_date, amended_delivery_date'), c,
+      ).in('doc_no', candidateDocs);
+      const validDocs = [
+        ...new Set(((soHeaders ?? []) as SoHeaderRow[])
+          .map((h) => h.doc_no).filter((x): x is string => !!x)),
+      ];
+      if (validDocs.length > 0) {
+        /* Paged: a bulk PO naming a few dozen orders already reaches 1,000 order lines, and one read stops there. */
+        const { data: soLines } = await chunkIn<SoLineRow>(validDocs, (batch, from, to) => sb.from('mfg_sales_order_items')
+          .select('id, doc_no, item_code').in('doc_no', batch).order('id').range(from, to));
+        storedOrigin = buildStoredOrigins(
+          poSkus,
+          (soHeaders ?? []) as SoHeaderRow[],
+          (soLines ?? []) as SoLineRow[],
+        );
+      }
+    }
+    routeTimer.lap('stored-origin');
 
     // ── (a) DELIVERED DO-lock (linkage C), (c) MRP floating (linkage A) ──────
     // Both computed here; the merge applies the precedence a > b > c. computeMrp
     // is the SAME single engine the SO detail reads via mrpLineCoverage — inverted
     // by mrpReverseCoverage — so SO->PO and PO->SO can never disagree.
-    routeTimer.lap('stored-candidates');
-    const doLockRes = await resolveDeliveredSoLock(sb, c, po.poNumber);
+    const doLockRes = await doLockRead;
     routeTimer.lap('delivered-lock');
+    /* The merge below asks the plan only about a SKU neither the DO-lock nor the stored origin answered, so only those
+       are planned, and a PO raised from its orders plans nothing. A line's figures do not depend on other codes
+       (computeMrp `itemCodes`), so the answer is the whole run's. */
+    const floatingCodes = [...new Set(poSkus.map((sku) => (sku ?? '').trim()))]
+      .filter((code) => code && !doLockRes.bySku.get(code)?.length && !storedOrigin.get(code)?.length);
 
     let floating = new Map<string, OriginAssignment[]>();
-    try {
+    if (floatingCodes.length > 0) try {
       const mrpResult = await computeMrp(sb, {
         catFilter: null,
         whFilter: null,
         includeUndated: true,
+        itemCodes: lineRows.flatMap((l) => (floatingCodes.includes((l.item_code ?? '').trim()) && l.item_code ? [l.item_code] : [])),
         companyId: activeCompanyId(c),
         leadBuffers: await loadLeadBuffers(c.env.DB),
         stepTimer: mrpTimer,
@@ -567,35 +604,11 @@ poSoCoverage.get('/:type/:id', async (c) => {
 
     routeTimer.lap('mrp');
 
-    // ── (b) STORED ORIGIN resolution — validate candidates, build by SKU ─────
-    let storedOrigin = new Map<string, OriginAssignment[]>();
-    if (candidateDocs.length > 0) {
-      const { data: soHeaders } = await scopeToCompany(
-        sb.from('mfg_sales_orders')
-          .select('doc_no, customer_delivery_date, amended_delivery_date'), c,
-      ).in('doc_no', candidateDocs);
-      const validDocs = [
-        ...new Set(((soHeaders ?? []) as SoHeaderRow[])
-          .map((h) => h.doc_no).filter((x): x is string => !!x)),
-      ];
-      if (validDocs.length > 0) {
-        /* Paged: a bulk PO naming a few dozen orders already reaches 1,000 order lines, and one read stops there. */
-        const { data: soLines } = await chunkIn<SoLineRow>(validDocs, (batch, from, to) => sb.from('mfg_sales_order_items')
-          .select('id, doc_no, item_code').in('doc_no', batch).order('id').range(from, to));
-        storedOrigin = buildStoredOrigins(
-          poSkus,
-          (soHeaders ?? []) as SoHeaderRow[],
-          (soLines ?? []) as SoLineRow[],
-        );
-      }
-    }
-
     const origins = mergeAssignments(poSkus, doLockRes.bySku, storedOrigin, floating, linkedSkus);
     /* "Delivered" per SKU — the DO(s) that shipped this PO's goods + qty (owner
        2026-07-31). The forward companion of the delivered-lock above; the drill-
        down matches it into each line by item_code. */
-    routeTimer.lap('stored-origin');
-    const deliveredBySku = await resolveDeliveredBySkuForPo(sb, c, po.poNumber);
+    const deliveredBySku = (await deliveredRead)();
     routeTimer.lap('delivered');
     const delivered: Array<{ itemCode: string; dos: DeliveredDo[] }> = [...deliveredBySku.entries()]
       .map(([itemCode, dos]) => ({ itemCode, dos }))
@@ -1129,10 +1142,11 @@ async function resolveDeliveredBySkuForPo(
   sb: any,
   c: Context<any>,
   poNumber: string,
+  ledgerRead: Promise<() => PoDeliveredLedger>,
 ): Promise<Map<string, DeliveredDo[]>> {
   const out = new Map<string, DeliveredDo[]>();
   if (!poNumber) return out;
-  const { qtyByPoDoCode, doIds } = await tracePoDeliveredLedger(sb, [poNumber]);
+  const { qtyByPoDoCode, doIds } = (await ledgerRead)();
   if (doIds.size === 0) return out;
   const doNoById = await nonCancelledDoNumbers(sb, c, [...doIds]);
   const byDo = qtyByPoDoCode.get(poNumber);

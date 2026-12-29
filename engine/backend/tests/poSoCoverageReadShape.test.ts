@@ -40,10 +40,13 @@
  * test differs between the arms — on origin/main it fails with
  * `expected 21 to be less than 4`, which is the sequencing this change removed.
  */
-import { describe, it, expect } from 'vitest';
-import type { Context } from 'hono';
-import { resolvePoSoCoveragePerSkuForPos } from '../src/scm/routes/po-so-coverage';
+import { describe, it, expect, vi } from 'vitest';
+import { Hono, type Context } from 'hono';
 import { makeFakePostgrest, type FakeDb, type Relationship, type Row } from './fakePostgrest';
+
+vi.mock('../src/scm/middleware/auth', () => ({ supabaseAuth: async (_c: unknown, next: () => Promise<void>) => next() }));
+
+const { poSoCoverage, resolvePoSoCoveragePerSkuForPos } = await import('../src/scm/routes/po-so-coverage');
 
 /* The foreign keys PostgREST resolves the embeds through — MRP's demand read
    embeds the SO header on the line, and its supply read embeds the PO header on
@@ -323,5 +326,39 @@ describe('resolvePoSoCoveragePerSkuForPos — the answer, the cost and the overl
     expect(first('inventory_balances')).toBeLessThan(first('mfg_sales_orders'));
     /* And they genuinely overlap rather than merely being re-ordered. */
     expect(inst.maxInFlight()).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('GET /po-so-coverage/po/:id - one PO', () => {
+  const open = async (rows: Record<string, Row[]>) => {
+    const db = makeFakePostgrest(rows, RELATIONSHIPS);
+    const app = new Hono<{ Variables: Record<string, unknown> }>();
+    app.use('*', async (c, next) => {
+      c.set('supabase', instrument(db).sb);
+      c.set('companyId', CO);
+      c.set('allowedCompanyIds', [CO]);
+      await next();
+    });
+    app.route('/', poSoCoverage as unknown as Hono<{ Variables: Record<string, unknown> }>);
+    const res = await app.request(`/po/${PO_ID}`, {}, { DB: { prepare: () => { throw new Error('no D1 in this harness'); } } });
+    const body: { origins: Array<{ itemCode: string }> } = await res.json();
+    return { db, res, body };
+  };
+
+  it('answers each SKU as the lists do, planning only the SKU nothing else answers', async () => {
+    const { res, body } = await open(fixture());
+    expect(res.status).toBe(200);
+    const listed = await resolvePoSoCoveragePerSkuForPos(instrument(makeFakePostgrest(fixture(), RELATIONSHIPS)).sb, ctx(), [PO_ID]);
+    expect(body.origins).toEqual(listed.get(PO_ID));
+    expect(body.origins.map((o) => o.itemCode).sort()).toEqual([SKU, SKU_MRP]);
+  });
+
+  it('reads no plan when a delivery or a stored link answers every SKU', async () => {
+    const rows = fixture();
+    rows.purchase_order_items = rows.purchase_order_items!.filter((r) => r.item_code === SKU);
+    const { db, body } = await open(rows);
+    expect(body.origins.map((o) => o.itemCode)).toEqual([SKU]);
+    expect(db.reads.get('inventory_balances') ?? 0).toBe(0);
+    expect(db.reads.get('inventory_lots')).toBe(1);
   });
 });
