@@ -115,6 +115,7 @@ import { PAYMENT_METHOD_CODES } from '../shared/payment-methods';
 import { soPaidSen, soOrderPaidSen, soBalanceSen, soPaidInputsOf } from '../shared/so-outstanding';
 import { readSoInvoiceReceipts } from '../lib/so-invoice-receipts';
 import { readSoPaidBeforeGoLive } from '../lib/so-paid-before-golive';
+import { readEarlierReceipts } from '../../acc/so-autocount-receipts';
 /* Task 5 — mint one-shot SKUs at SO create when a line carries an extra add-on
    charge (gated by so_settings.pos_remark_extra_auto_sku). Pure code-resolution
    + row-build lives in the lib; this route batches the DB collision check. */
@@ -1762,7 +1763,9 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   const creditRead = eager(debtorCode ? getCustomerCreditBalance(sb, debtorCode, companyId) : Promise.resolve(0));
   const paymentsRead = eager(Promise.resolve(sb.from('mfg_sales_order_payments').select('amount_sen, is_deposit').eq('so_doc_no', docNo)));
   const invoiceReceiptsRead = eager(readSoInvoiceReceipts(sb, [docNo], companyId));
-  const beforeGoLiveRead = eager(readSoPaidBeforeGoLive(sb, [{ doc_no: docNo, so_kind: header.so_kind }], companyId));
+  const beforeGoLive = readSoPaidBeforeGoLive(sb, [{ doc_no: docNo, so_kind: header.so_kind }], companyId);
+  const beforeGoLiveRead = eager(beforeGoLive);
+  const earlierReceiptsRead = eager(beforeGoLive.then((b) => readEarlierReceipts(sb, docNo, b.ok ? b.sen.get(docNo) ?? 0 : 0)));
   const poLockRead = eager(amendDateLocked ? Promise.resolve(false) : soPoLocked(sb, docNo));
   const fairRead = eager(loadLinkedFair(c.env.DB as unknown as FairDb, activeCompanySql(c, 'p.company_id'), header.project_id));
   const brandingRead = eager(deriveDisplayBrandingRowByDoc(sb, c, [docNo]));
@@ -1927,6 +1930,9 @@ mfgSalesOrders.get('/:docNo', async (c) => {
     paid_on_invoices_sen: paidOnInvoicesSen,
     /* Paid in AutoCount before go-live, inside paid_sen_total; null when it could not be read. */
     paid_before_golive_sen: paidBeforeGoLiveSen,
+    /* The AutoCount receipts it is made of, oldest first, for a line each with its own date and number (owner, 29 Dec
+       2026); null when they are not known or do not add up to it, and it is then one line. */
+    paid_before_golive_receipts: (await earlierReceiptsRead)(),
     /* The same on an order with no renovation contract (0403; owner, 30 Nov 2026): it fills the instalment cards, which
        hold a contract's own already. */
     autocount_received_sen: header.so_kind === 'RENOVATION' || !before.ok ? null : before.sen.get(docNo) ?? null,

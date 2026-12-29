@@ -2,8 +2,9 @@
 // button as a file, and a row with a problem still stops the import.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { OpeningImportResult } from "./opening";
 
-const importAsync = vi.fn(async (_v: unknown) => ({ created: 2, skipped: 0, errors: [] }));
+const importAsync = vi.fn(async (_v: unknown): Promise<OpeningImportResult> => ({ created: 2, skipped: 0, errors: [] }));
 const bookDocs = vi.fn(async (docs: unknown[], onBatch: (done: number, total: number) => void) => { onBatch(docs.length, docs.length); return { posted: docs.length, already: 0, errors: [] }; });
 vi.mock("./opening", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./opening")>()),
@@ -42,6 +43,28 @@ describe("Opening balances from pasted rows", () => {
       { docNo: "I-0002", debtorCode: "300-T002", debtorName: "ANOTHER CUSTOMER", invoiceDate: "2026-10-31", dueDate: "2026-10-31", outstandingSen: 25050 },
     ] });
     expect(list.queryByRole("textbox")).toBeNull();
+  });
+
+  it("brings in the receipts behind what customers had paid, and names an order the server refused", async () => {
+    importAsync.mockResolvedValueOnce({ created: 2, skipped: 0, errors: [{ docNo: "TC-SO-2611-904", error: "Not a live sales order of this company." }] });
+    render(<OpeningBalances canSave ledgerStartDate="2026-09-01" />);
+    const list = block(/^5\. Receipts for what customers had paid before go-live/);
+    fireEvent.click(list.getByRole("button", { name: "Paste rows" }));
+    fireEvent.change(list.getByRole("textbox"), { target: { value: tsv([
+      ["Order", "Receipt no", "Date", "Amount", "Method"],
+      ["TC-SO-2608-901", "OR-009001", "20/08/2026", "2,000.00", ""],
+      ["TC-SO-2608-901", "OR-009002", "05/10/2026", "1,000.00", "Bank"],
+      ["TC-SO-2611-904", "OR-009003", "02/11/2026", "450.00", ""],
+    ]) } });
+    expect(list.getByTestId("opening-receipts-summary").textContent).toBe("3 rows · RM 3,450.00");
+    expect(list.getByText("OR-009002").closest("tr")?.textContent).toBe("3TC-SO-2608-901OR-0090022026-10-05Bank1,000.00");
+    fireEvent.click(list.getByRole("button", { name: "Import" }));
+    await waitFor(() => expect(list.getByText("2 imported, 0 already there, 1 refused.")).toBeTruthy());
+    expect(list.getByText("TC-SO-2611-904: Not a live sales order of this company.")).toBeTruthy();
+    expect(importAsync.mock.calls[0][0]).toMatchObject({ kind: "receipts", items: [
+      { soDocNo: "TC-SO-2608-901", receiptNo: "OR-009001", receivedOn: "2026-08-20", method: "", amountSen: 200000 },
+      { receiptNo: "OR-009002", method: "Bank", amountSen: 100000 }, { soDocNo: "TC-SO-2611-904", amountSen: 45000 },
+    ] });
   });
 
   it("holds Import while a pasted row has a problem, and says when the column names are missing", () => {

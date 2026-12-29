@@ -47,6 +47,17 @@ it("lists it with the payments and counts it", async () => {
   expect(besidePayments()).toBe("2");
 });
 
+it("gives each AutoCount receipt its own row, with its date and number, where they are known", async () => {
+  h.order = { ...order, paid_sen_total: 80_000, balance_sen: 120_000, paid_before_golive_sen: 30_000, paid_on_invoices_sen: 0, paid_before_golive_receipts: [
+    { received_on: "2026-08-20", receipt_no: "OR-009001", method: null, amount_sen: 20_000 }, { received_on: "2026-10-05", receipt_no: "OR-009002", method: "Bank", amount_sen: 10_000 },
+  ] };
+  open();
+  expect(await screen.findByText("20/08/2026 · AutoCount receipt OR-009001")).toBeTruthy();
+  expect(screen.getByText("05/10/2026 · AutoCount receipt OR-009002 · Bank")).toBeTruthy();
+  expect(await screen.findByText("Cash")).toBeTruthy();
+  expect(besidePayments()).toBe("3");
+});
+
 it("says nothing about it on an order with none", async () => {
   h.order = { ...order, paid_sen_total: 50_000, balance_sen: 150_000, paid_before_golive_sen: 0, paid_on_invoices_sen: 0 };
   open();

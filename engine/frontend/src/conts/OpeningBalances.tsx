@@ -1,12 +1,12 @@
 // Conts only (not part of Houzs's code): the Opening balances block of the Ledger setup page (finance phase 1,
-// spec 3.8). The check comes first — do the opening figures agree? — then the three AutoCount lists to import:
+// spec 3.8). The check comes first — do the opening figures agree? — then the AutoCount lists to import:
 // upload the file or paste its rows, look at the preview (a bad row is marked red and stops the import), import.
 import { useRef, useState } from "react";
 import { Button } from "@2990s/design-system";
 import { SetupCard } from "./SetupCard";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import {
-  AUTOCOUNT_COLUMNS, AUTOCOUNT_OPTIONAL, OPENING_COLUMNS, downloadTemplate, gridOfText, importAutocount, parseAutocountGrid, parseJournalGrid, parsePayablesGrid, parseReceivablesGrid, readWorkbookGrid, useImportOpening,
+  AUTOCOUNT_COLUMNS, AUTOCOUNT_OPTIONAL, OPENING_COLUMNS, downloadTemplate, gridOfText, importAutocount, parseAutocountGrid, parseJournalGrid, parsePayablesGrid, parseReceiptsGrid, parseReceivablesGrid, readWorkbookGrid, useImportOpening,
   useOpeningCheck, useReverseOpening, type ControlLine, type OpeningCheck, type OpeningImportResult, type OpeningKind, type ParsedSheet, type AutocountImport, type AutocountSheet, useRefreshAfterOpening,
 } from "./opening";
 import { fmtDate } from "../vendor/shared/format";
@@ -38,6 +38,8 @@ export function OpeningBalances({ canSave, ledgerStartDate }: { canSave: boolean
           <UploadPanel kind="payables" canSave={canSave} title="3. Bills the company still owes"
             hint="AutoCount's outstanding creditor list. The supplier code must match a supplier in the system. A minus (a payment not yet knocked off) becomes an opening payment voucher holding an advance that knocks off later bills." />
           <AutocountPanel canSave={canSave} />
+          <UploadPanel kind="receipts" canSave={canSave} title="5. Receipts for what customers had paid before go-live"
+            hint="AutoCount's receipts for each order, all of them together: they must add up to what the order had paid before go-live. They post nothing. The order's page and its print then show each receipt with its date and number, instead of one line for the lot. Method (Bank, Cash) can be added where it is known." />
         </>
       )}
     </SetupCard>
@@ -139,7 +141,7 @@ function CheckPanel({ check, canSave }: { check: OpeningCheck; canSave: boolean 
   );
 }
 
-const PARSERS = { journal: parseJournalGrid, receivables: parseReceivablesGrid, payables: parsePayablesGrid };
+const PARSERS = { journal: parseJournalGrid, receivables: parseReceivablesGrid, payables: parsePayablesGrid, receipts: parseReceiptsGrid };
 type AnyRow = Record<string, string | number | undefined>;
 const PREVIEW_ROWS = 50;
 
@@ -182,7 +184,7 @@ function UploadPanel({ kind, title, hint, canSave }: { kind: OpeningKind; title:
   const bad = rows.filter((r) => r.error);
   const dr = kind === "journal" ? rows.reduce((t, r) => t + Number(r.value.debitSen ?? 0), 0) : 0;
   const cr = kind === "journal" ? rows.reduce((t, r) => t + Number(r.value.creditSen ?? 0), 0) : 0;
-  const total = kind === "journal" ? dr : rows.reduce((t, r) => t + Number(r.value.outstandingSen ?? 0), 0);
+  const total = kind === "journal" ? dr : rows.reduce((t, r) => t + Number(r.value[kind === "receipts" ? "amountSen" : "outstandingSen"] ?? 0), 0);
   const unbalanced = kind === "journal" && dr !== cr;
   const canImport = canSave && !!sheet && !sheet.error && rows.length > 0 && bad.length === 0 && !unbalanced && !imp.isPending;
   // Bad rows first, so a long list shows what to fix without scrolling.
@@ -206,6 +208,8 @@ function UploadPanel({ kind, title, hint, canSave }: { kind: OpeningKind; title:
 
   const cols = kind === "journal"
     ? [["accountCode", "Account"], ["debitSen", "Debit"], ["creditSen", "Credit"]]
+    : kind === "receipts"
+    ? [["soDocNo", "Order"], ["receiptNo", "Receipt no"], ["receivedOn", "Date"], ["method", "Method"], ["amountSen", "Amount"]]
     : [["docNo", kind === "receivables" ? "Invoice no" : "Bill no"],
       ...(kind === "receivables" ? [["debtorCode", "Customer code"], ["debtorName", "Customer"]] : [["supplierCode", "Supplier code"]]),
       ["invoiceDate", "Date"], ["dueDate", "Due"], ["outstandingSen", "Outstanding"]];

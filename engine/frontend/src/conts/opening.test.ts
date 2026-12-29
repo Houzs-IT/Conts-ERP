@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gridOfText, parseAutocountGrid, parseJournalGrid, parsePayablesGrid, parseReceivablesGrid, toDay, toSen, toSignedSen } from "./opening";
+import { gridOfText, parseAutocountGrid, parseJournalGrid, parsePayablesGrid, parseReceiptsGrid, parseReceivablesGrid, toDay, toSen, toSignedSen } from "./opening";
 
 // Reading AutoCount's three opening lists (finance phase 1, spec 3.8).
 describe("opening balance sheets", () => {
@@ -46,6 +46,24 @@ describe("opening balance sheets", () => {
     expect(ar.rows[1].error).toMatch(/outstanding/);
     const ap = parsePayablesGrid([["Bill no", "Supplier code", "Bill date", "Due date", "Outstanding"], ["PI-1", "400-T001", "2026-10-01", "2026-10-31", 300]]);
     expect(ap.rows[0]).toMatchObject({ value: { supplierCode: "400-T001", outstandingSen: 30000 }, error: null });
+  });
+});
+
+describe("the receipts behind what customers had paid before go-live", () => {
+  it("reads each receipt, its method only when the sheet has the column, and marks what is missing", () => {
+    const g = parseReceiptsGrid([
+      ["Order", "Receipt no", "Date", "Amount", "Method"],
+      ["TC-SO-2608-901", "OR-009001", "20/08/2026", "2,000.00", ""],
+      ["TC-SO-2608-901", "OR-009002", "2026-10-05", 1000, "Bank"],
+      ["", "OR-009003", "05/10/2026", "1.00", ""],
+      ["TC-SO-2608-901", "", "05/10/2026", "1.00", ""],
+      ["TC-SO-2608-901", "OR-009004", "10/31/2026", "1.00", ""],
+      ["TC-SO-2608-901", "OR-009005", "05/10/2026", "-5.00", ""],
+    ]);
+    expect(g.rows[0]).toEqual({ line: 2, value: { soDocNo: "TC-SO-2608-901", receiptNo: "OR-009001", receivedOn: "2026-08-20", method: "", amountSen: 200000 }, error: null });
+    expect(g.rows[1].value).toMatchObject({ receivedOn: "2026-10-05", method: "Bank", amountSen: 100000 });
+    expect(g.rows.slice(2).map((r) => r.error)).toEqual(["No order.", "No receipt number.", "The date is not a date.", "The amount must be a plain RM figure, not zero."]);
+    expect(parseReceiptsGrid([["Order", "Receipt no", "Date", "Amount"], ["TC-SO-2608-901", "OR-009001", "20/08/2026", "2,000.00"]]).rows[0]).toMatchObject({ value: { method: "" }, error: null });
   });
 });
 
