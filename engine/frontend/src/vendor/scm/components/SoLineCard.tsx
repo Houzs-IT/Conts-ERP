@@ -81,6 +81,7 @@ import { variantCategoryOf } from '../lib/renovationVariantCategory';
 import { extraFabricCodesOf } from '../lib/variant-editor-groups';
 import { CurtainExtraFabrics } from './CurtainExtraFabrics';
 import { RenovationPhotoButton, qtyForAmount, renovationLineStyles as compactStyles } from './renovationSoLineCompact';
+import { userErrorText } from '../../../lib/error-sentences';
 
 const SYSTEM_WRITTEN_ITEM_CODES: ReadonlySet<string> = new Set(['RENO-ADJUST', 'RENO-PROGRESS', 'RENO-CREDIT']);
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
@@ -496,7 +497,7 @@ const SoLineCardInner = ({
       try {
         uploadedKeys.push((await uploadRenoLinePhoto(file)).photoKey);
       } catch (err) {
-        void notify({ title: `Photo upload failed for ${file.name}`, body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+        void notify({ title: `Photo upload failed for ${file.name}`, body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
       }
     }
     setIsUploadingPhotoKeys(false);
@@ -993,7 +994,7 @@ const SoLineCardInner = ({
                     } catch (err) {
                       // eslint-disable-next-line no-console
                       console.error('[so-line-photo] upload failed:', err);
-                      notify({ title: `Photo upload failed for ${f.name}`, body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+                      notify({ title: `Photo upload failed for ${f.name}`, body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
                     }
                   }
                   if (newKeys.length > 0) {

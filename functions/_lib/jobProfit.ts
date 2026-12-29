@@ -2,7 +2,8 @@ import { type Env, all } from './db';
 import { hasColumn } from './auth';
 import { hasBilling } from './maintenance';
 import { priceBook, layoutKey } from './cleaningPrices';
-import { cleanBilled } from '../../src/lib/cleanPayer';
+import { cleanBilled, type BilledSource } from '../../src/lib/cleanPayer';
+import { STAY_CHANNEL_SQL } from './ownStay';
 
 /** Billing, actual cost and profit of a job (owner, 17 Oct 2026). Billing is what the payer is charged: for an owner-paid
  *  job, the amount on the owner statement. The actual cost is the supplier's, contractor's or cleaner's invoices against
@@ -17,7 +18,7 @@ export type CostSource = 'invoice' | 'estimate' | 'cleaner_pay' | null;
 export interface Invoice { id: string; supplier: string | null; invoiceNo: string | null; date: string; amount: number; documentId: string | null; enteredBy: string | null }
 export interface JobLine { id: string; itemId: string | null; code: string | null; name: string; qty: number; ownerPrice: number; internalCost: number | null }
 export interface JobMoney {
-  billed: number; billedSource: 'statement' | 'charged' | 'quote' | 'price' | 'none';
+  billed: number; billedSource: BilledSource;
   actual: number | null; actualSource: CostSource; estimate: number | null;
   invoices: Invoice[]; profit: number | null; lines?: JobLine[];
 }
@@ -74,8 +75,8 @@ export async function maintenanceMoney(env: Env, ids: string[]): Promise<Map<str
 }
 
 /** Cleaning jobs: billing (the owner charge on the statement once charged; nothing for a clean The Conts pays, its
- *  charge or the job's own choice before it is charged, migration 0455; else the job's amount or the list price: cleanBilled),
- *  actual cost (invoices, else the cleaner's pay) and profit. */
+ *  charge or the job's own choice before it is charged, migration 0455, nor after the owner's own stay; else the job's
+ *  amount or the list price: cleanBilled), actual cost (invoices, else the cleaner's pay) and profit. */
 export async function cleaningMoney(env: Env, ids: string[]): Promise<Map<string, JobMoney>> {
   const out = new Map<string, JobMoney>();
   if (!ids.length) return out;
@@ -84,7 +85,7 @@ export async function cleaningMoney(env: Env, ids: string[]): Promise<Map<string
   const payer = (await hasColumn(env, 'tasks', 'charge_to')) ? 't.charge_to' : 'NULL::text';
   const json = JSON.stringify(ids);
   const [jobs, charged, invoices] = await Promise.all([
-    all<any>(env, `SELECT t.id, t.kind, t.unit_id, COALESCE(t.cleaning_billed_sen, t.amount) AS amount, t.cleaner_pay, ${payer} AS charge_to, u.bedrooms, ${layout} AS layout_type, COALESCE(t.scheduled_for, t.due_at, t.created_at) AS day_at
+    all<any>(env, `SELECT t.id, t.kind, t.unit_id, COALESCE(t.cleaning_billed_sen, t.amount) AS amount, t.cleaner_pay, ${payer} AS charge_to, ${STAY_CHANNEL_SQL('t')} AS stay_channel, u.bedrooms, ${layout} AS layout_type, COALESCE(t.scheduled_for, t.due_at, t.created_at) AS day_at
       FROM tasks t LEFT JOIN units u ON u.id = t.unit_id WHERE t.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, json),
     // The owner's charge, and whether The Conts pays one (its charge stays as the record, off the statement).
     all<any>(env, `SELECT task_id, SUM(amount) FILTER (WHERE charge_to = 'owner') AS amount, bool_or(charge_to = 'the_conts') AS company
@@ -96,7 +97,7 @@ export async function cleaningMoney(env: Env, ids: string[]): Promise<Map<string
   for (const j of jobs) {
     const p = j.unit_id ? price(j.unit_id, j.kind, layoutKey(j.layout_type, j.bedrooms), j.day_at) : { external: null, internal: null };
     const c = chargedAt.get(j.id);
-    const { billed, billedSource } = cleanBilled({ ownerCharge: c?.owner ?? null, companyCharge: !!c?.company, jobPayer: j.charge_to ?? null,
+    const { billed, billedSource } = cleanBilled({ ownerCharge: c?.owner ?? null, companyCharge: !!c?.company, jobPayer: j.charge_to ?? null, stayChannel: j.stay_channel ?? null,
       jobAmount: j.amount != null ? Number(j.amount) : null, listPrice: p.external ?? null, onUnit: !!j.unit_id });
     const pay = j.cleaner_pay != null ? Number(j.cleaner_pay) : p.internal;
     const inv = invoices.get(j.id) ?? [];

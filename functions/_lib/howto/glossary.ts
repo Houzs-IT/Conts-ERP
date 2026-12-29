@@ -28,7 +28,7 @@ export const GLOSSARY: HowToTerm[] = [
   { term: 'Currently hosting', aliases: ['in house', 'checked in'], keywords: ['在住'], company: 'conts', labels: ['Currently hosting'],
     definition: 'A reservation whose guest has checked in and not yet left.' },
   { term: 'Owner stay', aliases: ['owner block'], keywords: ['业主自住'], company: 'conts', labels: ['Owner stay'], guides: ['create-reservation', 'block-dates-calendar'],
-    definition: 'Nights the owner (or someone they send) uses their own unit: held on the calendar, earns nothing.' },
+    definition: 'Nights the owner (or someone they send) uses their own unit: held on the calendar, earns nothing. A cleaning job is planned for the day they leave; the owner pays for it by an owner adjustment (O2) or directly, not on the owner statement.' },
   { term: 'Blocked nights', aliases: ['block', 'closed dates', 'stop sell'], keywords: ['封房'], company: 'conts', labels: ['Block nights'], page: '/reservations/calendar', guides: ['block-dates-calendar'], // vocab-ok: glossary alias
     definition: 'Nights nobody can book on any channel (repair, owner stay, other).' },
   { term: 'Minimum nights', aliases: ['min stay'], keywords: ['最少晚数'], company: 'conts', labels: ['Minimum nights'], // vocab-ok: glossary alias

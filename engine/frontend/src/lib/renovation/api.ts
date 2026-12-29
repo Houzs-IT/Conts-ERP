@@ -12,6 +12,7 @@ import type { PrintFormat } from './print-formats';
 import { setDocLetterhead } from './renovation-doc-theme';
 import type { ContractOutcome } from '../../conts/newContract';
 import { statusLabel, statusVocabulary } from '../../vendor/scm/lib/status-pill';
+import { userErrorText } from '../error-sentences';
 
 export type Highlight = 'NONE' | 'GREY' | 'PINK';
 
@@ -299,7 +300,7 @@ export function refusalOf(err: unknown): { code: string | null; message: string;
   try { detail = JSON.parse(e?.body ?? '{}'); } catch { /* not JSON */ }
   /* The body read by the same rules as every screen (humanApiError): the server's own sentence when it is plain words,
      otherwise the written sentence for its code; never raw internals. */
-  const message = e?.body ? humanApiError(e.status ?? 400, e.body) : (e?.message || 'Something went wrong. Please try again.');
+  const message = e?.body ? humanApiError(e.status ?? 400, e.body) : (userErrorText(e, 'Something went wrong. Please try again.'));
   return { code: typeof detail.error === 'string' ? detail.error : null, message, detail };
 }
 

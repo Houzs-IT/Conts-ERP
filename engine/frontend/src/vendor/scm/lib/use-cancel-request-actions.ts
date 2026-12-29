@@ -34,6 +34,7 @@ import {
   useWithdrawCancelRequest,
   type CancelRequestRow,
 } from './document-cancel-queries';
+import { userErrorText } from '../../../lib/error-sentences';
 
 export type CancelRequestActions = {
   approve: (row: CancelRequestRow) => Promise<void>;
@@ -75,7 +76,7 @@ export function useCancelRequestActions(
   const cancelPo = useCancelPurchaseOrder();
 
   const fail = (title: string, err: unknown) =>
-    serviceNotify({ title, body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+    serviceNotify({ title, body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
 
   const changed = () => { try { onChanged?.(); } catch { /* a badge refresh must never fail an approval */ } };
 

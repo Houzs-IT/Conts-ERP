@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { retryUnlessClientError } from '../../lib/retryPolicy';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
+import { userErrorText } from '../../lib/error-sentences';
 
 type Plan = { missing: number };
 type NotDrafted = {
@@ -92,7 +93,7 @@ export const ReceiptDraftEntriesCard = () => {
       </div>
       {run.isError && (
         <div style={{ fontSize: 'var(--fs-13)', color: bad }}>
-          The run stopped: {run.error instanceof Error ? run.error.message : String(run.error)}
+          The run stopped: {userErrorText(run.error, 'Refresh to check, then try again.')}
           {progress && ` — ${progress.drafted} drafted so far and kept; press again for the rest.`}
         </div>
       )}

@@ -2,6 +2,7 @@ import { type Env, all, json, fail, mytToday } from '../../_lib/db';
 import { categoryAverages, tagCounts } from '../../_lib/reviewStats';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { STAY_SQL } from '../../_lib/reviewStays';
+import { officeReviewsSql } from '../../_lib/officeReviews';
 import { BAD_REVIEW_MAX, AIRBNB_CATEGORIES, CATEGORY_FLAG_BELOW, categoryFlagged } from '../../../src/lib/reviewRules';
 
 /** GET /api/reviews/units?by=unit|building — the Reviews overview by unit (default) or by building: review count,
@@ -16,16 +17,17 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (!session) return response!;
   if (isFieldRole(session.role) || session.role === 'owner') return fail('FORBIDDEN', 'Reviews are visible to operations, finance and management.', 403);
   const byBuilding = new URL(request.url).searchParams.get('by') === 'building';
+  const reviews = await officeReviewsSql(env);
   const [rows, cats, tags] = await Promise.all([all<any>(env, `
     WITH rv AS (
       SELECT COALESCE(v.unit_id, r.unit_id) AS unit_id, count(*)::int AS n, sum(v.rating) AS rating_sum, max(v.reviewed_at) AS last_at,
         count(*) FILTER (WHERE v.is_hidden = 1)::int AS hidden,
-        count(*) FILTER (WHERE v.rating <= ?)::int AS bad, count(*) FILTER (WHERE v.reply IS NULL)::int AS needs_reply
-      FROM reviews v LEFT JOIN reservations r ON r.id = v.reservation_id
+        count(*) FILTER (WHERE v.rating <= ?)::int AS bad, count(*) FILTER (WHERE v.reply IS NULL AND NOT v.is_imported)::int AS needs_reply
+      FROM ${reviews} v LEFT JOIN reservations r ON r.id = v.reservation_id
       GROUP BY 1
     ), st AS (
       SELECT r.unit_id, count(*)::int AS stays,
-        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM reviews v WHERE v.reservation_id = r.id))::int AS reviewed
+        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM ${reviews} v WHERE v.reservation_id = r.id))::int AS reviewed
       FROM reservations r WHERE ${STAY_SQL} AND r.check_out < ?
       GROUP BY 1
     ), per_unit AS (
@@ -43,8 +45,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     WHERE x.n > 0 OR x.stays > 0
     ${byBuilding ? 'GROUP BY p.id, p.name' : ''}
     ORDER BY 6 DESC, 4, 2`, BAD_REVIEW_MAX, mytToday()),
-    categoryAverages(env, byBuilding ? 'building' : 'unit'),
-    tagCounts(env, byBuilding ? 'building' : 'unit'),
+    categoryAverages(env, byBuilding ? 'building' : 'unit', {}, reviews),
+    tagCounts(env, byBuilding ? 'building' : 'unit', {}, 10, reviews),
   ]);
   return json({
     generatedAt: new Date().toISOString(),

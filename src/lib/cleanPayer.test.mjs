@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { cleanBilled, isCleanPayer, payerOf, payerEffect, payerLock, CLEAN_PAYERS, CLEAN_PAYER_LABEL } = await import('./cleanPayer.ts');
+const { cleanBilled, isCleanPayer, payerFor, payerLabel, payerOf, payerEffect, payerLock, CLEAN_PAYERS, CLEAN_PAYER_LABEL, OWNER_STAY, OWN_STAY_PAYER } = await import('./cleanPayer.ts');
 
 const job = (o = {}) => ({ ownerCharge: null, companyCharge: false, jobPayer: null, jobAmount: null, listPrice: null, onUnit: true, ...o });
 
@@ -32,6 +32,30 @@ test('a clean not charged yet bills its own amount, else the list price', () => 
   assert.deepEqual(cleanBilled(job({ jobAmount: 9000, listPrice: 10000 })), { billed: 9000, billedSource: 'quote' });
   assert.deepEqual(cleanBilled(job({ jobPayer: 'owner', listPrice: 10000 })), { billed: 10000, billedSource: 'price' });
   assert.deepEqual(cleanBilled(job()), { billed: 0, billedSource: 'none' });
+});
+
+test('after the owner\'s own stay the clean is only a record on the unit, whatever the job says', () => {
+  // The owner pays for it apart (an O2 or Money received), never on the statement (chew agreed, 22 Dec 2026).
+  for (const stored of [null, undefined, 'owner', 'the_conts']) assert.equal(payerFor(stored, OWNER_STAY), 'the_conts', String(stored));
+  // After any other stay, or on a job added by hand, it is the job's own choice.
+  for (const stay of ['airbnb', 'direct', 'maintenance_block', null, undefined]) {
+    assert.equal(payerFor(null, stay), 'owner', String(stay));
+    assert.equal(payerFor('the_conts', stay), 'the_conts', String(stay));
+  }
+  assert.match(OWN_STAY_PAYER, /not on the owner statement.*O2.*Money received/);
+  assert.equal(payerLabel('the_conts', true), 'Owner (own stay)');
+  assert.equal(payerLabel('owner', true), 'Owner (sharing)', 'one an earlier statement had charged reads as it is');
+  assert.equal(payerLabel('the_conts'), 'Company');
+  assert.equal(payerLabel('guest_deposit'), 'guest_deposit');
+});
+
+test('that clean bills nothing on its job profit, and says it is the owner\'s own stay', () => {
+  const own = (o = {}) => cleanBilled(job({ stayChannel: OWNER_STAY, jobAmount: 10000, listPrice: 10000, ...o }));
+  assert.deepEqual(own(), { billed: 0, billedSource: 'own_stay' }, 'before it is done');
+  assert.deepEqual(own({ jobPayer: 'owner' }), { billed: 0, billedSource: 'own_stay' });
+  assert.deepEqual(own({ companyCharge: true }), { billed: 0, billedSource: 'own_stay' }, 'once recorded');
+  assert.deepEqual(own({ ownerCharge: 10000 }), { billed: 10000, billedSource: 'statement' }, 'one an earlier statement had charged');
+  assert.deepEqual(cleanBilled(job({ stayChannel: 'airbnb', listPrice: 10000 })), { billed: 10000, billedSource: 'price' });
 });
 
 test('an external job bills its client\'s price whatever is stored as payer', () => {

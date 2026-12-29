@@ -22,6 +22,7 @@ import { idempotentInit } from '../../../lib/idempotency';
 import { serviceNotify } from './dialog-service';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
+import { userErrorText } from '../../../lib/error-sentences';
 
 // Re-export the DO-side prefill hook the New-SI page pulls from this module in
 // the source (it lives in the vendored DO slice — single source of truth).
@@ -125,7 +126,7 @@ export const useUpdateSalesInvoiceStatus = () => {
       qc.invalidateQueries({ queryKey: ['ar-aging'] });
     },
     onError: (err) => {
-      serviceNotify({ title: 'Status update failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      serviceNotify({ title: 'Status update failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     },
   });
 };

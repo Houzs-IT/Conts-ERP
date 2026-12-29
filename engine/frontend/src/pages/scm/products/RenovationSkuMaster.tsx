@@ -41,6 +41,7 @@ import { SkuPhotoSection } from './SkuPhotoSection';
 import { UomSelect } from './UomSelect';
 import { SkuStatusBadge, SkuThumb, renovationSkuColumns } from './renovationSkuColumns';
 import styles from '../Products.module.css';
+import { userErrorText } from '../../../lib/error-sentences';
 
 export function RenovationSkuMaster({
   onImport,
@@ -80,7 +81,7 @@ export function RenovationSkuMaster({
     if (status === 'INACTIVE' && !(await confirm(deactivateSkuConfirm(sku.code)))) return;
     statusSave.mutate({ id: sku.id, status }, {
       onSuccess: () => void notify({ title: status === 'ACTIVE' ? `${sku.code} is active.` : `${sku.code} is inactive.` }),
-      onError: (cause) => void notify({ title: 'Status not changed', body: cause instanceof Error ? cause.message : 'Could not save.', tone: 'error' }),
+      onError: (cause) => void notify({ title: 'Status not changed', body: userErrorText(cause, 'Could not save.'), tone: 'error' }),
     });
   };
   /* Edit and Make inactive on the row itself: behind the row click the owner could not find them (5 Nov 2026). */
@@ -111,7 +112,7 @@ export function RenovationSkuMaster({
         setTicked(new Set());
         void notify({ title: `Branding set on ${r.changed} SKU${r.changed === 1 ? '' : 's'}: ${skuBrandingLabel(side)}.` });
       },
-      onError: (cause) => void notify({ title: 'Branding not changed', body: cause instanceof Error ? cause.message : 'Could not save. Please try again.', tone: 'error' }),
+      onError: (cause) => void notify({ title: 'Branding not changed', body: userErrorText(cause, 'Could not save. Please try again.'), tone: 'error' }),
     });
   };
   const count = q.data ? `${total.toLocaleString('en-MY')} SKU${total === 1 ? '' : 's'}` : 'Loading…';
@@ -183,7 +184,7 @@ export function RenovationSkuMaster({
         exportName="sku-master"
         rows={rows}
         loading={q.isLoading || q.isPlaceholderData}
-        error={q.error ? (q.error instanceof Error ? q.error.message : 'Could not load the SKUs.') : null}
+        error={q.error ? (userErrorText(q.error, 'Could not load the SKUs.')) : null}
         emptyLabel={group || sub || debounced ? 'No SKUs match.' : 'No SKUs yet. Use New SKU or Import SKUs.'}
         getRowKey={(r) => r.id}
         columns={columns}
@@ -239,7 +240,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
     setError(null);
     save.mutate(patch, {
       onSuccess: () => void notify({ title: done }),
-      onError: (e) => setError(e instanceof Error ? e.message : 'Could not save.'),
+      onError: (error) => setError(userErrorText(error, 'Could not save.')),
     });
   };
   const saveDetails = () => {
@@ -262,7 +263,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
     setError(null);
     save.mutate({ id: row.id, status: row.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' }, {
       onSuccess: () => void notify({ title: row.status === 'ACTIVE' ? `${row.code} is inactive.` : `${row.code} is active.` }),
-      onError: (cause) => void notify({ title: 'Status not changed', body: cause instanceof Error ? cause.message : 'Could not save.', tone: 'error' }),
+      onError: (cause) => void notify({ title: 'Status not changed', body: userErrorText(cause, 'Could not save.'), tone: 'error' }),
     });
   };
 

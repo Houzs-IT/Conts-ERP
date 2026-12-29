@@ -19,6 +19,7 @@ import { fmtNeed, issuedNote, materialCalculation } from "../pages/scm/renovatio
 import { AddMaterialDialog, AssignDialog, ChangeNotice, ProductionTimeDialog, ProgressPhotos, ProgressSummary, RequestMoreDialog, ReturnStockDialog, useAddPhotos, useProductionPress } from "../pages/scm/renovationProductionParts";
 import { usePoCancelAction } from "../pages/scm/use-production-cancel-action";
 import { useHoldAction } from "../pages/scm/use-hold-action";
+import { userErrorText } from "../lib/error-sentences";
 
 const CAPS = "text-[10px] font-semibold uppercase tracking-[.1em] text-ink-muted";
 const H2 = "m-0 text-[11px] font-semibold uppercase tracking-[.12em] text-ink-secondary";
@@ -70,7 +71,7 @@ export function MobileProductionOrder({ id, onBack }: { id: string; onBack: () =
   if (detail.error || !order || !page) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-bg p-6 text-center">
-        <p className="text-[13px] text-err">{detail.error instanceof Error ? detail.error.message : "The production order was not found."}</p>
+        <p className="text-[13px] text-err">{userErrorText(detail.error, "The production order was not found.")}</p>
         <Button variant="secondary" onClick={onBack}>Back</Button>
       </div>
     );
@@ -233,7 +234,7 @@ export function MobileProductionOrder({ id, onBack }: { id: string; onBack: () =
             <Button variant="secondary" onClick={() => {
               setDialog(null);
               void (async () => {
-                if (await confirm({ title: `Reopen ${order.po_number}?`, confirmLabel: "Reopen" })) reopen.mutate(id, { onError: (e) => notify({ title: "Not reopened", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" }) });
+                if (await confirm({ title: `Reopen ${order.po_number}?`, confirmLabel: "Reopen" })) reopen.mutate(id, { onError: (error) => notify({ title: "Not reopened", body: userErrorText(error, "Refresh to check, then try again."), tone: "error" }) });
               })();
             }}>Reopen</Button>
           )}

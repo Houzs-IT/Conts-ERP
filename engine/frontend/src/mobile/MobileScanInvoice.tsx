@@ -19,6 +19,7 @@ import {
 } from "../vendor/scm/lib/pi-scan-jobs";
 import { useScanJobDriver, isStalledScanJob } from "../vendor/scm/lib/scan-job-driver";
 import { ScanJobRetry } from "../vendor/scm/components/ScanJobRetry";
+import { userErrorText } from "../lib/error-sentences";
 
 export function MobileScanInvoice({
   onBack,
@@ -64,7 +65,7 @@ export function MobileScanInvoice({
       await enqueuePiScan(compressed);
       try { setJobs(await fetchPiScanJobs()); } catch { /* poll catches up */ }
     } catch (e) {
-      setError((e as Error).message || "Couldn't upload the invoice — try again.");
+      setError(userErrorText(e, "Couldn't upload the invoice. Try again."));
     } finally {
       setBusy(false);
     }

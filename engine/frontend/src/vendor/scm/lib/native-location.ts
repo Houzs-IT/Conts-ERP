@@ -1,3 +1,4 @@
+import { userErrorText } from '../../../lib/error-sentences';
 // ---------------------------------------------------------------------------
 // Background location, for the native app only.
 //
@@ -130,7 +131,7 @@ export function startBackgroundWatch(opts: {
       // it outlives the trip and keeps draining the battery.
       if (stopped) void plugin.removeWatcher({ id }).catch(() => {});
     })
-    .catch((e: unknown) => opts.onError?.(e instanceof Error ? e.message : 'could not start location'));
+    .catch((e: unknown) => opts.onError?.(userErrorText(e, 'could not start location')));
 
   return {
     stop: () => {

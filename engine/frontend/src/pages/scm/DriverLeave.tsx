@@ -27,6 +27,7 @@ import { fmtDate } from '@2990s/shared';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -92,13 +93,13 @@ export const DriverLeave = () => {
       : { helperId, startDate, endDate, reason: reason.trim() || null };
     createLeave.mutate(body, {
       onSuccess: () => { setReason(''); notify({ title: 'Leave recorded', body: `The ${crewKind} will be skipped by the auto-assigner on these days.`, tone: 'info' }); },
-      onError: (err) => notify({ title: 'Could not record leave', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+      onError: (err) => notify({ title: 'Could not record leave', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 
   const remove = async (id: string, label: string) => {
     if (!(await askConfirm({ title: 'Remove this leave?', body: `${label} — they become available for the auto-assigner again.`, confirmLabel: 'Remove' }))) return;
-    deleteLeave.mutate(id, { onError: (err) => notify({ title: 'Could not remove', body: err instanceof Error ? err.message : '', tone: 'error' }) });
+    deleteLeave.mutate(id, { onError: (err) => notify({ title: 'Could not remove', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }) });
   };
 
   const rows = leave.data ?? [];

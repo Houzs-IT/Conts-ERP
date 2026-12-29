@@ -26,6 +26,7 @@ import { authedFetch, humanApiError } from "../../vendor/scm/lib/authed-fetch";
 import { DateField } from "../../vendor/scm/components/DateField";
 import { sendInGroups } from "../../lib/sendInGroups";
 import { BULK_DATE_GROUP } from "./ProductionBulkSupplierDateModal";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* Same unwrap PoAmendmentCreateModal uses: authedFetch's rejection carries the
    raw status + body, which humanApiError turns into a sentence. */
@@ -34,7 +35,7 @@ const plainError = (e: unknown): string => {
   if (typeof err?.status === "number" && typeof err?.body === "string") {
     return humanApiError(err.status, err.body);
   }
-  return err?.message ?? "Something went wrong. Please try again.";
+  return userErrorText(err, "Something went wrong. Please try again.");
 };
 
 /** The three supplier-revised slots on a PO (mig 0026 / 0180). */

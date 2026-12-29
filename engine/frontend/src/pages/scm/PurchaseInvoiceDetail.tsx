@@ -62,6 +62,7 @@ import { PoPriceReference } from "../../vendor/scm/components/PoPriceReference";
 import { ADD_LINE_LABEL, addLineHref } from "../../vendor/scm/lib/add-line-handoff";
 import { DocAttachments, LineFilesButton } from "../../components/doc-attachments/DocAttachments";
 import { PiLinesEditDialog } from "./PiLinesEditDialog";
+import { userErrorText } from "../../lib/error-sentences";
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 type PiStatus =
@@ -484,7 +485,7 @@ function PurchaseInvoiceDetailReadOnly() {
       .catch((e) =>
         notify({
           title: "PDF generation failed",
-          body: e instanceof Error ? e.message : "Something went wrong.",
+          body: userErrorText(e, "Try again."),
           tone: "error",
         })
       );
@@ -691,7 +692,7 @@ function PurchaseInvoiceDetailReadOnly() {
       <div className="mx-auto max-w-lg px-4 py-16 text-center">
         <div className="mb-2 font-display text-[18px] font-extrabold text-err">Couldn't load purchase invoice</div>
         <p className="text-[13px] text-ink-muted">
-          {(detail.error as Error | undefined)?.message ?? "The invoice was not found."}
+          {userErrorText(detail.error, "The invoice was not found.")}
         </p>
         <div className="mt-4">
           <Button variant="secondary" onClick={goBack} icon={<ArrowLeft size={14} />}>

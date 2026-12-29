@@ -254,7 +254,7 @@ app.post("/prune-check", async (c) => {
     body = null;
   }
   const raw = Array.isArray(body?.doc_nos) ? (body.doc_nos as unknown[]) : null;
-  if (!raw) return c.json({ error: "bad_body", message: "expected { doc_nos: string[] }" }, 400);
+  if (!raw) return c.json({ error: "bad_body", message: "The request did not include the list of sales order numbers." }, 400);
   const docNos = [...new Set(raw.map((d) => String(d ?? "").trim()).filter(Boolean))];
   if (!docNos.length) return c.json({ error: "no_doc_nos" }, 400);
   if (docNos.length > PRUNE_CHECK_MAX) return c.json({ error: "too_many", max: PRUNE_CHECK_MAX }, 413);
@@ -340,7 +340,7 @@ app.post("/feed-by-docnos", async (c) => {
     body = null;
   }
   const raw = Array.isArray(body?.doc_nos) ? (body.doc_nos as unknown[]) : null;
-  if (!raw) return c.json({ error: "bad_body", message: "expected { doc_nos: string[] }" }, 400);
+  if (!raw) return c.json({ error: "bad_body", message: "The request did not include the list of sales order numbers." }, 400);
   const docNos = [...new Set(raw.map((d) => String(d ?? "").trim()).filter(Boolean))];
   if (!docNos.length) return c.json({ error: "no_doc_nos" }, 400);
   if (docNos.length > FEED_BY_DOCNOS_MAX) return c.json({ error: "too_many", max: FEED_BY_DOCNOS_MAX }, 413);

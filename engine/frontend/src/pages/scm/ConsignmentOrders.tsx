@@ -65,6 +65,7 @@ import { retryUnlessClientError } from '../../lib/retryPolicy';
 import { transferToColumnLabel } from "../../lib/convertScope";
 import { cancelledDocNoClass, cancelledRowClass } from '../../lib/scm';
 import { customerRefOf } from '../../lib/customer-ref';
+import { userErrorText } from '../../lib/error-sentences';
 
 /* Local payments hook — lazy-loaded per expanded SO row alongside the detail
    query. Kept local to this page (not exported to flow-queries.ts) because
@@ -610,7 +611,7 @@ const ExpandedSoLines = ({ docNo, canFinance }: { docNo: string; canFinance: boo
   if (q.error) {
     return (
       <div style={{ padding: '8px 12px', fontSize: 'var(--fs-11)', color: 'var(--c-festive-b, #B8331F)' }}>
-        Failed to load lines: {q.error instanceof Error ? q.error.message : String(q.error)}
+        Failed to load lines: {userErrorText(q.error, 'Try again.')}
       </div>
     );
   }
@@ -876,7 +877,7 @@ export const ConsignmentOrders = () => {
     updateStatus.mutate(
       { docNo: row.doc_no, status: 'CANCELLED' },
       {
-        onError: (e) => notify({ title: 'Failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' }),
+        onError: (error) => notify({ title: 'Failed', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }),
       },
     );
   };
@@ -955,7 +956,7 @@ export const ConsignmentOrders = () => {
       {error && !isLoading && (
         <div className={styles.bannerWarn}>
           <strong>Failed to load.</strong>{' '}
-          {error instanceof Error ? error.message : 'Something went wrong.'}
+          {userErrorText(error, 'This did not load. Try again.')}
         </div>
       )}
 

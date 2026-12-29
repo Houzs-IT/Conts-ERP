@@ -2,6 +2,7 @@
 // backend conts/debtors-routes.ts, GET/POST/PATCH /accounting/debtors).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authedFetch, humanApiError } from "../vendor/scm/lib/authed-fetch";
+import { userErrorText } from "../lib/error-sentences";
 
 export type Debtor = {
   id: string; code: string; name: string; control_account: string; customer_id: string | null;
@@ -41,8 +42,8 @@ export function refusalOf(err: unknown): { status?: number; error?: string; mess
   try {
     const body = e.body ? (JSON.parse(e.body) as { error?: string; message?: string }) : {};
     // The body read by the screen rules: the server's own sentence when it is plain words, never raw internals.
-    return { status: e.status, ...body, message: e.body ? humanApiError(e.status ?? 400, e.body) : (e.message || body.message) };
+    return { status: e.status, ...body, message: e.body ? humanApiError(e.status ?? 400, e.body) : userErrorText(e, "") || body.message };
   } catch {
-    return { status: e.status, message: e.message };
+    return { status: e.status, message: userErrorText(e, "") || undefined };
   }
 }

@@ -53,6 +53,7 @@ import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
 import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '../../vendor/shared/total-height';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -414,7 +415,7 @@ export const PurchaseConsignmentReceiveNew = () => {
         goTo: `/scm/purchase-consignment-receives/${createRes.id}`,
       });
     } catch (err) {
-      setDialog({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.' });
+      setDialog({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.') });
     }
   };
 

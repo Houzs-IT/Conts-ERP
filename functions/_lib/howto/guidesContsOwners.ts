@@ -196,7 +196,8 @@ export const GUIDES: HowToGuide[] = [
       { do: 'Click "Add bill".', then: 'The bill is listed on Accounts payable and on the unit\'s costs for its month.' },
     ],
     checkBefore: ['The right unit and bill month.', 'Owner-paid bills have the receipt attached.'],
-    result: 'An expense on the unit for that month; owner-paid ones are deducted on the owner statement.',
+    // src/lib/deductMonth.ts fromContract: a new unit's bills from before its contract
+    result: "An expense on the unit for that month; owner-paid ones are deducted on the owner statement. A utility bill for a month before the unit's contract is deducted on the statement of the month the contract starts.",
     warnings: ["A bill in a month that is already final is refused: (That month's owner statement is already final, so nothing can be added to it)"],
     undo: 'Open the expense on Accounts payable and use "Delete expense" > "Confirm delete" (Finance), then add it again.',
     commonMistakes: [{ mistake: 'Using the payment date instead of the bill date.', fix: 'The bill date decides the statement month: use the date on the bill.' }],

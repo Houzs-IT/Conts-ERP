@@ -111,6 +111,7 @@ import { SkuPhotoThumb } from "../../vendor/scm/components/SkuPhotoThumb";
 import { RenovationDocBlock, renoLineColumns, useRenoDocInfo } from "./RenovationDocInfo";
 import { MarkDeliveredButton } from "./renovationDoDelivered";
 import { doDeliveredDay, doStatusWords } from "./renovationDoStatus";
+import { userErrorText } from "../../lib/error-sentences";
 // ─── Header + item shapes (subset — full 40-field row lives in the list V2) ─
 
 type DoLifecycle = "shipped" | "invoiced" | "returned";
@@ -369,7 +370,7 @@ function SourceRackCard({
         onError: (e) =>
           notify({
             title: "Could not set source rack",
-            body: e instanceof Error ? e.message : "Something went wrong.",
+            body: userErrorText(e, "Refresh to check, then try again."),
             tone: "error",
           }),
       }
@@ -807,7 +808,7 @@ export function DeliveryOrderDetail() {
       .catch((e) =>
         notify({
           title: "PDF generation failed",
-          body: e instanceof Error ? e.message : "Something went wrong.",
+          body: userErrorText(e, "Try again."),
           tone: "error",
         })
       );
@@ -995,8 +996,7 @@ export function DeliveryOrderDetail() {
           Couldn't load delivery order
         </div>
         <p className="text-[13px] text-ink-muted">
-          {(detail.error as Error | undefined)?.message ??
-            "The delivery order was not found."}
+          {userErrorText(detail.error, "The delivery order was not found.")}
         </p>
         <div className="mt-4">
           <Button variant="secondary" onClick={goBack} icon={<ArrowLeft size={14} />}>

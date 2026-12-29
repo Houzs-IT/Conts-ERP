@@ -127,7 +127,7 @@ const zoneCreateSchema = z.object({
   prefixEnd: prefixField,
   label: z.string().trim().max(120).nullable().optional(),
   isActive: z.boolean().optional(),
-}).refine((v) => v.prefixStart <= v.prefixEnd, { message: 'prefixStart must be <= prefixEnd' });
+}).refine((range) => range.prefixStart <= range.prefixEnd, { message: 'The postcode range start must not be after its end. Correct the range.' });
 
 // ── POST / — add a zone rule. ─────────────────────────────────────────────────
 deliveryZones.post('/', async (c) => {
@@ -204,7 +204,7 @@ deliveryZones.patch('/:id', async (c) => {
   const nextStart = updates.prefix_start ?? undefined;
   const nextEnd = updates.prefix_end ?? undefined;
   if (nextStart !== undefined && nextEnd !== undefined && Number(nextStart) > Number(nextEnd)) {
-    return c.json({ error: 'invalid_range', reason: 'prefixStart must be <= prefixEnd' }, 400);
+    return c.json({ error: 'invalid_range', reason: 'The postcode range start must not be after its end. Correct the range.' }, 400);
   }
   updates.updated_by = user?.id ?? null;
   updates.updated_at = new Date().toISOString();

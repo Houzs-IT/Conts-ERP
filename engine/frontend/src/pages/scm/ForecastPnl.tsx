@@ -25,8 +25,9 @@ import {
 } from '../../vendor/shared/forecast-pnl';
 import type { LayoutItem } from '../../vendor/scm/lib/report-layout';
 import { useForecast, useSaveForecast } from '../../vendor/scm/lib/forecast-queries';
+import { userErrorText } from '../../lib/error-sentences';
 
-const errText = (e: unknown): string => (e instanceof Error && e.message ? e.message : 'That was not accepted.');
+const errText = (e: unknown): string => (userErrorText(e, 'That was not accepted.'));
 const soft: React.CSSProperties = { fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' };
 const card: React.CSSProperties = { background: 'var(--c-paper, #fff)', border: '1px solid var(--border-weak, #e3e1da)', borderRadius: 8, padding: 0, overflowX: 'auto' };
 const th: React.CSSProperties = { padding: '6px 10px', fontSize: 'var(--fs-11)', fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--fg-muted)', borderBottom: '1px solid var(--border-weak, #e3e1da)', whiteSpace: 'nowrap', textAlign: 'right' };

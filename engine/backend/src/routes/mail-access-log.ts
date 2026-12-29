@@ -54,7 +54,7 @@ app.put("/scope-departments", async (c) => {
     .catch(() => ({}) as { userId?: number; departmentIds?: number[] });
   const userId = Number(body.userId);
   if (!Number.isInteger(userId) || !Array.isArray(body.departmentIds)) {
-    return c.json({ error: "userId and departmentIds are required" }, 400);
+    return c.json({ error: "Choose a user and at least one department." }, 400);
   }
   const want = [...new Set(body.departmentIds.map(Number).filter((n) => Number.isInteger(n)))];
   // company-scope: per-person ticks over shared masters (see GET above).

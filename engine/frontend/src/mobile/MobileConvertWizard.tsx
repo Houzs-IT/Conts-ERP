@@ -20,6 +20,7 @@ import { soCanRaiseDo } from '../vendor/shared/so-deliverable-states';
    shared, the presentation stays per surface. */
 import { DESCRIPTION_2_LABEL } from '../vendor/scm/components/VariantDescription';
 import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
+import { userErrorText } from "../lib/error-sentences";
 
 /* ---------------------------------------------------------------------------
  * MobileConvertWizard — mobile CREATE-by-CONVERT flow for the four downstream
@@ -702,7 +703,7 @@ export function MobileConvertWizard({
       // treat any non-success as a plain in-app error (never a naked alert).
       const msg = e instanceof Error ? e.message : "Couldn't create the document.";
       if (!/^declined_/.test(msg)) {
-        await notify({ title: `Couldn't create ${meta.docTitle}`, body: humanize(msg), tone: "error" });
+        await notify({ title: `Couldn't create ${meta.docTitle}`, body: humanize(msg) === msg ? userErrorText(e, "Couldn't create the document.") : humanize(msg), tone: "error" });
       }
     } finally {
       setSubmitting(false);

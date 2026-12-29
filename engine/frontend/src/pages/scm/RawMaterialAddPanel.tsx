@@ -10,6 +10,7 @@ import { useToast } from "../../hooks/useToast";
 import { useDebouncedSearchTerm } from "../../hooks/useServerSearch";
 import { useCreateMfgProduct, type NewMfgProductInput } from "../../vendor/scm/lib/mfg-products-queries";
 import { useRawSkus, useRawSkusByCode, type RawSkuSupplier } from "../../vendor/scm/lib/production-order-queries";
+import { userErrorText } from "../../lib/error-sentences";
 
 export interface RawSku { code: string; name: string | null; uom?: string | null; suppliers?: readonly RawSkuSupplier[] }
 export interface RawPick { code: string; qty: number }
@@ -80,7 +81,7 @@ export function RawMaterialAddPanel({ taken, qtyLabel = "Qty", seed, extra, foot
       setPickedRows({});
       setSearch("");
     } catch (e) {
-      notify({ title: "Raw material not added", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
+      notify({ title: "Raw material not added", body: userErrorText(e, "Refresh to check, then try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -96,7 +97,7 @@ export function RawMaterialAddPanel({ taken, qtyLabel = "Qty", seed, extra, foot
         setDraft(null);
         toast.success(`${r.code} created`);
       },
-      onError: (e) => { notify({ title: "Raw material not created", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" }); },
+      onError: (error) => { notify({ title: "Raw material not created", body: userErrorText(error, "Refresh to check, then try again."), tone: "error" }); },
     });
   };
 

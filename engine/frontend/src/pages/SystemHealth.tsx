@@ -25,6 +25,7 @@ import { useQuery, type QueryState } from "../hooks/useQuery";
 import { useAuth } from "../auth/AuthContext";
 import { api } from "../api/client";
 import { cn, relativeTime } from "../lib/utils";
+import { userErrorText } from "../lib/error-sentences";
 
 // ---------------------------------------------------------------------------
 // System Health — owner-only ("*"). "Real data" phase 1, ported from Hookka's
@@ -663,7 +664,7 @@ function ClientErrorsPanel({ q }: { q: QueryState<ClientErrorsSummary> }) {
         <ListSkeleton rows={3} />
       ) : q.error || (q.data && !q.data.success) ? (
         <div className="py-4 text-center text-[12px] text-ink-muted">
-          Could not load client errors{q.data?.error ? `: ${q.data.error}` : ""}.
+          Could not load client errors{q.data?.error ? `: ${userErrorText(q.data.error, "Try again.")}` : ""}.
         </div>
       ) : rows.length === 0 ? (
         <div className="py-6 text-center text-[12px] text-ink-muted">

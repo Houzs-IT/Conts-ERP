@@ -31,10 +31,11 @@ import { LevelButtons, useReportTree, type Level } from './ReportLayoutTree';
 import { AccountLinesRow } from './AccountLinesRow';
 import { ReportLayoutEditor } from './ReportLayoutEditor';
 import { ByMonthButton, MonthlyReport } from './MonthlyReport';
+import { userErrorText } from '../../lib/error-sentences';
 
 const myt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 const monthStart = (): string => `${myt().slice(0, 7)}-01`;
-const errText = (e: unknown): string => (e instanceof Error && e.message ? e.message : 'That was not accepted.');
+const errText = (e: unknown, fallback = 'The rate was not saved. Refresh to check, then try again.'): string => userErrorText(e, fallback);
 
 const soft: React.CSSProperties = { fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' };
 const card: React.CSSProperties = { background: 'var(--c-paper, #fff)', border: '1px solid var(--border-weak, #e3e1da)', borderRadius: 8, padding: 'var(--space-3)' };
@@ -113,7 +114,7 @@ export const PerformanceTab = () => {
       {editing && <ReportLayoutEditor report="performance" onClose={() => setEditing(false)} />}
       {monthly && <MonthlyReport<PerformanceReport> report="performance" title="Performance P&L" withCumulative fetchColumn={fetchColumn} linesOf={linesOf} fmt={fmtPerf} pctTitle="% of sales" />}
       {!monthly && q.isLoading && <div style={soft}>Working the period out…</div>}
-      {!monthly && q.isError && <div style={{ fontSize: 'var(--fs-13)', color: danger }}>The report did not load — {errText(q.error)}</div>}
+      {!monthly && q.isError && <div style={{ fontSize: 'var(--fs-13)', color: danger }}>The report did not load — {errText(q.error, 'Try again.')}</div>}
       {!monthly && r && (
         <div style={{ ...card, padding: 0, overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>

@@ -46,6 +46,7 @@ import {
   type CancelDocType,
   type CancelRequestRow,
 } from '../lib/document-cancel-queries';
+import { userErrorText } from '../../../lib/error-sentences';
 
 export type CancelRequestPanelProps = {
   docType: CancelDocType;
@@ -93,7 +94,7 @@ export function CancelRequestPanel({ docType, docKey, docNumber, onExecute, exec
   const pending = busy || approve.isPending || reject.isPending || withdraw.isPending || !!executing;
 
   const fail = (title: string, err: unknown) =>
-    serviceNotify({ title, body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+    serviceNotify({ title, body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
 
   const doApprove = async () => {
     if (!(await askConfirm({

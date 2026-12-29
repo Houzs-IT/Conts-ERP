@@ -18,6 +18,7 @@ import {
   type RenoCaseCategory,
   type RenoCaseProject,
 } from "./renovationServiceCaseModel";
+import { userErrorText } from "../lib/error-sentences";
 
 export { caseCategoryValue, caseProjectOf, parseCaseCategory };
 export type { RenoCaseCategory, RenoCaseProject };
@@ -68,7 +69,7 @@ export function RenovationProjectPicker({
         setError(null);
       } catch (e) {
         setResults([]);
-        setError(e instanceof Error && e.message ? e.message : "Projects could not be loaded.");
+        setError(userErrorText(e, "Projects could not be loaded."));
       } finally {
         setSearching(false);
       }

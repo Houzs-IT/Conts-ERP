@@ -11,6 +11,7 @@ import { useMemo, useState } from "react";
 import { api } from "../api/client";
 import { formatCurrency } from "../lib/utils";
 import { fmtDate } from "../vendor/shared/format";
+import { userErrorText } from "../lib/error-sentences";
 
 type Item = { description: string; amountRM: number };
 type Proj = { id: number; code: string; name: string; startDate: string | null };
@@ -39,7 +40,7 @@ export function SetupInvoiceFill() {
       setVendor(res.vendor ?? "");
       setAmount(res.totalRM ? String(res.totalRM) : "");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not read the invoice.");
+      setError(userErrorText(e, "Could not read the invoice."));
     } finally { setBusy(false); }
   }
 
@@ -54,7 +55,7 @@ export function SetupInvoiceFill() {
       const p = projects.find((x) => String(x.id) === projectId);
       setDone({ ok: true, msg: `Added ${rm(amt)} setup cost to ${p?.code ?? "the project"}.` });
     } catch (e) {
-      setDone({ ok: false, msg: e instanceof Error ? e.message : "Apply failed." });
+      setDone({ ok: false, msg: userErrorText(e, "Apply failed.") });
     } finally { setApplying(false); }
   }
 

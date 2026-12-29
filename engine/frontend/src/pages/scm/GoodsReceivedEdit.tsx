@@ -82,6 +82,7 @@ import { DateField } from "../../vendor/scm/components/DateField";
 import { ADD_LINE_LABEL } from '../../vendor/scm/lib/add-line-handoff';
 import { goodsReceiptLinesLocked } from '../../vendor/scm/lib/line-add-lock';
 import { useAddLineHandoff } from '../../vendor/scm/lib/useAddLineHandoff';
+import { userErrorText } from '../../lib/error-sentences';
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
 const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
@@ -347,7 +348,7 @@ export const GoodsReceivedEdit = () => {
     // purchase-order-pdf helper, here the GRN-specific grn-pdf helper.
     return import('../../vendor/scm/lib/grn-pdf').then(({ generateGrnPdf }) =>
       generateGrnPdf(grn, items as any, { action }),
-    ).catch((e) => notify({ title: 'PDF generation failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' }));
+    ).catch((error) => notify({ title: 'PDF generation failed', body: userErrorText(error, 'Try again.'), tone: 'error' }));
   };
   const print = usePrintPreview(deliverPrintPdf);
 
@@ -492,7 +493,7 @@ export const GoodsReceivedEdit = () => {
          operator can adjust the code / price or switch to the From-PO picker.
          A zero-cost refusal is then resolved on the added line's own card
          (its zero-cost acknowledgement) once the line exists. */
-      setAddError(e instanceof Error ? e.message : "Couldn't add this item.");
+      setAddError(userErrorText(e, "Couldn't add this item."));
     }
   };
 
@@ -547,7 +548,7 @@ export const GoodsReceivedEdit = () => {
       setHeaderDraft(null);
       setLineDrafts({});
     } catch (e) {
-      notify({ title: 'Save failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      notify({ title: 'Save failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     } finally {
       setSavingDraft(false);
     }
@@ -626,7 +627,7 @@ export const GoodsReceivedEdit = () => {
                   danger: true,
                 }))) return;
                 cancel.mutate(grn.id, {
-                  onError: (err) => notify({ title: 'Cancel failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+                  onError: (err) => notify({ title: 'Cancel failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
                 });
               }}
               disabled={cancel.isPending}>
@@ -693,7 +694,7 @@ export const GoodsReceivedEdit = () => {
                 confirmLabel: 'Confirm & Receive',
               }))) return;
               confirmGrn.mutate(grn.id, {
-                onError: (err) => notify({ title: 'Confirm failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+                onError: (err) => notify({ title: 'Confirm failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
               });
             }}
             disabled={confirmGrn.isPending}>

@@ -22,6 +22,7 @@ import { humanApiError } from "../../vendor/scm/lib/authed-fetch";
 import { useFlagAmendmentLane } from "../../vendor/scm/lib/so-amendment-queries";
 import { soAmendmentApprover, AMENDMENT_APPROVER_LABEL } from "../../vendor/scm/lib/amendment-approver";
 import { ChangeApproverButton } from "./ChangeApproverButton";
+import { userErrorText } from "../../lib/error-sentences";
 
 export type FlaggableAmendment = {
   id: string;
@@ -46,7 +47,7 @@ export function canFlagWrongApprover(a: FlaggableAmendment | null | undefined, c
 const plainError = (e: unknown): string => {
   const err = (e ?? {}) as { status?: number; body?: string; message?: string };
   if (typeof err.status === "number" && typeof err.body === "string") return humanApiError(err.status, err.body);
-  return err.message ?? "Something went wrong. Please try again.";
+  return userErrorText(err, "Something went wrong. Please try again.");
 };
 
 type FlagProps = {

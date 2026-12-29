@@ -268,7 +268,7 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
       commit(rowsRef.current.map(r => (done.has(r.key) ? { ...r, state: 'recorded', tick: false } : r)));
       const n = res.recorded + res.alreadyDone;
       toast({ tone: 'success', title: `${n} bill${n === 1 ? '' : 's'} recorded`,
-        body: [res.rolled.length ? `${res.rolled.length} go on a later statement (late bill).` : '', res.ownerLines ? `${res.ownerLines} owner line${res.ownerLines === 1 ? '' : 's'} added.` : ''].filter(Boolean).join(' ') || undefined });
+        body: [res.rolled.length ? `${res.rolled.length} ${res.rolled.length === 1 ? 'goes' : 'go'} on a later statement.` : '', res.ownerLines ? `${res.ownerLines} owner line${res.ownerLines === 1 ? '' : 's'} added.` : ''].filter(Boolean).join(' ') || undefined });
       onRecorded();
       part.current += 1;
       await sendToFinance(res.toPay, part.current);

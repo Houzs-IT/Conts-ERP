@@ -16,6 +16,7 @@ import { api } from "../api/client";
 import { cn } from "../lib/utils";
 import { fmtDate, fmtDateTime } from "../vendor/shared/format";
 import { DateField } from "../vendor/scm/components/DateField";
+import { userErrorText } from "../lib/error-sentences";
 
 // ---------------------------------------------------------------------------
 // Fleet Health — the Phase-1 desktop ops screen for Fleet Maintenance &
@@ -2015,7 +2016,7 @@ export function AddRenewalForm({ lorryId, docType, onSaved }: {
       setOpen(false);
       onSaved();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not save the renewal.");
+      setErr(userErrorText(e, "Could not save the renewal."));
     } finally { setBusy(false); }
   };
 

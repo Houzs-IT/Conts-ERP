@@ -243,11 +243,11 @@ export const chartImportHandler = async (c: any): Promise<Response> => {
     const section = isAccountSection(sectionRaw) ? sectionRaw : null;
     const type = section ? String(sectionType(section)) : String(r?.accountType ?? '').trim().toUpperCase();
     if (!code || !name) return c.json({ error: 'bad_row', message: `Row ${i + 1} is missing code or name.` }, 400);
-    if (!ACCOUNT_TYPES.has(type)) return c.json({ error: 'bad_row', message: `Row ${i + 1} (${code}): accountType must be ASSET / LIABILITY / EQUITY / INCOME / EXPENSE.` }, 400);
+    if (!ACCOUNT_TYPES.has(type)) return c.json({ error: 'bad_row', message: `Row ${i + 1} (${code}): choose an account type: Asset, Liability, Equity, Income or Expense.` }, 400);
     if (seen.has(code)) return c.json({ error: 'bad_row', message: `Row ${i + 1}: ${code} appears twice in the file.` }, 400);
     const special = r?.specialType ? String(r.specialType).trim().toUpperCase() : null;
     if (special && !SPECIAL_RE.test(special)) {
-      return c.json({ error: 'bad_row', message: `Row ${i + 1} (${code}): specialType ${special} is not a 2-4 letter AutoCount special code.` }, 400);
+      return c.json({ error: 'bad_row', message: `Row ${i + 1} (${code}): the special type ${special} must be 2 to 4 letters.` }, 400);
     }
     seen.add(code);
     clean.push({
@@ -440,7 +440,7 @@ export const chartCreateHandler = async (c: any): Promise<Response> => {
   }
   if (!name) return c.json({ error: 'bad_name', message: 'The account name cannot be empty.' }, 400);
   if (!ACCOUNT_TYPES.has(type)) {
-    return c.json({ error: 'bad_type', message: 'accountType must be ASSET / LIABILITY / EQUITY / INCOME / EXPENSE.' }, 400);
+    return c.json({ error: 'bad_type', message: 'Choose an account type: Asset, Liability, Equity, Income or Expense.' }, 400);
   }
   const section = sectionRaw || defaultSectionFor(type, code);
   if (special && !SPECIAL_RE.test(special)) {
@@ -575,7 +575,7 @@ export const chartRenameHandler = async (c: any): Promise<Response> => {
   try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
   const oldCode = String(body.oldCode ?? '').trim();
   const newCode = String(body.newCode ?? '').trim();
-  if (!oldCode || !newCode) return c.json({ error: 'codes_required', message: 'Both oldCode and newCode are required.' }, 400);
+  if (!oldCode || !newCode) return c.json({ error: 'codes_required', message: 'Enter both the old account code and the new account code.' }, 400);
   if (!ACCOUNT_CODE_RE.test(newCode)) {
     return c.json({ error: 'bad_code', message: `${newCode} is not in the NNN-XXXX account-code shape.` }, 400);
   }
@@ -611,7 +611,7 @@ export const chartUpdateHandler = async (c: any): Promise<Response> => {
   if (body.accountType !== undefined) {
     const type = String(body.accountType ?? '').trim().toUpperCase();
     if (!ACCOUNT_TYPES.has(type)) {
-      return c.json({ error: 'bad_type', message: 'accountType must be ASSET / LIABILITY / EQUITY / INCOME / EXPENSE.' }, 400);
+      return c.json({ error: 'bad_type', message: 'Choose an account type: Asset, Liability, Equity, Income or Expense.' }, 400);
     }
     patch.account_type = type;
   }

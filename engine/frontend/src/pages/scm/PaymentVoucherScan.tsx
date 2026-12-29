@@ -43,6 +43,7 @@ import { PageHeader } from '../../components/Layout';
 import styles from './SalesOrderDetail.module.css';
 
 import { fmtSen } from '../../vendor/shared/format';
+import { userErrorText } from '../../lib/error-sentences';
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
 const ACCEPT_MIMES = 'image/jpeg,image/png,image/webp,application/pdf';
@@ -155,7 +156,7 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
             const got = res.bills[0];
             out[i] = got ? { ...got, index: i } : { index: i, ok: false, reason: 'The reader sent nothing back.' };
           } catch (e) {
-            out[i] = { index: i, ok: false, reason: `${bills[i]!.files[0]?.name ?? `Bill ${i + 1}`}: ${e instanceof Error ? e.message : 'could not be read.'}` };
+            out[i] = { index: i, ok: false, reason: `${bills[i]!.files[0]?.name ?? `Bill ${i + 1}`}: ${userErrorText(e, 'could not be read.')}` };
           }
           done += 1;
           setNote(`Reading… ${done} of ${bills.length} done`);
@@ -167,7 +168,7 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
       const failed = out.filter((b) => !b.ok).length;
       setNote(failed > 0 ? `${failed} bill(s) could not be read — they are listed below with the reason.` : null);
     } catch (e) {
-      setNote(e instanceof Error ? e.message : 'The pile could not be read.');
+      setNote(userErrorText(e, 'The pile could not be read.'));
     } finally {
       setReading(false);
     }
@@ -189,7 +190,7 @@ export const PaymentVoucherScan = ({ target = 'pv' }: { target?: 'pv' | 'ap' } =
       setResults(null);
       setNote(`${p.file.name} split into ${pages.length} page(s).`);
     } catch (e) {
-      setNote(e instanceof Error ? e.message : 'The PDF could not be split.');
+      setNote(userErrorText(e, 'The PDF could not be split.'));
     } finally {
       setSplitting(null);
     }

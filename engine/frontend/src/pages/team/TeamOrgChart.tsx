@@ -13,6 +13,7 @@ import { PrintPreviewModal, usePrintPreview } from "../../components/scm/PrintPr
 import type { TeamMember, Department, Position, Role } from "../../types";
 import { buildDeptNodes, inCompany, statusBadgeProps } from "./teamShared";
 import { TeamMemberProfile } from "./TeamMemberProfile";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* Org Chart — design handoff screen 04. Companies as lanes: Owner card on
  * top, departments as dark collapsible pills, an expanded department lays
@@ -146,7 +147,7 @@ export function TeamOrgChart() {
       toast.success(`${m.name || m.email} moved`);
       members.reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not move the member");
+      toast.error(userErrorText(e, "Could not move the member"));
     }
   }
 

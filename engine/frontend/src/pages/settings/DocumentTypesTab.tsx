@@ -13,6 +13,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { Button } from "../../components/Button";
 import { ListSkeleton } from "../../components/Skeleton";
 import { cn } from "../../lib/utils";
+import { userErrorText } from "../../lib/error-sentences";
 
 export type DocumentType = {
   code: string;
@@ -51,7 +52,7 @@ export function DocumentTypesTab() {
       );
       typesQ.reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setBusy(null);
     }
@@ -69,7 +70,7 @@ export function DocumentTypesTab() {
       setAdding(false);
       typesQ.reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setBusy(null);
     }

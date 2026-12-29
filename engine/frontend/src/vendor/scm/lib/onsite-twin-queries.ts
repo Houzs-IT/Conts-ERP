@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { serviceNotify } from './dialog-service';
+import { userErrorText } from '../../../lib/error-sentences';
 
 export type OnsiteTwin = { onSite: boolean; pos?: string[]; open?: boolean; linked: Array<{ id: string; no: string }> };
 
@@ -27,7 +28,7 @@ export function afterOnsiteConfirm(kind: 'grn' | 'do', id: string, refresh: () =
   void syncOnsiteTwin(kind, id).then(refresh).catch((e: unknown) => {
     serviceNotify({
       title: kind === 'grn' ? 'Delivery order not raised' : 'Goods receipt not raised',
-      body: `${e instanceof Error ? e.message : 'Something went wrong.'} What you confirmed is saved. Open it and press Raise to try again.`,
+      body: `${userErrorText(e, 'Refresh to check, then try again.')} What you confirmed is saved. Open it and press Raise to try again.`,
       tone: 'error',
     });
     refresh();

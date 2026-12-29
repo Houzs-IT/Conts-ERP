@@ -55,6 +55,7 @@ import { buildSeedRackLabels, MAX_SEED_RACKS } from '../../vendor/shared/rack-la
 import styles from './WarehouseRacks.module.css';
 import formStyles from './Suppliers.module.css';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -441,7 +442,7 @@ function StockIoTab({
           notify({ title: 'Stocked in.' });
           setSiCode(''); setSiName(''); setSiCustomer(''); setSiDoc(''); setSiQty(1); setSiNotes('');
         },
-        onError: (e) => notify({ title: 'Stock in failed', body: (e as Error).message, tone: 'error' }),
+        onError: (error) => notify({ title: 'Stock in failed', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }),
       },
     );
   };
@@ -456,7 +457,7 @@ function StockIoTab({
           notify({ title: 'Stocked out.' });
           setSoRack(''); setSoItem(''); setSoReason('');
         },
-        onError: (e) => notify({ title: 'Stock out failed', body: (e as Error).message, tone: 'error' }),
+        onError: (error) => notify({ title: 'Stock out failed', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }),
       },
     );
   };
@@ -693,7 +694,7 @@ function RackFormDrawer({
       notify({ title: 'A rack label is required.', tone: 'error' });
       return;
     }
-    const onError = (e: unknown) => notify({ title: 'Could not save rack', body: (e as Error).message, tone: 'error' });
+    const onError = (e: unknown) => notify({ title: 'Could not save rack', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     // A rack's zone belongs to the whole column; '' clears the override (auto).
     const zone = form.zone || null;
     if (editing) {
@@ -835,7 +836,7 @@ function SeedRacksModal({
           notify({ title: made > 0 ? `Created ${made} rack${made === 1 ? '' : 's'}.` : 'No new racks — those labels already exist.' });
           onClose();
         },
-        onError: (e) => notify({ title: 'Could not seed racks', body: (e as Error).message, tone: 'error' }),
+        onError: (error) => notify({ title: 'Could not seed racks', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }),
       },
     );
   };

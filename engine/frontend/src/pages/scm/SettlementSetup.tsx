@@ -37,6 +37,7 @@ import css from './SettlementSetup.module.css';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { PageHeader } from '../../components/Layout';
 import { BANK_AND_VOUCHER_NUMBERING } from '../../conts/setupPages';
+import { userErrorText } from '../../lib/error-sentences';
 
 export const SettlementSetup = () => {
   const [editing, setEditing] = useState<string | null>(null);
@@ -450,7 +451,7 @@ const NumberingRow = () => {
               { ...(digits != null ? { digits } : {}), ...(dirtyLetters.length ? { letters: dirtyLetters } : {}) },
               {
                 onSuccess: () => { setNote('Saved — new vouchers use these series.'); setDraft({}); setDigits(null); },
-                onError: (e) => setNote(e instanceof Error ? e.message : 'Not saved.'),
+                onError: (error) => setNote(userErrorText(error, 'Not saved.')),
               },
             )}>
             {save.isPending ? 'Saving…' : 'Save'}
@@ -523,7 +524,7 @@ const DefaultBankRow = () => {
           onClick={() => {
             save.mutate(choice, {
               onSuccess: () => { setNote('Saved.'); setChoice(''); },
-              onError: (e) => setNote(e instanceof Error ? e.message : 'Not saved.'),
+              onError: (error) => setNote(userErrorText(error, 'Not saved.')),
             });
           }}
         >

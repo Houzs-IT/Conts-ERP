@@ -14,6 +14,7 @@ import { byArea, byCategory, clientPhotoUrl, type ClientItem, type ClientPublicA
 import { PlainPhotoStrip } from "./BetaClientPhotos";
 import { BetaLoading } from "./BetaLoading";
 import { correlatedFetch } from "../../lib/requestCorrelation";
+import { userErrorText } from "../../lib/error-sentences";
 
 const API_BASE: string = (import.meta.env.VITE_API_URL as string) || (import.meta.env.PROD ? "" : "https://conts-scm-engine.invalid");
 
@@ -40,7 +41,7 @@ export function BetaClientLinkPage(): ReactElement {
         return j as ClientPublicAnswer;
       })
       .then((j) => { if (live) setData(j); })
-      .catch((e: unknown) => { if (live) setError(e instanceof Error ? e.message : "This link is not valid."); });
+      .catch((e: unknown) => { if (live) setError(userErrorText(e, "This link is not valid.")); });
     return () => { live = false; };
   }, [token]);
   const groups = useMemo(() => {

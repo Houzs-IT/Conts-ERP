@@ -40,6 +40,7 @@ import {
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import styles from './LorryCapacity.module.css';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { userErrorText } from '../../lib/error-sentences';
 
 /* Custom-range date field — the design-system input slab. */
 const DATE_INPUT =
@@ -237,7 +238,7 @@ export const LorryCapacity = () => {
           onSetRepair={(days) =>
             setRepair.mutate(
               { id: l.lorry_id, from, to, days },
-              { onError: (e) => notify({ title: "Couldn't save repair days.", body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' }) },
+              { onError: (error) => notify({ title: "Couldn't save repair days.", body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }) },
             )}
         />
       ),
@@ -303,7 +304,7 @@ export const LorryCapacity = () => {
       {error && !isLoading && (
         <div className="mb-4 rounded-lg border border-err/40 bg-err/10 px-4 py-2.5 text-[12.5px] text-err">
           <strong className="font-semibold">Failed to load lorry capacity.</strong>{' '}
-          {error instanceof Error ? error.message : 'Something went wrong.'}
+          {userErrorText(error, 'This list did not load. Try again.')}
         </div>
       )}
 
@@ -329,7 +330,7 @@ export const LorryCapacity = () => {
         mobileCard={{ primary: 'plate', cells: ['utilisation', 'total_trips', 'deliveries', 'repair_days'] }}
         rows={filteredRows}
         loading={isLoading}
-        error={error instanceof Error ? error.message : error ? String(error) : null}
+        error={error ? userErrorText(error, 'This list did not load. Try again.') : null}
         emptyLabel="No lorries in this fleet view."
         getRowKey={(l) => l.lorry_id}
         search={{

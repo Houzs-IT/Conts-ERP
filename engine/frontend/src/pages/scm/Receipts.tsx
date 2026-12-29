@@ -64,6 +64,7 @@ import { PageHeader } from '../../components/Layout';
 import { fmtDate, fmtSen } from '../../vendor/shared/format';
 import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { DocAttachments, LineFilesButton } from '../../components/doc-attachments/DocAttachments';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -323,7 +324,7 @@ export const Receipts = () => {
       closeForm();
       void notify({ title: `${res.receipt.receiptNumber} posted`, body: `${fmtRm(res.receipt.totalSen)} booked into the ledger.`, tone: 'info' });
     } catch (e) {
-      void notify({ title: editing ? 'Re-post failed' : 'Receipt failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: editing ? 'Re-post failed' : 'Receipt failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -337,7 +338,7 @@ export const Receipts = () => {
     try {
       await voidReceipt.mutateAsync(r.id);
     } catch (e) {
-      void notify({ title: 'Void failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Void failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
   /* The columns are built once; the void handler closes over dialogs and
@@ -368,7 +369,7 @@ export const Receipts = () => {
         total_sen: d.receipt.total_sen,
       }, { action: 'print' });
     } catch (e) {
-      void notify({ title: 'The receipt did not print', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'The receipt did not print', body: userErrorText(e, 'Try again.'), tone: 'error' });
     }
   };
   const printRef = useRef(onPrint);

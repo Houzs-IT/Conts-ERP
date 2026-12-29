@@ -30,6 +30,7 @@ import {
   convertParamOf, newOrderWithMoneyHref, useAddedConvertSources, useOrderMoney, useRequestRefund, useRequestRefunds,
   type ConvertPick, type ConvertSource, type OrderMoney,
 } from '../lib/so-money-queries';
+import { userErrorText } from '../../../lib/error-sentences';
 
 const fmtRm = (sen: number): string =>
   `RM ${(sen / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -72,7 +73,7 @@ function RefundForm({ docNo, remainingSen, onDone }: { docNo: string; remainingS
       void notify({ title: `Refund draft ${r.pvNumber} raised for Finance`, body: `${fmtRm(amountSen)} on ${docNo}. Finance approves it on the Payment Vouchers page.` });
       onDone();
     } catch (e) {
-      void notify({ title: 'The refund was not raised', body: e instanceof Error ? e.message : String(e), tone: 'error' });
+      void notify({ title: 'The refund was not raised', body: userErrorText(e, 'Check the order and amount, then try again.'), tone: 'error' });
     }
   };
   return (

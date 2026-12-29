@@ -60,6 +60,7 @@ import { deliveryDateChange } from "../lib/delivery-date-edit";
 import { SearchCombo } from "./SearchCombo";
 import { crewComboOptions, crewComboValue, latestDoId, KEEP_CURRENT } from "../lib/dispatch-cell";
 import { useDeliveryRowMarks, rowMarkTint, useBulkSetRowMark, useBulkClearRowMark, ROW_MARK_PALETTE } from "../lib/delivery-row-mark";
+import { userErrorText } from '../../../lib/error-sentences';
 
 /* HC "Remark 4" delivery sub-status → a small pill class (reuse the cream
    palette; unknown/blank → muted). Default-shown column. */
@@ -627,7 +628,7 @@ const PlanningExpandedLines = ({ docNo }: { docNo: string }) => {
   if (q.error) {
     return (
       <div style={{ padding: '8px 12px', fontSize: 'var(--fs-11)', color: '#b8331f' }}>
-        Failed to load lines: {q.error instanceof Error ? q.error.message : String(q.error)}
+        Failed to load lines: {userErrorText(q.error, 'Try again.')}
       </div>
     );
   }
@@ -921,7 +922,7 @@ export function DeliveryPlanningBoard({
             await sched.mutateAsync({ type: 'so', id: docNo, ...patch });
             ok += 1;
           } catch (e) {
-            failed.push(`${docNo} (${e instanceof Error ? e.message : 'Something went wrong.'})`);
+            failed.push(`${docNo} (${userErrorText(e, 'Refresh to check, then try again.')})`);
           }
         }));
       }
@@ -1617,7 +1618,7 @@ export function DeliveryPlanningBoard({
       {!!error && !isLoading && (
         <div className="rounded-lg border border-err/40 bg-err/10 px-4 py-3 text-[13px] text-err">
           <strong>Failed to load delivery planning.</strong>{' '}
-          {error instanceof Error ? error.message : 'Something went wrong.'}
+          {userErrorText(error, 'This did not load. Try again.')}
         </div>
       )}
 

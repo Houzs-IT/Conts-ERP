@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../components/Button';
 import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { useSuppliers, useCreateBinding } from '../../vendor/scm/lib/suppliers-queries';
+import { userErrorText } from '../../lib/error-sentences';
 
 /* B2 — add a supplier binding for this SKU without leaving the product drawer.
    Reuses the same create-binding mutation the Supplier side uses (POST
@@ -48,7 +49,7 @@ export const AddSupplierBinding = ({ productCode, productName, hasBindings }: { 
           reset();
           setOpen(false);
         },
-        onError: (e) => setError(e instanceof Error ? e.message : 'Could not add the supplier price.'),
+        onError: (error) => setError(userErrorText(error, 'Could not add the supplier price.')),
       },
     );
   };

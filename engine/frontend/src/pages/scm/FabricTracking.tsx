@@ -32,6 +32,7 @@ import {
 import { FabricsTable } from '../../vendor/scm/components/FabricsTable';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { toCsv, parseImportFile, importErrorDetail, triggerDownload, type ParsedImport } from '../../vendor/scm/lib/fabric-csv';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -222,7 +223,7 @@ const NewFabricDialog = ({ onClose }: { onClose: () => void }) => {
         }
         onClose();
       },
-      onError: (e) => notify({ title: 'Create failed', body: `${e instanceof Error ? e.message : 'Something went wrong.'}`, tone: 'error' }),
+      onError: (error) => notify({ title: 'Create failed', body: `${userErrorText(error, 'Refresh to check, then try again.')}`, tone: 'error' }),
     });
   };
 
@@ -373,7 +374,7 @@ const ImportPreviewDialog = ({
       // and any conflicting codes it named, not the generic "clashes with
       // something" line — importErrorDetail reads them off the raw error body.
       onError: (e) => {
-        const base = e instanceof Error ? e.message : 'Something went wrong.';
+        const base = userErrorText(e, 'The import did not finish. Refresh to check, then try again.');
         const detail = importErrorDetail(e);
         void notify({
           title: 'Import failed',

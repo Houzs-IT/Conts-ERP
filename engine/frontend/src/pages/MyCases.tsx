@@ -26,6 +26,7 @@ import { Button } from "../components/Button";
 import { formatDate, formatDateTime, cn } from "../lib/utils";
 import type { AssrDetail, AssrStage } from "../types";
 import { humaniseStatusKey } from "../vendor/scm/lib/status-pill";
+import { userErrorText } from "../lib/error-sentences";
 
 type MyCase = {
   id: number;
@@ -317,7 +318,7 @@ export function MyCaseDetail() {
       setComment("");
       detail.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to post");
+      toast.error(userErrorText(e, "Failed to post"));
     } finally {
       setPosting(false);
     }
@@ -333,7 +334,7 @@ export function MyCaseDetail() {
       toast.success("Office nudged.");
       detail.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to nudge");
+      toast.error(userErrorText(e, "Failed to nudge"));
     } finally {
       setNudging(false);
     }

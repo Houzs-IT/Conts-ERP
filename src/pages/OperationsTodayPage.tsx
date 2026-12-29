@@ -146,7 +146,6 @@ export default function OperationsTodayPage() {
                 sub={d.taskId ? undefined : 'No cleaning job planned yet'} subTone="critical"
                 actions={<>
                   {d.guestOut ? <StatusBadge tone="gold">Guest out{d.taskState === 'resolved' ? ', cleaned' : ''}</StatusBadge>
-                    : d.channel === 'owner_stay' ? <StatusBadge tone="neutral">Owner stay</StatusBadge>
                     : !isToday ? <StatusBadge tone="neutral">Leaves {d.checkOutTime}</StatusBadge>
                     : <Button size="sm" variant="secondary" loading={busy === d.reservationId} onClick={() => void guestLeft(d)}>Guest left</Button>}
                   {canEdit && <TimeButton label="Change checkout time" onClick={() => setEditTime({ id: d.reservationId, which: 'out', label: `${buildingName(d.propertyName)} ${d.unitNumber}`, value: d.checkOutTime })} />}
@@ -208,9 +207,11 @@ const ROW = 'px-4 sm:px-5 py-3 [border-top:1px_solid_var(--color-line-soft)] fir
 function StayLine({ id, channel, time, done, unit, guest, sub, subTone, actions }: {
   id: string; channel: string; time: string; done?: string; unit: string; guest: string; sub?: string; subTone?: 'critical' | 'warning'; actions: ReactNode;
 }) {
+  // The owner's own stay says so before the name, as the reservations do (src/lib/bookingStatus.ts stayWho).
+  const who = channel === 'owner_stay' && !guest.startsWith('Owner stay') ? `Owner stay: ${guest}` : guest;
   return (
     <div className={cx(ROW, 'flex flex-wrap items-center gap-x-3 gap-y-2 text-copy')}>
-      <Link to={reservationLink(id)} aria-label={`Open reservation: ${unit}, ${guest}`}
+      <Link to={reservationLink(id)} aria-label={`Open reservation: ${unit}, ${who}`}
         className="flex-1 min-w-[min(100%,24rem)] flex items-center gap-3 text-ink no-underline rounded-control -m-1 p-1 hover:bg-page">
         <span className="min-w-[52px] sm:w-[88px] flex-none flex flex-col whitespace-nowrap">
           <span className="font-semibold [font-variant-numeric:tabular-nums]">{time}</span>
@@ -220,7 +221,7 @@ function StayLine({ id, channel, time, done, unit, guest, sub, subTone, actions 
         <span className="flex-1 min-w-0">
           {/* The unit wraps rather than cuts: on a phone the cut-off part is the unit number. */}
           <b className="block [overflow-wrap:anywhere]">{unit}</b>
-          <span className="block text-muted-ink [overflow-wrap:anywhere]">{guest}</span>
+          <span className="block text-muted-ink [overflow-wrap:anywhere]">{who}</span>
           {sub && <span className={cx('block text-meta', subTone === 'critical' ? 'text-danger' : 'text-warning')}>{sub}</span>}
         </span>
         <Icon name="ChevronRight" size="sm" color="var(--color-faint)" />

@@ -35,6 +35,7 @@ import { useCreateHelper } from '../../vendor/scm/lib/helpers-queries';
 import { useCreateLorry, LORRY_TYPES, LORRY_TYPE_LABEL, type LorryType } from '../../vendor/scm/lib/lorries-queries';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -71,7 +72,7 @@ export const ThreePLCompanies = ({ embedded = false }: { embedded?: boolean } = 
           setForm(BLANK);
           notify({ title: 'Company added', body: 'Open it to register its lorries, drivers and helpers.', tone: 'info' });
         },
-        onError: (err) => notify({ title: 'Could not add', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+        onError: (err) => notify({ title: 'Could not add', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
       },
     );
   };
@@ -205,7 +206,7 @@ const CompanyRow = ({ row, open, onToggleOpen }: { row: ThreePLCompanyRow; open:
         contactPhone: trimmed(form.contactPhone), officePhone: trimmed(form.officePhone),
         email: trimmed(form.email), address: trimmed(form.address),
       },
-      { onSuccess: () => setEditing(false), onError: (err) => notify({ title: 'Could not save', body: err instanceof Error ? err.message : '', tone: 'error' }) },
+      { onSuccess: () => setEditing(false), onError: (err) => notify({ title: 'Could not save', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }) },
     );
   };
 
@@ -216,7 +217,7 @@ const CompanyRow = ({ row, open, onToggleOpen }: { row: ThreePLCompanyRow; open:
       body: `${row.name} — its ${total} fleet record(s) are detached, not deleted.`,
       confirmLabel: 'Delete',
     }))) return;
-    del.mutate(row.id, { onError: (err) => notify({ title: 'Could not delete', body: err instanceof Error ? err.message : '', tone: 'error' }) });
+    del.mutate(row.id, { onError: (err) => notify({ title: 'Could not delete', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }) });
   };
 
   /* Editing reuses the SAME grid the register form above uses. The old inline
@@ -295,7 +296,7 @@ const CompanyRow = ({ row, open, onToggleOpen }: { row: ThreePLCompanyRow; open:
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', flex: '0 0 auto' }}>
           <input type="checkbox" checked={row.isActive} disabled={update.isPending}
             onChange={() => update.mutate({ id: row.id, isActive: !row.isActive }, {
-              onError: (err) => notify({ title: 'Could not update', body: err instanceof Error ? err.message : '', tone: 'error' }),
+              onError: (err) => notify({ title: 'Could not update', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
             })} />
           <span style={{ fontSize: 'var(--fs-12)', color: row.isActive ? 'var(--c-secondary-a, inherit)' : 'var(--fg-muted)' }}>{row.isActive ? 'Active' : 'Inactive'}</span>
         </label>
@@ -345,7 +346,7 @@ const CarrierFleet = ({ companyId, companyName }: { companyId: string; companyNa
   const [drv, setDrv] = useState({ name: '', phone: '', ic: '' });
   const [hlp, setHlp] = useState({ name: '', contact: '', ic: '' });
 
-  const fail = (err: unknown) => notify({ title: 'Could not add', body: err instanceof Error ? err.message : '', tone: 'error' });
+  const fail = (err: unknown) => notify({ title: 'Could not add', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
   const num = (v: string) => (v.trim() === '' ? null : Number(v));
 
   const addLorry = () => {

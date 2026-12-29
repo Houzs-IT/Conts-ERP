@@ -30,6 +30,7 @@ import { correlatedFetch } from "../lib/requestCorrelation";
 import { DocumentTypesTab } from "./settings/DocumentTypesTab";
 import { AiConnectorTab } from "./settings/AiConnectorTab";
 import { CONTS_AUTOCOUNT } from "../conts/navOnly";
+import { userErrorText } from "../lib/error-sentences";
 
 type SettingsTab = "connection" | "sync" | "email" | "branding" | "documents" | "ai" | "logs";
 
@@ -226,7 +227,7 @@ function SyncTab({
       toast.success(`Retried ${res?.attempted ?? 0}, synced ${res?.synced ?? 0}`);
       onReload();
     } catch (e: any) {
-      toast.error(`Retry failed: ${e?.message || e}`);
+      toast.error(userErrorText(e, "The retry did not finish. Try again."));
     } finally {
       setRetrying(false);
     }
@@ -239,7 +240,7 @@ function SyncTab({
       toast.success("Full sync complete");
       onReload();
     } catch (e: any) {
-      toast.error(`Sync failed: ${e?.message || e}`);
+      toast.error(userErrorText(e, "Sending did not finish. Check the connection, then run it again."));
     } finally {
       setSyncingAll(false);
     }
@@ -346,7 +347,7 @@ function EmailTab() {
       await api.patch<EmailSettingsResponse>("/api/settings/email", { [key]: value });
       q.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setSaving(null);
     }
@@ -382,7 +383,7 @@ function EmailTab() {
         );
       }
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setTesting(false);
     }
@@ -678,7 +679,7 @@ function LogoSlot({
       onApply(res?.branding);
       toast.success(copy.uploaded);
     } catch (e: any) {
-      toast.error(e?.message || "Failed to upload logo");
+      toast.error(userErrorText(e, "Failed to upload logo"));
     } finally {
       setBusy(false);
     }
@@ -697,7 +698,7 @@ function LogoSlot({
       onApply(res?.branding);
       toast.success(variant === "print" ? "Print logo removed" : "Logo removed");
     } catch (e: any) {
-      toast.error(e?.message || "Failed to remove logo");
+      toast.error(userErrorText(e, "Failed to remove logo"));
     } finally {
       setBusy(false);
     }
@@ -834,7 +835,7 @@ function BrandingTab() {
       q.reload();
       toast.success("Branding saved");
     } catch (e: any) {
-      toast.error(e?.message || "Failed to save");
+      toast.error(userErrorText(e, "Failed to save"));
     } finally {
       setSaving(false);
     }

@@ -1,3 +1,4 @@
+import { userErrorText } from '../../../lib/error-sentences';
 // ----------------------------------------------------------------------------
 // line-write-failures — what a Sales Order line write says when it does NOT
 // land, for BOTH surfaces.
@@ -65,7 +66,7 @@ export function lineWriteFailure(label: string, e: unknown): LineWriteFailure {
   const status = typeof err?.status === 'number' ? err.status : undefined;
   return {
     label,
-    message: e instanceof Error && e.message ? e.message : GENERIC,
+    message: userErrorText(e, GENERIC),
     ...(status === undefined ? {} : { status }),
   };
 }

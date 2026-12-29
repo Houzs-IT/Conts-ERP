@@ -12,6 +12,7 @@ const stateOf = (r: Sent) => lc(r.state ?? r.status);
 
 const OPEN_AGAIN = 'If the unit is linked to channels, those dates open there again.';
 const CLOSED = 'If the unit is linked to channels, those dates are closed there.';
+const CLEAN_PLANNED = 'A cleaning job is planned for the checkout day, unless that day has passed or the unit already has one.';
 const NOT_REFUNDED = 'Nothing is refunded, and an invoice already issued stays as it is.';
 const JOBS_REMOVED = 'Cleaning and check-in preparation jobs that nobody has picked up are removed.';
 const HOLDERS_TOLD = 'Anyone still holding a job for it is told.';
@@ -39,11 +40,7 @@ function move(to: string, from: string): Line[] {
 export const EFFECTS: Readonly<Record<string, Effect>> = {
   reservation_status: (s, b) => move(lc(s.status ?? s.state), stateOf(b)),
   reservations_cancel: (_s, b) => (['cancelled', 'no_show'].includes(stateOf(b)) ? [] : CANCEL),
-  reservations_create: s => [
-    CLOSED,
-    lc(s.channel) !== 'owner_stay' && 'A cleaning job is planned for the checkout day, unless that day has passed or the unit already has one.',
-    'If the reservation starts or ends today or tomorrow, operations are told.',
-  ],
+  reservations_create: () => [CLOSED, CLEAN_PLANNED, 'If the reservation starts or ends today or tomorrow, operations are told.'],
   reservations_dates_update: (_s, b) => [
     stateOf(b) !== 'inquiry' && 'If the unit is linked to channels, the old dates open and the new dates are closed there.',
     stateOf(b) !== 'inquiry' && 'An invoice already issued is voided and a new one is issued.',
@@ -61,7 +58,10 @@ export const EFFECTS: Readonly<Record<string, Effect>> = {
   reservations_import: () => ['Each good row becomes a confirmed reservation, and its dates are closed on linked channels.', 'Rows that clash or name no known unit are left out.', 'Cleaning jobs are planned for them.'],
   import_hostplatform_api_create: s => (s.preview === true ? ['This is a preview: nothing is saved.']
     : ['Reservations are added, changed or cancelled to match HostPlatform.', 'Cleaning jobs follow those changes.']),
-  blocks: s => [s.from !== undefined && s.to !== undefined && CLOSED, s.issueId ? 'If the block starts today or earlier, the unit is marked as under repair.' : false],
+  blocks: s => {
+    const dated = s.from !== undefined && s.to !== undefined;
+    return [dated && CLOSED, dated && lc(s.kind) === 'owner_stay' && CLEAN_PLANNED, s.issueId ? 'If the block starts today or earlier, the unit is marked as under repair.' : false];
+  },
   rates_bulk: s => [s.dryRun !== true && 'Units linked to channels get the change there as well.'],
   tasks_complete: (_s, b) => (stateOf(b) === 'resolved' ? [] : [
     ['turnover', 'deep_clean', 'light_clean', 'inspection'].includes(lc(b.kind)) && 'The unit is marked as ready, unless a repair is blocking it.',

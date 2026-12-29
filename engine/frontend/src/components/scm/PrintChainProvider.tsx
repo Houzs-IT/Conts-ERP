@@ -54,6 +54,7 @@ import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
    what keeps jspdf out of every list's bundle. */
 import { printPreviewRows } from "../../lib/printDocumentPdf";
 import { SoListPrintPreview, type SoPdfRender } from "../../pages/scm/soListPrintPreview";
+import { userErrorText } from "../../lib/error-sentences";
 
 /** Open the print preview for one document. Never navigates. */
 export type PrintDocumentFn = (target: PrintTarget) => void;
@@ -98,7 +99,7 @@ export function PrintChainProvider({ children }: { children: ReactNode }) {
         setTarget(null);
         void notify({
           title: "Could not load the document",
-          body: e instanceof Error ? e.message : "Something went wrong.",
+          body: userErrorText(e, "Try again."),
           tone: "error",
         });
       },
@@ -119,7 +120,7 @@ export function PrintChainProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       void notify({
         title: "PDF generation failed",
-        body: e instanceof Error ? e.message : "Something went wrong.",
+        body: userErrorText(e, "Try again."),
         tone: "error",
       });
     }

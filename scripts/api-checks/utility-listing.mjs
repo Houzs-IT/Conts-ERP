@@ -26,7 +26,7 @@ const bill = async (o) => {
   const id = randomUUID();
   await db(`INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, deduct_month, rolled, record_only, charge_to, created_at)
     VALUES ($1, $2, $3, 'Utility check', $4, 'MYR', $5, $6, $7, $8, $9, now())`,
-    id, a.id, o.kind, o.amount, o.date, o.deduct ?? o.date.slice(0, 7), !!o.rolled, !!o.recordOnly, o.chargeTo ?? 'owner');
+    id, o.unit ?? a.id, o.kind, o.amount, o.date, o.deduct ?? o.date.slice(0, 7), !!o.rolled, !!o.recordOnly, o.chargeTo ?? 'owner');
   return id;
 };
 const charged = await bill({ kind: 'electricity', amount: 12345, date: '2029-03-31' });
@@ -35,6 +35,13 @@ const company = await bill({ kind: 'internet', amount: 10494, date: '2029-03-31'
 const record = await bill({ kind: 'sewerage', amount: 800, date: '2029-03-31', recordOnly: true });
 const rolled = await bill({ kind: 'water', amount: 3000, date: '2029-04-30', deduct: '2029-05', rolled: true });
 const before = await bill({ kind: 'electricity', amount: 999, date: '2028-11-30' });
+// Unit b's contract starts on 10 May: April's bill is deducted then, no late bill (chew agreed on 28 Dec 2026); March's,
+// deducted a month after that, is one.
+const contract = randomUUID();
+await db(`INSERT INTO owner_contracts (id, owner_id, unit_id, management_fee_pct, model, revenue_model, starts_on, created_at)
+  VALUES ($1, $2, $3, 30, 'management', 'management', '2029-05-10', now()::text)`, contract, b.owner_id, b.id);
+const waits = await bill({ unit: b.id, kind: 'water', amount: 450, date: '2029-04-30', deduct: '2029-05', rolled: true });
+const afterStart = await bill({ unit: b.id, kind: 'water', amount: 460, date: '2029-03-31', deduct: '2029-06', rolled: true });
 // March is final for unit a's owner; May is not.
 await db(`INSERT INTO owner_statements (id, owner_id, period_start, period_end, state, generated_at, created_at)
   VALUES ($1, $2, '2029-03-01', '2029-03-31', 'finalised', now()::text, now()::text)`, randomUUID(), a.owner_id).catch(e => check('final March statement seeded', false, e.message));
@@ -75,11 +82,13 @@ try {
 check('a company-paid bill says so', by[company]?.chargeTo !== 'owner', JSON.stringify(by[company]));
 check('a record-only bill says so', by[record]?.recordOnly === true, JSON.stringify(by[record]));
 check('a late bill sits in its bill month with its deduction month', by[rolled]?.billMonth === '2029-04' && by[rolled]?.deductMonth === '2029-05' && by[rolled]?.rolled === true, JSON.stringify(by[rolled]));
+check("a bill from before the unit's contract, deducted when it starts, says it waits for it", by[waits]?.waits === true && by[waits]?.rolled === true && by[waits]?.deductMonth === '2029-05', JSON.stringify(by[waits]));
+check('a late bill does not', by[rolled]?.waits === false && by[afterStart]?.waits === false && by[charged]?.waits === false, JSON.stringify([by[rolled], by[afterStart]]));
 check('kinds are the expense categories', by[record]?.kind === 'sewerage' && by[charged]?.kind === 'electricity');
 check('the three months before the range come for the unusual check, not as months', by[before]?.billMonth === '2028-11' && !j.months?.includes('2028-11'), JSON.stringify(by[before]));
 check('nights booked per month', j.nights?.[a.id]?.['2029-03'] === 3 && j.nights?.[a.id]?.['2029-04'] === 2, JSON.stringify(j.nights?.[a.id]));
 r = await call('GET', `/api/expenses/utility-listing?from=2029-01&to=2029-06&unit=${b.id}`);
-check('one unit only', r.json?.units?.length === 1 && r.json?.units?.[0]?.id === b.id && (r.json?.bills ?? []).length === 0, r.text.slice(0, 300));
+check('one unit only', r.json?.units?.length === 1 && r.json?.units?.[0]?.id === b.id && r.json.bills.map(x => x.id).sort().join() === [waits, afterStart].sort().join(), r.text.slice(0, 300));
 r = await call('GET', '/api/expenses/utility-listing?from=2027-01&to=2029-06');
 check('more than 24 months is refused', r.status === 422 && /24 months/.test(r.text), r.text);
 r = await call('GET', '/api/expenses/utility-listing?from=2029-06&to=2029-01');
@@ -272,5 +281,6 @@ await db(`DELETE FROM unit_utility_accounts WHERE id IN ($1, $2)`, acc2, acc3);
 await db(`DELETE FROM scm.payment_requests WHERE id IN ($1, $2, $3, $4, $5)`, reqA, reqB, reqC, reqD, reqE);
 for (const u of [a, b]) await db(`DELETE FROM expenses WHERE unit_id = $1 AND incurred_on >= '2028-10-01' AND incurred_on < '2030-01-01'`, u.id);
 await db(`DELETE FROM owner_statements WHERE owner_id = $1 AND period_start = '2029-03-01'`, a.owner_id);
+await db(`DELETE FROM owner_contracts WHERE id = $1`, contract);
 await db(`DELETE FROM reservations WHERE unit_id = $1 AND check_in = '2029-03-29'`, a.id);
 done();

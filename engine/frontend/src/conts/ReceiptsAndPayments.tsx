@@ -1,10 +1,12 @@
 // Conts only (not part of Houzs's code): Receipts and payments — /scm/receipts-and-payments?view=overall|rental|cleaning|
 // maintenance|renovation|company (owner, 28 Dec 2026): what came into the bank and cash accounts, less what went out of them,
-// in the Profit and loss page's format (statementParts.tsx). One request has the whole period with every department in it,
-// so the department is picked on the page and the menu has one entry; receiptsAndPaymentsData.ts adds it up. Every line opens
-// where it is (owner, 28 Dec 2026, from a drawing): a heading to its accounts, an account to the buildings, customers,
-// suppliers or projects its money goes by, a building to its units, and the last name to its entries, right under it. A month
-// alone has the one before it beside it, and what changed.
+// in the Profit and loss page's format (statementParts.tsx) with the subtotals of a cash flow: the gross profit, then what is
+// left after the staff, before the directors, from operating and before the loans. One request has the whole period with every
+// department in it, so the department is picked on the page and the menu has one entry; receiptsAndPaymentsData.ts adds it up.
+// Rental has the categories and the columns of its Profit and loss (owner, 28 Dec 2026), and a request of its own.
+// Every line opens where it is (owner, 28 Dec 2026, from a drawing): a heading to its accounts, an account to the buildings,
+// customers, suppliers or projects its money goes by, a building to its units, and the last name to its entries, right under
+// it. It opens on one month, compared with no other (owner, 28 Dec 2026); several months are a column each.
 import { useState, type CSSProperties } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -15,8 +17,8 @@ import type { MonthColumn } from "../vendor/scm/lib/report-monthly";
 import type { ReportSheet } from "../vendor/scm/lib/report-sheet";
 import { EntryDocument } from "../pages/scm/bank-entry-doc";
 import { C, Choice, SideTable, StatTiles, StatementHead, StatementTable, useStatementPeriod, type NameClick, type Stat } from "./statementParts";
-import { LEVELS, PNL_VIEWS, sideSheet, viewInfo, viewName, viewOf, type PnlView } from "./profitAndLossData";
-import { accountRows, closingOf, ledgerOf, moneyColumns, moneyLines, moneySheet, monthBeside, openRows, partRows, sidesOf, totalsOf, type MoneyEntry, type MoneyInOut, type MoneyLine } from "./receiptsAndPaymentsData";
+import { LEVELS, PNL_VIEWS, monthWords, sideSheet, viewInfo, viewName, viewOf, type PnlView } from "./profitAndLossData";
+import { accountRows, closingOf, ledgerOf, moneyColumns, moneyLines, moneySheet, moneyTypeNotes, openRows, partRows, sidesOf, totalsOf, type MoneyEntry, type MoneyInOut, type MoneyLine } from "./receiptsAndPaymentsData";
 
 const why = (e: unknown): string => (e instanceof Error ? e.message : "no answer");
 
@@ -43,7 +45,7 @@ function Ledger({ view, line, period, words }: { view: PnlView; line: MoneyLine;
   if (!read.data) return <p style={{ margin: 0, color: C.muted, fontSize: 12 }}>Loading…</p>;
   const { said, own } = ledgerOf(line, read.data.entries);
   if (own.length === 0) return <p style={{ margin: 0, color: C.muted, fontSize: 12 }}>Nothing in {words}.</p>;
-  const sides = own.map((e) => sidesOf(line, e.amountSen));
+  const sides = own.map((e) => sidesOf(e.amountSen));
   const head: CSSProperties = { color: C.muted, fontWeight: 500 };
   const amounts = ({ debitSen, creditSen }: { debitSen: number; creditSen: number }, style?: CSSProperties) =>
     ([["DR", debitSen], ["CR", creditSen]] as const).map(([side, sen]) => <td key={side} style={{ ...amountOfLedger(side), ...style }}>{sen === 0 ? "" : fmtSenPlain(sen)}</td>);
@@ -81,18 +83,17 @@ export function ReceiptsAndPayments() {
   const period = useStatementPeriod();
   const { settings, months, latest, level, setLevel, columns, words } = period;
   const whole = columns[0]!;
-  const before = monthBeside(columns, settings.data?.ledgerStartDate ?? null);
-  const { from, to } = { from: before?.from ?? whole.from, to: whole.to };
+  const { from, to } = whole;
+  const asked = viewOf(params.get("view"));
   const read = useQuery({
-    queryKey: ["conts-money-in-out", from, to],
-    queryFn: () => authedFetch<MoneyInOut>(`/accounting/reports/money-in-out?from=${from}&to=${to}`),
+    queryKey: ["conts-money-in-out", from, to, asked === "rental"],
+    queryFn: () => authedFetch<MoneyInOut>(`/accounting/reports/money-in-out?from=${from}&to=${to}${asked === "rental" ? "&view=rental" : ""}`),
     enabled: settings.data !== undefined,
     staleTime: 30_000,
   });
   const d = read.data;
   /* A team the ledger does not have is no choice. */
   const views = PNL_VIEWS.filter((v) => v.id === "overall" || !d || d.parts.includes(v.id));
-  const asked = viewOf(params.get("view"));
   const view = views.some((v) => v.id === asked) ? asked : "overall";
   const { label } = viewInfo(view);
   const title = `Receipts and payments · ${viewName(view)}`;
@@ -101,11 +102,12 @@ export function ReceiptsAndPayments() {
   const [folds, setFolds] = useState<{ every: boolean; clicked: Record<string, boolean> }>({ every: false, clicked: {} });
   const showLevel = (to: number, every = false): void => { setLevel(to); setFolds({ every, clicked: {} }); };
 
-  const shownColumns = d ? moneyColumns(d, view, columns, before) : [];
+  const shownColumns = d ? moneyColumns(d, view, columns) : [];
   const lines = d ? moneyLines(d, view, shownColumns) : [];
   const open = openRows(lines, folds.every, folds.clicked);
   const shown = linesVisible(lines, level, open);
-  const folders = new Set(lines.filter((_, i) => foldsChildren(lines, i)).map((l) => l.id));
+  /* A running total stands above the next group, which is no part of it. */
+  const folders = new Set(lines.filter((l, i) => l.depth > 0 && foldsChildren(lines, i)).map((l) => l.id));
   /* A name with no other under it opens to its entries, and only when it is clicked itself. */
   const showsEntries = (l: MoneyLine): boolean => l.name !== undefined && !folders.has(l.id) && folds.clicked[l.id] === true;
   const onName = (l: MoneyLine): NameClick | null => {
@@ -120,7 +122,13 @@ export function ReceiptsAndPayments() {
     ...(period.open ? [period.open] : []),
     "Money counts on the day it came into or left a bank or cash account, petty cash included; a move between the company's own accounts is neither a receipt nor a payment.",
     "A receipt or payment is in the department its lines are tagged to; one that pays a supplier's bill is in the bill's own, under what the bill was for.",
-    ...(lines.some((l) => l.id === "out:suppliers") ? ["Payments brought in from AutoCount do not say which bill they paid, so they are under Suppliers, not split by cost."] : []),
+    "Salaries, EPF, SOCSO, EIS, PCB, SKBBK and HRDF paid are under the accounts and departments of the last month-end salary journal before the payment, in the same proportions.",
+    ...(view === "rental" ? [
+      "The categories are those of Rental's Profit and loss, with money received and paid in place of what was earned and owed, so its totals are not the same as there.",
+      "Additional deductions and Misc are not here: they are charges, not payments. The cleaning is on the page of the Cleaning team, which pays it. The rent of a unit we only manage is in Income, and what was passed on to its owner in Owners' part.",
+      ...(d && d.untyped === null ? moneyTypeNotes(d, whole) : []),
+    ] : ["Gross profit and the totals under it count money received and paid, not what was billed, so they are not the Profit and loss's."]),
+    ...(d && d.autocount.length > 0 ? [`AutoCount's payments to suppliers (to ${monthWords(d.autocount.at(-1)!)}) do not say which bill they paid. Each is under what the supplier's bill of the same amount was for, or, where none has it, what the supplier's bills are for.`] : []),
     ...(d && view === "overall" && d.cardSen !== 0 ? [`Card and online payments of RM ${fmtSenPlain(d.cardSen)} had not reached the bank by the end of the period: they count when it receives them.`] : []),
   ];
   const sheet = (): ReportSheet => ({
@@ -132,7 +140,7 @@ export function ReceiptsAndPayments() {
       ...(byDepartment ? [sideSheet("By department", byDepartment.columns, byDepartment.rows)] : []),
       ...(accounts ? [sideSheet("Bank and cash accounts", accounts.columns, accounts.rows)] : []),
     ],
-    notes: [...(period.cut ? [period.cut] : []), ...notes],
+    notes: [...(period.cut ? [period.cut] : []), ...(d?.untyped ? ["The contract types did not load: this is Rental's statement without them."] : []), ...notes],
     fmt: fmtSenPlain,
   });
 
@@ -144,7 +152,7 @@ export function ReceiptsAndPayments() {
     { name: "PAYMENTS", ...figure(totals?.outSen), note: "Money that went out" },
     view === "overall"
       ? { name: "BANK AND CASH AT THE END", ...figure(d && closingOf(d, whole)), note: "Every account together" }
-      : { name: "WITHOUT LOANS", ...figure(totals?.withoutLoansSen), note: "Receipts less payments, loans and related parties left out" },
+      : { name: "BEFORE LOANS", ...figure(totals?.beforeLoansSen), note: "Receipts less payments, loans and related parties left out" },
   ];
 
   return (
@@ -164,6 +172,11 @@ export function ReceiptsAndPayments() {
           Receipts and payments did not load ({why(settings.error ?? read.error)}). <button type="button" onClick={() => void (settings.isError ? settings.refetch() : read.refetch())}>Retry</button>
         </div>
       )}
+      {d?.untyped && (
+        <div role="alert" style={{ color: C.bad }}>
+          The contract types for {words} did not load ({d.untyped}), so this is Rental's statement without them. <button type="button" onClick={() => void read.refetch()}>Retry</button>
+        </div>
+      )}
       {byDepartment && <SideTable title="By department" columns={byDepartment.columns} rows={byDepartment.rows.map((r) => (r.view ? { ...r, to: `/scm/receipts-and-payments?view=${r.view}` } : r))} />}
       {(settings.isLoading || read.isLoading) && <div style={{ height: 240, borderRadius: 14, background: C.surface, opacity: 0.6 }} aria-hidden />}
       {d && (
@@ -173,7 +186,7 @@ export function ReceiptsAndPayments() {
             <Choice label="Detail" value={folds.every ? "names" : "accounts"} options={[{ id: "accounts", label: "Accounts" }, { id: "names", label: "Every name" }]}
               onChange={(v) => showLevel(v === "names" ? LEVELS.at(-1)! : level, v === "names")} />
           </div>
-          <StatementTable title={title} heading={label} columns={shownColumns} lines={shown} pinHead names={onName}
+          <StatementTable title={title} heading={label} columns={shownColumns} lines={shown} pinHead layered names={onName}
             under={(l) => (showsEntries(l) ? <Ledger view={view} line={l} period={whole} words={words} /> : null)} />
         </div>
       )}

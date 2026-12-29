@@ -10,6 +10,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
+import { userErrorText } from "../lib/error-sentences";
 
 export interface AgentRef {
   key: string;
@@ -114,7 +115,7 @@ export function useAssistantChat(): AssistantChatController {
         ...m,
         {
           role: "bot",
-          text: `Couldn't reach the assistant: ${e instanceof Error ? e.message : "Something went wrong."}`,
+          text: `Couldn't reach the assistant: ${userErrorText(e, "Refresh to check, then try again.")}`,
           degraded: true,
         },
       ]);

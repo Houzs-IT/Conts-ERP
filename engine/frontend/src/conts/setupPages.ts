@@ -3,6 +3,7 @@
 // named a page that was in no menu, by three names, with no link). A refusal whose code is listed here shows
 // "Set it now", opening its page; setupPages.test.ts holds every server refusal that names a page to this list.
 import type { NotifyOpts } from "../vendor/scm/components/NotifyDialog";
+import { userErrorText } from "../lib/error-sentences";
 
 export type SetupPage = { name: string; to: string };
 
@@ -32,7 +33,7 @@ export function failureNotice(title: string, err: unknown): NotifyOpts {
   const page = setupPageOf(err);
   return {
     title,
-    body: err instanceof Error ? err.message : "Something went wrong.",
+    body: userErrorText(err, "This was not saved. Refresh to check, then try again."),
     tone: "error",
     ...(page ? { link: { label: "Set it now", to: page.to } } : {}),
   };

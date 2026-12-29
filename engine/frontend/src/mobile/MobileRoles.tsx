@@ -5,6 +5,7 @@ import { useToast } from "../hooks/useToast";
 import { api } from "../api/client";
 import type { PermissionDef, Role } from "../types";
 import { buildModules, diffGrants, isLockedRole } from "../lib/rolesPermissionModel";
+import { userErrorText } from "../lib/error-sentences";
 
 /**
  * Mobile Roles & Permissions — the phone presentation of the desktop
@@ -248,7 +249,7 @@ function RoleDetail({
       toast.success("Permissions saved.");
       onSaved();
     } catch (e) {
-      toast.error((e instanceof Error && e.message) || "Save failed. Please try again.");
+      toast.error(userErrorText(e, "Save failed. Please try again."));
     } finally {
       setBusy(false);
     }

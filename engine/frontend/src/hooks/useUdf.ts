@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
+import { userErrorText } from "../lib/error-sentences";
 
 export type UdfFieldType = "text" | "number" | "date" | "select" | "checkbox";
 
@@ -65,7 +66,7 @@ export function useUdf(table: string | undefined): UseUdfResult {
     } catch (e: any) {
       // e.message is already humanized by the API client; the fallback only
       // fires on a non-Error throw and must be a sentence, not String(e).
-      setError(e?.message || "We couldn't load the custom fields. Please try again.");
+      setError(userErrorText(e, "We couldn't load the custom fields. Please try again."));
     } finally {
       setLoading(false);
     }

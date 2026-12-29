@@ -50,6 +50,7 @@ import { DateField } from "../../vendor/scm/components/DateField";
 import { warehouseLabel } from "../../vendor/scm/lib/warehouse-label";
 import { useCategoryOptions, withRowCategories } from '../../vendor/scm/lib/renovation-catalog-queries';
 import { categoryMatches } from '../../vendor/shared/renovation-catalog';
+import { userErrorText } from '../../lib/error-sentences';
 
 /* The picker rows carry the PO line's warehouse as two FLAT columns, not a
    nested object, so the ONE display rule is reached through this adapter rather
@@ -549,7 +550,7 @@ export const GrnFromPo = () => {
             return next;
           });
         }
-        const why = e instanceof Error ? e.message : "Couldn't append the picked lines to this GRN.";
+        const why = userErrorText(e, "Couldn't append the picked lines to this GRN.");
         setDialog({
           title: 'Add failed',
           body: landed.length > 0

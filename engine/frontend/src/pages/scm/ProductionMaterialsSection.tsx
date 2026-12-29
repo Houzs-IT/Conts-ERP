@@ -20,6 +20,7 @@ import {
 import { RawMaterialAddPanel, type RawPick } from "./RawMaterialAddPanel";
 import { fmtNeed, issuedNote, materialCalculation } from "./renovationProductionDays";
 import { RequestMoreDialog, ReturnStockDialog } from "./renovationProductionParts";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* Stock status in the words of the board: Ready, the arrival date, or No PO yet, with the PO and the quantity under it. */
 export function StockCell({ status, needed, uom }: { status: MaterialStatus | undefined; needed: number; uom: string }) {
@@ -107,7 +108,7 @@ export function ProductionMaterialsSection({ orderId, canEdit, started = false, 
   /* An order with no materials opens the form: there is nothing else to do here yet. */
   useEffect(() => { if (empty && canEdit && !started) setAdding(true); }, [empty, canEdit, started]);
   const noSkus = canEdit && skus.isSuccess && skus.data.total === 0;
-  const refused = (title: string) => (e: unknown) => notify({ title, body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
+  const refused = (title: string) => (e: unknown) => notify({ title, body: userErrorText(e, "Refresh to check, then try again."), tone: "error" });
 
   const addPicks = async (picks: RawPick[]) => {
     for (const p of picks) {

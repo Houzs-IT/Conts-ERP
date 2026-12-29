@@ -111,6 +111,12 @@ export async function askUnitPlaces(env: Env, email: string, months: readonly st
   return { ok: true, places };
 }
 
+/** Where a line of the ledger goes: its unit's place that month, or in no column with no unit. */
+export type LinePlace = UnitPlace | 'noUnit';
+/** One's place, by its day and its unit; a unit Property OS does not know has no contract. */
+export const placeOf = (places: ReadonlyMap<string, Record<string, UnitPlace>>, day: string, unitId: string | null): LinePlace =>
+  (unitId ? places.get(day.slice(0, 7))?.[unitId] ?? 'none' : 'noUnit');
+
 /** The person asking, by the email Property OS knows them by. */
 export const askerEmail = (c: Ctx): string => String(c.get('houzsUser')?.email ?? '').trim().toLowerCase();
 export const NO_EMAIL = { error: 'no_email', message: 'Your account has no email to ask the Unit report with.' };

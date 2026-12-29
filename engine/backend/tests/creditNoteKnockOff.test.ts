@@ -140,7 +140,7 @@ describe('the ticks on a new note — a plan the post carries out', () => {
     const lower = { lines: [{ description: 'Rebate', accountCode: '591-0000', amountSen: 150_000 }] };
     const refused = await req(`/credit-notes/${id}`, 'PATCH', lower);
     expect(refused.status).toBe(409);
-    expect(refused.body).toMatchObject({ error: 'over_credit', message: "The knock-off planned (RM 2,000.00) is more than the note's new total (RM 1,500.00) — untick some first." });
+    expect(refused.body).toMatchObject({ error: 'over_credit', message: "The knock-off planned (RM 2,000.00) is more than the new total (RM 1,500.00). Untick some invoices first." });
     const ok = await req(`/credit-notes/${id}`, 'PATCH', { ...lower, allocations: [tick('pi-18', 100_000)] });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(table((await req(`/credit-notes/${id}/knock-off`, 'GET')).body)).toEqual([['HC-PI-2610-017', 260_000, 0], ['HC-PI-2610-018', 130_000, 100_000], ['HC-PI-2610-019', 170_600, 0]]);

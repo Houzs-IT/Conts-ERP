@@ -100,7 +100,9 @@ test('a sentence that depends on the record or on what is sent is said only when
   both('reservation_status', /waiting for a clean/, [to('checked_in'), to('checked_out')], [to('checked_in'), to('confirmed')]);
   both('reservation_status', /goes back to ready/, [to('confirmed'), to('checked_in')], [to('confirmed'), to('pending')]);
   both('reservations_cancel', /Nothing is refunded/, [{}, to('confirmed')], [{}, to('cancelled')]);
-  both('reservations_create', /cleaning job is planned/, [{ channel: 'direct' }, {}], [{ channel: 'owner_stay' }, {}]);
+  // The owner's own stay is cleaned after as well; a repair block is not (chew agreed, 22 Dec 2026).
+  for (const channel of ['direct', 'owner_stay']) assert.ok(says('reservations_create', /cleaning job is planned/, { channel }, {}), channel);
+  both('blocks', /cleaning job is planned/, [{ kind: 'owner_stay', from: 'a', to: 'b' }, {}], [{ kind: 'maintenance', from: 'a', to: 'b' }, {}]);
   both('reservations_dates_update', /invoice/, [{}, to('confirmed')], [{}, to('inquiry')]);
   both('reservation_details', /shows the new time/, [{ checkInTime: '14:00' }, {}], [{ checkOutTime: '12:00' }, {}]);
   both('reservation_details', /pass key job is planned/, [{ selfCheckIn: false }, {}], [{ selfCheckIn: true }, {}]);

@@ -78,6 +78,7 @@ import paymentsStyles from '../../../pages/scm/Payments.module.css';
 import { useUnsavedWork } from '../../../lib/unsavedWork';
 
 import { fmtMoneySen } from '../../../vendor/shared/format';
+import { userErrorText } from '../../../lib/error-sentences';
 /* Bare amount, no currency. The Amount COLUMN carries the currency once in its
    header: `currency` is a single per-document prop (callers pass
    `header.currency`) and SoPayment has no currency field of its own, so every
@@ -617,7 +618,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
     } catch (e) {
       void notify({
         title: 'Receipt not printed',
-        body: e instanceof Error ? e.message : 'Something went wrong.',
+        body: userErrorText(e, 'Try again.'),
         tone: 'error',
       });
     } finally {
@@ -690,7 +691,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
           console.error('[payment] slip attach failed:', e);
           notify({
             title: 'Failed to attach the proof',
-            body: e instanceof Error ? e.message : 'Something went wrong.',
+            body: userErrorText(e, 'Refresh to check, then try again.'),
             tone: 'error',
           });
         },
@@ -950,7 +951,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
     if (!persisted) return;
     let method: PaymentMethod;
     try { ({ method } = labelToApi(d.methodLabel)); }
-    catch (e) { void notify({ title: 'Payment method not recognised', body: e instanceof Error ? e.message : String(e), tone: 'error' }); return; }
+    catch (e) { void notify({ title: 'Payment method not recognised', body: userErrorText(e, 'Pick another payment method and try again.'), tone: 'error' }); return; }
     const body = {
       docNo:        (props as SavedModeProps).docNo,
       id:           d.editingPersistedId,
@@ -971,7 +972,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
       onError: (e) => {
         // eslint-disable-next-line no-console
         console.error('[payment] edit failed:', e);
-        notify({ title: 'Failed to save changes', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+        notify({ title: 'Failed to save changes', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
       },
     });
   };
@@ -1030,7 +1031,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
     }
     let method: PaymentMethod;
     try { ({ method } = labelToApi(d.methodLabel)); }
-    catch (e) { void notify({ title: 'Payment method not recognised', body: e instanceof Error ? e.message : String(e), tone: 'error' }); return false; }
+    catch (e) { void notify({ title: 'Payment method not recognised', body: userErrorText(e, 'Pick another payment method and try again.'), tone: 'error' }); return false; }
     /* Cascade payload — populate sub-fields by the L1 method only
        (draftMethodFields). The API mirrors the same guard and will scrub any
        irrelevant sub-fields (e.g. a stale onlineType left over from a
@@ -1070,7 +1071,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
         release();
         // eslint-disable-next-line no-console
         console.error('[payment] add failed:', e);
-        notify({ title: 'Failed to save payment', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+        notify({ title: 'Failed to save payment', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
       },
     }));
     return true;
@@ -1105,7 +1106,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
       if (outOfWindow) { blocked.push(`${d.methodLabel}: ${outOfWindow}`); continue; }
       let method: PaymentMethod;
       try { ({ method } = labelToApi(d.methodLabel)); }
-      catch (e) { blocked.push(`${d.methodLabel}: ${e instanceof Error ? e.message : 'payment method not recognised'}`); continue; }
+      catch (e) { blocked.push(`${d.methodLabel}: ${userErrorText(e, 'payment method not recognised')}`); continue; }
       /* A holder of the right says why for each row the page saves — a
          dismissed ask leaves that row where it is, reported as blocked. */
       let reason = '';

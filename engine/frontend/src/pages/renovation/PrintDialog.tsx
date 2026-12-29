@@ -13,6 +13,7 @@ import { PRINT_LAYOUTS, sectionsByLayout, type PrintLayout } from '../../lib/ren
 import type { Density } from '../../lib/renovation/print-layout';
 import { isStaleChunkError } from '../../lib/staleBuild';
 import { ErrorBanner } from './shared';
+import { userErrorText } from '../../lib/error-sentences';
 
 const DOC_TITLE: Record<string, string> = { quotation: 'Quotation', 'sales order': 'Sales Order', 'variation order': 'Variation Order' };
 
@@ -37,7 +38,7 @@ export function PrintDialog({ open, onClose, title, docNo, brandName, defaultFor
       await printRenovationDoc(groupOf ? { ...doc, sections: sectionsByLayout(doc.sections, layout, groupOf) } : doc, { action, density });
       if (action !== 'preview') onClose();
     } catch (e) {
-      setError(isStaleChunkError(e) ? 'This page is on an older version. Refresh it, then try again.' : e instanceof Error ? e.message : 'The document could not be drawn.');
+      setError(isStaleChunkError(e) ? 'This page is on an older version. Refresh it, then try again.' : userErrorText(e, 'The document could not be drawn.'));
     }
   };
   return (

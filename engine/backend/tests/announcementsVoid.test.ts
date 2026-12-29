@@ -157,7 +157,7 @@ describe("announcements — void, not delete", () => {
     const pending = await call(WRITER, "POST", "", { title: "Submitted — keep" });
     const refused = await call(WRITER, "DELETE", `/${pending.data.id}`);
     expect(refused.status).toBe(409);
-    expect(refused.error).toMatch(/voided, not deleted/);
+    expect(refused.error).toMatch(/cannot be deleted\. Void it/);
     expect(await listIds(WRITER)).toContain(pending.data.id);
   });
 

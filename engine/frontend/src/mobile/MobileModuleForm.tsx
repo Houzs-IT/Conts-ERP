@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { api } from "../api/client";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 /* ---------------------------------------------------------------------------
  * MobileModuleForm — ONE generic, config-driven mobile CREATE / EDIT form that
@@ -297,7 +298,7 @@ export function MobileModuleForm({
       else onBack();
     } catch (e) {
       setError(
-        e instanceof Error ? e.message : "Couldn't save. Please try again.",
+        userErrorText(e, "Couldn't save. Please try again."),
       );
     } finally {
       setSubmitting(false);

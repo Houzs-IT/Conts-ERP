@@ -93,6 +93,7 @@ import layout from './PurchaseOrderLayout.module.css';
 import { extraFabricCodesOf, purchaseLineVariantCategory, showsVariantEditor } from '../../vendor/scm/lib/variant-editor-groups';
 import { CurtainExtraFabrics } from '../../vendor/scm/components/CurtainExtraFabrics';
 import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -850,7 +851,7 @@ export const PurchaseOrderNew = () => {
       try {
         await bindMaterialsTo(nextSupplierId, filled, (b) => bindSupplier.mutateAsync(b));
       } catch (e) {
-        void notify({ title: 'Could not bind the materials', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+        void notify({ title: 'Could not bind the materials', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
         return;
       }
       setLines((prev) => prev.map((l) => (l.productionMaterialId ? { ...l, bindingId: undefined, supplierSku: undefined, unitPriceSen: 0, priceTouched: false } : l)));
@@ -864,7 +865,7 @@ export const PurchaseOrderNew = () => {
       try {
         [next, nextSkus] = await Promise.all([fetchSupplierDetail(nextSupplierId), fetchSupplierSkus(nextSupplierId)]);
       } catch (e) {
-        void notify({ title: 'Could not load the supplier’s items', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+        void notify({ title: 'Could not load the supplier’s items', body: userErrorText(e, 'Try again.'), tone: 'error' });
         return;
       }
       const { supplier: nextSupplier, bindings: nextBindings } = next;
@@ -994,7 +995,7 @@ export const PurchaseOrderNew = () => {
       if (supplierId) addPackageLinesFrom(hit.code, packageLines, pickable, supplierSkuRows ?? []);
       else setPackageAwaitingSupplier({ code: hit.code, lines: packageLines, groups: groupPackageLinesByMainSupplier(packageLines) });
     } catch (e) {
-      void notify({ title: `Could not add ${hit.code}`, body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: `Could not add ${hit.code}`, body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
   const addPackageForSupplier = async (chosenSupplierId: string) => {
@@ -1008,7 +1009,7 @@ export const PurchaseOrderNew = () => {
       setSupplierId(chosenSupplierId);
       addPackageLinesFrom(code, packageLines, pickableBindings(chosen.bindings, chosenSkus), chosenSkus, chosenItemCodes);
     } catch (e) {
-      void notify({ title: `Could not add ${code}`, body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: `Could not add ${code}`, body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
   const replacingLineIndex = itemPicker?.mode === 'replace' ? lines.findIndex((l) => l.rid === itemPicker.rid) : -1;
@@ -1211,7 +1212,7 @@ export const PurchaseOrderNew = () => {
                 removeScmHandoff('poFromReceipt');
                 rememberLocation(receiptFloatId.current, purchaseLocationId);
               } catch (e) {
-                void notify({ title: 'The receipt does not name this PO yet', body: `The purchase order is saved. ${e instanceof Error ? e.message : ''}`.trim(), tone: 'error' });
+                void notify({ title: 'The receipt does not name this PO yet', body: `The purchase order is saved. ${userErrorText(e, 'Refresh to check, then try again.')}`.trim(), tone: 'error' });
               }
             }
             navigate(`/scm/purchase-orders/${res.id}`);
@@ -1240,7 +1241,7 @@ export const PurchaseOrderNew = () => {
               if (proceed) runCreate(idempotencyKey, true);
               return;
             }
-            notify({ title: 'Save failed', body: `${err instanceof Error ? err.message : 'Something went wrong.'}`, tone: 'error' });
+            notify({ title: 'Save failed', body: `${userErrorText(err, 'Refresh to check, then try again.')}`, tone: 'error' });
           },
         },
       );

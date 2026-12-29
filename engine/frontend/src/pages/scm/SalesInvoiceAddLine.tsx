@@ -55,6 +55,7 @@ import { ADD_LINE_LABEL } from '../../vendor/scm/lib/add-line-handoff';
 import { useAddSalesInvoiceItem } from '../../vendor/scm/lib/sales-invoice-queries';
 import { useMfgProducts } from '../../vendor/scm/lib/mfg-products-queries';
 import { mfgCategoryLabel } from '../../vendor/shared/product-categories';
+import { userErrorText } from '../../lib/error-sentences';
 
 export type SalesInvoiceAddLine = {
   /** Goes in the Line items Section's `actions` slot. `null` when not offered. */
@@ -136,7 +137,7 @@ export function useSalesInvoiceAddLine(
          is actionable — pick a different code, go through "Add from Delivery
          Order", lower the quantity — and none of that is possible from a form
          that has cleared itself. */
-      setError(e instanceof Error ? e.message : 'The line was not added. Please try again.');
+      setError(userErrorText(e, 'The line was not added. Please try again.'));
     }
   };
 

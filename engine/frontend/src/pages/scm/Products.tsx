@@ -130,6 +130,7 @@ import { RenovationSkuMaster } from './products/RenovationSkuMaster';
 import { RenovationImportHint } from './products/RenovationImportHint';
 import { downloadSkuImportTemplate, savedSummary } from './products/skuImportTemplate';
 import { SkuImportPreview } from './products/SkuImportPreview';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON_PROPS = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -485,7 +486,7 @@ const SkuMasterTab = () => {
     const results = await Promise.all(ids.map((id) =>
       statusMut.mutateAsync({ id, status })
         .then(() => ({ ok: true as const }))
-        .catch((e) => ({ ok: false as const, err: e instanceof Error ? e.message : 'Something went wrong.' })),
+        .catch((error) => ({ ok: false as const, err: userErrorText(error, 'The status was not changed. Refresh to check, then try again.') })),
     ));
     setStatusing(false);
     setSelectedIds(new Set());
@@ -511,7 +512,7 @@ const SkuMasterTab = () => {
     setDeleting(true);
     const ids = Array.from(selectedIds);
     const results = await Promise.all(ids.map((id) =>
-      deleteMut.mutateAsync(id).then(() => ({ id, ok: true as const })).catch((e) => ({ id, ok: false as const, err: e instanceof Error ? e.message : 'Something went wrong.' })),
+      deleteMut.mutateAsync(id).then(() => ({ id, ok: true as const })).catch((error) => ({ id, ok: false as const, err: userErrorText(error, 'The SKU was not deleted. Refresh to check, then try again.') })),
     ));
     setDeleting(false);
     const failed = results.filter((r): r is { id: string; ok: false; err: string } => !r.ok);
@@ -543,7 +544,7 @@ const SkuMasterTab = () => {
     }
     setDeleting(true);
     const retry = await Promise.all(failed.map((f) =>
-      deleteMut.mutateAsync({ id: f.id, force: true }).then(() => ({ id: f.id, ok: true as const })).catch((e) => ({ id: f.id, ok: false as const, err: e instanceof Error ? e.message : 'Something went wrong.' })),
+      deleteMut.mutateAsync({ id: f.id, force: true }).then(() => ({ id: f.id, ok: true as const })).catch((error) => ({ id: f.id, ok: false as const, err: userErrorText(error, 'The SKU was not deleted. Refresh to check, then try again.') })),
     ));
     setDeleting(false);
     const stillFailed = retry.filter((r) => !r.ok);
@@ -969,7 +970,7 @@ const SkuMasterTab = () => {
       {error && !isLoading && (
         <div className={styles.bannerErr}>
           <strong>Failed to load products.</strong>{' '}
-          {error instanceof Error ? error.message : 'Something went wrong.'}
+          {userErrorText(error, 'This did not load. Try again.')}
           <div style={{ marginTop: 6, fontSize: 'var(--fs-12)', color: '#767b6e' }}>
             If this keeps happening, sign out and back in — your session may
             have expired — or let IT know.
@@ -1445,7 +1446,7 @@ export const MaintenanceTab = ({
           } catch (e) {
             notify({
               title: `Rename ${r.from} → ${r.to} failed`,
-              body: `${e instanceof Error ? e.message : 'Something went wrong.'}\nNothing was partially renamed for this pair; fix and retry.`,
+              body: `${userErrorText(e, 'Refresh to check, then try again.')}\nNothing was partially renamed for this pair; fix and retry.`,
               tone: 'error',
             });
             return;
@@ -1487,7 +1488,7 @@ export const MaintenanceTab = ({
     return (
       <div className={styles.bannerErr}>
         <strong>Could not load the maintenance setup.</strong>{' '}
-        {resolved.error instanceof Error ? resolved.error.message : String(resolved.error)}
+        {userErrorText(resolved.error, 'This did not load. Try again.')}
         <div style={{ marginTop: 6, fontSize: 'var(--fs-12)', color: '#767b6e' }}>
           This part is not switched on yet. Ask IT to finish the system update, then refresh.
         </div>
@@ -2075,7 +2076,7 @@ const SofaCompartmentsList = ({
                         uploadPhoto.mutate({ code, file }, {
                           onSettled: () => setUploadingCode(null),
                           onError: (err) => {
-                            notify({ title: 'Upload failed', body: `${err instanceof Error ? err.message : 'Something went wrong.'}`, tone: 'error' });
+                            notify({ title: 'Upload failed', body: `${userErrorText(err, 'Refresh to check, then try again.')}`, tone: 'error' });
                           },
                         });
                       }}
@@ -3683,7 +3684,7 @@ const NewSkuDrawer = ({ onClose }: { onClose: () => void }) => {
       // failing silently. This create was only ever "handled" because a sibling
       // mutation named `create` in the same file carried an onError; that sibling
       // (ProductPriceTimeline) now lives in its own file, so make it explicit.
-      onError: (e) => notify({ title: e instanceof Error ? e.message : 'Could not create the SKU.', tone: 'error' }),
+      onError: (error) => notify({ title: userErrorText(error, 'Could not create the SKU.'), tone: 'error' }),
     });
   };
 
@@ -4171,7 +4172,7 @@ const SpecialsMaintenancePanel = ({
       historyQ.refetch();
       cancelEdit();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+      setError(userErrorText(e, "Something went wrong. Please try again."));
     }
   };
 
@@ -4253,7 +4254,7 @@ const SpecialsMaintenancePanel = ({
       {error && <div style={{ color: '#b23a3a', fontSize: 'var(--fs-13)', margin: 'var(--space-3) 0' }} role="alert">{error}</div>}
 
       {list.error ? (
-        <div style={{ color: '#b23a3a', marginTop: 'var(--space-3)' }}>Failed to load: {String(list.error)}</div>
+        <div style={{ color: '#b23a3a', marginTop: 'var(--space-3)' }}>Failed to load: {userErrorText(list.error, 'Try again.')}</div>
       ) : !editMode ? (
         /* VIEW — calm card rows matching the other Maintenance pools. */
         <div style={{ marginTop: 'var(--space-3)', display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
@@ -4853,7 +4854,7 @@ const ImportSkusDialog = ({ sofaSizes, onClose, renovation = false }: { sofaSize
       const plan = await previewBatchImport(rows);
       setStaged({ rows, tierErrors, plan });
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : 'Something went wrong.');
+      setErrorMsg(userErrorText(e, 'The file could not be read. Check it and try again.'));
     } finally {
       setBusy(false);
     }
@@ -4875,7 +4876,7 @@ const ImportSkusDialog = ({ sofaSizes, onClose, renovation = false }: { sofaSize
         : res);
       setStaged(null);
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : 'Something went wrong.');
+      setErrorMsg(userErrorText(e, 'The SKUs were not imported. Refresh to check, then try again.'));
     } finally {
       setBusy(false);
     }

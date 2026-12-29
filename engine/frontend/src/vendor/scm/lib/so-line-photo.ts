@@ -95,6 +95,7 @@ import {
   type PhotoUrlPayload,
 } from './sales-order-queries';
 import { THUMB_KEY_SUFFIX } from '../../../lib/imagePipeline';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /* ── The fetcher seam (mig 0274 follow-through) ────────────────────────────
    The PO carries the SAME photo keys (an SO→PO convert copies the key list;
@@ -325,7 +326,7 @@ export function useScmLinePhoto(
       if (attempt.cancelled) return;
       showBlob(attempt, blob);
     } catch (e) {
-      if (!attempt.cancelled) setError(e instanceof Error ? e.message : reason);
+      if (!attempt.cancelled) setError(userErrorText(e, 'The photo did not load. Try again.'));
     }
   };
 
@@ -359,7 +360,7 @@ export function useScmLinePhoto(
          because the R2 S3-API secrets were never provisioned. The photo itself
          is fine — serve it via the proxy rather than showing "err". */
       if (attempt.cancelled) return;
-      await loadViaProxy(attempt, e instanceof Error ? e.message : 'Something went wrong.');
+      await loadViaProxy(attempt, userErrorText(e, 'The photo did not load. Try again.'));
     }
   };
 

@@ -6,6 +6,7 @@ import { useNotifications } from "../hooks/useNotifications";
 import type { useToast } from "../hooks/useToast";
 import { cn, relativeTime } from "../lib/utils";
 import { Avatar } from "./Avatar";
+import { userErrorText } from "../lib/error-sentences";
 
 // ── Types ────────────────────────────────────────────────────
 // Mirrors the ActivityRow shape that /api/projects/:id/activity
@@ -217,7 +218,7 @@ export function ProjectChat({
       api.post(`/api/projects/${projectId}/read`, {}).catch(() => {});
       refreshRef.current();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to send");
+      toast.error(userErrorText(e, "Failed to send"));
     } finally {
       setSending(false);
     }

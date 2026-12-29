@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
+import { userErrorText } from "./error-sentences";
 
 // Owner UX contract: the first character starts a real server search. The UI
 // enters the searching state immediately; the short debounce only coalesces
@@ -111,9 +112,7 @@ export function useGlobalSearchResults(query: string) {
           status: "error",
           hits: [],
           error:
-            error instanceof Error
-              ? error.message
-              : "Search isn't working right now. Please try again.",
+            userErrorText(error, "Search isn't working right now. Please try again."),
           degraded: [],
         });
       }

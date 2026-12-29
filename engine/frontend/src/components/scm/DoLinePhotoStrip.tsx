@@ -35,6 +35,7 @@ import { api } from "../../api/client";
 import { MediaLightbox } from "../MediaLightbox";
 import { photoContentType } from "../../vendor/scm/lib/so-line-photo";
 import { THUMB_KEY_SUFFIX } from "../../lib/imagePipeline";
+import { userErrorText } from "../../lib/error-sentences";
 
 /** API path prefix (absolute from the site root, the form api.fetchBlobUrl and
  *  MediaLightbox take) for one DO line's photos. */
@@ -69,7 +70,7 @@ function Thumb({
           // Pre-thumb photo (no `.thumb` object) — fall back to the full image.
           url = await api.fetchBlobUrl(`${base}/${encodeURIComponent(photoKey)}`, photoContentType(photoKey));
         } catch (e) {
-          if (!attempt.cancelled) setError(e instanceof Error ? e.message : "Photo unavailable");
+          if (!attempt.cancelled) setError(userErrorText(e, "Photo unavailable"));
           return;
         }
       }

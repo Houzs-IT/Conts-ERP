@@ -7,6 +7,8 @@ import { CLEAN_KINDS_SQL, chargedWithoutJobSql } from './cleaning';
 import { hasJobInvoices } from './jobProfit';
 import { MYT_DATE } from './ops';
 import { TASK_DAY_SQL } from './reviews';
+import { OWN_STAY_COST_SQL, STAY_CHANNEL_SQL } from './ownStay';
+import { OWNER_STAY } from '../../src/lib/cleanPayer';
 
 /** A month's costs on a unit, or on every unit of an owner, grouped the way the owner reads them (owner, 11 Oct 2026):
  *    Cleaning fees       every clean charged to the unit (category cleaning / housekeeping)
@@ -90,6 +92,8 @@ export interface CostItem {
   source: CostSource; taskId: string | null; maintenanceId: string | null;
   /** The statement month that deducts it (later than its date for a late utility bill); record-only bills are on none. */
   deductMonth: string; rolled: boolean; recordOnly: boolean;
+  /** Charged by the clean after the owner's own stay: paid apart from the statement, not a cost of the company's. */
+  ownStay: boolean;
 }
 export interface AdjustmentItem {
   id: string; unitId: string; unitLabel: string; placedOnFirstUnit: boolean; kind: string; amount: number; description: string; isMaintenanceFee: boolean;
@@ -107,7 +111,7 @@ export async function unitCosts(env: Env, month: string, scope: { unitId?: strin
   const [expenses, adjustments, cleans] = await Promise.all([
     all<any>(env, `
       SELECT e.id, e.unit_id, e.category, e.description, e.amount, e.incurred_on, e.deduct_month, e.rolled, e.record_only, e.charge_to, e.reference,
-             e.maintenance_id, e.task_id, e.receipt_document_id, ${LOCKED_SQL} AS locked
+             e.maintenance_id, e.task_id, e.receipt_document_id, ${LOCKED_SQL} AS locked, ${OWN_STAY_COST_SQL('e')} AS own_stay
       FROM expenses e JOIN units u ON u.id = e.unit_id
       -- What the owner is charged belongs to the month whose statement deducts it (a late utility bill: the next open
       -- one); the rest, and record-only bills, to the month of their date.
@@ -127,7 +131,7 @@ export async function unitCosts(env: Env, month: string, scope: { unitId?: strin
     // owner workbook's), and chargeClean would refuse it: the workbook dated 68 October cleans on their own day, and
     // their jobs were only closed on 2 Nov (3 Dec 2026).
     hasJobInvoices(env).then(invoices => all<any>(env, `
-      SELECT t.id, t.unit_id, t.kind, t.title, COALESCE(t.completed_at, t.due_at) AS done_at
+      SELECT t.id, t.unit_id, t.kind, t.title, COALESCE(t.completed_at, t.due_at) AS done_at, ${STAY_CHANNEL_SQL('t')} AS stay_channel
       FROM tasks t
       WHERE t.unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND t.state = 'resolved' AND t.kind IN ${CLEAN_KINDS_SQL}
         AND COALESCE(t.completed_at, t.due_at) >= ? AND COALESCE(t.completed_at, t.due_at) < ?
@@ -153,7 +157,7 @@ export async function unitCosts(env: Env, month: string, scope: { unitId?: strin
       description: e.description ?? '', amount: Number(e.amount), chargeTo: e.charge_to, recordOnly: !!e.record_only, incurredOn: String(e.incurred_on).slice(0, 10),
       deductMonth: e.deduct_month, rolled: !!e.rolled,
       reference: e.reference ?? null, receiptDocumentId: e.receipt_document_id ?? null, locked: !!e.locked,
-      source: sourceOf(e, k.key), taskId: e.task_id ?? null, maintenanceId: e.maintenance_id ?? null,
+      source: sourceOf(e, k.key), taskId: e.task_id ?? null, maintenanceId: e.maintenance_id ?? null, ownStay: !!e.own_stay,
     };
   });
   // A finished clean with no cost: imported as done without a price, or finished on a day the unit already had a
@@ -164,7 +168,7 @@ export async function unitCosts(env: Env, month: string, scope: { unitId?: strin
     const day = mytDay(t.done_at);
     if (!day || day < from || day >= toEx) return [];
     return [{ taskId: t.id, unitId: t.unit_id, unitLabel: label(byId.get(t.unit_id)), kind: t.kind, title: t.title, doneOn: day,
-      sameDayCost: cleaningDays.has(`${t.unit_id}|${day}`) }];
+      sameDayCost: cleaningDays.has(`${t.unit_id}|${day}`), ownStay: t.stay_channel === OWNER_STAY }];
   });
   const adj: AdjustmentItem[] = adjustments.flatMap(a => {
     const placed = byId.get(a.unit_id ?? firstOf(a.owner_id)?.id);

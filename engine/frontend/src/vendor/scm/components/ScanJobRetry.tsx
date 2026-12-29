@@ -6,6 +6,7 @@
 
 import { useState } from "react";
 import { isStalledScanJob, retryScanJob, type ScanBase } from "../lib/scan-job-driver";
+import { userErrorText } from "../../../lib/error-sentences";
 
 type Job = { id: string; status: string; updatedAt: string | null };
 
@@ -24,7 +25,7 @@ export function ScanJobRetry({ base, job, onDone }: { base: ScanBase; job: Job; 
       await retryScanJob(base, job.id);
       onDone();
     } catch (e) {
-      setProblem(e instanceof Error ? e.message : "Could not retry this scan. Please scan it again.");
+      setProblem(userErrorText(e, "Could not retry this scan. Please scan it again."));
     } finally {
       setBusy(false);
     }

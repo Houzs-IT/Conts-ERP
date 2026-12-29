@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import { composeDefaultProjectName } from "../lib/projectName";
 import { DateField } from "../vendor/scm/components/DateField";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 type NotifyFn = (o: { title: string; body?: string; tone?: "info" | "error" }) => Promise<void>;
 
@@ -92,7 +93,7 @@ export function NewProjectSheet({
       });
       onCreated(res.id);
     } catch (e) {
-      await notify({ title: "Couldn't create the event", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Couldn't create the event", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setSaving(false);
     }

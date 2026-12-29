@@ -61,7 +61,7 @@ export function parseAdjustmentLines(raw: unknown[]): LinesParse {
     if (!itemCode) return { ok: false, error: 'invalid_line', message: `${at}: pick a SKU.` };
     const qty = Number(it.qty);
     if (!Number.isInteger(qty) || qty === 0) {
-      return { ok: false, error: 'invalid_qty_delta', message: `${at} (${itemCode}): qty must be a whole number other than 0.` };
+      return { ok: false, error: 'invalid_qty_delta', message: `${at} (${itemCode}): quantity must be a whole number, not 0. Enter how many to add or remove.` };
     }
     const reasonCode = str(it.reasonCode);
     if (!isAdjustmentReasonCode(reasonCode)) {

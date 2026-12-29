@@ -24,6 +24,7 @@ import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { usePaymentCorrections, type PaymentCorrectionRow } from './accounting-phase1-queries';
 import { DataTable, type Column } from '../../components/DataTable';
 import { emptyText, ledgerText, monthText, whatChanged } from '../../vendor/scm/lib/payment-corrections-pdf';
+import { userErrorText } from '../../lib/error-sentences';
 
 const cardStyle = {
   background: 'var(--c-paper, #fff)', border: '1px solid var(--c-line, rgba(34,31,32,0.18))',
@@ -64,7 +65,7 @@ export const PaymentCorrectionsTab = () => {
       const { generatePaymentCorrectionsPdf } = await import('../../vendor/scm/lib/payment-corrections-pdf');
       await generatePaymentCorrectionsPdf({ month: q.data.month, rows: shown, summary: q.data.summary }, { action });
     } catch (e) {
-      void notify({ title: 'PDF generation failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'PDF generation failed', body: userErrorText(e, 'Try again.'), tone: 'error' });
     }
   });
 
@@ -95,7 +96,7 @@ export const PaymentCorrectionsTab = () => {
       {q.isLoading && <div style={{ fontSize: 'var(--fs-13)' }}>Reading the month…</div>}
       {q.isError && (
         <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-festive-b, #B8331F)' }}>
-          The report could not be read: {q.error instanceof Error ? q.error.message : String(q.error)}
+          The report could not be read: {userErrorText(q.error, 'Try again.')}
         </div>
       )}
 

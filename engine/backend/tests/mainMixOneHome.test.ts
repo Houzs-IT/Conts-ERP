@@ -155,7 +155,7 @@ describe('every path that puts a caller-supplied item code on a line reaches the
     [`${SO_ROUTER}::tbcSwapSofaCommandHandler`]:
       'The sofa-exchange path is SOFA -> SOFA by construction and cannot move a MAIN '
       + "category: it refuses `prev.item_group !== 'sofa'` with `sofa_swap_only` "
-      + "(\"This exchange path only replaces sofa builds.\"), and refuses a replacement "
+      + "(\"Only a sofa can be exchanged here.\"), and refuses a replacement "
       + "whose catalogue category is not SOFA with `sofa_swap_only` again (\"The "
       + 'replacement must be a sofa."). Both refusals are in that handler; if either is '
       + 'ever relaxed, delete this entry and call lineMixRefusal instead.',

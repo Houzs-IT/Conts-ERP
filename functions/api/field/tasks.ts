@@ -10,6 +10,7 @@ import { AFTER_FILE_SQL } from '../../_lib/media';
 import { standardCheckIn } from '../../_lib/cleanOverdue';
 import { nextCheckIn, openToTake } from '../../../src/lib/cleanOverdue';
 import { cleaningCheckoutSql } from '../../_lib/lateCheckout';
+import { STAY_NAME_SQL } from '../../_lib/ownStay';
 
 const LEFTOVER_DAYS = 14;
 type JobScope = 'mine' | 'open' | 'team' | 'outsourced';
@@ -48,8 +49,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
            (SELECT COUNT(*) FROM documents d WHERE d.task_id = t.id AND d.kind IN ('photo','video') AND ${AFTER_FILE_SQL('d')}) AS after_count,
            (SELECT COUNT(*)::int FROM task_checklist_items c WHERE c.task_id = t.id AND c.done_at IS NOT NULL) AS ticks,
            (SELECT COUNT(*)::int FROM task_checklist_items c WHERE c.task_id = t.id AND c.item_key LIKE 'c-%') AS custom_items,
-           prev.id AS prev_id, prev.state AS prev_state, ${prevOut.time} AS prev_time, COALESCE(NULLIF(pg.full_name, ''), CASE WHEN prev.id IS NOT NULL THEN 'Guest' END) AS prev_guest,
-           nxt.check_in_time AS next_time, COALESCE(NULLIF(ng.full_name, ''), CASE WHEN nxt.id IS NOT NULL THEN 'Guest' END) AS next_guest,
+           prev.id AS prev_id, prev.state AS prev_state, ${prevOut.time} AS prev_time, CASE WHEN prev.id IS NOT NULL THEN ${STAY_NAME_SQL('prev', 'pg')} END AS prev_guest,
+           nxt.check_in_time AS next_time, CASE WHEN nxt.id IS NOT NULL THEN ${STAY_NAME_SQL('nxt', 'ng')} END AS next_guest,
            later.check_in AS later_day, later.check_in_time AS later_time
     FROM tasks t LEFT JOIN units u ON u.id = t.unit_id LEFT JOIN properties p ON p.id = u.property_id
     LEFT JOIN LATERAL (

@@ -423,7 +423,7 @@ describe("personal Mail Center alias revocation", () => {
     const oldFrom = await compose(token, oldAlias);
     expect(oldFrom.status).toBe(403);
     expect(await oldFrom.json()).toMatchObject({
-      error: `not allowed to send from ${oldAlias}`,
+      error: `You are not allowed to send from ${oldAlias}`,
     });
 
     mockResend("new-alias-sent");

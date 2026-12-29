@@ -19,6 +19,7 @@
 
 import { useEffect, useState } from 'react';
 import { fetchScanSlipImageBlobUrl } from '../lib/slip';
+import { userErrorText } from '../../../lib/error-sentences';
 
 export type OrderSlipPhotoProps = {
   /** `slip_image_key` off the sales-order header. */
@@ -51,7 +52,7 @@ export function OrderSlipPhoto({
         url = u;
         setSrc(u);
       })
-      .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : 'Something went wrong.'); });
+      .catch((error) => { if (!cancelled) setError(userErrorText(error, 'The photo did not load. Try again.')); });
     return () => {
       cancelled = true;
       if (url) URL.revokeObjectURL(url);

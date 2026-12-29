@@ -47,6 +47,7 @@ import styles from './Suppliers.module.css';
 import grid from './MerchantRecon.module.css';
 import { PageHeader } from '../../components/Layout';
 import { fmtDate } from '../../vendor/shared/format';
+import { userErrorText } from '../../lib/error-sentences';
 
 /* The server sends the four piles as a plain tally; a bucket with nothing in it
    is simply absent, so read it as a lookup rather than a guaranteed key. */
@@ -1245,7 +1246,7 @@ const SettlementLine = ({ row }: { row: SettlementRow }) => {
 
       {confirm.isError && (
         <div style={{ fontSize: 'var(--fs-13)', color: danger }}>
-          {(confirm.error as { message?: string } | null)?.message ?? 'The line was not confirmed.'}
+          {userErrorText((confirm.error as { message?: string } | null)?.message, 'The line was not confirmed.')}
         </div>
       )}
     </section>

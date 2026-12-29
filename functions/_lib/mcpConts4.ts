@@ -437,7 +437,7 @@ export function summariseReviews(p: Period, origin: string, inPeriod: unknown, p
     averageRating: avg(rows),
     byChannel: [...byChannel.entries()].map(([channel, xs]) => ({ channel: MIX_CHANNELS[channel] ?? channel, reviews: xs.length, averageRating: avg(xs) })),
     stars,
-    notRepliedInPeriod: rows.filter(x => !x.reply).length,
+    notRepliedInPeriod: rows.filter(x => !x.reply && !x.isImported).length,
     ...(prev ? { previous: { reviews: num(obj(prev).total) || prevRows.length, averageRating: avg(prevRows) } } : {}),
     badReviews: { count: bad.length, list: bad.slice(0, 5).map(x => ({
       date: ymd(x.reviewedAt), rating: num(x.rating), channel: MIX_CHANNELS[str(x.channel)] ?? str(x.channel), unit: `${str(x.propertyName)} ${str(x.unitNumber)}`.trim(),

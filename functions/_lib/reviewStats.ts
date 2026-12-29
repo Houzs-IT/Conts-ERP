@@ -11,7 +11,7 @@ export interface Scope { unitId?: string | null; propertyId?: string | null; fro
 
 /** The group key of review `v` (reservation `r`, unit `u`). */
 const groupSql = (by: Group) => (by === 'building' ? `COALESCE(u.property_id, 'none')` : by === 'unit' ? `u.id` : `'all'`);
-const BASE = `FROM reviews v LEFT JOIN reservations r ON r.id = v.reservation_id LEFT JOIN units u ON u.id = COALESCE(v.unit_id, r.unit_id)`;
+const baseSql = (reviews: string) => `FROM ${reviews} v LEFT JOIN reservations r ON r.id = v.reservation_id LEFT JOIN units u ON u.id = COALESCE(v.unit_id, r.unit_id)`;
 
 function scopeSql(s: Scope): { cond: string; args: unknown[] } {
   const where: string[] = [], args: unknown[] = [];
@@ -24,11 +24,11 @@ function scopeSql(s: Scope): { cond: string; args: unknown[] } {
 export type CategoryAverages = Record<string, { average: number; reviews: number }>;
 
 /** Average of each category per unit, building or overall. */
-export async function categoryAverages(env: Env, by: Group, scope: Scope = {}): Promise<Map<string, CategoryAverages>> {
+export async function categoryAverages(env: Env, by: Group, scope: Scope = {}, reviews = 'reviews'): Promise<Map<string, CategoryAverages>> {
   const { cond, args } = scopeSql(scope);
   const rows = await all<{ g: string | null; cat: string; s5: number; n: number }>(env, `
     SELECT ${groupSql(by)} AS g, ${categoryKeySql("s->>'category'")} AS cat, sum((s->>'score')::float / 2) AS s5, count(*)::int AS n
-    ${BASE} CROSS JOIN LATERAL jsonb_array_elements(COALESCE(v.scores, '[]'::jsonb)) s
+    ${baseSql(reviews)} CROSS JOIN LATERAL jsonb_array_elements(COALESCE(v.scores, '[]'::jsonb)) s
     WHERE jsonb_typeof(s->'score') = 'number' ${by === 'unit' ? 'AND u.id IS NOT NULL' : ''}${cond}
     GROUP BY 1, 2`, ...args);
   const out = new Map<string, CategoryAverages>();
@@ -42,17 +42,17 @@ export async function categoryAverages(env: Env, by: Group, scope: Scope = {}): 
 }
 
 /** Each category's average by month (yyyy-mm), oldest first, for the trend. */
-export async function categoryTrend(env: Env, scope: Scope): Promise<{ month: string; reviews: number; average: number | null; categories: Record<string, number> }[]> {
+export async function categoryTrend(env: Env, scope: Scope, reviews = 'reviews'): Promise<{ month: string; reviews: number; average: number | null; categories: Record<string, number> }[]> {
   const { cond, args } = scopeSql(scope);
   const [cats, overall] = await Promise.all([
     all<{ month: string; cat: string; s5: number; n: number }>(env, `
       SELECT substr(v.reviewed_at, 1, 7) AS month, ${categoryKeySql("s->>'category'")} AS cat, sum((s->>'score')::float / 2) AS s5, count(*)::int AS n
-      ${BASE} CROSS JOIN LATERAL jsonb_array_elements(COALESCE(v.scores, '[]'::jsonb)) s
+      ${baseSql(reviews)} CROSS JOIN LATERAL jsonb_array_elements(COALESCE(v.scores, '[]'::jsonb)) s
       WHERE jsonb_typeof(s->'score') = 'number'${cond}
       GROUP BY 1, 2`, ...args),
     all<{ month: string; n: number; a: number | null }>(env, `
       SELECT substr(v.reviewed_at, 1, 7) AS month, count(*)::int AS n, ROUND(AVG(v.rating)::numeric, 2) AS a
-      ${BASE} WHERE TRUE${cond} GROUP BY 1`, ...args),
+      ${baseSql(reviews)} WHERE TRUE${cond} GROUP BY 1`, ...args),
   ]);
   const months = new Map<string, { month: string; reviews: number; average: number | null; categories: Record<string, number> }>();
   for (const o of overall) months.set(o.month, { month: o.month, reviews: Number(o.n), average: o.a == null ? null : Number(o.a), categories: {} });
@@ -67,11 +67,11 @@ export async function categoryTrend(env: Env, scope: Scope): Promise<{ month: st
 export interface TagCount { code: string; label: string; tone: 'positive' | 'negative' | 'other'; count: number }
 
 /** The tags guests picked (Airbnb), most common first, per unit, building or overall. */
-export async function tagCounts(env: Env, by: Group, scope: Scope = {}, limit = 10): Promise<Map<string, { positive: TagCount[]; negative: TagCount[] }>> {
+export async function tagCounts(env: Env, by: Group, scope: Scope = {}, limit = 10, reviews = 'reviews'): Promise<Map<string, { positive: TagCount[]; negative: TagCount[] }>> {
   const { cond, args } = scopeSql(scope);
   const rows = await all<{ g: string | null; tag: string; n: number }>(env, `
     SELECT ${groupSql(by)} AS g, t.tag, count(*)::int AS n
-    ${BASE} CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(v.tags) = 'array' THEN v.tags ELSE '[]'::jsonb END) AS t(tag)
+    ${baseSql(reviews)} CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(v.tags) = 'array' THEN v.tags ELSE '[]'::jsonb END) AS t(tag)
     WHERE TRUE ${by === 'unit' ? 'AND u.id IS NOT NULL' : ''}${cond}
     GROUP BY 1, 2 ORDER BY 3 DESC, 2`, ...args);
   const out = new Map<string, { positive: TagCount[]; negative: TagCount[] }>();
@@ -79,8 +79,8 @@ export async function tagCounts(env: Env, by: Group, scope: Scope = {}, limit = 
     const k = String(r.g ?? 'none');
     const m = out.get(k) ?? { positive: [], negative: [] };
     const info = tagInfo(r.tag);
-    const list = info.tone === 'positive' ? m.positive : m.negative;
-    if (list.length < limit) list.push({ ...info, count: Number(r.n) });
+    const list = info.tone === 'other' ? null : m[info.tone];
+    if (list && list.length < limit) list.push({ ...info, count: Number(r.n) });
     out.set(k, m);
   }
   return out;
@@ -90,12 +90,12 @@ export interface CleanerRow { cleanerId: string; name: string; reviews: number; 
 
 /** Average cleanliness per cleaner: every review with a cleanliness score, credited to each cleaner on the clean jobs
  *  that readied the unit for that stay (reviews.ts cleanJobsSql). A review two cleaners shared counts for both. */
-export async function cleanlinessByCleaner(env: Env, scope: Scope, lowBelow: number): Promise<CleanerRow[]> {
+export async function cleanlinessByCleaner(env: Env, scope: Scope, lowBelow: number, reviews = 'reviews'): Promise<CleanerRow[]> {
   const { cond, args } = scopeSql(scope);
   const rows = await all<{ id: string; name: string; n: number; s5: number; low: number; last_at: string }>(env, `
     WITH rc AS (
       SELECT v.id, v.reviewed_at, (s->>'score')::float / 2 AS c5, ${cleanJobsSql('r', 'reservations')} AS jobs
-      ${BASE} CROSS JOIN LATERAL jsonb_array_elements(COALESCE(v.scores, '[]'::jsonb)) s
+      ${baseSql(reviews)} CROSS JOIN LATERAL jsonb_array_elements(COALESCE(v.scores, '[]'::jsonb)) s
       WHERE r.id IS NOT NULL AND jsonb_typeof(s->'score') = 'number' AND ${categoryKeySql("s->>'category'")} = 'cleanliness'${cond}
     ), credited AS (
       SELECT DISTINCT rc.id, rc.reviewed_at, rc.c5, c->>'id' AS cleaner_id, c->>'name' AS name

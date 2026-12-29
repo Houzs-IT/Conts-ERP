@@ -13,6 +13,7 @@ import { useIdempotencyKey } from "../lib/idempotency";
 import { MobileSkuPicker, type PickedSku } from "./MobileSkuPicker";
 import { DateField } from "../vendor/scm/components/DateField";
 import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
+import { userErrorText } from "../lib/error-sentences";
 
 /* ------------------------------------------------------------------ *
  * Mobile New Stock Transfer — From -> To (must differ) + date + notes,
@@ -204,7 +205,7 @@ function MobileStockTransferForm({
           })();
         },
         onError: (e) =>
-          void notify({ title: e instanceof Error ? e.message : "Couldn't create the transfer.", tone: "error" }),
+          void notify({ title: userErrorText(e, "Couldn't create the transfer."), tone: "error" }),
       },
     );
   };

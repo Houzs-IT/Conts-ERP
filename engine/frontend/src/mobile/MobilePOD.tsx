@@ -14,6 +14,7 @@ import { canOperateDeliveryOrders, canDriverCompleteDelivery } from "../auth/sal
 import { DocAttachments } from "../components/doc-attachments/DocAttachments";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 /* Proof-of-Delivery (POD) — mobile driver screen for confirming a Delivery
    Order as DELIVERED. Wired to the REAL DO backend
@@ -247,7 +248,7 @@ export function MobilePOD({ docNo, onBack, onDone }: { docNo: string; onBack: ()
       invalidateSoShared(qc);
       onDone?.();
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+      setActionError(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setBusy(false);
     }
