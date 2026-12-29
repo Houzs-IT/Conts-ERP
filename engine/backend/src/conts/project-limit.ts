@@ -11,6 +11,7 @@
 // state, so a rejected or withdrawn voucher (submitted_at cleared) gives its reservation back by itself.
 // Finance can switch the check off (acc_company_settings.project_limit_check; chew 4 Nov 2026): nothing is then
 // refused or flagged over its limit, and the limit left still shows, for reference.
+import { mapBounded } from '../scm/lib/concurrency';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { receiptCountsForLimit, type ReceiptStatus } from './petty-cash';
 import { requestReservation } from './payment-requests';
@@ -194,16 +195,25 @@ export async function limitSettings(sb: Db, companyId: number): Promise<LimitSet
 
 /** A project's limit, used, reserved and left. `exceptPvId`: a voucher left out of the reservation (checking itself). */
 export async function projectLimit(sb: Db, companyId: number, projectId: number, exceptPvId: string | null = null): Promise<ProjectLimit | Fail> {
-  const { data: p, error } = await sb.schema('public').from('projects').select('id, name, funding, limit_pct_bp, budget_sen').eq('company_id', companyId).eq('id', projectId).maybeSingle();
-  if (error) return { ok: false, error: error.message };
-  if (!p) return { ok: false, error: `Project ${projectId} not found.` };
-  const proj = p as { name: string; funding: string | null; limit_pct_bp: number | null; budget_sen: number | null };
-  const { data: reqs, error: rErr } = await sb.from('project_limit_requests').select('kind, amount_sen, status').eq('company_id', companyId).eq('project_id', projectId).eq('status', 'APPROVED');
-  if (rErr) return { ok: false, error: rErr.message };
-  const approved = (reqs ?? []) as Array<{ kind: string; amount_sen: number | null }>;
+  /* Read together, not one after another: each is a round trip, and a list asks this of every project on it. */
+  const readProject = Promise.resolve(sb.schema('public').from('projects').select('id, name, funding, limit_pct_bp, budget_sen').eq('company_id', companyId).eq('id', projectId).maybeSingle());
+  const [project, rec, requests, st, pl, claims] = await Promise.all([
+    readProject,
+    readProject.then((p) => (p.data && p.data.funding !== 'internal' ? projectReceived(sb, companyId, projectId) : null)),
+    sb.from('project_limit_requests').select('kind, amount_sen, status').eq('company_id', companyId).eq('project_id', projectId).eq('status', 'APPROVED'),
+    limitSettings(sb, companyId),
+    projectLines(sb, companyId, [projectId]),
+    claimsOnProject(sb, companyId, projectId),
+  ]);
+  if (project.error) return { ok: false, error: project.error.message };
+  if (!project.data) return { ok: false, error: `Project ${projectId} not found.` };
+  const proj = project.data as { name: string; funding: string | null; limit_pct_bp: number | null; budget_sen: number | null };
+  if (requests.error) return { ok: false, error: requests.error.message };
+  const approved = (requests.data ?? []) as Array<{ kind: string; amount_sen: number | null }>;
   const funding = proj.funding === 'internal' ? 'internal' : 'customer';
-  const st = await limitSettings(sb, companyId);
   if (!st.ok) return st;
+  if (!pl.ok) return pl;
+  if (!claims.ok) return claims;
 
   let limitSen: number;
   let pctBp: number | null = null;
@@ -212,25 +222,32 @@ export async function projectLimit(sb: Db, companyId: number, projectId: number,
     limitSen = Number(proj.budget_sen ?? 0) + approved.filter((r) => r.kind === 'budget').reduce((s, r) => s + Number(r.amount_sen ?? 0), 0);
   } else {
     pctBp = proj.limit_pct_bp ?? st.pctBp;
-    const rec = await projectReceived(sb, companyId, projectId);
+    if (!rec) return { ok: false, error: `What the customer paid on project ${projectId} was not read.` };
     if (!rec.ok) return rec;
     receivedSen = rec.sen;
     limitSen = Math.floor((rec.sen * pctBp) / 10_000) + approved.filter((r) => r.kind === 'amount').reduce((s, r) => s + Number(r.amount_sen ?? 0), 0);
   }
 
-  const pl = await projectLines(sb, companyId, [projectId]);
-  if (!pl.ok) return pl;
   let usedSen = 0;
   let reservedSen = 0;
   for (const l of pl.lines) {
     if (l.pv.status === 'POSTED') usedSen += Number(l.amount_sen);
     else if (l.pv.status === 'DRAFT' && l.pv.submitted_at && l.pv_id !== exceptPvId) reservedSen += Number(l.amount_sen);
   }
-  const claims = await claimsOnProject(sb, companyId, projectId);
-  if (!claims.ok) return claims;
   usedSen += claims.usedSen;
   reservedSen += claims.reservedSen;
   return { ok: true, projectId, projectName: proj.name, funding, checked: st.checked, pctBp, receivedSen, limitSen, usedSen, reservedSen, leftSen: limitSen - usedSen - reservedSen };
+}
+
+/** Which of these projects are past their limit, for a list's flag. None when the company does not check limits: the
+ *  figures are then never read. A project that cannot be read is not flagged. */
+export async function projectsOverLimit(sb: Db, companyId: number, projectIds: number[]): Promise<Set<number>> {
+  const ids = [...new Set(projectIds.map(Number))];
+  if (ids.length === 0) return new Set();
+  const st = await limitSettings(sb, companyId);
+  if (!st.ok || !st.checked) return new Set();
+  const limits = await mapBounded(ids, 4, (id) => projectLimit(sb, companyId, id));
+  return new Set(limits.flatMap((lim) => (lim.ok && lim.checked && lim.leftSen < 0 ? [lim.projectId] : [])));
 }
 
 export type LimitCheck = { ok: true } | { ok: false; over: Array<{ projectId: number; projectName: string; leftSen: number; overSen: number }> } | Fail;

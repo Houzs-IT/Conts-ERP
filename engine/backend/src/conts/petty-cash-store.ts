@@ -2,6 +2,7 @@
 // docs/superpowers/specs/2026-10-28-payment-requests-petty-cash-design.md §4.5). Every balance is worked out by
 // petty-cash.ts from the float's events and receipts, so the screens and the top-up agree.
 import { floatBalance, lowBalance, type FloatEvent, type ReceiptStatus } from './petty-cash';
+import { mapBounded } from '../scm/lib/concurrency';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { OFFICIAL_DOC_COLS, markedFormalInvoice, type OfficialDocRow } from './formal-invoice';
 
@@ -136,14 +137,13 @@ export async function linesAndPos(sb: Db, receipts: ReceiptRow[]): Promise<{ lin
 
 /** Every row for a long list of ids: the ids in chunks (a URL has a length limit), each chunk paged past 1,000 rows. */
 export async function inChunks<T>(ids: string[], query: (ids: string[], from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
-  const out: T[] = [];
-  for (let i = 0; i < ids.length; i += 150) {
-    const part = ids.slice(i, i + 150);
+  const parts = Array.from({ length: Math.ceil(ids.length / 150) }, (_, i) => ids.slice(i * 150, (i + 1) * 150));
+  const read = await mapBounded(parts, 4, async part => {
     const r = await paginateAll<T>((f, t) => query(part, f, t) as PromiseLike<{ data: T[] | null; error: any }>);
     if (r.error) throw new Error(String((r.error as { message?: string }).message ?? r.error));
-    out.push(...((r.data ?? []) as T[]));
-  }
-  return out;
+    return (r.data ?? []) as T[];
+  });
+  return read.flat();
 }
 
 /** Every row a query returns, paged past PostgREST's 1,000-row cap. */

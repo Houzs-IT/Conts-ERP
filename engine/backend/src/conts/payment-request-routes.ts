@@ -78,9 +78,9 @@ export async function views(sb: any, companyId: number, rows: ReqRow[]) {
   const billIds = [...new Set(rows.map(r => r.ap_invoice_id).filter((x): x is string => !!x))];
   const parentIds = [...new Set(rows.map(r => r.parent_request_id).filter((x): x is string => !!x))];
   /* A request split into two AP invoices: both, in order (request-bills.ts). */
-  const splits = await splitBillsOf(sb, rows.filter(r => r.ap_invoice_id).map(r => r.id));
-  const partIds = [...splits.values()].flat().map(b => b.id);
-  const [lines, files, pvs, names, bills, kids, parents, recovers, pos, billDrafts] = await Promise.all([
+  const readSplits = splitBillsOf(sb, rows.filter(r => r.ap_invoice_id).map(r => r.id));
+  const [splits, lines, files, pvs, names, bills, kids, parents, recovers, pos, billDrafts] = await Promise.all([
+    readSplits,
     inChunks<ReqLine>(ids, (part, f, t) => sb.from('payment_request_lines').select('*').in('request_id', part).order('id').range(f, t)),
     /* A file sent later as the formal invoice is flagged (0499). */
     inChunks<{ id: string; request_id: string; file_name: string; mime: string; official_doc?: boolean | null }>(ids, (part, f, t) => sb.from('payment_request_files').select('id, request_id, file_name, mime, official_doc').in('request_id', part).order('id').range(f, t)),
@@ -97,7 +97,7 @@ export async function views(sb: any, companyId: number, rows: ReqRow[]) {
     /* The PO's number, for finance to see which PO it pays (chew, 2 Dec 2026). */
     poNumbersOf(sb, rows.map(r => r.purchase_order_id)),
     /* The unposted vouchers paying each bill (Make voucher on a balance request; finance, 10 Dec 2026). */
-    billDraftVouchers(sb, [...new Set([...billIds, ...partIds])]),
+    readSplits.then(s => billDraftVouchers(sb, [...new Set([...billIds, ...[...s.values()].flat().map(b => b.id)])])),
   ]);
   const billOf = new Map(bills.filter(b => b.status !== 'CANCELLED').map(b => [b.id, b]));
   const parentNo = new Map(parents.map(p => [p.id, p.request_no]));
