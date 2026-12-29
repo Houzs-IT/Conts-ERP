@@ -25,6 +25,7 @@ test('the helper: a UTC time gives its Malaysian day; a plain day or a Malaysian
   for (const [at, day] of TIMES) assert.equal(dayInMalaysia(at), day, at);
   for (const at of ['2026-12-26', '2026-12-26T00:30:00+08:00', '2026-12-26T23:30:00+08:00', '2026-12-26T23:30']) assert.equal(dayInMalaysia(at), '2026-12-26', at);
   assert.equal(dayInMalaysia('2026-12-26T23:30:00.123456+00:00'), '2026-12-27');
+  assert.equal(dayInMalaysia('2026-12-26 23:30:00'), '2026-12-27');
   assert.equal(dayInMalaysia(''), '');
 });
 
