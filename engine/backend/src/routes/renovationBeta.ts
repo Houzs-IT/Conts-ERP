@@ -679,6 +679,8 @@ app.get("/board", requirePageAccess("projects.list"), async (c) => {
       files: groupByProject(files.results ?? []), notes: groupByProject(notes.results ?? []),
       reviews: groupByProject(reviews.results ?? []), appointments: groupByProject(appointments.results ?? []),
     };
+    const linesOf = groupByProject(soLines.results ?? []);
+    const worksOf = groupByProject(designEvents.results ?? []);
     const peopleList = people.map(boardPersonOf);
     const mine = new Set(meIds);
     const paymentOf = (projectId: number): BoardPayment => (hidden ? { state: "hidden" } : payments.get(projectId) ?? { state: "none" });
@@ -691,7 +693,7 @@ app.get("/board", requirePageAccess("projects.list"), async (c) => {
       workTypes,
       projects: (projects.results ?? []).map((p) => {
         const id = Number(p.id);
-        const lines = (soLines.results ?? []).filter((l) => Number(l.project_id) === id);
+        const lines = linesOf.get(id) ?? [];
         // The SKUs still waiting for a variant, by the SO tab's own rule, so the list and the project page can name them.
         const open = pendingVariants(lines.map((l) => ({
           id: l.id, docNo: l.doc_no, description: l.description,
@@ -703,7 +705,7 @@ app.get("/board", requirePageAccess("projects.list"), async (c) => {
           secondPaymentReceived: raw?.state === "ok" && raw.secondPayment != null,
           secondPaymentWaitingFinance: raw?.state === "ok" && raw.secondPayment === "recorded",
           ...(designExtras.get(id) ?? NO_DESIGN_EXTRAS),
-          works: (designEvents.results ?? []).filter((e) => Number(e.project_id) === id).map((e) => ({ type: e.type, onDate: e.on_date, atTime: e.at_time, done: !!e.done })),
+          works: (worksOf.get(id) ?? []).map((e) => ({ type: e.type, onDate: e.on_date, atTime: e.at_time, done: !!e.done })),
           variants: { lines: lines.length, missing: open.length, pending: open.slice(0, 200) },
         };
       }),

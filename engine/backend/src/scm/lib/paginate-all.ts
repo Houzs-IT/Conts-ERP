@@ -45,8 +45,10 @@ import { mapBounded } from './concurrency';
    imports SO_TERMINAL_STATES instead of restating it. See
    routes/systemHealth.ts `/rest-page-ceiling`. */
 export const PAGE = 1000;
-// Absolute ceiling so a runaway view can't loop forever (50 pages = 50k rows).
-const MAX_PAGES = 50;
+// Absolute ceiling so a runaway view can't loop forever (200 pages = 200k rows). Reaching it is an error, never a short
+// answer: a list missing its last rows looks the same as a complete one.
+const MAX_PAGES = 200;
+const TOO_MANY_ROWS = { message: `more than ${MAX_PAGES * PAGE} rows to read at once` };
 
 export type PageResult<T> = { data: T[] | null; error: { message: string; code?: string } | null };
 
@@ -60,9 +62,9 @@ export async function paginateAll<T = Record<string, unknown>>(
     if (error) return { data: null, error };
     const rows = data ?? [];
     all.push(...rows);
-    if (rows.length < PAGE) break; // short page → last page
+    if (rows.length < PAGE) return { data: all, error: null }; // short page → last page
   }
-  return { data: all, error: null };
+  return { data: null, error: TOO_MANY_ROWS };
 }
 
 // chunkIn — split a code list into ≤size batches so a `.in(col, codes)` filter
@@ -131,7 +133,7 @@ export async function paginateAhead<T = Record<string, unknown>>(
       if (rows.length < PAGE) return { data: all, error: null };
     }
   }
-  return { data: all, error: null };
+  return { data: null, error: TOO_MANY_ROWS };
 }
 
 export type IdWindow = { fromId: string | null; afterId: string | null; beforeId: string | null };
