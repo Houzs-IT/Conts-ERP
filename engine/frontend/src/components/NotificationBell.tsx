@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell } from "lucide-react";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { afterTheScreen } from "../lib/sideRequests";
 import { cn } from "../lib/utils";
 import { LazySlot } from "./LazySlot";
 import { useNotifications } from "../hooks/useNotifications";
@@ -72,7 +73,7 @@ export function NotificationBell({
   const { data: systemFeed } = useQuery({
     queryKey: announcementFeedKey("system"),
     queryFn: () =>
-      api.get<BannerResponse>("/api/announcements/banner?scope=system"),
+      afterTheScreen(() => api.get<BannerResponse>("/api/announcements/banner?scope=system")),
     staleTime: 180_000,
     refetchInterval: 180_000,
     enabled: !!user?.id,
