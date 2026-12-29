@@ -18,10 +18,10 @@ export const pageOf = (path: string): string =>
 
 export function startFrameTimings(handUp: (rows: PageSpeedRow[]) => void): void {
   if (meter) return;
-  // The browser keeps 250 requests, and one opening with its files is more than that: the later ones were lost.
-  performance.setResourceTimingBufferSize?.(1000);
   // The page holding the frame knows the device and puts it in.
   try { meter = startPageSpeed({ send: handUp, isPhone: () => false, pageOf, sendEveryMs: HAND_UP_EVERY_MS }); } catch { /* measuring must never disturb the page */ }
+  // The browser keeps 250 requests, and one opening with its files is more than that: the later ones were lost.
+  try { performance.setResourceTimingBufferSize(1000); } catch { /* an old browser */ }
 }
 
 /** Call before a request goes out; call the returned function when it is answered or failed. */
