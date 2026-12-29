@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from './Button';
-import { Select } from './Select';
+import { SearchSelect } from './Select';
 import Icon from './Icon';
 import { useToast } from './Toast';
 import { api, errorMessage } from '../lib/api';
@@ -109,8 +109,8 @@ export function ConnectTemplatePanel({ reservationId, guestId, guestName, onSent
           <p className="m-0 text-meta text-faint">Door codes and Wi-Fi passwords are shown as •••• here; the real values are sent only to the guest.</p>
 
           <div className="flex flex-col gap-[6px]">
-            <Select label="Template" showLabel size="md" value={automation} onChange={setAutomation}
-                placeholder="Choose a template…" options={preview.automations.map(a => ({ value: a, label: a }))} />
+            <SearchSelect label="Template" showLabel size="md" value={automation} onChange={setAutomation}
+                allLabel="Choose a template…" placeholder="Search templates" options={preview.automations.map(a => ({ value: a, label: a }))} />
             {refusal && <p role="alert" className="m-0 text-meta text-danger">{refusal}</p>}
           </div>
 
