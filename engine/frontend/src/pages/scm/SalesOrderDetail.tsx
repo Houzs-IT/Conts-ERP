@@ -221,6 +221,7 @@ import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER,
 import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { userErrorText } from '../../lib/error-sentences';
+import { usePaintLines } from './paint/usePaintLines';
 
 /** `rows` in the order `keys` names; rows it does not name keep their own order, after the named ones. */
 function sortByKeys<T extends { key: string }>(rows: readonly T[], keys: readonly string[]): T[] {
@@ -865,6 +866,20 @@ export const SalesOrderDetail = () => {
   const soKind = header?.so_kind ?? printLayoutState.renoRooms?.soKind;
   const contractQ = useContract(soKind === 'RENOVATION' ? docNo : undefined);
   useDocumentFlow('so', docNo ?? null);
+  const paintLines = usePaintLines({ projectId: printLayoutState.renoRooms?.project?.id ?? null, docNo: docNo ?? '', isEditing, canWrite: can('projects.write') });
+  const paintItemIds = () => items.filter((line) => !line.cancelled && line.id in editingDrafts).map((line) => line.id);
+  const paintLineName = (itemId: string) => [editingDrafts[itemId].description.trim() || editingDrafts[itemId].itemCode.trim() || 'A line', renoRowRoom[itemId]].filter(Boolean).join(', ');
+  const paintProblems = (): SaveProblem[] => {
+    const message = paintLines.findProblem(paintItemIds(), paintLineName);
+    return message ? [{ code: 'paint_invalid', message, field: 'Raw materials' }] : [];
+  };
+  const savePaint = async (): Promise<boolean> => {
+    const outcome = await paintLines.save(paintItemIds());
+    if (outcome.ok) return true;
+    setSaveError(outcome.message);
+    setSavingOrder(false);
+    return false;
+  };
   const brandsQ = useBrands();
   const [isSavingPackage, setIsSavingPackage] = useState(false);
   const [billingId, setBillingId] = useState<string | null>(null);
@@ -1199,6 +1214,7 @@ export const SalesOrderDetail = () => {
       ...(blankAddProblem ? [blankAddProblem] : []),
       ...(blankLine ? [{ code: 'line_unpicked', message: 'Every item must have a product selected before saving.', field: 'Line items' }] : []),
       ...(headerErr ? [{ code: 'date_invalid', message: headerErr, field: 'Dates' }] : []),
+      ...paintProblems(),
     ];
     if (problems.length > 0) {
       void notify({ title: saveProblemsTitle(problems.length), body: <SaveProblemsList problems={problems} />, tone: 'error' });
@@ -1238,6 +1254,7 @@ export const SalesOrderDetail = () => {
       .filter(([id, d]) => (d.lineProcessingDate ?? null) !== (originalDraftsRef.current[id]?.lineProcessingDate ?? null))
       .map(([id, d]) => [id, d.lineProcessingDate ?? null]));
     if (Object.keys(processingDates).length > 0) await saveProcessingDates(processingDates);
+    if (!(await savePaint())) return;
     // Snapshot: the set that goes out must be the set the guards above passed.
     const pendingAdds = addingDrafts;
     // What the operator will read in a failure message.
@@ -1510,6 +1527,11 @@ export const SalesOrderDetail = () => {
     const contractDatesMoved = Object.keys(contractDates.processing).length + Object.keys(contractDates.delivery).length > 0;
     /* Rooms are layout, not money: a contract's room changes save directly, never as a VO (click sweep F9). */
     const contractRoomsMoved = renoLines && renoRoomsDirty.current;
+    if (paintLines.hasChanges(paintItemIds())) {
+      setSavingOrder(true);
+      if (!(await savePaint())) return;
+      setSavingOrder(false);
+    }
     if (lines.length === 0 && !headerMoved && !handle.hasDirectHeaderChanges() && !contractDatesMoved && !contractRoomsMoved) { finishEditWithoutVo(); return; }
     type Edit = { soItemId: string; qty?: number; measure?: number | null; itemCode?: string; unitPriceSen?: number; remove?: boolean; variants?: Record<string, unknown>; remark?: string };
     const edits: Edit[] = [];
@@ -1631,6 +1653,7 @@ export const SalesOrderDetail = () => {
       ...serverProblems,
       ...(blankAddProblem ? [blankAddProblem] : []),
       ...(headerErr ? [{ code: 'date_invalid', message: headerErr, field: 'Dates' }] : []),
+      ...paintProblems(),
     ];
     if (problems.length > 0) {
       void notify({ title: saveProblemsTitle(problems.length), body: <SaveProblemsList problems={problems} />, tone: 'error' });
@@ -1661,7 +1684,13 @@ export const SalesOrderDetail = () => {
       hasSaveOnlyLineChanges: saveOnly.length > 0 || datesMoved || roomsMoved,
     });
     if (plan === 'NOTHING') {
-      if (header.vo_locked) finishEditWithoutVo();
+      const hasPaintChanges = paintLines.hasChanges(paintItemIds());
+      if (hasPaintChanges) {
+        setSavingOrder(true);
+        if (!(await savePaint())) return;
+        setSavingOrder(false);
+      }
+      if (header.vo_locked || hasPaintChanges) finishEditWithoutVo();
       else setSaveError(AMENDMENT_NOTHING_TO_SUBMIT);
       return;
     }
@@ -1673,6 +1702,7 @@ export const SalesOrderDetail = () => {
       : { reason: '' };
     if (answer == null) return; // cancelled the dialog
     setSavingOrder(true);
+    if (!(await savePaint())) return;
     try {
       /* 1. The directly-editable half. keepLockedColsAsOriginal DROPS every
             frozen column from the PATCH, so it can't 409 so_locked_processing
@@ -2452,6 +2482,7 @@ export const SalesOrderDetail = () => {
                        an untouched sofa line dirty, so a header-only save rewrote its options and logged it (F2). */
                     variantsRequired={requireVariants} seedSofaLegDefault={false}
                   />
+                  {renoLines && paintLines.renderBlock(it.id, paintLineName(it.id))}
                 </div>
               );
   };

@@ -259,7 +259,7 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRow
               <div key={row.key}>
                 {divider}
                 {slotBefore}
-                <div data-room-row className={cn('flex items-center', draggedKey === row.key && 'opacity-40')}
+                <div data-room-row className={cn('flex', compact ? 'items-start' : 'items-center', draggedKey === row.key && 'opacity-40')}
                   onDragOver={isRowDraggable && draggedKey !== row.key ? (event) => {
                     if (!draggedKey) return;
                     event.preventDefault(); event.stopPropagation();
@@ -269,7 +269,7 @@ export function RenovationSoRooms({ rooms, onRoomsChange, rows, onRowRoom, onRow
                   } : undefined}>
                   {isRowDraggable ? (
                     <button type="button" draggable aria-label="Drag to reorder this line" title="Drag to move this line, or press the up or down arrow"
-                      className="inline-flex h-11 w-9 flex-none cursor-grab items-center justify-center rounded-md text-ink-secondary hover:bg-primary-soft hover:text-primary focus-visible:bg-primary-soft focus-visible:text-primary active:cursor-grabbing sm:h-9"
+                      className={cn('inline-flex h-11 w-9 flex-none cursor-grab items-center justify-center rounded-md text-ink-secondary hover:bg-primary-soft hover:text-primary focus-visible:bg-primary-soft focus-visible:text-primary active:cursor-grabbing sm:h-9', compact && 'sm:mt-[7px]')}
                       onDragStart={(event) => {
                         event.dataTransfer.effectAllowed = 'move';
                         event.dataTransfer.setData('text/plain', row.key);

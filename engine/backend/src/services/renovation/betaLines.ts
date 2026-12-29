@@ -8,6 +8,7 @@
 
 import type { LineCalculation, SavedMaterialCalculation } from "../../scm/lib/material-calculation";
 import type { CoverageUnit, PieceCoverage } from "../../scm/shared/material-formula";
+import { isPaintCalculation, type PaintCalculation } from "../../scm/lib/paint-tins";
 import { isMissingRelation, type Db } from "./load";
 import { voGoesTo } from "../../scm/lib/renovation-po-split";
 import { effectiveNoPo } from "../../scm/lib/in-house-service";
@@ -220,7 +221,7 @@ function posOf(v: unknown): LinePo[] {
 
 /* ---------- reads ---------- */
 
-const PROJECT_SO = `so.project_id = ? AND so.company_id = ? AND so.status::text <> 'CANCELLED'`;
+export const PROJECT_SO = `so.project_id = ? AND so.company_id = ? AND so.status::text <> 'CANCELLED'`;
 
 interface LineRow {
   id: string; doc_no: string; so_status: string; line_no: number | null; item_code: string | null; description: string | null; description2: string | null;
@@ -242,14 +243,15 @@ export function choicesOf(v: unknown): SupplierChoice[] {
 
 interface PickedSupplier { id: string; name: string; code: string }
 
-async function readPlans(db: Db, ids: readonly string[]): Promise<{ ready: boolean; byId: Map<string, SavedPlan>; picked: Map<string, PickedSupplier>; saved: Set<string>; calculations: Map<string, LineCalculation> }> {
+export async function readPlans(db: Db, ids: readonly string[]): Promise<{ ready: boolean; byId: Map<string, SavedPlan>; picked: Map<string, PickedSupplier>; saved: Set<string>; calculations: Map<string, LineCalculation>; paints: Map<string, PaintCalculation> }> {
   const byId = new Map<string, SavedPlan>();
   const picked = new Map<string, PickedSupplier>();
   const saved = new Set<string>();
   const calculations = new Map<string, LineCalculation>();
-  if (ids.length === 0) return { ready: true, byId, picked, saved, calculations };
+  const paints = new Map<string, PaintCalculation>();
+  if (ids.length === 0) return { ready: true, byId, picked, saved, calculations, paints };
   try {
-    const r = await rows<{ so_item_id: string; order_on: string | null; deliver_on: string | null; no_po: boolean | null; materials_saved: boolean; material_calculation: LineCalculation | null; supplier_id: string | null; supplier_name: string | null; supplier_code: string | null }>(db,
+    const r = await rows<{ so_item_id: string; order_on: string | null; deliver_on: string | null; no_po: boolean | null; materials_saved: boolean; material_calculation: LineCalculation | PaintCalculation | null; supplier_id: string | null; supplier_name: string | null; supplier_code: string | null }>(db,
       `SELECT p.so_item_id::text AS so_item_id, p.order_on::text AS order_on, p.deliver_on::text AS deliver_on, p.no_po, p.materials_saved, p.material_calculation,
               s.id::text AS supplier_id, s.name AS supplier_name, s.code AS supplier_code
          FROM scm.reno_beta_line_plans p LEFT JOIN scm.suppliers s ON s.id = p.supplier_id
@@ -258,12 +260,13 @@ async function readPlans(db: Db, ids: readonly string[]): Promise<{ ready: boole
     for (const p of r) {
       byId.set(p.so_item_id, { orderOn: p.order_on, deliverOn: p.deliver_on, noPo: p.no_po });
       if (p.materials_saved) saved.add(p.so_item_id);
-      if (p.material_calculation) calculations.set(p.so_item_id, p.material_calculation);
+      if (isPaintCalculation(p.material_calculation)) paints.set(p.so_item_id, p.material_calculation);
+      else if (p.material_calculation) calculations.set(p.so_item_id, p.material_calculation);
       if (p.supplier_id) picked.set(p.so_item_id, { id: p.supplier_id, name: p.supplier_name ?? p.supplier_code ?? "", code: p.supplier_code ?? "" });
     }
-    return { ready: true, byId, picked, saved, calculations };
+    return { ready: true, byId, picked, saved, calculations, paints };
   } catch (e) {
-    if (isMissingRelation(e)) return { ready: false, byId, picked, saved, calculations };
+    if (isMissingRelation(e)) return { ready: false, byId, picked, saved, calculations, paints };
     throw e;
   }
 }
@@ -514,7 +517,7 @@ export async function lineSupplierState(db: Db, soItemId: string): Promise<{ ite
 }
 
 /** Lines whose production orders are all finished, with one order's number to name. */
-async function materialsClosedBy(db: Db, ids: readonly string[]): Promise<Map<string, string>> {
+export async function materialsClosedBy(db: Db, ids: readonly string[]): Promise<Map<string, string>> {
   if (ids.length === 0) return new Map();
   const r = await rows<{ so_item_id: string; po_number: string }>(db,
     `SELECT i.so_item_id::text AS so_item_id, min(o.po_number) AS po_number
@@ -525,7 +528,7 @@ async function materialsClosedBy(db: Db, ids: readonly string[]): Promise<Map<st
 }
 
 /** Each line's raw materials: its saved list, else the SKU's composition times its qty. */
-async function readLineMaterials(db: Db, lines: ReadonlyArray<{ id: string; itemCode: string; qty: number }>, companyId: number, saved: ReadonlySet<string>): Promise<Map<string, LineMaterial[]>> {
+export async function readLineMaterials(db: Db, lines: ReadonlyArray<{ id: string; itemCode: string; qty: number }>, companyId: number, saved: ReadonlySet<string>): Promise<Map<string, LineMaterial[]>> {
   const out = new Map<string, LineMaterial[]>();
   if (lines.length === 0) return out;
   const push = (id: string, m: LineMaterial): void => { out.set(id, [...(out.get(id) ?? []), m]); };
@@ -557,8 +560,9 @@ export async function loadLineCalculationSources(db: Db, soItemId: string, calcu
                     'measurements', m.measurements, 'totals', m.totals, 'formulas', m.formulas)
                FROM scm.material_calculations m WHERE m.id::text = ? AND m.company_id = ?) AS current,
             (SELECT p.material_calculation FROM scm.reno_beta_line_plans p WHERE p.so_item_id::text = ?) AS previous`,
-  ).bind(calculationId, companyId, soItemId).first<{ current: SavedMaterialCalculation | null; previous: LineCalculation | null }>();
-  return { current: found?.current ?? null, previous: found?.previous ?? null };
+  ).bind(calculationId, companyId, soItemId).first<{ current: SavedMaterialCalculation | null; previous: LineCalculation | PaintCalculation | null }>();
+  const previous = found?.previous ?? null;
+  return { current: found?.current ?? null, previous: isPaintCalculation(previous) ? null : previous };
 }
 
 export async function loadPieceCoverage(db: Db, codes: readonly string[], companyId: number): Promise<Map<string, PieceCoverage>> {

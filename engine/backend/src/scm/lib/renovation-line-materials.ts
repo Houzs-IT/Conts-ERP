@@ -3,6 +3,7 @@
    going below it is refused and Return stock does that job. */
 
 import type { LineCalculation } from './material-calculation';
+import type { PaintCalculation } from './paint-tins';
 import { refuse, type RenoDb } from './renovation-db';
 
 export type LineOrder = { order_id: string; po_number: string; status: string; started: boolean };
@@ -41,7 +42,7 @@ const shares = (tx: RenoDb, soItemId: string, companyId: number): Promise<Share[
 /** Saves the list and moves the open orders. Returns the started orders whose extra must now leave stock. */
 export async function saveMaterialsAndFollow(
   tx: RenoDb,
-  x: { soItemId: string; companyId: number; userId: number; materials: ReadonlyArray<{ code: string; qty: number }>; calculation?: LineCalculation | null },
+  x: { soItemId: string; companyId: number; userId: number; materials: ReadonlyArray<{ code: string; qty: number }>; calculation?: LineCalculation | PaintCalculation | null },
 ): Promise<Array<{ orderId: string; poNumber: string; codes: string[] }>> {
   const orders = await lineOrders(tx, x.soItemId, x.companyId);
   if (orders.length > 0 && !orders.some((o) => OPEN.has(o.status))) {

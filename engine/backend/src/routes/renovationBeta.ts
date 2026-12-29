@@ -40,6 +40,8 @@ import { patchContract } from "../scm/lib/renovation-so";
 import { inRenoTx, RenoError, sqlFor } from "../scm/lib/renovation-db";
 import { calculateLine, readLineCalculationRequest, type LineCalculation } from "../scm/lib/material-calculation";
 import { saveMaterialsAndFollow } from "../scm/lib/renovation-line-materials";
+import { readPaintMeasureQuery, suggestPaint, type PaintCalculation } from "../scm/lib/paint-tins";
+import { loadLinePaints, loadPaintCatalog, planPaintSave } from "../services/renovation/paintLines";
 import { issueMaterials } from "../scm/lib/renovation-production-stock";
 import { getSupabaseService } from "../db/supabase";
 import { LINK_DAYS, signClientLink } from "../services/renovation/betaClientLink";
@@ -1046,6 +1048,41 @@ app.get("/raw-materials", requirePageAccess("projects.list"), async (c) => {
   });
 });
 
+app.get("/paints", requirePageAccess("projects.list"), async (c) => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const canSeeCosts = isProductCostViewer(c.get("user"));
+  return readOr(c, "paint", async () => {
+    const paints = await loadPaintCatalog(db(c), co.companyId);
+    return {
+      paints: canSeeCosts ? paints : paints.map((paint) => ({ ...paint, tins: paint.tins.map((tin) => ({ ...tin, priceSen: null })) })),
+      canSeeCosts,
+    };
+  });
+});
+
+app.get("/paint-suggestion", requirePageAccess("projects.list"), async (c) => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const refused = (message: string) => c.json({ error: "invalid_paint", message }, 400);
+  const measure = readPaintMeasureQuery(c.req.query());
+  if (!measure.ok) return refused(measure.message);
+  const paint = (await loadPaintCatalog(db(c), co.companyId)).find(({ key }) => key === c.req.query("key"));
+  if (!paint) return refused("That paint is no longer available. Pick it again.");
+  const suggestion = suggestPaint(measure.value, paint, isProductCostViewer(c.get("user")));
+  return suggestion.ok ? c.json(suggestion.value) : refused(suggestion.message);
+});
+
+app.get("/projects/:id/line-paints", requirePageAccess("projects.list"), async (c) => {
+  const id = parseId(c.req.param("id"));
+  if (!id) return c.json({ error: "invalid_id" }, 400);
+  const co = await projectCompany(c, id);
+  if (co == null) return c.json({ error: "not_found" }, 404);
+  const docNo = c.req.query("docNo");
+  if (!docNo) return c.json({ error: "invalid_id" }, 400);
+  return readOr(c, "line paint", async () => ({ lines: await loadLinePaints(db(c), id, co, docNo, await categoryScope(c)) }));
+});
+
 /* A line's raw materials (owner, 5 Nov 2026): the whole list replaces what it had, and a production order made from the
    line brings it along (migration 0223). Once an order exists the change follows it (owner, 7 Nov 2026), and an extra on
    a started order leaves stock now, as Request more does. */
@@ -1057,9 +1094,14 @@ app.put("/projects/:id/lines/:itemId/materials", requirePermission("projects.wri
   const b = await body(c);
   const line = await projectLine(db(c), id, co, c.req.param("itemId"), await categoryScope(c));
   if (!line) return c.json({ error: "not_found" }, 404);
-  let calculation: LineCalculation | null = null;
+  let calculation: LineCalculation | PaintCalculation | null = null;
   let raw = Array.isArray(b.materials) ? (b.materials as Array<Record<string, unknown>>) : null;
-  if (b.calculation) {
+  if (b.paint !== undefined) {
+    const planned = await planPaintSave(db(c), line.id, co, b.paint);
+    if (!planned.ok) return c.json({ error: "invalid_paint", message: planned.message }, 400);
+    calculation = planned.value.calculation;
+    raw = planned.value.materials;
+  } else if (b.calculation) {
     const request = readLineCalculationRequest(b.calculation);
     if (!request.ok) return c.json({ error: "invalid_calculation", message: request.message }, 400);
     const { current, previous } = await loadLineCalculationSources(db(c), line.id, request.value.calculationId, co);
@@ -1069,12 +1111,13 @@ app.put("/projects/:id/lines/:itemId/materials", requirePermission("projects.wri
     calculation = calculated.value.calculation;
     raw = calculated.value.materials;
   }
+  const isPaintSave = b.paint !== undefined;
   if (!raw) return c.json({ error: "invalid_materials", message: "Send the list of materials." }, 400);
   const materials = raw.map((m) => ({ code: String(m.code ?? "").trim(), qty: Math.round(Number(m.qty) * 1000) / 1000 }));
   if (materials.some((m) => !m.code || !(m.qty > 0) || m.qty >= 1e8)) return c.json({ error: "invalid_materials", message: "Every material needs a quantity above zero." }, 400);
   if (new Set(materials.map((m) => m.code)).size !== materials.length) return c.json({ error: "invalid_materials", message: "A material is listed twice." }, 400);
   const state = await lineSupplierState(db(c), line.id);
-  const wrong = await notRawMaterials(db(c), materials.map((m) => m.code), co);
+  const wrong = isPaintSave ? [] : await notRawMaterials(db(c), materials.map((m) => m.code), co);
   if (wrong.length > 0) return c.json({ error: "invalid_materials", message: `${wrong[0]} is not a Raw material SKU.` }, 400);
   const sql = sqlFor(c.env);
   if (!sql) return c.json({ error: "materials_save_failed", message: "The materials could not be saved. Try again." }, 503);
@@ -1092,7 +1135,7 @@ app.put("/projects/:id/lines/:itemId/materials", requirePermission("projects.wri
     console.error("[renovation-beta] line materials save failed", e);
     return c.json({ error: "materials_save_failed", message: "The materials could not be saved. Try again.", detail: readDetail(e) }, 500);
   }
-  return c.json({ ok: true, materials, calculation });
+  return c.json(isPaintSave ? { ok: true } : { ok: true, materials, calculation });
 });
 
 /* The supplier a line is to be bought from, picked on the SO tab before its PO (owner, 3 and 4 Nov 2026), like MRP's
