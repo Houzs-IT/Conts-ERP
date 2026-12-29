@@ -1,0 +1,54 @@
+# Builds the database of the engine's store review copy (scripts/review-engine/build.mjs,
+# docs/STORE-REVIEW-ENGINE-DATA.md): structure from this repository's migrations, then invented rows. Run by hand from
+# the Actions tab. "plan" (the default) rehearses the whole build on the job's own throwaway Postgres and writes nothing
+# else. "apply" runs from main only and needs the phrase typed in full.
+# Secrets, all optional until the copy's own database project exists (without them only the rehearsal runs):
+# REVIEW_ENGINE_DATABASE_URL (that project's admin login), REVIEW_ENGINE_PROJECT_REF, REVIEW_ENGINE_APP_PASSWORD.
+# These logs are public: the script prints no address, password or row, and keeps no file.
+name: Build the engine store review copy
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: plan changes nothing; apply empties the copy and builds it
+        required: true
+        default: plan
+        type: choice
+        options: [plan, apply]
+      confirm:
+        description: type REBUILD THE ENGINE REVIEW COPY, required for apply
+        required: false
+        default: ''
+permissions:
+  contents: read
+concurrency: review-engine-copy
+jobs:
+  review-engine-copy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      # Its own step, so package install scripts never see a secret.
+      - run: npm ci --no-audit --no-fund
+      - name: Engine review copy
+        env:
+          SCRATCH_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+          REVIEW_DATABASE_URL: ${{ secrets.REVIEW_ENGINE_DATABASE_URL }}
+          REVIEW_PROJECT_REF: ${{ secrets.REVIEW_ENGINE_PROJECT_REF }}
+          REVIEW_APP_PASSWORD: ${{ secrets.REVIEW_ENGINE_APP_PASSWORD }}
+          MODE: ${{ inputs.mode }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$MODE" = "apply" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "::error::Apply runs from main only. Merge first."; exit 1; fi
+          node scripts/review-engine/build.mjs
