@@ -17,7 +17,7 @@ export function PaintSelect({ id, value, paints, onChange }: {
   return (
     <div id={id} className={styles.field}>
       <span className={styles.label} aria-hidden="true">Paint</span>
-      <SearchableSelect ariaLabel="Paint" className={styles.control} value={value} options={options} onChange={onChange} />
+      <SearchableSelect ariaLabel="Paint" className={styles.control} wrapLabels value={value} options={options} onChange={onChange} />
     </div>
   );
 }

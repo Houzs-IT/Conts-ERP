@@ -62,7 +62,7 @@ function WasteField({ wasteText, isInvalid, errorId, onChange }: {
   return (
     <span className="inline-flex flex-wrap items-center gap-2 text-[13px] font-semibold text-ink">
       <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 max-md:min-h-11">
-        <input type="checkbox" className="h-[18px] w-[18px] shrink-0" checked={wasteText !== null} onChange={(event) => onChange(event.target.checked ? USUAL_WASTE_TEXT : null)} />
+        <input type="checkbox" className="h-[18px] w-[18px] shrink-0 accent-[var(--c-ink)]" checked={wasteText !== null} onChange={(event) => onChange(event.target.checked ? USUAL_WASTE_TEXT : null)} />
         Add waste (optional)
       </label>
       {wasteText !== null && (

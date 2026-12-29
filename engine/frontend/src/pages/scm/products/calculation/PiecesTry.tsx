@@ -22,7 +22,7 @@ export function PiecesControls({ measurements, typedTexts, isCalculated, onCalcu
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <label className="flex min-h-9 cursor-pointer items-center gap-2 text-[13px] font-semibold text-ink max-md:min-h-11">
-        <input type="checkbox" className="h-[18px] w-[18px] shrink-0" checked={isCalculated} onChange={(event) => onCalculated(event.target.checked)} />
+        <input type="checkbox" className="h-[18px] w-[18px] shrink-0 accent-[var(--c-ink)]" checked={isCalculated} onChange={(event) => onCalculated(event.target.checked)} />
         Calculate from {mainName} (optional)
       </label>
       {isCalculated && (

@@ -54,6 +54,7 @@ export function SearchableSelect({
   onSearchChange,
   searching = false,
   noMatch,
+  wrapLabels = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -75,6 +76,7 @@ export function SearchableSelect({
   searching?: boolean;
   /** What the menu says when nothing matches the typed text, in place of "No match" (the City picker: NotOnList). */
   noMatch?: (typed: string) => ReactNode;
+  wrapLabels?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -195,7 +197,7 @@ export function SearchableSelect({
                       fontSize: "var(--fs-13, 13px)",
                       color: "var(--c-ink, #1a1a1a)",
                       background: isSel ? "var(--c-cream, #f3f0e9)" : "transparent",
-                      whiteSpace: "nowrap",
+                      whiteSpace: wrapLabels ? "normal" : "nowrap",
                       overflow: "hidden",
                       textOverflow: "ellipsis",
                     }}

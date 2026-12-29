@@ -5,6 +5,7 @@ import {
   readTinCount, rowProblem, switchCalculated, toSaveRequest,
 } from './paintLineDraft';
 import type { PaintLineDraft, PaintOption, PaintRowDraft, SavedPaintLine } from './paintLineTypes';
+import { unpricedText } from './paintText';
 import { workingText } from './paintWorking';
 import { readStoredDraft } from './storedPaintDraft';
 
@@ -225,5 +226,16 @@ describe('paint line draft', () => {
     expect([null, 'x', [], { rows: 'x' }].map((stored) => readStoredDraft(stored, takeId))).toEqual(Array(4).fill(null));
     expect(readStoredDraft({ rows: [{ key: 'easywash', picks: 'x', counts: 4, numbers: [1] }] }, takeId)?.rows[0])
       .toMatchObject({ counts: null, picks: [{ code: null, qty: '' }], numbers: {} });
+  });
+});
+
+describe('unpricedText', () => {
+  const tin = (litres: number, isPriced: boolean): { litres: number; isPriced: boolean } => ({ litres, isPriced });
+
+  it('names the sizes left out, and says there is no suggestion when no size has a price', () => {
+    expect(unpricedText([tin(1, true)])).toBe('');
+    expect(unpricedText([tin(1, true), tin(5, false)])).toContain('5L has no supplier price');
+    expect(unpricedText([tin(1, false), tin(5, false), tin(18, false), tin(20, true)])).toContain('1L, 5L and 18L have no supplier price');
+    expect(unpricedText([tin(1, false), tin(5, false)])).toContain('Type the tins yourself');
   });
 });

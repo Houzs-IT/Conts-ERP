@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { fmtMoneySen } from '@2990s/shared';
 import { readTinCount } from './paintLineDraft';
 import type { PaintMix, PaintOption, PaintSuggestion, PaintTin } from './paintLineTypes';
-import { litreText, WHOLE_TINS_ONLY } from './paintText';
+import { litreText, unpricedText, WHOLE_TINS_ONLY } from './paintText';
 import styles from './PaintLineBlock.module.css';
 
 const LITRE_TOLERANCE = 0.001;
@@ -46,7 +46,8 @@ export function PaintTinChoice({ paint, mainName, canSeeCosts, counts, suggestio
   const totalLitres = tins.reduce((sum, tin) => sum + numberOf(tin) * tin.litres, 0);
   const totalSen = tins.reduce((sum, tin) => sum + numberOf(tin) * (tin.priceSen ?? 0), 0);
   const hasUnpricedChosen = tins.some((tin) => numberOf(tin) > 0 && !tin.isPriced);
-  const unpriced = tins.filter((tin) => !tin.isPriced).map((tin) => `${tin.litres}L`);
+  const unpricedNotice = unpricedText(tins);
+  const hasPricedTin = tins.some((tin) => tin.isPriced);
 
   let verdict = '';
   let isWarning = true;
@@ -61,13 +62,9 @@ export function PaintTinChoice({ paint, mainName, canSeeCosts, counts, suggestio
 
   return (
     <div className={styles.answer}>
-      {unpriced.length > 0 && (
-        <p className={styles.notice}>
-          {unpriced.join(' and ')} {unpriced.length > 1 ? 'have' : 'has'} no supplier price, so {unpriced.length > 1 ? 'they are' : 'it is'} left out of the suggestion.
-        </p>
-      )}
-      <div className={styles.two}>
-        <div>
+      {unpricedNotice && <p className={styles.notice}>{unpricedNotice}</p>}
+      <div className={hasPricedTin ? styles.two : undefined}>
+        {hasPricedTin && <div>
           <div className={styles.label}>Suggested tins</div>
           {mixes.length > 0 ? (
             <div className={styles.options} role="group" aria-label={`${paint.name}: tins to buy`}>
@@ -90,11 +87,11 @@ export function PaintTinChoice({ paint, mainName, canSeeCosts, counts, suggestio
               {isWorking
                 ? 'Working out the tins...'
                 : suggestion
-                  ? 'Add supplier prices to get a suggestion, or type the tins.'
+                  ? 'No suggestion for this amount. Type the tins yourself.'
                   : `Type the ${mainName} or litres to get the cheapest tins, or type the tins yourself.`}
             </p>
           )}
-        </div>
+        </div>}
         <div>
           <table className={styles.tins}>
             <thead>

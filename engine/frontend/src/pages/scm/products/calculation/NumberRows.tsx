@@ -4,7 +4,7 @@ import { Button } from '../../../../components/Button';
 import { NAME_MAX_LENGTH, UNIT_MAX_LENGTH, newKey, type NumberDraft, type Problems } from './calculationDraft';
 import { BUTTON_CLASS, ErrorText, HEADING_CLASS, ICON_BUTTON_CLASS, INPUT_CLASS, LABEL_CLASS } from './fields';
 
-const ROW_CLASS = 'grid grid-cols-[minmax(0,1fr)_72px_64px_44px] items-center gap-1.5 md:grid-cols-[minmax(0,1fr)_90px_90px_36px] md:gap-2';
+const ROW_CLASS = 'grid grid-cols-[minmax(0,1fr)_60px_56px_44px] max-sm:[&_input]:!px-2 items-center gap-1.5 md:grid-cols-[minmax(0,1fr)_90px_90px_36px] md:gap-2';
 const ADD_BUTTON_ID = 'calculation-add-number';
 
 export function NumberRows({ measurements, problems, canEdit, onChange, focusAfterRender }: {
