@@ -80,6 +80,14 @@ describe("AutoCount's ledger after the start", () => {
     expect(s.docs[1]!.lines[0]).toMatchObject({ unitId: "U1", department: "rental" });
     expect([s.debitSen, s.creditSen]).toEqual([1561600, 1561600]);
   });
+  it("reads a line's team when the sheet has the column", () => {
+    const s = parseAutocountGrid([["Doc no", "Date", "Account", "Debit", "Credit", "Department", "Team"],
+      ["I-2601-901", "31/10/2026", "300-C002", 250, 0, "rental", ""],
+      ["I-2601-901", "31/10/2026", "570-0000", 0, 250, "rental", " Cleaning "],
+    ]);
+    expect(s.problems).toEqual([]);
+    expect(s.docs[0]!.lines.map((l) => l.team)).toEqual([undefined, "Cleaning"]);
+  });
   it("names an unbalanced document, a bad department and a document with two dates", () => {
     const s = parseAutocountGrid([H,
       ["X1", "2026-10-01", "", "601-0010", 100, 0, "", "", "", ""], ["X1", "2026-10-01", "", "310-0010", 0, 90, "", "", "", ""],

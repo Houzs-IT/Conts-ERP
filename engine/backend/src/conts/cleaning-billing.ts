@@ -35,13 +35,12 @@ import { recomputeSiPaid } from '../scm/lib/si-order-deposit';
 import { postUnpostedSiPayments } from '../acc/payments';
 import { decodeFiles, fileResponse, storeFiles } from './claims-files';
 import type { Staff } from './staff-identity';
-import { CLEANING_GROUP } from './sub-departments';
+import { CLEANING_DEBTOR, CLEANING_GROUP } from './sub-departments';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
 type Ctx = any;
 type Db = any;
 
-export const CLEANING_DEBTOR = '300-C002';
 /** sales_invoices.ref of an invoice made here: what tells a cleaning invoice from any other. */
 export const CLEANING_REF = 'CLEANING';
 const MAX_LINES = 200;

@@ -46,13 +46,12 @@ import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
 import { tagLabels } from '../scm/routes/accounting-ledger';
 import { readWindows } from '../scm/routes/accounting-reports';
 import { FOR_OWNERS, RENT } from '../scm/shared/unit-money';
-import { CLEANING_DEBTOR } from './cleaning-billing';
 import { CLEANING_PROJECT, keptBills, paidFor, shareOver, type Cost } from './autocount-payments';
 import { BEFORE_LOANS, LOANS, NET, PARTS, isSomeones, isSuppliers, rowId, statementOf, type Part, type Placed, type StatementRow } from './money-statement';
 import { ownUseOf } from './own-use';
 import { NO_EMAIL, askUnitPlaces, askerEmail, placeOf, type LinePlace } from './pnl-rental-split';
 import { salariesPaid, salaryJournals } from './salary-payments';
-import { cleaningTeam, loadSubDepartments, maintenanceTeam } from './sub-departments';
+import { CLEANING_DEBTOR, cleaningTeam, loadSubDepartments, maintenanceTeam } from './sub-departments';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped throughout the acc layer */
 type Ctx = any;

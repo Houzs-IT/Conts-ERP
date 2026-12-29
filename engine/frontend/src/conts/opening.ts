@@ -202,8 +202,9 @@ export function invalidateOpening(qc: ReturnType<typeof useQueryClient>): void {
 
 /* ── AutoCount's books after the ledger start, as journals (backend/src/acc/autocount-journals.ts; chew, 17 Nov 2026) ── */
 export const AUTOCOUNT_COLUMNS = ["Doc no", "Date", "Account", "Debit", "Credit"] as const;
-export const AUTOCOUNT_OPTIONAL = ["Kind", "Description", "Department", "Unit", "Project"] as const;
-export type AutocountLine = { accountCode: string; debitSen: number; creditSen: number; notes?: string; department?: string; unitId?: string; projectId?: number };
+export const AUTOCOUNT_OPTIONAL = ["Kind", "Description", "Department", "Team", "Unit", "Project"] as const;
+/** `team`: a sub-department by its name on Ledger setup (Cleaning); the server knows the list and gives the line its department. */
+export type AutocountLine = { accountCode: string; debitSen: number; creditSen: number; notes?: string; department?: string; team?: string; unitId?: string; projectId?: number };
 export type AutocountDoc = { docNo: string; date: string; kind?: string; narration?: string; lines: AutocountLine[] };
 export type AutocountSheet = { docs: AutocountDoc[]; lines: number; debitSen: number; creditSen: number; problems: string[]; error: string | null };
 export type AutocountImport = { posted: number; already: number; errors: { docNo: string; error: string }[] };
@@ -229,6 +230,7 @@ export function parseAutocountGrid(grid: unknown[][]): AutocountSheet {
     const notes = String(cells.Description ?? "").trim();
     if (!doc.narration && notes) doc.narration = notes.slice(0, 120);
     doc.lines.push({ accountCode, debitSen: dr!, creditSen: cr!, ...(notes ? { notes: notes.slice(0, 200) } : {}), ...(dept ? { department: dept } : {}),
+      ...(String(cells.Team ?? "").trim() ? { team: String(cells.Team).trim() } : {}),
       ...(String(cells.Unit ?? "").trim() ? { unitId: String(cells.Unit).trim() } : {}), ...(project ? { projectId: Number(project) } : {}) });
     byNo.set(docNo, doc);
     out.lines += 1; out.debitSen += dr!; out.creditSen += cr!;
