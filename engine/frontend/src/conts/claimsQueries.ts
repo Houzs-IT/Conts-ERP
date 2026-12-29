@@ -26,6 +26,12 @@ export type ClaimLine = {
   /** The unit ("Agile C-13-13A"), job or project the line is for, when the list names it. */
   targetLabel?: string | null;
 };
+/** A petty cash claim's split saved half done (0573; finance, 29 Dec 2026): a line keeps which of the claim's lines it is from. */
+export type SplitDraftLine = {
+  fromId: string | null; page: number | null; description: string; accountCode: string; amountSen: number;
+  department: LineDepartment; subDepartmentId: string | null; unitId: string | null; projectId: number | null;
+};
+export type SplitDraft = { lines: SplitDraftLine[]; changeTotal: boolean; savedBy: string | null; savedAt: string };
 export type Receipt = {
   id: string; receiptNo: string; submitterUserId: string; submitterName: string; floatId: string | null; spendDate: string;
   amountSen: number; vendorName: string | null; note: string | null; status: ReceiptStatus; rejectReason: string | null;
@@ -47,6 +53,8 @@ export type Receipt = {
   keepsFloat?: { department: string | null; lastTopUp: { pvNumber: string; amountSen: number; date: string | null; status: string } | null } | null;
   /** What each unit's owner pays back (0363): charged to the owner as O2 once finance checks the claim (`charged`). */
   recoveries?: { unitId: string; amountSen: number; charged: boolean }[];
+  /** The split finance saved half done, while the claim waits for its check. */
+  splitDraft?: SplitDraft | null;
   /** The supplier and the PO a Claim to Me names, as a request does (0424; chew, 2 Dec 2026), and the PO's number. */
   supplierId?: string | null; purchaseOrderId?: string | null; poNumber?: string | null;
 };

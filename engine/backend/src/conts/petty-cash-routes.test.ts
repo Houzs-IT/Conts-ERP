@@ -10,7 +10,7 @@ import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
 import {
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
   changeReceiptAccountsHandler, checkReceiptsHandler, claimsDeps, createFloatHandler, financeReceiptsHandler, listFloatsHandler, optionsHandler, receiptVoucherHandler, rejectReceiptHandler,
-  repaidReceiptHandler, setReceiptRecoveryHandler, topUpHandler, updateFloatHandler, writeOffReceiptHandler, EDIT_KEY, FULL_KEY,
+  floatReceiptsHandler, repaidReceiptHandler, saveSplitDraftHandler, setReceiptRecoveryHandler, undoCheckHandler, topUpHandler, updateFloatHandler, writeOffReceiptHandler, EDIT_KEY, FULL_KEY,
 } from './petty-cash-routes';
 
 const CO = 1;
@@ -33,7 +33,7 @@ const world = () => publicTablesOnly(fakeSb({
     { id: 'L1', receipt_id: 'R1', department: 'rental', unit_id: null, maintenance_issue_id: 'M1', project_id: null, account_code: '905-0000', amount_sen: 4500, description: 'Tap', sort: 0 },
     { id: 'L2', receipt_id: 'R2', department: 'shared', unit_id: null, maintenance_issue_id: null, project_id: null, account_code: '905-0000', amount_sen: 3000, description: 'Paper', sort: 0 },
   ],
-  staff_receipt_files: [], staff_bank_details: [], payment_vouchers: [],
+  staff_receipt_files: [], staff_receipt_split_drafts: [], staff_receipt_recoveries: [], staff_bank_details: [], payment_vouchers: [],
   accounts: CHART, journal_entries: [], journal_entry_lines: [],
   acc_account_roles: [],
   acc_company_settings: [{ company_id: CO, ledger_start_date: null, fiscal_year_end_month: 8 }],
@@ -57,6 +57,9 @@ const app = (sb: ReturnType<typeof world>, perms: string[]) => {
   a.post('/floats/:id/top-up', topUpHandler);
   a.post('/receipts/check', checkReceiptsHandler);
   a.post('/receipts/:id/accounts', changeReceiptAccountsHandler);
+  a.post('/receipts/:id/undo-check', undoCheckHandler);
+  a.put('/receipts/:id/split-draft', saveSplitDraftHandler);
+  a.get('/floats/:id/receipts', floatReceiptsHandler);
   a.post('/receipts/:id/reject', rejectReceiptHandler);
   a.post('/receipts/:id/repaid', repaidReceiptHandler);
   a.post('/receipts/:id/write-off', writeOffReceiptHandler);
@@ -240,6 +243,64 @@ describe('changing the account after the first save (finance, 9 Dec 2026)', () =
     sb.tables.staff_receipts[0].status = 'REJECTED';
     expect((await post(app(sb, [EDIT_KEY]), '/receipts/R1/accounts', { lines: [{ id: 'L1', accountCode: '906-0000' }] })).status).toBe(409);
     expect((await post(app(sb, []), '/receipts/R1/accounts', { lines: [{ id: 'L1', accountCode: '906-0000' }] })).status).toBe(403);
+  });
+});
+
+describe('undoing a check (finance, 29 Dec 2026)', () => {
+  const checked = async () => {
+    const sb = world(), a = app(sb, [EDIT_KEY]);
+    await post(a, '/receipts/check', { items: [{ id: 'R1' }] });
+    return { sb, a, row: () => sb.tables.staff_receipts.find(r => r.id === 'R1')! };
+  };
+  test('the journal is reversed on its own day, the receipt waits again with its lines, and can be checked again', async () => {
+    const { sb, a, row } = await checked();
+    expect((await post(a, '/receipts/R1/undo-check')).status).toBe(200);
+    expect(row()).toMatchObject({ status: 'HANDED_IN', checked_at: null, checked_by: null, je_id: null, amount_sen: 4500 });
+    expect(sb.tables.staff_receipt_lines.filter(l => l.receipt_id === 'R1')).toHaveLength(1);
+    const net = new Map<unknown, number>();
+    for (const l of sb.tables.journal_entry_lines) net.set(l.account_code, (net.get(l.account_code) ?? 0) + Number(l.debit_sen) - Number(l.credit_sen));
+    expect([...net.values()]).toEqual([0, 0]);
+    expect(new Set(sb.tables.journal_entries.map(j => j.entry_date))).toEqual(new Set(['2026-11-03']));
+    expect((await post(a, '/receipts/R1/undo-check')).status).toBe(409);
+    expect((await post(a, '/receipts/check', { items: [{ id: 'R1' }] })).status).toBe(200);
+    expect(sb.tables.journal_entries.filter(j => j.source_type === 'CLM' && !j.reversed)).toHaveLength(1);
+  });
+  test('one in a top-up, or one an owner is still charged for, stays checked', async () => {
+    const { sb, a, row } = await checked();
+    row().topup_pv_id = 'PV1';
+    expect(await (await post(a, '/receipts/R1/undo-check')).json()).toMatchObject({ error: 'in_top_up' });
+    row().topup_pv_id = null;
+    sb.tables.staff_receipt_recoveries.push({ receipt_id: 'R1', unit_id: 'U1', amount_sen: 100, adjustment_id: 'A1' });
+    expect(await (await post(a, '/receipts/R1/undo-check')).json()).toMatchObject({ error: 'charged' });
+    expect(row()).toMatchObject({ status: 'CHECKED', checked_by: 'Chew' });
+    expect(sb.tables.journal_entries.filter(j => !j.reversed)).toHaveLength(1);
+  });
+  test('only a checked float receipt, by someone who may edit', async () => {
+    expect((await post(app(world(), [EDIT_KEY]), '/receipts/R1/undo-check')).status).toBe(409);
+    expect((await post(app(world(), []), '/receipts/R1/undo-check')).status).toBe(403);
+  });
+});
+
+describe('a split saved half done (finance, 29 Dec 2026; 0573)', () => {
+  const put = (a: ReturnType<typeof app>, body: unknown) => a.request('/receipts/R1/split-draft', { method: 'PUT', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
+  const seen = async (a: ReturnType<typeof app>) => ((await (await a.request('/floats/F1/receipts')).json()) as any).receipts[0].splitDraft;
+  const half = { fromId: 'L1', page: 1, description: 'Tap', accountCode: '', amountSen: 1000, department: 'rental', subDepartmentId: null, unitId: null, projectId: null };
+  test('kept beside the claim, replaced by the next save, gone once the claim is checked', async () => {
+    const sb = world(), a = app(sb, [EDIT_KEY]);
+    expect((await put(a, { lines: [half] })).status).toBe(200);
+    expect((await put(a, { lines: [half, { ...half, page: 2, amountSen: -5 }], changeTotal: true })).status).toBe(200);
+    expect(await seen(a)).toMatchObject({ changeTotal: true, savedBy: 'Chew', lines: [half, { page: 2, amountSen: 0 }] });
+    expect(sb.tables.staff_receipt_lines.filter(l => l.receipt_id === 'R1')).toHaveLength(1);
+    expect(sb.tables.journal_entries).toHaveLength(0);
+    await post(a, '/receipts/check', { items: [{ id: 'R1' }] });
+    expect(sb.tables.staff_receipt_split_drafts).toHaveLength(0);
+  });
+  test('refused with no lines, on a checked claim, and to someone who may not edit', async () => {
+    const sb = world(), a = app(sb, [EDIT_KEY]);
+    expect((await put(a, { lines: [] })).status).toBe(422);
+    expect((await put(app(sb, []), { lines: [half] })).status).toBe(403);
+    await post(a, '/receipts/check', { items: [{ id: 'R1' }] });
+    expect((await put(a, { lines: [half] })).status).toBe(409);
   });
 });
 
