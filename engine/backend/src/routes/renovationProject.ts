@@ -91,8 +91,8 @@ async function peopleRefusal(c: Ctx, companyId: number, ids: Array<number | null
 async function loadViews(c: Ctx, opts: { projectId?: number; includeArchived?: boolean }, stepTimer?: StepTimer) {
   const rows = await loadProjectRows(db(c), coSql(c, "p.company_id") + (opts.projectId == null ? brandVisibleSql(await loadBrandSide(db(c), c.get("user"))) : ""), opts);
   stepTimer?.lap("projects");
-  const facts = await loadRenovationFacts(db(c), rows, { checklistKeys: BOARD_CHECKLIST_KEYS });
-  stepTimer?.lap("facts");
+  const facts = await loadRenovationFacts(db(c), rows, { checklistKeys: BOARD_CHECKLIST_KEYS, stepTimer });
+  stepTimer?.lap("facts-rest");
   const today = todayMyt();
   const list = rows.map((p) => {
     const f = facts.get(p.id)!;
