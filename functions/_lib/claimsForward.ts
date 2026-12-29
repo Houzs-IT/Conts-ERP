@@ -10,8 +10,9 @@ import { reviewClaims } from './reviewClaims';
  *  to server, with a signed statement of who it is for; the engine checks it and limits every answer to that person.
  *  Nobody needs an engine account to hand in a receipt. */
 export async function forwardClaims(env: Env, session: Session, method: 'GET' | 'POST', enginePath: string, body?: unknown): Promise<Response> {
-  // The review sign-ins are answered from their own copy: nothing of theirs leaves this server.
-  if (env.REVIEW) return reviewClaims(env, session, method, enginePath, body);
+  // A reviewer's claims go to the review copy of the engine when one is set (reviewSide.ts puts its settings under the
+  // usual names, never the live ones); otherwise they are answered from the app's own review copy.
+  if (env.REVIEW && !scmEngineConfigured(env)) return reviewClaims(env, session, method, enginePath, body);
   // Demo mode sends nothing to finance: a utility bill sent for payment, or sent again, would reach the real engine
   // (review, 13 Nov 2026). Reads stay live, as the session middleware reads real-only areas.
   if (method !== 'GET' && inDemo()) return fail('DEMO_MODE', DEMO_NOTHING_SENT, 409);

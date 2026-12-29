@@ -1,5 +1,5 @@
 import { type Env, all } from './db';
-import { sideKey } from './reviewSide';
+import { sideKey, engineSet } from './reviewSide';
 
 export type Level = 'none' | 'view' | 'edit' | 'full';
 export const LEVELS: Level[] = ['none', 'view', 'edit', 'full'];
@@ -430,12 +430,12 @@ function rulesCached(env: Env, who: Who): Promise<Rules> {
   return rules;
 }
 
-/** Closed to the store reviewer (functions/_lib/review.ts), whatever their role: Dream Crafter's side, which runs on
- *  the supply chain engine, and the screens whose only job is another system. Their menu follows (levelsFor), and
- *  review.ts refuses their addresses. */
-const REVIEW_CLOSED_GROUPS = ['Supply chain', 'Service cases', 'Projects', 'Mail'];
-const REVIEW_CLOSED_KEYS = ['ledger', 'renoClaimReview'];
-export const reviewClosed = (a: Area): boolean => REVIEW_CLOSED_GROUPS.includes(a.group) || REVIEW_CLOSED_KEYS.includes(a.key);
+/** Closed to the store reviewer (functions/_lib/review.ts), whatever their role, unless the reviewer has the review copy
+ *  of the supply chain engine: Dream Crafter's side, which runs on it. Their menu follows (levelsFor), and review.ts
+ *  refuses their addresses. */
+const REVIEW_ENGINE_GROUPS = ['Supply chain', 'Service cases', 'Projects', 'Mail'];
+const REVIEW_ENGINE_KEYS = ['ledger', 'renoClaimReview'];
+export const reviewClosed = (a: Area, engine = false): boolean => !engine && (REVIEW_ENGINE_GROUPS.includes(a.group) || REVIEW_ENGINE_KEYS.includes(a.key));
 
 export function areaForPath(path: string): Area | null {
   const seg = /^\/api\/([^/]+)/.exec(path)?.[1];
@@ -506,7 +506,7 @@ export async function levelsFor(env: Env, who: Actor): Promise<Record<string, Le
   const w = whoOf(who);
   const rules = isStaff(who) ? await rulesCached(env, w) : noRules;
   const levels: Record<string, Level> = Object.fromEntries(AREAS.map(a => [a.key,
-    hasNoDeskAreas(who.role) || (env.REVIEW && reviewClosed(a)) ? 'none' : resolveFor(rules, w, a).level]));
+    hasNoDeskAreas(who.role) || (env.REVIEW && reviewClosed(a, engineSet(env))) ? 'none' : resolveFor(rules, w, a).level]));
   // The AI Connector has no permission area: its menu entry's own key hides it from the store reviewer.
   return env.REVIEW ? { ...levels, aiConnector: 'none' } : levels;
 }

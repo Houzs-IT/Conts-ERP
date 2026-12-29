@@ -74,7 +74,11 @@ let parentOrigin = (() => {
   } catch { return ""; }
 })();
 const propertyOsOrigin = (): string => (CONTS_EMBEDDED ? parentOrigin : "");
-export const publicLinkOrigin = (): string => propertyOsOrigin() || window.location.origin;
+/** The store review copy's screens (functions/_middleware.ts marks its pages when the site has DEMO_COPY set). */
+const isDemoCopy = (): boolean => typeof document !== "undefined" && document.querySelector('meta[name="conts-demo-copy"]') !== null;
+/** The origin of a link that is printed or sent. In the review copy it is the copy's own: the main site would send the
+ *  link to the live screens, which do not hold the copy's documents. */
+export const publicLinkOrigin = (): string => (isDemoCopy() ? "" : propertyOsOrigin()) || window.location.origin;
 const here = () => window.location.pathname + window.location.search;
 const tellLocation = () => {
   if (!parentOrigin) return;

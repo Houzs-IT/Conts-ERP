@@ -39,6 +39,11 @@ export interface Env {
   SCM_ENGINE_API?: string;
   SCM_ENGINE_SITE?: string;
   SCM_ENGINE_SSO_SECRET?: string;
+  /** The store review copy of the engine (engine/backend/src/review). Only a reviewer request is given these, under the
+   *  three names above (functions/_lib/reviewSide.ts reviewEngine); unset, the reviewer has no supply chain. */
+  REVIEW_SCM_ENGINE_API?: string;
+  REVIEW_SCM_ENGINE_SITE?: string;
+  REVIEW_SCM_ENGINE_SSO_SECRET?: string;
   /** The cron worker's key for the engine's email retries (engineMailOutbox in cronJobs.ts); the same value is the
    *  engine's CONTS_CRON_SECRET. Unset: failed Mail Center emails are not retried. */
   CONTS_CRON_SECRET?: string;

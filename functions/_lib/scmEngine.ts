@@ -133,7 +133,7 @@ async function callAsPerson(env: Env, session: Session, path: string, waitMs: nu
 /** One write on the engine as the person: it checks their own rights and keeps their name on it. The engine carries on
  *  after a caller gives up, so an answer that never came says that it may have been saved. */
 export async function writeAsPerson(env: Env, session: Session, path: string, body: unknown, waitMs: number): Promise<Response> {
-  if (env.REVIEW && path === 'payment-vouchers/owners') return reviewOwnerPay(body);
+  if (env.REVIEW && !scmEngineConfigured(env) && path === 'payment-vouchers/owners') return reviewOwnerPay(body);
   if (inDemo()) return fail('DEMO_MODE', 'Demo: nothing is recorded in the accounts while Demo mode is on.', 409);
   // An engine 5xx goes out as 424: Cloudflare puts its own page in place of a 502 (claimsForward.ts).
   const statusOf = (status: number) => (status >= 500 && status !== 501 ? 424 : status);

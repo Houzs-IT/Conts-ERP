@@ -90,12 +90,35 @@ utility payment requests, what was bought for a repair) are invented.
 
 A copy built before this has no `stand_in` table: rebuild it (step 3) once the app with it is published.
 
+## The copy of the supply chain engine (off until it is set up)
+
+A second engine Worker, `conts-scm-engine-review` (`engine/backend/wrangler.review.toml`, entry
+`engine/backend/src/review/`), with a database project, Hyperdrive, KV, bucket and sign-on secret of its own. It has no
+scheduled jobs. It answers mail, AI reading, maps, the Hinlim stock list and its own calls back to the app itself, and
+reaches nothing but the REST API of its own project. It serves only once its database login, marker table and key are
+proved, and never with a setting of the live engine beside its own. Its service key may be a JWT `service_role` key or
+an `sb_secret_` key, never a publishable one.
+
+The app uses it for a reviewer request only when all three of `REVIEW_SCM_ENGINE_API`, `REVIEW_SCM_ENGINE_SITE` and
+`REVIEW_SCM_ENGINE_SSO_SECRET` are set, on https, and each differs from the live engine's. The secret has the same value
+as the copy Worker's `REVIEW_SSO_SECRET`. With them, the reviewer also has claims (both My claims entries), Supply
+chain, Service cases, Projects, Mail Center and the ledger, all from the copy. Staff requests are not affected.
+
+The copy's screens site also needs the Pages variable `DEMO_COPY` = `1` beside its `API_ORIGIN`. With it, printed
+delivery and packing-list codes carry the copy's own address, and every no-login link (scan, portal, survey, calendar,
+client list) opens a page saying this is a demo copy. Never set it on the live or staging screens site.
+
+Not built yet: creating the database project and its schema, the `review_app` login and the `review_copy_marker`
+table, the invented data (the staff rows are `scripts/lib/review-engine-staff.mjs`), publishing the Worker and its
+screens site, and the settings above.
+
 ## What the reviewer does not have
 
-Supply chain, Service cases, Projects, the ledger, Mail Center, the AI Connector (not shown to the review account),
-import, Demo mode. Integrations and system health open to look at only. Password, PIN and two-step changes are not made:
-the screen says the demo sign-in is kept as it is. No email, WhatsApp, push, booking channel, calendar import,
-IT Hub, video call, HR or AI call is made: none of those keys are given to a reviewer request and `fetch` refuses. No
+The AI Connector (not shown to the review account), import, Demo mode. Integrations and system health open to look at
+only. Password, PIN and two-step changes are not made: the screen says the demo sign-in is kept as it is. Without the
+copy of the engine (above), also Supply chain, Service cases, Projects, the ledger and Mail Center. No email, WhatsApp,
+push, booking channel, calendar import, IT Hub, video call, HR or AI call is made: none of those keys are given to a
+reviewer request and `fetch` refuses, the copy of the engine being the one address allowed when it is set. No
 background job runs for it.
 
 Channel prices for the reviewer always use the built-in default shares (Airbnb 12%, Booking.com 18%, Agoda 16%)
