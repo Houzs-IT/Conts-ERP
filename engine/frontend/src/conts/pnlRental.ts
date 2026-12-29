@@ -10,7 +10,7 @@
 // ledgerComparison goes from the first's profit to the second's by figures the two pages show, so no step is a guess.
 import { fmtSenPlain } from "../vendor/shared/format";
 import { pnlLines, type FlatLine, type MonthColumn, type MonthlyLine } from "../vendor/scm/lib/report-monthly";
-import { lessLines, pctOf, type SideColumn, type Tiles } from "./profitAndLossData";
+import { inBlocks, lessLines, pctOf, recut, sumRows, type SideColumn, type Tiles } from "./profitAndLossData";
 
 const COLUMNS = ["ps", "lt", "lm", "r2r"] as const;
 export type RentalColumn = (typeof COLUMNS)[number];
@@ -94,31 +94,6 @@ const UNIT_COSTS = new Set([...UTILITIES, ...CLEANING, ...OWNERS]);
 
 const INCOME_BLOCKS = ["tradingIncome", "otherIncome"];
 const COST_BLOCKS = ["costOfSales", "expenses", "taxation"];
-/** The ledger's lines in these blocks, headings and accounts, without the blocks' own titles and totals. */
-const inBlocks = (ledger: readonly FlatLine[], blocks: readonly string[]): FlatLine[] => blocks.flatMap((b) => {
-  const [from, to] = [`blk:${b}`, `tot:${b}`].map((id) => ledger.findIndex((l) => l.id === id));
-  /* A heading's id is its own in one block alone. */
-  return from! < 0 || to! < 0 ? [] : ledger.slice(from! + 1, to).map((l) => ({ ...l, id: `${b}:${l.kind}:${l.id}` }));
-});
-const sumRows = (lines: readonly FlatLine[], codes?: ReadonlySet<string>): number =>
-  lines.reduce((n, l) => (l.kind === "row" && (!codes || codes.has(l.code ?? "")) ? n + l.amountSen : n), 0);
-
-/** Headings and accounts with other amounts: an account `amountOf` has none for goes, and so does a heading left with
-    nothing under it; a heading is the sum of what is under it. */
-function recut(lines: readonly FlatLine[], amountOf: (account: FlatLine) => number | null): FlatLine[] {
-  const out: FlatLine[] = [];
-  /* Backwards, so a heading is met after what is under it: under[d] is the sum of the lines at depth d since the last heading above them. */
-  const under: number[] = [];
-  for (const l of [...lines].reverse()) {
-    const holds = (out[out.length - 1]?.depth ?? 0) > l.depth;
-    const amountSen = l.kind === "row" ? amountOf(l) : holds ? under[l.depth + 1] ?? 0 : null;
-    if (l.kind !== "row") under[l.depth + 1] = 0;
-    if (amountSen === null) continue;
-    out.push({ ...l, amountSen });
-    under[l.depth] = (under[l.depth] ?? 0) + amountSen;
-  }
-  return out.reverse();
-}
 
 /** What Rental earns and spends of its own. What owners paid back comes off the account of the payment, and what they paid
     for us goes onto its own: a line of its own when the period has none for it. The ledger's entries for the same (`booked`,
