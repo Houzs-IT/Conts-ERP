@@ -445,6 +445,8 @@ inventory.get('/', listInventoryHandler);
    inventory-valuation.ts, replay shared with the month-end close. */
 inventory.get('/valuation', inventoryValuationHandler);
 
+type LinkedDoLine = { id: string; so_item_id: string | null; qty: number; delivery_order_id: string };
+
 /* Σ delivered / Σ returned per SO line id (net-of-delivered). Only
    non-cancelled AND non-draft DOs count as delivered (a DRAFT DO hasn't
    shipped); only non-cancelled DRs traced back through the active DO line count
@@ -454,18 +456,21 @@ inventory.get('/valuation', inventoryValuationHandler);
 async function deliveredReturnedBySoItem(
   sb: any,
   soItemIds: string[],
+  linkedDoLines: LinkedDoLine[] | null = null,
 ): Promise<{ deliveredBySoItem: Map<string, number>; returnedBySoItem: Map<string, number> }> {
   const deliveredBySoItem = new Map<string, number>();
   const returnedBySoItem = new Map<string, number>();
   if (soItemIds.length === 0) return { deliveredBySoItem, returnedBySoItem };
 
-  const { data: doLines } = await chunkIn<{ id: string; so_item_id: string | null; qty: number; delivery_order_id: string }>(soItemIds, (batch, from, to) => sb
-    .from('delivery_order_items')
-    .select('id, so_item_id, qty, delivery_order_id')
-    .in('so_item_id', batch)
-    .order('id')
-    .range(from, to));
-  const doLineRows = (doLines ?? []) as Array<{ id: string; so_item_id: string | null; qty: number; delivery_order_id: string }>;
+  const wanted = new Set(soItemIds);
+  const doLineRows = linkedDoLines
+    ? linkedDoLines.filter((l) => l.so_item_id != null && wanted.has(l.so_item_id))
+    : (await chunkIn<LinkedDoLine>(soItemIds, (batch, from, to) => sb
+      .from('delivery_order_items')
+      .select('id, so_item_id, qty, delivery_order_id')
+      .in('so_item_id', batch)
+      .order('id')
+      .range(from, to))).data;
   const doIds = [...new Set(doLineRows.map((l) => l.delivery_order_id).filter(Boolean))];
   const activeDoIds = new Set<string>();
   const doLineToSoItem = new Map<string, string>();
@@ -538,13 +543,76 @@ inventory.get('/products', async (c) => {
   // through with .range() so the full catalogue comes back. Any ?search/?category
   // filter only narrows the set, so filtered views stay correct.
   const s = search ? escapeForOr(search) : '';
-  const { data, error } = await paginateAhead((from, to) => {
+  const totalsRead = eager(paginateAhead((from, to) => {
     let q = sb.from('v_inventory_product_totals').select('*');
     q = scopeToCompany(q, c); // multi-company: isolate product totals to the active company (view exposes company_id, mig 0106)
     if (s) q = q.or(`item_code.ilike.%${s}%,product_name.ilike.%${s}%`);
     if (category && category !== 'all') q = q.in('category', categoriesInGroup(category));
     return q.order('item_code').order('company_id').range(from, to);
-  });
+  }));
+  const wholeCatalogue = !s && (!category || category === 'all');
+  const codesOf = (rows: unknown) => ((rows ?? []) as Array<Record<string, unknown>>).map((p) => String(p.item_code));
+  /* GET /products. DELIBERATELY NOT shared/so-terminal-states.ts, which carries
+     SIX. This four-status set omits DRAFT and SHIPPED, so a draft or shipped
+     order still counts as open demand HERE while MRP and the allocator treat it
+     as done — it drives committed_scheduled / available / surplus on the
+     Inventory page.
+
+     Three different answers to "is this order still open" survive this repo:
+     FOUR here, FIVE in GET /reservations below (:1424 — it has SHIPPED), SIX in
+     the shared file. Measured 2026-08-13 while collapsing that six-status set's
+     fourteen copies, and left standing on purpose: each spelling moves a number
+     staff act on, so choosing one is a business decision, not a side effect of a
+     de-duplication. Do not "helpfully" merge them without it.
+     See BUG-HISTORY 2026-08-13. */
+  const SO_DONE = new Set(['DELIVERED', 'INVOICED', 'CLOSED', 'CANCELLED']);
+  const PO_LIVE = new Set(['SUBMITTED', 'PARTIALLY_RECEIVED']);
+  /* The whole catalogue (17,802 SKUs, 29 Dec 2026) made hundreds of URL-sized batches per table, about 20 s, for
+     tables whose live rows are far fewer. Past WIDE_CODE_LIST the company's rows are read once and the maps below pick.
+     One such read covers every SKU, so a failed one refuses the list instead of showing it as "no demand, no stock".
+     With no search and no category the codes are the whole catalogue, so these reads need not wait for the totals. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const ofCodes = (q: any, batch: string[] | null) => (batch ? pgrestIn(q, 'item_code', batch) : q);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const readByCode = async (makeQuery: (batch: string[] | null, from: number, to: number) => any) => {
+    if (!wholeCatalogue) {
+      const asked = codesOf(((await totalsRead)()).data);
+      if (asked.length <= WIDE_CODE_LIST) return chunkIn(asked, makeQuery);
+    }
+    const whole = await paginateAhead((from, to) => makeQuery(null, from, to));
+    if (whole.error) throw new Error(`inventory list read failed: ${whole.error.message}`);
+    return whole;
+  };
+  const demandRead = eager(readByCode((batch, from, to) => {
+    let dq = ofCodes(scopeToCompany(sb
+      .from('mfg_sales_order_items')
+      .select('id, item_code, qty, warehouse_id, line_delivery_date, cancelled, so:mfg_sales_orders!inner(status, customer_delivery_date)'), c), batch)
+      .eq('cancelled', false).not('so.status', 'in', `(${[...SO_DONE].join(',')})`);
+    if (warehouseId) dq = dq.eq('warehouse_id', warehouseId); // ask A — scope demand to this warehouse (mig 0118)
+    /* Every paged read here carries a TOTAL order (paginate-all.ts: ordering INSIDE the factory). Unordered,
+       the 1000-row windows could repeat or skip rows: Houzs counted one SO line twice and left READY lines
+       out, a wrong Available (9cc4fdbdf). */
+    return dq.order('id').range(from, to);
+  }));
+  const incomingRead = eager(readByCode((batch, from, to) => ofCodes(scopeToCompany(sb
+    .from('purchase_order_items')
+    .select('item_code, qty, received_qty, delivery_date, supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4, warehouse_id, po:purchase_orders!inner(po_number, status, expected_at, supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4, purchase_location_id)'), c), batch).in('po.status', [...PO_LIVE]).order('id').range(from, to)));
+  const lotsRead = eager(readByCode((batch, from, to) => {
+    let lq = ofCodes(scopeToCompany(sb
+      .from('v_inventory_lots_open')
+      // source_doc_type/no classify each lot OWNED vs CONSIGNMENT; remaining_value_sen
+      // (= qty_remaining * unit_cost_sen) is the per-lot owned-value basis, identical
+      // to the drawer's buildStockBreakdown formula.
+      .select('item_code, received_at, qty_remaining, remaining_value_sen, source_doc_type, source_doc_no'), c), batch); // multi-company: isolate open lots to the active company (view exposes company_id, mig 0106)
+    if (warehouseId) lq = lq.eq('warehouse_id', warehouseId); // ask A — oldest lot within this warehouse
+    return lq.order('received_at').order('id').range(from, to);
+  }));
+  const linkedDoLinesRead = wholeCatalogue
+    ? eager(readByCode((_batch, from, to) => sb
+      .from('delivery_order_items').select('id, so_item_id, qty, delivery_order_id')
+      .not('so_item_id', 'is', null).order('id').range(from, to)))
+    : null;
+  const { data, error } = (await totalsRead)();
   if (error) {
     if (/relation .* does not exist/i.test(error.message)) {
       return c.json({ error: 'migration_pending', reason: 'Run migrations 0050/0053/0054.' }, 500);
@@ -567,23 +635,8 @@ inventory.get('/products', async (c) => {
      so the DELIVERED-exclusion logic (deliveredReturnedBySoItem, below) is
      unchanged. */
   const products = (data ?? []) as Array<Record<string, unknown>>;
-  const codes = products.map((p) => String(p.item_code));
+  const codes = codesOf(products);
   timer.lap('totals');
-  /* GET /products. DELIBERATELY NOT shared/so-terminal-states.ts, which carries
-     SIX. This four-status set omits DRAFT and SHIPPED, so a draft or shipped
-     order still counts as open demand HERE while MRP and the allocator treat it
-     as done — it drives committed_scheduled / available / surplus on the
-     Inventory page.
-
-     Three different answers to "is this order still open" survive this repo:
-     FOUR here, FIVE in GET /reservations below (:1424 — it has SHIPPED), SIX in
-     the shared file. Measured 2026-08-13 while collapsing that six-status set's
-     fourteen copies, and left standing on purpose: each spelling moves a number
-     staff act on, so choosing one is a business decision, not a side effect of a
-     de-duplication. Do not "helpfully" merge them without it.
-     See BUG-HISTORY 2026-08-13. */
-  const SO_DONE = new Set(['DELIVERED', 'INVOICED', 'CLOSED', 'CANCELLED']);
-  const PO_LIVE = new Set(['SUBMITTED', 'PARTIALLY_RECEIVED']);
   const todayMY = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
   const plus = (n: number): string => {
     const d = new Date(`${todayMY}T00:00:00Z`);
@@ -624,43 +677,6 @@ inventory.get('/products', async (c) => {
   const nonSellingQty = new Map<string, number>();
 
   if (codes.length > 0) {
-    /* The whole catalogue (17,802 SKUs, 29 Dec 2026) made hundreds of URL-sized batches per table, about 20 s, for
-       tables whose live rows are far fewer. Past WIDE_CODE_LIST the company's rows are read once and the maps below pick.
-       One such read covers every SKU, so a failed one refuses the list instead of showing it as "no demand, no stock". */
-    const isWide = codes.length > WIDE_CODE_LIST;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const ofCodes = (q: any, batch: string[] | null) => (batch ? pgrestIn(q, 'item_code', batch) : q);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const readByCode = async (makeQuery: (batch: string[] | null, from: number, to: number) => any) => {
-      if (!isWide) return chunkIn(codes, makeQuery);
-      const whole = await paginateAhead((from, to) => makeQuery(null, from, to));
-      if (whole.error) throw new Error(`inventory list read failed: ${whole.error.message}`);
-      return whole;
-    };
-    const demandRead = eager(readByCode((batch, from, to) => {
-      let dq = ofCodes(scopeToCompany(sb
-        .from('mfg_sales_order_items')
-        .select('id, item_code, qty, warehouse_id, line_delivery_date, cancelled, so:mfg_sales_orders!inner(status, customer_delivery_date)'), c), batch)
-        .eq('cancelled', false).not('so.status', 'in', `(${[...SO_DONE].join(',')})`);
-      if (warehouseId) dq = dq.eq('warehouse_id', warehouseId); // ask A — scope demand to this warehouse (mig 0118)
-      /* Every paged read here carries a TOTAL order (paginate-all.ts: ordering INSIDE the factory). Unordered,
-         the 1000-row windows could repeat or skip rows: Houzs counted one SO line twice and left READY lines
-         out, a wrong Available (9cc4fdbdf). */
-      return dq.order('id').range(from, to);
-    }));
-    const incomingRead = eager(readByCode((batch, from, to) => ofCodes(scopeToCompany(sb
-      .from('purchase_order_items')
-      .select('item_code, qty, received_qty, delivery_date, supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4, warehouse_id, po:purchase_orders!inner(po_number, status, expected_at, supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4, purchase_location_id)'), c), batch).in('po.status', [...PO_LIVE]).order('id').range(from, to)));
-    const lotsRead = eager(readByCode((batch, from, to) => {
-      let lq = ofCodes(scopeToCompany(sb
-        .from('v_inventory_lots_open')
-        // source_doc_type/no classify each lot OWNED vs CONSIGNMENT; remaining_value_sen
-        // (= qty_remaining * unit_cost_sen) is the per-lot owned-value basis, identical
-        // to the drawer's buildStockBreakdown formula.
-        .select('item_code, received_at, qty_remaining, remaining_value_sen, source_doc_type, source_doc_no'), c), batch); // multi-company: isolate open lots to the active company (view exposes company_id, mig 0106)
-      if (warehouseId) lq = lq.eq('warehouse_id', warehouseId); // ask A — oldest lot within this warehouse
-      return lq.order('received_at').order('id').range(from, to);
-    }));
     // Warehouse-scoped Stock: the totals view is a cross-warehouse rollup, so a
     // per-warehouse view must recompute on-hand qty (balances) for the chosen
     // warehouse only. Value is (re)computed from the open lots below for BOTH
@@ -720,7 +736,9 @@ inventory.get('/products', async (c) => {
     // qty double-counts the shipped units of a partially-delivered SO and drives
     // available_qty wrongly negative. (Delivered lines net out here — this is the
     // logic the PART 3 committed/delivered verification traces.)
-    const { deliveredBySoItem, returnedBySoItem } = await deliveredReturnedBySoItem(sb, demandRows.map((r) => r.id));
+    const { deliveredBySoItem, returnedBySoItem } = await deliveredReturnedBySoItem(
+      sb, demandRows.map((r) => r.id), linkedDoLinesRead ? (await linkedDoLinesRead)().data as LinkedDoLine[] : null);
+    timer.lap('delivered');
 
     for (const r of demandRows) {
       const so = r.so!;
