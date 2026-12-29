@@ -5,7 +5,7 @@
 // drops them where nothing is timed (local development, staging, a preview).
 import { lazy, type ComponentType } from "react";
 import { startPageSpeed, type PageSpeedDeps } from "./page-speed";
-import { countForTheScreen } from "../lib/sideRequests";
+import { countForTheScreen, isSideRequest } from "../lib/sideRequests";
 
 /** Often, so little is lost when the tab closes: a frame going away cannot be sure its last message arrives. */
 const HAND_UP_EVERY_MS = 10_000;
@@ -27,6 +27,7 @@ export function startFrameTimings(handUp: PageSpeedDeps["send"]): void {
 
 /** Call before a request goes out; call the returned function when it is answered or failed. */
 export function requestStarted(): () => void {
+  if (isSideRequest()) return () => {};
   const answered = countForTheScreen();
   const measured = meter?.requestStarted();
   return () => { answered(); measured?.(); };
