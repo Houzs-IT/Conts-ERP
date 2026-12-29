@@ -245,7 +245,7 @@ export async function reserveCall(env: Env, c: Pick<CallLog, 'tokenId' | 'userId
     const r = await one<{ minute: number }>(tx, RATE_SQL, c.userId, new Date(now - 60_000).toISOString());
     const over = limitVerdict(Number(r?.minute ?? 0));
     const logId = `mcpl_${randomToken(12)}`;
-    await run(tx, `INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at) VALUES (?, ?, ?, ?, ?, '', ?, 0, '', 0, ?)`,
+    await run(tx, `INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at) VALUES (?, ?, ?, ?, ?, '', ?, 0, 'did not finish', 0, ?)`,
       logId, c.tokenId, c.userId, c.clientId, c.tool.slice(0, 60), over ? RATE_LIMITED_STATUS : 0, new Date(now).toISOString());
     return { over, logId };
   });

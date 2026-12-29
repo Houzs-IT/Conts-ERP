@@ -184,3 +184,13 @@ test('migration 0536 and the store SQL on real SQL: the new columns, mcp_feedbac
   assert.equal(n, 1);
   await db.close();
 });
+
+test('a refused call keeps why, without what somebody typed', () => {
+  const why = (text, note = '', ok = false) => W.noteOrRefusal(note, ok, { type: 'text', text });
+  assert.equal(why('"start_date" is required.'), '"start_date" is required.');
+  assert.equal(why(JSON.stringify({ refused: 'This switch is off.' })), 'This switch is off.');
+  const kept = why('No guest "ZZTEST Ali" with 0123456789, ali@example.test, RM 12,345.60.');
+  for (const leak of ['Ali', '0123456789', 'ali@', '12,345']) assert.ok(!kept.includes(leak), kept);
+  assert.equal(why('Wait.', 'rate limited'), 'rate limited');
+  assert.equal(why('Fine.', '', true), '');
+});
