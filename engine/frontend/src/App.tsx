@@ -881,7 +881,8 @@ export function StaffRoutes() {
         <Route path="/scm/department-spend" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsDepartmentSpend /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         {/* The Cleaning P&L page became Profit and loss · Cleaning, its Checks with it (chew, 22 Dec 2026). */}
         <Route path="/scm/cleaning-pnl" element={<Navigate to="/scm/pnl?view=cleaning" replace />} />
-        {/* Profit and loss by department (finance, 18 Dec 2026): ?view=overall|rental|cleaning|maintenance|renovation. */}
+        {/* Profit and loss by department (finance, 18 Dec 2026): ?view=overall|rental|cleaning|maintenance|renovation|company,
+            picked on the page (owner, 29 Dec 2026). */}
         <Route path="/scm/pnl" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsProfitAndLoss /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         {/* Receipts and payments, in the Profit and loss's format (owner, 28 Dec 2026): the same ?view=, picked on the page. */}
         <Route path="/scm/receipts-and-payments" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsReceiptsAndPayments /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />

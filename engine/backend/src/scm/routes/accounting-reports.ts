@@ -217,17 +217,21 @@ export type ReportSources = {
 /** One sub-department to read (SOP 1.1); `builtIn`: its department's lines naming none count as it. */
 export type SubFilter = { id: string; builtIn: boolean };
 
+/** Whether a part of the company has the stock. It is the supply chain's (Conts, spec 3.5), so Rental and Shared hold none, and
+    of the supply chain's teams it is with the one its lines naming none read as: the teams add up to the department. */
+const holdsStock = (department: Department | null, sub: SubFilter | null): boolean => (!department || department === 'supply') && (!sub || sub.builtIn);
+
 /** The database, as the routes read it. */
 export const dbSources = (sb: Sb, companyId: number, layoutIds: number[], department: Department | null = null, sub: SubFilter | null = null): ReportSources => ({
   sums: (from, to) => loadSums(sb, companyId, from, to, department, sub),
   accounts: () => loadAccounts(sb, companyId),
   roles: () => resolveRoles(sb, companyId),
-  /* Stock is the supply chain's (Conts, spec 3.5): Rental and Shared hold none, and their closing is never provisional. */
-  stockByBucket: (date) => (department && department !== 'supply'
-    ? Promise.resolve({ ok: true as const, buckets: { customer: 0, display: 0, service: 0 }, totalSen: 0 })
-    : stockValueByBucketAsOf(sb, companyId, date)),
+  stockByBucket: (date) => (holdsStock(department, sub)
+    ? stockValueByBucketAsOf(sb, companyId, date)
+    : Promise.resolve({ ok: true as const, buckets: { customer: 0, display: 0, service: 0 }, totalSen: 0 })),
   closingBooked: async (monthEnd) => {
-    if (department && department !== 'supply') return { ok: true, booked: true };
+    /* A closing of none is never provisional. */
+    if (!holdsStock(department, sub)) return { ok: true, booked: true };
     const { data, error } = await sb.from('journal_entries')
       .select('id, reversed')
       .eq('company_id', companyId).eq('source_type', 'STOCKADJ').eq('source_doc_no', `STOCKADJ-${companyId}-${monthEnd.slice(0, 7)}`);
@@ -405,11 +409,11 @@ export async function buildPnl(src: ReportSources, companyId: number, from: stri
 
 /** Each part's totals, worked as the whole's; the stock lines on the supply chain's lines that name no sub-department. */
 const departmentTotals = (parts: SumPart[], stock: StockLines, secOf: (r: SumRow) => string, stockLines: ReportLine[]): PnlReport['departments'] => {
-  const holdsStock = (p: SumPart): boolean => p.department === 'supply' && p.subDepartmentId === null;
-  const all = stockLines.length === 0 || parts.some(holdsStock) ? parts : [...parts, { department: 'supply', subDepartmentId: null, sums: [] }];
+  const hasStock = (p: SumPart): boolean => p.department === 'supply' && p.subDepartmentId === null;
+  const all = stockLines.length === 0 || parts.some(hasStock) ? parts : [...parts, { department: 'supply', subDepartmentId: null, sums: [] }];
   return all.map((p) => ({
     department: p.department, subDepartmentId: p.subDepartmentId,
-    totals: pnlTotals(pnlBlocks(p.sums, stock, secOf, holdsStock(p) ? stockLines : [])),
+    totals: pnlTotals(pnlBlocks(p.sums, stock, secOf, hasStock(p) ? stockLines : [])),
   }));
 };
 

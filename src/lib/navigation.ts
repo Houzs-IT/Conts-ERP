@@ -8,10 +8,7 @@ export type Workspace = 'rental' | 'supply';
 /** `area` is the permission area (functions/_lib/access.ts AREAS) the screen belongs to. */
 /** `icon`: drawn only in the phone menu, where each screen is its own row; the desktop shows its category's icon. */
 /** A child's `full` works as the item's does; `phone: false` leaves it off the sub-tabs at phone width (its address still opens). */
-/** `indent`: how far in a folding list draws it (Profit and loss's departments). `heading`: a label over the entries
- *  below it, not a screen of its own: it shows or hides them (foldedChildren), and is never the one marked current;
- *  `path` is the first of them, for whatever needs a screen to open. */
-export interface NavChild { key: string; label: string; path: string; area?: string; badge?: BadgeKey; icon?: string; phoneOnly?: boolean; full?: boolean; phone?: boolean; indent?: 1 | 2; heading?: boolean }
+export interface NavChild { key: string; label: string; path: string; area?: string; badge?: BadgeKey; icon?: string; phoneOnly?: boolean; full?: boolean; phone?: boolean }
 /** `full`: the screen's data is for roles with Full on its area (the server refuses Edit), so it is shown only then.
  *  `fresh`: a newly added screen, marked New in the desktop menu.
  *  `tabs`: the children are one screen's sub-tabs (SubNav above the page), not a folding list: the menu shows the item
@@ -84,48 +81,8 @@ const FINANCE_LAYOUT: Array<[part: string, entries: string[]]> = [
   ['Collections', ['money-received', 'official-receipts', 'debtors', 'customer-ledger', 'outstanding', 'debtor-ageing']],
   ['Bank', ['daily-bank', 'bank-reconciliation', 'merchant-recon', 'unmatched-payments', 'desk:airbnbRecon']],
   ['Books', ['journal-entries', 'general-ledger']],
-  // 'pnl': the Profit and loss list (PNL_TREE).
-  ['Reports', ['pnl', 'receipts-and-payments', 'balance-sheet', 'trial-balance', 'desk:unitPnl', 'rental-unit-costs', 'department-spend', 'renovation-projects']],
+  ['Reports', ['profit-and-loss', 'receipts-and-payments', 'balance-sheet', 'trial-balance', 'desk:unitPnl', 'rental-unit-costs', 'department-spend', 'renovation-projects']],
   ['Setup', ['chart-of-accounts', 'item-group-accounts', 'ledger-setup', 'bank-and-voucher-numbering', 'branding', 'staff-banks', 'staff-emails']],
-];
-
-/** A folding list's entries as they show, each with whether it is a heading's and that heading open (finance, 18 Dec
- *  2026: show and hide the Profit and loss list). A heading holds the entries after it drawn further in, up to the next
- *  one drawn no further in. It is open as the person last left it; until then, open while the page in view is one of
- *  its own. An entry under a closed heading is left out. */
-export function foldedChildren(children: readonly NavChild[], openHeads: Readonly<Record<string, boolean>>, path: string): Array<NavChild & { open?: boolean }> {
-  const holds = (i: number): NavChild[] => {
-    const depth = children[i].indent ?? 0;
-    const out: NavChild[] = [];
-    for (let j = i + 1; j < children.length && (children[j].indent ?? 0) > depth; j += 1) out.push(children[j]);
-    return out;
-  };
-  const out: Array<NavChild & { open?: boolean }> = [];
-  let hiddenBelow: number | null = null;
-  children.forEach((c, i) => {
-    const depth = c.indent ?? 0;
-    if (hiddenBelow !== null && depth > hiddenBelow) return;
-    hiddenBelow = null;
-    if (!c.heading) { out.push(c); return; }
-    const open = openHeads[c.key] ?? holds(i).some(x => !x.heading && x.path === path);
-    out.push({ ...c, open });
-    if (!open) hiddenBelow = depth;
-  });
-  return out;
-}
-
-/** Profit and loss by department (finance, 18 Dec 2026): Overall; Airbnb, which is three departments (Rental, Cleaning,
- *  Maintenance); Renovation; Company, what no department carries (21 Dec 2026). Each entry is a ledger screen's slug and
- *  the words the menu gives it; a null slug is a heading that opens the entry under it. */
-const PNL_TREE: Array<{ slug: string | null; label: string; indent?: 1 | 2; opens?: string }> = [
-  { slug: null, label: 'Profit and loss', opens: 'profit-and-loss' },
-  { slug: 'profit-and-loss', label: 'Overall', indent: 1 },
-  { slug: null, label: 'Airbnb', indent: 1, opens: 'profit-and-loss-rental' },
-  { slug: 'profit-and-loss-rental', label: 'Rental', indent: 2 },
-  { slug: 'profit-and-loss-cleaning', label: 'Cleaning', indent: 2 },
-  { slug: 'profit-and-loss-maintenance', label: 'Maintenance', indent: 2 },
-  { slug: 'profit-and-loss-renovation', label: 'Renovation', indent: 1 },
-  { slug: 'profit-and-loss-company', label: 'Company', indent: 1 },
 ];
 
 /** A ledger screen's menu entry in one sidebar: /finance/<slug> in Rental, /supply/finance/<slug> in Dream Crafter. */
@@ -159,14 +116,6 @@ export function financeGroups(prefix: '/finance' | '/supply/finance', keySuffix:
       key: `finance_${part.toLowerCase().replace(/\s+/g, '_')}${keySuffix}`, label: part, icon: FINANCE_PART_ICON[part] ?? 'folder',
       // Rental's Airbnb reconciliation is a Unit report tab (chew, 13 Nov 2026), so its Finance menu leaves it out.
       children: entries.filter(e => !(workspace === 'rental' && e === 'desk:airbnbRecon')).flatMap((e): NavChild[] => {
-        if (e === 'pnl') {
-          return PNL_TREE.flatMap((t): NavChild[] => {
-            const screen = ledger.get(t.slug ?? t.opens!);
-            if (!screen) return [];
-            const key = t.slug ? screen.key : `${screen.key}_heading_${t.label.toLowerCase()}`;
-            return [{ key, label: t.label, path: screen.path!, area: screen.area, icon: screen.icon, ...(t.indent ? { indent: t.indent } : {}), ...(t.slug ? {} : { heading: true }) }];
-          });
-        }
         const i = e.startsWith('desk:') ? desk[e.slice(5)] : ledger.get(e);
         return i ? [{ key: i.key, label: i.label, path: i.path!, area: i.area, badge: i.badge, icon: i.icon, ...(i.full ? { full: true } : {}) }] : [];
       }),

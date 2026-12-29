@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Link, MemoryRouter } from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 
 // Profit and loss by department (finance, 18 Dec 2026): Rental is the Rental department less the Cleaning and
 // Maintenance teams; each view is the ledger's own P&L. The page is opened on 21 Dec 2026, so it starts on November.
@@ -110,7 +110,24 @@ const draw = (view: string) => render(
   </QueryClientProvider>,
 );
 
+const departments = () => within(screen.getByRole("group", { name: "Department" }));
+
 describe("profit and loss by department", () => {
+  it("has the departments on top of the page, and keeps the months when another is picked", async () => {
+    draw("overall");
+    await screen.findByRole("table", { name: "By department" });
+    expect(departments().getAllByRole("button").map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
+      ["Overall", "true"], ["Rental", "false"], ["Cleaning", "false"], ["Maintenance", "false"], ["Renovation", "false"], ["Company", "false"],
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "3 months" }));
+    fireEvent.click(departments().getByRole("button", { name: "Company" }));
+    expect(screen.getByRole("heading", { name: "Profit and loss · Company" })).toBeTruthy();
+    const table = await screen.findByRole("table", { name: "Profit and loss · Company" });
+    await waitFor(() => expect(within(table).getAllByRole("columnheader").slice(1).map((h) => h.textContent)).toEqual(["Total Sep–Nov 2026", "Nov 2026", "Oct 2026", "Sep 2026"]));
+    expect(departments().getByRole("button", { name: "Company" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("table", { name: "By department" })).toBeNull();
+  });
+
   it("splits Rental by contract type from the Unit report, down to Operator income, then its own lines in the ledger", async () => {
     draw("rental");
     const table = await screen.findByRole("table", { name: "Profit and loss · Airbnb › Rental" });
@@ -236,15 +253,11 @@ describe("profit and loss by department", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Checks" })).toBeNull());
   });
 
-  it("leaves Cleaning's checks behind when the menu opens Maintenance on the same page", async () => {
+  it("leaves Cleaning's checks behind when Maintenance is picked on the same page", async () => {
     maintenanceTeam = true;
-    render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <MemoryRouter initialEntries={["/scm/pnl?view=cleaning"]}><Link to="/scm/pnl?view=maintenance">Next page</Link><ProfitAndLoss /></MemoryRouter>
-      </QueryClientProvider>,
-    );
+    draw("cleaning");
     expect(await screen.findByRole("table", { name: "Cleaning costs under Rental (general)" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("link", { name: "Next page" }));
+    fireEvent.click(departments().getByRole("button", { name: "Maintenance" }));
     await waitFor(() => expect(within(screen.getByRole("region", { name: "Checks" })).getAllByRole("listitem")).toHaveLength(1));
     expect(within(screen.getByRole("region", { name: "Checks" })).getByRole("listitem").textContent).toContain("3 finished jobs");
     expect(screen.queryByRole("table", { name: "Cleaning costs under Rental (general)" })).toBeNull();
@@ -400,5 +413,8 @@ describe("profit and loss by department", () => {
     expect(await screen.findByText(/The ledger has no Maintenance team yet/)).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
     expect(fetched.some((u) => u.startsWith("/accounting/reports/"))).toBe(false);
+    // The other departments are a click away.
+    fireEvent.click(departments().getByRole("button", { name: "Company" }));
+    expect(await screen.findByRole("table", { name: "Profit and loss · Company" })).toBeTruthy();
   });
 });

@@ -8,16 +8,10 @@ export const LEDGER_SCREENS: readonly LedgerScreen[] = [
   { slug: 'journal-entries', label: 'Journal entries', enginePath: '/scm/accounting?tab=je' },
   { slug: 'general-ledger', label: 'General ledger', enginePath: '/scm/accounting?tab=gl' },
   { slug: 'trial-balance', label: 'Trial balance', enginePath: '/scm/accounting?tab=tb' },
-  // Profit and loss by department (finance, 18 Dec 2026): Overall, Airbnb's three departments, Renovation, and the company's
-  // own lines (21 Dec 2026). The menu draws them as one Profit and loss list (navigation.ts PNL_TREE); the old address opens
-  // Overall.
-  { slug: 'profit-and-loss', label: 'Profit and loss · Overall', enginePath: '/scm/pnl?view=overall' },
-  { slug: 'profit-and-loss-rental', label: 'Profit and loss · Rental', enginePath: '/scm/pnl?view=rental' },
-  { slug: 'profit-and-loss-cleaning', label: 'Profit and loss · Cleaning', enginePath: '/scm/pnl?view=cleaning' },
-  { slug: 'profit-and-loss-maintenance', label: 'Profit and loss · Maintenance', enginePath: '/scm/pnl?view=maintenance' },
-  { slug: 'profit-and-loss-renovation', label: 'Profit and loss · Renovation', enginePath: '/scm/pnl?view=renovation' },
-  { slug: 'profit-and-loss-company', label: 'Profit and loss · Company', enginePath: '/scm/pnl?view=company' },
-  // The money that came in, less the money that went out (owner, 28 Dec 2026); the department is picked on the page.
+  // The department is picked on the page, which opens on the whole company (owner, 29 Dec 2026). Each had a menu entry
+  // of its own before (PNL_MOVED).
+  { slug: 'profit-and-loss', label: 'Profit and loss', enginePath: '/scm/pnl' },
+  // The money that came in, less the money that went out (owner, 28 Dec 2026); its department is picked the same way.
   { slug: 'receipts-and-payments', label: 'Receipts and payments', enginePath: '/scm/receipts-and-payments' },
   { slug: 'balance-sheet', label: 'Balance sheet', enginePath: '/scm/accounting?tab=bs' },
   { slug: 'debtor-ageing', label: 'Debtor ageing', enginePath: '/scm/accounting?tab=ar' },
@@ -221,3 +215,10 @@ export function engineAddress(menu: string, enginePath: string): string {
   if (ENGINE_PATH[menu] === enginePath) return menu;
   return recordAddress(menu, enginePath) ?? `${menu}?engine=${encodeURIComponent(enginePath)}`;
 }
+
+/** The addresses a department's Profit and loss had of its own, and the Cleaning P&L's before them, each with where it
+ *  opens now: the one page, on that department (owner, 29 Dec 2026). Bookmarks and links sent before still work. */
+export const PNL_MOVED: ReadonlyArray<readonly [from: string, to: string]> = ['/finance', '/supply/finance'].flatMap(side => [
+  ...['rental', 'cleaning', 'maintenance', 'renovation', 'company'].map(view => [`profit-and-loss-${view}`, view]),
+  ['cleaning-pnl', 'cleaning'],
+].map(([slug, view]) => [`${side}/${slug}`, engineAddress(`${side}/profit-and-loss`, `/scm/pnl?view=${view}`)] as const));

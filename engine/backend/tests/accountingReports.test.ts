@@ -371,7 +371,7 @@ describe('the P&L by sub-department', () => {
   });
 
   /* Final review: The Conts is built in but not its department's default — untagged Renovation reads as Dream Crafter. */
-  test('In-house Reno (The Conts) counts only its own lines; Dream Crafter takes the untagged Renovation ones', async () => {
+  test('In-house Reno (The Conts) counts only its own lines; Dream Crafter takes the untagged Renovation ones, and the stock', async () => {
     const { app, sb } = harness([
       gl('900-A001', 'EXPENSE', 7_000, 0, { department: 'supply', sub_department_id: 's-tc' }),
       gl('900-A001', 'EXPENSE', 2_000, 0, { department: 'supply' }),
@@ -381,10 +381,14 @@ describe('the P&L by sub-department', () => {
       { id: 's-dc', company_id: CO, department: 'supply', name: 'Renovation (Dream Crafter)', fixed_key: 'dreamcrafter', staff_department_id: null, active: true, sort: 10 },
       { id: 's-tc', company_id: CO, department: 'supply', name: 'In-house Reno (The Conts)', fixed_key: 'theconts', staff_department_id: null, active: true, sort: 20 },
     ] });
-    const tc = await (await pnl(app, 'subDepartment=s-tc')).json() as Pnl;
-    expect(tc.expenses.map((l) => [l.code, l.amountSen])).toEqual([['900-A001', 7_000]]);
-    const dc = await (await pnl(app, 'subDepartment=s-dc')).json() as Pnl;
-    expect(dc.expenses.map((l) => [l.code, l.amountSen])).toEqual([['900-A001', 2_000]]);
+    type Team = Pnl & { stock: { closingProvisional: boolean }; totals: Record<string, number> };
+    const [tc, dc, both] = await Promise.all(['subDepartment=s-tc', 'subDepartment=s-dc', 'department=supply'].map(async (q) => (await pnl(app, q)).json() as Promise<Team>));
+    expect(tc!.expenses.map((l) => [l.code, l.amountSen])).toEqual([['900-A001', 7_000]]);
+    expect(dc!.expenses.map((l) => [l.code, l.amountSen])).toEqual([['900-A001', 2_000]]);
+    /* The closing stock once, so the two teams are the department (owner, 29 Dec 2026: Renovation by brand). */
+    expect([tc!.costOfSales, tc!.stock.closingProvisional]).toEqual([[], false]);
+    expect(dc!.costOfSales.map((l) => [l.code, l.amountSen])).toEqual([['620-0001', -10_000]]);
+    for (const key of Object.keys(both!.totals)) expect([key, tc!.totals[key]! + dc!.totals[key]!]).toEqual([key, both!.totals[key]]);
   });
 
   /* The Overall page's By department table (finance, 21 Dec 2026: the departments' P&Ls did not add up to Overall). */

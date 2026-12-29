@@ -3,7 +3,8 @@
 // in the Profit and loss page's format (statementParts.tsx) with the subtotals of a cash flow: the gross profit, then what is
 // left after the staff, before the directors, from operating and before the loans. One request has the whole period with every
 // department in it, so the department is picked on the page and the menu has one entry; receiptsAndPaymentsData.ts adds it up.
-// Rental has the categories and the columns of its Profit and loss (owner, 28 Dec 2026), and a request of its own.
+// Rental has the categories and the columns of its Profit and loss (owner, 28 Dec 2026), and a request of its own; Renovation
+// has a column for each of its two brands (owner, 29 Dec 2026).
 // Every line opens where it is (owner, 28 Dec 2026, from a drawing): a heading to its accounts, an account to the buildings,
 // customers, suppliers or projects its money goes by, a building to its units, and the last name to its entries, right under
 // it. It opens on one month, compared with no other (owner, 28 Dec 2026); several months are a column each.
@@ -16,7 +17,7 @@ import { folderOpen, foldsChildren, linesVisible } from "../vendor/scm/lib/repor
 import type { MonthColumn } from "../vendor/scm/lib/report-monthly";
 import type { ReportSheet } from "../vendor/scm/lib/report-sheet";
 import { EntryDocument } from "../pages/scm/bank-entry-doc";
-import { C, Choice, SideTable, StatTiles, StatementHead, StatementTable, useStatementPeriod, type NameClick, type Stat } from "./statementParts";
+import { C, Choice, DepartmentRow, SideTable, StatTiles, StatementHead, StatementTable, useStatementPeriod, type NameClick, type Stat } from "./statementParts";
 import { LEVELS, PNL_VIEWS, monthWords, sideSheet, viewInfo, viewName, viewOf, type PnlView } from "./profitAndLossData";
 import { accountRows, closingOf, ledgerOf, moneyColumns, moneyLines, moneySheet, moneyTypeNotes, openRows, partRows, sidesOf, totalsOf, type MoneyEntry, type MoneyInOut, type MoneyLine } from "./receiptsAndPaymentsData";
 
@@ -79,7 +80,7 @@ function Ledger({ view, line, period, words }: { view: PnlView; line: MoneyLine;
 }
 
 export function ReceiptsAndPayments() {
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const period = useStatementPeriod();
   const { settings, months, latest, level, setLevel, columns, words } = period;
   const whole = columns[0]!;
@@ -129,6 +130,7 @@ export function ReceiptsAndPayments() {
       "Additional deductions and Misc are not here: they are charges, not payments. The cleaning is on the page of the Cleaning team, which pays it. The rent of a unit we only manage is in Income, and what was passed on to its owner in Owners' part.",
       ...(d && d.untyped === null ? moneyTypeNotes(d, whole) : []),
     ] : ["Gross profit and the totals under it count money received and paid, not what was billed, so they are not the Profit and loss's."]),
+    ...(view === "renovation" ? ["Each line counts for the brand of the team it is tagged to. A customer's or a supplier's line with no team goes by its project, else by the customer's account, AutoCount's project on the bill or the unit. Any other line with no team is Dream Crafter's, as on the Profit and loss."] : []),
     ...(d && d.autocount.length > 0 ? [`AutoCount's payments to suppliers (to ${monthWords(d.autocount.at(-1)!)}) do not say which bill they paid. Each is under what the supplier's bill of the same amount was for, or, where none has it, what the supplier's bills are for.`] : []),
     ...(d && view === "overall" && d.cardSen !== 0 ? [`Card and online payments of RM ${fmtSenPlain(d.cardSen)} had not reached the bank by the end of the period: they count when it receives them.`] : []),
   ];
@@ -162,9 +164,7 @@ export function ReceiptsAndPayments() {
       <StatementHead title="Receipts and payments" name={viewName(view)} period={{ ...period, setLevel: showLevel }}
         description="Money that came into the bank and cash accounts, less money that went out of them."
         file={d ? { name: `receipts-and-payments-${view}-${months[months.length - 1]!}-to-${latest}`, sheet } : null} />
-      <div style={{ display: "flex" }}>
-        <Choice label="Department" value={view} options={views.map((v) => ({ id: v.id, label: v.label }))} onChange={(v) => setParams({ view: v }, { replace: true })} />
-      </div>
+      <DepartmentRow view={view} views={views} />
       <StatTiles stats={stats} />
 
       {period.cut && <p role="note" style={{ margin: 0, color: C.muted, fontSize: 13 }}>{period.cut}</p>}
