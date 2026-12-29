@@ -23,6 +23,12 @@ const READS_AT_ONCE = 3;
 const MAX_LINES = 100;
 type Page = { file: File; url: string };
 
+/** A receipt's file; the blob: URL is already downloaded with the session. */
+async function receiptFile(receiptId: string, f: Receipt["files"][number]): Promise<File> {
+  const url = await financeReceiptFileUrl(receiptId, f.id, f.mime);
+  try { return new File([await (await fetch(url)).blob()], f.fileName, { type: f.mime }); } finally { URL.revokeObjectURL(url); }
+}
+
 export function SplitClaimDialog({ receipt, accounts, onCheck, onClose }: {
   receipt: Receipt; accounts: { code: string; name: string }[]; onClose: () => void;
   /** Checks the claim with these lines; the reason when it was not checked, null when it was. */
@@ -56,9 +62,7 @@ export function SplitClaimDialog({ receipt, accounts, onCheck, onClose }: {
       for (const f of r.files.filter((x) => !x.officialDoc)) {
         if (!PV_FILE_ACCEPT.split(",").includes(f.mime)) { said.push(`${f.fileName} is not a photo or PDF this can read.`); continue; }
         try {
-          const url = await financeReceiptFileUrl(r.id, f.id, f.mime);
-          const file = new File([await (await fetch(url)).blob()], f.fileName, { type: f.mime });
-          URL.revokeObjectURL(url);
+          const file = await receiptFile(r.id, f);
           if (closed()) return;
           if (f.mime !== "application/pdf") { files.push(file); continue; }
           try {
