@@ -1947,7 +1947,7 @@ function DataTableInner<T, L>({
       if (w <= 0) return;
       /* A wide list squeezes every column: the one naming the row keeps its declared width, or doc numbers cut off. */
       const col = displayColumns.find((c) => c.key === th.dataset.colKey);
-      const floor = col?.alwaysVisible ? parsePxWidth(col.width) ?? 0 : 0;
+      const floor = col?.alwaysVisible || col?.keepsWidth ? parsePxWidth(col.width) ?? 0 : 0;
       /* The exact width: rounded down, the longest amount no longer fitted by a fraction of a pixel and lost its end. */
       next[th.dataset.colKey!] = Math.max(MIN_COL_WIDTH, floor, w);
     }

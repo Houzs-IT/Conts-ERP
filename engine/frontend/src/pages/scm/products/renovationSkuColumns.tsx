@@ -220,10 +220,11 @@ export function renovationItemColumns(opts: {
     key: 'sizes',
     label: 'Sizes',
     width: '230px',
+    keepsWidth: true,
     disableSort: true,
     getValue: (item) => (isGroupedItem(item) ? item.skus.map(sizeOf).join(', ') : 'One size'),
     render: (item) => (isGroupedItem(item) ? (
-      <span className="inline-flex gap-2 max-sm:flex-wrap">
+      <span className="flex flex-wrap gap-2">
         {item.skus.map((sku) => <SizeButton key={sku.id} sku={sku} isSearchHit={isSearchHitSize(item, sku, opts.searchTerm)} onOpen={opts.onOpenSize} />)}
       </span>
     ) : <span className="text-[12px] text-ink-muted">One size</span>),

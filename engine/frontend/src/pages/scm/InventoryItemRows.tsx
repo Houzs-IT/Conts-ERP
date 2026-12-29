@@ -34,7 +34,7 @@ const SizePills = ({ skus, searchTerm, onDrilldown }: {
   searchTerm: string;
   onDrilldown: (code: string, name: string) => void;
 }) => (
-  <span className="flex gap-2 max-sm:flex-wrap">
+  <span className="flex flex-wrap gap-2">
     {skus.map((sku) => {
       const owned = ownedQtyOf(sku);
       return (
@@ -130,7 +130,7 @@ export const withPaintRows = (
     };
     return {
       ...column,
-      ...(column.key === 'stock' ? { label: 'Stock by size', exportLabel: column.label, width: '260px', align: 'left' as const } : {}),
+      ...(column.key === 'stock' ? { label: 'Stock by size', exportLabel: column.label, width: '260px', keepsWidth: true, align: 'left' as const } : {}),
       render: (row) => (row.sizeSkus ? renderPaint(row, row.sizeSkus) : column.render(row)),
       getValue: (row) => (row.sizeSkus ? paintValue(row, row.sizeSkus) : column.getValue?.(row)),
       getFilterValues: (row) =>
