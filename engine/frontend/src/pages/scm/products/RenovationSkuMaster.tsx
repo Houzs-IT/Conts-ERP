@@ -7,7 +7,7 @@
    Clicking a row opens the SKU: name, group / sub-category, unit, active, photos,
    and the suppliers drawer the Houzs page already has. */
 import { useMemo, useState } from 'react';
-import { History, Plus, Ruler, Search, Settings2, Truck, Upload, X } from 'lucide-react';
+import { Calculator, History, Plus, Ruler, Search, Settings2, Truck, Upload, X } from 'lucide-react';
 import { Button } from '../../../components/Button';
 import { DataTable } from '../../../components/DataTable';
 import { Pagination } from '../../../components/Pagination';
@@ -37,6 +37,7 @@ import { CatalogCategoryPicker } from './CatalogCategoryPicker';
 import { RenovationNewSku } from './RenovationNewSku';
 import { RenovationSubCategorySettings } from './RenovationSubCategorySettings';
 import { RenovationUomSettings } from './RenovationUomSettings';
+import { MaterialFormulaSettings } from './material-formulas/MaterialFormulaSettings';
 import { SkuPhotoSection } from './SkuPhotoSection';
 import { UomSelect } from './UomSelect';
 import { SkuStatusBadge, SkuThumb, renovationSkuColumns } from './renovationSkuColumns';
@@ -58,6 +59,7 @@ export function RenovationSkuMaster({
   const [newOpen, setNewOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [unitsOpen, setUnitsOpen] = useState(false);
+  const [isFormulaSettingsOpen, setIsFormulaSettingsOpen] = useState(false);
   const [branding, setBranding] = useState<SkuBrandingFilter>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [bulkSide, setBulkSide] = useState<SkuBranding | ''>('');
@@ -146,6 +148,7 @@ export function RenovationSkuMaster({
         <div className="ml-auto flex flex-wrap items-center gap-2 whitespace-nowrap">
           <Button variant="secondary" className="max-sm:hidden" onClick={() => setSettingsOpen(true)}><Settings2 size={14} strokeWidth={1.75} /> Sub-categories</Button>
           <Button variant="secondary" className="max-sm:hidden" onClick={() => setUnitsOpen(true)}><Ruler size={14} strokeWidth={1.75} /> Units</Button>
+          <Button variant="secondary" className="max-sm:hidden" onClick={() => setIsFormulaSettingsOpen(true)}><Calculator size={14} strokeWidth={1.75} /> Calculations</Button>
           <Button variant="secondary" className="max-sm:hidden" onClick={onImport}><Upload size={14} strokeWidth={1.75} /> Import SKUs</Button>
           <Button variant="primary" onClick={() => setNewOpen(true)}><Plus size={14} strokeWidth={1.75} /> New SKU</Button>
           <div className="sm:hidden">
@@ -155,6 +158,7 @@ export function RenovationSkuMaster({
               items={[
                 { icon: Settings2, label: 'Sub-categories', onClick: () => setSettingsOpen(true) },
                 { icon: Ruler, label: 'Units', onClick: () => setUnitsOpen(true) },
+                { icon: Calculator, label: 'Calculations', onClick: () => setIsFormulaSettingsOpen(true) },
                 { icon: Upload, label: 'Import SKUs', onClick: onImport },
               ]}
             />
@@ -208,6 +212,7 @@ export function RenovationSkuMaster({
           onCreated={(c) => { setNewOpen(false); setOpenId(c.id); }}
         />
       )}
+      {isFormulaSettingsOpen && <MaterialFormulaSettings onClose={() => setIsFormulaSettingsOpen(false)} />}
       {settingsOpen && <RenovationSubCategorySettings initialGroup={group} onClose={() => setSettingsOpen(false)} />}
       {unitsOpen && <RenovationUomSettings onClose={() => setUnitsOpen(false)} />}
       {openRow && (
