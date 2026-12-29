@@ -32,7 +32,8 @@ function walk(v: unknown, each: (key: string, value: unknown) => [unknown] | nul
 function hiddenKeys(reader: HistoryReader, table: string, action: string): Set<string> {
   const keys: string[] = [];
   const cleaning = table === 'tasks' || action.startsWith('cleaning.');
-  if (cleaning && !maySeeCleanerPay(reader)) keys.push(...CLEANER_PAY);
+  // A price list row does not say cleaning or maintenance, so its internal cost follows the cleaner pay grant too.
+  if ((cleaning || table === 'service_items') && !maySeeCleanerPay(reader)) keys.push(...CLEANER_PAY);
   if (table === 'tasks' && !maySeeCleaningBilling(reader)) keys.push(...OUTSIDE_BILLING);
   if (table === 'tasks' && isFieldRole(reader.role)) keys.push(...FIELD_HIDDEN);
   if (table === 'maintenance_issues' && !can(reader, 'finance', 'view')) keys.push(...REPAIR_MONEY);

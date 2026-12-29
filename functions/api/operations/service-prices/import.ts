@@ -1,4 +1,4 @@
-import { maySetServicePrices } from '../../../_lib/cleaningPowers';
+import { isPayHidden, maySetServicePrices } from '../../../_lib/cleaningPowers';
 import { type Env, all, run, json, fail, audit, nowIso, mytToday, transaction } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
 import { mayWork } from '../../../_lib/access';
@@ -21,7 +21,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!isDayStr(effectiveFrom)) return fail('VALIDATION', 'Pick the date the prices apply from.', 422, { effectiveFrom: 'Pick a date.' });
 
   const items = await all<any>(env, 'SELECT * FROM service_items');
-  const plan = planImport(b.rows, items, await loadPrices(env), effectiveFrom, await priceGrids(env));
+  const plan = planImport(b.rows, items, await loadPrices(env), effectiveFrom, await priceGrids(env), domain => isPayHidden(session, domain));
   const priceChanges = plan.prices.length + plan.creates.filter(c => c.prices).length;
   if (priceChanges && !maySetServicePrices(session)) plan.errors.push({ line: 0, message: 'The file changes prices, and setting prices is not in your access.' });
   const summary = {

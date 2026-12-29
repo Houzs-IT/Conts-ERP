@@ -1,8 +1,8 @@
-import { maySetServicePrices } from '../../../_lib/cleaningPowers';
+import { isPayHidden, maySeeCleanerPay, maySetServicePrices } from '../../../_lib/cleaningPowers';
 import { type Env, all, one, run, json, fail, audit, nowIso, mytToday } from '../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
 import { mayWork } from '../../../_lib/access';
-import { DOMAINS, CATEGORIES, UOMS, CLEAN_TYPES, hasServicePrices, itemView, loadPrices, checkItem, checkPriceRows, writePrices, layoutGrid, priceGrids, ITEM_WRITERS } from '../../../_lib/servicePrices';
+import { DOMAINS, CATEGORIES, UOMS, CLEAN_TYPES, hasServicePrices, itemView, loadPrices, checkItem, checkPriceRows, writePrices, layoutGrid, priceGrids, ITEM_WRITERS, keepStoredCost, withoutCost } from '../../../_lib/servicePrices';
 
 /** GET /api/operations/service-prices?domain= — the service item list (cleaning and maintenance) with, per item, the
  *  owner price and internal cost in force today (per layout for an item priced by layout) and the next scheduled change.
@@ -17,8 +17,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (!(await hasServicePrices(env))) return json({ ready: false, ...meta, items: [], mayEdit: false, mayPrice: false });
   const domain = new URL(request.url).searchParams.get('domain');
   const items = await all<any>(env, `SELECT * FROM service_items ${domain && (DOMAINS as readonly string[]).includes(domain) ? 'WHERE domain = ?' : ''} ORDER BY domain, active DESC, code`, ...(domain ? [domain] : []));
-  const prices = await loadPrices(env);
-  return json({ ready: true, ...meta, mayEdit: !!session.manage || mayWork(session, ITEM_WRITERS), mayPrice: maySetServicePrices(session),
+  const prices = withoutCost(await loadPrices(env), items, domain => isPayHidden(session, domain));
+  return json({ ready: true, ...meta, showPay: maySeeCleanerPay(session), mayEdit: !!session.manage || mayWork(session, ITEM_WRITERS), mayPrice: maySetServicePrices(session),
     items: items.map(i => itemView(i, prices.get(i.id) ?? [], meta.today, grids)) });
 };
 
@@ -46,6 +46,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?)`,
     id, code, String(b.name).trim().slice(0, 120), b.domain, b.category, b.uom ?? 'job', b.domain === 'cleaning' ? b.cleanKind ?? null : null,
     b.byLayout ? 1 : 0, typeof b.notes === 'string' && b.notes.trim() ? b.notes.trim().slice(0, 500) : null, now, now);
+  if (priceRows && 'rows' in priceRows && isPayHidden(session, b.domain)) priceRows = keepStoredCost(priceRows);
   if (priceRows && 'rows' in priceRows) await writePrices(env, id, priceRows, session.userId);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'service_item.create', entityTable: 'service_items', entityId: id,
     after: { code, name: b.name, domain: b.domain, category: b.category, uom: b.uom ?? 'job', byLayout: !!b.byLayout, prices: priceRows && 'rows' in priceRows ? priceRows : null } });

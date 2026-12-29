@@ -200,7 +200,20 @@ export function checkItem(b: any, create: boolean): Response | null {
 }
 
 /** A dated price change. A row without `guestPrice` keeps the guest's fee in force on that date (writePriceSets). */
-export type PriceSet = { effectiveFrom: string; note: string | null; rows: { layout: string; ownerPrice: number | null; internalCost: number | null; guestPrice?: number | null }[] };
+export type PriceSet = { effectiveFrom: string; note: string | null; rows: { layout: string; ownerPrice: number | null; internalCost?: number | null; guestPrice?: number | null }[] };
+
+/** The same change with no word on internal cost, so every row keeps the one in force on its date (writePriceSets). */
+export const keepStoredCost = (set: PriceSet): PriceSet => ({ ...set, rows: set.rows.map(({ internalCost: _ignored, ...row }) => row) });
+
+/** The dated prices as they may be sent: internal cost blanked on the items `isHidden` names. For reading only. */
+export function withoutCost<T extends { internal_cost: number | null }>(prices: Map<string, T[]>, items: { id: string; domain: string }[], isHidden: (domain: string) => boolean): Map<string, T[]> {
+  const out = new Map(prices);
+  for (const item of items) {
+    const rows = isHidden(item.domain) ? prices.get(item.id) : undefined;
+    if (rows) out.set(item.id, rows.map(row => ({ ...row, internal_cost: null })));
+  }
+  return out;
+}
 export const amountOk = (v: unknown) => v === null || (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000_000);
 
 /** A dated price change: { effectiveFrom, note?, rows: [{ layout, ownerPrice, internalCost }] }, sen or null. */
@@ -291,7 +304,7 @@ export interface ImportPlan {
 
 /** Works out what an imported sheet changes. Blank cells leave things as they are; a changed price becomes a price
  *  change from `effectiveFrom`. "Margin" and "Price since" are for reading and are ignored. Nothing is written here. */
-export function planImport(raw: Record<string, unknown>[], items: any[], prices: Map<string, PriceRow[]>, effectiveFrom: string, grids: Grids): ImportPlan {
+export function planImport(raw: Record<string, unknown>[], items: any[], prices: Map<string, PriceRow[]>, effectiveFrom: string, grids: Grids, isCostHidden: (domain: string) => boolean): ImportPlan {
   const plan: ImportPlan = { errors: [], creates: [], updates: [], prices: [], unchanged: 0 };
   const groups = new Map<string, { line: number; get: (c: string) => unknown }[]>();
   raw.forEach((r, i) => {
@@ -342,17 +355,18 @@ export function planImport(raw: Record<string, unknown>[], items: any[], prices:
     const allowed = layoutsOf(byLayout, grid), seen = new Set<string>();
     const rowsOut: PriceSet['rows'] = [];
     let bad = false;
+    const hidden = isCostHidden(domain);
     const had = prices.get(cur?.id ?? '') ?? [];
     for (const r of rows) {
       const layout = byLayout ? fromLabel(grid.labels, r.get('Layout')) : 'all';
       if (!layout || !allowed.includes(layout)) { err(r.line, byLayout ? `Layout must be one of: ${allowed.map(l => grid.labels[l] ?? l).join(', ')}.` : 'This item has one price: leave Layout as All.'); bad = true; break; }
       if (seen.has(layout)) { err(r.line, `${grid.labels[layout] ?? layout} is listed twice.`); bad = true; break; }
       seen.add(layout);
-      const owner = senOf(r.get('Owner price (RM)')), internal = senOf(r.get('Internal cost (RM)'));
+      const owner = senOf(r.get('Owner price (RM)')), internal = hidden ? null : senOf(r.get('Internal cost (RM)'));
       if (Number.isNaN(owner) || Number.isNaN(internal)) { err(r.line, 'Prices are numbers like 80 or 80.00, or empty.'); bad = true; break; }
       const was = inForce(had.filter(x => x.layout === layout), effectiveFrom);
       const o = owner ?? was?.owner_price ?? null, n = internal ?? was?.internal_cost ?? null;
-      if (o !== (was?.owner_price ?? null) || n !== (was?.internal_cost ?? null)) rowsOut.push({ layout, ownerPrice: o, internalCost: n });
+      if (o !== (was?.owner_price ?? null) || n !== (was?.internal_cost ?? null)) rowsOut.push({ layout, ownerPrice: o, ...(hidden ? {} : { internalCost: n }) });
     }
     if (bad) continue;
     const set: PriceSet | null = rowsOut.length ? { effectiveFrom, note: 'Imported from a spreadsheet', rows: rowsOut } : null;
@@ -374,16 +388,20 @@ export function planImport(raw: Record<string, unknown>[], items: any[], prices:
 
 /** Several dated price changes in one statement (an import). Same rules as writePrices. */
 export async function writePriceSets(env: Env, sets: { itemId: string; set: PriceSet }[], userId: string) {
-  const rows = sets.flatMap(({ itemId, set }) => set.rows.map(r => ({ item_id: itemId, layout: r.layout, effective_from: set.effectiveFrom, owner_price: r.ownerPrice, internal_cost: r.internalCost,
+  const rows = sets.flatMap(({ itemId, set }) => set.rows.map(r => ({ item_id: itemId, layout: r.layout, effective_from: set.effectiveFrom, owner_price: r.ownerPrice, internal_cost: r.internalCost ?? null, cost_set: r.internalCost !== undefined,
     guest_price: r.guestPrice ?? null, guest_set: r.guestPrice !== undefined, note: set.note })));
   if (!rows.length) return;
   // A row that does not name the guest's fee (the item drawer, an import) keeps the one in force on its date (0257).
   const guest = await hasGuestPrices(env);
   const guestValue = `CASE WHEN x.guest_set THEN x.guest_price ELSE (SELECT p.guest_price FROM service_item_prices p
     WHERE p.item_id = x.item_id AND p.layout = x.layout AND p.effective_from <= x.effective_from ORDER BY p.effective_from DESC LIMIT 1) END`;
+  // Likewise a row that does not name the internal cost keeps the one in force: the layout's, else the 'all' row's.
+  const costValue = `CASE WHEN x.cost_set THEN x.internal_cost ELSE (SELECT p.internal_cost FROM service_item_prices p
+    WHERE p.item_id = x.item_id AND p.layout IN (x.layout, 'all') AND p.effective_from <= x.effective_from
+    ORDER BY (p.layout = x.layout) DESC, p.effective_from DESC LIMIT 1) END`;
   await run(env, `INSERT INTO service_item_prices (id, item_id, layout, effective_from, owner_price, internal_cost${guest ? ', guest_price' : ''}, note, created_at, created_by)
-    SELECT gen_random_uuid()::text, x.item_id, x.layout, x.effective_from, x.owner_price, x.internal_cost${guest ? `, ${guestValue}` : ''}, x.note, ?, ?
-    FROM jsonb_to_recordset(?::text::jsonb) AS x(item_id text, layout text, effective_from text, owner_price int, internal_cost int, guest_price int, guest_set boolean, note text)
+    SELECT gen_random_uuid()::text, x.item_id, x.layout, x.effective_from, x.owner_price, ${costValue}${guest ? `, ${guestValue}` : ''}, x.note, ?, ?
+    FROM jsonb_to_recordset(?::text::jsonb) AS x(item_id text, layout text, effective_from text, owner_price int, internal_cost int, guest_price int, guest_set boolean, cost_set boolean, note text)
     ON CONFLICT (item_id, layout, effective_from) DO UPDATE SET owner_price = excluded.owner_price, internal_cost = excluded.internal_cost${guest ? ', guest_price = excluded.guest_price' : ''},
       note = excluded.note, created_at = excluded.created_at, created_by = excluded.created_by`, nowIso(), userId, JSON.stringify(rows));
   const flat = rows.filter(r => r.layout === 'all' && r.owner_price != null && r.effective_from <= mytToday());

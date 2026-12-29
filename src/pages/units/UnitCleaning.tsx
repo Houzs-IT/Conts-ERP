@@ -20,6 +20,8 @@ export interface UnitPrice {
 export interface UnitPriceChange { itemId: string; name: string; domain: string; cleanKind: string | null; effectiveFrom: string; ownerPrice: number | null; internalCost: number | null; scheduled: boolean }
 export interface UnitPriceData {
   ready: boolean; rows: Array<{ unitId: string; bedCount?: number; prices: Record<string, UnitPrice> }>; mayEdit: boolean; dated?: boolean;
+  /** False without the Cleaner pay grant: the pay is not sent, and its column is left out. */
+  showPay?: boolean;
   byBed?: boolean; bedPricing?: 'size' | 'count'; guestPrices?: boolean; changes?: UnitPriceChange[];
 }
 
@@ -48,6 +50,7 @@ export function UnitCleaning({ data, loading, error, reload }: {
   const row = data.rows[0];
   const prices = row?.prices;
   if (!prices) return <p className="m-0 mb-[22px] text-copy text-muted-ink">This unit has no cleaning prices to show yet.</p>;
+  const showPay = data.showPay !== false;
   const byCount = data.byBed && data.bedPricing === 'count';
   const from = (p: UnitPrice | undefined): string => {
     if (p?.override) return "This unit's own price";
@@ -59,18 +62,18 @@ export function UnitCleaning({ data, loading, error, reload }: {
     <div className="flex flex-col gap-2 mb-[22px]">
       <div className="overflow-x-auto">
         <table className="w-full min-w-[600px] max-w-[820px] table-fixed border-collapse text-copy tabular-nums">
-          <colgroup><col className="w-[18%]" /><col className="w-[13%]" /><col className="w-[13%]" /><col className="w-[13%]" /><col className="w-[13%]" /><col /></colgroup>
+          <colgroup><col className="w-[18%]" /><col className="w-[13%]" /><col className="w-[13%]" /><col className="w-[13%]" />{showPay && <col className="w-[13%]" />}<col /></colgroup>
           <thead>
             <tr>
               <th rowSpan={2} scope="col" className={cx(HEAD, 'text-left align-bottom pl-0')}>Clean type</th>
               <th rowSpan={2} scope="col" className={cx(HEAD, 'text-right align-bottom')}>Old price</th>
-              <th colSpan={3} scope="colgroup" className={cx('text-center pb-1 text-copy font-semibold', GROUP)}>Now</th>
+              <th colSpan={showPay ? 3 : 2} scope="colgroup" className={cx('text-center pb-1 text-copy font-semibold', GROUP)}>Now</th>
               <th rowSpan={2} scope="col" className={cx(HEAD, 'text-left align-bottom')}>Comes from</th>
             </tr>
             <tr>
               <th scope="col" className={cx(HEAD, 'text-right', GROUP)}>Owner</th>
               <th scope="col" className={cx(HEAD, 'text-right')}>Guest</th>
-              <th scope="col" className={cx(HEAD, 'text-right')}>Cleaner pay</th>
+              {showPay && <th scope="col" className={cx(HEAD, 'text-right')}>Cleaner pay</th>}
             </tr>
           </thead>
           <tbody>
@@ -82,7 +85,7 @@ export function UnitCleaning({ data, loading, error, reload }: {
                   <td className={cx(CELL, 'text-right text-muted-ink')}>{figure(p?.oldCharge)}</td>
                   <td className={cx(CELL, 'text-right', GROUP)}>{figure(ownerNow(p))}</td>
                   <td className={cx(CELL, 'text-right')}>{figure(p?.guestCharge)}</td>
-                  <td className={cx(CELL, 'text-right')}>{figure(p?.internalCost)}</td>
+                  {showPay && <td className={cx(CELL, 'text-right')}>{figure(p?.internalCost)}</td>}
                   <td className={cx(CELL, 'text-left text-meta text-muted-ink')}>{from(p)}</td>
                 </tr>
               );
