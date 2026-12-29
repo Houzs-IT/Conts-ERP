@@ -4,9 +4,13 @@ import { useQueryClient, type Query, type QueryClient } from "@tanstack/react-qu
 /** Reads that run behind the page (the bell, who is online, menu counts): their failure says nothing about the page. */
 const BACKGROUND = /notif|presence|announce|version|badge|unread|pending|digest|todo/i;
 
+/** A part the person may not see: the page leaves it out, and asking again cannot change the answer. A salesperson saw
+ *  the line on every sales order, for its production orders and its refund vouchers (29 Dec 2026). */
+const isNoAccess = (error: unknown) => (error as { status?: number } | null)?.status === 403;
+
 export function failedReads(client: QueryClient): Query[] {
   return client.getQueryCache().getAll().filter(
-    (q) => q.state.status === "error" && q.getObserversCount() > 0 && !BACKGROUND.test(JSON.stringify(q.queryKey)),
+    (q) => q.state.status === "error" && !isNoAccess(q.state.error) && q.getObserversCount() > 0 && !BACKGROUND.test(JSON.stringify(q.queryKey)),
   );
 }
 

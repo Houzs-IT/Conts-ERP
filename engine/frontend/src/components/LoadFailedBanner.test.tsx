@@ -32,6 +32,17 @@ describe("LoadFailedBanner", () => {
     expect(screen.queryByText(LINE)).toBeNull();
   });
 
+  it("stays quiet about a part the person may not see", async () => {
+    let asked = false;
+    show("production-order-links", async () => {
+      asked = true;
+      throw Object.assign(new Error("Your role cannot open this."), { status: 403 });
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(asked).toBe(true);
+    expect(screen.queryByText(LINE)).toBeNull();
+  });
+
   it("stays quiet about a background read", async () => {
     let asked = false;
     show("notifications", async () => {
