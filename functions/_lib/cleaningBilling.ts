@@ -105,8 +105,12 @@ export async function billKey(taskIds: string[]): Promise<string> {
 
 export const invoiceIdsOf = (jobs: OutsideJob[]): string[] => [...new Set(jobs.map(j => j.invoiceId).filter((x): x is string => !!x))];
 
-/** Whether a job is billed on that invoice (a print or a payment asks for an invoice its jobs know). */
+const INVOICE_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Whether a job is billed on that invoice (a print or a payment asks for an invoice its jobs know). Anything that is
+ *  not an invoice id is no invoice: the database refuses to compare it, which answered a server error. */
 export async function knownInvoice(env: Env, invoiceId: string): Promise<{ invoiceNo: string } | null> {
+  if (!INVOICE_ID.test(invoiceId)) return null;
   const r = await one<{ no: string }>(env, 'SELECT cleaning_invoice_no AS no FROM tasks WHERE cleaning_invoice_id = ? LIMIT 1', invoiceId);
   return r ? { invoiceNo: r.no } : null;
 }

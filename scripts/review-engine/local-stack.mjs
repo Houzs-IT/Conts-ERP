@@ -24,9 +24,12 @@ const jwt = (secret, claims) => {
 const withPassword = (url) => { const u = new URL(url); u.password ||= 'local'; return u.href; };
 
 /** The engine, with nothing sent off this machine: the outside stock list is answered here (one invented line for each
- *  item asked about), and any other outside address is refused. */
-const entry = (engine) => `export * from ${JSON.stringify(engine)};
-export { default } from ${JSON.stringify(engine)};
+ *  item asked about), and any other outside address is refused. The app's units and repairs are taken as the copy's
+ *  Worker takes them (src/review/handler.ts). */
+const entry = (engine, rows) => `export * from ${JSON.stringify(engine)};
+import app from ${JSON.stringify(engine)};
+import { ROWS_PATH, takeRows } from ${JSON.stringify(rows)};
+export default { ...app, fetch: (request, env, ctx) => (new URL(request.url).pathname === ROWS_PATH ? takeRows(request, env, env.CONTS_SSO_SECRET) : app.fetch(request, env, ctx)) };
 const send = globalThis.fetch;
 const json = (body) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
 globalThis.fetch = async (input, init) => {
@@ -108,7 +111,7 @@ export async function startStack({ databaseUrl, restUrl = databaseUrl, port = 55
       '[alias]', `zod = ${JSON.stringify(path.join(BACKEND, 'node_modules/zod'))}`,
     ].join('\n');
     writeFileSync(path.join(tmp, 'wrangler.toml'), `${toml}\n`);
-    writeFileSync(path.join(tmp, 'entry.mjs'), entry(path.join(BACKEND, 'src/index.ts')));
+    writeFileSync(path.join(tmp, 'entry.mjs'), entry(path.join(BACKEND, 'src/index.ts'), path.join(BACKEND, 'src/review/rows.ts')));
     const bin = wranglerBin ?? path.join(BACKEND, 'node_modules/wrangler/bin/wrangler.js');
     if (!existsSync(bin)) throw new Error('wrangler is not installed: run npm ci in engine/backend');
     const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: 'true' };

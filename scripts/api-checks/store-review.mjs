@@ -587,6 +587,12 @@ try {
   ok('an outside clean is invoiced in the copy', invoiced, !!invoiced.json?.invoice?.invoiceNo);
   ok('...and lists', await get(`/api/housekeeping/cleaning-invoices?month=${month}`), true);
   const invoiceId = invoiced.json?.invoice?.id;
+  for (const [who, cookie] of [['the reviewer', office.cookie], ['staff', realLogin.cookie]]) {
+    for (const what of ['jobs', 'total', 'payments']) {
+      const junk = await call('POST', `/api/housekeeping/cleaning-invoices/not-an-invoice/${what}`, { cookie, body: {} });
+      check(`${who}: ${what} on something that is no cleaning invoice is not found`, junk.status === 404 && junk.json?.error?.code === 'NOT_FOUND', `${junk.status} ${junk.text.slice(0, 200)}`);
+    }
+  }
   ok('...prints', await get(`/api/housekeeping/cleaning-invoices/${invoiceId}/print`));
   ok('...and takes a payment', await send(`/api/housekeeping/cleaning-invoices/${invoiceId}/payments`, office.cookie, [['paidAt', today], ['method', 'cash'], ['amount', '12000']]));
 

@@ -14,7 +14,8 @@ set up, those screens stay closed to the store reviewer, as before. Nothing here
   claims entries have receipts and requests for the office, cleaner and technician sign-ins. Dates count from the day it
   is built, so build it again before a store submission;
 - the same buildings, owners, units and repairs as the app copy (one list in `scripts/lib/review-seed.mjs`; `npm test`
-  fails if one the app copy shows is missing here), so a utility bill or a repair receipt for any of them is accepted;
+  fails if one the app copy shows is missing here). What the reviewer changes later the app sends across itself, to
+  `/api/review-rows` on the copy's Worker (the live engine has no such address);
 - what recording and paying owners needs in the books: the two suppliers owed, the accounts their bills and vouchers
   post to, and one invented bank to pay from.
 
@@ -59,7 +60,13 @@ It builds the copy and the engine's screens locally, signs in as the reviewer an
 - a utility bill and a repair receipt for a unit other than the first are accepted, and one month's owners are recorded
   and paid with both vouchers posted.
 
-It does not look at every tab or panel of a screen, and the map itself needs a map key the check does not have. A new
+`scripts/review-engine/app-check.mjs` takes the same variable and runs the app in review with the engine copy on. It
+hands in receipts for a sample job, a job just picked up and a job reopened, adds a unit and hands in a repair receipt
+and sends an electricity bill for it, and deletes and re-adds a unit under the same number. It needs the app and the
+engine installed, `openssl`, and nothing hosted.
+
+The screens check does not look at every tab or panel of a screen, and the map itself needs a map key the check does
+not have. A new
 phone screen must be added to `screens.mjs` and given a row in `seed.mjs` (`npm test` fails until it is listed). The
 Hinlim stock list comes from an outside service: the check answers for it with an invented line, as the copy's Worker
 must. `WALK_OUT=<folder>` keeps each screen's words and picture.

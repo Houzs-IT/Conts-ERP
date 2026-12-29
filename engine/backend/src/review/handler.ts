@@ -5,6 +5,7 @@ import { egressPolicy, reviewEnv, settingsProblems, type ReviewBindings } from "
 import { setEgressPolicy } from "./install-guard";
 import { readProof } from "./proof";
 import { changesAccounts, isClosed } from "./refusals";
+import { ROWS_PATH, takeRows } from "./rows";
 import { standInEnv } from "./stand-ins";
 
 type App = { fetch(request: Request, env: Env, ctx: ExecutionContext): Response | Promise<Response> };
@@ -40,6 +41,7 @@ export function reviewHandler(app: App, prove: (env: ReviewBindings) => Promise<
       if (changesAccounts(request.method, path)) {
         return refuse(403, "Accounts and mailboxes are kept as they are in the demo copy. Nothing was changed.");
       }
+      if (path === ROWS_PATH) return await takeRows(request, env, env.REVIEW_SSO_SECRET ?? "");
       return await app.fetch(request, standInEnv(reviewEnv(env)), ctx);
     } catch (err) {
       console.error("[review] request failed:", err instanceof Error ? err.message : String(err));

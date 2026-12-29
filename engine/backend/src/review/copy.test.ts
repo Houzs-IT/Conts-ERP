@@ -8,6 +8,7 @@ import { guardedFetch } from "./fetch-guard";
 import { egressPolicy, KEPT, LIVE_ONLY, reviewEnv, settingsProblems, type ReviewBindings } from "./env";
 import { proveDatabase } from "./proof";
 import { changesAccounts, isClosed } from "./refusals";
+import { ROWS_PATH, takeRows } from "./rows";
 import { standingIn } from "./stand-ins";
 
 const installed = vi.hoisted(() => ({ policy: undefined as unknown }));
@@ -171,6 +172,31 @@ describe("the door", () => {
     }
     expect(isClosed("/api/mcpx")).toBe(false);
     expect(changesAccounts("GET", "/api/users")).toBe(false);
+  });
+});
+
+describe("the app's units and repairs", () => {
+  const LISTS = { properties: [], owners: [], units: [{ id: "u9" }], jobs: [] };
+  const secret = GOOD.REVIEW_SSO_SECRET!;
+  const send = async (body: unknown, signedWith: string | null) => new Request(`https://copy-engine.example${ROWS_PATH}`, {
+    method: "POST", body: JSON.stringify(body),
+    headers: signedWith ? { "x-conts-staff": await signStaffAssertion(signedWith, { userId: "u", email: "u@example.com", exp: Date.now() + 30_000 }) } : {},
+  });
+
+  it("are kept when the app signed for them, and by nobody else", async () => {
+    const save = vi.fn(async () => {});
+    expect((await takeRows(await send(LISTS, secret), GOOD, secret, save)).status).toBe(200);
+    expect(save).toHaveBeenCalledWith(GOOD.HYPERDRIVE!.connectionString, LISTS);
+    save.mockClear();
+    for (const key of [null, LIVE_SECRET]) expect((await takeRows(await send(LISTS, key), GOOD, secret, save)).status).toBe(401);
+    expect((await takeRows(await send({ units: [] }, secret), GOOD, secret, save)).status).toBe(422);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("are taken at the door, before the engine", async () => {
+    const app = { fetch: vi.fn(() => new Response("engine")) };
+    expect((await reviewHandler(app, async () => [])(await send(LISTS, LIVE_SECRET), GOOD, ctx)).status).toBe(401);
+    expect(app.fetch).not.toHaveBeenCalled();
   });
 });
 

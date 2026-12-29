@@ -4,7 +4,6 @@ import { isAssignee } from '../../../../_lib/maintenance';
 import { mayOpenFile } from '../../../../_lib/fileAccess';
 import { fileToUpload, forwardClaims } from '../../../../_lib/claimsForward';
 import { bankProblem } from '../../../../../src/lib/claimBank';
-import { scmEngineConfigured } from '../../../../_lib/scmEngine';
 
 /** GET /api/maintenance/issues/:id/documents — the job's files: before and after photos and videos, the proof of
  *  work and the invoice, oldest first, each with its download address. */
@@ -94,8 +93,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   // The same photo is handed in as a receipt on this job; the document stays saved even if the finance system is down.
   const res = await forwardClaims(env, session, 'POST', '/receipts', {
     id: docId, ...(spendDate ? { spendDate } : {}), amountSen, vendorName: form?.get('vendorName') ? String(form.get('vendorName')).slice(0, 200) : undefined,
-    /* The copy of the engine holds the sample repairs only: a reviewer's own job goes as its unit. */
-    lines: [env.REVIEW && scmEngineConfigured(env) && !id.startsWith('rv-repair-') ? { unitId: issue.unit_id, amountSen } : { maintenanceIssueId: id, amountSen }], files: [upload], ...(payBack === 'finance' ? { payBack, bank } : {}),
+    lines: [{ maintenanceIssueId: id, amountSen }], files: [upload], ...(payBack === 'finance' ? { payBack, bank } : {}),
   });
   const body = await res.json<{ id?: string; receiptNo?: string; route?: string; error?: { message?: string } }>().catch(() => null);
   if (!res.ok || !body?.receiptNo) return json({ documentId: docId, receipt: 'failed', message: body?.error?.message ?? null }, 201);

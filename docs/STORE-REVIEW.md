@@ -105,8 +105,10 @@ The app uses it for a reviewer request only when all three of `REVIEW_SCM_ENGINE
 as the copy Worker's `REVIEW_SSO_SECRET`. With them, the reviewer also has claims (both My claims entries), Supply
 chain, Service cases, Projects, Mail Center and the ledger, all from the copy. Staff requests are not affected.
 
-That copy holds the app copy's sample buildings, owners, units and repairs; a purchase receipt for a job the reviewer
-adds is filed against its unit. On the Unit report, what is recorded and paid to owners is read from that copy.
+That copy starts with the app copy's sample buildings, owners, units and repairs. When the reviewer adds or changes one,
+the app sends its own list across before it asks about a claim or a bill (`functions/_lib/reviewRows.ts`), so a job
+just picked up or reopened, or a new unit, is known there too. On the Unit report, what is
+recorded and paid to owners is read from that copy.
 
 The copy's screens site also needs the Pages variable `DEMO_COPY` = `1` beside its `API_ORIGIN`. With it, printed
 delivery and packing-list codes carry the copy's own address, and every no-login link (scan, portal, survey, calendar,
@@ -149,10 +151,19 @@ named below.
    `REVIEW_SCM_ENGINE_SITE` (step 6). Run
    `npx wrangler pages secret put REVIEW_SCM_ENGINE_SSO_SECRET --project-name theconts-os` with the value of
    `REVIEW_SSO_SECRET`. Merge, so the app publishes with all three.
-8. (owner) On an Android phone and an iPhone, sign in with each of the three sign-ins. As the office account open
-   Supply chain, a sales order, Mail Center and My claims; as the cleaner and technician hand in a receipt. As the
-   office account open last month's Unit report: lock all steps, finalise the statements, record them and mark them
-   paid from the sample bank.
+8. (owner) Try it, on an Android phone and an iPhone, with each of the three sign-ins:
+   - **Office:** open Supply chain, a sales order, Mail Center and My claims.
+   - **Cleaner:** hand in a receipt (Receipts > Hand in a receipt or bill).
+   - **Technician:** Jobs, open the job marked Open to pick up, **Pick up this job**, **Add the invoice**, choose a photo,
+     check the amount, fill in the bank details, **Hand in**. The claim's number shows under Receipts.
+   - **Office, paying owners for last month.** Locking needs a computer; the rest is on the phone:
+     1. On a computer, Unit report: choose last month and, in the Whole column row, press **Lock** under Income,
+        Cleaning, Utilities, Add. ded., Misc and O2. The phone only shows how many are locked.
+     2. On the phone, Menu > Owners, open an owner, **Generate owner statement**, then **Back to statement** and
+        **Mark final**. Do the same for each of the other owners. (The phone's menu has no list of all statements.)
+     3. Wait a few seconds: once every owner is final the month is recorded in the books by itself. Nothing is pressed.
+     4. Menu > Unit report, choose last month. A line reads "not paid yet". **More > Paid**, tick units, keep SAMPLE BANK,
+        press **Paid** and **Paid** again to confirm. The units then show Paid with a voucher number.
 
 Before each store submission, run steps 1 and 3 again (fresh dates) and step 8. A free database project that has been
 idle may be paused: restore it first. Nothing keeps it awake.
