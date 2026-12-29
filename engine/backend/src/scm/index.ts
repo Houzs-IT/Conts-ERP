@@ -725,6 +725,11 @@ scm.use("/payment-audit-log/*", scmAreaGuard("scm.finance.accounting"));
 // detail — is an OWNER call, not one to settle by guessing an area key here.
 // Narrowing later is safe; nothing consumes this endpoint yet (backend-only, no
 // UI in this PR).
+//
+// Conts: two records are narrowed. An AP invoice's history and a journal's are read by whoever can open the record
+// itself; the journal's asks for the Ledger too, inside the route.
+scm.use("/entity-audit-log/AP_INVOICE/*", scmAreaGuard("scm.finance.accounting"));
+scm.use("/entity-audit-log/JOURNAL_ENTRY/*", scmAreaGuard("scm.finance.accounting"));
 scm.route("/entity-audit-log", entityAuditLog);
 // Go-live CHANGE LOG (2026-09-08): the same two audit tables, read ACROSS
 // documents instead of one at a time, and split into what a PERSON changed and

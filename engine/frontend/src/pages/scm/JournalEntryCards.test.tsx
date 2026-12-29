@@ -8,7 +8,8 @@
      · the account is typed to, every word matching the code or the name;
      · Edit (owner 2026-09-15: 我无法 edit) opens the form on the entry's own
        date, number and lines — the parties kept — and Save goes to the edit,
-       "Save & post" on a posted entry, never to a create. */
+       "Save & post" on a posted entry, never to a create;
+     · History, on a manual journal, says who entered it (owner, 28 Dec 2026). */
 
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
@@ -60,6 +61,11 @@ vi.mock('./accounting-phase1-queries', () => ({
   useReverseJournalEntry: () => ({ mutate: reverseMutate, isPending: false }),
   useEditJournalEntry: () => ({ mutate: editMutate, isPending: false }),
 }));
+const historyAsked = vi.fn((_type: string, _id: string | null) => undefined);
+vi.mock('../../vendor/scm/lib/entity-audit-queries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../vendor/scm/lib/entity-audit-queries')>()),
+  useEntityAuditLog: (type: string, id: string | null) => { historyAsked(type, id); return { data: [], isLoading: false, error: null }; },
+}));
 
 import { JeDetailCard, NewJournalForm, jeSourceWord, journalSaveProblems, seedFromEntry, editSeedFromEntry, senToRm, type DraftLine, type DraftSeed, type EditSeed } from './JournalEntryCards';
 
@@ -108,6 +114,27 @@ describe('an entry opened', () => {
   });
 });
 
+describe("an entry's history", () => {
+  test("a manual journal's own; one from before it was kept says when it was entered and that no name was", () => {
+    detail = { journalEntry: { ...JE, created_at: '2026-06-30T01:15:00Z' }, lines: LINES };
+    renderCard(<JeDetailCard id="je-163" onClose={() => {}} />);
+    expect(historyAsked).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('History'));
+    expect(historyAsked).toHaveBeenCalledWith('JOURNAL_ENTRY', 'je-163');
+    const drawer = screen.getByRole('dialog', { name: 'Journal history' });
+    expect(within(drawer).getByText('Entered on 30/06/2026 09:15. Who entered it was not recorded.')).toBeTruthy();
+    expect(within(drawer).getByText('Posted on 01/07/2026 08:00. Who posted it was not recorded.')).toBeTruthy();
+    detail = { journalEntry: JE, lines: LINES };
+  });
+
+  test("a document's entry has none here: its document says who", () => {
+    detail = { journalEntry: { ...JE, id: 'je-9', source_type: 'SOPAY' }, lines: LINES };
+    renderCard(<JeDetailCard id="je-9" onClose={() => {}} />);
+    expect(screen.queryByText('History')).toBeNull();
+    detail = { journalEntry: JE, lines: LINES };
+  });
+});
+
 describe('an entry edited', () => {
   const PARTY_LINES: JournalEntryLine[] = [
     { ...LINES[0]!, party_type: 'STAFF', party_code: 'S-07', party_name: 'Aina' },
@@ -143,7 +170,8 @@ describe('an entry edited', () => {
   test('opened for an edit: titled by the number, dated the entry\'s own day, and Save & post sends the id and the lines to the edit, never to a create', () => {
     createMutate.mockClear(); editMutate.mockClear();
     const seed = editSeedFromEntry(JE, PARTY_LINES);
-    render(<NewJournalForm onDone={() => {}} initial={seed} editing={seed} />);
+    const onDone = vi.fn();
+    render(<NewJournalForm onDone={onDone} initial={seed} editing={seed} />);
     expect(screen.getByText('Edit 2990-JE-2606-0163')).toBeTruthy();
     expect(screen.getByText(/posted — saving reverses it on its own day/)).toBeTruthy();
     expect(screen.queryByText(/copied — check the date/)).toBeNull();
@@ -162,6 +190,9 @@ describe('an entry edited', () => {
       { accountCode: '900-S100', debitSen: 1900000, creditSen: 0, notes: "Gross Salary - Jun'26", department: 'supply', partyType: 'STAFF', partyCode: 'S-07', partyName: 'Aina' },
       { accountCode: '410-0010', debitSen: 0, creditSen: 1900000, notes: "Net Salary - Jun'26", department: 'shared' },
     ]);
+    /* The corrected entry is a new one: it is the one handed over to open. */
+    (editMutate.mock.calls[0]![1] as { onSuccess: (r: unknown) => void }).onSuccess({ journalEntry: { id: 'je-164', je_no: '2990-JE-2606-0164' }, lineCount: 2, replaced: { originalJeNo: JE.je_no, originalJeId: JE.id, contraJeNo: null } });
+    expect(onDone.mock.calls).toEqual([['je-164']]);
   });
 
   test('a draft edited says so and saves as a draft', () => {
@@ -309,7 +340,7 @@ describe('Post asks once, and the form says what it saved', () => {
     expect(screen.queryByText('not balanced')).toBeNull();
   });
 
-  test('Save draft says the number it was saved under, then closes', () => {
+  test('Save draft says the number it was saved under, then closes and hands over the entry', () => {
     createMutate.mockClear(); toastSuccess.mockClear();
     const onDone = vi.fn();
     render(<NewJournalForm onDone={onDone} initial={{ narration: 'Rent', lines: [
@@ -317,8 +348,8 @@ describe('Post asks once, and the form says what it saved', () => {
       { accountCode: '410-0010', debit: '', credit: '10.00', notes: '', department: 'shared' },
     ] }} />);
     fireEvent.click(screen.getByText('Save draft'));
-    (createMutate.mock.calls[0]![1] as { onSuccess: (r: unknown) => void }).onSuccess({ journalEntry: { je_no: '2990-JE-2612-0007' }, lineCount: 2 });
+    (createMutate.mock.calls[0]![1] as { onSuccess: (r: unknown) => void }).onSuccess({ journalEntry: { id: 'je-7', je_no: '2990-JE-2612-0007' }, lineCount: 2 });
     expect(toastSuccess).toHaveBeenCalledWith('Draft 2990-JE-2612-0007 saved.');
-    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onDone.mock.calls).toEqual([['je-7']]);
   });
 });

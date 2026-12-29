@@ -27,6 +27,7 @@ import {
   type JournalEntry, type JournalEntryLine, type JeLineIn,
 } from '../../vendor/scm/lib/accounting-queries';
 import { useEditJournalEntry, useReverseJournalEntry } from './accounting-phase1-queries';
+import { DocumentHistoryButton } from './DocumentHistoryDrawer';
 import { journalBalanceWord, journalPostQuestion } from './journalPostText';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useToastOptional } from '../../hooks/useToast';
@@ -134,7 +135,11 @@ const tagsOf = (l: JournalEntryLine): Pick<DraftLine, 'projectId' | 'unitId'> =>
 /** What a copy carries into the draft form: the narration and the lines,
     never the date (a copy is a new month's) nor the party (the person on a
     salary line changes with the month, the account does not). */
-export type DraftSeed = { narration: string; lines: DraftLine[] };
+export type DraftSeed = {
+  narration: string; lines: DraftLine[];
+  /** Conts: filled from the payroll file (conts/payrollJournal.ts), with that month's own date. */
+  payroll?: { entryDate: string };
+};
 
 /** A saved line's sub-department, when it has one (SOP 1.1). */
 const subOf = (l: JournalEntryLine): { subDepartmentId?: string } => {
@@ -195,11 +200,11 @@ export const AccountCell = ({ code, name }: { code: string; name: string | null 
    being edited: Save then goes to PUT /journal-entries/:id — a posted entry
    is reversed and the corrected one posted in the same step, a draft is
    rewritten in place — and the date box opens on the entry's own day. */
-export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => void; initial?: DraftSeed | null; editing?: EditSeed | null }) => {
+export const NewJournalForm = ({ onDone, initial, editing }: { onDone: (entryId: string) => void; initial?: DraftSeed | null; editing?: EditSeed | null }) => {
   const accounts = useAccounts();
   const createM = useCreateJournalEntry();
   const editM = useEditJournalEntry();
-  const [entryDate, setEntryDate] = useState(() => editing?.entryDate ?? todayMyt());
+  const [entryDate, setEntryDate] = useState(() => editing?.entryDate ?? initial?.payroll?.entryDate ?? todayMyt());
   const [narration, setNarration] = useState(initial?.narration ?? '');
   const [lines, setLines] = useState<DraftLine[]>(initial && initial.lines.length > 0 ? initial.lines.map((l) => ({ ...l })) : [{ ...EMPTY_LINE }, { ...EMPTY_LINE }]);
 
@@ -257,16 +262,17 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
             : {}),
         })),
     };
-    /* The form closes on a save, so the number it was saved under is said (walk W6-14: it just closed). */
+    /* The form closes on a save, so the number it was saved under is said (walk W6-14: it just closed), and the page
+       is handed the entry to open. */
     if (editing) {
       editM.mutate({ id: editing.id, ...body }, {
         onSuccess: (r) => {
           toast?.success(r.replaced ? `${r.replaced.originalJeNo} reversed; the corrected entry is posted as ${r.journalEntry.je_no}.` : `Draft ${r.journalEntry.je_no} saved.`);
-          onDone();
+          onDone(r.journalEntry.id);
         },
       });
     } else {
-      createM.mutate(body, { onSuccess: (r) => { toast?.success(`Draft ${r.journalEntry.je_no} saved.`); onDone(); } });
+      createM.mutate(body, { onSuccess: (r) => { toast?.success(`Draft ${r.journalEntry.je_no} saved.`); onDone(r.journalEntry.id); } });
     }
   };
 
@@ -285,7 +291,7 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
         ) : (
           <>
             New manual journal (draft — posting is a separate step)
-            {initial && <span style={{ fontWeight: 400, fontSize: 'var(--fs-13)', color: 'var(--c-ink-soft, #555)' }}> · copied — check the date, the figures and the notes before saving</span>}
+            {initial && <span style={{ fontWeight: 400, fontSize: 'var(--fs-13)', color: 'var(--c-ink-soft, #555)' }}> · {initial.payroll ? 'from the payroll file — check the figures' : 'copied — check the date, the figures and the notes'} before saving</span>}
           </>
         )}
       </div>
@@ -396,6 +402,8 @@ export const JeDetailCard = ({ id, onClose, onCopy, onEdit }: { id: string; onCl
             <span>{jeSourceWord(je.source_type)}{je.source_doc_no ? ` · ${je.source_doc_no}` : ''}</span>
             <span className={`${styles.statusPill} ${je.posted ? styles.statusActive : styles.statusInactive}`}>{jeStatus(je)}</span>
             <span style={{ flex: 1 }} />
+            {/* Who entered it (owner, 28 Dec 2026). A document's entry is made by the document, whose history says who. */}
+            {je.source_type === 'MANUAL' && <DocumentHistoryButton doc="JOURNAL_ENTRY" id={je.id} label={je.je_no} record={je} style={btnStyle()} />}
             {je.source_type === 'MANUAL' && !je.posted && !je.reversed && (
               <button type="button" style={btnStyle(true)} disabled={postM.isPending}
                 onClick={() => void post(je)}>

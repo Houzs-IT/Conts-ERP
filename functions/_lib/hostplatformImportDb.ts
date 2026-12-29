@@ -10,7 +10,7 @@
 import {
   type ListingPlan, type ReservationPlan, type WorkbookUnitIn, type AirbnbEarningIn, type CleaningIn, type ExpenseIn, type CreditIn,
   type PayoutMonthIn, type KnownUnit, type KnownProperty, type RowError,
-  PLACEHOLDER_OWNER, RESERVATION_MONEY_COLUMNS, CHANNEL_LABEL, placeholderGuestName, guestId as guestIdFor, type Channel, normaliseLocation, canonicalState, canonicalCity, slug, hash, unitKey, workbookMatcher, matchWorkbookUnitHow, buildingForPrefix, splitWorkbookId, workbookOwnerId, listingOwnerId, stayState, planOwnerBanks, bankKey, type BankPick,
+  PLACEHOLDER_OWNER, RESERVATION_MONEY_COLUMNS, CHANNEL_LABEL, placeholderGuestName, guestId as guestIdFor, type Channel, normaliseLocation, canonicalState, canonicalCity, slug, hash, unitKey, workbookMatcher, matchWorkbookUnitHow, buildingForPrefix, splitWorkbookId, workbookOwnerId, listingOwnerId, stayState, planOwnerBanks, bankKey, todayInKL, type BankPick,
 } from './hostplatformImport';
 import { placeholderOwnerId } from './placeholderOwner';
 
@@ -180,14 +180,33 @@ export async function importListing(db: Db, plan: ListingPlan, now: string): Pro
 /* Reservations                                                        */
 /* ------------------------------------------------------------------ */
 
+/** Airbnb sends no phone, so staff type it on HostPlatform days after the booking reached us. Fills it on the guest of a
+ *  booking already here, only where the guest has none: a phone in Property OS is never replaced. Two guests with the
+ *  same name and no phone or email share one record (guestId), and a phone put there would send one guest's door codes to
+ *  the other, so a guest with another stay not yet over is filled only when this pull gives that stay the same phone. */
+async function fillGuestPhones(db: Db, rows: { id: string; phone: string }[], now: string): Promise<number> {
+  const typed = rows.map(r => ({ ...r, digits: r.phone.replace(/[^0-9]/g, '') })).filter(r => r.digits.length >= 7);
+  if (!typed.length) return 0;
+  const list = JSON.stringify(typed);
+  return (await db.all(`
+    UPDATE guests g SET phone = f.phone
+    FROM (SELECT r.guest_id, min(x.phone) AS phone
+      FROM jsonb_to_recordset(?::text::jsonb) AS x(id text, phone text, digits text) JOIN reservations r ON r.id = x.id
+      WHERE r.guest_id IS NOT NULL GROUP BY r.guest_id HAVING count(DISTINCT x.digits) = 1) f
+    WHERE g.id = f.guest_id AND COALESCE(trim(g.phone), '') = ''
+      AND NOT EXISTS (SELECT 1 FROM reservations o WHERE o.guest_id = g.id AND o.state NOT IN ('cancelled', 'no_show') AND o.check_out >= ?
+        AND o.id NOT IN (SELECT y.id FROM jsonb_to_recordset(?::text::jsonb) AS y(id text)))
+    RETURNING g.id`, list, todayInKL(Date.parse(now)), list)).length;
+}
+
 /** What an API pull changed, for the caller to replan cleaning (cleaning.ts needs the environment, this file does not). */
 export interface ReservationEffects { live: string[]; cancelled: string[]; checkoutMoved: string[] }
 
 /** source 'api' (the HostPlatform API pull) only moves an existing booking's unit, dates, guest count and references,
  *  and cancels or reinstates it. Everything else stays as Property OS has it: money (the API has no taxes, deposits or
  *  payment received), channel (the API cannot tell an owner stay from a direct booking), notes (they carry the workbook
- *  mark), the guest record (guest documents hang off it) and where the guest is in the stay (staff tick check-in and
- *  checkout). A new booking that overlaps one made in Property OS is left out rather than doubled. */
+ *  mark), the guest record (guest documents hang off it; only an empty phone is filled, fillGuestPhones) and where the
+ *  guest is in the stay (staff tick check-in and checkout). A new booking that overlaps one made in Property OS is left out rather than doubled. */
 export async function importReservations(db: Db, plan: ReservationPlan, now: string, opts: { source?: 'csv' | 'api' } = {}): Promise<ImportResult & { effects?: ReservationEffects }> {
   const api = opts.source === 'api';
   const res: ImportResult & { effects?: ReservationEffects } = empty();
@@ -236,6 +255,7 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
   const prevOf = new Map(existing.map(e => [e.id, e]));
   const effects: ReservationEffects = { live: [], cancelled: [], checkoutMoved: [] };
 
+  const phones: { id: string; guestId: string }[] = [];
   const keep: Record<string, unknown>[] = [], usedGuests = new Set<string>(), unitFacts = new Map<string, { size: number; at: string }>();
   for (const r of plan.reservations) {
     const unitId = unitIdFor(r.building, r.unitNumber);
@@ -254,6 +274,7 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
     const prev = prevOf.get(id);
     // An API row only brings its guest when the booking is new: an existing booking keeps its guest record.
     if (r.guestId && !(api && prev)) usedGuests.add(r.guestId);
+    if (r.guestId && api && prev && r.state !== 'cancelled') phones.push({ id, guestId: r.guestId });
     if (api) {
       if (r.state === 'cancelled') { if (prev && prev.state !== 'cancelled') effects.cancelled.push(id); }
       else {
@@ -307,6 +328,13 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
   if (keep.length && await hasColumn(db, 'guests', 'merged_into')) {
     await db.run(`UPDATE reservations r SET guest_id = g.merged_into FROM guests g
       WHERE r.guest_id = g.id AND g.merged_into IS NOT NULL AND r.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, JSON.stringify(keep.map(k => String(k.id))));
+  }
+
+  if (api) {
+    const phoneOf = new Map(plan.guests.map(g => [g.id, g.phone]));
+    const n = await fillGuestPhones(db, phones.map(p => ({ id: p.id, phone: phoneOf.get(p.guestId) ?? '' })), now);
+    add(res, 'guests', { created: 0, updated: n });
+    res.stats = { ...res.stats, phonesFilled: n };
   }
 
   const facts = [...unitFacts.entries()].map(([id, { size }]) => ({ id, size_sqft: size }));

@@ -228,7 +228,8 @@ describe('each line names its unit and project', () => {
     Object.assign(line('2990-JE-2608-0003', ACC[0]), { unit_id: 'u-gone', project_id: 99 });
     sb.tables.conts_units = [
       { id: 'u-d1803', building: 'M VERTICA', unit_number: 'D-18-3', unit_code: 'D-18-03' },
-      { id: 'u-213', building: 'SS2', unit_number: '213', unit_code: null },
+      /* Another listing of 212: here each line keeps the listing it was booked to (Receipts and payments has the two as one). */
+      { id: 'u-213', building: 'SS2', unit_number: '213', unit_code: null, main_unit_code: '212' },
     ];
     sb.tables.projects = [
       { id: 7, company_id: CO, code: 'RP-007', name: 'B-22-03A renovation' },

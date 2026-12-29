@@ -3,6 +3,7 @@
        each unit is paid by its own line, the bank once for the whole;
      · a unit is paid once; cancelling its voucher owes it again;
      · somebody who may not approve leaves the voucher waiting, and its units cannot be paid again meanwhile;
+     · the rent of a unit a renovation team uses is paid by that team, the bank with it;
      · refused whole, with the unit named, before anything is made;
      · no other payment, credit or edit touches such an invoice or voucher, and a paid unit keeps what it was owed. */
 import { Hono } from 'hono';
@@ -36,7 +37,7 @@ function world() {
     acc_sub_departments: [], acc_account_roles: [], acc_numbering: [], conts_units: [1, 2, 3, 4].map((n) => ({ id: `u-${n}`, building: 'TOWER', unit_code: `A-0${n}`, unit_number: null })),
     ap_invoices: [], ap_invoice_lines: [], journal_entries: [], journal_entry_lines: [], payment_vouchers: [], payment_voucher_lines: [], pv_allocations: [], acc_supplier_advances: [],
     entity_audit_log: [], acc_company_settings: [{ company_id: CO, ledger_start_date: '2026-09-01', fiscal_year_end_month: 8 }],
-  }), ['conts_units']);
+  }), ['conts_units', 'conts_own_use_units']);
   sb.rpcHandlers.pg_try_advisory_lock = () => true;
   const settle = (id: unknown, back: boolean) => {
     const a = sb.tables.pv_allocations.find((x) => x.id === id)!, bill = sb.tables.ap_invoices.find((i) => i.id === a.ap_invoice_id)!;
@@ -128,6 +129,20 @@ describe('Paid', () => {
     expect(await pay(sb, tick(2), { paidOn: '2026-12-11', bank: '310-0020' })).toMatchObject({ vouchers: [{ pvNumber: expect.stringMatching(/SPV-2612-001$/), units: 1, totalSen: 52_370, posted: true }] });
     expect([bill(sb, 'PS').paid_sen, bill(sb, 'PS').status]).toEqual([122_370, 'PAID']);
     expect(sb.tables.payment_vouchers[1]!.notes).toBe("Owners' share, NOV26, 1 unit");
+  });
+
+  /* chew agreed, 22 Dec 2026: what a showroom or a warehouse costs is the cost of the team that uses it. */
+  test('a unit a renovation team uses: the team owes its rent and pays it, the bank with it; the papers stay Rental’s', async () => {
+    const sb = world();
+    const team = (id: string, department: string, fixed_key: string): Row => ({ id, company_id: CO, department, name: id, fixed_key, staff_department_id: null, active: true, sort: 0, reno_review: false });
+    sb.tables.acc_sub_departments.push(team('t-general', 'rental', 'rental_general'), team('t-dc', 'supply', 'dreamcrafter'));
+    sb.tables.conts_own_use_units = [{ id: 'u-3', used_by: 'dream_crafter' }];
+    expect((await send(sb, '/month', NOV)).status).toBe(200);
+    const { vouchers: [v] } = await pay(sb, tick(3, 4));
+    const lines = (doc: string) => { const j = sb.tables.journal_entries.find((x) => x.source_doc_no === doc)!; return sb.tables.journal_entry_lines.filter((l) => l.journal_entry_id === j.id).map((l) => `${l.account_code} ${l.debit_sen - l.credit_sen} ${l.department} ${l.sub_department_id ?? '-'} ${l.unit_id ?? '-'}`); };
+    expect(lines(bill(sb, 'LT').invoice_number)).toEqual(['651-0000 169200 supply t-dc u-3', '651-0000 120000 rental - u-4', '400-0000 -169200 supply t-dc u-3', '400-0000 -120000 rental - u-4']);
+    expect(lines(v.pvNumber)).toEqual(['400-0000 169200 supply t-dc u-3', '400-0000 120000 rental - u-4', '310-0010 -169200 supply - -', '310-0010 -120000 rental - -']);
+    expect([...sb.tables.ap_invoice_lines, ...sb.tables.payment_voucher_lines].every((l) => l.department === 'rental')).toBe(true);
   });
 
   test('its voucher cancelled, a unit is owed again and can be paid again', async () => {

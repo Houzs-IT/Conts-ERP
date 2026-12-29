@@ -380,7 +380,7 @@ export const ApInvoiceForm = ({
         <LineTableHead columns={cols} thStyle={th} extra={ACTIONS_W} />
         <tbody>
           {v.lines.map((l) => {
-            const note = noteOf({ account: l.debitAccountCode, words: l.description, unitId: l.unitId ?? null }, v.invoiceDate);
+            const note = noteOf({ account: l.debitAccountCode, words: l.description, unitId: l.unitId ?? null, department: l.department, subDepartmentId: l.subDepartmentId }, v.invoiceDate);
             const cell: Record<string, React.ReactNode> = {
               account: <><AccountSelect accounts={lineAccounts} value={l.debitAccountCode} className={styles.fieldInput}
                 onChange={(code) => patchLine(l.rid, { debitAccountCode: code })} placeholder="— account this line charges —" /><LineNote words={note} /></>,

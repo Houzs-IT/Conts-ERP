@@ -7,6 +7,7 @@ import { cleaningNotice } from '../../_lib/notices';
 import { hasCleanPrices, cleanAmounts, layoutKey } from '../../_lib/cleaningPrices';
 import { hasServicePrices, serviceBook, layoutGrid } from '../../_lib/servicePrices';
 import { taskCleanersReady, mineSql, mineArgs, cleanerListSql, parseCleaners, writeTaskCleaners, rosterIdSql } from '../../_lib/taskCleaners';
+import { STAY_NAME_SQL } from '../../_lib/ownStay';
 
 /** The three cleaning kinds a manual task may be. Inspection/maintenance/delivery
  *  are their own screens; this endpoint only creates cleaning work. */
@@ -67,7 +68,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       WHERE t.kind IN ('turnover','deep_clean','light_clean') AND COALESCE(t.scheduled_for, t.due_at, t.created_at) >= ? AND COALESCE(t.scheduled_for, t.due_at, t.created_at) < ?
     )
     SELECT r.id, r.external_ref, r.channel, r.check_out, r.check_out_time, u.id AS unit_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, u.bedrooms,
-           p.id AS property_id, p.name AS property_name, COALESCE(NULLIF(g.full_name, ''), 'Guest') AS guest_name,
+           p.id AS property_id, p.name AS property_name, ${STAY_NAME_SQL('r', 'g')} AS guest_name,
            (SELECT n.check_in_time FROM reservations n WHERE n.unit_id = r.unit_id AND n.check_in = r.check_out AND n.id != r.id
               AND n.state NOT IN ('cancelled','no_show','inquiry') AND n.channel != 'maintenance_block' LIMIT 1) AS next_in
     FROM reservations r

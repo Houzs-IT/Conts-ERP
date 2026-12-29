@@ -1,53 +1,57 @@
 // ----------------------------------------------------------------------------
 // Receipts and payments: the money that came in, less the money that went out (owner, 28 Dec 2026), in the Profit and loss
-// page's format.
+// page's format, with the subtotals of the owner's own cash flow (money-statement.ts).
 //
 //   GET /accounting/reports/money-in-out?from=YYYY-MM-DD&to=YYYY-MM-DD
+//   GET /accounting/reports/money-in-out?from=&to=&view=rental                             Rental's own statement
 //   GET /accounting/reports/money-in-out/entries?from=&to=&view=overall&row=<a row's id>   what one figure is made of
+//
+// Rental's own statement (owner, 28 Dec 2026: the categories of its Profit and loss) has its own headings, and says of each
+// figure which contract type its unit was on in the month of the money, as Property OS has it (pnl-rental-split.ts). When that
+// cannot be had, the statement is there without the types, and `untyped` says why.
 //
 // Money is what the bank and cash accounts hold: every account the chart marks as money, petty cash included. An entry
 // moves it by the net of its lines on those accounts:
 //   · nothing    — a move between the company's own accounts, which is neither a receipt nor a payment;
-//   · money in   — a receipt: its other lines are on the receipts side, each for its credit less its debit;
-//   · money out  — a payment: its other lines are on the payments side, each for its debit less its credit.
-// An entry balances, so its other lines add up to exactly what moved: nothing is spread or rounded, and opening balance +
-// receipts − payments is the closing balance the General ledger has.
+//   · money in   — a receipt;
+//   · money out  — a payment.
+// Its other lines say what for, each for its credit less its debit: money in is above zero, money out below. An entry
+// balances, so they add up to exactly what moved: nothing is spread or rounded, and opening balance + receipts − payments is
+// the closing balance the General ledger has.
 //
 // A receipt recorded twice and taken back once is one receipt, not two and a payment: neither side of a reversal is here,
 // as nowhere in the books (acc/reversal-pairs.ts), nor of a correction posted as REV-<the document it took back>.
 //
-// A voucher that pays a supplier's bill has its line on the creditors, which says nothing about what was bought. It is
-// read through the bills it settled: the accounts, department and team of the bills' own lines, as the Profit and loss
-// has them. AutoCount's payments (until November 2026) do not say which bill they paid, so they stay on the creditors, as
-// does a payment of a bill older than the ledger.
-//
-// Rows are grouped by what the other account is; income and costs keep the Profit and loss's own headings. Loans and
-// related parties are a group of their own on both sides, so the page can also say the net without them. Two accounts hold
-// a unit's rent by its contract (scm/shared/unit-money.ts), and neither is on the Profit and loss: what is kept for the
-// owner of a unit we only manage is a group of its own, coming in and going out; rent that waits for the month's entry to
-// make it income is rent received, and prints beside the rest of it.
+// A payment to a supplier has its line on the creditors, which says nothing about what was bought. A voucher is read through
+// the bills it settled: the accounts, department and team of the bills' own lines, as the Profit and loss has them.
+// AutoCount's payments (until November 2026) do not say which bill they paid: they are read through the supplier's bills by
+// their amounts (autocount-payments.ts). One with no bill to go by is under its department's own costs. A payment of salaries
+// owed is read through the month's salary journal in the same way (salary-payments.ts).
 //
 // A row opens to the names its money goes by (owner, 28 Dec 2026: more detail, and rows that open): on a customers' or a
-// suppliers' account whose it is, and under each the units or projects it was for (AutoCount pays every owner's share under
-// one creditor, so only the unit tells them apart); on any other account the unit or project, and where the line has
-// neither, whom it came from or went to. Money with none of these goes by the words on it, or by its document's number. A
-// name opens to its entries, each with the bank or cash account it moved.
+// suppliers' account whose it is, and under each the units or projects it was for; on any other account the unit or project,
+// and where the line has neither, whom it came from or went to. Money with none of these goes by the words on it, or by its
+// document's number. A name opens to its entries, each with the bank or cash account it moved.
 // ----------------------------------------------------------------------------
 import { periodProblem } from '../acc/cleaning-charge';
 import { addMonths, monthsBetween } from '../acc/dashboard';
 import { resolveJournalRefs } from '../acc/journal-refs';
-import { REPORT_BLOCKS, layOutBlock, type LaidLine, type LaidNode, type Layout, type LayoutItem } from '../acc/report-layout';
 import { countsInTheBooks } from '../acc/reversal-pairs';
-import { DEFAULT_DEPARTMENT, resolveRoles } from '../acc/rules';
+import { DEFAULT_DEPARTMENT, resolveRoles, usersTags } from '../acc/rules';
 import { defaultSectionFor } from '../scm/lib/account-sections';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { mapBounded } from '../scm/lib/concurrency';
 import { canReadBooks } from '../scm/lib/houzs-perms';
 import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
 import { tagLabels } from '../scm/routes/accounting-ledger';
-import { allowedIds, resolveLayout } from '../scm/routes/accounting-report-layouts';
 import { readWindows } from '../scm/routes/accounting-reports';
-import { FOR_OWNERS, RENT, RENT_AHEAD } from '../scm/shared/unit-money';
+import { FOR_OWNERS, RENT } from '../scm/shared/unit-money';
+import { CLEANING_DEBTOR } from './cleaning-billing';
+import { CLEANING_PROJECT, keptBills, paidFor, shareOver, type Cost } from './autocount-payments';
+import { BEFORE_LOANS, LOANS, NET, PARTS, isSomeones, isSuppliers, rowId, statementOf, type Part, type Placed, type StatementRow } from './money-statement';
+import { ownUseOf } from './own-use';
+import { NO_EMAIL, askUnitPlaces, askerEmail, placeOf, type LinePlace } from './pnl-rental-split';
+import { salariesPaid, salaryJournals } from './salary-payments';
 import { cleaningTeam, loadSubDepartments, maintenanceTeam } from './sub-departments';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped throughout the acc layer */
@@ -55,70 +59,6 @@ type Ctx = any;
 type Db = any;
 
 export type Side = 'in' | 'out';
-/** The parts of the company, as the Profit and loss pages have them. */
-export const PARTS = ['rental', 'cleaning', 'maintenance', 'renovation', 'company'] as const;
-export type Part = (typeof PARTS)[number];
-
-/* ── What an account is ────────────────────────────────────────────────── */
-
-type Kind = 'customers' | 'tradingIncome' | 'costOfSales' | 'otherIncome' | 'expenses' | 'taxation'
-  | 'accruals' | 'utilities' | 'suppliers' | 'owners' | 'deposits' | 'assets' | 'loans' | 'other';
-
-/** The balance sheet's accounts by their code in the accountant's chart; the longest start that fits decides. */
-const KIND_BY_CODE: Record<string, Kind> = {
-  '30': 'customers', '326-': 'customers', '327-': 'customers', '408-': 'customers', '48': 'customers',
-  '33': 'deposits', '34': 'deposits', '35': 'deposits', '44': 'deposits', '47': 'deposits',
-  '400-': 'suppliers', '405-': 'suppliers', '410-': 'accruals', '420-': 'utilities',
-  '20': 'assets', '320-': 'assets', '43': 'taxation', '49': 'taxation',
-  [FOR_OWNERS]: 'owners', [RENT_AHEAD]: 'tradingIncome',
-  /* Money lent and borrowed: capital, related companies, directors, the people the company owes, banks, hire purchase. */
-  '1': 'loans', '305-H001': 'loans', '36': 'loans', '405-0001': 'loans', '405-0002': 'loans', '420-1': 'loans', '45': 'loans', '46': 'loans', '495-': 'loans',
-};
-const CODE_STARTS = Object.keys(KIND_BY_CODE).sort((a, b) => b.length - a.length);
-
-/** What an account is: income and costs by their section, as the Profit and loss files them; the rest by their code. */
-export function kindOf(code: string, section: string): Kind {
-  const block = REPORT_BLOCKS.pnl.find((b) => b.sections.includes(section));
-  if (block) return block.key as Kind;
-  const start = CODE_STARTS.find((s) => code.startsWith(s));
-  return start ? KIND_BY_CODE[start]! : 'other';
-}
-
-/** The groups of rows, in the order they print. `pnl`: the Profit and loss block whose headings its rows keep. */
-const GROUPS: ReadonlyArray<{ id: string; side: Side; label: string; pnl?: string }> = [
-  { id: 'in:customers', side: 'in', label: 'Customers' },
-  { id: 'in:tradingIncome', side: 'in', label: 'Trading income', pnl: 'tradingIncome' },
-  { id: 'in:otherIncome', side: 'in', label: 'Other income', pnl: 'otherIncome' },
-  { id: 'in:owners', side: 'in', label: 'Rent collected for owners' },
-  { id: 'in:deposits', side: 'in', label: 'Deposits and advances' },
-  { id: 'in:costs', side: 'in', label: 'Costs paid back' },
-  { id: 'in:fees', side: 'in', label: 'Taken off before the money came in' },
-  { id: 'in:assets', side: 'in', label: 'Assets sold' },
-  { id: 'in:other', side: 'in', label: 'Other' },
-  { id: 'in:loans', side: 'in', label: 'Loans and related parties' },
-  { id: 'out:costOfSales', side: 'out', label: 'Cost of sales', pnl: 'costOfSales' },
-  { id: 'out:expenses', side: 'out', label: 'Expenses', pnl: 'expenses' },
-  { id: 'out:accruals', side: 'out', label: 'Salaries and other accruals' },
-  { id: 'out:utilities', side: 'out', label: "Units' utilities" },
-  { id: 'out:suppliers', side: 'out', label: 'Suppliers, not split by cost' },
-  { id: 'out:income', side: 'out', label: 'Income paid back or passed on' },
-  { id: 'out:owners', side: 'out', label: 'Rent passed on to owners' },
-  { id: 'out:customers', side: 'out', label: 'Paid back to customers' },
-  { id: 'out:deposits', side: 'out', label: 'Deposits and advances' },
-  { id: 'out:assets', side: 'out', label: 'Assets bought' },
-  { id: 'out:taxation', side: 'out', label: 'Taxation' },
-  { id: 'out:other', side: 'out', label: 'Other' },
-  { id: 'out:loans', side: 'out', label: 'Loans and related parties' },
-];
-export const LOAN_GROUPS: Record<Side, string> = { in: 'in:loans', out: 'out:loans' };
-
-const COSTS: readonly Kind[] = ['costOfSales', 'expenses', 'taxation', 'accruals', 'utilities', 'suppliers'];
-/** The group an amount is in. On a receipt, a cost is money paid back, or what was taken off before the rest came in. */
-export function groupOf(side: Side, kind: Kind, sen: number): string {
-  if (side === 'in' && COSTS.includes(kind)) return sen < 0 ? 'in:fees' : 'in:costs';
-  if (side === 'out' && (kind === 'tradingIncome' || kind === 'otherIncome')) return 'out:income';
-  return `${side}:${kind}`;
-}
 
 /* ── Reading the ledger ────────────────────────────────────────────────── */
 
@@ -126,10 +66,10 @@ type GlLine = {
   je_no: string; entry_date: string; source_type: string | null; source_doc_no: string | null;
   account_code: string; debit_sen: number | string | null; credit_sen: number | string | null;
   department: string | null; sub_department_id: string | null; unit_id: string | null; project_id: number | string | null;
-  party_name: string | null; notes: string | null;
+  party_code: string | null; party_name: string | null; notes: string | null;
   posted: boolean | null; reversed: boolean | null; reversed_by_je: string | null;
 };
-const GL_COLS = 'je_no, entry_date, source_type, source_doc_no, account_code, debit_sen, credit_sen, department, sub_department_id, unit_id, project_id, party_name, notes, posted, reversed, reversed_by_je';
+const GL_COLS = 'je_no, entry_date, source_type, source_doc_no, account_code, debit_sen, credit_sen, department, sub_department_id, unit_id, project_id, party_code, party_name, notes, posted, reversed, reversed_by_je';
 const netSen = (l: Pick<GlLine, 'debit_sen' | 'credit_sen'>): number => Number(l.debit_sen ?? 0) - Number(l.credit_sen ?? 0);
 const sumOf = (list: ReadonlyArray<{ sen: number }>): number => list.reduce((s, x) => s + x.sen, 0);
 
@@ -137,29 +77,36 @@ const sumOf = (list: ReadonlyArray<{ sen: number }>): number => list.reduce((s, 
 type Account = { name: string; section: string; money: boolean };
 /** What a line says of its amount beside the account: the department and the team, the unit or project, the words. */
 type Tags = Pick<GlLine, 'department' | 'sub_department_id' | 'unit_id' | 'project_id' | 'notes'>;
-/** What a bill was for; `code` null: a bill whose lines are not here, which stays on the creditor. */
-type BillLine = { sen: number } & ({ code: string; tags: Tags } | { code: null });
+/** What a bill was for. `tags`: what its line says itself; the rest is the payment's own. */
+type Bought = { sen: number; code: string; tags: Partial<Tags> };
+/** `code` null: a bill whose lines are not here, which stays on the creditor. */
+type BillLine = Bought | { sen: number; code: null; tags?: undefined };
 
 const need = <T>(what: string, r: { data: T | null; error: { message: string } | null }): T => {
   if (r.error || r.data === null) throw new Error(`${what}: ${r.error?.message ?? 'no answer'}`);
   return r.data;
 };
 
-/** What was paid of a bill, over its lines in proportion, in whole sen: the largest takes what rounding leaves, so the
-    parts add up to what was paid. A bill paid in full is its own lines. */
-export function shareOver<T extends { sen: number }>(paidSen: number, lines: readonly T[]): T[] {
-  const total = sumOf(lines);
-  if (total <= 0) return [];
-  if (paidSen === total) return [...lines];
-  const parts = lines.map((l) => ({ ...l, sen: Math.floor((paidSen * l.sen) / total) }));
-  const largest = lines.reduce((best, l, i) => (l.sen > lines[best]!.sen ? i : best), 0);
-  parts[largest]!.sen += paidSen - sumOf(parts);
-  return parts.filter((p) => p.sen !== 0);
+/** One of AutoCount's costs as a bill's line: the Cleaning team's is the team's, any other the payment's own department's. */
+type InTeam = (c: Cost) => Bought;
+
+/** What each line of AutoCount's payments to suppliers was for, by the supplier's bills (autocount-payments.ts); a voucher's
+    lines to one supplier are read together. None for a supplier that has no bill here. */
+async function billsByAmount(sb: Db, companyId: number, payments: readonly GlLine[], inTeam: InTeam): Promise<Map<GlLine, Bought[]>> {
+  const vouchers = new Map<string, GlLine[]>();
+  for (const l of payments) { const own = `${l.je_no} ${l.party_code}`; vouchers.set(own, [...(vouchers.get(own) ?? []), l]); }
+  const bills = need('AutoCount invoices', await keptBills(sb, companyId, 'supplier_code', [...new Set(payments.map((l) => l.party_code!))]));
+  const out = new Map<GlLine, Bought[]>();
+  for (const lines of vouchers.values()) {
+    const costs = paidFor(lines[0]!.entry_date.slice(0, 10), lines.map(netSen), bills.filter((b) => b.supplier === lines[0]!.party_code));
+    lines.forEach((l, i) => { if (costs[i]!.length > 0) out.set(l, costs[i]!.map(inTeam)); });
+  }
+  return out;
 }
 
 /** What each voucher's bills were for, by the voucher's number: a supplier bill's own lines, a purchase invoice's lines in
     the ledger. A payment made ahead is here once its bill came and was matched to it. */
-async function billsPaidBy(sb: Db, companyId: number, vouchers: readonly string[]): Promise<Map<string, BillLine[]>> {
+async function billsPaidBy(sb: Db, companyId: number, vouchers: readonly string[], inTeam: InTeam): Promise<Map<string, BillLine[]>> {
   const out = new Map<string, BillLine[]>();
   const pvs = need('vouchers', await chunkIn<{ id: string; pv_number: string }>(vouchers, (batch, f, t) =>
     sb.from('payment_vouchers').select('id, pv_number').eq('company_id', companyId).in('pv_number', batch).order('id').range(f, t)));
@@ -168,14 +115,19 @@ async function billsPaidBy(sb: Db, companyId: number, vouchers: readonly string[
   const paid = need('bills paid', await chunkIn<Paid>([...numberOf.keys()], (batch, f, t) =>
     sb.from('pv_allocations').select('id, pv_id, pi_id, ap_invoice_id, amount_sen, applied_sen').eq('company_id', companyId).in('pv_id', batch).order('id').range(f, t)));
 
-  const lines = new Map<string, BillLine[]>();
-  const add = (bill: string, l: BillLine) => { lines.set(bill, [...(lines.get(bill) ?? []), l]); };
+  const lines = new Map<string, Bought[]>();
+  const add = (bill: string, l: Bought) => { lines.set(bill, [...(lines.get(bill) ?? []), l]); };
   const billIds = [...new Set(paid.flatMap((a) => (a.ap_invoice_id ? [String(a.ap_invoice_id)] : [])))];
   const piIds = [...new Set(paid.flatMap((a) => (a.pi_id ? [String(a.pi_id)] : [])))];
   type Line = Omit<Tags, 'notes'> & { id: string; invoice_id: string; debit_account_code: string; amount_sen: number; description: string | null };
   const billLines = need('bill lines', await chunkIn<Line>(billIds, (batch, f, t) =>
     sb.from('ap_invoice_lines').select('id, invoice_id, debit_account_code, amount_sen, department, sub_department_id, unit_id, project_id, description').eq('company_id', companyId).in('invoice_id', batch).order('id').range(f, t)));
-  for (const l of billLines) add(String(l.invoice_id), { code: String(l.debit_account_code), sen: Number(l.amount_sen), tags: { ...l, notes: l.description } });
+  /* What a unit a renovation team uses costs is that team's, as the bill's own entry has it. */
+  const own = await ownUseOf(sb, companyId, billLines.map((l) => l.unit_id));
+  for (const l of billLines) {
+    const team = usersTags({ department: l.department, unitId: l.unit_id, subDepartmentId: l.sub_department_id }, own);
+    add(String(l.invoice_id), { code: String(l.debit_account_code), sen: Number(l.amount_sen), tags: { ...l, ...(team ? { department: team.department, sub_department_id: team.subDepartmentId } : {}), notes: l.description } });
+  }
   const pis = need('purchase invoices', await chunkIn<{ id: string; invoice_number: string; autocount_pi_no: string | null }>(piIds, (batch, f, t) =>
     sb.from('purchase_invoices').select('id, invoice_number, autocount_pi_no').eq('company_id', companyId).in('id', batch).order('id').range(f, t)));
   /* One brought in from AutoCount is in the ledger under its number there. */
@@ -183,9 +135,12 @@ async function billsPaidBy(sb: Db, companyId: number, vouchers: readonly string[
   const piLines = need('purchase invoice lines', await chunkIn<GlLine>([...piOf.keys()], (batch, f, t) =>
     sb.from('v_gl_entries').select(GL_COLS).eq('company_id', companyId).in('source_type', ['PI', 'ACJ']).in('source_doc_no', batch).order('line_id').range(f, t)));
   for (const l of piLines) {
-    if (!countsInTheBooks(l) || kindOf(l.account_code, '') === 'suppliers') continue;
+    if (!countsInTheBooks(l) || isSuppliers(l.account_code)) continue;
     add(piOf.get(String(l.source_doc_no))!, { code: l.account_code, sen: netSen(l), tags: l });
   }
+  /* One from before the ledger is not in it, but AutoCount's own lines are here. */
+  const older = pis.flatMap((p) => (p.autocount_pi_no && !lines.has(String(p.id)) ? [p.autocount_pi_no] : []));
+  for (const b of need('AutoCount invoices', await keptBills(sb, companyId, 'pi_no', older))) for (const c of b.costs) add(piOf.get(b.no)!, inTeam(c));
   for (const a of paid) {
     const pv = numberOf.get(String(a.pv_id))!;
     const sen = Number(a.applied_sen ?? 0) > 0 ? Number(a.applied_sen) : Number(a.amount_sen);
@@ -197,22 +152,26 @@ async function billsPaidBy(sb: Db, companyId: number, vouchers: readonly string[
 
 /* ── What an entry did ─────────────────────────────────────────────────── */
 
-/** One amount of a receipt or a payment: how much, on which row, whose. `sen` is positive on its own side; `who` is whom it
-    came from or went to, `place` the unit or project it was for, `bank` the bank or cash account it moved, `names` what it
-    goes by under its row, one under the other. */
-type Amount = {
-  side: Side; group: string; key: string; code: string | null; account: string; sen: number; part: Part;
-  line: GlLine; who: string | null; place: string | null; note: string | null; bank: string; names: string[];
+/** One amount of a receipt or a payment: how much, on which row, whose. `sen` is above zero when money came in and below when
+    it went out, `side` which of the two its entry is; `who` is whom it came from or went to, `place` the unit or project it
+    was for and `unitId` the unit's id, `bank` the bank or cash account it moved, `names` what it goes by under its row, one under
+    the other. */
+type Amount = Placed & {
+  side: Side; sen: number; part: Part;
+  line: GlLine; who: string | null; place: string | null; unitId: string | null; note: string | null; bank: string; names: string[];
 };
 type Moved = { outsideSen: number; betweenSen: number };
 type Books = {
-  accounts: Map<string, Account>; layout: Layout; parts: Part[];
+  accounts: Map<string, Account>; parts: Part[];
+  /** The asked department's, on its own statement; every one's on the company's. */
   amounts: Amount[];
   /** The building each unit and project is in, by its name. */
   buildings: Record<string, string>;
   /** Each money account's balance the day before the period, and what each entry in it did to the account. */
   opening: Map<string, number>; moves: Array<{ code: string; month: string } & Moved>;
   cardSen: number;
+  /** The months with payments of AutoCount's read through the supplier's bills. */
+  autocount: Set<string>;
 };
 
 /** What an entry did to each money account: what came into the company or left it there, and what only moved between its
@@ -256,14 +215,13 @@ const nameOnly = (name: string | null): string | null => name?.replace(/\s*\((?:
 const oneName = (name: string): string => name.toUpperCase().replace(/[.\s]+/g, ' ').trim();
 const NO_PLACE = 'No unit or project';
 
-async function readBooks(sb: Db, companyId: number, layoutIds: number[], from: string, to: string): Promise<Books> {
-  const [chart, teams, layout, roles] = await Promise.all([
+async function readBooks(sb: Db, companyId: number, from: string, to: string, asked: Part | null): Promise<Books> {
+  const [chart, teams, roles] = await Promise.all([
     paginateAll<{ account_code: string; account_name: string | null; account_type: string; section: string | null; acc_money: boolean | null }>((f, t) =>
       sb.from('accounts').select('account_code, account_name, account_type, section, acc_money').eq('company_id', companyId).order('account_code').range(f, t)),
-    loadSubDepartments(sb, companyId), resolveLayout(sb, layoutIds, 'pnl'), resolveRoles(sb, companyId),
+    loadSubDepartments(sb, companyId), resolveRoles(sb, companyId),
   ]);
   if (!teams.ok) throw new Error(`departments: ${teams.error}`);
-  if (!layout.ok) throw new Error(layout.reason);
   const accounts = new Map(need('accounts', chart).map((a): [string, Account] => [a.account_code, {
     name: a.account_name ?? a.account_code, section: a.section ?? defaultSectionFor(a.account_type, a.account_code), money: a.acc_money === true,
   }]));
@@ -290,26 +248,38 @@ async function readBooks(sb: Db, companyId: number, layoutIds: number[], from: s
   }
   const entries = withoutUndone(posted);
 
-  const kind = (code: string): Kind => kindOf(code, accounts.get(code)?.section ?? '');
-  const onCreditors = (l: GlLine): boolean => !isMoney(l) && kind(l.account_code) === 'suppliers';
-  const settles = (lines: GlLine[]): boolean => lines[0]!.source_type === 'PV' && lines.some(isMoney) && lines.some(onCreditors);
-  const bills = await billsPaidBy(sb, companyId, [...entries.values()].filter(settles).map((lines) => String(lines[0]!.source_doc_no)));
-
   const cleaning = cleaningTeam(teams.list)?.id;
   const maintenance = maintenanceTeam(teams.list)?.id;
+  const onCreditors = (l: GlLine): boolean => !isMoney(l) && isSuppliers(l.account_code);
+  const settles = (lines: GlLine[]): boolean => lines[0]!.source_type === 'PV' && lines.some(isMoney) && lines.some(onCreditors);
+  const inTeam: InTeam = (c) => ({ code: c.code, sen: c.sen, tags: {
+    ...(c.words ? { notes: c.words } : {}), ...(cleaning && c.project === CLEANING_PROJECT ? { department: 'rental', sub_department_id: cleaning } : {}),
+  } });
+  const [journals, bills, byAmount] = await Promise.all([
+    salaryJournals(sb, companyId, accounts.keys()),
+    billsPaidBy(sb, companyId, [...entries.values()].filter(settles).map((lines) => String(lines[0]!.source_doc_no)), inTeam),
+    billsByAmount(sb, companyId, [...entries.values()].filter((lines) => lines[0]!.source_type === 'ACJ' && lines.some(isMoney)).flat().filter((l) => l.party_code && onCreditors(l)), inTeam),
+  ]);
+  /* What salaries owe, paid by a line of its own or through a bill. */
+  const salaries = salariesPaid<GlLine | BillLine>(journals, teams.list, [...entries.values()].filter((lines) => lines.some(isMoney)).flatMap((lines) => [
+    ...lines.map((l) => ({ of: l, day: l.entry_date, code: l.account_code, sen: netSen(l), team: l.sub_department_id })),
+    ...(settles(lines) ? bills.get(String(lines[0]!.source_doc_no)) ?? [] : []).map((b) => ({ of: b, day: lines[0]!.entry_date, code: b.code, sen: b.sen, team: b.tags?.sub_department_id ?? null })),
+  ]));
   const partOf = (t: Tags): Part => {
     if (t.department === 'shared') return 'company';
     if (t.department !== 'rental') return 'renovation';
     return t.sub_department_id && t.sub_department_id === cleaning ? 'cleaning' : t.sub_department_id && t.sub_department_id === maintenance ? 'maintenance' : 'rental';
   };
-  const labels = await tagLabels(sb, companyId, [...[...entries.values()].flat(), ...[...bills.values()].flat().flatMap((b) => (b.code === null ? [] : [b.tags]))]);
+  const tagged = [...bills.values()].flat().map((b) => ({ unit_id: b.tags?.unit_id ?? null, project_id: b.tags?.project_id ?? null }));
+  const labels = await tagLabels(sb, companyId, [...[...entries.values()].flat(), ...tagged]);
   if (!labels.ok) throw new Error(labels.reason);
   /* AutoCount's lines often say no more than which bank account was on the other side. */
   const banks = new Set([...accounts.values()].flatMap((a) => (a.money ? [a.name] : [])));
   const wordsOf = (t: Tags): string | null => (t.notes && banks.has(t.notes) ? null : t.notes);
-  const placeOf = (t: Tags): string | null => labels.value.unit.get(String(t.unit_id)) ?? labels.value.project.get(String(t.project_id)) ?? null;
+  const unitOrProject = (t: Tags): string | null => labels.value.unit.get(String(t.unit_id)) ?? labels.value.project.get(String(t.project_id)) ?? null;
 
   const amounts: Amount[] = [];
+  const autocount: Books['autocount'] = new Set();
   const moves: Books['moves'] = [];
   for (const lines of entries.values()) {
     const nets = new Map<string, number>();
@@ -322,43 +292,56 @@ async function readBooks(sb: Db, companyId: number, layoutIds: number[], from: s
     if (net === 0) continue;
     const bank = accounts.get([...moved].find(([, m]) => m.outsideSen !== 0)![0])!.name;
     const side: Side = net > 0 ? 'in' : 'out';
-    const way = side === 'in' ? -1 : 1;
     const payee = payeeOf(lines, isMoney);
-    /* `debitSen`: what the account was debited, less what it was credited. No code: paid to a supplier before its bill. */
-    const add = (line: GlLine, code: string | null, debitSen: number, tags: Tags): void => {
+    /* `debitSen`: what the account was debited, less what it was credited; `of`: what a bill's line says itself, over the
+       payment's own. No code: paid to a supplier before its bill. */
+    const add = (line: GlLine, code: string | null, debitSen: number, of: Partial<Tags> = {}): void => {
       if (debitSen === 0) return;
-      const sen = way * debitSen;
-      const is = code === null ? 'suppliers' : kind(code);
+      const sen = -debitSen;
+      const tags: Tags = { ...line, ...of };
+      /* The Cleaning team's customers pay in Rental (cleaning-billing.ts). */
+      const part = cleaning && line.party_code === CLEANING_DEBTOR ? 'cleaning' : partOf(tags);
+      if (asked !== null && part !== asked) return;
+      const { name, section } = accounts.get(code ?? '') ?? { name: code, section: '' };
+      /* The rent of a unit we only manage, paid to its owner: AutoCount (until November 2026) had it on the rent's own account. */
+      const passedOn = side === 'out' && (code === FOR_OWNERS || (code === RENT && line.source_type === 'ACJ'));
+      const account = code === null ? AHEAD.name : `${code} · ${name}`;
       const who = nameOnly(line.party_name || payee);
-      const place = placeOf(tags);
+      const place = unitOrProject(tags);
+      /* A unit let under two listings is one name (owner, 28 Dec 2026); `place` still says which of the two. */
+      const unit = place && (labels.value.mainOf.get(place) ?? place);
       const note = wordsOf(tags);
-      const names = who && (is === 'customers' || is === 'suppliers') ? [oneName(who), place ?? NO_PLACE] : [place ?? (who ? oneName(who) : note || line.source_doc_no || line.je_no)];
+      const names = who && (code === null || isSomeones(code)) ? [oneName(who), unit ?? NO_PLACE] : [unit ?? (who ? oneName(who) : note || line.source_doc_no || line.je_no)];
       amounts.push({
-        side, group: groupOf(side, is, sen), key: code ?? AHEAD.key, code, account: code === null ? AHEAD.name : accounts.get(code)?.name ?? code, sen, part: partOf(tags),
-        line, who, place, note, bank, names,
+        ...statementOf(asked).headingOf({ code, section, part, sen, passedOn }), key: code ?? AHEAD.key, label: asked === 'rental' && passedOn ? `${account}, passed on to owners` : account,
+        side, sen, part, line, who, place, unitId: tags.unit_id, note, bank, names,
       });
     };
     const bySupplier = settles(lines);
-    for (const l of lines) if (!isMoney(l) && !(bySupplier && onCreditors(l))) add(l, l.account_code, netSen(l), l);
+    for (const l of lines) {
+      const bought = byAmount.get(l) ?? salaries.get(l);
+      if (byAmount.has(l)) autocount.add(month);
+      if (bought) for (const b of bought) add(l, b.code, b.sen, b.tags);
+      else if (!isMoney(l) && !(bySupplier && onCreditors(l))) add(l, l.account_code, netSen(l));
+    }
     if (!bySupplier) continue;
     /* The voucher's line for what no bill's lines say is in the default department (rules.ts settlementDepartments). */
     const creditors = lines.filter(onCreditors);
     const plain = creditors.find((l) => l.department === DEFAULT_DEPARTMENT) ?? creditors[0]!;
     const read = bills.get(String(plain.source_doc_no)) ?? [];
-    for (const b of read) add(plain, b.code ?? plain.account_code, b.sen, b.code === null ? plain : b.tags);
-    add(plain, null, creditors.reduce((s, l) => s + netSen(l), 0) - sumOf(read), plain);
+    for (const b of read) for (const x of salaries.get(b) ?? [b]) add(plain, x.code ?? plain.account_code, x.sen, { ...b.tags, ...x.tags });
+    add(plain, null, creditors.reduce((s, l) => s + netSen(l), 0) - sumOf(read));
   }
   const parts = PARTS.filter((p) => (p !== 'cleaning' || cleaning) && (p !== 'maintenance' || maintenance));
-  return { accounts, layout: layout.layout, parts, amounts, buildings: Object.fromEntries(labels.value.building), opening, moves, cardSen };
+  return { accounts, parts, amounts, buildings: Object.fromEntries(labels.value.building), opening, moves, cardSen, autocount };
 }
 
 /* ── The report ────────────────────────────────────────────────────────── */
 
-/** A row as the page prints it: `depth` 1 is a group, its parent the heading it is under. A category's figure is its rows'. */
-export type MoneyRow = { id: string; parent: string | null; depth: number; kind: 'category' | 'row' | 'unassigned'; label: string };
-/** What came to a row in a month (YYYY-MM) under one name, or under one name and what is under that; in sen, positive on the
-    row's own side. */
-export type MoneyFigure = { part: Part; month: string; row: string; names: string[]; sen: number };
+/** What came to a row in a month (YYYY-MM) under one name, or under one name and what is under that: in sen, money out below
+    zero. `side`: whether it was on a receipt or a payment; a receipt may have a cost taken off it. `type`: on Rental's own
+    statement, the contract type its unit was on that month, or why it is in no type's column. */
+export type MoneyFigure = { part: Part; month: string; side: Side; row: string; names: string[]; sen: number; type?: LinePlace };
 /** What a bank or cash account held, and what came in, went out and moved between the company's own, in each month. */
 export type MoneyAccount = { code: string; name: string; months: Record<string, { openingSen: number; inSen: number; outSen: number; betweenSen: number; closingSen: number }> };
 export type MoneyInOut = {
@@ -367,59 +350,42 @@ export type MoneyInOut = {
   months: string[];
   /** The departments there are: a team only when the ledger has it. */
   parts: Part[];
-  receipts: MoneyRow[]; payments: MoneyRow[];
+  rows: StatementRow[];
   figures: MoneyFigure[];
   /** The building each unit and project there may be among the names is in, by its name. */
   buildings: Record<string, string>;
-  loans: Record<Side, string>;
+  /** Some of the rows, by their ids: the group the others are a share of, the loans' two, the total before them and the last. */
+  revenue: string; loans: string[]; beforeLoans: string; net: string;
   /** Every bank and cash account that held or moved anything in the period. */
   accounts: MoneyAccount[];
   /** Card and online payments customers made that the bank had not received at the end of the period. */
   cardSen: number;
+  /** The months with payments AutoCount made, which are read by their amounts. */
+  autocount: string[];
+  /** On Rental's own statement, why its figures have no contract type; else null. */
+  untyped: string | null;
 };
+/** Each unit's contract type in each month, or why it cannot be had. */
+type UnitTypes = Awaited<ReturnType<typeof askUnitPlaces>>;
 
-const rowId = (group: string, key: string): string => `${group}/${key}`;
+/** Every month a period has days in (YYYY-MM), oldest first. */
+const monthsOf = (from: string, to: string): string[] => Array.from({ length: monthsBetween(from.slice(0, 7), to.slice(0, 7)) }, (_, i) => addMonths(from.slice(0, 7), i));
 
-/** Rent that waits for its month has no place on the Profit and loss: here it is beside the rent. */
-const besideRent = (items: LayoutItem[]): LayoutItem[] => items.flatMap((it): LayoutItem[] => (
-  it.kind === 'category' ? [{ ...it, children: besideRent(it.children) }] : it.kind === 'account' && it.code === RENT ? [it, { kind: 'account', code: RENT_AHEAD }] : [it]));
-/** A Profit and loss block's headings without the layer that only names the chart's section. */
-const headings = (items: LayoutItem[]): LayoutItem[] => besideRent(items.flatMap((it) => (it.kind === 'category' && it.id.startsWith('sec:') ? it.children : [it])));
-
-/** The rows that have a figure, under their groups and headings, in print order. */
-function rowsOf(books: Books, companyId: number, side: Side): MoneyRow[] {
-  const out: MoneyRow[] = [];
-  for (const g of GROUPS.filter((x) => x.side === side)) {
-    const at = new Map<string, LaidLine>();
-    for (const a of books.amounts) {
-      if (a.group !== g.id || at.has(a.key)) continue;
-      at.set(a.key, { code: a.key, name: a.account, amountSen: 0, ...(a.code ? {} : { label: a.account }) });
-    }
-    if (at.size === 0) continue;
-    const lines = [...at.values()].sort((a, b) => Number(a.label !== undefined) - Number(b.label !== undefined) || a.code.localeCompare(b.code));
-    const flat = lines.map((l): LayoutItem => ({ kind: 'account', code: l.code }));
-    out.push({ id: g.id, parent: null, depth: 1, kind: 'category', label: g.label });
-    const walk = (nodes: LaidNode[], parent: string, depth: number): void => {
-      for (const n of nodes) {
-        const id = rowId(g.id, n.kind === 'account' ? n.key! : n.id);
-        out.push({ id, parent, depth, kind: n.kind === 'account' ? 'row' : n.kind === 'unassigned' ? 'unassigned' : 'category', label: n.label });
-        walk(n.children, id, depth + 1);
-      }
-    };
-    walk(layOutBlock(g.pnl ? headings(books.layout.blocks[g.pnl] ?? []) : flat, lines, companyId, null), g.id, 2);
-  }
-  return out;
-}
-
-export async function moneyInOut(sb: Db, companyId: number, layoutIds: number[], from: string, to: string): Promise<MoneyInOut> {
-  const books = await readBooks(sb, companyId, layoutIds, from, to);
+/** The company's statement, with every department's figures; with `rental`, Rental's own, with Rental's alone. */
+export async function moneyInOut(sb: Db, companyId: number, from: string, to: string, rental?: UnitTypes | Promise<UnitTypes>): Promise<MoneyInOut> {
+  const own = rental ? 'rental' : null;
+  const statement = statementOf(own);
+  const [books, types] = await Promise.all([readBooks(sb, companyId, from, to, own), rental]);
   const figures = new Map<string, MoneyFigure>();
   for (const a of books.amounts) {
-    const at = { part: a.part, month: a.line.entry_date.slice(0, 7), row: rowId(a.group, a.key), names: a.names };
+    const at = {
+      part: a.part, month: a.line.entry_date.slice(0, 7), side: a.side, row: rowId(a), names: a.names,
+      ...(types?.ok ? { type: placeOf(types.places, a.line.entry_date, a.unitId) } : {}),
+    };
     const id = JSON.stringify(at);
     figures.set(id, { ...at, sen: (figures.get(id)?.sen ?? 0) + a.sen });
   }
-  const months = Array.from({ length: monthsBetween(from.slice(0, 7), to.slice(0, 7)) }, (_, i) => addMonths(from.slice(0, 7), i));
+  const months = monthsOf(from, to);
   const accounts = [...books.accounts].filter(([, a]) => a.money).map(([code, { name }]): MoneyAccount => {
     let held = books.opening.get(code) ?? 0;
     return { code, name, months: Object.fromEntries(months.map((month) => {
@@ -433,23 +399,24 @@ export async function moneyInOut(sb: Db, companyId: number, layoutIds: number[],
     })) };
   }).filter((a) => Object.values(a.months).some((m) => Object.values(m).some((sen) => sen !== 0)));
   return {
-    from, to, months, parts: books.parts, receipts: rowsOf(books, companyId, 'in'), payments: rowsOf(books, companyId, 'out'),
-    figures: [...figures.values()], buildings: books.buildings, loans: LOAN_GROUPS, accounts, cardSen: books.cardSen,
+    from, to, months, parts: books.parts, rows: statement.rows([...new Map(books.amounts.map((a) => [rowId(a), a])).values()]),
+    figures: [...figures.values()], buildings: books.buildings, revenue: statement.revenue, loans: LOANS, beforeLoans: BEFORE_LOANS, net: NET,
+    accounts, cardSen: books.cardSen, autocount: [...books.autocount].sort(), untyped: types && !types.ok ? types.reason : null,
   };
 }
 
 /** One line of an account's figure. `reference`: its document as people know it (acc/journal-refs.ts), as the bank page has
     it; `names`: what it goes by under its row; `who`: whom it came from or went to, unless its names say so; `place`: the unit
-    or project it was for; `bank`: the bank or cash account it moved. */
+    or project it was for; `bank`: the bank or cash account it moved; `amountSen`: money out below zero. */
 export type MoneyEntry = {
   jeNo: string; entryDate: string; sourceType: string | null; sourceDocNo: string | null; reference: string | null;
   names: string[]; who: string | null; place: string | null; note: string | null; bank: string; amountSen: number;
 };
 
-/** What an account's figure is made of, oldest first. */
-export async function moneyEntries(sb: Db, companyId: number, layoutIds: number[], from: string, to: string, part: Part | null, row: string): Promise<MoneyEntry[]> {
-  const books = await readBooks(sb, companyId, layoutIds, from, to);
-  const own = books.amounts.filter((a) => rowId(a.group, a.key) === row && (part === null || a.part === part));
+/** What an account's figure is made of, on a department's own statement or the company's, oldest first. */
+export async function moneyEntries(sb: Db, companyId: number, from: string, to: string, part: Part | null, row: string): Promise<MoneyEntry[]> {
+  const books = await readBooks(sb, companyId, from, to, part);
+  const own = books.amounts.filter((a) => rowId(a) === row);
   const named = await resolveJournalRefs(sb, companyId, own.map(({ line }) => ({ jeNo: line.je_no, sourceType: line.source_type, sourceDocNo: line.source_doc_no })));
   if (!named.ok) throw new Error(named.reason);
   return own
@@ -464,7 +431,7 @@ export async function moneyEntries(sb: Db, companyId: number, layoutIds: number[
     .sort((a, b) => a.entryDate.localeCompare(b.entryDate) || a.jeNo.localeCompare(b.jeNo));
 }
 
-type Asked = { sb: Db; companyId: number; layoutIds: number[]; from: string; to: string };
+type Asked = { sb: Db; companyId: number; from: string; to: string };
 /** The statements' key, a company and a period of whole days, or the refusal. */
 function asked(c: Ctx): Asked | Response {
   if (!canReadBooks(c)) return c.json({ error: "You don't have permission to read the financial statements." }, 403);
@@ -474,14 +441,21 @@ function asked(c: Ctx): Asked | Response {
   const to = String(c.req.query('to') ?? '');
   const problem = periodProblem(from, to);
   if (problem) return c.json({ error: 'bad_period', message: problem }, 400);
-  return { sb: c.get('supabase'), companyId: co.companyId, layoutIds: allowedIds(c), from, to };
+  return { sb: c.get('supabase'), companyId: co.companyId, from, to };
 }
 const failed = (c: Ctx, e: unknown): Response => c.json({ error: 'load_failed', message: `Receipts and payments could not be read: ${(e as Error).message}` }, 500);
+
+/** The units' contract types over the period, for the person asking. */
+async function unitTypes(c: Ctx, from: string, to: string): Promise<UnitTypes> {
+  const email = askerEmail(c);
+  return email ? askUnitPlaces(c.env, email, monthsOf(from, to)) : { ok: false, status: 403, reason: NO_EMAIL.message };
+}
 
 export const moneyInOutHandler = async (c: Ctx): Promise<Response> => {
   const q = asked(c);
   if (q instanceof Response) return q;
-  try { return c.json(await moneyInOut(q.sb, q.companyId, q.layoutIds, q.from, q.to)); } catch (e) { return failed(c, e); }
+  const rental = c.req.query('view') === 'rental' ? unitTypes(c, q.from, q.to) : undefined;
+  try { return c.json(await moneyInOut(q.sb, q.companyId, q.from, q.to, rental)); } catch (e) { return failed(c, e); }
 };
 
 export const moneyEntriesHandler = async (c: Ctx): Promise<Response> => {
@@ -491,5 +465,5 @@ export const moneyEntriesHandler = async (c: Ctx): Promise<Response> => {
   const part = PARTS.find((p) => p === view) ?? null;
   const row = String(c.req.query('row') ?? '');
   if ((part === null && view !== 'overall') || !row) return c.json({ error: 'bad_row', message: 'Name a department and a row of the report.' }, 400);
-  try { return c.json({ entries: await moneyEntries(q.sb, q.companyId, q.layoutIds, q.from, q.to, part, row) }); } catch (e) { return failed(c, e); }
+  try { return c.json({ entries: await moneyEntries(q.sb, q.companyId, q.from, q.to, part, row) }); } catch (e) { return failed(c, e); }
 };

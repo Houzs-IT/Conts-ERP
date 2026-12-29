@@ -15,6 +15,7 @@
 import { postJournal, reverseJournal } from '../acc/engine';
 import { loadLedgerSettings } from '../acc/ledger-settings';
 import type { RuleLine } from '../acc/rules';
+import { onUsersTeams } from './own-use';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the modules it sits beside */
 type Db = any;
@@ -104,7 +105,7 @@ export async function syncUtilityCost(sb: Db, requestId: string): Promise<{ post
     const open = new Set(((chart ?? []) as Array<{ account_code: string; is_active: boolean | null }>).filter((a) => a.is_active !== false).map((a) => a.account_code));
     const settings = await loadLedgerSettings(sb, req.company_id);
     if (!settings.ok) throw new Error('The ledger settings could not be read.');
-    planned = planUtilityCost(req, lines, open, settings.settings.ledgerStartDate);
+    planned = await onUsersTeams(sb, req.company_id, planUtilityCost(req, lines, open, settings.settings.ledgerStartDate));
   }
 
   const shapes = new Map<string, string>();

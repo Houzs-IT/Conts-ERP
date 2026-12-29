@@ -12,6 +12,7 @@
 // month's invoice. One typed ahead for a coming month waits for that month.
 // ----------------------------------------------------------------------------
 import type { RuleLine } from '../acc/rules';
+import { onUsersTeams } from './own-use';
 import { bookedAtEntry, sortO2, type O2Item, type SortedO2 } from './owner-o2';
 import { book, bookedEntries, saysTheSame, takeBack, type PlannedEntry } from './planned-entries';
 
@@ -66,4 +67,4 @@ export async function saveOwnerBills(tx: any, companyId: number, planned: readon
 
 /** The credits sorted and planned; reads only. */
 export const plannedBills = async (sb: any, companyId: number, credits: readonly OwnerCredit[], today: string, ledgerStart: string | null): Promise<PlannedEntry[]> =>
-  planOwnerBills(credits, await sortO2(sb, companyId, credits), today, ledgerStart);
+  onUsersTeams(sb, companyId, await planOwnerBills(credits, await sortO2(sb, companyId, credits), today, ledgerStart));

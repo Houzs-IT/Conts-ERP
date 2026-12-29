@@ -1,9 +1,10 @@
 import { type Env, one, json, fail, nowIso } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { todayMyt } from '../../_lib/ops';
-import { LOCKED_SQL } from '../../_lib/expenses';
+import { LOCKED_SQL, contractDaysFor } from '../../_lib/expenses';
 import { lateFromSetting } from '../../_lib/ownerLocks';
 import { months } from '../../../src/lib/utilityGrid';
+import { waitsForContract } from '../../../src/lib/deductMonth';
 
 /** GET /api/expenses/utility-listing?from=YYYY-MM&to=YYYY-MM[&building=<propertyId>][&unit=<unitId>][&by=request]
  *  Each bill carries its payment request (number, engine status, the MYT month it was made) and each unit its purpose
@@ -83,6 +84,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       (SELECT json_agg(n) FROM n) AS nights`,
     start, endEx, JSON.stringify(months(lookBack, to)), lateFrom ?? '', ...(building ? [building] : []), ...(unit ? [unit] : []));
 
+  // Which bills deducted after their own month only wait for their unit's contract to start: those are no late bills.
+  const contracts = await contractDaysFor(env, (row?.bills ?? []).filter(b => b.rolled).map(b => b.unit_id));
   const nights: Record<string, Record<string, number>> = {};
   for (const x of row?.nights ?? []) (nights[x.unit_id] ??= {})[x.month] = Number(x.nights);
   return json({
@@ -98,6 +101,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       // Split across units: the bill it was split from (on a part), or how many parts it has (on the bill).
       splitOf: b.split_of ?? null, parts: Number(b.parts ?? 0),
       receiptId: b.receipt_document_id ?? null, reference: b.reference ?? null, rolled: !!b.rolled,
+      waits: !!b.rolled && waitsForContract(String(b.incurred_on).slice(0, 7), b.deduct_month, contracts.get(b.unit_id) ?? []),
       request: b.payment_request_id && b.request_status
         ? { id: b.payment_request_id, no: b.payment_request_no ?? null, status: b.request_status, month: b.request_month, amount: Number(b.request_sen),
             // Why finance sent it back, and who (migration 0327), so its bills can be fixed and the request sent again.

@@ -16,7 +16,7 @@
 // what is loaded.
 // ----------------------------------------------------------------------------
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { isString, useListMemory } from '../../hooks/useListMemory';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@2990s/design-system';
@@ -31,6 +31,8 @@ import { SearchScopeHint } from '../../components/SearchScopeHint';
 import { ListPager } from '../../components/ListPager';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { useDebouncedSearchTerm } from '../../hooks/useServerSearch';
+import { PayrollJournal, UploadPayrollButton } from '../../conts/UploadPayroll';
+import type { PayrollRead } from '../../conts/payrollFile';
 import { NewJournalForm, JeDetailCard, AccountCell, jeStatus, btnStyle, type DraftSeed, type EditSeed } from './JournalEntryCards';
 import styles from './Suppliers.module.css';
 
@@ -57,6 +59,10 @@ const th: React.CSSProperties = { padding: '6px 8px', fontSize: 'var(--fs-11)', 
 const td: React.CSSProperties = { padding: '4px 8px', verticalAlign: 'top', borderBottom: '1px solid var(--c-line, rgba(34,31,32,0.06))' };
 const num: React.CSSProperties = { ...td, textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
 const head: React.CSSProperties = { ...td, background: 'var(--c-cream-2, rgba(34,31,32,0.03))', fontWeight: 600, cursor: 'pointer' };
+
+/* The page's title stays pinned over what scrolls (PageHeader measures where it ends and publishes it). */
+const pinnedTitleEnds = (): number => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--page-header-offset')) || 0;
+const belowPinnedTitle: React.CSSProperties = { scrollMarginTop: 'calc(var(--page-header-offset, 0px) + 12px)' };
 
 const myt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 const monthStart = (): string => `${myt().slice(0, 7)}-01`;
@@ -197,6 +203,13 @@ export const JournalTab = () => {
   };
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /* The card opens above the list. Asked for from further down (an entry of the list, a long form just saved), it is
+     brought into view, below the page's pinned title: the card's first row holds Post. */
+  const cardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opened = cardRef.current;
+    if (selectedId && opened && opened.getBoundingClientRect().top < pinnedTitleEnds()) opened.scrollIntoView({ block: 'start' });
+  }, [selectedId]);
   const [creating, setCreating] = useState(false);
   const [toOpen, setToOpen] = useState(askedEntry);
   useEffect(() => {
@@ -215,13 +228,19 @@ export const JournalTab = () => {
      and a fresh key so a second Copy starts a fresh form (docs/bugs/0920).
      An EDIT carries the entry as well — the form then saves to it (docs/bugs/0932). */
   const [seed, setSeed] = useState<{ key: number; draft: DraftSeed; editing?: EditSeed } | null>(null);
+  /* Conts: the payroll files somebody chose; they open the same form, filled (conts/UploadPayroll). */
+  const [payroll, setPayroll] = useState<{ key: number; read: PayrollRead } | null>(null);
+  /* What was saved opens, with Post on it: the list shows this month, and a draft is often of an earlier one (the
+     month's salaries are entered the month after). */
+  const openSaved = (entryId: string) => { setCreating(false); setSeed(null); setPayroll(null); setSelectedId(entryId); };
 
   return (
     <div className="space-y-3">
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-        <button type="button" style={btnStyle(true)} onClick={() => { setCreating((v) => !v); setSelectedId(null); setSeed(null); }}>
+        <button type="button" style={btnStyle(true)} onClick={() => { setCreating((v) => !v); setSelectedId(null); setSeed(null); setPayroll(null); }}>
           {creating ? 'Close journal form' : 'New manual journal'}
         </button>
+        <UploadPayrollButton onRead={(read) => { setPayroll({ key: Date.now(), read }); setCreating(false); setSelectedId(null); setSeed(null); }} />
         <span style={soft}>From</span><DateField value={p.from} onChange={(v) => update({ from: v })} aria-label="Journal from" />
         <span style={soft}>To</span><DateField value={p.to} onChange={(v) => update({ to: v })} aria-label="Journal to" />
         <select value={p.sourceType ?? ''} onChange={(e) => update({ sourceType: e.target.value })} className={styles.searchInput} style={{ maxWidth: 220 }} aria-label="Source">
@@ -254,11 +273,14 @@ export const JournalTab = () => {
         </span>
       </div>
 
-      {creating && <NewJournalForm key={seed?.key ?? 0} initial={seed?.draft ?? null} editing={seed?.editing ?? null} onDone={() => { setCreating(false); setSeed(null); }} />}
+      {creating && <NewJournalForm key={seed?.key ?? 0} initial={seed?.draft ?? null} editing={seed?.editing ?? null} onDone={openSaved} />}
+      {payroll && <PayrollJournal key={payroll.key} read={payroll.read} onClose={() => setPayroll(null)} onSaved={openSaved} />}
       {selectedId && (
-        <JeDetailCard id={selectedId} onClose={() => setSelectedId(null)}
-          onCopy={(draft) => { setSeed({ key: Date.now(), draft }); setCreating(true); setSelectedId(null); }}
-          onEdit={(editing) => { setSeed({ key: Date.now(), draft: editing, editing }); setCreating(true); setSelectedId(null); }} />
+        <div ref={cardRef} style={belowPinnedTitle}>
+          <JeDetailCard id={selectedId} onClose={() => setSelectedId(null)}
+            onCopy={(draft) => { setSeed({ key: Date.now(), draft }); setCreating(true); setSelectedId(null); setPayroll(null); }}
+            onEdit={(editing) => { setSeed({ key: Date.now(), draft: editing, editing }); setCreating(true); setSelectedId(null); setPayroll(null); }} />
+        </div>
       )}
 
       {!rangeOk && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>From is later than To — adjust the dates.</div>}

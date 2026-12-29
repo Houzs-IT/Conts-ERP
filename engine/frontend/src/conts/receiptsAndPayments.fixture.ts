@@ -1,46 +1,61 @@
-import type { MoneyFigure, MoneyInOut, MoneyPart } from "./receiptsAndPaymentsData";
+import type { MoneyFigure, MoneyInOut, MoneyPart, MoneyRow } from "./receiptsAndPaymentsData";
 
-const figure = (part: MoneyPart, month: string, row: string, sen: number, ...names: string[]): MoneyFigure => ({ part, month, row, names, sen });
+/* Money out is below zero. */
+const figure = (part: MoneyPart, month: string, row: string, sen: number, ...names: string[]): MoneyFigure =>
+  ({ part, month, side: sen < 0 ? "out" : "in", row, names, sen });
+/* A row is under the one its id begins with; a running total is under none. */
+const row = (id: string, label: string, kind: MoneyRow["kind"] = "category"): MoneyRow => {
+  const above = id.split("/").slice(0, -1);
+  return { id, parent: above.length > 0 ? above.join("/") : null, depth: kind === "total" ? 0 : above.length + 1, kind, label };
+};
 
 /* October and November 2026 of a made-up company, as the backend answers them (conts/money-in-out.ts). */
 export const MONEY: MoneyInOut = {
   from: "2026-10-01", to: "2026-11-30", months: ["2026-10", "2026-11"],
   parts: ["rental", "cleaning", "renovation", "company"],
-  receipts: [
-    { id: "in:customers", parent: null, depth: 1, kind: "category", label: "Customers" },
-    { id: "in:customers/300-0001", parent: "in:customers", depth: 2, kind: "row", label: "300-0001 · CUSTOMERS" },
-    { id: "in:tradingIncome", parent: null, depth: 1, kind: "category", label: "Trading income" },
-    { id: "in:tradingIncome/550-0010", parent: "in:tradingIncome", depth: 2, kind: "row", label: "550-0010 · AIRBNB" },
-    { id: "in:loans", parent: null, depth: 1, kind: "category", label: "Loans and related parties" },
-    { id: "in:loans/460-0001", parent: "in:loans", depth: 2, kind: "row", label: "460-0001 · BANK LOAN" },
-  ],
-  payments: [
-    { id: "out:costOfSales", parent: null, depth: 1, kind: "category", label: "Cost of sales" },
-    { id: "out:costOfSales/materials", parent: "out:costOfSales", depth: 2, kind: "category", label: "Materials" },
-    { id: "out:costOfSales/600-0001", parent: "out:costOfSales/materials", depth: 3, kind: "row", label: "600-0001 · TILES" },
-    { id: "out:costOfSales/600-0002", parent: "out:costOfSales/materials", depth: 3, kind: "row", label: "600-0002 · PAINT" },
-    { id: "out:expenses", parent: null, depth: 1, kind: "category", label: "Expenses" },
-    { id: "out:expenses/651-0001", parent: "out:expenses", depth: 2, kind: "row", label: "651-0001 · CLEANING COSTS" },
-    { id: "out:suppliers", parent: null, depth: 1, kind: "category", label: "Suppliers, not split by cost" },
-    { id: "out:suppliers/400-0000", parent: "out:suppliers", depth: 2, kind: "row", label: "400-0000 · TRADE CREDITORS" },
+  rows: [
+    row("revenue", "Revenue"),
+    row("revenue/airbnb", "Airbnb income"),
+    row("revenue/airbnb/550-0010", "550-0010 · AIRBNB", "row"),
+    row("revenue/renovation", "Renovation income"),
+    row("revenue/renovation/300-0001", "300-0001 · CUSTOMERS", "row"),
+    row("cost", "Less: Cost of sales"),
+    row("cost/renovation", "Renovation cost"),
+    row("cost/renovation/fixture", "Fixture"),
+    row("cost/renovation/fixture/601-0010", "601-0010 · TILES", "row"),
+    row("cost/renovation/fixture/601-0020", "601-0020 · PAINT", "row"),
+    row("cost/renovation/400-0000", "400-0000 · TRADE CREDITORS", "row"),
+    row("cost/cleaning", "Cleaning cost"),
+    row("cost/cleaning/670-0010", "670-0010 · CLEANING COSTS", "row"),
+    row("sum:gross", "Gross profit", "total"),
+    row("salary", "Less: Fixed salary"),
+    row("salary/901-S001", "901-S001 · STAFF SALARIES", "row"),
+    row("sum:after-staff", "Profit after staff cost", "total"),
+    row("sum:before-directors", "Net profit before directors", "total"),
+    row("sum:operating", "Net cash from operating", "total"),
+    row("sum:before-loans", "Net cash change before loans", "total"),
+    row("loans-in", "Add: Loans and related parties"),
+    row("loans-in/460-0001", "460-0001 · BANK LOAN", "row"),
+    row("sum:net", "Receipts less payments", "total"),
   ],
   figures: [
-    figure("rental", "2026-10", "in:tradingIncome/550-0010", 50_000, "TOWER A-1"),
-    figure("rental", "2026-10", "in:tradingIncome/550-0010", 25_000, "TOWER A-2"),
-    figure("rental", "2026-10", "in:tradingIncome/550-0010", 5_000, "GARDEN 1-2"),
-    figure("rental", "2026-11", "in:tradingIncome/550-0010", 30_000, "TOWER A-1"),
-    figure("rental", "2026-11", "in:tradingIncome/550-0010", 60_000, "TOWER A-2"),
-    figure("rental", "2026-11", "in:tradingIncome/550-0010", 10_000, "GARDEN 1-2"),
-    figure("cleaning", "2026-11", "out:expenses/651-0001", 20_000, "MR THREE"),
-    figure("renovation", "2026-10", "out:suppliers/400-0000", 10_000, "SUPPLIER TWO", "HOUSE SEVEN"),
-    figure("renovation", "2026-10", "out:suppliers/400-0000", 20_000, "SUPPLIER ONE", "HOUSE EIGHT"),
-    figure("renovation", "2026-10", "out:suppliers/400-0000", 30_000, "SUPPLIER ONE", "HOUSE SEVEN"),
-    figure("renovation", "2026-11", "in:customers/300-0001", 50_000, "MR ONE", "HOUSE SEVEN"),
-    figure("renovation", "2026-11", "out:costOfSales/600-0001", 30_000, "HOUSE SEVEN"),
-    figure("renovation", "2026-11", "out:costOfSales/600-0002", 5_000, "HOUSE SEVEN"),
-    figure("company", "2026-10", "in:loans/460-0001", 200_000, "BANK TWO"),
+    figure("rental", "2026-10", "revenue/airbnb/550-0010", 50_000, "TOWER A-1"),
+    figure("rental", "2026-10", "revenue/airbnb/550-0010", 25_000, "TOWER A-2"),
+    figure("rental", "2026-10", "revenue/airbnb/550-0010", 5_000, "GARDEN 1-2"),
+    figure("rental", "2026-11", "revenue/airbnb/550-0010", 30_000, "TOWER A-1"),
+    figure("rental", "2026-11", "revenue/airbnb/550-0010", 60_000, "TOWER A-2"),
+    figure("rental", "2026-11", "revenue/airbnb/550-0010", 10_000, "GARDEN 1-2"),
+    figure("cleaning", "2026-11", "cost/cleaning/670-0010", -12_000, "MR THREE"),
+    figure("cleaning", "2026-11", "salary/901-S001", -8_000, "MR THREE"),
+    figure("renovation", "2026-10", "cost/renovation/400-0000", -10_000, "SUPPLIER TWO", "HOUSE SEVEN"),
+    figure("renovation", "2026-10", "cost/renovation/400-0000", -20_000, "SUPPLIER ONE", "HOUSE EIGHT"),
+    figure("renovation", "2026-10", "cost/renovation/400-0000", -30_000, "SUPPLIER ONE", "HOUSE SEVEN"),
+    figure("renovation", "2026-11", "revenue/renovation/300-0001", 50_000, "MR ONE", "HOUSE SEVEN"),
+    figure("renovation", "2026-11", "cost/renovation/fixture/601-0010", -30_000, "HOUSE SEVEN"),
+    figure("renovation", "2026-11", "cost/renovation/fixture/601-0020", -5_000, "HOUSE SEVEN"),
+    figure("company", "2026-10", "loans-in/460-0001", 200_000, "BANK TWO"),
   ],
-  loans: { in: "in:loans", out: "out:loans" },
+  revenue: "revenue", loans: ["loans-in", "loans-out"], beforeLoans: "sum:before-loans", net: "sum:net",
   buildings: { "TOWER A-1": "TOWER", "TOWER A-2": "TOWER", "GARDEN 1-2": "GARDEN", "GARDEN 1-3": "GARDEN" },
   accounts: [
     { code: "310-0010", name: "BANK ONE", months: {
@@ -57,4 +72,43 @@ export const MONEY: MoneyInOut = {
     } },
   ],
   cardSen: 12_345,
+  autocount: ["2026-10"],
+  untyped: null,
+};
+
+const typed = (type: MoneyFigure["type"], ...of: Parameters<typeof figure>): MoneyFigure => ({ ...figure(...of), type });
+/* Rental's own statement of the same months, with figures of its own: TOWER A-1 went from a long-term contract to profit
+   sharing in November, and GARDEN 1-2 has no contract. */
+export const RENTAL_MONEY: MoneyInOut = {
+  ...MONEY,
+  rows: [
+    row("income", "Income"),
+    row("income/550-0010", "550-0010 · AIRBNB", "row"),
+    row("deductions", "Less: Deductions"),
+    row("deductions/utilities", "Utilities"),
+    row("deductions/utilities/420-0010", "420-0010 · ELECTRICITY", "row"),
+    row("sum:net-income", "Net income", "total"),
+    row("owners", "Less: Owners' part"),
+    row("owners/651-0000", "651-0000 · LONG TERM RENTAL", "row"),
+    row("owners/652-0000", "652-0000 · PROFIT SHARING", "row"),
+    row("sum:operator", "Operator income", "total"),
+    row("expenses", "Less: Expenses"),
+    row("expenses/running", "Non-operating expense"),
+    row("expenses/running/900-W002", "900-W002 · SOFTWARE", "row"),
+    row("sum:operating", "Net cash from operating", "total"),
+    row("sum:before-loans", "Net cash change before loans", "total"),
+    row("sum:net", "Receipts less payments", "total"),
+  ],
+  figures: [
+    typed("lt", "rental", "2026-10", "income/550-0010", 50_000, "TOWER A-1"),
+    typed("ps", "rental", "2026-10", "income/550-0010", 25_000, "TOWER A-2"),
+    typed("ps", "rental", "2026-11", "income/550-0010", 30_000, "TOWER A-1"),
+    typed("ps", "rental", "2026-11", "income/550-0010", 20_000, "TOWER A-2"),
+    typed("none", "rental", "2026-11", "income/550-0010", 40_000, "GARDEN 1-2"),
+    typed("ps", "rental", "2026-11", "deductions/utilities/420-0010", -6_000, "TOWER A-2"),
+    typed("lt", "rental", "2026-10", "owners/651-0000", -45_000, "TOWER A-1"),
+    typed("ps", "rental", "2026-11", "owners/652-0000", -35_000, "TOWER A-1"),
+    typed("noUnit", "rental", "2026-11", "expenses/running/900-W002", -4_000, "SUPPLIER FIVE"),
+  ],
+  revenue: "income",
 };

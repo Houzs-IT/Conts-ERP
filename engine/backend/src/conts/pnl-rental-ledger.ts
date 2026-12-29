@@ -20,7 +20,7 @@ import { canReadBooks } from '../scm/lib/houzs-perms';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { allowedIds } from '../scm/routes/accounting-report-layouts';
 import { buildPnl, dbSources, readWindows, sumGlRows, type PnlReport } from '../scm/routes/accounting-reports';
-import { askerEmail, askUnitPlaces, NO_EMAIL, RENTAL_COLUMNS, type RentalColumn, type UnitPlace } from './pnl-rental-split';
+import { askerEmail, askUnitPlaces, NO_EMAIL, placeOf, RENTAL_COLUMNS, type LinePlace, type RentalColumn, type UnitPlace } from './pnl-rental-split';
 import { cleaningTeam, loadSubDepartments, maintenanceTeam } from './sub-departments';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped throughout the acc layer */
@@ -45,12 +45,10 @@ async function rentalLines(sb: any, companyId: number, from: string, to: string)
   return reads.flatMap((r) => (r.data ?? []) as Line[]).filter((l) => !(l.sub_department_id != null && other.has(String(l.sub_department_id))));
 }
 
-/** The lines by where each unit was in the line's month; a unit Property OS does not know has no contract. Pure. */
-export function placeLines(lines: readonly Line[], places: ReadonlyMap<string, Record<string, UnitPlace>>): Record<UnitPlace | 'noUnit', Line[]> {
-  const out: Record<UnitPlace | 'noUnit', Line[]> = { ps: [], lt: [], lm: [], r2r: [], own: [], none: [], noUnit: [] };
-  for (const l of lines) {
-    out[l.unit_id ? places.get(String(l.entry_date).slice(0, 7))?.[String(l.unit_id)] ?? 'none' : 'noUnit'].push(l);
-  }
+/** The lines by where each unit was in the line's month. Pure. */
+export function placeLines(lines: readonly Line[], places: ReadonlyMap<string, Record<string, UnitPlace>>): Record<LinePlace, Line[]> {
+  const out: Record<LinePlace, Line[]> = { ps: [], lt: [], lm: [], r2r: [], own: [], none: [], noUnit: [] };
+  for (const l of lines) out[placeOf(places, String(l.entry_date), l.unit_id ? String(l.unit_id) : null)].push(l);
   return out;
 }
 

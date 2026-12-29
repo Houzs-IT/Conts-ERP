@@ -1,13 +1,17 @@
 // What a unit's line will do when it is saved, said under it (UnitMoneyNote.tsx). Where it goes is the shared rule's
-// (vendor/shared/unit-money.ts, tested in engine/backend); here, that each case is said in words a person can follow.
+// (vendor/shared/unit-money.ts, tested in engine/backend) and, for a unit a renovation team uses, the server's
+// (conts/own-use.test.ts there); here, that each case is said in words a person can follow.
 import { render, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import type { Account } from "../vendor/scm/lib/accounting-queries";
 import type { UnitContract } from "../vendor/shared/unit-money";
+import type { Department } from "./department";
 import type { PickUnit } from "./pickerRows";
+import type { SubDepartment } from "./subDepartmentQueries";
 
-const list = vi.hoisted(() => ({ units: undefined as PickUnit[] | undefined }));
+const list = vi.hoisted(() => ({ units: undefined as PickUnit[] | undefined, teams: undefined as Array<Pick<SubDepartment, "id" | "name" | "fixedKey">> | undefined }));
 vi.mock("./projectLimitQueries", () => ({ useUnitOptions: () => ({ data: list.units && { units: list.units } }) }));
+vi.mock("./subDepartmentQueries", () => ({ useSubDepartments: () => ({ data: list.teams && { subDepartments: list.teams } }) }));
 
 import { LineNote, unitMoneyWords, useUnitMoneyNote } from "./UnitMoneyNote";
 
@@ -63,8 +67,8 @@ describe("money paid out", () => {
 
 describe("under a line", () => {
   const ACCOUNTS = [{ account_code: "405-0004", account_name: "RENT COLLECTED FOR OWNERS" }] as Account[];
-  const Line = ({ unitId, account = "550-0060", day = "2026-11-03" }: { unitId: string | null; account?: string; day?: string }) => (
-    <LineNote words={useUnitMoneyNote("in", ACCOUNTS)({ account, words: "RENTAL NOV26", unitId }, day)} />
+  const Line = ({ unitId, account = "550-0060", day = "2026-11-03", department = "rental", team }: { unitId: string | null; account?: string; day?: string; department?: Department; team?: string }) => (
+    <LineNote words={useUnitMoneyNote("in", ACCOUNTS)({ account, words: "RENTAL NOV26", unitId, department, subDepartmentId: team }, day)} />
   );
 
   test("it is said once the units are known, and only for a line with a unit, an account and a day", () => {
@@ -77,6 +81,20 @@ describe("under a line", () => {
     rerender(<Line unitId="u-2" />); // no contract that decides anything
     expect(screen.queryByRole("note")).toBeNull();
     for (const none of [<Line key="a" unitId={null} />, <Line key="b" unitId="u-1" account="" />, <Line key="c" unitId="u-1" day="" />]) {
+      rerender(none);
+      expect(screen.queryByRole("note")).toBeNull();
+    }
+  });
+
+  test("a unit a renovation team uses: whose line it is, while it is Rental's; on a team somebody chose, nothing", () => {
+    list.units = [{ id: "u-1", building: "MAPLE", unitNumber: "Z-12-03", team: "s-dc" }];
+    list.teams = [{ id: "s-gen", name: "Rental (general)", fixedKey: "rental_general" }, { id: "s-mnt", name: "Maintenance", fixedKey: null }, { id: "s-dc", name: "Renovation (Dream Crafter)", fixedKey: "dreamcrafter" }];
+    const { rerender } = render(<Line unitId="u-1" />);
+    for (const said of [<Line key="a" unitId="u-1" />, <Line key="b" unitId="u-1" team="s-gen" day="2026-10-05" />]) {
+      rerender(said);
+      expect(screen.getByRole("note").textContent).toBe("Counted under Renovation (Dream Crafter), which uses this unit.");
+    }
+    for (const none of [<Line key="c" unitId="u-1" team="s-mnt" />, <Line key="d" unitId="u-1" department="shared" />]) {
       rerender(none);
       expect(screen.queryByRole("note")).toBeNull();
     }

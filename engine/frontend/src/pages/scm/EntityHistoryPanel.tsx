@@ -27,6 +27,7 @@ import {
 } from '../../vendor/scm/lib/entity-audit-queries';
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
 import type { StatusDocType } from '../../vendor/scm/lib/status-pill';
+import { beforeHistory, type RecordStamps } from '../../conts/beforeHistory';
 
 export type EntityHistoryPanelProps = {
   entityType: AuditEntityType;
@@ -42,6 +43,8 @@ export type EntityHistoryPanelProps = {
   labels: AuditLabelDictionary;
   /* Which StatusPill vocabulary to render a status change with. */
   statusDocType: StatusDocType;
+  /* Conts: the record's own dates and names, for one that may be older than its history. */
+  record?: RecordStamps;
   onClose: () => void;
 };
 
@@ -53,6 +56,7 @@ export const EntityHistoryPanel = memo(({
   entityName,
   labels,
   statusDocType,
+  record,
   onClose,
 }: EntityHistoryPanelProps) => {
   const q = useEntityAuditLog(entityType, entityId);
@@ -84,6 +88,7 @@ export const EntityHistoryPanel = memo(({
       labels={labels}
       onClose={onClose}
       renderBadge={renderBadge}
+      older={record ? beforeHistory(record, entries) : undefined}
     />
   );
 });

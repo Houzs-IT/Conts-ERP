@@ -3,7 +3,8 @@
        request, a staff claim;
      · a charge above its line, a markup, comes off in full; one on a request comes off the unit's lines in order, a
        maintenance job's line never;
-     · a charge with no payment behind it, a credit, and a charge for another department's or team's payment, are left;
+     · a charge with no payment behind it, a credit, and a charge for another department's or team's payment, are left; so is
+       one on a unit a renovation team uses, whose costs are that team's;
      · a payment on a balance sheet account was no cost: taking it back is neither;
      · a credit for a cost the owner paid for us goes onto its account, by its words;
      · what the ledger's own entries did on those accounts is told apart, by the entry's day. */
@@ -85,6 +86,15 @@ describe('the payments owners paid back', () => {
       { id: 'team', unitId: 'u-1', amount: -9_000 }, { id: 'gone', unitId: 'u-1', amount: -30 }, { id: 'deposit', unitId: 'u-1', amount: -50_000 },
       { id: 'no-account', unitId: 'u-1', amount: -700 }, { id: 'income', unitId: 'u-1', amount: -60 },
     ])).toEqual({ paidBack: [], left: { chargesSen: 1_000 + 5_000 + 9_000 + 30 + 700 + 60, creditsSen: 2_500 } });
+  });
+
+  test("a unit a renovation team uses: what its owner paid back, and a bill they paid, are that team's, and left here", async () => {
+    const sb = world({
+      ledger_owner_charges: [onLine('l-2', 'u-1', 'a-1'), onLine('l-2', 'u-2', 'a-2')], conts_own_use_units: [{ id: 'u-2', used_by: 'inhouse_reno' }],
+      accounts: [...world().tables.accounts, account('650-0010', 'EXPENSE', 'WATER')], acc_sub_departments: [...world().tables.acc_sub_departments, sub('sub-inhouse', 'In-house Reno', { department: 'supply', fixed_key: 'theconts' })],
+    });
+    expect(await o2PaidBack(sb, CO, [{ id: 'a-1', unitId: 'u-1', amount: -10_000 }, { id: 'a-2', unitId: 'u-2', amount: -20_000 }, { id: 'c', unitId: 'u-2', amount: 700, text: 'WATER SEPT' }]))
+      .toEqual({ paidBack: [{ code: '601-0001', name: 'UPKEEP', amountSen: 10_000 }], left: { chargesSen: 20_000, creditsSen: 700 } });
   });
 
   test('a cost the owner paid for us goes onto its account, against what others paid back of it', async () => {

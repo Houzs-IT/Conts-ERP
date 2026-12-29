@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   lockMonthProblem, openMonthAfter, planLate, planUnlock, carriedText, monthAfter, monthLabel, lateText, incomeLockable,
-  lockable, lockedText, rolledText, editedText, refusedText, movedO2Text, o2Checks,
+  lockable, lockedText, rolledText, beforeContractText, editedText, refusedText, movedO2Text, o2Checks,
   companyFigure, companyCarriedText, incomeNoticeText, lateLabel, quietly, carriesLate, lateFromOf,
   finalWaiting, waitingText, unlockFinalPlan, finalUnlockText,
   STAGES, LATE_STAGES, COST_STAGES, STAGE_LABEL, stageName, costStageOf, lateShares, cleaningChecks, utilitiesChecks,
@@ -244,6 +244,8 @@ test('what people are told when a month is locked or final', () => {
     'October 2026 cleaning is locked for Vista 22-04. This cost goes on the November 2026 statement.');
   assert.equal(rolledText('Vista 22-04', 'October 2026', 'December 2026', 'final', 'additional'),
     'The October 2026 statement is final for Vista 22-04. This cost goes on the December 2026 statement.');
+  assert.equal(beforeContractText('Vista 22-04', 'December 2026'),
+    'The contract of Vista 22-04 starts in December 2026. This cost goes on the December 2026 statement.');
   assert.equal(editedText('Vista 22-04', 'October 2026', 'additional'),
     'October 2026 other deductions are locked for Vista 22-04. The October 2026 statement keeps the old amount; the difference goes to the next open month as an owner adjustment.');
   assert.equal(refusedText('utilities', 'Vista 22-04', 'October 2026'), 'October 2026 utilities are locked for Vista 22-04. Ask someone who can unlock a step to unlock them first.');

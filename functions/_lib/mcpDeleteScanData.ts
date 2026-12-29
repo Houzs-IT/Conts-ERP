@@ -26,6 +26,7 @@ export const DELETE_SCAN: Readonly<Record<string, DeleteScan>> = {
   "POST /api/auth/login-pin": {file: "api/auth/login-pin.ts",tables: ["pin_requests","user_sessions"],inserts: ["user_sessions"],soft: false,via: ["_lib/auth.ts#startSession","_lib/pinRequests.ts#clearPinRequest"]},
   "POST /api/auth/logout": {file: "api/auth/logout.ts",tables: ["user_sessions"],inserts: [],soft: false,via: ["_lib/auth.ts#endSession"]},
   "POST /api/auth/reset-password": {file: "api/auth/reset-password.ts",tables: ["pin_requests","user_sessions"],inserts: ["user_sessions"],soft: false,via: ["_lib/auth.ts#revokeSessions","_lib/auth.ts#startSession","_lib/pinRequests.ts#clearPinRequest"]},
+  "POST /api/blocks": {file: "api/blocks.ts",tables: ["maintenance_issues"],inserts: ["maintenance_issues"],soft: false,via: ["_lib/passKeyJobs.ts#syncPassKeyJobs"]},
   "POST /api/demo/owners": {file: "api/demo/owners/index.ts",tables: ["demo"],inserts: ["demo"],soft: false,via: ["_lib/demoOwners.ts#removeSampleOwner"]},
   "POST /api/employees/renovators/:id/access": {file: "api/employees/renovators/[id]/access.ts",tables: ["pin_requests","user_sessions"],inserts: [],soft: false,via: ["_lib/auth.ts#revokeSessions","_lib/pinRequests.ts#clearPinRequest"]},
   "POST /api/expenses/utilities": {file: "api/expenses/utilities.ts",tables: ["expenses","owner_adjustments"],inserts: ["expenses","owner_adjustments"],soft: false,via: []},

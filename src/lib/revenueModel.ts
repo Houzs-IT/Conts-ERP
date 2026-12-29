@@ -121,6 +121,10 @@ export const PURPOSE_LABEL: Record<UnitPurpose, string> = { rental: 'Rental', sh
 export const USED_BY: { value: string; label: string }[] = [
   { value: 'the_conts', label: 'The Conts' }, { value: 'dream_crafter', label: 'Dream Crafter' }, { value: 'inhouse_reno', label: 'Inhouse Reno' },
 ];
+/** What Used by decides: a showroom's or a warehouse's costs are the renovation team's that uses it (engine conts/own-use.ts). */
+export const usedByHelp = (purpose: string | null | undefined): string => (!purpose || purpose === 'rental'
+  ? 'Optional: which business uses the unit.'
+  : 'Dream Crafter or Inhouse Reno: the unit\'s rent, bills and repairs are that team\'s costs. The Conts, or not set: they are Rental\'s.');
 /** The bed sizes before migration 0210. Since then staff keep the list on Unit settings (GET /api/unit-bed-sizes). */
 export const BED_SIZES: { value: string; label: string }[] = [
   { value: 'king', label: 'King' }, { value: 'queen', label: 'Queen' }, { value: 'super_single', label: 'Super single' }, { value: 'single', label: 'Single' }, { value: 'sofa_bed', label: 'Sofa bed' },
