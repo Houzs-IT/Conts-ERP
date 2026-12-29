@@ -44,7 +44,7 @@ import { MCP_INNER_HEADER, mcpInnerSecret, recallVerified, rememberVerified } fr
 import { SEES_NOTHING, finishResult, redactForRole, seesFrom, stripQuoted, type Sees } from './mcpRedact';
 import { classifyPath, moduleCatalog, readablePaths, redactSecrets, withholdSignInLinks, type RouteInfo } from './mcpAccess';
 import { feedbackReady, feedbackStore, logCall, reserveCall, type McpIdentity } from './mcpStore';
-import { clientVersionOf, errorClassOf, questionOf, reportWrongAnswer, WRONG_ANSWER_TOOL, type HubConfig, type Reporter } from './mcpWrongAnswer';
+import { clientVersionOf, errorClassOf, noteOrRefusal, questionOf, redactQuestion, reportWrongAnswer, WRONG_ANSWER_TOOL, type HubConfig, type Reporter } from './mcpWrongAnswer';
 import { companyOf } from './meetingsHub';
 import { dispatchGet } from './mcpDispatch';
 import { apiRoutes } from './apiRoutes.generated';
@@ -546,12 +546,13 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
     console.error('AI Connector tool failed', name, e);
     result = text('That lookup failed on the ERP side. Try again, or narrow the question.', true);
     status = 500;
+    note = `error: ${redactQuestion(e instanceof Error ? e.message : String(e))}`.slice(0, 160);
   }
   const ckey = cacheKey(id.user.id, id.user.role, name, args);
   if (ckey && !note.startsWith('cached') && !result.isError && status === 200) answerCache.set(ckey, { result, target, note });
   if (STRUCTURED_TOOLS.has(name) && !result.isError) result = structured(name, result, originOf(request));
   result = finishResult(name, result, await seesForToken(env, token));
-  waitUntil(logCall(env, { logId, tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0, size: sizeOf(result.content),
+  waitUntil(logCall(env, { logId, tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note: noteOrRefusal(note, !result.isError, result.content[0]), ms: Date.now() - t0, size: sizeOf(result.content),
     questionRedacted: question ?? (questionOf(args) || null), metricIds, errorClass: errorClassOf(status, !result.isError, note),
     clientVersion: clientVersionOf(request.headers.get('user-agent')) })
     .then(() => checkReadAlarm(env, { id: id.user.id, fullName: id.user.fullName })));

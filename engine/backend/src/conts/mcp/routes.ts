@@ -50,7 +50,7 @@ import { contsPersonMay, contsWriteAdapter, personOf, readSwitches } from "./wri
 import { WRITE_CATALOG } from "./write-conts/catalog.generated";
 import { WRITE_MODULES } from "./write-conts/modules";
 import { CONTS_WRAPPERS } from "./write-conts/wrappers";
-import { clientVersionOf, errorClassOf, questionOf, QUESTION_RETENTION_DAYS, reportWrongAnswer, WRONG_ANSWER_TOOL, type HubConfig } from "./wrong-answer";
+import { clientVersionOf, errorClassOf, noteOrRefusal, questionOf, QUESTION_RETENTION_DAYS, reportWrongAnswer, WRONG_ANSWER_TOOL, type HubConfig } from "./wrong-answer";
 import { HELP_TOOLS, HELP_TOOL_NAMES, explainScreen, howTo, showMe, whereIs, type HelpDeps } from "./help/help";
 import {
   appIdentity,
@@ -802,7 +802,7 @@ export async function callTool(k: InnerCaller, id: Caller, token: string, name: 
     note = (e instanceof Error ? e.message : String(e)).slice(0, 120);
   }
   const done = logCall(k.env.DB, {
-    tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0,
+    tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note: noteOrRefusal(note, !result.isError, result.content[0]), ms: Date.now() - t0,
     questionRedacted: question ?? (questionOf(args) || null), metricIds, errorClass: errorClassOf(status, !result.isError, note), clientVersion: id.clientVersion ?? null,
   }).then(() => clearOldQuestions(k.env.DB, QUESTION_RETENTION_DAYS));
   if (k.ctx) k.ctx.waitUntil(done);

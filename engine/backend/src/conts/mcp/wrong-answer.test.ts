@@ -126,6 +126,16 @@ describe("report_wrong_answer", () => {
     expect(W.clientVersionOf("Claude-User/1.0\r\n")).toBe("Claude-User/1.0");
   });
 
+  it("keeps why a call was refused, without what somebody typed", () => {
+    const why = (text: string, note = "", ok = false) => W.noteOrRefusal(note, ok, { type: "text", text });
+    expect(why('"start_date" is required.')).toBe('"start_date" is required.');
+    expect(why(JSON.stringify({ refused: "This switch is off." }))).toBe("This switch is off.");
+    const kept = why('No customer "ZZTEST Ali" with 0123456789, ali@example.test, RM 12,345.60.');
+    for (const leak of ["Ali", "0123456789", "ali@", "12,345"]) expect(kept).not.toContain(leak);
+    expect(why("Wait.", "rate limited")).toBe("rate limited");
+    expect(why("Fine.", "", true)).toBe("");
+  });
+
   it("is listed, read tier, and the instructions say when to use it", () => {
     const t = MCP_TOOLS.find((x) => x.name === "report_wrong_answer");
     expect(t?.description).toMatch(/disagrees with the number the AI gave/);
