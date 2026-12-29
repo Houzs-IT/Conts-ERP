@@ -16,6 +16,10 @@ vi.mock("../auth/AuthContext", () => ({
   useAuth: () => ({ user: { id: 7 } }),
 }));
 
+vi.mock("../hooks/useDialog", () => ({
+  useDialog: () => ({ confirm: async () => true }),
+}));
+
 vi.mock("../hooks/useNotifications", () => ({
   useNotifications: () => ({ reload }),
 }));

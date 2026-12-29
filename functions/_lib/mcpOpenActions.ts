@@ -108,6 +108,7 @@ export const MUST_NEVER_OPEN: ReadonlyArray<readonly [string, string]> = [
   ['/api/connect/verify-login', 'A server-to-server sign-in check: not a staff action, and never through an AI app.'],
   ['/api/mcp', 'The AI Connector\'s own address, its OAuth and its cron: an AI app never changes how it signs in.'],
   ['/api/ai-connector', 'The AI Connector\'s own switches, access, tokens, brief and approvals: only a person in the ERP, never the AI app itself.'],
+  ['/api/supply-chain/content-report', 'A server-to-server report a staff member pressed in the project chat.'],
   ['/api/supply-chain/mcp-consent', 'The engine AI Connector\'s OAuth consent: the person decides in the ERP.'],
   ['/api/supply-chain/mcp-recheck', 'A server-to-server check: not a staff action.'],
   ['/api/supply-chain/pnl-rental-split', 'A server-to-server read: not a staff action.'],

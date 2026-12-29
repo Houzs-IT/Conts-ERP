@@ -8,6 +8,10 @@ const { notificationFeed } = vi.hoisted(() => ({
   notificationFeed: { current: [] as NotificationItem[] },
 }));
 
+vi.mock("../auth/AuthContext", () => ({
+  useAuth: () => ({ user: { id: 7 } }),
+}));
+
 vi.mock("../hooks/useNotifications", () => ({
   useNotifications: () => ({
     feed: notificationFeed.current,

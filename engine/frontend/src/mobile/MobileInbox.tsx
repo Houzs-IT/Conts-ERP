@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { useAuth } from "../auth/AuthContext";
+import { ReportMessage } from "../components/ReportMessage";
 import { api } from "../api/client";
 import { relativeTime, parseDate, todayInAppTz } from "../lib/utils";
 import {
@@ -229,8 +231,11 @@ function Row({
   unread: boolean;
   onOpen?: (item: NotificationItem) => void;
 }) {
+  const { user: me } = useAuth();
   const title = item.project_name || item.project_code || "Project";
+  const theirs = item.action === "note" && item.user_id !== me?.id;
   return (
+    <div>
     <button
       disabled={!onOpen}
       onClick={() => onOpen?.(item)}
@@ -259,5 +264,11 @@ function Row({
         {relativeTime(item.created_at)}
       </span>
     </button>
+    {theirs && (
+      <div style={{ padding: "0 13px 6px 64px" }}>
+        <ReportMessage projectId={item.project_id} activityId={item.id} />
+      </div>
+    )}
+    </div>
   );
 }

@@ -12,6 +12,7 @@ const EXCLUDED: ReadonlyArray<readonly [string, string]> = [
   ...MCP_BLOCKED_PREFIXES.map((p) => [p, "never through the AI connector (sign-in, private mail, sync, outside portals, server-to-server doors or the connector itself)"] as const),
   ["/api/pos", "POS PIN sign-in and sessions"],
   ["/api/presence", "the app's own online-status heartbeat"],
+  ["/api/projects/:id/activity", "reporting a message or a person: only a person's own press in the app"],
   ["/api/admin", "system health operations (IT only)"],
   ["/api/scm/admin", "system administration (IT only)"],
   ["/api/settings/ai-connector", "the AI connector's own switches: only an admin on the Settings screen"],
