@@ -6,7 +6,7 @@ import { dateTime, monthLabel } from '../../../lib/format';
 import type { OfficeKpiPayload } from '../../../lib/cleanerKpi';
 
 function approveBlockedReason(payload: OfficeKpiPayload): string | null {
-  if (!payload.hasMonthEnded) return 'Opens after month end.';
+  if (!payload.hasMonthEnded) return 'Approve after the month ends.';
   return payload.reviews.length ? null : 'No reviews yet.';
 }
 
@@ -46,7 +46,7 @@ export function KpiHeader({ payload, viewSwitch, isBusy, failure, onMonth, onApp
   return (
     <div data-live className="flex flex-wrap items-center gap-2 min-w-0">
       {viewSwitch}
-      <Select label="Month" size="lg" value={payload.month} onChange={onMonth}
+      <Select label="Month" value={payload.month} onChange={onMonth}
         options={months.map(month => ({ value: month, label: monthLabel(month, { long: true }) }))} />
       <span className="flex-1" />
       <ApprovalControls payload={payload} isBusy={isBusy} onApprove={onApprove} onReopen={onReopen} />

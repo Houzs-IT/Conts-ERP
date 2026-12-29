@@ -1,7 +1,7 @@
 // Conts only (not part of Houzs's code): Profit and loss by department — /scm/pnl?view=overall|rental|cleaning|
-// maintenance|renovation|company (finance, 18 Dec 2026; the design approved on the P&L canvas). Property OS lists the
-// views under Finance › Reports › Profit and loss; the view is chosen there, not on the page. What each view reads, and
-// why Rental is worked out as Rental less its two teams: profitAndLossData.ts.
+// maintenance|renovation|company (finance, 18 Dec 2026; the design approved on the P&L canvas). Property OS has one entry
+// for it, under Finance › Reports; the view is picked on top of the page (owner, 29 Dec 2026). What each view reads, and why
+// Rental is worked out as Rental less its two teams: profitAndLossData.ts.
 //
 // The page, in the parts every statement page has (statementParts.tsx): the period, the level and Excel / PDF; four figures
 // for the period (gross profit, income, cost of sales, gross margin); on Overall, each department's totals; then the
@@ -17,9 +17,10 @@ import { fmtSenPlain, fmtDate } from "../vendor/shared/format";
 import { mergeColumns, pnlLines, type FlatLine } from "../vendor/scm/lib/report-monthly";
 import type { ReportSheet } from "../vendor/scm/lib/report-sheet";
 import { useSubDepartments } from "./subDepartmentQueries";
-import { C, ChecksCard, Choice, SideTable, StatTiles, StatementHead, StatementTable, profitStats, td, th, useStatementPeriod } from "./statementParts";
+import { C, ChecksCard, Choice, DepartmentRow, SideTable, StatTiles, StatementHead, StatementTable, profitStats, td, th, useStatementPeriod } from "./statementParts";
 import { CHECKS_PATH, LEDGER_TITLE, TEAM_RECORDS, checkLines, recordsSideOf, withRecordsIncome, type Basis, type CheckedLine, type CleaningChecks } from "./pnlRecords";
 import { ledgerPnl, useRenoPerformance, type PnlResponse } from "./pnlQueries";
+import { actualLines, brandColumns } from "./pnlReno";
 import { CostSharesButton, PerformanceMissing, RenoPerformance } from "./RenoPerformance";
 import {
   COMPARISON_COLUMN, addSplits, ledgerComparison, recordsLines, recordsNotes, splitColumns, splitTilesOf, typeLines, typeNotes,
@@ -113,6 +114,14 @@ export function ProfitAndLoss() {
   const typesFailed = typesAsked && typesRead.isError;
   const typesOn = typesAsked && !typesFailed;
 
+  /* Renovation from the ledger, by brand (owner, 29 Dec 2026): the period's The Conts team beside the whole. If its P&L cannot
+     be had, the page says why and shows the statement without the brands. */
+  const theConts = view === "renovation" ? subs.data?.subDepartments.find((s) => s.fixedKey === "theconts") : undefined;
+  const brandsAsked = theConts !== undefined && reads.length > 0;
+  const brandsRead = useQuery({ ...ledgerPnl(columns[0]!, { subDepartment: theConts?.id }), enabled: brandsAsked });
+  const brandsFailed = brandsAsked && brandsRead.isError;
+  const brandsOn = brandsAsked && !brandsFailed;
+
   /* A team from the records: what its work earns inside the company, one request per column, added to the team's own lines
      in the ledger. If it cannot be had, the page says why and shows the ledger alone. */
   const team = view === "cleaning" || view === "maintenance" ? TEAM_RECORDS[view] : null;
@@ -140,7 +149,7 @@ export function ProfitAndLoss() {
   const results = useQueries({
     queries: columns.flatMap((col) => reads.map((q) => ledgerPnl(col, q))),
   });
-  const loading = subs.isLoading || settings.isLoading || results.some((r) => r.isLoading) || (splitOn && splitLoading) || (typesOn && typesRead.isLoading) || (teamOn && teamLoading);
+  const loading = subs.isLoading || settings.isLoading || results.some((r) => r.isLoading) || (splitOn && splitLoading) || (typesOn && typesRead.isLoading) || (brandsOn && brandsRead.isLoading) || (teamOn && teamLoading);
   const failed = subs.isError || settings.isError || results.some((r) => r.isError);
   const ledgerColumns: Array<{ key: string; lines: FlatLine[] }> = columns.flatMap((col, i) => {
     const got = reads.map((_, j) => results[i * reads.length + j]?.data);
@@ -157,13 +166,15 @@ export function ProfitAndLoss() {
   const splitData = splitOn && !splitLoading ? splitReads.map((r) => r.data).filter((d): d is RentalSplit => !!d) : [];
   const splitSum = own && splitData.length > 0 && splitData.length === splitMonths.length ? addSplits(splitData) : null;
   const types = typesOn ? typesRead.data : undefined;
-  /* The period's own column first: it has every line the contract types' have. */
+  /* The period in the contract types' columns or the brands', its own first: it has every line theirs have. */
+  const inside = types && own ? [own, ...typeLines(types)] : brandsOn && brandsRead.data && own ? actualLines(own.lines, pnlLines(brandsRead.data), own.key) : [];
+  const insideColumns = typesOn ? splitColumns : brandsOn ? brandColumns : null;
   const lines = splitOn ? (splitSum && own ? recordsLines(splitSum, own.lines) : [])
-    : typesOn ? (types && own ? mergeColumns([own, ...typeLines(types), ...perColumn.filter((c) => c !== own)]) : [])
+    : insideColumns ? (inside.length > 0 ? mergeColumns([...inside, ...perColumn.filter((c) => c !== own)]) : [])
       : mergeColumns(perColumn);
   const shown = linesAtLevel(lines, level);
   const tiles = splitOn ? (splitSum ? splitTilesOf(splitSum) : null) : own ? tilesOf(own.lines) : null;
-  const tableColumns = splitOn ? splitColumns(periodName) : typesOn ? [...splitColumns(periodName, columns[0]!.key), ...columns.slice(1)] : columns;
+  const tableColumns = splitOn ? splitColumns(periodName) : insideColumns ? [...insideColumns(periodName, columns[0]!.key), ...columns.slice(1)] : columns;
 
   /* Beside the statement: Overall's departments, and what sets Rental's profit apart from the ledger's. */
   const parts = view === "overall" ? results[0]?.data?.departments : undefined;
@@ -183,6 +194,7 @@ export function ProfitAndLoss() {
       "From the ledger: a voucher counts in the department and team it is tagged to.",
       ...(view === "rental" ? ["The Cleaning and Maintenance teams' lines are on their own pages."] : []),
       ...(types ? typeNotes(types) : []),
+      ...(brandsOn ? ["The Conts has the lines tagged to its team; Dream Crafter has every other line of Renovation, and the stock."] : []),
       ...(view === "overall" || view === "renovation" ? ["Opening and closing stock come from the stock records, not from vouchers."] : []),
     ]),
   ];
@@ -202,6 +214,7 @@ export function ProfitAndLoss() {
       ...(period.cut ? [period.cut] : []),
       ...(splitFailed ? ["The Unit report figures did not load: this is the ledger's ordinary Rental statement."] : []),
       ...(typesFailed ? ["The contract types did not load: this is Rental's statement without them."] : []),
+      ...(brandsFailed ? ["The brands did not load: this is Renovation's statement without them."] : []),
       ...(teamFailed ? [`The ${team!.name} did not load: this is the ledger alone.`] : []),
       ...(byDepartment ? [partsNote] : []),
       ...checks,
@@ -231,6 +244,7 @@ export function ProfitAndLoss() {
         file={shown.length === 0 ? null : { name: fileBase, sheet }}>
         {switches}
       </StatementHead>
+      <DepartmentRow view={view} />
 
       {plan && "missing" in plan ? (
         <p role="status" style={{ margin: 0, color: C.muted }}>
@@ -255,6 +269,11 @@ export function ProfitAndLoss() {
           {typesFailed && (
             <div role="alert" style={{ color: C.bad }}>
               The contract types for {periodName} did not load ({userErrorText(typesRead.error, "no answer")}), so this is Rental's statement without them. <button type="button" onClick={() => void typesRead.refetch()}>Retry</button>
+            </div>
+          )}
+          {brandsFailed && (
+            <div role="alert" style={{ color: C.bad }}>
+              The brands for {periodName} did not load ({userErrorText(brandsRead.error, "no answer")}), so this is Renovation's statement without them. <button type="button" onClick={() => void brandsRead.refetch()}>Retry</button>
             </div>
           )}
           {teamFailed && (

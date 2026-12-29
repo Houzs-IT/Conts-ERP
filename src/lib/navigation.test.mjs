@@ -44,7 +44,7 @@ test('one-side screens still switch the sidebar to their side', () => {
 });
 
 const { areaOfPath, screenClosed, findNav, subTabsFor } = await import('./navigation.ts');
-const { ENGINE_PATH, menuPathFor, openablePath } = await import('./scmEngine.ts');
+const { ENGINE_PATH, engineScreenAt, menuPathFor, openablePath, PNL_MOVED } = await import('./scmEngine.ts');
 
 test('The frame may open My claims on the ticked purchase orders, fifty at most', () => {
   // chew, 16 Dec 2026: tick several POs on the purchase order list and claim them together.
@@ -99,22 +99,24 @@ test('Deductions is a Unit report tab beside Airbnb reconciliation, no longer an
   assert.deepEqual(owners?.children?.map(tab => tab.key), ['owners', 'ownerStatements', 'ownerPayouts', 'contracts', 'ownerBanks', 'ownerPortal']);
 });
 
-test('Profit and loss and Airbnb fold: open on one of their own pages, then as the person leaves them', async () => {
-  const { foldedChildren } = await import('./navigation.ts');
-  const reports = navFor('management', true).flatMap(g => g.items).find(i => i.key === 'finance_reports');
-  const labels = (heads, path) => foldedChildren(reports.children, heads, path).map(c => c.label);
-  // On another page both are closed: one Profit and loss line, the rest of Reports after it.
-  assert.deepEqual(labels({}, '/finance/balance-sheet').slice(0, 2), ['Profit and loss', 'Receipts and payments']);
-  // On Cleaning both open, and Cleaning's neighbours show.
-  assert.deepEqual(labels({}, '/finance/profit-and-loss-cleaning').slice(0, 9),
-    ['Profit and loss', 'Overall', 'Airbnb', 'Rental', 'Cleaning', 'Maintenance', 'Renovation', 'Company', 'Receipts and payments']);
-  // On Overall, Airbnb stays closed until opened.
-  assert.deepEqual(labels({}, '/finance/profit-and-loss').slice(0, 6), ['Profit and loss', 'Overall', 'Airbnb', 'Renovation', 'Company', 'Receipts and payments']);
-  const airbnb = reports.children.find(c => c.heading && c.label === 'Airbnb').key;
-  assert.deepEqual(labels({ [airbnb]: true }, '/finance/profit-and-loss').slice(0, 8), ['Profit and loss', 'Overall', 'Airbnb', 'Rental', 'Cleaning', 'Maintenance', 'Renovation', 'Company']);
-  // Closed by the person on its own page: hidden all the same.
-  const pnl = reports.children.find(c => c.heading && c.label === 'Profit and loss').key;
-  assert.deepEqual(labels({ [pnl]: false }, '/finance/profit-and-loss-rental').slice(0, 2), ['Profit and loss', 'Receipts and payments']);
+test('Profit and loss is one entry on each side, and every address a department had opens it there', () => {
+  // Owner, 29 Dec 2026: the department is picked on top of the page, as on Receipts and payments, not in the menu.
+  const views = new Map();
+  for (const side of ['/finance', '/supply/finance']) {
+    const menu = `${side}/profit-and-loss`;
+    assert.equal(ENGINE_PATH[menu], '/scm/pnl');
+    assert.equal(menuPathFor('/scm/pnl?view=renovation', menu), menu);
+    for (const [from, to] of PNL_MOVED.filter(([f]) => f.startsWith(`${side}/`))) {
+      const { pathname, search } = new URL(to, 'https://erp.example');
+      const screen = engineScreenAt(pathname, search);
+      assert.equal(screen?.menu, menu, from);
+      assert.equal(ENGINE_PATH[from], undefined, from);
+      views.set(from, screen.enginePath);
+    }
+  }
+  const wanted = [['profit-and-loss-rental', 'rental'], ['profit-and-loss-cleaning', 'cleaning'], ['profit-and-loss-maintenance', 'maintenance'],
+    ['profit-and-loss-renovation', 'renovation'], ['profit-and-loss-company', 'company'], ['cleaning-pnl', 'cleaning']];
+  assert.deepEqual([...views], ['/finance', '/supply/finance'].flatMap(side => wanted.map(([slug, view]) => [`${side}/${slug}`, `/scm/pnl?view=${view}`])));
 });
 
 test('Reports holds reports only; the other pages it held have a menu entry elsewhere, once on each side', () => {
@@ -123,15 +125,15 @@ test('Reports holds reports only; the other pages it held have a menu entry else
   for (const [side, prefix, s, commissionIn] of [['rental', '/finance', '', 'HR'], ['supply', '/supply/finance', 'Supply', 'HOME']]) {
     const groups = everything.filter(g => g.workspace === side);
     const part = key => groups.flatMap(g => g.items).find(i => i.key === `finance_${key}${s}`)?.children ?? [];
-    assert.deepEqual(part('reports').filter(c => !c.path.startsWith(`${prefix}/profit-and-loss`)).map(c => c.label),
-      ['Receipts and payments', 'Balance sheet', 'Trial balance', 'Unit P&L', 'Rental unit costs', 'Spending by department', 'Renovation projects'], side);
+    assert.deepEqual(part('reports').map(c => c.label),
+      ['Profit and loss', 'Receipts and payments', 'Balance sheet', 'Trial balance', 'Unit P&L', 'Rental unit costs', 'Spending by department', 'Renovation projects'], side);
     assert.deepEqual(part('books').map(c => c.label), ['Journal entries', 'General ledger'], side);
     assert.ok(part('rental_bills').some(c => c.path === `${prefix}/maintenance-spend`), side);
     const groupOf = path => groups.filter(g => g.items.some(i => i.path === path)).map(g => g.label);
     assert.deepEqual(groupOf(`${prefix}/commission`), [commissionIn], side);
     assert.deepEqual(groupOf(`${prefix}/ai-usage`), ['SYSTEM'], side);
     // Each address is in the menu once, and opening it keeps the sidebar on its side.
-    const paths = groups.flatMap(g => g.items.flatMap(i => [i.path, ...(i.children ?? []).filter(c => !c.heading).map(c => c.path)])).filter(Boolean);
+    const paths = groups.flatMap(g => g.items.flatMap(i => [i.path, ...(i.children ?? []).map(c => c.path)])).filter(Boolean);
     for (const slug of ['journal-entries', 'general-ledger', 'maintenance-spend', 'commission', 'ai-usage']) {
       const path = `${prefix}/${slug}`;
       assert.equal(paths.filter(p => p === path).length, 1, path);

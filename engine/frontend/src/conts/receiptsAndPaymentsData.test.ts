@@ -40,7 +40,7 @@ describe("receipts and payments", () => {
       ["601-0010 · TILES", -30_000, -30_000, null],
       ["HOUSE SEVEN", -30_000, -30_000, null],
       ["601-0020 · PAINT", -5_000, -5_000, null],
-      ["HOUSE SEVEN", -5_000, -5_000, null],
+      ["HOUSE EIGHT", -5_000, -5_000, null],
       ["400-0000 · TRADE CREDITORS", -60_000, null, -60_000],
       ["SUPPLIER ONE", -50_000, null, -50_000],
       ["HOUSE SEVEN", -30_000, null, -30_000],
@@ -260,6 +260,44 @@ describe("Rental's own statement", () => {
   });
 });
 
+describe("Renovation's own statement", () => {
+  const month = alone(MONEY, "renovation");
+  const several = moneyColumns(MONEY, "renovation", both);
+
+  it("has a column for each brand, then the whole of Renovation, with each line's share beside a month alone", () => {
+    expect(month.map((c) => [c.label, c.sub])).toEqual([["The Conts", "Whole packages"], ["Dream Crafter", "By kind of work"], ["Total renovation", "Nov 2026"], ["% of revenue", undefined]]);
+    expect(several.map((c) => [c.label, c.sub])).toEqual([["The Conts", "Whole packages"], ["Dream Crafter", "By kind of work"], ["Total renovation", "Oct–Nov 2026"], ["Nov 2026", undefined], ["Oct 2026", undefined]]);
+  });
+
+  it("counts each line under its brand, down every total; the brands together are the whole", () => {
+    const lines = moneyLines(MONEY, "renovation", month);
+    expect(printed(lines, month.slice(0, 3))).toEqual([
+      ["Revenue", null, 50_000, 50_000],
+      ["Renovation income", null, 50_000, 50_000],
+      ["300-0001 · CUSTOMERS", null, 50_000, 50_000],
+      ["MR ONE", null, 50_000, 50_000],
+      ["Less: Cost of sales", -5_000, -30_000, -35_000],
+      ["Renovation cost", -5_000, -30_000, -35_000],
+      ["Fixture", -5_000, -30_000, -35_000],
+      ["601-0010 · TILES", null, -30_000, -30_000],
+      ["HOUSE SEVEN", null, -30_000, -30_000],
+      ["601-0020 · PAINT", -5_000, null, -5_000],
+      ["HOUSE EIGHT", -5_000, null, -5_000],
+      ["Gross profit", -5_000, 20_000, 15_000],
+      ["Receipts less payments", -5_000, 20_000, 15_000],
+      ["Receipts", 0, 50_000, 50_000],
+      ["Payments", -5_000, -30_000, -35_000],
+    ]);
+    // The share is of the whole's revenue.
+    expect(lines.find((l) => l.label === "Less: Cost of sales")!.cells.share!.pct).toBe(-70);
+  });
+
+  it("has the period by brand and then its months, a supplier of both brands under both", () => {
+    const supplier = moneyLines(MONEY, "renovation", several).find((l) => l.label === "SUPPLIER ONE")!;
+    expect(amounts(supplier, several.map((c) => c.key))).toEqual([-20_000, -30_000, -50_000, null, -50_000]);
+  });
+});
+
 const entry = (jeNo: string, names: string[], over: Partial<MoneyEntry> = {}): MoneyEntry =>
   ({ jeNo, entryDate: "2026-11-05", sourceType: "PV", sourceDocNo: `PV-${jeNo}`, reference: `PV-${jeNo}`, names, who: null, place: null, note: null, bank: "BANK ONE", amountSen: -10_000, ...over });
 
@@ -288,6 +326,15 @@ describe("a name's own entries", () => {
     // A document people have no name for is known by its number, or by the entry's.
     const ref = (over: Partial<MoneyEntry>) => { const { said, own } = ledgerOf(unit, [{ ...stay, ...over }]); return said.at(-1)!.of(own[0]!); };
     expect([ref({}), ref({ reference: null }), ref({ reference: null, sourceDocNo: null })]).toEqual(["PV-1", "PV-1", "1"]);
+  });
+
+  it("say the brand where both are among them: one alone is the column its name's figure is in", () => {
+    const [ours, theirs] = (["theconts", "dreamcrafter"] as const).map((brand) => entry(brand, ["SUPPLIER ONE", "HOUSE EIGHT"], { brand }));
+    const supplier = line("cost/renovation/400-0000/SUPPLIER ONE/HOUSE EIGHT");
+    expect(heads(supplier, [ours!, { ...ours!, jeNo: "3" }])).toEqual(["Date", "Bank or cash", "Ref"]);
+    expect(heads(supplier, [ours!, theirs!])).toEqual(["Date", "Brand", "Bank or cash", "Ref"]);
+    const { said, own } = ledgerOf(supplier, [ours!, theirs!]);
+    expect(own.map((e) => said[1]!.of(e))).toEqual(["The Conts", "Dream Crafter"]);
   });
 
   it("are a debit when money went out and a credit when it came in", () => {
@@ -330,5 +377,14 @@ describe("Excel and PDF", () => {
       .rows.find((r) => r.label.startsWith("05/11/2026"))!.cells;
     expect(of("TOWER A-2", 20_000)).toEqual([20_000, "", "", "", 20_000, 20_000, ""]);
     expect(of("TOWER A-1", 30_000)).toEqual(["", "", "", "", 30_000, 30_000, ""]);
+  });
+
+  it("have an entry of Renovation's under its own brand, though its name has both", () => {
+    const columns = moneyColumns(MONEY, "renovation", both);
+    const list = [entry("1", ["SUPPLIER ONE", "HOUSE EIGHT"], { brand: "theconts", entryDate: "2026-10-05", amountSen: -20_000 }), entry("2", ["SUPPLIER ONE", "HOUSE SEVEN"], { brand: "dreamcrafter", entryDate: "2026-10-06", amountSen: -30_000 })];
+    const sheet = moneySheet(columns, moneyLines(MONEY, "renovation", columns), (l) => (l.id === "cost/renovation/400-0000/SUPPLIER ONE" ? list : []));
+    expect(sheet.rows.filter((r) => /^0\d\/10\/2026/.test(r.label)).map((r) => [r.label, ...r.cells])).toEqual([
+      ["05/10/2026 · The Conts · BANK ONE · PV-1", -20_000, "", -20_000, "", -20_000], ["06/10/2026 · Dream Crafter · BANK ONE · PV-2", "", -30_000, -30_000, "", -30_000],
+    ]);
   });
 });

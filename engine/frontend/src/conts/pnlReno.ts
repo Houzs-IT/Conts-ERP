@@ -3,7 +3,7 @@
 //   · Performance: the renovation orders signed in the period, less what they are expected to cost, whatever was billed for
 //     them or spent on them so far (GET /accounting/reports/reno-performance; which orders count and at what share is in the
 //     backend's acc/reno-performance.ts);
-//   · Actual: the department in the ledger, as every other view's.
+//   · Actual: the department in the ledger, as every other view's, by brand too (owner, 29 Dec 2026).
 // Below the orders and their expected cost, Performance has the ledger's own lines: salaries, every other cost, the
 // expenses. So it differs from Actual by the income and the cost of the projects alone, and actualComparison goes from one
 // net profit to the other by those. A brand is a column: a The Conts order is a package at one price, a Dream Crafter order
@@ -59,14 +59,32 @@ export function sharesAt(rates: readonly CostShareSet[], month: string): CostSha
   return Object.fromEntries(RENO_KINDS.map((k) => [k, set?.[k] ?? 0])) as CostShares;
 }
 
-/* ── The statement ──────────────────────────────────────────────────────── */
+/* ── By brand ───────────────────────────────────────────────────────────── */
 
-/** The three columns. `cumulative` marks Total renovation, banded as the months-together column is. */
-export const brandColumns = (periodName: string): Array<MonthColumn & { sub: string }> => [
+/** The three columns. `cumulative` marks Total renovation, banded as the months-together column is; `totalKey`, its cells' key. */
+export const brandColumns = (periodName: string, totalKey = "total"): Array<MonthColumn & { sub: string }> => [
   { key: "theconts", label: BRAND_LABEL.theconts, sub: "Whole packages", from: "", to: "", cumulative: false },
   { key: "dreamcrafter", label: BRAND_LABEL.dreamcrafter, sub: "By kind of work", from: "", to: "", cumulative: false },
-  { key: "total", label: "Total renovation", sub: periodName, from: "", to: "", cumulative: true },
+  { key: totalKey, label: "Total renovation", sub: periodName, from: "", to: "", cumulative: true },
 ];
+
+/** The department's P&L in the ledger for a period, and each brand's. `supply`: the department's; `theConts`: its The Conts
+    team's. Every other line is Dream Crafter's, as in the ledger, those of no team too. An account the two brands cancel out on
+    is no line of the department's: put back at nothing, so that each brand has its own. */
+function byBrand(supply: FlatLine[], theConts: FlatLine[]): Record<RenoBrand | "total", FlatLine[]> {
+  const total = mergeColumns([{ key: "supply", lines: supply }, { key: "theconts", lines: theConts }])
+    .map(({ cells, ...l }): FlatLine => ({ ...l, amountSen: cells.supply?.amountSen ?? 0, pct: null }));
+  return { total, theconts: theConts, dreamcrafter: lessLines(total, [theConts]) };
+}
+
+/** Actual's lines in the three columns, the whole first: it has every line the brands have. `supply` and `theConts`: as
+    byBrand's; `totalKey`: as brandColumns'. */
+export function actualLines(supply: FlatLine[], theConts: FlatLine[], totalKey: string): Array<{ key: string; lines: FlatLine[] }> {
+  const of = byBrand(supply, theConts);
+  return [{ key: totalKey, lines: withPcts(of.total) }, ...BRANDS.map((key) => ({ key, lines: withPcts(of[key]) }))];
+}
+
+/* ── Performance's statement ────────────────────────────────────────────── */
 
 /* What the expected cost stands in for: the projects' own costs (601 to 604), an estimate of them (629), what suppliers
    took back or took off (690), and the stock (600, 699). */
@@ -102,21 +120,12 @@ function columnLines(p: RenoPerformanceAnswer, brand: RenoBrand | "total", ledge
   ];
 }
 
-/** The statement, with a cell per brand and the total, and the total's four figures. `supply`: the department's P&L in the
-    ledger for the period; `theConts`: its The Conts team's. Every line of no team is Dream Crafter's, as in the ledger. */
+/** The statement, with a cell per brand and the total, and the total's four figures. `supply` and `theConts`: as byBrand's. */
 export function renoStatement(p: RenoPerformanceAnswer, supply: FlatLine[], theConts: FlatLine[]): { lines: MonthlyLine[]; tiles: Tiles } {
-  /* An account the two brands cancel out on is no line of the department's: put back at nothing, so that each brand has its own. */
-  const whole = mergeColumns([{ key: "supply", lines: supply }, { key: "theconts", lines: theConts }])
-    .map(({ cells, ...l }): FlatLine => ({ ...l, amountSen: cells.supply?.amountSen ?? 0, pct: null }));
-  const total = withPcts(columnLines(p, "total", whole));
-  return {
-    lines: mergeColumns([
-      { key: "total", lines: total },
-      { key: "theconts", lines: withPcts(columnLines(p, "theconts", theConts)) },
-      { key: "dreamcrafter", lines: withPcts(columnLines(p, "dreamcrafter", lessLines(whole, [theConts]))) },
-    ]),
-    tiles: tilesOf(total),
-  };
+  const ledger = byBrand(supply, theConts);
+  const column = (key: RenoBrand | "total") => ({ key, lines: withPcts(columnLines(p, key, ledger[key])) });
+  const total = column("total");
+  return { lines: mergeColumns([total, ...BRANDS.map(column)]), tiles: tilesOf(total.lines) };
 }
 
 /* ── Compared with Actual ───────────────────────────────────────────────── */

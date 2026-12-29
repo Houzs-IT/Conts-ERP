@@ -130,11 +130,24 @@ describe("the Receipts and payments page", () => {
     draw("renovation");
     fireEvent.click(screen.getByRole("button", { name: "3 months" }));
     const table = await screen.findByRole("table", { name: "Receipts and payments · Renovation" });
-    await waitFor(() => expect(heads(table).slice(1)).toEqual(["Total Oct–Nov 2026", "Nov 2026", "Oct 2026"]));
+    await waitFor(() => expect(heads(table).slice(1)).toEqual(["The ContsWhole packages", "Dream CrafterBy kind of work", "Total renovationOct–Nov 2026", "Nov 2026", "Oct 2026"]));
     expect(screen.getByRole("note").textContent).toBe("The books start in Oct 2026, so earlier months are not shown.");
-    expect(texts(within(table).getByText("Less: Cost of sales").closest("tr")!)).toEqual(["Less: Cost of sales", "(950.00)", "(350.00)", "(600.00)"]);
+    expect(texts(within(table).getByText("Less: Cost of sales").closest("tr")!)).toEqual(["Less: Cost of sales", "(250.00)", "(700.00)", "(950.00)", "(350.00)", "(600.00)"]);
     expect(screen.getByText(/AutoCount's payments to suppliers \(to Oct 2026\) do not say which bill they paid\./)).toBeTruthy();
     expect(fetched).toContain("/accounting/reports/money-in-out?from=2026-10-01&to=2026-11-30");
+  });
+
+  it("has a column for each brand on Renovation, on the figures it has, and says how a line's brand is told", async () => {
+    draw();
+    await screen.findByRole("table", { name: "By department" });
+    expect(screen.queryByText(/Each line counts for the brand/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Renovation" }));
+    const table = await screen.findByRole("table", { name: "Receipts and payments · Renovation" });
+    expect(heads(table)).toEqual(["Renovation", "The ContsWhole packages", "Dream CrafterBy kind of work", "Total renovationNov 2026", "% of revenue"]);
+    expect(texts(within(table).getByText("Receipts less payments").closest("tr")!)).toEqual(["Receipts less payments", "(50.00)", "200.00", "150.00", "30.0%"]);
+    expect([tile("Receipts less payments"), tile("Receipts"), tile("Payments")]).toEqual(["RM 150.00", "RM 500.00", "RM 350.00"]);
+    expect(screen.getByText(/Each line counts for the brand of the team it is tagged to\./).textContent).toContain("Any other line with no team is Dream Crafter's, as on the Profit and loss.");
+    expect(fetched.filter((u) => u.startsWith("/accounting/reports/"))).toHaveLength(1);
   });
 
   it("has Rental in the categories of its Profit and loss, a column for each contract type, and asks for it when it is picked", async () => {
@@ -210,10 +223,10 @@ describe("the Receipts and payments page", () => {
     draw("renovation");
     fireEvent.click(screen.getByRole("button", { name: "3 months" }));
     const table = await screen.findByRole("table", { name: "Receipts and payments · Renovation" });
-    await waitFor(() => expect(within(table).getAllByRole("columnheader")).toHaveLength(4));
+    await waitFor(() => expect(within(table).getAllByRole("columnheader")).toHaveLength(6));
     const { line, row, click, isOpen } = lines(table);
     click("400-0000 · TRADE CREDITORS");
-    expect(texts(row("SUPPLIER ONE"))).toEqual(["SUPPLIER ONE", "(500.00)", "", "(500.00)"]);
+    expect(texts(row("SUPPLIER ONE"))).toEqual(["SUPPLIER ONE", "(200.00)", "(300.00)", "(500.00)", "", "(500.00)"]);
     click("SUPPLIER ONE");
     click("HOUSE EIGHT");
     const ledger = await within(table).findByRole("table", { name: "400-0000 · TRADE CREDITORS · SUPPLIER ONE · HOUSE EIGHT · Oct–Nov 2026" });

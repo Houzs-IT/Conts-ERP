@@ -99,6 +99,22 @@ every pull request.
 - The first screen answers why the person opened it: the owner sees the payout, Today shows who arrives and leaves.
 - No hint that says what a row or button plainly does. Screen code has no look-behind patterns (old iPhones).
 
+## 10. Boxes, rows and headings (Reviews first)
+
+Reviews follows these today through `.reviews-page` and `src/pages/reviews/reviewUi.tsx`. Other pages move over one at a time.
+
+- Headings: a section is an h2 at 15px (`text-heading`), a card is an h3 at 13px (`text-copy font-semibold`). Small uppercase
+  labels are `Eyebrow`, one letter spacing (0.12em).
+- Padding: a card is 20px, 16px on a phone. Rows inside it start on the same left edge as its heading.
+- Borders: one grey `line` border and `--shadow-card` round the card, `line-soft` for everything inside it. No box in a box.
+- Buttons and fields: 36px, 44px on a phone.
+- Number boxes: `ReviewTile`. The colour goes on the number, never on the box.
+- Filled means a fact (`StatusBadge`). Outlined means you can press it (a filter); the chosen one is black.
+- A chevron on the left opens the row here, and the open row turns `muted`. A chevron on the right goes to another view.
+- Links inside text are underlined. Keyboard focus is one `gold-ink` ring.
+- The sparkle icon means cleaning and nothing else.
+- Say it in words when an icon could be read two ways: "Liked" and "Disliked", not a plus and a minus.
+
 ## The checks
 
 | Check (`scripts/checks/`) | Fails on |

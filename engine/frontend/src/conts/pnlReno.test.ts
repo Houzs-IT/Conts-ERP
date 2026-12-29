@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { FlatLine, MonthlyLine } from "../vendor/scm/lib/report-monthly";
-import { actualComparison, amountOf, brandColumns, countedOf, ordersSheets, performanceChecks, renoStatement, sharesAt, type CostShareSet, type RenoOrder, type RenoPerformanceAnswer } from "./pnlReno";
+import { mergeColumns, type FlatLine, type MonthlyLine } from "../vendor/scm/lib/report-monthly";
+import { actualComparison, actualLines, amountOf, brandColumns, countedOf, ordersSheets, performanceChecks, renoStatement, sharesAt, type CostShareSet, type RenoOrder, type RenoPerformanceAnswer } from "./pnlReno";
 import { linesAtLevel, statementSheet } from "./profitAndLossData";
 
 // Renovation's Performance (owner, 29 Dec 2026): the orders signed and what they are expected to cost, over the ledger's
@@ -38,16 +38,15 @@ const SUPPLY: FlatLine[] = [
   fixed("blk:expenses", "block"), row(1, "900-0010", 3_000), fixed("tot:expenses", "total", 3_000),
   fixed("net:net", "net", 2_200),
 ];
-/* The Conts' own part, with the whole stock, which every team's P&L has. */
+/* The Conts' own part. The stock is not in it: it is with the lines of no team. */
 const THE_CONTS: FlatLine[] = [
   fixed("blk:tradingIncome", "block"), row(1, "501-0010", 10_000), fixed("tot:tradingIncome", "total", 10_000),
   fixed("blk:costOfSales", "block"),
   heading(1, "620-0000", 6_000), heading(2, "602-0000", 2_000), row(3, "602-0010", 2_000), heading(2, "606-0000", 4_000), row(3, "606-0010", 4_000),
-  row(1, "600-0000", 2_000), row(1, "699-0000", -3_000),
-  fixed("tot:costOfSales", "total", 5_000), fixed("net:gross", "net", 5_000),
+  fixed("tot:costOfSales", "total", 6_000), fixed("net:gross", "net", 4_000),
   fixed("blk:otherIncome", "block"), fixed("tot:otherIncome", "total", 0),
   fixed("blk:expenses", "block"), row(1, "900-0010", 1_000), fixed("tot:expenses", "total", 1_000),
-  fixed("net:net", "net", 4_000),
+  fixed("net:net", "net", 3_000),
 ];
 const { lines, tiles } = renoStatement(ANSWER, SUPPLY, THE_CONTS);
 const amounts = (id: string, from: readonly MonthlyLine[] = lines) => ["theconts", "dreamcrafter", "total"].map((k) => from.find((l) => l.id === id)?.cells[k]?.amountSen);
@@ -113,6 +112,29 @@ describe("Renovation's Performance", () => {
     const nothing = renoStatement({ ...ANSWER, kinds: [], discountSen: 0, orders: [] }, SUPPLY, THE_CONTS);
     expect(nothing.lines.find((l) => l.id === "net:net")!.cells.total!.amountSen).toBe(-12_800);
     expect(nothing.tiles).toEqual({ profitSen: -10_500, incomeSen: 0, costSen: 10_500, marginPct: null });
+  });
+});
+
+describe("Renovation's Actual", () => {
+  const actual = (theConts: FlatLine[]) => mergeColumns(actualLines(SUPPLY, theConts, "2026-11"));
+  const cellsOf = (id: string, from: readonly MonthlyLine[]) => ["theconts", "dreamcrafter", "2026-11"].map((k) => { const c = from.find((l) => l.id === id)?.cells[k]; return c ? [c.amountSen, c.pct] : null; });
+
+  it("is the ledger's own statement with each brand's part of it: what is not The Conts' is Dream Crafter's, the stock too", () => {
+    const own = actual(THE_CONTS);
+    expect(own.map((l) => l.id)).toEqual(SUPPLY.map((l) => l.id));
+    expect(own.map((l) => l.cells["2026-11"]!.amountSen)).toEqual(SUPPLY.map((l) => l.amountSen));
+    expect(cellsOf("tot:tradingIncome", own)).toEqual([[10_000, 100], [20_000, 100], [30_000, 100]]);
+    expect(cellsOf("acc:602-0010", own)).toEqual([[2_000, 20], [7_000, 35], [9_000, 30]]);
+    // An account one brand alone has is not the other's at 0.00.
+    expect([cellsOf("acc:606-0010", own), cellsOf("acc:699-0000", own)]).toEqual([[[4_000, 40], null, [4_000, 13.3]], [null, [-3_000, -15], [-3_000, -10]]]);
+    expect(cellsOf("net:gross", own)).toEqual([[4_000, 40], [500, 2.5], [4_500, 15]]);
+    expect(cellsOf("net:net", own)).toEqual([[3_000, 30], [-800, -4], [2_200, 7.3]]);
+  });
+
+  it("has an account the two brands cancel out on, at nothing in the whole", () => {
+    const theirs = [...THE_CONTS];
+    theirs.splice(theirs.findIndex((l) => l.code === "606-0010") + 1, 0, row(3, "606-0030", 700));
+    expect(cellsOf("acc:606-0030", actual(theirs)).map((c) => c?.[0])).toEqual([700, -700, 0]);
   });
 });
 

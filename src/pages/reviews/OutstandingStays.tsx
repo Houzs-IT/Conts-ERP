@@ -1,6 +1,6 @@
-import { Link } from 'react-router-dom';
-import { StatTile } from '../../components/Metric';
-import { Card } from '../../components/Card';
+import { useState } from 'react';
+import { Button } from '../../components/Button';
+import { Eyebrow } from '../../components/Metric';
 import { DataTable, type Column } from '../../components/DataTable';
 import { PageControls } from '../../components/PageControls';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -14,7 +14,7 @@ import { useUrlState, FilterSelect } from '../finance/listKit';
 import { ListToolbar } from '../../components/ListToolbar';
 import type { BookingChannel } from '../../lib/types';
 import type { PlaceRow } from './ReviewsOverview';
-const Tile = StatTile;
+import { CARD_INSET, ReviewSurface, ReviewTile, ROW_FOCUS, TextLink, TILE_GRID } from './reviewUi';
 
 interface Stay {
   reservationId: string; channel: BookingChannel; guestName: string; checkIn: string; checkOut: string; bookingRef: string | null;
@@ -28,6 +28,7 @@ interface Payload {
   perUnit: { unitId: string; unitNumber: string; propertyId: string | null; propertyName: string | null; withoutReview: number; windowOpen: number }[];
   data: Stay[];
 }
+const TOP_UNITS_SHOWN = 10;
 const CHANNELS = [{ value: 'airbnb', label: 'Airbnb' }, { value: 'booking_com', label: 'Booking.com' }, { value: 'agoda', label: 'Agoda' }, { value: 'direct', label: 'Direct' }];
 
 /** Outstanding tab: finished reservations that have not left a review, newest checkout first, with how many days
@@ -45,11 +46,15 @@ export function OutstandingStays() {
   const buildings = [...new Map((places.data?.data ?? []).filter(p => p.propertyId).map(p => [p.propertyId!, buildingName(p.propertyName ?? '')])).entries()];
   const units = (places.data?.data ?? []).filter(p => !f.propertyId || p.propertyId === f.propertyId);
   const set = (patch: Record<string, string | null>) => url.set({ ...patch, page: null });
+  const [isShowingAllUnits, setIsShowingAllUnits] = useState(false);
+  const perUnit = data?.perUnit ?? [];
+  const hasMoreUnits = perUnit.length > TOP_UNITS_SHOWN;
+  const shownUnits = isShowingAllUnits ? perUnit : perUnit.filter((unit, rank) => rank < TOP_UNITS_SHOWN || unit.unitId === f.unitId);
   const windows = data ? Object.entries(data.windowDays).map(([c, d]) => `${channelLabel(c as BookingChannel)} ${d} days`).join(', ') : '';
 
   const columns: Column<Stay>[] = [
     { key: 'guest', label: 'Guest', value: r => r.guestName, hideable: false, phone: 'title', width: 160,
-      render: r => <Link to={`/reservations/bookings?open=${encodeURIComponent(r.reservationId)}`} className="font-medium text-ink no-underline hover:underline" onClick={e => e.stopPropagation()}>{r.guestName}</Link>,
+      render: r => <TextLink to={`/reservations/bookings?open=${encodeURIComponent(r.reservationId)}`} className="font-medium" onClick={e => e.stopPropagation()}>{r.guestName}</TextLink>,
       sub: r => r.bookingRef ?? '' },
     { key: 'unit', label: 'Unit', value: r => `${r.propertyName ?? ''} ${r.unitNumber}`.trim(), render: r => r.unitNumber, sub: r => buildingName(r.propertyName ?? ''), width: 150 },
     { key: 'channel', label: 'Channel', type: 'channel', value: r => r.channel, width: 110 },
@@ -60,18 +65,18 @@ export function OutstandingStays() {
       status: r => r.windowClosed ? { label: 'Window closed', tone: 'neutral' } : { label: 'Can still review', tone: 'info' },
       render: r => <StatusBadge tone={r.windowClosed ? 'neutral' : 'info'} label={r.windowClosed ? 'Window closed' : 'Can still review'} size="sm" /> },
     { key: 'message', label: '', sortable: false, noExport: true, width: 120, phone: 'meta',
-      render: r => r.threadId ? <Link to={`/communication/inbox?thread=${encodeURIComponent(r.threadId)}`} onClick={e => e.stopPropagation()} className="text-ink-2 text-meta">Message guest</Link> : null },
+      render: r => r.threadId ? <TextLink to={`/communication/inbox?thread=${encodeURIComponent(r.threadId)}`} onClick={e => e.stopPropagation()} className="text-meta">Message guest</TextLink> : null },
   ];
 
   return (
     <>
       {error && <StaleBanner message={`Showing the last list we have. ${error}`} onRetry={reload} />}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 sm:gap-4">
-        <Tile label="Checked out" value={t ? count(t.checkedOut) : '—'} hint={data ? `${dateRange(data.from, data.to)}` : undefined} />
-        <Tile label="Reviewed" value={t ? count(t.reviewed) : '—'} />
-        <Tile label="No review yet" value={t ? count(t.notReviewed) : '—'} tone={t?.notReviewed ? 'warning' : undefined} hint={t ? `${count(t.notReviewed - t.windowClosed)} can still review` : undefined} />
-        <Tile label="Review rate" value={t?.reviewRate != null ? `${t.reviewRate}%` : '—'} />
-        <Tile label="Window closed" value={t ? count(t.windowClosed) : '—'} hint={windows ? `After ${windows}` : undefined} />
+      <div className={cx(TILE_GRID, 'md:grid-cols-3 xl:grid-cols-5')}>
+        <ReviewTile label="Checked out" value={t ? count(t.checkedOut) : '-'} hint={data ? `${dateRange(data.from, data.to)}` : undefined} />
+        <ReviewTile label="Reviewed" value={t ? count(t.reviewed) : '-'} />
+        <ReviewTile label="No review yet" value={t ? count(t.notReviewed) : '-'} tone={t?.notReviewed ? 'warning' : undefined} hint={t ? `${count(t.notReviewed - t.windowClosed)} can still review` : undefined} />
+        <ReviewTile label="Review rate" value={t?.reviewRate != null ? `${t.reviewRate}%` : '-'} />
+        <ReviewTile label="Window closed" value={t ? count(t.windowClosed) : '-'} hint={windows ? `Closes: ${windows}` : undefined} />
       </div>
 
       <ListToolbar
@@ -85,7 +90,7 @@ export function OutstandingStays() {
             options: [{ value: 'open', label: 'Can still review' }, { value: 'closed', label: 'Window closed' }] },
         ]}
         panelExtra={<>
-          <h5 className="m-0 mb-1.5 text-caption font-semibold uppercase tracking-[0.08em] text-muted-ink">Checked out</h5>
+          <div className="mb-1.5"><Eyebrow>Checked out</Eyebrow></div>
           <div className="grid grid-cols-2 gap-1.5">
             <DateField aria-label="Checked out from" value={f.from || data?.from || ''} onChange={v => set({ from: v || null })} />
             <DateField aria-label="Checked out to" value={f.to || data?.to || ''} onChange={v => set({ to: v || null })} />
@@ -98,26 +103,31 @@ export function OutstandingStays() {
         right={data ? <span className="text-meta text-muted-ink tabular-nums">{dateRange(data.from, data.to)}</span> : undefined}
       />
 
-      {data && data.perUnit.length > 0 && (
-        <Card>
-          <div className="px-4 sm:px-5 py-3 flex flex-col gap-2">
-            <span className="text-caption font-semibold tracking-[0.12em] uppercase text-muted-ink">No review yet, per unit</span>
+      {perUnit.length > 0 && (
+        <ReviewSurface>
+          <div className={cx(CARD_INSET, 'flex flex-col gap-3 items-start')}>
+            <h3 className="m-0 text-copy font-semibold">{hasMoreUnits && !isShowingAllUnits ? 'Units with most missing reviews' : 'No review yet, per unit'}</h3>
             <div className="flex flex-wrap gap-2">
-              {data.perUnit.map(u => {
-                const on = f.unitId === u.unitId;
+              {shownUnits.map(unit => {
+                const isSelected = f.unitId === unit.unitId;
                 return (
-                  <button key={u.unitId} type="button" onClick={() => set({ unitId: on ? null : u.unitId })} aria-pressed={on}
-                    className={cx('inline-flex items-center gap-2 h-8 px-3 rounded-full border border-solid cursor-pointer [font-family:inherit] text-meta',
-                      on ? 'border-black bg-black text-white' : 'border-line bg-card text-ink')}>
-                    <span className="truncate max-w-[180px]">{buildingName(u.propertyName)} {u.unitNumber}</span>
-                    <span className="font-semibold tabular-nums">{u.withoutReview}</span>
-                    {u.windowOpen > 0 && <span className={on ? 'text-on-dark' : 'text-muted-ink'}>· {u.windowOpen} open</span>}
+                  <button key={unit.unitId} type="button" onClick={() => set({ unitId: isSelected ? null : unit.unitId })} aria-pressed={isSelected}
+                    className={cx('inline-flex items-center gap-2 h-9 max-md:h-11 px-3 rounded-full border border-solid cursor-pointer [font-family:inherit] text-meta', ROW_FOCUS,
+                      isSelected ? 'border-black bg-black text-white' : 'border-line-strong bg-card hover:bg-muted text-ink')}>
+                    <span className="truncate max-w-[180px]">{buildingName(unit.propertyName)} {unit.unitNumber}</span>
+                    <span className="font-semibold tabular-nums">{unit.withoutReview}</span>
+                    {unit.windowOpen > 0 && <span className={isSelected ? 'text-on-dark' : 'text-muted-ink'}>· {unit.windowOpen} open</span>}
                   </button>
                 );
               })}
             </div>
+            {hasMoreUnits && (
+              <Button size="sm" variant="secondary" aria-expanded={isShowingAllUnits} onClick={() => setIsShowingAllUnits(isShowing => !isShowing)}>
+                {isShowingAllUnits ? 'Show fewer' : `Show all ${perUnit.length} units`}
+              </Button>
+            )}
           </div>
-        </Card>
+        </ReviewSurface>
       )}
 
       <DataTable<Stay> id="reviews.outstanding" urlPrefix="s" columns={columns} rows={data?.data ?? null} rowKey={r => r.reservationId}
@@ -126,8 +136,8 @@ export function OutstandingStays() {
         filtered={Object.values(f).some(Boolean)} onClearFilters={() => set({ from: null, to: null, channel: null, propertyId: null, unitId: null, window: null })}
         empty={{ title: 'Every finished reservation in this range left a review', icon: 'Star' }} />
       {data && data.total > size && (
-        <Card><PageControls page={page} pageSize={size} total={data.total} onPage={p => url.set({ page: p > 1 ? String(p) : null })}
-          onSize={s => url.set({ size: String(s), page: null })} noun="reservations" /></Card>
+        <ReviewSurface><PageControls page={page} pageSize={size} total={data.total} onPage={p => url.set({ page: p > 1 ? String(p) : null })}
+          onSize={s => url.set({ size: String(s), page: null })} noun="reservations" /></ReviewSurface>
       )}
     </>
   );

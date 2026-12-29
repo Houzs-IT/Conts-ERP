@@ -547,6 +547,7 @@
  "POST /api/reservations/mark-paid-out": "AFFAFFFU",
  "POST /api/residence-rules": "AAFFFFFU",
  "POST /api/reviews/[id]/draft": "EEEEFFFU",
+ "POST /api/reviews/[id]/handled": "AAAAFFFU",
  "POST /api/reviews/[id]/reply": "AAAAFFFU",
  "POST /api/reviews/cleaner-kpi/approve": "AAAAFFFU",
  "POST /api/reviews/cleaner-kpi/import": "AAAAFFFU",

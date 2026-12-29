@@ -3,13 +3,14 @@
 // 28 Dec 2026: the same format as the P&L) are drawn with the same parts, so they stay one design:
 //   · useStatementPeriod — the month, how many months back (1, 3, 6, 12, or the fiscal year to date) and the level (L1–L5);
 //   · StatementHead      — the title, and the toolbar that sets them, with Excel and PDF;
+//   · DepartmentRow      — the departments, one of them picked;
 //   · StatTiles          — the four figures for the period;
 //   · SideTable          — a small table beside the statement;
 //   · ChecksCard         — what finance should check beside it;
 //   · StatementTable     — one column for one month, or the months together first and then each month, newest first.
 // A figure is the positive amount it is; only one below zero prints in parentheses (fmtSenPlain, as every Finance report).
 import { Fragment, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { ChevronDown, ChevronLeft, ChevronRight, Download, Printer } from "lucide-react";
 import { fmtSenPlain } from "../vendor/shared/format";
 import { monthsBack, type MonthColumn, type MonthlyLine } from "../vendor/scm/lib/report-monthly";
@@ -19,7 +20,7 @@ import { generateReportPdf } from "../vendor/scm/lib/report-sheet-pdf";
 import { fiscalYearStart, useLedgerSettings } from "./ledgerSettings";
 import { shiftMonth, thisMonth } from "./months";
 import { VisibleWidth } from "./VisibleWidth";
-import { LEVELS, MONTH_NAMES, SPANS, cellOf, monthWords, periodColumns, spanLabel, spanMonths, type SideColumn, type Span, type Tiles } from "./profitAndLossData";
+import { LEVELS, MONTH_NAMES, PNL_VIEWS, SPANS, cellOf, monthWords, periodColumns, spanLabel, spanMonths, type PnlView, type PnlViewInfo, type SideColumn, type Span, type Tiles } from "./profitAndLossData";
 
 /* The design's look, on the engine's own colours, so night mode follows. */
 export const C = {
@@ -180,6 +181,17 @@ export function StatementHead({ title, name, description, period, file, children
         </div>
         <ExportMenu file={file} />
       </div>
+    </div>
+  );
+}
+
+/** The page's department, picked on the page (owner, 29 Dec 2026) and kept in its address; the period stays as it is. `views`:
+    the departments there are. */
+export function DepartmentRow({ view, views = PNL_VIEWS }: { view: PnlView; views?: readonly PnlViewInfo[] }) {
+  const [, setParams] = useSearchParams();
+  return (
+    <div style={{ display: "flex" }}>
+      <Choice label="Department" value={view} options={views.map((v) => ({ id: v.id, label: v.label }))} onChange={(v) => setParams({ view: v }, { replace: true })} />
     </div>
   );
 }
