@@ -1,3 +1,10 @@
+-- APPLIED to production on 29 Dec 2026 (14:48 Malaysian time) as migration 0570_ended_units_statements
+-- (migrate-production.yml, --only=0570_ended_units_statements, the dry run first), after #2174 was merged. Kept here, not in
+-- migrations-pg: a one-off change of production rows; public.pos_migrations keeps its row. November was then recorded in
+-- the books again from its Unit report (14:49). Checked the same afternoon (read only): the owners' share invoice of
+-- November is down by the two units' lines and by nothing else, keeps its number and its day, and reads PAID; every other
+-- owner's statement from September, every other lock and every owner adjustment is as it was; the Unit report lists neither
+-- unit from October.
 -- 0570_ended_units_statements: two units the company no longer runs still have statements for months after their contracts
 -- ended, made of nothing but the contract's monthly minimum, which was never paid.
 -- chew, 29 Dec 2026, asked whether the company still runs them: "都没有做了" (neither, any more).
