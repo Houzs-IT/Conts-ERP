@@ -59,6 +59,7 @@ export function consumeContsSignIn(): void {
     // Not after the sign-in check: New PO sat on grey boxes while its files waited for it (24 Dec 2026).
     void import("../lib/prefetch-routes").then((m) => m.loadOpeningPage(path)).catch(() => {});
     if (t && path.startsWith("/scm/sales-orders")) void import("./openingRequests").then((m) => m.startOpeningRequest(path)).catch(() => {});
+    if (t && /^\/renovation\/projects(\?|$)/.test(path)) void import("./openingProjects").then((m) => m.startOpeningProjects()).catch(() => {});
   } catch {
     window.history.replaceState(null, "", "/");
   }

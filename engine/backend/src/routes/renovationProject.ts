@@ -44,6 +44,7 @@ import { SUPPLY_CONDITION_LABEL } from "../services/renovation/conditions";
 import { projectPicViewReady, staffViewReady, syncPeopleFromUsers } from "../services/renovation/peopleSync";
 import { brandVisibleSql, loadBrandSide } from "../services/projectBrandScope";
 import { hasPermission } from "../services/permissions";
+import { createStepTimer, serverTimingHeader, type StepTimer } from "../scm/lib/step-timer";
 import { DESIGN_OVERRIDE_PERMISSION, amendmentNeedsApproval, amendmentState } from "../services/renovation/designAmendments";
 
 type Ctx = Context<{ Bindings: Env }>;
@@ -87,9 +88,11 @@ async function peopleRefusal(c: Ctx, companyId: number, ids: Array<number | null
   return Number(r?.n ?? 0) === list.length ? null : "person_not_found";
 }
 
-async function loadViews(c: Ctx, opts: { projectId?: number; includeArchived?: boolean }) {
+async function loadViews(c: Ctx, opts: { projectId?: number; includeArchived?: boolean }, stepTimer?: StepTimer) {
   const rows = await loadProjectRows(db(c), coSql(c, "p.company_id") + (opts.projectId == null ? brandVisibleSql(await loadBrandSide(db(c), c.get("user"))) : ""), opts);
+  stepTimer?.lap("projects");
   const facts = await loadRenovationFacts(db(c), rows, { checklistKeys: BOARD_CHECKLIST_KEYS });
+  stepTimer?.lap("facts");
   const today = todayMyt();
   const list = rows.map((p) => {
     const f = facts.get(p.id)!;
@@ -97,7 +100,9 @@ async function loadViews(c: Ctx, opts: { projectId?: number; includeArchived?: b
   });
   /* The step is computed here, so this is where a project reaching (or leaving) Closed gets its end date written. */
   for (const { f, v } of list) await syncProjectDates(db(c), f, v, today);
+  stepTimer?.lap("steps");
   await syncStepSla(db(c), list, today);
+  stepTimer?.lap("sla");
   return list;
 }
 
@@ -110,7 +115,9 @@ async function resyncDates(c: Ctx, id: number): Promise<void> {
 
 app.get("/board-rows", requirePageAccess("projects.list"), failClosed(async (c) => {
   const hideMoney = financeHiddenForUser(c.get("user"));
-  const list = await loadViews(c, { includeArchived: c.req.query("archived") === "1" });
+  const stepTimer = createStepTimer("board");
+  const list = await loadViews(c, { includeArchived: c.req.query("archived") === "1" }, stepTimer);
+  c.header("Server-Timing", serverTimingHeader(stepTimer));
   // Every catalog category in catalog order, for the list's Renovation layer; each view carries the full catalog.
   const categories = (list[0]?.v.stageLayers.renovation.categories ?? []).map((k) => ({ code: k.code, label: k.label }));
   return c.json({ data: list.map(({ f, v }) => boardRowOf(f, v, { hideMoney })), arrivalLabels: SUPPLY_CONDITION_LABEL, categories });

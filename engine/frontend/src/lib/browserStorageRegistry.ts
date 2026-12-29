@@ -106,6 +106,7 @@ export const BROWSER_STORAGE_KEY_REGISTRY: readonly StorageKeyRegistration[] = [
   { id: "po-from-receipt-location", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts.poFromReceipt.location.<floatId>", matches: prefix("conts.poFromReceipt.location.") },
   // How the Sales orders list opens on this browser (sort, rows per page), read before the page is on screen.
   { id: "so-list-opening", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts:so-list-opening", matches: exact("conts:so-list-opening") },
+  { id: "project-list-order-columns", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts:project-list-order-columns", matches: exact("conts:project-list-order-columns") },
   { id: "posting-rules-agreed", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts.postingRules.<user> (agreed to the chat rules on this device; no record data)", matches: prefix("conts.postingRules.") },
   { id: "pwa-dismissals", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "pwa:<surface>:dismissed-at", matches: prefix("pwa:") },
   // Native-app opt-ins, per DEVICE and per install. Currently just the
@@ -187,6 +188,8 @@ export const PRODUCTION_STORAGE_CALLERS = [
   "components/useAnnouncementBanner.ts",
   // conts:so-list-opening (DEVICE_PREF): how the Sales orders list opens, nothing about a person or a record.
   "conts/openingRequests.ts",
+  // conts:project-list-order-columns (DEVICE_PREF): whether the project list shows an order column.
+  "pages/renovation-beta/projectListQueries.ts",
   "hooks/useIdentityPreference.ts",
   "hooks/useListMemory.ts",
   "hooks/useLocalStorage.ts",
