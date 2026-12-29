@@ -701,7 +701,7 @@ export const StockTakeDetail = () => {
           scroll container, and a sticky header then sticks to a box that never
           scrolls (owner 2026-10-06: the header must stay on screen). */}
       <section className={styles.card} style={{ overflow: 'clip' }}>
-        <div className={styles.cardHeader}>
+        <div className={styles.cardHeader} style={{ flexWrap: 'wrap' }}>
           <h2 className={styles.cardTitle}>
             Count sheet
             <span style={{
