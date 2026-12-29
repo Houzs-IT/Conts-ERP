@@ -163,3 +163,8 @@
   .ask > .wall { grid-column: 1 / -1; }
   .pickLine { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; }
 }
+
+@container paint-block (max-width: 400px) {
+  .pickLine { grid-template-columns: minmax(0, 1fr) 44px; }
+  .pickLine > :first-child { grid-column: 1 / -1; }
+}
