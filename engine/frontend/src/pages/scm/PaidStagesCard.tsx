@@ -1,8 +1,8 @@
 /* Self-check: the renovation instalments the customer has paid in full with no invoice yet, and why each has none
    (owner, 29 Dec 2026; backend routes/renovation paid-stages). Here finance lets the system issue them by itself, and
    issues the ones nothing stops. The rest need somebody: a cancelled invoice, a credit note, a contract with no advance
-   account, or invoices held on the order. */
-import { useState } from 'react';
+   account, an invoice not in the books yet, or invoices held on the order. */
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
@@ -16,8 +16,9 @@ import { fmtDate, fmtSen } from '../../vendor/shared/format';
 
 interface Stage {
   soDocNo: string; projectName: string | null; seq: number; label: string; amountSen: number; invoiceDate: string;
-  why: 'ready' | 'held' | 'no_account' | 'cancelled' | 'credit_note';
-  cancelledDocNo: string | null; heldBy: string | null; heldAt: string | null;
+  why: 'ready' | 'held' | 'no_account' | 'not_posted' | 'cancelled' | 'credit_note';
+  /** The invoice `why` is about: the one cancelled, or the one not in the books. */
+  docNo: string | null; heldBy: string | null; heldAt: string | null;
 }
 interface Left { soDocNo: string; reason: string; noTime: boolean }
 interface Run { issued: IssuedInvoice[]; left: Left[] }
@@ -30,12 +31,13 @@ const good = 'var(--c-secondary-a)';
 const bad = 'var(--c-festive-b)';
 const small = { fontSize: 'var(--fs-13)' } as const;
 
-function whyText(s: Stage): string {
+function whyText(s: Stage): ReactNode {
   switch (s.why) {
     case 'ready': return 'Ready: nothing stops it.';
-    case 'cancelled': return `Its invoice ${s.cancelledDocNo ?? ''} was cancelled. If it is still due, press Bill on the order; if not, tick Hold invoices there.`;
+    case 'cancelled': return `Its invoice ${s.docNo ?? ''} was cancelled. If it is still due, press Bill on the order; if not, tick Hold invoices there.`;
     case 'credit_note': return 'The contract is now below what is invoiced: press Bill on the order to raise the credit note.';
-    case 'no_account': return 'The contract has no advance account yet: press Post contract on the order.';
+    case 'not_posted': return `${s.docNo ?? 'An invoice'} on this contract is not in the books yet: press Book beside it on this page first.`;
+    case 'no_account': return <>The contract has no advance account to post to. One from before go-live gets it in <Link to="/scm/ledger-setup">Ledger setup</Link>, under Renovation contracts at go-live.</>;
     case 'held': return `Held${s.heldBy ? ` by ${s.heldBy}` : ''}${s.heldAt ? ` on ${fmtDate(s.heldAt)}` : ''}.`;
   }
 }
@@ -111,7 +113,7 @@ export const PaidStagesCard = () => {
   const switchTo = async (on: boolean): Promise<void> => {
     if (on && !(await askConfirm({
       title: 'Let the system issue these invoices?',
-      body: 'From now on, when finance confirms the money that completes an instalment, the system issues its invoice and posts it, dated the day the instalment was paid in full. It leaves alone a contract whose order has Hold invoices ticked. The ones already listed here are issued only when you press the Issue button.',
+      body: 'From now on, when finance confirms the money that completes an instalment, the system issues its invoice and posts it, dated the day the instalment was paid in full. It leaves alone a contract whose order has Hold invoices ticked. Nothing is issued now: the ones listed here wait for the Issue button, or until more money is confirmed or the terms change on the same order.',
       confirmLabel: 'Switch it on',
     }))) return;
     flip.mutate(on);

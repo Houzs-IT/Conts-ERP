@@ -4,7 +4,8 @@
    Self-check, where a person issues it.
 
    - Money: acc/receipts notes every receipt a request turns formal. Official receipts' own confirm waits for the invoice, to
-     name it; every other confirm (bank reconciliation, card settlement) answers first and the invoice follows.
+     name it, but not for long; every other confirm (bank reconciliation, card settlement) answers first and the invoice
+     follows.
    - Terms: the contract is signed, its schedule or its sum changes (routes/renovation, routes/renovation-new-order).
 
    Never fails the request it follows. */
@@ -26,6 +27,10 @@ type C = Context<{ Bindings: Env; Variables: Variables }>;
    ended, 30 seconds after it began. */
 const START_WITHIN_MS = 15_000;
 
+/* How long Official receipts' confirm waits to name the invoice. The money is confirmed by then, so past this it says so and
+   the invoice follows. */
+const ANSWER_WITHIN_MS = 10_000;
+
 const systemActor = (c: C): RenoActor => ({
   name: SYSTEM_BILLER, staffId: SCM_SYSTEM_STAFF_ID, userId: null, companyId: activeCompanyId(c) ?? 1, docPrefix: companyDocPrefix(c),
 });
@@ -37,21 +42,34 @@ async function switchedOn(c: C, companyId: number): Promise<boolean> {
   return !error && (data as { reno_auto_bill?: boolean | null } | null)?.reno_auto_bill === true;
 }
 
-/** The renovation contracts these receipts are for, whether the money was taken on the order or on its invoice. */
-const contractsOfReceipts = (db: RenoDb, companyId: number, receiptIds: readonly number[]): Promise<Array<{ receipt_id: number; so_doc_no: string }>> => db.q(
-  `select r.id as receipt_id, k.so_doc_no
-     from scm.acc_official_receipts r
+interface ReceiptOfContract { receipt_id: number; so_doc_no: string; payment_source: string; payment_id: string }
+
+/** The renovation contracts these receipts are for, in the order the receipts are given, whether the money was taken on the
+    order or on its invoice. */
+const contractsOfReceipts = (db: RenoDb, companyId: number, receiptIds: readonly number[]): Promise<ReceiptOfContract[]> => db.q(
+  `select r.id as receipt_id, k.so_doc_no, r.payment_source, r.payment_id
+     from jsonb_array_elements_text($2::text::jsonb) with ordinality as asked(id, n)
+     join scm.acc_official_receipts r on r.id = asked.id::bigint and r.company_id = $1
      left join scm.mfg_sales_order_payments p on r.payment_source = 'SOPAY' and p.id::text = r.payment_id
      left join scm.sales_invoice_payments sp on r.payment_source = 'SIPAY' and sp.id::text = r.payment_id
      left join scm.sales_invoices si on si.id = sp.sales_invoice_id
      join scm.reno_so_contracts k on k.so_doc_no = coalesce(p.so_doc_no, si.so_doc_no)
-    where r.company_id = $1 and r.id in (select jsonb_array_elements_text($2::text::jsonb)::bigint)
-    order by r.id`,
+    order by asked.n`,
   [companyId, JSON.stringify(receiptIds)],
 );
 
-/** `on` false: the company does not let the system invoice, so the screen offers the next instalment as before. */
-export interface BilledAfterConfirm { on: boolean; issued: IssuedInvoice[] }
+/** The receipts were confirmed before the invoice they pay existed: those that name none are asked again, in the order they
+    were confirmed, each without the money confirmed after it. One that names its invoice keeps it. */
+async function nameInvoices(sb: Parameters<typeof linkReceiptInvoiceBestEffort>[0], receipts: readonly ReceiptOfContract[]): Promise<void> {
+  const onOrders = receipts.filter((r) => r.payment_source === 'SOPAY');
+  for (const [i, r] of onOrders.entries()) {
+    await linkReceiptInvoiceBestEffort(sb, Number(r.receipt_id), { includeFormal: true, onlyUnnamed: true, confirmedAfter: onOrders.slice(i + 1).map((x) => x.payment_id) });
+  }
+}
+
+/** `on` false: the company does not let the system invoice, so the screen offers the next instalment as before.
+    `follows`: it was not done in time to answer, and goes on behind the answer. */
+export interface BilledAfterConfirm { on: boolean; issued: IssuedInvoice[]; follows?: true }
 
 async function billReceipts(c: C, receiptIds: readonly number[]): Promise<BilledAfterConfirm> {
   try {
@@ -62,9 +80,8 @@ async function billReceipts(c: C, receiptIds: readonly number[]): Promise<Billed
     if (!sql) return { on: false, issued: [] };
     const contracts = await contractsOfReceipts(renoDbOf(sql), actor.companyId, receiptIds);
     const { issued } = await billPaidStages({ sql, sb }, { actor, soDocNos: contracts.map((r) => r.so_doc_no), startWithinMs: START_WITHIN_MS });
-    /* The receipts were confirmed before the invoice they pay existed, so they are asked again which one it is. */
     const billed = new Set(issued.map((i) => i.soDocNo));
-    for (const r of contracts) if (billed.has(r.so_doc_no)) await linkReceiptInvoiceBestEffort(sb, Number(r.receipt_id), { includeFormal: true });
+    await nameInvoices(sb, contracts.filter((r) => billed.has(r.so_doc_no)));
     return { on: true, issued };
   } catch (err) {
     console.error('[renovation-auto-bill] confirmed receipts not billed:', receiptIds, err);
@@ -72,10 +89,19 @@ async function billReceipts(c: C, receiptIds: readonly number[]): Promise<Billed
   }
 }
 
+/** Lets `work` go on after the answer. False where nothing can (reading executionCtx throws in a test): the answer waits. */
+function goesOnBehind(c: C, work: Promise<unknown>): boolean {
+  try { c.executionCtx.waitUntil(work); return true; } catch { return false; }
+}
+
 /** For the confirm that waits for its invoice: null when it confirmed nothing. */
 export async function billNewlyConfirmed(c: C): Promise<BilledAfterConfirm | null> {
   const receiptIds = takeNewlyConfirmed(c.get('supabase'));
-  return receiptIds.length > 0 ? billReceipts(c, receiptIds) : null;
+  if (receiptIds.length === 0) return null;
+  const work = billReceipts(c, receiptIds);
+  const late = new Promise<null>((resolve) => { setTimeout(() => { resolve(null); }, ANSWER_WITHIN_MS); });
+  const billed = await Promise.race([work, late]);
+  return billed ?? (goesOnBehind(c, work) ? { on: true, issued: [], follows: true } : work);
 }
 
 /** On every accounting route: the receipts it turned formal are billed once it has answered. */
@@ -84,8 +110,7 @@ export async function billPaidAfterConfirm(c: C, next: Next): Promise<void> {
   const receiptIds = takeNewlyConfirmed(c.get('supabase'));
   if (receiptIds.length === 0) return;
   const work = billReceipts(c, receiptIds);
-  /* Reading executionCtx throws where there is none (a test): then the answer waits for it. */
-  try { c.executionCtx.waitUntil(work); } catch { await work; }
+  if (!goesOnBehind(c, work)) await work;
 }
 
 /** After a contract is signed, its terms change or its hold is taken off: what the confirmed money covers in full is

@@ -22,6 +22,9 @@ const out = await build({
       export { billNewlyConfirmed, billPaidAfterConfirm, billPaidOnContract } from './engine/backend/src/scm/routes/renovation-auto-bill.ts';
       export { renovation } from './engine/backend/src/scm/routes/renovation.ts';
       export { postContractChange } from './engine/backend/src/acc/reno-ledger.ts';
+      export { postSiRevenue } from './engine/backend/src/scm/lib/post-si-revenue.ts';
+      export { recomputeSiPaid } from './engine/backend/src/scm/lib/si-order-deposit.ts';
+      export { reconcileSiOverpay } from './engine/backend/src/scm/lib/customer-credits.ts';
       export { d1Compat } from './engine/backend/src/db/d1-compat.ts';
       export { Hono } from './engine/backend/node_modules/hono';`,
     resolveDir: root, loader: 'ts',
@@ -135,14 +138,14 @@ async function receipt(source, paymentId, docNo, sen, status) {
 const confirmReceipt = (id) => db.q(`update scm.acc_official_receipts set status = 'FORMAL', channel_account_code = '310-0010' where id = $1`, [id]);
 
 /* ---------- the ledger's client ---------- */
-/* It answers like PostgREST from rows in memory. What SQL has committed by then is copied over before each of its calls, so a
-   new invoice is there to post; what it wrote itself (journals, an invoice's status) stays. */
+/* It answers like PostgREST. What it writes goes to SQL (an invoice, its payments, the customer's credit, a receipt, a
+   journal and the income it split), since the billing reads it there; what SQL has committed by then is copied over before
+   each of its reads. */
+const THROUGH = ['sales_invoices', 'sales_invoice_payments', 'customer_credits', 'acc_official_receipts', 'journal_entries', 'journal_entry_lines', 'reno_revenue_allocations'];
 const tables = {};
-const COPIED = ['public.companies', ...['accounts', 'acc_account_roles', 'acc_item_group_accounts', 'acc_company_settings', 'acc_official_receipts', 'debtors', 'mfg_products', 'mfg_sales_orders', 'mfg_sales_order_items',
-  'mfg_sales_order_payments', 'reno_so_contracts', 'reno_doc_sections', 'reno_doc_lines', 'reno_instalment_bills', 'reno_contract_credits', 'sales_invoices', 'sales_invoice_items', 'sales_invoice_payments'].map((t) => `scm.${t}`)];
+const COPIED = ['public.companies', ...['accounts', 'acc_account_roles', 'acc_item_group_accounts', 'acc_company_settings', 'debtors', 'mfg_products', 'mfg_sales_orders', 'mfg_sales_order_items',
+  'mfg_sales_order_payments', 'reno_so_contracts', 'reno_doc_sections', 'reno_doc_lines', 'reno_instalment_bills', 'reno_contract_credits', 'sales_invoice_items', ...THROUGH].map((t) => `scm.${t}`)];
 const keyOf = (r) => String(r.id ?? r.doc_no ?? r.so_doc_no ?? r.account_code ?? r.group_code ?? r.role ?? r.company_id);
-/** What the client itself writes on a row it read: SQL's copy does not put it back. */
-const OWN = { sales_invoices: ['status', 'paid_sen'], acc_official_receipts: ['sales_invoice_id', 'invoice_no'] };
 let copiedAt = null;
 async function copyOver() {
   const { at } = await one('select pg_snapshot_xmax(pg_current_snapshot())::text as at');
@@ -155,16 +158,44 @@ async function copyOver() {
     for (const r of rows) {
       const old = before.get(keyOf(r));
       if (!old) tables[t].push(r);
-      else Object.assign(old, r, Object.fromEntries((OWN[t] ?? []).map((k) => [k, old[k]])));
+      else Object.assign(old, r);
     }
   }
 }
 await copyOver();
 const memory = M.fakeSb(tables);
+/** An insert or an update (its filters are all `eq`) of a table SQL reads. */
+async function writeThrough(table, calls) {
+  const [verb, [given]] = calls.find(([k]) => k === 'insert' || k === 'update');
+  const written = [];
+  for (const row of Array.isArray(given) ? given : [given]) {
+    const cols = Object.keys(row).filter((c) => row[c] !== undefined);
+    const eq = calls.filter(([k]) => k === 'eq').map(([, a]) => a);
+    const text = verb === 'insert'
+      ? `insert into scm.${table} as x (${cols}) select ${cols} from jsonb_populate_record(null::scm.${table}, $1::text::jsonb) returning to_jsonb(x.*) as r`
+      : `update scm.${table} x set ${cols.map((c) => `${c} = v.${c}`)} from jsonb_populate_record(null::scm.${table}, $1::text::jsonb) v
+          where ${eq.map(([c], i) => `x.${c}::text = $${i + 2}`).join(' and ')} returning to_jsonb(x.*) as r`;
+    written.push(...(await db.q(text, [JSON.stringify(row), ...(verb === 'insert' ? [] : eq.map(([, v]) => String(v)))])).map((x) => x.r));
+  }
+  return { data: calls.some(([k]) => k === 'single' || k === 'maybeSingle') ? written[0] ?? null : written, error: null };
+}
+/** Another request's work, done once while the next journal is being written. */
+let meanwhile = null;
+async function answer(calls) {
+  const [, [table]] = calls[0];
+  const does = (...verbs) => THROUGH.includes(table) && calls.some(([k]) => verbs.includes(k));
+  if (meanwhile && table === 'journal_entries' && does('insert')) {
+    const other = meanwhile;
+    meanwhile = null;
+    await other();
+  }
+  if (does('insert', 'update')) return writeThrough(table, calls);
+  if (does('upsert', 'delete')) throw new Error(`nothing here deletes from ${table} yet`);
+  await copyOver();
+  return calls.reduce((x, [k, a]) => x[k](...a), memory);
+}
 const replay = (calls) => new Proxy(() => {}, {
-  get: (_f, key) => (key === 'then'
-    ? (ok, no) => (async () => { await copyOver(); return calls.reduce((x, [k, a]) => x[k](...a), memory); })().then(ok, no)
-    : (...a) => replay([...calls, [key, a]])),
+  get: (_f, key) => (key === 'then' ? (ok, no) => answer(calls).then(ok, no) : (...a) => replay([...calls, [key, a]])),
 });
 const env = { DB: M.d1Compat(() => sql), DATABASE_URL: `postgres://postgres@127.0.0.1:${PORT}/postgres?application_name=hyperdrive.local` };
 /** A request: its own database client, the company it is for, and the work it leaves behind. */
@@ -182,7 +213,16 @@ async function confirmAndBill(...receiptIds) {
   return r && { on: r.on, issued: r.issued.map((i) => [i.seq, i.amountSen, i.invoiceDate, i.notPosted]) };
 }
 const listed = async (docNo) => (await M.listPaidStages(db, CO, '2026-12-29')).filter((r) => r.soDocNo === docNo).map((r) => [r.seq, r.amountSen, r.invoiceDate, r.why]);
-const billsOf = (docNo) => db.q(`select b.seq, b.amount_sen::int as sen, b.invoice_date::text as day, si.invoice_number as no, b.created_by as by_name from scm.reno_instalment_bills b join scm.sales_invoices si on si.id = b.sales_invoice_id where b.so_doc_no = $1 order by b.seq`, [docNo]);
+const invoiceOn = async (receiptId) => (await one('select invoice_no from scm.acc_official_receipts where id = $1', [receiptId])).invoice_no;
+/** Money recorded on an invoice, as POST /sales-invoices/:id/payments does: what it is paid, and what is over is the customer's credit. */
+async function payInvoice({ id, no }, paidAt, sen) {
+  const paid = await one(`insert into scm.sales_invoice_payments (sales_invoice_id, paid_at, method, amount_sen, company_id) values ($1::uuid, $2::date, 'transfer', $3, $4) returning id::text as id`, [id, paidAt, sen, CO]);
+  const { sb } = call();
+  await M.recomputeSiPaid(sb, id);
+  await M.reconcileSiOverpay(sb, id);
+  return receipt('SIPAY', paid.id, no, sen, 'DRAFT');
+}
+const billsOf = (docNo) => db.q(`select b.seq, b.amount_sen::int as sen, b.invoice_date::text as day, si.id::text as id, si.invoice_number as no, si.paid_sen, si.status::text as status, b.created_by as by_name from scm.reno_instalment_bills b join scm.sales_invoices si on si.id = b.sales_invoice_id where b.so_doc_no = $1 order by b.seq`, [docNo]);
 const signed = async (docNo, date) => { const { sb } = call(); return M.postContractChange(sb, { companyId: CO, soDocNo: docNo, date, actor: 'x' }); };
 
 /* ---------- switched off ---------- */
@@ -207,8 +247,8 @@ const billsA = await billsOf(A);
 same('they are numbered in their month and carry the system’s name', billsA.map((b) => [/^TC-SI-2612-\d{3}$/.test(b.no), b.day, b.by_name]), [[true, '2026-12-03', M.SYSTEM_BILLER], [true, '2026-12-10', M.SYSTEM_BILLER]]);
 const journalOf = (no) => tables.journal_entries.filter((e) => e.source_doc_no === no && e.source_type === 'SI');
 same('each is in the books once, on its own date', billsA.map((b) => journalOf(b.no).map((e) => e.entry_date)), [['2026-12-03'], ['2026-12-10']]);
-same('the first reads PAID; the second still owes its 50 sen', billsA.map((b) => tables.sales_invoices.find((s) => s.invoice_number === b.no).status), ['PAID', 'PARTIALLY_PAID']);
-same('the receipt names the invoice it pays, not the order alone', tables.acc_official_receipts.find((r) => Number(r.id) === a2).invoice_no, billsA[1].no);
+same('the first reads PAID; the second still owes its 50 sen', billsA.map((b) => b.status), ['PAID', 'PARTIALLY_PAID']);
+same('the receipt names the invoice it pays, not the order alone', await invoiceOn(a2), billsA[1].no);
 same('a second look finds nothing', [await M.billPaidOnContract(call().c, sql, A), await listed(A)], [[], []]);
 same('a request that confirmed nothing is not asked', await M.billNewlyConfirmed(call().c), null);
 
@@ -224,12 +264,7 @@ same('and it follows', (await billsOf(A)).map((b) => [b.seq, b.sen, b.day]), [[1
 await pay(A, '2026-12-22', RM(849.4));
 same('50 sen here and 60 there is over RM 1 short: the last one waits', await listed(A), []);
 
-/* Money taken on the invoice itself. */
-const bill3 = await one(`select sales_invoice_id::text as id, invoice_number as no from scm.reno_instalment_bills where so_doc_no = $1 and seq = 3`, [A]);
-const { id: ownPayment } = await one(`insert into scm.sales_invoice_payments (sales_invoice_id, paid_at, method, amount_sen, company_id) values ($1::uuid, '2026-12-23', 'transfer', $2, $3) returning id::text as id`, [bill3.id, RM(1.1), CO]);
-await db.q('update scm.sales_invoices set paid_sen = paid_sen + $2 where id = $1::uuid', [bill3.id, RM(1.1)]);
-const onInvoice = await receipt('SIPAY', ownPayment, bill3.no, RM(1.1), 'DRAFT');
-same('money taken on an invoice finds its contract too', await confirmAndBill(onInvoice), { on: true, issued: [[4, RM(850), '2026-12-23', null]] });
+same('money taken on an invoice finds its contract too', await confirmAndBill(await payInvoice((await billsOf(A))[2], '2026-12-23', RM(1.1))), { on: true, issued: [[4, RM(850), '2026-12-23', null]] });
 
 /* ---------- held ---------- */
 const H = await contract('TC-SO-2611-902', '2026-11-28', 'B-2-2', RM(20000));
@@ -249,7 +284,7 @@ await refusal('a contract of nobody’s cannot be held', 'so_not_found', () => t
 const [{ no: heldBill, id: heldBillId }] = await db.q(`select invoice_number as no, sales_invoice_id::text as id from scm.reno_instalment_bills where so_doc_no = $1`, [H]);
 await db.q(`update scm.sales_invoices set status = 'CANCELLED' where id = $1::uuid`, [heldBillId]);
 same('an invoice somebody cancelled is not issued again by itself', await confirmAndBill(await pay(H, '2026-12-08', RM(10000), 'DRAFT')), { on: true, issued: [] });
-same('it is listed, with the one that was cancelled', (await M.listPaidStages(db, CO)).filter((r) => r.soDocNo === H).map((r) => [r.seq, r.why, r.cancelledDocNo]), [[1, 'cancelled', heldBill]]);
+same('it is listed, with the one that was cancelled', (await M.listPaidStages(db, CO)).filter((r) => r.soDocNo === H).map((r) => [r.seq, r.why, r.docNo]), [[1, 'cancelled', heldBill]]);
 
 const V = await contract('TC-SO-2611-903', '2026-11-28', 'C-3-3', RM(10000));
 await signed(V, '2026-11-28');
@@ -329,6 +364,50 @@ same('Issue on Self-check needs the right to bill', (await as(['scm.payment_vouc
 same('Issue on Self-check issues the ready ones in that person’s name, with the switch off', (await as(FINANCE, 'POST', '/paid-stages/run'))[1].issued.map((i) => [i.soDocNo, i.seq, i.invoiceDate, i.notPosted]), [[O, 1, '2026-11-17', null], [T, 2, '2026-12-07', null]]);
 same('and only the one a person must decide is left', (await as(FINANCE, 'GET', '/paid-stages'))[1].stages.map((s) => [s.soDocNo, s.why]), [[H, 'cancelled']]);
 same('the switch goes on again', await as(FINANCE, 'PUT', '/paid-stages/auto', { on: true }), [200, { ok: true, on: true }]);
+
+/* ---------- money paid ahead, recorded on the invoice before it ---------- */
+const P = await contract('TC-SO-2612-912', '2026-12-01', 'P-1-1', RM(10000));
+await signed(P, '2026-12-01');
+const [firstOfP] = (await as(BILLS, 'GET', `/sales-orders/${P}/billing`))[1].instalments;
+const byHand = await as(BILLS, 'POST', `/sales-orders/${P}/instalments/${firstOfP.id}/bill`, { invoiceDate: '2026-12-02', expectedAmountSen: RM(1000) });
+const aheadOfIt = await payInvoice((await billsOf(P))[0], '2026-12-05', RM(6000));
+same('P: RM 6,000 on a RM 1,000 invoice pays the second one too, and nothing after it', [byHand[0], await confirmAndBill(aheadOfIt)], [201, { on: true, issued: [[2, RM(5000), '2026-12-05', null]] }]);
+same('P: the second invoice took the RM 5,000 left over', [(await billsOf(P)).map((b) => [b.paid_sen, b.status]), (await db.q(`select source_type, amount_sen from scm.customer_credits order by created_at`)).map((r) => [r.source_type, r.amount_sen])],
+  [[[RM(6000), 'PAID'], [RM(5000), 'PAID']], [['OVERPAY', RM(5000)], ['APPLIED_TO_SI', -RM(5000)]]]);
+same('P: it is received once', (await M.billingView(db, P, CO)).receivedSen, RM(6000));
+same('P: the third waits for its own money, and is dated the day that came', [await listed(P), await confirmAndBill(await pay(P, '2026-12-20', RM(3500), 'DRAFT'))], [[], { on: true, issued: [[3, RM(3500), '2026-12-20', null]] }]);
+
+/* ---------- which invoice each receipt names ---------- */
+const Q = await contract('TC-SO-2612-913', '2026-12-01', 'Q-1-1', RM(10000));
+await signed(Q, '2026-12-01');
+const [q1, q2] = [await pay(Q, '2026-12-02', RM(1000), 'DRAFT'), await pay(Q, '2026-12-09', RM(5000), 'DRAFT')];
+same('Q: two receipts confirmed together', await confirmAndBill(q1, q2), { on: true, issued: [[1, RM(1000), '2026-12-02', null], [2, RM(5000), '2026-12-09', null]] });
+same('Q: each names the invoice it paid', [await invoiceOn(q1), await invoiceOn(q2)], (await billsOf(Q)).map((b) => b.no));
+
+/* ---------- an invoice whose journal was refused ---------- */
+const K = await contract('TC-SO-2612-914', '2026-12-01', 'K-1-1', RM(10000));
+await signed(K, '2026-12-01');
+const income = (active) => db.q(`update scm.accounts set is_active = $2 where company_id = $1 and account_code = '501-9001'`, [CO, active]);
+await income(false);
+const refusedOne = await confirmAndBill(await pay(K, '2026-12-02', RM(1000), 'DRAFT'));
+await income(true);
+same('K: it is issued, and says why it is not in the books', refusedOne.issued.map(([seq, , , why]) => [seq, /501-9001/.test(why)]), [[1, true]]);
+same('K: the next confirm issues nothing ahead of it', await confirmAndBill(await pay(K, '2026-12-08', RM(5000), 'DRAFT')), { on: true, issued: [] });
+const [unposted] = await billsOf(K);
+same('K: the next one is listed, naming the invoice to book first', (await M.listPaidStages(db, CO)).filter((r) => r.soDocNo === K).map((r) => [r.seq, r.why, r.docNo]), [[2, 'not_posted', unposted.no]]);
+same('K: Issue on Self-check says so too', (await M.billPaidStages({ sql, sb: call().sb }, { actor: person, soDocNos: [K], person: true })).left.map((l) => l.reason), [`${unposted.no} is not in the books yet. Press Book beside it on Self-check first.`]);
+same('K: booked, the next one is ready', [(await M.postSiRevenue(call().sb, unposted.no)).status, await listed(K)], ['posted', [[2, RM(5000), '2026-12-08', 'ready']]]);
+same('K: and goes out with the next look', (await M.billPaidOnContract(call().c, sql, K)).map((i) => [i.seq, i.invoiceDate, i.notPosted]), [[2, '2026-12-08', null]]);
+
+/* ---------- two people confirm at once ---------- */
+const B = await contract('TC-SO-2612-915', '2026-12-01', 'W-1-1', RM(10000));
+await signed(B, '2026-12-01');
+const [b1, b2] = [await pay(B, '2026-12-02', RM(1000), 'DRAFT'), await pay(B, '2026-12-08', RM(5000), 'DRAFT')];
+let theOther = null;
+meanwhile = async () => { theOther = await confirmAndBill(b2); };
+const theFirst = await confirmAndBill(b1);
+same('B: while the first invoice is on its way into the books, the other confirm issues none ahead of it', theOther, { on: true, issued: [] });
+same('B: the first one goes on, and issues what the other completed', theFirst, { on: true, issued: [[1, RM(1000), '2026-12-02', null], [2, RM(5000), '2026-12-08', null]] });
 
 /* ---------- nothing twice, nothing half done ---------- */
 await pay(O, '2026-12-11', RM(7500 + 5250));

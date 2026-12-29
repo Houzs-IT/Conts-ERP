@@ -1,11 +1,13 @@
 /* A renovation payment finance confirms invoices the instalments it completes (owner, 29 Dec 2026). Which instalments, on
    which day, and the invoices themselves are checked on a real database (scripts/api-checks/renovation-auto-bill). Here:
-     · Official receipts waits for the invoice and names it, and then offers no next instalment to bill by hand;
+     · Official receipts waits for the invoice and names it, and then offers no next instalment to bill by hand; one that takes
+       too long follows the answer;
+     · receipts confirmed together each name the invoice they paid;
      · every other way of confirming money (bank reconciliation, card settlement) answers first, and the invoice follows;
      · with the company's switch off, or before its migration, nothing is invoiced and the offer is made as before;
      · a confirm never fails over an invoice. */
 import { Hono } from 'hono';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { fakeSb, type Row } from '../src/scm/lib/fake-postgrest';
 import type { AutoBillRun, IssuedInvoice } from '../src/scm/lib/renovation-auto-bill-run';
 
@@ -14,7 +16,10 @@ vi.mock('../src/scm/lib/renovation-auto-bill-run', async (orig) => ({ ...(await 
 /* The one query of its own: which contract each receipt is for. */
 vi.mock('../src/scm/lib/renovation-db', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  sqlFor: () => ({ unsafe: async (_text: string, params: unknown[]) => { asked.sql.push(params); return [{ receipt_id: 1, so_doc_no: 'TC-SO-2612-900' }]; }, begin: async () => { throw new Error('billing is not run here'); } }),
+  sqlFor: () => ({
+    unsafe: async (_text: string, params: unknown[]) => { asked.sql.push(params); return [{ receipt_id: 1, so_doc_no: 'TC-SO-2612-900', payment_source: 'SOPAY', payment_id: 'p-1' }]; },
+    begin: async () => { throw new Error('billing is not run here'); },
+  }),
 }));
 const { receiptFormalise } = await import('../src/scm/routes/accounting-receipts');
 const { billPaidAfterConfirm } = await import('../src/scm/routes/renovation-auto-bill');
@@ -76,6 +81,7 @@ function requests(sb: ReturnType<typeof world>) {
 const confirm = (sb: ReturnType<typeof world>) => requests(sb)('POST', '/receipts/1/formalise', { accountCode: '310-0010' });
 
 beforeEach(() => { billPaidStages.mockReset(); issues(); asked.sql.length = 0; });
+afterEach(() => { vi.useRealTimers(); });
 
 describe('Official receipts', () => {
   test('waits for the invoice, names it, and offers no instalment to bill by hand', async () => {
@@ -90,6 +96,22 @@ describe('Official receipts', () => {
     expect(billPaidStages).toHaveBeenCalledTimes(1);
     expect(billPaidStages.mock.calls[0]![1]).toMatchObject({ actor: { name: 'System (paid in full)', companyId: CO }, soDocNos: [SO] });
     expect(billPaidStages.mock.calls[0]![1]).not.toHaveProperty('person');
+  });
+
+  /* The page gives up after 30 seconds and would read as not confirmed, though the receipt is formal. */
+  test('does not wait for ever: it answers that the money is confirmed, and the invoice follows', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    let finish = (_run: AutoBillRun): void => undefined;
+    billPaidStages.mockImplementation(() => { setTimeout(() => { finish({ issued: [invoice()], left: [] }); }, 25_000); return new Promise<AutoBillRun>((resolve) => { finish = resolve; }); });
+    const asking = confirm(world({ reno_auto_bill: true }));
+    await vi.waitFor(() => { expect(billPaidStages).toHaveBeenCalled(); });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const r = await asking;
+    expect(r.body).toMatchObject({ ok: true, invoicesFollow: true });
+    expect(r.body).not.toHaveProperty('invoices');
+    expect(r.body).not.toHaveProperty('billNext');
+    expect(r.left).toEqual([{ on: true, issued: [invoice()] }]);
   });
 
   test('a receipt that is formal already invoices nothing', async () => {

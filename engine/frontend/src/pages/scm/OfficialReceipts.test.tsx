@@ -62,7 +62,7 @@ vi.mock('../../vendor/scm/components/ChoiceDialog', () => ({ useChoice: () => ch
 vi.mock('../../vendor/scm/components/NotifyDialog', () => ({ useNotify: () => notifyMock }));
 vi.mock('../../vendor/scm/lib/receipt-pdf', () => ({ generateReceiptPdf: pdfMock }));
 
-import { OfficialReceipts, monthWord, mytMonth } from './OfficialReceipts';
+import { OfficialReceipts, confirmedSentence, monthWord, mytMonth } from './OfficialReceipts';
 import { LIST_MEMORY_KEY } from '../../hooks/useListMemory';
 
 const draw = () => {
@@ -232,6 +232,11 @@ describe('the OR book', () => {
     } finally {
       fetchMock.mockImplementation(base);
     }
+  });
+
+  test('a confirm that answered before the system was done says that an invoice may follow', () => {
+    expect(confirmedSentence({ ok: true, orNumber: 'HCMOR-2609-001', invoicesFollow: true })).toBe(
+      'Receipt HCMOR-2609-001 issued. The system is still checking which instalments this completes: any invoice it issues shows on the order in a minute.');
   });
 
   /* Walk W5-37, W6-7 (owner, 26 Dec 2026): the refusal named a page no menu had, with no way there. */

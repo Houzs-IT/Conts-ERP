@@ -1,6 +1,7 @@
 /* Invoices the paid instalments of the contracts it is given (the rule is lib/renovation-auto-bill), each the way the Bill
    button does: one transaction, then its journal, then what the customer already paid. An invoice whose journal is
-   refused stops that contract, so the next one never books ahead of it; Self-check lists it to post again. */
+   refused stops that contract, now and at every later look until it is in the books (billNextPaidStage), so the next one
+   never books ahead of it; Self-check lists it to post again. */
 
 import type { RetryingSql } from '../../db/retryingSql';
 import { inRenoTx, RenoError } from './renovation-db';

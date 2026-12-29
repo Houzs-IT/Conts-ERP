@@ -114,7 +114,7 @@ describe('the day it was paid in full', () => {
 
 describe('the list of paid instalments with no invoice', () => {
   const base = { soDocNo: 'TC-SO-2612-900', projectName: 'Unit A', dates: { days: [{ day: '2026-12-20', amountSen: 60_000_00 }], notBefore: '2026-12-01' }, today: '2026-12-29' };
-  const gate = { held: false, heldBy: null, heldAt: null, hasAdvanceAccount: true };
+  const gate = { held: false, heldBy: null, heldAt: null, hasAdvanceAccount: true, notPosted: null as string | null };
   const why = (over: Partial<typeof gate>, v = view(60_000_00)) => rowsOfPlan({ ...base, gate: { ...gate, ...over }, view: v }).map((r) => [r.seq, r.why, r.invoiceDate]);
 
   it('says each one, its date and why it waits', () => {
@@ -122,6 +122,13 @@ describe('the list of paid instalments with no invoice', () => {
     expect(why({ held: true })).toEqual([[1, 'held', '2026-12-20'], [2, 'held', '2026-12-20']]);
     expect(why({ hasAdvanceAccount: false }).map((r) => r[1])).toEqual(['no_account', 'no_account']);
     expect(why({}, view(60_000_00, [bill(1, 10_000_00, { status: 'CANCELLED' })])).map((r) => r[1])).toEqual(['cancelled']);
+  });
+
+  it('names the invoice in the way: the one not in the books, or the one cancelled', () => {
+    const docs = (over: Partial<typeof gate>, v: ReturnType<typeof view>) => rowsOfPlan({ ...base, gate: { ...gate, ...over }, view: v }).map((r) => [r.why, r.docNo]);
+    expect(docs({ notPosted: 'INV-1' }, view(60_000_00, [bill(1, 10_000_00)]))).toEqual([['not_posted', 'INV-1']]);
+    expect(docs({}, view(60_000_00, [bill(1, 10_000_00, { status: 'CANCELLED' })]))).toEqual([['cancelled', 'INV-1']]);
+    expect(docs({}, view(10_000_00))).toEqual([['ready', null]]);
   });
 
   it('leaves out an instalment that comes to nothing', () => {

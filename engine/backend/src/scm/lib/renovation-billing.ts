@@ -27,6 +27,11 @@
    a credit applied; acc/receipts awaitsConfirmation). Money recorded but not confirmed yet is waitingSen: shown as
    waiting for finance, never as paid.
 
+   Paid past an invoice (owner, 29 Dec 2026): what a customer pays on an invoice beyond its amount is their credit
+   (customer-credits reconcileSiOverpay), and the next invoice takes it as a payment. It is one sum of money, so once
+   the credit is spent it no longer counts on the invoice it was paid on: counted on both, RM 5,000 paid ahead read as
+   RM 10,000 received and the system would have invoiced instalments nobody had paid.
+
    Paid before go-live (chew, 23 Nov 2026): a contract AutoCount carried was invoiced, and partly or wholly paid, in
    AutoCount. What it was paid there is what it was invoiced less what its customer still owed at go-live on the
    opening invoices (acc/reno-paid-before-golive). It counts in receivedSen and fills the instalments that invoicing
@@ -87,7 +92,8 @@ export interface BillingView {
   soDocNo: string; status: string; originalContractSen: number; revisedContractSen: number; voTotalSen: number;
   /** Net of contract credits, what AutoCount invoiced before go-live included. */
   billedSen: number; billedBeforeGoLiveSen: number; creditedSen: number; credits: ContractCredit[];
-  /** Confirmed money: on the order and on its invoices, and what AutoCount was paid before go-live. */
+  /** Confirmed money: on the order and on its invoices, and what AutoCount was paid before go-live. Money paid past an
+      invoice counts once, where its credit went. */
   receivedSen: number;
   /** What the contract was paid in AutoCount before go-live (invoiced before go-live less what its customer still
       owed at go-live; acc/reno-paid-before-golive). Inside receivedSen. */
@@ -149,13 +155,20 @@ export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: read
     db.q<{
       so_doc_no: string; instalment_id: string; seq: number; kind: BillRow['kind']; amount_sen: number; billed_at: string | null; invoice_date: string; invoice_number: string | null;
       sales_invoice_id: string | null; note_number: string | null; credit_note_id: string | null; paid_sen: number | null; waiting_sen: number | string | null;
-      si_status: string | null; cn_status: string | null;
+      si_status: string | null; cn_status: string | null; si_total_sen: number | null; credit_spent_sen: number | string | null;
     }>(
-      /* paid_sen is every payment taken on the invoice; what finance has not confirmed comes off it into waiting_sen. */
+      /* paid_sen is every payment taken on the invoice; what finance has not confirmed comes off it into waiting_sen.
+         credit_spent_sen: on an invoice paid past its amount, how much of the customer's credit has been spent since,
+         by any invoice or refund, less what other documents gave them. */
       `select b.so_doc_no, b.instalment_id, b.seq, b.kind, b.amount_sen, b.created_at::text as billed_at, b.invoice_date::text as invoice_date, b.invoice_number, b.sales_invoice_id,
               b.note_number, b.credit_note_id, si.paid_sen, si.status::text as si_status, cn.status as cn_status,
               (select coalesce(sum(sp.amount_sen), 0) from scm.sales_invoice_payments sp
-                where si.id is not null and sp.sales_invoice_id = si.id and not ${confirmedSql('sp', 'SIPAY')})::bigint as waiting_sen
+                where si.id is not null and sp.sales_invoice_id = si.id and not ${confirmedSql('sp', 'SIPAY')})::bigint as waiting_sen,
+              si.total_sen as si_total_sen,
+              case when si.paid_sen > si.total_sen then
+                (select greatest(0, -coalesce(sum(cc.amount_sen), 0)) from scm.customer_credits cc
+                  where cc.company_id = si.company_id and cc.debtor_code = si.debtor_code and cc.source_type not in ('OVERPAY', 'OPENING'))::bigint
+              end as credit_spent_sen
          from scm.reno_instalment_bills b
          left join scm.sales_invoices si on si.id = b.sales_invoice_id
          left join scm.acc_credit_notes cn on cn.id = b.credit_note_id
@@ -278,6 +291,9 @@ export function assembleView(
     sales_invoice_id: string | null; note_number: string | null; credit_note_id: string | null; paid_sen: number | null; si_status: string | null; cn_status: string | null;
     /** The part of paid_sen finance has not confirmed yet. */
     waiting_sen?: number | string | null;
+    si_total_sen?: number | null;
+    /** On an invoice paid past its amount: what the customer's credit has been spent on since (billingViews). */
+    credit_spent_sen?: number | string | null;
   }>,
   creditedSen = 0,
   credits: ContractCredit[] = [],
@@ -381,7 +397,12 @@ export function assembleView(
   /* No longer taken out of what was paid before go-live (see the header); kept on the view, as 0. */
   void orderPaidBeforeGoLiveSen;
   const onOrderBefore = 0;
-  const receivedSen = orderPaidSen + (paidBefore - onOrderBefore) + live.reduce((s, b) => s + (b.kind === 'INVOICE' ? paidOf(b) : 0), 0);
+  const onInvoicesSen = live.reduce((s, b) => s + (b.kind === 'INVOICE' ? paidOf(b) : 0), 0);
+  /* Paid past an invoice and spent since (see the header). Which credit was spent is not known where the customer had
+     others, so it is taken to be this one: the contract may then read too little received, never too much. */
+  const paidPastSen = live.reduce((s, b) => s + (b.kind === 'INVOICE' && b.si_total_sen != null ? Math.max(0, Number(b.paid_sen ?? 0) - Number(b.si_total_sen)) : 0), 0);
+  const spentSen = Math.min(paidPastSen, Math.max(0, ...live.map((b) => Number(b.credit_spent_sen ?? 0))));
+  const receivedSen = orderPaidSen + (paidBefore - onOrderBefore) + Math.max(0, onInvoicesSen - spentSen);
   const waitingSen = orderWaitingSen + live.reduce((s, b) => s + (b.kind === 'INVOICE' ? Math.min(waitingOf(b), Number(b.paid_sen ?? 0)) : 0), 0);
   const original = originalContractSen === null ? revised : Number(originalContractSen);
   return {

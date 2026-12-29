@@ -154,7 +154,7 @@ export const receiptFormalise = async (c: any): Promise<Response> => {
   }
   return c.json({
     ok: true, orNumber: r.orNumber, already: r.already === true, posting,
-    ...(billed && billed.issued.length > 0 ? { invoices: billed.issued } : {}), ...(billNext ? { billNext } : {}),
+    ...(billed && billed.issued.length > 0 ? { invoices: billed.issued } : {}), ...(billed?.follows ? { invoicesFollow: true } : {}), ...(billNext ? { billNext } : {}),
   });
 };
 

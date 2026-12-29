@@ -17,7 +17,7 @@ import { listPaidStages, type PaidStageRow } from '../scm/lib/renovation-auto-bi
 vi.mock('../scm/lib/renovation-auto-bill', () => ({ listPaidStages: vi.fn() }));
 const stage = (why: PaidStageRow['why'], over: Partial<PaidStageRow> = {}): PaidStageRow => ({
   soDocNo: 'TC-SO-1', projectName: 'VISTA A-1-1', seq: 1, label: '1st payment', pctBp: 1000, amountSen: 100_000, invoiceDate: '2026-11-01',
-  why, cancelledDocNo: null, heldBy: null, heldAt: null, ...over,
+  why, docNo: null, heldBy: null, heldAt: null, ...over,
 });
 beforeEach(() => { vi.mocked(listPaidStages).mockReset().mockResolvedValue([stage('ready'), stage('cancelled', { projectName: 'VISTA B-2-2' }), stage('held', { projectName: 'VISTA C-3-3' })]); });
 

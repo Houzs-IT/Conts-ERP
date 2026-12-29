@@ -10,7 +10,9 @@
    note, or the invoice before it.
 
    Left to a person, and listed for one: an instalment whose invoice was cancelled (somebody had a reason to), one that
-   comes to a credit note, a contract with no advance account, and a contract whose invoices are held (bill_hold). */
+   comes to a credit note, a contract with no advance account, one with an invoice not in the books yet (its income is
+   shared over the contract's lines in the order the invoices are posted, so none goes ahead of it), and a contract whose
+   invoices are held (bill_hold). */
 
 import { auditSo, refuse, renoDbOf, todayKl, type RenoDb, type UnsafeRunner } from './renovation-db';
 import { readContractHead, RENO_LIVE_STATUSES } from './renovation-so';
@@ -93,6 +95,7 @@ export async function readStageDates(db: RenoDb, companyId: number, soDocNos: re
   if (out.size === 0) return out;
   const docs = JSON.stringify([...out.keys()]);
   const [money, floors] = await Promise.all([
+    /* A customer's credit an invoice took is not money arriving that day: it was paid before. */
     db.q<{ so_doc_no: string; day: string; sen: number | string }>(
       `select x.so_doc_no, x.day, sum(x.sen)::bigint as sen from (
          select p.so_doc_no, p.paid_at::text as day, p.amount_sen as sen
@@ -103,7 +106,7 @@ export async function readStageDates(db: RenoDb, companyId: number, soDocNos: re
            from scm.reno_instalment_bills b
            join scm.sales_invoices si on si.id = b.sales_invoice_id and si.status::text <> 'CANCELLED'
            join scm.sales_invoice_payments sp on sp.sales_invoice_id = si.id
-          where b.so_doc_no in (select jsonb_array_elements_text($1::text::jsonb)) and ${confirmedSql('sp', 'SIPAY')}
+          where b.so_doc_no in (select jsonb_array_elements_text($1::text::jsonb)) and sp.method::text <> 'credit' and ${confirmedSql('sp', 'SIPAY')}
        ) x group by x.so_doc_no, x.day`,
       [docs],
     ),
@@ -140,14 +143,24 @@ export function dateOfStage(stage: Pick<PaidStage, 'needSen'>, receivedSen: numb
   return stageInvoiceDate(dayPaidInFull(stage.needSen, startSen, dates.days), dates.notBefore, today);
 }
 
-/** Whether the system may invoice this contract: the company's switch, the contract's hold, the account it posts to. */
-export interface AutoBillGate { on: boolean; held: boolean; heldBy: string | null; heldAt: string | null; hasAdvanceAccount: boolean }
+/** Whether the system may invoice this contract: the company's switch, the contract's hold, the account it posts to, and
+    the first of its invoices that is not in the books (its journal was refused, or is being posted this moment). */
+export interface AutoBillGate { on: boolean; held: boolean; heldBy: string | null; heldAt: string | null; hasAdvanceAccount: boolean; notPosted: string | null }
+
+/* An invoice dated before the books start has no journal by right (lib/post-si-revenue). */
+const notPostedSql = (soDocNo: string): string =>
+  `(select min(si.invoice_number) from scm.reno_instalment_bills b
+      join scm.sales_invoices si on si.id = b.sales_invoice_id and si.status::text <> 'CANCELLED'
+      left join scm.acc_company_settings a on a.company_id = si.company_id
+     where b.so_doc_no = ${soDocNo} and (a.ledger_start_date is null or si.invoice_date >= a.ledger_start_date)
+       and not exists (select 1 from scm.journal_entries j
+                        where j.company_id = si.company_id and j.source_type = 'SI' and j.source_doc_no = si.invoice_number and j.posted and not j.reversed))`;
 
 /* Read through to_jsonb: a database without migration 0572 answers off and not held, not an error. */
 export async function readAutoBillGate(runner: RenoDb | UnsafeRunner, companyId: number, soDocNo: string): Promise<AutoBillGate> {
-  const r = (await renoDbOf(runner).q<{ auto: string | null; hold: string | null; by_name: string | null; at: string | null; advance: string | null }>(
+  const r = (await renoDbOf(runner).q<{ auto: string | null; hold: string | null; by_name: string | null; at: string | null; advance: string | null; not_posted: string | null }>(
     `select to_jsonb(s) ->> 'reno_auto_bill' as auto, to_jsonb(c) ->> 'bill_hold' as hold, to_jsonb(c) ->> 'bill_hold_by' as by_name,
-            to_jsonb(c) ->> 'bill_hold_at' as at, nullif(trim(c.advance_account_code), '') as advance
+            to_jsonb(c) ->> 'bill_hold_at' as at, nullif(trim(c.advance_account_code), '') as advance, ${notPostedSql('c.so_doc_no')} as not_posted
        from scm.reno_so_contracts c
        left join scm.acc_company_settings s on s.company_id = c.company_id
       where c.so_doc_no = $1 and c.company_id = $2`,
@@ -155,6 +168,7 @@ export async function readAutoBillGate(runner: RenoDb | UnsafeRunner, companyId:
   )).at(0);
   return {
     on: r?.auto === 'true', held: r?.hold === 'true', heldBy: r?.by_name ?? null, heldAt: r?.at ?? null, hasAdvanceAccount: Boolean(r?.advance),
+    notPosted: r?.not_posted ?? null,
   };
 }
 
@@ -176,7 +190,8 @@ export async function setAutoBill(db: RenoDb, actor: RenoActor, on: boolean): Pr
 export interface BilledStage { seq: number; label: string; invoiceDate: string; result: BillResult }
 
 /** Bill the contract's next instalment if it is paid in full: one transaction, so what is read is what is billed (the
-    order is locked first). null when nothing is left to bill, or a person has to decide.
+    order is locked first). null when nothing is left to bill, or a person has to decide. Refuses while an invoice of the
+    contract is not in the books, so two requests at once cannot post theirs in the wrong order.
     `person`: somebody asked for it, so the company's switch is not asked. A held contract is never billed here. */
 export async function billNextPaidStage(db: RenoDb, actor: RenoActor, soDocNo: string, opts: { person?: boolean; today?: string } = {}): Promise<BilledStage | null> {
   const head = await readContractHead(db, soDocNo, actor.companyId, true);
@@ -186,6 +201,7 @@ export async function billNextPaidStage(db: RenoDb, actor: RenoActor, soDocNo: s
   const view = await billingView(db, soDocNo, actor.companyId);
   const stage = paidStages(view).ready.at(0);
   if (!stage) return null;
+  if (gate.notPosted) throw refuse(409, 'invoice_not_posted', `${gate.notPosted} is not in the books yet. Press Book beside it on Self-check first.`);
   const dates = (await readStageDates(db, actor.companyId, [soDocNo])).get(soDocNo) ?? { days: [], notBefore: null };
   const invoiceDate = dateOfStage(stage, view.receivedSen, dates, opts.today ?? todayKl());
   const result = await billInstalment(db, actor, soDocNo, stage.instalmentId, { invoiceDate, expectedAmountSen: stage.amountSen });
@@ -193,14 +209,15 @@ export async function billNextPaidStage(db: RenoDb, actor: RenoActor, soDocNo: s
 }
 
 /** Why a paid instalment has no invoice yet. */
-export type PaidStageWhy = 'ready' | 'held' | 'no_account' | 'cancelled' | 'credit_note';
+export type PaidStageWhy = 'ready' | 'held' | 'no_account' | 'not_posted' | 'cancelled' | 'credit_note';
 
 export interface PaidStageRow {
   soDocNo: string; projectName: string | null; seq: number; label: string; pctBp: number; amountSen: number;
   /** The date its invoice carries, whether the system issues it or a person does on Self-check. */
   invoiceDate: string;
   why: PaidStageWhy;
-  cancelledDocNo: string | null;
+  /** The document `why` is about: the invoice that was cancelled, or the one not in the books. */
+  docNo: string | null;
   heldBy: string | null; heldAt: string | null;
 }
 
@@ -209,12 +226,12 @@ export function rowsOfPlan(
   p: { soDocNo: string; projectName: string | null; gate: Omit<AutoBillGate, 'on'>; view: StageView; dates: StageDates; today: string },
 ): PaidStageRow[] {
   const plan = paidStages(p.view);
-  const row = (s: PaidStage, why: PaidStageWhy, cancelledDocNo: string | null = null): PaidStageRow => ({
+  const row = (s: PaidStage, why: PaidStageWhy, docNo: string | null = null): PaidStageRow => ({
     soDocNo: p.soDocNo, projectName: p.projectName, seq: s.seq, label: s.label, pctBp: s.pctBp, amountSen: s.amountSen,
-    invoiceDate: dateOfStage(s, p.view.receivedSen, p.dates, p.today), why, cancelledDocNo, heldBy: p.gate.heldBy, heldAt: p.gate.heldAt,
+    invoiceDate: dateOfStage(s, p.view.receivedSen, p.dates, p.today), why, docNo, heldBy: p.gate.heldBy, heldAt: p.gate.heldAt,
   });
-  const why: PaidStageWhy = p.gate.held ? 'held' : p.gate.hasAdvanceAccount ? 'ready' : 'no_account';
-  const rows = plan.ready.filter((s) => s.amountSen > 0).map((s) => row(s, why));
+  const why: PaidStageWhy = p.gate.held ? 'held' : !p.gate.hasAdvanceAccount ? 'no_account' : p.gate.notPosted ? 'not_posted' : 'ready';
+  const rows = plan.ready.filter((s) => s.amountSen > 0).map((s) => row(s, why, why === 'not_posted' ? p.gate.notPosted : null));
   if (plan.needsPerson) rows.push(row(plan.needsPerson.stage, p.gate.held ? 'held' : plan.needsPerson.why, plan.needsPerson.cancelledDocNo));
   return rows;
 }
@@ -223,9 +240,11 @@ export function rowsOfPlan(
 export async function listPaidStages(runner: RenoDb | UnsafeRunner, companyId: number, today = todayKl()): Promise<PaidStageRow[]> {
   const db = renoDbOf(runner);
   /* Only a live contract with something left to bill can have one: the rest are not read. */
-  const contracts = await db.q<{ doc_no: string; project_name: string | null; hold: string | null; by_name: string | null; at: string | null; advance: string | null }>(
+  const contracts = await db.q<{
+    doc_no: string; project_name: string | null; hold: string | null; by_name: string | null; at: string | null; advance: string | null; not_posted: string | null;
+  }>(
     `select o.doc_no, p.name as project_name, to_jsonb(c) ->> 'bill_hold' as hold, to_jsonb(c) ->> 'bill_hold_by' as by_name,
-            to_jsonb(c) ->> 'bill_hold_at' as at, nullif(trim(c.advance_account_code), '') as advance
+            to_jsonb(c) ->> 'bill_hold_at' as at, nullif(trim(c.advance_account_code), '') as advance, ${notPostedSql('o.doc_no')} as not_posted
        from scm.mfg_sales_orders o
        join scm.reno_so_contracts c on c.so_doc_no = o.doc_no
        left join public.projects p on p.id = o.project_id
@@ -248,7 +267,7 @@ export async function listPaidStages(runner: RenoDb | UnsafeRunner, companyId: n
   const dates = await readStageDates(db, companyId, waiting.map((w) => w.c.doc_no));
   return waiting.flatMap(({ c, view }) => rowsOfPlan({
     soDocNo: c.doc_no, projectName: c.project_name, view, today, dates: dates.get(c.doc_no) ?? { days: [], notBefore: null },
-    gate: { held: c.hold === 'true', heldBy: c.by_name, heldAt: c.at, hasAdvanceAccount: Boolean(c.advance) },
+    gate: { held: c.hold === 'true', heldBy: c.by_name, heldAt: c.at, hasAdvanceAccount: Boolean(c.advance), notPosted: c.not_posted },
   }));
 }
 
@@ -258,7 +277,7 @@ export interface AutoBillState { on: boolean; held: boolean; heldBy: string | nu
 export async function autoBillState(runner: RenoDb | UnsafeRunner, companyId: number, view: BillingView, today = todayKl()): Promise<AutoBillState> {
   const db = renoDbOf(runner);
   const gate = await readAutoBillGate(db, companyId, view.soDocNo);
-  const stages = gate.hasAdvanceAccount ? paidStages(view).ready.filter((s) => s.amountSen > 0) : [];
+  const stages = gate.hasAdvanceAccount && !gate.notPosted ? paidStages(view).ready.filter((s) => s.amountSen > 0) : [];
   const dates = stages.length > 0 ? (await readStageDates(db, companyId, [view.soDocNo])).get(view.soDocNo) : undefined;
   return {
     on: gate.on, held: gate.held, heldBy: gate.heldBy, heldAt: gate.heldAt,

@@ -13,7 +13,7 @@ vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: (p: string) =>
 import { PaidStagesCard } from './PaidStagesCard';
 
 const stage = (soDocNo: string, why: string, over: object = {}) => ({
-  soDocNo, projectName: `VISTA ${soDocNo}`, seq: 2, label: '2nd payment', pctBp: 3000, amountSen: 300_000, invoiceDate: '2026-12-06', why, cancelledDocNo: null, heldBy: null, heldAt: null, ...over,
+  soDocNo, projectName: `VISTA ${soDocNo}`, seq: 2, label: '2nd payment', pctBp: 3000, amountSen: 300_000, invoiceDate: '2026-12-06', why, docNo: null, heldBy: null, heldAt: null, ...over,
 });
 const invoice = (soDocNo: string, invoiceNumber: string, notPosted: string | null = null) => ({ soDocNo, seq: 2, label: '2nd payment', invoiceNumber, amountSen: 300_000, invoiceDate: '2026-12-06', notPosted });
 let list: { on: boolean; stages: object[] };
@@ -44,17 +44,20 @@ describe('instalments paid in full with no invoice', () => {
 
   test('each says what it waits for; held ones are apart and not counted', async () => {
     list.stages = [
-      stage('TC-SO-1', 'ready'), stage('TC-SO-2', 'cancelled', { cancelledDocNo: 'TC-SI-2612-004' }), stage('TC-SO-3', 'no_account'), stage('TC-SO-4', 'credit_note', { amountSen: -5_000 }),
+      stage('TC-SO-1', 'ready'), stage('TC-SO-2', 'cancelled', { docNo: 'TC-SI-2612-004' }), stage('TC-SO-3', 'no_account'), stage('TC-SO-4', 'credit_note', { amountSen: -5_000 }),
+      stage('TC-SO-6', 'not_posted', { docNo: 'TC-SI-2612-009' }),
       stage('TC-SO-5', 'held', { heldBy: 'Fiona', heldAt: '2026-12-29T07:51:00+00:00' }),
     ];
     draw();
-    expect(await screen.findByText('4 to bill')).toBeTruthy();
+    expect(await screen.findByText('5 to bill')).toBeTruthy();
     const rows = within(screen.getByRole('table', { name: 'Instalments to bill' })).getAllByRole('row').slice(1).map((r) => r.textContent);
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(5);
     expect(rows[0]).toBe('TC-SO-1VISTA TC-SO-12nd paymentRM 3,000.0006/12/2026Ready: nothing stops it.');
     expect(rows[1]).toContain('Its invoice TC-SI-2612-004 was cancelled.');
-    expect(rows[2]).toContain('press Post contract on the order');
+    expect(rows[2]).toContain('One from before go-live gets it in Ledger setup, under Renovation contracts at go-live.');
+    expect(screen.getByRole('link', { name: 'Ledger setup' }).getAttribute('href')).toBe('/scm/ledger-setup');
     expect(rows[3]).toContain('raise the credit note');
+    expect(rows[4]).toContain('TC-SI-2612-009 on this contract is not in the books yet: press Book beside it on this page first.');
     expect(screen.getByRole('link', { name: 'TC-SO-1' }).getAttribute('href')).toBe('/scm/sales-orders/TC-SO-1');
     expect(screen.getByText('1 held: Hold invoices is ticked on the order')).toBeTruthy();
     expect(screen.getByText('Held by Fiona on 29/12/2026.')).toBeTruthy();
@@ -90,6 +93,7 @@ describe('instalments paid in full with no invoice', () => {
     const view = draw();
     fireEvent.click(await screen.findByRole('checkbox'));
     await waitFor(() => expect(h.confirm).toHaveBeenCalledTimes(1));
+    expect(h.confirm.mock.calls[0]![0]).toMatchObject({ body: expect.stringContaining('Nothing is issued now: the ones listed here wait for the Issue button, or until more money is confirmed') });
     expect(writes()).toEqual([]);
     fireEvent.click(screen.getByRole('checkbox'));
     await waitFor(() => expect(writes()).toEqual([['/renovation/paid-stages/auto', 'PUT', { on: true }]]));
