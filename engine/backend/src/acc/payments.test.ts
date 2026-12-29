@@ -210,6 +210,21 @@ describe('postSiPayment — the invoice-side twin', () => {
     ]);
   });
 
+  it('an invoice brought in from AutoCount has no lines: it comes off the department AutoCount debited, Rental for a cleaning client (Conts)', async () => {
+    const [BANK, AR] = [DEFAULT_ROLE_CODES.BANK_DEFAULT, DEFAULT_ROLE_CODES.AR];
+    const placed = async (customer: string, debited: Array<[string, number]> = []) => {
+      const sb = siWorld({ ...SI, invoice_number: 'I-2601-901', debtor_code: customer, opening_balance: true });
+      sb.tables.debtors.push(DEBTOR('300-C002'));
+      if (debited.length) sb.tables.journal_entries.push({ id: 'ac-1', company_id: 1, je_no: 'JE-1', source_type: 'ACJ', source_doc_no: 'I-2601-901', posted: true, reversed: false });
+      sb.tables.journal_entry_lines.push(...debited.map(([department, sen]) => ({ journal_entry_id: 'ac-1', account_code: AR, party_type: 'CUSTOMER', department, debit_sen: sen, credit_sen: 0 })));
+      expect(await postSiPayment(sb, SIPAY)).toMatchObject({ ok: true, status: 'posted' });
+      return sb.tables.journal_entry_lines.slice(debited.length).map((l) => [l.account_code, l.debit_sen, l.credit_sen, l.department]);
+    };
+    expect(await placed('C1', [['shared', 1500], ['shared', 1000]])).toEqual([[BANK, 1000, 0, 'shared'], [AR, 0, 1000, 'shared']]);
+    expect(await placed('300-C002')).toEqual([[BANK, 1000, 0, 'rental'], [AR, 0, 1000, 'rental']]);
+    expect(await placed('C1')).toEqual([[BANK, 1000, 0, 'supply'], [AR, 0, 1000, 'supply']]);
+  });
+
   it('an invoice whose lines cannot be read: the payment waits, posting nothing', async () => {
     const sb = siWorld(SI, [], { sales_invoice_items: ['item_group'] });
     expect(await postSiPayment(sb, SIPAY)).toMatchObject({ ok: false, status: 'si_read_failed' });

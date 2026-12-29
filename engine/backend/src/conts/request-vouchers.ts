@@ -30,13 +30,18 @@ export async function requestPayments(sb: Db, requestIds: string[]): Promise<{
   const vouchers = new Map<string, PvRef[]>();
   const lines = new Map<string, Array<PvLineRef & { pv: PvRef }>>();
   if (ids.length === 0) return { vouchers, lines };
-  const named = await inParts<PvRef>(ids, part => sb.from('payment_vouchers').select(PV_COLS).in('payment_request_id', part));
-  const lineHits = await inParts<PvLineRef>(ids, part => sb.from('payment_voucher_lines').select('pv_id, payment_request_id, amount_sen, project_id').in('payment_request_id', part));
+  const [named, lineHits] = await Promise.all([
+    inParts<PvRef>(ids, part => sb.from('payment_vouchers').select(PV_COLS).in('payment_request_id', part)),
+    inParts<PvLineRef>(ids, part => sb.from('payment_voucher_lines').select('pv_id, payment_request_id, amount_sen, project_id').in('payment_request_id', part)),
+  ]);
   const known = new Map(named.map(p => [p.id, p]));
   const missing = [...new Set(lineHits.map(l => l.pv_id))].filter(id => !known.has(id));
-  for (const p of await inParts<PvRef>(missing, part => sb.from('payment_vouchers').select(PV_COLS).in('id', part))) known.set(p.id, p);
   /* A voucher naming one request: its lines naming no request are that request's (every voucher before 0330). */
-  const ownLines = await inParts<PvLineRef>(named.map(p => p.id), part => sb.from('payment_voucher_lines').select('pv_id, payment_request_id, amount_sen, project_id').in('pv_id', part));
+  const [others, ownLines] = await Promise.all([
+    inParts<PvRef>(missing, part => sb.from('payment_vouchers').select(PV_COLS).in('id', part)),
+    inParts<PvLineRef>(named.map(p => p.id), part => sb.from('payment_voucher_lines').select('pv_id, payment_request_id, amount_sen, project_id').in('pv_id', part)),
+  ]);
+  for (const p of others) known.set(p.id, p);
   const add = (q: string, l: PvLineRef, pv: PvRef) => {
     lines.set(q, [...(lines.get(q) ?? []), { ...l, pv }]);
     const vs = vouchers.get(q) ?? [];
