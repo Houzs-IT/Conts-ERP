@@ -113,7 +113,7 @@ export function PaintPickRow({ row, paints, canSeeCosts, rowId, onChange, onRemo
       </div>
       {chosenTins.length > 0 && (
         <p className={styles.help}>
-          Total: {litreText(totalLitres)} L{canSeeCosts && `, paint cost ${fmtMoneySen(totalSen)}`}{canSeeCosts && hasUnpricedTin && ' (one size has no price)'}
+          Total: {litreText(totalLitres)} L{canSeeCosts && (hasUnpricedTin ? '. Add a supplier price on the SKU to see the cost.' : `, paint cost ${fmtMoneySen(totalSen)}`)}
         </p>
       )}
       <p id={errorId} className={styles.error} role="status">{hasBadQty ? WHOLE_TINS_ONLY : ''}</p>
