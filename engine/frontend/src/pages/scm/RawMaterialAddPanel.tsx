@@ -11,7 +11,8 @@ import { useDebouncedSearchTerm } from "../../hooks/useServerSearch";
 import { useCreateMfgProduct, type NewMfgProductInput } from "../../vendor/scm/lib/mfg-products-queries";
 import { useRawSkus, useRawSkusByCode, type RawSkuSupplier } from "../../vendor/scm/lib/production-order-queries";
 import { userErrorText } from "../../lib/error-sentences";
-import { catalogItemReader, groupSkusByItem } from "../../vendor/scm/lib/sku-items";
+import { TIN_SIZE_HINT, catalogItemReader, groupSkusByItem, tinSizeLabelOf } from "../../vendor/scm/lib/sku-items";
+import { TinSizeInput } from "../../vendor/scm/components/TinSizeInput";
 
 export interface RawSku {
   code: string; name: string | null; uom?: string | null; suppliers?: readonly RawSkuSupplier[];
@@ -22,12 +23,6 @@ export interface RawPick { code: string; qty: number }
 const LABEL = "font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted";
 const INPUT = "h-8 w-full rounded-md border border-border bg-surface px-2 text-[13px]";
 const ROW = "grid grid-cols-[24px_minmax(0,1fr)_44px_84px] items-center gap-2 px-2 sm:grid-cols-[24px_minmax(0,1.4fr)_minmax(0,1fr)_44px_84px]";
-
-const SIZE_PATTERN = /^\d+(\.\d+)?L$/;
-const toSizeLabel = (typed: string): string => {
-  const size = typed.trim().toUpperCase();
-  return /^\d+(\.\d+)?$/.test(size) ? `${size}L` : size;
-};
 
 const supplierLabel = (supplier: RawSkuSupplier): string => supplier.name || supplier.code;
 function describeSuppliers(suppliers: readonly RawSkuSupplier[] | undefined): string {
@@ -74,8 +69,8 @@ export function RawMaterialAddPanel({ taken, qtyLabel = "Qty", seed, extra, foot
   }, [resultRows, seededRows.data, pickedRows, picked, codes, taken]);
   const offeredItems = useMemo(() => groupSkusByItem(offered, catalogItemReader), [offered]);
   const shownItemCount = useMemo(() => groupSkusByItem(resultRows, catalogItemReader).length, [resultRows]);
-  const draftSize = toSizeLabel(draft?.size ?? "");
-  const isDraftSizeValid = draftSize === "" || SIZE_PATTERN.test(draftSize);
+  const draftSize = tinSizeLabelOf(draft?.size ?? "");
+  const isDraftSizeValid = !draft?.size || draftSize !== null;
   const isSearching = isDebouncing || results.isFetching;
   const valid = codes.length > 0 && codes.every((c) => Number(picked[c]) > 0);
 
@@ -175,11 +170,11 @@ export function RawMaterialAddPanel({ taken, qtyLabel = "Qty", seed, extra, foot
         <div className="grid grid-cols-1 items-end gap-2 rounded-md border border-border-subtle bg-surface-2 p-2 sm:grid-cols-[130px_minmax(0,1fr)_72px_72px_auto_auto]">
           <label className="block"><span className={LABEL}>New code</span><input aria-label="New raw material code" className={INPUT} value={draft.code} onChange={(e) => setDraft({ ...draft, code: e.target.value })} /></label>
           <label className="block"><span className={LABEL}>Name</span><input aria-label="New raw material name" className={INPUT} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
-          <label className="block"><span className={LABEL}>Size (optional)</span><input aria-label="New raw material size" aria-invalid={!isDraftSizeValid} className={INPUT} placeholder="5L" value={draft.size} onChange={(e) => setDraft({ ...draft, size: e.target.value })} /></label>
+          <label className="block"><span className={LABEL}>Size (optional)</span><TinSizeInput aria-label="New raw material size in litres" aria-invalid={!isDraftSizeValid} className={INPUT} litres={draft.size} onLitresChange={(size) => setDraft({ ...draft, size })} /></label>
           <label className="block"><span className={LABEL}>Unit</span><input aria-label="New raw material unit" className={INPUT} value={draft.uom} onChange={(e) => setDraft({ ...draft, uom: e.target.value })} /></label>
           <Button onClick={create} disabled={!draft.code.trim() || !draft.name.trim() || !isDraftSizeValid || createSku.isPending}>{createSku.isPending ? "Creating…" : "Create"}</Button>
           <Button variant="secondary" onClick={() => setDraft(null)}>Cancel</Button>
-          {!isDraftSizeValid && <p role="alert" className="col-span-full text-[11.5px] text-ink-secondary">Type the size as a number of litres, such as 5L.</p>}
+          {!isDraftSizeValid && <p role="alert" className="col-span-full text-[11.5px] text-ink-secondary">{TIN_SIZE_HINT}</p>}
         </div>
       ) : (
         <p className="text-[11.5px] text-ink-muted">

@@ -14,13 +14,6 @@ import type { SkuItemGroup } from '../../../vendor/scm/lib/sku-items';
 
 export type SkuItem = SkuItemGroup<MfgProductRow>;
 
-export const TIN_SIZE_HINT = 'Write the size as a number then L, for example 5L.';
-
-export const parseTinSize = (typed: string): string | null => {
-  const size = typed.trim().toUpperCase();
-  return /^\d+(\.\d+)?L$/.test(size) ? size : null;
-};
-
 export const isGroupedItem = (item: SkuItem): boolean => item.parentCode !== null;
 export const sizeOf = (sku: MfgProductRow): string => sku.size_label || sku.code;
 export const itemCodeOf = (item: SkuItem): string => item.parentCode ?? item.skus[0].code;

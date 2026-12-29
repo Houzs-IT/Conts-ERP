@@ -66,3 +66,10 @@ export const stockItemReader: SkuItemReader<StockItemFields> = {
   parentName: (sku) => sku.parent_name,
   size: (sku) => sku.size_label,
 };
+
+export const TIN_SIZE_HINT = 'Type the size as a number of litres, more than 0.';
+
+export const tinSizeLabelOf = (litres: string): string | null => {
+  const litreCount = Number(litres);
+  return litres.trim() !== '' && Number.isFinite(litreCount) && litreCount > 0 ? `${litreCount}L` : null;
+};

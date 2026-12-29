@@ -22,7 +22,7 @@ import { escapeForOr } from '../lib/postgrest-search';
 import { chunkIn, paginateAll, type PageResult } from '../lib/paginate-all';
 import { pgrestIn } from '../lib/pgrest-in-list';
 import { inArm } from '../lib/so-ref-search';
-import { itemOfSku, loadSkuItemPage, rowsByItem } from '../lib/sku-items';
+import { itemOfSku, loadSkuItemPage, normaliseTinSize, rowsByItem } from '../lib/sku-items';
 import { findSkuUsage, usageCheckFailedBody } from '../lib/sku-usage';
 import { SKU_NEVER_DELETED, skusAreNeverDeleted } from '../lib/sku-never-deleted';
 import { callerCompanySide, parseCompanySide, parseBrandingFilter, writeCompanySide, writeCompanySides } from '../lib/sku-company-side';
@@ -601,6 +601,8 @@ export const createMfgProductHandler = async (c: AppContext) => {
     : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const id = `mfg-${rand.replace(/-/g, '').slice(0, 12)}`;
 
+  const sizeOnCreate = (size: unknown): string | null =>
+    typeof size !== 'string' ? null : category === RAW_CATEGORY ? normaliseTinSize(size) : size;
   const row: Record<string, unknown> = {
     id,
     code,
@@ -609,8 +611,8 @@ export const createMfgProductHandler = async (c: AppContext) => {
     status: 'ACTIVE',
     description: (body.description as string) ?? null,
     base_model: (body.baseModel as string) ?? null,
-    size_code: (body.sizeCode as string) ?? null,
-    size_label: (body.sizeLabel as string) ?? null,
+    size_code: sizeOnCreate(body.sizeCode),
+    size_label: sizeOnCreate(body.sizeLabel),
     base_price_sen: body.basePriceSen == null ? null : Number(body.basePriceSen),
     price1_sen: body.price1Sen == null ? null : Number(body.price1Sen),
     cost_price_sen: body.costPriceSen == null ? 0 : Number(body.costPriceSen),
@@ -835,8 +837,8 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
     if (statusCell)            row.status = statusCell;
     if (hasVal(r.description)) row.description = String(r.description);
     if (hasVal(r.base_model))  row.base_model = String(r.base_model);
-    if (hasVal(r.size_label))  row.size_label = String(r.size_label);
-    if (hasVal(r.size_label) && finalCategory === RAW_CATEGORY) row.size_code = String(r.size_label);
+    if (hasVal(r.size_label))  row.size_label = finalCategory === RAW_CATEGORY ? normaliseTinSize(String(r.size_label)) : String(r.size_label);
+    if (hasVal(r.size_label) && finalCategory === RAW_CATEGORY) row.size_code = row.size_label;
     if (hasVal(r.branding))    row.branding = String(r.branding);
 
     // Numeric (sen / milli) fields — include only when present. No ?? 0

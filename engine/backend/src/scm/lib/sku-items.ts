@@ -119,3 +119,8 @@ export async function loadItemsOfSkus(
     .map(({ code, name, ...item }) => ({ ...item, item_code: code, product_name: name }));
   return { ok: true, itemByCode, otherSizes };
 }
+
+export const normaliseTinSize = (size: string): string => {
+  const litres = /^(\d+(?:\.\d+)?)\s*L?$/i.exec(size.trim())?.[1];
+  return litres && Number(litres) > 0 ? `${Number(litres)}L` : size.trim();
+};

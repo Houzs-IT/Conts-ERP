@@ -18,7 +18,9 @@ import { costMarker } from '../costMarker';
 import { deactivateSkuConfirm } from './deactivateSkuConfirm';
 import { SkuPhotoSection } from './SkuPhotoSection';
 import { UomSelect } from './UomSelect';
-import { SizeButton, SkuItemStatusBadge, SkuStatusBadge, SkuThumb, itemCodeOf, itemNameOf, parseTinSize, sizeOf, type SkuItem, TIN_SIZE_HINT } from './renovationSkuColumns';
+import { SizeButton, SkuItemStatusBadge, SkuStatusBadge, SkuThumb, itemCodeOf, itemNameOf, sizeOf, type SkuItem } from './renovationSkuColumns';
+import { TinSizeInput } from '../../../vendor/scm/components/TinSizeInput';
+import { TIN_SIZE_HINT, tinSizeLabelOf } from '../../../vendor/scm/lib/sku-items';
 import styles from '../Products.module.css';
 
 type CatalogSave = ReturnType<typeof useUpdateMfgProductCatalog>;
@@ -138,7 +140,7 @@ export function RenovationItemDrawer({ item, showCost, onClose, onOpenSize }: {
     await apply(statusChanges(item.skus, hasActiveSize ? 'INACTIVE' : 'ACTIVE'), `${code} is ${hasActiveSize ? 'inactive' : 'active'}.`);
   };
   const addSize = (): void => {
-    const size = parseTinSize(newSize ?? '');
+    const size = tinSizeLabelOf(newSize ?? '');
     if (!size) return setSizeError(TIN_SIZE_HINT);
     if (item.skus.some((sku) => sku.size_label?.toUpperCase() === size)) return setSizeError(`${size} is already here.`);
     setSizeError(null);
@@ -199,8 +201,8 @@ export function RenovationItemDrawer({ item, showCost, onClose, onOpenSize }: {
               <Button variant="secondary" className="max-sm:min-h-11" onClick={() => setNewSize('')}><Plus size={14} strokeWidth={1.75} /> Add size</Button>
             ) : (
               <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => { event.preventDefault(); addSize(); }}>
-                <input autoFocus aria-label="New size" placeholder="10L" maxLength={6} className={`${styles.fieldInput} w-24 max-sm:min-h-11`} value={newSize} onChange={(event) => { setNewSize(event.target.value); setSizeError(null); }} />
-                <span className="min-w-0 break-words font-money text-[13px] text-ink-secondary">{code}-{newSize.trim().toUpperCase() || '10L'}</span>
+                <span className="w-24"><TinSizeInput autoFocus aria-label="New size in litres" placeholder="10" className={`${styles.fieldInput} w-full max-sm:min-h-11`} litres={newSize} onLitresChange={(typedLitres) => { setNewSize(typedLitres); setSizeError(null); }} /></span>
+                <span className="min-w-0 break-words font-money text-[13px] text-ink-secondary">{code}-{tinSizeLabelOf(newSize) ?? '10L'}</span>
                 <Button type="submit" variant="primary" className="max-sm:min-h-11" disabled={create.isPending}>{create.isPending ? 'Adding…' : 'Add'}</Button>
                 <Button type="button" variant="secondary" className="max-sm:min-h-11" onClick={() => { setNewSize(null); setSizeError(null); }}>Cancel</Button>
               </form>

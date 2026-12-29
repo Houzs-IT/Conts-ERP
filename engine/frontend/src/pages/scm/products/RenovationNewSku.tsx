@@ -12,7 +12,8 @@ import { genericSkus, type CatalogGroup } from '../../../vendor/shared/renovatio
 import { useRenovationCatalog } from '../../../vendor/scm/lib/renovation-catalog-queries';
 import { CatalogCategoryPicker } from './CatalogCategoryPicker';
 import { UomSelect } from './UomSelect';
-import { TIN_SIZE_HINT, parseTinSize } from './renovationSkuColumns';
+import { TinSizeInput } from '../../../vendor/scm/components/TinSizeInput';
+import { TIN_SIZE_HINT, tinSizeLabelOf } from '../../../vendor/scm/lib/sku-items';
 import { MISSING_FIELD_STYLE, missingFieldsMessage, scrollToFirstMissing } from '../../../lib/missingFields';
 import styles from '../Products.module.css';
 import { userErrorText } from '../../../lib/error-sentences';
@@ -40,9 +41,9 @@ export function RenovationNewSku({
   const [uom, setUom] = useState(defaultUom(initialSub));
   const [uomTouched, setUomTouched] = useState(false);
   const [branding, setBranding] = useState<'conts' | 'dream_crafter' | null>(null);
-  const [typedSize, setTypedSize] = useState('');
-  const hasSize = group === 'RAW' && typedSize.trim() !== '';
-  const size = hasSize ? parseTinSize(typedSize) : null;
+  const [litres, setLitres] = useState('');
+  const hasSize = group === 'RAW' && litres !== '';
+  const size = hasSize ? tinSizeLabelOf(litres) : null;
   // A trade's default unit may have been hidden under Units; a new SKU then starts on UNIT.
   const catalog = useRenovationCatalog();
   const pickable = catalog.pickableUoms(null);
@@ -128,8 +129,8 @@ export function RenovationNewSku({
             {group === 'RAW' && (
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>Size (optional)</span>
-                <input aria-label="Size" placeholder="5L" maxLength={6} className={styles.fieldInput} value={typedSize} onChange={(event) => { setTypedSize(event.target.value); setError(null); }} />
-                {hasSize && code.trim() && <span className="break-words font-money text-[12px] text-ink-secondary">Code will be {code.trim()}-{typedSize.trim().toUpperCase()}</span>}
+                <TinSizeInput aria-label="Size in litres" className={styles.fieldInput} litres={litres} onLitresChange={(typedLitres) => { setLitres(typedLitres); setError(null); }} />
+                {size && code.trim() && <span className="break-words font-money text-[12px] text-ink-secondary">Code will be {code.trim()}-{size}</span>}
               </label>
             )}
             <label className={`${styles.field} ${styles.formGridFull}`}>
