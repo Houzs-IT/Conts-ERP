@@ -4,7 +4,8 @@
 // project). A name, a building, a row, a running total, a department, a month and the period are added up here, so they always
 // agree with one another. Money out is below zero. The views are Profit and loss's own (profitAndLossData.ts), a department
 // each. Rental has an answer of its own, in the categories of its Profit and loss, with a column for each contract type
-// (pnlRental.ts).
+// (pnlRental.ts); Renovation has a column for each brand (owner, 29 Dec 2026).
+import { BRAND_LABEL, brandColumns, type RenoBrand } from "./pnlReno";
 import { splitColumns, typeNotes, type RentalColumn } from "./pnlRental";
 import { PNL_VIEWS, pctOf, type PnlView, type SideColumn } from "./profitAndLossData";
 import type { StatementColumn, StatementLine } from "./statementParts";
@@ -22,8 +23,12 @@ export type MoneyRow = { id: string; parent: string | null; depth: number; kind:
 /** Money in no contract type's column: with no unit, for a unit of the company's own use, for one with no contract that month. */
 const UNPLACED = ["noUnit", "own", "none"] as const;
 /** What came to a row in a month (YYYY-MM) under one name, or under one name and what is under that: in sen, money out below
-    zero. `side`: whether it was on a receipt or a payment. `type`: on Rental's own answer, its unit's contract type that month. */
-export type MoneyFigure = { part: MoneyPart; month: string; side: "in" | "out"; row: string; names: string[]; sen: number; type?: RentalColumn | (typeof UNPLACED)[number] };
+    zero. `side`: whether it was on a receipt or a payment. `type`: on Rental's own answer, its unit's contract type that month.
+    `brand`: whose it is, on every one of Renovation's. */
+export type MoneyFigure = {
+  part: MoneyPart; month: string; side: "in" | "out"; row: string; names: string[]; sen: number;
+  type?: RentalColumn | (typeof UNPLACED)[number]; brand?: RenoBrand;
+};
 type MoneyMonth = { openingSen: number; inSen: number; outSen: number; betweenSen: number; closingSen: number };
 /** What a bank or cash account held, and what came in, went out and moved between the company's own, in each month. */
 export type MoneyAccount = { code: string; name: string; months: Partial<Record<string, MoneyMonth>> };
@@ -50,13 +55,13 @@ export type MoneyInOut = {
     so; `place`: the unit or project it was for; `bank`: the bank or cash account it moved; `amountSen`: money out below zero. */
 export type MoneyEntry = {
   jeNo: string; entryDate: string; sourceType: string | null; sourceDocNo: string | null; reference: string | null;
-  names: string[]; who: string | null; place: string | null; note: string | null; bank: string; amountSen: number;
+  names: string[]; who: string | null; place: string | null; note: string | null; bank: string; amountSen: number; brand?: RenoBrand;
 };
 
 /* ── Adding up ─────────────────────────────────────────────────────────── */
 
-/** A column of the statement. `type`: a contract type's, on Rental's. */
-export type MoneyColumn = StatementColumn & { type?: RentalColumn };
+/** A column of the statement. `split`: a contract type's, on Rental's, or a brand's, on Renovation's. */
+export type MoneyColumn = StatementColumn & { split?: RentalColumn | RenoBrand };
 
 const sum = (sens: readonly number[]): number => sens.reduce((s, n) => s + n, 0);
 const inView = (f: MoneyFigure, view: PnlView): boolean => view === "overall" || f.part === view;
@@ -65,7 +70,7 @@ const monthsIn = (d: MoneyInOut, c: MonthColumn): string[] => d.months.filter((m
 /** The figures a column counts. */
 function countedIn(d: MoneyInOut, view: PnlView, c: MoneyColumn): MoneyFigure[] {
   const months = monthsIn(d, c);
-  return d.figures.filter((f) => inView(f, view) && months.includes(f.month) && (!c.type || f.type === c.type));
+  return d.figures.filter((f) => inView(f, view) && months.includes(f.month) && (!c.split || f.type === c.split || f.brand === c.split));
 }
 /** What the bank and cash accounts held together at the start or the end of a month. */
 const heldAt = (d: MoneyInOut, month: string | undefined, at: "openingSen" | "closingSen"): number =>
@@ -111,14 +116,15 @@ export const closingOf = (d: MoneyInOut, period: MonthColumn): number => heldAt(
 const cell = (amountSen: number): MonthlyCell => ({ amountSen, pct: null });
 
 /** The statement's columns. A month stands alone, compared with no other (owner, 28 Dec 2026), with each line's share of the
-    revenue beside it; no share where there is hardly any, as with a team that only spends. Rental's period is in its Profit and
-    loss's columns, the contract types and then the whole of it, which leave a share no room. */
+    revenue beside it; no share where there is hardly any, as with a team that only spends. Rental's and Renovation's period is
+    in their Profit and loss's columns, the contract types or the brands and then the whole of it; the contract types leave a
+    share no room. */
 export function moneyColumns(d: MoneyInOut, view: PnlView, columns: readonly MonthColumn[]): MoneyColumn[] {
   const now = columns[0]!;
+  const words = now.label.replace(/^Total /, "");
   const typed = view === "rental" && d.untyped === null;
-  const period: MoneyColumn[] = typed
-    ? splitColumns(now.label.replace(/^Total /, ""), now.key).map((c) => ({ ...c, from: now.from, to: now.to, ...(c.cumulative ? {} : { type: c.key as RentalColumn }) }))
-    : [now];
+  const split = typed ? splitColumns(words, now.key) : view === "renovation" ? brandColumns(words, now.key) : null;
+  const period = split?.map((c): MoneyColumn => ({ ...c, from: now.from, to: now.to, ...(c.cumulative ? {} : { split: c.key as MoneyColumn["split"] }) })) ?? [now];
   if (columns.length > 1) return [...period, ...columns.slice(1)];
   const counted = countedIn(d, view, now);
   const revenueSen = figuresOf(d, counted).get(d.revenue) ?? 0;
@@ -152,7 +158,7 @@ export function moneyLines(d: MoneyInOut, view: PnlView, columns: readonly Money
   });
   type Column = (typeof per)[number];
   /* The period's own. */
-  const now = per.find((c) => !c.type)!;
+  const now = per.find((c) => !c.split)!;
   const shares = columns.some((c) => c.share);
   const line = (id: string, label: string, kind: MonthlyLine["kind"], depth: number, sen: (c: Column) => number | undefined): MoneyLine => {
     const cells: MonthlyLine["cells"] = {};
@@ -230,6 +236,7 @@ const SAID: readonly Said[] = [
   { head: "Description", of: (e) => e.note, spare: true },
   { head: "Who", of: (e) => e.who, spare: true },
   { head: "Unit or project", of: (e) => e.place, spare: true },
+  { head: "Brand", of: (e) => (e.brand ? BRAND_LABEL[e.brand] : null), spare: true },
   { head: "Bank or cash", of: (e) => e.bank },
   { head: "Ref", of: (e) => e.reference ?? e.sourceDocNo ?? e.jeNo },
 ];
@@ -237,7 +244,9 @@ const SAID: readonly Said[] = [
 export function ledgerOf(l: MoneyLine, entries: readonly MoneyEntry[]): { said: Said[]; own: MoneyEntry[] } {
   const path = l.name?.path ?? [];
   const own = entries.filter((e) => path.every((name, i) => e.names[i] === name));
-  const above = [l.name?.row.label ?? "", ...path];
+  /* A brand all of them have is the column their name's figure is in. */
+  const brands = [...new Set(own.flatMap((e) => (e.brand ? [BRAND_LABEL[e.brand]] : [])))];
+  const above = [l.name?.row.label ?? "", ...path, ...(brands.length === 1 ? brands : [])];
   const says = (c: Said): boolean => own.some((e) => { const text = c.of(e); return Boolean(text) && !above.some((name) => name.includes(text!)); });
   return { said: SAID.filter((c) => !c.spare || says(c)), own };
 }
@@ -292,13 +301,14 @@ export function accountRows(d: MoneyInOut, period: MonthColumn): { columns: Side
 /* ── Excel and PDF ─────────────────────────────────────────────────────── */
 
 /** The statement as Excel and the PDF draw it: the page's own lines, columns and blanks, and under a name the entries that are
-    open there (`openUnder`), each in its month and in its unit's contract type: the one its name has a figure in. */
+    open there (`openUnder`), each in its month and in its brand, or its unit's contract type: the one its name has a figure in. */
 export function moneySheet(columns: readonly MoneyColumn[], shown: readonly MoneyLine[], openUnder: (l: MoneyLine) => readonly MoneyEntry[] = () => []): SheetTable {
   const rows = shown.flatMap((l): SheetRow[] => {
     const { said, own } = ledgerOf(l, openUnder(l));
     const at = (c: MoneyColumn): SheetValue => { const figure = l.cells[c.key]; return (c.share ? figure?.pct : figure?.amountSen) ?? ""; };
-    const types = columns.filter((c) => c.type && l.cells[c.key]);
-    const counts = (c: MoneyColumn, e: MoneyEntry): boolean => !c.share && e.entryDate >= c.from && e.entryDate <= c.to && (!c.type || (types.length === 1 && types[0] === c));
+    const types = columns.filter((c) => c.split && l.cells[c.key]);
+    const splits = (c: MoneyColumn, e: MoneyEntry): boolean => (e.brand ? c.split === e.brand : types.length === 1 && types[0] === c);
+    const counts = (c: MoneyColumn, e: MoneyEntry): boolean => !c.share && e.entryDate >= c.from && e.entryDate <= c.to && (!c.split || splits(c, e));
     return [
       { kind: l.kind, depth: l.depth, label: l.hint ? `${l.label} (${l.hint})` : l.label, cells: columns.map(at) },
       ...own.map((e): SheetRow => ({

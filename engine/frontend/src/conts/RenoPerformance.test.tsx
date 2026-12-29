@@ -43,6 +43,8 @@ const ANSWER: RenoPerformanceAnswer = {
 
 let answer: RenoPerformanceAnswer;
 let isDown = false;
+/* The Conts team's own P&L does not load. */
+let isTeamDown = false;
 let canPost = true;
 const asked: string[] = [];
 const sent: Array<{ url: string; body: unknown }> = [];
@@ -53,6 +55,7 @@ vi.mock("../vendor/scm/lib/authed-fetch", () => ({
     if (url.startsWith("/accounting/sub-departments")) return { subDepartments: [team("dc", "Renovation (Dream Crafter)", "dreamcrafter"), team("tc", "In-house Reno (The Conts)", "theconts")] };
     if (url === "/accounting/settings/ledger") return { ledgerStartDate: "2026-09-01", fiscalYearEndMonth: 8 };
     if (url.startsWith("/accounting/reports/reno-performance")) { if (isDown) throw new Error("The orders could not be read."); return answer; }
+    if (isTeamDown && url.includes("subDepartment=tc")) throw new Error("The ledger is busy.");
     return pnl(url.includes("subDepartment=tc") ? THE_CONTS : SUPPLY);
   }),
 }));
@@ -67,6 +70,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-21T04:00:00Z") });
   answer = ANSWER;
   isDown = false;
+  isTeamDown = false;
   canPost = true;
   asked.length = 0;
   sent.length = 0;
@@ -74,7 +78,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-const Where = () => <p data-testid="where">{useLocation().pathname}</p>;
+const Where = () => { const { pathname, search } = useLocation(); return <p data-testid="where">{pathname}{search}</p>; };
 const draw = () => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <MemoryRouter initialEntries={["/scm/pnl?view=renovation"]}><ProfitAndLoss /><Where /></MemoryRouter>
@@ -84,6 +88,7 @@ const statement = () => screen.findByRole("table", { name: "Profit and loss · R
 /** A row's cells after its name, without the % columns. */
 const cells = (table: HTMLElement, label: string) =>
   within(within(table).getByText(label).closest("tr")!).getAllByRole("cell").slice(1).filter((_, i) => i % 2 === 0).map((c) => c.textContent);
+const heads = (table: HTMLElement) => within(table).getAllByRole("columnheader").slice(1).map((h) => h.firstChild!.textContent);
 const orders = (title = "Orders signed") => within(screen.getByRole("table", { name: title })).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
 const reports = () => asked.filter((u) => u.startsWith("/accounting/reports/"));
 
@@ -93,7 +98,7 @@ describe("Profit and loss · Renovation", () => {
     const table = await statement();
     expect(screen.getByRole("button", { name: "Performance" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByText(/^The orders signed in the period, less what they are expected to cost/)).toBeTruthy();
-    expect(within(table).getAllByRole("columnheader").slice(1).map((h) => h.firstChild!.textContent)).toEqual(["The Conts", "Dream Crafter", "Total renovation"]);
+    expect(heads(table)).toEqual(["The Conts", "Dream Crafter", "Total renovation"]);
     expect(cells(table, "Orders signed")).toEqual(["1,000.00", "800.00", "1,800.00"]);
     expect(cells(table, "Packages, at 60%")).toEqual(["600.00", "–", "600.00"]);
     expect(cells(table, "Carpentry, at 50%")).toEqual(["–", "400.00", "400.00"]);
@@ -111,7 +116,7 @@ describe("Profit and loss · Renovation", () => {
     ]);
   });
 
-  it("goes from its net profit to Actual's, and Actual is the ledger's own statement", async () => {
+  it("goes from its net profit to Actual's, and Actual is the ledger's own statement, by brand too", async () => {
     draw();
     await statement();
     const compared = Object.fromEntries(within(screen.getByRole("table", { name: "Compared with Actual" })).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent) as [string, string]));
@@ -119,11 +124,60 @@ describe("Profit and loss · Renovation", () => {
     expect(compared).toMatchObject({ "Net profit on this page": "590.00", Income: "(1,500.00)", "Cost of the projects": "300.00", "Net profit on Actual": "(610.00)" });
     fireEvent.click(screen.getByRole("button", { name: "Actual" }));
     const table = await statement();
-    await waitFor(() => expect(cells(table, "Net profit")).toEqual(["(610.00)"]));
-    expect(cells(table, "602-0010 · CARPENTRY COSTS")).toEqual(["700.00"]);
+    await waitFor(() => expect(cells(table, "Net profit")).toEqual(["(190.00)", "(420.00)", "(610.00)"]));
+    expect(heads(table)).toEqual(["The Conts", "Dream Crafter", "Total renovation"]);
+    expect(cells(table, "Total income")).toEqual(["100.00", "200.00", "300.00"]);
+    expect(cells(table, "602-0010 · CARPENTRY COSTS")).toEqual(["200.00", "500.00", "700.00"]);
+    expect(within(screen.getByRole("group", { name: "Gross profit" })).getByText("(490.00)")).toBeTruthy();
     expect(screen.getByText(/^What was invoiced in the period/)).toBeTruthy();
+    expect(screen.getByText(/The Conts has the lines tagged to its team; Dream Crafter has every other line of Renovation, and the stock\./)).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Orders" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Cost %" })).toBeNull();
+  });
+
+  it("has Actual's period by brand and then each month, in Excel too", async () => {
+    draw();
+    await statement();
+    fireEvent.click(screen.getByRole("button", { name: "Actual" }));
+    fireEvent.click(screen.getByRole("button", { name: "3 months" }));
+    await waitFor(async () => expect(heads(await statement())).toEqual(["The Conts", "Dream Crafter", "Total renovation", "Nov 2026", "Oct 2026", "Sep 2026"]));
+    // The brands are the period's: one more request, not one a month.
+    expect(reports().filter((u) => u.includes("subDepartment=tc") && !u.includes("from=2026-11-01"))).toEqual(["/accounting/reports/pnl?from=2026-09-01&to=2026-11-30&subDepartment=tc"]);
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Excel" }));
+    const { sheet, fileName } = saved.sheets[0] as { sheet: ReportSheet; fileName: string };
+    expect(fileName).toBe("pnl-renovation-actual-2026-09-to-2026-11.xlsx");
+    expect(sheet.tables[0]!.columns.filter((c) => c.kind === "amount").map((c) => c.label)).toEqual(["The Conts", "Dream Crafter", "Total renovation", "Nov 2026", "Oct 2026", "Sep 2026"]);
+    expect(sheet.tables[0]!.rows.at(-1)!.cells.filter((_, i) => i % 2 === 0)).toEqual([-19_000, -42_000, -61_000, -61_000, -61_000, -61_000]);
+  });
+
+  it("shows Actual without the brands when they do not load, says why, and tries again", async () => {
+    answer = { ...ANSWER, startMonth: null };
+    isTeamDown = true;
+    draw();
+    expect(await screen.findByText(/The brands for Nov 2026 did not load \(The ledger is busy\.\), so this is Renovation's statement without them\./)).toBeTruthy();
+    await waitFor(async () => expect(cells(await statement(), "Net profit")).toEqual(["(610.00)"]));
+    expect(screen.queryByText(/The Conts has the lines tagged to its team/)).toBeNull();
+    isTeamDown = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(async () => expect(cells(await statement(), "Net profit")).toEqual(["(190.00)", "(420.00)", "(610.00)"]));
+  });
+
+  it("has the departments on top, on either side, and keeps the side and the period from one to the next", async () => {
+    draw();
+    await statement();
+    const pick = (name: string) => fireEvent.click(within(screen.getByRole("group", { name: "Department" })).getByRole("button", { name }));
+    fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+    pick("Overall");
+    expect(await screen.findByRole("table", { name: "Profit and loss · Overall (whole company)" })).toBeTruthy();
+    expect([screen.getByTestId("where").textContent, (screen.getByRole("combobox", { name: "Month" }) as HTMLSelectElement).value]).toEqual(["/scm/pnl?view=overall", "12"]);
+    pick("Renovation");
+    expect(await screen.findByRole("table", { name: "Orders signed" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Actual" }));
+    pick("Company");
+    await screen.findByRole("table", { name: "Profit and loss · Company" });
+    pick("Renovation");
+    await waitFor(async () => expect(cells(await statement(), "Net profit")).toEqual(["(190.00)", "(420.00)", "(610.00)"]));
   });
 
   it("starts in the first month with percentages, and reads the ledger from there too", async () => {
@@ -146,7 +200,7 @@ describe("Profit and loss · Renovation", () => {
     await statement();
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
     await waitFor(() => expect(screen.getByRole("note").textContent).toBe("Performance starts in Nov 2026, so this is Actual."));
-    await waitFor(async () => expect(cells(await statement(), "Net profit")).toEqual(["(610.00)"]));
+    await waitFor(async () => expect(cells(await statement(), "Net profit")).toEqual(["(190.00)", "(420.00)", "(610.00)"]));
     answer = { ...ANSWER, startMonth: null, kinds: [], orders: [], rates: [] };
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
     await waitFor(() => expect(screen.getByRole("note").textContent).toBe("Performance needs the expected cost percentages, and none are set yet, so this is Actual."));
@@ -159,7 +213,7 @@ describe("Profit and loss · Renovation", () => {
     isDown = true;
     draw();
     expect(await screen.findByText(/Performance for Nov 2026 did not load \(The orders could not be read\.\), so this is Actual\./)).toBeTruthy();
-    await waitFor(async () => expect(cells(await statement(), "Net profit")).toEqual(["(610.00)"]));
+    await waitFor(async () => expect(cells(await statement(), "Net profit")).toEqual(["(190.00)", "(420.00)", "(610.00)"]));
     isDown = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(async () => expect(cells(await statement(), "Net profit")).toEqual(["310.00", "280.00", "590.00"]));

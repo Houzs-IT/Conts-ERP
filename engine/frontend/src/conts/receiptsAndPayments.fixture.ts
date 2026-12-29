@@ -3,6 +3,8 @@ import type { MoneyFigure, MoneyInOut, MoneyPart, MoneyRow } from "./receiptsAnd
 /* Money out is below zero. */
 const figure = (part: MoneyPart, month: string, row: string, sen: number, ...names: string[]): MoneyFigure =>
   ({ part, month, side: sen < 0 ? "out" : "in", row, names, sen });
+/* Renovation's say whose they are. */
+const reno = (brand: MoneyFigure["brand"], month: string, ...of: [row: string, sen: number, ...names: string[]]): MoneyFigure => ({ ...figure("renovation", month, ...of), brand });
 /* A row is under the one its id begins with; a running total is under none. */
 const row = (id: string, label: string, kind: MoneyRow["kind"] = "category"): MoneyRow => {
   const above = id.split("/").slice(0, -1);
@@ -47,12 +49,12 @@ export const MONEY: MoneyInOut = {
     figure("rental", "2026-11", "revenue/airbnb/550-0010", 10_000, "GARDEN 1-2"),
     figure("cleaning", "2026-11", "cost/cleaning/670-0010", -12_000, "MR THREE"),
     figure("cleaning", "2026-11", "salary/901-S001", -8_000, "MR THREE"),
-    figure("renovation", "2026-10", "cost/renovation/400-0000", -10_000, "SUPPLIER TWO", "HOUSE SEVEN"),
-    figure("renovation", "2026-10", "cost/renovation/400-0000", -20_000, "SUPPLIER ONE", "HOUSE EIGHT"),
-    figure("renovation", "2026-10", "cost/renovation/400-0000", -30_000, "SUPPLIER ONE", "HOUSE SEVEN"),
-    figure("renovation", "2026-11", "revenue/renovation/300-0001", 50_000, "MR ONE", "HOUSE SEVEN"),
-    figure("renovation", "2026-11", "cost/renovation/fixture/601-0010", -30_000, "HOUSE SEVEN"),
-    figure("renovation", "2026-11", "cost/renovation/fixture/601-0020", -5_000, "HOUSE SEVEN"),
+    reno("dreamcrafter", "2026-10", "cost/renovation/400-0000", -10_000, "SUPPLIER TWO", "HOUSE SEVEN"),
+    reno("theconts", "2026-10", "cost/renovation/400-0000", -20_000, "SUPPLIER ONE", "HOUSE EIGHT"),
+    reno("dreamcrafter", "2026-10", "cost/renovation/400-0000", -30_000, "SUPPLIER ONE", "HOUSE SEVEN"),
+    reno("dreamcrafter", "2026-11", "revenue/renovation/300-0001", 50_000, "MR ONE", "HOUSE SEVEN"),
+    reno("dreamcrafter", "2026-11", "cost/renovation/fixture/601-0010", -30_000, "HOUSE SEVEN"),
+    reno("theconts", "2026-11", "cost/renovation/fixture/601-0020", -5_000, "HOUSE EIGHT"),
     figure("company", "2026-10", "loans-in/460-0001", 200_000, "BANK TWO"),
   ],
   revenue: "revenue", loans: ["loans-in", "loans-out"], beforeLoans: "sum:before-loans", net: "sum:net",

@@ -15,8 +15,9 @@ import { chunkIn, paginateAhead } from '../scm/lib/paginate-all';
 /* eslint-disable-next-line @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the modules it sits beside */
 type Db = any;
 
-/** What AutoCount calls the Cleaning team, among its projects. */
+/** What AutoCount calls the Cleaning team and In-house Reno (The Conts), among its projects. */
 export const CLEANING_PROJECT = 'CLEANING';
+export const THE_CONTS_PROJECT = 'INHSE RENO';
 /** What a bill was for: the account, AutoCount's project and words, the amount. */
 export type Cost = { code: string; project: string | null; words: string | null; sen: number };
 /** One of AutoCount's purchase invoices, by its number and day there, without the supplier's own lines. */

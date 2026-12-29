@@ -38,7 +38,7 @@ const EmployeesPage = lazyPage(() => import('./pages/EmployeesPage'));
 const MaintenancePage = lazyPage(() => import('./pages/MaintenancePage'));
 import { armEngineSignIn, loadEngineFrame } from './lib/engineSignIn';
 const SupplyChainEngine = lazyPage(loadEngineFrame);
-import { engineOpenAddress, engineScreenAt } from './lib/scmEngine';
+import { engineOpenAddress, engineScreenAt, PNL_MOVED } from './lib/scmEngine';
 import { useScmEngine } from './lib/useScmEngine';
 import { prefetchScreen } from './lib/routePrefetch';
 const UnitsPage = lazyPage(() => import('./pages/UnitsPage'));
@@ -378,9 +378,8 @@ function Routed() {
         <Route path="/finance/statements" element={<Moved to="/owners/statements" />} />
         <Route path="/finance/statements/:id" element={<MovedStatement />} />
         <Route path="/finance/payouts" element={<Moved to="/owners/payouts" />} />
-        {/* The Cleaning P&L page became Profit and loss · Cleaning (chew, 22 Dec 2026). */}
-        <Route path="/finance/cleaning-pnl" element={<Moved to="/finance/profit-and-loss-cleaning" />} />
-        <Route path="/supply/finance/cleaning-pnl" element={<Moved to="/supply/finance/profit-and-loss-cleaning" />} />
+        {/* Profit and loss is one page, its department picked on it (owner, 29 Dec 2026). */}
+        {PNL_MOVED.map(([from, to]) => <Route key={from} path={from} element={<Navigate replace to={to} />} />)}
         <Route path="/finance/approvals" element={<ApprovalsPage />} />
         {/* The same screens in the supply chain Finance group, so that sidebar stays put (finance phase 1). */}
         <Route path="/supply/finance/payables" element={<ExpensesPage />} />

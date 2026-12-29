@@ -23,7 +23,7 @@ import {
   performanceChecks, sharesAt, type CostShareSet, type CostShares, type RenoBrand, type RenoOrder, type RenoPerformanceAnswer,
 } from "./pnlReno";
 import { linesAtLevel, monthWords, sideSheet, statementSheet, viewInfo, viewName } from "./profitAndLossData";
-import { C, ChecksCard, SideTable, StatTiles, StatementHead, StatementTable, ToolButton, card, profitStats, td, th, type StatementPeriod } from "./statementParts";
+import { C, ChecksCard, DepartmentRow, SideTable, StatTiles, StatementHead, StatementTable, ToolButton, card, profitStats, td, th, type StatementPeriod } from "./statementParts";
 
 /** Who sets the percentages and the signed days: finance, as the server asks. */
 const FINANCE = "scm.payment_voucher.post";
@@ -58,6 +58,7 @@ export function RenoPerformance({ read, period, children }: { read: PerformanceR
         file={ready && { name: `pnl-renovation-performance-${months[months.length - 1]!}-to-${latest}`, sheet }}>
         {children}
       </StatementHead>
+      <DepartmentRow view="renovation" />
       <StatTiles stats={stats} />
       {!ready && <div style={{ height: 240, borderRadius: 14, background: C.surface, opacity: 0.6 }} aria-hidden />}
       {ready && (

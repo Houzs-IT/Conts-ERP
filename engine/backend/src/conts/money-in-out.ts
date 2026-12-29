@@ -10,6 +10,8 @@
 // figure which contract type its unit was on in the month of the money, as Property OS has it (pnl-rental-split.ts). When that
 // cannot be had, the statement is there without the types, and `untyped` says why.
 //
+// Each of Renovation's figures says which brand it is (owner, 29 Dec 2026): brandOf, below.
+//
 // Money is what the bank and cash accounts hold: every account the chart marks as money, petty cash included. An entry
 // moves it by the net of its lines on those accounts:
 //   · nothing    — a move between the company's own accounts, which is neither a receipt nor a payment;
@@ -37,6 +39,7 @@
 import { periodProblem } from '../acc/cleaning-charge';
 import { addMonths, monthsBetween } from '../acc/dashboard';
 import { resolveJournalRefs } from '../acc/journal-refs';
+import type { Brand } from '../acc/reno-performance';
 import { countsInTheBooks } from '../acc/reversal-pairs';
 import { DEFAULT_DEPARTMENT, resolveRoles, usersTags } from '../acc/rules';
 import { defaultSectionFor } from '../scm/lib/account-sections';
@@ -47,12 +50,12 @@ import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
 import { tagLabels } from '../scm/routes/accounting-ledger';
 import { readWindows } from '../scm/routes/accounting-reports';
 import { FOR_OWNERS, RENT } from '../scm/shared/unit-money';
-import { CLEANING_PROJECT, keptBills, paidFor, shareOver, type Cost } from './autocount-payments';
+import { CLEANING_PROJECT, THE_CONTS_PROJECT, keptBills, paidFor, shareOver, type Cost } from './autocount-payments';
 import { BEFORE_LOANS, LOANS, NET, PARTS, isSomeones, isSuppliers, rowId, statementOf, type Part, type Placed, type StatementRow } from './money-statement';
 import { ownUseOf } from './own-use';
 import { NO_EMAIL, askUnitPlaces, askerEmail, placeOf, type LinePlace } from './pnl-rental-split';
 import { salariesPaid, salaryJournals } from './salary-payments';
-import { CLEANING_DEBTOR, cleaningTeam, loadSubDepartments, maintenanceTeam } from './sub-departments';
+import { CLEANING_DEBTOR, cleaningTeam, loadSubDepartments, maintenanceTeam, renoKindOf, type RenoKind } from './sub-departments';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped throughout the acc layer */
 type Ctx = any;
@@ -75,8 +78,9 @@ const sumOf = (list: ReadonlyArray<{ sen: number }>): number => list.reduce((s, 
 
 /** An account as the chart has it; `money`: a bank or cash account. */
 type Account = { name: string; section: string; money: boolean };
-/** What a line says of its amount beside the account: the department and the team, the unit or project, the words. */
-type Tags = Pick<GlLine, 'department' | 'sub_department_id' | 'unit_id' | 'project_id' | 'notes'>;
+/** What a line says of its amount beside the account: the department and the team, the unit or project, the words. `brand`: The
+    Conts, where only AutoCount's own project says so. */
+type Tags = Pick<GlLine, 'department' | 'sub_department_id' | 'unit_id' | 'project_id' | 'notes'> & { brand?: Brand };
 /** What a bill was for. `tags`: what its line says itself; the rest is the payment's own. */
 type Bought = { sen: number; code: string; tags: Partial<Tags> };
 /** `code` null: a bill whose lines are not here, which stays on the creditor. */
@@ -87,7 +91,8 @@ const need = <T>(what: string, r: { data: T | null; error: { message: string } |
   return r.data;
 };
 
-/** One of AutoCount's costs as a bill's line: the Cleaning team's is the team's, any other the payment's own department's. */
+/** One of AutoCount's costs as a bill's line: the Cleaning team's is the team's, any other the payment's own department's, and
+    of The Conts' brand where its project is. */
 type InTeam = (c: Cost) => Bought;
 
 /** What each line of AutoCount's payments to suppliers was for, by the supplier's bills (autocount-payments.ts); a voucher's
@@ -150,14 +155,33 @@ async function billsPaidBy(sb: Db, companyId: number, vouchers: readonly string[
   return out;
 }
 
+/* ── Renovation's two brands ────────────────────────────────────────────── */
+
+/** Each brand has its own account for what its customers owe, and its own for what they are not billed yet
+    (acc/reno-advance-account.ts). */
+const BRAND_OF_ACCOUNT: Partial<Record<string, Brand>> = { 301: 'dreamcrafter', 480: 'dreamcrafter', 302: 'theconts', 481: 'theconts' };
+
+/** The projects that are The Conts', by their ids (sub-departments.ts renoKindOf). */
+async function theContsProjects(sb: Db, companyId: number, lines: ReadonlyArray<Pick<GlLine, 'project_id'>>): Promise<Set<string>> {
+  const ids = [...new Set(lines.flatMap((l) => (l.project_id ? [Number(l.project_id)] : [])))];
+  const [projects, brands] = await Promise.all([
+    chunkIn<{ id: number; finance_kind: string | null; brand: string | null }, number>(ids, (batch, f, t) =>
+      sb.schema('public').from('projects').select('id, finance_kind, brand').eq('company_id', companyId).in('id', batch).order('id').range(f, t)),
+    paginateAll<{ name: string; finance_kind: RenoKind | null }>((f, t) =>
+      sb.schema('public').from('project_brands').select('name, finance_kind').eq('company_id', companyId).order('name').range(f, t)),
+  ]);
+  const kinds = new Map(need('project brands', brands).map((b) => [b.name, b.finance_kind]));
+  return new Set(need('projects', projects).filter((p) => renoKindOf(p, kinds) === 'INHOUSE_RENOVATION').map((p) => String(p.id)));
+}
+
 /* ── What an entry did ─────────────────────────────────────────────────── */
 
 /** One amount of a receipt or a payment: how much, on which row, whose. `sen` is above zero when money came in and below when
-    it went out, `side` which of the two its entry is; `who` is whom it came from or went to, `place` the unit or project it
-    was for and `unitId` the unit's id, `bank` the bank or cash account it moved, `names` what it goes by under its row, one under
-    the other. */
+    it went out, `side` which of the two its entry is; `brand` is Renovation's, null in every other department; `who` is whom it
+    came from or went to, `place` the unit or project it was for and `unitId` the unit's id, `bank` the bank or cash account it
+    moved, `names` what it goes by under its row, one under the other. */
 type Amount = Placed & {
-  side: Side; sen: number; part: Part;
+  side: Side; sen: number; part: Part; brand: Brand | null;
   line: GlLine; who: string | null; place: string | null; unitId: string | null; note: string | null; bank: string; names: string[];
 };
 type Moved = { outsideSen: number; betweenSen: number };
@@ -254,6 +278,7 @@ async function readBooks(sb: Db, companyId: number, from: string, to: string, as
   const settles = (lines: GlLine[]): boolean => lines[0]!.source_type === 'PV' && lines.some(isMoney) && lines.some(onCreditors);
   const inTeam: InTeam = (c) => ({ code: c.code, sen: c.sen, tags: {
     ...(c.words ? { notes: c.words } : {}), ...(cleaning && c.project === CLEANING_PROJECT ? { department: 'rental', sub_department_id: cleaning } : {}),
+    ...(c.project === THE_CONTS_PROJECT ? { brand: 'theconts' } : {}),
   } });
   const [journals, bills, byAmount] = await Promise.all([
     salaryJournals(sb, companyId, accounts.keys()),
@@ -271,8 +296,20 @@ async function readBooks(sb: Db, companyId: number, from: string, to: string, as
     return t.sub_department_id && t.sub_department_id === cleaning ? 'cleaning' : t.sub_department_id && t.sub_department_id === maintenance ? 'maintenance' : 'rental';
   };
   const tagged = [...bills.values()].flat().map((b) => ({ unit_id: b.tags?.unit_id ?? null, project_id: b.tags?.project_id ?? null }));
-  const labels = await tagLabels(sb, companyId, [...[...entries.values()].flat(), ...tagged]);
+  const everyLine = [...[...entries.values()].flat(), ...tagged];
+  const [labels, theConts] = await Promise.all([tagLabels(sb, companyId, everyLine), theContsProjects(sb, companyId, everyLine)]);
   if (!labels.ok) throw new Error(labels.reason);
+  /* Whose a renovation amount is: the brand of its team. A customer's and a supplier's line often names none: its project
+     says, else what AutoCount calls it, the customer's account, or its unit, which is one of the company's own. Any other
+     is Dream Crafter's, as a line of no team is on the Profit and loss. */
+  const teamKey = new Map(teams.list.map((s) => [s.id, s.fixedKey]));
+  const brandOf = (line: GlLine, t: Tags, code: string | null): Brand => {
+    const team = teamKey.get(String(t.sub_department_id));
+    if (team === 'theconts' || team === 'dreamcrafter') return team;
+    if (!isSomeones(line.account_code)) return 'dreamcrafter';
+    if (t.project_id) return theConts.has(String(t.project_id)) ? 'theconts' : 'dreamcrafter';
+    return t.brand ?? BRAND_OF_ACCOUNT[String(code).slice(0, 3)] ?? (t.unit_id ? 'theconts' : 'dreamcrafter');
+  };
   /* AutoCount's lines often say no more than which bank account was on the other side. */
   const banks = new Set([...accounts.values()].flatMap((a) => (a.money ? [a.name] : [])));
   const wordsOf = (t: Tags): string | null => (t.notes && banks.has(t.notes) ? null : t.notes);
@@ -314,7 +351,7 @@ async function readBooks(sb: Db, companyId: number, from: string, to: string, as
       const names = who && (code === null || isSomeones(code)) ? [oneName(who), unit ?? NO_PLACE] : [unit ?? (who ? oneName(who) : note || line.source_doc_no || line.je_no)];
       amounts.push({
         ...statementOf(asked).headingOf({ code, section, part, sen, passedOn }), key: code ?? AHEAD.key, label: asked === 'rental' && passedOn ? `${account}, passed on to owners` : account,
-        side, sen, part, line, who, place, unitId: tags.unit_id, note, bank, names,
+        side, sen, part, brand: part === 'renovation' ? brandOf(line, tags, code) : null, line, who, place, unitId: tags.unit_id, note, bank, names,
       });
     };
     const bySupplier = settles(lines);
@@ -340,8 +377,8 @@ async function readBooks(sb: Db, companyId: number, from: string, to: string, as
 
 /** What came to a row in a month (YYYY-MM) under one name, or under one name and what is under that: in sen, money out below
     zero. `side`: whether it was on a receipt or a payment; a receipt may have a cost taken off it. `type`: on Rental's own
-    statement, the contract type its unit was on that month, or why it is in no type's column. */
-export type MoneyFigure = { part: Part; month: string; side: Side; row: string; names: string[]; sen: number; type?: LinePlace };
+    statement, the contract type its unit was on that month, or why it is in no type's column. `brand`: Renovation's. */
+export type MoneyFigure = { part: Part; month: string; side: Side; row: string; names: string[]; sen: number; type?: LinePlace; brand?: Brand };
 /** What a bank or cash account held, and what came in, went out and moved between the company's own, in each month. */
 export type MoneyAccount = { code: string; name: string; months: Record<string, { openingSen: number; inSen: number; outSen: number; betweenSen: number; closingSen: number }> };
 export type MoneyInOut = {
@@ -380,7 +417,7 @@ export async function moneyInOut(sb: Db, companyId: number, from: string, to: st
   for (const a of books.amounts) {
     const at = {
       part: a.part, month: a.line.entry_date.slice(0, 7), side: a.side, row: rowId(a), names: a.names,
-      ...(types?.ok ? { type: placeOf(types.places, a.line.entry_date, a.unitId) } : {}),
+      ...(types?.ok ? { type: placeOf(types.places, a.line.entry_date, a.unitId) } : {}), ...(a.brand ? { brand: a.brand } : {}),
     };
     const id = JSON.stringify(at);
     figures.set(id, { ...at, sen: (figures.get(id)?.sen ?? 0) + a.sen });
@@ -407,10 +444,10 @@ export async function moneyInOut(sb: Db, companyId: number, from: string, to: st
 
 /** One line of an account's figure. `reference`: its document as people know it (acc/journal-refs.ts), as the bank page has
     it; `names`: what it goes by under its row; `who`: whom it came from or went to, unless its names say so; `place`: the unit
-    or project it was for; `bank`: the bank or cash account it moved; `amountSen`: money out below zero. */
+    or project it was for; `bank`: the bank or cash account it moved; `amountSen`: money out below zero; `brand`: Renovation's. */
 export type MoneyEntry = {
   jeNo: string; entryDate: string; sourceType: string | null; sourceDocNo: string | null; reference: string | null;
-  names: string[]; who: string | null; place: string | null; note: string | null; bank: string; amountSen: number;
+  names: string[]; who: string | null; place: string | null; note: string | null; bank: string; amountSen: number; brand?: Brand;
 };
 
 /** What an account's figure is made of, on a department's own statement or the company's, oldest first. */
@@ -420,12 +457,12 @@ export async function moneyEntries(sb: Db, companyId: number, from: string, to: 
   const named = await resolveJournalRefs(sb, companyId, own.map(({ line }) => ({ jeNo: line.je_no, sourceType: line.source_type, sourceDocNo: line.source_doc_no })));
   if (!named.ok) throw new Error(named.reason);
   return own
-    .map(({ line, names, who, place, note, bank, sen }): MoneyEntry => {
+    .map(({ line, names, who, place, note, bank, sen, brand }): MoneyEntry => {
       const ref = named.refs.get(line.je_no);
       const whom = who ?? ref?.who ?? null;
       return {
         jeNo: line.je_no, entryDate: line.entry_date.slice(0, 10), sourceType: line.source_type, sourceDocNo: line.source_doc_no,
-        reference: ref?.reference ?? null, names, who: whom && names.includes(oneName(whom)) ? null : whom, place, note, bank, amountSen: sen,
+        reference: ref?.reference ?? null, names, who: whom && names.includes(oneName(whom)) ? null : whom, place, note, bank, amountSen: sen, ...(brand ? { brand } : {}),
       };
     })
     .sort((a, b) => a.entryDate.localeCompare(b.entryDate) || a.jeNo.localeCompare(b.jeNo));

@@ -17,6 +17,8 @@
        else by whom it went to, the words on it or its document; an identity number after a name is left out;
      · Rental's own statement has the same money in the categories of its Profit and loss, each figure with the contract type
        its unit was on that month, and is there without the types when Property OS cannot give them;
+     · each of Renovation's figures says its brand, by its team; a customer's or a supplier's line of no team by its project,
+       AutoCount's own project, the customer's account or its unit; anything else is Dream Crafter's, as on the Profit and loss;
      · an account's own lines add up to its figure, name by name, each with the bank or cash account it moved; both are read
        with the statements' key. */
 import { Hono } from 'hono';
@@ -525,6 +527,84 @@ describe("Rental's own statement", () => {
       expect([id, lines.reduce((s, e) => s + e.amountSen, 0)]).toEqual([id, figures(r)[id]]);
     }
     expect(await moneyEntries(own(), CO, '2026-11-01', '2026-12-31', 'rental', 'owners/550-0060')).toMatchObject([{ jeNo: 'JE-61', names: ['TOWER A-2'], amountSen: -100_000 }]);
+  });
+});
+
+describe("Renovation's two brands", () => {
+  const THE_CONTS = { sub_department_id: 'sub-conts' }, HERS = { project_id: 8 };
+  const supplier = (over: Row = {}): Row => ({ party_code: '400-T', party_name: 'SUPPLIER TWO', ...over });
+  const customer = (over: Row = {}): Row => ({ party_name: 'MS TWO', ...over });
+  /** AutoCount's bill of one line. */
+  const kept = (pi_no: string, line_no: number, sen: number, project: string): Row => ({ company_id: CO, pi_no, line_no, doc_date: '2026-11-01', supplier_code: '400-T', account_code: '601-0010', project, description: null, debit_sen: sen, credit_sen: 0 });
+  const two = (lines: Row[], over: Partial<typeof TABLES> = {}) => world({
+    accounts: [...ACCOUNTS, account('302-0000', 'INHOUSE CUSTOMERS', ...ASSET)],
+    acc_sub_departments: [...SUBS, sub('sub-dc', 'Renovation', 0, { department: 'supply', fixed_key: 'dreamcrafter' }), sub('sub-conts', 'In-house Reno', 1, { department: 'supply', fixed_key: 'theconts' })],
+    project_brands: [{ company_id: CO, name: 'THE CONTS', finance_kind: 'INHOUSE_RENOVATION' }, { company_id: CO, name: 'DREAM', finance_kind: 'RENOVATION' }],
+    projects: [{ ...TABLES.projects![0]!, brand: 'DREAM' }, { id: 8, company_id: CO, code: 'P-8', name: 'HOUSE EIGHT', building: null, brand: 'THE CONTS' }],
+    acc_autocount_pi_lines: [kept('PI-20', 1, 700, 'INHSE RENO'), kept('PI-21', 2, 800, 'RENO EXP')],
+    v_gl_entries: lines, ...over,
+  });
+  const brands = (r: MoneyInOut): Record<string, Record<string, number>> => {
+    const out: Record<string, Record<string, number>> = {};
+    for (const f of r.figures) { const row = out[f.row] ??= {}; const brand = String(f.brand); row[brand] = (row[brand] ?? 0) + f.sen; }
+    return out;
+  };
+  /** One amount for each thing a line may say, on accounts of their own: the brand it comes to. */
+  const brandOf = async (code: string, more: Row, sen = 500, source = 'ACJ AC-70'): Promise<unknown> => {
+    const r = await report(two(entry('JE-70', '2026-11-20', source, [[code, sen, more], ['310-0010', -sen]])));
+    expect(r.figures).toHaveLength(1);
+    return r.figures[0]!.brand;
+  };
+
+  test('by the team it is on, whatever else it says', async () => {
+    expect(await brandOf('601-0010', THE_CONTS)).toBe('theconts');
+    expect(await brandOf('601-0010', { ...THE_CONTS, ...PROJECT })).toBe('theconts');
+    expect(await brandOf('400-0000', supplier({ ...HERS, sub_department_id: 'sub-dc' }))).toBe('dreamcrafter');
+  });
+
+  test('a cost of no team is Dream Crafter’s, as on the Profit and loss, and so is any other line that is no one’s', async () => {
+    for (const code of ['601-0010', '330-0001', '360-0001']) expect([code, await brandOf(code, HERS)]).toEqual([code, 'dreamcrafter']);
+  });
+
+  test("a customer's money by the project, else by which brand's customers the account is for", async () => {
+    expect(await brandOf('302-0000', customer(), -500, 'SOPAY pay-9')).toBe('theconts');
+    expect(await brandOf('301-0000', customer(), -500, 'SOPAY pay-9')).toBe('dreamcrafter');
+    // A Dream Crafter project's customer, on the other account.
+    expect(await brandOf('302-0000', customer(PROJECT), -500, 'ACJ OR-9')).toBe('dreamcrafter');
+    expect(await brandOf('301-0000', customer(HERS), -500, 'ACJ OR-9')).toBe('theconts');
+  });
+
+  test("a supplier's by the project, else by AutoCount's own project on the bill, else by the unit", async () => {
+    expect(await brandOf('400-0000', supplier(HERS))).toBe('theconts');
+    expect(await brandOf('400-0000', supplier(), 700)).toBe('theconts');
+    expect(await brandOf('400-0000', supplier(), 800)).toBe('dreamcrafter');
+    // The same amount as the other brand's bill, for a project of its own.
+    expect(await brandOf('400-0000', supplier(PROJECT), 700)).toBe('dreamcrafter');
+    // A unit the company lets, with no project: its own people's work. Nothing at all: as any cost of no team.
+    expect(await brandOf('400-0000', supplier(UNIT_1))).toBe('theconts');
+    expect(await brandOf('400-0000', supplier())).toBe('dreamcrafter');
+  });
+
+  test("a voucher's by its bills' own lines, and only Renovation has brands; together they are Renovation's", async () => {
+    const lines = [...LINES, ...entry('JE-71', '2026-11-21', 'SOPAY pay-9', [['310-0010', 90_000], ['302-0000', -90_000, customer()]])];
+    const over = { ap_invoice_lines: TABLES.ap_invoice_lines!.map((l) => (l.debit_account_code === '601-0010' ? { ...l, ...THE_CONTS } : l)) };
+    const [r, plain] = [await report(two(lines, over)), await report(two(lines))];
+    expect(brands(r)[TILES]).toEqual({ theconts: -3_334, dreamcrafter: figures(r)[TILES]! + 3_334 });
+    expect(brands(r)['revenue/renovation/302-0000']).toEqual({ theconts: 90_000 });
+    expect(brands(plain)[TILES]).toEqual({ dreamcrafter: figures(plain)[TILES] });
+    expect(figures(r)).toEqual(figures(plain));
+    expect(r.figures.filter((f) => f.part === 'renovation' && !f.brand)).toEqual([]);
+    expect(r.figures.filter((f) => f.part !== 'renovation' && 'brand' in f)).toEqual([]);
+    // Its entries say so too, the voucher's one line by each bill's.
+    expect((await moneyEntries(two(lines, over), CO, '2026-11-01', '2026-12-31', 'renovation', TILES)).map((e) => [e.jeNo, e.brand, e.amountSen])).toContainEqual(['JE-12', 'theconts', -3_334]);
+    expect((await moneyEntries(two(lines, over), CO, '2026-11-01', '2026-12-31', null, MOPS)).filter((e) => 'brand' in e)).toEqual([]);
+  });
+
+  test('a project or a brand that cannot be read is said, never Dream Crafter’s', async () => {
+    const lines = entry('JE-72', '2026-11-20', 'ACJ AC-72', [['400-0000', 500, supplier(HERS)], ['310-0010', -500]]);
+    for (const [missing, what] of [[{ projects: ['brand'] }, 'projects'], [{ project_brands: ['finance_kind'] }, 'project brands']] as const) {
+      await expect(report(world({ v_gl_entries: lines }, missing as unknown as Record<string, string[]>))).rejects.toThrow(new RegExp(`^${what}: `));
+    }
   });
 });
 
