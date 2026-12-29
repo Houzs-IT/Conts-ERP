@@ -15,6 +15,8 @@ const FIELD_LABELS: Record<string, string> = {
   description: 'Description',
   base_model: 'Model',
   size_label: 'Size',
+  piece_covers: 'One piece covers',
+  piece_covers_unit: 'One piece covers, unit',
   branding: 'Branding',
   base_price_sen: 'Base price',
   price1_sen: 'Price 1',

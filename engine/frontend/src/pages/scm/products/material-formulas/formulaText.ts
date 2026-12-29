@@ -1,6 +1,6 @@
 import {
-  formulaProblem, materialQuantity, measureWork,
-  type MaterialFormula, type MeasuredAmount, type Measurement, type MeasurementTotal, type TypedMeasurements,
+  SKU_COVERS_KEY, SKU_COVERS_LABEL, formulaProblem, materialQuantity, measureWork,
+  type MaterialFormula, type MeasuredAmount, type Measurement, type MeasurementTotal, type PieceCoverage, type TypedMeasurements,
 } from '../../../../vendor/shared/material-formula';
 
 export interface MeasuredWork { measurements: readonly Measurement[]; totals: readonly MeasurementTotal[] }
@@ -34,6 +34,8 @@ export function parseTypedAmount(typedText: string): { amount: number | null; me
 export const listMeasurementNames = ({ measurements, totals }: MeasuredWork): NamedMeasurement[] => [...measurements, ...totals]
   .map(({ key, label, unit }, position) => ({ key, name: label.trim() || `Measurement ${position + 1}`, unit }));
 
+export const listFormulaNames = (work: MeasuredWork): NamedMeasurement[] => [...listMeasurementNames(work), { key: SKU_COVERS_KEY, name: SKU_COVERS_LABEL, unit: '' }];
+
 export const showStoredFormula = (formula: string, names: readonly NamedMeasurement[]): string => formula
   .replaceAll('*', '×')
   .replace(PLACEHOLDER_PATTERN, (written, key) => {
@@ -50,7 +52,7 @@ export const storeShownFormula = (shownFormula: string, names: readonly NamedMea
 export const listReferencedKeys = (formula: string): string[] => [...new Set([...formula.matchAll(PLACEHOLDER_PATTERN)].map(([, key]) => key))];
 
 export function findFormulaError(formula: string, allowed: readonly NamedMeasurement[], all: readonly NamedMeasurement[] = allowed): string {
-  if (!formula.trim()) return `Type a formula, for example ${allowed.length ? `{${allowed[0].name}}` : '300'} / 24.`;
+  if (!formula.trim()) return `Type a formula, for example ${allowed.length ? `{${allowed[0].name}}` : '300'} / ${allowed.some(({ key }) => key === SKU_COVERS_KEY) ? `{${SKU_COVERS_LABEL}}` : '24'}.`;
   const unknownKey = listReferencedKeys(formula).find((key) => !allowed.some((measurement) => measurement.key === key));
   if (unknownKey !== undefined) {
     const laterMeasurement = all.find(({ key }) => key === unknownKey);
@@ -63,10 +65,11 @@ export function findFormulaError(formula: string, allowed: readonly NamedMeasure
 
 const spellOutRoundUp = (text: string): string => text.replace(/roundup\s*\(/gi, 'round up (');
 
+const isAlreadyWhole = (formula: string): boolean => /roundup/i.test(formula) && WHOLE_ARITHMETIC_PATTERN.test(formula.replace(ROUND_UP_CALL_PATTERN, '1'));
+
 export function describeFormula({ formula, rounding }: MaterialFormula, work: MeasuredWork): string {
-  const readableFormula = spellOutRoundUp(showStoredFormula(formula, listMeasurementNames(work)).replace(/[{}]/g, ''));
-  const isAlreadyWhole = /roundup/i.test(formula) && WHOLE_ARITHMETIC_PATTERN.test(formula.replace(ROUND_UP_CALL_PATTERN, '1'));
-  return rounding === 'up' && !isAlreadyWhole ? `${readableFormula}, rounded up` : readableFormula;
+  const readableFormula = spellOutRoundUp(showStoredFormula(formula, listFormulaNames(work)).replace(/[{}]/g, ''));
+  return rounding === 'up' && !isAlreadyWhole(formula) ? `${readableFormula}, rounded up` : readableFormula;
 }
 
 const showWithAmounts = (formula: string, measured: ReadonlyMap<string, MeasuredAmount>): string => spellOutRoundUp(
@@ -100,13 +103,14 @@ export function explainTotal(total: MeasurementTotal, work: MeasuredWork, typed:
 }
 
 export function explainQuantity(
-  materialFormula: MaterialFormula, work: MeasuredWork, typed: TypedMeasurements, quantityUnit: string,
-): { ok: true; text: string } | { ok: false; message: string } {
+  materialFormula: MaterialFormula, work: MeasuredWork, typed: TypedMeasurements, coverage: PieceCoverage | null,
+): { ok: true; quantity: number; working: string } | { ok: false; message: string } {
   const measured = measureWork(work.measurements, work.totals, typed);
-  const result = materialQuantity(materialFormula, measured, null);
+  const result = materialQuantity(materialFormula, measured, null, coverage);
   if (!result.ok) return result;
-  const unrounded = materialQuantity({ ...materialFormula, rounding: 'none' }, measured, null);
+  const unrounded = materialQuantity({ ...materialFormula, rounding: 'none' }, measured, null, coverage);
   const exactAmount = unrounded.ok ? unrounded.quantity : result.quantity;
-  const roundingNote = exactAmount === result.quantity ? '' : `, rounded up to ${formatAmount(result.quantity)}`;
-  return { ok: true, text: `${showWithAmounts(materialFormula.formula, measured)} = ${formatAmount(exactAmount)}${roundingNote} ${quantityUnit}`.trim() };
+  const amounts = coverage ? new Map(measured).set(SKU_COVERS_KEY, { ...coverage, label: SKU_COVERS_LABEL, error: null }) : measured;
+  const working = showWithAmounts(materialFormula.formula, amounts);
+  return { ok: true, quantity: result.quantity, working: isAlreadyWhole(materialFormula.formula) ? working : `${working} = ${formatAmount(exactAmount)}` };
 }

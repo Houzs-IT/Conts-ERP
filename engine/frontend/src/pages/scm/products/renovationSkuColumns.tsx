@@ -10,6 +10,7 @@ import type { MfgProductRow } from '../../../vendor/scm/lib/mfg-products-queries
 import { categoryGroupOf } from '../../../vendor/shared/renovation-catalog';
 import { mfgCategoryLabel } from '../../../vendor/shared/product-categories';
 import { fmtSen } from '../../../vendor/shared/format';
+import { describeCoverage } from './pieceCoverage';
 import type { SkuItemGroup } from '../../../vendor/scm/lib/sku-items';
 
 export type SkuItem = SkuItemGroup<MfgProductRow>;
@@ -134,11 +135,12 @@ export function renovationSkuColumns(opts: {
   cols.push(
     { key: 'base_model', label: 'base_model', getValue: (sku) => sku.base_model ?? '', render: (sku) => sku.base_model },
     { key: 'size_label', label: 'size_label', getValue: (sku) => sku.size_label ?? '', render: (sku) => sku.size_label },
+    { key: 'one_piece_covers', label: 'one_piece_covers', getValue: describeCoverage, render: describeCoverage },
   );
   return cols;
 }
 
-const EXPORT_ONLY_KEYS = new Set(['base_model', 'size_label']);
+const EXPORT_ONLY_KEYS = new Set(['base_model', 'size_label', 'one_piece_covers']);
 
 const isSearchHitSize = (item: SkuItem, sku: MfgProductRow, searchTerm: string): boolean => {
   const wanted = searchTerm.toLowerCase();

@@ -12,13 +12,14 @@ import { genericSkus, type CatalogGroup } from '../../../vendor/shared/renovatio
 import { useRenovationCatalog } from '../../../vendor/scm/lib/renovation-catalog-queries';
 import { CatalogCategoryPicker } from './CatalogCategoryPicker';
 import { UomSelect } from './UomSelect';
+import { PieceCoversField } from './PieceCoversField';
+import { PAINT_SUB_CATEGORY, readCoverageDraft, startCoverageDraft } from './pieceCoverage';
 import { TinSizeInput } from '../../../vendor/scm/components/TinSizeInput';
 import { TIN_SIZE_HINT, isSoldByLitreContainer, tinSizeLabelOf } from '../../../vendor/scm/lib/sku-items';
 import { MISSING_FIELD_STYLE, missingFieldsMessage, scrollToFirstMissing } from '../../../lib/missingFields';
 import styles from '../Products.module.css';
 import { userErrorText } from '../../../lib/error-sentences';
 
-const PAINT_SUB_CATEGORY = 'PAINT_SEALANT';
 const defaultUom = (sub: string | null) => sub === PAINT_SUB_CATEGORY ? 'CAN' : genericSkus().find((g) => g.sub === sub)?.uom ?? 'UNIT';
 
 export function RenovationNewSku({
@@ -58,6 +59,8 @@ export function RenovationNewSku({
   const lacking = [!code.trim() && 'Code', !name.trim() && 'Name', needsSub && !sub && (group === 'WORKS' ? 'Trade' : 'Sub-category')];
   const lackingMessage = tried ? missingFieldsMessage(lacking) : null;
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [coverageDraft, setCoverageDraft] = useState(() => startCoverageDraft(null));
+  const typedCoverage = readCoverageDraft(coverageDraft);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => { if (attempt) scrollToFirstMissing(bodyRef.current); }, [attempt]);
   const markIf = (bad: boolean) => (tried && bad ? { 'aria-invalid': true as const, style: MISSING_FIELD_STYLE } : {});
@@ -67,6 +70,7 @@ export function RenovationNewSku({
     setTried(true);
     if (missingFieldsMessage(lacking)) { setAttempt((n) => n + 1); return; }
     if (hasSize && !size) { setError(TIN_SIZE_HINT); return; }
+    if (group === 'RAW' && typedCoverage.message) { setError(`One piece covers: ${typedCoverage.message}`); return; }
     create.mutate(
       {
         code: size ? `${code.trim()}-${size}` : code.trim(),
@@ -77,6 +81,7 @@ export function RenovationNewSku({
         uom: unit,
         description: description.trim() || undefined,
         ...(branding ? { companySide: branding } : {}),
+        ...(group === 'RAW' && typedCoverage.coverage ? { pieceCoverage: typedCoverage.coverage } : {}),
       },
       {
         onSuccess: (res) => {
@@ -135,6 +140,7 @@ export function RenovationNewSku({
                 <option value="dream_crafter">Dream Crafter</option>
               </select>
             </label>
+            {group === 'RAW' && <PieceCoversField draft={coverageDraft} sub={sub} isFullRow={!canHaveSize} onChange={(typedDraft) => { setCoverageDraft(typedDraft); setError(null); }} />}
             <label className={`${styles.field} ${styles.formGridFull}`}>
               <span className={styles.fieldLabel}>Description</span>
               <input aria-label="Description" className={styles.fieldInput} value={description} onChange={(e) => setDescription(e.target.value)} />

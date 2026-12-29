@@ -1,6 +1,6 @@
-import type { MaterialFormula, Measurement, MeasurementTotal } from '../../../../vendor/shared/material-formula';
+import { SKU_COVERS_LABEL, type MaterialFormula, type Measurement, type MeasurementTotal } from '../../../../vendor/shared/material-formula';
 import type { MaterialCalculation, SavedMaterialCalculation } from '../../../../vendor/scm/lib/material-calculation-queries';
-import { findFormulaError, listMeasurementNames, newKey, parseTypedAmount, type MeasuredWork } from './formulaText';
+import { findFormulaError, listFormulaNames, listMeasurementNames, newKey, parseTypedAmount, type MeasuredWork } from './formulaText';
 
 export interface FormulaDraft { type: 'formula'; savedWorkId: string | null; workId: string; entry: MaterialFormula }
 export interface MeasurementDraft extends Measurement { startsText: string }
@@ -57,7 +57,7 @@ export const findFormulaOfSku = (work: MaterialCalculation, skuCode: string, own
 
 export function findFormulaDraftProblems({ entry }: FormulaDraft, work: SavedMaterialCalculation): Problems {
   const problems: Record<string, string> = {};
-  const names = listMeasurementNames(work);
+  const names = listFormulaNames(work);
   if (!entry.name.trim()) problems.name = 'Type a name for this formula.';
   else if (work.formulas.some(({ id, name }) => id !== entry.id && isSameName(name, entry.name))) problems.name = 'This work already has a formula with this name.';
   const takenCode = entry.skuCodes.find((code) => findFormulaOfSku(work, code, entry.id));
@@ -73,6 +73,7 @@ export function findFormulaDraftProblems({ entry }: FormulaDraft, work: SavedMat
 function findMeasurementNameProblem(label: string, earlierLabels: readonly string[]): string {
   if (!label.trim()) return 'Type a name.';
   if (/[{}]/.test(label)) return 'Remove the curly brackets from the name.';
+  if (isSameName(label, SKU_COVERS_LABEL)) return 'This name comes from the SKU. Use another one.';
   return earlierLabels.some((earlierLabel) => isSameName(earlierLabel, label)) ? 'This name is already used in this work.' : '';
 }
 

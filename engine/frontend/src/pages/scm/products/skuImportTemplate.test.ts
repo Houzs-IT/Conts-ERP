@@ -7,7 +7,7 @@ describe('the SKU import template', () => {
     const cols = renovationTemplateColumns();
     const [skus, guide] = skuTemplateSheets(cols);
     const heads = (skus[0] as Array<{ value: string }>).map((c) => c.value);
-    expect(heads).toEqual(['code', 'name', 'category', 'sub_category', 'uom', 'status', 'base_model', 'size_label']);
+    expect(heads).toEqual(['code', 'name', 'category', 'sub_category', 'uom', 'status', 'base_model', 'size_label', 'one_piece_covers']);
     expect(skus).toHaveLength(1);
     expect(heads.map(normalizeImportHeader)).toEqual(heads);
     expect(guide.length).toBeGreaterThan(cols.length);

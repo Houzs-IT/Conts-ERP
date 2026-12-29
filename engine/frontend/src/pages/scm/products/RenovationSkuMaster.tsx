@@ -45,6 +45,8 @@ import { RenovationUomSettings } from './RenovationUomSettings';
 import { MaterialFormulaSettings } from './material-formulas/MaterialFormulaSettings';
 import { SkuPhotoSection } from './SkuPhotoSection';
 import { UomSelect } from './UomSelect';
+import { PieceCoversField } from './PieceCoversField';
+import { coverageOf, readCoverageDraft, startCoverageDraft } from './pieceCoverage';
 import { SkuStatusBadge, SkuThumb, isGroupedItem, itemCodeOf, itemNameOf, renovationItemColumns, renovationSkuColumns, type SkuItem } from './renovationSkuColumns';
 import { RenovationItemDrawer, saveEverySize, statusChanges, useDrawerLayer } from './RenovationItemDrawer';
 import styles from '../Products.module.css';
@@ -326,12 +328,17 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers, allSizes }:
   const [sub, setSub] = useState<string | null>(row.sub_category ?? null);
   const [uom, setUom] = useState(row.uom ?? 'UNIT');
   const [side, setSide] = useState<'conts' | 'dream_crafter' | null>(row.companySide ?? null);
+  const [coverageDraft, setCoverageDraft] = useState(() => startCoverageDraft(coverageOf(row)));
   const [error, setError] = useState<string | null>(null);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
   const catChanged = group !== storedGroup || (sub ?? null) !== (row.sub_category ?? null);
   const sideChanged = side !== (row.companySide ?? null);
-  const dirty = name.trim() !== row.name || catChanged || uom !== (row.uom ?? 'UNIT') || sideChanged;
+  const savedCoverage = coverageOf(row);
+  const typedCoverage = readCoverageDraft(coverageDraft);
+  const hasNewCoverage = typedCoverage.coverage?.amount !== savedCoverage?.amount || typedCoverage.coverage?.unit !== savedCoverage?.unit;
+  const isCoverageEdited = group === 'RAW' && (typedCoverage.message !== '' || hasNewCoverage);
+  const dirty = name.trim() !== row.name || catChanged || uom !== (row.uom ?? 'UNIT') || sideChanged || isCoverageEdited;
 
   const leaveTo = async (leave: () => void): Promise<void> => {
     if (dirty && !(await confirm({ title: 'Discard your changes?', confirmLabel: 'Discard', danger: true }))) {
@@ -352,6 +359,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers, allSizes }:
   const saveDetails = () => {
     if (!name.trim()) return setError('Name is required.');
     if (!sub && group !== 'SERVICE' && catalog.pickable(group).length > 0) return setError(group === 'WORKS' ? 'Choose the trade.' : 'Choose the sub-category.');
+    if (isCoverageEdited && typedCoverage.message) return setError(`One piece covers: ${typedCoverage.message}`);
     run(
       {
         id: row.id,
@@ -360,6 +368,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers, allSizes }:
         ...(catChanged ? { category: group as MfgCategory, subCategory: sub } : {}),
         ...(uom !== (row.uom ?? 'UNIT') ? { uom } : {}),
         ...(sideChanged ? { companySide: side } : {}),
+        ...(isCoverageEdited ? { pieceCoverage: typedCoverage.coverage } : {}),
       },
       `${row.code} saved.`,
     );
@@ -411,6 +420,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers, allSizes }:
                 <option value="dream_crafter">Dream Crafter</option>
               </select>
             </label>
+            {group === 'RAW' && <PieceCoversField draft={coverageDraft} sub={sub} isFullRow onChange={(typedDraft) => { setCoverageDraft(typedDraft); setError(null); }} />}
           </section>
           {error && <p role="alert" className="text-[12px] text-red-700">{error}</p>}
 

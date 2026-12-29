@@ -48,6 +48,7 @@ export function renovationTemplateColumns(): TemplateCol[] {
     { key: 'status', required: false, width: 12, note: 'Active or Inactive. Blank = Active.' },
     { key: 'base_model', required: false, width: 22, note: 'Item code shared by the sizes of one paint. Blank = no change.' },
     { key: 'size_label', required: false, width: 12, note: 'Tin size in litres, 5 or 5L. Blank = no change.' },
+    { key: 'one_piece_covers', required: false, width: 18, note: 'Raw materials only. How much one piece covers, with sqft, ft or m, for example 24 sqft. Blank = no change.' },
   ];
 }
 

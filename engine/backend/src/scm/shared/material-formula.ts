@@ -3,6 +3,12 @@ const FORMULA_MAX_LENGTH = 300;
 const TOKEN_PATTERN = /\s*(?:\{([^{}]*)\}|([\d.]+)|(roundup\b|[-+*/×()])|(\S))/iy;
 const NUMBER_PATTERN = /^(\d+(\.\d*)?|\.\d+)$/;
 
+export const SKU_COVERS_KEY = 'sku_covers';
+export const SKU_COVERS_LABEL = 'SKU covers';
+export const COVERAGE_UNITS = ['sqft', 'ft', 'm'] as const;
+
+export type CoverageUnit = (typeof COVERAGE_UNITS)[number];
+export interface PieceCoverage { amount: number; unit: CoverageUnit }
 export interface Measurement { key: string; label: string; unit: string; startsAt: number | null }
 export interface MeasurementTotal { key: string; label: string; unit: string; formula: string }
 export interface MaterialFormula { id: string; name: string; skuCodes: string[]; basedOn: string; formula: string; rounding: 'up' | 'none' }
@@ -168,9 +174,21 @@ export function measureWork(measurements: readonly Measurement[], totals: readon
   return scope;
 }
 
-export function materialQuantity({ basedOn, formula, rounding }: MaterialFormula, measured: Scope, ownAmount: number | null): MaterialQuantity {
+const comparableUnit = (unit: string): string => unit.replace(/\s+/g, '').toLowerCase();
+
+function skuCoversAmount(coverage: PieceCoverage | null, basisUnit: string): MeasuredAmount {
+  const covers = { label: SKU_COVERS_LABEL, unit: coverage?.unit ?? '', amount: null };
+  if (!coverage) return { ...covers, error: 'Type how much one piece covers on this SKU.' };
+  if (basisUnit.trim() && comparableUnit(basisUnit) !== coverage.unit) return { ...covers, error: `SKU is in ${coverage.unit}, this formula is in ${basisUnit.trim()}.` };
+  return { ...covers, amount: coverage.amount, error: null };
+}
+
+export function materialQuantity(
+  { basedOn, formula, rounding }: MaterialFormula, measured: Scope, ownAmount: number | null, coverage: PieceCoverage | null,
+): MaterialQuantity {
   const basis = measured.get(basedOn);
-  const scope = basis && ownAmount !== null ? new Map(measured).set(basedOn, { ...basis, amount: ownAmount, error: null }) : measured;
+  const scope = new Map(measured).set(SKU_COVERS_KEY, skuCoversAmount(coverage, basis?.unit ?? ''));
+  if (basis && ownAmount !== null) scope.set(basedOn, { ...basis, amount: ownAmount, error: null });
   try {
     const amount = solve(formula, scope, 'The quantity');
     const quantity = rounding === 'up' ? roundUp(amount) : Math.round(amount * 1000) / 1000;

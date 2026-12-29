@@ -11,10 +11,15 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { scopeToCompanyId } from './companyScope';
 import { pgrestIn } from './pgrest-in-list';
 import { mfgCategoryLabel, parseMfgCategory } from '../shared/product-categories';
+import { toCoverageColumns } from './piece-coverage';
 
 export type ModelCategoryMove =
   | { ok: true; model: { id: string; model_code: string | null; name: string | null }; skuCodes: string[] }
   | { ok: false; error: 'model_not_found' | 'model_category_update_failed' | 'sku_category_update_failed' | 'target_category_taken'; reason: string };
+
+export function modelMoveSkuPatch(category: string, subCategory?: string | null): Record<string, unknown> {
+  return { category, ...(subCategory ? { sub_category: subCategory } : {}), ...(category === 'RAW' ? {} : toCoverageColumns(null)) };
+}
 
 export async function moveModelCategory(
   supabase: SupabaseClient,
@@ -64,7 +69,7 @@ export async function moveModelCategory(
 
   const { data: skus, error: skuErr } = await scopeToCompanyId(supabase
     .from('mfg_products')
-    .update({ category, ...(subCategory ? { sub_category: subCategory } : {}), updated_at: new Date().toISOString() })
+    .update({ ...modelMoveSkuPatch(category, subCategory), updated_at: new Date().toISOString() })
     .eq('model_id', modelId), companyId)
     .select('code');
   if (skuErr) return { ok: false, error: 'sku_category_update_failed', reason: skuErr.message };

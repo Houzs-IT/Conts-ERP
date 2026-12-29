@@ -1,6 +1,6 @@
 import {
-  formulaProblem, materialQuantity, measureWork,
-  type MaterialFormula, type MaterialQuantity, type Measurement, type MeasurementTotal,
+  SKU_COVERS_KEY, SKU_COVERS_LABEL, formulaProblem, materialQuantity, measureWork,
+  type MaterialFormula, type MaterialQuantity, type Measurement, type MeasurementTotal, type PieceCoverage,
 } from '../shared/material-formula';
 
 const NAME_MAX_LENGTH = 60;
@@ -35,7 +35,7 @@ export interface LineCalculation {
   measurements: Measurement[];
   totals: MeasurementTotal[];
   typedMeasurements: Record<string, number | null>;
-  rows: Array<LineMaterialRow & { formula: MaterialFormula | null; calculatedQuantity: number | null }>;
+  rows: Array<LineMaterialRow & { formula: MaterialFormula | null; coverage: PieceCoverage | null; calculatedQuantity: number | null }>;
 }
 
 export type Checked<T> = { ok: true; value: T } | { ok: false; message: string };
@@ -104,7 +104,7 @@ function readFormula(entry: Record<string, unknown>, keys: readonly string[]): M
   const name = readText(entry.name, 'a formula name', NAME_MAX_LENGTH);
   const basedOn = readKey(entry.basedOn);
   if (!keys.includes(basedOn)) return reject(`${name}: pick the measurement it is based on.`);
-  const formula = checkFormula(entry.formula, name, keys);
+  const formula = checkFormula(entry.formula, name, [...keys, SKU_COVERS_KEY]);
   if (!formula.includes(`{${basedOn}}`)) return reject(`${name}: use the measurement it is based on in the formula.`);
   if (entry.rounding !== 'up' && entry.rounding !== 'none') return reject(`${name}: choose round up or keep decimals.`);
   return {
@@ -128,6 +128,7 @@ export function readMaterialCalculation(input: unknown): Checked<MaterialCalcula
     const totals = readTotals(input.totals, measurements.map(({ key }) => key));
     const fields = [...measurements, ...totals];
     const keys = fields.map(({ key }) => key);
+    if (fields.some(({ key, label }) => key === SKU_COVERS_KEY || label.toLowerCase() === SKU_COVERS_LABEL.toLowerCase())) return reject(`"${SKU_COVERS_LABEL}" comes from the SKU. Use another name.`);
     rejectRepeated(keys, (key) => `The key ${key} is used twice.`);
     rejectRepeated(fields.map(({ label }) => label.toLowerCase()), (label) => `The name "${label}" is used twice.`);
     const formulas = readRecords(input.formulas, 'the formulas').map((entry) => readFormula(entry, keys));
@@ -171,13 +172,16 @@ function orderQuantityOf(row: LineCalculation['rows'][number], isCalculated: boo
   return quantity;
 }
 
-function rowQuantity(formula: MaterialFormula, keys: readonly string[], measured: ReturnType<typeof measureWork>, ownAmount: number | null): MaterialQuantity {
-  if (formulaProblem(formula.formula, keys)) return { ok: false, message: 'Its measurements changed in Settings. Recalculate this line first.' };
-  return materialQuantity(formula, measured, ownAmount);
+function rowQuantity(
+  formula: MaterialFormula, keys: readonly string[], measured: ReturnType<typeof measureWork>, ownAmount: number | null, coverage: PieceCoverage | null,
+): MaterialQuantity {
+  if (formulaProblem(formula.formula, [...keys, SKU_COVERS_KEY])) return { ok: false, message: 'Its measurements changed in Settings. Recalculate this line first.' };
+  return materialQuantity(formula, measured, ownAmount, coverage);
 }
 
 export function calculateLine(
   request: LineCalculationRequest, current: SavedMaterialCalculation | null, previous: LineCalculation | null,
+  coverageByCode: ReadonlyMap<string, PieceCoverage>,
 ): Checked<{ calculation: LineCalculation; materials: Array<{ code: string; qty: number }> }> {
   return checked(() => {
     const kept = previous?.calculationId === request.calculationId && !request.shouldRecalculate ? previous : null;
@@ -192,8 +196,10 @@ export function calculateLine(
     const rows = request.rows.map((requestedRow) => {
       const keptRow = kept?.rows.find(({ code }) => code === requestedRow.code);
       const formula = keptRow ? keptRow.formula : current?.formulas.find(({ skuCodes }) => skuCodes.includes(requestedRow.code)) ?? null;
-      const result = formula && request.isCalculated ? rowQuantity(formula, keys, measured, requestedRow.ownAmount) : null;
-      const row = { ...requestedRow, formula, calculatedQuantity: result?.ok ? result.quantity : null };
+      const usedCoverage = keptRow && keptRow.calculatedQuantity !== null ? keptRow.coverage : null;
+      const coverage = usedCoverage ?? coverageByCode.get(requestedRow.code) ?? null;
+      const result = formula && request.isCalculated ? rowQuantity(formula, keys, measured, requestedRow.ownAmount, coverage) : null;
+      const row = { ...requestedRow, formula, coverage, calculatedQuantity: result?.ok ? result.quantity : null };
       materials.push({ code: row.code, qty: orderQuantityOf(row, request.isCalculated, result && !result.ok ? result.message : null) });
       return row;
     });

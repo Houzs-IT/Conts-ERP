@@ -35,7 +35,7 @@ import {
   type BoardReviewRow,
 } from "../services/renovation/betaBoard";
 import { loadClientItems, loadProjectPoLines, loadProjectVos } from "../services/renovation/betaVoPo";
-import { bindSupplier, cleanLinePlan, contractLineOf, lineSupplierState, loadLineCalculationSources, loadProjectLines, notRawMaterials, projectLine, saveLinePlan, saveLinePlans, saveLineSupplier, supplierBinding, withoutCost } from "../services/renovation/betaLines";
+import { bindSupplier, cleanLinePlan, contractLineOf, lineSupplierState, loadLineCalculationSources, loadPieceCoverage, loadProjectLines, notRawMaterials, projectLine, saveLinePlan, saveLinePlans, saveLineSupplier, supplierBinding, withoutCost } from "../services/renovation/betaLines";
 import { patchContract } from "../scm/lib/renovation-so";
 import { inRenoTx, RenoError, sqlFor } from "../scm/lib/renovation-db";
 import { calculateLine, readLineCalculationRequest, type LineCalculation } from "../scm/lib/material-calculation";
@@ -1063,7 +1063,8 @@ app.put("/projects/:id/lines/:itemId/materials", requirePermission("projects.wri
     const request = readLineCalculationRequest(b.calculation);
     if (!request.ok) return c.json({ error: "invalid_calculation", message: request.message }, 400);
     const { current, previous } = await loadLineCalculationSources(db(c), line.id, request.value.calculationId, co);
-    const calculated = calculateLine(request.value, current, previous);
+    const coverageByCode = await loadPieceCoverage(db(c), request.value.rows.map(({ code }) => code), co);
+    const calculated = calculateLine(request.value, current, previous, coverageByCode);
     if (!calculated.ok) return c.json({ error: "invalid_calculation", message: calculated.message }, 400);
     calculation = calculated.value.calculation;
     raw = calculated.value.materials;

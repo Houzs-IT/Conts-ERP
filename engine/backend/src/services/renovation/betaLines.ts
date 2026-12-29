@@ -7,6 +7,7 @@
    (scm.reno_beta_line_plans, migration 0155) for a line no PO holds yet. */
 
 import type { LineCalculation, SavedMaterialCalculation } from "../../scm/lib/material-calculation";
+import type { CoverageUnit, PieceCoverage } from "../../scm/shared/material-formula";
 import { isMissingRelation, type Db } from "./load";
 import { voGoesTo } from "../../scm/lib/renovation-po-split";
 import { effectiveNoPo } from "../../scm/lib/in-house-service";
@@ -558,6 +559,14 @@ export async function loadLineCalculationSources(db: Db, soItemId: string, calcu
             (SELECT p.material_calculation FROM scm.reno_beta_line_plans p WHERE p.so_item_id::text = ?) AS previous`,
   ).bind(calculationId, companyId, soItemId).first<{ current: SavedMaterialCalculation | null; previous: LineCalculation | null }>();
   return { current: found?.current ?? null, previous: found?.previous ?? null };
+}
+
+export async function loadPieceCoverage(db: Db, codes: readonly string[], companyId: number): Promise<Map<string, PieceCoverage>> {
+  const covered = await rows<{ code: string; amount: number; unit: CoverageUnit }>(db,
+    `SELECT code, piece_covers::float8 AS amount, piece_covers_unit AS unit FROM scm.mfg_products
+      WHERE company_id = ? AND piece_covers IS NOT NULL AND code IN (SELECT jsonb_array_elements_text(?::text::jsonb))`,
+    companyId, JSON.stringify(codes));
+  return new Map(covered.map(({ code, amount, unit }) => [code, { amount: Number(amount), unit }]));
 }
 
 /** The codes among `codes` that are not active Raw material SKUs. */

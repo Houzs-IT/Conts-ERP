@@ -18,7 +18,7 @@ export type SkuImportPlanRow = {
 /* The fields an import can write, in the order the preview lists them. */
 export const SKU_IMPORT_FIELDS = [
   'name', 'category', 'sub_category', 'uom', 'status', 'description', 'base_model',
-  'size_label', 'branding', 'base_price_sen', 'price1_sen', 'unit_m3_milli', 'seat_height_prices',
+  'size_label', 'piece_covers', 'piece_covers_unit', 'branding', 'base_price_sen', 'price1_sen', 'unit_m3_milli', 'seat_height_prices',
 ] as const;
 
 const blank = (v: unknown) => v == null || (typeof v === 'string' && v.trim() === '');

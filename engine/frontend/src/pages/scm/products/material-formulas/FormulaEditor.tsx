@@ -7,9 +7,10 @@ import { useRenovationCatalog } from '../../../../vendor/scm/lib/renovation-cata
 import { userErrorText } from '../../../../lib/error-sentences';
 import { findFormulaOfSku, type FormulaDraft, type Problems } from './formulaDrafts';
 import {
-  explainQuantity, explainTotal, findFormulaError, listMeasurementNames, listMeasurementsBehind, listReferencedKeys,
+  explainQuantity, explainTotal, findFormulaError, formatAmount, listFormulaNames, listMeasurementNames, listMeasurementsBehind, listReferencedKeys,
   parseTypedAmount, sampleTextOf, showStoredFormula, storeShownFormula, withUnit,
 } from './formulaText';
+import { coverageOf } from '../pieceCoverage';
 import { FormulaField, HELP_CLASS, LABEL_CLASS, MultiPick, SelectField, TextField, type PickOption } from './fields';
 
 const ROUNDING_CHOICES = [{ value: 'up', label: 'Round up to a whole number' }, { value: 'none', label: 'Do not round' }];
@@ -24,13 +25,14 @@ export function FormulaEditor({ draft, works, problems, onChange }: {
   const { entry } = draft;
   const work = works.find(({ id }) => id === draft.workId) ?? works[0];
   const names = listMeasurementNames(work);
+  const formulaNames = listFormulaNames(work);
   const hasUntouchedFormula = !entry.formula || entry.formula === `{${entry.basedOn}}`;
   const changeEntry = (changes: Partial<MaterialFormula>): void => onChange({ ...draft, entry: { ...entry, ...changes } });
 
   const changeWork = (workId: string): void => {
-    const nextNames = listMeasurementNames(works.find(({ id }) => id === workId) ?? work);
-    const basedOn = nextNames.at(0)?.key ?? '';
-    const formula = hasUntouchedFormula ? `{${basedOn}}` : storeShownFormula(showStoredFormula(entry.formula, names), nextNames);
+    const nextWork = works.find(({ id }) => id === workId) ?? work;
+    const basedOn = listMeasurementNames(nextWork).at(0)?.key ?? '';
+    const formula = hasUntouchedFormula ? `{${basedOn}}` : storeShownFormula(showStoredFormula(entry.formula, formulaNames), listFormulaNames(nextWork));
     onChange({ ...draft, workId, entry: { ...entry, basedOn, formula } });
   };
 
@@ -44,7 +46,7 @@ export function FormulaEditor({ draft, works, problems, onChange }: {
         label="Based on" value={entry.basedOn} options={names.map(({ key, name, unit }) => ({ value: key, label: withUnit(name, unit) }))}
         onChange={(basedOn) => changeEntry(hasUntouchedFormula ? { basedOn, formula: `{${basedOn}}` } : { basedOn })}
       />
-      <FormulaField formula={entry.formula} names={names} insertable={names} problem={problems.formula} onChange={(formula) => changeEntry({ formula })} />
+      <FormulaField formula={entry.formula} names={formulaNames} insertable={formulaNames} problem={problems.formula} onChange={(formula) => changeEntry({ formula })} />
       <FormulaAnswer key={work.id} entry={entry} work={work} />
       <SelectField label="Rounding" value={entry.rounding} options={ROUNDING_CHOICES} onChange={(rounding) => changeEntry({ rounding: rounding === 'none' ? 'none' : 'up' })} />
       <SkuPick entry={entry} work={work} problem={problems.skus} onChange={(skuCodes) => changeEntry({ skuCodes })} />
@@ -88,29 +90,50 @@ function SkuPick({ entry, work, problem, onChange }: {
 function FormulaAnswer({ entry, work }: { entry: MaterialFormula; work: SavedMaterialCalculation }) {
   const [sampleTexts, setSampleTexts] = useState(() => Object.fromEntries(work.measurements.map((measurement) => [measurement.key, sampleTextOf(measurement)])));
   const catalog = useRenovationCatalog();
-  const firstSkuUnit = useMfgProductsByCodes(entry.skuCodes, { anyStatus: true }).byCode.get(entry.skuCodes[0])?.uom;
+  const pickedSkus = useMfgProductsByCodes(entry.skuCodes, { anyStatus: true });
   const usedKeys = listMeasurementsBehind(work, entry.formula);
   const samples = work.measurements.filter(({ key }) => usedKeys.has(key)).map((measurement) => ({ ...measurement, ...parseTypedAmount(sampleTexts[measurement.key] ?? '') }));
   const typed = Object.fromEntries(work.measurements.map(({ key }) => [key, parseTypedAmount(sampleTexts[key] ?? '').amount]));
-  const names = listMeasurementNames(work);
-
-  const findAnswer = (): { ok: true; text: string } | { ok: false; message: string } => {
-    if (findFormulaError(entry.formula, names)) return { ok: false, message: 'Fix the formula to see the answer.' };
-    if (samples.some(({ message }) => message)) return { ok: false, message: 'Fix the number under Try with.' };
-    return explainQuantity(entry, work, typed, firstSkuUnit ? catalog.uomPrint(firstSkuUnit) : 'pcs');
+  const findBlocker = (): string => {
+    if (findFormulaError(entry.formula, listFormulaNames(work))) return 'Fix the formula to see the answer.';
+    if (samples.some(({ message }) => message)) return 'Fix the number under Try with.';
+    return entry.skuCodes.length ? '' : 'Pick a raw material below to see the answer.';
   };
-  const answer = findAnswer();
-  const usedTotals = answer.ok ? work.totals.filter(({ key }) => listReferencedKeys(entry.formula).includes(key)) : [];
+  const blocker = findBlocker();
+  const usedTotals = blocker ? [] : work.totals.filter(({ key }) => listReferencedKeys(entry.formula).includes(key));
+
+  const describeAnswer = (code: string): { quantityText: string; working: string } | { problem: string } => {
+    const sku = pickedSkus.byCode.get(code);
+    if (!sku) return { problem: pickedSkus.isFetching ? 'Loading...' : 'This SKU could not be loaded. Reload the page.' };
+    const answer = explainQuantity(entry, work, typed, coverageOf(sku));
+    return answer.ok ? { quantityText: `${formatAmount(answer.quantity)} ${catalog.uomPrint(sku.uom ?? 'UNIT')}`, working: answer.working } : { problem: answer.message };
+  };
 
   return (
     <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-3">
-      <p aria-live="polite" className={answer.ok ? 'break-words text-[17px] font-bold text-ink' : 'text-[13px] font-semibold text-ink-secondary'}>{answer.ok ? answer.text : answer.message}</p>
       {usedTotals.map((total) => <p key={total.key} className={`break-words ${HELP_CLASS}`}>{total.label}: {explainTotal(total, work, typed)}</p>)}
       {samples.length > 0 && <p className={LABEL_CLASS}>Try with</p>}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] items-end gap-3 empty:hidden">
         {samples.map(({ key, label, unit, message }) => (
           <TextField key={key} label={withUnit(label, unit)} value={sampleTexts[key] ?? ''} problem={message} inputMode="decimal" onChange={(typedText) => setSampleTexts({ ...sampleTexts, [key]: typedText })} />
         ))}
+      </div>
+      <div aria-live="polite">
+        {blocker ? <p className="text-[13px] font-semibold text-ink-secondary">{blocker}</p> : (
+          <ul aria-label="Answer for each raw material" tabIndex={0} className="max-h-80 divide-y divide-border overflow-y-auto border-t border-border">
+            {entry.skuCodes.map((code) => {
+              const answer = describeAnswer(code);
+              return (
+                <li key={code} className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-2 text-[13px]">
+                  <span className="min-w-0 flex-[1_1_170px] break-words font-semibold text-ink">{code}<span className={`block font-normal ${HELP_CLASS}`}>{pickedSkus.byCode.get(code)?.name}</span></span>
+                  {'problem' in answer
+                    ? <span className="font-semibold text-warning-text">{answer.problem}</span>
+                    : <span className="min-w-0 break-words"><strong className="block text-[15px] font-bold text-ink">{answer.quantityText}</strong><span className={HELP_CLASS}>{answer.working}</span></span>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
     </div>
   );

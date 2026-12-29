@@ -48,6 +48,7 @@ function harness() {
       { id: 'p-wr', company_id: 1, code: 'WR-1', name: 'Wardrobe', category: 'BUILTIN', sub_category: 'WARDROBE', uom: 'UNIT', status: 'INACTIVE', model_id: null },
       { id: 'p-m1', company_id: 1, code: 'SV-A', name: 'Service A', category: 'SERVICE', sub_category: null, uom: 'UNIT', status: 'ACTIVE', model_id: 'm-1' },
       { id: 'p-m2', company_id: 1, code: 'SV-B', name: 'Service B', category: 'SERVICE', sub_category: null, uom: 'UNIT', status: 'ACTIVE', model_id: 'm-1' },
+      { id: 'p-ply', company_id: 1, code: 'PLY-1', name: 'Plywood', category: 'RAW', sub_category: 'TIMBER', uom: 'UNIT', status: 'ACTIVE', model_id: null },
     ],
     product_models: [{ id: 'm-1', company_id: 1, model_code: 'SV', name: 'Service', category: 'SERVICE' }],
     mfg_product_photos: [],
@@ -232,5 +233,76 @@ describe('POST /mfg-products/batch-import — preview (dryRun) and unchanged row
     expect(out.upserted).toBe(0);
     expect(out.unchanged).toBe(1);
     expect(sku('HK-1')).toMatchObject({ name: 'Hacking', category: 'WORKS', sub_category: 'HACKING', uom: 'LOT' });
+  });
+});
+
+describe('POST /mfg-products/batch-import: one piece covers', () => {
+  test('the preview lists the change, apply writes both columns, and the same value again is unchanged', async () => {
+    const { run, sku } = harness();
+    const rows = [{ code: 'PLY-1', one_piece_covers: '24 sqft' }];
+    const preview = await run(rows, { dryRun: true });
+    expect(preview.plan![0].changes).toEqual([
+      { field: 'piece_covers', from: null, to: 24 },
+      { field: 'piece_covers_unit', from: null, to: 'sqft' },
+    ]);
+    expect(sku('PLY-1')).not.toHaveProperty('piece_covers');
+    expect(await run(rows)).toMatchObject({ upserted: 1, failures: [] });
+    expect(sku('PLY-1')).toMatchObject({ piece_covers: 24, piece_covers_unit: 'sqft' });
+    expect(await run(rows)).toMatchObject({ upserted: 0, unchanged: 1, failures: [] });
+  });
+
+  test('a blank cell leaves both columns alone', async () => {
+    const { run, sku } = harness();
+    await run([{ code: 'PLY-1', one_piece_covers: '24 sqft' }]);
+    expect(await run([{ code: 'PLY-1', one_piece_covers: '' }])).toMatchObject({ upserted: 0, unchanged: 1, failures: [] });
+    expect(sku('PLY-1')).toMatchObject({ piece_covers: 24, piece_covers_unit: 'sqft' });
+  });
+
+  test('a number with no unit, or the cell on a SKU that is not a raw material, is reported and nothing is written', async () => {
+    const { run, tables } = harness();
+    const before = JSON.stringify(tables.mfg_products);
+    const out = await run([{ code: 'PLY-1', one_piece_covers: '24' }, { code: 'HK-1', one_piece_covers: '24 sqft' }]);
+    expect(out.upserted).toBe(0);
+    expect(out.failures.map((failure) => failure.reason)).toEqual([
+      expect.stringMatching(/not how much one piece covers/i),
+      expect.stringMatching(/raw materials only/i),
+    ]);
+    expect(JSON.stringify(tables.mfg_products)).toBe(before);
+  });
+});
+
+describe('POST /mfg-products/batch-import: a model move reaches its other rows', () => {
+  const rawModelHarness = () => {
+    const world = harness();
+    world.tables.product_models.push({ id: 'm-raw', company_id: 1, model_code: 'BRD', name: 'Board', category: 'RAW' });
+    for (const code of ['BRD-A', 'BRD-B']) {
+      world.tables.mfg_products.push({ id: `p-${code}`, company_id: 1, code, name: 'Board', category: 'RAW', sub_category: 'TIMBER', uom: 'UNIT', status: 'ACTIVE', model_id: 'm-raw' });
+    }
+    return world;
+  };
+  const moveRow = { code: 'BRD-A', category: 'WORKS', sub_category: 'Painting' };
+  const coverageRow = { code: 'BRD-B', one_piece_covers: '24 sqft' };
+
+  test('a row after the move is refused by the preview as apply refuses it', async () => {
+    const preview = await rawModelHarness().run([moveRow, coverageRow], { dryRun: true });
+    const applied = await rawModelHarness().run([moveRow, coverageRow]);
+    expect(applied.failures).toEqual([{ code: 'BRD-B', reason: expect.stringMatching(/raw materials only/i) }]);
+    expect(preview.failures).toEqual(applied.failures);
+  });
+
+  test('a later row restating the category without a sub-category saves in both', async () => {
+    const rows = [moveRow, { code: 'BRD-B', category: 'WORKS' }];
+    const preview = await rawModelHarness().run(rows, { dryRun: true });
+    const applied = await rawModelHarness().run(rows);
+    expect(applied).toMatchObject({ upserted: 2, failures: [] });
+    expect(preview.failures).toEqual([]);
+    expect(preview.counts).toEqual({ new: 0, changed: 2, unchanged: 0 });
+  });
+
+  test('a row before the move passes the preview and apply', async () => {
+    const preview = await rawModelHarness().run([coverageRow, moveRow], { dryRun: true });
+    const applied = await rawModelHarness().run([coverageRow, moveRow]);
+    expect(applied.failures).toEqual([]);
+    expect(preview.failures).toEqual([]);
   });
 });
