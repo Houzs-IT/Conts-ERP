@@ -1,5 +1,5 @@
-// The staff rows the store review copy of the engine needs (engine/backend/src/review): the engine finds a claimant in
-// public.conts_staff, a view over pos.users, by the same id and email the app signs in with. All invented. No row here
+// The staff rows the store review copy of the engine needs (written by scripts/review-engine/seed.mjs): the engine
+// finds a claimant in public.conts_staff, a view over pos.users, by the same id and email the app signs in with. All invented. No row here
 // can be signed in to: the reviewers sign in to the app, never to the copy.
 import { OFFICE, CLEANER, TECHNICIAN, NOT_SET } from './review-seed.mjs';
 

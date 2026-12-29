@@ -117,6 +117,21 @@ async function jobList(tx, today, now) {
     type_id, effective_from: day(today, -365), dept_charge, tech_pay, created_at: now })))}`;
 }
 
+/** The built-in lists a form chooses from (the migrations' own starting values): without them the copy refuses a layout
+ *  and offers no bed size, contract type or bank. */
+async function builtInLists(tx, now) {
+  const insert = async (table, rows) => tx`insert into ${tx(table)} ${tx(rows)}`;
+  const named = (key, list) => list.map(([k, label], i) => ({ [key]: k, label, sort_order: (i + 1) * 10, created_at: now, updated_at: now }));
+  await insert('unit_layout_types', named('key', [['studio', 'Studio'], ['1_bedroom', '1 bedroom'], ['2_bedroom', '2 bedroom'], ['3_bedroom', '3 bedroom'],
+    ['4_plus_bedroom', '4+ bedroom'], ['duplex', 'Duplex'], ['dual_key', 'Dual key'], ['penthouse', 'Penthouse'], ['other', 'Other']]));
+  await insert('unit_bed_sizes', named('key', [['king', 'King'], ['queen', 'Queen'], ['super_single', 'Super single'], ['single', 'Single'],
+    ['sofa_bed', 'Sofa bed'], ['single_floor_mattress', 'Single floor mattress'], ['double_decker', 'Double decker']]));
+  await insert('contract_types', [['PS', 'Airbnb profit sharing', 'management'], ['PS GRR', 'Profit sharing with monthly GRR', 'management_guarantee'],
+    ['LT', 'Airbnb long term', 'long_term'], ['PS YGRR', 'Profit sharing with yearly GRR', 'management_yearly_guarantee'], ['RTR', 'Rent to rent', 'master_lease']]
+    .map(([code, label, revenue_model], i) => ({ code, label, revenue_model, is_default_for_model: true, sort_order: (i + 1) * 10, created_at: now, updated_at: now })));
+  await insert('banks', [['MBBE', 'Maybank'], ['PBBB', 'Public Bank'], ['CIBB', 'CIMB'], ['RHBB', 'RHB']].map(([code, name], i) => ({ code, name, sort_order: (i + 1) * 10, created_at: now, updated_at: now })));
+}
+
 /** Invented claims, meeting rooms, a meeting and IT requests, so those screens open with something on them
  *  (functions/_lib/reviewStore.ts). */
 async function standInData(tx, today, now) {
@@ -187,6 +202,7 @@ export async function seed(tx, hashes, today, { future = 150, past = 45 } = {}) 
   const insert = async (table, rows) => { if (rows.length) await tx`insert into ${tx(table)} ${tx(rows)}`; };
   const stamp = { created_at: now, updated_at: now };
 
+  await builtInLists(tx, now);
   await insert('departments', DEPARTMENTS.map(([key, name, kind, side], i) => ({ id: `rv-dept-${key}`, name, kind, side, sort: (i + 1) * 10 })));
   await insert('positions', DEPARTMENTS.map(([key, , , , position], i) => ({ id: `rv-pos-${key}`, department_id: `rv-dept-${key}`, name: position, sort: (i + 1) * 10 })));
 

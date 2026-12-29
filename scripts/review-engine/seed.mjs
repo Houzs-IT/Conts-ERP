@@ -2,7 +2,8 @@
 // Dates are counted from the day it is built, so the screens stay populated; build it again before a store submission.
 // Fills an EMPTY copy (structure only) and returns the tables it wrote. The caller owns the transaction.
 import crypto from 'node:crypto';
-import { OFFICE, CLEANER, TECHNICIAN, NOT_SET } from '../lib/review-seed.mjs';
+import { OFFICE, CLEANER, TECHNICIAN } from '../lib/review-seed.mjs';
+import { engineStaffRows } from '../lib/review-engine-staff.mjs';
 import { referenceSql } from './reference-data.mjs';
 
 const COMPANY = 1;
@@ -48,15 +49,12 @@ export async function seed(tx, today, lookups) {
     await add('pos.departments', { id: `rv-dept-${key}`, name, kind, side: kind === 'management' ? 'both' : 'conts', sort: (i + 1) * 10 });
     await add('pos.positions', { id: `rv-pos-${key}`, department_id: `rv-dept-${key}`, name: position, sort: (i + 1) * 10 });
   }
-  const person = (who, role, dept, extra = {}) => ({
-    id: who.id, email: who.email, full_name: who.name, password_hash: NOT_SET, role, must_change_password: 0, locale: 'en-MY',
-    is_active: 1, department_id: `rv-dept-${dept}`, position_id: `rv-pos-${dept}`, side: 'conts', created_at: now, updated_at: now, ...extra,
-  });
-  await add('pos.users',
-    person(OFFICE, 'management', 'management'),
-    person(CLEANER, 'housekeeper', 'cleaning', { employee_id: CLEANER.employeeId }),
-    person(TECHNICIAN, 'technician', 'maintenance', { employee_id: TECHNICIAN.employeeId }),
-  );
+  // The staff rows themselves are in ../lib/review-engine-staff.mjs, which the copy Worker's own test reads too.
+  await add('pos.users', ...engineStaffRows(now).map((row) => {
+    const dept = row.department.toLowerCase();
+    const who = [CLEANER, TECHNICIAN].find((w) => w.id === row.id);
+    return { ...row, must_change_password: 0, locale: 'en-MY', side: 'conts', department_id: `rv-dept-${dept}`, position_id: `rv-pos-${dept}`, ...(who ? { employee_id: who.employeeId } : {}) };
+  }));
 
   const role = await add('public.roles', { name: 'Owner', description: 'Full access', permissions: '["*"]', is_system: 1, scope_to_pic: 0 });
   // Not a sales department: the app hides some screens from sales staff.
@@ -268,7 +266,22 @@ export async function seed(tx, today, lookups) {
   await add('pos.units', { id: 'rv-unit-1', property_id: 'rv-prop-1', owner_id: 'rv-owner-1', unit_number: 'A-10-01', base_rate: 18000, created_at: now, updated_at: now });
   await add('pos.maintenance_issues', { id: 'rv-repair-1', unit_id: 'rv-unit-1', title: 'Kitchen tap is dripping', category: 'plumbing', state: 'assigned', source: 'staff', assignee_kind: 'in_house', assignee_user_id: TECHNICIAN.id, reported_at: now, created_at: now, updated_at: now });
 
-  const float = await add('scm.petty_cash_floats', co({ id: uid(801), department_id: 'rv-dept-management', keeper_user_id: OFFICE.id, float_sen: 50000, active: true, created_by: OFFICE.id }));
+  // Projects run as renovation projects, as on the live engine: a quotation and a service case read theirs.
+  await add('public.app_settings', { key: 'projects_mode', value: 'renovation' });
+
+  // The engine writes supply chain records as its own system staff row, which the live database has from before the
+  // migrations: without it saving an invoice is refused.
+  await add('scm.staff', { id: '00000000-0000-4000-8000-000000000001', staff_code: 'SYSTEM', name: 'System', role: 'super_admin', initials: 'SY', color: '#666666', active: false });
+
+  // Finance's set-up a cleaning invoice for an outside client needs: the one customer for them all, and the cleaning
+  // group's accounts.
+  await add('scm.debtors', co({ code: '300-C002', name: 'CLEANING CUSTOMER', control_account: '1100', is_active: true }));
+  await add('scm.acc_item_groups', { code: 'CLEANING', name: 'Cleaning', is_active: true });
+  await add('scm.acc_item_group_accounts', co({ group_code: 'CLEANING', purchase_account: '5000', sales_account: '4000', sales_return_account: '4000', purchase_return_account: '5000' }));
+
+  // The float needs its petty cash account before its keeper can ask for a top-up.
+  await add('scm.accounts', co({ account_code: '1001', account_name: 'Petty Cash - Management', account_type: 'ASSET', is_active: true }));
+  const float = await add('scm.petty_cash_floats', co({ id: uid(801), department_id: 'rv-dept-management', keeper_user_id: OFFICE.id, float_sen: 50000, active: true, created_by: OFFICE.id, account_code: '1001' }));
   const receipt = async (n, who, source, extra = {}) => {
     const id = uid(810 + n);
     await add('scm.staff_receipts', co({ id, receipt_no: `RC-DEMO-000${n}`, submitter_user_id: who.id, spend_date: today, amount_sen: 1850, vendor_name: 'Example Hardware', note: 'Invented receipt', status: 'HANDED_IN', source, ...extra }));
