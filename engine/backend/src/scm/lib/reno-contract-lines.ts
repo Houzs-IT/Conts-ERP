@@ -6,7 +6,9 @@
 // from its product (item_code → scm.mfg_products, the ACTIVE row first): the SO rows themselves always say
 // item_group 'RENOVATION'. Three system rows are not work and never stand as SERVICE lines:
 //   • RENO-ADJUST (the price of a lump-sum section, whose lines carry 0) is spread over the lines inside its section in
-//     proportion to their nominal amounts (qty × unit price, or the measured amount), equally by count when all are 0;
+//     proportion to their nominal amounts (qty × unit price, or the measured amount), equally by count when all are 0.
+//     With no product inside it (the section holds text only, or the row has no section) nothing says what work it is:
+//     it raises every line in proportion to its amount, as the header discount lowers them;
 //   • RENO-DISCOUNT (the header discount, negative) lowers every line in proportion to its amount;
 //   • RENO-PROGRESS and RENO-CREDIT are billing rows and are left out.
 // Spreads are largest remainder, so the lines always sum to exactly the contract.
@@ -91,6 +93,12 @@ export async function contractRevenueLines(sb: Sb, soDocNo: string, companyId?: 
   }
 
   const amount = new Map<string, number>(work.map((r) => [r.id, Number(r.total_sen ?? 0)]));
+  /** `sen` over every line, in proportion to what each comes to so far. */
+  const spreadOverAll = (sen: number): void => {
+    const keys = [...amount.keys()];
+    const shares = spreadByWeight(sen, keys.map((k) => amount.get(k) ?? 0));
+    keys.forEach((k, i) => amount.set(k, (amount.get(k) ?? 0) + shares[i]));
+  };
 
   /* Lump sums: spread over the live lines of the section whose so_item_id is the RENO-ADJUST row. */
   if (adjusts.length > 0) {
@@ -105,22 +113,27 @@ export async function contractRevenueLines(sb: Sb, soDocNo: string, companyId?: 
       if (dErr) throw new Error(`The lines of ${soDocNo}'s lump sums could not be read: ${errText(dErr)}`);
       docLines = (dl ?? []) as DocLineRow[];
     }
+    const alone: SoRow[] = [];
     for (const a of adjusts) {
       const inside = docLines.filter((l) => l.section_id === sectionOf.get(a.id) && l.so_item_id && amount.has(l.so_item_id));
-      if (inside.length === 0) {
-        throw new Error(`The lump sum "${a.id}" on ${soDocNo} has no lines inside it to carry its revenue.`);
-      }
+      if (inside.length === 0) { alone.push(a); continue; }
       const shares = spreadByWeight(Number(a.total_sen ?? 0), inside.map(nominalSen));
       inside.forEach((l, i) => amount.set(l.so_item_id!, (amount.get(l.so_item_id!) ?? 0) + shares[i]));
+    }
+    /* A lump sum with no product inside it kept every invoice of its contract out of the ledger (29 Dec 2026). Last, so
+       the lump sums above have reached their own lines and the proportions are the contract's. */
+    for (const a of alone) {
+      const sen = Number(a.total_sen ?? 0);
+      if (sen === 0) continue;
+      if (![...amount.values()].some((v) => v > 0)) {
+        throw new Error(`The lump sum "${a.id}" on ${soDocNo} has no product inside it, and the contract has no other priced line to carry its revenue.`);
+      }
+      spreadOverAll(sen);
     }
   }
 
   /* The header discount: every line in proportion to its amount. */
-  for (const d of discounts) {
-    const keys = [...amount.keys()];
-    const shares = spreadByWeight(Number(d.total_sen ?? 0), keys.map((k) => amount.get(k) ?? 0));
-    keys.forEach((k, i) => amount.set(k, (amount.get(k) ?? 0) + shares[i]));
-  }
+  for (const d of discounts) spreadOverAll(Number(d.total_sen ?? 0));
 
   /* A waived line is a negative rate. The waterfall fills lines with what they earn, so a negative one lowers the others
      as the header discount does, and the lines still sum to exactly the contract. */
