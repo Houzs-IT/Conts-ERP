@@ -50,6 +50,13 @@ export function fetchSoExportRows<T extends { doc_no: string }>(f: { status?: st
   return readWindows('/mfg-sales-orders/export/rows', soListSearchParams(f), 'salesOrders', (r: T) => r.doc_no, 'sales orders');
 }
 
+/** Every order the person may see with its header fields, without its lines: a screen that shows no line does not wait for them. */
+export function fetchSoHeaderRows<T extends { doc_no: string }>(): Promise<T[]> {
+  const usp = soListSearchParams({});
+  usp.set('lines', '0');
+  return readWindows('/mfg-sales-orders/export/rows', usp, 'salesOrders', (r: T) => r.doc_no, 'sales orders');
+}
+
 export function fetchDoExportRows<T extends { id: string }>(f: { status?: string; type?: string; q?: string; sort?: string }): Promise<T[]> {
   return readWindows('/delivery-orders-mfg/export/rows', doListSearchParams(f), 'deliveryOrders', (r: T) => r.id, 'delivery orders');
 }

@@ -8,7 +8,7 @@ import { customerRefOf } from "../../lib/customer-ref";
 import { resolveSoLocation } from "../../lib/soLocation";
 import { money } from "../projects/renovation/renovationModel";
 import { soListStatusWord } from "../../vendor/scm/lib/so-line-export-columns";
-import { fetchSoExportRows } from "../../vendor/scm/lib/so-list-export";
+import { fetchSoHeaderRows } from "../../vendor/scm/lib/so-list-export";
 
 export type ProjectSo = Parameters<typeof resolveSoLocation>[0] & Parameters<typeof customerRefOf>[0] & {
   doc_no: string; so_date: string | null; debtor_name: string | null; debtor_code: string | null; agent: string | null;
@@ -22,7 +22,7 @@ export type ProjectSo = Parameters<typeof resolveSoLocation>[0] & Parameters<typ
   delivery_state?: "none" | "partial" | "full" | null; lifecycle_state?: "none" | "delivered" | "invoiced" | "returned" | null; on_hold?: boolean | null;
 };
 
-export const fetchProjectSos = (): Promise<ProjectSo[]> => fetchSoExportRows<ProjectSo>({});
+export const fetchProjectSos = (): Promise<ProjectSo[]> => fetchSoHeaderRows<ProjectSo>();
 
 /** `outstandingSen`: what the project board says is still to collect (it counts AutoCount's collections on the
     contracts it carried, which the order's own paid figure does not); null when the board has no payment figure. */

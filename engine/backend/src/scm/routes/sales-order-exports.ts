@@ -18,6 +18,9 @@
 // scope, so it can never match a different set of orders than the list. It takes
 // no `page`.
 //
+// `lines=0` leaves the lines out, for the project list's order columns: the same
+// orders and header fields, none of the line reads.
+//
 // Its own router because the main one is over its file-size ceiling. Mounted at
 // the same `/mfg-sales-orders` prefix BEFORE the main router, so the static
 // `/export/rows` path resolves ahead of `/:docNo`; the prefix's auth + area guard
@@ -44,7 +47,7 @@ export async function soExportRowsHandler(c: Ctx) {
   const params = readSoListParams((k) => c.req.query(k), (k) => c.req.queries(k));
   const read = await prepareSoListRead(sb, c, params, scopeIds, c.get('houzsUser')?.id ?? null, new Date());
   if (!read.ok) return c.json(read.body, read.status);
-  const out = await buildSoExportRows(sb, c, read, params.sort, SO_LIST_COLS, readExportWindow((k) => c.req.query(k)));
+  const out = await buildSoExportRows(sb, c, read, params.sort, SO_LIST_COLS, readExportWindow((k) => c.req.query(k)), c.req.query('lines') !== '0');
   if (out.error !== null) return c.json({ error: 'export_failed', reason: out.error }, 500);
   return c.json(out);
 }

@@ -10,7 +10,7 @@ import { DO_LABELS, type DoListLine } from "../../vendor/scm/lib/do-line-export-
 
 vi.mock("../../vendor/scm/lib/authed-fetch", () => ({ authedFetch: vi.fn() }));
 import { authedFetch } from "../../vendor/scm/lib/authed-fetch";
-import { fetchDoExportRows, fetchSoExportRows } from "../../vendor/scm/lib/so-list-export";
+import { fetchDoExportRows, fetchSoExportRows, fetchSoHeaderRows } from "../../vendor/scm/lib/so-list-export";
 
 const soLine = (over: Partial<SoListLine> = {}): SoListLine => ({
   id: "l-1", line_no: 1, item_code: "DSL-9028 SOFA", erp_item_code: "9028-1S", description: "DSL SOFA - 9028",
@@ -78,6 +78,14 @@ describe("the export reads every window of the list's filter, or refuses", () =>
       "/mfg-sales-orders/export/rows?status=CONFIRMED&q=bob&sort=so_date%3Adesc&offset=0",
       "/mfg-sales-orders/export/rows?status=CONFIRMED&q=bob&sort=so_date%3Adesc&offset=2",
     ]);
+  });
+
+  test("the project list's order columns ask for the orders without their lines", async () => {
+    const mockedFetch = vi.mocked(authedFetch);
+    mockedFetch.mockReset();
+    mockedFetch.mockResolvedValueOnce({ salesOrders: [{ doc_no: "A" }], total: 1, lineCount: 0, next: null });
+    expect(await fetchSoHeaderRows()).toEqual([{ doc_no: "A" }]);
+    expect(mockedFetch.mock.calls.map((c) => c[0])).toEqual(["/mfg-sales-orders/export/rows?lines=0&offset=0"]);
   });
 
   test("refuses a listing larger than one export holds, and a server that does not move forward", async () => {
