@@ -1,15 +1,16 @@
 // Builds the store review copy: schema `review` (the structure of `pos`, no real rows), invented data, and the login
-// `pos_review` that can reach nothing else. The app uses it only for the reserved reviewer sign-ins, through the secret
-// REVIEW_DATABASE_URL (functions/_lib/review.ts). Turning it on: docs/STORE-REVIEW.md.
+// `pos_review` that can reach nothing else. The app uses it only for the reserved reviewer sign-ins, through the
+// Hyperdrive config conts-erp-review (functions/_lib/review.ts). Turning it on: docs/STORE-REVIEW.md.
 //
 //   node scripts/review-setup.mjs --prompt                                     guided: shows the plan, asks before
-//     building, asks for the reviewer's passwords and can give the app its login (scripts/review-setup.command runs this)
+//     building and asks for the reviewer's passwords (scripts/review-setup.command runs this)
 //   node scripts/review-setup.mjs --prompt --apply --confirm=BUILD-REVIEW-COPY build it (asks for the passwords)
 //   DATABASE_URL=... node scripts/review-setup.mjs --check                     is the copy behind the real tables?
 //   node scripts/review-setup.mjs --public-log --app-login=auto [--apply --confirm=...]
 //     how .github/workflows/review-copy.yml runs it, the normal way: its logs are public, so no connection string,
-//     address or generated password is printed, and the copy is read back on a new connection. --app-login=auto gives
-//     the app a login only when it has none; --app-login=new replaces the one it has.
+//     address or generated password is printed, and the copy is read back on a new connection. --app-login=auto makes
+//     the Hyperdrive config (with a new login password) only when there is none; --app-login=new gives the one there
+//     is a new password. Needs CLOUDFLARE_API_TOKEN with Hyperdrive Edit; a plan run says whether it has that.
 //
 // DATABASE_URL: the admin connection (the `postgres` user), from the environment or asked for with --prompt.
 // Passwords are never written down or printed. From the environment, or asked for with --prompt (nothing shows):
@@ -24,7 +25,7 @@ import postgres from 'postgres';
 import { SCHEMA, ROLE, buildCopy, grantCopy, audit, drift } from './lib/review-clone.mjs';
 import { seed, hashSecret, OFFICE, CLEANER, TECHNICIAN, NOT_SET } from './lib/review-seed.mjs';
 import { askHidden, askShown } from './lib/ask-hidden.mjs';
-import { appLoginState, appLoginUrl, cloudflareReady, putAppLogin } from './lib/app-login.mjs';
+import { NAME, reviewLogin, loginUrl, tokenRights, findConfig, saveConfig, configProblems, bindingNote } from './lib/review-hyperdrive.mjs';
 import { describeTarget } from './lib/describe-target.mjs';
 import { passwordRule, pinRule } from './lib/review-rules.mjs';
 
@@ -113,7 +114,7 @@ if (taken.length) stop(`A real account already uses ${officeName}, ${CLEANER.emp
 const storedSignIns = async () => (state.copy ? sql.unsafe(`select id, password_hash from ${SCHEMA}.users where id like 'review-login-%'`) : []);
 
 // A public run asks everything that can refuse before it answers the plan, and so before anything is written.
-let giveApp = false;
+let giveApp = false, login = null, config = null;
 if (PUBLIC) {
   const rows = await storedSignIns();
   const has = (id) => rows.some((r) => r.id === id && r.password_hash !== NOT_SET);
@@ -126,12 +127,25 @@ if (PUBLIC) {
     else missing.push(name);
   }
   if (APP_LOGIN) {
-    if (!appLoginUrl(url, 'x')) stop('The stored connection string is not a Session pooler one, so the app cannot be given a login. Nothing was changed.');
-    const app = appLoginState();
-    if (!app.ok) stop('Cloudflare did not show the theconts-os project and its secrets: check the secret CLOUDFLARE_API_TOKEN. Nothing was changed.');
-    const [login] = await sql`select 1 as ok from pg_roles where rolname = ${ROLE}`;
-    giveApp = APP_LOGIN === 'new' || !app.has || !login;
-    console.log(giveApp ? 'App login: a new one will be made and handed to the app.' : 'App login: the app has one, it is left as it is.');
+    login = reviewLogin(url);
+    if (!login) stop('The stored connection string is not a Session pooler one, so the app cannot be given a login. Nothing was changed.');
+    const rights = await tokenRights();
+    console.log(`Cloudflare token: ${{ create: 'may create Hyperdrive configs', read: 'may read Hyperdrive configs but NOT create them', none: 'may NOT read or create Hyperdrive configs' }[rights]}.`);
+    const needed = 'The secret CLOUDFLARE_API_TOKEN needs the account permission "Hyperdrive: Edit".';
+    if (rights === 'none') {
+      if (APPLY) stop(`${needed} Nothing was changed.`);
+      console.log(needed);
+    } else {
+      config = await findConfig();
+      if (config && config.origin?.user !== login.user) stop(`A Hyperdrive config called ${NAME} exists and does not log in as the review login. Delete it in Cloudflare first. Nothing was changed.`);
+      const [role] = await sql`select 1 as ok from pg_roles where rolname = ${ROLE}`;
+      giveApp = APP_LOGIN === 'new' || !config || !role;
+      console.log(giveApp ? `App login: a new password, ${config ? 'given to' : 'in a new'} Hyperdrive config ${NAME}.` : `App login: Hyperdrive config ${NAME} is there, it is left as it is.`);
+      if (giveApp && rights !== 'create') {
+        if (APPLY) stop(`${needed} Nothing was changed.`);
+        console.log(needed);
+      }
+    }
   }
   if (missing.length) {
     const wanted = `Not set yet: the repository secret ${missing.join(' and ')} (to make it on a Mac without typing it: node scripts/review-signin-secrets.mjs, docs/STORE-REVIEW.md).`;
@@ -141,6 +155,7 @@ if (PUBLIC) {
 }
 
 if (!APPLY) {
+  if (config) console.log(bindingNote(config.id));
   console.log(`Plan: ${state.copy ? 'rebuild' : 'create'} schema "${SCHEMA}" from the structure of "pos" (no rows copied), fill it with invented data,`);
   console.log(`and give the login "${ROLE}" rights on that schema only. Reserved sign-ins: ${officeName}, ${CLEANER.employeeId}, ${TECHNICIAN.employeeId}.`);
   const yes = GUIDED && (await askShown('\nType BUILD and press Enter to do it (anything else changes nothing): ')).trim().toUpperCase() === 'BUILD';
@@ -171,13 +186,6 @@ if (GUIDED) {
   console.log('\nChoose the two the reviewer signs in with, and keep them: they go into App Store Connect and Play Console.');
   password = await choose(`Reviewer password for ${OFFICE.email}`, passwordRule, has(OFFICE.id));
   pin = await choose(`Reviewer 6-digit PIN for ${CLEANER.employeeId} and ${TECHNICIAN.employeeId}`, pinRule, has(CLEANER.id) && has(TECHNICIAN.id));
-  const connectApp = (await askShown('\nType CONNECT and press Enter to give the app its review login (needed the first time).\nJust press Enter to leave the app as it is: ')).trim().toUpperCase() === 'CONNECT';
-  if (connectApp) {
-    const made = randomBytes(24).toString('hex');
-    if (!appLoginUrl(url, made)) console.log('The app is left as it is: that needs the "Session pooler" connection string. Run this again with it.');
-    else if (!cloudflareReady(console.log)) console.log('The app is left as it is: Cloudflare did not show the theconts-os project. Tell Claude.');
-    else { dbPassword = made; appUrl = appLoginUrl(url, made); }
-  }
 } else {
   // A value pasted into a GitHub secret may end in a line break.
   const secret = async (name, question) => (PUBLIC ? (process.env[name] ?? '').trim() : process.env[name]) || (PROMPT ? (await askHidden(question)).trim() : '');
@@ -190,7 +198,7 @@ if (GUIDED) {
   if (giveApp) {
     // Made here, masked before anything else can use it, and never shown to a person.
     dbPassword = randomBytes(24).toString('hex');
-    appUrl = appLoginUrl(url, dbPassword);
+    appUrl = loginUrl(login, dbPassword);
     if (process.env.GITHUB_ACTIONS === 'true') for (const value of [dbPassword, appUrl]) console.log(`::add-mask::${value}`);
     hidden = [appUrl, dbPassword, ...hidden];
   }
@@ -251,11 +259,21 @@ if (appUrl) {
     works = await login`select 1`.then(() => true, () => false);
     await login.end({ timeout: 1 });
   }
-  if (!works || !putAppLogin(appUrl).ok) {
-    console.log(`The app did NOT get the login (${works ? 'Cloudflare refused it' : 'the new login did not answer'}). ${PUBLIC ? 'Run the workflow again with app_login = new' : 'Run this again and type CONNECT'}, or tell Claude.`);
+  let id = null, problem = works ? '' : 'the new login did not answer';
+  // Cloudflare connects with it before it keeps a config, so a slow pooler is asked again.
+  for (let i = 0; works && !id && i < 3; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 5000));
+    id = await saveConfig(config?.id, login, dbPassword).catch((e) => { problem = e.message; return null; });
+  }
+  if (id) problem = (await configProblems(id, login)).join('; ');
+  if (problem) {
+    console.log(scrub(`The app did NOT get the login: ${problem}. Run the workflow again with app_login = new, or tell Claude.`));
     await done(1);
   }
-  console.log(PUBLIC ? 'The app has the review login. Publish the app once: Actions > Deploy Property OS > Run workflow.'
-    : 'The app has the review login. Tell Claude: "publish Conts, then check the review sign-ins".');
-} else if (GUIDED || PUBLIC) console.log('The app was not changed.');
+  console.log('The app has the review login, and Cloudflare was read back.');
+  console.log(bindingNote(id));
+} else {
+  if (GUIDED || PUBLIC) console.log('The app was not changed.');
+  if (config) console.log(bindingNote(config.id));
+}
 await done(0);

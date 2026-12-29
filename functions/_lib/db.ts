@@ -73,9 +73,9 @@ export interface Env {
   /** Set only on the copy of env that transaction() hands its callback: every query through that copy runs on the
    *  transaction's one connection. Never set in wrangler. */
   TX?: postgres.TransactionSql;
-  /** Store-reviewer mode (functions/_lib/review.ts): the connection string of the confined review login, a secret.
-   *  Unset (the normal state), the reserved reviewer sign-ins are refused and nothing else differs. */
-  REVIEW_DATABASE_URL?: string;
+  /** Store-reviewer mode (functions/_lib/review.ts): the Hyperdrive config of the confined review login (production
+   *  only). Unbound, the reserved reviewer sign-ins are refused and nothing else differs. */
+  REVIEW_HYPERDRIVE?: { connectionString: string };
   /** Set only on the env review.ts builds for a reviewer request. Never set in wrangler. */
   REVIEW?: true;
 }
@@ -104,8 +104,8 @@ const open = (env: Env, max: number) => {
   keepSides(env);
   const url = env.HYPERDRIVE.connectionString;
   return postgres(url, { max, prepare: false, fetch_types: false, types,
-    // The review login is reached directly, not through Hyperdrive, so TLS is asked for here.
-    ...(env.REVIEW && !/sslmode=|@(127\.0\.0\.1|localhost)[:/]/.test(url) ? { ssl: 'require' as const } : {}),
+    // A reviewer's request gives up on a database that does not answer (review.ts); staff keep the default.
+    ...(env.REVIEW ? { connect_timeout: 8 } : {}),
     connection: env.DB_SEARCH_PATH ? { options: `-c search_path=${env.DB_SEARCH_PATH}` } : {} });
 };
 

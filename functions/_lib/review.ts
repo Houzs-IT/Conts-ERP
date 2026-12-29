@@ -8,8 +8,8 @@
  *    from SESSION_SECRET, so neither side's cookie verifies on the other.
  * A reviewer request runs the same middleware and the same handlers, with an env built from an allow list: the review
  * database login, a derived session key, the file bucket under its own prefix, and none of the keys that reach
- * outside. There is no fallback: without REVIEW_DATABASE_URL, or when that login fails its checks, the reviewer is
- * refused.
+ * outside. There is no fallback: without the REVIEW_HYPERDRIVE binding, or when that login fails its checks or does
+ * not answer in time, the reviewer is refused.
  */
 import { type Env, fail, one } from './db';
 import { readChallenge } from './twoFactor';
@@ -56,7 +56,7 @@ export async function sideOfRequest(request: Request, env: Env): Promise<Side> {
     review = !!await readSession(await reviewSecret(env.SESSION_SECRET), token);
   }
   if (!review) return 'real';
-  return env.REVIEW_DATABASE_URL && env.SESSION_SECRET ? 'review' : 'refused';
+  return env.REVIEW_HYPERDRIVE && env.SESSION_SECRET ? 'review' : 'refused';
 }
 
 /** Files of the review side live under one prefix of the same bucket; it can name no other key. */
@@ -81,7 +81,7 @@ export async function reviewEnv(env: Env): Promise<Env> {
   const all = env as unknown as Record<string, unknown>;
   return {
     ...Object.fromEntries(KEPT.filter(k => all[k] !== undefined).map(k => [k, all[k]])),
-    HYPERDRIVE: { connectionString: env.REVIEW_DATABASE_URL! },
+    HYPERDRIVE: env.REVIEW_HYPERDRIVE!,
     SESSION_SECRET: await reviewSecret(env.SESSION_SECRET),
     ...(env.MEDIA ? { MEDIA: reviewBucket(env.MEDIA) } : {}),
     REVIEW: true,
@@ -89,7 +89,7 @@ export async function reviewEnv(env: Env): Promise<Env> {
 }
 
 /** Asked on every reviewer request, before anything else is read: the login really is one that cannot reach the real
- *  tables. A secret holding the wrong connection string, or a login since given a real or public table, is refused. */
+ *  tables. A config holding the wrong login, or a login since given a real or public table, is refused. */
 export async function proveReviewDb(env: Env): Promise<void> {
   const r = await one<{ schema: string | null; unsafe: number }>(env, `
     SELECT current_schema() AS schema, (
@@ -103,6 +103,15 @@ export async function proveReviewDb(env: Env): Promise<void> {
                ELSE false END)
     )::int AS unsafe`);
   if (r?.schema !== 'review' || r.unsafe !== 0) throw new Error(`the review login is not confined (schema ${r?.schema}, ${r?.unsafe} problems)`);
+}
+
+/** How long the login may take to prove itself. Behind Hyperdrive the connection opens at once and it is the first
+ *  statement that waits for a database that is not there, so connect_timeout (db.ts) alone is not enough. */
+const PROOF_MS = 9_000;
+function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('no answer in time')), ms); });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
 /** What a reviewer may not use at all: the supply chain engine and its forwards, anything whose only job is another
@@ -133,7 +142,7 @@ export function asReviewer(request: Request, env: Env,
     const own = await reviewEnv(env);
     return handle(own, async () => {
       try {
-        await proveReviewDb(own);
+        await within(proveReviewDb(own), PROOF_MS);
       } catch (e) {
         console.error('Review database refused', (e as { code?: string }).code ?? (e instanceof Error ? e.message : ''));
         return reviewUnavailable();
