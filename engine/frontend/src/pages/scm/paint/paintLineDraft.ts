@@ -158,16 +158,20 @@ export function measureOf(row: PaintRowDraft): MeasureResult {
   return accepted;
 }
 
+export function coverageProblem({ need, unit, openings, coats, sparePercent }: PaintMeasure, paint: PaintOption): string {
+  if (need === null || unit !== 'sqft') return '';
+  const coverage = paint.coveragePerLitre;
+  if (coverage === null || coverage <= 0) return 'This paint has no coverage yet. Add it on the SKU.';
+  const exactLitres = ((need - (openings ?? 0)) / coverage) * coats * (1 + sparePercent / 100);
+  return Math.ceil(exactLitres * 10 - 1e-9) / 10 > MAX_LITRES ? 'That is over 1,000 litres. Check the area.' : '';
+}
+
 function calculatedProblem(row: PaintRowDraft, paint: PaintOption): string {
   const result = measureOf(row);
   if (!result.ok) return result.message;
-  const { need, unit, openings, coats, sparePercent } = result.measure;
-  if (need !== null && unit === 'sqft') {
-    const coverage = paint.coveragePerLitre;
-    if (coverage === null || coverage <= 0) return 'This paint has no coverage yet. Add it on the SKU.';
-    const exactLitres = ((need - (openings ?? 0)) / coverage) * coats * (1 + sparePercent / 100);
-    if (Math.ceil(exactLitres * 10 - 1e-9) / 10 > MAX_LITRES) return 'That is over 1,000 litres. Check the area.';
-  }
+  const { need } = result.measure;
+  const areaProblem = coverageProblem(result.measure, paint);
+  if (areaProblem) return areaProblem;
   if (row.counts) {
     const problem = tinCountProblem(Object.values(row.counts));
     if (problem) return problem;

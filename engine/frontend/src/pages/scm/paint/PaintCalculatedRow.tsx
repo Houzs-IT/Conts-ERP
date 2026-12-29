@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import { userErrorText } from '../../../lib/error-sentences';
 import { useDebouncedValue } from '../../../vendor/scm/lib/hooks';
-import { changeMeasure, changePaint, measureOf } from './paintLineDraft';
+import { changeMeasure, changePaint, coverageProblem, measureOf } from './paintLineDraft';
 import { usePaintSuggestion } from './paintLineQueries';
 import type { PaintCatalog, PaintRowDraft, PaintSuggestion } from './paintLineTypes';
 import { PaintSelect } from './PaintSelect';
@@ -29,7 +29,8 @@ export function PaintCalculatedRow({ row, catalog, rowId, onChange, onRemove, fo
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const paint = catalog.paints.find((option) => option.key === row.key);
   const checked = measureOf(row);
-  const measure = checked.ok && checked.measure.need !== null ? checked.measure : null;
+  const areaProblem = checked.ok && paint ? coverageProblem(checked.measure, paint) : '';
+  const measure = checked.ok && checked.measure.need !== null && !areaProblem ? checked.measure : null;
   const problem = checked.ok ? null : checked;
   const signature = measure ? JSON.stringify([row.key, measure]) : '';
   const isSettled = useDebouncedValue(signature, SUGGESTION_DELAY_MS) === signature;
@@ -99,7 +100,7 @@ export function PaintCalculatedRow({ row, catalog, rowId, onChange, onRemove, fo
         )}
         <button type="button" className={styles.icon} aria-label={`Remove ${paint?.name ?? row.key}`} onClick={onRemove}>×</button>
       </div>
-      <p id={errorId} className={styles.error} role="status">{problem?.message || serverMessage}</p>
+      <p id={errorId} className={styles.error} role="status">{problem?.message || areaProblem || serverMessage}</p>
       {!isLitres && (
         <details className={styles.maths} open={isDetailOpen} onToggle={(event) => setIsDetailOpen(event.currentTarget.open)}>
           <summary>{summary}</summary>
