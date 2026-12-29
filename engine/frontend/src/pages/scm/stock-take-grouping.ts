@@ -148,6 +148,21 @@ export const valueOf = (draft: LineDraft): number | null => {
   return variance == null || draft.estUnitCostSen == null ? null : variance * draft.estUnitCostSen;
 };
 
+const CONFIRM_CHANGE_LIMIT = 12;
+
+export const describeChanges = (drafts: readonly LineDraft[]): string[] => {
+  const changes = drafts.flatMap((draft) => {
+    if (!varianceOf(draft)) return [];
+    const productName = draft.productName ?? draft.itemCode;
+    const sizeLabel = draft.source.size_label;
+    const missingSizeLabel = sizeLabel && !productName.includes(sizeLabel) ? sizeLabel : null;
+    const name = [productName, missingSizeLabel, draft.variantLabel].filter(Boolean).join(' · ');
+    return [`${name}: ${draft.systemQty} to ${parseCounted(draft.countedQtyInput)}`];
+  });
+  if (changes.length <= CONFIRM_CHANGE_LIMIT) return changes;
+  return [...changes.slice(0, CONFIRM_CHANGE_LIMIT), `and ${changes.length - CONFIRM_CHANGE_LIMIT} more`];
+};
+
 export type SizeCell =
   | { kind: 'line'; sizeLabel: string | null; draft: LineDraft }
   | { kind: 'missing'; sizeLabel: string | null; size: StockTakeOtherSize };

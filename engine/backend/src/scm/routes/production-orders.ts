@@ -506,6 +506,7 @@ export async function rawSkusHandler(c: Context<{ Bindings: Env; Variables: Vari
   const readRawSkus = () => scopeToCompanyId(sb.from('mfg_products').select('code, name, uom, size_label', { count: 'exact' }).eq('category', RAW_CATEGORY).eq('status', 'ACTIVE'), co.companyId);
   let skus: RawSkuRow[];
   let total: number;
+  let skuTotal: number;
   let more: boolean;
   if (itemPage) {
     const found = await chunkIn<RawSkuRow>(itemPage.items.flatMap((item) => item.codes), (batch, from, to) =>
@@ -513,6 +514,7 @@ export async function rawSkusHandler(c: Context<{ Bindings: Env; Variables: Vari
     if (found.error) return c.json({ error: 'load_failed', reason: found.error.message }, 500);
     skus = rowsByItem(itemPage.items, found.data);
     total = itemPage.itemTotal;
+    skuTotal = itemPage.skuTotal;
     more = itemPage.hasMore;
   } else {
     let query = readRawSkus();
@@ -526,6 +528,7 @@ export async function rawSkusHandler(c: Context<{ Bindings: Env; Variables: Vari
     const rows = data as RawSkuRow[];
     skus = rows.slice(0, limit);
     total = count ?? skus.length;
+    skuTotal = total;
     more = rows.length > limit;
   }
 
@@ -552,7 +555,7 @@ export async function rawSkusHandler(c: Context<{ Bindings: Env; Variables: Vari
     const s = supById.get(b.supplier_id);
     if (s) suppliersOf.set(b.item_code, [...(suppliersOf.get(b.item_code) ?? []), { code: s.code, name: s.name, sku: b.supplier_sku }]);
   }
-  return c.json({ skus: skus.map((s) => ({ ...s, suppliers: suppliersOf.get(s.code) ?? [] })), total, more });
+  return c.json({ skus: skus.map((s) => ({ ...s, suppliers: suppliersOf.get(s.code) ?? [] })), total, skuTotal, more });
 }
 productionOrders.get('/raw-skus', rawSkusHandler);
 productionOrders.get('/project-options', listProjectsHandler);

@@ -49,6 +49,7 @@ export function MobileStockTakeCount({ takeId, canCount, onBack }: { takeId: str
   const askConfirm = useConfirm();
   const [drafts, setDrafts] = useState<LineDraft[]>([]);
   const [search, setSearch] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     const serverLines = detail.data?.lines;
@@ -80,11 +81,12 @@ export function MobileStockTakeCount({ takeId, canCount, onBack }: { takeId: str
 
   const save = () => {
     if (!take) return;
+    setIsSaving(true);
     update.mutate(
       { id: take.id, lines: changed },
       {
-        onSuccess: () => { void detail.refetch(); },
-        onError: (error) => { void notify({ title: "Save failed", body: userErrorText(error, "Something went wrong."), tone: "error" }); },
+        onSuccess: () => { void detail.refetch().finally(() => setIsSaving(false)); },
+        onError: (error) => { setIsSaving(false); void notify({ title: "Save failed", body: userErrorText(error, "Something went wrong."), tone: "error" }); },
       },
     );
   };
@@ -132,6 +134,7 @@ export function MobileStockTakeCount({ takeId, canCount, onBack }: { takeId: str
               isBlind={isBlind}
               isEditable={isEditable}
               isStacked
+              isSaving={isSaving}
               inputClassName="fld-i count-input"
               onCount={setCount}
               onAdded={() => { void detail.refetch(); }}
@@ -143,8 +146,8 @@ export function MobileStockTakeCount({ takeId, canCount, onBack }: { takeId: str
       {isEditable && (
         <div className="actbar" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
           <span className="tnum" role="status" style={{ fontSize: 13, fontWeight: 700 }}>{countedTotal} of {drafts.length} counted</span>
-          <button className="btn" style={{ width: "auto", minWidth: 140, opacity: hasUnsaved ? 1 : 0.5 }} onClick={save} disabled={!hasUnsaved || update.isPending}>
-            {update.isPending ? "Saving…" : "Save counts"}
+          <button className="btn" style={{ width: "auto", minWidth: 140, opacity: hasUnsaved ? 1 : 0.5 }} onClick={save} disabled={!hasUnsaved || isSaving}>
+            {isSaving ? "Saving…" : "Save counts"}
           </button>
         </div>
       )}

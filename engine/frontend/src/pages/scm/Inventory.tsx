@@ -448,7 +448,7 @@ const BalancesTab = ({
   // SELLABLE figure so the filter and the badge agree — a showroom/display/
   // service piece is where it belongs and must not appear here either.
   // Client-side (no extra query); the badge column emphasises make-to-order.
-  const { stockView, setStockView, visibleRows, itemRows, isPoolPending, expandedKeys, setExpandedKeys, toggleExpanded } =
+  const { stockView, setStockView, itemRows, isPoolPending, expandedKeys, setExpandedKeys, toggleExpanded } =
     useBalanceItems({ rows, isStale: resultsAreStale, requestTerm, category, warehouseId });
   const searching = searchTransition.isSearching || (isPlaceholderData && !error) || isPoolPending;
   const hasPaintRows = itemRows.some((row) => row.sizeSkus);
@@ -463,15 +463,16 @@ const BalancesTab = ({
      value：一个是 inventory value,一个是 consignment value…stock 也可以分成
      自己的 stock 和 consignment stock"). The drawer already speaks this
      language; the list and the cards now match it. */
+  const shownSkus = useMemo(() => itemRows.flatMap(skuRowsOf), [itemRows]);
   const stats = useMemo(() => ({
-    ownQty: visibleRows.reduce((s, r) => s + (r.owned_qty ?? r.total_qty ?? 0), 0),
-    heldQty: visibleRows.reduce((s, r) => s + (r.held_qty ?? 0), 0),
-    distinctSku: visibleRows.length,
-    totalValue: visibleRows.reduce((s, r) => s + (r.total_value_sen ?? 0), 0),
-    heldValue: visibleRows.reduce((s, r) => s + (r.held_value_sen ?? 0), 0),
-  }), [visibleRows]);
+    ownQty: shownSkus.reduce((s, r) => s + (r.owned_qty ?? r.total_qty ?? 0), 0),
+    heldQty: shownSkus.reduce((s, r) => s + (r.held_qty ?? 0), 0),
+    distinctSku: shownSkus.length,
+    totalValue: shownSkus.reduce((s, r) => s + (r.total_value_sen ?? 0), 0),
+    heldValue: shownSkus.reduce((s, r) => s + (r.held_value_sen ?? 0), 0),
+  }), [shownSkus]);
 
-  // `visibleRows` is deliberately EMPTY while a search/filter is in flight, so
+  // `shownSkus` is deliberately EMPTY while a search/filter is in flight, so
   // these three aggregates are all 0 — and "Inventory Value RM 0.00" is a
   // sentence, not a spinner. Mark them unknown until the rows they summarise are
   // the rows actually on screen. An error is unknown too: the aggregate would

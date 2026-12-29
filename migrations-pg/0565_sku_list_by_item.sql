@@ -2,7 +2,8 @@
 --   scm.sku_item_key      the item a SKU belongs to: its parent when it is a raw material with a size, else the SKU itself.
 --   scm.sku_item_name     a SKU's name without its size.
 --   scm.v_sku_items       every SKU with its item, for a screen that holds SKU codes already (the stock take sheet).
---   scm.sku_item_page     one page of items for the SKU list filters, with the SKU codes of each and the totals.
+--   scm.sku_item_page     one page of items for the SKU list filters, with the SKU codes of each and the totals. Search,
+--                         sub-category and branding choose the items; an item found that way lists all its sizes.
 -- Reads only: no row changes. The engine calls sku_item_page only for ?groupBy=item, so older engine code is unaffected.
 --
 -- APPLY: before the engine code that asks for groupBy=item.
@@ -47,19 +48,19 @@ language sql stable set search_path = scm, public, extensions, pg_temp as $$
   with visible as (
     select p.code, p.name, p.base_model, p.size_label, p.base_price_sen,
            scm.sku_item_key(p.id, p.category_group, p.size_label, p.model_id, p.base_model) as item_key, p.id,
-           p_search is null
+           (p_sub is null or p.sub_category = p_sub)
+           and (p_branding is null or (p_branding = 'none' and p.company_side is null) or p.company_side = p_branding)
+           and (p_search is null
              or p.code ilike '%' || p_search || '%' or p.name ilike '%' || p_search || '%'
              or p.description ilike '%' || p_search || '%' or p.barcode ilike '%' || p_search || '%'
              or (p_search_brand and p.branding ilike '%' || p_search || '%')
-             or p.code = any (p_search_codes) as is_match
+             or p.code = any (p_search_codes)) as is_match
       from scm.mfg_products p
      where p.company_id = p_company_id
        and (p_all_statuses or p.status = 'ACTIVE')
        and (p_side is null or p.company_side is null or p.company_side = p_side)
        and (p_categories is null or p.category::text = any (p_categories))
        and (p_group is null or p.category_group = p_group)
-       and (p_sub is null or p.sub_category = p_sub)
-       and (p_branding is null or (p_branding = 'none' and p.company_side is null) or p.company_side = p_branding)
   ), item as (
     select v.item_key,
            min(v.base_model) filter (where v.item_key <> v.id) as parent_code,

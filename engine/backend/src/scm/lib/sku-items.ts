@@ -39,7 +39,7 @@ interface SkuItemPageRow {
 }
 
 export async function loadSkuItemPage(supabase: SupabaseClient, filters: SkuItemFilters): Promise<SkuItemPage> {
-  const { data, error } = await supabase.rpc('sku_item_page', {
+  const { data: pageRows, error } = await supabase.rpc('sku_item_page', {
     p_company_id: filters.companyId,
     p_side: filters.companySide,
     p_all_statuses: filters.hasAllStatuses,
@@ -55,15 +55,15 @@ export async function loadSkuItemPage(supabase: SupabaseClient, filters: SkuItem
     p_offset: filters.offset,
   });
   if (error) return { ok: false, reason: error.message };
-  const pageRows = (data ?? []) as SkuItemPageRow[];
+  const itemRows = (pageRows ?? []) as SkuItemPageRow[];
   return {
     ok: true,
-    items: pageRows.slice(0, filters.limit).map((row) => ({
+    items: itemRows.slice(0, filters.limit).map((row) => ({
       itemKey: row.item_key, parentCode: row.parent_code, parentName: row.parent_name, codes: row.codes,
     })),
-    itemTotal: Number(pageRows[0]?.item_total ?? 0),
-    skuTotal: Number(pageRows[0]?.sku_total ?? 0),
-    hasMore: pageRows.length > filters.limit,
+    itemTotal: Number(itemRows[0]?.item_total ?? 0),
+    skuTotal: Number(itemRows[0]?.sku_total ?? 0),
+    hasMore: itemRows.length > filters.limit,
   };
 }
 
@@ -73,6 +73,17 @@ export function rowsByItem<Row extends { code?: unknown }>(items: readonly SkuIt
     const row = rowByCode.get(code);
     return row ? [{ ...row, ...item }] : [];
   }));
+}
+
+const textOf = (field: unknown): string => (typeof field === 'string' ? field : '');
+
+export function itemOfSku(sku: Record<string, unknown>): Omit<SkuItem, 'codes'> {
+  const parentCode = textOf(sku.base_model);
+  const size = textOf(sku.size_label);
+  const modelId = textOf(sku.model_id);
+  if (sku.category_group !== 'RAW' || !size || !parentCode || !modelId) return { itemKey: textOf(sku.id), parentCode: null, parentName: null };
+  const name = textOf(sku.name);
+  return { itemKey: modelId, parentCode, parentName: name.endsWith(` ${size}`) ? name.slice(0, -size.length - 1) : name };
 }
 
 export interface SkuItemFields {

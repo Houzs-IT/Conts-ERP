@@ -71,10 +71,6 @@ export const useBalanceItems = ({ rows, isStale, requestTerm, category, warehous
   const isPoolPending = isSearch && (sizePool.isLoading || sizePool.isPlaceholderData);
   const [stockView, setStockView] = useState<StockView>('inStock');
   const baseRows = useMemo(() => (isStale || isPoolPending ? [] : rows), [isStale, isPoolPending, rows]);
-  const visibleRows = useMemo(
-    () => (stockView === 'dead' ? baseRows.filter(hasIdleStock) : baseRows),
-    [stockView, baseRows],
-  );
   const itemRows = useMemo(() => {
     const matchedKeys = new Set(baseRows.map((sku) => stockItemReader.key(sku)));
     const withSiblings = isSearch && sizePool.data
@@ -88,5 +84,5 @@ export const useBalanceItems = ({ rows, isStale, requestTerm, category, warehous
     if (!next.delete(rowKey)) next.add(rowKey);
     return next;
   });
-  return { stockView, setStockView, visibleRows, itemRows, isPoolPending, expandedKeys, setExpandedKeys, toggleExpanded };
+  return { stockView, setStockView, itemRows, isPoolPending, expandedKeys, setExpandedKeys, toggleExpanded };
 };

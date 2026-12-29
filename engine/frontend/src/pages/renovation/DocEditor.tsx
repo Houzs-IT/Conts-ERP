@@ -9,6 +9,7 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, LayoutGrid, Plus, Search
 import { formatRm, lineAmounts, parseMeasureMilli, type RenoLineKind } from '../../vendor/shared/renovation-money';
 import { RENO_STAGES, STAGE_LABEL } from '../../vendor/shared/renovation-stages';
 import { cleanNumericText, hasFraction } from '../../vendor/scm/components/NumberInput';
+import { catalogItemReader, groupSkusByItem } from '../../vendor/scm/lib/sku-items';
 import { useSuppliers } from '../../vendor/scm/lib/suppliers-queries';
 import { useRenovationCatalog } from '../../vendor/scm/lib/renovation-catalog-queries';
 import { searchProducts, type DocLine, type DocSection, type ProductPick } from '../../lib/renovation/api';
@@ -89,6 +90,12 @@ export function ProductPicker({ value, onPick, disabled, onPickPackage, packageK
   const [rows, setRows] = useState<ProductPick[]>([]);
   const [busy, setBusy] = useState(false);
   const allPackageHits = usePackageSearch(q, open && Boolean(onPickPackage));
+  const items = useMemo(() => groupSkusByItem(rows, catalogItemReader), [rows]);
+  const pickRow = (product: ProductPick): void => { onPick(product); setOpen(false); };
+  const priceNote = (product: ProductPick): string | null => {
+    if (product.sellPriceSen > 0) return rm(product.sellPriceSen);
+    return seesCost && product.costSen ? `cost ${rm(product.costSen)}` : null;
+  };
   const packageHits = packageKind ? allPackageHits.filter((h) => h.kind === packageKind) : allPackageHits;
   const ref = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -113,7 +120,7 @@ export function ProductPicker({ value, onPick, disabled, onPickPackage, packageK
     let live = true;
     setBusy(true);
     const t = setTimeout(() => {
-      searchProducts(q).then((r) => { if (live) setRows(r.products); }).catch(() => { if (live) setRows([]); }).finally(() => { if (live) setBusy(false); });
+      searchProducts(q, { isGroupedByItem: true }).then((r) => { if (live) setRows(r.products); }).catch(() => { if (live) setRows([]); }).finally(() => { if (live) setBusy(false); });
     }, 200);
     return () => { live = false; clearTimeout(t); };
   }, [q, open]);
@@ -145,13 +152,37 @@ export function ProductPicker({ value, onPick, disabled, onPickPackage, packageK
             {onPickPackage && packageHits.length > 0 && rows.length > 0 && <div className="px-2 pt-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-ink-muted">SKUs</div>}
             {busy && rows.length === 0 && <div className="px-2 py-3 text-[12px] text-ink-muted">Searching…</div>}
             {!busy && rows.length === 0 && <div className="px-2 py-3 text-[12px] text-ink-muted">No active product matches.</div>}
-            {rows.map((p) => (
-              <button key={p.code} type="button" onClick={() => { onPick(p); setOpen(false); }}
-                className="flex w-full flex-col rounded px-2 py-1.5 text-left hover:bg-primary-soft">
-                <span className="text-[12.5px] font-semibold text-ink">{p.code} <span className="font-normal text-ink-secondary">{p.name}</span></span>
-                <span className="text-[11px] text-ink-muted">{[p.group, p.subCategory, seesCost ? p.supplierName : null, seesCost && p.costSen ? `cost ${rm(p.costSen)}` : null].filter(Boolean).join(' · ')}</span>
-              </button>
-            ))}
+            {items.map(({ key, parentCode, parentName, skus }) => {
+              const p = skus[0];
+              if (parentCode !== null) {
+                return (
+                  <div key={key} role="group" aria-label={parentName ?? parentCode} className="px-2 py-1.5">
+                    <span className="block break-words text-[12.5px] font-semibold text-ink">{parentName ?? parentCode}</span>
+                    <span className="block break-words text-[11px] text-ink-muted">{[parentCode, p.group, p.subCategory, seesCost ? p.supplierName : null].filter(Boolean).join(' · ')}</span>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {skus.map((sku) => {
+                        const note = priceNote(sku);
+                        return (
+                          <button key={sku.code} type="button" aria-label={`Pick ${sku.name}`} aria-pressed={sku.code === value} onClick={() => pickRow(sku)}
+                            className={cn('flex min-h-11 min-w-[72px] flex-col items-start justify-center rounded-md border px-3 py-1 text-left text-[13px] font-semibold leading-tight',
+                              sku.code === value ? 'border-primary bg-primary text-white' : 'border-border-strong bg-surface text-ink hover:bg-primary-soft')}>
+                            {sku.size_label}
+                            {note && <span className={cn('text-[11px] font-normal', sku.code !== value && 'text-ink-muted')}>{note}</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              }
+              return (
+                <button key={key} type="button" onClick={() => pickRow(p)}
+                  className="flex w-full flex-col rounded px-2 py-1.5 text-left hover:bg-primary-soft">
+                  <span className="text-[12.5px] font-semibold text-ink">{p.code} <span className="font-normal text-ink-secondary">{p.name}</span></span>
+                  <span className="text-[11px] text-ink-muted">{[p.group, p.subCategory, seesCost ? p.supplierName : null, seesCost && p.costSen ? `cost ${rm(p.costSen)}` : null].filter(Boolean).join(' · ')}</span>
+                </button>
+              );
+            })}
           </div>
         </div>,
         document.body,

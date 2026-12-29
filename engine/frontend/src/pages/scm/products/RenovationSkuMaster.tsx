@@ -7,7 +7,7 @@
    Clicking a row opens the SKU: name, group / sub-category, unit, active, photos,
    and the suppliers drawer the Houzs page already has. */
 import { useMemo, useState, type KeyboardEvent } from 'react';
-import { History, Plus, Ruler, Search, Settings2, Truck, Upload, X } from 'lucide-react';
+import { ArrowLeft, History, Plus, Ruler, Search, Settings2, Truck, Upload, X } from 'lucide-react';
 import { Button } from '../../../components/Button';
 import { DataTable } from '../../../components/DataTable';
 import { Pagination } from '../../../components/Pagination';
@@ -45,7 +45,7 @@ import { RenovationUomSettings } from './RenovationUomSettings';
 import { SkuPhotoSection } from './SkuPhotoSection';
 import { UomSelect } from './UomSelect';
 import { SkuStatusBadge, SkuThumb, isGroupedItem, itemCodeOf, itemNameOf, renovationItemColumns, renovationSkuColumns, type SkuItem } from './renovationSkuColumns';
-import { RenovationItemDrawer, saveEverySize, statusChanges } from './RenovationItemDrawer';
+import { RenovationItemDrawer, saveEverySize, statusChanges, useDrawerLayer } from './RenovationItemDrawer';
 import styles from '../Products.module.css';
 import { userErrorText } from '../../../lib/error-sentences';
 
@@ -133,6 +133,7 @@ export function RenovationSkuMaster({
   ], [showCost, subLabel, uomPrint, searchTerm]);
   const openRow = openId ? (rows ?? []).find((r) => r.id === openId) ?? null : null;
   const openedItem = openItemKey ? (items ?? []).find((item) => item.key === openItemKey) ?? null : null;
+  const openRowParent = openRow ? (items ?? []).find((item) => isGroupedItem(item) && item.skus.some((sku) => sku.id === openRow.id)) : undefined;
   const idsOf = (key: string): string[] => (items ?? []).find((item) => item.key === key)?.skus.map((sku) => sku.id) ?? [];
   const toggle = (key: string): void => setTicked((previous) => {
     const next = new Map(previous);
@@ -147,13 +148,18 @@ export function RenovationSkuMaster({
       .map((column) => ({
         key: column.key,
         label: column.exportLabel || column.label,
-        getValue: (sku: MfgProductRow) => (column.exportValue ? column.exportValue(sku) : isoForExport(column.getValue?.(sku) as string | number | null)),
+        getValue: (sku: MfgProductRow) => {
+          if (column.exportValue) return column.exportValue(sku);
+          const cell = column.getValue?.(sku);
+          return isoForExport(typeof cell === 'boolean' ? String(cell) : cell);
+        },
       }));
     downloadCSV(`sku-master-${todayMyt()}.csv`, toCSV(actionSkus(), csvColumns));
   };
   const copySkus = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'c') return;
-    const target = event.target as HTMLElement;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
     if (target.closest("textarea, select, [contenteditable='true']")) return;
     if (target instanceof HTMLInputElement && target.type !== 'checkbox') return;
     if ((window.getSelection()?.toString() ?? '') !== '') return;
@@ -286,13 +292,24 @@ export function RenovationSkuMaster({
         <RenovationItemDrawer key={openedItem.key} item={openedItem} showCost={showCost} onClose={() => setOpenItemKey(null)} onOpenSize={(sku) => setOpenId(sku.id)} />
       )}
       {openRow && (
-        <RenovationSkuDrawer row={openRow} onClose={() => setOpenId(null)} onOpenSuppliers={() => onOpenSuppliers(openRow)} />
+        <RenovationSkuDrawer
+          key={openRow.id}
+          row={openRow}
+          onClose={() => setOpenId(null)}
+          onOpenSuppliers={() => onOpenSuppliers(openRow)}
+          allSizes={openRowParent && { name: itemNameOf(openRowParent), onBack: () => { setOpenItemKey(openRowParent.key); setOpenId(null); } }}
+        />
       )}
     </div>
   );
 }
 
-export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: MfgProductRow; onClose: () => void; onOpenSuppliers: () => void }) {
+export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers, allSizes }: {
+  row: MfgProductRow;
+  onClose: () => void;
+  onOpenSuppliers: () => void;
+  allSizes?: { name: string; onBack: () => void };
+}) {
   const notify = useNotify();
   const confirm = useConfirm();
   const catalog = useRenovationCatalog();
@@ -310,6 +327,15 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
   const catChanged = group !== storedGroup || (sub ?? null) !== (row.sub_category ?? null);
   const sideChanged = side !== (row.companySide ?? null);
   const dirty = name.trim() !== row.name || catChanged || uom !== (row.uom ?? 'UNIT') || sideChanged;
+
+  const leaveTo = async (leave: () => void): Promise<void> => {
+    if (dirty && !(await confirm({ title: 'Discard your changes?', confirmLabel: 'Discard', danger: true }))) {
+      drawerRef.current?.focus();
+      return;
+    }
+    leave();
+  };
+  const drawerRef = useDrawerLayer(() => void leaveTo(onClose));
 
   const run = (patch: MfgProductCatalogPatch & { id: string }, done: string) => {
     setError(null);
@@ -343,8 +369,8 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
   };
 
   return (
-    <div className={styles.drawerBackdrop} onClick={onClose}>
-      <aside className={styles.drawer} role="dialog" aria-label={`SKU ${row.code}`} onClick={(e) => e.stopPropagation()}>
+    <div className={styles.drawerBackdrop} onClick={() => void leaveTo(onClose)}>
+      <aside ref={drawerRef} tabIndex={-1} className={`${styles.drawer} focus:outline-none`} role="dialog" aria-modal="true" aria-label={`SKU ${row.code}`} onClick={(e) => e.stopPropagation()}>
         <header className={styles.drawerHeader}>
           <div className="flex min-w-0 items-center gap-3">
             <SkuThumb row={row} size={44} />
@@ -353,10 +379,15 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
               <SkuStatusBadge row={row} />
             </div>
           </div>
-          <button type="button" aria-label="Close" className={styles.iconBtn} onClick={onClose}><X size={16} strokeWidth={1.75} /></button>
+          <button type="button" aria-label="Close" className={`${styles.iconBtn} min-h-11 min-w-11 items-center justify-center`} onClick={() => void leaveTo(onClose)}><X size={16} strokeWidth={1.75} /></button>
         </header>
         <div className={`${styles.drawerBody} space-y-5`}>
-          <section className={styles.formGrid}>
+          {allSizes && (
+            <button type="button" className="inline-flex min-h-11 items-center gap-1 self-start text-left text-[13px] font-semibold text-primary hover:underline sm:min-h-7" onClick={() => void leaveTo(allSizes.onBack)}>
+              <ArrowLeft size={14} strokeWidth={1.75} /> All sizes of {allSizes.name}
+            </button>
+          )}
+          <section className={`${styles.formGrid} max-sm:[&_input]:min-h-11 max-sm:[&_select]:min-h-11`}>
             <label className={`${styles.field} ${styles.formGridFull}`}>
               <span className={styles.fieldLabel}>Name *</span>
               <input aria-label="Name" className={styles.fieldInput} value={name} onChange={(e) => setName(e.target.value)} />
@@ -402,7 +433,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
           </section>
         </div>
         <footer className={styles.drawerFooter}>
-          <Button variant="secondary" onClick={onClose}>Close</Button>
+          <Button variant="secondary" onClick={() => void leaveTo(onClose)}>Close</Button>
           <Button variant="primary" onClick={saveDetails} disabled={!dirty || save.isPending}>
             {save.isPending ? 'Saving…' : 'Save'}
           </Button>

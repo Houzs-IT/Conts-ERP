@@ -369,31 +369,47 @@ renovation.put('/brands/:brandId', handle(PERM.terms, async (c, { tx }) => {
 renovation.get('/lookups/products', handle(null, async (c, { sqlRead }) => {
   const q = (c.req.query('q') ?? '').trim();
   const seesCost = canViewScmProductCost(c);
+  const isGroupedByItem = c.req.query('groupBy') === 'item';
   const rows = await sqlRead.q(
-    `select p.code, p.name, p.category::text as category, to_jsonb(p) ->> 'sub_category' as sub_category, to_jsonb(p) ->> 'uom' as uom,
+    `with offered as (
+       select p.*, case when $4::boolean then scm.sku_item_key(p.id, p.category_group, p.size_label, p.model_id, p.base_model) else p.id end as item_key,
+              ($2 = '' or p.code ilike '%' || $2 || '%' or p.name ilike '%' || $2 || '%') as is_match
+         from scm.mfg_products p
+        where p.company_id = $1 and p.status = 'ACTIVE' and p.code not like 'RENO-%'
+          and ($3::text is null or p.company_side is null or p.company_side = $3::text)
+     ), found as (
+       select o.item_key, bool_or(lower(o.code) = lower($2)) as is_exact, bool_or(o.code ilike 'RN-%') as is_generic, min(o.code) as first_code
+         from offered o
+        group by o.item_key
+       having bool_or(o.is_match)
+        order by is_exact desc, is_generic desc, first_code
+        limit 50
+     )
+     select p.code, p.name, p.item_key, p.size_label,
+            case when p.item_key <> p.id then p.base_model end as parent_code,
+            case when p.item_key <> p.id then scm.sku_item_name(p.name, p.size_label) end as parent_name,
+            p.category::text as category, to_jsonb(p) ->> 'sub_category' as sub_category, to_jsonb(p) ->> 'uom' as uom,
             p.cost_price_sen,
             -- A bedframe / sofa / mattress keeps its supplier COST in base_price_sen / price1_sen (the engine's shape,
             -- lib/cost-anchor-sync.ts), so only an explicit selling price may default the contract line's price.
             case when p.category::text in ('BEDFRAME', 'SOFA', 'MATTRESS') then coalesce(p.sell_price_sen, 0)
                  else coalesce(p.sell_price_sen, p.base_price_sen, p.price1_sen, 0) end as sell_price_sen,
             b.supplier_id, s.name as supplier_name, b.unit_price_sen as binding_cost_sen
-       from scm.mfg_products p
+       from found f
+       join offered p on p.item_key = f.item_key
        left join lateral (select supplier_id, unit_price_sen from scm.supplier_material_bindings smb
                            where smb.item_code = p.code and smb.company_id = p.company_id
                            order by smb.is_main_supplier desc, smb.is_cost_anchor desc, smb.created_at limit 1) b on true
        left join scm.suppliers s on s.id = b.supplier_id
-      where p.company_id = $1 and p.status = 'ACTIVE' and p.code not like 'RENO-%'
-        and ($2 = '' or p.code ilike '%' || $2 || '%' or p.name ilike '%' || $2 || '%')
-        and ($3::text is null or p.company_side is null or p.company_side = $3::text)
-      order by lower(p.code) = lower($2) desc, (p.code ilike 'RN-%') desc, p.code
-      limit 50`,
-    [actorOf(c).companyId, q, await callerCompanySide(c).catch(() => null)],
+      order by f.is_exact desc, f.is_generic desc, f.first_code, p.code`,
+    [actorOf(c).companyId, q, await callerCompanySide(c).catch(() => null), isGroupedByItem],
   );
   return c.json({
     products: rows.map((r) => ({
       code: r.code, name: r.name, category: r.category, group: categoryGroupOf(r.category), subCategory: r.sub_category, uom: r.uom,
       costSen: seesCost ? Number(r.binding_cost_sen ?? r.cost_price_sen ?? 0) : 0, sellPriceSen: Number(r.sell_price_sen ?? 0),
       supplierId: seesCost ? r.supplier_id : null, supplierName: seesCost ? r.supplier_name : null,
+      itemKey: r.item_key, parentCode: r.parent_code, parentName: r.parent_name, size_label: r.size_label,
     })),
   });
 }));

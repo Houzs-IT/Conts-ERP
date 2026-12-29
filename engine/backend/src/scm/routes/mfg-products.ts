@@ -22,7 +22,7 @@ import { escapeForOr } from '../lib/postgrest-search';
 import { chunkIn, paginateAll, type PageResult } from '../lib/paginate-all';
 import { pgrestIn } from '../lib/pgrest-in-list';
 import { inArm } from '../lib/so-ref-search';
-import { loadSkuItemPage, rowsByItem } from '../lib/sku-items';
+import { itemOfSku, loadSkuItemPage, rowsByItem } from '../lib/sku-items';
 import { findSkuUsage, usageCheckFailedBody } from '../lib/sku-usage';
 import { SKU_NEVER_DELETED, skusAreNeverDeleted } from '../lib/sku-never-deleted';
 import { callerCompanySide, parseCompanySide, parseBrandingFilter, writeCompanySide, writeCompanySides } from '../lib/sku-company-side';
@@ -254,7 +254,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      records why it cannot be stripped blind (the sofa chain resolves a CHARGED
      price through the same field, so a blind strip reprices a build). That one
      needs the owner's ruling, not a strip. */
-  const read = (from: number, to: number, onlyCodes?: readonly string[], shouldMatchSearch = true) => {
+  const read = (from: number, to: number, onlyCodes?: readonly string[], isFiltered = true) => {
     let q = supabase
       .from('mfg_products')
       .select(
@@ -282,14 +282,14 @@ export const listMfgProductsHandler = async (c: AppContext) => {
     if (!allStatuses) q = q.eq('status', 'ACTIVE');
     if (category) q = q.in('category', categoriesInGroup(category));
     if (group) q = q.eq('category_group', group);
-    if (sub) q = q.eq('sub_category', sub);
+    if (sub && isFiltered) q = q.eq('sub_category', sub);
     if (mySide) q = q.or(`company_side.is.null,company_side.eq.${mySide}`);
-    if (brandingFilter === 'none') q = q.is('company_side', null);
-    else if (brandingFilter) q = q.eq('company_side', brandingFilter);
+    if (isFiltered && brandingFilter === 'none') q = q.is('company_side', null);
+    else if (isFiltered && brandingFilter) q = q.eq('company_side', brandingFilter);
     // 0166 — barcode rides the same OR-chain so a scanner blast into the SKU
     // Master search box finds the row (escapeForOr keeps the grammar safe).
     // The phone list's search box also read the brand (AKEMI, NESTHOUZ...), so its paged search does too.
-    if (s && shouldMatchSearch) q = q.or([`code.ilike.%${s}%`, `name.ilike.%${s}%`, `description.ilike.%${s}%`, `barcode.ilike.%${s}%`, ...(paged ? [`branding.ilike.%${s}%`] : []), ...supplierSkuArm].join(','));
+    if (s && isFiltered) q = q.or([`code.ilike.%${s}%`, `name.ilike.%${s}%`, `description.ilike.%${s}%`, `barcode.ilike.%${s}%`, ...(paged ? [`branding.ilike.%${s}%`] : []), ...supplierSkuArm].join(','));
     q = scopeToCompany(q, c); // multi-company: mfg_products are per-company
     return q.range(from, to);
   };
@@ -302,7 +302,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
       if (bound.error) return { data: null, error: bound.error, count: null };
       const boundCodes = [...new Set((bound.data ?? []).map((b) => String(b.item_code ?? '')).filter(Boolean))];
       const rows = await chunkIn<Record<string, unknown>>(boundCodes, (batch, from, to) => read(from, to, batch) as unknown as PromiseLike<PageResult<Record<string, unknown>>>);
-      return { data: rows.error ? null : rows.data.sort((a, b) => String(a.code).localeCompare(String(b.code))), error: rows.error, count: null };
+      return { data: rows.error ? null : rows.data.sort((a, b) => String(a.code).localeCompare(String(b.code))).map((sku) => ({ ...sku, ...itemOfSku(sku) })), error: rows.error, count: null };
     }
     if (lookupCodes.length > 0) return { ...(await read(0, lookupCodes.length - 1, lookupCodes)), count: null } as unknown as ListRead;
     if (pickLimit != null) return (await read(pickOffset, pickOffset + pickLimit)) as unknown as ListRead; // one row past the limit tells the picker there are more

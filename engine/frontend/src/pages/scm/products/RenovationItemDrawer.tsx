@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Plus, X } from 'lucide-react';
 import { Button } from '../../../components/Button';
 import { userErrorText } from '../../../lib/error-sentences';
+import { useEscapeLayer } from '../../../lib/escapeStack';
 import { useConfirm } from '../../../vendor/scm/components/ConfirmDialog';
 import { useNotify } from '../../../vendor/scm/components/NotifyDialog';
 import {
@@ -59,6 +60,22 @@ function sharedPatch(sku: MfgProductRow, draft: SharedDraft): MfgProductCatalogP
   return patch;
 }
 
+export function useDrawerLayer(onEscape: () => void): RefObject<HTMLElement | null> {
+  const drawerRef = useRef<HTMLElement>(null);
+  useEscapeLayer(() => {
+    const backdrops = document.querySelectorAll(`.${styles.drawerBackdrop}`);
+    if (backdrops[backdrops.length - 1] === drawerRef.current?.parentElement) onEscape();
+  });
+  useEffect(() => {
+    const opener = document.activeElement;
+    drawerRef.current?.focus();
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, []);
+  return drawerRef;
+}
+
 export function RenovationItemDrawer({ item, showCost, onClose, onOpenSize }: {
   item: SkuItem;
   showCost: boolean;
@@ -88,6 +105,16 @@ export function RenovationItemDrawer({ item, showCost, onClose, onOpenSize }: {
     .map((sku) => ({ sku, patch: sharedPatch(sku, draft) }))
     .filter((change) => Object.keys(change.patch).length > 0);
   const hasActiveSize = item.skus.some((sku) => sku.status === 'ACTIVE');
+  const hasUnsavedEntry = changes.length > 0 || Boolean(newSize?.trim());
+
+  const requestClose = async (): Promise<void> => {
+    if (hasUnsavedEntry && !(await confirm({ title: 'Discard your changes?', confirmLabel: 'Discard', danger: true }))) {
+      drawerRef.current?.focus();
+      return;
+    }
+    onClose();
+  };
+  const drawerRef = useDrawerLayer(() => void requestClose());
 
   const apply = async (planned: Parameters<typeof saveEverySize>[1], done: string): Promise<void> => {
     setError(null);
@@ -138,8 +165,8 @@ export function RenovationItemDrawer({ item, showCost, onClose, onOpenSize }: {
   };
 
   return (
-    <div className={styles.drawerBackdrop} onClick={onClose}>
-      <aside className={styles.drawer} role="dialog" aria-label={`Item ${code}`} onClick={(event) => event.stopPropagation()}>
+    <div className={styles.drawerBackdrop} onClick={() => void requestClose()}>
+      <aside ref={drawerRef} tabIndex={-1} className={`${styles.drawer} focus:outline-none`} role="dialog" aria-modal="true" aria-label={`Item ${code}`} onClick={(event) => event.stopPropagation()}>
         <header className={styles.drawerHeader}>
           <div className="flex min-w-0 items-center gap-3">
             <SkuThumb row={first} size={44} />
@@ -148,7 +175,7 @@ export function RenovationItemDrawer({ item, showCost, onClose, onOpenSize }: {
               <SkuItemStatusBadge item={item} />
             </div>
           </div>
-          <button type="button" aria-label="Close" className={`${styles.iconBtn} min-h-11 min-w-11 items-center justify-center`} onClick={onClose}><X size={16} strokeWidth={1.75} /></button>
+          <button type="button" aria-label="Close" className={`${styles.iconBtn} min-h-11 min-w-11 items-center justify-center`} onClick={() => void requestClose()}><X size={16} strokeWidth={1.75} /></button>
         </header>
         <div className={`${styles.drawerBody} space-y-5`}>
           <section className="space-y-2">
@@ -183,7 +210,7 @@ export function RenovationItemDrawer({ item, showCost, onClose, onOpenSize }: {
 
           <section className="space-y-2">
             <h3 className="text-[11px] font-bold uppercase tracking-wider text-ink-secondary">Shared by every size</h3>
-            <div className={styles.formGrid}>
+            <div className={`${styles.formGrid} max-sm:[&_input]:min-h-11 max-sm:[&_select]:min-h-11`}>
               <label className={`${styles.field} ${styles.formGridFull}`}>
                 <span className={styles.fieldLabel}>Name *</span>
                 <input aria-label="Name" className={styles.fieldInput} value={draft.name ?? name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
@@ -224,7 +251,7 @@ export function RenovationItemDrawer({ item, showCost, onClose, onOpenSize }: {
           </section>
         </div>
         <footer className={styles.drawerFooter}>
-          <Button variant="secondary" className="max-sm:min-h-11" onClick={onClose}>Close</Button>
+          <Button variant="secondary" className="max-sm:min-h-11" onClick={() => void requestClose()}>Close</Button>
           <Button variant="primary" className="max-sm:min-h-11" onClick={saveShared} disabled={changes.length === 0 || isSaving}>
             {isSaving ? 'Saving…' : 'Save'}
           </Button>

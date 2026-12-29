@@ -26,6 +26,7 @@ type SizeCountsProps = {
   isEditable: boolean;
   isStacked?: boolean;
   isSaveNeededFirst?: boolean;
+  isSaving?: boolean;
   inputClassName?: string;
   onCount: (lineId: string, countedQtyInput: string) => void;
   onAdded: () => void;
@@ -46,7 +47,7 @@ export function StockTakeSizeCounts({ cells, isStacked, ...shared }: SizeCountsP
 
 type SizeBoxProps = Omit<SizeCountsProps, 'cells' | 'isStacked'> & { draft: LineDraft; label: string };
 
-function SizeBox({ draft, label, isBlind, isEditable, inputClassName, onCount }: SizeBoxProps) {
+function SizeBox({ draft, label, isBlind, isEditable, isSaving, inputClassName, onCount }: SizeBoxProps) {
   const variance = isBlind ? null : varianceOf(draft);
   const counted = parseCounted(draft.countedQtyInput);
   const tone = !variance ? '' : variance > 0 ? styles.over : styles.under;
@@ -67,6 +68,7 @@ function SizeBox({ draft, label, isBlind, isEditable, inputClassName, onCount }:
             value={counted}
             onValueChange={(countedQty) => onCount(draft.id, countedQty == null ? '' : String(countedQty))}
             onKeyDown={focusNextCountBox}
+            disabled={isSaving}
             placeholder="—"
             className={`${styles.input} ${inputClassName ?? ''}`}
           />

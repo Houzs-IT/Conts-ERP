@@ -161,7 +161,7 @@ function ItemCost({ item }: { item: SkuItem }) {
   const isCustomerSupplied = item.skus.every((sku) => sku.mainSupplierName === 'Customer');
   return (
     <span className="whitespace-nowrap">
-      {low === high ? fmtSen(low) : `${fmtSen(low)} - ${fmtSen(high)}`}
+      {low === high ? fmtSen(low) : `${fmtSen(low)} to ${fmtSen(high)}`}
       {!isCustomerSupplied && (gapCount === 0 ? costMarker('ok') : (
         <span className="ml-1 rounded border border-err px-1 align-middle text-[10px] font-bold text-err">{gapCount} gap{gapCount === 1 ? '' : 's'}</span>
       ))}

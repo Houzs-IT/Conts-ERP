@@ -69,12 +69,17 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  justify-content: center;
+  min-width: 28px;
   min-height: 32px;
   padding: 0;
   border: none;
   background: transparent;
   color: var(--c-ink);
 }
+.item { display: flex; align-items: flex-start; gap: 8px; }
+.itemName { display: grid; min-width: 0; white-space: normal; overflow-wrap: anywhere; font-size: var(--fs-13); }
+.otherLines { margin-top: var(--space-4); }
 .detail {
   display: flex;
   flex-wrap: wrap;

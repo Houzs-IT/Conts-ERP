@@ -34,7 +34,7 @@ const SizePills = ({ skus, searchTerm, onDrilldown }: {
   searchTerm: string;
   onDrilldown: (code: string, name: string) => void;
 }) => (
-  <span className="flex flex-wrap justify-end gap-2">
+  <span className="flex flex-wrap gap-2">
     {skus.map((sku) => {
       const owned = ownedQtyOf(sku);
       return (
@@ -92,11 +92,18 @@ const PaintCell = ({ column, sizeSkus }: { column: Column<InventoryProductTotal>
   );
 };
 
+const withStockBeforeCategory = (columns: Column<InventoryProductTotal>[]): Column<InventoryProductTotal>[] => {
+  const stock = columns.filter((column) => column.key === 'stock');
+  const others = columns.filter((column) => column.key !== 'stock');
+  const categoryIndex = others.findIndex((column) => column.key === 'category');
+  return [...others.slice(0, categoryIndex), ...stock, ...others.slice(categoryIndex)];
+};
+
 export const withPaintRows = (
   columns: Column<InventoryProductTotal>[],
   { searchTerm, onDrilldown }: { searchTerm: string; onDrilldown: (code: string, name: string) => void },
 ): Column<BalanceRow>[] =>
-  columns.map((column) => {
+  withStockBeforeCategory(columns).map((column) => {
     const renderPaint = (row: BalanceRow, sizeSkus: InventoryProductTotal[]): ReactNode => {
       switch (column.key) {
         case 'code':
@@ -123,7 +130,7 @@ export const withPaintRows = (
     };
     return {
       ...column,
-      ...(column.key === 'stock' ? { label: 'Stock by size', exportLabel: column.label, width: '260px' } : {}),
+      ...(column.key === 'stock' ? { label: 'Stock by size', exportLabel: column.label, width: '260px', align: 'left' as const } : {}),
       render: (row) => (row.sizeSkus ? renderPaint(row, row.sizeSkus) : column.render(row)),
       getValue: (row) => (row.sizeSkus ? paintValue(row, row.sizeSkus) : column.getValue?.(row)),
       getFilterValues: (row) =>

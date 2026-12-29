@@ -804,7 +804,7 @@ export type RawSkuRow = {
   code: string; name: string | null; uom: string | null; suppliers: RawSkuSupplier[];
   size_label?: string | null; itemKey?: string; parentCode?: string | null; parentName?: string | null;
 };
-export type RawSkuPage = { skus: RawSkuRow[]; total: number; more: boolean };
+export type RawSkuPage = { skus: RawSkuRow[]; total: number; skuTotal?: number; more: boolean };
 export function useRawSkus(enabled: boolean, searchTerm = '') {
   const term = searchTerm.trim();
   return useQuery({
