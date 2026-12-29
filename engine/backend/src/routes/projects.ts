@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { reportChatMessage } from "../conts/content-report";
 import type { Context } from "hono";
 import type { Env } from "../types";
 import { requirePermission, requireAnyPermission, requirePageAccess } from "../middleware/auth";
@@ -2794,6 +2795,8 @@ app.get("/:id/activity", requirePageAccess("projects.list"), async (c) => {
   }
   return c.json({ data: activity });
 });
+
+app.post("/:id/activity/:activityId/report", requirePageAccess("projects.list"), (c) => reportChatMessage(c));
 
 // ── Mark as read ─────────────────────────────────────────────
 // Upserts the (user, project, now) row into project_reads. The
