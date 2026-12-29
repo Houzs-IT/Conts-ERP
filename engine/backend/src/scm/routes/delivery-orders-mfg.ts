@@ -4892,7 +4892,7 @@ deliveryOrdersMfg.patch('/:id/items/:itemId', async (c) => {
 
   const { data: prev } = await scopeToCompanyId(sb.from('delivery_order_items')
     .select('qty, unit_price_sen, discount_sen, unit_cost_sen, item_code, item_group, description, uom, variants, notes, so_item_id, line_total_sen, rack_id, line_delivery_date, committed_po_batch_no, committed_variant_key, committed_batch_strict')
-    .eq('id', itemId), co.companyId).maybeSingle();
+    .eq('id', itemId).eq('delivery_order_id', id), co.companyId).maybeSingle();
   if (!prev) return c.json(NOT_THIS_COMPANY, 404);
 
   /* SKU wins on the EDIT half too — docs/bugs/0524. An edit that names a group,
@@ -5214,7 +5214,7 @@ deliveryOrdersMfg.delete('/:id/items/:itemId', async (c) => {
      left to join back to. */
   const { data: doomedRow } = await scopeToCompanyId(sb.from('delivery_order_items')
     .select('item_code, description, qty, unit_price_sen, discount_sen, line_total_sen')
-    .eq('id', itemId), co.companyId).maybeSingle();
+    .eq('id', itemId).eq('delivery_order_id', id), co.companyId).maybeSingle();
   if (!doomedRow) return c.json(NOT_THIS_COMPANY, 404);
   const doomed = (doomedRow ?? {}) as Record<string, unknown>;
 

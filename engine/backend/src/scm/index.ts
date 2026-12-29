@@ -394,6 +394,7 @@ scm.use("/onsite-twin/do/*", scmAreaGuard("scm.sales.delivery", {
     return c.req.method === "POST" && (hasPositionCapability(u, "scm.do.load") || hasPositionCapability(u, "scm.do.dispatch"));
   },
 }));
+scm.use("/onsite-twin/do/:id", ownRecordWrites("delivery_order"));
 scm.route("/onsite-twin/grn", onsiteTwinGrn);
 scm.route("/onsite-twin/do", onsiteTwinDo);
 scm.use("/grns/*", scmAreaGuard("scm.procurement.grn"));

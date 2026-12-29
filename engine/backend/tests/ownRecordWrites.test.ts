@@ -43,6 +43,7 @@ const DR = '00000000-0000-4000-8000-000000000003';
 const LINE_MINE = '00000000-0000-4000-8000-000000000004';
 const LINE_THEIRS = '00000000-0000-4000-8000-000000000005';
 const DELIVERED = '00000000-0000-4000-8000-000000000006';
+const DO_MINE = '00000000-0000-4000-8000-000000000007';
 
 const tables = (): Record<string, Row[]> => ({
   staff: [{ id: MINE, user_id: 7 }, { id: THEIRS, user_id: 9 }],
@@ -59,8 +60,9 @@ const tables = (): Record<string, Row[]> => ({
   ],
   so_amendments: [],
   delivery_orders: [{ id: DO, company_id: 1, so_doc_no: 'SO-THEIRS', driver_id: 'drv-5', status: 'DRAFT' },
+    { id: DO_MINE, company_id: 1, so_doc_no: 'SO-MINE', status: 'DRAFT' },
     { id: DELIVERED, company_id: 1, so_doc_no: 'SO-THEIRS', status: 'DELIVERED', do_number: 'D-1', debtor_code: 'C-THEIRS', debtor_name: 'x' }],
-  delivery_order_items: [{ id: 'doi-1', delivery_order_id: DELIVERED, qty: 2, item_code: 'A' }],
+  delivery_order_items: [{ id: 'doi-1', company_id: 1, delivery_order_id: DELIVERED, qty: 2, item_code: 'A' }, { id: 'doi-mine', company_id: 1, delivery_order_id: DO_MINE, qty: 1, item_code: 'A' }],
   delivery_return_items: [], sales_invoice_items: [],
   delivery_order_crew: [],
   sales_invoices: [{ id: SI, company_id: 1, salesperson_id: THEIRS, status: 'DRAFT' }],
@@ -80,8 +82,10 @@ const driver: Who = { id: 5, levels: { 'scm.sales.delivery': 'edit' } };
 /* A salesperson who may look at the pages but raise nothing from them. */
 const viewer: Who = { id: 7, levels: { 'scm.sales.orders': 'view', 'scm.sales.delivery': 'view', 'scm.sales.returns': 'view' } };
 
+let held: Record<string, Row[]> = {};
 const send = async (who: Who, method: string, path: string) => {
-  state.sb = fakeSb(tables());
+  held = tables();
+  state.sb = fakeSb(held);
   const app = new Hono();
   app.use('*', async (c, next) => {
     c.set('user' as never, { id: who.id, scm_l2_configured: true, page_access: who.levels ?? {}, permissions_set: new Set(who.perms ?? []) } as never);
@@ -98,7 +102,7 @@ const send = async (who: Who, method: string, path: string) => {
 const WRITES: Array<[string, string]> = [
   ['PATCH', `/delivery-orders-mfg/${DO}`], ['PUT', `/delivery-orders-mfg/${DO}/crew`], ['POST', `/delivery-orders-mfg/${DO}/items`],
   ['PATCH', `/delivery-orders-mfg/${DO}/items/x`], ['DELETE', `/delivery-orders-mfg/${DO}/items/x`], ['PATCH', `/delivery-orders-mfg/${DO}/status`],
-  ['PATCH', `/delivery-orders-mfg/${DO}/hold`],
+  ['PATCH', `/delivery-orders-mfg/${DO}/hold`], ['POST', `/onsite-twin/do/${DO}`],
   ['PATCH', `/sales-invoices/${SI}`], ['POST', `/sales-invoices/${SI}/items`], ['PATCH', `/sales-invoices/${SI}/items/x`],
   ['DELETE', `/sales-invoices/${SI}/items/x`], ['POST', `/sales-invoices/${SI}/items/from-do/${DO}`], ['POST', `/sales-invoices/${SI}/payments`],
   ['DELETE', `/sales-invoices/${SI}/payments/x`], ['PATCH', `/sales-invoices/${SI}/status`], ['PATCH', `/sales-invoices/${SI}/payment`],
@@ -113,6 +117,13 @@ describe('a change by id', () => {
       expect((await send(finance, method, path)).refused).toBe(false);
     });
   }
+  test('a line is changed only through the delivery order it is on', async () => {
+    for (const method of ['PATCH', 'DELETE']) {
+      expect((await send(seller, method, `/delivery-orders-mfg/${DO_MINE}/items/doi-1`)).status).toBe(404);
+      expect(held.delivery_order_items.find((l) => l.id === 'doi-1')?.qty).toBe(2);
+      expect((await send(seller, method, `/delivery-orders-mfg/${DO_MINE}/items/doi-mine`)).status).not.toBe(404);
+    }
+  });
   test('an id written without dashes is the same record', async () => {
     expect((await send(seller, 'PATCH', `/sales-invoices/${SI.replace(/-/g, '')}/status`)).status).toBe(404);
   });
