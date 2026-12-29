@@ -68,6 +68,16 @@ test('cleaner pay needs its own grant; a cleaner sees no money or client phone',
   assert.equal((await history('tasks', TASK, BOSS)).after.cleanerPay, 3000);
 });
 
+test('outside billing amounts in a history need the outside billing grant', async () => {
+  const rows = [row('tasks', 'cleaning.payment', { cleaning_billed_sen: 7000 }, { invoiceNo: 'ZZ-1', amountSen: 7000, totalSen: 7000 })];
+  const without = await history('tasks', rows, { areas: { cleaning: 'view', cleaningPay: 'view' } });
+  assert.deepEqual([without.before, without.after], [{}, { invoiceNo: 'ZZ-1' }]);
+  const granted = await history('tasks', rows, { areas: { cleaning: 'view', cleaningBilling: 'view' } });
+  assert.equal(granted.after.amountSen, 7000);
+  assert.equal(granted.before.cleaning_billed_sen, 7000);
+  assert.equal((await history('tasks', rows, BOSS)).after.totalSen, 7000);
+});
+
 test('a cleaner or technician does not get the raw row entries', async () => {
   const sent = [];
   await call(audit, 'audit?entityTable=tasks&entityId=zz-1&rows=1', { ...CLEANER, sent });

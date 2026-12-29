@@ -1,18 +1,19 @@
 /** What one person may read of a history row. The History panel follows the same rule as the record's own screen:
- *  guest details are only said to be set or empty, cleaner pay needs its own grant, repair amounts need Finance, and
- *  a cleaner or technician sees no money or client phone. Every route that returns audit before / after goes through
- *  here, because old rows cannot be rewritten (the trail is append-only). */
+ *  guest details are only said to be set or empty, cleaner pay and outside billing each need their own grant, repair
+ *  amounts need Finance, and a cleaner or technician sees no money or client phone. Every route that returns audit
+ *  before / after goes through here, because old rows cannot be rewritten (the trail is append-only). */
 import { can, type Level } from './access';
 import { isFieldRole } from './auth';
 import { maskSecrets } from './auditMask';
-import { maySeeCleanerPay } from './cleaningPowers';
+import { maySeeCleanerPay, maySeeCleaningBilling } from './cleaningPowers';
 
 export interface HistoryReader { role: string; levels?: Record<string, Level> }
 
 // Keys are compared without case, underscores or dashes, as auditMask.ts does.
 const GUEST_DETAILS = new Set(['idnumber', 'dateofbirth', 'email', 'phone', 'notes']);
 const CLEANER_PAY = ['cleanerpay', 'internalcost'];
-const FIELD_HIDDEN = ['amount', 'amountsen', 'totalsen', 'cleaningbilledsen', 'externalphone', 'clientphone', 'phone'];
+const OUTSIDE_BILLING = ['amountsen', 'totalsen', 'cleaningbilledsen'];
+const FIELD_HIDDEN = [...OUTSIDE_BILLING, 'amount', 'externalphone', 'clientphone', 'phone'];
 const REPAIR_MONEY = ['quotedamount', 'finalamount', 'contractoramount', 'internalcost', 'ownerprice', 'unitprice', 'amount', 'amountsen', 'totalsen'];
 
 const norm = (k: string) => k.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -32,6 +33,7 @@ function hiddenKeys(reader: HistoryReader, table: string, action: string): Set<s
   const keys: string[] = [];
   const cleaning = table === 'tasks' || action.startsWith('cleaning.');
   if (cleaning && !maySeeCleanerPay(reader)) keys.push(...CLEANER_PAY);
+  if (table === 'tasks' && !maySeeCleaningBilling(reader)) keys.push(...OUTSIDE_BILLING);
   if (table === 'tasks' && isFieldRole(reader.role)) keys.push(...FIELD_HIDDEN);
   if (table === 'maintenance_issues' && !can(reader, 'finance', 'view')) keys.push(...REPAIR_MONEY);
   return new Set(keys);
