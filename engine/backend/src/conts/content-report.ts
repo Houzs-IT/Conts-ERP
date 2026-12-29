@@ -3,11 +3,12 @@
 //
 //   POST /api/projects/:id/activity/:activityId/report { about, reason, note? }
 //
-// Checked here: the reporter can see the message (the chat's own gate and company), it is a person's message and it is
-// not their own. Then Property OS stores it and tells the people who manage users
+// Checked here: the reporter can see the message, it is a person's message and it is not their own. "Can see" is the
+// Inbox rule (routes/notifications.ts): every signed-in person sees the chat notes of the companies they are allowed in,
+// with or without the Projects page and whichever company is chosen at the top. Then Property OS stores it and tells the people who manage users
 // (functions/api/supply-chain/content-report.ts), signed with the single sign-on secret both servers hold.
 // ----------------------------------------------------------------------------
-import { activeCompanySql } from "../scm/lib/companyScope";
+import { allowedCompaniesSql } from "../scm/lib/companyScope";
 import { signStatement } from "./mcp/propertyOs";
 
 export const REPORT_AUDIENCE = "content-report";
@@ -23,7 +24,7 @@ export async function reportChatMessage(c: any, fetcher: typeof fetch = fetch): 
   const reason = typeof input?.reason === "string" ? input.reason : "";
   if (!REASONS.has(reason)) return c.json({ error: "Choose a reason." }, 400);
 
-  const coSql = activeCompanySql(c, "p.company_id");
+  const coSql = allowedCompaniesSql(c, "p.company_id");
   const row = (await c.env.DB.prepare(
     `SELECT act.note, act.user_id, u.name AS user_name, u.email AS user_email, p.company_id
        FROM project_activity act

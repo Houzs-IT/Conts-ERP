@@ -3,14 +3,14 @@ import { reportChatMessage } from "../src/conts/content-report";
 
 const NOTE = { note: "rude words", user_id: 8, user_name: "Teammate", user_email: "t@x.test", company_id: 1 };
 
-function ctx(row: unknown, input: unknown) {
+function ctx(row: unknown, input: unknown, vars: Record<string, unknown> = {}, seen: string[] = []) {
   return {
     req: { param: (k: string) => (k === "id" ? "3" : "9"), json: async () => input },
-    get: (k: string) => (k === "user" ? { id: 7, email: "Me@x.test" } : undefined),
+    get: (k: string) => (k === "user" ? { id: 7, email: "Me@x.test" } : vars[k]),
     env: {
       CONTS_SSO_SECRET: "s".repeat(40),
       PUBLIC_APP_URL: "https://erp.example.test",
-      DB: { prepare: () => ({ bind: () => ({ first: async () => row }) }) },
+      DB: { prepare: (sql: string) => (seen.push(sql), { bind: () => ({ first: async () => row }) }) },
     },
     json: (body: unknown, status = 200) => new Response(JSON.stringify(body), { status }),
   };
@@ -32,5 +32,14 @@ describe("reporting a project chat message", () => {
     expect((await reportChatMessage(ctx({ ...NOTE, user_id: 7 }, { reason: "rude" }), fetcher)).status).toBe(400);
     expect((await reportChatMessage(ctx(NOTE, { reason: "nope" }), fetcher)).status).toBe(400);
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("looks in every company the reporter is allowed in, as the Inbox does, and in no other", async () => {
+    const fetcher = vi.fn(async () => new Response("{}")) as unknown as typeof fetch;
+    const seen: string[] = [];
+    await reportChatMessage(ctx(NOTE, { reason: "rude" }, { companyId: 1, allowedCompanyIds: [1, 2] }, seen), fetcher);
+    await reportChatMessage(ctx(NOTE, { reason: "rude" }, { allowedCompanyIds: [] }, seen), fetcher);
+    expect(seen[0]).toContain("AND p.company_id IN (1,2)");
+    expect(seen[1]).toContain("AND 1=0");
   });
 });

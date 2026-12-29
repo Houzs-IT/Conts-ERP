@@ -1,6 +1,6 @@
 // What a person agrees to once, before their first chat message. Remembered on this device, per person.
 export const POSTING_RULES =
-  "Keep it for work. No threats, insults, sexual content, or private details that are not needed for the job. Messages that break this can be removed.";
+  "Keep it for work. No threats, insults, sexual content, or private details that are not needed for the job. If a message breaks this, anyone can report it to the management.";
 
 const key = (userId: number) => `conts.postingRules.${userId}`;
 

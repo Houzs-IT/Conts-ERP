@@ -2796,7 +2796,8 @@ app.get("/:id/activity", requirePageAccess("projects.list"), async (c) => {
   return c.json({ data: activity });
 });
 
-app.post("/:id/activity/:activityId/report", requirePageAccess("projects.list"), (c) => reportChatMessage(c));
+// No page gate: the Inbox shows these notes to every signed-in person, so each of them may report one.
+app.post("/:id/activity/:activityId/report", (c) => reportChatMessage(c));
 
 // ── Mark as read ─────────────────────────────────────────────
 // Upserts the (user, project, now) row into project_reads. The
