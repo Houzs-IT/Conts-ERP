@@ -1,12 +1,13 @@
 import {
   formulaProblem, materialQuantity, measureWork,
-  type MaterialFormula, type Measurement, type MeasurementTotal,
+  type MaterialFormula, type MaterialQuantity, type Measurement, type MeasurementTotal,
 } from '../shared/material-formula';
 
 const NAME_MAX_LENGTH = 60;
 const UNIT_MAX_LENGTH = 12;
 const LIST_MAX_LENGTH = 200;
 const QUANTITY_LIMIT = 1e8;
+const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const KEY_PATTERN = /^[a-z][a-z0-9_]{0,39}$/;
 
 export interface MaterialCalculation {
@@ -60,7 +61,7 @@ function readRecords(input: unknown, what: string): Array<Record<string, unknown
 
 function readText(input: unknown, what: string, maxLength: number): string {
   const text = typeof input === 'string' ? input.trim().replace(/\s+/g, ' ') : '';
-  return text && text.length <= maxLength ? text : reject(`Type ${what} of up to ${maxLength} characters.`);
+  return text && text.length <= maxLength && !text.includes('\0') ? text : reject(`Type ${what} of up to ${maxLength} characters.`);
 }
 
 function readKey(input: unknown): string {
@@ -103,10 +104,12 @@ function readFormula(entry: Record<string, unknown>, keys: readonly string[]): M
   const name = readText(entry.name, 'a formula name', NAME_MAX_LENGTH);
   const basedOn = readKey(entry.basedOn);
   if (!keys.includes(basedOn)) return reject(`${name}: pick the measurement it is based on.`);
+  const formula = checkFormula(entry.formula, name, keys);
+  if (!formula.includes(`{${basedOn}}`)) return reject(`${name}: use the measurement it is based on in the formula.`);
   if (entry.rounding !== 'up' && entry.rounding !== 'none') return reject(`${name}: choose round up or keep decimals.`);
   return {
     id: readKey(entry.id), name, skuCodes: readCodes(entry.skuCodes, 'raw material'), basedOn,
-    formula: checkFormula(entry.formula, name, keys), rounding: entry.rounding,
+    formula, rounding: entry.rounding,
   };
 }
 
@@ -141,7 +144,9 @@ export function readMaterialCalculation(input: unknown): Checked<MaterialCalcula
 
 export function readLineCalculationRequest(input: unknown): Checked<LineCalculationRequest> {
   return checked(() => {
-    if (!isRecord(input) || typeof input.calculationId !== 'string' || typeof input.isCalculated !== 'boolean' || !isRecord(input.typedMeasurements)) {
+    if (!isRecord(input)) return reject('The request is not valid.');
+    const typedInput = input.typedMeasurements ?? (input.isCalculated === false ? {} : null);
+    if (typeof input.calculationId !== 'string' || !UUID_PATTERN.test(input.calculationId) || typeof input.isCalculated !== 'boolean' || !isRecord(typedInput)) {
       return reject('Send the calculation, its tick and its measurements.');
     }
     const rows = readRecords(input.rows, 'the raw materials').map((row): LineMaterialRow => {
@@ -149,7 +154,7 @@ export function readLineCalculationRequest(input: unknown): Checked<LineCalculat
       return { code, ownAmount: readAmount(row.ownAmount, `${code}: Based on`), handQuantity: readAmount(row.handQuantity, `${code}: Order quantity`) };
     });
     rejectRepeated(rows.map(({ code }) => code), (code) => `${code} is listed twice.`);
-    const typed = Object.entries(input.typedMeasurements).map(([key, amount]) => [readKey(key), readAmount(amount, key)] as const);
+    const typed = Object.entries(typedInput).map(([key, amount]) => [readKey(key), readAmount(amount, key)] as const);
     return {
       calculationId: input.calculationId, isCalculated: input.isCalculated, shouldRecalculate: input.shouldRecalculate === true,
       typedMeasurements: Object.fromEntries(typed), rows,
@@ -157,33 +162,41 @@ export function readLineCalculationRequest(input: unknown): Checked<LineCalculat
   });
 }
 
-function orderQuantityOf(row: LineCalculation['rows'][number], calculationMessage: string | null): number {
+function orderQuantityOf(row: LineCalculation['rows'][number], isCalculated: boolean, calculationMessage: string | null): number {
   const quantity = row.handQuantity === null ? row.calculatedQuantity : Math.round(row.handQuantity * 1000) / 1000;
   if (quantity === null) return reject(`${row.code}: ${calculationMessage ?? 'Type the order quantity.'}`);
   if (quantity === 0) return reject(`${row.code}: Type a quantity above 0.`);
-  if (row.formula?.rounding === 'up' && !Number.isInteger(quantity)) return reject(`${row.code}: Type a whole number.`);
+  if (quantity >= QUANTITY_LIMIT) return reject(`${row.code}: The quantity is too large. Check the measurements.`);
+  if (isCalculated && row.formula?.rounding === 'up' && !Number.isInteger(quantity)) return reject(`${row.code}: Type a whole number.`);
   return quantity;
 }
 
+function rowQuantity(formula: MaterialFormula, keys: readonly string[], measured: ReturnType<typeof measureWork>, ownAmount: number | null): MaterialQuantity {
+  if (formulaProblem(formula.formula, keys)) return { ok: false, message: 'Its measurements changed in Settings. Recalculate this line first.' };
+  return materialQuantity(formula, measured, ownAmount);
+}
+
 export function calculateLine(
-  request: LineCalculationRequest, current: SavedMaterialCalculation, previous: LineCalculation | null,
+  request: LineCalculationRequest, current: SavedMaterialCalculation | null, previous: LineCalculation | null,
 ): Checked<{ calculation: LineCalculation; materials: Array<{ code: string; qty: number }> }> {
   return checked(() => {
-    const kept = previous?.calculationId === current.id && !request.shouldRecalculate ? previous : null;
-    const { name, measurements, totals } = kept ?? current;
+    const kept = previous?.calculationId === request.calculationId && !request.shouldRecalculate ? previous : null;
+    const definition = kept ?? current ?? reject('These formulas are no longer in Settings. Reload the page.');
+    const { name, measurements, totals } = definition;
+    const keys = [...measurements, ...totals].map(({ key }) => key);
     const typedMeasurements: Record<string, number | null> = Object.fromEntries(
       measurements.map(({ key, startsAt }) => [key, Object.hasOwn(request.typedMeasurements, key) ? request.typedMeasurements[key] : startsAt]),
     );
     const measured = measureWork(measurements, totals, typedMeasurements);
     const materials: Array<{ code: string; qty: number }> = [];
     const rows = request.rows.map((requestedRow) => {
-      const formula = kept?.rows.find(({ code }) => code === requestedRow.code)?.formula
-        ?? current.formulas.find(({ skuCodes }) => skuCodes.includes(requestedRow.code)) ?? null;
-      const result = formula && request.isCalculated ? materialQuantity(formula, measured, requestedRow.ownAmount) : null;
+      const keptRow = kept?.rows.find(({ code }) => code === requestedRow.code);
+      const formula = keptRow ? keptRow.formula : current?.formulas.find(({ skuCodes }) => skuCodes.includes(requestedRow.code)) ?? null;
+      const result = formula && request.isCalculated ? rowQuantity(formula, keys, measured, requestedRow.ownAmount) : null;
       const row = { ...requestedRow, formula, calculatedQuantity: result?.ok ? result.quantity : null };
-      materials.push({ code: row.code, qty: orderQuantityOf(row, result && !result.ok ? result.message : null) });
+      materials.push({ code: row.code, qty: orderQuantityOf(row, request.isCalculated, result && !result.ok ? result.message : null) });
       return row;
     });
-    return { calculation: { calculationId: current.id, name, isCalculated: request.isCalculated, measurements, totals, typedMeasurements, rows }, materials };
+    return { calculation: { calculationId: request.calculationId, name, isCalculated: request.isCalculated, measurements, totals, typedMeasurements, rows }, materials };
   });
 }

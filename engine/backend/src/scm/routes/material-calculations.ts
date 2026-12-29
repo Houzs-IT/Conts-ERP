@@ -13,6 +13,7 @@ interface CalculationRow extends Pick<MaterialCalculation, 'name' | 'measurement
 const TABLE = 'material_calculations';
 const COLUMNS = 'id, name, sub_categories, starts_calculated, measurements, totals, formulas, version';
 const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const VERSION_LIMIT = 2_147_483_647;
 const UNIQUE_VIOLATION = '23505';
 
 const toCalculation = ({ sub_categories: subCategories, starts_calculated: startsCalculated, ...row }: CalculationRow): SavedMaterialCalculation => ({ ...row, subCategories, startsCalculated });
@@ -75,7 +76,7 @@ materialCalculations.put('/:id', async (c) => {
   const request = await readRequest(c, company.companyId, id);
   if ('refusal' in request) return request.refusal;
   const version = Number(request.body.version);
-  if (!Number.isInteger(version)) return refuse(c, 400, 'invalid_calculation', 'Send the version you opened.');
+  if (!Number.isInteger(version) || version < 1 || version >= VERSION_LIMIT) return refuse(c, 400, 'invalid_calculation', 'Send the version you opened.');
   const { data, error } = await scopeToCompanyId(
     c.get('supabase').from(TABLE)
       .update({ ...toColumns(request.calculation), version: version + 1, updated_at: new Date().toISOString(), updated_by: c.get('houzsUser')?.id ?? null })

@@ -1063,7 +1063,6 @@ app.put("/projects/:id/lines/:itemId/materials", requirePermission("projects.wri
     const request = readLineCalculationRequest(b.calculation);
     if (!request.ok) return c.json({ error: "invalid_calculation", message: request.message }, 400);
     const { current, previous } = await loadLineCalculationSources(db(c), line.id, request.value.calculationId, co);
-    if (!current) return c.json({ error: "calculation_not_found", message: "These formulas are no longer in Settings. Reload the page." }, 409);
     const calculated = calculateLine(request.value, current, previous);
     if (!calculated.ok) return c.json({ error: "invalid_calculation", message: calculated.message }, 400);
     calculation = calculated.value.calculation;
