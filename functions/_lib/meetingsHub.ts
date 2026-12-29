@@ -59,6 +59,7 @@ export async function meetingsHubFor(env: Env, s: Session): Promise<{ hub: Meeti
 }
 
 export function guestHub(env: Env): MeetingsHub | null {
+  if (env.REVIEW) return { base: '', key: '', review: env, headers: { 'X-Reporter-Id': 'guest' } };
   return meetingsConnected(env) ? { base: hubBase(env), key: hubKey(env), headers: { 'X-Reporter-Id': 'guest' } } : null;
 }
 

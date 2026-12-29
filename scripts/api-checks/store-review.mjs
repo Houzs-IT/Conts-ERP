@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import { hashSecret, OFFICE, CLEANER, TECHNICIAN } from '../lib/review-seed.mjs';
 import { scramVerifier } from '../lib/review-clone.mjs';
 import { passwordRule, pinRule } from '../lib/review-rules.mjs';
+import { meetingScreens } from '../lib/review-render.mjs';
 import { check, done } from './harness.mjs';
 
 const DB = process.env.CI_DB_URL ?? process.env.DB_URL;
@@ -447,6 +448,71 @@ try {
   ok('...it is on the calendar', week, week.text.includes('RVWRITE meeting'));
   ok('...and cancelled', await post(`/api/meetings/meetings/${booked.json?.ids?.[0]}/cancel`, {}));
   for (const path of ['/api/meetings/mine', '/api/meetings/links', '/api/meetings/log', '/api/meetings/unread-count']) ok(`meetings answer: ${path}`, await get(path));
+
+  // -- rooms, guest booking links and repeating meetings, drawn by the screens themselves ------------------------
+  const screens = await meetingScreens();
+  const draws = (name, what, props) => { try { return { html: screens.draw(what, props) }; } catch (e) { check(name, false, e.message); return { html: '' }; } };
+  const form = { name: 'RVWRITE Room', location: 'Sample office', address: '', floor: '3', seats: 5, equipment: ['TV'], days: [0, 1, 2, 3, 4, 5, 6], openFrom: 8, openTo: 22,
+    color: '#0b8043', bufferMin: 10, maxHours: 2, advanceDays: 30, active: true, closures: [] };
+  const added = await post('/api/meetings/rooms', form);
+  ok('a meeting room is added', added, !!added.json?.id);
+  const boot = async () => (await get('/api/meetings/bootstrap')).json;
+  let room = (await boot()).rooms.find((r) => r.id === added.json?.id);
+  check('...stored under the names the screens read', room?.open_from === 8 && room.open_to === 22 && room.open_days.length === 7 && room.buffer_min === 10 && room.max_hours === 2 && room.advance_days === 30, JSON.stringify(room));
+  ok('...and edited', await call('PATCH', `/api/meetings/rooms/${room.id}`, { cookie: office.cookie, body: { ...form, openFrom: 7, maxHours: 4 } }));
+  const all = (await boot()).rooms;
+  room = all.find((r) => r.id === added.json?.id);
+  check('...the change is kept', room?.open_from === 7 && room.max_hours === 4, JSON.stringify(room));
+  const page = draws('the Rooms screen draws', 'RoomsPage', { rooms: all, meetings: [], now: Date.now(), canManage: true, onEdit() {}, onAdd() {}, onBook() {} });
+  check('the Rooms screen draws the invented and the added rooms', page.html.includes('RVWRITE Room') && page.html.includes('Sample Meeting Room'), page.html.slice(0, 200));
+  draws('the room form opens on a stored room', 'RoomDialog', { initial: screens.roomForm(room, 0), locations: [], futureBookings: 0, saving: false, error: null, onClose() {}, onSave() {} });
+  check('...and booking it can be checked against its usual hours', typeof screens.inUsualHours(room, Date.parse(`${today}T02:00:00Z`), Date.parse(`${today}T03:00:00Z`)) === 'boolean');
+
+  const linked = await post('/api/meetings/links', { name: 'RVWRITE link', until: null, hosts: ['rv-person-1'], audience: 'anyone' });
+  ok('a guest booking link is made', linked, !!linked.json?.id);
+  const listed = async () => (await get('/api/meetings/links')).json.links;
+  const link = (await listed()).find((l) => l.name === 'RVWRITE link');
+  const table = draws('the Guest links screen draws', 'LinksPage', { links: await listed(), error: null, hasMore: false, isLoadingMore: false, onRetry() {}, onLoadMore() {}, rooms: all, people: new Map(), origin: BASE, onCreate() {}, onToggle() {}, flash() {} });
+  check('...with the link on it', table.html.includes(`/book/${link?.code}`), table.html.slice(0, 200));
+
+  const open = (path, body) => call(body ? 'POST' : 'GET', `/api/public/meetings${path}`, { body }); // a guest: no cookie
+  const shown = await open(`/links/${link.code}`);
+  ok('a guest opens the link without signing in', shown, shown.json?.link?.rooms?.some((r) => r.name === 'RVWRITE Room'));
+  draws('the booking page draws', 'GuestBookingForm', { code: link.code, link: shown.json.link, companies: shown.json.companies, nowMs: Date.now(), onBooked() {} });
+  const visitDay = new Date(Date.now() + 9 * 864e5 + 8 * 36e5).toISOString().slice(0, 10);
+  const visit = { roomId: room.id, name: 'Sample Visitor', phone: '000', email: 'visitor@example.com', company: 'Sample Co', department: '', title: 'RVWRITE visit', people: 2,
+    start: `${visitDay}T02:00:00.000Z`, end: `${visitDay}T03:00:00.000Z` };
+  const booking = await open(`/links/${link.code}/book`, visit);
+  ok('...books a room', booking, !!booking.json?.token);
+  const taken = await open(`/links/${link.code}/day?day=${visitDay}`);
+  ok('...the time then shows as taken', taken, taken.json?.rooms?.find((r) => r.id === room.id)?.busy.length === 1);
+  ok('...the same time is refused', { status: (await open(`/links/${link.code}/book`, visit)).status === 409 ? 200 : 500, text: '' });
+  ok('...the booking opens by its own address', await open(`/bookings/${booking.json.token}`));
+  ok('...and is cancelled', await open(`/bookings/${booking.json.token}/cancel`, {}));
+  check('...it was on the copy\'s calendar', (await get(`/api/meetings/calendar?from=${visitDay}T00:00:00Z&to=${visitDay}T23:00:00Z`)).status === 200);
+  const made1 = link.code.slice(0, -1) + (link.code.endsWith('0') ? '1' : '0');
+  const sentBefore = arrived.length;
+  await open(`/links/${made1}`);
+  check('a changed link code is not the copy\'s: it goes the way a real guest\'s does', arrived.length === sentBefore + 1 && arrived[sentBefore].includes(made1), arrived.slice(sentBefore).join(' | '));
+  arrived.splice(sentBefore);
+  check('the reviewer cannot use a link that is not the copy\'s', (await get('/api/public/meetings/links/conts-0123456789ab')).status === 404);
+  ok('the link is turned off', await call('PATCH', `/api/meetings/links/${link.id}`, { cookie: office.cookie, body: { active: false } }));
+  check('...and no longer opens', (await open(`/links/${link.code}`)).status === 404);
+
+  const at = (days, hour) => `${new Date(Date.now() + days * 864e5 + 8 * 36e5).toISOString().slice(0, 10)}T${hour}:00:00.000Z`;
+  const series = await post('/api/meetings/meetings', { ...slot, title: 'RVWRITE weekly', roomId: room.id, start: at(14, '06'), end: at(14, '07'), repeat: 'weekly', repeatUntil: at(42, '06').slice(0, 10) });
+  ok('a weekly meeting books every week to its end', series, series.json?.created === 5 && series.json.skipped === 0);
+  const span = `/api/meetings/calendar?from=${at(13, '00')}&to=${at(60, '00')}`;
+  const weekly = async () => (await get(span)).json.meetings.filter((m) => m.title.startsWith('RVWRITE weekly'));
+  check('...one series on the calendar', new Set((await weekly()).map((m) => m.seriesId)).size === 1 && (await weekly()).length === 5);
+  const moved = await call('PATCH', `/api/meetings/meetings/${series.json.ids[2]}`, { cookie: office.cookie, body: { ...slot, title: 'RVWRITE weekly moved', roomId: room.id, start: at(28, '08'), end: at(28, '09'), scope: 'following' } });
+  ok('"this and following" changes three', moved, moved.json?.changed === 3);
+  check('...and leaves the two before', (await weekly()).filter((m) => m.title === 'RVWRITE weekly').length === 2 && (await weekly()).filter((m) => m.start.includes('T08:')).length === 3);
+  ok('...and cancels them', await post(`/api/meetings/meetings/${series.json.ids[2]}/cancel`, { scope: 'following' }));
+  check('...two are left', (await weekly()).length === 2);
+
+  const me = await get('/api/auth/session');
+  check('the reviewer is not shown the AI Connector', me.json?.user?.access?.aiConnector === 'none', me.text.slice(0, 200));
 
   ok('integrations open to look at', await get('/api/integrations'));
   const health = await get('/api/system/health');

@@ -4,6 +4,8 @@
  * The side of a request is decided by the server only:
  *  - the two sign-ins (and the requests that name an account) by WHO is named: the reserved reviewer identities;
  *  - the second step of a sign-in (login-2fa) by the signature of the challenge the first step handed out;
+ *  - a meeting booking link or booking made in the copy, which a guest opens without signing in, by the signature in
+ *    its address (reviewGuest.ts);
  *  - everything else by the session cookie's signature. A reviewer's cookie is signed with a key of its own derived
  *    from SESSION_SECRET, so neither side's cookie verifies on the other.
  * A reviewer request runs the same middleware and the same handlers, with an env built from an allow list: the review
@@ -17,6 +19,7 @@ import { hmac, readCookie, readSession } from './auth';
 import { employeeIdOf } from './fieldPin';
 import { routeAreas, reviewClosed } from './access';
 import { isReviewEmail, isReviewEmployeeId, runInReview } from './reviewSide';
+import { isReviewGuestPath } from './reviewGuest';
 
 export type Side = 'real' | 'review' | 'refused';
 
@@ -50,6 +53,8 @@ export async function sideOfRequest(request: Request, env: Env): Promise<Side> {
       && !!await readChallenge({ SESSION_SECRET: await reviewSecret(env.SESSION_SECRET) } as Env, body?.challenge);
   } else if (field) {
     review = await namesReviewer(request, field);
+  } else if (env.SESSION_SECRET && pathOf(request).startsWith('/api/public/meetings/') && await isReviewGuestPath(await reviewSecret(env.SESSION_SECRET), pathOf(request))) {
+    review = true;
   } else {
     const token = readCookie(request);
     if (!token || !env.SESSION_SECRET || await readSession(env.SESSION_SECRET, token)) return 'real';
@@ -116,7 +121,7 @@ function within<T>(work: Promise<T>, ms: number): Promise<T> {
 
 /** What a reviewer may not use at all: the supply chain engine and its forwards, anything whose only job is another
  *  system, and Demo mode (it reads real rows). */
-const REFUSED = /^\/api\/(supply-chain|mcp|ai-connector|public|connect|demo|auth\/(view-as|forgot-password|forgot-pin|reset-password))(\/|$)/;
+const REFUSED = /^\/api\/(supply-chain|mcp|ai-connector|public(?!\/meetings\/)|connect|demo|auth\/(view-as|forgot-password|forgot-pin|reset-password))(\/|$)/;
 /** Refused for changes only. */
 const REFUSED_WRITES = /^\/api\/(integrations|import|system|account\/(password|2fa)|auth\/change-password)(\/|$)/;
 /** Refused because the reserved sign-ins stay as the owner set them: said so, in those words. */

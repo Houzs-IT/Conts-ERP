@@ -505,8 +505,10 @@ export function refusalFor(a: Access, method: string): string | null {
 export async function levelsFor(env: Env, who: Actor): Promise<Record<string, Level>> {
   const w = whoOf(who);
   const rules = isStaff(who) ? await rulesCached(env, w) : noRules;
-  return Object.fromEntries(AREAS.map(a => [a.key,
+  const levels: Record<string, Level> = Object.fromEntries(AREAS.map(a => [a.key,
     hasNoDeskAreas(who.role) || (env.REVIEW && reviewClosed(a)) ? 'none' : resolveFor(rules, w, a).level]));
+  // The AI Connector has no permission area: its menu entry's own key hides it from the store reviewer.
+  return env.REVIEW ? { ...levels, aiConnector: 'none' } : levels;
 }
 
 /** One area's level for the person, for a handler whose action belongs to a different area than the request's path

@@ -81,15 +81,17 @@ My claims, field Receipts and the claim box in a repair job; Meetings and rooms;
 cleaning invoices; utility bills sent for payment. For real staff these go to another system. For a reviewer request
 they are answered from the copy (`functions/_lib/review*.ts`, table `review.stand_in`), so what the reviewer sends is
 kept there and reaches nobody. Numbers made there start with `SAMPLE-` or `RVW-`. A bill or receipt photo is not
-read: the demo fills in a sample reading. Figures that come from the books (owner payouts due, long-term rent,
+read: the demo fills in a sample reading. Meeting rooms can be added and edited, meetings can repeat, and a guest
+booking link made by the reviewer opens and books without a sign-in: its address is signed, so only such an address is
+answered from the copy and every other guest address is handled as before. Figures that come from the books (owner payouts due, long-term rent,
 utility payment requests, what was bought for a repair) are invented.
 
 A copy built before this has no `stand_in` table: rebuild it (step 3) once the app with it is published.
 
 ## What the reviewer does not have
 
-Supply chain, Service cases, Projects, the ledger, Mail Center, the AI Connector, import, Demo mode, the public
-booking pages. Integrations and system health open to look at only. Password, PIN and two-step changes are not made:
+Supply chain, Service cases, Projects, the ledger, Mail Center, the AI Connector (not shown to the review account),
+import, Demo mode. Integrations and system health open to look at only. Password, PIN and two-step changes are not made:
 the screen says the demo sign-in is kept as it is. No email, WhatsApp, push, booking channel, calendar import,
 IT Hub, video call, HR or AI call is made: none of those keys are given to a reviewer request and `fetch` refuses. No
 background job runs for it.
