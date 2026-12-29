@@ -14,7 +14,7 @@ import { TRANSIENT_CONN_RE } from "./db/retryingSql";
 import scmApp from "./scm";
 import { publicScmImages } from "./scm/routes/public-images";
 import { idempotency } from "./middleware/idempotency";
-import { requestLog } from "./middleware/requestLog";
+import { gatePassed, requestLog } from "./middleware/requestLog";
 // Error tracking (Sentry-protocol, no SDK). Completely inert until the owner
 // sets the SENTRY_DSN Worker secret — see services/errorTracking.ts.
 import { captureError } from "./services/errorTracking";
@@ -451,6 +451,7 @@ app.use("/api/*", auth);
 // the companies master isn't resolvable yet — so single-company Houzs keeps
 // serving unchanged and the pre-auth public routes above are untouched.
 app.use("/api/*", companyContext);
+app.use("/api/*", gatePassed);
 
 // Principal + company scoped request idempotency (no-op unless the client sends
 // an `Idempotency-Key` header). Mounted after auth AND companyContext so a key
