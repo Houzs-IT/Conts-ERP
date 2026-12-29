@@ -10,7 +10,7 @@ import { useToast } from '../../components/Toast';
 import { api, errorMessage, ApiFailure } from '../../lib/api';
 import { date as fmtDate, todayMyt, buildingName } from '../../lib/format';
 import { cx } from '../../lib/design-tokens';
-import { isBadReview, scaleText, type Scale } from '../../lib/reviewRules';
+import { categoryLabel, isBadReview, scaleText, type Scale } from '../../lib/reviewRules';
 import type { BookingChannel } from '../../lib/types';
 import { Avatar, Clamp, NativeScore, Notice, TagChips, CategoryRow, splitBooking, stayLine } from './reviewUi';
 
@@ -35,6 +35,9 @@ export interface Review {
   lowCleanliness: boolean;
   cleanJobs: CleanJob[] | null;
   linked: boolean;
+  isImported?: boolean;
+  categoryComments?: { category: string; comment: string }[];
+  privateNote?: string | null;
   replyPost: { state: 'sent' | 'failed'; reason: string | null } | null;
 }
 
@@ -48,7 +51,7 @@ export function ReviewCard({ review, canReply, onChanged, compact }: {
 }) {
   const toast = useToast();
   const demoOn = useDemoOn();
-  if (demoOn) canReply = false;
+  if (demoOn || review.isImported) canReply = false;
   const [local, setLocal] = useState<Pick<Review, 'reply' | 'repliedAt' | 'replyPost'> | null>(null);
   const r = local ? { ...review, ...local } : review;
   const [composing, setComposing] = useState(false);
@@ -56,7 +59,7 @@ export function ReviewCard({ review, canReply, onChanged, compact }: {
   const [busy, setBusy] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [aiNote, setAiNote] = useState<string | null>(null);
-  const [showCats, setShowCats] = useState(false);
+  const [showCats, setShowCats] = useState(review.isImported === true);
   const replied = r.reply != null;
   const bad = isBadReview(r.rating);
   const failed = r.replyPost?.state === 'failed';
@@ -125,7 +128,8 @@ export function ReviewCard({ review, canReply, onChanged, compact }: {
         <span className="text-meta text-muted-ink">· {fmtDate(r.reviewedAt)}</span>
         {bad && <StatusBadge entity="review" value="bad" size="sm" />}
         {r.hidden && <StatusBadge entity="review" value="hidden" size="sm" />}
-        <StatusBadge entity="review" value={replied ? (failed ? 'not_posted' : 'replied') : 'needs_reply'} size="sm" />
+        {!r.isImported && <StatusBadge entity="review" value={replied ? (failed ? 'not_posted' : 'replied') : 'needs_reply'} size="sm" />}
+        {r.isImported && <span className="text-meta text-muted-ink">· From the Airbnb file. Reply on Airbnb.</span>}
       </div>
 
       {r.hidden && (
@@ -156,6 +160,22 @@ export function ReviewCard({ review, canReply, onChanged, compact }: {
         </div>
       )}
       <TagChips tags={r.tags} />
+      {!!r.categoryComments?.length && (
+        <dl className="m-0 flex flex-col gap-2">
+          {r.categoryComments.map(({ category, comment }, position) => (
+            <div key={`${category}/${position}`} className="min-w-0">
+              <dt className="text-meta font-semibold">{categoryLabel(category)}</dt>
+              <dd className="m-0 text-copy [overflow-wrap:anywhere]">{comment}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {r.privateNote && (
+        <div className="rounded-control bg-muted px-3 py-2 min-w-0">
+          <span className="text-meta font-semibold">Private note, office only</span>
+          <Clamp text={r.privateNote} lines={3} />
+        </div>
+      )}
 
       {r.lowCleanliness && !compact && (
         <Notice icon="Sparkles" tone="warning" title={`Low cleanliness${cleanliness ? ` (${scaleText(cleanliness.native)})` : ''}`}
@@ -201,7 +221,7 @@ export function ReviewCard({ review, canReply, onChanged, compact }: {
       )}
 
       {/* Demo mode: changed as sample data only, never answered on the channel. */}
-      {demoOn && <DemoReviewActions review={r} onChanged={() => onChanged?.()} />}
+      {demoOn && !r.isImported && <DemoReviewActions review={r} onChanged={() => onChanged?.()} />}
       {canReply && !replied && !composing && (
         <div className="flex gap-2 flex-wrap">
           <Button size="sm" variant="brand" onClick={() => { setComposing(true); setDraft(''); setAiNote(null); }}>Respond</Button>

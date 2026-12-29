@@ -15,7 +15,7 @@ const Tile = StatTile;
 
 interface Summary {
   average: number | null; stars: Record<string, number>; channexConnected: boolean;
-  summary: { total: number; replied: number; notPosted: number; unmatched: number; bad: number; hidden: number };
+  summary: { total: number; replied: number; notPosted: number; unmatched: number; bad: number; hidden: number; imported: number };
   byChannel: { airbnb: { reviews: number; average: number | null }; booking_com: { reviews: number; average: number | null } };
   channels?: ChannelReviews[];
 }
@@ -41,7 +41,9 @@ export function ReviewsOverview() {
   const guests = useApi<GuestCounts>('/reviews/guest-reviews?view=due');
   const s = sum.data?.summary;
   const total = s?.total ?? 0;
-  const replyRate = total ? Math.round(((s?.replied ?? 0) / total) * 100) : 0;
+  const replyableCount = total - (s?.imported ?? 0);
+  const needsReplyCount = replyableCount - (s?.replied ?? 0);
+  const replyRate = replyableCount ? `${Math.round(((s?.replied ?? 0) / replyableCount) * 100)}% replied` : null;
   const open = (patch: Record<string, string | null>) => url.set({ by: null, ...patch });
   const air = sum.data?.byChannel.airbnb, bdc = sum.data?.byChannel.booking_com;
   // The headline counts every review, so every channel it counts is named and has a card.
@@ -97,7 +99,7 @@ export function ReviewsOverview() {
               <span className="flex items-center gap-2 text-headline leading-none font-semibold tabular-nums">
                 <span aria-hidden className="text-title inline-flex"><StarMark /></span>{sum.data?.average != null ? fmtRating(sum.data.average) : '–'}
               </span>
-              <span className="text-copy text-muted-ink">{!sum.data ? 'Loading…' : total ? `${plural(total, 'review')} · ${replyRate}% replied` : 'No reviews yet'}</span>
+              <span className="text-copy text-muted-ink">{!sum.data ? 'Loading…' : total ? [plural(total, 'review'), replyRate].filter(Boolean).join(' · ') : 'No reviews yet'}</span>
               <span className="text-caption text-muted-ink">Out of 5, {sources} together</span>
             </div>
             <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-3 w-full sm:w-auto">
@@ -135,8 +137,8 @@ export function ReviewsOverview() {
       </Card>
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3 sm:gap-4">
-        <Tile label="Needs reply" value={sum.data ? count(total - (s?.replied ?? 0)) : '–'} tone={total - (s?.replied ?? 0) ? 'warning' : undefined}
-          hint={s?.notPosted ? `${s.notPosted} saved but not posted` : total ? `${replyRate}% replied` : undefined} onClick={() => open({ tab: 'all', reply: 'needs_reply' })} />
+        <Tile label="Needs reply" value={sum.data ? count(needsReplyCount) : '–'} tone={needsReplyCount ? 'warning' : undefined}
+          hint={s?.notPosted ? `${s.notPosted} saved but not posted` : replyRate ?? undefined} onClick={() => open({ tab: 'all', reply: 'needs_reply' })} />
         <Tile label="Guests to review" value={g ? count(g.due) : '–'} tone={g?.closingSoon ? 'warning' : g?.due ? 'info' : undefined}
           hint={g ? (g.closingSoon ? `${g.closingSoon} close within 2 days` : g.needsApproval ? `${g.needsApproval} need approval` : 'Airbnb, 14 days after checkout') : undefined} onClick={() => open({ tab: 'guests' })} />
         <Tile label="Hidden" value={sum.data ? count(s?.hidden ?? 0) : '–'} tone={s?.hidden ? 'info' : undefined} hint="Until you review the guest" onClick={() => open({ tab: 'all', hidden: '1' })} />

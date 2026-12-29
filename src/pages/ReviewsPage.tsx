@@ -9,6 +9,7 @@ import { OutstandingStays } from './reviews/OutstandingStays';
 import { GuestReviews } from './reviews/GuestReviews';
 import { ReviewHealth } from './reviews/ReviewHealth';
 import { CleanersView } from './reviews/CleanersView';
+import { ReviewUploadOutcome, useReviewUpload } from './reviews/ReviewUpload';
 import { BAD_REVIEW_MAX } from '../lib/reviewRules';
 import { useState } from 'react';
 import { Button } from '../components/Button';
@@ -40,15 +41,21 @@ export default function ReviewsPage() {
   const [adding, setAdding] = useState(false);
   // A new sample review shows on the next read of the list.
   const [round, setRound] = useState(0);
+  const upload = useReviewUpload(() => setRound(count => count + 1));
+  const uploadButton = <Button size="sm" variant="secondary" className="max-md:!h-11" icon={<Icon name="Upload" size="sm" />} loading={upload.isSending} onClick={upload.pickFile}>Upload Airbnb reviews</Button>;
 
   return (
     <>
       <PageHeader title="Reviews" sub={`Guest reviews from every channel · Airbnb out of 5 stars, Booking.com out of 10 · a bad review is ${BAD_REVIEW_MAX} stars or fewer`}
-        primary={demoOn ? <Button size="sm" variant="primary" icon={<Icon name="FlaskConical" size="sm" />} onClick={() => setAdding(true)}>Sample review</Button> : undefined} />
+        primary={demoOn ? <Button size="sm" variant="primary" icon={<Icon name="FlaskConical" size="sm" />} onClick={() => setAdding(true)}>Sample review</Button> : canReply ? uploadButton : undefined} />
+      {upload.fileInput}
+      {upload.failure && <p role="alert" className="m-0 text-copy text-danger [overflow-wrap:anywhere]">{upload.failure}</p>}
+      {upload.outcome && <ReviewUploadOutcome outcome={upload.outcome} onClose={upload.clearOutcome}
+        onOpenCleaners={() => { url.set({ tab: 'cleaners', view: null, cleaner: null, months: null, kpiCleaner: null, kpiMonth: [...upload.outcome?.months ?? []].sort().at(-1) ?? null }); upload.clearOutcome(); }} />}
       {adding && <DemoReviewModal onClose={() => setAdding(false)} onSaved={() => { setAdding(false); setRound(n => n + 1); url.set({ tab: 'all' }); }} />}
       <TabBar id="reviews" label="Reviews views" tabs={TABS} value={tab}
         // Drill-down filters carry across tabs (a unit picked in Overview stays picked); the list's own ones do not.
-        onChange={k => url.set({ tab: k === 'overview' ? null : k, page: null, rating: null, reply: null, window: null, from: null, to: null, q: null, matched: null, hidden: null, tag: null, lowClean: null, cleaner: null, gview: null, months: null })} />
+        onChange={k => url.set({ tab: k === 'overview' ? null : k, page: null, rating: null, reply: null, window: null, from: null, to: null, q: null, matched: null, hidden: null, tag: null, lowClean: null, cleaner: null, gview: null, months: null, view: null, kpiMonth: null, kpiCleaner: null, kpiShow: null })} />
       <div key={round} id={panelId('reviews')} role="tabpanel" className="flex flex-col gap-4 min-w-0">
         {tab === 'overview' && <ReviewsOverview />}
         {tab === 'all' && <ReviewFeed bad={false} canReply={canReply} />}

@@ -1,10 +1,12 @@
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '../components/Button';
 import Icon from '../components/Icon';
+import FieldGuestReviews from '../components/FieldGuestReviews';
 import { StatusBadge } from '../components/StatusBadge';
 import { StaleBanner } from '../components/DataState';
 import { Select } from '../components/Select';
 import { useApi } from '../lib/useApi';
+import { useSession } from '../lib/session';
 import { notifyFailure } from '../lib/api';
 import { rm } from '../lib/format';
 import type { FieldPayPayload } from '../../functions/api/field/pay';
@@ -23,6 +25,7 @@ import type { PayslipDoc } from '../lib/payslipPdf';
 export default function FieldPayPage() {
   const [params, setParams] = useSearchParams();
   const asked = params.get('month');
+  const { user } = useSession();
   const { data, loading, error, reload } = useApi<FieldPayPayload>(`/field/pay${asked && /^\d{4}-\d{2}$/.test(asked) ? `?month=${asked}` : ''}`);
   const f = data?.payslip ?? data?.estimate ?? null;
   const t = usePortalText();
@@ -101,6 +104,8 @@ export default function FieldPayPage() {
           {lang !== 'en' && <span className="text-meta text-muted-ink text-center">{t.pay.pdfEnglish}</span>}
         </>
       )}
+
+      {user?.role === 'housekeeper' && <FieldGuestReviews />}
     </div>
   );
 }
