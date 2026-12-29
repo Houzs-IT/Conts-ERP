@@ -8,6 +8,21 @@ Summary
 - Do not port #2050 ("one question, one round trip"): Hookka took it back the same day because connections stalled under load.
 - Nothing here was run or timed on Conts. Every Conts finding is from reading code on main at 85a9c3047; live timings are UNTESTED.
 
+## Progress, 29 Dec 2026
+
+Timings are from the live site, one busy PC, typed address unless said otherwise.
+
+| Done | Before | After |
+| --- | --- | --- |
+| Conts Stock list, 17,802 SKUs (#2190, #2193): whole tables read once, beside the totals | 19.9 s | 3.0 to 4.9 s |
+| Conts sales order (#2188): independent reads start together | request 1.85 to 2.27 s, page 4.2 s | request 0.48 s, page 3.0 s |
+| Conts sales orders list (#2184): asked for before the screen has loaded (real click from the menu) | answer after 7.3 to 8.2 s | 2.9 s |
+
+- Also merged: Conts #2114, #2115, #2117, #2120, #2164, #2166; Houzs ERP #6952 (program files outlive a release, item 3), #7051, #7053. Item 8 is live (Conts #2065).
+- Houzs ERP must not get more parallel reads (Houzs-ERP#4886); only fewer.
+- Read the hub's page speed one day at a time: the 7-day averages carry the database stops of 28 Dec.
+- Looked at and left alone: Houzs sales orders list (about 0.3 s to gain, and its default column needs the lines), Houzs settlement reports (about 3% of database reads; reading one can update links).
+
 ## How this was checked
 
 - Hookka: `origin/main` of `hookka-erp-testing`, commits since 25 Dec 2026, grouped by pull request.
