@@ -11,7 +11,7 @@ export interface HistoryReader { role: string; levels?: Record<string, Level> }
 
 // Keys are compared without case, underscores or dashes, as auditMask.ts does.
 const GUEST_DETAILS = new Set(['idnumber', 'dateofbirth', 'email', 'phone', 'notes']);
-const CLEANER_PAY = ['cleanerpay', 'internalcost'];
+const CLEANER_PAY = ['cleanerpay', 'internalcost', 'internalbasispoints'];
 const OUTSIDE_BILLING = ['amountsen', 'totalsen', 'cleaningbilledsen'];
 const FIELD_HIDDEN = [...OUTSIDE_BILLING, 'amount', 'externalphone', 'clientphone', 'phone'];
 const REPAIR_MONEY = ['quotedamount', 'finalamount', 'contractoramount', 'internalcost', 'ownerprice', 'unitprice', 'amount', 'amountsen', 'totalsen'];

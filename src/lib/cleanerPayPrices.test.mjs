@@ -18,7 +18,7 @@ const one = await api('operations/service-prices/[id]');
 const change = await api('operations/service-prices/[id]/prices');
 const csv = await api('operations/service-prices/export');
 const scheduled = await api('units/scheduled-changes');
-const { planImport, priceGrids } = await import('../../functions/_lib/servicePrices.ts');
+const { planImport, priceGrids, wouldDropPay, keepStoredCost } = await import('../../functions/_lib/servicePrices.ts');
 const { historyView } = await import('../../functions/_lib/auditView.ts');
 
 const PAY = 4321, OWNER = 9000, UPKEEP = 7654;
@@ -31,10 +31,12 @@ const FUTURE = { ...OWN, effective_from: '2099-01-01', name: 'zz-basic', domain:
 
 let seq = 0;
 /** Calls a handler as a person holding `areas`; `sent` collects every statement with its arguments. */
-async function call(handler, path, { areas = {}, role = 'operations_staff', kind = 'staff', method = 'GET', body, params = {}, sent = [] } = {}) {
+async function call(handler, path, { areas = {}, role = 'operations_staff', kind = 'staff', method = 'GET', body, params = {}, sent = [], answer = () => undefined } = {}) {
   const userId = `zz-person-${++seq}`;
   const TX = { unsafe: async (sql, args = []) => {
     sent.push({ sql, args });
+    const special = answer(sql);
+    if (special) return special;
     if (/FROM access_rules/.test(sql)) return Object.entries(areas).map(([area, level]) => ({ scope: 'user', scope_id: userId, area, level }));
     if (/information_schema/.test(sql)) return [{ n: 1 }];
     if (/SELECT 1 AS x FROM units/.test(sql)) return [{ x: 1 }];
@@ -124,9 +126,13 @@ test("a unit's own price saved without the grant keeps its stored pay", async ()
       { ...NO_GRANT, method: 'PUT', body: { unitId: 'zz-unit', kind: 'turnover', internalCost: null, externalCharge: 9500, effectiveFrom }, sent });
     assert.equal(res.status, 200, res.text);
     const insert = sent.find(s => /INSERT INTO unit_service_prices/.test(s.sql));
-    assert.ok(insert.args.includes(PAY), JSON.stringify(insert.args));
-    // Later rows are never removed with their pay: only the unchanged no-day save clears them, after writing it.
-    if (effectiveFrom === '2026-01-02') assert.ok(!sent.some(s => /DELETE FROM unit_service_prices/.test(s.sql)));
+    // With no day every stored row keeps its own pay: none is written, and an existing first row is left alone.
+    if (effectiveFrom) assert.ok(insert.args.includes(PAY), JSON.stringify(insert.args));
+    else {
+      assert.match(insert.sql, /DO NOTHING/);
+      assert.ok(!sent.some(s => /(INSERT INTO|UPDATE) unit_service_prices/.test(s.sql) && /internal_cost/.test(s.sql)));
+    }
+    assert.ok(!sent.some(s => /DELETE FROM unit_service_prices/.test(s.sql)));
   }
   const sent = [];
   await call(unitPrices.onRequestPut, 'housekeeping/unit-prices', { ...GRANT, method: 'PUT', body: { unitId: 'zz-unit', kind: 'turnover', internalCost: 100, externalCharge: 9500 }, sent });
@@ -160,4 +166,39 @@ test('price list history: internal cost only with the grant', () => {
   const reader = areas => ({ role: 'operations_staff', levels: areas });
   assert.deepEqual(historyView(reader({ finance: 'full' }), 'service_items', 'service_item.prices', state).rows, [{ layout: 'all', ownerPrice: OWNER }]);
   assert.equal(historyView(reader({ cleaningPay: 'view' }), 'service_items', 'service_item.prices', state).rows[0].internalCost, PAY);
+});
+
+test('cancelling a scheduled unit price that changes the pay needs the grant', async () => {
+  const cancel = (who, scheduledPay) => {
+    const sent = [];
+    return call(unitPrices.onRequestDelete, 'housekeeping/unit-prices?unitId=zz-unit&itemId=zz-basic&effectiveFrom=2099-01-01', { ...who, method: 'DELETE', sent,
+      answer: sql => (/effective_from = \?|effective_from = \$/.test(sql) && /SELECT/.test(sql) ? [{ ...OWN, internal_cost: scheduledPay }] : undefined) })
+      .then(res => ({ status: res.status, text: res.text, deleted: sent.some(s => /DELETE FROM unit_service_prices/.test(s.sql)) }));
+  };
+  const refused = await cancel(NO_GRANT, 5555);
+  assert.equal(refused.status, 403, refused.text);
+  assert.ok(!refused.deleted && !refused.text.includes('5555'));
+  for (const [who, pay] of [[NO_GRANT, PAY], [GRANT, 5555], [BOSS, 5555]]) {
+    const done = await cancel(who, pay);
+    assert.equal(done.status, 200, done.text);
+    assert.ok(done.deleted);
+  }
+});
+
+test('starting prices by bed without pay is refused while pay is set by layout', () => {
+  const byBed = { by_bed: 1 }, layoutRow = { ...PRICES[0], layout: 'studio' };
+  const set = { effectiveFrom: '2026-06-01', note: null, rows: [{ layout: 'beds:1', ownerPrice: OWNER, internalCost: 0 }] };
+  const silent = keepStoredCost(set);
+  assert.equal(wouldDropPay(byBed, [layoutRow], silent, 'count'), true);
+  assert.equal(wouldDropPay(byBed, [layoutRow], set, 'count'), false);
+  assert.equal(wouldDropPay(byBed, [layoutRow, { ...layoutRow, layout: 'beds:2', effective_from: '2026-05-01' }], silent, 'count'), false);
+  assert.equal(wouldDropPay(byBed, [], silent, 'count'), false);
+  assert.equal(wouldDropPay({ by_bed: 0 }, [layoutRow], silent, 'count'), false);
+});
+
+test('history: the percent the pay changed by follows the grant too', () => {
+  const state = { ownerBasisPoints: 500, internalBasisPoints: 700 };
+  const reader = levels => ({ role: 'operations_staff', levels });
+  assert.deepEqual(historyView(reader({}), 'service_items', 'service_item.price_raise', state), { ownerBasisPoints: 500 });
+  assert.deepEqual(historyView(reader({ cleaningPay: 'view' }), 'service_items', 'service_item.price_raise', state), state);
 });

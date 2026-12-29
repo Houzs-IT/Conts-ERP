@@ -10,7 +10,8 @@
 //     the day and one paid by The Conts stay as they are; the unit's own price dated after the day (up to today) gives
 //     way and one still to come stays;
 //   - a day still to come and no day work as before (nothing already charged changes); a maintenance item cannot take a
-//     day that has begun.
+//     day that has begun;
+//   - someone who sets prices without the Cleaner pay grant changes the charges only: every stored pay stays.
 //
 // Run: node scripts/api-checks/clean-reprice.mjs           (PORT defaults to 55483)
 import { spawn } from 'node:child_process';
@@ -51,6 +52,7 @@ const put = async (body, role = 'management') => {
 
 // Days on the Malaysian calendar, from today: M1 two months back (made final), M2 last month (Cleaning locked), M3 now.
 const day = (offsetMonths, d) => { const t = new Date(Date.now() + 8 * 3600e3); t.setUTCDate(1); t.setUTCMonth(t.getUTCMonth() + offsetMonths); return `${t.toISOString().slice(0, 7)}-${String(d).padStart(2, '0')}`; };
+const STAFF = '11111111-1111-4111-8111-000000000004'; // operations_staff in harness.mjs
 const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 const later = new Date(Date.now() + 8 * 3600e3 + 20 * 864e5).toISOString().slice(0, 10);
 const M1 = day(-2, 1).slice(0, 7), M2 = day(-1, 1).slice(0, 7), M3 = today.slice(0, 7);
@@ -146,6 +148,23 @@ r = await put({ unitId: unit.id, kind: 'turnover', externalCharge: 10000, effect
 check('a day from the start is refused', r.status === 422, r);
 r = await put({ unitId: unit.id, kind: 'turnover', externalCharge: 10000, effectiveFrom: from }, 'finance_admin');
 check('finance cannot set cleaning prices', r.status === 403, r);
+
+// Someone who sets cleaning prices without the Cleaner pay grant: the charges change, each stored pay stays.
+await sql`insert into users (id, email, full_name, password_hash, role, is_active, created_at, updated_at) values (${STAFF}, 'zz-staff@zztest.invalid', 'Check Staff', 'x', 'operations_staff', 1, ${stamp}, ${stamp}) on conflict (id) do nothing`;
+await sql`insert into access_rules (scope, scope_id, area, level) values
+  ('user', ${STAFF}, 'cleaning', 'full'), ('user', ${STAFF}, 'cleaningPrices', 'edit'), ('user', ${STAFF}, 'cleaningPay', 'none')
+  on conflict (scope, scope_id, area) do update set level = excluded.level`;
+const pays = async () => (await sql`select effective_from, owner_price, internal_cost from unit_service_prices where unit_id = ${unit.id} and item_id = ${item.id} order by effective_from`).map(x => `${x.effective_from}:${x.owner_price}:${x.internal_cost}`);
+await sql`update unit_service_prices set internal_cost = 9100 where unit_id = ${unit.id} and item_id = ${item.id} and effective_from = ${from}`;
+r = await put({ unitId: unit.id, kind: 'turnover', externalCharge: 10500, internalCost: 0 }, 'operations_staff');
+check('without the pay grant, no day: every row up to today keeps its own pay',
+  r.status === 200 && JSON.stringify(await pays()) === JSON.stringify(['2000-01-01:10500:8500', `${from}:10500:9100`, `${later}:13000:8500`]), { r, rows: await pays() });
+r = await put({ unitId: unit.id, kind: 'turnover', externalCharge: 10600, internalCost: 0, effectiveFrom: `${M1}-09` }, 'operations_staff');
+check('without the pay grant, a day that has begun: later rows keep their own pay',
+  r.status === 200 && JSON.stringify(await pays()) === JSON.stringify(['2000-01-01:10500:8500', `${M1}-09:10600:8500`, `${from}:10600:9100`, `${later}:13000:8500`]), { r, rows: await pays() });
+const cancel = async role => (await M.onRequestDelete({ request: new Request(`http://local/api/housekeeping/unit-prices?unitId=${unit.id}&itemId=${item.id}&effectiveFrom=${later}`, { method: 'DELETE', headers: { cookie: cookieFor(role) } }), env, params: {} })).status;
+check('without the pay grant, a scheduled price that changes the pay is not cancelled', (await cancel('operations_staff')) === 403 && (await pays()).length === 4);
+check('management cancels it', (await cancel('management')) === 200 && (await pays()).length === 3);
 
 await sql.end({ timeout: 1 });
 console.log(fails ? `\n${fails} failed` : '\nall passed');

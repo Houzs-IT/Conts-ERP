@@ -205,6 +205,13 @@ export type PriceSet = { effectiveFrom: string; note: string | null; rows: { lay
 /** The same change with no word on internal cost, so every row keeps the one in force on its date (writePriceSets). */
 export const keepStoredCost = (set: PriceSet): PriceSet => ({ ...set, rows: set.rows.map(({ internalCost: _ignored, ...row }) => row) });
 
+/** Whether a change that says nothing of pay would start an item's prices by bed. From that day jobs read only the bed
+ *  rows, which hold no pay yet, so the pay set by layout would stop applying: refused (BED_PAY_FIRST). */
+export const wouldDropPay = (item: { by_bed?: unknown }, had: PriceRow[], set: PriceSet, mode: BedPricing): boolean =>
+  !!item.by_bed && had.some(r => r.internal_cost != null) && set.rows.some(r => r.internalCost === undefined && isBedGridKey(r.layout, mode))
+  && !had.some(r => isBedGridKey(r.layout, mode) && r.effective_from <= set.effectiveFrom);
+export const BED_PAY_FIRST = 'The first prices by bed must include cleaner pay. Ask someone with Cleaner pay access to set them.';
+
 /** The dated prices as they may be sent: internal cost blanked on the items `isHidden` names. For reading only. */
 export function withoutCost<T extends { internal_cost: number | null }>(prices: Map<string, T[]>, items: { id: string; domain: string }[], isHidden: (domain: string) => boolean): Map<string, T[]> {
   const out = new Map(prices);
@@ -370,6 +377,7 @@ export function planImport(raw: Record<string, unknown>[], items: any[], prices:
     }
     if (bad) continue;
     const set: PriceSet | null = rowsOut.length ? { effectiveFrom, note: 'Imported from a spreadsheet', rows: rowsOut } : null;
+    if (cur && set && wouldDropPay(cur, had, set, grids.bedPricing)) { err(rows[0].line, BED_PAY_FIRST); continue; }
     if (!cur) {
       plan.creates.push({ code, prices: set, item: { name: name.slice(0, 120), domain, category, uom, cleanKind, byLayout, active, notes } });
       continue;

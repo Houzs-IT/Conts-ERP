@@ -1,4 +1,4 @@
-import { maySeeCleanerPay, maySetServicePrices } from '../../_lib/cleaningPowers';
+import { isPayHidden, maySeeCleanerPay, maySetServicePrices } from '../../_lib/cleaningPowers';
 import { type Env, all, one, run, json, fail, audit, nowIso, mytToday, transaction } from '../../_lib/db';
 import { requireSession, isFieldRole, hasColumn } from '../../_lib/auth';
 import { hasCleanPrices, priceBook, layoutKey, PRICE_KINDS } from '../../_lib/cleaningPrices';
@@ -139,7 +139,8 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
       return priceFromBegunDay(env, session, { unitId: b.unitId, kind: b.kind, itemId: item.id, from: from as string, today, guestReady, figures, before, keepPay, dryRun });
     }
     // All empty from a date is a row of its own: the list price from then on. Without a date it is simply no row.
-    if (empty && from == null) await run(env, `DELETE FROM unit_service_prices WHERE unit_id = ? AND item_id = ? ${dated ? 'AND effective_from <= ?' : ''}`, b.unitId, item.id, ...(dated ? [today] : []));
+    if (keepPay && dated && from == null) await chargeKeepingPay(env, session.userId, { unitId: b.unitId, itemId: item.id, today, guestReady, owner: b.externalCharge ?? null, guest });
+    else if (empty && from == null) await run(env, `DELETE FROM unit_service_prices WHERE unit_id = ? AND item_id = ? ${dated ? 'AND effective_from <= ?' : ''}`, b.unitId, item.id, ...(dated ? [today] : []));
     else {
       await run(env, `INSERT INTO unit_service_prices (unit_id, item_id, ${dated ? 'effective_from, ' : ''}owner_price, internal_cost, ${guestReady ? 'guest_price, ' : ''}updated_at, updated_by)
         VALUES (?, ?, ${dated ? '?, ' : ''}?, ?, ${guestReady ? '?, ' : ''}?, ?)
@@ -180,11 +181,32 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env }) => {
   if (!isDayStr(from) || from <= mytToday()) return fail('VALIDATION', 'That price is already in force, so it cannot be cancelled.', 422);
   const was = await one<any>(env, 'SELECT internal_cost, owner_price FROM unit_service_prices WHERE unit_id = ? AND item_id = ? AND effective_from = ?', unitId, itemId, from);
   if (!was) return fail('NOT_FOUND', 'That scheduled price is already gone.', 404);
+  // Cancelling removes the row's pay too: one that changes the pay is for someone with the Cleaner pay grant.
+  if (!maySeeCleanerPay(session)) {
+    const item = await one<{ domain: string }>(env, 'SELECT domain FROM service_items WHERE id = ?', itemId);
+    const earlier = await one<{ internal_cost: number | null }>(env, 'SELECT internal_cost FROM unit_service_prices WHERE unit_id = ? AND item_id = ? AND effective_from < ? ORDER BY effective_from DESC LIMIT 1', unitId, itemId, from);
+    if (isPayHidden(session, item?.domain ?? 'cleaning') && (was.internal_cost ?? null) !== (earlier?.internal_cost ?? null)) {
+      return fail('FORBIDDEN', 'This scheduled change also sets cleaner pay. Ask someone with Cleaner pay access to cancel it.', 403);
+    }
+  }
   await run(env, 'DELETE FROM unit_service_prices WHERE unit_id = ? AND item_id = ? AND effective_from = ?', unitId, itemId, from);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'cleaning.unit_price_cancel', entityTable: 'units', entityId: unitId,
     before: { itemId, effectiveFrom: from, internalCost: was.internal_cost, externalCharge: was.owner_price } });
   return json({ ok: true });
 };
+
+/** The charges for every job up to today (PUT with no day) by someone who may not set cleaner pay: each dated row takes
+ *  them and keeps its own pay, so none is removed. A first row carries no pay: the list's applies, as before it. */
+async function chargeKeepingPay(env: Env, userId: string, c: { unitId: string; itemId: string; today: string; guestReady: boolean; owner: number | null; guest: number | null }) {
+  const charges = [c.owner, ...(c.guestReady ? [c.guest] : [])];
+  await transaction(env, async tx => {
+    await run(tx, `UPDATE unit_service_prices SET owner_price = ?, ${c.guestReady ? 'guest_price = ?, ' : ''}updated_at = ?, updated_by = ? WHERE unit_id = ? AND item_id = ? AND effective_from <= ?`,
+      ...charges, nowIso(), userId, c.unitId, c.itemId, c.today);
+    if (charges.every(v => v == null)) return;
+    await run(tx, `INSERT INTO unit_service_prices (unit_id, item_id, effective_from, owner_price, ${c.guestReady ? 'guest_price, ' : ''}updated_at, updated_by)
+      VALUES (?, ?, ?, ?, ${c.guestReady ? '?, ' : ''}?, ?) ON CONFLICT (unit_id, item_id, effective_from) DO NOTHING`, c.unitId, c.itemId, FROM_THE_START, ...charges, nowIso(), userId);
+  });
+}
 
 /** Thrown to undo the work of priceFromBegunDay's transaction: a preview, or a change a locked month refuses. */
 class Undo extends Error {
