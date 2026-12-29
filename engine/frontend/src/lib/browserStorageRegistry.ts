@@ -104,6 +104,8 @@ export const BROWSER_STORAGE_KEY_REGISTRY: readonly StorageKeyRegistration[] = [
   { id: "renovation-quotations-view", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "renovation-quotations-view", matches: exact("renovation-quotations-view") },
   // Issue PO from a petty cash receipt (#1695): the stock location finance last picked for that float's POs.
   { id: "po-from-receipt-location", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts.poFromReceipt.location.<floatId>", matches: prefix("conts.poFromReceipt.location.") },
+  // How the Sales orders list opens on this browser (sort, rows per page), read before the page is on screen.
+  { id: "so-list-opening", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts:so-list-opening", matches: exact("conts:so-list-opening") },
   { id: "pwa-dismissals", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "pwa:<surface>:dismissed-at", matches: prefix("pwa:") },
   // Native-app opt-ins, per DEVICE and per install. Currently just the
   // biometric-session flag (native:biometric-session) that gates unlocking a
@@ -182,6 +184,8 @@ export const PRODUCTION_STORAGE_CALLERS = [
   // pop-ups answer "have I seen this?" the same way); AnnouncementBanner.tsx is
   // presentation only and no longer touches storage.
   "components/useAnnouncementBanner.ts",
+  // conts:so-list-opening (DEVICE_PREF): how the Sales orders list opens, nothing about a person or a record.
+  "conts/openingRequests.ts",
   "hooks/useIdentityPreference.ts",
   "hooks/useListMemory.ts",
   "hooks/useLocalStorage.ts",

@@ -22,7 +22,7 @@ import { resolveCompartmentArtUrl, loadCompartmentArt } from './sofa-compartment
 //     dialog-service serviceNotify.
 
 import { useMemo } from 'react';
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { API_URL, authedFetch, humanApiError } from './authed-fetch';
 import { applySoListMrpEnrichment, type EnrichableSoRow, type SoListMrpEnrichment } from '../../../lib/soListEnrichment';
 // The photo PROXY fallback streams raw bytes, which authedFetch would try to
@@ -89,17 +89,15 @@ export function soListSearchParams(f: { from?: string; to?: string; status?: str
   return usp;
 }
 
-export function useMfgSalesOrdersPaged(params: { from?: string; to?: string; page: number; pageSize: number; status?: string; q?: string; sort?: string; enabled?: boolean; filters?: readonly SoListFilter[]; debtorNames?: string[]; currencies?: string[] }) {
-  const { page, pageSize, status, q, sort, enabled, filters = [], debtorNames, currencies, from, to } = params;
+type SoListPage = { from?: string; to?: string; page: number; pageSize: number; status?: string; q?: string; sort?: string; enabled?: boolean; filters?: readonly SoListFilter[]; debtorNames?: string[]; currencies?: string[] };
+
+/** Also asked for before the page is on screen (conts/openingRequests.ts), so both must build the same key. */
+export function soListQuery(params: SoListPage) {
+  const { page, pageSize, status, q, sort, filters = [], debtorNames, currencies, from, to } = params;
   const usp = soListSearchParams({ status, q, sort, filters, debtorNames, currencies, from, to });
   usp.set('page', String(page));
   usp.set('pageSize', String(pageSize));
-  return useQuery({
-    // `enabled` (default true) lets the list page defer the FIRST fetch by one
-    // render until the DataTable's one-shot mount sort-report lands, so the
-    // initial query already carries any localStorage-restored `sort` instead of
-    // firing sort-less, getting aborted, and immediately re-firing with sort.
-    enabled: enabled ?? true,
+  return queryOptions({
     queryKey: ['mfg-sales-orders-paged', page, pageSize, status ?? '', q ?? '', sort ?? '', usp.getAll('f').join('|'), JSON.stringify(debtorNames ?? []), JSON.stringify(currencies ?? []), from ?? '', to ?? ''],
     // statusCounts carries ONE bucket per backend SO_STATUSES entry (lowercase:
     // draft/confirmed/in_production/ready_to_ship/shipped/delivered/invoiced/
@@ -108,10 +106,21 @@ export function useMfgSalesOrdersPaged(params: { from?: string; to?: string; pag
     // so a mid-deploy old backend (four-bucket shape) still typechecks — the
     // pages read every bucket with `?? 0`.
     queryFn: ({ signal }) => authedFetch<{ salesOrders: any[]; total: number; page: number; pageSize: number; statusCounts: { all: number; draft: number; confirmed: number; cancelled: number } & Partial<Record<'in_production' | 'ready_to_ship' | 'shipped' | 'delivered' | 'invoiced' | 'closed' | 'on_hold' | 'other', number>>; statusMoneySen?: Record<string, number>; aggregates?: { revenueSen: number; outstandingSen: number; paidSen: number } }>(`/mfg-sales-orders?${usp.toString()}`, { signal }),
-    placeholderData: (prev: any) => prev,
     staleTime: 30_000,
     retry: retryUnlessClientError,
     retryDelay: 800,
+  });
+}
+
+export function useMfgSalesOrdersPaged(params: SoListPage) {
+  return useQuery({
+    ...soListQuery(params),
+    // `enabled` (default true) lets the list page defer the FIRST fetch by one
+    // render until the DataTable's one-shot mount sort-report lands, so the
+    // initial query already carries any localStorage-restored `sort` instead of
+    // firing sort-less, getting aborted, and immediately re-firing with sort.
+    enabled: params.enabled ?? true,
+    placeholderData: (prev) => prev,
   });
 }
 
@@ -253,11 +262,14 @@ export const useSoCustomerNames = () =>
     retry: retryUnlessClientError,
   });
 
-export const useMfgSalesOrderDetail = (docNo: string | null) => useQuery({
+/** Also asked for before the page is on screen (conts/openingRequests.ts). */
+export const soDetailQuery = (docNo: string | null) => queryOptions({
   queryKey: ['mfg-sales-order-detail', docNo],
   queryFn: () => authedFetch<{ salesOrder: any; items: any[] }>(`/mfg-sales-orders/${docNo}`),
-  enabled: Boolean(docNo), staleTime: 30_000, retry: retryUnlessClientError, retryDelay: 800,
+  staleTime: 30_000, retry: retryUnlessClientError, retryDelay: 800,
 });
+
+export const useMfgSalesOrderDetail = (docNo: string | null) => useQuery({ ...soDetailQuery(docNo), enabled: Boolean(docNo) });
 
 /* Per-line LIVE stock coverage, fetched SEPARATELY from the SO detail so the
    document + lines paint immediately on the fast GET /:docNo (which now returns

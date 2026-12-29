@@ -78,6 +78,7 @@ import { ListErrorPanel, SearchPendingPanel, SearchProgress } from "../../compon
 import { SearchScopeHint } from "../../components/SearchScopeHint";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { useBranding } from "../../hooks/useBranding";
+import { rememberSoListOpening } from "../../conts/openingRequests";
 import { getBrandingCompanyCode } from "../../lib/branding";
 import { brandingLabel, isPlaceholderBrandText } from "../../vendor/shared/so-branding-label";
 import { soCanRaiseDo } from "../../vendor/shared/so-deliverable-states";
@@ -1105,6 +1106,10 @@ export function MfgSalesOrdersList() {
     enabled: sortReady,
     ...serverFunnels,
   });
+  const isNarrowed = Object.values(serverFunnels).some((v) => (Array.isArray(v) ? v.length > 0 : Boolean(v)));
+  useEffect(() => {
+    if (sortReady) rememberSoListOpening(isNarrowed ? null : { sort, pageSize });
+  }, [sortReady, isNarrowed, sort, pageSize]);
   const searchTransition = useSearchResultTransition({
     inputTerm: search,
     requestTerm: debouncedSearch,
