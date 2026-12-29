@@ -9,8 +9,8 @@ import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { fetchLedger, fmtLedger } from "../vendor/scm/lib/ledger-queries";
 import { fmtDate } from "../vendor/shared/format";
 import { monthName } from "./months";
-import { readPayrollFiles, type PayrollRead } from "./payrollFile";
-import { lastDay, NET_PAY, payrollDraft, payrollMonths } from "./payrollJournal";
+import { companyName, readPayrollFiles, type PayrollCompany, type PayrollRead } from "./payrollFile";
+import { DREAM_CRAFTER_PAY, lastDay, NET_PAY, payrollDraft, payrollMonths } from "./payrollJournal";
 import { useSubDepartments } from "./subDepartmentQueries";
 
 export function UploadPayrollButton({ onRead }: { onRead: (read: PayrollRead) => void }) {
@@ -31,22 +31,26 @@ export function UploadPayrollButton({ onRead }: { onRead: (read: PayrollRead) =>
   );
 }
 
-/** The entries that already have a month's net pay as owed, drafts with them. */
-const useNetPayRecorded = (month: string) => useQuery({
-  queryKey: ["journal-entries", "net-pay", month],
+/** The entries that already have a month's pay, drafts with them: The Conts' as net pay owed, Dream Crafter's as its cost. What
+    is owed to Dream Crafter would not do: money it sends back is on that account too. */
+const usePayRecorded = (month: string) => useQuery({
+  queryKey: ["journal-entries", "pay", month],
   enabled: month !== "",
   queryFn: async () => {
     const range = { from: `${month}-01`, to: lastDay(month) };
     const [ledger, drafts] = await Promise.all([
-      fetchLedger({ ...range, accounts: [NET_PAY] }),
+      fetchLedger({ ...range, accounts: [NET_PAY, ...DREAM_CRAFTER_PAY] }),
       authedFetch<{ journalEntries: JournalEntryGrouped[] }>(`/accounting/journal-entries?${new URLSearchParams({ withLines: "1", posted: "false", ...range }).toString()}`),
     ]);
-    const entries = new Map<string, { jeNo: string; date: string; sen: number; word: string }>();
-    const add = (jeNo: string, date: string, sen: number, word: string) => {
-      if (sen > 0) entries.set(jeNo, { jeNo, date, word, sen: (entries.get(jeNo)?.sen ?? 0) + sen });
+    const entries = new Map<string, { company: PayrollCompany; jeNo: string; date: string; sen: number; word: string }>();
+    const add = (code: string, jeNo: string, date: string, debitSen: number, creditSen: number, word: string) => {
+      const company = code === NET_PAY ? "theconts" : DREAM_CRAFTER_PAY.includes(code) ? "dreamcrafter" : null;
+      const sen = company === "theconts" ? creditSen : debitSen;
+      const key = `${company} ${jeNo}`;
+      if (company && sen > 0) entries.set(key, { company, jeNo, date, word, sen: (entries.get(key)?.sen ?? 0) + sen });
     };
-    for (const l of ledger.blocks.flatMap((b) => b.lines)) add(l.jeNo, l.date, l.creditSen, "posted");
-    for (const e of drafts.journalEntries) for (const l of e.lines) if (l.account_code === NET_PAY) add(e.je_no, e.entry_date, l.credit_sen, "draft");
+    for (const b of ledger.blocks) for (const l of b.lines) add(b.code, l.jeNo, l.date, l.debitSen, l.creditSen, "posted");
+    for (const e of drafts.journalEntries) for (const l of e.lines) add(l.account_code, e.je_no, e.entry_date, l.debit_sen, l.credit_sen, "draft");
     return [...entries.values()];
   },
 });
@@ -57,11 +61,12 @@ export function PayrollJournal({ read, onClose, onSaved }: { read: PayrollRead; 
   const teams = useSubDepartments();
   const list = teams.data?.subDepartments;
   const draft = useMemo(() => (month && list ? payrollDraft(read.payrolls, month, list) : null), [read, month, list]);
-  const recorded = useNetPayRecorded(month);
+  const recorded = usePayRecorded(month);
+  const again = (recorded.data ?? []).filter((e) => read.payrolls.some((p) => p.company === e.company && p.months.some((m) => m.month === month)));
   const notices = [
     ...read.problems,
-    ...(recorded.data ?? []).map((e) => `Net pay of ${monthName(month)} is recorded already: ${e.jeNo} on ${fmtDate(e.date)}, RM ${fmtLedger(e.sen)}, ${e.word}. Save this journal only if it is for other pay.`),
-    ...(recorded.isError ? [`Whether net pay of ${monthName(month)} is recorded already could not be checked.`] : []),
+    ...again.map((e) => `${e.company === "theconts" ? "Net pay" : `${companyName(e.company)}'s pay`} of ${monthName(month)} is recorded already: ${e.jeNo} on ${fmtDate(e.date)}, RM ${fmtLedger(e.sen)}, ${e.word}. Save this journal only if it is for other pay.`),
+    ...(recorded.isError ? [`Whether the pay of ${monthName(month)} is recorded already could not be checked.`] : []),
     ...(teams.isError ? ["The departments did not load. Close this and upload the file again."] : []),
     ...(draft?.notices ?? []),
   ];

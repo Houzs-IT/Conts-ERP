@@ -1,7 +1,9 @@
 // Conts only (not part of Houzs's code): the month-end salary journal from HR's payroll summary (payrollFile.ts). chew, 22 Dec
 // 2026: wages count in the month they are worked for ("算 10 月"), and are owed first and paid back by the payment ("先记欠账，
 // 然后 payment 还钱"). So on the month's last day each team bears its gross pay, the employer's EPF, SOCSO and EIS, and HRDF, and
-// the net pay and what goes to each body stand as owed on 410-00x0 until a voucher pays them.
+// the net pay and what goes to each body stand as owed on 410-00x0 until a voucher pays them. Dream Crafter pays its own staff
+// and those bodies: what they come to is owed to it, on 360-0020, and the money sent to it every month pays that back (chew, 28
+// Dec 2026: "是发薪水，就是dc reno 的薪水").
 // A line for each team and account: on the accounts AutoCount's own salary journals use, but renovation's and Cleaning's on
 // accounts of their own.
 import { fmtLedger } from "../vendor/scm/lib/ledger-queries";
@@ -29,7 +31,10 @@ const OPERATION = /^(OPERATION|RENOVATION|INTERIOR DESIGN|CLEANING (WORKER|SUPER
 
 /** Net pay not paid yet. */
 export const NET_PAY = "410-0010";
-/** What a month leaves owed, one line a company each: a voucher for the same body pays it back. */
+/** What is between The Conts and Dream Crafter, and the accounts only Dream Crafter's pay is on. */
+const DREAM_CRAFTER = "360-0020";
+export const DREAM_CRAFTER_PAY: readonly string[] = Object.values(BY_CLASS.dreamcrafter);
+/** What a month leaves owed: The Conts' a line each, which a voucher for the same body pays back; Dream Crafter's all in one. */
 const OWED: ReadonlyArray<{ accountCode: string; label: string; of: (r: PayrollRow) => number }> = [
   { accountCode: NET_PAY, label: "Net pay", of: (r) => r.net },
   { accountCode: "410-0020", label: "EPF", of: (r) => r.epfEmployer + r.epfEmployee },
@@ -130,10 +135,12 @@ export function payrollDraft(payrolls: readonly Payroll[], month: string, teams:
         lines.push({ accountCode: x.accountCode, debit: senToRm(x.sen), credit: senToRm(-x.sen), notes: named ? `${x.label}: ${x.names.join(", ")}` : x.label, ...departmentOf(team) });
       }
     }
-    for (const { accountCode, label, of } of OWED) {
-      const sen = block.rows.reduce((t, r) => t + of(r), 0);
-      if (sen !== 0) lines.push({ accountCode, debit: senToRm(-sen), credit: senToRm(sen), notes: `${label} owed, ${company}`, ...departmentOf(p.company === "theconts" ? "company" : "dreamcrafter") });
-    }
+    const owe = (accountCode: string, sen: number, notes: string, team: Team): void => {
+      if (sen !== 0) lines.push({ accountCode, debit: senToRm(-sen), credit: senToRm(sen), notes, ...departmentOf(team) });
+    };
+    const owed = OWED.map(({ of, ...body }) => ({ ...body, sen: block.rows.reduce((t, r) => t + of(r), 0) }));
+    if (p.company === "theconts") for (const { accountCode, label, sen } of owed) owe(accountCode, sen, `${label} owed, ${company}`, "company");
+    else owe(DREAM_CRAFTER, owed.reduce((t, { sen }) => t + sen, 0), `Owed to ${company}, which pays its own staff`, "dreamcrafter");
     const sum = (f: "net" | "cost") => fmtLedger(block.rows.reduce((t, r) => t + r[f], 0));
     figures.push(`${company}: NettWgs ${sum("net")}, TTL CTC ${sum("cost")}`);
   }

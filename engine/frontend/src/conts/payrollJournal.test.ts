@@ -62,15 +62,15 @@ describe("a month's journal", () => {
     expect(at("theconts", "CLEANING - CLEANING WORKERS", "CLEANING - CLEANING SUPERVISOR", "CLEANING - CLEANING MANAGEMENT")).toEqual(["670-0030", "670-0030", "915-S001"]);
   });
 
-  test("both companies in one journal, each with what it owes; Dream Crafter's file is one team's", () => {
+  test("both companies in one journal; Dream Crafter's file is one team's, and what its staff cost is owed to Dream Crafter", () => {
     const { seed, figures } = payrollDraft([conts, crafter], "2026-11", TEAMS);
     expect(seed.narration).toBe("Salaries, November 2026: The Conts, Dream Crafter");
     expect(seed.lines.filter((l) => l.subDepartmentId === "dc").map(words)).toEqual([
       "606-0020 dc 1500.00 0 Gross pay: RENOVATION", "606-0020 dc 195.00 0 Employer's EPF", "606-0020 dc 30.00 0 Employer's SOCSO", "606-0020 dc 3.00 0 Employer's EIS",
       "914-S001 dc 2500.00 0 Gross pay: PROJECT MANAGEMENT", "914-S001 dc 325.00 0 Employer's EPF", "914-S001 dc 50.00 0 Employer's SOCSO", "914-S001 dc 5.00 0 Employer's EIS",
-      "410-0010 dc 0 3492.00 Net pay owed, Dream Crafter", "410-0020 dc 0 960.00 EPF owed, Dream Crafter", "410-0030 dc 0 120.00 SOCSO owed, Dream Crafter",
-      "410-0040 dc 0 16.00 EIS owed, Dream Crafter", "410-0080 dc 0 20.00 SKBBK owed, Dream Crafter",
+      "360-0020 dc 0 4608.00 Owed to Dream Crafter, which pays its own staff",
     ]);
+    expect(seed.lines.filter((l) => l.accountCode.startsWith("410-")).map((l) => l.subDepartmentId)).toEqual(Array(7).fill("company"));
     expect(journalSaveProblems(seed.lines, totals(seed.lines))).toEqual([]);
     expect(figures).toHaveLength(2);
   });

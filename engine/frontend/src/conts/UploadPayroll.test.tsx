@@ -16,13 +16,14 @@ vi.mock("../vendor/scm/lib/accounting-queries", async (orig) => ({
 import { JournalTab } from "../pages/scm/JournalEntries";
 import { ConfirmProvider } from "../vendor/scm/components/ConfirmDialog";
 
-const ACCOUNTS = ["606-0010", "606-0020", "670-0030", "901-S001", "904-S001", "905-S001", "906-S001", "911-S001", "913-S001", "914-S001", "410-0010", "410-0020", "410-0030", "410-0040", "410-0080", "410-0090"];
+const ACCOUNTS = ["606-0010", "606-0020", "670-0030", "901-S001", "904-S001", "905-S001", "906-S001", "911-S001", "913-S001", "914-S001", "360-0020", "410-0010", "410-0020", "410-0030", "410-0040", "410-0080", "410-0090"];
 const TEAMS = [
   { id: "cleaning", department: "rental", name: "Cleaning", fixedKey: null }, { id: "inhouse", department: "supply", name: "In-house Reno", fixedKey: "theconts" },
   { id: "dc", department: "supply", name: "Renovation (Dream Crafter)", fixedKey: "dreamcrafter" }, { id: "company", department: "shared", name: "Company", fixedKey: "company" },
 ].map((t) => ({ ...t, staffDepartmentId: null, active: true, sort: 1, renoReview: false }));
-/* What the books have of the month: net pay on 410-0010, posted and in a draft. */
-let posted: Array<{ jeNo: string; date: string; creditSen: number }> = [];
+/* What the books have of the month: net pay on 410-0010, posted and in a draft, and Dream Crafter's pay. */
+let posted: Array<{ jeNo: string; date: string; debitSen?: number; creditSen: number }> = [];
+let itsPosted: typeof posted = [];
 let drafts: unknown[] = [];
 const SAVED = {
   id: "je-9", je_no: "JE-9", entry_date: "2026-11-30", source_type: "MANUAL", source_doc_no: null, narration: "Salaries", total_debit_sen: 100, total_credit_sen: 100,
@@ -31,12 +32,13 @@ const SAVED = {
 
 beforeEach(() => {
   posted = [];
+  itsPosted = [];
   drafts = [];
   create.mockReset();
   asked.mockImplementation(async (path: string) => {
     if (path.startsWith("/accounting/accounts")) return { accounts: ACCOUNTS.map((c) => ({ account_code: c, account_name: `ACCOUNT ${c}`, account_type: "EXPENSE", parent_code: null, is_active: true, acc_money: false })) };
     if (path.startsWith("/accounting/sub-departments")) return { subDepartments: TEAMS };
-    if (path.startsWith("/accounting/gl/ledger")) return { blocks: [{ code: "410-0010", lines: posted }] };
+    if (path.startsWith("/accounting/gl/ledger")) return { blocks: [{ code: "410-0010", lines: posted }, { code: "606-0020", lines: itsPosted }] };
     if (path === "/accounting/journal-entries/je-9") return { journalEntry: SAVED, lines: [] };
     return { journalEntries: path.includes("posted=false") ? drafts : [], total: 0 };
   });
@@ -69,7 +71,7 @@ test("both companies' files fill the newest month's journal, and Save draft send
   expect(body.lines[0]).toEqual({ accountCode: "913-S001", debitSen: 100_000, creditSen: 0, notes: "Gross pay: SALES", department: "supply", subDepartmentId: "inhouse" });
   expect(body.lines).toContainEqual({ accountCode: "670-0030", debitSen: 200_000, creditSen: 0, notes: "Gross pay: CLEANING WORKERS", department: "rental", subDepartmentId: "cleaning" });
   expect(body.lines).toContainEqual({ accountCode: "914-S001", debitSen: 300_000, creditSen: 0, notes: "Gross pay: SALES", department: "supply", subDepartmentId: "dc" });
-  expect(body.lines).toContainEqual({ accountCode: "410-0010", debitSen: 0, creditSen: 261_900, notes: "Net pay owed, Dream Crafter", department: "supply", subDepartmentId: "dc" });
+  expect(body.lines).toContainEqual({ accountCode: "360-0020", debitSen: 0, creditSen: 345_600, notes: "Owed to Dream Crafter, which pays its own staff", department: "supply", subDepartmentId: "dc" });
 });
 
 test("the draft just saved opens with Post on it, though it is not in the list, which shows this month", async () => {
@@ -94,6 +96,21 @@ test("another month of the file; a month whose net pay is recorded already is sa
   await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Net pay of October 2026 is recorded already: JE-1 on 31/10/2026, RM 500.00, posted."));
   expect(screen.getAllByRole("listitem").map((x) => x.textContent)).toHaveLength(2);
   expect(screen.getByRole("alert").textContent).toContain("JE-2 on 31/10/2026, RM 1.00, draft.");
+});
+
+test("each company's pay is looked for by itself, and only where its file is here", async () => {
+  posted = [{ jeNo: "JE-1", date: "2026-11-30", debitSen: 0, creditSen: 50_000 }];
+  itsPosted = [{ jeNo: "JE-3", date: "2026-11-30", debitSen: 40_000, creditSen: 0 }];
+  drafts = [{ je_no: "JE-4", entry_date: "2026-11-30", lines: [{ account_code: "914-S001", debit_sen: 700, credit_sen: 0 }, { account_code: "360-0020", debit_sen: 0, credit_sen: 700 }] }];
+  page();
+  upload(crafter());
+  const said = await screen.findByRole("alert");
+  expect(said.textContent).toContain("Dream Crafter's pay of November 2026 is recorded already: JE-3 on 30/11/2026, RM 400.00, posted.");
+  expect(said.textContent).toContain("JE-4 on 30/11/2026, RM 7.00, draft.");
+  expect(said.textContent).not.toContain("JE-1");
+  upload(conts());
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Net pay of November 2026 is recorded already: JE-1 on 30/11/2026, RM 500.00, posted."));
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
 });
 
 test("a file it cannot use says why and opens no form; the blank form and the payroll do not stand together", async () => {
