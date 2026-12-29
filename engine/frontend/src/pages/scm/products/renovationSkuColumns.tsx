@@ -223,7 +223,7 @@ export function renovationItemColumns(opts: {
     disableSort: true,
     getValue: (item) => (isGroupedItem(item) ? item.skus.map(sizeOf).join(', ') : 'One size'),
     render: (item) => (isGroupedItem(item) ? (
-      <span className="inline-flex flex-wrap gap-2">
+      <span className="inline-flex gap-2 max-sm:flex-wrap">
         {item.skus.map((sku) => <SizeButton key={sku.id} sku={sku} isSearchHit={isSearchHitSize(item, sku, opts.searchTerm)} onOpen={opts.onOpenSize} />)}
       </span>
     ) : <span className="text-[12px] text-ink-muted">One size</span>),
