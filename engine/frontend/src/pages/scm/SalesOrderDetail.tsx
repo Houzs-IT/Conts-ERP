@@ -222,6 +222,7 @@ import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { userErrorText } from '../../lib/error-sentences';
 import { usePaintLines } from './paint/usePaintLines';
+import { matchAddedLines, type OrderLineRow } from './paint/matchAddedLines';
 
 /** `rows` in the order `keys` names; rows it does not name keep their own order, after the named ones. */
 function sortByKeys<T extends { key: string }>(rows: readonly T[], keys: readonly string[]): T[] {
@@ -869,8 +870,19 @@ export const SalesOrderDetail = () => {
   const paintLines = usePaintLines({ projectId: printLayoutState.renoRooms?.project?.id ?? null, docNo: docNo ?? '', isEditing, canWrite: can('projects.write') });
   const paintItemIds = () => items.filter((line) => !line.cancelled && line.id in editingDrafts).map((line) => line.id);
   const paintLineName = (itemId: string) => [editingDrafts[itemId].description.trim() || editingDrafts[itemId].itemCode.trim() || 'A line', renoRowRoom[itemId]].filter(Boolean).join(', ');
+  const newPaintName = ({ key, draft }: StagedAddLine) => [draft.description.trim() || draft.itemCode.trim(), renoRowRoom[key]].filter(Boolean).join(', ');
+  const newPaintLines = () => addingDrafts.filter(({ draft }) => paintLines.isNewPaintLine(draft.itemCode));
+  const savePaintOnNewLines = async (savedIdOf: ReadonlyMap<string, string | null>): Promise<string[]> => {
+    const problems: string[] = [];
+    for (const staged of newPaintLines()) {
+      const problem = await paintLines.saveNewLine(staged.key, staged.draft.itemCode, savedIdOf.get(staged.key) ?? null, newPaintName(staged));
+      if (problem) problems.push(problem);
+    }
+    return problems;
+  };
   const paintProblems = (): SaveProblem[] => {
-    const message = paintLines.findProblem(paintItemIds(), paintLineName);
+    const newNames = new Map(newPaintLines().map((staged) => [staged.key, newPaintName(staged)]));
+    const message = paintLines.findProblem([...paintItemIds(), ...newNames.keys()], (lineId) => newNames.get(lineId) ?? paintLineName(lineId));
     return message ? [{ code: 'paint_invalid', message, field: 'Raw materials' }] : [];
   };
   const savePaint = async (): Promise<boolean> => {
@@ -1590,23 +1602,26 @@ export const SalesOrderDetail = () => {
         poFlags += r.flags ?? 0;
       }
       const vo = edits.length || adds.length || discountSen !== undefined
-        ? await authedFetch<{ voNo: string; flags: number }>(`/renovation/sales-orders/${encodeURIComponent(header.doc_no)}/line-edits`, {
+        ? await authedFetch<{ voNo: string; flags: number; newLineIds: Array<string | null> }>(`/renovation/sales-orders/${encodeURIComponent(header.doc_no)}/line-edits`, {
           method: 'POST', body: JSON.stringify({ edits, adds, discountSen, discountRemark, title: 'Changed on the sales order' }),
         })
         : null;
+      const addedDrafts = namedStagedAdds(addingDrafts).filter(({ draft }) => draft.itemCode !== CONTRACT_DISCOUNT_CODE);
+      const newPaintProblems = vo ? await savePaintOnNewLines(new Map(addedDrafts.map(({ key }, i) => [key, vo.newLineIds[i] ?? null]))) : [];
       /* The rooms, last, after the VO has added or removed its lines. */
       if (contractRoomsMoved) await saveRenoRooms();
       setSavingOrder(false);
       endEditSession();
       refreshAfterSave();
       void detail.refetch();
-      notify({
+      await notify({
         title: 'Saved',
         body: vo
           ? `${vo.voNo} raised and applied: ${edits.length + adds.length} line change${edits.length + adds.length === 1 ? '' : 's'}.${discountSen !== undefined ? ` Total discount set to ${fmtMoney(discountSen, header.currency)}.` : ''}${vo.flags ? ` ${vo.flags} PO line${vo.flags === 1 ? '' : 's'} flagged for purchasing to change.` : ''}`
           : lines.length ? `${lines.length} line${lines.length === 1 ? '' : 's'} updated.${poFlags ? ` ${poFlags} PO line${poFlags === 1 ? '' : 's'} flagged for purchasing to tell the supplier.` : ''}` : contractRoomsMoved && !headerMoved && !handle.hasDirectHeaderChanges() ? 'Rooms saved.' : 'Order information saved.',
         tone: 'info',
       });
+      if (newPaintProblems.length > 0) void notify({ title: 'Paint not saved', body: newPaintProblems.join('\n'), tone: 'error' });
     } catch (e) {
       setSavingOrder(false);
       setSaveError(userErrorText(e, 'The changes were not saved. Refresh to check, then try again.'));
@@ -1618,6 +1633,19 @@ export const SalesOrderDetail = () => {
     const it = items.find((x) => x.id === l.salesOrderItemId);
     return !it || l.changeType === 'REMOVE' || (l.newItemCode ?? it.item_code) !== it.item_code
       || (l.newQty ?? it.qty) !== it.qty || (l.newUnitPriceSen ?? it.unit_price_sen) !== it.unit_price_sen;
+  };
+
+  const findAddedLineIds = async (docNo: string): Promise<Map<string, string | null>> => {
+    const knownIds = new Set(items.map((line) => line.id));
+    try {
+      const saved = await authedFetch<{ items: OrderLineRow[] }>(`/mfg-sales-orders/${encodeURIComponent(docNo)}`);
+      return matchAddedLines(
+        namedStagedAdds(addingDrafts).map(({ key, draft }) => ({ key, itemCode: draft.itemCode, qty: draft.qty, remark: draft.remark, room: renoRowRoom[key] ?? '' })),
+        saved.items.filter((line) => !knownIds.has(line.id)),
+      );
+    } catch {
+      return new Map();
+    }
   };
 
   const submitAmendment = async () => {
@@ -1750,6 +1778,7 @@ export const SalesOrderDetail = () => {
           throw err;
         }
       }
+      const newPaintProblems = plan === 'AMENDMENT' && newPaintLines().length > 0 ? await savePaintOnNewLines(await findAddedLineIds(header.doc_no)) : [];
       /* 3. The rooms, last, after any VO has added or removed its lines. */
       if (roomsMoved) await saveRenoRooms();
       setSavingOrder(false);
@@ -1761,7 +1790,8 @@ export const SalesOrderDetail = () => {
       /* Two-lane rework: the server classifies (and may SPLIT) the request —
          product changes go to Purchasing, delivery changes to Logistics, each
          applied by ONE signature. Tell the operator exactly what was raised. */
-      notify(amendmentSubmittedNotice(plan, createdRes, { vo: Boolean(header.vo_locked) }));
+      await notify(amendmentSubmittedNotice(plan, createdRes, { vo: Boolean(header.vo_locked) }));
+      if (newPaintProblems.length > 0) void notify({ title: 'Paint not saved', body: newPaintProblems.join('\n'), tone: 'error' });
     } catch (e) {
       setSavingOrder(false);
       // Same dead end as saveEdit: the amendment's direct-half header PATCH
@@ -2094,6 +2124,8 @@ export const SalesOrderDetail = () => {
        soft warning so the line can be re-attached. */
     const newItemId = (res.item as { id?: string } | null)?.id;
     if (newItemId) renoAddedIds.current[staged.key] = newItemId;
+    const paintProblem = await paintLines.saveNewLine(staged.key, d.itemCode, newItemId ?? null, newPaintName(staged));
+    if (paintProblem) void notify({ title: 'Paint not saved', body: paintProblem, tone: 'error' });
     if (newItemId && d.lineProcessingDate) await saveProcessingDates({ [newItemId]: d.lineProcessingDate });
     if (newItemId && pendingFiles.length > 0) {
       let failed = 0;
@@ -2510,6 +2542,7 @@ export const SalesOrderDetail = () => {
                     canRemove={true}
                     variantsRequired={requireVariants} seedSofaLegDefault={true}
                   />
+                  {renoLines && paintLines.renderNewBlock(staged.key, staged.draft.itemCode, newPaintName(staged))}
                 </div>
               );
   };

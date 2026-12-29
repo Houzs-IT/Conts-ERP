@@ -60,6 +60,14 @@ export async function loadPaintCatalog(db: Db, companyId: number): Promise<Paint
     .sort((left, right) => left.name.localeCompare(right.name));
 }
 
+export async function loadPaintingCodes(db: Db, companyId: number, scope: CategoryScope | null): Promise<string[]> {
+  if (!lineVisible(scope, PAINTING_GROUP, PAINTING_SUB_CATEGORY)) return [];
+  const skus = await rows<{ code: string }>(db,
+    `SELECT code FROM scm.mfg_products WHERE company_id = ? AND category_group = ? AND sub_category = ? AND status::text = 'ACTIVE' ORDER BY code`,
+    companyId, PAINTING_GROUP, PAINTING_SUB_CATEGORY);
+  return skus.map(({ code }) => code);
+}
+
 function paintsFromMaterials(materials: readonly LineMaterial[], catalog: readonly PaintOption[]): SavedPaint[] {
   return catalog.flatMap((paint) => {
     const tins = materials.filter(({ code }) => paint.tins.some((tin) => tin.code === code)).map(({ code, qty }) => ({ code, count: qty }));

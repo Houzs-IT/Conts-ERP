@@ -41,7 +41,7 @@ import { inRenoTx, RenoError, sqlFor } from "../scm/lib/renovation-db";
 import { calculateLine, readLineCalculationRequest, type LineCalculation } from "../scm/lib/material-calculation";
 import { saveMaterialsAndFollow } from "../scm/lib/renovation-line-materials";
 import { readPaintMeasureQuery, suggestPaint, type PaintCalculation } from "../scm/lib/paint-tins";
-import { loadLinePaints, loadPaintCatalog, planPaintSave } from "../services/renovation/paintLines";
+import { loadLinePaints, loadPaintCatalog, loadPaintingCodes, planPaintSave } from "../services/renovation/paintLines";
 import { issueMaterials } from "../scm/lib/renovation-production-stock";
 import { getSupabaseService } from "../db/supabase";
 import { LINK_DAYS, signClientLink } from "../services/renovation/betaClientLink";
@@ -1053,10 +1053,12 @@ app.get("/paints", requirePageAccess("projects.list"), async (c) => {
   if (!co.ok) return c.json(co.refusal, 409);
   const canSeeCosts = isProductCostViewer(c.get("user"));
   return readOr(c, "paint", async () => {
-    const paints = await loadPaintCatalog(db(c), co.companyId);
+    const scope = await categoryScope(c);
+    const [paints, paintingCodes] = await Promise.all([loadPaintCatalog(db(c), co.companyId), loadPaintingCodes(db(c), co.companyId, scope)]);
     return {
       paints: canSeeCosts ? paints : paints.map((paint) => ({ ...paint, tins: paint.tins.map((tin) => ({ ...tin, priceSen: null })) })),
       canSeeCosts,
+      paintingCodes,
     };
   });
 });

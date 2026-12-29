@@ -668,7 +668,7 @@ async function carryAll(db: RenoDb, out: Awaited<ReturnType<typeof applyVo>>, b:
     remark and dates onto the line that replaces it. */
 export async function quickVo(
   db: RenoDb, actor: RenoActor, soDocNo: string, edits: QuickLineEdit[], newLines: QuickLineAdd[], title: string, discountSen?: number, discountRemark?: string,
-): Promise<Awaited<ReturnType<typeof applyVo>>> {
+): Promise<Awaited<ReturnType<typeof applyVo>> & { newLineIds: Array<string | null> }> {
   const head = await readContractHead(db, soDocNo, actor.companyId);
   const wantedDiscountSen = requestedDiscountSen(head.discountSoItemId, edits, discountSen);
   const lineEdits = edits.filter((e) => e.soItemId !== head.discountSoItemId);
@@ -681,7 +681,9 @@ export async function quickVo(
   if (discountChange) await db.q(`update scm.reno_variation_orders set discount_change = $2::text::jsonb where id = $1`, [vo.id, JSON.stringify(discountChange)]);
   const out = await applyVo(db, actor, vo.id, { version: saved.version });
   await carryAll(db, out, b);
-  return out;
+  const newLineIds = b.carries.filter((carry) => carry.fromSoItemId === null)
+    .map((carry) => out.added.find((added) => added.voLineId === carry.lineId)?.soItemId ?? null);
+  return { ...out, newLineIds };
 }
 
 /** A new VO saved with its first edits in one go, so a VO opened and left never exists. */

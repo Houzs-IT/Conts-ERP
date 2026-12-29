@@ -202,6 +202,11 @@
   text-transform: uppercase;
 }
 
+@container (min-width: 992px) {
+  .row { position: relative; }
+  .actions > .newTag { position: absolute; top: -7px; left: 34px; }
+}
+
 /* The slim label above a room's lines that are already on a delivery order or invoice. */
 .divider {
   display: flex;

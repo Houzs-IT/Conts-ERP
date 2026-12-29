@@ -1,7 +1,7 @@
 export type PaintUnit = 'sqft' | 'L';
 export interface PaintTin { code: string; litres: number; isPriced: boolean; priceSen: number | null }
 export interface PaintOption { key: string; name: string; coveragePerLitre: number | null; tins: PaintTin[] }
-export interface PaintCatalog { paints: PaintOption[]; canSeeCosts: boolean }
+export interface PaintCatalog { paints: PaintOption[]; canSeeCosts: boolean; paintingCodes: string[] }
 
 export interface PaintMeasure {
   need: number | null;

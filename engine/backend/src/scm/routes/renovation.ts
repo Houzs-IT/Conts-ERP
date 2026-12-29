@@ -833,7 +833,7 @@ async function runQuickVo(
   const out = await ctx.tx((db) => quickVo(db, actor, docNo, edits, adds, title, discountSen, discountRemark));
   await onRenovationSoLinesChanged(out.soDocNo, ctx.sqlRead);
   const posting = await postContractAfterCommit(c, actor, out.soDocNo, out.docDate);
-  return { voNo: out.voNo, netSen: out.netSen, revisedContractSen: out.revisedContractSen, flags: out.flags, posting };
+  return { voNo: out.voNo, netSen: out.netSen, revisedContractSen: out.revisedContractSen, flags: out.flags, newLineIds: out.newLineIds, posting };
 }
 
 renovation.get('/sales-orders/:docNo/po-flags', handle(null, async (c, { sqlRead }) => c.json({ flags: await listPoFlags(sqlRead, param(c, 'docNo')) })));

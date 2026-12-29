@@ -10,10 +10,18 @@ interface EditedPaintLine { baseline: PaintLineDraft; draft: PaintLineDraft; clo
 type EditedPaintLines = Partial<Record<string, EditedPaintLine>>;
 type PaintSaveOutcome = { ok: true; savedCount: number } | { ok: false; message: string };
 
+const blankLine = (): EditedPaintLine => {
+  const draft: PaintLineDraft = { isCalculated: false, rows: [] };
+  return { baseline: draft, draft, closedBy: null };
+};
+
 interface PaintLinesOptions { projectId: number | null; docNo: string; isEditing: boolean; canWrite: boolean }
 
 export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLinesOptions): {
   renderBlock: (itemId: string, lineName: string) => ReactNode;
+  renderNewBlock: (lineKey: string, itemCode: string, lineName: string) => ReactNode;
+  isNewPaintLine: (itemCode: string) => boolean;
+  saveNewLine: (lineKey: string, itemCode: string, savedItemId: string | null, lineName: string) => Promise<string>;
   findProblem: (keptItemIds: readonly string[], nameOf: (itemId: string) => string) => string;
   hasChanges: (keptItemIds: readonly string[]) => boolean;
   save: (keptItemIds: readonly string[]) => Promise<PaintSaveOutcome>;
@@ -22,7 +30,7 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
   const isEnabled = isEditing && projectId !== null;
   const linesQuery = useLinePaints(projectId, docNo, isEnabled);
   const savedLines = isEnabled ? linesQuery.data?.lines : undefined;
-  const catalogQuery = usePaintCatalog(isEnabled && Object.keys(savedLines ?? {}).length > 0);
+  const catalogQuery = usePaintCatalog(isEnabled);
   const catalog = catalogQuery.data;
   const [editedLines, setEditedLines] = useState<EditedPaintLines>({});
   const lastRowId = useRef(0);
@@ -57,10 +65,10 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
       return line && !isSameDraft(line.baseline, line.draft) ? [[itemId, line]] : [];
     });
 
-  const renderBlock = (itemId: string, lineName: string): ReactNode => {
-    if (!savedLines || !(itemId in savedLines)) return null;
-    lineNames.current[itemId] = lineName;
-    const line = editedLines[itemId];
+  const isNewPaintLine = (itemCode: string): boolean =>
+    isEnabled && canWrite && (catalog?.paintingCodes.includes(itemCode.trim()) ?? false);
+
+  const renderLine = (lineId: string, lineName: string, line: EditedPaintLine | undefined): ReactNode => {
     if (!line || !catalog) {
       return (
         <p role="status" className="text-[12px] text-ink-secondary">
@@ -75,11 +83,32 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
         catalog={catalog}
         closedBy={line.closedBy}
         canEdit={canWrite}
-        unlistedTins={savedLines[itemId]?.unlistedTins ?? []}
-        onChange={(draft: PaintLineDraft) => setEditedLines((current) => ({ ...current, [itemId]: { ...line, ...current[itemId], draft } }))}
+        unlistedTins={savedLines?.[lineId]?.unlistedTins ?? []}
+        onChange={(draft: PaintLineDraft) => setEditedLines((current) => ({ ...current, [lineId]: { ...line, ...current[lineId], draft } }))}
         takeRowId={takeRowId}
       />
     );
+  };
+
+  const renderBlock = (itemId: string, lineName: string): ReactNode => {
+    if (!savedLines || !(itemId in savedLines)) return null;
+    lineNames.current[itemId] = lineName;
+    return renderLine(itemId, lineName, editedLines[itemId]);
+  };
+
+  const renderNewBlock = (lineKey: string, itemCode: string, lineName: string): ReactNode =>
+    isNewPaintLine(itemCode) ? renderLine(lineKey, lineName, editedLines[lineKey] ?? blankLine()) : null;
+
+  const saveNewLine = async (lineKey: string, itemCode: string, savedItemId: string | null, lineName: string): Promise<string> => {
+    const [pendingLine] = isNewPaintLine(itemCode) ? changedLines([lineKey]) : [];
+    if (!pendingLine || projectId === null || !catalog) return '';
+    if (savedItemId === null) return `${lineName}: the paint was not saved because the new line is not on the order yet.`;
+    try {
+      await savePaintLine(projectId, savedItemId, toSaveRequest(pendingLine[1].draft, catalog.paints));
+      return '';
+    } catch (error) {
+      return `${lineName}: the line is saved, but its paint is not. ${userErrorText(error, 'Check your connection.')} Press Edit and add the paint again.`;
+    }
   };
 
   const findProblem = (keptItemIds: readonly string[], nameOf: (itemId: string) => string): string => {
@@ -112,5 +141,5 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
     }
   };
 
-  return { renderBlock, findProblem, hasChanges: (keptItemIds) => changedLines(keptItemIds).length > 0, save };
+  return { renderBlock, renderNewBlock, isNewPaintLine, saveNewLine, findProblem, hasChanges: (keptItemIds) => changedLines(keptItemIds).length > 0, save };
 }
