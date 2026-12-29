@@ -12,6 +12,7 @@
    Same fake-PostgREST harness as tests/depositInvoices.test.ts. */
 
 import { describe, expect, test } from 'vitest';
+import { yymmFor } from '../src/services/documentRefs';
 import { fakeSb, type Row } from '../src/scm/lib/fake-postgrest';
 import { autoFinalInvoiceForOrder, deliveredUninvoiced, invoiceDeliveredOrders } from '../src/scm/lib/auto-final-invoice';
 import { createSalesInvoiceFromDoLines } from '../src/scm/lib/si-from-do';
@@ -28,7 +29,7 @@ const CHART: Row[] = [
   acct('509-0000', 'DEPOSIT PAY BY CUSTOMER', 'INCOME'),
 ];
 const ON = { company_id: CO, deposit_invoice_enabled: true, deposit_invoice_from: '2026-09-01' };
-const yymm = (): string => { const d = new Date(); return `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const yymm = (): string => yymmFor();
 
 const doLine = (id: string, over: Row = {}): Row => ({
   id, company_id: CO, delivery_order_id: 'do-1', item_code: 'SOFA-3S', item_group: 'sofa', description: '3-seater', description2: null, uom: 'UNIT',

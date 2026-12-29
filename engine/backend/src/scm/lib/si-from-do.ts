@@ -21,6 +21,7 @@
 // core needs them and a lib may not import a route.
 // ----------------------------------------------------------------------------
 
+import { yymmFor } from '../../services/documentRefs';
 import { lineDiscountShare } from '../shared/line-discount-share';
 import { unknownProductCodeRefusal } from './validate-item-codes';
 import { normalizePhone, buildVariantSummary, isServiceLine } from '../shared';
@@ -45,8 +46,7 @@ type Db = any;
 
 /** The next invoice number under a company's prefix: {prefix}SI-YYMM-NNN. */
 export const nextSiNumber = async (sb: Db, prefix: string): Promise<string> => {
-  const d = new Date();
-  const yymm = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const yymm = yymmFor();
   return mintMonthlyDocNo(sb, 'sales_invoices', 'invoice_number', `${prefix}SI-${yymm}`);
 };
 
