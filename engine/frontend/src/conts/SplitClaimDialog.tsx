@@ -1,7 +1,8 @@
 // Conts only (not part of Houzs's code): Split, on a petty cash claim waiting for a check (finance, 29 Dec 2026): several
 // receipts handed in as one claim. Its files are cut into pages and read; each receipt gets a line with its own account,
 // department, unit or project, description and amount, beside the page it came from. Check and book checks the claim with
-// those lines. The lines must equal the claim, unless finance ticks that the claim's amount is wrong.
+// those lines. The lines must equal the claim, unless finance ticks that the claim's amount is wrong. Save draft keeps the
+// lines as they are, booking nothing: opened again, Split goes on from them and reads no page a second time.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../components/Button";
 import { Modal } from "../vendor/scm/components/Modal";
@@ -9,12 +10,12 @@ import { MoneyInput } from "../vendor/scm/components/MoneyInput";
 import { SearchCombo } from "../vendor/scm/components/SearchCombo";
 import { PV_FILE_ACCEPT, fileToBase64, useExtractBills, type ExtractedBill } from "../vendor/scm/lib/payment-voucher-queries";
 import { splitPdfPages } from "../vendor/scm/lib/pdf-split-request";
-import { fmtSenPlain } from "../vendor/shared/format";
+import { fmtDate, fmtSenPlain } from "../vendor/shared/format";
 import { userErrorText } from "../lib/error-sentences";
 import { Money } from "./ClaimsParts";
-import { financeReceiptFileUrl, type Receipt } from "./claimsQueries";
+import { financeReceiptFileUrl, type Receipt, type SplitDraftLine } from "./claimsQueries";
 import { LineSubSelect, LineTarget, repurpose, useProjectSides } from "./VoucherLineFor";
-import { addedLine, linesAsSent, linesFromReads, linesToSend, needs, totalOf, unfinished, type SplitLine } from "./splitClaim";
+import { addedLine, linesAsSent, linesFromDraft, linesFromReads, linesToKeep, linesToSend, needs, totalOf, unfinished, type SplitLine } from "./splitClaim";
 import { useSubDepartments } from "./subDepartmentQueries";
 import styles from "../pages/scm/SalesOrderDetail.module.css";
 
@@ -29,18 +30,22 @@ async function receiptFile(receiptId: string, f: Receipt["files"][number]): Prom
   try { return new File([await (await fetch(url)).blob()], f.fileName, { type: f.mime }); } finally { URL.revokeObjectURL(url); }
 }
 
-export function SplitClaimDialog({ receipt, accounts, onCheck, onClose }: {
+export function SplitClaimDialog({ receipt, accounts, onCheck, onSaveDraft, onClose }: {
   receipt: Receipt; accounts: { code: string; name: string }[]; onClose: () => void;
   /** Checks the claim with these lines; the reason when it was not checked, null when it was. */
   onCheck: (lines: ReturnType<typeof linesToSend>) => Promise<string | null>;
+  /** Keeps the lines as they are; the reason when they were not saved, null when they were. */
+  onSaveDraft: (draft: { lines: SplitDraftLine[]; changeTotal: boolean }) => Promise<string | null>;
 }) {
   const [pages, setPages] = useState<Page[]>([]);
   const [shown, setShown] = useState(0);
-  const [lines, setLines] = useState<SplitLine[]>(() => linesAsSent(receipt.lines));
-  const [notes, setNotes] = useState<string[]>([]);
+  /* A draft goes on where it was left, unless the claim's own lines changed since. */
+  const [draft] = useState(() => (receipt.splitDraft ? linesFromDraft(receipt.lines, receipt.splitDraft) : null));
+  const [lines, setLines] = useState<SplitLine[]>(() => draft ?? linesAsSent(receipt.lines));
+  const [notes, setNotes] = useState<string[]>(() => (receipt.splitDraft && !draft ? ["The claim has changed since the draft was saved, so the draft is not used."] : []));
   const [reading, setReading] = useState<string | null>("Opening the receipts…");
-  const [changeTotal, setChangeTotal] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [changeTotal, setChangeTotal] = useState(() => draft != null && receipt.splitDraft!.changeTotal);
+  const [saving, setSaving] = useState<"check" | "draft" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const subs = useSubDepartments().data?.subDepartments ?? [];
   const sideOf = useProjectSides();
@@ -49,12 +54,12 @@ export function SplitClaimDialog({ receipt, accounts, onCheck, onClose }: {
   const options = useMemo(() => accounts.map((a) => ({ value: a.code, label: `${a.code} ${a.name}` })), [accounts]);
 
   /* Read once, when it opens. Closed meanwhile, no further page is read. */
-  const latest = useRef({ receipt, accounts, readOne });
+  const latest = useRef({ receipt, accounts, readOne, drafted: draft != null });
   useEffect(() => {
     let stopped = false;
     const closed = () => stopped;
     const urls: string[] = [];
-    const { receipt: r, accounts: known, readOne: read } = latest.current;
+    const { receipt: r, accounts: known, readOne: read, drafted } = latest.current;
     void (async () => {
       const said: string[] = [];
       const files: File[] = [];
@@ -73,6 +78,7 @@ export function SplitClaimDialog({ receipt, accounts, onCheck, onClose }: {
       }
       if (closed()) return;
       setPages(files.map((file) => { const url = URL.createObjectURL(file); urls.push(url); return { file, url }; }));
+      if (drafted) { setNotes(said); setReading(null); return; }
       const reads: ExtractedBill[] = new Array(files.length);
       let next = 0, done = 0;
       const say = () => { if (!closed()) setReading(`Reading the receipts… ${done} of ${files.length} pages`); };
@@ -90,7 +96,7 @@ export function SplitClaimDialog({ receipt, accounts, onCheck, onClose }: {
       if (closed()) return;
       const out = linesFromReads(r.lines, reads, new Set(known.map((a) => a.code)));
       setLines(out.lines);
-      setNotes([...said, ...out.notes]);
+      setNotes((before) => [...before, ...said, ...out.notes]);
       setReading(null);
     })();
     return () => { stopped = true; urls.forEach((u) => URL.revokeObjectURL(u)); };
@@ -103,18 +109,18 @@ export function SplitClaimDialog({ receipt, accounts, onCheck, onClose }: {
   const ready = !reading && open === 0 && (off === 0 || changeTotal);
   /* An owner's part stays only while a line is for that unit. */
   const lost = (receipt.recoveries ?? []).some((x) => !lines.some((l) => l.unitId === x.unitId));
-  const save = async () => {
-    setSaving(true); setError(null);
+  const save = async (how: "check" | "draft") => {
+    setSaving(how); setError(null);
     try {
-      const why = await onCheck(linesToSend(lines, sideOf));
+      const why = how === "check" ? await onCheck(linesToSend(lines, sideOf)) : await onSaveDraft({ lines: linesToKeep(lines, sideOf), changeTotal: changeTotal && off !== 0 });
       if (why) setError(why); else onClose();
-    } finally { setSaving(false); }
+    } finally { setSaving(null); }
   };
   const page = pages.at(shown);
   const need = (on: boolean) => (on ? "block rounded ring-2 ring-warning-text" : "block");
   return (
     <Modal title={`Split ${receipt.receiptNo}, RM ${fmtSenPlain(receipt.amountSen)}`} ariaLabel={`Split ${receipt.receiptNo}`} width="min(1280px, 100%)" onClose={() => { if (!saving) onClose(); }}>
-      {reading ? <div role="status">{reading}</div> : <div className="text-sm text-ink-muted">Compare each line with its page before you book it.</div>}
+      {reading ? <div role="status">{reading}</div> : <div className="text-sm text-ink-muted">Compare each line with its page before you book it.{draft && ` Draft saved ${receipt.splitDraft!.savedBy ? `by ${receipt.splitDraft!.savedBy} ` : ""}on ${fmtDate(receipt.splitDraft!.savedAt)}.`}</div>}
       {notes.length > 0 && <ul className="text-sm text-warning-text" style={{ margin: 0, paddingLeft: 18 }}>{notes.map((n) => <li key={n}>{n}</li>)}</ul>}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-start" }}>
         {page && (
@@ -135,7 +141,7 @@ export function SplitClaimDialog({ receipt, accounts, onCheck, onClose }: {
                 style={{ border: "1px solid var(--line)", borderRadius: 10, padding: 12, background: "var(--c-paper)" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                   <strong>Line {n}{l.page != null ? `, page ${l.page}` : ""}</strong>
-                  {lines.length > 1 && <Button className="h-8" variant="ghost" aria-label={`Remove line ${n}`} disabled={saving} onClick={() => setLines((all) => all.filter((x) => x.rid !== l.rid))}>Remove</Button>}
+                  {lines.length > 1 && <Button className="h-8" variant="ghost" aria-label={`Remove line ${n}`} disabled={!!saving} onClick={() => setLines((all) => all.filter((x) => x.rid !== l.rid))}>Remove</Button>}
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 10 }}>
                   <label className={styles.field}><span className={styles.fieldLabel}>Description</span>
@@ -152,7 +158,7 @@ export function SplitClaimDialog({ receipt, accounts, onCheck, onClose }: {
               </div>
             );
           })}
-          {!reading && <div><Button className="h-8" variant="secondary" disabled={saving || lines.length >= MAX_LINES} onClick={() => setLines((all) => [...all, addedLine(all)])}>Add a line</Button></div>}
+          {!reading && <div><Button className="h-8" variant="secondary" disabled={!!saving || lines.length >= MAX_LINES} onClick={() => setLines((all) => [...all, addedLine(all)])}>Add a line</Button></div>}
         </div>
       </div>
       {!reading && (
@@ -173,8 +179,9 @@ export function SplitClaimDialog({ receipt, accounts, onCheck, onClose }: {
       {!reading && lost && <div className="text-warning-text">An owner pays back part of this claim. No line is for that unit now, so the owner will not be charged.</div>}
       {error && <div role="alert" className="text-err">{error}</div>}
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-        <Button variant="secondary" disabled={saving} onClick={onClose}>Cancel</Button>
-        <Button disabled={!ready || saving} onClick={() => void save()}>{saving ? "Booking…" : "Check and book"}</Button>
+        <Button variant="secondary" disabled={!!saving} onClick={onClose}>Cancel</Button>
+        <Button variant="secondary" disabled={!!reading || !!saving || lines.length === 0} onClick={() => void save("draft")}>{saving === "draft" ? "Saving…" : "Save draft"}</Button>
+        <Button disabled={!ready || !!saving} onClick={() => void save("check")}>{saving === "check" ? "Booking…" : "Check and book"}</Button>
       </div>
     </Modal>
   );

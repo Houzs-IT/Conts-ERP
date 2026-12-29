@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { Receipt } from "./claimsQueries";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { Receipt, SplitDraftLine } from "./claimsQueries";
 
 // Split on a petty cash claim (finance, 29 Dec 2026): the PDF is cut and read page by page, each receipt a line beside
 // its page; it is booked only when every line is filled in and the lines equal the claim, or finance says the claim is wrong.
@@ -40,8 +40,9 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 const book = () => screen.getByRole<HTMLButtonElement>("button", { name: "Check and book" });
+const onSaveDraft = vi.fn(async (_d: { lines: SplitDraftLine[]; changeTotal: boolean }) => null as string | null);
 const open = async (onCheck = vi.fn(async (_l: unknown[]) => null as string | null), onClose = vi.fn(), receipt = claim) => {
-  render(<SplitClaimDialog receipt={receipt} accounts={[{ code: "905-0000", name: "MATERIALS" }]} onCheck={onCheck} onClose={onClose} />);
+  render(<SplitClaimDialog receipt={receipt} accounts={[{ code: "905-0000", name: "MATERIALS" }]} onCheck={onCheck} onSaveDraft={onSaveDraft} onClose={onClose} />);
   expect(book().disabled).toBe(true);
   await screen.findByLabelText("Line 1 description");
   return { onCheck, onClose };
@@ -75,6 +76,30 @@ describe("Split a petty cash claim", () => {
     amount(2, "200");
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(book().disabled).toBe(false);
+  });
+  it("saves a draft half done, and goes on from it without reading the pages again", async () => {
+    const { onCheck, onClose } = await open();
+    account(1); amount(2, "150");
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(onCheck).not.toHaveBeenCalled();
+    const saved = onSaveDraft.mock.calls.at(-1)![0];
+    expect(saved).toMatchObject({ changeTotal: false, lines: [{ fromId: "L1", page: 1, accountCode: "905-0000", amountSen: 30000 }, { fromId: "L1", page: 2, accountCode: "", amountSen: 15000 }] });
+    cleanup(); extract.mockClear();
+    const again = await open(undefined, undefined, { ...claim, splitDraft: { ...saved, savedBy: "Chew", savedAt: "2026-12-29T08:00:00Z" } });
+    await waitFor(() => expect(screen.getByText(/Draft saved by Chew/)).toBeTruthy());
+    expect(extract).not.toHaveBeenCalled();
+    expect(screen.getByText("Line 2, page 2")).toBeTruthy();
+    account(2); amount(2, "200");
+    fireEvent.click(book());
+    await waitFor(() => expect(again.onClose).toHaveBeenCalled());
+    expect(again.onCheck).toHaveBeenCalledWith([expect.objectContaining({ id: "L1", amountSen: 30000 }), expect.objectContaining({ id: "L1", amountSen: 20000, accountCode: "905-0000" })]);
+  });
+  it("a draft of a claim that has changed since is not used, and says so", async () => {
+    const line = { fromId: "GONE", page: 1, description: "Old", accountCode: "", amountSen: 1, department: "shared" as const, subDepartmentId: null, unitId: null, projectId: null };
+    await open(undefined, undefined, { ...claim, splitDraft: { lines: [line], changeTotal: false, savedBy: null, savedAt: "2026-12-29T08:00:00Z" } });
+    expect(screen.getByText(/the draft is not used/)).toBeTruthy();
+    expect(extract).toHaveBeenCalledTimes(2);
   });
   it("stays open and says why when the claim is not checked", async () => {
     const { onClose } = await open(vi.fn(async () => "CLM-1 is not waiting for a check."));

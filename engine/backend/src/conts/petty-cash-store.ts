@@ -94,6 +94,21 @@ export async function departmentNames(sb: Db): Promise<Map<string, string>> {
   return new Map(((data ?? []) as Array<{ id: string; name: string }>).map(d => [String(d.id), d.name]));
 }
 
+/** A claim's split saved half done (migration 0573; finance, 29 Dec 2026): finance's lines, as its Split shows them. */
+export type SplitDraft = { lines: unknown[]; changeTotal: boolean; savedBy: string | null; savedAt: string };
+/** The drafts of these claims. Before migration 0573 runs the table is missing: none, so the list still opens. */
+export async function splitDraftsOf(sb: Db, receiptIds: string[]): Promise<Map<string, SplitDraft>> {
+  const out = new Map<string, SplitDraft>();
+  for (let i = 0; i < receiptIds.length; i += 200) {
+    const { data, error } = await sb.from('staff_receipt_split_drafts').select('receipt_id, lines, change_total, saved_by, saved_at').in('receipt_id', receiptIds.slice(i, i + 200));
+    if (error) { console.warn('[petty-cash] split drafts not read:', error.message); return out; }
+    for (const d of (data ?? []) as Array<{ receipt_id: string; lines: unknown[]; change_total: boolean; saved_by: string | null; saved_at: string }>) {
+      out.set(String(d.receipt_id), { lines: d.lines, changeTotal: d.change_total === true, savedBy: d.saved_by, savedAt: String(d.saved_at) });
+    }
+  }
+  return out;
+}
+
 /** A receipt as the screens show it. */
 export function receiptView(r: ReceiptRow, lines: ReceiptLineRow[], files: ReceiptFileRow[], names: Map<string, string>,
   poNumbers: Map<string, string> = new Map()) {

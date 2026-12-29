@@ -55,6 +55,8 @@ export const TITLES: Readonly<Partial<Record<string, string>>> = {
   "PUT /api/scm/accounting/petty-cash/receipts/:id/purchase-order": "Link {a petty cash receipt} to a purchase order",
   "POST /api/scm/accounting/petty-cash/receipts/:id/reject": "Reject {a petty cash receipt}",
   "POST /api/scm/accounting/petty-cash/receipts/:id/repaid": "Mark {a petty cash receipt} as paid back",
+  "PUT /api/scm/accounting/petty-cash/receipts/:id/split-draft": "Save a draft split of {a petty cash receipt}",
+  "POST /api/scm/accounting/petty-cash/receipts/:id/undo-check": "Undo the check of {a petty cash receipt}",
   "POST /api/scm/accounting/petty-cash/receipts/:id/voucher": "Make a payment voucher from {a petty cash receipt}",
   "POST /api/scm/accounting/petty-cash/receipts/:id/write-off": "Write off {a petty cash receipt}",
   "POST /api/scm/accounting/post/pi/:invoiceNumber": "Post a supplier invoice to the accounts",
