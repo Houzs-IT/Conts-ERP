@@ -1,5 +1,6 @@
 // Store-reviewer mode (functions/_lib/review.ts, scripts/review-setup.mjs), against a real server and database.
-// It starts `wrangler pages dev` itself, three times: with the review setting, without it, and with a wrong one.
+// It starts `wrangler pages dev` itself: with the REVIEW_HYPERDRIVE binding, without it, and with wrong ones. The
+// binding is written into wrangler.toml for the run (wrangler pages dev reads no other file) and put back after.
 //   1. the login pos_review reaches nothing outside schema review, asked directly in SQL
 //   2. every GET route, asked by the reviewer with real ids, returns no marker of a real row (office and field)
 //   3. every write route, asked by the reviewer with real ids, leaves every real, demo and public table as it was
@@ -10,6 +11,8 @@
 // It writes into that throwaway database (marked rows and the review copy).
 import postgres from 'postgres';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { createServer as tcpServer } from 'node:net';
 import { createHmac, randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -24,7 +27,7 @@ if (!DB || !/@(127\.0\.0\.1|localhost)[:/]/.test(DB)) { console.error('Set CI_DB
 const PORT = Number(process.env.PORT ?? 8791);
 const BASE = `http://localhost:${PORT}`;
 const SECRET = 'store-review-check-secret-0123456789';
-const as = (user) => { const u = new URL(DB); u.username = user; u.password = user === 'pos_app' ? 'ci' : ''; return u.toString(); };
+const as = (user) => { const u = new URL(DB); u.username = user; u.password = user === 'pos_app' ? 'ci' : 'local'; return u.toString(); };
 const sql = postgres(DB, { max: 1, prepare: false, onnotice: () => {} });
 
 // -- marked "real" rows, and real sign-ins ----------------------------------------------------------------------
@@ -56,55 +59,85 @@ check('the copy is built and its login is confined', /reaches the copy only/.tes
 check('...and it is run again without harm', /reaches the copy only/.test(setup('--apply', '--confirm=BUILD-REVIEW-COPY')));
 check('...and prints no password or PIN', !built.includes(password) && !built.includes(pin), 'a secret is in the output');
 
-// -- the guided run (scripts/review-setup.command): answers only, and the app is handed its login by wrangler -------
+// -- the guided run (scripts/review-setup.command): answers only, and it leaves the app alone --------------------
 const scratch = mkdtempSync(join(tmpdir(), 'review-guided-'));
-const fake = join(scratch, 'wrangler.js');
-const got = join(scratch, 'secret.txt');
-writeFileSync(fake, `const a = process.argv.slice(2).join(' '); const fs = require('fs');
-  if (a === 'pages project list') console.log('theconts-os');
-  if (a.startsWith('pages secret put')) fs.writeFileSync(${JSON.stringify(got)}, fs.readFileSync(0));`);
 const guided = (...answers) => execFileSync(process.execPath, ['scripts/review-setup.mjs', '--prompt'],
-  { env: { ...process.env, REVIEW_WRANGLER_JS: fake }, input: answers.join('\n'), encoding: 'utf8' });
+  { env: { ...process.env }, input: answers.join('\n'), encoding: 'utf8' });
 check('guided: without BUILD nothing is changed', /Nothing was changed/.test(guided(DB, '')));
-const answered = guided(DB, 'BUILD', password, password, pin, pin, 'CONNECT');
-check('guided: the copy is built and the app is given its login', /The app has the review login/.test(answered), answered);
-const given = new URL(readFileSync(got, 'utf8'));
-check('...the login it is given is pos_review with a new password', given.username === 'pos_review' && given.password.length >= 32, given.username);
-check('...and none of the secrets is printed', ![password, pin, given.password].some((v) => answered.includes(v)), 'a secret is in the output');
+const answered = guided(DB, 'BUILD', password, password, pin, pin);
+check('guided: the copy is built and the app is not changed', /reaches the copy only/.test(answered) && /The app was not changed/.test(answered), answered);
+check('...and none of the secrets is printed', ![password, pin].some((v) => answered.includes(v)), 'a secret is in the output');
 
 // -- as .github/workflows/review-copy.yml runs it: public logs, so what is printed matters as much as what is done --
-writeFileSync(fake, `const a = process.argv.slice(2).join(' '); const fs = require('fs'); const got = ${JSON.stringify(got)};
-  if (process.env.DATABASE_URL || process.env.REVIEW_PASSWORD || process.env.REVIEW_PIN) process.exit(9);
-  if (a === 'pages project list') console.log('theconts-os');
-  if (a.startsWith('pages secret list') && fs.existsSync(got)) console.log('  - REVIEW_DATABASE_URL: Value Encrypted');
-  if (a.startsWith('pages secret put')) fs.writeFileSync(got, fs.readFileSync(0));`);
-rmSync(got);
+// A stand-in for Cloudflare's API: the Hyperdrive configs of the account, and what the token may do.
+let rights = 'edit';
+const configs = [], writes = [];
+const cloudflare = createServer((req, res) => {
+  let text = '';
+  req.on('data', (d) => { text += d; });
+  req.on('end', () => {
+    const answer = (status, result) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify({ success: status === 200, result, errors: status === 200 ? [] : [{ code: status, message: 'refused' }] })); };
+    const id = req.url.match(/hyperdrive\/configs\/(\w+)$/)?.[1];
+    if (rights === 'none' || (rights === 'read' && req.method !== 'GET')) return answer(403);
+    if (req.method === 'GET') return answer(id && !configs.some((c) => c.id === id) ? 404 : 200, id ? configs.find((c) => c.id === id) : configs);
+    const body = JSON.parse(text);
+    if (!body.name) return answer(400);
+    writes.push({ method: req.method, body });
+    const { password: _, ...origin } = body.origin;
+    const config = { ...body, origin, id: id ?? 'f'.repeat(32) };
+    configs.splice(0, configs.length, config);
+    answer(200, config);
+  });
+});
+await new Promise((r) => cloudflare.listen(0, '127.0.0.1', r));
 const admin = new URL(DB);
 admin.password ||= 'ci-admin-secret'; // trust auth ignores it; it stands for the real one in the output checks
-const workflow = (env, ...args) => {
-  const run = spawnSync(process.execPath, ['scripts/review-setup.mjs', '--public-log', '--app-login=auto', ...args],
-    { env: { ...process.env, GITHUB_ACTIONS: 'true', REVIEW_WRANGLER_JS: fake, DATABASE_URL: admin.toString(), REVIEW_PASSWORD: '', REVIEW_PIN: '', REVIEW_DB_PASSWORD: '', ...env }, encoding: 'utf8' });
-  return { code: run.status, out: `${run.stdout}${run.stderr}` };
-};
+// Not execFileSync: the stand-in above answers from this process.
+const workflow = (env, ...args) => new Promise((resolve) => {
+  const run = spawn(process.execPath, ['scripts/review-setup.mjs', '--public-log', ...args, '--app-login=auto'],
+    { env: { ...process.env, GITHUB_ACTIONS: 'true', REVIEW_CF_API: `http://127.0.0.1:${cloudflare.address().port}`, CLOUDFLARE_API_TOKEN: 'zz-token', DATABASE_URL: admin.toString(), REVIEW_PASSWORD: '', REVIEW_PIN: '', REVIEW_DB_PASSWORD: '', ...env } });
+  let out = '';
+  run.stdout.on('data', (d) => { out += d; });
+  run.stderr.on('data', (d) => { out += d; });
+  run.on('close', (code) => resolve({ code, out }));
+});
 // An add-mask line is read by the runner and never shown.
 const shown = (out) => out.split('\n').filter((l) => !l.startsWith('::add-mask::')).join('\n');
-const told = (out) => [admin.toString(), admin.password, admin.host, OFFICE.email, password, pin].filter((v) => shown(out).includes(v));
+const told = (out) => [admin.toString(), admin.password, admin.host, OFFICE.email, password, pin, 'zz-token'].filter((v) => shown(out).includes(v));
 const apply = ['--apply', '--confirm=BUILD-REVIEW-COPY'];
-const planned = workflow({});
-check('workflow plan: changes nothing and says the app has no login yet', planned.code === 0 && /Nothing was changed/.test(planned.out) && /a new one will be made/.test(planned.out) && !existsSync(got), planned.out);
-check('workflow apply without the confirm words is refused', workflow({}, '--apply').code === 1 && !existsSync(got));
-const first = workflow({}, ...apply);
-check('workflow apply: builds, reads back on a new connection and hands the app a login', first.code === 0 && /3 of 3 sign-ins set, 0 column\(s\) behind, 0 unsafe/.test(first.out) && existsSync(got), first.out);
-const handed = new URL(readFileSync(got, 'utf8'));
+for (const [held, says] of [['read', /may read Hyperdrive configs but NOT create them/], ['none', /may NOT read or create/]]) {
+  rights = held;
+  const look = await workflow({});
+  check(`workflow plan, token that may ${held === 'read' ? 'only read' : 'do nothing'}: says so and changes nothing`, look.code === 0 && says.test(look.out) && /Nothing was changed/.test(look.out) && !writes.length, look.out);
+  const tried = await workflow({}, ...apply);
+  check('...and apply is refused before anything is written', tried.code === 1 && /Hyperdrive: Edit/.test(tried.out) && /Nothing was changed/.test(tried.out) && !writes.length, tried.out);
+}
+rights = 'edit';
+const planned = await workflow({});
+check('workflow plan: says the token may create, and makes nothing', planned.code === 0 && /may create Hyperdrive configs/.test(planned.out) && /Nothing was changed/.test(planned.out) && /in a new Hyperdrive config/.test(planned.out) && !writes.length, planned.out);
+check('workflow apply without the confirm words is refused', (await workflow({}, '--apply')).code === 1 && !writes.length);
+const first = await workflow({}, ...apply);
+check('workflow apply: builds, reads back on a new connection and makes the config', first.code === 0 && /3 of 3 sign-ins set, 0 column\(s\) behind, 0 unsafe/.test(first.out) && writes.length === 1, first.out);
+const made = writes[0]?.body;
+check('...for pos_review, caching off, 5 connections', made?.name === 'conts-erp-review' && made.origin.user === 'pos_review' && made.caching.disabled === true && made.origin_connection_limit === 5, `${made?.name} ${made?.origin.user}`);
+const handed = made?.origin.password ?? '';
 const masked = first.out.split('\n').filter((l) => l.startsWith('::add-mask::'));
-check('...the new password is masked, and shown nowhere else', handed.password.length >= 32 && masked.some((l) => l.endsWith(handed.password)) && !shown(first.out).includes(handed.password), 'the password is in the log');
+check('...the new password is masked, and shown nowhere else', handed.length >= 32 && masked.some((l) => l.endsWith(handed)) && !shown(first.out).includes(handed), 'the password is in the log');
+check('...it says what wrangler.toml needs', first.out.includes(`id = "${'f'.repeat(32)}"`), first.out);
 check('...and no address, connection string, password or PIN is printed', !told(planned.out + first.out).length, `${told(planned.out + first.out).length} secret value(s) printed`);
-const again = workflow({ REVIEW_PASSWORD: `${password}\n`, REVIEW_PIN: pin }, ...apply);
-check('workflow run again: the app login is left alone', again.code === 0 && /left as it is/.test(again.out) && readFileSync(got, 'utf8') === handed.toString() && !told(again.out).length, again.out.replaceAll(password, '***'));
-const weak = workflow({ REVIEW_PIN: '111111' }, ...apply);
+const again = await workflow({ REVIEW_PASSWORD: `${password}\n`, REVIEW_PIN: pin }, ...apply);
+check('workflow run again: the app login is left alone', again.code === 0 && /left as it is/.test(again.out) && writes.length === 1 && !told(again.out).length, again.out.replaceAll(password, '***'));
+const renewed = await workflow({}, '--app-login=new', ...apply);
+check('workflow app_login = new: the same config is given a new password', renewed.code === 0 && writes.length === 2 && writes[1].method === 'PATCH' && writes[1].body.origin.password !== handed, renewed.out);
+configs[0].origin.user = 'somebody_else';
+const foreign = await workflow({}, ...apply);
+check('workflow: a config of that name that is not the review login is left alone', foreign.code === 1 && /does not log in as the review login/.test(foreign.out) && writes.length === 2, foreign.out);
+configs.length = 0;
+const weak = await workflow({ REVIEW_PIN: '111111' }, ...apply);
 check('workflow: a weak stored PIN is refused', weak.code === 1 && /REVIEW_PIN needs/.test(weak.out), weak.out);
 await sql`update review.users set password_hash = 'not-set' where id = ${OFFICE.id}`;
-const unset = workflow({}, ...apply);
+const unset = await workflow({}, ...apply);
+cloudflare.close();
 // -- scripts/review-signin-secrets.mjs, with a stand-in for gh -----------------------------------------------------
 const home = join(scratch, 'home');
 const gh = join(scratch, 'gh.js');
@@ -170,12 +203,16 @@ await sql.unsafe(`drop view pos.zz_view; drop function pos.zz_fn(); drop table p
 setup('--apply', '--confirm=BUILD-REVIEW-COPY');
 
 // -- the server -------------------------------------------------------------------------------------------------
+const TOML = readFileSync('wrangler.toml', 'utf8');
+const unbound = TOML.replace(/\[\[hyperdrive\]\]\nbinding = "REVIEW_HYPERDRIVE"\nid = "\w*"\n/, '');
+process.on('exit', () => writeFileSync('wrangler.toml', TOML));
 let server, log = '';
-async function start(reviewUrl) {
+/** `reviewUrl`: what REVIEW_HYPERDRIVE connects to; null leaves the binding out. */
+async function start(reviewUrl, ...more) {
   log = '';
-  server = spawn('npx', ['wrangler', 'pages', 'dev', 'dist', '--port', String(PORT), '--inspector-port', String(PORT + 1000), '--binding', `SESSION_SECRET=${SECRET}`,
-    ...(reviewUrl ? ['--binding', `REVIEW_DATABASE_URL=${reviewUrl}`] : [])],
-  { env: { ...process.env, CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: as('pos_app'), WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  writeFileSync('wrangler.toml', reviewUrl ? `${unbound}\n[[hyperdrive]]\nbinding = "REVIEW_HYPERDRIVE"\nid = "${'0'.repeat(32)}"\n` : unbound);
+  server = spawn('npx', ['wrangler', 'pages', 'dev', 'dist', '--port', String(PORT), '--inspector-port', String(PORT + 1000), '--binding', `SESSION_SECRET=${SECRET}`, ...more],
+  { env: { ...process.env, CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: as('pos_app'), ...(reviewUrl ? { CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_REVIEW_HYPERDRIVE: reviewUrl } : {}), WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   server.stdout.on('data', (d) => { log += d; });
   server.stderr.on('data', (d) => { log += d; });
   for (let i = 0; i < 90; i++) {
@@ -399,11 +436,21 @@ try {
 
   // -- 5. the setting missing, or wrong -------------------------------------------------------------------------
   await sql.unsafe('grant select on public.pos_migrations to pos_review');
-  for (const [name, url] of [['with a login since given a public table', as('pos_review')], ['without the setting', null], ['with a login that can read the real tables', as('pos_app')], ['with the owner connection string', DB], ['with a database that does not answer', 'postgres://pos_review@127.0.0.1:1/none']]) {
-    await start(url);
+  // Takes the connection and never says a word, as a database that cannot be reached behind Hyperdrive does.
+  const silent = tcpServer((socket) => socket.on('error', () => {}));
+  await new Promise((r) => silent.listen(0, '127.0.0.1', r));
+  const owner = new URL(DB);
+  owner.password ||= 'local';
+  // The Pages secret an earlier version connected with may still be there: with no binding it opens nothing.
+  for (const [name, url, ...more] of [['with a login since given a public table', as('pos_review')], ['without the binding', null],
+    ['with only the old secret', null, '--binding', `REVIEW_DATABASE_URL=${as('pos_review')}`], ['with a login that can read the real tables', as('pos_app')],
+    ['with the owner connection string', owner.toString()], ['with a database that refuses', 'postgres://pos_review:local@127.0.0.1:1/none'],
+    ['with a database that does not answer', `postgres://pos_review:local@127.0.0.1:${silent.address().port}/none`]]) {
+    await start(url, ...more);
     for (const [path, sent] of [['/api/auth/login', { email: OFFICE.email, password }], ['/api/auth/login-pin', { employeeId: CLEANER.employeeId, pin }], ['/api/auth/login-pin', { employeeId: TECHNICIAN.employeeId, pin }]]) {
+      const t0 = Date.now();
       const res = await call('POST', path, { body: sent });
-      check(`${name}: ${path} refuses the reviewer`, res.status === 503 && !res.cookie, `${res.status} ${res.text.slice(0, 120)}`);
+      check(`${name}: ${path} refuses the reviewer`, res.status === 503 && !res.cookie && Date.now() - t0 < 12_000, `${res.status} in ${Date.now() - t0} ms ${res.text.slice(0, 120)}`);
     }
     const old = await call('GET', '/api/units', { cookie: office2.cookie });
     check(`${name}: a reviewer session is refused, not sent to the real database`, [401, 503].includes(old.status) && !old.text.includes(REAL), `${old.status} ${old.text.slice(0, 120)}`);
@@ -413,6 +460,7 @@ try {
     await stop();
     if (url === as('pos_review')) await sql.unsafe('revoke select on public.pos_migrations from pos_review');
   }
+  silent.close();
 } catch (e) {
   check('the check ran to the end', false, e.stack ?? e.message);
   console.log(log.slice(-4000));

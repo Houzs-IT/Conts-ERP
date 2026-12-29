@@ -20,6 +20,8 @@ export function startFrameTimings(handUp: (rows: PageSpeedRow[]) => void): void 
   if (meter) return;
   // The page holding the frame knows the device and puts it in.
   try { meter = startPageSpeed({ send: handUp, isPhone: () => false, pageOf, sendEveryMs: HAND_UP_EVERY_MS }); } catch { /* measuring must never disturb the page */ }
+  // The browser keeps 250 requests, and one opening with its files is more than that: the later ones were lost.
+  try { performance.setResourceTimingBufferSize(1000); } catch { /* an old browser */ }
 }
 
 /** Call before a request goes out; call the returned function when it is answered or failed. */
@@ -42,7 +44,7 @@ export type RequestTime = { path: string; at: number; ms: number; server: string
 
 /** The latest requests of this frame, for finding out what a slow screen waited for: address pattern, when it started
  *  and how long it took (ms), and the server's own timings. Never a record number, a search text or a token. */
-export function requestTimes(most = 150): RequestTime[] {
+export function requestTimes(most = 400): RequestTime[] {
   const entries = performance.getEntriesByType("resource") as PerformanceResourceTiming[];
   return entries.slice(-most).map((entry) => ({
     path: pageOf(new URL(entry.name, window.location.href).pathname),

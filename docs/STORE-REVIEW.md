@@ -2,7 +2,10 @@
 
 Apple and Google reviewers sign in to erp.theconts.com. They see invented data kept in the Postgres schema `review`,
 reached through the database login `pos_review`, which has no rights on the real tables. Real staff are unaffected.
-Off until the secret `REVIEW_DATABASE_URL` is set: until then the three reserved sign-ins are refused.
+The app reaches the copy through a Hyperdrive config of its own, `conts-erp-review` (caching off, at most 5
+connections to the database), bound as `REVIEW_HYPERDRIVE` in `wrangler.toml` for production only.
+Off until that binding is published: until then the three reserved sign-ins are refused (503).
+A login that does not answer within about 10 seconds is refused the same way.
 
 Reserved sign-ins: office `store.reviewer@theconts.com`; cleaner `EMP-9001`; technician `EMP-9002`.
 
@@ -16,17 +19,21 @@ Steps marked (owner) need the owner's hands.
 1. Merge and publish the app as usual. Nothing changes yet. There is no migration.
 2. Actions > Build the store review copy > Run workflow, `mode` = `plan`. It changes nothing, and says what is missing.
    From a terminal: `gh workflow run review-copy.yml -R Houzs-IT/Conts-ERP -f mode=plan`.
-   Only if it prints `Not set yet: the repository secret ...`, make exactly the ones it names, on a Mac where `gh` is
-   signed in (nobody thinks one up or types it):
-   `node scripts/review-signin-secrets.mjs REVIEW_PASSWORD REVIEW_PIN --apply`.
-   It stores them as repository secrets and keeps them in `~/.conts-review/store-sign-in.txt` for steps 5 and 6.
-   If it says `the present one is kept`, the copy already holds that sign-in: do not make a new one.
+   - `Cloudflare token: may create Hyperdrive configs` is what step 3 needs. Otherwise (owner) add the account
+     permission **Hyperdrive: Edit** to the token stored in the secret `CLOUDFLARE_API_TOKEN` (Cloudflare dashboard,
+     API tokens), and plan again.
+   - Only if it prints `Not set yet: the repository secret ...`, make exactly the ones it names, on a Mac where `gh` is
+     signed in (nobody thinks one up or types it):
+     `node scripts/review-signin-secrets.mjs REVIEW_PASSWORD REVIEW_PIN --apply`.
+     It stores them as repository secrets and keeps them in `~/.conts-review/store-sign-in.txt` for steps 5 and 6.
+     If it says `the present one is kept`, the copy already holds that sign-in: do not make a new one.
 3. Run it again with `mode` = `apply` and `confirm` = `BUILD-REVIEW-COPY`:
    `gh workflow run review-copy.yml -R Houzs-IT/Conts-ERP -f mode=apply -f confirm=BUILD-REVIEW-COPY`.
-   It builds the copy, reads it back on a new connection, makes the password of `pos_review` itself and hands the app
-   the secret `REVIEW_DATABASE_URL`. The log is public: it shows no connection string, address or password.
-4. Publish the app once (a Pages secret takes effect from the next deployment): Actions > Deploy Property OS >
-   Run workflow, or `gh workflow run deploy-property-os.yml -R Houzs-IT/Conts-ERP`.
+   It builds the copy, reads it back on a new connection, makes the password of `pos_review` itself, puts it in the
+   Hyperdrive config `conts-erp-review` and reads that back. The log is public: it shows no connection string, address
+   or password. It ends with the three lines `wrangler.toml` needs (the id is not a secret).
+4. The first time only: add those lines to `wrangler.toml` under Production (not under `env.preview`) and merge. The
+   merge publishes the app.
 5. (owner) Sign in at erp.theconts.com with each of the three sign-ins and look around. Sign out.
    For the steps in the store note:
    - Payslip: sign in as the cleaner, open Pay, pick last month in the Month box, then Save payslip as PDF. It is an
@@ -35,18 +42,23 @@ Steps marked (owner) need the owner's hands.
      Statement PDF once it exists). No statement is stored in the copy; it is built from the invented stays and bills.
 6. (owner) Put the three sign-ins in App Store Connect (App Review Information) and Play Console (App access).
 
-If a run says the app did not get the login, or the deployed app refuses a reviewer although the copy is built, run the
-workflow again with `app_login` = `new`, then publish (step 4).
+If a run says the app did not get the login, or the deployed app refuses a reviewer although the copy is built and the
+binding is published, run the workflow again with `app_login` = `new`. Nothing needs publishing for that.
 
 By hand on a Mac, only if Actions cannot be used: double-click `scripts/review-setup.command`. It asks for the admin
-connection string, the passwords and whether to connect the app.
+connection string and the passwords, and builds the copy only; the app's login comes from the workflow.
 
-The login `pos_review` may hold at most 10 connections at once, so nobody knocking on the reviewer's address can take
-the ones real staff need; past that the reviewer is told the server is busy. The limit is on the database login; the
-pooler's own limit on client connections is shared by every login and is not changed by this.
+The login `pos_review` may hold at most 10 connections at once (Hyperdrive uses at most 5), so nobody knocking on the
+reviewer's address can take the ones real staff need; past that the reviewer is told the server is busy. The limit is
+on the database login; the pooler's own limit on client connections is shared by every login and is not changed by
+this.
 
-To switch it off: `npx wrangler pages secret delete REVIEW_DATABASE_URL --project-name theconts-os` and publish.
-To remove it altogether, as the admin: `drop schema review cascade; drop role pos_review;`.
+An earlier version connected with a Pages secret, `REVIEW_DATABASE_URL`. The app no longer reads it. Delete it if it
+is there: `npx wrangler pages secret delete REVIEW_DATABASE_URL --project-name theconts-os`.
+
+To switch it off: remove the `REVIEW_HYPERDRIVE` block from `wrangler.toml` and merge.
+To remove it altogether: then `npx wrangler hyperdrive delete <id>` and, as the database admin,
+`drop schema review cascade; drop role pos_review;`.
 
 ## Keeping the copy in step
 

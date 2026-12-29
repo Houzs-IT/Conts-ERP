@@ -24,7 +24,7 @@ const who = { userId: 'u1', email: 'someone@theconts.com', role: 'management', f
 const real = `tc_session=${await signSession(SECRET, who, 1, 1)}`;
 const rev = `tc_session=${await signSession(await reviewSecret(SECRET), who, 1, 1)}`;
 const unset = { SESSION_SECRET: SECRET, HYPERDRIVE: { connectionString: 'postgres://pos_app@localhost/x' } };
-const set = { ...unset, REVIEW_DATABASE_URL: 'postgres://pos_review@localhost/x' };
+const set = { ...unset, REVIEW_HYPERDRIVE: { connectionString: 'postgres://pos_review@localhost/x' } };
 const req = (path, cookie, body) => new Request(`https://erp.example${path}`, {
   method: body ? 'POST' : 'GET', headers: cookie ? { cookie } : {}, body: body ? JSON.stringify(body) : undefined,
 });
@@ -56,15 +56,17 @@ test('the reserved sign-ins and the reviewer\'s cookie are the review side', asy
 test('without the setting the reviewer is refused, never sent to the real side', async () => {
   for (const r of [req('/api/auth/login', null, { email: REVIEW_EMAIL }), req('/api/auth/login-pin', null, { employeeId: '9002' }), req('/api/units', rev)]) {
     assert.equal(await sideOfRequest(r, unset), 'refused', r.url);
+    // The Pages secret an earlier version connected with may still be in Cloudflare: it opens nothing.
+    assert.equal(await sideOfRequest(r.clone(), { ...unset, REVIEW_DATABASE_URL: 'postgres://pos_review@localhost/x' }), 'refused', r.url);
   }
 });
 
 test('the reviewer\'s env holds no key or address that reaches outside, and not the real database', async () => {
   const secrets = ['MAIL_API_KEY', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID', 'CHANNEX_API_KEY', 'HOSTPLATFORM_ACCESS_TOKEN', 'SCM_ENGINE_API', 'SCM_ENGINE_SITE',
     'SCM_ENGINE_SSO_SECRET', 'CONTS_CRON_SECRET', 'IT_HUB_URL', 'IT_HUB_API_KEY', 'CONNECT_LOGIN_KEY', 'CONNECT_BASE_URL', 'ANTHROPIC_API_KEY', 'VIEW_AS', 'TOTP_ENC_KEY', 'SOMETHING_NEW'];
-  const own = await reviewEnv({ ...set, ...Object.fromEntries(secrets.map((k) => [k, 'real-value'])), APP_NAME: 'Conts ERP' });
+  const own = await reviewEnv({ ...set, REVIEW_DATABASE_URL: 'real-value', ...Object.fromEntries(secrets.map((k) => [k, 'real-value'])), APP_NAME: 'Conts ERP' });
   assert.deepEqual(Object.keys(own).sort(), ['APP_NAME', 'HYPERDRIVE', 'REVIEW', 'SESSION_SECRET']);
-  assert.equal(own.HYPERDRIVE.connectionString, set.REVIEW_DATABASE_URL);
+  assert.equal(own.HYPERDRIVE, set.REVIEW_HYPERDRIVE);
   assert.notEqual(own.SESSION_SECRET, SECRET);
 });
 
