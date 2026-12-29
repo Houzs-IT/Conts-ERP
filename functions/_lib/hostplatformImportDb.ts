@@ -58,12 +58,12 @@ interface Snapshot { units: (KnownUnit & { ownerName: string })[]; properties: K
 
 async function snapshot(db: Db): Promise<Snapshot> {
   const units = await db.all<any>(`
-    SELECT u.id, u.unit_number, u.property_id, u.owner_id, u.contract_id, p.name AS property_name, o.display_name AS owner_name
+    SELECT u.id, u.unit_number, u.unit_code, u.property_id, u.owner_id, u.contract_id, p.name AS property_name, o.display_name AS owner_name
     FROM units u JOIN properties p ON p.id = u.property_id JOIN owners o ON o.id = u.owner_id`);
   const properties = await db.all<any>('SELECT id, name FROM properties');
   const owners = await db.all<any>('SELECT id, display_name, ic_number FROM owners');
   return {
-    units: units.map(u => ({ id: u.id, unitNumber: u.unit_number, propertyId: u.property_id, propertyName: u.property_name, ownerId: u.owner_id, contractId: u.contract_id, ownerName: u.owner_name })),
+    units: units.map(u => ({ id: u.id, unitNumber: u.unit_number, unitCode: u.unit_code, propertyId: u.property_id, propertyName: u.property_name, ownerId: u.owner_id, contractId: u.contract_id, ownerName: u.owner_name })),
     properties: properties.map(p => ({ id: p.id, name: p.name })),
     owners: owners.map(o => ({ id: o.id, name: o.display_name, ic: o.ic_number })),
   };
@@ -221,14 +221,20 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
   // A building renamed here (Agile to AGILE BUKIT BINTANG) keeps the id the listing import gave it, hp-prop-<slug of
   // HostPlatform's name>; matching on the name alone refused every new booking there (C13-13A, 2 Nov 2026).
   const pidOf = (building: string) => `id:hp-prop-${slug(building)}`;
-  for (const u of snap.units) {
-    for (const k of [looseKey(u.propertyName, u.unitNumber), looseKey(`id:${u.propertyId}`, u.unitNumber)]) {
-      loose.set(k, loose.has(k) && loose.get(k) !== u.id ? null : u.id);
+  const looseByUnitCode = new Map<string, string | null>();
+  const addLooseMatch = (unitIdByKey: Map<string, string | null>, unit: KnownUnit, code: string): void => {
+    for (const key of [looseKey(unit.propertyName, code), looseKey(`id:${unit.propertyId}`, code)]) {
+      unitIdByKey.set(key, unitIdByKey.has(key) && unitIdByKey.get(key) !== unit.id ? null : unit.id);
     }
+  };
+  for (const u of snap.units) {
+    addLooseMatch(loose, u, u.unitNumber);
+    if (u.unitCode) addLooseMatch(looseByUnitCode, u, u.unitCode);
     unitOf.set(unitKey(`id:${u.propertyId}`, u.unitNumber), u.id);
   }
   const unitIdFor = (building: string, code: string): string | undefined => unitOf.get(unitKey(building, code)) ?? unitOf.get(unitKey(pidOf(building), code))
-    ?? loose.get(looseKey(building, code)) ?? loose.get(looseKey(pidOf(building), code)) ?? undefined;
+    ?? loose.get(looseKey(building, code)) ?? loose.get(looseKey(pidOf(building), code))
+    ?? looseByUnitCode.get(looseKey(building, code)) ?? looseByUnitCode.get(looseKey(pidOf(building), code)) ?? undefined;
 
   const ids = plan.reservations.map(r => r.id), refs = plan.reservations.map(r => r.externalRef);
   const existing = plan.reservations.length ? await db.all<{ id: string; external_ref: string | null; unit_id: string; state: string; check_out: string }>(`
