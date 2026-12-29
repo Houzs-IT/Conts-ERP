@@ -1,13 +1,20 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
+import type { AuthUser } from "../services/auth";
 import type { Env } from "../types";
 import { gatePassed, requestLog, waitParts } from "./requestLog";
+
+const person: AuthUser = {
+  id: 7, email: "zztest@example.test", name: "ZZTEST", role_id: 1, role_name: "Staff", position_id: null, position_name: null,
+  status: "active", permissions: [], permissions_set: new Set(), manager_id: null,
+  scope_to_pic: false, department_id: null, brand_scope: null, page_access: {}, scm_l2_configured: false,
+};
 
 function app(signedIn: boolean) {
   const a = new Hono<{ Bindings: Env }>();
   a.use("*", requestLog);
   a.use("*", async (c, next) => {
-    if (signedIn) c.set("user", { id: 7 } as never);
+    if (signedIn) c.set("user", person);
     await next();
   });
   a.use("/api/*", gatePassed);
