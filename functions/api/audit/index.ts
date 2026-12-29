@@ -2,7 +2,7 @@ import { type Env, all, one, json, fail } from '../../_lib/db';
 import { isOnTask } from '../../_lib/taskCleaners';
 import { requireSession, isFieldRole, hasColumn } from '../../_lib/auth';
 import { levelsFor } from '../../_lib/access';
-import { maskSecrets } from '../../_lib/auditMask';
+import { historyView } from '../../_lib/auditView';
 
 
 /** The area (functions/_lib/access.ts) whose records each history belongs to: a role that cannot open the
@@ -55,7 +55,8 @@ async function fieldOwns(env: Env, userId: string, table: string, id: string) {
  *                                            trigger, source 'row'): the AI Connector's audit_trail asks for them
  *    &from=2026-12-01&to=2026-12-13          only what happened on those Kuala Lumpur days (optional, either end)
  *  Without a record it is the whole trail, for management and finance only. One record's history follows the
- *  role's access to that kind of record; housekeepers and technicians see only their own cleans and repairs. */
+ *  role's access to that kind of record; housekeepers and technicians see only their own cleans and repairs.
+ *  What a row shows follows the record's own screen (functions/_lib/auditView.ts). */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -100,7 +101,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     entities.forEach(([t, id], i) => { args.push(t, id); if (i > 0) args.push(...alsoActions); });
   } else if (entityTable) { where.push('a.entity_table = ?'); args.push(entityTable); }
   if (actorId) { where.push('a.actor_id = ?'); args.push(actorId); }
-  if (url.searchParams.get('rows') !== '1') where.push("a.source <> 'row'");
+  // The raw row trigger's entries are for the office: a cleaner or technician keeps the history people wrote.
+  if (url.searchParams.get('rows') !== '1' || isFieldRole(session.role)) where.push("a.source <> 'row'");
   const from = url.searchParams.get('from'), to = url.searchParams.get('to');
   // Kuala Lumpur days: occurred_at is UTC, so a day starts at 16:00 UTC the day before.
   const dayStart = (d: string, plus: number) => new Date(Date.parse(d) + plus * 86400e3 - 8 * 3600e3).toISOString();
@@ -122,7 +124,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const data = rows.map(r => ({
     id: Number(r.id), actorId: r.actor_id ?? null, actorLabel: r.actor_label, actorRole: r.actor_role ?? null, actorKind: actorKind(r),
     action: r.action, entityTable: r.entity_table, entityId: r.entity_id,
-    before: maskSecrets(parse(r.before_state)), after: maskSecrets(parse(r.after_state)),
+    before: historyView(session, r.entity_table, r.action, parse(r.before_state)), after: historyView(session, r.entity_table, r.action, parse(r.after_state)),
     source: r.source, occurredAt: r.occurred_at, onBehalfOf: r.on_behalf_of ?? null,
   }));
   return json({ generatedAt: new Date().toISOString(), page, pageSize, total: total?.n ?? 0, names: await namesFor(env, data), data });

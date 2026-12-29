@@ -1,4 +1,4 @@
-import { mayWork } from '../../_lib/access';
+import { mayWork, can } from '../../_lib/access';
 import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { taskCleanersReady } from '../../_lib/taskCleaners';
@@ -59,11 +59,13 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     ${activeOnly ? 'WHERE c.is_active = 1' : ''}
     ORDER BY c.is_active DESC, c.employment_type, c.full_name`, day);
 
+  // Any office screen picks a cleaner by name; phone and employee ID are for Cleaning and HR.
+  const contact = can(session, 'cleaning', 'view') || can(session, 'hr', 'view');
   return json({
     data: rows.map(r => ({
       id: r.id, name: r.full_name, employmentType: r.employment_type,
-      vendorName: r.vendor_name || null, phone: r.phone || null,
-      userId: r.user_id || null, employeeId: r.employee_id ?? null, isActive: !!r.is_active, busy: Number(r.busy), overdue: Number(r.overdue),
+      vendorName: r.vendor_name || null, phone: contact ? r.phone || null : null,
+      userId: r.user_id || null, employeeId: contact ? r.employee_id ?? null : null, isActive: !!r.is_active, busy: Number(r.busy), overdue: Number(r.overdue),
     })),
   });
 };
