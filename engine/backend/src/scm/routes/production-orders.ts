@@ -46,6 +46,7 @@ import { isBuiltInCategory } from '../lib/unit-bound-sku';
 import { loadLeadBuffers } from '../../services/agents/procurement-learning';
 import { paginateAll, chunkIn } from '../lib/paginate-all';
 import { pgrestInList } from '../lib/pgrest-in-list';
+import { loadItemsOfSkus, loadSkuItemPage, rowsByItem } from '../lib/sku-items';
 import { escapeForOr } from '../lib/postgrest-search';
 import { klToday, materialDates } from '../lib/production-material-dates';
 import { scmAreaAllows } from '../middleware/area-guard';
@@ -482,6 +483,8 @@ async function boundCodesMatching(sb: Variables['supabase'], companyId: number, 
   return { codes: [...new Set((matchedBindings as Array<{ item_code: string }>).map((b) => b.item_code))], error: null };
 }
 
+type RawSkuRow = { code: string; name: string | null; uom: string | null; size_label: string | null };
+
 export async function rawSkusHandler(c: Context<{ Bindings: Env; Variables: Variables }>): Promise<Response> {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -490,18 +493,50 @@ export async function rawSkusHandler(c: Context<{ Bindings: Env; Variables: Vari
   const wantedCodes = (c.req.queries('codes') ?? []).map((code: string) => code.trim()).filter(Boolean).slice(0, RAW_SKU_MAX_LIMIT);
   const limit = wantedCodes.length > 0 ? wantedCodes.length : clampedInt(c.req.query('limit'), RAW_SKU_DEFAULT_LIMIT, RAW_SKU_MAX_LIMIT);
 
-  let query = scopeToCompanyId(sb.from('mfg_products').select('code, name, uom', { count: 'exact' }).eq('category', RAW_CATEGORY).eq('status', 'ACTIVE'), co.companyId);
-  if (wantedCodes.length > 0) {
-    query = query.filter('code', 'in', pgrestInList(wantedCodes));
-  } else if (term) {
-    const bound = await boundCodesMatching(sb, co.companyId, term);
-    if (bound.error) return c.json({ error: 'load_failed', reason: bound.error }, 500);
-    query = query.or([`code.ilike.%${term}%`, `name.ilike.%${term}%`, ...(bound.codes.length > 0 ? [`code.in.${pgrestInList(bound.codes)}`] : [])].join(','));
+  const bound = wantedCodes.length === 0 && term ? await boundCodesMatching(sb, co.companyId, term) : { codes: [], error: null };
+  if (bound.error) return c.json({ error: 'load_failed', reason: bound.error }, 500);
+  const itemPage = c.req.query('groupBy') === 'item' && wantedCodes.length === 0
+    ? await loadSkuItemPage(sb, {
+      companyId: co.companyId, companySide: null, hasAllStatuses: false, categories: [RAW_CATEGORY], group: null, sub: null, branding: null,
+      search: term || null, shouldSearchBrand: false, searchCodes: bound.codes, sortColumn: 'code', limit, offset: 0,
+    })
+    : null;
+  if (itemPage && !itemPage.ok) return c.json({ error: 'load_failed', reason: itemPage.reason }, 500);
+
+  const readRawSkus = () => scopeToCompanyId(sb.from('mfg_products').select('code, name, uom, size_label', { count: 'exact' }).eq('category', RAW_CATEGORY).eq('status', 'ACTIVE'), co.companyId);
+  let skus: RawSkuRow[];
+  let total: number;
+  let more: boolean;
+  if (itemPage) {
+    const found = await chunkIn<RawSkuRow>(itemPage.items.flatMap((item) => item.codes), (batch, from, to) =>
+      readRawSkus().filter('code', 'in', pgrestInList(batch)).order('code').range(from, to));
+    if (found.error) return c.json({ error: 'load_failed', reason: found.error.message }, 500);
+    skus = rowsByItem(itemPage.items, found.data);
+    total = itemPage.itemTotal;
+    more = itemPage.hasMore;
+  } else {
+    let query = readRawSkus();
+    if (wantedCodes.length > 0) {
+      query = query.filter('code', 'in', pgrestInList(wantedCodes));
+    } else if (term) {
+      query = query.or([`code.ilike.%${term}%`, `name.ilike.%${term}%`, ...(bound.codes.length > 0 ? [`code.in.${pgrestInList(bound.codes)}`] : [])].join(','));
+    }
+    const { data, count, error } = await query.order('code').range(0, limit);
+    if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+    const rows = data as RawSkuRow[];
+    skus = rows.slice(0, limit);
+    total = count ?? skus.length;
+    more = rows.length > limit;
   }
-  const { data, count, error } = await query.order('code').range(0, limit);
-  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
-  const rows = data as Array<{ code: string; name: string | null; uom: string | null }>;
-  const skus = rows.slice(0, limit);
+
+  if (wantedCodes.length > 0) {
+    const items = await loadItemsOfSkus(skus.map((sku) => sku.code), (query) => scopeToCompanyId(query, co.companyId), sb);
+    if (!items.ok) return c.json({ error: 'load_failed', reason: items.reason }, 500);
+    skus = skus.map((sku) => {
+      const item = items.itemByCode.get(sku.code);
+      return item ? { ...sku, itemKey: item.item_key, parentCode: item.parent_code, parentName: item.parent_name } : sku;
+    });
+  }
 
   const { data: binds, error: bindErr } = await readMfgProductBindings<{ item_code: string; supplier_id: string; supplier_sku: string | null }>(sb, {
     codes: skus.map((s) => s.code), companyId: co.companyId, select: 'item_code, supplier_id, supplier_sku',
@@ -517,7 +552,7 @@ export async function rawSkusHandler(c: Context<{ Bindings: Env; Variables: Vari
     const s = supById.get(b.supplier_id);
     if (s) suppliersOf.set(b.item_code, [...(suppliersOf.get(b.item_code) ?? []), { code: s.code, name: s.name, sku: b.supplier_sku }]);
   }
-  return c.json({ skus: skus.map((s) => ({ ...s, suppliers: suppliersOf.get(s.code) ?? [] })), total: count ?? skus.length, more: rows.length > limit });
+  return c.json({ skus: skus.map((s) => ({ ...s, suppliers: suppliersOf.get(s.code) ?? [] })), total, more });
 }
 productionOrders.get('/raw-skus', rawSkusHandler);
 productionOrders.get('/project-options', listProjectsHandler);

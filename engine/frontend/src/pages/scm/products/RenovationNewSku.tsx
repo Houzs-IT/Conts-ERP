@@ -12,6 +12,7 @@ import { genericSkus, type CatalogGroup } from '../../../vendor/shared/renovatio
 import { useRenovationCatalog } from '../../../vendor/scm/lib/renovation-catalog-queries';
 import { CatalogCategoryPicker } from './CatalogCategoryPicker';
 import { UomSelect } from './UomSelect';
+import { TIN_SIZE_HINT, parseTinSize } from './renovationSkuColumns';
 import { MISSING_FIELD_STYLE, missingFieldsMessage, scrollToFirstMissing } from '../../../lib/missingFields';
 import styles from '../Products.module.css';
 import { userErrorText } from '../../../lib/error-sentences';
@@ -39,6 +40,9 @@ export function RenovationNewSku({
   const [uom, setUom] = useState(defaultUom(initialSub));
   const [uomTouched, setUomTouched] = useState(false);
   const [branding, setBranding] = useState<'conts' | 'dream_crafter' | null>(null);
+  const [typedSize, setTypedSize] = useState('');
+  const hasSize = group === 'RAW' && typedSize.trim() !== '';
+  const size = hasSize ? parseTinSize(typedSize) : null;
   // A trade's default unit may have been hidden under Units; a new SKU then starts on UNIT.
   const catalog = useRenovationCatalog();
   const pickable = catalog.pickableUoms(null);
@@ -59,10 +63,12 @@ export function RenovationNewSku({
     setError(null);
     setTried(true);
     if (missingFieldsMessage(lacking)) { setAttempt((n) => n + 1); return; }
+    if (hasSize && !size) { setError(TIN_SIZE_HINT); return; }
     create.mutate(
       {
-        code: code.trim(),
-        name: name.trim(),
+        code: size ? `${code.trim()}-${size}` : code.trim(),
+        name: size ? `${name.trim()} ${size}` : name.trim(),
+        ...(size ? { baseModel: code.trim(), sizeCode: size, sizeLabel: size } : {}),
         category: group as MfgCategory,
         subCategory: sub ?? undefined,
         uom: unit,
@@ -119,6 +125,13 @@ export function RenovationNewSku({
                 <option value="dream_crafter">Dream Crafter</option>
               </select>
             </label>
+            {group === 'RAW' && (
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>Size (optional)</span>
+                <input aria-label="Size" placeholder="5L" maxLength={6} className={styles.fieldInput} value={typedSize} onChange={(event) => { setTypedSize(event.target.value); setError(null); }} />
+                {hasSize && code.trim() && <span className="break-words font-money text-[12px] text-ink-secondary">Code will be {code.trim()}-{typedSize.trim().toUpperCase()}</span>}
+              </label>
+            )}
             <label className={`${styles.field} ${styles.formGridFull}`}>
               <span className={styles.fieldLabel}>Description</span>
               <input aria-label="Description" className={styles.fieldInput} value={description} onChange={(e) => setDescription(e.target.value)} />

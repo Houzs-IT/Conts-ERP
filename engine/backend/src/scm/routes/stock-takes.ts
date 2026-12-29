@@ -61,6 +61,7 @@ import { reconcileUncostedAfterIn } from '../lib/oversell-retrocost';
 import { resolveCallerStaffId } from '../lib/salesScope';
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { pgrestIn } from '../lib/pgrest-in-list';
+import { loadItemsOfSkus } from '../lib/sku-items';
 import { readStockTakeSheetHandler } from './stock-take-sheet-read';
 import { applyStockTakeRacks, reverseStockTakeRacks } from '../lib/stock-take-racks';
 
@@ -417,7 +418,9 @@ export const getStockTakeDetailHandler = async (c: any) => {
   const costByKey = blindActive
     ? new Map<string, number | null>()
     : await estimateUnitCosts(sb, c, take.warehouse_id, rawLines as Array<{ item_code: string; variant_key: string | null }>);
-  const lines = blindActive
+  const skuItems = await loadItemsOfSkus(rawLines.map((l) => String(l.item_code)), (query) => scopeToCompany(query, c), sb);
+  if (!skuItems.ok) return c.json({ error: 'load_failed', reason: skuItems.reason }, 500);
+  const countLines: Array<Record<string, unknown>> = blindActive
     ? rawLines.map((l) => ({ ...l, system_qty: null, variance: null, est_unit_cost_sen: null }))
     : rawLines.map((l) => ({
         ...l,
@@ -426,7 +429,8 @@ export const getStockTakeDetailHandler = async (c: any) => {
 
   return c.json({
     take: headerRes.data,
-    lines,
+    lines: countLines.map((l) => ({ ...l, ...skuItems.itemByCode.get(String(l.item_code)) })),
+    otherSizes: skuItems.otherSizes,
     viewer: {
       isAssignee: callerStaffId != null && assigneesOf(take).includes(callerStaffId),
       canSupervise,

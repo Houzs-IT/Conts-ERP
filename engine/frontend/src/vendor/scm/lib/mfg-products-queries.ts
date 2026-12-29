@@ -173,6 +173,9 @@ export type MfgProductRow = {
   supplierCount?: number;
   /** withMain only: every bound supplier's own SKU code for this item. */
   supplierSkus?: string[];
+  itemKey?: string;
+  parentCode?: string | null;
+  parentName?: string | null;
   size_code?: string | null;
   size_label?: string | null;
   // HOUZS VENDOR — Products wave. These four are REQUIRED in the source row and
@@ -296,6 +299,7 @@ export function useMfgProductSearch(opts: {
   bySupplierSku?: boolean;
   /** The answer says how many SKUs match in all. */
   withTotal?: boolean;
+  isGroupedByItem?: boolean;
 }) {
   const search = opts.search.trim();
   const category = opts.category ?? '';
@@ -305,8 +309,9 @@ export function useMfgProductSearch(opts: {
   const withMain = opts.withMain === true;
   const bySupplierSku = opts.bySupplierSku === true;
   const withTotal = opts.withTotal === true;
+  const isGroupedByItem = opts.isGroupedByItem === true;
   return useQuery({
-    queryKey: ['mfg-products', activeCompanyKey(), 'picker', category || 'all', search.length >= minChars ? search : '', limit, withMain ? 'main' : '', bySupplierSku ? 'supplier-sku' : '', withTotal ? 'total' : ''],
+    queryKey: ['mfg-products', activeCompanyKey(), 'picker', category || 'all', search.length >= minChars ? search : '', limit, withMain ? 'main' : '', bySupplierSku ? 'supplier-sku' : '', withTotal ? 'total' : '', isGroupedByItem ? 'item' : ''],
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams({ limit: String(limit) });
       if (search.length >= minChars) params.set('search', search);
@@ -315,6 +320,7 @@ export function useMfgProductSearch(opts: {
       if (withMain) params.set('withMain', '1');
       if (bySupplierSku) params.set('bySupplierSku', '1');
       if (withTotal) params.set('withTotal', '1');
+      if (isGroupedByItem) params.set('groupBy', 'item');
       return authedFetch<{ products: MfgProductRow[]; more?: boolean; total?: number }>(`/mfg-products?${params.toString()}`, { signal });
     },
     enabled: (opts.enabled ?? true) && ready,
@@ -396,7 +402,7 @@ export function useMfgProductCount(opts?: { enabled?: boolean }) {
    for its photo), with the primary photo and the default PO party. Its own
    cache key and never stale, so the SO/PO pickers' lean list is untouched. */
 export const SKU_MASTER_PAGE_SIZE = 100;
-export type RenovationSkuPage = { products: MfgProductRow[]; total: number };
+export type RenovationSkuPage = { products: MfgProductRow[]; total: number; skuTotal: number };
 export type SkuBranding = 'conts' | 'dream_crafter';
 /** The SKU Master's branding filter: one brand, the unbranded ones ('none'), or every SKU (null). */
 export type SkuBrandingFilter = SkuBranding | 'none' | null;
@@ -412,13 +418,15 @@ export function useRenovationSkus(opts: { group?: string | null; sub?: string | 
         params.set('limit', String(SKU_MASTER_PAGE_SIZE));
         params.set('offset', String((opts.page - 1) * SKU_MASTER_PAGE_SIZE));
         params.set('withTotal', '1');
+        params.set('groupBy', 'item');
       }
       if (opts.group) params.set('group', opts.group);
       if (opts.sub) params.set('sub', opts.sub);
       if (opts.search) params.set('search', opts.search);
       if (opts.branding) params.set('branding', opts.branding);
-      const res = await authedFetch<{ products: MfgProductRow[]; total?: number }>(`/mfg-products?${params.toString()}`, { signal });
-      return { products: res.products, total: res.total ?? res.products.length };
+      const res = await authedFetch<{ products: MfgProductRow[]; total?: number; skuTotal?: number }>(`/mfg-products?${params.toString()}`, { signal });
+      const total = res.total ?? res.products.length;
+      return { products: res.products, total, skuTotal: res.skuTotal ?? total };
     },
     placeholderData: keepPreviousData,
     retry: retryUnlessClientError,

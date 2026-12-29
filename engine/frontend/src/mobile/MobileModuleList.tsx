@@ -28,6 +28,7 @@ import { mfgCategoryLabel } from "../vendor/shared/product-categories";
 import "./mobile.css";
 import { categoryOptionsNow, useRenovationCatalog } from "../vendor/scm/lib/renovation-catalog-queries";
 import { categoryMatches } from "../vendor/shared/renovation-catalog";
+import { catalogItemReader, groupSkusByItem, stockItemReader, type CatalogItemFields, type SkuItemGroup, type SkuItemReader, type StockItemFields } from "../vendor/scm/lib/sku-items";
 
 // ---------------------------------------------------------------------------
 // MobileModuleList — ONE generic, config-driven mobile list screen that backs
@@ -68,7 +69,12 @@ export type ChipDef = { key: string; label: string; match: (row: any) => boolean
  *  table; without it the loaded rows are sorted here. */
 export type SortDef = { key: string; label: string; cmp: (a: any, b: any) => number; server?: string };
 
+type ListRow = StockItemFields & CatalogItemFields & { id?: string; doc_no?: string; warehouse_id?: string };
+
+type SizeGrouping = { reader: SkuItemReader<ListRow>; serverGroupBy?: "item" };
+
 export type ModuleConfig = {
+  grouping?: SizeGrouping;
   /** Big title, e.g. "Suppliers". */
   title: string;
   /** Small uppercase eyebrow above the title, e.g. "Supply chain". */
@@ -324,6 +330,7 @@ function pickList(data: unknown, listKey?: string): any[] {
 }
 
 const PAGE_SIZE = 30;
+const TOUCH_PX = 44;
 
 /** SCM list endpoints whose backend handler supports server-side pagination +
  *  search (accepts `page`/`pageSize`/`q`, returns `{ <key>, total, page,
@@ -368,6 +375,11 @@ const safe = (fn: ((row: any) => string) | undefined, row: any): string => {
     return "";
   }
 };
+
+function groupRows(rows: ListRow[], grouping: SizeGrouping | undefined): Array<SkuItemGroup<ListRow>> {
+  if (grouping) return groupSkusByItem(rows, grouping.reader);
+  return rows.map((row, index) => ({ key: row.id ?? row.doc_no ?? String(index), parentCode: null, parentName: null, skus: [row] }));
+}
 
 /** Generic list screen. Cards call onOpen(row) when provided; the header shows
  *  a back button when onBack is provided. */
@@ -423,6 +435,7 @@ export function MobileModuleList({
     p.delete("limit");
     p.set("page", String(page));
     p.set("pageSize", String(PAGE_SIZE));
+    if (config.grouping?.serverGroupBy) p.set("groupBy", config.grouping.serverGroupBy);
     if (debouncedQ) p.set("q", debouncedQ);
     if (serverChip) p.set(config.chipParam!, serverChip);
     if (serverSort) p.set("sort", serverSort);
@@ -451,7 +464,7 @@ export function MobileModuleList({
       if (!wantsPagination) return undefined;
       const total = typeof last?.total === "number" ? last.total : null;
       if (total == null) return undefined; // un-paged / stale backend → one page
-      const loaded = pages.reduce((n, pg) => n + pickList(pg, config.listKey).length, 0);
+      const loaded = pages.reduce((n, pg) => n + groupRows(pickList(pg, config.listKey), config.grouping).length, 0);
       return loaded < total ? pages.length : undefined;
     },
     staleTime: 30_000,
@@ -472,6 +485,8 @@ export function MobileModuleList({
     () => (data?.pages ?? []).flatMap((pg) => pickList(pg, config.listKey)),
     [data, config.listKey],
   );
+
+  const entries = useMemo(() => groupRows(all, config.grouping), [all, config.grouping]);
 
   // Re-renders the Products chips (a getter on the config) once the category master list arrives.
   useRenovationCatalog();
@@ -498,19 +513,27 @@ export function MobileModuleList({
     const needle = q.trim().toLowerCase();
     const chipDef = chip !== "all" && !serverChip ? config.chips?.find((c) => c.key === chip) : undefined;
     const chip2Def = chip2 !== "all" ? config.chips2?.find((c) => c.key === chip2) : undefined;
-    let out = all.filter((r) => {
-      if (chipDef && !safeMatch(chipDef.match, r)) return false;
-      if (chip2Def && !safeMatch(chip2Def.match, r)) return false;
+    let out = entries.filter(({ skus }) => {
+      if (chipDef && !skus.some((row) => safeMatch(chipDef.match, row))) return false;
+      if (chip2Def && !skus.some((row) => safeMatch(chip2Def.match, row))) return false;
       if (!serverPaginated && needle) {
-        const hay = config.search ? safe(config.search, r) : `${safe(config.primary, r)} ${safe(config.secondary, r)}`;
-        if (!hay.toLowerCase().includes(needle)) return false;
+        return skus.some((row) => {
+          const hay = config.search ? safe(config.search, row) : `${safe(config.primary, row)} ${safe(config.secondary, row)}`;
+          return hay.toLowerCase().includes(needle);
+        });
       }
       return true;
     });
     const sortDef = serverSort ? undefined : config.sorts?.find((s) => s.key === sortKey);
-    if (sortDef) out = out.slice().sort((a, b) => { try { return sortDef.cmp(a, b); } catch { return 0; } });
+    if (sortDef) {
+      const compare = (left: ListRow, right: ListRow): number => { try { return sortDef.cmp(left, right); } catch { return 0; } };
+      out = out
+        .map((group) => ({ group, leader: [...group.skus].sort(compare)[0] }))
+        .sort((left, right) => compare(left.leader, right.leader))
+        .map(({ group }) => group);
+    }
     return out;
-  }, [all, q, chip, chip2, sortKey, config, serverPaginated, serverChip, serverSort]);
+  }, [entries, q, chip, chip2, sortKey, config, serverPaginated, serverChip, serverSort]);
 
   // Record-count note: the server's real total for a paginated list (when no
   // client-only chip is narrowing it), otherwise the count actually shown.
@@ -609,7 +632,7 @@ export function MobileModuleList({
           <div className="chips" style={{ marginTop: 11 }}>
             {config.chips.map((c) => {
               const on = chip === c.key;
-              const count = c.key === "all" ? all.length : all.filter((r) => safeMatch(c.match, r)).length;
+              const count = c.key === "all" ? entries.length : entries.filter(({ skus }) => skus.some((row) => safeMatch(c.match, row))).length;
               return (
                 <button key={c.key} onClick={() => setChip(c.key)} className={on ? "chip on" : "chip"}>
                   {/* A chip the server applies has no count: the rows loaded so far are one page of its answer. */}
@@ -662,8 +685,10 @@ export function MobileModuleList({
         {!listLoading && !error && rows.length > 0 && (
           <MobileVirtualList
             items={rows}
-            getKey={(r, i) => (r.id as string) ?? (r.doc_no as string) ?? i}
-            renderItem={(r) => <ListCard config={config} row={r} onOpen={onOpen} />}
+            getKey={(group) => group.key}
+            renderItem={(group) => group.parentCode == null
+              ? <ListCard config={config} row={group.skus[0]} onOpen={onOpen} />
+              : <SizedCard config={config} group={group} onOpen={onOpen} />}
           />
         )}
         {/* Infinite-scroll sentinel — the IntersectionObserver watches this 1px
@@ -846,6 +871,58 @@ function ListCard({ config, row, onOpen }: { config: ModuleConfig; row: any; onO
       ) : sub ? (
         <div className="tnum" style={{ fontSize: 11.5, color: "var(--mut)", marginTop: 5 }}>{sub}</div>
       ) : null}
+    </div>
+  );
+}
+
+const sizeLabelOf = (row: ListRow): string => row.size_label ?? pick(row, "sizeLabel") ?? row.item_code ?? row.code;
+
+function SizedCard({ config, group, onOpen }: { config: ModuleConfig; group: SkuItemGroup<ListRow>; onOpen?: (row: ListRow) => void }) {
+  const isStock = config.variant === "inventory";
+  const name = group.parentName ?? group.parentCode ?? "";
+  const sub = config.subline ? safe(config.subline, group.skus[0]) : "";
+  const quantities = group.skus.map((row) => Number(pick(row, "qty") ?? 0));
+  const mostQty = Math.max(...quantities);
+  const status = isStock ? stockLevel(mostQty > 0 ? mostQty : Math.min(...quantities)) : "";
+  const prices = isStock ? [] : group.skus.flatMap((row) => {
+    const price: unknown = config.price?.(row);
+    return typeof price === "number" ? [price] : [];
+  });
+  const lowest = Math.min(...prices);
+  const highest = Math.max(...prices);
+  const priceText = prices.length === 0 ? "" : lowest === highest ? `RM ${rm(lowest)}` : `RM ${rm(lowest)} to ${rm(highest)}`;
+  return (
+    <div className="card">
+      <div className="card-b" style={{ padding: "12px 13px" }}>
+        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
+          <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: 700, color: "var(--ink)", overflowWrap: "anywhere" }}>{name}</span>
+          {status && <Badge label={status} />}
+          {priceText && <span className="money-row">{priceText}</span>}
+        </div>
+        {sub && <div className="tnum" style={{ fontSize: 11, color: "var(--mut)", marginTop: 3 }}>{sub}</div>}
+        <div role="group" aria-label={`Sizes of ${name}`} style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+          {group.skus.map((row, index) => {
+            const size = sizeLabelOf(row);
+            const quantity = quantities[index];
+            const isDimmed = isStock ? quantity === 0 : pick(row, "status") === "INACTIVE";
+            const description = String(pick(row, "product_name", "name") ?? size);
+            return (
+              <button
+                key={row.id ?? row.item_code}
+                type="button"
+                className="chip"
+                disabled={!onOpen}
+                onClick={() => onOpen?.(row)}
+                aria-label={isStock ? `${description}, ${quantity} in stock` : `Open ${description}`}
+                style={{ height: TOUCH_PX, minWidth: TOUCH_PX, fontSize: 13, color: isDimmed ? "var(--mut)" : "var(--ink)", borderStyle: isDimmed ? "dashed" : "solid" }}
+              >
+                {size}
+                {isStock && <b className="tnum" style={{ marginLeft: 6, color: quantity < 0 ? "var(--red)" : undefined }}>{quantity}</b>}
+              </button>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
@@ -1371,6 +1448,12 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
     placeholder: "Search product · SKU",
     endpoint: "/inventory?showAll=true",
     listKey: "balances",
+    grouping: {
+      reader: {
+        ...stockItemReader,
+        key: (sku) => `${sku.warehouse_id}|${sku.parent_code != null ? stockItemReader.key(sku) : sku.item_code}`,
+      },
+    },
     primary: (r) => lineIdentity({ code: r.item_code, description: r.product_name }).primary,
     secondary: (r) => join(r.item_code, mfgCategoryLabel(r.category), r.warehouse_code ?? r.warehouse_name),
     right: (r) => (r.qty == null ? "" : `${r.qty}`),
@@ -1888,6 +1971,10 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
     placeholder: "Search name · SKU",
     endpoint: "/mfg-products",
     listKey: "products",
+    grouping: {
+      serverGroupBy: "item",
+      reader: { ...catalogItemReader, key: (sku) => (sku.parentCode != null ? catalogItemReader.key(sku) : sku.id ?? sku.code) },
+    },
     primary: (r) => lineIdentity({ code: pick(r, "code", "sku"), description: r.name }).primary,
     secondary: (r) => join(pick(r, "code", "sku"), mfgCategoryLabel(pick(r, "category")), pick(r, "sizeLabel", "size_label")),
     right: (r) => pick(r, "basePriceSen", "base_price_sen") ?? "",

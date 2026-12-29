@@ -2,12 +2,23 @@ import { useEffect, useMemo, useState } from "react";
 import { useMfgProductSearch, type MfgCategory, type MfgProductRow } from "../vendor/scm/lib/mfg-products-queries";
 import "./mobile.css";
 import { useCategoryOptions } from "../vendor/scm/lib/renovation-catalog-queries";
+import { catalogItemReader, groupSkusByItem } from "../vendor/scm/lib/sku-items";
 
 /* Perf cap (parity with SalesOrderNewFromProducts, PR #342) — never render more
    than this many rows at once. The full active catalog is ~1141 SKUs; painting
    every one as a bottom-sheet button froze the sheet on open + on each keystroke.
    Beyond the cap a hint tells the operator to narrow by search / category. */
 const RENDER_CAP = 60;
+const TOUCH_PX = 44;
+
+const toPickedSku = (product: MfgProductRow): PickedSku => ({
+  itemCode: product.code,
+  itemGroup: product.category.toLowerCase(),
+  name: product.name,
+  unitPriceSen: product.sell_price_sen ?? 0,
+  category: product.category,
+  uom: product.uom ?? null,
+});
 
 /* ---------------------------------------------------------------------------
  * MobileSkuPicker — searchable bottom-sheet SKU catalog picker for the mobile
@@ -87,13 +98,26 @@ export function MobileSkuPicker({
   // and no category chip it still prompts instead of listing arbitrary rows.
   const trimmedSearch = search.trim();
   const gateOpen = trimmedSearch.length >= 2 || cat !== "";
-  const productsQ = useMfgProductSearch({ search: trimmedSearch, category: cat, limit: RENDER_CAP });
+  const productsQ = useMfgProductSearch({ search: trimmedSearch, category: cat, limit: RENDER_CAP, isGroupedByItem: true });
   const shown = useMemo<MfgProductRow[]>(
     () => (gateOpen ? (productsQ.data?.products ?? []) : []),
     [productsQ.data, gateOpen],
   );
-  const rows = shown;
+  const items = useMemo(() => groupSkusByItem(shown, catalogItemReader), [shown]);
   const hasMore = gateOpen && !!productsQ.data?.more;
+
+  const pickSku = (product: MfgProductRow) => {
+    if (!multi) {
+      onPick(toPickedSku(product));
+      onClose();
+      return;
+    }
+    setPicked((previous) =>
+      previous.some((entry) => entry.id === product.id)
+        ? previous.filter((entry) => entry.id !== product.id)
+        : [...previous, { id: product.id, sku: toPickedSku(product) }],
+    );
+  };
 
   return (
     <div className="sheet-bd" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -139,37 +163,43 @@ export function MobileSkuPicker({
             <div style={{ textAlign: "center", color: "#9aa093", fontSize: 12, padding: "28px 0" }}>Loading catalog{"…"}</div>
           ) : productsQ.isError ? (
             <div style={{ textAlign: "center", color: "#b23a3a", fontSize: 12, padding: "28px 0" }}>Couldn{"’"}t load the catalog. Pull down and try again.</div>
-          ) : rows.length === 0 ? (
+          ) : items.length === 0 ? (
             <div style={{ textAlign: "center", color: "#9aa093", fontSize: 12, padding: "28px 0" }}>No products match{search.trim() ? ` "${search.trim()}"` : ""}.</div>
           ) : (
             <>
-            {shown.map((p) => {
-              const skuOf = (): PickedSku => ({
-                itemCode: p.code,
-                itemGroup: p.category.toLowerCase(),
-                name: p.name,
-                unitPriceSen: p.sell_price_sen ?? 0,
-                category: p.category,
-                uom: p.uom ?? null,
-              });
-              const isOn = multi && picked.some((x) => x.id === p.id);
+            {items.map(({ key, parentCode, parentName, skus }) => {
+              if (parentCode != null) {
+                return (
+                  <div key={key} role="group" aria-label={parentName ?? parentCode} style={{ flex: "none", border: "1px solid var(--line)", borderRadius: 11, background: "var(--card)", padding: "10px 12px" }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: "var(--ink)", overflowWrap: "anywhere" }}>{parentName ?? parentCode}</div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+                      {skus.map((sku) => {
+                        const isSizeOn = multi && picked.some((entry) => entry.id === sku.id);
+                        return (
+                          <button
+                            key={sku.id}
+                            type="button"
+                            className={`chip${isSizeOn ? " on" : ""}`}
+                            aria-pressed={multi ? isSizeOn : undefined}
+                            aria-label={sku.name}
+                            onClick={() => pickSku(sku)}
+                            style={{ height: TOUCH_PX, minWidth: TOUCH_PX, fontSize: 13 }}
+                          >
+                            {isSizeOn ? "✓ " : ""}{sku.size_label ?? sku.code}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              }
+              const product = skus[0];
+              const isOn = multi && picked.some((entry) => entry.id === product.id);
               return (
                 <button
-                  key={p.id}
+                  key={product.id}
                   type="button"
-                  onClick={() => {
-                    if (multi) {
-                      // Toggle this row in/out of the running selection.
-                      setPicked((prev) =>
-                        prev.some((x) => x.id === p.id)
-                          ? prev.filter((x) => x.id !== p.id)
-                          : [...prev, { id: p.id, sku: skuOf() }],
-                      );
-                      return;
-                    }
-                    onPick(skuOf());
-                    onClose();
-                  }}
+                  onClick={() => pickSku(product)}
                   style={{
                     textAlign: "left", width: "100%", boxSizing: "border-box",
                     border: `1px solid ${isOn ? "#0c3f39" : "rgba(34,31,32,.12)"}`, borderRadius: 11,
@@ -200,9 +230,9 @@ export function MobileSkuPicker({
                       "<code> · <CATEGORY>" line under the name and squeezed the
                       name into a nowrap/ellipsis column. The name now takes the
                       row's full width and WRAPS instead of truncating; category
-                      stays available as the chip filter above. skuOf() still
-                      binds p.code / p.category on tap — display-only change. */}
-                  <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, color: "#11140f", overflowWrap: "anywhere" }}>{p.name}</span>
+                      stays available as the chip filter above. toPickedSku() still
+                      binds product.code / product.category on tap — display-only change. */}
+                  <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, color: "#11140f", overflowWrap: "anywhere" }}>{product.name}</span>
                 </button>
               );
             })}

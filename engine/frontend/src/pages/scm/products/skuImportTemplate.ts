@@ -46,6 +46,8 @@ export function renovationTemplateColumns(): TemplateCol[] {
     { key: 'sub_category', required: false, width: 22, note: 'The trade or sub-category, by its name or code (list below).' },
     { key: 'uom', required: false, width: 10, note: `The unit. One of: ${uoms}.` },
     { key: 'status', required: false, width: 12, note: 'Active or Inactive. Blank = Active.' },
+    { key: 'base_model', required: false, width: 22, note: 'Item code shared by the sizes of one paint. Blank = no change.' },
+    { key: 'size_label', required: false, width: 12, note: 'Tin size, for example 5L. Blank = no change.' },
   ];
 }
 

@@ -15,7 +15,9 @@
 // COGS auto-posted via DB trigger trg_inventory_movement_fifo (migration 0053).
 // ----------------------------------------------------------------------------
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { downloadCSV, toCSV } from '../../lib/csv';
+import { todayMyt } from '../../vendor/scm/lib/dates';
 import { isString, oneOf, useListMemory } from '../../hooks/useListMemory';
 import { Link } from 'react-router-dom';
 import { AsOfSection } from './InventoryAsOf';
@@ -76,6 +78,8 @@ const docHrefFor = (m: InventoryMovement): string | null => {
   }
 };
 import styles from './Inventory.module.css';
+import { LedgerMismatchMark, PaintSizeRows, StockViewChips, withPaintRows } from './InventoryItemRows';
+import { fmtAgeDays, skuRowsOf, useBalanceItems, type BalanceRow } from './inventory-items';
 import { stockAdjustmentHref } from '../../vendor/scm/lib/stock-adjustment-link';
 import { userErrorText } from '../../lib/error-sentences';
 
@@ -99,16 +103,6 @@ type Tab = 'balances' | 'batches' | 'reservations' | 'warehouses' | 'analytics';
 type Category = string; // 'all', or a code of the master list
 
 const fmtRm = (sen: number | null | undefined): string => fmtSen(sen);
-
-/* Age of the stock — days since the oldest open FIFO lot was received
-   (Commander 2026-05-29: "寿命" replaces Last Movement). */
-const fmtAgeDays = (iso: string | null): string => {
-  if (!iso) return '—';
-  const ms = Date.now() - new Date(iso).getTime();
-  if (!Number.isFinite(ms) || ms < 0) return '—';
-  const d = Math.floor(ms / 86_400_000);
-  return d === 0 ? 'today' : `${d}d`;
-};
 
 /* ETA display for an incoming PO line (date only). */
 const fmtEta = (iso: string | null): string => {
@@ -138,6 +132,7 @@ export const Inventory = () => {
 
   const warehouses = useWarehouses();
   const [breakdownFor, setBreakdownFor] = useState<{ code: string; name: string } | null>(null);
+  const openBreakdown = useCallback((code: string, name: string) => setBreakdownFor({ code, name }), []);
 
   return (
     <div className="space-y-4">
@@ -213,7 +208,7 @@ export const Inventory = () => {
             </div>
           </div>
           <BalancesTab category={category} search={search} warehouseId={warehouseId}
-            onDrilldown={(code, name) => setBreakdownFor({ code, name })} />
+            onDrilldown={openBreakdown} />
         </>
       )}
       {tab === 'batches' && (
@@ -427,6 +422,7 @@ const BalancesTab = ({
   warehouseId: string | null;
   onDrilldown: (code: string, name: string) => void;
 }) => {
+  const [listedRows, setListedRows] = useState<BalanceRow[]>([]);
   const [asOf, setAsOf] = useState(''); // 选日期 (GL item 5) — see InventoryAsOf.tsx
   const { requestTerm } = useDebouncedSearchTerm(search);
   const { data, isLoading, isFetching, isPlaceholderData, error, refetch } = useInventoryProductTotals({
@@ -447,17 +443,21 @@ const BalancesTab = ({
   // the previous category as placeholderData, so treat that payload as stale
   // even when the search term itself did not change.
   const resultsAreStale = searchTransition.resultsAreStale || isPlaceholderData;
-  const searching = searchTransition.isSearching || (isPlaceholderData && !error);
   // Owner 2026-07-25 — a "Dead stock only" view over the SAME set-based rows:
   // SKUs with idle Spare > 0, i.e. on-hand stock beyond all demand. Reads the
   // SELLABLE figure so the filter and the badge agree — a showroom/display/
   // service piece is where it belongs and must not appear here either.
   // Client-side (no extra query); the badge column emphasises make-to-order.
-  const [deadOnly, setDeadOnly] = useState(false);
-  const baseRows = resultsAreStale ? [] : rows;
-  const visibleRows = deadOnly
-    ? baseRows.filter((r) => (r.sellable_surplus_qty ?? r.surplus_qty ?? 0) > 0)
-    : baseRows;
+  const { stockView, setStockView, visibleRows, itemRows, isPoolPending, expandedKeys, setExpandedKeys, toggleExpanded } =
+    useBalanceItems({ rows, isStale: resultsAreStale, requestTerm, category, warehouseId });
+  const searching = searchTransition.isSearching || (isPlaceholderData && !error) || isPoolPending;
+  const hasPaintRows = itemRows.some((row) => row.sizeSkus);
+  const columns = useMemo(
+    () => (hasPaintRows
+      ? withPaintRows(BALANCE_COLUMNS, { searchTerm: requestTerm, onDrilldown })
+      : BALANCE_ROW_COLUMNS),
+    [hasPaintRows, requestTerm, onDrilldown],
+  );
 
   /* Own vs consignment, SEPARATED end to end (owner, 2026-08-06: "分成两个
      value：一个是 inventory value,一个是 consignment value…stock 也可以分成
@@ -491,27 +491,19 @@ const BalancesTab = ({
 
       {/* Dead-stock view — SKUs with Spare (surplus) stock beyond all demand.
           Make-to-order (SOFA/BEDFRAME) rows are the abnormal ones (red badge). */}
-      <div className={styles.warehouseChips} style={{ marginTop: 'var(--space-3)' }}>
-        <button type="button" className={styles.chip}
-          data-active={!deadOnly} onClick={() => setDeadOnly(false)}>
-          All SKUs
-        </button>
-        <button type="button" className={styles.chip}
-          data-active={deadOnly} onClick={() => setDeadOnly(true)}
-          title="Show only SKUs with spare stock (Spare > 0) — the dead-stock candidates.">
-          Dead stock only
-        </button>
-      </div>
+      <StockViewChips view={stockView} onChange={setStockView} />
 
       <p className={styles.eyebrow}>
-        {isLoading || searching ? 'Loading…' : `${visibleRows.length} SKU rows · click a row for the per-warehouse breakdown · chevron for variants`}
+        {isLoading || searching ? 'Loading…' : hasPaintRows
+          ? `${itemRows.length} item${itemRows.length === 1 ? '' : 's'} · open a row to see each size`
+          : `${itemRows.length} SKU rows · click a row for the per-warehouse breakdown · chevron for variants`}
       </p>
       <SearchProgress active={searching} label={search.trim() ? searchTransition.statusText : 'Loading inventory…'} />
       <SearchScopeHint
         scope="server"
         searching={searching}
         countPending={isLoading || Boolean(error) || resultsAreStale}
-        resultCount={visibleRows.length}
+        resultCount={itemRows.length}
         term={search}
       />
 
@@ -528,46 +520,36 @@ const BalancesTab = ({
           discoverability than double-click), the chevron owns the variant
           expansion. Page-level search stays server-scoped (contract above),
           so no DataTable search config. */}
-      <DataTable<InventoryProductTotal>
+      <DataTable<BalanceRow>
         tableId="inventory-balances"
         layoutFamily="inventory-balances"
         exportName="inventory-balances"
-        rows={isLoading || searching ? null : visibleRows}
+        rows={isLoading || searching ? null : itemRows}
         loading={isLoading || searching}
         emptyLabel="No SKUs match the filters."
-        getRowKey={(r) => r.item_code}
-        columns={BALANCE_COLUMNS}
+        getRowKey={(r) => r.rowKey}
+        columns={columns}
+        onFilteredRowsChange={setListedRows}
+        onExport={(csvColumns) => downloadCSV(`inventory-balances-${todayMyt()}.csv`, toCSV(listedRows.flatMap(skuRowsOf), csvColumns))}
         mobileCard={{ primary: 'desc', sub: 'code', cells: ['stock', 'available', 'incoming', 'committed'] }}
-        onRowClick={(r) => onDrilldown(r.item_code, r.product_name)}
+        onRowClick={(r) => (r.sizeSkus ? toggleExpanded(r.rowKey) : onDrilldown(r.item_code, r.product_name))}
         /* Variant drill (Commander 2026-05-29): chevron expands the SKU into
            its attribute-composition buckets. Lazy: only fetches when expanded. */
         expandable={{
-          render: (r) => (
+          render: (r) => (r.sizeSkus ? (
+            <PaintSizeRows sizeSkus={r.sizeSkus} columns={BALANCE_COLUMNS} searchTerm={requestTerm} onDrilldown={onDrilldown} />
+          ) : (
             <>
               <IncomingPoPanel pos={r.incoming_pos} />
               <SkuVariantPanel code={r.item_code} />
             </>
-          ),
-          rowKey: (r) => r.item_code,
+          )),
+          subRows: (r) => (r.sizeSkus ? skuRowsOf(r) : []),
+          expandedIds: expandedKeys,
+          onExpandedChange: setExpandedKeys,
         }}
       />
     </AsOfSection>
-  );
-};
-
-/** The sign beside a Stock figure the two stock records disagree on. A tap says what it means as well as a hover, so a
- *  phone gets the reason too (walk W4-23); the tap does not open the row. */
-const LedgerMismatchMark = ({ note }: { note: string }) => {
-  const notify = useNotify();
-  return (
-    <button
-      type="button"
-      className={styles.numCellNeg}
-      title={note}
-      aria-label={note}
-      onClick={(e) => { e.stopPropagation(); void notify({ title: 'Two stock records disagree', body: note }); }}
-      style={{ background: 'none', border: 0, padding: 0, font: 'inherit', cursor: 'help' }}
-    >{' ⚠'}</button>
   );
 };
 
@@ -831,6 +813,8 @@ const BALANCE_COLUMNS: Column<InventoryProductTotal>[] = [
     ),
   },
 ];
+
+const BALANCE_ROW_COLUMNS: Column<BalanceRow>[] = BALANCE_COLUMNS;
 
 /* Incoming PO drill inside a Balances row expansion (owner 2026-07-24 — the
    Incoming column must name WHICH PO(s) bring the stock + their ETA, not just a

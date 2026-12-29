@@ -385,6 +385,7 @@ export interface DataTableProps<T, L = never> {
   expandable?: {
     /** Render the expanded sub-row body. */
     render: (row: T) => ReactNode;
+    subRows?: (row: T) => T[];
     /** Stable id for expansion state. Defaults to `getRowKey`. */
     rowKey?: (row: T) => string;
     /** Controlled expansion (opt-in). When BOTH are provided, DataTable renders
