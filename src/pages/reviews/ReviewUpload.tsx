@@ -57,7 +57,7 @@ export function useReviewUpload(onImported: () => void): ReviewUpload {
 
 export function ReviewUploadOutcome({ outcome, onOpenCleaners, onClose }: { outcome: KpiImportResult; onOpenCleaners: () => void; onClose: () => void }) {
   return (
-    <div role="status" className="rounded-card border border-solid border-line bg-card p-4 flex flex-col gap-1 min-w-0">
+    <div role="status" className="rounded-card border border-solid border-line bg-card shadow-[var(--shadow-card)] p-4 sm:p-5 flex flex-col gap-1 min-w-0">
       <b className="text-copy">{plural(outcome.read, 'review')} read</b>
       <p className="m-0 text-copy text-muted-ink">
         {count(outcome.added)} new, {count(outcome.updated)} updated. {count(outcome.matched)} matched to a cleaner, {count(outcome.needsCleaner)} without.

@@ -57,6 +57,7 @@ export const DELETE_SCAN: Readonly<Record<string, DeleteScan>> = {
   "POST /api/reservations/:id/duplicate": {file: "api/reservations/[id]/duplicate.ts",tables: ["maintenance_issues"],inserts: ["maintenance_issues"],soft: false,via: ["_lib/passKeyJobs.ts#syncPassKeyJobs"]},
   "POST /api/reservations/:id/unit-move": {file: "api/reservations/[id]/unit-move.ts",tables: ["company_late_changes","owner_adjustments"],inserts: ["company_late_changes","owner_adjustments"],soft: false,via: ["_lib/ownerLocks.ts#syncLate"]},
   "POST /api/reservations/import": {file: "api/reservations/import.ts",tables: ["maintenance_issues"],inserts: ["maintenance_issues"],soft: false,via: ["_lib/passKeyJobs.ts#syncPassKeyJobs"]},
+  "POST /api/reviews/:id/handled": {file: "api/reviews/[id]/handled.ts",tables: ["review_handled"],inserts: ["review_handled"],soft: false,via: []},
   "POST /api/reviews/cleaner-kpi/import": {file: "api/reviews/cleaner-kpi/import.ts",tables: ["cleaner_kpi_credits"],inserts: ["cleaner_kpi_credits"],soft: false,via: ["api/reviews/cleaner-kpi/import.ts#replaceMatchedCredits"]},
   "POST /api/statements/finalise": {file: "api/statements/finalise.ts",tables: ["owner_adjustments"],inserts: ["owner_adjustments"],soft: false,via: ["_lib/carryOver.ts#carryOn"]},
   "POST /api/statements/generate": {file: "api/statements/generate.ts",tables: ["company_late_changes","owner_adjustments","statement_lines","statement_units"],inserts: ["company_late_changes","owner_adjustments","statement_lines","statement_units"],soft: false,via: ["_lib/ownerLocks.ts#syncLate"]},

@@ -3,7 +3,9 @@ import Icon from '../../../components/Icon';
 import { Segmented } from '../../../components/Metric';
 import { count, plural } from '../../../lib/format';
 import { averageText, DETAIL_MAX_RATING, NO_UNIT_LABEL, type CleanerKpiRow, type CleanerUnitKpi, type KpiReview } from '../../../lib/cleanerKpi';
+import { cx } from '../../../lib/design-tokens';
 import { useUrlState } from '../../finance/listKit';
+import { ROW_FOCUS, StarMark } from '../reviewUi';
 import { ReviewItems, type ReviewActions } from './KpiReviewList';
 
 type ReviewFilter = 'low' | 'all' | 'leftOut';
@@ -19,14 +21,14 @@ function UnitRow({ unit, reviews, filter, isOpen, onToggle, actions }: {
   return (
     <li className="min-w-0 [border-top:1px_solid_var(--color-line-soft)]">
       <button type="button" data-live aria-expanded={isOpen} aria-controls={isOpen ? panelId : undefined} onClick={onToggle}
-        className="w-full min-h-11 flex items-center gap-2 py-1 px-0 bg-transparent border-none cursor-pointer font-sans text-copy text-ink text-left hover:bg-gold-tint">
+        className={cx('w-full min-h-11 flex items-center gap-2 py-1 px-2 border-none cursor-pointer font-sans text-copy text-ink text-left', ROW_FOCUS, isOpen ? 'bg-muted' : 'bg-transparent hover:bg-gold-tint')}>
         <Icon name={isOpen ? 'ChevronDown' : 'ChevronRight'} size="sm" />
         <span className="flex-1 min-w-0 [overflow-wrap:anywhere]">{unit.unitNumber}{unit.buildingName ? ` · ${unit.buildingName}` : ''}</span>
         <span className="flex-none text-meta text-muted-ink tabular-nums">{plural(unit.reviews, 'review')}</span>
-        <span className="flex-none w-16 inline-flex items-center justify-end gap-1 tabular-nums">{averageText(unit.average)}<span aria-hidden className="inline-flex text-gold"><Icon name="Star" size="sm" /></span></span>
+        <span className="flex-none w-16 inline-flex items-center justify-end gap-1 tabular-nums">{averageText(unit.average)}<span aria-hidden className="inline-flex text-ink"><StarMark /></span></span>
       </button>
       {isOpen && (
-        <div id={panelId} className="mb-3 px-4 rounded-control border border-solid border-line bg-card min-w-0">
+        <div id={panelId} className="my-3 px-4 rounded-control border border-solid border-line-soft bg-card min-w-0">
           {reviews.length
             ? <ReviewItems reviews={reviews} actions={actions} />
             : <p className="m-0 py-3 text-copy text-muted-ink">{filter === 'low' ? `No reviews of ${DETAIL_MAX_RATING} stars or below` : 'No reviews'}</p>}
@@ -61,7 +63,7 @@ export function KpiUnitReviews({ cleaner, reviews, actions }: { cleaner: Cleaner
   const withoutUnitRow = shown.filter(review => !cleaner.units.some(unit => isInUnit(review, unit)));
   return (
     <section className="flex flex-col gap-3 min-w-0 py-1">
-      <h2 className="m-0 text-[15px] font-semibold">Units and reviews</h2>
+      <h2 className="m-0 text-heading font-semibold">Units and reviews</h2>
       <div className="min-w-0">
         <Segmented<ReviewFilter> label="Show reviews" value={filter} onChange={next => url.set({ kpiShow: next === 'low' ? null : next })}
           options={[{ key: 'low', label: `${DETAIL_MAX_RATING} stars and below` }, { key: 'all', label: 'All' }, { key: 'leftOut', label: `Left out${leftOut.length ? ` (${count(leftOut.length)})` : ''}` }]} />

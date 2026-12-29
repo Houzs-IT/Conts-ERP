@@ -29,12 +29,14 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const where = [STAY_SQL, 'r.check_out BETWEEN ? AND ?'], args: unknown[] = [from, to];
   const channel = url.searchParams.get('channel');
   if (channel && CHANNELS.includes(channel)) { where.push('r.channel = ?'); args.push(channel); }
-  const unitId = url.searchParams.get('unitId');
-  if (unitId) { where.push('r.unit_id = ?'); args.push(unitId); }
   const propertyId = url.searchParams.get('propertyId');
   if (propertyId) { where.push('u.property_id = ?'); args.push(propertyId); }
-  const base = `FROM reservations r JOIN units u ON u.id = r.unit_id LEFT JOIN properties p ON p.id = u.property_id LEFT JOIN guests g ON g.id = r.guest_id
+  const everyUnitArgs = [...args];
+  const everyUnitBase = `FROM reservations r JOIN units u ON u.id = r.unit_id LEFT JOIN properties p ON p.id = u.property_id LEFT JOIN guests g ON g.id = r.guest_id
     WHERE ${where.join(' AND ')}`;
+  const unitId = url.searchParams.get('unitId');
+  if (unitId) args.push(unitId);
+  const base = `${everyUnitBase}${unitId ? ' AND r.unit_id = ?' : ''}`;
   const noReview = `NOT EXISTS (SELECT 1 FROM ${await officeReviewsSql(env)} v WHERE v.reservation_id = r.id)`;
 
   // Window open / closed, worked out in SQL from the same constant the screen uses.
@@ -56,12 +58,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         count(*) FILTER (WHERE ${noReview} AND ${closedSql})::int AS closed
       ${base}`, today, ...args),
     one<{ n: number }>(env, `SELECT count(*)::int AS n ${base} AND ${noReview}${winCond}`, ...args, ...winArgs),
-    // Stays without a review per unit, in the same range and filters, for the grouping on the screen.
+    // Stays without a review per unit, in the same range and filters except the unit, for the grouping on the screen.
     all<any>(env, `
       SELECT u.id AS unit_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, p.id AS property_id, p.name AS property_name, count(*)::int AS n,
         count(*) FILTER (WHERE NOT ${closedSql})::int AS open
-      ${base} AND ${noReview}${winCond}
-      GROUP BY u.id, u.unit_number, p.id, p.name ORDER BY n DESC, p.name, u.unit_number`, today, ...args, ...winArgs),
+      ${everyUnitBase} AND ${noReview}${winCond}
+      GROUP BY u.id, u.unit_number, p.id, p.name ORDER BY n DESC, p.name, u.unit_number`, today, ...everyUnitArgs, ...winArgs),
   ]);
   const stays = totals?.stays ?? 0, reviewed = totals?.reviewed ?? 0;
 

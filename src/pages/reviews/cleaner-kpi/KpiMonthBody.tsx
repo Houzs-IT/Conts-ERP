@@ -1,9 +1,9 @@
 import { useRef } from 'react';
-import { StatRow, StatTile } from '../../../components/Metric';
-import { cx, TONE } from '../../../lib/design-tokens';
+import { cx } from '../../../lib/design-tokens';
 import { count, rm } from '../../../lib/format';
 import { averageText, type KpiReview, type OfficeKpiPayload } from '../../../lib/cleanerKpi';
 import { useUrlState } from '../../finance/listKit';
+import { ReviewTile, TILE_GRID } from '../reviewUi';
 import { KpiCleanerTable } from './KpiCleanerTable';
 import { KpiNeedsCleaner } from './KpiNeedsCleaner';
 import { KpiPersonDetail } from './KpiPersonDetail';
@@ -17,14 +17,14 @@ function KpiTiles({ payload, canSeeMoney, onShowUnmatched }: { payload: OfficeKp
   const totalPayoutSen = payload.cleaners.reduce((total, cleaner) => total + (cleaner.money?.payoutSen ?? 0), 0);
   const unmatchedCount = payload.reviews.filter(needsCleaner).length;
   return (
-    <StatRow cols={canSeeMoney ? 4 : 3}>
-      {canSeeMoney && <StatTile label="Total KPI" value={rm(totalPayoutSen)} hint="Not added to payslips" />}
-      <StatTile label="Average" value={averageText(average)} hint="Cleanliness, out of 5" />
-      <StatTile label="Reviews" value={count(counted.length)} hint="Counted for a cleaner" />
+    <div className={cx(TILE_GRID, canSeeMoney ? 'xl:grid-cols-4' : 'sm:grid-cols-3')}>
+      {canSeeMoney && <ReviewTile label="Total KPI" value={rm(totalPayoutSen)} hint="Not added to payslips" />}
+      <ReviewTile label="Average" value={averageText(average)} hint="Cleanliness, out of 5" />
+      <ReviewTile label="Reviews" value={count(counted.length)} hint="Counted for a cleaner" />
       {unmatchedCount > 0
-        ? <StatTile label="Need a cleaner" value={count(unmatchedCount)} hint="Not counted yet" hintTone="warning" className={cx(TONE.warning.bg, TONE.warning.border)} onClick={onShowUnmatched} />
-        : <StatTile label="Need a cleaner" value={count(0)} />}
-    </StatRow>
+        ? <ReviewTile label="Need a cleaner" value={count(unmatchedCount)} hint="Not counted yet" tone="warning" onClick={onShowUnmatched} />
+        : <ReviewTile label="Need a cleaner" value={count(0)} />}
+    </div>
   );
 }
 

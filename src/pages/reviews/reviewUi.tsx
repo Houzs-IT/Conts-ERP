@@ -1,7 +1,12 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { Star } from 'lucide-react';
 import Icon from '../../components/Icon';
+import { Card } from '../../components/Card';
+import { StatTile } from '../../components/Metric';
+import { StatusBadge } from '../../components/StatusBadge';
 import { cx } from '../../lib/design-tokens';
+import type { Tone } from '../../lib/types';
 import { categoryLabel, categoryFlagged, scaleText, type Scale } from '../../lib/reviewRules';
 
 /* Pieces of the Reviews screens laid out the way Airbnb's host Reviews page is (owner, 3 Nov 2026): a big overall
@@ -14,6 +19,29 @@ export const CATEGORY_ICON: Readonly<Record<string, string>> = {
   cleanliness: 'Sparkles', accuracy: 'CircleCheck', checkin: 'KeyRound', communication: 'MessageSquare', location: 'MapPin', value: 'Tag',
   staff: 'Users', facilities: 'Building2', comfort: 'Sofa', services: 'BadgeCheck',
 };
+
+export const CARD_INSET = 'p-4 sm:p-5';
+export const ROW_INSET = 'px-4 sm:px-5';
+export const TILE_GRID = 'grid grid-cols-2 gap-3 sm:gap-4';
+export const ROW_FOCUS = 'focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-gold-ink';
+export const ROW_DIVIDER = '[&+&]:[border-top:1px_solid_var(--color-line-soft)]';
+
+export function ReviewSurface({ children, className }: { children: ReactNode; className?: string }) {
+  return <Card className={className} style={{ borderColor: 'var(--color-line)' }}>{children}</Card>;
+}
+
+export function ReviewTile({ label, value, hint, tone, onClick }: { label: string; value: string | undefined; hint?: ReactNode; tone?: Tone; onClick?: () => void }) {
+  return (
+    <div className="relative min-w-0 grid">
+      <StatTile label={label} value={value} hint={hint} tone={tone} onClick={onClick} className={cx('review-tile', onClick && ROW_FOCUS)} />
+      {onClick && <span aria-hidden className="absolute right-3 top-3 inline-flex text-muted-ink pointer-events-none"><Icon name="ChevronRight" size="sm" /></span>}
+    </div>
+  );
+}
+
+export function TextLink({ to, children, className, onClick }: { to: string; children: ReactNode; className?: string; onClick?: (event: MouseEvent) => void }) {
+  return <Link to={to} onClick={onClick} className={cx('review-link hit-target', className)}>{children}</Link>;
+}
 
 /** One filled star, sized by the surrounding text (1em). */
 export function StarMark({ className }: { className?: string }) {
@@ -57,7 +85,7 @@ export function CategoryRow({ k, score, max, reviews, flagKey }: { k: string; sc
       <span className="flex-1 min-w-[24px] max-w-[96px] ml-auto h-[4px] rounded-full bg-line overflow-hidden">
         <span className={cx('block h-full rounded-full', flagged ? 'bg-critical' : 'bg-ink')} style={{ width: `${score == null ? 0 : Math.max(0, Math.min(1, score / max)) * 100}%` }} />
       </span>
-      <span className={cx('w-9 text-right text-copy font-semibold tabular-nums shrink-0', flagged && 'text-critical')}>{score == null ? '–' : score.toFixed(1)}</span>
+      <span className={cx('w-9 text-right text-copy font-semibold tabular-nums shrink-0', flagged && 'text-critical')}>{score == null ? '-' : score.toFixed(1)}</span>
     </div>
   );
 }
@@ -85,10 +113,11 @@ export function Distribution({ stars, total, onPick }: { stars: Record<string, n
         return (
           <Tag key={n} type={onPick ? 'button' : undefined} onClick={onPick ? () => onPick(n) : undefined}
             aria-label={onPick ? `${n} stars: ${k} reviews. Show them.` : undefined}
-            className={cx('flex items-center gap-2.5 bg-transparent border-none p-0 text-left [font-family:inherit] text-ink-2', onPick && 'cursor-pointer max-md:min-h-[36px]')}>
+            className={cx('flex items-center gap-2.5 bg-transparent border-none p-0 text-left [font-family:inherit] text-ink-2', onPick && cx('cursor-pointer rounded-control hover:bg-gold-tint max-md:min-h-11', ROW_FOCUS))}>
             <span className="w-3 text-meta tabular-nums">{n}</span>
             <span className="flex-1 h-[4px] rounded-full bg-line overflow-hidden"><span className="block h-full rounded-full bg-ink" style={{ width: `${pct}%` }} /></span>
             <span className="w-8 text-right text-caption tabular-nums text-muted-ink">{k}</span>
+            {onPick && <span aria-hidden className="inline-flex text-muted-ink"><Icon name="ChevronRight" size="sm" /></span>}
           </Tag>
         );
       })}
@@ -96,16 +125,13 @@ export function Distribution({ stars, total, onPick }: { stars: Record<string, n
   );
 }
 
-/** Tag chips: green-edged for a compliment, red-edged for a complaint. */
 export function TagChips({ tags, counts }: { tags: { code: string; label: string; tone: string; count?: number }[]; counts?: boolean }) {
   if (!tags.length) return null;
   return (
-    <div className="flex flex-wrap gap-1.5">
+    <div className="flex flex-wrap gap-2">
       {tags.map(t => (
-        <span key={t.code} className={cx('inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border border-solid text-meta',
-          t.tone === 'negative' ? 'border-critical-line text-critical' : t.tone === 'positive' ? 'border-success-line text-success' : 'border-line text-ink-2')}>
-          {t.label}{counts && t.count != null && <span className="font-semibold tabular-nums">{t.count}</span>}
-        </span>
+        <StatusBadge key={t.code} tone={t.tone === 'negative' ? 'danger' : t.tone === 'positive' ? 'success' : 'neutral'}
+          label={<>{t.label}{counts && t.count != null && <span className="ml-1.5 font-semibold tabular-nums">{t.count}</span>}</>} />
       ))}
     </div>
   );
