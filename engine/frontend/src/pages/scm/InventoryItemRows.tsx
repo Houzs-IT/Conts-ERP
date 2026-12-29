@@ -34,7 +34,7 @@ const SizePills = ({ skus, searchTerm, onDrilldown }: {
   searchTerm: string;
   onDrilldown: (code: string, name: string) => void;
 }) => (
-  <span className="flex flex-wrap gap-2">
+  <span className="flex gap-2 max-sm:flex-wrap">
     {skus.map((sku) => {
       const owned = ownedQtyOf(sku);
       return (
