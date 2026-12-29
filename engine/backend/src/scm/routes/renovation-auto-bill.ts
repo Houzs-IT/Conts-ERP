@@ -36,10 +36,15 @@ const systemActor = (c: C): RenoActor => ({
 });
 
 /** The company's switch, read without a database connection of its own: most confirms have nothing to invoice. Off where
-    migration 0572 has not run. */
-async function switchedOn(c: C, companyId: number): Promise<boolean> {
-  const { data, error } = await c.get('supabase').from('acc_company_settings').select('reno_auto_bill').eq('company_id', companyId).maybeSingle();
-  return !error && (data as { reno_auto_bill?: boolean | null } | null)?.reno_auto_bill === true;
+    migration 0572 has not run, and where it cannot be read. */
+async function switchedOn(c: C): Promise<boolean> {
+  try {
+    const { data, error } = await c.get('supabase').from('acc_company_settings').select('reno_auto_bill').eq('company_id', systemActor(c).companyId).maybeSingle();
+    return !error && (data as { reno_auto_bill?: boolean | null } | null)?.reno_auto_bill === true;
+  } catch (err) {
+    console.error('[renovation-auto-bill] the switch could not be read:', err);
+    return false;
+  }
 }
 
 interface ReceiptOfContract { receipt_id: number; so_doc_no: string; payment_source: string; payment_id: string }
@@ -75,7 +80,6 @@ async function billReceipts(c: C, receiptIds: readonly number[]): Promise<Billed
   try {
     const actor = systemActor(c);
     const sb = c.get('supabase');
-    if (!(await switchedOn(c, actor.companyId))) return { on: false, issued: [] };
     const sql = sqlFor(c.env);
     if (!sql) return { on: false, issued: [] };
     const contracts = await contractsOfReceipts(renoDbOf(sql), actor.companyId, receiptIds);
@@ -98,10 +102,13 @@ function goesOnBehind(c: C, work: Promise<unknown>): boolean {
 export async function billNewlyConfirmed(c: C): Promise<BilledAfterConfirm | null> {
   const receiptIds = takeNewlyConfirmed(c.get('supabase'));
   if (receiptIds.length === 0) return null;
+  if (!(await switchedOn(c))) return { on: false, issued: [] };
   const work = billReceipts(c, receiptIds);
+  /* Asked for before the wait: a page closed meanwhile must not cut an invoice off from its journal. */
+  const goesOn = goesOnBehind(c, work);
   const late = new Promise<null>((resolve) => { setTimeout(() => { resolve(null); }, ANSWER_WITHIN_MS); });
   const billed = await Promise.race([work, late]);
-  return billed ?? (goesOnBehind(c, work) ? { on: true, issued: [], follows: true } : work);
+  return billed ?? (goesOn ? { on: true, issued: [], follows: true } : work);
 }
 
 /** On every accounting route: the receipts it turned formal are billed once it has answered. */
@@ -109,7 +116,7 @@ export async function billPaidAfterConfirm(c: C, next: Next): Promise<void> {
   await next();
   const receiptIds = takeNewlyConfirmed(c.get('supabase'));
   if (receiptIds.length === 0) return;
-  const work = billReceipts(c, receiptIds);
+  const work = switchedOn(c).then((on) => (on ? billReceipts(c, receiptIds) : null));
   if (!goesOnBehind(c, work)) await work;
 }
 

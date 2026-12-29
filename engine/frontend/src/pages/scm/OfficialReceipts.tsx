@@ -151,7 +151,7 @@ export const OfficialReceipts = () => {
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ['official-receipts'] });
       void qc.invalidateQueries({ queryKey: ['official-receipts-check'] });
-      if (r.invoices?.length) {
+      if (r.invoices?.length || r.invoicesFollow) {
         for (const k of RENO_TOUCHED_KEYS) void qc.invalidateQueries({ queryKey: [k] });
         void qc.invalidateQueries({ queryKey: FINANCE_TODO_KEY });
       }

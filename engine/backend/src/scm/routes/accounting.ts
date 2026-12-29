@@ -1127,7 +1127,10 @@ export const postSiHandler = async (c: AccCtx): Promise<Response> => {
     if (r.status === 'before_ledger_start') return c.json({ error: beforeLedgerStartMessage(r.ledgerStartDate) }, 409);
     if (r.status === 'already_posted') {
       // Keep the historical 409 contract for the explicit re-post endpoint.
-      return c.json({ error: 'already_posted', existingJe: { id: r.jeId, je_no: r.jeNo } }, 409);
+      return c.json({
+        error: 'already_posted', existingJe: { id: r.jeId, je_no: r.jeNo },
+        message: `${r.jeNo} is its journal already. If the invoice still shows as not in the books, open that entry on Journal entries and press Post.`,
+      }, 409);
     }
     return c.json({ ok: true, jeNo: r.jeNo, jeId: r.jeId, totalSen: r.totalSen });
   }

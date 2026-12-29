@@ -90,7 +90,8 @@ describe('Official receipts', () => {
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ ok: true, invoices: [{ invoiceNumber: 'TC-SI-2612-001', label: 'Carpentry', amountSen: 400_000, invoiceDate: '2026-12-05' }] });
     expect(r.body).not.toHaveProperty('billNext');
-    expect(r.left).toEqual([]);
+    /* Asked for before the wait: a page closed meanwhile does not cut the invoice off from its journal. */
+    expect(r.left).toEqual([{ on: true, issued: [invoice()] }]);
     /* Its own receipt, its own contract, and nobody's name but the system's. */
     expect(asked.sql).toEqual([[CO, '[1]']]);
     expect(billPaidStages).toHaveBeenCalledTimes(1);
@@ -127,6 +128,8 @@ describe('Official receipts', () => {
     expect(billPaidStages).not.toHaveBeenCalled();
     expect(r.body).toMatchObject({ ok: true, billNext: { soDocNo: SO, seq: 2, amountSen: 400_000 } });
     expect(r.body).not.toHaveProperty('invoices');
+    expect(r.body).not.toHaveProperty('invoicesFollow');
+    expect(r.left).toEqual([]);
   });
 
   test('is confirmed even when the invoice cannot be made', async () => {
@@ -143,6 +146,12 @@ describe('every other confirm', () => {
     const r = await requests(world({ reno_auto_bill: true }))('POST', '/bank/match');
     expect(r.body).toEqual({ ok: true, answeredBeforeBilling: true });
     expect(r.left).toEqual([{ on: true, issued: [invoice()] }]);
+  });
+
+  test('switched off, nothing follows', async () => {
+    const r = await requests(world({ reno_auto_bill: false }))('POST', '/bank/match');
+    expect(r.body).toEqual({ ok: true, answeredBeforeBilling: true });
+    expect([r.left, billPaidStages.mock.calls.length]).toEqual([[null], 0]);
   });
 
   test('a request that confirms no money leaves nothing behind', async () => {

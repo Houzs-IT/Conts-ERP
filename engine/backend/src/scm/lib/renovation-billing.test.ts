@@ -55,37 +55,53 @@ describe('a contract AutoCount booked before go-live and had taken no income of 
 
 describe('money paid past an invoice (owner, 29 Dec 2026)', () => {
   const insts = [1000, 5000, 3500, 500].map((pctBp, i) => ({ id: `i${i + 1}`, seq: i + 1, label: `Payment ${i + 1}`, pctBp, description: '', stageCode: null, trigger: 'manual' }));
-  /** The first `amounts.length` instalments of RM 10,000 in 10/50/35/5, invoiced and paid as given. `spent`: what the customer's credit went on since. */
-  const received = (paid: number[], o: { waiting?: number[]; spent?: number; order?: number; firstStatus?: string } = {}) => {
+  /** The first `amounts.length` instalments of RM 10,000 in 10/50/35/5, invoiced and paid as given. `took`: the part of each
+      paid with credit; `used`, `waits` and `missing`: of the customer's credit, as the query reads it. */
+  const viewOf = (paid: number[], o: { waiting?: number[]; order?: number; firstStatus?: string; took?: number[]; used?: number; waits?: number; missing?: number } = {}) => {
     const amounts = [1_000_00, 5_000_00, 3_500_00, 500_00];
     const bills = paid.map((rm, i) => ({
       instalment_id: `i${i + 1}`, seq: i + 1, kind: 'INVOICE' as const, amount_sen: amounts[i]!, invoice_date: '2026-12-02', invoice_number: `INV-${i + 1}`, sales_invoice_id: `s${i + 1}`,
       note_number: null, credit_note_id: null, paid_sen: rm * 100, waiting_sen: (o.waiting?.[i] ?? 0) * 100, si_total_sen: amounts[i]!, si_status: i === 0 ? o.firstStatus ?? 'SENT' : 'SENT', cn_status: null,
-      credit_spent_sen: rm * 100 > amounts[i]! ? (o.spent ?? 0) * 100 : null,
+      ...(rm * 100 > amounts[i]! || o.took?.[i] ? { credit_taken_sen: (o.took?.[i] ?? 0) * 100, credit_used_sen: (o.used ?? 0) * 100, credit_waits_sen: (o.waits ?? 0) * 100, credit_missing_sen: (o.missing ?? 0) * 100 } : {}),
     }));
-    return assembleView('TC-SO-2612-008', 'RENO_IN_PROGRESS', 10_000_00, 10_000_00, insts, bills, 0, [], 0, (o.order ?? 0) * 100).receivedSen / 100;
+    return assembleView('TC-SO-2612-008', 'RENO_IN_PROGRESS', 10_000_00, 10_000_00, insts, bills, 0, [], 0, (o.order ?? 0) * 100);
   };
+  const received = (...a: Parameters<typeof viewOf>) => viewOf(...a).receivedSen / 100;
 
   it('counts once before the next invoice takes it and once after', () => {
     expect(received([6_000])).toBe(6_000);
-    expect(received([6_000, 5_000], { spent: 5_000 })).toBe(6_000);
+    expect(received([6_000, 5_000], { took: [0, 5_000], used: 5_000 })).toBe(6_000);
     /* Paid further ahead: RM 2,000 of it is spent, the rest still waits as credit. */
-    expect(received([8_000, 5_000, 2_000], { spent: 7_000 })).toBe(8_000);
+    expect(received([8_000, 5_000, 2_000], { took: [0, 5_000, 2_000], used: 7_000 })).toBe(8_000);
   });
 
   it('has left this contract when it paid another one, or was given back', () => {
-    expect(received([6_000], { spent: 5_000 })).toBe(1_000);
+    expect(received([6_000], { used: 5_000 })).toBe(1_000);
   });
 
   it('is not received while finance has not confirmed it, though an invoice took its credit', () => {
-    expect(received([6_000, 5_000], { waiting: [6_000], spent: 5_000 })).toBe(0);
-    expect(received([6_000, 5_000], { waiting: [6_000], spent: 5_000, order: 6_000 })).toBe(6_000);
-    expect(received([6_000, 5_000], { waiting: [3_000], spent: 5_000 })).toBe(3_000);
+    expect(received([6_000, 5_000], { waiting: [6_000], took: [0, 5_000], used: 5_000 })).toBe(0);
+    expect(received([6_000, 5_000], { waiting: [6_000], took: [0, 5_000], used: 5_000, order: 6_000 })).toBe(6_000);
+    expect(received([6_000, 5_000], { waiting: [3_000], took: [0, 5_000], used: 5_000 })).toBe(3_000);
   });
 
   it('a credit from elsewhere is money of its own: a cancelled invoice left it, not one paid past its amount', () => {
-    expect(received([1_000, 5_000])).toBe(6_000);
-    expect(received([1_000, 5_000], { firstStatus: 'CANCELLED' })).toBe(5_000);
+    expect(received([1_000, 5_000], { took: [0, 5_000], used: 0 })).toBe(6_000);
+    expect(received([1_000, 5_000], { took: [0, 5_000], used: 0, firstStatus: 'CANCELLED' })).toBe(5_000);
+  });
+
+  it('credit no confirmed money stands behind waits, on the last invoices that took credit', () => {
+    /* RM 6,000 on the first one paid the second. The third was cancelled with RM 3,500 finance had not confirmed, and billed again. */
+    const v = viewOf([6_000, 5_000, 3_500], { took: [0, 5_000, 3_500], used: 8_500, waits: 3_500 });
+    expect([v.receivedSen, v.waitingSen]).toEqual([6_000_00, 3_500_00]);
+    expect(v.instalments.map((i) => i.bill?.paidSen)).toEqual([6_000_00, 5_000_00, 0, undefined]);
+    /* Not billed again yet: nothing took it. */
+    const before = viewOf([6_000, 5_000], { took: [0, 5_000], used: 5_000, waits: 3_500 });
+    expect([before.receivedSen, before.waitingSen]).toEqual([6_000_00, 0]);
+    /* A payment deleted after its credit was taken. */
+    expect(received([0, 5_000], { took: [0, 5_000], used: 5_000, missing: 5_000 })).toBe(0);
+    /* Never more than was taken. */
+    expect(received([1_000, 5_000], { took: [0, 5_000], used: 9_000, waits: 9_000 })).toBe(1_000);
   });
 });
 

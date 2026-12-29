@@ -22,9 +22,9 @@ const out = await build({
       export { billNewlyConfirmed, billPaidAfterConfirm, billPaidOnContract } from './engine/backend/src/scm/routes/renovation-auto-bill.ts';
       export { renovation } from './engine/backend/src/scm/routes/renovation.ts';
       export { postContractChange } from './engine/backend/src/acc/reno-ledger.ts';
-      export { postSiRevenue } from './engine/backend/src/scm/lib/post-si-revenue.ts';
+      export { postSiRevenue, reverseSiRevenue } from './engine/backend/src/scm/lib/post-si-revenue.ts';
       export { recomputeSiPaid } from './engine/backend/src/scm/lib/si-order-deposit.ts';
-      export { reconcileSiOverpay } from './engine/backend/src/scm/lib/customer-credits.ts';
+      export { addCustomerCredit, creditFromCancelledSi, reconcileSiOverpay } from './engine/backend/src/scm/lib/customer-credits.ts';
       export { d1Compat } from './engine/backend/src/db/d1-compat.ts';
       export { Hono } from './engine/backend/node_modules/hono';`,
     resolveDir: root, loader: 'ts',
@@ -160,22 +160,31 @@ async function copyOver() {
       if (!old) tables[t].push(r);
       else Object.assign(old, r);
     }
+    if (THROUGH.includes(t)) { // and what was deleted goes
+      const still = new Set(rows.map(keyOf));
+      tables[t].splice(0, Infinity, ...tables[t].filter((r) => still.has(keyOf(r))));
+    }
   }
 }
 await copyOver();
 const memory = M.fakeSb(tables);
-/** An insert or an update (its filters are all `eq`) of a table SQL reads. */
+/** An insert, an update or a delete (their filters are all `eq`) of a table SQL reads. */
 async function writeThrough(table, calls) {
-  const [verb, [given]] = calls.find(([k]) => k === 'insert' || k === 'update');
+  const [verb, [given]] = calls.find(([k]) => ['insert', 'update', 'delete'].includes(k));
+  const eq = calls.filter(([k]) => k === 'eq').map(([, a]) => a);
+  const where = (from) => eq.map(([c], i) => `x.${c}::text = $${i + from}`).join(' and ');
+  const values = eq.map(([, v]) => String(v));
+  if (verb === 'delete') {
+    await db.q(`delete from scm.${table} x where ${where(1)}`, values);
+    return { data: null, error: null };
+  }
   const written = [];
   for (const row of Array.isArray(given) ? given : [given]) {
     const cols = Object.keys(row).filter((c) => row[c] !== undefined);
-    const eq = calls.filter(([k]) => k === 'eq').map(([, a]) => a);
     const text = verb === 'insert'
       ? `insert into scm.${table} as x (${cols}) select ${cols} from jsonb_populate_record(null::scm.${table}, $1::text::jsonb) returning to_jsonb(x.*) as r`
-      : `update scm.${table} x set ${cols.map((c) => `${c} = v.${c}`)} from jsonb_populate_record(null::scm.${table}, $1::text::jsonb) v
-          where ${eq.map(([c], i) => `x.${c}::text = $${i + 2}`).join(' and ')} returning to_jsonb(x.*) as r`;
-    written.push(...(await db.q(text, [JSON.stringify(row), ...(verb === 'insert' ? [] : eq.map(([, v]) => String(v)))])).map((x) => x.r));
+      : `update scm.${table} x set ${cols.map((c) => `${c} = v.${c}`)} from jsonb_populate_record(null::scm.${table}, $1::text::jsonb) v where ${where(2)} returning to_jsonb(x.*) as r`;
+    written.push(...(await db.q(text, [JSON.stringify(row), ...(verb === 'insert' ? [] : values)])).map((x) => x.r));
   }
   return { data: calls.some(([k]) => k === 'single' || k === 'maybeSingle') ? written[0] ?? null : written, error: null };
 }
@@ -189,8 +198,8 @@ async function answer(calls) {
     meanwhile = null;
     await other();
   }
-  if (does('insert', 'update')) return writeThrough(table, calls);
-  if (does('upsert', 'delete')) throw new Error(`nothing here deletes from ${table} yet`);
+  if (does('upsert') || (does('delete') && !calls.some(([k]) => k === 'eq'))) throw new Error(`nothing here writes ${table} that way yet`);
+  if (does('insert', 'update', 'delete')) return writeThrough(table, calls);
   await copyOver();
   return calls.reduce((x, [k, a]) => x[k](...a), memory);
 }
@@ -214,13 +223,24 @@ async function confirmAndBill(...receiptIds) {
 }
 const listed = async (docNo) => (await M.listPaidStages(db, CO, '2026-12-29')).filter((r) => r.soDocNo === docNo).map((r) => [r.seq, r.amountSen, r.invoiceDate, r.why]);
 const invoiceOn = async (receiptId) => (await one('select invoice_no from scm.acc_official_receipts where id = $1', [receiptId])).invoice_no;
-/** Money recorded on an invoice, as POST /sales-invoices/:id/payments does: what it is paid, and what is over is the customer's credit. */
+/** What an invoice is paid after a payment is recorded on it or deleted, and what is over as the customer's credit. */
+async function paidNow(invoiceId) {
+  const { sb } = call();
+  await M.recomputeSiPaid(sb, invoiceId);
+  await M.reconcileSiOverpay(sb, invoiceId);
+}
+/** Money recorded on an invoice, as POST /sales-invoices/:id/payments does. */
 async function payInvoice({ id, no }, paidAt, sen) {
   const paid = await one(`insert into scm.sales_invoice_payments (sales_invoice_id, paid_at, method, amount_sen, company_id) values ($1::uuid, $2::date, 'transfer', $3, $4) returning id::text as id`, [id, paidAt, sen, CO]);
-  const { sb } = call();
-  await M.recomputeSiPaid(sb, id);
-  await M.reconcileSiOverpay(sb, id);
+  await paidNow(id);
   return receipt('SIPAY', paid.id, no, sen, 'DRAFT');
+}
+/** An invoice cancelled, as PATCH /sales-invoices/:id/status does: out of the books, and all it was paid is the customer's credit. */
+async function cancelInvoice({ id, no }) {
+  const { sb } = call();
+  const si = await one(`update scm.sales_invoices set status = 'CANCELLED' where id = $1::uuid returning paid_sen, debtor_code, debtor_name`, [id]);
+  await M.reverseSiRevenue(sb, no);
+  await M.creditFromCancelledSi(sb, { siId: id, siNumber: no, debtorCode: si.debtor_code, debtorName: si.debtor_name, paidSen: si.paid_sen });
 }
 const billsOf = (docNo) => db.q(`select b.seq, b.amount_sen::int as sen, b.invoice_date::text as day, si.id::text as id, si.invoice_number as no, si.paid_sen, si.status::text as status, b.created_by as by_name from scm.reno_instalment_bills b join scm.sales_invoices si on si.id = b.sales_invoice_id where b.so_doc_no = $1 order by b.seq`, [docNo]);
 const signed = async (docNo, date) => { const { sb } = call(); return M.postContractChange(sb, { companyId: CO, soDocNo: docNo, date, actor: 'x' }); };
@@ -368,14 +388,60 @@ same('the switch goes on again', await as(FINANCE, 'PUT', '/paid-stages/auto', {
 /* ---------- money paid ahead, recorded on the invoice before it ---------- */
 const P = await contract('TC-SO-2612-912', '2026-12-01', 'P-1-1', RM(10000));
 await signed(P, '2026-12-01');
-const [firstOfP] = (await as(BILLS, 'GET', `/sales-orders/${P}/billing`))[1].instalments;
-const byHand = await as(BILLS, 'POST', `/sales-orders/${P}/instalments/${firstOfP.id}/bill`, { invoiceDate: '2026-12-02', expectedAmountSen: RM(1000) });
-const aheadOfIt = await payInvoice((await billsOf(P))[0], '2026-12-05', RM(6000));
-same('P: RM 6,000 on a RM 1,000 invoice pays the second one too, and nothing after it', [byHand[0], await confirmAndBill(aheadOfIt)], [201, { on: true, issued: [[2, RM(5000), '2026-12-05', null]] }]);
+/** Bill on the order's page, one instalment at the amount the page shows. */
+async function billByHand(docNo, seq, invoiceDate) {
+  const due = (await as(BILLS, 'GET', `/sales-orders/${docNo}/billing`))[1].instalments.find((i) => i.seq === seq);
+  const res = await as(BILLS, 'POST', `/sales-orders/${docNo}/instalments/${due.id}/bill`, { invoiceDate, expectedAmountSen: due.amountSen });
+  if (res[0] !== 201) throw new Error(`${docNo}: ${JSON.stringify(res)}`);
+  return (await billsOf(docNo)).find((b) => b.seq === seq);
+}
+/** Its first instalment, RM 1,000. */
+const billFirst = (docNo) => billByHand(docNo, 1, '2026-12-02');
+const aheadOfIt = await payInvoice(await billFirst(P), '2026-12-05', RM(6000));
+same('P: RM 6,000 on a RM 1,000 invoice pays the second one too, and nothing after it', await confirmAndBill(aheadOfIt), { on: true, issued: [[2, RM(5000), '2026-12-05', null]] });
 same('P: the second invoice took the RM 5,000 left over', [(await billsOf(P)).map((b) => [b.paid_sen, b.status]), (await db.q(`select source_type, amount_sen from scm.customer_credits order by created_at`)).map((r) => [r.source_type, r.amount_sen])],
   [[[RM(6000), 'PAID'], [RM(5000), 'PAID']], [['OVERPAY', RM(5000)], ['APPLIED_TO_SI', -RM(5000)]]]);
 same('P: it is received once', (await M.billingView(db, P, CO)).receivedSen, RM(6000));
 same('P: the third waits for its own money, and is dated the day that came', [await listed(P), await confirmAndBill(await pay(P, '2026-12-20', RM(3500), 'DRAFT'))], [[], { on: true, issued: [[3, RM(3500), '2026-12-20', null]] }]);
+
+/* ---------- credit with no confirmed money behind it ---------- */
+const moneyOf = async (docNo) => (({ receivedSen, waitingSen }) => [receivedSen, waitingSen])(await M.billingView(db, docNo, CO));
+const C = await contract('TC-SO-2612-916', '2026-12-01', 'C-1-1', RM(10000));
+await signed(C, '2026-12-01');
+const wrongOne = await billFirst(C);
+const notYet = await payInvoice(wrongOne, '2026-12-03', RM(1000));
+await cancelInvoice(wrongOne);
+const billedAgain = await billFirst(C);
+same('C: an invoice cancelled before finance confirmed its payment: the one billed again takes the credit, which still waits', [billedAgain.no !== wrongOne.no, billedAgain.status, await moneyOf(C)], [true, 'PAID', [0, RM(1000)]]);
+same('C: so RM 5,000 more does not pay the second one', await confirmAndBill(await pay(C, '2026-12-08', RM(5000), 'DRAFT')), { on: true, issued: [] });
+same('C: it does once that payment is confirmed', [await confirmAndBill(notYet), await moneyOf(C)], [{ on: true, issued: [[2, RM(5000), '2026-12-08', null]] }, [RM(6000), 0]]);
+/* Two invoices hold credit: the second what was paid ahead and confirmed, the third what a cancelled one was paid and finance has not confirmed. */
+const E = await contract('TC-SO-2612-918', '2026-12-01', 'E-1-1', RM(10000));
+await signed(E, '2026-12-01');
+await confirmAndBill(await payInvoice(await billFirst(E), '2026-12-05', RM(6000)));
+const third = await billByHand(E, 3, '2026-12-10');
+const notYetThird = await payInvoice(third, '2026-12-11', RM(3500));
+await cancelInvoice(third);
+same('E: cancelled, what was paid ahead and confirmed still counts', await moneyOf(E), [RM(6000), 0]);
+same('E: billed again on credit nobody confirmed: only that waits', [(await billByHand(E, 3, '2026-12-12')).status, await moneyOf(E)], ['PAID', [RM(6000), RM(3500)]]);
+same('E: that payment confirmed, all of it counts', [await confirmAndBill(notYetThird), await moneyOf(E)], [{ on: true, issued: [] }, [RM(9500), 0]]);
+/* RM 500, the last instalment, back from another order that was cancelled: not money paid on this contract. */
+await M.addCustomerCredit(call().sb, { debtorCode: (await one(`select debtor_code from scm.mfg_sales_orders where doc_no = $1`, [P])).debtor_code, amountSen: RM(500), sourceType: 'SO_CANCEL_REFUND', sourceDocNo: 'TC-SO-2611-999', companyId: CO });
+same('P: money back from another, cancelled order is not received on this one', [await moneyOf(P), await M.billPaidOnContract(call().c, sql, P)], [[RM(9500), 0], []]);
+const D = await contract('TC-SO-2612-917', '2026-12-01', 'D-1-1', RM(10000));
+await signed(D, '2026-12-01');
+const paidAhead = await billFirst(D);
+same('D: paid ahead, the second one is issued', (await confirmAndBill(await payInvoice(paidAhead, '2026-12-05', RM(6000)))).issued.map(([seq]) => seq), [2]);
+await db.q(`delete from scm.sales_invoice_payments where sales_invoice_id = $1::uuid`, [paidAhead.id]);
+await paidNow(paidAhead.id);
+same('D: that payment deleted, the credit the second one took is no money received', [(await billsOf(D)).map((b) => b.paid_sen), await moneyOf(D)], [[0, RM(5000)], [0, RM(5000)]]);
+/* Two contracts of one customer: what the first was paid past its invoice pays an invoice of the other. */
+const [F, G] = [await contract('TC-SO-2612-919', '2026-12-01', 'F-1-1', RM(10000)), await contract('TC-SO-2612-920', '2026-12-01', 'G-1-1', RM(10000))];
+await db.q(`update scm.mfg_sales_orders set debtor_code = (select debtor_code from scm.mfg_sales_orders where doc_no = $1) where doc_no = $2`, [F, G]);
+for (const docNo of [F, G]) await signed(docNo, '2026-12-01');
+const past = await payInvoice(await billFirst(F), '2026-12-05', RM(6000));
+same('F: paid ahead on one contract and not confirmed, the other contract’s invoice takes it: received on neither', [(await billFirst(G)).status, await moneyOf(F), await moneyOf(G)], ['PAID', [0, RM(6000)], [0, RM(1000)]]);
+same('F: confirmed, it counts once, on the contract it went to', [(await confirmAndBill(past)).issued, await moneyOf(F), await moneyOf(G)], [[], [RM(5000), 0], [RM(1000), 0]]);
 
 /* ---------- which invoice each receipt names ---------- */
 const Q = await contract('TC-SO-2612-913', '2026-12-01', 'Q-1-1', RM(10000));
