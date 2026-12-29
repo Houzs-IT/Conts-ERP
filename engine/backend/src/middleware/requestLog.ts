@@ -16,6 +16,13 @@ import { ReadMeter, readScope } from "../lib/readMeter";
 // the secret is set. This middleware stays what it always was — one access-log
 // line and the request id that the error report quotes back.
 
+declare module "hono" {
+  interface ContextVariableMap {
+    /** When the sign-in and company checks were done (gatePassed). */
+    gatePassedAt?: number;
+  }
+}
+
 const SAFE_REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$/;
 
 function requestId(): string {
@@ -28,6 +35,22 @@ export function normalizeRequestId(candidate: string | undefined): string {
   return value && SAFE_REQUEST_ID.test(value) ? value : requestId();
 }
 
+/** When this copy of the Worker answered its first request, and how many it has taken: a busy moment starts new copies. */
+let copyStartedAt = 0;
+let copyRequests = 0;
+
+/** Mounted after the sign-in and company checks: how long a request waited before its own work began. */
+export const gatePassed: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
+  c.set("gatePassedAt", Date.now());
+  await next();
+};
+
+/** The parts of a request's wait the browser cannot tell apart on its own, for the page speed records. */
+export function waitParts(t: { startedAt: number; gateAt?: number; endedAt: number; copyStartedAt: number; copyRequest: number }): string {
+  const gate = t.gateAt === undefined ? [] : [`gate;dur=${t.gateAt - t.startedAt}`];
+  return [`app;dur=${t.endedAt - t.startedAt}`, ...gate, `copy-age;dur=${t.startedAt - t.copyStartedAt}`, `copy-request;dur=${t.copyRequest}`].join(", ");
+}
+
 export const requestLog: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   // Never put an arbitrary caller-controlled value into logs or Analytics
   // Engine indexes. Besides cardinality abuse, whitespace/control characters
@@ -37,10 +60,15 @@ export const requestLog: MiddlewareHandler<{ Bindings: Env }> = async (c, next) 
   c.set("requestId", id);
   const reads = new ReadMeter();
   const t0 = Date.now();
+  copyStartedAt ||= t0;
+  const copyRequest = ++copyRequests;
   await readScope.run(reads, () => next());
   const ms = Date.now() - t0;
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- unset on routes without sign-in, whatever the type says
-  if (c.get("user")) c.header("x-db-read", `${reads.bytes};q=${reads.statements}`);
+  if (c.get("user")) {
+    c.header("x-db-read", `${reads.bytes};q=${reads.statements}`);
+    c.header("Server-Timing", waitParts({ startedAt: t0, gateAt: c.get("gatePassedAt"), endedAt: t0 + ms, copyStartedAt, copyRequest }), { append: true });
+  }
   const path = withoutLinkKeys(new URL(c.req.url).pathname);
   if (path === "/health" || path === "/health/db") return; // skip keep-alive noise
   const uid = c.get("user")?.id ?? "-";
