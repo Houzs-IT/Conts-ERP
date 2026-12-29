@@ -222,7 +222,7 @@ import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { userErrorText } from '../../lib/error-sentences';
 import { usePaintLines } from './paint/usePaintLines';
-import { matchAddedLines, type OrderLineRow } from './paint/matchAddedLines';
+import { findAddedLineIds } from './paint/paintLineQueries';
 
 /** `rows` in the order `keys` names; rows it does not name keep their own order, after the named ones. */
 function sortByKeys<T extends { key: string }>(rows: readonly T[], keys: readonly string[]): T[] {
@@ -1635,18 +1635,11 @@ export const SalesOrderDetail = () => {
       || (l.newQty ?? it.qty) !== it.qty || (l.newUnitPriceSen ?? it.unit_price_sen) !== it.unit_price_sen;
   };
 
-  const findAddedLineIds = async (docNo: string): Promise<Map<string, string | null>> => {
-    const knownIds = new Set(items.map((line) => line.id));
-    try {
-      const saved = await authedFetch<{ items: OrderLineRow[] }>(`/mfg-sales-orders/${encodeURIComponent(docNo)}`);
-      return matchAddedLines(
-        namedStagedAdds(addingDrafts).map(({ key, draft }) => ({ key, itemCode: draft.itemCode, qty: draft.qty, remark: draft.remark, room: renoRowRoom[key] ?? '' })),
-        saved.items.filter((line) => !knownIds.has(line.id)),
-      );
-    } catch {
-      return new Map();
-    }
-  };
+  const findStagedLineIds = (docNo: string): Promise<Map<string, string | null>> => findAddedLineIds(
+    docNo,
+    namedStagedAdds(addingDrafts).map(({ key, draft }) => ({ key, itemCode: draft.itemCode, qty: draft.qty, remark: draft.remark, room: renoRowRoom[key] ?? '' })),
+    new Set(items.map((line) => line.id)),
+  );
 
   const submitAmendment = async () => {
     const handle = customerCardRef.current;
@@ -1778,7 +1771,7 @@ export const SalesOrderDetail = () => {
           throw err;
         }
       }
-      const newPaintProblems = plan === 'AMENDMENT' && newPaintLines().length > 0 ? await savePaintOnNewLines(await findAddedLineIds(header.doc_no)) : [];
+      const newPaintProblems = plan === 'AMENDMENT' && newPaintLines().length > 0 ? await savePaintOnNewLines(await findStagedLineIds(header.doc_no)) : [];
       /* 3. The rooms, last, after any VO has added or removed its lines. */
       if (roomsMoved) await saveRenoRooms();
       setSavingOrder(false);

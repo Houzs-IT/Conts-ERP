@@ -1,5 +1,5 @@
 export interface OrderLineRow { id: string; item_code: string; qty: number; remark?: string | null; room?: string | null }
-interface AddedLine { key: string; itemCode: string; qty: number; remark: string; room: string }
+export interface AddedLine { key: string; itemCode: string; qty: number; remark: string; room: string }
 
 const sameText = (left: string | null | undefined, right: string | null | undefined): boolean => (left ?? '').trim() === (right ?? '').trim();
 

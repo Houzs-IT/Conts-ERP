@@ -15,7 +15,8 @@ const blankLine = (): EditedPaintLine => {
   return { baseline: draft, draft, closedBy: null };
 };
 
-interface PaintLinesOptions { projectId: number | null; docNo: string; isEditing: boolean; canWrite: boolean }
+export type PaintDrafts = Partial<Record<string, PaintLineDraft>>;
+interface PaintLinesOptions { projectId: number | null; docNo: string | null; isEditing: boolean; canWrite: boolean }
 
 export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLinesOptions): {
   renderBlock: (itemId: string, lineName: string) => ReactNode;
@@ -25,11 +26,15 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
   findProblem: (keptItemIds: readonly string[], nameOf: (itemId: string) => string) => string;
   hasChanges: (keptItemIds: readonly string[]) => boolean;
   save: (keptItemIds: readonly string[]) => Promise<PaintSaveOutcome>;
+  unsavedDrafts: PaintDrafts;
+  restoreDrafts: (drafts: PaintDrafts | undefined) => void;
 } {
   const queryClient = useQueryClient();
-  const isEnabled = isEditing && projectId !== null;
-  const linesQuery = useLinePaints(projectId, docNo, isEnabled);
-  const savedLines = isEnabled ? linesQuery.data?.lines : undefined;
+  const isNewOrder = docNo === null;
+  const isSavedOrder = isEditing && projectId !== null && !isNewOrder;
+  const isEnabled = isSavedOrder || (isEditing && isNewOrder);
+  const linesQuery = useLinePaints(projectId, docNo, isSavedOrder);
+  const savedLines = isSavedOrder ? linesQuery.data?.lines : undefined;
   const catalogQuery = usePaintCatalog(isEnabled);
   const catalog = catalogQuery.data;
   const [editedLines, setEditedLines] = useState<EditedPaintLines>({});
@@ -40,11 +45,11 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
   useEffect(() => () => setEditedLines({}), [isEditing, docNo]);
 
   useEffect(() => {
-    if (!isEnabled) return;
+    if (!isEditing || projectId === null || docNo === null) return;
     return () => {
       queryClient.removeQueries({ queryKey: linePaintsKey(projectId, docNo) });
     };
-  }, [isEnabled, projectId, docNo, queryClient]);
+  }, [isEditing, projectId, docNo, queryClient]);
 
   useEffect(() => {
     if (!savedLines) return;
@@ -137,9 +142,17 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
       }
       return { ok: true, savedCount };
     } finally {
-      void queryClient.invalidateQueries({ queryKey: linePaintsKey(projectId, docNo) });
+      if (docNo !== null) void queryClient.invalidateQueries({ queryKey: linePaintsKey(projectId, docNo) });
     }
   };
 
-  return { renderBlock, renderNewBlock, isNewPaintLine, saveNewLine, findProblem, hasChanges: (keptItemIds) => changedLines(keptItemIds).length > 0, save };
+  const unsavedDrafts: PaintDrafts = Object.fromEntries(changedLines(Object.keys(editedLines)).map(([lineId, { draft }]) => [lineId, draft]));
+
+  const restoreDrafts = (drafts: PaintDrafts | undefined): void => {
+    const restored = Object.entries(drafts ?? {}).flatMap(([lineId, draft]) => (draft ? [[lineId, { ...blankLine(), draft }] as const] : []));
+    lastRowId.current = Math.max(lastRowId.current, ...restored.flatMap(([, { draft }]) => draft.rows.map(({ id }) => id)));
+    setEditedLines(Object.fromEntries(restored));
+  };
+
+  return { unsavedDrafts, restoreDrafts, renderBlock, renderNewBlock, isNewPaintLine, saveNewLine, findProblem, hasChanges: (keptItemIds) => changedLines(keptItemIds).length > 0, save };
 }

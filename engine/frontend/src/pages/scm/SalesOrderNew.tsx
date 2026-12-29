@@ -136,6 +136,8 @@ import styles from './SalesOrderNew.module.css';
 import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { RenovationSoRooms, roomLayoutKey, roomLayoutOf } from './RenovationSoRooms';
 import { autoRoomsPlan, moveKeyNear, placeRows } from '../renovation/roomSections';
+import { usePaintLines } from './paint/usePaintLines';
+import { findAddedLineIds } from './paint/paintLineQueries';
 import {
   instalmentsForSave, prefetchQuotation, refusalOf, renoSend, saveSoInstalments, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates,
   type DocHeader, type DocSection, type Instalment,
@@ -383,6 +385,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const copyRooms = useSoRooms(copyFromDocNo, reno);
   const renoPending = renoListsQ.isLoading;
   const [renoInfo, setRenoInfo] = useState<CustomerPropertyValue>(EMPTY_CUSTOMER_PROPERTY);
+  const paintLines = usePaintLines({ projectId: renoInfo.projectId, docNo: null, isEditing: reno && !asQuotation, canWrite: can('projects.write') });
   const [renoProject, setRenoProject] = useState<ProjectShared | null>(null);
   const renoBrandId = quoteBrandFor(renoProject, quoteBrands.data?.brands ?? []);
   useStartingTerms(reno && !asQuotation, renoBrandId, setSoInstalments);
@@ -1771,6 +1774,23 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     }
   };
   /* True when create.mutate was called; `releasePress` then runs when it settles. */
+  const paintedLines = (orderLines: readonly DraftLine[]) => (reno ? orderLines.filter((line) => paintLines.unsavedDrafts[line.rid] && paintLines.isNewPaintLine(line.itemCode)) : []);
+  const paintLineName = (line: DraftLine): string => line.description.trim() || line.itemCode.trim();
+  const findPaintProblems = (orderLines: readonly DraftLine[]): SaveProblem[] => {
+    const nameOf = new Map(paintedLines(orderLines).map((line) => [line.rid, paintLineName(line)]));
+    const message = paintLines.findProblem([...nameOf.keys()], (rid) => nameOf.get(rid) ?? 'A line');
+    return message ? [{ code: 'paint_invalid', message, field: 'Raw materials' }] : [];
+  };
+  const savePaintOnOrder = async (docNo: string, orderLines: readonly DraftLine[], roomOf: Readonly<Record<string, string>>): Promise<string[]> => {
+    if (paintedLines(orderLines).length === 0) return [];
+    const savedIdOf = await findAddedLineIds(docNo, orderLines.map((line) => ({ key: line.rid, itemCode: line.itemCode, qty: line.qty, remark: line.remark ?? '', room: roomOf[line.rid] ?? '' })));
+    const problems: string[] = [];
+    for (const line of paintedLines(orderLines)) {
+      const problem = await paintLines.saveNewLine(line.rid, line.itemCode, savedIdOf.get(line.rid) ?? null, paintLineName(line));
+      if (problem) problems.push(problem);
+    }
+    return problems;
+  };
   const onSaveOnce = async (asDraft: boolean, releasePress: () => void): Promise<boolean> => {
     if (asQuotation) { await saveQuotation(); return false; }
     if (createdDocNo) {
@@ -1814,7 +1834,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       // failure must not block the operator, and the create call below is the
       // authoritative gate that surfaces any real refusal.
     }
-    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras, ...irQuoteExtras, ...wholeQtyExtras];
+    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras, ...irQuoteExtras, ...wholeQtyExtras, ...findPaintProblems(validLines)];
     if (problems.length > 0) {
       void notify({ title: saveProblemsTitle(problems.length), body: <SaveProblemsList problems={problems} />, tone: 'error' });
       return false;
@@ -2008,7 +2028,11 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
              after the SO + items exist. Same non-blocking pattern as
              payments: a photo failure leaves the SO intact and we
              surface a warning rather than rolling back. */
-          const photoFailures = await flushPendingPhotos(res.docNo, validLines);
+          const [photoFailures, paintFailures] = await Promise.all([
+            flushPendingPhotos(res.docNo, validLines),
+            savePaintOnOrder(res.docNo, validLines, renoPlaced.roomOf),
+          ]);
+          if (paintFailures.length > 0) left.push({ title: `Sales order ${res.docNo} is saved, but some paint is not`, body: paintFailures.join('\n'), tone: 'error' });
           for (const says of left) await notify(says);
           if (failed > 0) {
             await notify({
@@ -2086,6 +2110,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     pickedVenueId, fairPick, noFair,
     renoInfo, renoProject, renoRooms, renoLineRoom, soInstalments,
     lines: lines.map(({ pendingPhotoFiles: _f, photoUrls: _p, ...l }) => l),
+    paintDrafts: paintLines.unsavedDrafts,
   };
   const soDraft = useFormDraft('so-new', 'new', soDraftValue, {
     enabled: !asQuotation && !copyFromDocNo && !fromScan && !irQuoteId && !createdDocNo && !renoPending,
@@ -2104,6 +2129,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     if (Array.isArray(v.soInstalments) && v.soInstalments.length > 0) setSoInstalments(v.soInstalments);
     if (Array.isArray(v.lines) && v.lines.length > 0) {
       setLines(v.lines.map((l) => ({ ...emptySoLine(), ...l, photoUrls: [], pendingPhotoFiles: [] })));
+      paintLines.restoreDrafts(v.paintDrafts);
     }
   };
   /* A saved quotation's unsaved edits stay in this browser and are offered back
@@ -2248,6 +2274,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                      (never free-text). Only while the line is still unpicked. */
                   searchHint={!line.itemCode ? irUnmatched[line.rid] ?? (meta?.rawText || undefined) : undefined}
                 />
+                {reno && paintLines.renderNewBlock(line.rid, line.itemCode, paintLineName(line))}
                 {!line.itemCode.trim() && irUnmatched[line.rid] && <NoSkuNote quoted={irUnmatched[line.rid]!} />}
               </div>
             );

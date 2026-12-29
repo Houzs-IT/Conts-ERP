@@ -1,6 +1,8 @@
 import { skipToken, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { api } from '../../../api/client';
 import { getActiveCompanyId } from '../../../lib/activeCompany';
+import { authedFetch } from '../../../vendor/scm/lib/authed-fetch';
+import { matchAddedLines, type AddedLine, type OrderLineRow } from './matchAddedLines';
 import type { PaintCatalog, PaintMeasure, PaintSaveRequest, PaintSuggestion, SavedPaintLines } from './paintLineTypes';
 
 const BETA_PATH = '/api/beta';
@@ -22,12 +24,12 @@ export function linePaintsKey(projectId: number, docNo: string): readonly unknow
 
 export function useLinePaints(
   projectId: number | null,
-  docNo: string,
+  docNo: string | null,
   isEnabled: boolean,
 ): UseQueryResult<{ lines: SavedPaintLines }> {
   return useQuery({
     queryKey: ['line-paints', companyKey(), projectId, docNo],
-    queryFn: projectId === null
+    queryFn: projectId === null || docNo === null
       ? skipToken
       : ({ signal }) => api.get<{ lines: SavedPaintLines }>(
         `${BETA_PATH}/projects/${projectId}/line-paints?docNo=${encodeURIComponent(docNo)}`,
@@ -62,6 +64,19 @@ export function usePaintSuggestion(key: string, measure: PaintMeasure | null): U
       measure?.need && previousQuery?.queryKey[2] === key ? previous : undefined,
     retry: (failureCount, error) => !isRefusedRequest(error) && failureCount < 1,
   });
+}
+
+export async function findAddedLineIds(
+  docNo: string,
+  addedLines: readonly AddedLine[],
+  knownIds: ReadonlySet<string> = new Set(),
+): Promise<Map<string, string | null>> {
+  try {
+    const saved = await authedFetch<{ items: OrderLineRow[] }>(`/mfg-sales-orders/${encodeURIComponent(docNo)}`);
+    return matchAddedLines(addedLines, saved.items.filter((line) => !knownIds.has(line.id)));
+  } catch {
+    return new Map();
+  }
 }
 
 export function savePaintLine(projectId: number, itemId: string, request: PaintSaveRequest): Promise<{ ok: true }> {
