@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import Icon from './Icon';
@@ -140,6 +140,7 @@ export interface DataTableProps<R> {
   error?: string | null;
   onRetry?: () => void;
   onRowClick?: (r: R) => void;
+  renderBelow?: (row: R) => ReactNode;
   rowTone?: (r: R) => 'gold' | 'warning' | 'critical' | 'muted' | null | undefined;
   /** URL key prefix, for a page with more than one table. */
   urlPrefix?: string;
@@ -333,7 +334,7 @@ function mergeColumns<R>(defs: Column<R>[], saved: TableLayout['columns'] | null
 
 export function DataTable<R>(props: DataTableProps<R>) {
   const {
-    id, columns, rows, rowKey, loading, error, onRetry, onRowClick, rowTone, urlPrefix = '', pageSize: clientSize = 50,
+    id, columns, rows, rowKey, loading, error, onRetry, onRowClick, renderBelow, rowTone, urlPrefix = '', pageSize: clientSize = 50,
     server, header, toolbar, actions, above, viewParams = [], filtered, onClearFilters, empty, selectable, bulkActions, selectionKey,
     exportName, onExport, noun = ['row', 'rows'], renderCard, cardsOnly, maxHeight, bare, noToolbar, noViews, noColumns, footer, totalRow, defaultSort, phoneSort = true,
     inlineFiltersTarget,
@@ -838,8 +839,10 @@ export function DataTable<R>(props: DataTableProps<R>) {
                 {shown.map(r => {
                   const k = rowKey(r);
                   const on = picked.has(k);
+                  const below = isTableShown ? renderBelow?.(r) : null;
                   return (
-                    <tr key={k} onClick={onRowClick ? () => onRowClick(r) : undefined}
+                    <Fragment key={k}>
+                    <tr onClick={onRowClick ? () => onRowClick(r) : undefined}
                       tabIndex={onRowClick ? 0 : undefined} onKeyDown={onRowClick ? e => { if (e.key === 'Enter' && e.target === e.currentTarget) onRowClick(r); } : undefined}
                       className={cx('[border-bottom:1px_solid_var(--color-line-soft)]', onRowClick && 'cursor-pointer hover:bg-gold-tint focus-visible:bg-gold-tint outline-none', on ? 'bg-primary-soft' : toneClass(r))}>
                       {pickCol && (
@@ -861,6 +864,8 @@ export function DataTable<R>(props: DataTableProps<R>) {
                         );
                       })}
                     </tr>
+                    {below && <tr className={cx('[border-bottom:1px_solid_var(--color-line-soft)]', toneClass(r))}><td colSpan={visible.length + (pickCol ? 1 : 0)} className="px-[22px] pt-1 pb-4">{below}</td></tr>}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -902,8 +907,9 @@ export function DataTable<R>(props: DataTableProps<R>) {
             {shown.map(r => {
               const k = rowKey(r);
               const on = picked.has(k);
+              const below = isTableShown ? null : renderBelow?.(r);
               return (
-                <li key={k} className={cx('flex items-start [border-bottom:1px_solid_var(--color-line-soft)]', on ? 'bg-gold-tint' : toneClass(r))}>
+                <li key={k} className={cx('flex flex-wrap items-start [border-bottom:1px_solid_var(--color-line-soft)]', on ? 'bg-gold-tint' : toneClass(r))}>
                   {pickCol && (
                     <label className="pl-4 pt-[15px] flex-none">
                       {canPick(r) ? <input type="checkbox" aria-label="Tick this row" className="w-5 h-5" checked={on} onChange={() => toggleOne(r)} /> : <span className="block w-5" />}
@@ -914,6 +920,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
                     className={cx('flex-1 min-w-0 py-3 px-4 text-left', onRowClick && 'cursor-pointer')}>
                     {renderCard ? renderCard(r) : <DefaultCard columns={visible} r={r} />}
                   </div>
+                  {below && <div className="basis-full min-w-0 px-3 pb-3">{below}</div>}
                 </li>
               );
             })}

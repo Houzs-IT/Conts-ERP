@@ -1,6 +1,7 @@
 import { type Env, all, one, json, fail, mytToday } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { STAY_SQL } from '../../_lib/reviewStays';
+import { officeReviewsSql } from '../../_lib/officeReviews';
 import { REVIEW_WINDOW_DAYS, daysSince, windowClosed } from '../../../src/lib/reviewRules';
 
 const CHANNELS = ['airbnb', 'booking_com', 'agoda', 'direct'];
@@ -34,7 +35,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (propertyId) { where.push('u.property_id = ?'); args.push(propertyId); }
   const base = `FROM reservations r JOIN units u ON u.id = r.unit_id LEFT JOIN properties p ON p.id = u.property_id LEFT JOIN guests g ON g.id = r.guest_id
     WHERE ${where.join(' AND ')}`;
-  const noReview = 'NOT EXISTS (SELECT 1 FROM reviews v WHERE v.reservation_id = r.id)';
+  const noReview = `NOT EXISTS (SELECT 1 FROM ${await officeReviewsSql(env)} v WHERE v.reservation_id = r.id)`;
 
   // Window open / closed, worked out in SQL from the same constant the screen uses.
   const windowCase = `CASE r.channel ${Object.entries(REVIEW_WINDOW_DAYS).map(([c, d]) => `WHEN '${c}' THEN ${Number(d)}`).join(' ')} ELSE NULL END`;

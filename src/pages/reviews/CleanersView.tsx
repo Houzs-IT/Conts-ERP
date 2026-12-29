@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { DataTable, type Column } from '../../components/DataTable';
 import { Segmented } from '../../components/Metric';
 import { StaleBanner } from '../../components/DataState';
@@ -7,12 +8,13 @@ import { cx, TONE } from '../../lib/design-tokens';
 import { useUrlState } from '../finance/listKit';
 import { CATEGORY_FLAG_BELOW, categoryFlagged } from '../../lib/reviewRules';
 import { ReviewFeed } from './ReviewFeed';
+import { CleanerKpiView } from './cleaner-kpi/CleanerKpiView';
 
 interface Row { cleanerId: string; name: string; reviews: number; average: number; low: number; lastReviewAt: string }
 
 /** Cleanliness by cleaner: each cleaner's average cleanliness score over the stays they readied (the clean jobs
  *  between the previous checkout and the guest's check-in), lowest first. A row opens that cleaner's reviews. */
-export function CleanersView({ canReply }: { canReply: boolean }) {
+function CleanlinessTrend({ canReply }: { canReply: boolean }) {
   const url = useUrlState();
   const months = ['3', '6', '12'].includes(url.get('months')) ? url.get('months') : '6';
   const cleaner = url.get('cleaner');
@@ -48,4 +50,18 @@ export function CleanersView({ canReply }: { canReply: boolean }) {
       )}
     </>
   );
+}
+
+export function CleanersView({ canReply }: { canReply: boolean }) {
+  const url = useUrlState();
+  const isTrend = url.get('view') === 'trend' || url.get('cleaner') !== '' || url.get('months') !== '';
+  const isOldTrendLink = isTrend && url.get('view') !== 'trend';
+  useEffect(() => { if (isOldTrendLink) url.set({ view: 'trend' }); }, [isOldTrendLink, url]);
+  const viewSwitch = (
+    <Segmented<'kpi' | 'trend'> label="Cleaner view" value={isTrend ? 'trend' : 'kpi'}
+          onChange={next => url.set(next === 'trend' ? { view: 'trend', kpiCleaner: null } : { view: null, cleaner: null, months: null })}
+          options={[{ key: 'kpi', label: 'KPI by month' }, { key: 'trend', label: 'Cleanliness trend' }]} />
+  );
+  if (!isTrend) return <CleanerKpiView viewSwitch={viewSwitch} />;
+  return <><div className="min-w-0">{viewSwitch}</div><CleanlinessTrend canReply={canReply} /></>;
 }

@@ -81,6 +81,7 @@ export function reviewOut(r: any) {
     lowCleanliness: !!clean && clean.outOf5 < LOW_CLEANLINESS_BELOW,
     cleanJobs: Array.isArray(jobs) ? jobs as CleanJob[] : null,
     linked: !!r.channex_review_id,
+    isImported: r.is_imported === true,
     replyPost: r.reply_push_state ? { state: r.reply_push_state as 'sent' | 'failed', reason: r.reply_push_error ?? null } : null,
   };
 }
