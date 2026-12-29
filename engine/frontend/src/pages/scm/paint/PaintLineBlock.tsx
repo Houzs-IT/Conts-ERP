@@ -133,7 +133,7 @@ export function PaintLineBlock({ lineName, draft, catalog, closedBy, canEdit, un
               };
               return draft.isCalculated
                 ? <PaintCalculatedRow key={row.id} {...rowProps} catalog={catalog} />
-                : <PaintPickRow key={row.id} {...rowProps} paints={catalog.paints} />;
+                : <PaintPickRow key={row.id} {...rowProps} paints={catalog.paints} canSeeCosts={catalog.canSeeCosts} />;
             })}
           </ul>
         )}

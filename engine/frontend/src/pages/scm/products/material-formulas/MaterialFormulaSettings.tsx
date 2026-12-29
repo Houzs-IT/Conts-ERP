@@ -216,6 +216,9 @@ export function MaterialFormulaSettings({ onClose }: { onClose: () => void }) {
           <p role="status" className="ms-auto min-w-0 self-center truncate rounded-md bg-synced-bg px-2 py-1 text-[12px] font-semibold text-synced empty:hidden">{savedText}</p>
         </div>
         <div ref={bodyRef} className={`${styles.drawerBody} [&>*]:shrink-0`}>
+          <p className={`rounded-md border border-border bg-surface p-3 ${HELP_CLASS}`}>
+            <strong className="text-ink">Painting needs nothing here.</strong> On the sales order, press Add paint under the painting line. Tin prices and sqft cover come from each paint SKU.
+          </p>
           {!opened && renderList()}
           {opened && draft && (
             <fieldset key={openedKey} disabled={isSaving} className="flex min-w-0 flex-col gap-4">

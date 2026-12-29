@@ -1,13 +1,20 @@
 import type { ReactElement } from 'react';
+import { fmtMoneySen } from '@2990s/shared';
 import { changePaint, readTinCount } from './paintLineDraft';
-import type { PaintOption, PaintRowDraft, PaintTinPick } from './paintLineTypes';
+import type { PaintOption, PaintRowDraft, PaintTin, PaintTinPick } from './paintLineTypes';
 import { PaintSelect } from './PaintSelect';
-import { WHOLE_TINS_ONLY } from './paintText';
+import { litreText, WHOLE_TINS_ONLY } from './paintText';
 import styles from './PaintLineBlock.module.css';
 
-export function PaintPickRow({ row, paints, rowId, onChange, onRemove, focusAfterRender }: {
+const sizeText = (tin: PaintTin, canSeeCosts: boolean): string => {
+  if (!canSeeCosts) return `${tin.litres}L`;
+  return `${tin.litres}L, ${tin.priceSen === null ? 'no price' : fmtMoneySen(tin.priceSen)}`;
+};
+
+export function PaintPickRow({ row, paints, canSeeCosts, rowId, onChange, onRemove, focusAfterRender }: {
   row: PaintRowDraft;
   paints: PaintOption[];
+  canSeeCosts: boolean;
   rowId: string;
   onChange: (row: PaintRowDraft) => void;
   onRemove: () => void;
@@ -17,6 +24,14 @@ export function PaintPickRow({ row, paints, rowId, onChange, onRemove, focusAfte
   const picks: PaintTinPick[] = row.picks.length ? row.picks : [{ code: null, qty: '' }];
   const hasBadQty = picks.some((pick) => readTinCount(pick.qty) === null);
   const errorId = `${rowId}-error`;
+  const chosenTins = picks.flatMap((pick) => {
+    const tin = tins.find(({ code }) => code === pick.code);
+    const count = readTinCount(pick.qty) ?? 0;
+    return tin && count > 0 ? [{ tin, count }] : [];
+  });
+  const totalLitres = chosenTins.reduce((sum, { tin, count }) => sum + tin.litres * count, 0);
+  const totalSen = chosenTins.reduce((sum, { tin, count }) => sum + (tin.priceSen ?? 0) * count, 0);
+  const hasUnpricedTin = chosenTins.some(({ tin }) => tin.priceSen === null);
 
   const replacePick = (position: number, changed: PaintTinPick): void =>
     onChange({ ...row, picks: picks.map((pick, index) => (index === position ? changed : pick)) });
@@ -52,7 +67,7 @@ export function PaintPickRow({ row, paints, rowId, onChange, onRemove, focusAfte
                     <option value="">Choose</option>
                     {tins.map((tin) => (
                       <option key={tin.code} value={tin.code} disabled={tin.code !== pick.code && picks.some((other) => other.code === tin.code)}>
-                        {tin.litres}L
+                        {sizeText(tin, canSeeCosts)}
                       </option>
                     ))}
                   </select>
@@ -96,6 +111,11 @@ export function PaintPickRow({ row, paints, rowId, onChange, onRemove, focusAfte
           )}
         </div>
       </div>
+      {chosenTins.length > 0 && (
+        <p className={styles.help}>
+          Total: {litreText(totalLitres)} L{canSeeCosts && `, paint cost ${fmtMoneySen(totalSen)}`}{canSeeCosts && hasUnpricedTin && ' (one size has no price)'}
+        </p>
+      )}
       <p id={errorId} className={styles.error} role="status">{hasBadQty ? WHOLE_TINS_ONLY : ''}</p>
     </li>
   );
