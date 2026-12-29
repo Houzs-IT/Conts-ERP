@@ -6,7 +6,7 @@
  */
 import { type Env, all, fail, nowIso } from './db';
 import { type Session, isFieldRole } from './auth';
-import { records, record, keep, nextNumber, keepFile, sendFile, answer, missing, type Stored } from './reviewStore';
+import { records, record, keep, add, writing, nextNumber, keepFile, sendFile, answer, missing, type Stored } from './reviewStore';
 
 interface Upload { name: string; mime: string; dataBase64: string }
 interface Kept { id: string; fileName: string; mime: string; officialDoc?: boolean }
@@ -100,10 +100,11 @@ async function postReceipt(env: Env, s: Session, b: Body): Promise<Response> {
   }
   const amountSen = positive(b.amountSen);
   if (!amountSen) return refuse('Enter the amount on the receipt.');
-  const id = asked ?? crypto.randomUUID();
+  // An id someone else's receipt already has is not taken over.
+  const id = asked && !await record(env, RECEIPT, asked) ? asked : crypto.randomUUID();
   const float = isFieldRole(s.role) && b.payBack !== 'finance';
   const receiptNo = `SAMPLE-R-${String(await nextNumber(env, RECEIPT)).padStart(4, '0')}`;
-  await keep(env, RECEIPT, id, s.userId, {
+  await add(env, RECEIPT, id, s.userId, {
     id, receiptNo, submitterName: s.fullName, floatId: float ? `rv-float-${s.userId}` : null, spendDate: text(b.spendDate) ?? today(), amountSen,
     vendorName: text(b.vendorName), note: text(b.note), status: 'HANDED_IN', rejectReason: null, lines: await linesOf(env, b.lines, departmentOf(s)),
     files: await store(env, id, b.files), supplierId: b.supplierId ?? null, purchaseOrderId: b.purchaseOrderId ?? null,
@@ -122,10 +123,10 @@ async function postRequest(env: Env, s: Session, b: Body, again?: string): Promi
   }
   const amountSen = positive(b.amountSen);
   if (!amountSen) return refuse('Enter the bill or quotation total.');
-  const id = asked ?? crypto.randomUUID();
+  const id = again || (asked && !await record(env, REQUEST, asked)) ? asked! : crypto.randomUUID();
   const requestNo = before?.data.requestNo ?? `SAMPLE-PR-${String(await nextNumber(env, REQUEST)).padStart(4, '0')}`;
   const kept = Array.isArray(b.keepFileIds) ? (before?.data.files ?? []).filter(f => (b.keepFileIds as unknown[]).includes(f.id)) : [];
-  await keep(env, REQUEST, id, before?.owner ?? s.userId, {
+  await (again ? keep : add)(env, REQUEST, id, before?.owner ?? s.userId, {
     id, requestNo, type: b.type === 'DEPOSIT' ? 'DEPOSIT' : 'PAYMENT', payeeName: text(b.payeeName) ?? 'Sample Hardware Supplies', amountSen, status: 'SUBMITTED', reason: null,
     createdAt: before?.data.createdAt ?? nowIso(), wantedOn: text(b.wantedOn), note: text(b.note), lines: await linesOf(env, b.lines, departmentOf(s)),
     files: [...kept, ...await store(env, id, b.files)], vouchers: [], requesterName: before?.data.requesterName ?? s.fullName,
@@ -146,7 +147,7 @@ async function postClaims(env: Env, s: Session, path: string[], b: Body): Promis
   if (head === 'requests' && id && sub === 'resubmit') return postRequest(env, s, b, id);
   if (head === 'float' && id === 'top-up-request') {
     const requestNo = `SAMPLE-TOPUP-${await nextNumber(env, 'claim-topup')}`;
-    await keep(env, 'claim-topup', requestNo, s.userId, { requestNo });
+    await add(env, 'claim-topup', requestNo, s.userId, { requestNo });
     return answer({ requestNo }, 201);
   }
   if ((head === 'receipts' || head === 'requests') && id) {
@@ -194,7 +195,7 @@ async function cleaning(env: Env, s: Session, method: string, path: string[], qu
     const invoice: Invoice = settled({ id, invoiceNo: `SAMPLE-CI-${String(await nextNumber(env, INVOICE)).padStart(4, '0')}`, invoiceDate: text(b.invoiceDate) ?? today(),
       customerName: String(b.customerName), phone: text(b.phone), address: text(b.address), totalSen: sumOf(lines), recordedSen: 0, confirmedSen: 0, outstandingSen: 0,
       status: 'OPEN', lump: !!b.lump, lines, payments: [] });
-    await keep(env, INVOICE, id, s.userId, { ...invoice, key });
+    await add(env, INVOICE, id, s.userId, { ...invoice, key });
     return answer({ invoice }, 201);
   }
   const r = id ? await record<Invoice>(env, INVOICE, id) : null;
@@ -238,7 +239,7 @@ async function utility(env: Env, s: Session, path: string[], b: Body): Promise<R
     const bills = (b.bills ?? []) as UtilityBill[];
     const made: UtilityRequest = { id: key, requestNo: `SAMPLE-UB-${String(await nextNumber(env, UTILITY)).padStart(4, '0')}`, status: 'SUBMITTED', amountSen: billsSen(bills),
       createdAt: nowIso(), reason: null, decidedBy: null, bills };
-    await keep(env, UTILITY, key, s.userId, made);
+    await add(env, UTILITY, key, s.userId, made);
     return answer({ id: made.id, requestNo: made.requestNo, amountSen: made.amountSen }, 201);
   }
   const r = id ? await record<UtilityRequest>(env, UTILITY, id) : null;
@@ -251,7 +252,10 @@ async function utility(env: Env, s: Session, path: string[], b: Body): Promise<R
 }
 
 /** The finance system's answer to one forwarded call, from the copy. */
-export async function reviewClaims(env: Env, session: Session, method: 'GET' | 'POST', enginePath: string, body?: unknown): Promise<Response> {
+export const reviewClaims = (env: Env, session: Session, method: 'GET' | 'POST', enginePath: string, body?: unknown): Promise<Response> =>
+  method === 'GET' ? answerClaims(env, session, method, enginePath, body) : writing(env, tx => answerClaims(tx, session, method, enginePath, body));
+
+async function answerClaims(env: Env, session: Session, method: 'GET' | 'POST', enginePath: string, body?: unknown): Promise<Response> {
   const [pathPart = '', search = ''] = enginePath.split('?');
   const path = pathPart.split('/').filter(Boolean).map(decodeURIComponent);
   const query = new URLSearchParams(search);

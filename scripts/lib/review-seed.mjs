@@ -98,6 +98,25 @@ async function officeExtras(tx, today, now) {
   await insert('owner_adjustments', [{ id: 'rv-adjustment-1', owner_id: 'rv-owner-2', unit_id: 'rv-unit-2', kind: 'charge', amount: 3500, description: 'Sample deduction: replacement key card', occurred_on: today, state: 'open', source: 'manual', ...stamp }]);
 }
 
+/** The job list a technician picks from, invented (the copy takes the real list's structure, not its rows). No kind
+ *  with a helper: the copy has one technician. */
+const JOB_KINDS = [
+  ['rv-kind-door', 'open_door', 'keys', 'Open door', {}, 2500, 1000],
+  ['rv-kind-defect', 'defect_check', 'check', 'Defect check', { asks_outsource: 1 }, 4000, 1500],
+  ['rv-kind-check', 'check_item', 'check', 'Check item', { asks_outsource: 1, needs_check_target: 1 }, 4000, 1500],
+  ['rv-kind-small', 'small_item', 'delivery', 'Small item', {}, 3000, 1200],
+  ['rv-kind-other', 'other', 'other', 'Other (type it)', { needs_free_text: 1 }, 3000, 1200],
+  ['rv-kind-pest', 'pest_control', 'other', 'Pest control', { direct_outsource: 1 }, 12000, null],
+];
+
+async function jobList(tx, today, now) {
+  await tx`insert into ${tx('maintenance_task_types')} ${tx(JOB_KINDS.map(([id, code, category, name, flags], i) => ({
+    id, code, category, name, asks_outsource: 0, needs_check_target: 0, needs_free_text: 0, direct_outsource: 0, with_helper: 0, ...flags,
+    sort_order: (i + 1) * 10, active: 1, created_at: now, updated_at: now })))}`;
+  await tx`insert into ${tx('maintenance_task_prices')} ${tx(JOB_KINDS.map(([type_id, , , , , dept_charge, tech_pay]) => ({
+    type_id, effective_from: day(today, -365), dept_charge, tech_pay, created_at: now })))}`;
+}
+
 /** Invented claims, meeting rooms, a meeting and IT requests, so those screens open with something on them
  *  (functions/_lib/reviewStore.ts). */
 async function standInData(tx, today, now) {
@@ -242,11 +261,12 @@ export async function seed(tx, hashes, today, { future = 150, past = 45 } = {}) 
     assignee_kind: mine ? 'in_house' : null, assignee_user_id: mine ? TECHNICIAN.id : null, technician_id: mine ? 'rv-technician-1' : null,
     vendor_name: mine ? TECHNICIAN.name : null, ...stamp, ...extra,
   });
+  await jobList(tx, today, now);
   await insert('maintenance_issues', [
-    repair(1, 'rv-unit-1', 'Kitchen tap is dripping', 'plumbing', 'assigned', true),
-    repair(2, 'rv-unit-2', 'Bedroom air conditioner is not cold', 'aircon', 'assigned', true),
-    repair(3, 'rv-unit-3', 'Balcony light does not switch on', 'electrical', 'open', false),
-    repair(4, 'rv-unit-4', 'Wardrobe door hinge is loose', 'furniture', 'resolved', true, { resolved_at: now }),
+    repair(1, 'rv-unit-1', 'Kitchen tap is dripping', 'plumbing', 'assigned', true, { task_type_id: 'rv-kind-defect' }),
+    repair(2, 'rv-unit-2', 'Bedroom air conditioner is not cold', 'aircon', 'assigned', true, { task_type_id: 'rv-kind-defect' }),
+    repair(3, 'rv-unit-3', 'Balcony light does not switch on', 'electrical', 'open', false, { task_type_id: null }),
+    repair(4, 'rv-unit-4', 'Wardrobe door hinge is loose', 'furniture', 'resolved', true, { resolved_at: now, task_type_id: 'rv-kind-small' }),
   ]);
   // Bills for this month and for last month, which is the month an owner's page opens on.
   const lastMonthEnd = day(`${today.slice(0, 7)}-01`, -1);

@@ -73,6 +73,8 @@ let lastBadgeRun = 0;
 /** The unread badge every signed-in page polls: at most once a minute per instance, so reminders still go out if
  *  the cron worker is not set up for meetings. */
 export function mailFromBadge(env: Env, waitUntil: (p: Promise<unknown>) => void, now = Date.now()) {
+  // A review request must not use up the staff's turn.
+  if (env.REVIEW) return;
   if (now - lastBadgeRun < BADGE_EVERY_MS) return;
   lastBadgeRun = now;
   mailSoon(env, waitUntil);

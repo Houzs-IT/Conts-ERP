@@ -83,7 +83,9 @@ they are answered from the copy (`functions/_lib/review*.ts`, table `review.stan
 kept there and reaches nobody. Numbers made there start with `SAMPLE-` or `RVW-`. A bill or receipt photo is not
 read: the demo fills in a sample reading. Meeting rooms can be added and edited, meetings can repeat, and a guest
 booking link made by the reviewer opens and books without a sign-in: its address is signed, so only such an address is
-answered from the copy and every other guest address is handled as before. Figures that come from the books (owner payouts due, long-term rent,
+answered from the copy and every other guest address is handled as before. A booking there is held to the room's rules (closed
+days, longest booking, how far ahead, no past times, one booking per room and time, nobody in two meetings at once);
+a guest is also held to the room's usual hours and seats, which staff may go beyond, as the screens say. Figures that come from the books (owner payouts due, long-term rent,
 utility payment requests, what was bought for a repair) are invented.
 
 A copy built before this has no `stand_in` table: rebuild it (step 3) once the app with it is published.

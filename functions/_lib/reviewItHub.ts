@@ -1,7 +1,7 @@
 /** What the IT desk answers the review sign-ins (itHub.ts hubFetch branches here with env.REVIEW): their own requests,
  *  kept in the review copy. Nothing reaches IT. */
 import { type Env, nowIso } from './db';
-import { records, record, keep, nextNumber, keepFile, sendFile, answer } from './reviewStore';
+import { records, record, keep, add, writing, nextNumber, keepFile, sendFile, answer } from './reviewStore';
 
 interface Attachment { id: number; event_id: number; filename: string; mime: string; size: number }
 interface Event { id: number; kind: string; author_kind: string; author_name: string; body: string | null; from_value: string | null; to_value: string | null; created_at: string; attachments: Attachment[] }
@@ -20,13 +20,16 @@ async function eventOf(env: Env, owner: string, kind: string, name: string, body
     if (typeof f === 'string' || !f.size) continue;
     const n = await nextNumber(env, FILE);
     await keepFile(env, `${FILE}/${n}`, await f.arrayBuffer(), f.type);
-    await keep(env, FILE, String(n), owner, { filename: f.name, mime: f.type });
+    await add(env, FILE, String(n), owner, { filename: f.name, mime: f.type });
     attachments.push({ id: n, event_id: id, filename: f.name, mime: f.type, size: f.size });
   }
   return { id, kind, author_kind: 'reporter', author_name: name, body, from_value: null, to_value: to, created_at: nowIso(), attachments };
 }
 
-export async function reviewItHub(env: Env, reporter: string, path: string, init: RequestInit = {}): Promise<Response> {
+export const reviewItHub = (env: Env, reporter: string, path: string, init: RequestInit = {}): Promise<Response> =>
+  (init.method ?? 'GET') === 'GET' ? answerHub(env, reporter, path, init) : writing(env, tx => answerHub(tx, reporter, path, init));
+
+async function answerHub(env: Env, reporter: string, path: string, init: RequestInit): Promise<Response> {
   const [route = '', search = ''] = path.split('?');
   const [head, code, step] = route.split('/').filter(Boolean);
   const method = init.method ?? 'GET';
@@ -44,7 +47,7 @@ export async function reviewItHub(env: Env, reporter: string, path: string, init
       const ticket: Ticket = { code: made, type: word(form, 'type') || 'bug', priority: word(form, 'priority') || 'medium', status: 'open', title: word(form, 'title'),
         description: word(form, 'description'), page_url: word(form, 'page_url') || null, assignee_name: null, created_at: at, updated_at: at, unread: false,
         events: [await eventOf(env, reporter, 'created', word(form, 'reporter_name'), null, form)] };
-      await keep(env, REQUEST, made, reporter, ticket);
+      await add(env, REQUEST, made, reporter, ticket);
       return answer({ code: made, status: 'open', created_at: at }, 201);
     }
     const asked = new URLSearchParams(search).get('status')?.split(',');

@@ -3,7 +3,7 @@
  *  invitation or mail goes to anyone, and no video call is made. Rooms and links are stored in the shape the screens
  *  read (src/lib/meetings.ts, src/pages/meetings/guest-booking.ts). */
 import { type Env, nowIso } from './db';
-import { records, record, keep, nextNumber, keepFile, sendFile, answer } from './reviewStore';
+import { records, record, keep, add, writing, nextNumber, keepFile, sendFile, answer } from './reviewStore';
 import { newGuestCode, newGuestToken } from './reviewGuest';
 
 type Body = Record<string, unknown>;
@@ -28,7 +28,15 @@ export const SAMPLE_PEOPLE = [
   { key: 'rv-person-2', name: 'Placeholder Teammate', email: 'colleague2@example.com', company: 'The Conts', department: 'Management' },
 ];
 const no = (status: number, error: string) => answer({ error }, status);
-const bodyOf = (init: RequestInit): Body => { try { return typeof init.body === 'string' ? JSON.parse(init.body) as Body : {}; } catch { return {}; } };
+const bodyOf = (init: RequestInit): Body => {
+  try {
+    const b: unknown = typeof init.body === 'string' ? JSON.parse(init.body) : null;
+    return b && typeof b === 'object' ? b as Body : {};
+  } catch { return {}; }
+};
+const realDay = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(Date.parse(`${d}T00:00:00Z`) || 0).toISOString().slice(0, 10) === d;
+const timed = (m: Partial<Meeting>) => Number.isFinite(Date.parse(String(m.start))) && Date.parse(String(m.end)) > Date.parse(String(m.start));
+const listOf = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
 const all = async <T>(env: Env, kind: string) => (await records<T>(env, kind)).map(r => r.data);
 const publicOf = ({ history: _, files: __, token: ___, ...m }: Meeting) => m;
 
@@ -44,7 +52,7 @@ function roomOf(b: Body, was: Room | null, id: number): Room {
   };
 }
 
-const HOUR = 3_600_000, DAY = 24 * HOUR, MY = 8 * HOUR, MOST_OCCURRENCES = 120;
+const MINUTE = 60_000, HOUR = 3_600_000, DAY = 24 * HOUR, MY = 8 * HOUR, MOST_OCCURRENCES = 120;
 /** Every start of a repeating meeting up to and including `until` (a Malaysia date). */
 function startsOf(start: number, repeat: unknown, until: unknown): number[] {
   if (repeat !== 'daily' && repeat !== 'weekdays' && repeat !== 'weekly' && repeat !== 'monthly') return [start];
@@ -72,21 +80,70 @@ function meetingOf(b: Body, was: Partial<Meeting>): Partial<Meeting> {
   const pick = <T>(v: unknown, or: T) => (v === undefined ? or : v as T);
   return {
     title: String(pick(b.title, was.title ?? '')).trim().slice(0, 200), start: pick(b.start, was.start), end: pick(b.end, was.end), roomId: pick(b.roomId, was.roomId ?? null),
-    organizer: pick(b.organizer, was.organizer), attendees: pick(b.attendees, was.attendees ?? []), notes: pick(b.notes, was.notes ?? null) || null,
+    organizer: pick(b.organizer, was.organizer), attendees: listOf(pick(b.attendees, was.attendees)), notes: pick(b.notes, was.notes ?? null) || null,
     video: b.videoType === undefined ? was.video : { type: String(b.videoType), url: String(b.videoUrl ?? '') }, reminders: pick(b.reminders, was.reminders ?? null),
-    guestEmails: pick(b.guestEmails, was.guestEmails ?? []),
+    guestEmails: listOf(pick(b.guestEmails, was.guestEmails)),
   };
 }
 
-/** Who already has the room for that time, among `held`, leaving out the meetings in `except`. */
-function taker(held: Meeting[], m: Partial<Meeting>, except: number[] = []): Meeting | undefined {
-  if (!m.roomId) return undefined;
-  return held.find(x => !except.includes(x.id) && x.roomId === m.roomId && x.status !== 'cancelled' && x.status !== 'ended'
-    && Date.parse(x.start) < Date.parse(String(m.end)) && Date.parse(x.end) > Date.parse(String(m.start)));
+const myDate = (ms: number) => new Date(ms + MY).toISOString().slice(0, 10);
+const span = (hours: number) => `${hours} hour${hours === 1 ? '' : 's'}`;
+
+/** What the time or the room's own settings do not allow. Staff may book outside the usual hours and over the seats,
+ *  as the meeting screens say; a guest may not (guestRules). */
+function rulesOf(room: Room | undefined, m: Partial<Meeting>): string[] {
+  const start = Date.parse(String(m.start)), end = Date.parse(String(m.end));
+  const out: string[] = [];
+  if (end <= Date.now()) out.push('That time has already passed.');
+  if (!room) return out;
+  if (!room.active) out.push(`${room.name} is not in use.`);
+  if (room.max_hours && end - start > room.max_hours * HOUR) out.push(`${room.name} can be booked for at most ${span(room.max_hours)} at a time.`);
+  if (room.advance_days && start > Date.now() + room.advance_days * DAY) out.push(`${room.name} can be booked at most ${room.advance_days} days ahead.`);
+  const closed = room.closures.find(c => c.from <= myDate(end - 1) && c.to >= myDate(start));
+  if (closed) out.push(`${room.name} is closed then${closed.reason ? `: ${closed.reason}` : ''}.`);
+  return out;
 }
-/** The room already taken for that time, answered as the service answers it. */
-const conflictOf = (hit: Meeting) => answer({ error: 'conflict', conflict: { room: { id: hit.id, title: hit.title, start: Date.parse(hit.start), end: Date.parse(hit.end), organizer: hit.organizer }, people: [], rules: [] },
-  suggestTime: null, suggestRooms: [] }, 409);
+
+/** The same for a guest of a booking link: also the room's usual days and hours, its seats, and the link's own limits. */
+function guestRules(room: Room, link: Link, m: Partial<Meeting>): string[] {
+  const start = Date.parse(String(m.start)), end = Date.parse(String(m.end)), local = new Date(start + MY);
+  const from = local.getUTCHours() + local.getUTCMinutes() / 60, to = from + (end - start) / HOUR;
+  const out = rulesOf(room, m);
+  if (start < Date.now() - 15 * MINUTE && end > Date.now()) out.push('That time has already started.');
+  if (!room.open_days.includes(local.getUTCDay()) || !link.days.includes(local.getUTCDay()) || (link.until && myDate(start) > link.until)) out.push(`${room.name} is not open for booking that day.`);
+  if (from < Math.max(room.open_from, link.from) || to > Math.min(room.open_to, link.to)) out.push(`${room.name} is open ${room.open_from}:00 to ${room.open_to}:00.`);
+  if (end - start > link.length * MINUTE) out.push(`At most ${span(link.length / 60)} can be booked with this link.`);
+  if ((m.people ?? 0) > room.seats) out.push(`${room.name} seats ${room.seats}.`);
+  return out;
+}
+
+const holds = (x: Meeting, except: number[]) => !except.includes(x.id) && x.status !== 'cancelled' && x.status !== 'ended';
+const meets = (x: Meeting, m: Partial<Meeting>, buffer = 0) => Date.parse(x.start) < Date.parse(String(m.end)) + buffer && Date.parse(x.end) + buffer > Date.parse(String(m.start));
+
+/** Who already has the room for that time (with its free minutes between meetings), leaving out those in `except`. */
+function taker(held: Meeting[], room: Room | undefined, m: Partial<Meeting>, except: number[] = []): Meeting | undefined {
+  return room && held.find(x => holds(x, except) && x.roomId === room.id && meets(x, m, room.buffer_min * MINUTE));
+}
+
+/** Everything against booking `m`, in the shape the meeting screens read; null when nothing is. */
+function clashOf(rooms: Room[], held: Meeting[], m: Partial<Meeting>, except: number[] = []) {
+  const room = rooms.find(r => r.id === m.roomId);
+  const shown = (x: Meeting) => ({ id: x.id, title: x.title, start: Date.parse(x.start), end: Date.parse(x.end) });
+  const hit = taker(held, room, m, except);
+  const people = [...new Set([m.organizer ?? '', ...(m.attendees ?? [])])].filter(Boolean).flatMap(key => {
+    const x = held.find(y => holds(y, except) && meets(y, m) && (y.organizer === key || y.attendees.includes(key)));
+    return x ? [{ key, meeting: shown(x) }] : [];
+  });
+  const rules = rulesOf(room, m);
+  return hit || people.length || rules.length ? { room: hit ? { ...shown(hit), organizer: hit.organizer } : null, people, rules } : null;
+}
+
+/** Refused as the service refuses it, with the other rooms that would do. */
+function conflictAnswer(rooms: Room[], held: Meeting[], m: Partial<Meeting>, conflict: NonNullable<ReturnType<typeof clashOf>>, except: number[] = []) {
+  const suggestRooms = m.roomId ? rooms.filter(r => r.active && r.id !== m.roomId && !clashOf(rooms, held, { ...m, roomId: r.id }, except))
+    .map(({ id, name, seats, floor, equipment }) => ({ id, name, seats, floor, equipment })) : [];
+  return answer({ error: 'conflict', conflict, suggestTime: null, suggestRooms }, 409);
+}
 
 const booked = (made: Partial<Meeting>, id: number, who: string): Meeting => ({ ...made, id, bookedBy: who, status: 'scheduled', startedAt: null, endedAt: null,
   createdIn: 'Conts', history: [{ at: nowIso(), who, text: 'booked' }], files: [] } as unknown as Meeting);
@@ -110,7 +167,9 @@ async function guest(env: Env, parts: string[], search: string, init: RequestIni
   const link = (await all<Link>(env, LINK)).find(l => l.code === id);
   if (!link || !link.active || (link.until && new Date(Date.now() + MY).toISOString().slice(0, 10) > link.until)) return no(404, 'This booking link is not active.');
   if (act === 'day') {
-    const day = new URLSearchParams(search).get('day') ?? '', from = Date.parse(`${day}T00:00:00+08:00`), weekday = new Date(from + MY).getUTCDay(), held = await meetings();
+    const day = new URLSearchParams(search).get('day') ?? '';
+    if (!realDay(day)) return no(400, 'Pick a day.');
+    const from = Date.parse(`${day}T00:00:00+08:00`), weekday = new Date(from + MY).getUTCDay(), held = await meetings();
     return answer({ day, open: true, rooms: (await rooms()).map(r => ({
       id: r.id, closed: r.closures.find(c => c.from <= day && day <= c.to)?.reason || (r.closures.some(c => c.from <= day && day <= c.to) || !r.open_days.includes(weekday) ? 'Closed' : null),
       from: r.open_from * 60, to: r.open_to * 60,
@@ -125,19 +184,24 @@ async function guest(env: Env, parts: string[], search: string, init: RequestIni
   const b = bodyOf(init);
   const room = (await rooms()).find(r => r.id === Number(b.roomId));
   if (!room) return no(400, 'Pick a room.');
-  if (!(Date.parse(String(b.end)) > Date.parse(String(b.start)))) return no(400, 'It has to end after it starts.');
+  if (!timed({ start: String(b.start), end: String(b.end) })) return no(400, 'It has to end after it starts.');
   const made = { title: String(b.title ?? '').trim().slice(0, 200) || 'Visit', start: String(b.start), end: String(b.end), roomId: room.id, organizer: link.createdBy, attendees: link.hosts,
     notes: null, video: { type: 'none', url: '' }, reminders: null, seriesId: null, linkId: link.id, guestEmails: [], people: Number(b.people) || null, token: await newGuestToken(env.SESSION_SECRET),
     guest: { name: String(b.name ?? ''), phone: String(b.phone ?? ''), email: String(b.email ?? ''), company: String(b.company ?? '') } };
-  if (taker(await meetings(), made)) return no(409, 'That room has just been taken. Pick another time.');
+  const [broken] = guestRules(room, link, made);
+  if (broken) return no(400, broken);
+  if (taker(await meetings(), room, made)) return no(409, 'That room has just been taken. Pick another time.');
   const n = await nextNumber(env, MEETING);
   const meeting = booked(made, n, 'guest');
-  await keep(env, MEETING, String(n), link.createdBy, meeting);
+  await add(env, MEETING, String(n), link.createdBy, meeting);
   await keep(env, LINK, String(link.id), link.createdBy, { ...link, booked: link.booked + 1 });
   return answer({ token: meeting.token, booking: await bookingOf(meeting) }, 201);
 }
 
-export async function reviewMeetings(env: Env, who: Record<string, string>, path: string, init: RequestInit = {}): Promise<Response> {
+export const reviewMeetings = (env: Env, who: Record<string, string>, path: string, init: RequestInit = {}): Promise<Response> =>
+  (init.method ?? 'GET') === 'GET' ? answerMeetings(env, who, path, init) : writing(env, tx => answerMeetings(tx, who, path, init));
+
+async function answerMeetings(env: Env, who: Record<string, string>, path: string, init: RequestInit): Promise<Response> {
   const [route = '', search = ''] = path.split('?');
   const parts = route.split('/').filter(Boolean);
   const [head, id, sub, fileId] = parts;
@@ -168,7 +232,7 @@ export async function reviewMeetings(env: Env, who: Record<string, string>, path
     const was = id ? (await record<Room>(env, ROOM, id))?.data ?? null : null;
     if (id && !was) return no(404, 'not found');
     const n = was ? Number(id) : await nextNumber(env, ROOM);
-    await keep(env, ROOM, String(n), me, roomOf(b, was, n));
+    await (was ? keep : add)(env, ROOM, String(n), me, roomOf(b, was, n));
     return answer(was ? { ok: true } : { id: n }, was ? 200 : 201);
   }
   if (head === 'links') {
@@ -182,27 +246,31 @@ export async function reviewMeetings(env: Env, who: Record<string, string>, path
     const link: Link = { id: n, code: await newGuestCode(env.SESSION_SECRET), name: String(b.name ?? '').trim().slice(0, 120) || 'Booking link', rooms: [], length: 480, days: [0, 1, 2, 3, 4, 5, 6], from: 0, to: 24,
       until: typeof b.until === 'string' ? b.until : null, hosts: Array.isArray(b.hosts) ? b.hosts.map(String) : [], audience: b.audience === 'staff' ? 'staff' : 'anyone',
       createdIn: 'Conts', active: true, createdBy: me, booked: 0 };
-    await keep(env, LINK, String(n), me, link);
+    await add(env, LINK, String(n), me, link);
     return answer({ id: n }, 201);
   }
   if (head !== 'meetings') return no(404, 'not found');
+  const rooms = await all<Room>(env, ROOM);
+  const noRoom = (m: Partial<Meeting>) => !!m.roomId && !rooms.some(r => r.id === m.roomId);
   if (!id) {
     const made = meetingOf(b, { organizer: me, video: { type: 'none', url: '' } });
     if (!made.title) return no(400, 'Give the meeting a title.');
+    if (!timed(made)) return no(400, 'It has to end after it starts.');
+    if (noRoom(made)) return no(400, 'Pick a room.');
     const length = Date.parse(String(made.end)) - Date.parse(String(made.start));
-    if (!(length > 0)) return no(400, 'It has to end after it starts.');
     const starts = startsOf(Date.parse(String(made.start)), b.repeat, b.repeatUntil), held = await all<Meeting>(env, MEETING);
     const ids: number[] = [];
-    let n = await nextNumber(env, MEETING), seriesId: string | null = null, first: Meeting | undefined;
+    let n = await nextNumber(env, MEETING), seriesId: string | null = null, refused: Response | undefined;
     for (const at of starts) {
       const one = { ...made, start: new Date(at).toISOString(), end: new Date(at + length).toISOString() };
-      const hit = taker(held, one);
-      if (hit) { first ??= hit; continue; }
+      // A repeat is not checked against itself; the occurrences never meet.
+      const clash = clashOf(rooms, held, one);
+      if (clash) { refused ??= conflictAnswer(rooms, held, one, clash); continue; }
       if (starts.length > 1) seriesId ??= `series-${n}`;
-      await keep(env, MEETING, String(n), me, booked({ ...one, seriesId, linkId: null, guest: null }, n, me));
+      await add(env, MEETING, String(n), me, booked({ ...one, seriesId, linkId: null, guest: null }, n, me));
       ids.push(n++);
     }
-    if (!ids.length && first) return conflictOf(first);
+    if (!ids.length && refused) return refused;
     return answer({ ids, created: ids.length, skipped: starts.length - ids.length, meetError: null }, 201);
   }
   const found = await record<Meeting>(env, MEETING, id);
@@ -220,7 +288,7 @@ export async function reviewMeetings(env: Env, who: Record<string, string>, path
     for (const f of init.body.getAll('files') as unknown as File[]) {
       const n = await nextNumber(env, FILE);
       await keepFile(env, `${FILE}/${n}`, await f.arrayBuffer(), f.type);
-      await keep(env, FILE, String(n), me, { meeting: m.id });
+      await add(env, FILE, String(n), me, { meeting: m.id });
       files.push({ id: n, file_name: f.name, size_bytes: f.size, mime_type: f.type });
     }
     await save({ files }, 'added files');
@@ -240,8 +308,13 @@ export async function reviewMeetings(env: Env, who: Record<string, string>, path
   if (sub === 'end') { await save({ status: 'ended', endedAt: nowIso(), end: nowIso() }, 'ended'); return answer({ ok: true }); }
   const next = meetingOf(b, m);
   const moving = [m.id, ...targets.map(x => x.id)];
-  const taken = taker(held, { ...m, ...next }, moving);
-  if (taken) return conflictOf(taken);
+  const after = { ...m, ...next };
+  if (!timed(after)) return no(400, 'It has to end after it starts.');
+  if (noRoom(after)) return no(400, 'Pick a room.');
+  // A change of title or notes is not held to the booking rules.
+  const rebooked = (['start', 'end', 'roomId', 'organizer', 'attendees'] as const).some(k => String(after[k]) !== String(m[k]));
+  const clash = rebooked ? clashOf(rooms, held, after, moving) : null;
+  if (clash) return conflictAnswer(rooms, held, after, clash, moving);
   await save(next, 'changed');
   // The later ones move by as much as this one did; one whose room is busy then keeps its time.
   const delta = Date.parse(String(next.start)) - Date.parse(m.start), length = Date.parse(String(next.end)) - Date.parse(String(next.start));
@@ -249,7 +322,7 @@ export async function reviewMeetings(env: Env, who: Record<string, string>, path
   for (const x of targets) {
     const at = Date.parse(x.start) + delta;
     const moved = { ...next, start: new Date(at).toISOString(), end: new Date(at + length).toISOString() };
-    const busy = taker(held, { ...x, ...moved }, moving);
+    const busy = rebooked && clashOf(rooms, held, { ...x, ...moved }, moving);
     if (busy) skipped += 1;
     await also(x, busy ? { ...next, start: x.start, end: x.end } : moved, 'changed');
   }

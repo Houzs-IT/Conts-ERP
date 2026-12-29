@@ -1,6 +1,6 @@
 /** Where the review copy keeps what the outside services would have kept (claims, meetings, IT requests): the table
  *  `stand_in` of the copy's own schema (scripts/lib/review-clone.mjs). Only reached with env.REVIEW. */
-import { type Env, all, one, run, json, fail } from './db';
+import { type Env, all, one, run, json, fail, transaction } from './db';
 
 export interface Stored<T> { id: string; owner: string | null; data: T }
 
@@ -16,12 +16,25 @@ export async function record<T>(env: Env, kind: string, id: string): Promise<Sto
   return r ? { id: r.id, owner: r.owner_id, data: JSON.parse(r.data) as T } : null;
 }
 
+/** Runs a write of the copy with no other one beside it: a number is taken once, and what was checked (a free room, a
+ *  request already made) still holds when the record goes in. `work` must use the env it is given. */
+export const writing = <T>(env: Env, work: (tx: Env) => Promise<T>): Promise<T> => transaction(env, async tx => {
+  await run(tx, `SELECT pg_advisory_xact_lock(hashtext('store-review:stand_in'))`);
+  return work(tx);
+});
+
+/** A new record. Never overwrites one that is there. */
+export async function add(env: Env, kind: string, id: string, owner: string | null, data: unknown): Promise<void> {
+  await run(env, `INSERT INTO stand_in (kind, id, owner_id, data) VALUES (?, ?, ?, ?::text::jsonb)`, kind, id, owner, JSON.stringify(data));
+}
+
+/** A change to a record. */
 export async function keep(env: Env, kind: string, id: string, owner: string | null, data: unknown): Promise<void> {
   await run(env, `INSERT INTO stand_in (kind, id, owner_id, data) VALUES (?, ?, ?, ?::text::jsonb)
     ON CONFLICT (kind, id) DO UPDATE SET data = excluded.data`, kind, id, owner, JSON.stringify(data));
 }
 
-/** The next whole number of a kind, for ids and document numbers. */
+/** The next whole number of a kind, for ids and document numbers. Asked inside `writing`; records are never removed. */
 export async function nextNumber(env: Env, kind: string): Promise<number> {
   const r = await one<{ n: number }>(env, `SELECT count(*)::int AS n FROM stand_in WHERE kind = ?`, kind);
   return Number(r?.n ?? 0) + 1;

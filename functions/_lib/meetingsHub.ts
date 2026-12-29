@@ -124,6 +124,8 @@ export async function pushMeetingsDirectory(env: Env): Promise<{ sent: number } 
 // Houzs and Hookka even before the cron worker's next hourly run.
 let lastPush = 0;
 export function maybePushDirectory(env: Env, waitUntil: (p: Promise<unknown>) => void) {
+  // A review request must not use up the staff's turn.
+  if (env.REVIEW) return;
   if (Date.now() - lastPush < 3_600_000) return;
   lastPush = Date.now();
   waitUntil(pushMeetingsDirectory(env).catch(e => console.error('Meetings directory push failed', e instanceof Error ? e.message : e)));

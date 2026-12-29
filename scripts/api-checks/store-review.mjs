@@ -439,15 +439,36 @@ try {
   ok('meetings are connected', await get('/api/meetings/status'), true);
   const rooms = await get('/api/meetings/bootstrap');
   ok('...with invented rooms', rooms, rooms.json?.rooms?.length >= 2 && rooms.json.me === OFFICE.id);
-  const slot = { title: 'RVWRITE meeting', roomId: 2, organizer: OFFICE.id, attendees: [], guestEmails: ['guest@example.com'], videoType: 'none', start: `${today}T06:00:00.000Z`, end: `${today}T07:00:00.000Z` };
+  const tomorrow = new Date(Date.now() + 864e5 + 8 * 36e5).toISOString().slice(0, 10);
+  const slot = { title: 'RVWRITE meeting', roomId: 2, organizer: OFFICE.id, attendees: [], guestEmails: ['guest@example.com'], videoType: 'none', start: `${tomorrow}T06:00:00.000Z`, end: `${tomorrow}T07:00:00.000Z` };
   const booked = await post('/api/meetings/meetings', slot);
   ok('...a meeting is booked', booked, !!booked.json?.ids?.[0]);
   const twice = await post('/api/meetings/meetings', slot);
   check('...the same room at the same time is refused', twice.status === 409 && !!twice.json?.conflict, `${twice.status} ${twice.text.slice(0, 200)}`);
-  const week = await get(`/api/meetings/calendar?from=${today}T00:00:00.000Z&to=${today}T23:00:00.000Z`);
+  const week = await get(`/api/meetings/calendar?from=${tomorrow}T00:00:00.000Z&to=${tomorrow}T23:00:00.000Z`);
   ok('...it is on the calendar', week, week.text.includes('RVWRITE meeting'));
   ok('...and cancelled', await post(`/api/meetings/meetings/${booked.json?.ids?.[0]}/cancel`, {}));
   for (const path of ['/api/meetings/mine', '/api/meetings/links', '/api/meetings/log', '/api/meetings/unread-count']) ok(`meetings answer: ${path}`, await get(path));
+
+  // -- the technician's day: start, photograph and finish a repair, then a job of his own ------------------------
+  const options = await get('/api/field/repair-options', technician);
+  ok('the technician has a job list to pick from', options, /Small item/.test(options.text));
+  const listedKinds = await get('/api/maintenance/task-types');
+  ok('...and the office sees it', listedKinds, /Defect check/.test(listedKinds.text));
+  const png = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpkJAAAAABJRU5ErkJggg==', 'base64')], { type: 'image/png' });
+  const work = async (name, job) => {
+    ok(`${name} is started`, await post(`/api/maintenance/issues/${job}/start`, {}, technician));
+    const form = new FormData();
+    form.append('kind', 'after');
+    form.append('file', png, 'sample.png');
+    const photo = await fetch(`${BASE}/api/maintenance/issues/${job}/photos`, { method: 'POST', headers: { cookie: technician.cookie, origin: BASE }, body: form });
+    check(`...photographed after`, photo.status === 201, `${photo.status}`);
+    ok('...and finished', await post(`/api/maintenance/issues/${job}/end`, {}, technician));
+  };
+  await work('a repair', 'rv-repair-2');
+  const self = await post('/api/maintenance/issues', { mine: true, taskTypeId: 'rv-kind-small', unitId: 'rv-unit-5' }, technician);
+  ok('the technician adds a job of his own', self, !!self.json?.id);
+  await work('...which', self.json?.id);
 
   // -- rooms, guest booking links and repeating meetings, drawn by the screens themselves ------------------------
   const screens = await meetingScreens();
@@ -459,7 +480,7 @@ try {
   const boot = async () => (await get('/api/meetings/bootstrap')).json;
   let room = (await boot()).rooms.find((r) => r.id === added.json?.id);
   check('...stored under the names the screens read', room?.open_from === 8 && room.open_to === 22 && room.open_days.length === 7 && room.buffer_min === 10 && room.max_hours === 2 && room.advance_days === 30, JSON.stringify(room));
-  ok('...and edited', await call('PATCH', `/api/meetings/rooms/${room.id}`, { cookie: office.cookie, body: { ...form, openFrom: 7, maxHours: 4 } }));
+  ok('...and edited', await call('PATCH', `/api/meetings/rooms/${room.id}`, { cookie: office.cookie, body: { ...form, openFrom: 7, maxHours: 4, advanceDays: 60 } }));
   const all = (await boot()).rooms;
   room = all.find((r) => r.id === added.json?.id);
   check('...the change is kept', room?.open_from === 7 && room.max_hours === 4, JSON.stringify(room));
@@ -496,6 +517,42 @@ try {
   check('a changed link code is not the copy\'s: it goes the way a real guest\'s does', arrived.length === sentBefore + 1 && arrived[sentBefore].includes(made1), arrived.slice(sentBefore).join(' | '));
   arrived.splice(sentBefore);
   check('the reviewer cannot use a link that is not the copy\'s', (await get('/api/public/meetings/links/conts-0123456789ab')).status === 404);
+  // -- records made at the same moment ----------------------------------------------------------------------------
+  const soon = new Date(Date.now() + 11 * 864e5 + 8 * 36e5).toISOString().slice(0, 10);
+  const slotAt = (from, to) => ({ ...visit, start: `${soon}T${from}:00:00.000Z`, end: `${soon}T${to}:00:00.000Z` });
+  const together = await Promise.all([['00', '01'], ['02', '03'], ['04', '05'], ['06', '07']].map(([a, b]) => open(`/links/${link.code}/book`, slotAt(a, b))));
+  const codes = together.map((r) => r.json?.booking?.code);
+  check('bookings sent together each get their own number', together.every((r) => r.status === 201) && new Set(codes).size === 4, `${together.map((r) => r.status)} ${codes}`);
+  const reopened = await Promise.all(together.map((r) => open(`/bookings/${r.json?.token}`)));
+  check('...and none is lost', reopened.every((r) => r.status === 200), reopened.map((r) => r.status).join(' '));
+  const same = await Promise.all([1, 2, 3].map(() => open(`/links/${link.code}/book`, slotAt('09', '10'))));
+  check('...the same room and time sent together is taken once', same.map((r) => r.status).sort().join() === '201,409,409', same.map((r) => r.status).join(' '));
+
+  // -- the room's rules ------------------------------------------------------------------------------------------
+  const refusedGuest = async (name, more) => {
+    const r = await open(`/links/${link.code}/book`, { ...slotAt('11', '12'), ...more });
+    check(`a guest may not book ${name}`, r.status === 400 && !!r.json?.error, `${r.status} ${r.text.slice(0, 200)}`);
+  };
+  await refusedGuest('outside the room\'s hours', { start: `${soon}T19:00:00+08:00`, end: `${soon}T23:00:00+08:00` });
+  await refusedGuest('longer than the room allows', { start: `${soon}T12:00:00+08:00`, end: `${soon}T17:00:00+08:00` });
+  await refusedGuest('a day in the past', { start: '2020-01-06T02:00:00.000Z', end: '2020-01-06T03:00:00.000Z' });
+  await refusedGuest('further ahead than the room allows', { start: '2099-01-05T02:00:00.000Z', end: '2099-01-05T03:00:00.000Z' });
+  await refusedGuest('more people than the room seats', { people: 150 });
+  const noDay = await open(`/links/${link.code}/day?day=2027-99-99`);
+  check('a day that does not exist is refused', noDay.status === 400, `${noDay.status}`);
+  const noBody = await fetch(`${BASE}/api/public/meetings/links/${link.code}/book`, { method: 'POST', headers: { origin: BASE, 'content-type': 'application/json' }, body: 'null' });
+  check('...and so is an empty booking', noBody.status === 422, `${noBody.status}`);
+  const refusedStaff = async (name, more, held) => {
+    const r = await post('/api/meetings/meetings', { ...slot, roomId: room.id, ...more });
+    check(`staff may not book ${name}`, r.status === 409 && held(r.json?.conflict), `${r.status} ${r.text.slice(0, 300)}`);
+  };
+  const rule = (words) => (c) => !!c?.rules.some((x) => words.test(x));
+  await refusedStaff('a time that has passed', { start: '2020-01-06T02:00:00.000Z', end: '2020-01-06T03:00:00.000Z' }, rule(/passed/));
+  await refusedStaff('longer than the room allows', { start: `${soon}T12:00:00.000Z`, end: `${soon}T23:00:00.000Z` }, rule(/at most 4 hours/));
+  await refusedStaff('further ahead than the room allows', { start: '2099-01-05T02:00:00.000Z', end: '2099-01-05T03:00:00.000Z' }, rule(/days ahead/));
+  const first = await post('/api/meetings/meetings', { ...slot, title: 'RVWRITE first', roomId: room.id, start: `${soon}T13:00:00.000Z`, end: `${soon}T14:00:00.000Z` });
+  ok('staff book after the usual hours, as the screen says they may', first);
+  await refusedStaff('one person into two rooms at once', { roomId: 1, start: `${soon}T13:00:00.000Z`, end: `${soon}T14:00:00.000Z` }, (c) => c?.people.some((p) => p.key === OFFICE.id && !!p.meeting.title));
   ok('the link is turned off', await call('PATCH', `/api/meetings/links/${link.id}`, { cookie: office.cookie, body: { active: false } }));
   check('...and no longer opens', (await open(`/links/${link.code}`)).status === 404);
 
