@@ -25,7 +25,7 @@
 // mark with a pen.
 // ----------------------------------------------------------------------------
 
-import {
+import { docPageLabel,
   COMPANY, DOC_TABLE_HEAD_STYLES, DOC_TABLE_STYLES, deliverPdf, drawHeader,
   drawSignatureBoxes, ensurePdfCjkFont, fmtDocDate, safeName,
   type PdfAction,
@@ -160,7 +160,7 @@ export async function renderPackingListInto(
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(110);
     doc.text(list.trip_no ?? 'Packing list', MARGIN, 290);
     if (!CONTS_LINES_BY_NAME) doc.text(`${COMPANY.portalLabel} · ${fmtDocDate(list.trip_date ?? opts.date)}`, pageW / 2, 290, { align: 'center' });
-    doc.text(`Page ${p} of ${pageCount}`, rightEdge, 290, { align: 'right' });
+    doc.text(docPageLabel(p, startPage, pageCount), rightEdge, 290, { align: 'right' });
     doc.setTextColor(0);
   }
 }

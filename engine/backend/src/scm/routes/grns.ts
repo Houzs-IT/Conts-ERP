@@ -53,6 +53,7 @@ import {
 } from '../lib/outstanding-po-lines';
 import { checkReceiptCosts, refuseZeroCostReceipt, zeroCostAckColumns, ZERO_COST_RECEIPT_ERROR, type ReceiptCostLine } from '../lib/zero-cost-receipt-guard';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
+import { supplierDoKey, supplierDoReceivedTwice } from '../lib/supplier-do-twice';
 import { unknownProductCodeRefusal } from '../lib/validate-item-codes';
 import { grnInheritedFieldChanges, grnInheritedLockedRefusal, grnHeaderInheritedChanges, grnHeaderInheritedRefusal, type GrnLinePrev, type GrnLinePatch } from '../lib/grn-inherited-lock';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
@@ -1594,6 +1595,11 @@ grns.post('/', async (c) => {
     return refuseWithoutWriting(c, { error: 'warehouse_required', message: 'Select a warehouse to receive the goods into.' }, 400);
   }
 
+  if (body.receiveAnyway !== true) {
+    const twice = await supplierDoReceivedTwice(sb, c, body.supplierId, body.deliveryNoteRef);
+    if (twice) return refuseWithoutWriting(c, twice.body, twice.status);
+  }
+
   /* AUDIT PRE-FLIGHT — the ordering rationale for all nine in this file.
      recordEntityAudit runs AFTER the business write commits, so it cannot honestly
      fail there; refusing up front is the only point at which "nothing has changed"
@@ -1776,7 +1782,7 @@ grns.post('/', async (c) => {
    cannot run in the vitest harness. The registration below is unchanged. */
 export const createGrnFromPosHandler = async (c: Context<{ Bindings: Env; Variables: Variables }>) => {
   const sb = c.get('supabase'); const user = c.get('user');
-  let body: { purchaseOrderIds?: string[]; deliveryNoteRef?: string; notes?: string };
+  let body: { purchaseOrderIds?: string[]; deliveryNoteRef?: string; notes?: string; receiveAnyway?: boolean };
   try { body = (await c.req.json()) as typeof body; } catch { return refuseWithoutWriting(c, { error: 'invalid_json' }, 400); }
   const poIds = body.purchaseOrderIds ?? [];
   if (poIds.length === 0) return refuseWithoutWriting(c, { error: 'po_ids_required' }, 400);
@@ -1856,6 +1862,11 @@ export const createGrnFromPosHandler = async (c: Context<{ Bindings: Env; Variab
   const batchWarehouseId = await resolveReceiveWarehouse(sb, null, itemList.map((it) => it.id));
   if (!batchWarehouseId) {
     return refuseWithoutWriting(c, { error: 'warehouse_required', message: 'These purchase orders have no single receive-into warehouse. Set the warehouse on the PO lines, or receive them per warehouse.' }, 400);
+  }
+
+  if (body.receiveAnyway !== true) {
+    const twice = await supplierDoReceivedTwice(sb, c, supplierId, body.deliveryNoteRef);
+    if (twice) return refuseWithoutWriting(c, twice.body, twice.status);
   }
 
   const pf = await assertAuditWritable(sb, { entityType: 'GRN', action: 'CREATE', companyId: activeCompanyId(c) });
@@ -2585,6 +2596,12 @@ grns.patch('/:id', async (c) => {
   /* A new supplier must still be the one whose PO lines this receipt holds (grn-po-supplier.ts). */
   const sup = await assertSupplierChangeFitsLines(sb, c, id, body.supplierId, before.supplier_id);
   if (!sup.ok) return refuseWithoutWriting(c, sup.body, sup.status);
+
+  // Asked only about a number that changes: a receipt already saved with a shared one is not asked again.
+  if (body.receiveAnyway !== true && supplierDoKey(body.deliveryNoteRef) !== supplierDoKey(before.delivery_note_ref)) {
+    const twice = await supplierDoReceivedTwice(sb, c, body.supplierId ?? before.supplier_id, body.deliveryNoteRef, id);
+    if (twice) return refuseWithoutWriting(c, twice.body, twice.status);
+  }
 
   /* Before the relocation block below, which writes inventory movements — those
      are a real stock change, so the last honest refusal point is above them, not

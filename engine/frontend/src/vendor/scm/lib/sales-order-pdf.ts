@@ -9,7 +9,7 @@ import {
   soLineGroupRank,
   type SoPwpCodeRow,
 } from '@2990s/shared/so-line-display';
-import {
+import { docPageLabel,
   COMPANY,
   deliverPdf,
   DOC_TABLE_HEAD_STYLES,
@@ -1103,9 +1103,7 @@ export async function renderSalesOrderInto(
   }
 
   // ── Footer: doc no · portal label · page n of m on every page ────
-  /* Number ONLY this SO's pages (startPage…end). For a combined doc this reads
-     per absolute page, which is acceptable (matches the PO precedent — we don't
-     over-engineer per-doc relative numbering). */
+  // Numbers only this SO's own pages, counted within the SO.
   const pageCount = doc.getNumberOfPages();
   for (let p = startPage; p <= pageCount; p += 1) {
     doc.setPage(p);
@@ -1113,7 +1111,7 @@ export async function renderSalesOrderInto(
     doc.text(header.doc_no, margin, 290);
     /* Conts: no "The Conts ERP · date" in the middle (owner, 17 Nov 2026). */
     if (!CONTS_LINES_BY_NAME) doc.text(`${COMPANY.portalLabel} · ${fmtDocDate(header.so_date)}`, pageW / 2, 290, { align: 'center' });
-    doc.text(`Page ${p} of ${pageCount}`, pageW - margin, 290, { align: 'right' });
+    doc.text(docPageLabel(p, startPage, pageCount), pageW - margin, 290, { align: 'right' });
     doc.setTextColor(0);
   }
 }

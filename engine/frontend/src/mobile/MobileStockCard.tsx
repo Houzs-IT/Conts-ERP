@@ -5,6 +5,7 @@ import { formatDate } from "../lib/utils";
 import { warehouseLabel } from "../vendor/scm/lib/warehouse-label";
 import {
   useInventoryMovements,
+  useInventoryProductBreakdown,
   useInventoryReservations,
   useWarehouses,
   buildStockBreakdown,
@@ -14,6 +15,7 @@ import {
   type InventoryMovement,
   type InventoryReservation,
 } from "../vendor/scm/lib/inventory-queries";
+import { signedQty, withRunningBalance } from "../vendor/scm/lib/running-balance";
 
 /* ------------------------------------------------------------------ *
  * Mobile Stock Card — per-SKU on-hand, the merged per-lot stock view
@@ -26,13 +28,6 @@ import {
  * OUT of value — one logic layer, two presentations. A warehouse filter (pills)
  * scopes the whole card. No backend. Opened from the Inventory list.
  * ------------------------------------------------------------------ */
-
-type MovementRow = InventoryMovement & { runningBalance: number };
-
-// OUT reduces on-hand (qty stored positive); IN/ADJUSTMENT/TRANSFER carry the
-// value that applies (ADJ/TRANSFER are already signed). Verbatim from desktop
-// StockCard running-balance rule.
-const signedQty = (m: InventoryMovement): number => (m.movement_type === "OUT" ? -m.qty : m.qty);
 
 const TYPE_PILL: Record<InventoryMovement["movement_type"], { cls: string; label: (m: InventoryMovement) => string }> = {
   IN: { cls: "in", label: (m) => `IN${m.source_doc_type ? ` · ${m.source_doc_type}` : ""}` },
@@ -157,6 +152,7 @@ export function MobileStockCard({
   // SAME endpoint + transform the desktop drawer uses.
   const reservationsQ = useInventoryReservations({ itemCode, warehouseId });
   const movementsQ = useInventoryMovements({ itemCode, warehouseId });
+  const balances = useInventoryProductBreakdown(itemCode).data?.balances;
 
   const warehouses = warehousesQ.data ?? [];
   // Movements carry only warehouse_id; map it to the SHORT code-name ("KL
@@ -171,19 +167,10 @@ export function MobileStockCard({
   // from value). Null-safe shared transform.
   const bd = useMemo(() => buildStockBreakdown(reservationsQ.data), [reservationsQ.data]);
 
-  // API returns DESC; reverse to ASC to accumulate the running balance, then
-  // render DESC (newest first) with the balance AFTER each movement.
-  const rows = useMemo<MovementRow[]>(() => {
-    const desc = movementsQ.data ?? [];
-    const asc = [...desc].reverse();
-    let running = 0;
-    const out: MovementRow[] = [];
-    for (const m of asc) {
-      running += signedQty(m);
-      out.push({ ...m, runningBalance: running });
-    }
-    return out.reverse();
-  }, [movementsQ.data]);
+  const rows = useMemo(
+    () => withRunningBalance(movementsQ.data ?? [], balances, itemCode, warehouseId ?? null),
+    [movementsQ.data, balances, itemCode, warehouseId],
+  );
 
   return (
     <div className="hz-m" style={{ display: "flex", flexDirection: "column", height: "100%", background: "var(--app-bg)" }}>
@@ -315,7 +302,7 @@ export function MobileStockCard({
                     </div>
                   </div>
                   <span className={`sc-mq tnum${sq < 0 ? " neg" : ""}`}>{sq > 0 ? `+${sq}` : sq}</span>
-                  <span className="sc-mb tnum">{m.runningBalance}</span>
+                  <span className="sc-mb tnum">{m.runningBalance ?? "—"}</span>
                 </div>
               );
             })}

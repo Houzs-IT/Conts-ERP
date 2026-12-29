@@ -18,7 +18,7 @@
 // ONE file; generatePaymentVoucherPdf finalizes a single voucher, merging its
 // attachments when given any.
 
-import {
+import { docPageLabel,
   COMPANY, DOC_TABLE_HEAD_STYLES, DOC_TABLE_STYLES, amountInWordsMyr,
   deliverPdf, deliverPdfBlob, drawHeader, drawInfoColumns, ensurePdfCjkFont,
   fmtDocDate, fmtRm, safeName, type PdfAction,
@@ -277,7 +277,7 @@ export async function renderPaymentVoucherInto(
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(110);
     doc.text(header.pv_number, margin, 290);
     if (!CONTS_LINES_BY_NAME) doc.text(`${COMPANY.portalLabel} · ${fmtDocDate(header.voucher_date)}`, pageW / 2, 290, { align: 'center' });
-    doc.text(`Page ${p} of ${pageCount}`, pageW - margin, 290, { align: 'right' });
+    doc.text(docPageLabel(p, startPage, pageCount), pageW - margin, 290, { align: 'right' });
     doc.setTextColor(0);
   }
 }
