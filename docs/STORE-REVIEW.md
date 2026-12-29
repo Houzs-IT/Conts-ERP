@@ -75,10 +75,28 @@ The copy is built from the structure of `pos` as it stands, so it does not follo
   something the script does not copy (a partitioned table, a procedure), stops the build and says so; CI
   (`store-review`) runs it on every pull request.
 
+## The copy of the supply chain engine (off until it is set up)
+
+A second engine Worker, `conts-scm-engine-review` (`engine/backend/wrangler.review.toml`, entry
+`engine/backend/src/review/`), with a database project, Hyperdrive, KV, bucket and sign-on secret of its own. It has no
+scheduled jobs. It answers mail, AI reading, maps, the Hinlim stock list and its own calls back to the app itself, and
+reaches nothing but the REST API of its own project. It serves only once its database login, marker table and key are
+proved, and never with a setting of the live engine beside its own. Its service key may be a JWT `service_role` key or
+an `sb_secret_` key, never a publishable one.
+
+The app uses it for a reviewer request only when all three of `REVIEW_SCM_ENGINE_API`, `REVIEW_SCM_ENGINE_SITE` and
+`REVIEW_SCM_ENGINE_SSO_SECRET` are set, on https, and each differs from the live engine's. The secret has the same value
+as the copy Worker's `REVIEW_SSO_SECRET`. With them, the reviewer also has claims (both My claims entries), Supply
+chain, Service cases, Projects, Mail Center and the ledger, all from the copy. Staff requests are not affected.
+
+Not built yet: creating the database project and its schema, the `review_app` login and the `review_copy_marker`
+table, the invented data (the staff rows are `scripts/lib/review-engine-staff.mjs`), publishing the Worker and its
+screens site, and the settings above.
+
 ## What the reviewer does not have
 
-Supply chain, Service cases, Projects, the ledger, Mail Center, meetings and rooms, claims, the AI Connector,
-integrations, system health, import, Demo mode, password and two-step changes. No email, WhatsApp, push, booking
+Meetings and rooms, the AI Connector, integrations, system health, import, Demo mode, password and two-step changes.
+Without the copy of the engine (above), also Supply chain, Service cases, Projects, the ledger, Mail Center and claims. No email, WhatsApp, push, booking
 channel, calendar import, IT Hub, HR or AI call is made: none of those keys are given to a reviewer request and
 `fetch` refuses. No background job runs for it. Screens that read the books (owner payouts due, unit ledger rent,
 utility payment requests) show nothing.
