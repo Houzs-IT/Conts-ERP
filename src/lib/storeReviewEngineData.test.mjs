@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import { build } from 'esbuild';
 import { statementsOf, targetProblem } from '../../scripts/review-engine/lib.mjs';
 import { SCREENS, WALK } from '../../scripts/review-engine/screens.mjs';
+import { seed as seedEngine } from '../../scripts/review-engine/seed.mjs';
+import { seed as seedApp } from '../../scripts/lib/review-seed.mjs';
 
 async function load(entry) {
   const out = await build({ entryPoints: [entry], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' });
@@ -52,4 +54,39 @@ test('the live and the staging project are refused, whatever is declared', () =>
 
 test('a dump loads without its psql commands and schema statements', () => {
   assert.deepEqual(statementsOf('\\restrict abc\nCREATE SCHEMA public;\nCREATE TABLE public.a (id int);\n\\unrestrict abc\n'), ['CREATE TABLE public.a (id int)']);
+});
+
+/** What a seed inserts, by the table name each seed writes, keeping nothing: enough of the SQL client for both builds. */
+async function inserted(run) {
+  const rows = new Map();
+  const tx = (first) => {
+    if (typeof first === 'string') return { name: first };
+    if (!first?.raw) return { rows: [first].flat() };
+    return (strings, ...values) => Promise.resolve([]);
+  };
+  const client = (first, ...values) => {
+    if (!first?.raw) return tx(first);
+    const table = values[0]?.name;
+    if (!table || !values[1]?.rows || !/insert into/i.test(first[0])) return Promise.resolve([]);
+    const kept = rows.get(table) ?? rows.set(table, []).get(table);
+    const added = values[1].rows.map((row) => ({ id: kept.length + 1, ...row }));
+    kept.push(...added);
+    return Promise.resolve(added);
+  };
+  client.unsafe = async () => [];
+  client.json = (value) => value;
+  await run(client);
+  return rows;
+}
+
+test('every unit and repair the app copy shows is in the engine copy too, so a bill or a receipt for it saves', async () => {
+  const today = '2026-12-30';
+  const app = await inserted((tx) => seedApp(tx, { office: 'x', cleaner: 'x', technician: 'x' }, today));
+  const engine = await inserted((tx) => seedEngine(tx, today, []));
+  for (const table of ['properties', 'owners', 'units', 'maintenance_issues']) {
+    const has = new Set((engine.get(`pos.${table}`) ?? []).map((row) => row.id));
+    const shown = app.get(table) ?? [];
+    assert.ok(shown.length > 1, `the app copy shows more than one row of ${table}`);
+    assert.deepEqual(shown.filter((row) => !has.has(row.id)).map((row) => row.id), [], table);
+  }
 });

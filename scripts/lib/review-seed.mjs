@@ -34,6 +34,23 @@ const OWNERS = [['rv-owner-1', 'Example Owner One'], ['rv-owner-2', 'Example Own
 const GUESTS = ['Sam Placeholder', 'Robin Example', 'Alex Sample', 'Casey Demo', 'Jordan Testcase', 'Taylor Specimen', 'Morgan Mockup', 'Riley Fictional'];
 const CHANNELS = ['airbnb', 'booking_com', 'agoda', 'direct'];
 
+/* The places, owners, units and repairs of the sample data. The copy of the engine holds the same ones
+   (scripts/review-engine/seed.mjs): a bill or a receipt names them by id, and the engine refuses one it does not hold. */
+export const demoProperties = (stamp) => PROPERTIES.map(([id, name, address_line, city, state]) => ({ id, name, address_line, city, state, ...stamp }));
+export const demoOwners = (stamp) => OWNERS.map(([id, name], i) => ({ id, display_name: name, legal_name: name, email: `owner${i + 1}@example.com`, phone: '+60 10-000 0000', default_management_fee_pct: 20, ...stamp }));
+export const demoUnits = (stamp) => Array.from({ length: 8 }, (_, i) => ({
+  id: `rv-unit-${i + 1}`, property_id: PROPERTIES[i % 2][0], owner_id: OWNERS[i % 3][0], unit_number: `${i % 2 ? 'B' : 'A'}-${10 + i}-0${(i % 4) + 1}`,
+  unit_code: null, bedrooms: 1 + (i % 3), bathrooms: 1 + (i % 2), max_guests: 2 + 2 * (i % 3), readiness: ['ready', 'occupied', 'dirty', 'ready'][i % 4],
+  base_rate: 18000 + 3000 * (i % 4), is_listed: 1, ...stamp,
+}));
+/** `mine`: given to the demo technician. */
+export const DEMO_REPAIRS = [
+  { n: 1, unit: 'rv-unit-1', title: 'Kitchen tap is dripping', category: 'plumbing', state: 'assigned', mine: true, kind: 'rv-kind-defect' },
+  { n: 2, unit: 'rv-unit-2', title: 'Bedroom air conditioner is not cold', category: 'aircon', state: 'assigned', mine: true, kind: 'rv-kind-defect' },
+  { n: 3, unit: 'rv-unit-3', title: 'Balcony light does not switch on', category: 'electrical', state: 'open', mine: false, kind: null },
+  { n: 4, unit: 'rv-unit-4', title: 'Wardrobe door hinge is loose', category: 'furniture', state: 'resolved', mine: true, kind: 'rv-kind-small' },
+];
+
 const day = (today, n) => new Date(Date.parse(`${today}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 
 /** The cleaner's payslip for the month before `today`, paid: what the Pay screen shows and saves as a PDF. A full month,
@@ -231,13 +248,9 @@ export async function seed(tx, hashes, today, { future = 150, past = 45 } = {}) 
     ['company.supportPhone', '+60 10-000 0000'], ['ops.check_in', '15:00'], ['ops.check_out', '11:00'],
   ].map(([key, value]) => ({ key, value, updated_at: now })));
 
-  await insert('properties', PROPERTIES.map(([id, name, address_line, city, state]) => ({ id, name, address_line, city, state, ...stamp })));
-  await insert('owners', OWNERS.map(([id, name], i) => ({ id, display_name: name, legal_name: name, email: `owner${i + 1}@example.com`, phone: '+60 10-000 0000', default_management_fee_pct: 20, ...stamp })));
-  const units = Array.from({ length: 8 }, (_, i) => ({
-    id: `rv-unit-${i + 1}`, property_id: PROPERTIES[i % 2][0], owner_id: OWNERS[i % 3][0], unit_number: `${i % 2 ? 'B' : 'A'}-${10 + i}-0${(i % 4) + 1}`,
-    unit_code: null, bedrooms: 1 + (i % 3), bathrooms: 1 + (i % 2), max_guests: 2 + 2 * (i % 3), readiness: ['ready', 'occupied', 'dirty', 'ready'][i % 4],
-    base_rate: 18000 + 3000 * (i % 4), is_listed: 1, ...stamp,
-  }));
+  await insert('properties', demoProperties(stamp));
+  await insert('owners', demoOwners(stamp));
+  const units = demoUnits(stamp);
   await insert('units', units);
   await insert('owner_contracts', units.map((u, i) => ({ id: `rv-contract-${i + 1}`, owner_id: u.owner_id, unit_id: u.id, management_fee_pct: 20, starts_on: day(today, -300), model: 'management', revenue_model: 'management', created_at: now })));
   // The owner statement reads a unit's terms through this link.
@@ -272,18 +285,12 @@ export async function seed(tx, hashes, today, { future = 150, past = 45 } = {}) 
   await insert('tasks', tasks);
   await insert('task_cleaners', links);
 
-  const repair = (n, unit, title, category, state, mine, extra = {}) => ({
-    id: `rv-repair-${n}`, unit_id: unit, title, category, state, source: 'staff', reported_at: now, detail: 'Invented for the store review.',
-    assignee_kind: mine ? 'in_house' : null, assignee_user_id: mine ? TECHNICIAN.id : null, technician_id: mine ? 'rv-technician-1' : null,
-    vendor_name: mine ? TECHNICIAN.name : null, ...stamp, ...extra,
-  });
   await jobList(tx, today, now);
-  await insert('maintenance_issues', [
-    repair(1, 'rv-unit-1', 'Kitchen tap is dripping', 'plumbing', 'assigned', true, { task_type_id: 'rv-kind-defect' }),
-    repair(2, 'rv-unit-2', 'Bedroom air conditioner is not cold', 'aircon', 'assigned', true, { task_type_id: 'rv-kind-defect' }),
-    repair(3, 'rv-unit-3', 'Balcony light does not switch on', 'electrical', 'open', false, { task_type_id: null }),
-    repair(4, 'rv-unit-4', 'Wardrobe door hinge is loose', 'furniture', 'resolved', true, { resolved_at: now, task_type_id: 'rv-kind-small' }),
-  ]);
+  await insert('maintenance_issues', DEMO_REPAIRS.map((r) => ({
+    id: `rv-repair-${r.n}`, unit_id: r.unit, title: r.title, category: r.category, state: r.state, source: 'staff', reported_at: now, detail: 'Invented for the store review.',
+    assignee_kind: r.mine ? 'in_house' : null, assignee_user_id: r.mine ? TECHNICIAN.id : null, technician_id: r.mine ? 'rv-technician-1' : null,
+    vendor_name: r.mine ? TECHNICIAN.name : null, task_type_id: r.kind, resolved_at: r.state === 'resolved' ? now : null, ...stamp,
+  })));
   // Bills for this month and for last month, which is the month an owner's page opens on.
   const lastMonthEnd = day(`${today.slice(0, 7)}-01`, -1);
   await insert('expenses', [day(today, -10), lastMonthEnd].flatMap((on, m) => units.slice(0, 7).map((u, i) => ({

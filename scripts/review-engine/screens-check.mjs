@@ -85,12 +85,48 @@ try {
       await check(`claims (${name})`, `/api/claims-forward${address}`, key, { 'x-conts-staff': sign({ aud: 'claims', userId: who.id, email: who.email, exp: Date.now() + 45_000 }) });
     }
   }
+  // What the reviewer's buttons send here, for units and a repair other than the first: a utility bill sent for
+  // payment, a purchase receipt, and one month's owners recorded and paid. (Locking and finalising the statements are
+  // the app's own steps; the engine has no part in them.)
+  const staff = (who) => ({ 'x-conts-staff': sign({ aud: 'claims', userId: who.id, email: who.email, exp: Date.now() + 45_000 }) });
+  const send = async (label, address, auth, body) => {
+    calls++;
+    const res = await fetch(`${stack.url}/api${address}`, { method: 'POST', headers: { 'content-type': 'application/json', ...auth }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
+    const text = await res.text();
+    if (res.ok) return JSON.parse(text);
+    failures.push(`${label} ${address}: ${res.status} ${text.slice(0, 300)}`);
+    return null;
+  };
+  // Last month, and never before the first month owners are recorded here.
+  const before = new Date(Date.parse(`${today.slice(0, 7)}-01`) - 864e5).toISOString().slice(0, 7);
+  const month = before < '2026-11' ? '2026-11' : before;
+  await send('utility bill', '/claims-forward/utility-bills/payment-request', staff(OFFICE),
+    { provider: 'Indah Water', scanBatchId: 'rehearsal-1', bills: [{ unitId: 'rv-unit-2', kind: 'sewerage', billMonth: month, accountNo: '', amountSen: 1800 }] });
+  await send('repair receipt', '/claims-forward/receipts', staff(TECHNICIAN), {
+    id: 'rehearsal-receipt-1', amountSen: 1500, lines: [{ maintenanceIssueId: 'rv-repair-2', amountSen: 1500 }],
+    files: [{ name: 'receipt.png', mime: 'image/png', dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWmW9gAAAABJRU5ErkJggg==' }],
+  });
+  const lines = [['PS', 'rv-unit-2', 124200], ['LT', 'rv-unit-4', 180000]]
+    .map(([kind, unitId, payoutSen], i) => ({ kind, unitId, statementId: `rehearsal-statement-${i + 1}`, payoutSen, o2: [] }));
+  const recorded = await send('record owners', '/claims-forward/owner-ledger/month', staff(OFFICE),
+    { month, lines, waitingStatements: [], waitingUnits: [] });
+  for (const k of recorded?.kinds ?? []) if (['PS', 'LT'].includes(k.kind) && k.state !== 'recorded') failures.push(`record owners ${k.ref}: ${k.state} ${k.message ?? ''}`);
+  const paid = await send('pay owners', '/scm/payment-vouchers/owners', headers,
+    { month, paidOn: today, units: lines.map((l) => ({ kind: l.kind, unitId: l.unitId, statementId: l.statementId, amountSen: l.payoutSen })) });
+  for (const v of paid?.vouchers ?? []) if (!v.posted) failures.push(`pay owners ${v.ref}: not posted. ${v.problem ?? ''}`);
+  if (paid && paid.vouchers.length !== 2) failures.push(`pay owners: ${paid.vouchers.length} vouchers, not 2`);
+  // What the review copy of the app reads back for its Unit report: both units, each with its voucher.
+  const books = await send('owed after paying', '/claims-forward/owner-ledger/month', staff(OFFICE),
+    { month, lines, waitingStatements: [], waitingUnits: [], check: true, owed: true });
+  const settled = (books?.owed ?? []).filter((u) => u.paidBy?.posted && lines.some((l) => l.unitId === u.unitId && l.payoutSen === u.sen)).length;
+  if (books && settled !== lines.length) failures.push(`owed after paying: ${settled} of ${lines.length} units show their voucher`);
+
   walked = await menuHidden(FRONTEND, stack.url, headers, Object.keys(SCREENS));
   walked.push(...await walkScreens({ dist: path.join(FRONTEND, 'dist'), engineUrl: stack.url, session, chromeBin, outDir: process.env.WALK_OUT || null }));
 } finally {
   await stack.stop();
 }
 for (const f of [...failures, ...walked]) console.log(`FAIL ${f}`);
-console.log(`${calls - failures.length} of ${calls} calls answered with rows, over ${Object.keys(SCREENS).length} screens and the claims entries.`);
+console.log(`${calls - failures.length} of ${calls} calls answered with rows, over ${Object.keys(SCREENS).length} screens, the claims entries and the rehearsal.`);
 console.log(`Phone walk: ${walked.length} problem(s).`);
 process.exit(failures.length || walked.length ? 1 : 0);

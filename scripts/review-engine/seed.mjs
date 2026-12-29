@@ -2,7 +2,7 @@
 // Dates are counted from the day it is built, so the screens stay populated; build it again before a store submission.
 // Fills an EMPTY copy (structure only) and returns the tables it wrote. The caller owns the transaction.
 import crypto from 'node:crypto';
-import { OFFICE, CLEANER, TECHNICIAN } from '../lib/review-seed.mjs';
+import { OFFICE, CLEANER, TECHNICIAN, DEMO_REPAIRS, demoOwners, demoProperties, demoUnits } from '../lib/review-seed.mjs';
 import { engineStaffRows } from '../lib/review-engine-staff.mjs';
 import { referenceSql } from './reference-data.mjs';
 
@@ -15,6 +15,26 @@ const PHONE = '+60 10-000 0000';
 const ADDRESS = '1 Example Road';
 
 const uid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+/** What recording and paying owners needs in the books (engine/backend/src/conts/owner-invoices.ts): the two suppliers
+ *  owed, the accounts their bills and vouchers post to, and one bank to pay from. Invented bank; the account numbers are
+ *  the ones the engine names. */
+async function ownerBooks(add, co, now) {
+  const account = (account_code, account_name, account_type, extra = {}) => co({ account_code, account_name, account_type, is_active: true, ...extra });
+  const list = (type, pairs) => pairs.map(([code, name]) => account(code, name, type));
+  await add('scm.accounts',
+    ...list('ASSET', [['305-0001', 'OWED BY OWNERS']]),
+    ...list('LIABILITY', [['400-0000', 'ACCOUNT PAYABLE'], ['405-0004', 'RENT COLLECTED FOR OWNERS'], ['405-0005', 'BILLS PAID BY OWNERS'],
+      ['471-0000', 'RENTAL RECEIVED IN ADVANCE'], ['472-0000', 'STAYS PAID IN ANOTHER MONTH']]),
+    ...list('INCOME', [['550-0010', 'AIRBNB INCOME'], ['550-0020', 'BOOKING.COM INCOME'], ['550-0040', 'DIRECT BOOKING INCOME'], ['550-0060', 'RENTAL INCOME'],
+      ['550-0100', 'LISTING MANAGEMENT FEE'], ['570-0000', 'CLEANING INCOME'], ['570-0010', 'OWNER STAY CLEANING FEE']]),
+    ...list('EXPENSE', [['650-0010', 'WATER'], ['650-0020', 'ELECTRICITY'], ['650-0030', 'INTERNET'], ['650-0120', 'MAINTENANCE FEE'], ['650-0130', 'SEWERAGE'],
+      ['651-0000', 'RENT TO OWNERS'], ['652-0000', 'PROFIT SHARED WITH OWNERS'], ['900-P006', 'PENALTY']]));
+  await add('scm.accounts', account('310-0010', 'SAMPLE BANK', 'ASSET', { acc_money: true, special_type: 'SBK' }));
+  await add('scm.acc_bank_letters', co({ account_code: '310-0010', letter: 'S' }));
+  await add('scm.suppliers', co({ id: uid(901), code: '400-P002', name: 'PROFIT SHARING', status: 'ACTIVE', currency: 'MYR', created_at: now }),
+    co({ id: uid(902), code: '400-L002', name: 'LONG TERM RENTAL', status: 'ACTIVE', currency: 'MYR', created_at: now }));
+}
 
 export async function seed(tx, today, lookups) {
   const day = (n) => new Date(Date.parse(`${today}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
@@ -261,10 +281,17 @@ export async function seed(tx, today, lookups) {
   await add('scm.geocode_cache', place('1 example road 46000 selangor', 3.1, 101.61), place('shah alam 40000 selangor', 3.07, 101.52));
 
   // ---- Claims: the office reviewer, and the two field sign-ins -------------------------------------------------
-  await add('pos.properties', { id: 'rv-prop-1', name: 'Sample Heights', address_line: ADDRESS, city: 'Kuala Lumpur', state: 'Wilayah Persekutuan', created_at: now, updated_at: now });
-  await add('pos.owners', { id: 'rv-owner-1', display_name: 'Example Owner', legal_name: 'Example Owner', email: 'owner@example.com', phone: PHONE, created_at: now, updated_at: now });
-  await add('pos.units', { id: 'rv-unit-1', property_id: 'rv-prop-1', owner_id: 'rv-owner-1', unit_number: 'A-10-01', base_rate: 18000, created_at: now, updated_at: now });
-  await add('pos.maintenance_issues', { id: 'rv-repair-1', unit_id: 'rv-unit-1', title: 'Kitchen tap is dripping', category: 'plumbing', state: 'assigned', source: 'staff', assignee_kind: 'in_house', assignee_user_id: TECHNICIAN.id, reported_at: now, created_at: now, updated_at: now });
+  // The app copy's own places, owners, units and repairs, so that what names one there is found here.
+  const stamp = { created_at: now, updated_at: now };
+  await add('pos.properties', ...demoProperties(stamp));
+  await add('pos.owners', ...demoOwners(stamp));
+  await add('pos.units', ...demoUnits(stamp));
+  await add('pos.maintenance_issues', ...DEMO_REPAIRS.map((r) => ({
+    id: `rv-repair-${r.n}`, unit_id: r.unit, title: r.title, category: r.category, state: r.state, source: 'staff', reported_at: now,
+    assignee_kind: r.mine ? 'in_house' : null, assignee_user_id: r.mine ? TECHNICIAN.id : null, resolved_at: r.state === 'resolved' ? now : null, ...stamp,
+  })));
+
+  await ownerBooks(add, co, now);
 
   // Projects run as renovation projects, as on the live engine: a quotation and a service case read theirs.
   await add('public.app_settings', { key: 'projects_mode', value: 'renovation' });

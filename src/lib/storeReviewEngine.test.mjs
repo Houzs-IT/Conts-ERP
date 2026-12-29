@@ -20,6 +20,7 @@ const { reviewEnv, reviewRefusal } = await import('../../functions/_lib/review.t
 const { reviewEngine, runInReview } = await import('../../functions/_lib/reviewSide.ts');
 const { forwardClaims } = await import('../../functions/_lib/claimsForward.ts');
 const { levelsFor } = await import('../../functions/_lib/access.ts');
+const { recordBillsWhenQuiet } = await import('../../functions/_lib/ownerLedger.ts');
 
 const LIVE = {
   SCM_ENGINE_API: 'https://live-engine.example', SCM_ENGINE_SITE: 'https://live-screens.example',
@@ -146,4 +147,22 @@ test('with the copy, claims and the engine\'s screens open; the rest stays close
   // Meetings, integrations and system health are answered from the app's own copy, with or without the engine's.
   for (const area of ['meetingRooms', 'integrations', 'health']) assert.equal(open[area], closed[area], area);
   assert.equal(open.aiConnector, 'none');
+});
+
+test('a reviewer\'s write never stands in for a staff one in the books, nor the other way round', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const empty = { unsafe: async () => [] };
+  const staff = { ...withCopy, TX: empty };
+  const own = { ...(await reviewEnv(withCopy)), TX: empty };
+  const record = (env) => (env.REVIEW ? runInReview(() => recordBillsWhenQuiet(env, person), env.SCM_ENGINE_API) : recordBillsWhenQuiet(env, person));
+  const bills = () => calls.filter((c) => c.url.endsWith('/owner-ledger/bills')).map((c) => new URL(c.url).origin).sort();
+  for (const order of [[staff, own], [own, staff]]) {
+    calls.length = 0;
+    const first = record(order[0]);
+    t.mock.timers.tick(1000);
+    const second = record(order[1]);
+    t.mock.timers.tick(6000);
+    await Promise.all([first, second]);
+    assert.deepEqual(bills(), [COPY.REVIEW_SCM_ENGINE_API, LIVE.SCM_ENGINE_API]);
+  }
 });

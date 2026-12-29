@@ -6,7 +6,8 @@
 //   POST /owner-ledger/month  { month, lines: [{ kind: PS | LT, statementId, unitId, payoutSen, o2: [{ id, amountSen, text,
 //        bill, late, carried }] }], managed: [{ unitId, feeSen, bills: [{ kind, amountSen, text }], tenantPays, o2 }],
 //        rents: [{ unitId, amountSen }], waitingStatements, waitingUnits, check? }
-//        -> { month, kinds: Standing[] }
+//        -> { month, kinds: Standing[] }; with `check` and `owed`, also `owed`: each unit on the month's two invoices and
+//        the voucher that pays it, as pos.owners_owed gives them
 //        a month's two AP invoices to owners (owner-invoices.ts), our part of the units we only manage, and the rent of the
 //        units we rent to let on, income in the month (month-entries.ts)
 // With `check` nothing is written: `left` is how many bills are still to record, `kinds` how the invoices stand, and a
@@ -20,9 +21,9 @@ import { runScmPgCommand } from '../scm/lib/pg-supabase-transaction';
 import { openTrail, trailOf } from './books-history';
 import { entryStanding, planManaged, planRents, saveEntry, type EntryPlan } from './month-entries';
 import { plannedBills, saveOwnerBills, type OwnerCredit } from './owner-bills';
-import { OWNERS_OWED_FROM, planOwnerMonth, saveOwnerMonth, standingOf, type KindPlan, type OwnerKind, type OwnerMonth } from './owner-invoices';
+import { OWNERS_OWED_FROM, ownersBill, planOwnerMonth, saveOwnerMonth, standingOf, type KindPlan, type OwnerKind, type OwnerMonth } from './owner-invoices';
 import type { O2Item } from './owner-o2';
-import { payingBanks } from './owner-vouchers';
+import { ownerLineKey, payingBanks, unitsPaid } from './owner-vouchers';
 import type { Staff } from './staff-identity';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context, untyped as in the routes it sits beside */
@@ -122,6 +123,22 @@ export async function ownerBillsHandler(c: Ctx): Promise<Response> {
   return inTurn(c, (tx) => saveOwnerBills(tx, got.companyId, planned));
 }
 
+/** Each unit on a month's two bills to owners, with the voucher that pays it: what pos.owners_owed gives Property OS,
+ *  for one that reads these books only through this engine. */
+async function owedUnits(db: any, companyId: number, month: string): Promise<Array<{ kind: 'PS' | 'LT'; statementId: string | null; unitId: string; sen: number; paidBy: { no: string; on: string; posted: boolean } | null }>> {
+  const out = [];
+  for (const kind of ['PS', 'LT'] as const) {
+    const invoice = (await ownersBill(db, companyId, month, kind)).invoice;
+    if (!invoice) continue;
+    const paid = await unitsPaid(db, companyId, month, kind);
+    for (const l of invoice.lines) {
+      const by = paid.get(ownerLineKey(l));
+      out.push({ kind, statementId: l.statementId, unitId: l.unitId, sen: l.amountSen, paidBy: by ? { no: by.pvNumber, on: by.paidOn, posted: by.posted } : null });
+    }
+  }
+  return out;
+}
+
 export async function ownerMonthHandler(c: Ctx): Promise<Response> {
   const got = await readCall(c, monthOf);
   if ('no' in got) return got.no;
@@ -135,7 +152,8 @@ export async function ownerMonthHandler(c: Ctx): Promise<Response> {
     const sb = c.get('supabase');
     try {
       const [bills, entries, banks] = await Promise.all([planOwnerMonth(sb, companyId, call), entriesOf(sb), payingBanks(sb, companyId)]);
-      return c.json({ ...answer(bills, entries), banks });
+      /* `owed`: asked for by a Property OS that cannot read these books itself, the store review copy. */
+      return c.json({ ...answer(bills, entries), banks, ...(got.raw.owed === true ? { owed: await owedUnits(sb, companyId, call.month) } : {}) });
     } catch (e) { return c.json({ error: 'read_failed', message: (e as Error).message }, 500); }
   }
   /* The month's invoices were entered, changed or cancelled by whoever had it recorded (books-history.ts). */

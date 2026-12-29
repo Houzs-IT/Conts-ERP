@@ -12,7 +12,11 @@ set up, those screens stay closed to the store reviewer, as before. Nothing here
   lists those migrations insert);
 - invented rows (`seed.mjs`): each phone screen listed in `screens.mjs` opens on a record for the reviewer, and both My
   claims entries have receipts and requests for the office, cleaner and technician sign-ins. Dates count from the day it
-  is built, so build it again before a store submission.
+  is built, so build it again before a store submission;
+- the same buildings, owners, units and repairs as the app copy (one list in `scripts/lib/review-seed.mjs`; `npm test`
+  fails if one the app copy shows is missing here), so a utility bill or a repair receipt for any of them is accepted;
+- what recording and paying owners needs in the books: the two suppliers owed, the accounts their bills and vouchers
+  post to, and one invented bank to pay from.
 
 ## Running it
 
@@ -51,7 +55,9 @@ It builds the copy and the engine's screens locally, signs in as the reviewer an
 - each screen's own list call answers with at least one row;
 - the app's own menu filter, given what the server says about the reviewer, hides none of the listed screens;
 - each screen, opened in a frame in a 390 by 844 browser, shows its invented record and no refusal, failure or empty
-  message (`WALK` in `screens.mjs`; the calendar's tabs too).
+  message (`WALK` in `screens.mjs`; the calendar's tabs too);
+- a utility bill and a repair receipt for a unit other than the first are accepted, and one month's owners are recorded
+  and paid with both vouchers posted.
 
 It does not look at every tab or panel of a screen, and the map itself needs a map key the check does not have. A new
 phone screen must be added to `screens.mjs` and given a row in `seed.mjs` (`npm test` fails until it is listed). The

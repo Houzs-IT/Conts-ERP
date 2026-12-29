@@ -105,6 +105,9 @@ The app uses it for a reviewer request only when all three of `REVIEW_SCM_ENGINE
 as the copy Worker's `REVIEW_SSO_SECRET`. With them, the reviewer also has claims (both My claims entries), Supply
 chain, Service cases, Projects, Mail Center and the ledger, all from the copy. Staff requests are not affected.
 
+That copy holds the app copy's sample buildings, owners, units and repairs; a purchase receipt for a job the reviewer
+adds is filed against its unit. On the Unit report, what is recorded and paid to owners is read from that copy.
+
 The copy's screens site also needs the Pages variable `DEMO_COPY` = `1` beside its `API_ORIGIN`. With it, printed
 delivery and packing-list codes carry the copy's own address, and every no-login link (scan, portal, survey, calendar,
 client list) opens a page saying this is a demo copy. Never set it on the live or staging screens site.
@@ -147,7 +150,9 @@ named below.
    `npx wrangler pages secret put REVIEW_SCM_ENGINE_SSO_SECRET --project-name theconts-os` with the value of
    `REVIEW_SSO_SECRET`. Merge, so the app publishes with all three.
 8. (owner) On an Android phone and an iPhone, sign in with each of the three sign-ins. As the office account open
-   Supply chain, a sales order, Mail Center and My claims; as the cleaner and technician hand in a receipt.
+   Supply chain, a sales order, Mail Center and My claims; as the cleaner and technician hand in a receipt. As the
+   office account open last month's Unit report: lock all steps, finalise the statements, record them and mark them
+   paid from the sample bank.
 
 Before each store submission, run steps 1 and 3 again (fresh dates) and step 8. A free database project that has been
 idle may be paused: restore it first. Nothing keeps it awake.

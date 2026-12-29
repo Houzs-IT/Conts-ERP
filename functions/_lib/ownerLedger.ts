@@ -22,9 +22,10 @@ import type { Session } from './auth';
 import { can } from './access';
 import { forwardClaims } from './claimsForward';
 import { auditMany } from './history';
+import { sideKey } from './reviewSide';
 import { unitLabel } from './lockGuards';
 import { classifyCost, costLabel, isLate, loadUnits, tenancyRentFor, termsFor, unitForMonth, type Terms, type UnitRow } from './ownerStatement';
-import { ownersOwed, type PaidBy } from './ownersOwed';
+import { ownersOwed, type BookedUnit, type PaidBy } from './ownersOwed';
 import { scmEngineConfigured, writeAsPerson } from './scmEngine';
 import { isRented, leaseRents, nonRentalUnits, rentOutIncome, secondListings } from './unitReport';
 
@@ -319,8 +320,9 @@ export async function ownersInBooks(env: Env, session: Session, month: string): 
   const contracts = contractsOf(env);
   const [{ leftOff, ...body }, credits] = await Promise.all([ownersMonth(env, month, contracts), ownerCredits(env, contracts)]);
   const until = Date.now();
-  const [m, b, s, owed] = await Promise.all([
-    ask<{ kinds: Standing[]; banks?: PayingBank[] }>(env, session, '/owner-ledger/month', { ...body, check: true }, until),
+  const [m, b, s, own] = await Promise.all([
+    // The store review's copy of the books is another database: its engine says what is owed there, not the app's copy.
+    ask<{ kinds: Standing[]; banks?: PayingBank[]; owed?: BookedUnit[] }>(env, session, '/owner-ledger/month', { ...body, check: true, ...(env.REVIEW ? { owed: true } : {}) }, until),
     ask<{ left: number }>(env, session, '/owner-ledger/bills', { credits, check: true }, until),
     moveStays(env, session, until, month, true),
     ownersOwed(env, month),
@@ -328,6 +330,7 @@ export async function ownersInBooks(env: Env, session: Session, month: string): 
   if (!m.ok) return m.res;
   if (!b.ok) return b.res;
   if (!s.ok) return s.res;
+  const owed = (env.REVIEW ? m.data.owed : undefined) ?? own;
   const due = new Map(body.lines.map(l => [lineKey(l), l])), inBooks = new Set(owed.map(lineKey));
   const units: OwedUnit[] = [
     ...owed.map(u => ({ ...u, dueSen: due.get(lineKey(u))?.payoutSen ?? null })),
@@ -391,12 +394,13 @@ export const mayChangeOwnerBills = (path: string): boolean => BILL_WRITES.test(p
 
 const said = async (what: string, res: Response) => console.error(`owner ledger: ${what}`, res.status, (await res.text().catch(() => '')).slice(0, 300));
 
-let billWrites = 0;
+/** Counted for each side apart, so that a reviewer's write never stands in for one of staff. */
+const billWrites = { real: 0, review: 0 };
 export async function recordBillsWhenQuiet(env: Env, session: Session): Promise<void> {
   if (!scmEngineConfigured(env)) return;
-  const mine = ++billWrites;
+  const side = sideKey(env), mine = ++billWrites[side];
   await wait(QUIET_MS);
-  if (mine !== billWrites) return;
+  if (mine !== billWrites[side]) return;
   const refused = await recordOwnerBills(env, session, Date.now() + BUDGET_MS);
   if (refused) await said('bills not recorded', refused);
 }
