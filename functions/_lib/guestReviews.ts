@@ -101,7 +101,7 @@ export async function guestStays(env: Env, o: { view: 'due' | 'sent' | 'all'; re
   else { where.push('r.check_out >= ?'); args.push(lookback); }
   if (o.view === 'due') where.push(`gr.state IS DISTINCT FROM 'sent'`);
   if (o.view === 'sent') where.push(`gr.state = 'sent'`);
-  const rows = await all<any>(env, `SELECT ${GS_COLUMNS} ${GS_FROM} WHERE ${where.join(' AND ')} ORDER BY r.check_out DESC, r.id`, ...args);
+  const rows = await all<Record<string, unknown>>(env, `SELECT ${GS_COLUMNS} ${GS_FROM} WHERE ${where.join(' AND ')} ORDER BY r.check_out DESC, r.id`, ...args);
   const now = (o.now ?? new Date()).getTime();
   const out = rows.map(r => stayOut(r, now));
   return o.view === 'due' && !o.reservationId ? out.filter(s => s.windowOpen).sort((a, b) => Date.parse(a.deadline) - Date.parse(b.deadline)) : out;

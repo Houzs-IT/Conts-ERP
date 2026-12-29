@@ -11,8 +11,6 @@ import { useApi } from '../../lib/useApi';
  * phones get cards.
  */
 
-/** Query-string state: `get` reads a key, `set` merges a patch (null or '' removes the key). Each pick is a step
- *  the back button returns to; typed search text, and a caller passing `replace`, overwrite the current step. */
 export function useUrlState() {
   const [params, setParams] = useStepParams();
   const get = (key: string, fallback = '') => params.get(key) ?? fallback;
