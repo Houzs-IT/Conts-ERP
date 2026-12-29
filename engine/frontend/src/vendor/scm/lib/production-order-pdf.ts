@@ -34,8 +34,8 @@
 //   └──────────────────────────────────────────────────────────────────┘
 //
 // Letterhead comes from pdf-common COMPANY (= apps/pos legal.ts, the real
-// registered entity). Page number prints on EVERY page header via the
-// autotable didDrawPage hook + jsPDF putTotalPages.
+// registered entity). Page numbers come from finalizePoPdf, counted within
+// each document, once every page exists.
 // ----------------------------------------------------------------------------
 
 import { buildDefaultSofaCells, effectiveDelivery, findModule, fmtMoneySen, SOFA_MODULES, type Cell, type Depth } from '@2990s/shared';
@@ -47,7 +47,7 @@ import {
   sortSoLinesByGroupRank,
 } from '@2990s/shared/so-line-display';
 import { drawSofaLayout } from './sofa-layout-pdf';
-import { COMPANY, amountInWordsMyr, deliverPdf, drawInfoColumns, ensurePdfCjkFont, fmtDocDate, fmtDocStamp, letterheadLines, safeName, type PdfAction } from './pdf-common';
+import { COMPANY, amountInWordsMyr, docPageLabel, deliverPdf, drawInfoColumns, ensurePdfCjkFont, fmtDocDate, fmtDocStamp, letterheadLines, safeName, type PdfAction } from './pdf-common';
 import { getBrandingLogoCache } from '../../../lib/branding';
 import { drawDocLetterhead } from '../../../lib/renovation/renovation-doc-theme';
 import { supplierBlock } from './pdf-party-blocks';
@@ -267,9 +267,10 @@ async function renderProductionOrderInto(
   items: PoItem[],
   /* renovation: the project and each line's room / category (mig 0116). */
   opts?: { docTitle?: string; sofaPhotos?: Record<string, string>; renovation?: RenoDocInfo | null },
-): Promise<{ supplierName: string }> {
+): Promise<{ supplierName: string } & PrintedPages> {
+  const firstPage = doc.getNumberOfPages();
   const pageW = doc.internal.pageSize.getWidth();
-  const margin = 10; // tighter left/right than the SO's 14 (owner 2026-06-19)
+  const margin = PAGE_MARGIN; // tighter left/right than the SO's 14 (owner 2026-06-19)
   const docTitle = opts?.docTitle ?? 'PRODUCTION ORDER';
 
   /* Print-time lookups (all fail-soft): supplier SKU bindings + Fabric
@@ -518,19 +519,6 @@ async function renderProductionOrderInto(
     ];
   });
 
-  /* Page-number on EVERY page header (didDrawPage) using the jsPDF
-     total-pages placeholder, resolved by putTotalPages below. */
-  const totalPagesExp = '{total_pages}';
-  const drawPageHeader = (pageNumber: number) => {
-    // The first page carries the letterhead and its number in the details; the footer pages it.
-    if (pageNumber === 1) return;
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(80);
-    /* Right edge measured on the printed text: aligning right on the {total_pages} placeholder leaves it short of the margin. */
-    const prefix = `${poDisplayNumber(header.po_number, header.revision)} · Page ${pageNumber} of `;
-    doc.text(`${prefix}${totalPagesExp}`, pageW - margin - doc.getTextWidth(`${prefix}1`), 10);
-    doc.setTextColor(0);
-  };
-
   autoTable(doc, {
     startY: y,
     head: [[
@@ -560,13 +548,12 @@ async function renderProductionOrderInto(
       7: { cellWidth: 19, halign: 'right' },   // Total
     },
     margin: { left: margin, right: margin, top: 16 },
-    didDrawPage: (data) => drawPageHeader(data.pageNumber),
   });
 
   let lastY = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 5;
 
   // ── Totals (right) + amount in words (left, AutoCount footer) ─────
-  if (lastY > 250) { doc.addPage(); drawPageHeader(doc.getNumberOfPages()); lastY = 20; }
+  if (lastY > 250) { doc.addPage(); lastY = 20; }
   const totalsX = pageW - margin - 70;
   const drawRow = (label: string, val: string, ry: number, bold = false, ruled = false) => {
     if (ruled) { doc.setDrawColor(0); doc.line(totalsX, ry - 3, pageW - margin, ry - 3); }
@@ -605,7 +592,7 @@ async function renderProductionOrderInto(
     const remarkLines = doc.splitTextToSize(header.notes, pageW - margin * 2) as string[];
     remarkLines.forEach((line) => {
       if (lastY > REMARK_BOTTOM_MM) {
-        doc.addPage(); drawPageHeader(doc.getNumberOfPages()); lastY = 20;
+        doc.addPage(); lastY = 20;
         doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
       }
       doc.text(line, margin, lastY);
@@ -721,7 +708,7 @@ async function renderProductionOrderInto(
     // Section needs room for the title + at least one row; else new page.
     const TITLE_H = 8;
     if (lastY + TITLE_H + ROW_H > 285) {
-      doc.addPage(); drawPageHeader(doc.getNumberOfPages()); lastY = 20;
+      doc.addPage(); lastY = 20;
     }
 
     doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(0);
@@ -760,7 +747,7 @@ async function renderProductionOrderInto(
       }
       // New page when this row would overflow.
       if (rowTop + ROW_H > 290) {
-        doc.addPage(); drawPageHeader(doc.getNumberOfPages());
+        doc.addPage();
         rowTop = 20;
         col = 0;
         // Repeat the section title at the top of the continued page.
@@ -800,7 +787,7 @@ async function renderProductionOrderInto(
       pageBottom: 275,
       pageTop: 20,
       side: photoSide,
-      onNewPage: () => drawPageHeader(doc.getNumberOfPages()),
+      onNewPage: null,
     });
     if (photoRes.drew) {
       lastY = photoRes.pagesAdded > 0
@@ -811,7 +798,7 @@ async function renderProductionOrderInto(
 
   // ── Raw materials ─
   if (materials.length > 0) {
-    if (lastY > 250) { doc.addPage(); drawPageHeader(doc.getNumberOfPages()); lastY = 20; }
+    if (lastY > 250) { doc.addPage(); lastY = 20; }
     doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
     doc.text('RAW MATERIALS', margin, lastY + 2);
     autoTable(doc, {
@@ -827,7 +814,7 @@ async function renderProductionOrderInto(
   }
 
   // ── Signature block ──────────────────────────────────────────────
-  if (lastY > 240) { doc.addPage(); drawPageHeader(doc.getNumberOfPages()); lastY = 20; }
+  if (lastY > 240) { doc.addPage(); lastY = 20; }
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8);
   doc.setDrawColor(120); doc.setLineWidth(0.2);
   const sigW = (pageW - margin * 2) / 2 - 4;
@@ -837,30 +824,34 @@ async function renderProductionOrderInto(
   doc.text('Completed by',               margin + sigW + 8 + 2, lastY + 21);
   lastY += 28;
 
-  return { supplierName: s.name ?? 'supplier' };
+  return { supplierName: s.name ?? 'supplier', firstPage, label: poDisplayNumber(header.po_number, header.revision) };
 }
 
-const PO_TOTAL_PAGES_EXP = '{total_pages}';
+const PAGE_MARGIN = 10;
 
-/* Footer page numbers on every page + resolve the {total_pages} placeholder.
-   Runs ONCE after all Production Orders are rendered. `pageOnePatch` (single-Production Order only) writes
-   "1 of N" into the meta block's reserved Page row. */
-function finalizePoPdf(doc: JsPdf): void {
+type PrintedPages = { firstPage: number; label: string };
+
+/* "<number> · Page x of y" on the top of every page but the first (it carries the letterhead) and "Page x of y ·
+   Generated ..." at the foot, counted within each Production Order. Runs once after every Production Order is rendered, when each one's last page
+   is known. */
+function finalizePoPdf(doc: JsPdf, printed: PrintedPages[]): void {
   const pageW = doc.internal.pageSize.getWidth();
   const pageCount = doc.getNumberOfPages();
-  for (let p = 1; p <= pageCount; p += 1) {
-    doc.setPage(p);
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(110);
-    doc.text(
-      `Page ${p} of ${pageCount}    ·    Generated ${fmtDocStamp()}`,
-      pageW / 2, 287, { align: 'center' },
-    );
-    doc.setTextColor(0);
-  }
-  const docWithTotals = doc as unknown as { putTotalPages?: (exp: string) => unknown };
-  if (typeof docWithTotals.putTotalPages === 'function') {
-    docWithTotals.putTotalPages(PO_TOTAL_PAGES_EXP);
-  }
+  printed.forEach(({ firstPage, label }, i) => {
+    const lastPage = (printed[i + 1]?.firstPage ?? pageCount + 1) - 1;
+    for (let p = firstPage; p <= lastPage; p += 1) {
+      const pageLabel = docPageLabel(p, firstPage, lastPage);
+      doc.setPage(p);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8);
+      if (p > firstPage) {
+        doc.setTextColor(80);
+        doc.text(`${label} · ${pageLabel}`, pageW - PAGE_MARGIN, 10, { align: 'right' });
+      }
+      doc.setTextColor(110);
+      doc.text(`${pageLabel}    ·    Generated ${fmtDocStamp()}`, pageW / 2, 287, { align: 'center' });
+      doc.setTextColor(0);
+    }
+  });
 }
 
 /* Single Production Order → its own file (unchanged behaviour). */
@@ -872,8 +863,9 @@ export async function generateProductionOrderPdf(
   const { jsPDF } = await import('jspdf');
   const autoTable = (await import('jspdf-autotable')).default;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const { supplierName } = await renderProductionOrderInto(doc, autoTable, header, items, opts);
-  finalizePoPdf(doc);
+  const rendered = await renderProductionOrderInto(doc, autoTable, header, items, opts);
+  finalizePoPdf(doc, [rendered]);
+  const { supplierName } = rendered;
   // Was a private copy of the old ASCII-only scrub — a China supplier's name is
   // exactly the case it destroyed, and the Production Order is the document that goes to them.
   deliverPdf(
@@ -894,8 +886,7 @@ export async function productionOrderPdfBase64(
   const { jsPDF } = await import('jspdf');
   const autoTable = (await import('jspdf-autotable')).default;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  await renderProductionOrderInto(doc, autoTable, header, items, opts);
-  finalizePoPdf(doc);
+  finalizePoPdf(doc, [await renderProductionOrderInto(doc, autoTable, header, items, opts)]);
   // 'datauristring' → "data:application/pdf;base64,XXXX"; keep the base64 tail.
   stampWatermark(doc);
   const uri = doc.output('datauristring');
@@ -904,9 +895,8 @@ export async function productionOrderPdfBase64(
 
 /* Several Production Orders → ONE combined file, each Production Order starting on a new page. For the
    batch "Print documentation" action (send a supplier all their Production Orders in one
-   attachment). The per-Production Order "1 of N" meta patch is skipped (cosmetic in a
-   multi-Production Order doc); each page still carries its own Production Order number header + a global
-   "Page p of N" footer. */
+   attachment). Each page carries its own
+   Production Order number and its page within that Production Order. */
 export async function generateCombinedProductionOrderPdf(
   pos: Array<{ header: PoHeader; items: PoItem[] }>,
   opts?: { docTitle?: string; fileName?: string; action?: PdfAction; sofaPhotos?: Record<string, string> },
@@ -914,10 +904,11 @@ export async function generateCombinedProductionOrderPdf(
   const { jsPDF } = await import('jspdf');
   const autoTable = (await import('jspdf-autotable')).default;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const printed: PrintedPages[] = [];
   for (let i = 0; i < pos.length; i += 1) {
     if (i > 0) doc.addPage();
-    await renderProductionOrderInto(doc, autoTable, pos[i]!.header, pos[i]!.items, opts);
+    printed.push(await renderProductionOrderInto(doc, autoTable, pos[i]!.header, pos[i]!.items, opts));
   }
-  finalizePoPdf(doc);
+  finalizePoPdf(doc, printed);
   deliverPdf(doc, opts?.fileName ?? 'purchase-orders.pdf', opts?.action);
 }

@@ -58,7 +58,7 @@ import {
 import { isAttachmentKey, loadDocPdfPhotos } from './pdf-doc-photos';
 import { ROW_PHOTO_PX, loadRowSkuPhotos, rowSkuPhotoHooks } from './pdf-row-sku-photos';
 import { fetchDoItemPhotoBlob } from './sales-order-queries';
-import { renoDetailRows, renoLineNote, type RenoDocInfo } from './renovation-doc-print';
+import { renoDetailRows, renoLineNote, type RenoDocInfo } from './renovation-doc-print';
 /* Conts prints no "The Conts ERP · date" footer (owner, 17 Nov 2026). */
 import { CONTS_LINES_BY_NAME } from '../../../conts/flowRules';
 import { publicLinkOrigin } from '../../../conts/embed';
@@ -709,8 +709,26 @@ export async function renderDeliveryOrderInto(
     const pageOf = { page: p - startPage + 1, total };
     if (p === pageCount) drawClosing(doc, header, pageOf);
     else drawFooterOnly(doc, header, pageOf);
+    if (isDraftDo(header.status)) drawDraftWatermark(doc);
   }
   setInk(doc, T.ink);
+}
+
+/* A draft's paper says DRAFT across every page, so it can never pass for the shipped document. Same mark as a draft credit
+   note. */
+const isDraftDo = (status: string | null | undefined): boolean => String(status ?? '').toUpperCase() === 'DRAFT';
+
+function drawDraftWatermark(doc: Doc): void {
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  doc.saveGraphicsState();
+  doc.setGState(doc.GState({ opacity: 0.14 }));
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(72);
+  doc.setTextColor(180, 30, 30);
+  doc.text('DRAFT', pageW / 2, pageH / 2, { align: 'center', angle: 30 });
+  doc.restoreGraphicsState();
+  doc.setTextColor(0, 0, 0);
 }
 
 /* Single DO → its own file (unchanged behaviour). */

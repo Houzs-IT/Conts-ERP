@@ -90,6 +90,7 @@ import { isSharedDataGridStorageKey } from "../vendor/scm/components/dataGridLay
 import { useUdf, type UseUdfResult } from "../hooks/useUdf";
 import { downloadCSV, isoForExport, toCSV, type CSVColumn } from "../lib/csv";
 import { applyColumnFilters, facetedFilterValues, sortTableRows } from "./dataTableRows";
+import { FilteredEmptyNotice, activeFilterSummary } from "./DataTableFilterNotice";
 import {
   buildLineExportMatrix,
   exportableColumns,
@@ -516,12 +517,11 @@ function DataTableInner<T, L>({
       // storage unavailable: nothing was persisted to erase
     }
   }, [idKey, legacyFilterKey]);
-  // The filter BUTTON's rect, not a click point: the positioner needs both edges.
-  const [filterMenu, setFilterMenu] = useState<{ left: number; top: number; bottom: number; colKey: string } | null>(null);
+  // The filter BUTTON's rect, not a click point: the positioner needs both
+  // edges. `anchor` is the button itself, measured again on every scroll.
+  const [filterMenu, setFilterMenu] = useState<{ left: number; top: number; bottom: number; colKey: string; anchor: HTMLElement } | null>(null);
   const [filterQuery, setFilterQuery] = useState("");
-  // Menu DOM nodes, for viewport clamping and (filter popover only) telling
-  // an inside-the-menu scroll apart from a page scroll in the close handler.
-  const filterMenuRef = useRef<HTMLDivElement | null>(null);
+  // Menu DOM nodes, for viewport clamping.
   const headerMenuRef = useRef<HTMLDivElement | null>(null);
   const rowMenuRef = useRef<HTMLDivElement | null>(null);
   /* Opens on whichever side of the button has more room, never taller than that
@@ -1783,32 +1783,34 @@ function DataTableInner<T, L>({
     };
   }, [headerMenu]);
 
-  // Close the filter popover on outside click, Escape, or scroll — same
-  // pattern as the header menu. Clicks inside stop propagation so ticking
-  // checkboxes doesn't dismiss it. Scrolls are heard in the CAPTURE phase
-  // (scroll doesn't bubble), which also catches the popover's own value
-  // checklist — but scrolling INSIDE the popover must not dismiss it (owner
-  // 2026-07-29: the list past ~240px was unreachable, any wheel closed the
-  // menu), so scrolls originating within the menu are let through.
+  // Close the filter popover on outside click or Escape, like the header menu;
+  // clicks inside stop propagation so ticking checkboxes doesn't dismiss it.
+  // A scroll (heard in the CAPTURE phase: scroll doesn't bubble) never closes
+  // it, it measures the funnel again and the popover moves with it. Closing on
+  // scroll shut it after ONE tick: a tick shortens the table, the browser pulls
+  // a scrolled table box or page back inside the shorter rows and fires `scroll`
+  // for that, exactly as if a person had scrolled.
+  const filterAnchor = filterMenu?.anchor ?? null;
   useEffect(() => {
-    if (!filterMenu) return;
+    if (!filterAnchor) return;
     const close = () => setFilterMenu(null);
-    const onScroll = (e: Event) => {
-      if (e.target instanceof Node && filterMenuRef.current?.contains(e.target)) return;
-      close();
+    const follow = () => {
+      if (!filterAnchor.isConnected) return close();
+      const { left, top, bottom } = filterAnchor.getBoundingClientRect();
+      setFilterMenu((cur) => (cur && (cur.left !== left || cur.top !== top || cur.bottom !== bottom) ? { ...cur, left, top, bottom } : cur));
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
     };
     window.addEventListener("click", close);
-    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("scroll", follow, true);
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("click", close);
-      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("scroll", follow, true);
       window.removeEventListener("keydown", onKey);
     };
-  }, [filterMenu]);
+  }, [filterAnchor]);
 
   // Close the row context menu on outside click, Escape, or scroll — same
   // detach-from-anchor reasoning as the header menu (it's fixed-positioned).
@@ -1841,6 +1843,13 @@ function DataTableInner<T, L>({
     const searched = searchBlobs && q ? rows.filter((r) => (searchBlobs.get(r) ?? "").includes(q)) : rows;
     return applyColumnFilters(searched, colFilters, allColumns);
   }, [rows, colFilters, allColumns, searchBlobs, clientQuery]);
+  // Rows exist but the funnels or the search box hide every one: name them, never the page's "nothing here" label.
+  const searchedFor = searchBlobs ? clientQuery.trim() : "";
+  const activeFilters = useMemo(() => activeFilterSummary(colFilters, allColumns), [colFilters, allColumns]);
+  const hiddenByFilters = (rows?.length ?? 0) > 0 && filteredRows?.length === 0 && (activeFilters.length > 0 || searchedFor !== "");
+  const emptyContent = hiddenByFilters
+    ? <FilteredEmptyNotice hiddenCount={rows?.length ?? 0} filters={activeFilters} query={searchedFor || null} onClear={() => { setColFilters({}); if (searchedFor) setClientQuery(""); }} />
+    : emptyLabel;
 
   const sortedRows = useMemo(
     () => (filteredRows ? sortTableRows(filteredRows, sort, allColumns, Boolean(serverSort), defaultSort ?? null) : filteredRows),
@@ -2720,12 +2729,13 @@ function DataTableInner<T, L>({
                                 aria-label={`Filter & sort ${c.label}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                                  const anchor = e.currentTarget;
+                                  const rect = anchor.getBoundingClientRect();
                                   setFilterQuery("");
                                   setFilterMenu((cur) =>
                                     cur?.colKey === c.key
                                       ? null
-                                      : { left: rect.left, top: rect.top, bottom: rect.bottom, colKey: c.key }
+                                      : { left: rect.left, top: rect.top, bottom: rect.bottom, colKey: c.key, anchor }
                                   );
                                 }}
                                 className={cn(
@@ -2807,7 +2817,7 @@ function DataTableInner<T, L>({
                     colSpan={totalColSpan}
                     className="px-3 py-20 text-center text-sm text-ink-muted"
                   >
-                    <VisibleWidth scrollRef={scrollWrapRef}>{emptyLabel}</VisibleWidth>
+                    <VisibleWidth scrollRef={scrollWrapRef}>{emptyContent}</VisibleWidth>
                   </td>
                 </tr>
               )}
@@ -3201,7 +3211,7 @@ function DataTableInner<T, L>({
             getRowStyle={getRowStyle}
             loading={effectiveLoading}
             error={error}
-            emptyContent={emptyLabel}
+            emptyContent={emptyContent}
             onRowClick={onRowClick}
             onRowDoubleClick={onRowDoubleClick}
             selection={selection}
@@ -3264,7 +3274,6 @@ function DataTableInner<T, L>({
           if (!filterMenuPos) return null;
           return createPortal(
             <div
-              ref={filterMenuRef}
               className="fixed z-[120] flex w-[236px] flex-col overflow-hidden rounded-md border border-border bg-surface shadow-slab"
               style={{ top: filterMenuPos.top, bottom: filterMenuPos.bottom, left: filterMenuPos.left, maxHeight: filterMenuPos.maxHeight }}
               onClick={(e) => e.stopPropagation()}

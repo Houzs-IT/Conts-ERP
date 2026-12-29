@@ -301,6 +301,23 @@ async function confirmShortStock(raw: string): Promise<boolean> {
   }
 }
 
+/* The supplier's delivery order number is already on another receipt. It can be true (one delivery order, two receipts), so
+   ask; replays with receiveAnyway:true on confirm. */
+async function confirmSupplierDoTwice(raw: string): Promise<boolean> {
+  try {
+    const { message } = JSON.parse(raw) as { message?: string };
+    if (!message) return false;
+    return await serviceConfirm({
+      title: 'Supplier DO No. already received',
+      body: `${message}\n\nContinue only if this is another delivery under the same supplier DO.`,
+      confirmLabel: 'Receive anyway',
+      danger: true,
+    });
+  } catch {
+    return false;
+  }
+}
+
 export async function authedFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const token = readAuthToken();
   // Stage 3: the signed staff pass, sent beside the token so the SCM list
@@ -409,6 +426,9 @@ export async function authedFetch<T>(path: string, init?: RequestInit): Promise<
           );
         }
         mergedBody = { ...mergedBody, confirmNotReady: true };
+      } else if (text.includes('"supplier_do_received_twice"') && mergedBody.receiveAnyway !== true) {
+        if (!(await confirmSupplierDoTwice(text))) break; // declined: the refusal below names the receipts
+        mergedBody = { ...mergedBody, receiveAnyway: true };
       } else if (text.includes('"short_stock"') && mergedBody.confirmShortStock !== true) {
         /* ASK ONCE (2026-07-31). "Ship as drop-ship?" and "Ship anyway?" are the
            same question — the goods are not here — and the operator has already

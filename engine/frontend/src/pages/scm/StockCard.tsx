@@ -32,6 +32,7 @@ import {
   type InventoryMovement,
   type InventoryLot,
 } from '../../vendor/scm/lib/inventory-queries';
+import { signedQty, withRunningBalance } from '../../vendor/scm/lib/running-balance';
 import { stockAdjustmentHref } from '../../vendor/scm/lib/stock-adjustment-link';
 import { adjustmentReasonLabel, fmtSen, fmtDate, fmtDateTime, fmtQty } from '@2990s/shared';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -100,25 +101,12 @@ export const StockCard = () => {
     ? breakdownAll.filter((b) => b.warehouse_id === warehouseId)
     : breakdownAll;
 
-  // API returns DESC; reverse to ASC for running-balance accumulation, then
-  // re-render DESC. Running balance is the cumulative qty *after* the row's
-  // movement is applied. Reflects whatever scope the user is viewing (All
-  // warehouses or one).
-  // OUT rows store qty as a positive count but reduce on-hand; we subtract.
-  // IN adds. ADJUSTMENT / TRANSFER carry a SIGNED qty (positive = found stock,
-  // negative = write-off / transfer-out) — add as-is.
   const movementsDesc = useMemo(() => movementsQ.data ?? [], [movementsQ.data]);
-  const movementsWithBalance = useMemo(() => {
-    const asc = [...movementsDesc].slice().reverse();
-    let running = 0;
-    const out: Array<InventoryMovement & { runningBalance: number }> = [];
-    for (const m of asc) {
-      running += m.movement_type === 'OUT' ? -m.qty : m.qty;
-      out.push({ ...m, runningBalance: running });
-    }
-    // newest-first render
-    return out.reverse();
-  }, [movementsDesc]);
+  const balances = breakdownQ.data?.balances;
+  const movementsWithBalance = useMemo(
+    () => withRunningBalance(movementsDesc, balances, itemCode, warehouseId ?? null),
+    [movementsDesc, balances, itemCode, warehouseId],
+  );
 
   const lots: InventoryLot[] = lotsQ.data ?? [];
 
@@ -127,7 +115,7 @@ export const StockCard = () => {
      (chronological), so it stays correct no matter how the table re-sorts.
      The Per-Warehouse Balance and FIFO Lots cards stay as plain tables —
      small summary views with their own collapse toggle. */
-  type MovementRow = InventoryMovement & { runningBalance: number };
+  type MovementRow = InventoryMovement & { runningBalance: number | null };
   // SHORT code-name only ("KL WAREHOUSE") — the ONE canonical warehouse label
   // (owner 2026-07-24). Not a code+name concat, not the long `name`.
   const whName = useMemo(() => {
@@ -135,7 +123,6 @@ export const StockCard = () => {
     return (id: string) => byId.get(id) ?? '—';
   }, [warehouses]);
   const movementColumns = useMemo<Column<MovementRow>[]>(() => {
-    const signedQty = (m: MovementRow) => m.movement_type === 'OUT' ? -m.qty : m.qty;
     return [
       {
         key: 'date',
@@ -232,7 +219,7 @@ export const StockCard = () => {
         getValue: (m) => m.runningBalance,
         render: (m) => (
           <span className={styles.numCell} style={{ fontWeight: 700 }}>
-            {fmtQty(m.runningBalance)}
+            {m.runningBalance === null ? '—' : fmtQty(m.runningBalance)}
           </span>
         ),
       },
@@ -528,7 +515,7 @@ export const StockCard = () => {
             </div>
             {filterActive && (
               <p className={styles.mvRunningNote}>
-                Running Balance reflects the full unfiltered history at each row, not the filtered subset.
+                Running Balance is the stock on hand after each movement, not a total of the filtered rows.
               </p>
             )}
           </>
