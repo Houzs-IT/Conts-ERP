@@ -21,6 +21,7 @@ import { useLineDepartmentLabel } from "./SubDepartmentSelect";
 import { exportPettyCash } from "./pettyCashExport";
 import { FormalInvoiceControl, formalInvoiceLine } from "./FormalInvoiceControl";
 import { projectLabel } from "./Pickers";
+import { SplitClaimDialog } from "./SplitClaimDialog";
 import { useProjectOptions } from "./projectLimitQueries";
 import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { userErrorText } from "../lib/error-sentences";
@@ -50,6 +51,8 @@ export function PettyCashFloat() {
   const chooseBank = useChooseBank();
   const navigate = useNavigate();
   const [note, setNote] = useState<string | null>(null);
+  /* The claim open in Split: several receipts handed in as one (finance, 29 Dec 2026). */
+  const [splitting, setSplitting] = useState<Receipt | null>(null);
   const run = async (path: string, body: unknown, method: "POST" | "PATCH" = "POST") => {
     setNote(null);
     try {
@@ -105,6 +108,14 @@ export function PettyCashFloat() {
   const check = async (r: Receipt) => {
     const lines = await linesWithAccounts(r);
     if (lines) await run(`${pettyPath}/receipts/check`, { items: [{ id: r.id, lines }] });
+  };
+  /** Split: the claim checked with a line per receipt; the reason when it was not. */
+  const checkSplit = async (r: Receipt, lines: unknown[]): Promise<string | null> => {
+    try {
+      const res = await act.mutateAsync({ path: `${pettyPath}/receipts/check`, body: { items: [{ id: r.id, lines }] } });
+      const failed = (res.results as Array<{ ok: boolean; message?: string }> | undefined)?.find((x) => !x.ok);
+      return failed ? failed.message ?? "Not checked." : null;
+    } catch (e) { return userErrorText(e, "Not checked."); }
   };
   const correct = async (r: Receipt) => {
     if (r.lines.length !== 1) { setNote("This receipt has several lines; check it as handed in, or reject it."); return; }
@@ -243,6 +254,7 @@ export function PettyCashFloat() {
       render: (r) => (
         <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
           {edit && r.status === "HANDED_IN" && <Button className="h-8" disabled={act.isPending} onClick={() => void check(r)}>Check</Button>}
+          {edit && r.status === "HANDED_IN" && <Button className="h-8" variant="secondary" disabled={act.isPending || !opts.data} title="Several receipts in one claim: a line for each" onClick={() => setSplitting(r)}>Split</Button>}
           {edit && r.status === "HANDED_IN" && r.lines.length === 1 && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void correct(r)}>Correct amount</Button>}
           {edit && r.status === "HANDED_IN" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void reject(r)}>Reject</Button>}
           {edit && r.status === "CHECKED" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void changeAccount(r)}>Change account</Button>}
@@ -290,6 +302,7 @@ export function PettyCashFloat() {
       {note && <div role="alert" className="text-err">{note}</div>}
       <DataTable<Receipt> tableId="conts-petty-float" columns={columns} rows={q.data ? receipts : null} loading={q.isLoading}
         error={q.isError ? "The receipts did not load." : null} emptyLabel="No receipts this month." getRowKey={(r) => r.id} />
+      {splitting && <SplitClaimDialog key={splitting.id} receipt={splitting} accounts={opts.data?.expenseAccounts ?? []} onCheck={(lines) => checkSplit(splitting, lines)} onClose={() => setSplitting(null)} />}
     </div>
   );
 }
