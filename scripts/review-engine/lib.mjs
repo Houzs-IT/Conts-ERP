@@ -1,5 +1,5 @@
 // The engine store review copy's database: structure from this repository's migrations (never rows from anywhere),
-// then the invented seed. Used by build.mjs (the manual build) and screens-test.mjs.
+// then the invented seed. Used by build.mjs (the manual build) and screens-check.mjs.
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -21,6 +21,7 @@ export const CONFIRM_PHRASE = 'REBUILD THE ENGINE REVIEW COPY';
 /** The projects this build must never write to. */
 const DENIED_REFS = ['cweomoenhsjvsxfsmiiw', 'ecgyrmblqfxvbfjlqkdq'];
 /** The only rows taken from the migrations: fixed pick lists the screens and the seed lean on. Nothing else is copied. */
+const BATCH = 200;
 const LOOKUPS = ['scm.product_category_groups', 'scm.product_sub_categories', 'scm.product_uoms', 'public.project_flow_steps'];
 
 export const isLoopback = (url) => { try { return ['127.0.0.1', 'localhost'].includes(new URL(url).hostname); } catch { return false; } };
@@ -158,7 +159,7 @@ async function grant(tx, password) {
   // Row security stays on where the migrations turned it on; the review login gets its own policy there.
   const guarded = await tx`select format('%I.%I', n.nspname, c.relname) as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname in ${tx(SCHEMAS)} and c.relkind::text in ('r', 'p') and c.relrowsecurity`;
-  for (const { name } of guarded) await tx.unsafe(`create policy review_copy on ${name} to ${REVIEW_LOGIN} using (true) with check (true)`);
+  if (guarded.length) await tx.unsafe(guarded.map(({ name }) => `create policy review_copy on ${name} to ${REVIEW_LOGIN} using (true) with check (true)`).join(';\n'));
 }
 
 /** Empties the target, loads the structure, fills it, and reads it back on a fresh connection. */
@@ -169,11 +170,11 @@ export async function buildCopy({ url, structure, today, password = null }) {
     await preflight(db);
     await empty(db);
     for (const name of structure.extensions) await db.unsafe(`create extension if not exists "${name}" with schema ${EXTENSION_SCHEMA}`);
-    for (let i = 0; i < structure.statements.length; i += 200) {
-      await db.begin(async (tx) => {
-        await tx.unsafe('set local statement_timeout = 0; set local check_function_bodies = false');
-        for (const statement of structure.statements.slice(i, i + 200)) await tx.unsafe(statement);
-      });
+    // Many statements to a message: one at a time, each waiting for its answer, takes longer than the job may run when
+    // the database is far away. The line break ends a trailing comment before the semicolon.
+    for (let i = 0; i < structure.statements.length; i += BATCH) {
+      const batch = structure.statements.slice(i, i + BATCH).join('\n;\n');
+      await db.begin((tx) => tx.unsafe(`set local statement_timeout = 0; set local check_function_bodies = false;\n${batch}`));
     }
     // Seed, grants and marker together: a build that stops before this leaves no marker, and the Worker stays shut.
     written = await db.begin(async (tx) => {
@@ -203,10 +204,16 @@ async function verify(url, structure, written) {
     const have = await shape(db);
     const missing = [...structure.shape].filter((line) => !have.has(line));
     if (missing.length) wrong.push(`${missing.length} column(s) or function(s) are missing, first: ${missing.slice(0, 3).join('; ')}`);
-    for (const table of written) {
-      const [row] = await db`select exists (select 1 from ${db(table)}) as filled`;
-      if (!row.filled) wrong.push(`${table} is empty`);
-    }
+    // One question for every table: the names are the seed's own.
+    const empties = await db.unsafe(written.map((t) => `select '${t}' as name where not exists (select 1 from ${t})`).join(' union all '));
+    for (const { name } of empties) wrong.push(`${name} is empty`);
+    // The stock list adds up movements and the stock card adds up lots: they must say the same.
+    const [stock] = await db`select count(*)::int as n from (
+        select item_code, warehouse_id, sum(qty) as q from scm.inventory_balances group by 1, 2 having sum(qty) <> 0) b
+      full join (select item_code, warehouse_id, sum(qty_remaining) as q from scm.inventory_lots group by 1, 2 having sum(qty_remaining) <> 0) l
+        using (item_code, warehouse_id)
+      where b.q is distinct from l.q`;
+    if (stock.n) wrong.push(`${stock.n} stock figure(s) differ between the list and the stock card`);
     const [mark] = await db`select count(*)::int as n from public.review_copy_marker`;
     if (mark.n !== 1) wrong.push('the marker is not exactly one row');
     const [reviewer] = await db`select count(*)::int as n from pos.users where id = ${OFFICE.id} and lower(email) = ${OFFICE.email}`;

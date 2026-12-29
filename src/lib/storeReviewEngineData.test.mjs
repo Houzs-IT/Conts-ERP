@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { build } from 'esbuild';
 import { statementsOf, targetProblem } from '../../scripts/review-engine/lib.mjs';
-import { SCREENS } from '../../scripts/review-engine/screens.mjs';
+import { SCREENS, WALK } from '../../scripts/review-engine/screens.mjs';
 
 async function load(entry) {
   const out = await build({ entryPoints: [entry], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' });
@@ -26,6 +26,7 @@ test('every supply chain and mail screen on the phone is in the list the running
     }
   }
   assert.deepEqual([...onPhone].sort(), Object.keys(SCREENS).sort());
+  assert.deepEqual(Object.keys(WALK).sort(), Object.keys(SCREENS).sort());
 });
 
 const REF = 'abcdefghijklmnopqrst';

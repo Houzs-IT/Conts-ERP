@@ -1,10 +1,10 @@
 // Every supply chain and mail screen on the phone, with the list calls it makes as it opens with its own default
 // filters, and the key that must hold at least one row ('': the whole answer; null: only that it answers). `{today}` and `{year}` are filled in when the test runs.
-// screens.test.mjs fails when the phone menu gains a screen that is not listed here.
+// src/lib/storeReviewEngineData.test.mjs fails when the phone menu gains a screen that is not listed here.
 export const SCREENS = {
   '/mail-center': [['/api/mail-center/threads?status=open&page=1&pageSize=50', 'threads']],
   '/team?tab=mail2': [['/api/mail-center/addresses?manage=1', ''], ['/api/mail-center/mail-host/requests', 'requests']],
-  '/scm/my-commission': [['/api/scm/commission', 'rows']],
+  '/scm/my-commission': [['/api/scm/commission?mine=1', 'rows']],
   '/assr?view=cases': [['/api/assr?page=1&per_page=30&sort_by=assr_no&sort_dir=desc', 'data']],
   '/assr?view=metrics': [['/api/assr/summary?since_days=90', 'total'], ['/api/assr/metrics?since_days=90', null]],
   '/assr?view=settings': ['resolution-methods', 'issue-categories', 'product-categories', 'ncr-categories', 'priorities']
@@ -57,4 +57,62 @@ export const CLAIMS = {
   office: [['/me', 'userId'], ['/receipts', 'receipts'], ['/requests', 'requests'], ['/float', 'receipts'], ['/reno-review', 'requests']],
   cleaner: [['/me', 'userId'], ['/receipts', 'receipts'], ['/requests', 'requests']],
   technician: [['/me', 'userId'], ['/receipts', 'receipts'], ['/requests', 'requests']],
+};
+
+/** What a screen must never say, whatever it is: a refusal, a failure, or an empty list. */
+export const REFUSED = /cannot open|could not (be )?load(ed)?|something went wrong|could not find this page|not allowed|\bAll \(0\)/i;
+
+const has = (show, empty) => ({ show, empty });
+
+/** The phone walk (screens-walk.mjs): what each screen shows as it opens, an invented record from seed.mjs, and the
+ *  empty message it must not show. `tabs` are tapped by their words and judged the same way. */
+export const WALK = {
+  '/mail-center': has(/Sample enquiry about a kitchen/),
+  '/team?tab=mail2': has(/hello@example\.com/),
+  '/scm/my-commission': has(/SO-DEMO-0001/, /Nothing to claim/i),
+  '/assr?view=cases': has(/ASSR-DEMO-1/),
+  '/assr?view=metrics': has(/Sam Placeholder/),
+  '/assr?view=settings': has(/Fitting/),
+  '/my-cases': has(/ASSR-DEMO-1/),
+  '/renovation/projects': has(/Sample Heights A-10-01/i),
+  '/renovation/calendar': {
+    ...has(/Sample Heights/, /nothing due|No deadlines/i),
+    tabs: { Progress: has(/Sample Heights/, /No projects\./), Calendar: has(/Sample Heights/, /Nothing planned/) },
+  },
+  '/renovation/defects': has(/Cabinet door needs adjusting/),
+  '/renovation/handover-checklists': has(/Demo handover checklist/),
+  '/projects?view=finances': has(/Demo home fair/),
+  '/projects?view=maintenance': has(/BRANDS\s+1\b/),
+  '/scm/renovation/quotations': has(/QT-DEMO-1/),
+  '/scm/sales-orders': has(/SO-DEMO-0001/),
+  '/scm/renovation/packages': has(/DEMO-PACK/),
+  '/scm/amendments': has(/SO-DEMO-0002/),
+  '/scm/delivery-orders': has(/DO-DEMO-0001/),
+  '/scm/sales-invoices': has(/SI-DEMO-0001/),
+  '/scm/delivery-returns': has(/DR-DEMO-0001/),
+  '/scm/products': has(/DEMO-CAB-1/),
+  '/scm/suppliers': has(/Example Supplies/),
+  '/scm/mrp': has(/DEMO-BOARD/),
+  '/scm/hinlim-stock': has(/DEMO-H1/),
+  '/scm/purchase-orders': has(/PO-DEMO-0001/),
+  '/scm/po-amendments': has(/POA-DEMO-1/),
+  '/scm/cancel-requests': has(/PO-DEMO-0001/),
+  '/scm/grns': has(/GRN-DEMO-0001/),
+  '/scm/purchase-invoices': has(/PI-DEMO-0001/),
+  '/scm/purchase-returns': has(/PR-DEMO-0001/),
+  '/scm/production-orders': has(/MO-DEMO-0001/),
+  '/scm/sku-composition': has(/DEMO-CAB-1/),
+  '/scm/draft-delivery': has(/DO-DEMO-0003/),
+  '/scm/delivery-planning': has(/Sam Placeholder/),
+  '/scm/dp-orders': has(/DP-DEMO-0001/),
+  '/scm/auto-schedule': has(/Sam Placeholder/),
+  '/scm/trips': has(/Sam Placeholder/, /No date-confirmed orders|No orders this day|Time arranged \(0\)/),
+  '/scm/fleet-day': has(/Demo Driver/),
+  '/scm/loading-list': has(/DEMO-CAB-1/),
+  '/scm/warehouses': has(/DEMO-WH/),
+  '/scm/warehouses/racks': has(/OCCUPIED\s+1\b/, /No racks/i),
+  '/scm/inventory': has(/DEMO-CAB-1/),
+  '/scm/stock-adjustments': has(/ADJ-DEMO-1/),
+  '/scm/stock-transfers': has(/ST-DEMO-1/),
+  '/scm/stock-takes': has(/TAKE-DEMO-1/),
 };

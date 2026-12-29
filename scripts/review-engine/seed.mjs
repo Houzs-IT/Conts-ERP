@@ -59,8 +59,9 @@ export async function seed(tx, today, lookups) {
   );
 
   const role = await add('public.roles', { name: 'Owner', description: 'Full access', permissions: '["*"]', is_system: 1, scope_to_pic: 0 });
-  const sales = await add('public.departments', { name: 'Sales', color: '#3b6ea5', sort_order: 10 });
-  const account = (email, name, extra = {}) => ({ email, name, role_id: role.id, status: 'active', department_id: sales.id, ...extra });
+  // Not a sales department: the app hides some screens from sales staff.
+  const office = await add('public.departments', { name: 'Operations', color: '#3b6ea5', sort_order: 10 });
+  const account = (email, name, extra = {}) => ({ email, name, role_id: role.id, status: 'active', department_id: office.id, ...extra });
   const reviewer = await add('public.users', account(OFFICE.email, OFFICE.name, { sso_source: 'conts', phone: PHONE }));
   if (Number(reviewer.id) !== REVIEWER_USER_ID) throw new Error('The copy is not empty: the reviewer is not the first account.');
   const colleague = await add('public.users', account('demo.colleague@example.com', 'Demo Colleague', { phone: PHONE }));
@@ -83,11 +84,15 @@ export async function seed(tx, today, lookups) {
   const templateSection = await add('public.project_checklist_template_sections', co({ template_id: template.id, name: 'Design', sort_order: 10, stage_key: 'design' }));
   await add('public.project_checklist_template_items', co({ template_id: template.id, section_id: templateSection.id, seq: 10, title: 'Site measurement', requires_review: 0, crew_visible: 1 }));
 
+  // The reviewer as a person on projects (the engine would add this row from the staff list on first read): design lead,
+  // 3D, 2D and site, so the calendar's own view has work in it.
+  const { id: me } = await add('public.project_people', co({ name: OFFICE.name, active: true, user_id: reviewer.id, pos_user_id: OFFICE.id }));
+
   // ---- Projects: last month's, this one, next month's ----------------------------------------------------------
   const project = (code, name, extra) => co({
     code, name, stage: 'confirmed', project_kind: 'renovation', brand: 'Demo Living', customer_name: 'Sam Placeholder', customer_phone: PHONE,
     building: 'Sample Heights', unit_no: 'A-10-01', site_address: ADDRESS, state: 'Selangor', salesperson_name: OFFICE.name,
-    salesperson_staff_id: REVIEWER_STAFF, created_by: reviewer.id, created_at: now, updated_at: now, ...extra,
+    salesperson_staff_id: REVIEWER_STAFF, designer_person_id: me, reno_pic_person_id: me, created_by: reviewer.id, created_at: now, updated_at: now, ...extra,
   });
   const running = await add('public.projects', project('DEMO-001', 'Sample Heights A-10-01', { start_date: thisYear(-20), end_date: day(40), reno_stage: 'furniture', planned_handover_date: day(35), signed_at: at(-30) }));
   const past = await add('public.projects', project('DEMO-002', 'Placeholder Residences B-11-02', { start_date: thisYear(-90), end_date: day(-20), reno_stage: 'warranty', handed_over_at: at(-20), signed_at: at(-100) }));
@@ -99,9 +104,11 @@ export async function seed(tx, today, lookups) {
     const section = await add('public.project_checklist_sections', co({ project_id: p.id, name: 'Design', sort_order: 10, stage_key: 'design' }));
     await add('public.project_checklist', co({ project_id: p.id, section_id: section.id, seq: 10, title: 'Site measurement', status: 'pending', due_date: day(3), owner_user_id: reviewer.id }));
   }
-  await add('public.project_beta_events',
-    co({ project_id: running.id, on_date: day(0), at_time: '10:00', type: 'site_visit', note: 'Invented site visit', created_by: reviewer.id }),
-    co({ project_id: next.id, on_date: day(5), at_time: '14:00', type: 'site_visit', note: 'Invented site visit', created_by: reviewer.id }));
+  const visit = (p, n, time) => co({ project_id: p.id, on_date: day(n), at_time: time, type: 'site_visit', note: 'Invented site visit', person_id: me, person_ids: [me], created_by: reviewer.id });
+  await add('public.project_beta_events', visit(running, 0, '10:00'), visit(next, 5, '14:00'));
+  // Deadlines that are always close to the build day: a 3D drawing started two days ago, and a site measure booked.
+  await add('public.project_beta_design', co({ project_id: next.id, start_3d_on: day(-2), person_3d_id: me, person_3d_ids: [me], person_2d_id: me, person_2d_ids: [me] }));
+  await add('public.project_beta_appointments', co({ project_id: next.id, kind: 'site_measure', on_date: day(3), at_time: '11:00', person_id: me, person_ids: [me], with_text: 'Sam Placeholder', created_by: reviewer.id }));
   await add('public.project_defects', co({ project_id: past.id, phase: 'snag', reported_by_role: 'customer', item_description: 'Cabinet door needs adjusting', location: 'Kitchen', reported_by: reviewer.id, reported_at: at(-10), trade: 'carpenter', due_date: day(5), resolved: 0 }));
   const handover = await add('public.handover_checklist_templates', co({ name: 'Demo handover checklist', active: true, created_by: reviewer.id }));
   await add('public.handover_checklist_template_items', { template_id: handover.id, sequence: 10, area: 'Kitchen', item: 'Doors close properly', criteria: 'No gaps' });
@@ -122,7 +129,7 @@ export async function seed(tx, today, lookups) {
   await add('public.assr_cases', serviceCase(2, { assigned_to: colleague.id, complaint_issue: 'Paint touch-up in the living room' }));
 
   // ---- Stock places, products, suppliers, customers ------------------------------------------------------------
-  const main = await add('scm.warehouses', co({ id: uid(101), code: 'DEMO-WH', name: 'Demo Warehouse', type: 'warehouse', is_default: true, state: 'Selangor' }));
+  const main = await add('scm.warehouses', co({ id: uid(101), code: 'DEMO-WH', name: 'Demo Warehouse', type: 'warehouse', is_default: true, city: 'Shah Alam', state: 'Selangor', postcode: '40000' }));
   const second = await add('scm.warehouses', co({ id: uid(102), code: 'DEMO-SR', name: 'Demo Showroom', type: 'showroom', is_showroom: true, state: 'Selangor' }));
   const rack = await add('scm.warehouse_racks', co({ id: uid(103), warehouse_id: main.id, rack: 'A1', position: '1', status: 'OCCUPIED' }));
   const CAB = 'DEMO-CAB-1';
@@ -137,8 +144,10 @@ export async function seed(tx, today, lookups) {
   // Stock: a receipt into the warehouse, an issue out of it.
   const movement = (n, type, code, name, qty, extra = {}) => co({ id: uid(120 + n), movement_type: type, warehouse_id: main.id, item_code: code, product_name: name, variant_key: '', qty, unit_cost_sen: 60000, total_cost_sen: 60000 * Math.abs(qty), source_doc_no: 'DEMO-OPENING', performed_by: REVIEWER_STAFF, movement_date: day(-30), ...extra });
   await add('scm.inventory_movements', movement(1, 'IN', CAB, 'Sample base cabinet', 10), movement(2, 'IN', SOFA, 'Sample sofa', 4));
-  await add('scm.inventory_lots', co({ id: uid(130), warehouse_id: main.id, item_code: CAB, product_name: 'Sample base cabinet', variant_key: '', qty_received: 10, qty_remaining: 10, unit_cost_sen: 60000, source_doc_no: 'DEMO-OPENING' }));
-  await add('scm.warehouse_rack_items', co({ rack_id: rack.id, item_code: CAB, variant_key: '', product_name: 'Sample base cabinet', qty: 4, stocked_in_date: day(-30) }));
+  // A rack in each place: the racks screen opens on one of them.
+  const shelf = await add('scm.warehouse_racks', co({ id: uid(104), warehouse_id: second.id, rack: 'S1', position: '1', status: 'OCCUPIED' }));
+  const stocked = (rackId, qty) => co({ rack_id: rackId, item_code: CAB, variant_key: '', product_name: 'Sample base cabinet', qty, stocked_in_date: day(-30) });
+  await add('scm.warehouse_rack_items', stocked(rack.id, 4), stocked(shelf.id, 1));
   const adjustment = await add('scm.stock_adjustments', co({ id: uid(140), adjustment_no: 'ADJ-DEMO-1', warehouse_id: main.id, notes: 'Invented count difference', created_by: REVIEWER_STAFF }));
   await add('scm.stock_adjustment_lines', co({ stock_adjustment_id: adjustment.id, line_no: 1, item_code: CAB, product_name: 'Sample base cabinet', variant_key: '', qty: -1, unit_cost_sen: 60000, reason_code: 'count' }));
   const transfer = await add('scm.stock_transfers', co({ id: uid(141), transfer_no: 'ST-DEMO-1', status: 'POSTED', posted_at: at(-1), from_warehouse_id: main.id, to_warehouse_id: second.id, transfer_date: day(1), created_by: REVIEWER_STAFF }));
@@ -177,27 +186,39 @@ export async function seed(tx, today, lookups) {
   const delivered = await order(3, { status: 'DELIVERED' });
   const toLoad = await order(4, { status: 'READY_TO_SHIP' });
   const drafted = await order(5, { project_id: running.id });
+  // Delivery time arrangement lists orders that are ready and have a confirmed date: one waiting for a time, one on a trip.
+  const dated = { amended_delivery_date: day(0), customer_delivery_date: day(0) };
+  const ready = { stock_status: 'READY', stock_qty_ready: 2 };
+  await order(6, dated, ready);
+  const timed = await order(7, dated, ready);
 
   await add('scm.reno_so_contracts', co({ so_doc_no: reno.docNo, project_id: running.id, customer_name: 'Sam Placeholder', building: 'Sample Heights', unit_no: 'A-10-01', doc_date: day(-1), signed_on: day(-1), original_contract_sen: 240000, created_by: OFFICE.name }));
-  await add('scm.reno_commission_schemes', co({ name: 'Demo commission', manager_bp: 0, company_pool_bp: 0, tiers: tx.json([{ fromSen: 0, bp: 300 }]), stages: tx.json([{ collectedBp: 10000, releaseBp: 10000 }]), active: true }));
-  await add('scm.reno_commission_payouts', co({ so_doc_no: reno.docNo, staff_id: REVIEWER_STAFF, amount_sen: 3000, paid_on: day(0), note: 'Invented payout', created_by: OFFICE.name }));
+  // The manager rate caps the salesperson's; half is released once half is collected. The customer has paid more than
+  // half, and part of what that releases is paid out, so there is something left to claim.
+  const half = (label, value) => ({ label, kind: 'collected', value, releaseBp: 5000 });
+  await add('scm.reno_commission_schemes', co({ name: 'Demo commission', manager_bp: 400, company_pool_bp: 0, tiers: tx.json([{ fromSen: 0, bp: 300 }]), stages: tx.json([half('Half collected', 5000), half('Paid in full', 10000)]), active: true }));
+  await add('scm.mfg_sales_order_payments', co({ so_doc_no: reno.docNo, paid_at: day(0), method: 'transfer', amount_sen: 144000, is_deposit: true, note: 'Invented payment', created_by: REVIEWER_STAFF }));
+  await tx`update scm.mfg_sales_orders set balance_sen = balance_sen - 144000 where doc_no = ${reno.docNo}`;
+  await add('scm.reno_commission_payouts', co({ so_doc_no: reno.docNo, staff_id: REVIEWER_STAFF, amount_sen: 1500, paid_on: day(0), note: 'Invented payout', created_by: OFFICE.name }));
 
   await add('scm.so_amendments', co({ id: uid(210), so_doc_no: goods.docNo, amendment_no: 'VO-DEMO-1', status: 'REQUESTED', reason: 'Customer asked for one more cabinet', requested_by: REVIEWER_STAFF }));
   await add('scm.so_amendment_lines', co({ amendment_id: uid(210), sales_order_item_id: goods.item.id, change_type: 'QTY', new_qty: 3 }));
 
-  const deliveryOrder = async (n, so, extra) => {
+  const deliveryOrder = async (n, so, extra, qty = 2) => {
     const id = uid(400 + n);
     await add('scm.delivery_orders', co({
       id, do_number: `DO-DEMO-000${n}`, so_doc_no: so.docNo, debtor_name: 'Sam Placeholder', do_date: day(0), expected_delivery_at: day(0), customer_delivery_date: day(0),
       address1: ADDRESS, city: 'Petaling Jaya', state: 'Selangor', postcode: '46000', phone: PHONE, warehouse_id: main.id, salesperson_id: REVIEWER_STAFF,
-      created_by: REVIEWER_STAFF, building: 'Sample Heights', unit_no: 'A-10-01', local_total_sen: 240000, line_count: 1, ...extra,
+      created_by: REVIEWER_STAFF, building: 'Sample Heights', unit_no: 'A-10-01', local_total_sen: qty * 120000, line_count: 1, ...extra,
     }));
-    const item = await add('scm.delivery_order_items', co({ id: uid(410 + n), delivery_order_id: id, so_item_id: so.item.id, item_code: CAB, description: 'Sample base cabinet', qty: 2, unit_price_sen: 120000, line_total_sen: 240000, uom: 'UNIT', line_no: 1 }));
+    const item = await add('scm.delivery_order_items', co({ id: uid(410 + n), delivery_order_id: id, so_item_id: so.item.id, item_code: CAB, description: 'Sample base cabinet', qty, unit_price_sen: 120000, line_total_sen: qty * 120000, uom: 'UNIT', line_no: 1 }));
     return { id, number: `DO-DEMO-000${n}`, item };
   };
   const signed = await deliveryOrder(1, delivered, { status: 'DELIVERED', delivered_at: at(-1) });
   const loaded = await deliveryOrder(2, toLoad, { status: 'LOADED' });
   await deliveryOrder(3, drafted, { status: 'DRAFT', time_range: '10am - 12pm', project_id: running.id });
+  // One of the two cabinets goes out on today's trip; the order still waits for the other.
+  const booked = await deliveryOrder(4, timed, { status: 'LOADED', time_range: '2pm - 4pm' }, 1);
 
   const invoice = await add('scm.sales_invoices', co({ id: uid(420), invoice_number: 'SI-DEMO-0001', so_doc_no: delivered.docNo, delivery_order_id: signed.id, debtor_name: 'Sam Placeholder', invoice_date: day(-1), due_date: day(29), subtotal_sen: 240000, total_sen: 240000, status: 'SENT', created_by: REVIEWER_STAFF, salesperson_id: REVIEWER_STAFF, line_count: 1 }));
   await add('scm.sales_invoice_items', co({ sales_invoice_id: invoice.id, so_item_id: delivered.item.id, do_item_id: signed.item.id, item_code: CAB, description: 'Sample base cabinet', qty: 2, unit_price_sen: 120000, line_total_sen: 240000, line_no: 1 }));
@@ -232,8 +253,14 @@ export async function seed(tx, today, lookups) {
   const lorry = await add('scm.lorries', co({ id: uid(701), plate: 'DEMO 1', type: 'LORRY_14FT', warehouse_id: main.id, active: true, capacity_m3: 18, max_sets: 6 }));
   const driver = await add('scm.drivers', co({ id: uid(702), driver_code: 'DEMO-D1', name: 'Demo Driver', phone: PHONE, active: true, in_house: true }));
   const trip = await add('scm.trips', co({ id: uid(703), trip_no: 'TRIP-DEMO-1', trip_date: day(0), lorry_id: lorry.id, driver_id: driver.id, warehouse_id: main.id, trip_type: 'DELIVERY', status: 'PLANNED', created_by: REVIEWER_STAFF }));
-  await add('scm.trip_stops', co({ trip_id: trip.id, stop_no: 1, stop_type: 'DELIVERY', do_id: loaded.id, customer_name: 'Sam Placeholder', address: ADDRESS, revenue_sen: 240000 }));
+  const stop = (n, doId) => co({ trip_id: trip.id, stop_no: n, stop_type: 'DELIVERY', do_id: doId, customer_name: 'Sam Placeholder', address: ADDRESS, revenue_sen: 240000 });
+  await add('scm.trip_stops', stop(1, loaded.id), stop(2, booked.id));
   await add('scm.dp_orders', co({ dp_no: 'DP-DEMO-0001', job_type: 'PICKUP', party_type: 'CUSTOMER', party_name: 'Sam Placeholder', contact_name: 'Sam Placeholder', contact_phone: PHONE, address1: ADDRESS, city: 'Petaling Jaya', postcode: '46000', state: 'Selangor', requested_date: day(2), status: 'PENDING', assr_case_id: caseOne.id, remark: 'Invented collection', warehouse_id: main.id }));
+
+  // The day map places orders from the address cache (no map service in the copy): the sample addresses, at made-up
+  // points.
+  const place = (address, lat, lng) => ({ normalized_address: address, raw_address: address, lat, lng });
+  await add('scm.geocode_cache', place('1 example road 46000 selangor', 3.1, 101.61), place('shah alam 40000 selangor', 3.07, 101.52));
 
   // ---- Claims: the office reviewer, and the two field sign-ins -------------------------------------------------
   await add('pos.properties', { id: 'rv-prop-1', name: 'Sample Heights', address_line: ADDRESS, city: 'Kuala Lumpur', state: 'Wilayah Persekutuan', created_at: now, updated_at: now });

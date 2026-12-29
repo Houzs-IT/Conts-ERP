@@ -1,6 +1,6 @@
 // The review copy on this machine: PostgREST over a local Postgres database, the two REST paths the engine calls,
-// and the engine itself (wrangler dev) with made-up settings written to a temporary folder. Used by the screens test
-// (screens-test.mjs); nothing here can reach a hosted database: only loopback addresses are accepted.
+// and the engine itself (wrangler dev) with made-up settings written to a temporary folder. Used by the screens check
+// (screens-check.mjs); nothing here can reach a hosted database: only loopback addresses are accepted.
 import { spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import { createServer, request } from 'node:http';

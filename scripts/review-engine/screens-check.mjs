@@ -1,17 +1,21 @@
 // Proves the review copy with the running engine: builds it into a scratch database on this machine, starts the engine
-// over it, signs in as the reviewer the way the app does, and calls every phone screen's own list with its default
-// filters. Each must answer 200 with at least one row.
+// over it, signs in as the reviewer the way the app does, and checks what every phone screen shows as it opens: its
+// list call answers with a row, the app's menu does not hide it, and a phone-size browser shows the invented record and
+// no refusal or empty message (screens-walk.mjs).
 //
 //   SCRATCH_DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres node scripts/review-engine/screens-check.mjs
 //
-// Needs: a local Postgres 16 it may create databases in, pg_dump (PG_DUMP), PostgREST on the PATH, and the engine's
-// packages (npm ci in engine/backend). REVIEW_PORT moves the four ports it uses. It touches nothing hosted.
+// Needs: a local Postgres 16 it may create databases in, pg_dump (PG_DUMP), PostgREST on the PATH, Google Chrome
+// (CHROME), and the engine's packages (npm ci in engine/backend and engine/frontend). REVIEW_PORT moves the four ports
+// the engine uses; WALK_OUT keeps each screen's words and picture. It touches nothing hosted.
+import { execFileSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { buildCopy, buildStructure, freshDatabase, isLoopback, open, REVIEW_LOGIN } from './lib.mjs';
 import { ROOT, startStack } from './local-stack.mjs';
 import { CLAIMS, SCREENS } from './screens.mjs';
+import { menuHidden, walkScreens } from './screens-walk.mjs';
 import { OFFICE, CLEANER, TECHNICIAN } from '../lib/review-seed.mjs';
 
 const scratch = process.env.SCRATCH_DATABASE_URL ?? '';
@@ -19,6 +23,10 @@ if (!isLoopback(scratch)) { console.error('SCRATCH_DATABASE_URL must be a Postgr
 const port = Number(process.env.REVIEW_PORT) || 55691;
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).format(new Date());
 
+const chromeBin = process.env.CHROME || (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
+const FRONTEND = path.join(ROOT, 'engine/frontend');
+// The screens as this checkout has them.
+execFileSync(process.execPath, [path.join(FRONTEND, 'node_modules/vite/bin/vite.js'), 'build', '--logLevel', 'error'], { cwd: FRONTEND, stdio: ['ignore', 'ignore', 'inherit'] });
 const AREAS = readFileSync(path.join(ROOT, 'functions/_lib/scmEngine.ts'), 'utf8')
   .match(/const ENGINE_AREAS = \[([^\]]+)\]/)[1].match(/\w+/g);
 
@@ -41,6 +49,7 @@ if (!refused) { console.log('FAIL a database with tables of its own was not refu
 
 const failures = [];
 let calls = 0;
+let walked = [];
 // The engine signs in to the database as the review login, so its rights on the copy are proved too.
 const asApp = new URL(url);
 asApp.username = REVIEW_LOGIN;
@@ -76,9 +85,12 @@ try {
       await check(`claims (${name})`, `/api/claims-forward${address}`, key, { 'x-conts-staff': sign({ aud: 'claims', userId: who.id, email: who.email, exp: Date.now() + 45_000 }) });
     }
   }
+  walked = await menuHidden(FRONTEND, stack.url, headers, Object.keys(SCREENS));
+  walked.push(...await walkScreens({ dist: path.join(FRONTEND, 'dist'), engineUrl: stack.url, session, chromeBin, outDir: process.env.WALK_OUT || null }));
 } finally {
   await stack.stop();
 }
-for (const f of failures) console.log(`FAIL ${f}`);
+for (const f of [...failures, ...walked]) console.log(`FAIL ${f}`);
 console.log(`${calls - failures.length} of ${calls} calls answered with rows, over ${Object.keys(SCREENS).length} screens and the claims entries.`);
-process.exit(failures.length ? 1 : 0);
+console.log(`Phone walk: ${walked.length} problem(s).`);
+process.exit(failures.length || walked.length ? 1 : 0);

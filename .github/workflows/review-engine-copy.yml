@@ -25,7 +25,8 @@ concurrency: review-engine-copy
 jobs:
   review-engine-copy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # A distant database is slow: the apply step took under 2 minutes through a 200 ms delay.
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16

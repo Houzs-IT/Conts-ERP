@@ -10,14 +10,22 @@ set up, those screens stay closed to the store reviewer, as before. Nothing here
 
 - the structure the repository's migrations make (no rows are taken from anywhere else, apart from a few fixed pick
   lists those migrations insert);
-- invented rows (`seed.mjs`): every phone screen has something to show, and both My claims entries have receipts and
-  requests for the office, cleaner and technician sign-ins. Dates count from the day it is built.
+- invented rows (`seed.mjs`): each phone screen listed in `screens.mjs` opens on a record for the reviewer, and both My
+  claims entries have receipts and requests for the office, cleaner and technician sign-ins. Dates count from the day it
+  is built, so build it again before a store submission.
 
 ## Running it
 
 Actions, **Build the engine store review copy**. Mode `plan` rehearses the whole build on the job's own throwaway
 Postgres. Mode `apply` runs from `main` only, needs the phrase `REBUILD THE ENGINE REVIEW COPY`, empties the copy and
-builds it again. Run it again before a store submission so the dates are current.
+builds it again.
+
+**A failed apply leaves the copy closed until it is run again.** The build empties the copy before it fills it, and the
+mark the copy's Worker asks for is written last. A failure before that point (building the structure, or the rehearsal on
+the job's own Postgres) leaves the previous copy as it was. So do not apply just before a review is due to start.
+The statements are sent 200 to a message: as of 30 Dec 2026, 5,891 statements and the invented rows took 98 s into an
+empty database and 113 s as a rebuild, through a proxy adding a 200 ms round trip to a local Postgres (not tried
+against a hosted project).
 
 | Secret | What it is |
 |---|---|
@@ -31,13 +39,21 @@ REST API).
 
 ## Checking it with the running engine
 
-On a machine with Postgres 16, PostgREST and the engine's packages installed (`npm ci` in `engine/backend`):
+On a machine with Postgres 16, PostgREST, Google Chrome (`CHROME` names another binary) and the packages installed
+(`npm ci` at the root, in `engine/backend` and in `engine/frontend`):
 
 ```
 SCRATCH_DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres node scripts/review-engine/screens-check.mjs
 ```
 
-It builds the copy locally, signs in as the reviewer and calls each screen's own list with its default filters: each
-must answer with at least one row. A new phone screen must be added to `screens.mjs` and given a row in `seed.mjs`
-(`npm test` fails until it is listed). The Hinlim stock list comes from an outside service: the check answers for it
-with an invented line, as the copy's Worker must.
+It builds the copy and the engine's screens locally, signs in as the reviewer and checks, in turn:
+
+- each screen's own list call answers with at least one row;
+- the app's own menu filter, given what the server says about the reviewer, hides none of the listed screens;
+- each screen, opened in a frame in a 390 by 844 browser, shows its invented record and no refusal, failure or empty
+  message (`WALK` in `screens.mjs`; the calendar's tabs too).
+
+It does not look at every tab or panel of a screen, and the map itself needs a map key the check does not have. A new
+phone screen must be added to `screens.mjs` and given a row in `seed.mjs` (`npm test` fails until it is listed). The
+Hinlim stock list comes from an outside service: the check answers for it with an invented line, as the copy's Worker
+must. `WALK_OUT=<folder>` keeps each screen's words and picture.
