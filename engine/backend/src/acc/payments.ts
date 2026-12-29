@@ -25,9 +25,10 @@
 // ----------------------------------------------------------------------------
 
 import { postJournal, reverseJournal, rewriteDraftJournal, validateJournal, type PostJournalInput, type PostJournalResult, type ReverseJournalResult } from './engine';
-import { resolveRoles, customerPaymentLines, orderMoneyTransferLines, settlementDepartments, type RuleLine } from './rules';
+import { resolveRoles, customerPaymentLines, orderMoneyTransferLines, settlementDepartments, type Department, type RuleLine } from './rules';
 import { debtorControl, noCustomerAccountReason, resolveDebtorRoles } from '../conts/parties';
-import { salesDepartment } from '../conts/sub-departments';
+import { CLEANING_DEBTOR, salesDepartment } from '../conts/sub-departments';
+import { autocountDebits } from './autocount-journals';
 import { accMastersCompanyId } from './masters-company';
 import { paymentEntryDrift, type EntryFact, type PaymentDrift, type PaymentFact } from './payment-drift';
 import { mytDateOf } from '../scm/lib/my-time';
@@ -367,11 +368,11 @@ export async function postSiPayment(sb: any, p: SiPaymentRow, opts: { draft?: bo
 
   const { data: si, error: siErr } = await sb
     .from('sales_invoices')
-    .select('invoice_number, company_id, debtor_code, debtor_name, migrated_no_stock, so_doc_no')
+    .select('invoice_number, company_id, debtor_code, debtor_name, migrated_no_stock, opening_balance, so_doc_no')
     .eq('id', p.sales_invoice_id)
     .maybeSingle();
   if (siErr) return { ok: false, status: 'si_read_failed', reason: siErr.message };
-  const inv = si as { invoice_number?: string; company_id?: number | null; debtor_code?: string | null; debtor_name?: string | null; migrated_no_stock?: boolean | null; so_doc_no?: string | null } | null;
+  const inv = si as { invoice_number?: string; company_id?: number | null; debtor_code?: string | null; debtor_name?: string | null; migrated_no_stock?: boolean | null; opening_balance?: boolean | null; so_doc_no?: string | null } | null;
   if (!inv) return { ok: false, status: 'si_not_found', reason: p.sales_invoice_id };
   /* A migrated invoice booked NO receivable here (AutoCount carries it), so
      its payment must not relieve an AR this ledger never recorded. */
@@ -401,10 +402,20 @@ export async function postSiPayment(sb: any, p: SiPaymentRow, opts: { draft?: bo
      balance of one department net out as it is paid: cleaning billed to an outside client is Rental's. */
   const { data: items, error: itemsErr } = await sb.from('sales_invoice_items').select('item_group, line_total_sen').eq('sales_invoice_id', p.sales_invoice_id);
   if (itemsErr) return { ok: false, status: 'si_read_failed', reason: `lines: ${itemsErr.message}` };
-  const departments = settlementDepartments(amountSen, [{
-    sen: amountSen,
-    lines: ((items ?? []) as Array<{ item_group: string | null; line_total_sen: number | null }>).map((i) => ({ department: salesDepartment(i.item_group), sen: Number(i.line_total_sen ?? 0) })),
-  }]);
+  let billed: Array<{ department: Department | null; sen: number }> = ((items ?? []) as Array<{ item_group: string | null; line_total_sen: number | null }>)
+    .map((i) => ({ department: salesDepartment(i.item_group), sen: Number(i.line_total_sen ?? 0) }));
+  /* An invoice brought in from AutoCount has no lines here (acc/opening), so its payment read as Supply chain's. An
+     outside cleaning client's is Rental's, as AutoCount's own receipts from them are; any other comes off the departments
+     AutoCount's entry debited, or off Supply chain, where the opening balance is, when these books do not have the entry. */
+  if (billed.length === 0 && inv.opening_balance === true && companyId != null) {
+    if (customerCode === CLEANING_DEBTOR) billed = [{ department: 'rental', sen: amountSen }];
+    else {
+      const debits = await autocountDebits(sb, companyId, String(inv.invoice_number ?? ''));
+      if (!debits.ok) return { ok: false, status: 'si_read_failed', reason: `AutoCount entry: ${debits.error}` };
+      billed = debits.lines;
+    }
+  }
+  const departments = settlementDepartments(amountSen, [{ sen: amountSen, lines: billed }]);
 
   const r = await writePaymentEntry(sb, 'SIPAY', {
     companyId,

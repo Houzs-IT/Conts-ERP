@@ -12,6 +12,10 @@ const world = () => fakeSb({
   acc_company_settings: [{ company_id: CO, ledger_start_date: '2026-09-01', fiscal_year_end_month: 8 }],
   debtors: [{ code: '301-M144', name: 'MR WAYNE', control_account: '301-0000', company_id: CO }],
   suppliers: [{ id: 'S1', code: '400-H006', name: 'HOOKKA', control_account: '405-0000', company_id: CO }, { id: 'S2', code: '400-C011', name: 'CRAFT KITCHEN', control_account: null, company_id: CO }],
+  acc_sub_departments: [
+    { id: 'T1', department: 'rental', name: 'Cleaning', fixed_key: null, active: true, sort: 1, company_id: CO },
+    { id: 'T2', department: 'rental', name: 'Laundry', fixed_key: null, active: false, sort: 2, company_id: CO },
+  ],
 });
 const lines = (sb: ReturnType<typeof world>) => sb.tables.journal_entry_lines.map((l) => [l.account_code, l.debit_sen, l.credit_sen, l.party_code ?? null, l.department ?? null]);
 
@@ -34,6 +38,21 @@ describe('AutoCount documents as journals', () => {
     expect(lines(sb)).toEqual([['601-0010', 61_600, 0, null, 'supply'], ['405-0000', 0, 61_600, '400-H006', 'shared'], ['601-0010', 10_000, 0, null, 'rental'], ['400-0000', 0, 10_000, '400-C011', 'shared']]);
     expect(sb.tables.journal_entry_lines[0]).toMatchObject({ project_id: 6 });
     expect(sb.tables.journal_entry_lines[2]).toMatchObject({ unit_id: 'U1' });
+  });
+  test("a line's team is found by its name and gives the line its department; a line naming none has none", async () => {
+    const sb = world();
+    const r = await importAutocountJournals(sb, CO, [{ docNo: 'I-2601-901', date: '2026-10-31', lines: [
+      { accountCode: '301-M144', debitSen: 25_000, creditSen: 0, department: 'rental' }, { accountCode: '550-0010', debitSen: 0, creditSen: 25_000, team: 'cleaning' },
+    ] }]);
+    expect(r).toEqual({ posted: 1, already: 0, errors: [] });
+    expect(sb.tables.journal_entry_lines.map((l) => [l.account_code, l.department, l.sub_department_id ?? null])).toEqual([['301-0000', 'rental', null], ['550-0010', 'rental', 'T1']]);
+  });
+  test('a team not on the list, one retired, and one of another department are refused', async () => {
+    const sb = world();
+    const doc = (docNo: string, line: object) => ({ docNo, date: '2026-10-31', lines: [{ accountCode: '301-M144', debitSen: 100, creditSen: 0 }, { accountCode: '550-0010', debitSen: 0, creditSen: 100, ...line }] });
+    const r = await importAutocountJournals(sb, CO, [doc('X1', { team: 'Gardening' }), doc('X2', { team: 'Laundry' }), doc('X3', { team: 'Cleaning', department: 'supply' })]);
+    expect(r.posted).toBe(0);
+    expect(r.errors.map((e) => e.error)).toEqual(['Gardening is not a team on Ledger setup.', 'Laundry is not a team on Ledger setup.', 'Cleaning is a rental team, not supply.']);
   });
   test('a code the chart has is the account, not a party; the same document twice is booked once', async () => {
     const sb = world();

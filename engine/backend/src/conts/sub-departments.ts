@@ -65,6 +65,8 @@ export const maintenanceTeam = (list: readonly SubDepartment[]): SubDepartment |
 
 /** The product group of cleaning billed to an outside client (conts/cleaning-billing). */
 export const CLEANING_GROUP = 'CLEANING';
+/** The one customer every outside cleaning client is, AutoCount's 300-C002 CLEANING CUSTOMER (conts/cleaning-billing). */
+export const CLEANING_DEBTOR = '300-C002';
 
 /** The department a product group's sales belong to: the invoice's income, its customer line and the payments on it.
     Cleaning is Rental's (owner, 19 Dec 2026), as AutoCount's cleaning invoices are; every other group names none and
