@@ -9,7 +9,7 @@ globalThis.sessionStorage = {
   removeItem: k => store.delete(k),
 };
 
-const { lastEnginePath, rememberEnginePath, forgetEnginePath, isResume, RESUME, ENGINE_PLACES_KEY, keepEngineSignIn, keptEngineSignIn, forgetEngineSignIn, engineSignInOwner } = await import('./enginePlaces.ts');
+const { lastEnginePath, rememberEnginePath, forgetEnginePath, isResume, RESUME, ENGINE_PLACES_KEY, keepEngineSignIn, keptEngineSignIn, forgetEngineSignIn, engineSignInOwner, clearEngineFrame } = await import('./enginePlaces.ts');
 
 test('each menu keeps its own last record', () => {
   store.clear();
@@ -73,3 +73,19 @@ test('a record the frame could not find is forgotten; a menu left elsewhere keep
   forgetEnginePath('/sales/orders', '/scm/sales-orders/999999');
   assert.equal(lastEnginePath('/sales/orders'), '/scm/sales-orders/123');
 });
+
+test('sign-out tells the supply chain frame, at its own address, and waits for its answer', async () => {
+  const heard = new Set();
+  globalThis.window = { addEventListener: (_t, f) => heard.add(f), removeEventListener: (_t, f) => heard.delete(f) };
+  const sent = [];
+  const target = { postMessage: (data, origin) => {
+    sent.push([data.type, origin]);
+    queueMicrotask(() => heard.forEach(f => f({ source: target, origin, data: { type: 'conts:cleared' } })));
+  } };
+  await clearEngineFrame({ contentWindow: target, src: 'https://engine.example/#x' }, 5000);
+  assert.deepEqual(sent, [['conts:sign-out', 'https://engine.example']]);
+  assert.equal(heard.size, 0);
+  await clearEngineFrame(null);
+  delete globalThis.window;
+});
+

@@ -730,6 +730,20 @@ scm.use("/payment-audit-log/*", scmAreaGuard("scm.finance.accounting"));
 // itself; the journal's asks for the Ledger too, inside the route.
 scm.use("/entity-audit-log/AP_INVOICE/*", scmAreaGuard("scm.finance.accounting"));
 scm.use("/entity-audit-log/JOURNAL_ENTRY/*", scmAreaGuard("scm.finance.accounting"));
+/* Every other document's history reads under its own page's area (owner, 29 Dec 2026); the two sales ones also
+   follow the salesperson scope inside the route. */
+scm.use("/entity-audit-log/SALES_INVOICE/*", scmAreaGuard("scm.sales.invoices", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/entity-audit-log/DELIVERY_ORDER/*", scmAreaGuard("scm.sales.delivery", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/entity-audit-log/PURCHASE_ORDER/*", scmAreaGuard("scm.procurement.po"));
+scm.use("/entity-audit-log/PURCHASE_INVOICE/*", scmAreaGuard("scm.procurement.pi"));
+scm.use("/entity-audit-log/GRN/*", scmAreaGuard("scm.procurement.grn"));
+scm.use("/entity-audit-log/PURCHASE_RETURN/*", scmAreaGuard("scm.procurement.pr"));
+scm.use("/entity-audit-log/PRODUCTION_ORDER/*", scmAreaGuard("scm.procurement.production"));
+scm.use("/entity-audit-log/PAYMENT_VOUCHER/*", scmAreaGuard("scm.finance.accounting"));
+scm.use("/entity-audit-log/CREDIT_NOTE/*", scmAreaGuard("scm.finance.accounting"));
+scm.use("/entity-audit-log/STOCK_TAKE/*", scmAreaGuard("scm.warehouse.stock_take"));
+scm.use("/entity-audit-log/STOCK_TRANSFER/*", scmAreaGuard("scm.warehouse.transfers"));
+scm.use("/entity-audit-log/INVENTORY_ADJUSTMENT/*", scmAreaGuard("scm.warehouse.adjustments"));
 scm.route("/entity-audit-log", entityAuditLog);
 // Go-live CHANGE LOG (2026-09-08): the same two audit tables, read ACROSS
 // documents instead of one at a time, and split into what a PERSON changed and

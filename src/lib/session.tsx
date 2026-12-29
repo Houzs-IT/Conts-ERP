@@ -10,7 +10,7 @@ import { clearSnapshots, setSnapshotOwner, snapshotOwner, snapshotsReady } from 
 import { claimTabs } from './pageTabs';
 import { takeAiConnect } from './aiConnectReturn';
 import { screenClosed } from './navigation';
-import { forgetEngineSignIn } from './enginePlaces';
+import { clearEngineFrame, forgetEngineSignIn } from './enginePlaces';
 import { forgetNavCounts } from './navBadges';
 
 /** The password was right and the account has two-step sign-in on: the code is asked for next. */
@@ -85,7 +85,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     void refresh();
     const again = () => { void refresh(); };
     // Signed out from elsewhere, or the time ran out: what was read for this person goes, then the session is re-read.
-    const gone = () => { invalidateCachePrefix(''); clearSnapshots(); forgetEngineSignIn(); void refresh(); };
+    const gone = () => { invalidateCachePrefix(''); clearSnapshots(); forgetEngineSignIn(); void clearEngineFrame(); void refresh(); };
     window.addEventListener('conts:password-change-required', again);
     window.addEventListener('conts:signed-out', gone);
     return () => {
@@ -126,6 +126,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // Cleaners, technicians and Renovation staff go back to their own door (/portal opens the PIN sign-in), the office to /.
     const worker = isFieldRole(user?.role);
     try { await api.post('/auth/logout'); } catch (e) { if (!(e instanceof ApiFailure)) throw e; }
+    await clearEngineFrame();
     setUser(null);
     // Cached reads are kept per browser, not per person: the next person on a shared phone or desk must not see them.
     invalidateCachePrefix('');

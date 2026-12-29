@@ -72,3 +72,24 @@ export function keepEngineSignIn(owner: string, kept: KeptEngineSignIn): void {
 export function forgetEngineSignIn(): void {
   try { sessionStorage.removeItem(ENGINE_SIGN_IN_KEY); } catch { /* storage blocked: nothing was kept */ }
 }
+
+/** On sign-out: asks the supply chain screens in the frame to drop their own sign-in and kept copies, and waits a
+ *  moment for the answer, so the next person on a shared phone or desk starts clean. */
+export function clearEngineFrame(
+  frame: HTMLIFrameElement | null = document.querySelector<HTMLIFrameElement>('iframe[title="Supply chain"]'),
+  waitMs = 800,
+): Promise<void> {
+  const target = frame?.contentWindow;
+  let origin = '';
+  try { origin = new URL(frame?.src ?? '').origin; } catch { /* no frame, or nothing loaded in it */ }
+  if (!target || !origin || origin === 'null') return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => { window.removeEventListener('message', heard); clearTimeout(timer); resolve(); };
+    const heard = (e: MessageEvent) => {
+      if (e.source === target && e.origin === origin && (e.data as { type?: string } | null)?.type === 'conts:cleared') done();
+    };
+    const timer = setTimeout(done, waitMs);
+    window.addEventListener('message', heard);
+    target.postMessage({ type: 'conts:sign-out' }, origin);
+  });
+}

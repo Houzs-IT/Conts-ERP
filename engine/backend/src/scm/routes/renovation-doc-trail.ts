@@ -5,6 +5,8 @@
 import { Hono } from 'hono';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';
+import { canViewAllSales } from '../lib/houzs-perms';
+import { salesOrderHidden } from '../lib/sales-doc-scope';
 import { requireActiveCompanyId } from '../lib/companyScope';
 import { soCoverage } from './mfg-sales-orders';
 import { withListMemo } from '../lib/mrp-list-memo';
@@ -137,19 +139,28 @@ renovationDocTrail.get('/', async (c) => {
   if (!(ORDER as readonly string[]).includes(kind) || !id) return c.json({ error: 'validation', message: 'Say which document.' }, 400);
   const { results } = await (c.env.DB as unknown as Db).prepare(
     `${ROOTS}
-     SELECT 'so' AS kind, doc_no AS id, doc_no AS no, status, on_hold, NULL::text AS expected, so_date::text AS started, NULL::text AS done, NULL::text AS who FROM sos
+     SELECT 'so' AS kind, doc_no AS id, doc_no AS no, status, on_hold, NULL::text AS expected, so_date::text AS started, NULL::text AS done, NULL::text AS who, doc_no AS so_doc FROM sos
      UNION ALL
-     SELECT 'po', po.id::text, po.po_number, po.status::text, po.on_hold, po.expected_at::text, NULL, po.received_at::text, s.name
+     SELECT 'po', po.id::text, po.po_number, po.status::text, po.on_hold, po.expected_at::text, NULL, po.received_at::text, s.name, NULL
        FROM scm.purchase_orders po JOIN pos ON pos.id = po.id LEFT JOIN scm.suppliers s ON s.id = po.supplier_id
      UNION ALL
-     SELECT DISTINCT 'production', o.id::text, o.po_number, o.status::text, o.on_hold, o.expected_at::text, o.actual_start_at::text, o.received_at::text, NULL
+     SELECT DISTINCT 'production', o.id::text, o.po_number, o.status::text, o.on_hold, o.expected_at::text, o.actual_start_at::text, o.received_at::text, NULL, NULL
        FROM scm.production_orders o JOIN scm.production_order_items i ON i.production_order_id = o.id JOIN items ON items.id = i.so_item_id
      UNION ALL
-     SELECT 'gr', g.id::text, g.grn_number, g.status::text, g.on_hold, NULL, NULL, g.received_at::text, NULL
+     SELECT 'gr', g.id::text, g.grn_number, g.status::text, g.on_hold, NULL, NULL, g.received_at::text, NULL, NULL
        FROM scm.grns g JOIN pos ON pos.id = g.purchase_order_id
      UNION ALL
-     SELECT 'do', d.id::text, d.do_number, d.status::text, d.on_hold, coalesce(d.customer_delivery_date, d.do_date)::text, NULL, d.delivered_at::text, NULL
+     SELECT 'do', d.id::text, d.do_number, d.status::text, d.on_hold, coalesce(d.customer_delivery_date, d.do_date)::text, NULL, d.delivered_at::text, NULL, d.so_doc_no
        FROM scm.delivery_orders d JOIN sos ON sos.doc_no = d.so_doc_no`,
-  ).bind(kind, id, co.companyId).all<TrailRow>();
-  return c.json({ steps: trailOf(results ?? []) });
+  ).bind(kind, id, co.companyId).all<TrailRow & { so_doc: string | null }>();
+  let rows = results ?? [];
+  /* The sales order and its delivery orders show only to whoever may see that order (owner, 29 Dec 2026). */
+  if (!canViewAllSales(c)) {
+    const orders = [...new Set(rows.flatMap((r) => (r.so_doc ? [r.so_doc] : [])))];
+    const hidden = new Set<string>();
+    for (const no of orders) if (await salesOrderHidden(c, no)) hidden.add(no);
+    if ((kind === 'so' || kind === 'do') && hidden.size === orders.length) rows = [];
+    rows = rows.filter((r) => !(r.so_doc && hidden.has(r.so_doc)));
+  }
+  return c.json({ steps: trailOf(rows) });
 });

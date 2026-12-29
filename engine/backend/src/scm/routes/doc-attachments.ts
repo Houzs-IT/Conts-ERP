@@ -24,6 +24,7 @@ import { Hono, type Context, type Next } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import { activeCompanySql } from '../lib/companyScope';
 import { hasHouzsPerm } from '../lib/houzs-perms';
+import { salesRecordHidden, type SalesRecordType } from '../lib/sales-doc-scope';
 import type { Env, Variables } from '../env';
 import type { Db } from '../../services/renovation/load';
 import {
@@ -42,11 +43,16 @@ const who = (c: C) => {
   return { id: u?.id != null ? Number(u.id) : null, name: (u?.name || u?.email || null) as string | null };
 };
 
+/* The sales documents: their files are seen and changed only by whoever may see the document itself. */
+const SALES_TYPES: ReadonlySet<DocType> = new Set<DocType>(['quotation', 'sales_order', 'variation_order', 'delivery_order', 'delivery_return', 'sales_invoice']);
+const hiddenFrom = async (c: C, d: DocRef) =>
+  SALES_TYPES.has(d.type) && salesRecordHidden(c, d.type as SalesRecordType, d.id, d.companyId);
+
 async function docOr404(c: C, type: DocType): Promise<DocRef | Response> {
   const db = dbOf(c);
   if (!(await attachmentsReady(db).catch(() => false))) return notReady(c);
   const doc = await loadDoc(db, type, c.req.param('id') ?? '', activeCompanySql(c, 'd.company_id'));
-  if (!doc) {
+  if (!doc || await hiddenFrom(c, doc)) {
     const label = DOC_TYPES[type].label;
     /* "purchase order", but "AP invoice". */
     const said = /^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1);
@@ -310,6 +316,7 @@ docAttachmentsImport.post('/resolve', async (c: C) => {
   const found = new Map<string, DocRef[]>();
   for (const [type, nos] of byType) {
     for (const d of await findDocsByNumber(db, type, [...nos], companySql)) {
+      if (await hiddenFrom(c, d)) continue;
       const k = `${type}:${d.no}`;
       found.set(k, [...(found.get(k) ?? []), d]);
     }

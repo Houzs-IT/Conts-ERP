@@ -2,18 +2,31 @@ import type { Hono } from 'hono';
 import type { Env, Variables } from '../../env';
 import { scopeToCompany } from '../../lib/companyScope';
 import { canViewScmFinance } from '../../lib/houzs-perms';
-import { stripAuditFinance } from '../../lib/finance-keys';
+import { SO_FINANCE_KEYS, SO_ITEM_FINANCE_KEYS, stripAuditFinance } from '../../lib/finance-keys';
+import type { Context } from 'hono';
+
+/** A saved copy of an order holds its cost and margin columns; dropped for a caller who may not see them. */
+function stripSnapshotFinance(snapshot: unknown): void {
+  const s = snapshot as { header?: Record<string, unknown>; lines?: Array<Record<string, unknown>> } | null | undefined;
+  if (s?.header) for (const k of SO_FINANCE_KEYS) delete s.header[k];
+  for (const line of s?.lines ?? []) for (const k of SO_ITEM_FINANCE_KEYS) delete line[k];
+}
 
 /* GET /:docNo/audit-log, /related-audit-log, /status-changes, /revisions, /price-overrides — moved out of mfg-sales-orders.ts, which calls this where the block
    stood, so registration order is unchanged. The body is moved verbatim and left
    unindented on purpose: source tests anchor on `\nmfgSalesOrders.<verb>(`. */
-export function registerHistoryRoutes(mfgSalesOrders: Hono<{ Bindings: Env; Variables: Variables }>): void {
+export function registerHistoryRoutes(
+  mfgSalesOrders: Hono<{ Bindings: Env; Variables: Variables }>,
+  /** The sales-order row scope (mfg-sales-orders.ts selfScopedSalesBlocked): true = not the caller's order. */
+  blocked: (c: Context<{ Bindings: Env; Variables: Variables }>, docNo: string) => Promise<boolean>,
+): void {
 // ── GET /mfg-sales-orders/:docNo/audit-log ──────────────────────────
 // PR-D — unified history feed (newest first). Returns one envelope:
 //   { entries: [{ id, so_doc_no, action, actor_id, actor_name_snapshot,
 //                  field_changes, status_snapshot, source, note, created_at }] }
 mfgSalesOrders.get('/:docNo/audit-log', async (c) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo');
+  if (await blocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
   /* so_doc_no is the ONLY key here and doc numbers are unique per company by
      PREFIX, not by constraint — so a 2990 number pasted into the Houzs URL used
      to return 2990's history. Same predicate the /:docNo/revisions read below
@@ -52,6 +65,7 @@ mfgSalesOrders.get('/:docNo/audit-log', async (c) => {
 const RELATED_AUDIT_ACTIONS = ['CREATE', 'POST', 'SEND', 'CANCEL', 'REVERSE', 'DELETE', 'AMENDMENT_PO_APPROVED'];
 mfgSalesOrders.get('/:docNo/related-audit-log', async (c) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo');
+  if (await blocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
   const fail = (reason: string) => c.json({ error: 'load_failed', reason }, 500);
 
   const { data: soItems, error: soItemErr } = await scopeToCompany(sb.from('mfg_sales_order_items')
@@ -115,6 +129,7 @@ mfgSalesOrders.get('/:docNo/related-audit-log', async (c) => {
 // GET — list status change history for the SO detail timeline.
 mfgSalesOrders.get('/:docNo/status-changes', async (c) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo');
+  if (await blocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
   const { data, error } = await scopeToCompany(sb.from('mfg_so_status_changes')
     .select('id, doc_no, from_status, to_status, changed_by, notes, auto_actions, created_at')
     .eq('doc_no', docNo), c)
@@ -131,17 +146,21 @@ mfgSalesOrders.get('/:docNo/status-changes', async (c) => {
 // carries company_id (mig 0080); no-op pre-activation.
 mfgSalesOrders.get('/:docNo/revisions', async (c) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo');
+  if (await blocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
   const { data, error } = await scopeToCompany(sb.from('so_revisions')
     .select('id, revision, snapshot, created_at, created_by')
     .eq('so_doc_no', docNo), c)
     .order('revision', { ascending: false });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
-  return c.json({ revisions: data ?? [] });
+  const revisions = (data ?? []) as Array<{ snapshot?: unknown }>;
+  if (!canViewScmFinance(c)) for (const r of revisions) stripSnapshotFinance(r.snapshot);
+  return c.json({ revisions });
 });
 
 // GET — list line price overrides for the audit panel.
 mfgSalesOrders.get('/:docNo/price-overrides', async (c) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo');
+  if (await blocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
   const { data, error } = await scopeToCompany(sb.from('mfg_so_price_overrides')
     .select('id, doc_no, item_id, item_code, original_price_sen, override_price_sen, reason, approved_by, created_at')
     .eq('doc_no', docNo), c)

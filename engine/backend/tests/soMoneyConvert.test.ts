@@ -62,7 +62,7 @@ const je = (id: string, jeNo: string, paymentId: string, date: string): Row => (
   entry_date: date, posted: true, narration: `Payment on ${paymentId}`, total_debit_sen: 0, total_credit_sen: 0,
 });
 
-function harness(tables: Record<string, Row[]> = {}) {
+function harness(tables: Record<string, Row[]> = {}, perms: string[] | Set<string> = ['*']) {
   const sb = fakeSb(
     {
       accounts: CHART.map((r) => ({ ...r })),
@@ -117,11 +117,13 @@ function harness(tables: Record<string, Row[]> = {}) {
     c.set('supabase' as never, sb as never);
     c.set('companyId' as never, CO as never);
     c.set('user' as never, { id: 'u1', user_metadata: { name: 'Sales A' } } as never);
-    c.set('houzsUser' as never, { id: 9, name: 'Sales A', permissions_set: ['*'] } as never);
+    c.set('houzsUser' as never, { id: 9, name: 'Sales A', permissions_set: perms } as never);
     c.set('allowedCompanyIds' as never, [CO] as never);
     c.set('companies' as never, [{ id: CO, code: '2990' }] as never);
     c.set('companyCode' as never, '2990' as never);
     c.set('env' as never, {} as never);
+    /* The reporting-line reads answer with the caller alone. */
+    c.env = { DB: { prepare: () => { const q = { bind: () => q, all: async () => ({ results: [{ id: 9 }] }) }; return q; } } };
     await next();
   });
   app.get('/mfg-sales-orders/cancelled-with-money', cancelledWithMoneyHandler as never);
@@ -453,5 +455,18 @@ describe('a LIVE order (owner 2026-09-16) — money may leave it above its depos
     expect((await convert(app, NEW, LIVE, 25_000)).status).toBe(201);
     const atFloor = await (await app.request(`/mfg-sales-orders/${NEW}/convert-sources?also=${LIVE}`)).json() as { sources: Row[] };
     expect(atFloor.sources.some((x) => x.docNo === LIVE)).toBe(false);
+  });
+
+  test('a salesperson is offered money from their own orders only', async () => {
+    const mine = { salesperson_id: 'staff-9', access_staff_ids: ['staff-9'], open_to_all: false };
+    const theirs = { salesperson_id: 'staff-1', access_staff_ids: ['staff-1'], open_to_all: false };
+    const { app } = harness({
+      staff: [{ id: 'staff-9', user_id: 9 }],
+      mfg_sales_orders: [order(OLD, 'CANCELLED', mine), order(OLD2, 'CANCELLED', theirs), order(NEW, 'CONFIRMED', mine)],
+    }, new Set<string>());
+    for (const path of ['with-money', 'cancelled-with-money']) {
+      const body = await (await app.request(`/mfg-sales-orders/${path}`)).json() as { orders: Row[] };
+      expect(body.orders.map((o) => o.docNo)).toEqual([OLD]);
+    }
   });
 });

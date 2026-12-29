@@ -18,6 +18,7 @@ import { scmAreaAllows } from '../middleware/area-guard';
 import { canViewAllSales, canViewScmProductCost, hasHouzsPerm } from '../lib/houzs-perms';
 import { keepLineCosts, previousLines, stripLineCosts } from '../lib/renovation-cost-guard';
 import { resolveSalesScopeIds, soDocOutOfScope, soRowInScope, SO_SCOPE_COLS, type SoScopeRow } from '../lib/salesScope';
+import { salesOrderHidden } from '../lib/sales-doc-scope';
 import { quotationVisibleTo, visibleQuotationIds } from '../lib/renovation-quotation-scope';
 import { UUID_RE } from '../lib/doc-ref';
 import { activeCompanyId, companyDocPrefix } from '../lib/companyScope';
@@ -424,6 +425,8 @@ renovation.get('/lookups/projects', handle(null, async (c, { sqlRead }) => {
 renovation.get('/sales-orders/:docNo', handle(null, async (c, { sqlRead }) => {
   const docNo = param(c, 'docNo');
   const companyId = actorOf(c).companyId;
+  /* Purchasing raises POs from a contract they did not sell. */
+  if (!hasHouzsPerm(c, PERM.poSplit)) await refuseContractOutOfScope(c, docNo);
   const contract = await readContract(sqlRead, docNo, companyId);
   return c.json(docOut(c, { ...contract, billing: await billingView(sqlRead, docNo, companyId) }));
 }));
@@ -431,6 +434,7 @@ renovation.get('/sales-orders/:docNo', handle(null, async (c, { sqlRead }) => {
 renovation.patch('/sales-orders/:docNo', handle(PERM.quote, async (c, { tx }) => {
   const refused = pageEditRefusal(c, 'scm.sales.orders');
   if (refused) return refused;
+  await refuseContractOutOfScope(c, param(c, 'docNo'));
   const b = await json(c);
   const header = b.header !== undefined ? need(normaliseHeader(b.header)) : undefined;
   return c.json(await tx((db) => patchContract(db, actorOf(c), param(c, 'docNo'), {
@@ -445,6 +449,7 @@ renovation.patch('/sales-orders/:docNo', handle(PERM.quote, async (c, { tx }) =>
 renovation.post('/sales-orders/:docNo/status', handle(PERM.quote, async (c, { tx }) => {
   const refused = pageEditRefusal(c, 'scm.sales.orders');
   if (refused) return refused;
+  await refuseContractOutOfScope(c, param(c, 'docNo'));
   const b = await json(c);
   const s = z.enum(['RENO_CONFIRMED', 'RENO_IN_PROGRESS', 'RENO_COMPLETED', 'CLOSED', 'CANCELLED']).safeParse(b.status);
   if (!s.success) throw new RenoError(400, 'invalid_status', 'Unknown contract status.');
@@ -531,6 +536,7 @@ renovation.post('/sales-orders/:docNo/po-split', handle(PERM.poSplit, async (c, 
 
 renovation.get('/sales-orders/:docNo/billing', handle(null, async (c, { sqlRead }) => {
   const { companyId } = actorOf(c);
+  await refuseContractOutOfScope(c, param(c, 'docNo'));
   const view = await billingView(sqlRead, param(c, 'docNo'), companyId);
   return c.json({ ...view, autoBill: await autoBillState(sqlRead, companyId, view) });
 }));
@@ -572,6 +578,11 @@ async function scopedRefusal(c: C, docNo: string, allPerm: string, ownPerm: stri
     salespersonId: so.salesperson_id, accessStaffIds: so.access_staff_ids, openToAll: so.open_to_all,
   });
   return out ? c.json({ error: 'so_not_found', message: `Sales order ${docNo} does not exist.` }, 404) : null;
+}
+
+/** One contract is read and changed only by whoever may see its sales order (owner, 29 Dec 2026). */
+async function refuseContractOutOfScope(c: C, docNo: string): Promise<void> {
+  if (await salesOrderHidden(c, docNo)) throw new RenoError(404, 'so_not_found', `Sales order ${docNo} does not exist.`);
 }
 
 const billRefusal = (c: C, docNo: string) => scopedRefusal(c, docNo, PERM.bill, PERM.billOwn, 'billed');
@@ -748,6 +759,7 @@ renovation.post('/variation-orders/:id/approve', handle(PERM.voApply, async (c, 
 
 /* Qty, SKU or price edited on a contract line (SO page, project PO tab): one VO raised and approved for you. */
 renovation.post('/sales-orders/:docNo/line-edits', handle(PERM.voApply, async (c, ctx) => {
+  await refuseContractOutOfScope(c, param(c, 'docNo'));
   const b = await json(c);
   const s = z.object({
     title: z.string().max(200).optional(),

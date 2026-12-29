@@ -21,6 +21,7 @@ registerPaymentReceiptRoutes(mfgSalesOrders, blocked);
 // Legacy single-row payment fields on mfg_sales_orders (payment_method,
 mfgSalesOrders.get('/:docNo/payments', async (c) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo');
+  if (await blocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
   const { data, error } = await scopeToCompany(sb
     .from('mfg_sales_order_payments')
     .select(`${PAYMENT_COLS}, staff:collected_by ( name )`)
