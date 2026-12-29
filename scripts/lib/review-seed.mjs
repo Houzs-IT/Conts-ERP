@@ -58,6 +58,128 @@ export function demoPayslip(today) {
   };
 }
 
+/** Attendance from the first of last month to yesterday (not Sundays, nor the day of leave) and one approved leave each, so Clock, Me and
+ *  this month's pay estimate of the field sign-ins have something true to show. */
+async function fieldData(tx, today, now) {
+  const first = new Date(Date.parse(`${today.slice(0, 7)}-01T00:00:00Z`) - 864e5).toISOString().slice(0, 7) + '-01';
+  const punches = [], leaves = [];
+  const sunday = (on) => new Date(`${on}T00:00:00Z`).getUTCDay() === 0;
+  // A working day a little back, so the leave shows as asked for this year and no punch sits on it.
+  let away = day(today, -9);
+  if (sunday(away)) away = day(away, -1);
+  // In the first days of January that is last year, which Me does not list: take a day just ahead instead.
+  if (away.slice(0, 4) !== today.slice(0, 4)) away = day(today, 5);
+  for (const employee of ['rv-employee-1', 'rv-employee-2']) {
+    for (let on = first; on < today; on = day(on, 1)) {
+      if (sunday(on) || on === away) continue;
+      punches.push({ id: `rv-punch-${employee}-${on}`, employee_id: employee, work_date: on, clock_in_at: `${on}T01:00:00.000Z`, clock_out_at: `${on}T09:00:00.000Z`, created_at: now, updated_at: now });
+    }
+    leaves.push({ id: `rv-leave-${employee}`, employee_id: employee, type: 'annual', start_date: away, end_date: away, days: 1, reason: 'Sample family day',
+      status: 'approved', decided_at: now, created_at: now, updated_at: now });
+  }
+  await tx`insert into ${tx('attendance')} ${tx(punches)}`;
+  await tx`insert into ${tx('leaves')} ${tx(leaves)}`;
+}
+
+/** A few invented records for the office screens that would otherwise open empty. */
+async function officeExtras(tx, today, now) {
+  const insert = async (table, rows) => tx`insert into ${tx(table)} ${tx(rows)}`;
+  const stamp = { created_at: now, updated_at: now };
+  await insert('user_notifications', [[OFFICE, 'Sample notice: a repair was reported', '/operations/maintenance'], [CLEANER, 'Sample notice: a cleaning job is yours', '/portal'],
+    [TECHNICIAN, 'Sample notice: a repair is yours', '/portal']].map(([who, title, link], i) => ({ id: `rv-notice-${i + 1}`, user_id: who.id, kind: 'sample', title, body: 'Invented for the store review.', link, created_at: now })));
+  await insert('service_items', [['rv-item-1', 'SAMPLE-LINEN', 'Sample linen change', 'cleaning', 'laundry', 3000], ['rv-item-2', 'SAMPLE-AIRCON', 'Sample aircon service', 'maintenance', 'aircon', 12000]]
+    .map(([id, code, name, domain, category, default_price]) => ({ id, code, name, domain, category, unit_label: 'per visit', default_price, active: 1, ...stamp })));
+  // The second price of the first item starts later, so Scheduled changes lists it.
+  await insert('service_item_prices', [['rv-price-1', 'rv-item-1', day(today, -60), 3000, 2000], ['rv-price-2', 'rv-item-1', day(today, 30), 3200, 2100], ['rv-price-3', 'rv-item-2', day(today, -60), 12000, 9000]]
+    .map(([id, item_id, effective_from, owner_price, internal_cost]) => ({ id, item_id, effective_from, owner_price, internal_cost, created_at: now })));
+  await insert('agreement_templates', [{ id: 'rv-agreement-1', version: 1, title: 'Sample management agreement', created_at: now,
+    body: 'This sample agreement is between {{company_name}} and {{owner_name}} for unit {{unit_address}}. It starts on {{start_date}}. Invented for the store review.' }]);
+  await insert('unit_lettings', [{ id: 'rv-letting-1', unit_id: 'rv-unit-7', status: 'rented', tenant_name: 'Sample Tenant', tenant_phone: '+60 10-000 0000', starts_on: day(today, -300), ends_on: day(today, 60), monthly_rent: 250000, agent_fee: 250000, ...stamp }]);
+  await insert('owner_adjustments', [{ id: 'rv-adjustment-1', owner_id: 'rv-owner-2', unit_id: 'rv-unit-2', kind: 'charge', amount: 3500, description: 'Sample deduction: replacement key card', occurred_on: today, state: 'open', source: 'manual', ...stamp }]);
+}
+
+/** The job list a technician picks from, invented (the copy takes the real list's structure, not its rows). No kind
+ *  with a helper: the copy has one technician. */
+const JOB_KINDS = [
+  ['rv-kind-door', 'open_door', 'keys', 'Open door', {}, 2500, 1000],
+  ['rv-kind-defect', 'defect_check', 'check', 'Defect check', { asks_outsource: 1 }, 4000, 1500],
+  ['rv-kind-check', 'check_item', 'check', 'Check item', { asks_outsource: 1, needs_check_target: 1 }, 4000, 1500],
+  ['rv-kind-small', 'small_item', 'delivery', 'Small item', {}, 3000, 1200],
+  ['rv-kind-other', 'other', 'other', 'Other (type it)', { needs_free_text: 1 }, 3000, 1200],
+  ['rv-kind-pest', 'pest_control', 'other', 'Pest control', { direct_outsource: 1 }, 12000, null],
+];
+
+async function jobList(tx, today, now) {
+  await tx`insert into ${tx('maintenance_task_types')} ${tx(JOB_KINDS.map(([id, code, category, name, flags], i) => ({
+    id, code, category, name, asks_outsource: 0, needs_check_target: 0, needs_free_text: 0, direct_outsource: 0, with_helper: 0, ...flags,
+    sort_order: (i + 1) * 10, active: 1, created_at: now, updated_at: now })))}`;
+  await tx`insert into ${tx('maintenance_task_prices')} ${tx(JOB_KINDS.map(([type_id, , , , , dept_charge, tech_pay]) => ({
+    type_id, effective_from: day(today, -365), dept_charge, tech_pay, created_at: now })))}`;
+}
+
+/** Invented claims, meeting rooms, a meeting and IT requests, so those screens open with something on them
+ *  (functions/_lib/reviewStore.ts). */
+async function standInData(tx, today, now) {
+  const rows = [];
+  const row = (kind, id, owner, data) => rows.push([kind, id, owner, JSON.stringify(data)]);
+  const line = (department, amountSen, description) => ({ department, unitId: null, maintenanceIssueId: null, projectId: null, accountCode: null, amountSen, description });
+  [[OFFICE, 'shared', 1], [CLEANER, 'shared', 2], [TECHNICIAN, 'rental', 3]].forEach(([who, department, n]) => {
+    row('claim-receipt', `rv-receipt-${n}`, who.id, {
+      id: `rv-receipt-${n}`, receiptNo: `SAMPLE-R-000${n}`, submitterName: who.name, floatId: who === OFFICE ? null : `rv-float-${who.id}`, spendDate: today, amountSen: 1850 + n * 100,
+      vendorName: 'Sample Hardware', note: null, status: 'CHECKED', rejectReason: null, files: [],
+      lines: [{ ...line(department, 1850 + n * 100, 'Sample supplies'), ...(who === TECHNICIAN ? { maintenanceIssueId: 'rv-repair-1', targetLabel: 'Kitchen tap is dripping' } : {}) }],
+    });
+    row('it-ticket', `RVW-${n}`, who.id, {
+      code: `RVW-${n}`, type: 'bug', priority: 'medium', status: 'waiting_reporter', title: 'Sample request: a screen is slow', description: 'Invented for the store review.',
+      page_url: null, assignee_name: 'Sample Developer', created_at: now, updated_at: now, unread: false,
+      events: [{ id: n, kind: 'comment', author_kind: 'developer', author_name: 'Sample Developer', body: 'Sample reply: which screen was it?', from_value: null, to_value: null, created_at: now, attachments: [] }],
+    });
+  });
+  row('claim-request', 'rv-request-1', OFFICE.id, {
+    id: 'rv-request-1', requestNo: 'SAMPLE-PR-0001', type: 'PAYMENT', payeeName: 'Sample Hardware Supplies', amountSen: 42000, status: 'SUBMITTED', reason: null, createdAt: now,
+    wantedOn: null, note: null, lines: [line('shared', 42000, 'Sample order')], files: [], vouchers: [], requesterName: OFFICE.name,
+  });
+  [['Sample Meeting Room', 'Level 1', 8, '#2563eb'], ['Placeholder Room', 'Level 2', 4, '#16a34a']].forEach(([name, floor, seats, color], i) => {
+    row('meeting-room', String(i + 1), null, { id: i + 1, name, location: 'Sample office', floor, seats, equipment: ['Screen'], open_days: [1, 2, 3, 4, 5], open_from: 9, open_to: 18, color,
+      buffer_min: 0, max_hours: 4, advance_days: 90, active: true, closures: [] });
+  });
+  row('meeting', '1', OFFICE.id, {
+    id: 1, title: 'Sample weekly review', start: `${day(today, 1)}T02:00:00.000Z`, end: `${day(today, 1)}T03:00:00.000Z`, roomId: 1, organizer: OFFICE.id, bookedBy: OFFICE.id, attendees: ['rv-person-1'],
+    notes: null, video: { type: 'none', url: '' }, reminders: null, status: 'scheduled', startedAt: null, endedAt: null, seriesId: null, createdIn: 'Conts', linkId: null, guest: null,
+    guestEmails: [], history: [{ at: now, who: OFFICE.id, text: 'booked' }], files: [],
+  });
+  row('meeting', '2', OFFICE.id, {
+    id: 2, title: 'Sample handover briefing', start: `${today}T02:00:00.000Z`, end: `${today}T03:00:00.000Z`, roomId: 1, organizer: OFFICE.id, bookedBy: OFFICE.id, attendees: ['rv-person-2'],
+    notes: null, video: { type: 'none', url: '' }, reminders: null, status: 'scheduled', startedAt: null, endedAt: null, seriesId: null, createdIn: 'Conts', linkId: null, guest: null,
+    guestEmails: [], history: [{ at: now, who: OFFICE.id, text: 'booked' }], files: [],
+  });
+  for (const [kind, id, owner, data] of rows) await tx`insert into stand_in (kind, id, owner_id, data) values (${kind}, ${id}, ${owner}, ${data}::text::jsonb)`;
+}
+
+/** The figures that come from the company's books, which the copy cannot reach (its stand-ins answer nothing, see
+ *  review-clone.mjs): invented ones, so those screens are not blank. */
+async function bookFigures(tx) {
+  await tx.unsafe(`create or replace function review.owners_owed(p_month text)
+    returns table (kind text, invoice_no text, statement_id text, unit_id text, amount_sen bigint, voucher_no text, paid_on date, posted boolean) language sql stable as $f$
+    select 'PS'::text, 'SAMPLE-INV-' || n, null::text, 'rv-unit-' || n, (n * 41500)::bigint, case when n = 1 then 'SAMPLE-PV-1' end, case when n = 1 then current_date end, n = 1
+      from generate_series(1, 3) n where p_month < to_char(current_date, 'YYYY-MM') $f$`);
+  await tx.unsafe(`create or replace function review.ledger_unit_rent(p_from date, p_to date)
+    returns table (unit_id text, entry_date date, doc_no text, amount_sen bigint) language sql stable as $f$
+    select 'rv-unit-' || n, m::date, 'SAMPLE-RENT-' || n, (180000 + n * 1000)::bigint
+      from generate_series(7, 8) n, generate_series(date_trunc('month', p_from)::date, p_to - 1, interval '1 month') m where m >= p_from and m <= current_date $f$`);
+  await tx.unsafe(`create or replace function review.utility_payment_requests()
+    returns table (id text, request_no text, status text, amount_sen bigint, created_at timestamptz, reason text, decided_by text) language sql stable as $f$
+    select s.id, s.data ->> 'requestNo', s.data ->> 'status', (s.data ->> 'amountSen')::bigint, s.created_at, s.data ->> 'reason', s.data ->> 'decidedBy'
+      from stand_in s where s.kind = 'utility-request' $f$`);
+  // What was bought for a repair job, from the copy's own receipts.
+  await tx.unsafe('drop view if exists review.staff_receipt_job_lines');
+  await tx.unsafe(`create view review.staff_receipt_job_lines as
+    select l ->> 'maintenanceIssueId' as maintenance_issue_id, s.data ->> 'receiptNo' as receipt_no, s.data ->> 'status' as status,
+        (l ->> 'amountSen')::bigint as amount_sen, (s.data ->> 'spendDate')::date as spend_date
+      from review.stand_in s cross join lateral jsonb_array_elements(s.data -> 'lines') l
+     where s.kind = 'claim-receipt' and l ->> 'maintenanceIssueId' is not null and s.data ->> 'status' not in ('REPLACED', 'REJECTED')`);
+}
+
 /** Fills the empty copy. `hashes`: { office, cleaner, technician }, each a stored password form or NOT_SET. */
 export async function seed(tx, hashes, today, { future = 150, past = 45 } = {}) {
   await tx.unsafe('set local search_path = review');
@@ -124,7 +246,7 @@ export async function seed(tx, hashes, today, { future = 150, past = 45 } = {}) 
       const taskId = `rv-task-${u + 1}-${n}`, done = start + 3 < 0, mine = done || (u + n) % 3 !== 0;
       tasks.push({
         id: taskId, unit_id: unit.id, reservation_id: id, kind: 'turnover', state: done ? 'resolved' : mine ? 'assigned' : 'open', title: 'Turnover clean',
-        assignee_id: mine ? CLEANER.id : null, cleaner_id: mine ? 'rv-cleaner-1' : null, scheduled_for: `${checkOut}T11:00:00+08:00`, due_at: `${checkOut}T15:00:00+08:00`,
+        assignee_id: mine ? CLEANER.id : null, cleaner_id: mine ? 'rv-cleaner-1' : null, scheduled_for: `${checkOut}T11:00:00+08:00`, due_at: `${checkOut}T15:00:00+08:00`, amount: 8000, cleaner_pay: 4500,
         completed_at: done ? `${checkOut}T13:00:00+08:00` : null, completed_by: done ? CLEANER.id : null, requires_photo: 0, ...stamp,
       });
       if (mine) links.push({ id: `rv-link-${taskId}`, task_id: taskId, cleaner_id: 'rv-cleaner-1', user_id: CLEANER.id, position: 0, assigned_at: now });
@@ -139,11 +261,12 @@ export async function seed(tx, hashes, today, { future = 150, past = 45 } = {}) 
     assignee_kind: mine ? 'in_house' : null, assignee_user_id: mine ? TECHNICIAN.id : null, technician_id: mine ? 'rv-technician-1' : null,
     vendor_name: mine ? TECHNICIAN.name : null, ...stamp, ...extra,
   });
+  await jobList(tx, today, now);
   await insert('maintenance_issues', [
-    repair(1, 'rv-unit-1', 'Kitchen tap is dripping', 'plumbing', 'assigned', true),
-    repair(2, 'rv-unit-2', 'Bedroom air conditioner is not cold', 'aircon', 'assigned', true),
-    repair(3, 'rv-unit-3', 'Balcony light does not switch on', 'electrical', 'open', false),
-    repair(4, 'rv-unit-4', 'Wardrobe door hinge is loose', 'furniture', 'resolved', true, { resolved_at: now }),
+    repair(1, 'rv-unit-1', 'Kitchen tap is dripping', 'plumbing', 'assigned', true, { task_type_id: 'rv-kind-defect' }),
+    repair(2, 'rv-unit-2', 'Bedroom air conditioner is not cold', 'aircon', 'assigned', true, { task_type_id: 'rv-kind-defect' }),
+    repair(3, 'rv-unit-3', 'Balcony light does not switch on', 'electrical', 'open', false, { task_type_id: null }),
+    repair(4, 'rv-unit-4', 'Wardrobe door hinge is loose', 'furniture', 'resolved', true, { resolved_at: now, task_type_id: 'rv-kind-small' }),
   ]);
   // Bills for this month and for last month, which is the month an owner's page opens on.
   const lastMonthEnd = day(`${today.slice(0, 7)}-01`, -1);
@@ -157,5 +280,9 @@ export async function seed(tx, hashes, today, { future = 150, past = 45 } = {}) 
   })));
   await insert('message_threads', [{ id: 'rv-thread-1', guest_id: 'rv-guest-1', unit_id: 'rv-unit-1', guest_name: GUESTS[0], channel: 'airbnb', subject: 'Arrival time', is_read: 0, last_message_at: now }]);
   await insert('messages', [{ id: 'rv-message-1', thread_id: 'rv-thread-1', direction: 'inbound', body: 'Sample message: may we arrive at five?', sent_at: now, is_automated: 0 }]);
+  await fieldData(tx, today, now);
+  await officeExtras(tx, today, now);
+  await standInData(tx, today, now);
+  await bookFigures(tx);
   return { units: units.length, reservations: reservations.length, tasks: tasks.length };
 }

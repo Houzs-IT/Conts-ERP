@@ -31,7 +31,7 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, params, wait
   const method = request.method;
   const route = parts.join('/');
 
-  if (method === 'GET' && route === 'status') return json({ connected: meetingsConnected(env) });
+  if (method === 'GET' && route === 'status') return json({ connected: meetingsConnected(env) || !!env.REVIEW });
 
   const { hub, refusal } = await meetingsHubFor(env, session);
   if (!hub) return refusal;

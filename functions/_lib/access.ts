@@ -434,7 +434,7 @@ function rulesCached(env: Env, who: Who): Promise<Rules> {
  *  the supply chain engine, and the screens whose only job is another system. Their menu follows (levelsFor), and
  *  review.ts refuses their addresses. */
 const REVIEW_CLOSED_GROUPS = ['Supply chain', 'Service cases', 'Projects', 'Mail'];
-const REVIEW_CLOSED_KEYS = ['ledger', 'renoClaimReview', 'meetingRooms', 'integrations', 'health'];
+const REVIEW_CLOSED_KEYS = ['ledger', 'renoClaimReview'];
 export const reviewClosed = (a: Area): boolean => REVIEW_CLOSED_GROUPS.includes(a.group) || REVIEW_CLOSED_KEYS.includes(a.key);
 
 export function areaForPath(path: string): Area | null {
@@ -505,8 +505,10 @@ export function refusalFor(a: Access, method: string): string | null {
 export async function levelsFor(env: Env, who: Actor): Promise<Record<string, Level>> {
   const w = whoOf(who);
   const rules = isStaff(who) ? await rulesCached(env, w) : noRules;
-  return Object.fromEntries(AREAS.map(a => [a.key,
+  const levels: Record<string, Level> = Object.fromEntries(AREAS.map(a => [a.key,
     hasNoDeskAreas(who.role) || (env.REVIEW && reviewClosed(a)) ? 'none' : resolveFor(rules, w, a).level]));
+  // The AI Connector has no permission area: its menu entry's own key hides it from the store reviewer.
+  return env.REVIEW ? { ...levels, aiConnector: 'none' } : levels;
 }
 
 /** One area's level for the person, for a handler whose action belongs to a different area than the request's path
