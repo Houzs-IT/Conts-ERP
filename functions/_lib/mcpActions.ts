@@ -17,6 +17,7 @@
  * seconds (mcpInner.ts). Anything else stays 403.
  */
 import { COMPANY_DOMAINS, bodyAllowed, catalogEntry, deletesRowsUnallowed, entryMatches, fenceAdmits, isDeleteAction, isDeleteRoute, isOutside, outsideAddresses, queryAllowed } from './mcpCatalog';
+import { dayInMalaysia } from './format';
 import { mustNeverOpen } from './mcpOpenActions';
 
 export const ACTION_KINDS = ['meeting', 'email', 'mail_reply', 'reservation_note', 'cleaning_note', 'change'] as const;
@@ -354,7 +355,7 @@ export function reservationFlow(x: {
     chain.push({
       type: d.type === 'receipt' ? 'Official receipt' : d.type === 'invoice' ? 'Guest invoice' : str(d.typeLabel) || 'Document',
       number: str(d.docNo), status: d.voidedAt ? `void${d.voidReason ? ` (${str(d.voidReason)})` : ''}` : 'issued',
-      date: str(d.issuedAt).slice(0, 10) || null, amountRM: rm(d.amount), url: x.origin + (str(d.pdf) || `/api/guest-documents/${enc(str(d.id))}/pdf`),
+      date: dayInMalaysia(str(d.issuedAt)) || null, amountRM: rm(d.amount), url: x.origin + (str(d.pdf) || `/api/guest-documents/${enc(str(d.id))}/pdf`),
     });
   }
   if (x.payments !== null) {

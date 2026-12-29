@@ -1,6 +1,7 @@
 import { type Env, all, one, nowIso } from './db';
 import { channexConfigured, channexListWebhooks } from './channex';
 import { OVERDUE_TASKS_SQL, UNREADABLE_DUE_TASKS_SQL, mytDayOf } from './taskDue';
+import { dayInMalaysia } from './format';
 import { overdueCleans } from './cleanOverdue';
 import { hostplatformConfigured, hostplatformProperties } from './hostplatform';
 import { accountCounts } from '../../src/lib/accountState';
@@ -245,7 +246,7 @@ export async function measureHealth(env: Env, origin: string) {
     const on = (hooks.r.body?.data ?? []).some((w: any) => w.attributes?.callback_url === callbackUrl && w.attributes?.is_active !== false);
     const last = await one<{ at: string | null }>(env, "SELECT max(created_at) AS at FROM reservations WHERE channel IN ('airbnb','booking_com','agoda')");
     return on
-      ? { value: 'On', status: 'ok', summary: last?.at ? `Last reservation in ${last.at.slice(0, 10)}` : 'No reservation received yet' }
+      ? { value: 'On', status: 'ok', summary: last?.at ? `Last reservation in ${dayInMalaysia(last.at)}` : 'No reservation received yet' }
       : { value: 'Off', status: 'critical', summary: 'Not registered with Channex', detail: 'New reservations from the channels will not arrive on their own. Turn on live updates from Integrations.', link: integrations };
   });
 

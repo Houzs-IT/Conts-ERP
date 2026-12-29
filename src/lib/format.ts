@@ -135,6 +135,13 @@ export const relative = (iso: string, now: Date = new Date()) => {
   return date(iso);
 };
 
+/** YYYY-MM-DD: the Malaysian day of a stored time. The first ten letters of a UTC time are the day before from 00:00 to
+ *  08:00 Malaysian time. A plain day, or a time written without a zone, keeps its own day (the engine's date rule). */
+export const dayInMalaysia = (at: string): string => {
+  const [dd, mm, yyyy] = fmtDate(at).split('/');
+  return yyyy ? `${yyyy}-${mm}-${dd}` : at.slice(0, 10);
+};
+
 /** yyyy-mm-dd for an <input type="date"> value, normalised to the MYT date part. */
 export const dateInputValue = (iso: string) =>
   iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: MYT }) : '';

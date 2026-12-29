@@ -20,7 +20,7 @@ import { accountOrderNewer, columnControls, columnSaver, COLUMN_DRAG_TYPE, dropS
 import { useSession } from '../lib/session';
 import { isFieldRole } from '../lib/fieldRoles';
 import { resolveRelative, isRelative } from '../lib/relativeDates';
-import { rm, date as fmtDate, dateTime as fmtDateTime, count as fmtCount, plural } from '../lib/format';
+import { rm, date as fmtDate, dateTime as fmtDateTime, count as fmtCount, plural, dayInMalaysia } from '../lib/format';
 import { phone as fmtPhone } from '../lib/phone';
 import { useWidthAtLeast } from '../lib/useMedia';
 import { downloadTable, type ExportColumn, type ExportCell, type ExportKind } from '../lib/export';
@@ -456,7 +456,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
       else if (f.kind === 'select') { const set = new Set(v.split(',')); out = out.filter(r => c.filterMatch ? c.filterMatch(r, set) : set.has(String(typeOf(c) === 'status' && !c.value ? textOf(c, r) : rawOf(c, r) ?? ''))); }
       else if (f.kind === 'date') {
         const [a, b] = splitRange(v);
-        out = out.filter(r => { const d = String(rawOf(c, r) ?? '').slice(0, 10); return !!d && (!a || d >= a) && (!b || d <= b); });
+        out = out.filter(r => { const d = dayInMalaysia(String(rawOf(c, r) ?? '')); return !!d && (!a || d >= a) && (!b || d <= b); });
       } else if (f.kind === 'number') {
         const [a, b] = splitRange(v);
         const scale = typeOf(c) === 'money' ? 100 : 1;

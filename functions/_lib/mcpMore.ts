@@ -7,6 +7,7 @@
  *
  * Pure, so it is unit-tested (src/lib/mcpMore.test.mjs).
  */
+import { dayInMalaysia } from './format';
 import { rm } from './mcpQuick';
 
 type Obj = Record<string, unknown>;
@@ -16,7 +17,7 @@ const arr = (v: unknown): Obj[] => (Array.isArray(v) ? (v as unknown[]).map(obj)
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 /** A list reply's rows: `data`, `rows`, or the reply itself when it is an array. */
 export const rowsOf = (v: unknown): Obj[] => (Array.isArray(v) ? arr(v) : Array.isArray(obj(v).data) ? arr(obj(v).data) : arr(obj(v).rows));
-const ymd = (v: unknown) => str(v).slice(0, 10);
+const ymd = (v: unknown) => dayInMalaysia(str(v));
 
 /** YYYY-MM-DD plus n days. */
 export function addDays(day: string, n: number): string {

@@ -9,6 +9,7 @@
  *
  * Pure, so it is unit-tested (src/lib/mcpConts4.test.mjs).
  */
+import { dayInMalaysia } from './format';
 import { rm, pctChange, prevMonth, monthEnd, validRange, kpiFigures, kpiChange, RUNNING_NOTE } from './mcpQuick';
 import { addDays, daysBetween, rowsOf } from './mcpMore';
 
@@ -17,7 +18,7 @@ const num = (v: unknown): number => { const n = Number(v); return Number.isFinit
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : {});
 const arr = (v: unknown): Obj[] => (Array.isArray(v) ? (v as unknown[]).map(obj) : []);
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
-const ymd = (v: unknown) => str(v).slice(0, 10);
+const ymd = (v: unknown) => dayInMalaysia(str(v));
 const has = (o: Obj, k: string) => Object.prototype.hasOwnProperty.call(o, k) && o[k] !== null && o[k] !== undefined;
 const cut = (v: unknown, n: number) => { const s = str(v).replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 const pct = (n: number, d: number) => (d ? Math.round((n / d) * 1000) / 10 : 0);

@@ -6,6 +6,7 @@
  */
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from 'pdf-lib';
 import type { Snapshot } from './guestDocuments';
+import { dayInMalaysia } from './format';
 import { amountInWords } from './guestDocumentPdf';
 import { longDate, ringgit } from './letterhead';
 import { parsePhone, phone } from '../../src/lib/phone';
@@ -93,7 +94,7 @@ export async function guestDocumentPdf(s: Snapshot, voided: { at: string; reason
     notes.push({ text: amountInWords(s.total), f: bold });
     notes.push({ text: `Received on ${longDate(s.payment.receivedOn)}${s.payment.method ? ` by ${s.payment.method}` : ''}${s.payment.reference ? `, reference ${s.payment.reference}` : ''}. ${s.balance > 0 ? `Balance still due on this reservation: ${ringgit(s.balance)}.` : 'Nothing further is due on this reservation.'}`, f: font });
   } else {
-    notes.push({ text: s.balance <= 0 ? 'This reservation is paid in full. Thank you.' : s.booking.checkIn > s.issuedAt.slice(0, 10) ? `The balance of ${ringgit(s.balance)} is due before check-in.` : `The balance of ${ringgit(s.balance)} is due.`, f: font });
+    notes.push({ text: s.balance <= 0 ? 'This reservation is paid in full. Thank you.' : s.booking.checkIn > dayInMalaysia(s.issuedAt) ? `The balance of ${ringgit(s.balance)} is due before check-in.` : `The balance of ${ringgit(s.balance)} is due.`, f: font });
   }
   for (const n of notes) for (const line of wrap(n.text, R - L, 10, n.f)) { room(14); t(line, L, y, { f: n.f }); y -= 12.5; }
 

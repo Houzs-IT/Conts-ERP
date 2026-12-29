@@ -11,7 +11,7 @@ import { StatRow, StatTile } from '../../components/Metric';
 import { useApi } from '../../lib/useApi';
 import { useToast } from '../../components/Toast';
 import { api, errorMessage } from '../../lib/api';
-import { date as fmtDate, count, todayMyt, buildingName, personName } from '../../lib/format';
+import { date as fmtDate, count, todayMyt, buildingName, personName, dayInMalaysia } from '../../lib/format';
 import { useUrlState, SearchBox } from './listKit';
 
 /** Accounts payable > Contractor claims: what each maintenance job owes its technician or contractor (entered on the
@@ -26,7 +26,7 @@ interface Payload { ready: boolean; data: Claim[]; counts: { unpaid: number; pai
 type Paid = 'no' | 'yes' | 'all';
 
 const unitOf = (c: Claim) => `${buildingName(c.propertyName)} ${c.unitNumber ?? 'Building (no unit)'}`;
-const billedOn = (c: Claim) => c.billingDate ?? c.finishedAt?.slice(0, 10) ?? null;
+const billedOn = (c: Claim) => c.billingDate ?? (c.finishedAt ? dayInMalaysia(c.finishedAt) : null);
 
 export default function ContractorClaims() {
   const url = useUrlState();

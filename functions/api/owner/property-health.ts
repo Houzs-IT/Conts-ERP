@@ -1,5 +1,6 @@
 import { type Env, all, json } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
+import { dayInMalaysia } from '../../_lib/format';
 import { ownerFor } from '../../_lib/ownerScope';
 
 /** GET /api/owner/property-health — maintenance on the owner's units: everything open, plus what was finished in the last 90 days.
@@ -21,7 +22,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     issues: rows.map(i => ({
       id: i.id, unitLabel: `${i.property_name} ${i.unit_number}`, title: i.title, detail: i.detail, state: i.state,
       quotedAmount: i.quoted_amount, finalAmount: i.final_amount, vendorName: i.vendor_name, chargeTo: i.charge_to,
-      reportedAt: String(i.reported_at).slice(0, 10), resolvedAt: i.resolved_at ? String(i.resolved_at).slice(0, 10) : null,
+      reportedAt: dayInMalaysia(String(i.reported_at)), resolvedAt: i.resolved_at ? dayInMalaysia(String(i.resolved_at)) : null,
     })),
   });
 };
