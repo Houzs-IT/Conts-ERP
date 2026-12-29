@@ -5,6 +5,7 @@ import { count, rm } from '../../../lib/format';
 import { averageText, type KpiReview, type OfficeKpiPayload } from '../../../lib/cleanerKpi';
 import { useUrlState } from '../../finance/listKit';
 import { KpiCleanerTable } from './KpiCleanerTable';
+import { KpiNeedsCleaner } from './KpiNeedsCleaner';
 import { KpiPersonDetail } from './KpiPersonDetail';
 import { KpiReviewList, type ReviewActions } from './KpiReviewList';
 
@@ -39,7 +40,7 @@ export function KpiMonthBody({ payload, actions }: { payload: OfficeKpiPayload; 
       <KpiCleanerTable rows={payload.cleaners} canSeeMoney={actions.canSeeMoney} pickedId={url.get('kpiCleaner')} onPick={cleanerId => url.set({ kpiCleaner: cleanerId })}
         renderDetail={row => <KpiPersonDetail cleaner={row} actions={actions} reviews={payload.reviews.filter(review => review.cleaners.some(({ id }) => id === row.cleanerId))} />} />
       {unmatched.length > 0 && (
-        <div ref={unmatchedList} className="min-w-0 scroll-mt-20"><KpiReviewList title={`Needs a cleaner (${unmatched.length})`} reviews={unmatched} actions={actions} /></div>
+        <div ref={unmatchedList} className="min-w-0 scroll-mt-20"><KpiNeedsCleaner reviews={unmatched} actions={actions} /></div>
       )}
       {leftOutWithoutRow.length > 0 && <KpiReviewList title={`Left out (${leftOutWithoutRow.length})`} reviews={leftOutWithoutRow} actions={actions} />}
     </>

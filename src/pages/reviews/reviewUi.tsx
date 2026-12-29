@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Star } from 'lucide-react';
 import Icon from '../../components/Icon';
 import { cx } from '../../lib/design-tokens';
@@ -116,14 +116,29 @@ export const NO_WRITTEN_REVIEW = 'No written review, score only.';
 
 export function Clamp({ text, lines = 4 }: { text: string; lines?: number }) {
   const [open, setOpen] = useState(false);
-  const long = text.length > lines * 90 || text.split('\n').length > lines;
+  const [isTooLong, setIsTooLong] = useState(false);
+  const paragraphRef = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const paragraph = paragraphRef.current;
+    if (!paragraph) return;
+    const measureOverflow = (): void => {
+      const isRowClosed = paragraph.clientHeight === 0;
+      if (isRowClosed) return;
+      const lineHeightPx = parseFloat(getComputedStyle(paragraph).lineHeight);
+      setIsTooLong(paragraph.scrollHeight > lines * lineHeightPx + 1);
+    };
+    measureOverflow();
+    const resizeObserver = new ResizeObserver(measureOverflow);
+    resizeObserver.observe(paragraph);
+    return () => resizeObserver.disconnect();
+  }, [text, lines]);
   return (
     <div className="flex flex-col gap-1 items-start">
-      <p className="m-0 text-copy leading-[1.6] [text-wrap:pretty] whitespace-pre-line [overflow-wrap:anywhere]"
-        style={!open && long ? { display: '-webkit-box', WebkitLineClamp: lines, WebkitBoxOrient: 'vertical', overflow: 'hidden' } : undefined}>{text}</p>
-      {long && (
-        <button type="button" onClick={() => setOpen(o => !o)}
-          className="bg-transparent border-none p-0 cursor-pointer [font-family:inherit] text-copy font-semibold text-ink underline underline-offset-2">
+      <p ref={paragraphRef} className="m-0 text-copy leading-[1.6] [text-wrap:pretty] whitespace-pre-line [overflow-wrap:anywhere]"
+        style={!open ? { display: '-webkit-box', WebkitLineClamp: lines, WebkitBoxOrient: 'vertical', overflow: 'hidden' } : undefined}>{text}</p>
+      {isTooLong && (
+        <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)}
+          className="relative before:content-[''] before:absolute before:-inset-x-2 before:-inset-y-3 bg-transparent border-none p-0 cursor-pointer [font-family:inherit] text-copy font-semibold text-ink underline underline-offset-2">
           {open ? 'Show less' : 'Show more'}
         </button>
       )}

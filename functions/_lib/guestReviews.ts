@@ -91,7 +91,7 @@ export function stayOut(r: any, now = Date.now()) {
 export type GuestStay = ReturnType<typeof stayOut>;
 
 /** Airbnb stays for the Review guests tab. view: due (window open, not sent), sent, all (checked out in the last 30
- *  days). Newest checkout first. */
+ *  days). due: soonest to close first; the others: newest checkout first. */
 export async function guestStays(env: Env, o: { view: 'due' | 'sent' | 'all'; reservationId?: string | null; reviewId?: string | null; now?: Date }) {
   const today = mytDay(o.now);
   const lookback = new Date(Date.parse(`${today}T00:00:00Z`) - (o.view === 'due' ? GUEST_REVIEW_WINDOW_DAYS + 1 : 30) * 864e5).toISOString().slice(0, 10);
@@ -101,10 +101,10 @@ export async function guestStays(env: Env, o: { view: 'due' | 'sent' | 'all'; re
   else { where.push('r.check_out >= ?'); args.push(lookback); }
   if (o.view === 'due') where.push(`gr.state IS DISTINCT FROM 'sent'`);
   if (o.view === 'sent') where.push(`gr.state = 'sent'`);
-  const rows = await all<any>(env, `SELECT ${GS_COLUMNS} ${GS_FROM} WHERE ${where.join(' AND ')} ORDER BY r.check_out DESC, r.id LIMIT 300`, ...args);
+  const rows = await all<Record<string, unknown>>(env, `SELECT ${GS_COLUMNS} ${GS_FROM} WHERE ${where.join(' AND ')} ORDER BY r.check_out DESC, r.id`, ...args);
   const now = (o.now ?? new Date()).getTime();
   const out = rows.map(r => stayOut(r, now));
-  return o.view === 'due' && !o.reservationId ? out.filter(s => s.windowOpen) : out;
+  return o.view === 'due' && !o.reservationId ? out.filter(s => s.windowOpen).sort((a, b) => Date.parse(a.deadline) - Date.parse(b.deadline)) : out;
 }
 
 /** One stay with its guest review, or null when it is not a finished Airbnb stay. */

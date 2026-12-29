@@ -7,7 +7,7 @@ import { GUEST_REVIEW_WINDOW_DAYS, BAD_GUEST_SEND_DAY } from '../../../../src/li
 
 /** GET /api/reviews/guest-reviews?view=due|sent|all&reservationId=&reviewId= — Review guests: finished Airbnb stays and the
  *  host's review of each guest (functions/_lib/guestReviews.ts). due: the window is open and nothing has been sent,
- *  newest checkout first, with the time left. `counts` is over the due list. Real reservations only. */
+ *  soonest to close first, with the time left. `counts` is over the due list. Real reservations only. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;

@@ -56,7 +56,7 @@ export function CleanersView({ canReply }: { canReply: boolean }) {
   const url = useUrlState();
   const isTrend = url.get('view') === 'trend' || url.get('cleaner') !== '' || url.get('months') !== '';
   const isOldTrendLink = isTrend && url.get('view') !== 'trend';
-  useEffect(() => { if (isOldTrendLink) url.set({ view: 'trend' }); }, [isOldTrendLink, url]);
+  useEffect(() => { if (isOldTrendLink) url.set({ view: 'trend' }, { replace: true }); }, [isOldTrendLink, url]);
   const viewSwitch = (
     <Segmented<'kpi' | 'trend'> label="Cleaner view" value={isTrend ? 'trend' : 'kpi'}
           onChange={next => url.set(next === 'trend' ? { view: 'trend', kpiCleaner: null } : { view: null, cleaner: null, months: null })}

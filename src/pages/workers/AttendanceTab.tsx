@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../../lib/useStepParams';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Button } from '../../components/Button';
 import { ConfirmButton } from '../../components/ConfirmDialog';
@@ -117,7 +117,7 @@ function MonthFigures({ day, today }: { day: string; today: string }) {
 }
 
 export default function AttendanceTab() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const asked = params.get('day');
   const day = asked && /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : null;
   const { data, loading, error, reload } = useApi<DayPayload>(`/attendance${day ? `?date=${day}` : ''}`);
@@ -127,7 +127,7 @@ export default function AttendanceTab() {
   const [photo, setPhoto] = useState<{ src: string; title: string } | null>(null);
 
   const shown = data?.date ?? day ?? '';
-  const setDay = (d: string) => setParams(p => { const n = new URLSearchParams(p); n.set('day', d); return n; }, { replace: true });
+  const setDay = (nextDay: string) => setParams(current => { const next = new URLSearchParams(current); next.set('day', nextDay); return next; });
   const lines = data?.data ?? [];
   // Everyone active is listed, punched or not, so a missing punch shows; who is not in or on leave is also counted.
   const punched = lines.filter(l => l.punch);
@@ -141,7 +141,7 @@ export default function AttendanceTab() {
     const nextParams = new URLSearchParams(currentParams);
     if (name === ALL_DEPARTMENTS) nextParams.delete(DEPARTMENT_FILTER_PARAM); else nextParams.set(DEPARTMENT_FILTER_PARAM, name);
     return nextParams;
-  }, { replace: true });
+  });
 
   const columns = useMemo<Column<AttendanceLine>[]>(() => [
     { key: 'name', label: 'Employee', value: l => l.employee.name, hideable: false, width: 190,
