@@ -21,7 +21,6 @@ export const CLOSED = [
   "/api/public",
   "/api/portal",
   "/api/supplier-portal",
-  "/api/assr/portal",
   "/api/track",
   "/api/survey",
   "/api/mail-center/inbound",

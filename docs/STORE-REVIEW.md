@@ -89,6 +89,10 @@ The app uses it for a reviewer request only when all three of `REVIEW_SCM_ENGINE
 as the copy Worker's `REVIEW_SSO_SECRET`. With them, the reviewer also has claims (both My claims entries), Supply
 chain, Service cases, Projects, Mail Center and the ledger, all from the copy. Staff requests are not affected.
 
+The copy's screens site also needs the Pages variable `DEMO_COPY` = `1` beside its `API_ORIGIN`. With it, printed
+delivery and packing-list codes carry the copy's own address, and every no-login link (scan, portal, survey, calendar,
+client list) opens a page saying this is a demo copy. Never set it on the live or staging screens site.
+
 Not built yet: creating the database project and its schema, the `review_app` login and the `review_copy_marker`
 table, the invented data (the staff rows are `scripts/lib/review-engine-staff.mjs`), publishing the Worker and its
 screens site, and the settings above.

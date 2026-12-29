@@ -24,7 +24,20 @@
 interface PagesContext {
   request: Request;
   next: () => Promise<Response>;
+  /** DEMO_COPY is set on the store review copy's screens site only. */
+  env?: { DEMO_COPY?: string };
 }
+
+// The no-login pages (src/routing/appSurface.ts). The review copy opens none of them: it says what it is instead.
+const DEMO_NO_LOGIN = /^\/(d|c|b|cpo|portal|track|survey|reset|invite)(\/|$)/;
+export const DEMO_MARK = '<meta name="conts-demo-copy" content="1">';
+export const DEMO_NOTICE = "This is a demo copy with invented data. Links for customers, drivers and suppliers do not open here.";
+
+const demoPage = () =>
+  new Response(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Demo copy</title></head><body style="font-family:system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem"><h1>Demo copy</h1><p>${DEMO_NOTICE}</p></body></html>`,
+    { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "Content-Security-Policy": CSP_ENFORCED } },
+  );
 
 // Starting policy: tight where it matters (script-src 'self' — no eval, one hashed inline script),
 // realistic where the app needs it (style-src 'unsafe-inline' for React/CSS-in-JS
@@ -56,7 +69,9 @@ const CSP_REPORT_ONLY = [
 // app's iPhone photo converter (heic2any) starts a blob: worker and compiles code, which an enforced one would block.
 export const CSP_ENFORCED = ["object-src 'none'", "base-uri 'self'", FRAME_ANCESTORS].join("; ");
 
-export const onRequest = async ({ next }: PagesContext): Promise<Response> => {
+export const onRequest = async ({ request, next, env }: PagesContext): Promise<Response> => {
+  const demo = !!env?.DEMO_COPY;
+  if (demo && DEMO_NO_LOGIN.test(new URL(request.url).pathname)) return demoPage();
   const response = await next();
   const contentType = response.headers.get("Content-Type") || "";
   // Only decorate HTML documents — the CSP that matters governs the page, and
@@ -65,7 +80,12 @@ export const onRequest = async ({ next }: PagesContext): Promise<Response> => {
   const headers = new Headers(response.headers);
   headers.set("Content-Security-Policy-Report-Only", CSP_REPORT_ONLY);
   headers.set("Content-Security-Policy", CSP_ENFORCED);
-  return new Response(response.body, {
+  let body: BodyInit | null = response.body;
+  if (demo && body) {
+    body = (await response.text()).replace("<head>", `<head>${DEMO_MARK}`);
+    headers.delete("content-length");
+  }
+  return new Response(body, {
     status: response.status,
     statusText: response.statusText,
     headers,
