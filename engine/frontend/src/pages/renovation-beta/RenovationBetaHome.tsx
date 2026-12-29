@@ -25,8 +25,9 @@ import { BetaMotion, SPRING } from "./betaMotion";
 import { DataTable } from "../../components/DataTable";
 import { Pagination } from "../../components/Pagination";
 import type { Column } from "../../components/dataTableTypes";
-import { fetchProjectSos, soColumns, type ProjectSo } from "./renovationBetaSoColumns";
-import { readBoardCache, writeBoardCache } from "./boardCache";
+import { soColumns, type ProjectSo } from "./renovationBetaSoColumns";
+import { readBoardCache } from "./boardCache";
+import { listBoardQuery, listOrdersQuery, listStepsQuery, rememberOrderColumns } from "./projectListQueries";
 import { VariantsSkuList } from "./renovationBetaVariantsList";
 
 /** Each filter keeps its own columns (owner 2026-11-19). "All projects" stays on the original key so nobody's
@@ -187,10 +188,9 @@ function HomeScreen(): ReactElement {
   /* The last list shows at once and the server's answer replaces it (initialDataUpdatedAt 0 = always refetch). */
   const [cachedBoard] = useState(() => readBoardCache<Awaited<ReturnType<typeof boardApi.board>>>("board"));
   const [cachedSteps] = useState(() => readBoardCache<Awaited<ReturnType<typeof simpleApi.boardRows>>>("step-sla"));
-  const q = useQuery(boardKey(), async () => { const r = await boardApi.board(); writeBoardCache("board", r); return r; }, [],
+  const q = useQuery(listBoardQuery.key, listBoardQuery.read, [],
     cachedBoard ? { initialData: () => cachedBoard.data, initialDataUpdatedAt: () => 0 } : {});
-  // Step and SLA come from the current project board, so both screens agree while they run side by side.
-  const steps = useQuery(["renovation-beta", "step-sla"], async () => { const r = await simpleApi.boardRows(); writeBoardCache("step-sla", r); return r; }, [],
+  const steps = useQuery(listStepsQuery.key, listStepsQuery.read, [],
     cachedSteps ? { initialData: () => cachedSteps.data, initialDataUpdatedAt: () => 0 } : {});
   const slaById = useMemo(() => new Map((steps.data?.data ?? []).map((r) => [r.id, r])), [steps.data]);
   const phone = useIsPhone();
@@ -198,7 +198,7 @@ function HomeScreen(): ReactElement {
   const [soColumnsShown, setSoColumnsShown] = useState(false);
   // The phone page, tied to the view it was picked in: a new filter, sort or search starts again at page 1.
   const [phonePage, setPhonePage] = useState({ view: "", n: 1 });
-  const sos = useQuery(["renovation-beta", "project-sos"], () => fetchProjectSos(), [], { enabled: !phone && soColumnsShown });
+  const sos = useQuery(listOrdersQuery.key, listOrdersQuery.read, [], { enabled: !phone && soColumnsShown });
   const soByDoc = useMemo(() => new Map((sos.data ?? []).map((s) => [s.doc_no, s])), [sos.data]);
   const today = mytDay(new Date().toISOString());
   // The stage pressed in the stage row (owner, 19 Nov 2026), and within Design the step pressed in its second layer.
@@ -352,7 +352,11 @@ function HomeScreen(): ReactElement {
             key={`${tableKey}|${sort}`}
             tableId={tableKey}
             layoutSeedId="projects-home"
-            onDisplayKeys={(keys) => setSoColumnsShown(keys.some((k) => k.startsWith("so_")))}
+            onDisplayKeys={(keys) => {
+              const shown = keys.some((k) => k.startsWith("so_"));
+              setSoColumnsShown(shown);
+              rememberOrderColumns(shown);
+            }}
             documentLabel="Projects"
             rows={tableRows}
             columns={homeColumns(showPay, false)}
