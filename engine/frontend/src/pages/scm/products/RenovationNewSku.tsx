@@ -13,12 +13,13 @@ import { useRenovationCatalog } from '../../../vendor/scm/lib/renovation-catalog
 import { CatalogCategoryPicker } from './CatalogCategoryPicker';
 import { UomSelect } from './UomSelect';
 import { TinSizeInput } from '../../../vendor/scm/components/TinSizeInput';
-import { TIN_SIZE_HINT, tinSizeLabelOf } from '../../../vendor/scm/lib/sku-items';
+import { TIN_SIZE_HINT, isSoldByLitreContainer, tinSizeLabelOf } from '../../../vendor/scm/lib/sku-items';
 import { MISSING_FIELD_STYLE, missingFieldsMessage, scrollToFirstMissing } from '../../../lib/missingFields';
 import styles from '../Products.module.css';
 import { userErrorText } from '../../../lib/error-sentences';
 
-const defaultUom = (sub: string | null) => genericSkus().find((g) => g.sub === sub)?.uom ?? 'UNIT';
+const PAINT_SUB_CATEGORY = 'PAINT_SEALANT';
+const defaultUom = (sub: string | null) => sub === PAINT_SUB_CATEGORY ? 'CAN' : genericSkus().find((g) => g.sub === sub)?.uom ?? 'UNIT';
 
 export function RenovationNewSku({
   initialGroup,
@@ -42,12 +43,13 @@ export function RenovationNewSku({
   const [uomTouched, setUomTouched] = useState(false);
   const [branding, setBranding] = useState<'conts' | 'dream_crafter' | null>(null);
   const [litres, setLitres] = useState('');
-  const hasSize = group === 'RAW' && litres !== '';
-  const size = hasSize ? tinSizeLabelOf(litres) : null;
   // A trade's default unit may have been hidden under Units; a new SKU then starts on UNIT.
   const catalog = useRenovationCatalog();
   const pickable = catalog.pickableUoms(null);
   const unit = pickable.some((u) => u.code === uom) ? uom : 'UNIT';
+  const canHaveSize = group === 'RAW' && isSoldByLitreContainer(unit);
+  const hasSize = canHaveSize && litres !== '';
+  const size = hasSize ? tinSizeLabelOf(litres) : null;
   const [error, setError] = useState<string | null>(null);
   /* Every missing field at once, marked at the field, and the sentence follows what is typed (walk W3-11: one message at
      a time at the bottom, still there after the code was filled). */
@@ -118,6 +120,13 @@ export function RenovationNewSku({
               <span className={styles.fieldLabel}>UOM</span>
               <UomSelect value={unit} keep={null} onChange={(v) => { setUom(v); setUomTouched(true); }} />
             </label>
+            {canHaveSize && (
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>Size of one (optional)</span>
+                <TinSizeInput aria-label="Size in litres" className={styles.fieldInput} litres={litres} onLitresChange={(typedLitres) => { setLitres(typedLitres); setError(null); }} />
+                {size && code.trim() && <span className="break-words font-money text-[12px] text-ink-secondary">Code will be {code.trim()}-{size}</span>}
+              </label>
+            )}
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Branding</span>
               <select aria-label="Branding" className={styles.fieldInput} value={branding ?? ''} onChange={(e) => setBranding(e.target.value === 'conts' || e.target.value === 'dream_crafter' ? e.target.value : null)}>
@@ -126,13 +135,6 @@ export function RenovationNewSku({
                 <option value="dream_crafter">Dream Crafter</option>
               </select>
             </label>
-            {group === 'RAW' && (
-              <label className={styles.field}>
-                <span className={styles.fieldLabel}>Size (optional)</span>
-                <TinSizeInput aria-label="Size in litres" className={styles.fieldInput} litres={litres} onLitresChange={(typedLitres) => { setLitres(typedLitres); setError(null); }} />
-                {size && code.trim() && <span className="break-words font-money text-[12px] text-ink-secondary">Code will be {code.trim()}-{size}</span>}
-              </label>
-            )}
             <label className={`${styles.field} ${styles.formGridFull}`}>
               <span className={styles.fieldLabel}>Description</span>
               <input aria-label="Description" className={styles.fieldInput} value={description} onChange={(e) => setDescription(e.target.value)} />

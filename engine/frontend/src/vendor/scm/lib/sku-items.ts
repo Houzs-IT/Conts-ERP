@@ -73,3 +73,7 @@ export const tinSizeLabelOf = (litres: string): string | null => {
   const litreCount = Number(litres);
   return litres.trim() !== '' && Number.isFinite(litreCount) && litreCount > 0 ? `${litreCount}L` : null;
 };
+
+const LITRE_CONTAINER_UOMS = new Set(['CAN', 'PAIL', 'DRUM', 'BTL']);
+
+export const isSoldByLitreContainer = (uom: string): boolean => LITRE_CONTAINER_UOMS.has(uom.trim().toUpperCase());
