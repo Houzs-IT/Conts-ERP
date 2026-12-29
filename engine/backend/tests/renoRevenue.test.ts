@@ -11,6 +11,7 @@
      • a contract credit lowers revenue from the last tier back and Cr's the customer; a negative instalment Cr's the
        advance (the VO already lowered the customer); a credit above net billed is refused;
      • cancel clears the advance left: Dr advance / Cr customer;
+     • a contract with a lump sum of text only (no product inside it) is invoiced and booked like any other;
      • an inhouse contract's revenue names the In-house Reno team, on an invoice, a credit and a reversal alike;
      • an invoice refused at its issue is booked by hand once the cause is put right. */
 
@@ -242,6 +243,23 @@ describe('renovation invoices by the waterfall', () => {
       { account: '480-S012', dr: 100_000, cr: 0, party: null },
       { account: '503-0010', dr: 0, cr: 100_000, party: null },
     ]);
+  });
+
+  test('a lump sum with no product inside it no longer keeps the invoices out of the ledger', async () => {
+    const sb = harness({ items: [item('s1', 200_000, 'RN-SVC', 1), item('e1', 800_000, 'RN-ELEC', 2), item('a1', 100_000, 'RENO-ADJUST', 3)] });
+    sb.tables.reno_doc_sections = [{ id: 'sec-1', so_doc_no: SO, so_item_id: 'a1' }];
+    sb.tables.reno_doc_lines = [{ section_id: 'sec-1', so_item_id: null, qty: 1, measure: null, unit_price_sen: 0, amount_override_sen: null, is_foc: false }];
+    const { no, r } = await invoice(sb, 500_000);
+    expect(r).toMatchObject({ ok: true, status: 'posted' });
+    /* The 1,000 raises each line by a tenth: service 2,200, electrical 8,800. */
+    expect(journalOf(sb, 'SI', no)).toEqual([
+      { account: '480-S012', dr: 500_000, cr: 0, party: null },
+      { account: '505-0000', dr: 0, cr: 220_000, party: null },
+      { account: '501-0020', dr: 0, cr: 280_000, party: null },
+    ]);
+    /* Billed to the end, the revenue is the whole contract, the lump sum included. */
+    await invoice(sb, 600_000);
+    expect(revenueToDate(sb)).toBe(1_100_000);
   });
 
   test('a contract with no advance account leaves the invoice unposted, by name', async () => {
