@@ -220,7 +220,7 @@ export function renovationItemColumns(opts: {
     key: 'sizes',
     label: 'Sizes',
     width: '230px',
-    keepsWidth: true,
+    shouldKeepWidth: true,
     disableSort: true,
     getValue: (item) => (isGroupedItem(item) ? item.skus.map(sizeOf).join(', ') : 'One size'),
     render: (item) => (isGroupedItem(item) ? (

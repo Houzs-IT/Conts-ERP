@@ -130,7 +130,7 @@ export const withPaintRows = (
     };
     return {
       ...column,
-      ...(column.key === 'stock' ? { label: 'Stock by size', exportLabel: column.label, width: '260px', keepsWidth: true, align: 'left' as const } : {}),
+      ...(column.key === 'stock' ? { label: 'Stock by size', exportLabel: column.label, width: '260px', shouldKeepWidth: true, align: 'left' as const } : {}),
       render: (row) => (row.sizeSkus ? renderPaint(row, row.sizeSkus) : column.render(row)),
       getValue: (row) => (row.sizeSkus ? paintValue(row, row.sizeSkus) : column.getValue?.(row)),
       getFilterValues: (row) =>

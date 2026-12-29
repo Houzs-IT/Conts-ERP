@@ -57,7 +57,7 @@ export interface Column<T, L = never> {
   filterLabel?: (value: string) => string;
   /** Excluded from the column chooser AND pinned to the front (unreorderable). */
   alwaysVisible?: boolean;
-  keepsWidth?: boolean;
+  shouldKeepWidth?: boolean;
   /** Opt-out of sort for columns that have getValue but aren't meaningfully
    *  sortable (e.g. a selection checkbox column).
    *

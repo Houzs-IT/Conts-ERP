@@ -97,7 +97,7 @@ const fmtRm = (centi: number, currency = 'MYR'): string => fmtMoneySen(centi, cu
    comes from lib/anchoredPanel, which shortens it whenever the room on the
    chosen side is less than this. */
 const SUGGEST_LIST_MAX_H = 460;
-const SUGGEST_LIST_MIN_W = 256;
+const SUGGEST_LIST_MIN_WIDTH_PX = 256;
 
 const isBlankVariant = (v: unknown): boolean =>
   v === undefined || v === null || String(v).trim() === '';
@@ -1139,7 +1139,7 @@ const SoLineCardInner = ({
                class's absolute top:100%/left/right. */
             <ul
               className={styles.suggestList}
-              style={{ ...anchoredPanelStyle(menuPos), right: 'auto', marginTop: 0, minWidth: `min(${SUGGEST_LIST_MIN_W}px, calc(100vw - ${menuPos.left + 8}px))` }}
+              style={{ ...anchoredPanelStyle(menuPos), right: 'auto', marginTop: 0, minWidth: `min(${SUGGEST_LIST_MIN_WIDTH_PX}px, calc(100vw - ${menuPos.left + 8}px))` }}
             >
               {multiEnabled && candidates.length > 0 && (
                 /* Multi-add toggle (MobileSkuPicker.onPickMany parity). onMouseDown
