@@ -1,5 +1,6 @@
 import { type Env, all, one, json, fail } from './db';
 import type { Session } from './auth';
+import { reviewMeetings } from './reviewMeetings';
 
 /**
  * Meeting rooms shared by every company and every ERP (owner, 22 Nov 2026). The rooms, meetings, guest links and the
@@ -21,7 +22,7 @@ const TIMEOUT_MS = 20_000;
 const NOT_CONNECTED = 'Meetings is not connected on this system yet. Tell IT.';
 const UNREACHABLE = 'Meetings could not be reached. Try again in a moment.';
 
-export interface MeetingsHub { base: string; key: string; headers: Record<string, string> }
+export interface MeetingsHub { base: string; key: string; headers: Record<string, string>; review?: Env }
 
 export const hubBase = (env: Env) => (env.IT_HUB_URL ?? '').trim().replace(/\/+$/, '');
 export const hubKey = (env: Env) => (env.IT_HUB_API_KEY ?? '').trim();
@@ -37,14 +38,13 @@ export const mayManageRooms = (s: Session) => {
 
 /** The hub settings for this person, or the refusal to send. */
 export async function meetingsHubFor(env: Env, s: Session): Promise<{ hub: MeetingsHub; refusal: null } | { hub: null; refusal: Response }> {
-  if (!meetingsConnected(env)) return { hub: null, refusal: fail('NOT_CONFIGURED', NOT_CONNECTED, 501) };
+  if (!env.REVIEW && !meetingsConnected(env)) return { hub: null, refusal: fail('NOT_CONFIGURED', NOT_CONNECTED, 501) };
   const me = await one<{ email: string | null; full_name: string | null; side: string | null; department: string | null }>(env,
     `SELECT u.email, u.full_name, CASE WHEN d.side IN ('conts','dream_crafter') THEN d.side ELSE u.side END AS side, d.name AS department
        FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE u.id = ?`, s.userId);
   return {
     hub: {
-      base: hubBase(env),
-      key: hubKey(env),
+      ...(env.REVIEW ? { base: '', key: '', review: env } : { base: hubBase(env), key: hubKey(env) }),
       headers: {
         'X-Reporter-Id': clean(s.userId),
         'X-Person-Name': clean(me?.full_name || s.fullName || me?.email || s.email),
@@ -66,6 +66,7 @@ export function meetingsFetch(hub: MeetingsHub, path: string, init: RequestInit 
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${hub.key}`);
   for (const [k, v] of Object.entries(hub.headers)) headers.set(k, v);
+  if (hub.review) return reviewMeetings(hub.review, hub.headers, path, init);
   return fetch(`${hub.base}/api/v1/sys/meetings${path}`, { ...init, headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
 }
 

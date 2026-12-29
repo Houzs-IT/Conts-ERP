@@ -10,6 +10,7 @@ import {
   twoFactorAvailable, twoFactorTables,
 } from '../../_lib/twoFactor';
 import { accountRemovalStatus, fileAccountRemoval } from '../../_lib/accountRemoval';
+import { SIGN_IN_KEPT } from '../../_lib/review';
 
 /**
  * My account: the signed-in person's own sign-in security.
@@ -53,8 +54,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
       enabled: !!user?.totp_enabled_at,
       enabledAt: user?.totp_enabled_at ?? null,
       backupCodesLeft: user?.totp_enabled_at ? await backupCodesLeft(env, session.userId) : 0,
-      available: twoFactorAvailable(env) && tables,
-      unavailableReason: !tables ? NOT_MIGRATED : !twoFactorAvailable(env) ? UNAVAILABLE : null,
+      available: !env.REVIEW && twoFactorAvailable(env) && tables,
+      unavailableReason: env.REVIEW ? SIGN_IN_KEPT : !tables ? NOT_MIGRATED : !twoFactorAvailable(env) ? UNAVAILABLE : null,
       requiredForRole: twoStepRequired(settings, { ...session, extraDepartmentIds: (await placeOf(env, session.userId)).extraDepartmentIds }),
     },
     recentSignIns: recent.map(r => ({ at: r.at, ip: r.ip, userAgent: r.user_agent, result: r.result, method: r.method })),

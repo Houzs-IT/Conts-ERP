@@ -93,11 +93,12 @@ test('the schema the app names is the copy\'s on the review side', () => {
 });
 
 test('the engine and the other systems are closed, on the server and in the menu', async () => {
-  for (const [method, path] of [['GET', '/api/supply-chain/sso'], ['POST', '/api/supply-chain/engine'], ['GET', '/api/Supply-Chain//sso/'], ['GET', '/api/claims'],
-    ['GET', '/api/mcp'], ['POST', '/api/demo'], ['POST', '/api/integrations'], ['POST', '/api/account/2fa/setup'], ['GET', '/api/meetings']]) {
+  for (const [method, path] of [['GET', '/api/supply-chain/sso'], ['POST', '/api/supply-chain/engine'], ['GET', '/api/Supply-Chain//sso/'], ['GET', '/api/public/meetings'],
+    ['GET', '/api/mcp'], ['POST', '/api/demo'], ['POST', '/api/integrations'], ['POST', '/api/account/2fa/setup'], ['POST', '/api/system/health/hub-report']]) {
     assert.equal(reviewRefusal(new Request(`https://erp.example${path}`, { method }))?.status, 403, `${method} ${path}`);
   }
-  for (const path of ['/api/units', '/api/supply-chain/engine', '/api/field/tasks', '/api/reservations', '/api/owners', '/api/session']) {
+  for (const path of ['/api/units', '/api/supply-chain/engine', '/api/field/tasks', '/api/reservations', '/api/owners', '/api/session',
+    '/api/claims/me', '/api/meetings/bootstrap', '/api/it-support/tickets', '/api/integrations', '/api/system/health']) {
     assert.equal(reviewRefusal(new Request(`https://erp.example${path}`)), null, path);
   }
   const env = { REVIEW: true, TX: { unsafe: async () => [] } };

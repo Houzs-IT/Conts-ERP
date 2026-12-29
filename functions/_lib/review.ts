@@ -116,9 +116,12 @@ function within<T>(work: Promise<T>, ms: number): Promise<T> {
 
 /** What a reviewer may not use at all: the supply chain engine and its forwards, anything whose only job is another
  *  system, and Demo mode (it reads real rows). */
-const REFUSED = /^\/api\/(supply-chain|claims|mcp|ai-connector|meetings|public|connect|demo|auth\/(view-as|forgot-password|forgot-pin|reset-password))(\/|$)/;
+const REFUSED = /^\/api\/(supply-chain|mcp|ai-connector|public|connect|demo|auth\/(view-as|forgot-password|forgot-pin|reset-password))(\/|$)/;
 /** Refused for changes only. */
-const REFUSED_WRITES = /^\/api\/(integrations|import|account\/(password|2fa)|auth\/change-password)(\/|$)/;
+const REFUSED_WRITES = /^\/api\/(integrations|import|system|account\/(password|2fa)|auth\/change-password)(\/|$)/;
+/** Refused because the reserved sign-ins stay as the owner set them: said so, in those words. */
+const KEPT_SIGN_IN = /^\/api\/(account\/(password|2fa)|auth\/(change-password|forgot-password|forgot-pin|reset-password))(\/|$)/;
+export const SIGN_IN_KEPT = 'This is the demo sign-in for the store review, so its password, PIN and two-step sign-in are kept as they are. Nothing was changed.';
 
 export function reviewRefusal(request: Request): Response | null {
   const path = pathOf(request);
@@ -127,7 +130,9 @@ export function reviewRefusal(request: Request): Response | null {
   if (read && path === '/api/supply-chain/engine') return null;
   const areas = routeAreas(request.method, path);
   if (REFUSED.test(path) || (!read && REFUSED_WRITES.test(path)) || (areas?.length && areas.every(reviewClosed))) {
-    return fail('REVIEW_ACCOUNT', 'Not available in the review account.', 403);
+    const why = KEPT_SIGN_IN.test(path) ? SIGN_IN_KEPT : !read && /^\/api\/(integrations|system)(\/|$)/.test(path)
+      ? 'The demo shows this to look at only. Nothing was changed.' : 'Not available in the review account.';
+    return fail('REVIEW_ACCOUNT', why, 403);
   }
   return null;
 }

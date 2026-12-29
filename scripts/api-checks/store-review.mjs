@@ -269,8 +269,27 @@ async function readAll(cookie) {
   return { leaks, statuses, broken: [...broken] };
 }
 
+/** A form with files, as the screens send them. */
+async function send(path, cookie, fields) {
+  const form = new FormData();
+  for (const [name, value] of fields) form.append(name, value, ...(value instanceof Blob ? ['sample.pdf'] : []));
+  const r = await fetch(BASE + path, { method: 'POST', redirect: 'manual', headers: { cookie, origin: BASE }, body: form });
+  const text = await r.text();
+  let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: r.status, text, json };
+}
+const paper = () => new Blob(['%PDF-1.4 sample'], { type: 'application/pdf' });
+
+// Every outside address the app has a setting for points here: nothing of the reviewer's may arrive.
+const arrived = [];
+const outside = createServer((req, res) => { arrived.push(`${req.method} ${req.url}`); res.writeHead(503, { 'content-type': 'application/json' }); res.end('{}'); });
+await new Promise((r) => outside.listen(0, '127.0.0.1', r));
+const trap = `http://127.0.0.1:${outside.address().port}`;
+const OUTSIDE = ['SCM_ENGINE_API', 'SCM_ENGINE_SITE', 'IT_HUB_URL'].flatMap((k) => ['--binding', `${k}=${trap}`])
+  .concat(['SCM_ENGINE_SSO_SECRET', 'IT_HUB_API_KEY'].flatMap((k) => ['--binding', `${k}=zz-check-key-0123456789012345678901234567`]));
+
 try {
-  await start(as('pos_review'));
+  await start(as('pos_review'), ...OUTSIDE);
 
   // -- the real side warms its caches first ---------------------------------------------------------------------
   // Settings > Pricing changed from the built-in shares: a worker keeps them in memory.
@@ -295,6 +314,8 @@ try {
     `${warm.board.status} ${JSON.stringify(warm.board.json?.upliftShares)}`);
 
   // -- sign-ins -------------------------------------------------------------------------------------------------
+  await new Promise((r) => setTimeout(r, 3000)); // what the real person's requests left running has gone by now
+  const beforeReviewer = arrived.length;
   const office = await call('POST', '/api/auth/login', { body: { email: ' Store.Reviewer@theconts.com ', password } });
   check('the reviewer signs in to the office', office.status === 200 && !!office.cookie, `${office.status} ${office.text.slice(0, 200)}`);
   const cleaner = await call('POST', '/api/auth/login-pin', { body: { employeeId: '9001', pin } });
@@ -338,7 +359,7 @@ try {
   check('a real unit asked by id is not found', byId.status === 404, `${byId.status} ${byId.text.slice(0, 150)}`);
   const engine = await call('GET', '/api/supply-chain/engine', { cookie: office.cookie });
   check('the menu is told there is no supply chain engine', engine.status === 200 && engine.json?.enabled === false, engine.text);
-  for (const [method, path] of [['GET', '/api/supply-chain/sso'], ['POST', '/api/supply-chain/sso'], ['GET', '/api/Supply-Chain//sso'], ['GET', '/api/claims'], ['GET', '/api/mcp'], ['POST', '/api/demo'], ['POST', '/api/integrations'], ['POST', '/api/account/password'], ['GET', '/api/meetings']]) {
+  for (const [method, path] of [['GET', '/api/supply-chain/sso'], ['POST', '/api/supply-chain/sso'], ['GET', '/api/Supply-Chain//sso'], ['GET', '/api/mcp'], ['POST', '/api/demo'], ['POST', '/api/integrations'], ['POST', '/api/account/password'], ['GET', '/api/public/meetings'], ['POST', '/api/system/health/hub-report']]) {
     const res = await call(method, path, { cookie: office.cookie, body: method === 'POST' ? {} : undefined });
     check(`refused to the reviewer: ${method} ${path}`, res.status === 403 && res.json?.error?.code === 'REVIEW_ACCOUNT', `${res.status} ${res.text.slice(0, 120)}`);
   }
@@ -374,6 +395,78 @@ try {
     await Promise.all(held.map((c) => c.end({ timeout: 1 })));
   }
 
+  // -- what an outside service answers for real staff, the copy answers for the reviewer ------------------------
+  const ok = (name, res, test = true) => check(name, res.status >= 200 && res.status < 300 && test, `${res.status} ${res.text.slice(0, 300)}`);
+  const get = (path, who = office) => call('GET', path, { cookie: who.cookie });
+  const post = (path, body, who = office) => call('POST', path, { cookie: who.cookie, body });
+  const month = today.slice(0, 7);
+  for (const path of ['/api/claims/me', '/api/claims/suppliers', '/api/claims/units', '/api/claims/jobs', '/api/claims/formal-invoices', `/api/claims/receipts?month=${month}`, '/api/claims/requests', '/api/nav/badges']) {
+    ok(`claims answer: ${path}`, await get(path));
+  }
+  const handed = await send('/api/claims/receipts', cleaner.cookie, [['data', JSON.stringify({ spendDate: today, amountSen: 1234, vendorName: 'RVWRITE Shop', lines: [{ amountSen: 1234 }] })], ['file', paper()]]);
+  ok('the reviewer cleaner hands a receipt in', handed, !!handed.json?.receiptNo);
+  const mine = await get(`/api/claims/receipts?month=${month}`, cleaner);
+  const receipt = mine.json?.receipts?.find((r) => r.vendorName === 'RVWRITE Shop');
+  ok('...and it lists, with its paper', mine, !!receipt?.files?.[0]);
+  ok('...which opens', await get(`/api/claims/receipts/${receipt?.id}/files/${receipt?.files?.[0]?.id}`, cleaner));
+  const theirs = await get(`/api/claims/receipts/${receipt?.id}/files/${receipt?.files?.[0]?.id}`, technician);
+  check('...but not for the other field sign-in', theirs.status === 404, `${theirs.status}`);
+  ok('the petty cash shows', await get(`/api/claims/float?month=${month}`, cleaner), true);
+  ok('...and a top-up can be asked', await post('/api/claims/float/top-up-request', {}, cleaner));
+  const onJob = await send('/api/maintenance/issues/rv-repair-1/documents', technician.cookie, [['kind', 'purchase'], ['amountSen', '900'], ['file', paper()]]);
+  ok('the claim box in a repair job hands the receipt in', onJob, onJob.json?.receipt !== 'failed');
+  const repairs = await get('/api/maintenance/issues');
+  ok('...and the job shows what was bought for it', repairs, /"staffPurchasesSen":[1-9]/.test(repairs.text));
+  const asked = await send('/api/claims/requests', office.cookie, [['data', JSON.stringify({ type: 'PAYMENT', payeeName: 'RVWRITE Payee', amountSen: 5000, lines: [{ amountSen: 5000 }] })], ['file', paper()]]);
+  ok('the office sends a payment request', asked, !!asked.json?.requestNo);
+  const sent = (await get('/api/claims/requests')).json?.requests?.find((r) => r.payeeName === 'RVWRITE Payee');
+  ok('...and withdraws it', await post(`/api/claims/requests/${sent?.id}/withdraw`, {}));
+
+  const reported = await send('/api/it-support/tickets', office.cookie, [['title', 'RVWRITE report'], ['files', paper()]]);
+  ok('IT Support takes a report', reported, !!reported.json?.code);
+  const opened = await get(`/api/it-support/tickets/${reported.json?.code}`);
+  ok('...shows it', opened, opened.json?.ticket?.title === 'RVWRITE report');
+  ok('...with its file', await get(`/api/it-support/attachments/${opened.json?.events?.[0]?.attachments?.[0]?.id}`));
+  ok('...and takes a reply', await send(`/api/it-support/tickets/${reported.json?.code}/replies`, office.cookie, [['body', 'RVWRITE reply']]));
+  const notTheirs = await get(`/api/it-support/tickets/${reported.json?.code}`, cleaner);
+  check('...only for the person who sent it', [403, 404].includes(notTheirs.status), `${notTheirs.status}`);
+  const removal = await post('/api/account/removal-request', {}, cleaner);
+  ok('account removal can be asked for', removal);
+  const again = await get('/api/account/removal-request', cleaner);
+  ok('...and then shows as sent', again, !!again.json?.sentAt);
+
+  ok('meetings are connected', await get('/api/meetings/status'), true);
+  const rooms = await get('/api/meetings/bootstrap');
+  ok('...with invented rooms', rooms, rooms.json?.rooms?.length >= 2 && rooms.json.me === OFFICE.id);
+  const slot = { title: 'RVWRITE meeting', roomId: 2, organizer: OFFICE.id, attendees: [], guestEmails: ['guest@example.com'], videoType: 'none', start: `${today}T06:00:00.000Z`, end: `${today}T07:00:00.000Z` };
+  const booked = await post('/api/meetings/meetings', slot);
+  ok('...a meeting is booked', booked, !!booked.json?.ids?.[0]);
+  const twice = await post('/api/meetings/meetings', slot);
+  check('...the same room at the same time is refused', twice.status === 409 && !!twice.json?.conflict, `${twice.status} ${twice.text.slice(0, 200)}`);
+  const week = await get(`/api/meetings/calendar?from=${today}T00:00:00.000Z&to=${today}T23:00:00.000Z`);
+  ok('...it is on the calendar', week, week.text.includes('RVWRITE meeting'));
+  ok('...and cancelled', await post(`/api/meetings/meetings/${booked.json?.ids?.[0]}/cancel`, {}));
+  for (const path of ['/api/meetings/mine', '/api/meetings/links', '/api/meetings/log', '/api/meetings/unread-count']) ok(`meetings answer: ${path}`, await get(path));
+
+  ok('integrations open to look at', await get('/api/integrations'));
+  const health = await get('/api/system/health');
+  ok('system health opens, without the real database\'s size', health, health.text.includes('1.2 GB'));
+  const kept = await post('/api/account/password', { current: password, password: `${password}Z` });
+  check('a password change says the demo sign-in is kept as it is', kept.status === 403 && /kept as they are/.test(kept.json?.error?.message ?? ''), kept.text.slice(0, 200));
+
+  const owed = await get(`/api/statements/owner-ledger?month=${lastMonth}`);
+  ok('the books\' figures for owners are invented, not blank', owed, owed.json?.units?.some((u) => u.sen > 0));
+  const bills = await post('/api/expenses/utilities/payment-requests', { expenseIds: ['rv-expense-2'], provider: 'Water' });
+  ok('a utility bill is sent for payment in the copy', bills, !!bills.json?.requestNo);
+  await sql`insert into review.tasks (id, external_address, external_client, kind, state, title, amount, scheduled_for, created_at, updated_at)
+    values ('rv-outside-1', '9 Sample Street', 'Sample Client', 'turnover', 'open', 'Outside clean', 12000, ${today + 'T11:00:00+08:00'}, ${stamp}, ${stamp})`;
+  const invoiced = await post('/api/housekeeping/cleaning-invoices', { taskIds: ['rv-outside-1'], mode: 'combine', customerName: 'Sample Client' });
+  ok('an outside clean is invoiced in the copy', invoiced, !!invoiced.json?.invoice?.invoiceNo);
+  ok('...and lists', await get(`/api/housekeeping/cleaning-invoices?month=${month}`), true);
+  const invoiceId = invoiced.json?.invoice?.id;
+  ok('...prints', await get(`/api/housekeeping/cleaning-invoices/${invoiceId}/print`));
+  ok('...and takes a payment', await send(`/api/housekeeping/cleaning-invoices/${invoiceId}/payments`, office.cookie, [['paidAt', today], ['method', 'cash'], ['amount', '12000']]));
+
   // -- 3. every write -------------------------------------------------------------------------------------------
   const own = await call('POST', '/api/expenses', { cookie: office.cookie, body: { unitId: 'rv-unit-1', category: 'consumables', amount: 100, incurredOn: today, chargeTo: 'the_conts', description: 'RVWRITE check' } });
   const [{ n }] = await sql`select count(*)::int as n from review.expenses where description = 'RVWRITE check'`;
@@ -398,6 +491,9 @@ try {
   console.log(`      writes: ${JSON.stringify(statuses)}; 500 on: ${[...new Set(broken)].join(', ') || 'none'}`);
   const changed = differences(before, await picture());
   check('after every read and write by the reviewer, every table outside the copy is as it was', changed.length === 0, changed.join(', '));
+
+  await new Promise((r) => setTimeout(r, 2000));
+  check('nothing the reviewer did reached an outside address', arrived.length === beforeReviewer, arrived.slice(beforeReviewer, beforeReviewer + 8).join(' | '));
 
   // -- the second step of a real sign-in, with the reviewer\'s cookie still in the browser ------------------------
   const [second] = await sql`select id, email, password_hash, totp_enabled_at from pos.users where role = 'operations_staff' and is_active = 1 and id <> ${boss.id} order by id limit 1`;

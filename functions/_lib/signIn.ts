@@ -35,6 +35,7 @@ export async function accountDetails(env: Env, request: Request, user: SignInUse
     twoStepSetupRequired: await twoStepSetupDue(env, settings, { role: user.role, departmentId, extraDepartmentIds: place.extraDepartmentIds }, !!user.totp_enabled_at),
     demo: { allowed: demoMay, on: demoMay && demoAsked(request) },
     ...(hasViewAsHere(env, request) && { hasViewAs: true }),
+    ...(env.REVIEW && { review: true }),
     access: await levelsFor(env, { userId: user.id, role: user.role, side, departmentId, positionId, kind }),
   };
 }

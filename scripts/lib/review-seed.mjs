@@ -58,6 +58,64 @@ export function demoPayslip(today) {
   };
 }
 
+/** Invented claims, meeting rooms, a meeting and IT requests, so those screens open with something on them
+ *  (functions/_lib/reviewStore.ts). */
+async function standInData(tx, today, now) {
+  const rows = [];
+  const row = (kind, id, owner, data) => rows.push([kind, id, owner, JSON.stringify(data)]);
+  const line = (department, amountSen, description) => ({ department, unitId: null, maintenanceIssueId: null, projectId: null, accountCode: null, amountSen, description });
+  [[OFFICE, 'shared', 1], [CLEANER, 'shared', 2], [TECHNICIAN, 'rental', 3]].forEach(([who, department, n]) => {
+    row('claim-receipt', `rv-receipt-${n}`, who.id, {
+      id: `rv-receipt-${n}`, receiptNo: `SAMPLE-R-000${n}`, submitterName: who.name, floatId: who === OFFICE ? null : `rv-float-${who.id}`, spendDate: today, amountSen: 1850 + n * 100,
+      vendorName: 'Sample Hardware', note: null, status: 'CHECKED', rejectReason: null, files: [],
+      lines: [{ ...line(department, 1850 + n * 100, 'Sample supplies'), ...(who === TECHNICIAN ? { maintenanceIssueId: 'rv-repair-1', targetLabel: 'Kitchen tap is dripping' } : {}) }],
+    });
+    row('it-ticket', `RVW-${n}`, who.id, {
+      code: `RVW-${n}`, type: 'bug', priority: 'medium', status: 'waiting_reporter', title: 'Sample request: a screen is slow', description: 'Invented for the store review.',
+      page_url: null, assignee_name: 'Sample Developer', created_at: now, updated_at: now, unread: false,
+      events: [{ id: n, kind: 'comment', author_kind: 'developer', author_name: 'Sample Developer', body: 'Sample reply: which screen was it?', from_value: null, to_value: null, created_at: now, attachments: [] }],
+    });
+  });
+  row('claim-request', 'rv-request-1', OFFICE.id, {
+    id: 'rv-request-1', requestNo: 'SAMPLE-PR-0001', type: 'PAYMENT', payeeName: 'Sample Hardware Supplies', amountSen: 42000, status: 'SUBMITTED', reason: null, createdAt: now,
+    wantedOn: null, note: null, lines: [line('shared', 42000, 'Sample order')], files: [], vouchers: [], requesterName: OFFICE.name,
+  });
+  [['Sample Meeting Room', 'Level 1', 8, '#2563eb'], ['Placeholder Room', 'Level 2', 4, '#16a34a']].forEach(([name, floor, seats, color], i) => {
+    row('meeting-room', String(i + 1), null, { id: i + 1, name, location: 'Sample office', floor, seats, equipment: ['Screen'], open_days: [1, 2, 3, 4, 5], open_from: 9, open_to: 18, color,
+      buffer_min: 0, max_hours: 4, advance_days: 90, active: true, closures: [] });
+  });
+  row('meeting', '1', OFFICE.id, {
+    id: 1, title: 'Sample weekly review', start: `${day(today, 1)}T02:00:00.000Z`, end: `${day(today, 1)}T03:00:00.000Z`, roomId: 1, organizer: OFFICE.id, bookedBy: OFFICE.id, attendees: ['rv-person-1'],
+    notes: null, video: { type: 'none', url: '' }, reminders: null, status: 'scheduled', startedAt: null, endedAt: null, seriesId: null, createdIn: 'Conts', linkId: null, guest: null,
+    guestEmails: [], history: [{ at: now, who: OFFICE.id, text: 'booked' }], files: [],
+  });
+  for (const [kind, id, owner, data] of rows) await tx`insert into stand_in (kind, id, owner_id, data) values (${kind}, ${id}, ${owner}, ${data}::text::jsonb)`;
+}
+
+/** The figures that come from the company's books, which the copy cannot reach (its stand-ins answer nothing, see
+ *  review-clone.mjs): invented ones, so those screens are not blank. */
+async function bookFigures(tx) {
+  await tx.unsafe(`create or replace function review.owners_owed(p_month text)
+    returns table (kind text, invoice_no text, statement_id text, unit_id text, amount_sen bigint, voucher_no text, paid_on date, posted boolean) language sql stable as $f$
+    select 'PS'::text, 'SAMPLE-INV-' || n, null::text, 'rv-unit-' || n, (n * 41500)::bigint, case when n = 1 then 'SAMPLE-PV-1' end, case when n = 1 then current_date end, n = 1
+      from generate_series(1, 3) n where p_month < to_char(current_date, 'YYYY-MM') $f$`);
+  await tx.unsafe(`create or replace function review.ledger_unit_rent(p_from date, p_to date)
+    returns table (unit_id text, entry_date date, doc_no text, amount_sen bigint) language sql stable as $f$
+    select 'rv-unit-' || n, m::date, 'SAMPLE-RENT-' || n, (180000 + n * 1000)::bigint
+      from generate_series(7, 8) n, generate_series(date_trunc('month', p_from)::date, p_to - 1, interval '1 month') m where m >= p_from and m <= current_date $f$`);
+  await tx.unsafe(`create or replace function review.utility_payment_requests()
+    returns table (id text, request_no text, status text, amount_sen bigint, created_at timestamptz, reason text, decided_by text) language sql stable as $f$
+    select s.id, s.data ->> 'requestNo', s.data ->> 'status', (s.data ->> 'amountSen')::bigint, s.created_at, s.data ->> 'reason', s.data ->> 'decidedBy'
+      from stand_in s where s.kind = 'utility-request' $f$`);
+  // What was bought for a repair job, from the copy's own receipts.
+  await tx.unsafe('drop view if exists review.staff_receipt_job_lines');
+  await tx.unsafe(`create view review.staff_receipt_job_lines as
+    select l ->> 'maintenanceIssueId' as maintenance_issue_id, s.data ->> 'receiptNo' as receipt_no, s.data ->> 'status' as status,
+        (l ->> 'amountSen')::bigint as amount_sen, (s.data ->> 'spendDate')::date as spend_date
+      from review.stand_in s cross join lateral jsonb_array_elements(s.data -> 'lines') l
+     where s.kind = 'claim-receipt' and l ->> 'maintenanceIssueId' is not null and s.data ->> 'status' not in ('REPLACED', 'REJECTED')`);
+}
+
 /** Fills the empty copy. `hashes`: { office, cleaner, technician }, each a stored password form or NOT_SET. */
 export async function seed(tx, hashes, today, { future = 150, past = 45 } = {}) {
   await tx.unsafe('set local search_path = review');
@@ -157,5 +215,7 @@ export async function seed(tx, hashes, today, { future = 150, past = 45 } = {}) 
   })));
   await insert('message_threads', [{ id: 'rv-thread-1', guest_id: 'rv-guest-1', unit_id: 'rv-unit-1', guest_name: GUESTS[0], channel: 'airbnb', subject: 'Arrival time', is_read: 0, last_message_at: now }]);
   await insert('messages', [{ id: 'rv-message-1', thread_id: 'rv-thread-1', direction: 'inbound', body: 'Sample message: may we arrive at five?', sent_at: now, is_automated: 0 }]);
+  await standInData(tx, today, now);
+  await bookFigures(tx);
   return { units: units.length, reservations: reservations.length, tasks: tasks.length };
 }

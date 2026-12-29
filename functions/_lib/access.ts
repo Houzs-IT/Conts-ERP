@@ -434,7 +434,7 @@ function rulesCached(env: Env, who: Who): Promise<Rules> {
  *  the supply chain engine, and the screens whose only job is another system. Their menu follows (levelsFor), and
  *  review.ts refuses their addresses. */
 const REVIEW_CLOSED_GROUPS = ['Supply chain', 'Service cases', 'Projects', 'Mail'];
-const REVIEW_CLOSED_KEYS = ['ledger', 'renoClaimReview', 'meetingRooms', 'integrations', 'health'];
+const REVIEW_CLOSED_KEYS = ['ledger', 'renoClaimReview'];
 export const reviewClosed = (a: Area): boolean => REVIEW_CLOSED_GROUPS.includes(a.group) || REVIEW_CLOSED_KEYS.includes(a.key);
 
 export function areaForPath(path: string): Area | null {

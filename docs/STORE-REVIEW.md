@@ -75,13 +75,24 @@ The copy is built from the structure of `pos` as it stands, so it does not follo
   something the script does not copy (a partitioned table, a procedure), stops the build and says so; CI
   (`store-review`) runs it on every pull request.
 
+## What answers from the copy
+
+My claims, field Receipts and the claim box in a repair job; Meetings and rooms; IT Support and account removal;
+cleaning invoices; utility bills sent for payment. For real staff these go to another system. For a reviewer request
+they are answered from the copy (`functions/_lib/review*.ts`, table `review.stand_in`), so what the reviewer sends is
+kept there and reaches nobody. Numbers made there start with `SAMPLE-` or `RVW-`. A bill or receipt photo is not
+read: the demo fills in a sample reading. Figures that come from the books (owner payouts due, long-term rent,
+utility payment requests, what was bought for a repair) are invented.
+
+A copy built before this has no `stand_in` table: rebuild it (step 3) once the app with it is published.
+
 ## What the reviewer does not have
 
-Supply chain, Service cases, Projects, the ledger, Mail Center, meetings and rooms, claims, the AI Connector,
-integrations, system health, import, Demo mode, password and two-step changes. No email, WhatsApp, push, booking
-channel, calendar import, IT Hub, HR or AI call is made: none of those keys are given to a reviewer request and
-`fetch` refuses. No background job runs for it. Screens that read the books (owner payouts due, unit ledger rent,
-utility payment requests) show nothing.
+Supply chain, Service cases, Projects, the ledger, Mail Center, the AI Connector, import, Demo mode, the public
+booking pages. Integrations and system health open to look at only. Password, PIN and two-step changes are not made:
+the screen says the demo sign-in is kept as it is. No email, WhatsApp, push, booking channel, calendar import,
+IT Hub, video call, HR or AI call is made: none of those keys are given to a reviewer request and `fetch` refuses. No
+background job runs for it.
 
 Channel prices for the reviewer always use the built-in default shares (Airbnb 12%, Booking.com 18%, Agoda 16%)
 and commissions, not what Settings > Pricing says on either side.

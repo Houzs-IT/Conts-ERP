@@ -3,12 +3,15 @@ import { type Env, json, fail, inDemo } from './db';
 export const DEMO_NOTHING_SENT = 'Demo: nothing is sent to finance while Demo mode is on. Turn Demo mode off to send it.';
 import { type Session } from './auth';
 import { claimsAssertion, scmEngineConfigured } from './scmEngine';
+import { reviewClaims } from './reviewClaims';
 
 /** Staff receipts, petty cash and payment requests live in the engine (finance, 29 Oct 2026; design
  *  docs/superpowers/specs/2026-10-28-payment-requests-petty-cash-design.md §4.3). Property OS forwards each call, server
  *  to server, with a signed statement of who it is for; the engine checks it and limits every answer to that person.
  *  Nobody needs an engine account to hand in a receipt. */
 export async function forwardClaims(env: Env, session: Session, method: 'GET' | 'POST', enginePath: string, body?: unknown): Promise<Response> {
+  // The review sign-ins are answered from their own copy: nothing of theirs leaves this server.
+  if (env.REVIEW) return reviewClaims(env, session, method, enginePath, body);
   // Demo mode sends nothing to finance: a utility bill sent for payment, or sent again, would reach the real engine
   // (review, 13 Nov 2026). Reads stay live, as the session middleware reads real-only areas.
   if (method !== 'GET' && inDemo()) return fail('DEMO_MODE', DEMO_NOTHING_SENT, 409);
