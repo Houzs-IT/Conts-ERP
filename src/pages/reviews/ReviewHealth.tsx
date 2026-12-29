@@ -11,6 +11,7 @@ import { useUrlState, FilterSelect } from '../finance/listKit';
 import { ListToolbar } from '../../components/ListToolbar';
 import { AIRBNB_CATEGORIES, CATEGORY_FLAG_BELOW, categoryLabel } from '../../lib/reviewRules';
 import { CategoryGrid, TagChips } from './reviewUi';
+import { PlaceReviews } from './PlaceReviews';
 import type { PlaceRow } from './ReviewsOverview';
 
 export type CategoryAverages = Record<string, { average: number; reviews: number }>;
@@ -26,7 +27,7 @@ interface Health {
 /** Unit health: how guests rate one unit, one building or everything, category by category (out of 5, both
  *  channels), each month, with the categories under the flag line, the top compliments and complaints (Airbnb tags),
  *  and the units or buildings below it. A row or the unit link on a review opens it here. */
-export function ReviewHealth() {
+export function ReviewHealth({ canReply }: { canReply: boolean }) {
   const url = useUrlState();
   const unitId = url.get('unitId'), propertyId = url.get('propertyId');
   const months = ['6', '12', '24'].includes(url.get('months')) ? url.get('months') : '12';
@@ -130,6 +131,8 @@ export function ReviewHealth() {
               </div>
             </Card>
           )}
+
+          {(unitId || propertyId) && <PlaceReviews key={unitId || propertyId} place={unitId ? { unitId } : { propertyId }} canReply={canReply} />}
         </>
       )}
     </>

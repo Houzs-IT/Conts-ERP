@@ -61,7 +61,7 @@ export default function ReviewsPage() {
         {tab === 'all' && <ReviewFeed bad={false} canReply={canReply} />}
         {tab === 'bad' && <ReviewFeed bad canReply={canReply} />}
         {tab === 'guests' && <GuestReviews canWrite={canReply} />}
-        {tab === 'health' && <ReviewHealth />}
+        {tab === 'health' && <ReviewHealth canReply={canReply} />}
         {tab === 'cleaners' && <CleanersView canReply={canReply} />}
         {tab === 'outstanding' && <OutstandingStays />}
       </div>
