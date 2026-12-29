@@ -251,7 +251,7 @@ export async function readOrderDeposit(
      deposit (an order migrated from AutoCount whose deposit never became a
      ledger row), which a bare SUM over the payments table would miss. */
   const collectedSen = Math.max(0, autocountSen + soOrderPaidSen(
-    soPaidInputsOf(soRow as Record<string, unknown>, ledgerPaidSen, depositInLedger, 0),
+    soPaidInputsOf(soRow as Record<string, unknown>, ledgerPaidSen, depositInLedger, 0, 0),
   ));
 
   const sibRows = (sibs.data ?? []) as Array<Record<string, unknown>>;
@@ -579,7 +579,7 @@ export async function stampOrderDeposit(
     if (!doc) continue;
     if (autocountAhead === null && so.so_kind === 'RENOVATION') { unread.add(doc); continue; }
     const led = ledgerByDoc.get(doc) ?? { sum: 0, hasDeposit: false };
-    const collected = (autocountAhead?.get(doc) ?? 0) + soOrderPaidSen(soPaidInputsOf(so, led.sum, led.hasDeposit, 0));
+    const collected = (autocountAhead?.get(doc) ?? 0) + soOrderPaidSen(soPaidInputsOf(so, led.sum, led.hasDeposit, 0, 0));
     for (const [id, take] of allocateOrderDeposit(collected, invoicesByDoc.get(doc) ?? [])) {
       applied.set(id, take);
     }

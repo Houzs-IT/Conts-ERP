@@ -149,6 +149,9 @@ type SoHeader = {
   paid_outside_ledger_sen?: number | null;
   /* Receipts taken on this order's live invoices, inside paid_sen_total (GET /:docNo). Printed as one row. */
   paid_on_invoices_sen?: number | null;
+  /* What the customer had paid in AutoCount before go-live, inside paid_sen_total (GET /:docNo). Printed as one row;
+     null when the server could not read it, and the print then refuses. */
+  paid_before_golive_sen?: number | null;
   /* POS handover customer signature (data-URL or bare base64 PNG). */
   signature_b64?: string | null;
   /* Owner 2026-07 — brand letterhead. Stamped by GET /:docNo (SOFA→ZANOTTI,
@@ -880,14 +883,16 @@ export async function renderSalesOrderInto(
   // instead of the legacy single-row header columns (deprecated PR-C).
   /* A quotation has no payments block: nothing is paid on a quotation. */
   if (!(opts?.quotation || opts?.timetable)) {
+  if (header.paid_before_golive_sen === null) throw new Error('What this customer paid before go-live could not be read, so the balance on the print would be too high. Try again.');
   if (ty > 250) { doc.addPage(); ty = margin; }
   doc.setFontSize(10);
   doc.setFont('helvetica', 'bold');
   doc.text('PAYMENTS RECEIVED', margin, ty);
   ty += 4;
 
+  const earlierSen = Math.max(0, header.paid_before_golive_sen ?? 0);
   const onInvoicesSen = Math.max(0, header.paid_on_invoices_sen ?? 0);
-  if (payments.length === 0 && onInvoicesSen === 0) {
+  if (payments.length === 0 && onInvoicesSen === 0 && earlierSen === 0) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
     doc.setTextColor(110);
@@ -902,8 +907,10 @@ export async function renderSalesOrderInto(
       p.collected_by_name ?? '—',
       fmtRm(p.amount_sen, header.currency),
     ]);
+    /* Paid before go-live: one row with no date, the receipts themselves being in AutoCount (owner, 29 Dec 2026). */
+    if (earlierSen > 0) payRows.unshift(['—', 'Earlier payments', '—', '—', fmtRm(earlierSen, header.currency)]);
     /* Money taken on the order's sales invoices is paid on the order too (click sweep F31). */
-    if (onInvoicesSen > 0) payRows.push(['', 'Paid on sales invoices', '—', '—', fmtRm(onInvoicesSen, header.currency)]);
+    if (onInvoicesSen > 0) payRows.push(['—', 'Paid on sales invoices', '—', '—', fmtRm(onInvoicesSen, header.currency)]);
     autoTable(doc, {
       startY: ty,
       head: [['Date', 'Method', 'Approval Code', 'Collected By', 'Amount']],
@@ -1108,10 +1115,10 @@ export async function renderSalesOrderInto(
     listed RM 500 and RM 7,757 but printed "Paid to date RM 500.00". Without the split (an older server, a consignment
     order) it falls back to the header total, then to the rows. */
 export function soPdfPaidSen(
-  header: Pick<SoHeader, 'paid_sen_total' | 'paid_outside_ledger_sen' | 'paid_on_invoices_sen'>,
+  header: Pick<SoHeader, 'paid_sen_total' | 'paid_outside_ledger_sen' | 'paid_on_invoices_sen' | 'paid_before_golive_sen'>,
   payments: ReadonlyArray<Pick<SoPayment, 'amount_sen'>>,
 ): number {
-  const rows = payments.reduce((sum, p) => sum + (p.amount_sen || 0), 0) + Math.max(0, header.paid_on_invoices_sen ?? 0);
+  const rows = payments.reduce((sum, p) => sum + (p.amount_sen || 0), 0) + Math.max(0, header.paid_on_invoices_sen ?? 0) + Math.max(0, header.paid_before_golive_sen ?? 0);
   if (typeof header.paid_outside_ledger_sen === 'number') return header.paid_outside_ledger_sen + rows;
   return typeof header.paid_sen_total === 'number' ? header.paid_sen_total : rows;
 }

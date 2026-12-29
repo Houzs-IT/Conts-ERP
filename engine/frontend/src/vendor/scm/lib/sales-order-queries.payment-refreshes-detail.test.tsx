@@ -75,6 +75,9 @@ describe('soPdfPaidSen: Paid to date agrees with the payments printed', () => {
   test('a legacy header deposit outside the ledger is still counted', () => {
     expect(soPdfPaidSen({ paid_sen_total: 925700, paid_outside_ledger_sen: 100000 }, rows)).toBe(925700);
   });
+  test('money paid in AutoCount before go-live is counted, as the row the print lists for it', () => {
+    expect(soPdfPaidSen({ paid_sen_total: 945700, paid_outside_ledger_sen: 0, paid_before_golive_sen: 120000 }, rows)).toBe(945700);
+  });
   test('without the split (older server, consignment) the header total stands, then the rows', () => {
     expect(soPdfPaidSen({ paid_sen_total: 12300 }, rows)).toBe(12300);
     expect(soPdfPaidSen({}, rows)).toBe(825700);

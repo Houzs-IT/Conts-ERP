@@ -6,7 +6,7 @@
 
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ConvertPicker, RefundPicker } from '../../vendor/scm/components/OrderMoneyPanel';
+import { ConvertPicker, RefundPicker, leftText } from '../../vendor/scm/components/OrderMoneyPanel';
 import { newOrderWithMoneyHref, useOrdersWithMoney, type ConvertPick, type ConvertSource } from '../../vendor/scm/lib/so-money-queries';
 import { fmtSen } from '../../vendor/shared/format';
 
@@ -45,7 +45,7 @@ export const CancelledMoneyActions = ({ ticked, onDone }: { ticked: TickedOrder[
     <div className="mb-3 rounded-lg border border-primary/40 bg-primary-soft px-4 py-2.5" data-testid="cancelled-money-bar" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', fontSize: 'var(--fs-13)' }}>
         <b>{allCancelled ? 'Cancelled orders' : 'Money on these orders'}</b>
-        <span>{fmtSen(total)} still on {rows.length === 1 ? 'this order' : `these ${rows.length} orders`}{!allCancelled && movable < total ? ` · ${fmtSen(movable)} can move` : ''}</span>
+        <span>{rows.length === 1 ? 'On this order' : `On these ${rows.length} orders`}: {leftText(total, movable >= total)}{movable < total ? ` · ${fmtSen(movable)} can move` : ''}</span>
         <span style={{ flex: 1 }} />
         {mode === 'idle' && (
           <>

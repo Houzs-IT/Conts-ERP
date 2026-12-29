@@ -7,8 +7,10 @@
 
    Under the payments table of a saved order, once it collected something:
    paid · refunded (the vouchers, with their status) · moved (to which
-   orders) · REMAINING, and for a live order what it keeps. Two buttons when
-   something is left:
+   orders) · what can still be refunded or moved, and for a live order what
+   it keeps. Never "remaining": beside the order's Balance that read as the
+   money still to collect (owner, 29 Dec 2026). Two buttons when something is
+   left:
 
      [Refund]   an amount (part or all) and a note → a Customer Refund
                 voucher DRAFT for Finance, on the salesperson's behalf; only
@@ -46,12 +48,18 @@ const btn: React.CSSProperties = {
 const primary: React.CSSProperties = { ...btn, background: 'var(--c-ink, #221f20)', color: 'var(--c-paper, #fff)', borderColor: 'var(--c-ink, #221f20)' };
 const muted: React.CSSProperties = { color: 'var(--fg-muted)' };
 
-/** The figures line — pure, so a test reads it without the buttons. */
+/** What is left to give back; `movesToo` when all of it may also move to another order. */
+export const leftText = (sen: number, movesToo: boolean): string =>
+  sen > 0 ? `${fmtRm(sen)} can be refunded${movesToo ? ' or moved' : ''}` : `nothing left to refund${movesToo ? ' or move' : ''}`;
+
+/** The figures line — pure, so a test reads it without the buttons. Paid is the order's own Paid, what AutoCount
+    collected before go-live included and named, since none of that can be refunded or moved from here. */
 export function moneySummary(m: OrderMoney): string {
-  const parts = [`Paid ${fmtRm(m.bookedSen)}`];
+  const before = Math.max(0, m.beforeGoLiveSen ?? 0);
+  const parts = [`Paid ${fmtRm(m.bookedSen + before)}${before > 0 ? ` (${fmtRm(before)} before go-live)` : ''}`];
   if (m.refundedSen > 0) parts.push(`Refunded ${fmtRm(m.refundedSen)}`);
   if (m.convertedSen > 0) parts.push(`Moved ${fmtRm(m.convertedSen)}`);
-  parts.push(`Remaining ${fmtRm(m.remainingSen)}`);
+  parts.push(leftText(m.remainingSen, keepLine(m) === null));
   return parts.join(' · ');
 }
 

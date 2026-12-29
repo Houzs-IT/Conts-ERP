@@ -26,6 +26,7 @@ vi.mock('../vendor/scm/components/ConfirmDialog', () => ({ useConfirm: () => vi.
 vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ can: () => false, user: null }) }));
 
 import { AddPaymentSheet, RecordedPaymentsList, type RecordedPayment } from './RecordedPayments';
+import { carriedPaymentRows } from '../vendor/scm/components/PaymentsTable';
 import { PaymentInfoBlock } from './PaymentInfoBlock';
 import { CONVERT_LABEL } from '../vendor/scm/lib/so-money-queries';
 
@@ -115,5 +116,20 @@ describe('a stored converted row', () => {
     render(<RecordedPaymentsList docNo={DOC} payments={[movedOut]} staff={STAFF} canEdit draftUnlocked onChanged={() => {}} />);
     expect(screen.queryByLabelText('Edit payment')).toBeNull();
     expect(screen.queryByLabelText('Delete payment')).toBeNull();
+  });
+});
+
+/* Owner, 29 Dec 2026: the phone's Paid counts what AutoCount collected before go-live; its list adds up to it. */
+describe('money that counts in Paid with no payment row', () => {
+  it('is listed, read only, and an order with nothing else does not say no payments were recorded', () => {
+    render(<RecordedPaymentsList docNo={DOC} payments={[]} staff={STAFF} canEdit draftUnlocked carried={carriedPaymentRows(120_000, 0)} onChanged={() => {}} />);
+    expect(screen.getByText('Paid before go-live')).toBeTruthy();
+    expect(screen.getByText('RM1,200.00')).toBeTruthy();
+    expect(screen.queryByText('No payments recorded.')).toBeNull();
+    expect(screen.queryByLabelText('Edit payment')).toBeNull();
+    expect(screen.queryByLabelText('Delete payment')).toBeNull();
+    cleanup();
+    render(<RecordedPaymentsList docNo={DOC} payments={[]} staff={STAFF} canEdit draftUnlocked onChanged={() => {}} />);
+    expect(screen.getByText('No payments recorded.')).toBeTruthy();
   });
 });

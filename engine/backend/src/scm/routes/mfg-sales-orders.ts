@@ -112,8 +112,9 @@ import { splitSofaBuildIntoModuleLines, distributeBuildDiscount } from '../share
    so every surface ranks identically. */
 import { orderSofaModuleRowsWithinBuilds, sortSoLinesByGroupRank } from '../shared/so-line-display';
 import { PAYMENT_METHOD_CODES } from '../shared/payment-methods';
-import { soPaidSen, soBalanceSen, soPaidInputsOf } from '../shared/so-outstanding';
+import { soPaidSen, soOrderPaidSen, soBalanceSen, soPaidInputsOf } from '../shared/so-outstanding';
 import { readSoInvoiceReceipts } from '../lib/so-invoice-receipts';
+import { readSoPaidBeforeGoLive } from '../lib/so-paid-before-golive';
 /* Task 5 — mint one-shot SKUs at SO create when a line carries an extra add-on
    charge (gated by so_settings.pos_remark_extra_auto_sku). Pure code-resolution
    + row-build lives in the lib; this route batches the DB collision check. */
@@ -1750,7 +1751,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   );
   /* Everything below that needs only the header and the line ids starts here, together; each is awaited where it was
      read before, so a failure still surfaces there (12 waits in a row were 1.8 to 2.3 s of opening an order). */
-  const header = h.data as { debtor_code?: string | null; salesperson_id?: string | null; project_id?: unknown };
+  const header = h.data as { debtor_code?: string | null; salesperson_id?: string | null; project_id?: unknown; so_kind?: string | null };
   const companyId = activeCompanyId(c) ?? null;
   const lineIds = itemRows.map((it) => it.id);
   const debtorCode = header.debtor_code ?? null;
@@ -1760,7 +1761,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   const creditRead = eager(debtorCode ? getCustomerCreditBalance(sb, debtorCode, companyId) : Promise.resolve(0));
   const paymentsRead = eager(Promise.resolve(sb.from('mfg_sales_order_payments').select('amount_sen, is_deposit').eq('so_doc_no', docNo)));
   const invoiceReceiptsRead = eager(readSoInvoiceReceipts(sb, [docNo], companyId));
-  const autocountRead = eager(Promise.resolve(sb.from('so_autocount_received').select('received_sen').eq('so_doc_no', docNo).maybeSingle()));
+  const beforeGoLiveRead = eager(readSoPaidBeforeGoLive(sb, [{ doc_no: docNo, so_kind: header.so_kind }], companyId));
   const poLockRead = eager(amendDateLocked ? Promise.resolve(false) : soPoLocked(sb, docNo));
   const fairRead = eager(loadLinkedFair(c.env.DB as unknown as FairDb, activeCompanySql(c, 'p.company_id'), header.project_id));
   const brandingRead = eager(deriveDisplayBrandingRowByDoc(sb, c, [docNo]));
@@ -1837,16 +1838,14 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   const invRec = (await invoiceReceiptsRead)();
   if (!invRec.ok) console.error('[so-detail] invoice receipts read failed:', docNo, invRec.reason);
   const paidOnInvoicesSen = invRec.ok ? invRec.sen.get(docNo) ?? 0 : 0;
-  const paidInputs = soPaidInputsOf(h.data as Record<string, unknown>, paidLedgerSen, depositInLedger, paidOnInvoicesSen);
+  /* Conts: what the customer had paid in AutoCount before go-live. No payment row carries it, so the page, the phone and
+     the print each list it on a line of its own. Not readable is null, never 0: the print then refuses, since its balance
+     would ask the customer for that money again (owner, 29 Dec 2026). */
+  const before = (await beforeGoLiveRead)();
+  if (!before.ok) console.error('[so-detail] paid before go-live read failed:', docNo, before.reason);
+  const paidBeforeGoLiveSen = before.ok ? before.sen.get(docNo) ?? 0 : null;
+  const paidInputs = soPaidInputsOf(h.data as Record<string, unknown>, paidLedgerSen, depositInLedger, paidOnInvoicesSen, paidBeforeGoLiveSen ?? 0);
   const paidSenTotal = soPaidSen(paidInputs);
-  /* Conts: what AutoCount collected on an order with no renovation contract (0403; chew, 30 Nov 2026). The page shows it
-     as paid before go-live beside the payments; a contract's comes with its billing view instead. */
-  let autocountReceivedSen: number | null = null;
-  {
-    const { data: ar, error: arErr } = (await autocountRead)();
-    if (arErr) console.error('[so-detail] AutoCount collection read failed:', docNo, arErr.message);
-    else if (ar) autocountReceivedSen = Number((ar as { received_sen: number }).received_sen);
-  }
   /* SO amendment gate (port of 2990 110a472 — flags only, no 409 change).
      `amendment_eligible` tells the frontend that direct edits here must instead
      go through the amendment request flow: the SO IS processing-locked (already
@@ -1922,10 +1921,14 @@ mfgSalesOrders.get('/:docNo', async (c) => {
     paid_sen_total: paidSenTotal,
     /* The part of paid_sen_total that is NOT in the payments ledger (a legacy header deposit). A print that lists
        the ledger rows adds this to their sum, so its "Paid to date" always agrees with the rows it shows. */
-    paid_outside_ledger_sen: paidSenTotal - paidLedgerSen - paidOnInvoicesSen,
+    paid_outside_ledger_sen: soOrderPaidSen(paidInputs) - paidLedgerSen,
     /* Receipts taken on this order's live invoices, inside paid_sen_total; the print lists them as their own rows. */
     paid_on_invoices_sen: paidOnInvoicesSen,
-    autocount_received_sen: autocountReceivedSen,
+    /* Paid in AutoCount before go-live, inside paid_sen_total; null when it could not be read. */
+    paid_before_golive_sen: paidBeforeGoLiveSen,
+    /* The same on an order with no renovation contract (0403; owner, 30 Nov 2026): it fills the instalment cards, which
+       hold a contract's own already. */
+    autocount_received_sen: header.so_kind === 'RENOVATION' || !before.ok ? null : before.sen.get(docNo) ?? null,
     /* SIGNED (owner 2026-08-16) — negative = over-collected, painted red by the
        detail page, the mobile detail and the SO print. The write-back keeps the
        CLAMPED `soOutstandingSen`: a screen can say "you hold RM 250 of his
