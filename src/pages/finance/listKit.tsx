@@ -1,7 +1,7 @@
 import { useDevice } from '../../lib/deviceClass';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Icon from '../../components/Icon';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../../lib/useStepParams';
 import { cx } from '../../lib/design-tokens';
 import { useApi } from '../../lib/useApi';
 
@@ -11,17 +11,18 @@ import { useApi } from '../../lib/useApi';
  * phones get cards.
  */
 
-/** Query-string state: `get` reads a key, `set` merges a patch (null or '' removes the key). Replaces the
- *  history entry, so stepping through filters does not fill the back button. */
+/** Query-string state: `get` reads a key, `set` merges a patch (null or '' removes the key). Each pick is a step
+ *  the back button returns to; typed search text, and a caller passing `replace`, overwrite the current step. */
 export function useUrlState() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const get = (key: string, fallback = '') => params.get(key) ?? fallback;
-  const set = (patch: Record<string, string | number | null | undefined>) => {
-    const next = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === null || v === undefined || v === '') next.delete(k); else next.set(k, String(v));
-    }
-    setParams(next, { replace: true });
+  const set = (patch: Record<string, string | number | null | undefined>, options?: { replace: boolean }) => {
+    setParams(next => {
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === null || v === undefined || v === '') next.delete(k); else next.set(k, String(v));
+      }
+      return next;
+    }, options);
   };
   return { get, set, params };
 }

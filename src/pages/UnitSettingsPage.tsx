@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import PageHeader from '../components/PageHeader';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
@@ -35,10 +35,10 @@ const isTab = (v: string | null): v is TabKey => TABS.some(t => t.key === v);
 const byName = (a: Building, b: Building): number => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
 export default function UnitSettingsPage() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const asked = params.get('tab');
   const tab: TabKey = isTab(asked) ? asked : 'buildings';
-  const setTab = (t: TabKey) => setParams(p => { const n = new URLSearchParams(p); n.set('tab', t); return n; }, { replace: true });
+  const setTab = (nextTab: TabKey) => nextTab !== tab && setParams(current => { const next = new URLSearchParams(current); next.set('tab', nextTab); return next; });
   const { user } = useSession();
   const canEdit = mayRun(user, 'unitSettings');
 

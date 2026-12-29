@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../../lib/useStepParams';
 import { StatusBadge } from '../../components/StatusBadge';
 import ChannelMark from '../../components/ChannelMark';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -39,7 +39,7 @@ const nightsOf = (s: Stay) => Math.max(0, Math.round((Date.parse(s.checkOut) - D
 
 /** The unit's bookings, a page at a time. Filter, page and page size live in the address (?when=&page=&size=). */
 export default function BookingsTab({ unitId }: { unitId: string }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const when: When = isWhen(params.get('when')) ? (params.get('when') as When) : 'all';
   const from = params.get('from') ?? '', to = params.get('to') ?? '';
   const page = Math.max(1, Number(params.get('page')) || 1);
@@ -53,14 +53,14 @@ export default function BookingsTab({ unitId }: { unitId: string }) {
     if (w === 'all') n.delete('when'); else n.set('when', w);
     n.delete('page');
     return n;
-  }, { replace: true });
+  });
   const setRange = (f: string, t: string) => setParams(p => {
     const n = new URLSearchParams(p);
     if (f) n.set('from', f); else n.delete('from');
     if (t) n.set('to', t); else n.delete('to');
     n.delete('page');
     return n;
-  }, { replace: true });
+  });
 
   async function fetchAll(onProgress: (got: number, of: number) => void) {
     const r = await fetchAllPages<Stay>(async (pg, sz) => {

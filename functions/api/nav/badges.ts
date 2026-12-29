@@ -5,7 +5,7 @@ import { CLEAN_KINDS_SQL, LIVE_STAY_SQL } from '../../_lib/cleaning';
 import { overdueCleans } from '../../_lib/cleanOverdue';
 import { waitingCount, approvalsEnabled } from '../../_lib/approvals';
 import { can, levelsFor } from '../../_lib/access';
-import { STAY_SQL } from '../../_lib/reviewStays';
+import { STAY_SQL, GUEST_REVIEW_WINDOW_OPEN_SQL } from '../../_lib/reviewStays';
 import { GUEST_REVIEW_WINDOW_DAYS } from '../../../src/lib/reviewRules';
 import { officeWaitingSql } from '../../_lib/maintenance';
 import { forwardClaims } from '../../_lib/claimsForward';
@@ -80,6 +80,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       (SELECT count(*)::int FROM reservations r WHERE r.channel = 'airbnb' AND ${STAY_SQL}
          AND r.check_out <= to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')
          AND r.check_out >= to_char((now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date - ${GUEST_REVIEW_WINDOW_DAYS}, 'YYYY-MM-DD')
+         AND ${GUEST_REVIEW_WINDOW_OPEN_SQL}
          AND NOT EXISTS (SELECT 1 FROM guest_reviews gr WHERE gr.reservation_id = r.id AND gr.state = 'sent')) AS reviews_due`).catch(() => null),
     // Cleaning jobs follow the one overdue rule (src/lib/cleanOverdue.ts), not their due time or a stored state.
     overdueCleans(env, Date.now()).then(cleans => cleans.length),

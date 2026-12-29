@@ -26,9 +26,12 @@ export interface ReviewActions {
   onPutBack: (review: KpiReview) => void;
 }
 
-function ReviewButtons({ review, actions }: { review: KpiReview; actions: ReviewActions }) {
+export const unmatchedReason = (review: KpiReview): string => (review.problem ? PROBLEM_WORDS[review.problem] : 'No cleaner yet');
+
+export function ReviewButtons({ review, actions }: { review: KpiReview; actions: ReviewActions }) {
   const isLocked = actions.lockedReason !== null;
   const lockedReason = actions.lockedReason ?? undefined;
+  const isLeftOut = review.leftOutReason !== null;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button size="sm" className="max-md:!h-11" disabled={isLocked} disabledReason={lockedReason} onClick={() => actions.onAssign(review)}>
@@ -36,10 +39,20 @@ function ReviewButtons({ review, actions }: { review: KpiReview; actions: Review
       </Button>
       <Button size="sm" variant="tertiary" className="max-md:!h-11" disabled={isLocked} disabledReason={lockedReason}
         loading={actions.busyKey === review.id}
-        onClick={() => (review.leftOutReason === null ? actions.onLeaveOut(review) : actions.onPutBack(review))}>
-        {review.leftOutReason === null ? 'Leave out' : 'Put back'}
+        onClick={() => (isLeftOut ? actions.onPutBack(review) : actions.onLeaveOut(review))}>
+        {isLeftOut ? 'Put back' : <span className={isLocked ? undefined : 'text-danger'}>Leave out</span>}
       </Button>
       {actions.failure?.key === review.id && <span role="alert" className="text-meta text-danger">{actions.failure.message}</span>}
+    </div>
+  );
+}
+
+export function PrivateNote({ note }: { note: string }) {
+  if (!note) return null;
+  return (
+    <div className="rounded-control bg-muted px-3 py-2 min-w-0">
+      <span className="text-meta font-semibold">Private note, office only</span>
+      <p className="m-0 max-w-[75ch] text-copy whitespace-pre-line [overflow-wrap:anywhere]">{note}</p>
     </div>
   );
 }
@@ -50,12 +63,7 @@ function ReviewWords({ review }: { review: KpiReview }) {
       {review.comment && <div className="max-w-[75ch] min-w-0"><Clamp text={review.comment} /></div>}
       {!review.comment && !review.cleanlinessComment && <p className="m-0 text-copy text-muted-ink">{NO_WRITTEN_REVIEW}</p>}
       {review.cleanlinessComment && <p className="m-0 text-meta text-muted-ink [overflow-wrap:anywhere]">Cleanliness comment: {review.cleanlinessComment}</p>}
-      {review.privateNote && (
-        <div className="rounded-control bg-muted px-3 py-2 min-w-0">
-          <span className="text-meta font-semibold">Private note, office only</span>
-          <p className="m-0 max-w-[75ch] text-copy whitespace-pre-line [overflow-wrap:anywhere]">{review.privateNote}</p>
-        </div>
-      )}
+      <PrivateNote note={review.privateNote} />
     </>
   );
 }
@@ -63,7 +71,6 @@ function ReviewWords({ review }: { review: KpiReview }) {
 function ReviewItem({ review, actions }: { review: KpiReview; actions: ReviewActions }) {
   const names = review.cleaners.map(cleaner => cleaner.name).join(', ');
   const sharedBy = review.cleaners.length;
-  const unmatchedReason = review.problem ? PROBLEM_WORDS[review.problem] : 'No cleaner yet';
   return (
     <li className="flex flex-col gap-2 py-3 min-w-0 [&+&]:[border-top:1px_solid_var(--color-line-soft)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -75,7 +82,7 @@ function ReviewItem({ review, actions }: { review: KpiReview; actions: ReviewAct
         </span>
       </div>
       <span className="text-meta text-muted-ink [overflow-wrap:anywhere]">
-        Published {date(review.publishedOn)} · {names || unmatchedReason}
+        Published {date(review.publishedOn)} · {names || unmatchedReason(review)}
         {sharedBy > 1 && ` · ${actions.canSeeMoney ? 'RM split between' : 'Shared by'} ${sharedBy}`}
       </span>
       <ReviewWords review={review} />

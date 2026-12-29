@@ -1,6 +1,7 @@
 import { maySee, mayWork } from '../lib/areaAccess';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import PageHeader from '../components/PageHeader';
 import { Button } from '../components/Button';
 import { DateField, DateTimeField, MoneyInput } from '../components/inputs';
@@ -91,7 +92,8 @@ interface Payload { billing?: boolean; jobTypes?: boolean; data: Issue[] }
 interface FirstView extends Payload { partial: true; summary: { open: number; toWork: number; urgent: number; support: number; office?: number; approval: number; passKeys: number; monthCost: number | null } }
 interface FileItem extends MediaItem { stage: 'before' | 'after' | null; uploadedAt: string; byteSize?: number }
 
-type Tab = 'open' | 'pass_key' | 'office' | 'approval' | 'done' | 'history' | 'catalog' | 'rules' | 'profit' | 'job_list' | 'tech_pay';
+const TABS = ['open', 'pass_key', 'office', 'approval', 'done', 'history', 'catalog', 'rules', 'profit', 'job_list', 'tech_pay'] as const;
+type Tab = (typeof TABS)[number];
 type JobTab = Exclude<Tab, 'catalog' | 'rules' | 'profit' | 'job_list' | 'tech_pay'>;
 const PAYER: Record<ChargeTo, string> = { owner: 'Owner (sharing)', the_conts: 'Company', guest_deposit: 'Guest (from the deposit)', warranty: 'Warranty' };
 const PAYER_SHORT: Record<ChargeTo, string> = { owner: 'owner pays', the_conts: 'company pays', guest_deposit: 'guest pays', warranty: 'warranty' };
@@ -142,14 +144,20 @@ export default function MaintenancePage() {
      /operations/maintenance/spend. Shown to those Ledger lets open it, where the engine is set up. */
   const engine = useApi<{ enabled: boolean }>('/supply-chain/engine');
   const spend = money && maySee(user, 'ledger') && !!engine.data?.enabled;
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const navigate = useNavigate();
   // ?tab=office: the bell's "waiting for the office" opens that tab.
-  const [tab, setTab] = useState<Tab>(() => params.get('tab') === 'office' ? 'office' : 'open');
+  const askedTab = TABS.find(key => key === params.get('tab')) ?? 'open';
+  const isAskedTabHidden = (askedTab === 'profit' && !money) || (askedTab === 'tech_pay' && FIELD_ROLES.includes(user!.role)) || (askedTab === 'catalog' && !SHOW_CATALOG);
+  const tab: Tab = isAskedTabHidden ? 'open' : askedTab;
+  const setTab = (nextTab: Tab, options?: { replace: boolean }) => setParams(current => {
+    if (nextTab === 'open') current.delete('tab'); else current.set('tab', nextTab);
+    return current;
+  }, options);
   const [passKeyDayShown, setPassKeyDayShown] = useState<PassKeyDay>('today');
   const [q, setQ] = useState('');
   const selected = params.get('id');
-  const setSelected = (id: string | null) => setParams(p => { const n = new URLSearchParams(p); if (id) n.set('id', id); else n.delete('id'); return n; }, { replace: true });
+  const setSelected = (id: string | null) => setParams(current => { const next = new URLSearchParams(current); if (id) next.set('id', id); else next.delete('id'); return next; });
   const [creating, setCreating] = useState(false);
 
   const { data, loading, error, reload: reloadData, fromSnapshot } = useApi<Payload>('/maintenance/issues');
@@ -165,8 +173,8 @@ export default function MaintenancePage() {
   // A link from a clean (?id=) opens the right tab.
   useEffect(() => {
     const it = issues.find(i => i.id === selected);
-    if (it && it.state !== 'resolved' && isOffDayPassKey(it)) { setTab('history'); return; }
-    if (it && tab !== 'history' && tab !== 'catalog' && tab !== 'rules' && tab !== 'profit' && tab !== 'job_list' && tab !== 'tech_pay' && tab !== 'pass_key') setTab(it.state === 'resolved' ? 'done' : awaitingOwner(it) ? 'approval' : waitingFor(it) ? 'office' : tab === 'office' && needsSupport(it) ? 'office' : 'open');
+    if (it && it.state !== 'resolved' && isOffDayPassKey(it)) { setTab('history', { replace: true }); return; }
+    if (it && tab !== 'history' && tab !== 'catalog' && tab !== 'rules' && tab !== 'profit' && tab !== 'job_list' && tab !== 'tech_pay' && tab !== 'pass_key') setTab(it.state === 'resolved' ? 'done' : awaitingOwner(it) ? 'approval' : waitingFor(it) ? 'office' : tab === 'office' && needsSupport(it) ? 'office' : 'open', { replace: true });
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const monthStart = mytDay(0).slice(0, 7);

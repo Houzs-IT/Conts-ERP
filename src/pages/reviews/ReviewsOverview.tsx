@@ -59,7 +59,7 @@ export function ReviewsOverview() {
       const c = r.categories[k];
       if (!c) return <span className="text-muted-ink">–</span>;
       const flagged = categoryFlagged(k, c.average);
-      return <span className={cx('tabular-nums', flagged && cx('font-semibold', TONE.critical.text))}>{c.average.toFixed(2)}{flagged ? ' !' : ''}</span>;
+      return <span className={cx('tabular-nums', flagged && cx('font-semibold', TONE.critical.text))}>{c.average.toFixed(2)}</span>;
     },
   }));
 
@@ -71,7 +71,7 @@ export function ReviewsOverview() {
     { key: 'average', label: 'Average', type: 'number', value: r => r.average, align: 'right', width: 90, phone: 'right', title: `Out of 5, ${sources} together`,
       render: r => r.average == null ? <span className="text-muted-ink">No reviews</span> : <span className="inline-flex items-center gap-1.5 tabular-nums"><StarMark className="text-ink" />{fmtRating(r.average)}</span> },
     ...catCols,
-    { key: 'flags', label: 'Flags', sortable: false, width: 140, phone: 'meta',
+    { key: 'flags', label: 'Flags', hidden: true, sortable: false, width: 140, phone: 'meta',
       value: r => r.flagged.map(categoryLabel).join(', '),
       render: r => r.flagged.length ? <span className={cx('text-meta font-medium', TONE.critical.text)}>{r.flagged.map(k => `${categoryLabel(k)} under ${CATEGORY_FLAG_BELOW[k]}`).join(', ')}</span> : <span className="text-muted-ink">–</span> },
     { key: 'complaint', label: 'Top complaint', width: 150, value: r => r.topComplaint?.label ?? '', render: r => r.topComplaint ? <span className="text-meta">{r.topComplaint.label} <span className="text-muted-ink">({r.topComplaint.count})</span></span> : <span className="text-muted-ink">–</span> },
@@ -80,12 +80,12 @@ export function ReviewsOverview() {
       render: r => r.bad ? <span className={cx('font-semibold tabular-nums', TONE.critical.text)}>{r.bad}</span> : <span className="tabular-nums text-muted-ink">0</span> },
     { key: 'needsReply', label: 'Needs reply', type: 'number', value: r => r.needsReply, align: 'right', width: 90,
       render: r => r.needsReply ? <span className={cx('font-semibold tabular-nums', TONE.warning.text)}>{r.needsReply}</span> : <span className="tabular-nums text-muted-ink">0</span> },
-    { key: 'hidden', label: 'Hidden', type: 'number', value: r => r.hidden, align: 'right', width: 80, title: 'Airbnb reviews hidden until you review the guest' },
-    { key: 'rate', label: 'Review rate', type: 'number', value: r => r.staysCheckedOut ? Math.round((r.staysReviewed / r.staysCheckedOut) * 100) : null, align: 'right', width: 100,
+    { key: 'hidden', label: 'Hidden', hidden: true, type: 'number', value: r => r.hidden, align: 'right', width: 80, title: 'Airbnb reviews hidden until you review the guest' },
+    { key: 'rate', label: 'Review rate', hidden: true, type: 'number', value: r => r.staysCheckedOut ? Math.round((r.staysReviewed / r.staysCheckedOut) * 100) : null, align: 'right', width: 100,
       title: 'Finished reservations that left a review',
       render: r => r.staysCheckedOut ? <span className="tabular-nums">{Math.round((r.staysReviewed / r.staysCheckedOut) * 100)}%</span> : <span className="text-muted-ink">–</span>,
       sub: r => r.staysCheckedOut ? `${r.staysReviewed} of ${r.staysCheckedOut}` : '' },
-    { key: 'without', label: 'No review yet', type: 'number', value: r => r.staysWithoutReview, align: 'right', width: 100, title: 'Finished reservations with no review' },
+    { key: 'without', label: 'No review yet', hidden: true, type: 'number', value: r => r.staysWithoutReview, align: 'right', width: 100, title: 'Finished reservations with no review' },
   ];
 
   return (

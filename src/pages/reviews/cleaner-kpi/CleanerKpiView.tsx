@@ -61,7 +61,7 @@ function KpiMonth({ payload, viewSwitch, write, isRefreshing, reload }: {
   return (
     <>
       <KpiHeader payload={payload} viewSwitch={viewSwitch} isBusy={write.busyKey === 'approval' || isRefreshing}
-        failure={write.failure?.key === 'approval' ? write.failure.message : null} onMonth={month => { write.clearFailure(); url.set({ kpiMonth: month, kpiCleaner: null }); }}
+        failure={write.failure?.key === 'approval' ? write.failure.message : null} onMonth={month => { write.clearFailure(); url.set({ kpiMonth: month, kpiCleaner: null, kpiBuilding: null, kpiFind: null }); }}
         onApprove={() => void confirmApproval()} onReopen={() => void setApproved(false)} />
       {payload.reviews.length === 0
         ? <EmptyState title="No reviews for this month yet" icon="Sparkles" />

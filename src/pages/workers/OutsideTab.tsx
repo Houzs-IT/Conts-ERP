@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../../lib/useStepParams';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Button } from '../../components/Button';
 import Icon from '../../components/Icon';
@@ -49,10 +49,10 @@ const LISTS: Record<ListKey, ListConfig> = {
 interface Draft { name: string; vendorName: string; phone: string }
 
 export default function OutsideTab() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const list: ListKey = params.get('list') === 'technicians' ? 'technicians' : 'cleaners';
   const tabs = (
-    <PillTabs<ListKey> value={list} onChange={l => setParams(p => { const n = new URLSearchParams(p); n.set('list', l); return n; }, { replace: true })}
+    <PillTabs<ListKey> value={list} onChange={nextList => setParams(current => { const next = new URLSearchParams(current); next.set('list', nextList); return next; })}
       tabs={[{ value: 'cleaners', label: 'Cleaners' }, { value: 'technicians', label: 'Technicians' }]} />
   );
   return <OutsideList key={list} list={list} tabs={tabs} />;

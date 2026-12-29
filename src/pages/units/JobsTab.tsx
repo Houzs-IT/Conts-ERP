@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../../lib/useStepParams';
 import { Card } from '../../components/Card';
 import { StatusBadge } from '../../components/StatusBadge';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -25,7 +25,7 @@ const REPAIR_ORDER: RepairStatus[] = ['new', 'assigned', 'awaiting_owner', 'in_p
 /** The unit's cleaning jobs and maintenance jobs, each with its own date range and status chips, every job (not only
  *  the latest few). Filters live in the address: ?jfrom=&jto= for both lists, ?clean= and ?repair= for the chips. */
 export default function JobsTab({ unitId, stem }: { unitId: string; stem: string }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const from = params.get('jfrom') ?? '', to = params.get('jto') ?? '';
   const clean = (params.get('clean') ?? 'all') as CleanStatus | 'all';
   const repair = (params.get('repair') ?? 'all') as RepairStatus | 'all';
@@ -34,7 +34,7 @@ export default function JobsTab({ unitId, stem }: { unitId: string; stem: string
     const n = new URLSearchParams(p);
     for (const [k, v] of Object.entries(patch)) { if (v && v !== 'all') n.set(k, v); else n.delete(k); }
     return n;
-  }, { replace: true });
+  });
 
   const cleaning = q.data?.cleaning ?? null, repairs = q.data?.maintenance ?? null;
   const cleanCount = (k: CleanStatus | 'all') => cleaning ? (k === 'all' ? cleaning.length : cleaning.filter(r => r.status === k).length) : undefined;

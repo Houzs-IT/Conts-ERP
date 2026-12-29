@@ -1,6 +1,6 @@
 import { useMemo, useState, Suspense } from 'react';
 import { lazyPage } from '../lib/lazyPage';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import { Card } from '../components/Card';
 import PageHeader from '../components/PageHeader';
 import { SystemStats } from '../components/SystemStats';
@@ -36,13 +36,13 @@ const TABS = [
 
 export default function PricingPage() {
   const { data, loading, error, reload } = useApi<PricingPayload>('/pricing/rules');
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const tab: Tab = (['units', 'batch', 'holidays'] as const).find(t => t === params.get('tab')) ?? 'units';
-  const setTab = (t: Tab) => setParams(p => { const n = new URLSearchParams(p); if (t === 'units') n.delete('tab'); else n.set('tab', t); return n; }, { replace: true });
+  const setTab = (nextTab: Tab) => setParams(current => { const next = new URLSearchParams(current); if (nextTab === 'units') next.delete('tab'); else next.set('tab', nextTab); return next; });
 
   const units = data?.units ?? [];
   const selectedId = params.get('unitId');
-  const setSelectedId = (id: string) => setParams(p => { const n = new URLSearchParams(p); n.set('unitId', id); return n; }, { replace: true });
+  const setSelectedId = (id: string) => setParams(current => { const next = new URLSearchParams(current); next.set('unitId', id); return next; });
   const phone = usePhone();
   const [q, setQ] = useState('');
   const [building, setBuilding] = useState('');

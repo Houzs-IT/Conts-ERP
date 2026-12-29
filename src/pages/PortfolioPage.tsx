@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import PageHeader from '../components/PageHeader';
 import { StatusBadge } from '../components/StatusBadge';
 import Icon from '../components/Icon';
@@ -91,7 +92,7 @@ export default function PortfolioPage() {
   const navigate = useNavigate();
   // Period, search and building are in the address (the table adds its own sort, filters and page), so a shared
   // link opens the same view.
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const period = PERIODS.some(p => p.key === params.get('period')) ? params.get('period')! : PERIODS[0].key;
   const q = params.get('q') ?? '';
   const building = params.get('b') ?? 'all';
@@ -101,7 +102,7 @@ export default function PortfolioPage() {
     for (const [k, v] of Object.entries(patch)) { if (v == null || v === '') n.delete(k); else n.set(k, v); }
     n.delete('page');
     return n;
-  }, { replace: true });
+  });
 
   const { data, loading, error, reload } = useApi<Payload>(`/portfolio/performance?period=${period}`, SAMPLE_PAYLOAD);
   const rows = useMemo(() => data?.rows ?? [], [data]);
@@ -231,7 +232,7 @@ export default function PortfolioPage() {
             options={[{ value: 'all', label: 'All buildings' }, ...buildings.map(b => ({ value: b.id, label: `${b.name} (${b.n})` }))]} />
           {/* Phones have no column headers to tap, so sorting is a menu there. It writes the table's own sort. */}
           <Select label="Sort" value={params.get('sort') ?? ''} className="md:hidden"
-            onChange={v => setParams(p => { const x = new URLSearchParams(p); if (v) x.set('sort', v); else x.delete('sort'); x.delete('page'); return x; }, { replace: true })}
+            onChange={sortKey => setParams(current => { const next = new URLSearchParams(current); if (sortKey) next.set('sort', sortKey); else next.delete('sort'); next.delete('page'); return next; })}
             options={[
               { value: '', label: 'Earnings, high to low' },
               ...(money ? [{ value: 'revenue:asc', label: 'Earnings, low to high' }] : []),

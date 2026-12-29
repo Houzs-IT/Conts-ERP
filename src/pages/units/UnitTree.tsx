@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../../lib/useStepParams';
 import { Card } from '../../components/Card';
 import Icon from '../../components/Icon';
 import { cx } from '../../lib/design-tokens';
@@ -34,9 +34,9 @@ export { firstUnitId };
  *  building with a hit and keeps a building whose name matches, or the units in it that do. */
 export default function UnitTree({ buildings, units, selectedId, readiness, canEdit, onSelect, onEditBuilding, onAddUnit, onAddSubUnit, fill }: Props) {
   const types = useContractTypes();
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const q = params.get('q') ?? '';
-  const setQ = (v: string) => setParams(p => { const n = new URLSearchParams(p); if (v) n.set('q', v); else n.delete('q'); return n; }, { replace: true });
+  const setQ = (searchText: string) => setParams(current => { const next = new URLSearchParams(current); if (searchText) next.set('q', searchText); else next.delete('q'); return next; });
   // Only what the user toggled by hand; everything else follows the default (open if it holds the open unit).
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const needle = q.trim().toLowerCase();

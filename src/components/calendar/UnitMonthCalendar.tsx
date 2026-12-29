@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { standardOn, type LevelPrices } from '../../lib/pricing';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../../lib/useStepParams';
 import Icon from '../Icon';
 import ChannelMark from '../ChannelMark';
 import { StaleBanner } from '../DataState';
@@ -78,12 +78,12 @@ function monthStats(unitId: string, blocks: Block[], first: string, next: string
 }
 
 export default function UnitMonthCalendar() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const set = (patch: Record<string, string | null>) => setParams(p => {
     const q = new URLSearchParams(p);
     for (const [k, v] of Object.entries(patch)) { if (v == null || v === '') q.delete(k); else q.set(k, v); }
     return q;
-  }, { replace: true });
+  });
   const today = todayMyt();
   const ym = /^\d{4}-\d{2}$/.test(params.get('month') ?? '') ? params.get('month')! : today.slice(0, 7);
   const unitId = params.get('unit');
