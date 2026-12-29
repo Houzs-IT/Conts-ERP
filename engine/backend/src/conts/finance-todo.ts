@@ -26,13 +26,13 @@ export type TodoRule =
   | 'requests' | 'utilities' | 'claims-check' | 'claims-pay'
   | 'pv-check' | 'pv-approve' | 'ap-overdue' | 'ap-due' | 'limits'
   | 'bank-missing' | 'bank-decide'
-  | 'receipts' | 'deposit-invoices' | 'einvoice';
+  | 'receipts' | 'reno-invoices' | 'deposit-invoices' | 'einvoice';
 
 /** Every rule, in the order the rules page lists them; each can be switched off in To do rules. */
 export const BUILT_IN_RULES = [
   'requests', 'utilities', 'claims-check', 'claims-pay', 'pv-check', 'pv-approve', 'ap-overdue', 'ap-due', 'limits',
   'bank-missing', 'bank-decide',
-  'receipts', 'deposit-invoices', 'einvoice',
+  'receipts', 'reno-invoices', 'deposit-invoices', 'einvoice',
 ] as const satisfies readonly TodoRule[];
 
 export type TodoGroup = 'pay' | 'bank' | 'in';
@@ -98,6 +98,9 @@ export type TodoBankAccount = { accountCode: string; bankCode: string; accountNa
 export type TodoBankLine = { accountCode: string; statementId: number; amountSen: number; periodTo: string | null; uploadedOn: string; month: string };
 /** A customer payment's receipt still DRAFT: the money is not confirmed in the bank yet. */
 export type TodoReceipt = { no: string; customer: string; amountSen: number; paidOn: string | null };
+/** A renovation instalment the customer has paid in full, with no invoice and its contract's invoices not held (scm/lib/renovation-auto-bill
+    listPaidStages); `needsPerson`: the system does not bill it by itself even when that is switched on. */
+export type TodoRenoStage = { contract: string; project: string | null; amountSen: number; paidOn: string; needsPerson: boolean };
 /** A confirmed order payment still owed its deposit invoice (acc/deposit-invoices missingDepositInvoices). */
 export type TodoDeposit = { soDocNo: string; amountSen: number; paidOn: string | null };
 /** An e-invoice outbox row finance must act on: NOT_READY (details missing) or REJECTED. */
@@ -116,6 +119,7 @@ export type TodoFacts = {
   /** Accounts whose LAST month is locked. */
   lockedLastMonth: string[];
   receipts: TodoReceipt[];
+  renoStages: TodoRenoStage[];
   deposits: TodoDeposit[];
   einvoices: TodoEInvoice[];
   /** Σ debit − Σ credit over every posted line (the trial balance); null when it was not read. */
@@ -354,6 +358,17 @@ function moneyInJobs(f: TodoFacts): Raised[] {
       detail: `Receipts stay draft until the money is seen in the bank · ${firstFew(f.receipts.map((x) => x.customer))}`,
       amountSen: sum(f.receipts.map((x) => x.amountSen)), since: minDay(f.receipts.map((x) => x.paidOn)),
       action: { label: 'Confirm', to: '/scm/official-receipts?status=DRAFT', primary: true }, desk: 'finance',
+    });
+  }
+  const n = f.renoStages.length;
+  if (n > 0) {
+    const decide = f.renoStages.filter((x) => x.needsPerson).length;
+    out.push({
+      key: 'reno-invoices', rule: 'reno-invoices', group: 'in', tone: 'money', icon: 'file-text',
+      title: `Bill ${n} renovation ${plural(n, 'instalment')} paid in full`,
+      detail: `${decide ? `${decide} to decide · ` : ''}${firstFew(f.renoStages.map((x) => x.project ?? x.contract))}`,
+      amountSen: sum(f.renoStages.map((x) => x.amountSen)), since: minDay(f.renoStages.map((x) => x.paidOn)),
+      action: { label: 'Open', to: '/scm/accounting?tab=check', primary: false }, desk: 'finance',
     });
   }
   const d = f.deposits.length;

@@ -5,12 +5,21 @@
      · a read that fails is named, never shown as nothing waiting; the badge counts the caller's jobs;
      · the rule switches: read back, refused without Ledger full, an unknown rule refused, a switched-off rule silent. */
 import { Hono } from 'hono';
-import { describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
 import { financeTodoCountHandler, financeTodoHandler, todoSettingsGetHandler, todoSettingsPutHandler } from './finance-todo-routes';
 import { todayMyt } from '../scm/lib/my-time';
 import { addDays } from './finance-todo';
+import { listPaidStages, type PaidStageRow } from '../scm/lib/renovation-auto-bill';
 /* eslint-disable @typescript-eslint/no-explicit-any -- the page's JSON, read loosely */
+
+/* Read in SQL (scm/lib/renovation-auto-bill, tried on a real database by scripts/api-checks/renovation-auto-bill.mjs). */
+vi.mock('../scm/lib/renovation-auto-bill', () => ({ listPaidStages: vi.fn() }));
+const stage = (why: PaidStageRow['why'], over: Partial<PaidStageRow> = {}): PaidStageRow => ({
+  soDocNo: 'TC-SO-1', projectName: 'VISTA A-1-1', seq: 1, label: '1st payment', pctBp: 1000, amountSen: 100_000, invoiceDate: '2026-11-01',
+  why, cancelledDocNo: null, heldBy: null, heldAt: null, ...over,
+});
+beforeEach(() => { vi.mocked(listPaidStages).mockReset().mockResolvedValue([stage('ready'), stage('cancelled', { projectName: 'VISTA B-2-2' }), stage('held', { projectName: 'VISTA C-3-3' })]); });
 
 const CO = 1;
 const TODAY = todayMyt();
@@ -55,6 +64,7 @@ const world = () => publicTablesOnly(fakeSb({
 const app = (sb: ReturnType<typeof world>, perms: string[], id = '7') => {
   const a = new Hono<{ Variables: Record<string, unknown> }>();
   a.use('*', async (c, next) => {
+    c.env = {};
     c.set('supabase', sb);
     c.set('companyId', CO);
     c.set('houzsUser', { id, name: 'Mei Ling', permissions_set: new Set(perms) });
@@ -85,6 +95,8 @@ describe("Finance's To do", () => {
     expect(byRule['ap-due']).toBeUndefined();
     expect(byRule.limits).toMatchObject({ title: 'Decide 1 project limit request', detail: 'SKYLINE · asked by Alvin' });
     expect(byRule.receipts).toMatchObject({ title: 'Confirm 1 customer payment received', amountSen: 30_000 });
+    /* An instalment of a contract whose invoices are held is nobody's job. */
+    expect(byRule['reno-invoices']).toMatchObject({ title: 'Bill 2 renovation instalments paid in full', detail: '1 to decide · VISTA A-1-1 · VISTA B-2-2', amountSen: 200_000 });
     expect(byRule.einvoice).toMatchObject({ title: 'Fix 1 e-invoice' });
     expect(byRule['deposit-invoices']).toBeUndefined();
     expect(p.checklist.items.find((c: any) => c.key === 'trial-balance')).toMatchObject({ value: '0.00', state: 'ok' });
@@ -110,8 +122,9 @@ describe("Finance's To do", () => {
   test('a read that fails is named, and the rest is still shown', async () => {
     const sb = world();
     (sb as any).from = ((orig) => (t: string) => (t === 'acc_einvoice_outbox' ? { select: () => { throw new Error('timeout'); } } : orig(t)))(sb.from);
+    vi.mocked(listPaidStages).mockRejectedValue(new Error('no connection'));
     const p = await page(app(sb, FULL));
-    expect(p.problems).toEqual(['e-invoices (timeout)']);
+    expect(p.problems).toEqual(['renovation instalments to bill (no connection)', 'e-invoices (timeout)']);
     expect((p.mine as any[]).some((j) => j.rule === 'requests')).toBe(true);
   });
 });
@@ -124,11 +137,12 @@ describe('To do rules', () => {
     expect((await put(app(sb, VIEW), { rulesOff: ['requests'] })).status).toBe(403);
     expect((await put(app(sb, FULL), { rulesOff: ['card-missing'] })).status).toBe(400);
     expect((await put(app(sb, FULL), { rulesOff: 'requests' })).status).toBe(400);
-    expect((await put(app(sb, FULL), { rulesOff: ['requests', 'einvoice'] })).status).toBe(200);
-    expect(await (await app(sb, FULL).request('/todo/settings')).json()).toEqual({ rulesOff: ['requests', 'einvoice'], mayEdit: true });
+    expect((await put(app(sb, FULL), { rulesOff: ['requests', 'reno-invoices', 'einvoice'] })).status).toBe(200);
+    expect(await (await app(sb, FULL).request('/todo/settings')).json()).toEqual({ rulesOff: ['requests', 'reno-invoices', 'einvoice'], mayEdit: true });
     const rules = ((await page(app(sb, FULL))).mine as any[]).map((j) => j.rule);
     expect(rules).not.toContain('requests');
     expect(rules).not.toContain('einvoice');
     expect(rules).toContain('utilities');
+    expect(listPaidStages).not.toHaveBeenCalled();
   });
 });

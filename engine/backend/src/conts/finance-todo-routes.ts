@@ -17,6 +17,9 @@ import { mytDateOf, todayMyt } from '../scm/lib/my-time';
 import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
 import { hasHouzsPerm, holdsHouzsPermLiterally } from '../scm/lib/houzs-perms';
 import { missingDepositInvoices } from '../acc/deposit-invoices';
+import { listPaidStages } from '../scm/lib/renovation-auto-bill';
+import type { RenoDb } from '../scm/lib/renovation-db';
+import { renoDbFromD1 } from '../services/renovation/dbBridge';
 import { stillWaiting } from './finance-waiting';
 import { staffNames } from './petty-cash-store';
 import {
@@ -230,6 +233,17 @@ async function readReceipts(sb: Db, companyId: number): Promise<Read<TodoFacts['
   };
 }
 
+/** Held contracts are left out: somebody has decided to wait. */
+async function readRenoStages(reno: RenoDb, companyId: number, today: string): Promise<Read<TodoFacts['renoStages']>> {
+  const rows = await listPaidStages(reno, companyId, today);
+  return {
+    ok: true,
+    value: rows.filter((r) => r.why !== 'held').map((r) => ({
+      contract: r.soDocNo, project: r.projectName, amountSen: r.amountSen, paidOn: r.invoiceDate, needsPerson: r.why !== 'ready',
+    })),
+  };
+}
+
 async function readDeposits(sb: Db, companyId: number): Promise<Read<TodoFacts['deposits']>> {
   const r = await missingDepositInvoices(sb, companyId);
   if (!r.ok) return fail('deposit invoices', r.reason);
@@ -332,8 +346,9 @@ export function readViewer(c: Ctx): TodoViewer {
 /* ── Facts and handlers ──────────────────────────────────────────────────── */
 
 /** Every fact the rules read, for one company and day. `full` adds what was
-    done today and the trial balance — the page wants them, the badge does not. */
-export async function readFinanceTodoFacts(sb: Db, companyId: number, today: string, full: boolean): Promise<TodoFacts> {
+    done today and the trial balance — the page wants them, the badge does not.
+    `reno` is the same books read in SQL, for the renovation contracts' billing. */
+export async function readFinanceTodoFacts(sb: Db, reno: RenoDb, companyId: number, today: string, full: boolean): Promise<TodoFacts> {
   const problems: string[] = [];
   /* A section that throws is a failed read like any other — named, and the rest still shown. */
   const safe = async <T,>(what: string, run: () => Promise<Read<T>>): Promise<Read<T>> => {
@@ -350,7 +365,7 @@ export async function readFinanceTodoFacts(sb: Db, companyId: number, today: str
   const want = (...rules: TodoRule[]): boolean => full || rules.some((r) => !off.has(r));
   const skip = <T,>(value: T): Promise<Read<T>> => Promise.resolve({ ok: true, value });
 
-  const [requests, claims, vouchers, bills, limits, bank, receipts, deposits, einvoices] = await Promise.all([
+  const [requests, claims, vouchers, bills, limits, bank, receipts, renoStages, deposits, einvoices] = await Promise.all([
     want('requests', 'utilities') ? safe('payment requests', () => readRequests(sb, companyId)) : skip([]),
     want('claims-check', 'claims-pay') ? safe('staff claims', () => readClaims(sb, companyId)) : skip([]),
     want('pv-check', 'pv-approve') ? safe('payment vouchers', () => readVouchers(sb, companyId)) : skip([]),
@@ -358,6 +373,7 @@ export async function readFinanceTodoFacts(sb: Db, companyId: number, today: str
     !off.has('limits') ? safe('limit requests', () => readLimits(sb, companyId)) : skip([]),
     want('bank-missing', 'bank-decide') ? safe('bank statements', () => readBank(sb, companyId, today)) : skip<BankFacts | null>(null),
     want('receipts') ? safe('customer payments', () => readReceipts(sb, companyId)) : skip([]),
+    !off.has('reno-invoices') ? safe('renovation instalments to bill', () => readRenoStages(reno, companyId, today)) : skip([]),
     !off.has('deposit-invoices') ? safe('deposit invoices', () => readDeposits(sb, companyId)) : skip([]),
     !off.has('einvoice') ? safe('e-invoices', () => readEInvoices(sb, companyId)) : skip([]),
   ]);
@@ -377,7 +393,7 @@ export async function readFinanceTodoFacts(sb: Db, companyId: number, today: str
     today,
     requests: ok(requests, []), claims: ok(claims, []), vouchers: ok(vouchers, []), bills: ok(bills, []), limits: ok(limits, []),
     bankAccounts: bk?.bankAccounts ?? [], lastStatementTo: bk?.lastStatementTo ?? {}, bankLines: bk?.bankLines ?? [], lockedLastMonth: bk?.lockedLastMonth ?? [],
-    receipts: ok(receipts, []), deposits: ok(deposits, []), einvoices: ok(einvoices, []),
+    receipts: ok(receipts, []), renoStages: ok(renoStages, []), deposits: ok(deposits, []), einvoices: ok(einvoices, []),
     trialBalanceDiffSen, done, problems, rulesOff,
   };
 }
@@ -386,7 +402,7 @@ export async function readFinanceTodoFacts(sb: Db, companyId: number, today: str
 export const financeTodoHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
-  const facts = await readFinanceTodoFacts(c.get('supabase'), co.companyId, todayMyt(), true);
+  const facts = await readFinanceTodoFacts(c.get('supabase'), renoDbFromD1(c.env.DB), co.companyId, todayMyt(), true);
   return c.json(buildFinanceTodo(facts, readViewer(c)));
 };
 
@@ -394,7 +410,7 @@ export const financeTodoHandler = async (c: Ctx): Promise<Response> => {
 export const financeTodoCountHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json({ count: 0 });
-  const facts = await readFinanceTodoFacts(c.get('supabase'), co.companyId, todayMyt(), false);
+  const facts = await readFinanceTodoFacts(c.get('supabase'), renoDbFromD1(c.env.DB), co.companyId, todayMyt(), false);
   return c.json({ count: raiseJobs(facts, readViewer(c)).mine.length });
 };
 

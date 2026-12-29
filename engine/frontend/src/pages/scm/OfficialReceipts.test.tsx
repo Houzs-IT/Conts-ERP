@@ -213,6 +213,27 @@ describe('the OR book', () => {
     }
   });
 
+  /* The system invoices an instalment the money completes (owner, 29 Dec 2026): the confirm names the invoice. */
+  test('a confirm that completed an instalment names the invoice the system issued, and offers none to bill', async () => {
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (path: string, init?: RequestInit) => (path.endsWith('/formalise')
+      ? { ok: true, orNumber: 'HCMOR-2609-001', already: false, posting: { status: 'posted', jeNo: 'HC-JV-2609-014' },
+          invoices: [{ soDocNo: 'HC-SO-2611-009', seq: 2, label: 'Carpentry', invoiceNumber: 'HC-SI-2611-002', amountSen: 400000, invoiceDate: '2026-09-04', notPosted: null }] }
+      : base(path, init)));
+    try {
+      chooseMock.mockClear();
+      notifyMock.mockClear();
+      draw();
+      fireEvent.click(await screen.findByText('Confirm received'));
+      await waitFor(() => expect(notifyMock).toHaveBeenCalledTimes(1));
+      expect(notifyMock.mock.calls[0]![0]).toEqual({ title: 'Payment confirmed',
+        body: 'Receipt HCMOR-2609-001 issued. Posted to the ledger as HC-JV-2609-014. Sales invoice HC-SI-2611-002 issued for Carpentry: RM 4,000.00, dated 04/09/2026.' });
+      expect(chooseMock).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchMock.mockImplementation(base);
+    }
+  });
+
   /* Walk W5-37, W6-7 (owner, 26 Dec 2026): the refusal named a page no menu had, with no way there. */
   test('a confirm refused for a bank with no voucher letter says why and offers Set it now, opening Bank and voucher numbering', async () => {
     const sentence = '310-0020 has no voucher letter yet, so the payment was not confirmed. Set its letter on Bank and voucher numbering, then confirm again.';

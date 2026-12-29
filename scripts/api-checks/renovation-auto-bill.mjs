@@ -1,0 +1,355 @@
+// The system invoices a renovation instalment once it is paid in full (engine/backend/src/scm/lib/renovation-auto-bill.ts,
+// routes/renovation-auto-bill.ts and the routes that call it), end to end on an in-memory Postgres (PGlite) built from migrations-pg: a confirmed
+// receipt finds its contract, every instalment the money covers is billed on the day it was paid, its journal is posted, and
+// what a person has to decide is left and listed. Every name and figure is made up.
+// No staging, no production, no secrets: the database lives and dies in this process.
+//
+// Run: node scripts/api-checks/renovation-auto-bill.mjs
+import { readFileSync, readdirSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const PORT = Number(process.env.RENO_CHECK_PORT ?? 55439);
+
+const out = await build({
+  stdin: {
+    contents: ['db', 'so', 'from-order', 'billing', 'vo', 'validate', 'auto-bill', 'auto-bill-run'].map((f) => `export * from './engine/backend/src/scm/lib/renovation-${f}.ts';`).join('\n')
+      + `\nexport { fakeSb } from './engine/backend/src/scm/lib/fake-postgrest.ts';
+      export { noteNewlyConfirmed } from './engine/backend/src/acc/newly-confirmed.ts';
+      export { billNewlyConfirmed, billPaidAfterConfirm, billPaidOnContract } from './engine/backend/src/scm/routes/renovation-auto-bill.ts';
+      export { renovation } from './engine/backend/src/scm/routes/renovation.ts';
+      export { postContractChange } from './engine/backend/src/acc/reno-ledger.ts';
+      export { d1Compat } from './engine/backend/src/db/d1-compat.ts';
+      export { Hono } from './engine/backend/node_modules/hono';`,
+    resolveDir: root, loader: 'ts',
+  },
+  bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'error',
+});
+const tmp = mkdtempSync(join(tmpdir(), 'reno-auto-'));
+writeFileSync(join(tmp, 'm.mjs'), out.outputFiles[0].text);
+const M = await import(pathToFileURL(join(tmp, 'm.mjs')).href);
+
+let fails = 0;
+let passes = 0;
+const check = (name, ok, detail = '') => {
+  if (ok) passes++; else fails++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${!ok && detail ? ` :: ${detail}` : ''}`);
+};
+const same = (name, got, want) => check(name, JSON.stringify(got) === JSON.stringify(want), `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`);
+const refusal = async (name, code, fn) => {
+  try { await fn(); check(name, false, 'expected a refusal, got success'); }
+  catch (e) { check(name, e instanceof M.RenoError && e.code === code, e instanceof M.RenoError ? `${e.status} ${e.code} ${e.message}` : String(e.message ?? e).slice(0, 300)); }
+};
+const RM = (n) => Math.round(n * 100);
+
+/* The fake client has no number counter, and says so for every number. */
+const warn = console.warn;
+console.warn = (...a) => { if (!String(a[0]).startsWith('[doc-no]')) warn(...a); };
+
+/* ---------- database ---------- */
+const { PGlite } = await import('@electric-sql/pglite');
+const { pg_trgm } = await import('@electric-sql/pglite/contrib/pg_trgm');
+const { btree_gist } = await import('@electric-sql/pglite/contrib/btree_gist');
+const pg = new PGlite({ extensions: { pg_trgm, btree_gist } });
+for (const r of ['pos_app', 'service_role', 'anon', 'authenticated']) {
+  await pg.exec(`do $$ begin if not exists (select 1 from pg_roles where rolname = '${r}') then create role ${r}; end if; end $$;`);
+}
+await pg.exec('create schema if not exists extensions');
+const migrations = readdirSync(join(root, 'migrations-pg')).filter((f) => f.endsWith('.sql')).sort();
+const failed = [];
+for (const f of migrations) {
+  try { await pg.exec(`begin;\n${readFileSync(join(root, 'migrations-pg', f), 'utf8')}\ncommit;`); }
+  catch (e) { await pg.exec('rollback;').catch(() => {}); failed.push(`${f}: ${String(e.message).slice(0, 120)}`); }
+}
+check(`all ${migrations.length} migrations apply on PGlite`, failed.length === 0, failed.join(' | '));
+
+const { PGLiteSocketServer } = await import('@electric-sql/pglite-socket');
+const { default: postgres } = await import('postgres');
+/* The routes open connections of their own beside this script's. */
+const server = new PGLiteSocketServer({ db: pg, port: PORT, maxConnections: 200 });
+await server.start();
+// engine/backend/src/db/pg.ts options: no prepared statements, no type fetch, bigint as number.
+const sql = postgres(`postgres://postgres@127.0.0.1:${PORT}/postgres`, {
+  max: 1, prepare: false, fetch_types: false,
+  types: { bigint: { to: 20, from: [20], parse: (x) => Number(x), serialize: (x) => String(x) } },
+});
+const db = M.renoDbOf(sql);
+const tx = (fn) => M.inRenoTx(sql, (d) => fn(d));
+const one = async (text, params) => (await db.q(text, params))[0];
+
+/* ---------- seed ---------- */
+const CO = 1;
+const STAFF = '00000000-0000-4000-8000-000000000001';
+const person = { name: 'Check Runner', staffId: STAFF, userId: null, companyId: CO, docPrefix: 'TC-' };
+await db.q(`insert into scm.acc_company_settings (company_id, ledger_start_date, documents_cutover_date) values ($1, '2026-09-01', '2026-11-16')
+  on conflict (company_id) do update set ledger_start_date = excluded.ledger_start_date, documents_cutover_date = excluded.documents_cutover_date`, [CO]);
+for (const [code, name, type, parent, special] of [
+  ['301-0000', 'DREAM CRAFTER CUSTOMERS', 'ASSET', null, 'SDC'], ['302-0000', 'THE CONTS CUSTOMERS', 'ASSET', null, 'SDC'], ['310-0010', 'A BANK', 'ASSET', null, null],
+  ['480-0000', 'ADVANCES (DREAM CRAFTER)', 'LIABILITY', null, null], ['481-0000', 'ADVANCES (THE CONTS)', 'LIABILITY', null, null],
+  ['481-0007', 'ADVANCES JULY', 'LIABILITY', '481-0000', null], ['481-V950', 'VISTA H-1-1', 'LIABILITY', '481-0007', null], ['501-9001', 'RENOVATION SALES', 'REVENUE', null, null],
+  ['611-9001', 'RENOVATION PURCHASES', 'EXPENSE', null, null],
+]) {
+  await db.q(`insert into scm.accounts (company_id, account_code, account_name, account_type, parent_code, special_type) values ($1, $2, $3, $4, $5, $6)`, [CO, code, name, type, parent, special]);
+}
+await db.q(`insert into scm.debtors (company_id, code, name, control_account) values ($1, '302-M950', 'MR HASSAN (VISTA H-1-1)', '302-0000')`, [CO]);
+for (const [code, name, cat] of [['RN-WARDROBE', 'Wardrobe', 'ACCESSORY'], ['RN-SERVICE', 'Project management', 'SERVICE']]) {
+  await db.q(`insert into scm.mfg_products (id, code, name, category, company_id) values ($1, $2, $3, $4::scm.mfg_product_category, $5) on conflict (id) do nothing`, [`mfg-${code.toLowerCase()}`, code, name, cat, CO]);
+}
+await db.q(`insert into scm.acc_item_group_accounts (company_id, group_code, sales_account, sales_return_account, purchase_account, purchase_return_account)
+  select distinct $1::int, category_group, '501-9001', '501-9001', '611-9001', '611-9001' from scm.mfg_products where company_id = $1`, [CO]);
+
+/** An ordinary confirmed order of RM `price`, split 10/50/35/5, turned into the contract it is. */
+async function contract(docNo, soDate, unit, price, over = {}) {
+  const { id: projectId } = await one(`insert into public.projects (name, stage, building, unit_no, brand, finance_kind, company_id) values ($1, 'design', 'VISTA', $2, 'The Conts', 'INHOUSE_RENOVATION', $3) returning id`, [`VISTA ${unit}`, unit, CO]);
+  await db.q(`insert into scm.mfg_sales_orders (doc_no, so_date, company_id, so_kind, status, debtor_name, project_id, building, unit_no, agent, room_sections,
+      mattress_sofa_sen, local_total_sen, balance_sen, total_revenue_sen, subtotal_sen)
+    values ($1, $2::date, $3, 'STANDARD', 'CONFIRMED', 'MS TAN', $4, 'VISTA', $5, 'SALES ONE', '[]'::jsonb, $6, $6, $6, $6, $6)`, [docNo, soDate, CO, projectId, unit, price]);
+  await db.q(`insert into scm.mfg_sales_order_items (doc_no, company_id, line_no, line_date, item_group, item_code, description, uom, qty, unit_price_sen, total_sen, total_inc_sen, balance_sen, debtor_name)
+    values ($1, $2, 1, $3::date, 'mattress_sofa', 'RN-WARDROBE', 'Wardrobe', 'UNIT', 1, $4, $4, $4, $4, 'MS TAN')`, [docNo, CO, soDate, price]);
+  for (const [i, bp] of [1000, 5000, 3500, 500].entries()) {
+    await db.q(`insert into scm.reno_doc_instalments (so_doc_no, seq, label, pct_bp, company_id) values ($1, $2, $3, $4, $5)`, [docNo, i + 1, `Stage ${i + 1}`, bp, CO]);
+  }
+  await over.before?.();
+  const input = { soDocNo: docNo, customerCode: null, advanceAccountCode: null, receivedSen: null, ...over.input };
+  const facts = await M.readTurnFacts(db, CO, input);
+  const preview = M.turnPreview(facts, input, await M.suggestAccounts(db, CO, facts));
+  if (preview.problems.length) throw new Error(`${docNo}: ${preview.problems.join(' ')}`);
+  await tx((d) => M.turnOrderIntoContract(d, person, input, preview.version));
+  return docNo;
+}
+let receiptNo = 0;
+/** Money on the order: FORMAL is confirmed by finance, DRAFT is not yet. The receipt's id is what a confirm notes. */
+async function pay(docNo, paidAt, sen, status = 'FORMAL') {
+  const { id } = await one(`insert into scm.mfg_sales_order_payments (so_doc_no, paid_at, method, amount_sen, company_id) values ($1, $2::date, 'transfer', $3, $4) returning id::text as id`, [docNo, paidAt, sen, CO]);
+  return receipt('SOPAY', id, docNo, sen, status);
+}
+async function receipt(source, paymentId, docNo, sen, status) {
+  receiptNo += 1;
+  const r = await one(`insert into scm.acc_official_receipts (company_id, or_number, status, payment_source, payment_id, doc_no, amount_sen, channel_account_code) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
+    [CO, `OR-${receiptNo}`, status, source, paymentId, docNo, sen, status === 'FORMAL' ? '310-0010' : null]);
+  return Number(r.id);
+}
+const confirmReceipt = (id) => db.q(`update scm.acc_official_receipts set status = 'FORMAL', channel_account_code = '310-0010' where id = $1`, [id]);
+
+/* ---------- the ledger's client ---------- */
+/* It answers like PostgREST from rows in memory. What SQL has committed by then is copied over before each of its calls, so a
+   new invoice is there to post; what it wrote itself (journals, an invoice's status) stays. */
+const tables = {};
+const COPIED = ['public.companies', ...['accounts', 'acc_account_roles', 'acc_item_group_accounts', 'acc_company_settings', 'acc_official_receipts', 'debtors', 'mfg_products', 'mfg_sales_orders', 'mfg_sales_order_items',
+  'mfg_sales_order_payments', 'reno_so_contracts', 'reno_doc_sections', 'reno_doc_lines', 'reno_instalment_bills', 'reno_contract_credits', 'sales_invoices', 'sales_invoice_items', 'sales_invoice_payments'].map((t) => `scm.${t}`)];
+const keyOf = (r) => String(r.id ?? r.doc_no ?? r.so_doc_no ?? r.account_code ?? r.group_code ?? r.role ?? r.company_id);
+/** What the client itself writes on a row it read: SQL's copy does not put it back. */
+const OWN = { sales_invoices: ['status', 'paid_sen'], acc_official_receipts: ['sales_invoice_id', 'invoice_no'] };
+let copiedAt = null;
+async function copyOver() {
+  const { at } = await one('select pg_snapshot_xmax(pg_current_snapshot())::text as at');
+  if (at === copiedAt) return; // nothing committed since
+  copiedAt = at;
+  for (const name of COPIED) {
+    const rows = (await db.q(`select to_jsonb(x) as r from ${name} x`)).map((x) => x.r);
+    const t = name.split('.')[1];
+    const before = new Map((tables[t] ??= []).map((r) => [keyOf(r), r]));
+    for (const r of rows) {
+      const old = before.get(keyOf(r));
+      if (!old) tables[t].push(r);
+      else Object.assign(old, r, Object.fromEntries((OWN[t] ?? []).map((k) => [k, old[k]])));
+    }
+  }
+}
+await copyOver();
+const memory = M.fakeSb(tables);
+const replay = (calls) => new Proxy(() => {}, {
+  get: (_f, key) => (key === 'then'
+    ? (ok, no) => (async () => { await copyOver(); return calls.reduce((x, [k, a]) => x[k](...a), memory); })().then(ok, no)
+    : (...a) => replay([...calls, [key, a]])),
+});
+const env = { DB: M.d1Compat(() => sql), DATABASE_URL: `postgres://postgres@127.0.0.1:${PORT}/postgres?application_name=hyperdrive.local` };
+/** A request: its own database client, the company it is for, and the work it leaves behind. */
+function call() {
+  const sb = { from: (t) => replay([['from', [t]]]), rpc: (...a) => replay([['rpc', a]]), schema: () => sb };
+  const waiting = [];
+  const vars = { supabase: sb, companyId: CO, allowedCompanyIds: [CO], companyCode: 'TC', user: { id: STAFF }, houzsUser: { id: 1, name: 'Finance', permissions: [] } };
+  return { sb, vars, waiting, c: { env, get: (k) => vars[k], executionCtx: { waitUntil: (p) => waiting.push(p) } } };
+}
+/** Finance confirms these receipts in one request, and the screen waits for what is invoiced. */
+async function confirmAndBill(...receiptIds) {
+  const { c, sb } = call();
+  for (const id of receiptIds) { await confirmReceipt(id); M.noteNewlyConfirmed(sb, id); }
+  const r = await M.billNewlyConfirmed(c);
+  return r && { on: r.on, issued: r.issued.map((i) => [i.seq, i.amountSen, i.invoiceDate, i.notPosted]) };
+}
+const listed = async (docNo) => (await M.listPaidStages(db, CO, '2026-12-29')).filter((r) => r.soDocNo === docNo).map((r) => [r.seq, r.amountSen, r.invoiceDate, r.why]);
+const billsOf = (docNo) => db.q(`select b.seq, b.amount_sen::int as sen, b.invoice_date::text as day, si.invoice_number as no, b.created_by as by_name from scm.reno_instalment_bills b join scm.sales_invoices si on si.id = b.sales_invoice_id where b.so_doc_no = $1 order by b.seq`, [docNo]);
+const signed = async (docNo, date) => { const { sb } = call(); return M.postContractChange(sb, { companyId: CO, soDocNo: docNo, date, actor: 'x' }); };
+
+/* ---------- switched off ---------- */
+const A = await contract('TC-SO-2611-901', '2026-11-27', 'A-10-5', RM(17000));
+same('A: its instalments', (await M.billingView(db, A, CO)).instalments.map((i) => i.amountSen), [RM(1700), RM(8500), RM(5950), RM(850)]);
+same('A: the contract is in the books', (({ ok, status, reason }) => [ok, status, reason])(await signed(A, '2026-11-27')), [true, 'posted', undefined]);
+const a1 = await pay(A, '2026-12-03', RM(1700), 'DRAFT');
+const a2 = await pay(A, '2026-12-10', RM(8499.5), 'DRAFT');
+same('money finance has not confirmed covers nothing', await listed(A), []);
+check('it starts switched off', (await M.autoBillOn(db, CO)) === false);
+same('off: a confirm invoices nothing and says so, so the screen offers the next instalment as before', await confirmAndBill(a1), { on: false, issued: [] });
+same('off: it is listed, with the day it was paid', await listed(A), [[1, RM(1700), '2026-12-03', 'ready']]);
+same('off: nothing after a contract is signed either', await M.billPaidOnContract(call().c, sql, A), []);
+same('and nothing was billed', await billsOf(A), []);
+
+/* ---------- switched on ---------- */
+await tx((d) => M.setAutoBill(d, person, true));
+check('it is switched on', await M.autoBillOn(db, CO));
+same('on: the next confirm invoices every instalment paid in full, each on the day it was paid; 50 sen short is paid', await confirmAndBill(a2),
+  { on: true, issued: [[1, RM(1700), '2026-12-03', null], [2, RM(8500), '2026-12-10', null]] });
+const billsA = await billsOf(A);
+same('they are numbered in their month and carry the system’s name', billsA.map((b) => [/^TC-SI-2612-\d{3}$/.test(b.no), b.day, b.by_name]), [[true, '2026-12-03', M.SYSTEM_BILLER], [true, '2026-12-10', M.SYSTEM_BILLER]]);
+const journalOf = (no) => tables.journal_entries.filter((e) => e.source_doc_no === no && e.source_type === 'SI');
+same('each is in the books once, on its own date', billsA.map((b) => journalOf(b.no).map((e) => e.entry_date)), [['2026-12-03'], ['2026-12-10']]);
+same('the first reads PAID; the second still owes its 50 sen', billsA.map((b) => tables.sales_invoices.find((s) => s.invoice_number === b.no).status), ['PAID', 'PARTIALLY_PAID']);
+same('the receipt names the invoice it pays, not the order alone', tables.acc_official_receipts.find((r) => Number(r.id) === a2).invoice_no, billsA[1].no);
+same('a second look finds nothing', [await M.billPaidOnContract(call().c, sql, A), await listed(A)], [[], []]);
+same('a request that confirmed nothing is not asked', await M.billNewlyConfirmed(call().c), null);
+
+/* The bank reconciliation page answers first; the invoice follows. */
+const a3 = await pay(A, '2026-12-20', RM(5950), 'DRAFT');
+{
+  const { c, sb, waiting } = call();
+  await M.billPaidAfterConfirm(c, async () => { await confirmReceipt(a3); M.noteNewlyConfirmed(sb, a3); });
+  check('another confirm leaves the invoice to follow its answer', waiting.length === 1);
+  await Promise.all(waiting);
+}
+same('and it follows', (await billsOf(A)).map((b) => [b.seq, b.sen, b.day]), [[1, RM(1700), '2026-12-03'], [2, RM(8500), '2026-12-10'], [3, RM(5950), '2026-12-20']]);
+await pay(A, '2026-12-22', RM(849.4));
+same('50 sen here and 60 there is over RM 1 short: the last one waits', await listed(A), []);
+
+/* Money taken on the invoice itself. */
+const bill3 = await one(`select sales_invoice_id::text as id, invoice_number as no from scm.reno_instalment_bills where so_doc_no = $1 and seq = 3`, [A]);
+const { id: ownPayment } = await one(`insert into scm.sales_invoice_payments (sales_invoice_id, paid_at, method, amount_sen, company_id) values ($1::uuid, '2026-12-23', 'transfer', $2, $3) returning id::text as id`, [bill3.id, RM(1.1), CO]);
+await db.q('update scm.sales_invoices set paid_sen = paid_sen + $2 where id = $1::uuid', [bill3.id, RM(1.1)]);
+const onInvoice = await receipt('SIPAY', ownPayment, bill3.no, RM(1.1), 'DRAFT');
+same('money taken on an invoice finds its contract too', await confirmAndBill(onInvoice), { on: true, issued: [[4, RM(850), '2026-12-23', null]] });
+
+/* ---------- held ---------- */
+const H = await contract('TC-SO-2611-902', '2026-11-28', 'B-2-2', RM(20000));
+await signed(H, '2026-11-28');
+await tx((d) => M.setBillHold(d, person, H, true));
+same('held: a confirm leaves it alone', await confirmAndBill(await pay(H, '2026-12-05', RM(2000), 'DRAFT')), { on: true, issued: [] });
+same('held: it is listed as held, by whom', [await listed(H), (await M.listPaidStages(db, CO)).find((r) => r.soDocNo === H).heldBy], [[[1, RM(2000), '2026-12-05', 'held']], 'Check Runner']);
+const heldState = await M.autoBillState(db, CO, await M.billingView(db, H, CO), '2026-12-29');
+same('held: its page says what would be invoiced', [heldState.on, heldState.held, heldState.ready], [true, true, [{ seq: 1, label: 'Stage 1', amountSen: RM(2000), invoiceDate: '2026-12-05' }]]);
+same('held: Issue on Self-check leaves it too', (await M.billPaidStages({ sql, sb: call().sb }, { actor: person, soDocNos: [H], person: true })).issued, []);
+await tx((d) => M.setBillHold(d, person, H, false));
+same('no longer held: it is invoiced, in the name of whoever let go', [(await M.billPaidOnContract(call().c, sql, H, person)).map((i) => [i.seq, i.invoiceDate, i.notPosted]), (await billsOf(H)).map((b) => b.by_name)], [[[1, '2026-12-05', null]], ['Check Runner']]);
+same('its History says who held it and who let go', (await db.q(`select note from scm.mfg_so_audit_log where so_doc_no = $1 and note ilike 'Invoices %' order by created_at`, [H])).map((r) => r.note.split(':')[0]), ['Invoices held', 'Invoices no longer held']);
+await refusal('a contract of nobody’s cannot be held', 'so_not_found', () => tx((d) => M.setBillHold(d, person, 'TC-SO-0000-000', true)));
+
+/* ---------- what a person has to decide ---------- */
+const [{ no: heldBill, id: heldBillId }] = await db.q(`select invoice_number as no, sales_invoice_id::text as id from scm.reno_instalment_bills where so_doc_no = $1`, [H]);
+await db.q(`update scm.sales_invoices set status = 'CANCELLED' where id = $1::uuid`, [heldBillId]);
+same('an invoice somebody cancelled is not issued again by itself', await confirmAndBill(await pay(H, '2026-12-08', RM(10000), 'DRAFT')), { on: true, issued: [] });
+same('it is listed, with the one that was cancelled', (await M.listPaidStages(db, CO)).filter((r) => r.soDocNo === H).map((r) => [r.seq, r.why, r.cancelledDocNo]), [[1, 'cancelled', heldBill]]);
+
+const V = await contract('TC-SO-2611-903', '2026-11-28', 'C-3-3', RM(10000));
+await signed(V, '2026-11-28');
+same('V: two instalments at once', await confirmAndBill(await pay(V, '2026-12-01', RM(6000), 'DRAFT')), { on: true, issued: [[1, RM(1000), '2026-12-01', null], [2, RM(5000), '2026-12-01', null]] });
+/** An approved variation order that changes the contract by `rm`; it is the day of its approval that counts. */
+async function variation(docNo, rm, approvedOn) {
+  const v = await tx((d) => M.createVo(d, person, docNo, {}));
+  const read = await M.readVo(db, v.id, CO);
+  const sections = M.normaliseSections([{ heading: 'VO', lines: [{ kind: 'ITEM', itemCode: 'RN-SERVICE', qty: 1, unitPriceSen: RM(rm) }] }], 'vo');
+  const saved = await tx((d) => M.saveVo(d, person, v.id, { version: read.version, sections: sections.value }));
+  const done = await tx((d) => M.applyVo(d, person, v.id, { version: saved.version }));
+  await db.q(`update scm.reno_variation_orders set approved_at = $2::timestamptz where id = $1::uuid`, [v.id, `${approvedOn}T04:00:00Z`]);
+  return done;
+}
+await variation(V, 1000, '2026-12-15');
+await pay(V, '2026-12-04', RM(3500) + RM(950));
+same('V: a variation order raises the next one, and its invoice is not dated before the order was approved', await listed(V), [[3, RM(4450), '2026-12-15', 'ready']]);
+same('V: Issue on Self-check issues it in that person’s name', (await M.billPaidStages({ sql, sb: call().sb }, { actor: person, soDocNos: [V], person: true })).issued.map((i) => [i.seq, i.invoiceDate, i.notPosted]), [[3, '2026-12-15', null]]);
+same('V: whose name it carries', (await billsOf(V)).map((b) => b.by_name), [M.SYSTEM_BILLER, M.SYSTEM_BILLER, 'Check Runner']);
+
+/* ---------- a contract AutoCount had booked and collected ---------- */
+const O = 'TC-SO-2608-907';
+await contract(O, '2026-08-05', 'H-1-1', RM(15000), {
+  input: { customerCode: '302-M950', advanceAccountCode: '481-V950' },
+  before: async () => {
+    await db.q(`insert into scm.so_autocount_received (so_doc_no, company_id, received_sen) values ($1, $2, $3)`, [O, CO, RM(1500)]);
+    await db.q(`insert into scm.sales_invoices (invoice_number, debtor_name, debtor_code, total_sen, status, opening_balance, company_id, created_by) values ('I-2608-907', 'MR HASSAN', '302-M950', $1, 'SENT', true, $2, $3)`, [RM(13500), CO, STAFF]);
+    const { id } = await one(`insert into scm.journal_entries (je_no, entry_date, source_type, source_doc_no, total_debit_sen, total_credit_sen, posted, company_id) values ('JE-2608-9004', '2026-08-31', 'OPENING', 'OPENING-H', $1, $1, true, $2) returning id`, [RM(15000), CO]);
+    await db.q(`insert into scm.journal_entry_lines (journal_entry_id, line_no, account_code, debit_sen, credit_sen, company_id) values ($1, 1, '302-0000', $2, 0, $3), ($1, 2, '481-V950', 0, $2, $3)`, [id, RM(15000), CO]);
+  },
+});
+same('O: what AutoCount collected pays the first one, dated the day the books changed over', await listed(O), [[1, RM(1500), '2026-11-17', 'ready']]);
+
+/* ---------- the routes ---------- */
+/** A call to the renovation routes by someone with these permissions, signed in already. */
+async function as(permissions, method, path, body) {
+  const { vars } = call();
+  const app = new M.Hono();
+  app.use('*', async (c, next) => { for (const [k, v] of Object.entries({ ...vars, houzsUser: { id: 1, name: 'Fiona', permissions } })) c.set(k, v); await next(); });
+  app.route('/renovation', M.renovation);
+  const res = await app.request(`/renovation${path}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }, env, { waitUntil() {}, passThroughOnException() {} });
+  return [res.status, await res.json()];
+}
+const BILLS = ['scm.renovation.bill'];
+const FINANCE = ['scm.payment_voucher.post', 'scm.renovation.bill', 'scm.renovation.terms', 'scm.renovation.vo.apply'];
+const R = await contract('TC-SO-2612-910', '2026-12-01', 'F-6-6', RM(10000));
+await signed(R, '2026-12-01');
+same('hold: only someone who may bill the contract', [(await as([], 'PUT', `/sales-orders/${R}/bill-hold`, { hold: true }))[0], (await as(BILLS, 'PUT', `/sales-orders/${R}/bill-hold`, { hold: 'yes' }))[0]], [403, 400]);
+same('hold: put on', await as(BILLS, 'PUT', `/sales-orders/${R}/bill-hold`, { hold: true }), [200, { ok: true, hold: true, invoices: [] }]);
+await pay(R, '2026-12-02', RM(1000));
+const { autoBill } = (await as(BILLS, 'GET', `/sales-orders/${R}/billing`))[1];
+same('hold: the order’s page reads who held it and what waits', [autoBill.on, autoBill.held, autoBill.heldBy, autoBill.ready.map((r) => [r.seq, r.amountSen, r.invoiceDate])], [true, true, 'Fiona', [[1, RM(1000), '2026-12-02']]]);
+const letGo = await as(BILLS, 'PUT', `/sales-orders/${R}/bill-hold`, { hold: false });
+same('hold: taken off, the invoice is issued by whoever took it off, and named', [letGo[0], letGo[1].invoices.map((i) => [i.seq, i.invoiceNumber, i.notPosted]), (await billsOf(R)).map((b) => b.by_name)], [200, [[1, (await billsOf(R))[0].no, null]], ['Fiona']]);
+
+/* RM 6,400 paid: 400 more than the second one. A variation order that lowers the contract makes it cover the third. */
+await pay(R, '2026-12-06', RM(5400));
+const line = await one(`select id::text as id from scm.mfg_sales_order_items where doc_no = $1 and item_code = 'RN-WARDROBE'`, [R]);
+const edited = await as(FINANCE, 'POST', `/sales-orders/${R}/line-edits`, { edits: [{ soItemId: line.id, unitPriceSen: RM(6730) }] });
+same('a line made cheaper: what the money now covers is invoiced by the system', [edited[0], (await billsOf(R)).map((b) => [b.seq, b.sen, b.by_name])],
+  [200, [[1, RM(1000), 'Fiona'], [2, RM(3038), M.SYSTEM_BILLER], [3, RM(2355.5), M.SYSTEM_BILLER]]]);
+
+const T = await contract('TC-SO-2612-911', '2026-12-01', 'G-7-7', RM(10000));
+await signed(T, '2026-12-01');
+await pay(T, '2026-12-03', RM(800));
+const split = (...bps) => ({ afterPayment: true, instalments: bps.map((pctBp, i) => ({ seq: i + 1, label: `Stage ${i + 1}`, pctBp, description: '', stageCode: null, trigger: 'stage_start' })) });
+same('a payment split changed: the first instalment is covered now', [(await as(FINANCE, 'PUT', `/sales-orders/${T}/instalments`, split(800, 5200, 3500, 500)))[0], (await billsOf(T)).map((b) => [b.seq, b.sen, b.day, b.by_name])], [200, [[1, RM(800), '2026-12-03', M.SYSTEM_BILLER]]]);
+
+/* Self-check: the list, the switch and Issue on Self-check. */
+same('Self-check is finance’s', [(await as(BILLS, 'GET', '/paid-stages'))[0], (await as(BILLS, 'PUT', '/paid-stages/auto', { on: false }))[0], (await as(BILLS, 'POST', '/paid-stages/run'))[0]], [403, 403, 403]);
+same('the switch goes off', [await as(FINANCE, 'PUT', '/paid-stages/auto', { on: false }), (await as(FINANCE, 'GET', '/paid-stages'))[1].on], [[200, { ok: true, on: false }], false]);
+await pay(T, '2026-12-07', RM(5200));
+same('off: a change of terms invoices nothing', [(await as(FINANCE, 'POST', `/sales-orders/${T}/line-edits`, { edits: [], adds: [{ room: 'Kitchen', itemCode: 'RN-SERVICE', qty: 1, unitPriceSen: 0 }] }))[0], (await billsOf(T)).length], [200, 1]);
+const waits = (await as(FINANCE, 'GET', '/paid-stages'))[1].stages;
+same('the list has the ready ones and the ones that need a person', waits.map((s) => [s.soDocNo, s.projectName, s.seq, s.why]), [[O, 'VISTA H-1-1', 1, 'ready'], [H, 'VISTA B-2-2', 1, 'cancelled'], [T, 'VISTA G-7-7', 2, 'ready']]);
+same('Issue on Self-check needs the right to bill', (await as(['scm.payment_voucher.post'], 'POST', '/paid-stages/run'))[0], 403);
+same('Issue on Self-check issues the ready ones in that person’s name, with the switch off', (await as(FINANCE, 'POST', '/paid-stages/run'))[1].issued.map((i) => [i.soDocNo, i.seq, i.invoiceDate, i.notPosted]), [[O, 1, '2026-11-17', null], [T, 2, '2026-12-07', null]]);
+same('and only the one a person must decide is left', (await as(FINANCE, 'GET', '/paid-stages'))[1].stages.map((s) => [s.soDocNo, s.why]), [[H, 'cancelled']]);
+same('the switch goes on again', await as(FINANCE, 'PUT', '/paid-stages/auto', { on: true }), [200, { ok: true, on: true }]);
+
+/* ---------- nothing twice, nothing half done ---------- */
+await pay(O, '2026-12-11', RM(7500 + 5250));
+const both = await Promise.all([1, 2].map(() => M.billPaidOnContract(call().c, M.sqlFor(env), O)));
+same('two requests at once invoice each instalment once', [both.flat().map((i) => i.seq).sort(), (await billsOf(O)).map((b) => [b.seq, b.day])], [[2, 3], [[1, '2026-11-17'], [2, '2026-12-11'], [3, '2026-12-11']]]);
+const N = await contract('TC-SO-2612-905', '2026-12-01', 'E-5-5', RM(5000));
+await signed(N, '2026-12-01');
+await db.q(`update scm.reno_so_contracts set advance_account_code = null where so_doc_no = $1`, [N]);
+same('a contract with no advance account is left, and said so', [await confirmAndBill(await pay(N, '2026-12-02', RM(500), 'DRAFT')), await listed(N)], [{ on: true, issued: [] }, [[1, RM(500), '2026-12-02', 'no_account']]]);
+const run = await M.billPaidStages({ sql, sb: call().sb }, { actor: person, soDocNos: [A, V, 'TC-SO-0000-000'], startWithinMs: -1 });
+same('out of time: nothing is started, and what is left is said', [run.issued, run.left.map((l) => l.noTime)], [[], [true, true, true]]);
+same('a contract that cannot be read does not stop the others', (await M.billPaidStages({ sql, sb: call().sb }, { actor: person, soDocNos: ['TC-SO-0000-000', A] })).left.map((l) => l.soDocNo), ['TC-SO-0000-000']);
+check('every journal balances', tables.journal_entries.every((e) => tables.journal_entry_lines.filter((l) => String(l.journal_entry_id) === String(e.id)).reduce((s, l) => s + Number(l.debit_sen ?? 0) - Number(l.credit_sen ?? 0), 0) === 0));
+
+/* ---------- the code before its migration ---------- */
+const reversal = readFileSync(join(root, 'migrations-pg/0572_reno_auto_bill.sql'), 'utf8').split('\n').filter((l) => l.startsWith('-- REVERSAL') || l.startsWith('--   alter table')).join(' ').replace(/--/g, ' ').replace(/^.*?:/, '');
+await pg.exec(`set search_path = scm, public, extensions; ${reversal}`);
+same('the migration comes off as its header says', (await db.q(`select column_name from information_schema.columns where table_schema = 'scm' and column_name in ('reno_auto_bill', 'bill_hold', 'bill_hold_by', 'bill_hold_at')`)).length, 0);
+same('without it the system invoices nothing, and the list still reads', [await M.autoBillOn(db, CO), (await listed(N)).length, (await M.autoBillState(db, CO, await M.billingView(db, H, CO))).held], [false, 1, false]);
+
+console.log(`\n${passes} passed, ${fails} failed`);
+await sql.end();
+await server.stop();
+process.exit(fails ? 1 : 0);

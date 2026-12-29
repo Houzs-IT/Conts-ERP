@@ -10,7 +10,7 @@ const facts = (over: Partial<TodoFacts> = {}): TodoFacts => ({
   today: TODAY,
   requests: [], claims: [], vouchers: [], bills: [], limits: [],
   bankAccounts: [], lastStatementTo: {}, bankLines: [], lockedLastMonth: [],
-  receipts: [], deposits: [], einvoices: [],
+  receipts: [], renoStages: [], deposits: [], einvoices: [],
   trialBalanceDiffSen: null, done: [], problems: [], rulesOff: [],
   ...over,
 });
@@ -166,6 +166,17 @@ describe('money in', () => {
     expect(mine.map((j) => j.rule)).toEqual(['deposit-invoices', 'einvoice']);
     expect(mine[0]).toMatchObject({ title: 'Issue 1 deposit invoice', amountSen: 300_000, action: { to: '/scm/deposit-invoices' } });
     expect(mine[1]).toMatchObject({ title: 'Fix 2 e-invoices', tone: 'err', detail: '1 rejected · missing buyer TIN · state · INV-1 · CN-1', since: '2026-10-29', action: { to: '/scm/einvoice' } });
+  });
+
+  it('renovation instalments paid in full with no invoice are one job, listed on Self-check', () => {
+    const stage = (project: string | null, paidOn: string, needsPerson = false) => ({ contract: 'TC-SO-1', project, amountSen: 100_000, paidOn, needsPerson });
+    const { mine } = raiseJobs(facts({ renoStages: [stage('VISTA A-1-1', '2026-10-31'), stage('VISTA A-1-1', '2026-11-01'), stage(null, '2026-10-30')] }), FINANCE);
+    expect(mine).toEqual([expect.objectContaining({
+      rule: 'reno-invoices', group: 'in', title: 'Bill 3 renovation instalments paid in full', detail: 'VISTA A-1-1 · TC-SO-1',
+      amountSen: 300_000, since: '2026-10-30', action: { label: 'Open', to: '/scm/accounting?tab=check', primary: false },
+    })]);
+    expect(raiseJobs(facts({ renoStages: [stage('VISTA A-1-1', '2026-10-31', true)] }), FINANCE).mine[0])
+      .toMatchObject({ title: 'Bill 1 renovation instalment paid in full', detail: '1 to decide · VISTA A-1-1' });
   });
 
   it('someone who does not work Finance sees its jobs waiting on Finance', () => {

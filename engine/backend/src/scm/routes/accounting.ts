@@ -32,6 +32,7 @@ import { safeRate, toMyrSen } from '../lib/fx';
 import { todayMyt } from '../lib/my-time';
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { einvoiceOutboxGet, einvoiceOutboxList, einvoiceRefresh, einvoiceSettingsGet, einvoiceSettingsPut } from '../../acc/einvoice-routes';
+import { advanceTaken } from '../../acc/reno-ledger';
 import { renoProjectsHandler } from '../../acc/reno-projects';
 import { listUnitsHandler } from '../../conts/units-route';
 import { rentalUnitCostsHandler } from '../../acc/rental-unit-costs';
@@ -79,6 +80,7 @@ import {
 import { bankMonths, bankMonthDetail, bankMonthClosing } from './accounting-bank-months';
 import { bankLocks, bankMonthLock, bankMonthUnlock } from './accounting-bank-locks';
 import { paymentCorrections } from './accounting-payment-corrections';
+import { billPaidAfterConfirm } from './renovation-auto-bill';
 import { bankConfigList, bankConfigSave } from './accounting-bank-config';
 import { payoutUpload, payoutList, payoutCharge, payoutChargeUndo, chargeAccountsHandler } from './accounting-payouts';
 import {
@@ -157,6 +159,8 @@ import {
 type AccCtx = Context<{ Bindings: Env; Variables: Variables }>;
 export const accounting = new Hono<{ Bindings: Env; Variables: Variables }>();
 accounting.use('*', supabaseAuth);
+/* Money confirmed on any of these routes: a renovation instalment it pays in full gets its invoice after the answer. */
+accounting.use('*', billPaidAfterConfirm);
 
 /* Layer 3 — acquirer settlement reconciliation (brief §3.5). The handlers live
    in accounting-settlement.ts because it is a feature, not an endpoint; they
@@ -1723,25 +1727,33 @@ export const controlCheckHandler = async (c: any) => {
        and any foreign line parked on the control. */
     const docDrift = walkDocs && role !== 'AP_OTHER' && role !== 'AR_OTHER';
 
-    const jeByDoc = new Map<string, { jeTotal: number }>();
+    const jeByDoc = new Map<string, { id: string; jeTotal: number }>();
     if (docDrift) {
       const { data: jes, error: jesErr } = await sb.from('journal_entries')
         .select('id, je_no, source_doc_no, total_debit_sen')
         .eq('company_id', companyId).eq('source_type', expectedSource)
         .eq('posted', true).eq('reversed', false);
       if (jesErr) return { role, accountCode, error: jesErr.message };
-      for (const j of (jes ?? []) as Array<{ source_doc_no: string | null; total_debit_sen: number }>) {
-        if (j.source_doc_no) jeByDoc.set(j.source_doc_no, { jeTotal: Number(j.total_debit_sen ?? 0) });
+      for (const j of (jes ?? []) as Array<{ id: string; source_doc_no: string | null; total_debit_sen: number }>) {
+        if (j.source_doc_no) jeByDoc.set(j.source_doc_no, { id: j.id, jeTotal: Number(j.total_debit_sen ?? 0) });
       }
     }
 
     const drift: Drift[] = [];
     if (role === 'AR' && docDrift) {
-      const { data: docs, error } = await sb.from('sales_invoices')
-        .select('invoice_number, total_sen, status, migrated_no_stock, opening_balance')
+      const { data, error } = await sb.from('sales_invoices')
+        .select('invoice_number, total_sen, status, migrated_no_stock, opening_balance, so_doc_no')
         .eq('company_id', companyId);
       if (error) return { role, accountCode, error: error.message };
-      for (const d of (docs ?? []) as Array<{ invoice_number: string; total_sen: number; status: string | null; migrated_no_stock: boolean | null; opening_balance?: boolean | null }>) {
+      const docs = (data ?? []) as Array<{ invoice_number: string; total_sen: number; status: string | null; migrated_no_stock: boolean | null; opening_balance?: boolean | null; so_doc_no?: string | null }>;
+      /* A renovation invoice is compared with what its journal took off the contract's advance (acc/reno-ledger). */
+      const taken = await advanceTaken(sb, docs.flatMap((d) => {
+        const je = jeByDoc.get(d.invoice_number);
+        return je && d.so_doc_no && je.jeTotal !== Number(d.total_sen) ? [{ jeId: je.id, soDocNo: d.so_doc_no }] : [];
+      }));
+      if (!taken.ok) return { role, accountCode, error: taken.reason };
+      for (const je of jeByDoc.values()) je.jeTotal = taken.byJe.get(je.id) ?? je.jeTotal;
+      for (const d of docs) {
         const s = (d.status ?? '').toUpperCase();
         const je = jeByDoc.get(d.invoice_number);
         /* An opening document (migration 0136) posts no journal of its own: its money is in the OPENING entry. */

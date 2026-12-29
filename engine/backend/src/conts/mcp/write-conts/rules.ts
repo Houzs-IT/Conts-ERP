@@ -133,6 +133,9 @@ export const CONTS_TIER_RULES: TierRules = {
     "POST /api/scm/accounting/bank/lines/:id/confirm-receipt": { tier: "excluded", reason: "it posts a receipt the card can only name by its number, not show: only a person on the bank screen" },
     "POST /api/scm/production-orders/bulk-supplier-date": { tier: "excluded", reason: "with applyToLines it changes the line dates too, which are not on the card: only a person in the app" },
     "POST /api/scm/accounting/renovation-opening/autocount-contract": { tier: "excluded", reason: "switches the merged customer off (is_active = false), a soft delete: the AI connector never deletes anything" },
+    "PUT /api/scm/renovation/paid-stages/auto": { tier: "excluded", reason: "lets the system issue invoices by itself for the whole company: only a person on the Self-check screen" },
+    "POST /api/scm/renovation/paid-stages/run": { tier: "excluded", reason: "issues several invoices in one go, which the card cannot list before it does: only a person on the Self-check screen" },
+    "PUT /api/scm/renovation/sales-orders/:docNo/bill-hold": { tier: "excluded", reason: "taking the hold off issues the invoices that waited, which the card cannot show: only a person on the order page" },
     "POST /api/scm/commission/schemes": { tier: "excluded", reason: "a new scheme goes live at once and changes the commission of open months, which the card cannot show: only a person in the app" },
   },
 };

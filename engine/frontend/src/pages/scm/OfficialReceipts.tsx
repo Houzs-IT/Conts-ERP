@@ -39,6 +39,7 @@ import { useChoice } from '../../vendor/scm/components/ChoiceDialog';
 import { receiptStatusWords } from '../../conts/customerMoneyWords';
 import { SetItNow } from '../../conts/SetItNow';
 import { userErrorText } from '../../lib/error-sentences';
+import { issuedText, type IssuedInvoice } from '../../lib/renovation/autoBill';
 
 type ReceiptRow = ReceiptPdfData & {
   id: number;
@@ -53,8 +54,9 @@ type ReceiptRow = ReceiptPdfData & {
 
 /** A renovation payment ahead of its invoice (spec 7.6): the next instalment, at the amount the bill route expects. */
 type BillNext = { soDocNo: string; instalmentId: string; seq: number; label: string; amountSen: number; receivedSen: number; billedSen: number };
-/** What the confirm answers: the receipt number, and what posted (or why not). */
-type ConfirmResult = { ok: boolean; orNumber: string; already?: boolean; posting?: { status: string; jeNo?: string; reason?: string }; billNext?: BillNext };
+/** What the confirm answers: the receipt number, what posted (or why not), and the renovation instalments the system
+    invoiced because this money completed them. */
+type ConfirmResult = { ok: boolean; orNumber: string; already?: boolean; posting?: { status: string; jeNo?: string; reason?: string }; billNext?: BillNext; invoices?: IssuedInvoice[] };
 type BillAnswer = { kind: string; invoiceNumber?: string; amountSen: number; posting?: { status: string; reason?: string } };
 type ConfirmBanks = { defaultCode: string; banks: Array<{ code: string; name: string }> };
 
@@ -64,7 +66,7 @@ export const confirmedSentence = (r: ConfirmResult): string => {
   const posted = !p ? ''
     : p.status === 'posted' || p.status === 'already_posted' ? ` Posted to the ledger as ${p.jeNo ?? 'a journal entry'}.`
     : ` Not posted yet (${p.reason ?? p.status.replace(/_/g, ' ')}) — the Self-check card lists it.`;
-  return `Receipt ${r.orNumber} issued.${posted}`;
+  return [`Receipt ${r.orNumber} issued.${posted}`, issuedText(r.invoices ?? [])].filter(Boolean).join(' ');
 };
 
 export type ReceiptsCheck = {
@@ -143,6 +145,7 @@ export const OfficialReceipts = () => {
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ['official-receipts'] });
       void qc.invalidateQueries({ queryKey: ['official-receipts-check'] });
+      if (r.invoices?.length) for (const k of ['reno', 'renovation-so-billing', 'sales-invoices', 'journal-entries']) void qc.invalidateQueries({ queryKey: [k] });
       /* Only to someone who may also bill (the bill route's permission). */
       if (r.billNext && can('scm.renovation.bill')) void offerNextInstalment(r, r.billNext);
       else void notify({ title: 'Payment confirmed', body: confirmedSentence(r) });

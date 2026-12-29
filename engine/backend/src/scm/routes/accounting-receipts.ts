@@ -17,6 +17,7 @@ import { confirmReceiptMoney } from '../../acc/receipt-confirm-money';
 import { draftEntryForPayment, receiptsWithoutDraftEntry, type MissingDraft } from '../../acc/receipt-draft-entry';
 import { resolveRoles } from '../../acc/rules';
 import { linkReceiptInvoiceBestEffort } from '../../acc/receipt-invoice';
+import { billNewlyConfirmed } from './renovation-auto-bill';
 import { companyCodeById } from '../lib/doc-no';
 import { paginateAll } from '../lib/paginate-all';
 import { monthRange } from './accounting-receipts-check';
@@ -138,17 +139,23 @@ export const receiptFormalise = async (c: any): Promise<Response> => {
     return c.json(shaped, r.http);
   }
   const posting = r.posting;
-  /* A renovation payment ahead of its invoice (spec 7.6): more confirmed than invoiced offers the next instalment,
-     which the screen bills through the renovation bill route at this amount, or leaves for later. Only on the confirm
-     that made the receipt formal, and only to someone who may also bill (the bill route's own permission). */
+  /* The instalments this money completes are invoiced here, where the company lets the system do it (routes/
+     renovation-auto-bill), so the answer names them. */
+  const billed = r.already === true ? null : await billNewlyConfirmed(c);
+  /* Where it does not, a renovation payment ahead of its invoice (spec 7.6): more confirmed than invoiced offers the next
+     instalment, which the screen bills through the renovation bill route at this amount, or leaves for later. Only on the
+     confirm that made the receipt formal, and only to someone who may also bill (the bill route's own permission). */
   let billNext = null;
-  if (r.already !== true && hasHouzsPerm(c, 'scm.renovation.bill')) {
+  if (r.already !== true && !billed?.on && hasHouzsPerm(c, 'scm.renovation.bill')) {
     try {
       const soDocNo = await soOfPayment(sb, r.source, r.paymentId, co.companyId);
       if (soDocNo) billNext = await nextInstalmentOffer(sb, co.companyId, soDocNo);
     } catch { billNext = null; }
   }
-  return c.json({ ok: true, orNumber: r.orNumber, already: r.already === true, posting, ...(billNext ? { billNext } : {}) });
+  return c.json({
+    ok: true, orNumber: r.orNumber, already: r.already === true, posting,
+    ...(billed && billed.issued.length > 0 ? { invoices: billed.issued } : {}), ...(billNext ? { billNext } : {}),
+  });
 };
 
 /* ── GET / POST /accounting/receipts/draft-entries ───────────────────────────

@@ -16,6 +16,7 @@ import { InstalmentEditor } from "../renovation/DocParts";
 import { Field, inputCls } from "../renovation/shared";
 import { cn } from "../../lib/utils";
 import { instalmentsFromTermLines, refusalOf, saveSoInstalments, useTerms, type Instalment } from "../../lib/renovation/api";
+import type { AutoBillState } from "../../lib/renovation/autoBill";
 import { instalmentVoNote } from "../../vendor/shared/renovation-money";
 import { customerTerms, findMatchingTerm } from "../../lib/renovation/paymentTerms";
 import { contractNotice, refreshAfterContract } from "../../conts/newContract";
@@ -47,6 +48,8 @@ export interface BillingView {
   /** Money recorded, order and invoices, finance has not confirmed yet. */
   waitingSen?: number;
   revisedContractSen: number; instalments: BillingInstalment[];
+  /** Whether the system invoices what is paid, and what it would invoice now (BillHoldTick). */
+  autoBill?: AutoBillState;
 }
 
 export interface SoInstalmentRow {

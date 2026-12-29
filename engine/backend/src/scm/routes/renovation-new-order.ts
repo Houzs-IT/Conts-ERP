@@ -19,6 +19,7 @@ import { contractProjectProblems, customTermsProblems, draftContractProblems, ne
 import { draftEntryBestEffort } from '../../acc/receipt-draft-entry';
 import { validationFailedBody, type SaveProblem } from '../shared/so-save-problems';
 import { actorOf, bookNewContract } from './renovation';
+import { billPaidOnContract } from './renovation-auto-bill';
 import {
   applyRenovationSoInfo, readRenovationBlock, renovationSoAvailable, renovationSoProblems, stampCreatedProcessingDates, stampCreatedRooms,
   type RenovationSoInput,
@@ -63,6 +64,7 @@ async function signOrder(c: C, sql: RetryingSql, docNo: string): Promise<Contrac
   await onRenovationSoLinesChanged(docNo, renoDbOf(sql));
   const booked = await bookNewContract(c, actor, docNo, signed.soDate);
   await draftWaitingReceipts(c, sql, docNo);
+  await billPaidOnContract(c, sql, docNo);
   return { signed: true, ...booked };
 }
 

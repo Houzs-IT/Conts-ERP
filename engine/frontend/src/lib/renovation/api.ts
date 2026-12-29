@@ -429,8 +429,9 @@ export function searchProjects(q: string) {
 }
 
 /* Renovation writes also raise documents read under other keys: a progress bill or credit note makes a sales invoice
-   or credit note and a journal, a PO instalment payment makes a payment voucher, a status move changes the SO lists. */
-const RENO_TOUCHED_KEYS = ['reno', 'mfg-sales-order-detail', 'mfg-sales-orders', 'so-money', 'sales-invoices', 'sales-invoice-detail',
+   or credit note and a journal, a PO instalment payment makes a payment voucher, a status move changes the SO lists. A
+   variation order or new terms may invoice what is paid already, so the order's payment cards are read again too. */
+const RENO_TOUCHED_KEYS = ['reno', 'renovation-so-billing', 'mfg-sales-order-detail', 'mfg-sales-orders', 'so-money', 'sales-invoices', 'sales-invoice-detail',
   'credit-notes', 'journal-entries', 'payment-vouchers', 'purchase-invoices', 'purchase-invoice-detail', 'daily-bank'];
 
 /** A mutation that invalidates every renovation query, and the documents it raises, on success. */

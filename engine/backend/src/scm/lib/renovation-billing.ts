@@ -73,6 +73,9 @@ export interface BillingInstalment {
       billed, because which VOs its invoices already held is not known. */
   voShareSen: number;
   voNos: string[];
+  /** Not billed now because its invoice (or credit note) was cancelled: that document's number. A person cancelled it, so
+      the system never issues it again by itself (lib/renovation-auto-bill). */
+  cancelledDocNo: string | null;
 }
 
 /** A credit note that lowered the contract (creditContract). */
@@ -109,7 +112,7 @@ const INVOICED_BEFORE_GOLIVE_SQL = 'coalesce(c.billed_before_golive_sen, c.goliv
 
 /* Is the payment row `p` (of `source`) money finance has confirmed? acc/receipts confirmedPaymentIds and
    awaitsConfirmation, as one SQL condition. */
-const confirmedSql = (p: string, source: 'SOPAY' | 'SIPAY'): string =>
+export const confirmedSql = (p: string, source: 'SOPAY' | 'SIPAY'): string =>
   `(coalesce(${p}.method::text, '') in ('converted', 'imported', 'credit') or ${p}.amount_sen <= 0
      or exists (select 1 from scm.acc_official_receipts r where r.payment_source = '${source}' and r.payment_id = ${p}.id::text and r.status = 'FORMAL')
      or exists (select 1 from scm.journal_entries j where j.source_type = '${source}' and j.source_doc_no = ${p}.id::text and j.posted and not j.reversed))`;
@@ -303,6 +306,7 @@ export function assembleView(
   /* A cancelled invoice or credit note billed nothing: its instalment is due again and its amount does not count. */
   const live = bills.filter((b) => b.si_status !== 'CANCELLED' && b.cn_status !== 'CANCELLED');
   const billByInst = new Map(live.map((b) => [b.instalment_id, b]));
+  const cancelledByInst = new Map(bills.filter((b) => !live.includes(b)).map((b) => [b.instalment_id, b.invoice_number ?? b.note_number]));
   const billedMap = new Map<number, number>();
   for (const i of instalments) {
     const b = billByInst.get(i.id);
@@ -363,6 +367,7 @@ export function assembleView(
       amountSen: preview.find((p) => p.seq === i.seq)?.amountSen ?? 0,
       voShareSen: voShareOf.get(i.seq)?.voShareSen ?? 0,
       voNos: voShareOf.get(i.seq)?.voNos ?? [],
+      cancelledDocNo: b ? null : cancelledByInst.get(i.id) ?? null,
       bill: b ? {
         instalmentId: i.id, seq: Number(b.seq), kind: b.kind, amountSen: Number(b.amount_sen), invoiceDate: b.invoice_date,
         invoiceNumber: b.invoice_number, salesInvoiceId: b.sales_invoice_id, noteNumber: b.note_number, creditNoteId: b.credit_note_id,

@@ -2,7 +2,8 @@
    302-0000 and 303-0000 and suppliers on their own controls, the checks that knew four roles see every control:
      · a manual journal cannot name any customer or supplier control (special type SDC / SCC), not only the four roles;
      · the control self-check reports each SDC / SCC control on its own line;
-     · Ledger setup marks a control that has sub-accounts (it could not be posted to). */
+     · Ledger setup marks a control that has sub-accounts (it could not be posted to);
+     · a renovation invoice is held against what its journal took off the contract's advance, not the journal's total. */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../src/scm/lib/fake-postgrest';
@@ -85,6 +86,50 @@ describe('the control self-check', () => {
     const body = await (await app.request('/control-check')).json() as { checks: Array<{ accountCode: string; driftDocs?: Array<{ docNo: string }> }> };
     const flagged = body.checks.filter((x) => (x.driftDocs ?? []).some((d) => d.docNo === 'API-1')).map((x) => x.accountCode);
     expect(flagged).toEqual(['400-0000']);
+  });
+});
+
+describe('a renovation invoice on the control self-check', () => {
+  const ADVANCE = '481-V001';
+  const invoice = (n: string, totalSen: number, soDocNo: string | null = 'TC-SO-1'): Row => ({ company_id: CO, invoice_number: n, total_sen: totalSen, status: 'SENT', so_doc_no: soDocNo });
+  /** An invoice's journal, by its lines: [account, debit, credit]. */
+  const journal = (n: string, ...legs: Array<[string, number, number]>) => ({
+    entry: { id: `je-${n}`, je_no: `JE-${n}`, company_id: CO, source_type: 'SI', source_doc_no: n, posted: true, reversed: false, total_debit_sen: legs.reduce((t, [, dr]) => t + dr, 0) },
+    lines: legs.map(([account_code, debit_sen, credit_sen], i) => ({ id: `${n}-${i}`, journal_entry_id: `je-${n}`, account_code, debit_sen, credit_sen })),
+  });
+  const driftOf = async (invoices: Row[], journals: Array<ReturnType<typeof journal>>) => {
+    const sb = fakeSb({
+      accounts: CHART.map((r) => ({ ...r })), acc_account_roles: [], v_gl_entries: [],
+      reno_so_contracts: [{ so_doc_no: 'TC-SO-1', company_id: CO, advance_account_code: ADVANCE }],
+      journal_entries: journals.map((j) => j.entry), journal_entry_lines: journals.flatMap((j) => j.lines),
+      sales_invoices: invoices, purchase_invoices: [], ap_invoices: [], mfg_sales_order_payments: [], sales_invoice_payments: [],
+    });
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      c.set('supabase' as never, sb as never);
+      c.set('companyId' as never, CO as never);
+      c.set('houzsUser' as never, { name: 'T', permissions_set: ['scm.payment_voucher.post'] } as never);
+      await next();
+    });
+    app.get('/control-check', controlCheckHandler as never);
+    const body = await (await app.request('/control-check')).json() as { checks: Array<{ accountCode: string; error?: string; driftDocs?: Array<{ docNo: string; docTotalSen: number; jeTotalSen: number; diffSen: number }> }> };
+    return body.checks.find((x) => x.accountCode === '300-0000')!;
+  };
+
+  test('its journal also moved earlier income to another sub-category: the invoice is in step', async () => {
+    const check = await driftOf([invoice('SI-1', 200_000)], [journal('SI-1', [ADVANCE, 200_000, 0], ['501-0001', 100_000, 0], ['501-0002', 0, 300_000])]);
+    expect(check.driftDocs).toEqual([]);
+  });
+
+  test('its journal took another amount off the advance: said, with that amount', async () => {
+    const check = await driftOf([invoice('SI-1', 200_000)], [journal('SI-1', [ADVANCE, 150_000, 0], ['501-0002', 0, 150_000])]);
+    expect(check.driftDocs).toEqual([expect.objectContaining({ docNo: 'SI-1', docTotalSen: 200_000, jeTotalSen: 150_000, diffSen: -50_000 })]);
+  });
+
+  test('an invoice of an ordinary order, or of no order, is held against the journal as before', async () => {
+    const check = await driftOf([invoice('SI-2', 200_000, 'TC-SO-2'), invoice('SI-3', 200_000, null)],
+      ['SI-2', 'SI-3'].map((n) => journal(n, ['300-0000', 210_000, 0], ['500-0000', 0, 210_000])));
+    expect(check.driftDocs?.map((d) => [d.docNo, d.diffSen])).toEqual([['SI-2', 10_000], ['SI-3', 10_000]]);
   });
 });
 
