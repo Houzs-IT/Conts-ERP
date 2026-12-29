@@ -114,7 +114,7 @@ export function TagChips({ tags, counts }: { tags: { code: string; label: string
 /** Long text cut to a few lines with "Show more", as Airbnb's cards do. */
 export const NO_WRITTEN_REVIEW = 'No written review, score only.';
 
-export function Clamp({ text, lines = 4 }: { text: string; lines?: number }) {
+export function Clamp({ text, lines = 6 }: { text: string; lines?: number }) {
   const [open, setOpen] = useState(false);
   const [isTooLong, setIsTooLong] = useState(false);
   const paragraphRef = useRef<HTMLParagraphElement>(null);
@@ -134,7 +134,7 @@ export function Clamp({ text, lines = 4 }: { text: string; lines?: number }) {
   }, [text, lines]);
   return (
     <div className="flex flex-col gap-1 items-start">
-      <p ref={paragraphRef} className="m-0 text-copy leading-[1.6] [text-wrap:pretty] whitespace-pre-line [overflow-wrap:anywhere]"
+      <p ref={paragraphRef} className="m-0 max-w-[75ch] text-copy leading-[1.6] [text-wrap:pretty] whitespace-pre-line [overflow-wrap:anywhere]"
         style={!open ? { display: '-webkit-box', WebkitLineClamp: lines, WebkitBoxOrient: 'vertical', overflow: 'hidden' } : undefined}>{text}</p>
       {isTooLong && (
         <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)}

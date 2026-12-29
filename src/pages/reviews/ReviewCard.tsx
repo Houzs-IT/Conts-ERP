@@ -157,8 +157,8 @@ export function ReviewCard({ review, canReply, onChanged, compact, isUnderRow }:
       {booking && parts ? (
         <div className="flex flex-col gap-2">
           {parts.headline && <Clamp text={parts.headline} />}
-          {parts.liked && <p className="m-0 text-copy leading-[1.55] flex gap-2"><span className="text-success shrink-0"><Icon name="Plus" size="sm" /></span><span><span className="sr-only">Liked: </span>{parts.liked}</span></p>}
-          {parts.disliked && <p className="m-0 text-copy leading-[1.55] flex gap-2"><span className="text-critical shrink-0"><Icon name="Minus" size="sm" /></span><span><span className="sr-only">Disliked: </span>{parts.disliked}</span></p>}
+          {parts.liked && <p className="m-0 text-copy leading-[1.55] flex gap-2"><span className="text-success shrink-0"><Icon name="Plus" size="sm" /></span><span className="max-w-[75ch]"><span className="sr-only">Liked: </span>{parts.liked}</span></p>}
+          {parts.disliked && <p className="m-0 text-copy leading-[1.55] flex gap-2"><span className="text-critical shrink-0"><Icon name="Minus" size="sm" /></span><span className="max-w-[75ch]"><span className="sr-only">Disliked: </span>{parts.disliked}</span></p>}
         </div>
       ) : r.comment ? <Clamp text={r.comment} /> : <p className="m-0 text-copy text-muted-ink">{NO_WRITTEN_REVIEW}</p>}
 
@@ -183,7 +183,7 @@ export function ReviewCard({ review, canReply, onChanged, compact, isUnderRow }:
           {r.categoryComments.map(({ category, comment }, position) => (
             <div key={`${category}/${position}`} className="min-w-0">
               <dt className="text-meta font-semibold">{categoryLabel(category)}</dt>
-              <dd className="m-0 text-copy [overflow-wrap:anywhere]">{comment}</dd>
+              <dd className="m-0 max-w-[75ch] text-copy [overflow-wrap:anywhere]">{comment}</dd>
             </div>
           ))}
         </dl>
