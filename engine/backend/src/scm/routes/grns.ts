@@ -74,7 +74,7 @@ import { GOODS_RECEIVED_DOC, resolveDocId } from '../lib/doc-ref';
    (/from-pos, /from-po-items) no longer use it: they scope their source reads,
    so a cross-company PO is not visible to them at all. */
 import { assertSourceLinesInCompany } from '../lib/ref-in-company';
-import { assertPoLinesFromSupplier } from '../lib/grn-po-supplier';
+import { assertPoLinesFromSupplier, assertSupplierChangeFitsLines } from '../lib/grn-po-supplier';
 import { parseLineNumbers, invalidLineNumberBody } from '../shared/line-numbers';
 import { mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-no';
 import { todayMyt } from '../lib/my-time';
@@ -2583,12 +2583,8 @@ grns.patch('/:id', async (c) => {
   }
 
   /* A new supplier must still be the one whose PO lines this receipt holds (grn-po-supplier.ts). */
-  if (body.supplierId !== undefined && body.supplierId !== before.supplier_id) {
-    const { data: held, error: heldErr } = await sb.from('grn_items').select('purchase_order_item_id').eq('grn_id', id);
-    if (heldErr) return refuseWithoutWriting(c, { error: 'lookup_failed', reason: heldErr.message }, 500);
-    const sup = await assertPoLinesFromSupplier(sb, c, (held as Array<{ purchase_order_item_id: string | null }>).map((l) => l.purchase_order_item_id), String(body.supplierId ?? ''));
-    if (!sup.ok) return refuseWithoutWriting(c, sup.body, sup.status);
-  }
+  const sup = await assertSupplierChangeFitsLines(sb, c, id, body.supplierId, before.supplier_id);
+  if (!sup.ok) return refuseWithoutWriting(c, sup.body, sup.status);
 
   /* Before the relocation block below, which writes inventory movements — those
      are a real stock change, so the last honest refusal point is above them, not

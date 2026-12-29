@@ -24,6 +24,11 @@ export type GrnPoSupplierCheck =
 
 type PoLineSupplierRow = { id: string; po: { po_number: string | null; supplier_id: string | null } | Array<{ po_number: string | null; supplier_id: string | null }> | null };
 
+const unreadable = (error: { message?: string }): GrnPoSupplierCheck => ({
+  ok: false, status: 503,
+  body: { error: 'po_supplier_unavailable', message: `Nothing was saved: the purchase order could not be read to check its supplier (${error.message ?? 'unknown error'}). Please try again.` },
+});
+
 export async function assertPoLinesFromSupplier(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sb: any,
@@ -38,7 +43,7 @@ export async function assertPoLinesFromSupplier(
     c,
   );
   if (error) {
-    return { ok: false, status: 503, body: { error: 'po_supplier_unavailable', message: `Nothing was saved: the purchase order could not be read to check its supplier (${String((error as { message?: string }).message ?? error)}). Please try again.` } };
+    return unreadable(error);
   }
   const byId = new Map<string, { po_number: string | null; supplier_id: string | null } | null>();
   for (const r of (data ?? []) as PoLineSupplierRow[]) byId.set(r.id, Array.isArray(r.po) ? (r.po[0] ?? null) : r.po);
@@ -61,4 +66,19 @@ export async function assertPoLinesFromSupplier(
     };
   }
   return { ok: true };
+}
+
+/** A header edit that names another supplier: the lines the receipt already holds must be on that supplier's POs. */
+export async function assertSupplierChangeFitsLines(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  sb: any,
+  c: CompanyScopeCtx,
+  grnId: string,
+  next: unknown,
+  currentSupplierId: unknown,
+): Promise<GrnPoSupplierCheck> {
+  if (typeof next !== 'string' || next === currentSupplierId) return { ok: true };
+  const { data, error } = await sb.from('grn_items').select('purchase_order_item_id').eq('grn_id', grnId);
+  if (error) return unreadable(error);
+  return assertPoLinesFromSupplier(sb, c, (data as Array<{ purchase_order_item_id: string | null }>).map((l) => l.purchase_order_item_id), next);
 }

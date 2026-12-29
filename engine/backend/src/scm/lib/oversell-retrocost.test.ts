@@ -210,7 +210,7 @@ describe('reconcileUncostedOuts — orchestration', () => {
       'user-1',
     );
     expect(sb.calls.filter((c) => c.name === 'fn_reconcile_uncosted_out')).toHaveLength(1);
-    expect(sb.calls[0].args).toMatchObject({ p_warehouse_id: WH, p_product_code: 'P1', p_variant_key: '', p_before_ts: CUTOFF, p_created_by: 'user-1' });
+    expect(sb.calls[0].args).toMatchObject({ p_warehouse_id: WH, p_item_code: 'P1', p_variant_key: '', p_before_ts: CUTOFF, p_created_by: 'user-1' });
     expect(res.reconciled).toBe(4);
     expect(res.affectedDoIds).toEqual(['do-1']); // do-2 (later), cn-1 (not DO), do-3 (other bucket) all excluded
   });
@@ -244,7 +244,7 @@ describe('reconcileUncostedAfterIn — lot-opening filter + failure containment'
      a single bucket still uses fn_reconcile_uncosted_out. Read both. */
   const bucketsOf = (sb: { calls: Array<{ name: string; args: Record<string, unknown> }> }) =>
     sb.calls.flatMap((c) => {
-      if (c.name === 'fn_reconcile_uncosted_out') return [`${c.args.p_warehouse_id}::${c.args.p_product_code}::${c.args.p_variant_key}`];
+      if (c.name === 'fn_reconcile_uncosted_out') return [`${c.args.p_warehouse_id}::${c.args.p_item_code}::${c.args.p_variant_key}`];
       if (c.name === 'fn_reconcile_uncosted_outs') {
         return (c.args.p_buckets as Array<{ warehouse_id: string; item_code: string; variant_key: string }>)
           .map((b) => `${b.warehouse_id}::${b.item_code}::${b.variant_key}`);

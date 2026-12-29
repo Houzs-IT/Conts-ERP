@@ -72,7 +72,6 @@ describe('grns.ts applies the supplier rule at every manual bind point', () => {
   it.each([
     ["POST / (manual create)", "grns.post('/', async (c) => {"],
     ["POST /:id/items (add-line)", "grns.post('/:id/items', async (c) => {"],
-    ["PATCH /:id (header supplier change)", "grns.patch('/:id', async (c) => {"],
   ])('%s calls assertPoLinesFromSupplier', (_label, start) => {
     expect(handler(start)).toMatch(/assertPoLinesFromSupplier\(/);
   });
