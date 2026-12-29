@@ -82,7 +82,7 @@ export function PaintLineBlock({ lineName, draft, catalog, closedBy, canEdit, un
       if (!isMounted.current) return;
       setIsSwitching(false);
     }
-    onChange(switchCalculated(draft, isCalculated, suggestedFor, catalog.settings));
+    onChange(switchCalculated(draft, isCalculated, suggestedFor));
   };
 
   const addPaint = (): void => {

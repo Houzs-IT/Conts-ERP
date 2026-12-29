@@ -6,7 +6,8 @@ import {
 const NAME_MAX_LENGTH = 60;
 const UNIT_MAX_LENGTH = 12;
 export const LIST_MAX_LENGTH = 200;
-const STARTS_AT_LIMIT = 1e8;
+const MAX_STARTS_AT = 1_000_000;
+const MAX_DECIMALS = 4;
 export const KEY_PATTERN = /^[a-z][a-z0-9_]{0,39}$/;
 
 export type Checked<T> = { ok: true; value: T } | { ok: false; message: string };
@@ -62,9 +63,11 @@ function readCodes(input: unknown, what: string): string[] {
   return codes;
 }
 
+const isWithin = (amount: number, max: number): boolean => amount >= 0 && amount <= max && Number(amount.toFixed(MAX_DECIMALS)) === amount;
+
 function readStartsAt(input: unknown, label: string): number | null {
   if (input === null || input === undefined) return null;
-  return typeof input === 'number' && input >= 0 && input < STARTS_AT_LIMIT ? input : reject(`${label}: Starts at must be a number from 0 up.`);
+  return typeof input === 'number' && isWithin(input, MAX_STARTS_AT) ? input : reject(`${label}: Starts at must be from 0 to 1,000,000, with up to ${MAX_DECIMALS} decimal places.`);
 }
 
 function readMeasurements(input: unknown): Measurement[] {
@@ -92,7 +95,7 @@ function readParts(input: unknown, measurementKeys: readonly string[]): FormulaP
 
 function readFormula(entry: Record<string, unknown>, measurements: readonly Measurement[]): MaterialFormula {
   const { wastePercent } = entry;
-  if (typeof wastePercent !== 'number' || !(wastePercent >= 0 && wastePercent <= MAX_WASTE_PERCENT)) return reject(`Type the waste as a number from 0 to ${MAX_WASTE_PERCENT}.`);
+  if (typeof wastePercent !== 'number' || !isWithin(wastePercent, MAX_WASTE_PERCENT)) return reject(`Type the waste as a number from 0 to ${MAX_WASTE_PERCENT}, with up to ${MAX_DECIMALS} decimal places.`);
   return {
     id: readKey(entry.id, 'formula'), subCategories: readCodes(entry.subCategories, 'raw material'),
     parts: readParts(entry.parts, measurements.map(({ key }) => key)), wastePercent,

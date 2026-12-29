@@ -74,6 +74,10 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
       return line && isChanged(line) ? [[itemId, line]] : [];
     });
 
+  const missingListMessage = catalogQuery.isError
+    ? 'Paint could not be loaded. Refresh the page, then save.'
+    : 'Paint is still loading. Try again in a moment.';
+
   const isNewPaintLine = (itemCode: string): boolean =>
     isEnabled && canWrite && (catalog?.paintingCodes.includes(itemCode.trim()) ?? false);
 
@@ -109,8 +113,9 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
     isNewPaintLine(itemCode) ? renderLine(lineKey, lineName, editedLines[lineKey] ?? blankLine()) : null;
 
   const saveNewLine = async (lineKey: string, itemCode: string, savedItemId: string | null, lineName: string): Promise<string> => {
+    if (!catalog) return isEnabled && changedLines([lineKey]).length > 0 ? `${lineName}: ${missingListMessage}` : '';
     const [pendingLine] = isNewPaintLine(itemCode) ? changedLines([lineKey]) : [];
-    if (!pendingLine || projectId === null || !catalog) return '';
+    if (!pendingLine || projectId === null) return '';
     if (savedItemId === null) return `${lineName}: the paint was not saved because the new line is not on the order yet.`;
     try {
       await savePaintLine(projectId, savedItemId, toSaveRequest(pendingLine[1].draft, catalog));
@@ -121,7 +126,7 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
   };
 
   const findProblem = (keptItemIds: readonly string[], nameOf: (itemId: string) => string): string => {
-    if (!catalog) return '';
+    if (!catalog) return isEnabled && changedLines(Object.keys(editedLines)).length > 0 ? missingListMessage : '';
     for (const [itemId, line] of changedLines(keptItemIds)) {
       const problem = lineProblem(line.draft, catalog, nameOf(itemId));
       if (problem) return problem;
@@ -131,7 +136,8 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
 
   const save = async (keptItemIds: readonly string[]): Promise<PaintSaveOutcome> => {
     const pendingLines = changedLines(keptItemIds);
-    if (pendingLines.length === 0 || projectId === null || !catalog) return { ok: true, savedCount: 0 };
+    if (pendingLines.length === 0 || projectId === null) return { ok: true, savedCount: 0 };
+    if (!catalog) return { ok: false, message: missingListMessage };
     let savedCount = 0;
     try {
       for (const [itemId, line] of pendingLines) {

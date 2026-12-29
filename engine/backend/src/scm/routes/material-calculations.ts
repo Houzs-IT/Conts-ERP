@@ -23,8 +23,8 @@ const toColumns = ({ subCategories, ...calculation }: MaterialCalculation) => ({
 
 const refuse = (c: RouteContext, status: 400 | 403 | 404 | 409, error: string, message: string) => c.json({ error, message }, status);
 const saveFailed = (c: RouteContext, failure: { code?: string; message: string }) => (failure.code === UNIQUE_VIOLATION
-  ? refuse(c, 409, 'name_taken', 'There is already a work with this name.')
-  : c.json({ error: 'save_failed', message: 'The formulas could not be saved. Try again.', detail: failure.message }, 500));
+  ? refuse(c, 409, 'name_taken', 'There is already a selection with this name.')
+  : c.json({ error: 'save_failed', message: 'The selection could not be saved. Try again.', detail: failure.message }, 500));
 
 async function loadCalculations(c: RouteContext, companyId: number): Promise<SavedMaterialCalculation[]> {
   const { data, error } = await scopeToCompanyId(c.get('supabase').from(TABLE).select(COLUMNS), companyId).order('name');
@@ -40,7 +40,7 @@ async function readRequest(c: RouteContext, companyId: number, ownId: string | n
   const others = (await loadCalculations(c, companyId)).filter(({ id }) => id !== ownId);
   for (const other of others) {
     const sharedSubCategory = other.subCategories.find((code) => calculation.subCategories.includes(code));
-    if (sharedSubCategory) return { refusal: refuse(c, 409, 'sub_category_taken', `${sharedSubCategory} already uses the ${other.name} formulas.`) };
+    if (sharedSubCategory) return { refusal: refuse(c, 409, 'sub_category_taken', `The ${other.name} selection already uses this work. Pick another one.`) };
   }
   return { body, calculation };
 }
@@ -48,9 +48,9 @@ async function readRequest(c: RouteContext, companyId: number, ownId: string | n
 export const materialCalculations = new Hono<{ Bindings: Env; Variables: Variables }>();
 materialCalculations.use('*', supabaseAuth);
 materialCalculations.use('*', async (c, next) => {
-  if (c.req.method !== 'GET' && !canWriteScmConfig(c)) return refuse(c, 403, 'forbidden', 'You cannot change the raw material formulas.');
+  if (c.req.method !== 'GET' && !canWriteScmConfig(c)) return refuse(c, 403, 'forbidden', 'You cannot change the calculations.');
   const id = c.req.path.split('/').at(-1) ?? '';
-  if (['PUT', 'DELETE'].includes(c.req.method) && !UUID_PATTERN.test(id)) return refuse(c, 404, 'not_found', 'That work does not exist.');
+  if (['PUT', 'DELETE'].includes(c.req.method) && !UUID_PATTERN.test(id)) return refuse(c, 404, 'not_found', 'That selection does not exist.');
   await next();
 });
 
@@ -86,7 +86,7 @@ materialCalculations.put('/:id', async (c) => {
     company.companyId,
   ).select(COLUMNS).maybeSingle();
   if (error) return saveFailed(c, error);
-  if (!data) return refuse(c, 409, 'changed_meanwhile', 'Someone else changed or deleted these formulas. Reload and try again.');
+  if (!data) return refuse(c, 409, 'changed_meanwhile', 'Someone else changed or deleted this selection. Press Cancel to load the latest.');
   return c.json({ ok: true, calculation: toCalculation(data as CalculationRow) });
 });
 
@@ -94,6 +94,6 @@ materialCalculations.delete('/:id', async (c) => {
   const company = requireActiveCompanyId(c);
   if (!company.ok) return c.json(company.refusal, 409);
   const { data, error } = await scopeToCompanyId(c.get('supabase').from(TABLE).delete().eq('id', c.req.param('id')), company.companyId).select('id').maybeSingle();
-  if (error) return c.json({ error: 'delete_failed', message: 'The formulas could not be deleted. Try again.', detail: error.message }, 500);
-  return data ? c.json({ ok: true }) : refuse(c, 404, 'not_found', 'That work does not exist.');
+  if (error) return c.json({ error: 'delete_failed', message: 'The selection could not be deleted. Try again.', detail: error.message }, 500);
+  return data ? c.json({ ok: true }) : refuse(c, 404, 'not_found', 'That selection does not exist.');
 });

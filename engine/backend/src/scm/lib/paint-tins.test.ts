@@ -25,6 +25,10 @@ describe('paint tins', () => {
     expect(first(wall)).toMatchObject({ litres: 9.4, exactLitres: 500 * 2 / 112 * 1.05, beforeWasteLitres: 500 * 2 / 112, mixes: [{ tins: [{ code: 'PNT-5L', count: 2 }], costSen: 22000, moreSen: 0, extraLitres: 0.6 }, {}, {}] });
   });
 
+  it('adds no waste when none is typed', () => {
+    expect(first({ ...wall, sparePercent: 0 })).toMatchObject({ litres: 9, exactLitres: 500 * 2 / 112 });
+  });
+
   it('never suggests less paint than needed for an odd tin size', () => {
     const odd = { ...paint, tins: [tin(0.45, 100), tin(5, 11000)] };
     for (const mix of first(litresTyped(9), odd)?.mixes ?? []) expect(mix.extraLitres).toBeGreaterThanOrEqual(0);
@@ -125,7 +129,7 @@ describe('paint tins', () => {
   });
 
   it('gives no prices to someone who cannot see costs', () => {
-    const hidden = withoutPaintPrices({ paints: [paint], pieces: [{ code: 'ROLL', name: 'Roll', covers: 50, coversUnit: 'sqft', priceSen: 6500 }] });
+    const hidden = withoutPaintPrices({ paints: [paint], pieces: [{ code: 'ROLL', name: 'Roll', subCategory: 'BOARD', covers: 50, coversUnit: 'sqft', priceSen: 6500 }] });
     expect(hidden.paints[0].tins.map(({ priceSen }) => priceSen)).toEqual([null, null, null]);
     expect(hidden.pieces[0].priceSen).toBeNull();
   });

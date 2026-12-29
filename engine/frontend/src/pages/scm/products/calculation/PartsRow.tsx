@@ -2,8 +2,8 @@ import type { ReactElement } from 'react';
 import { Plus } from 'lucide-react';
 import { Button } from '../../../../components/Button';
 import { FORMULA_SIGNS, MAX_FORMULA_PARTS, SKU_COVERS_KEY, type FormulaPart, type FormulaSign } from '../../../../vendor/shared/material-formula';
-import type { FormulaDraft, NumberDraft, Problems } from './calculationDraft';
-import { ErrorText, INPUT_CLASS, LABEL_CLASS, SELECT_CLASS } from './fields';
+import { USUAL_WASTE_TEXT, type FormulaDraft, type NumberDraft, type Problems } from './calculationDraft';
+import { BUTTON_CLASS, ErrorText, INPUT_CLASS, LABEL_CLASS, SELECT_CLASS } from './fields';
 
 const SIGN_LABELS: Readonly<Record<FormulaSign, string>> = { '+': '+', '-': '−', '*': '×', '/': '÷' };
 const REMOVE_CHOICE = 'remove';
@@ -20,7 +20,7 @@ export function PartsRow({ formula, measurements, nameOf, problems, canEdit, onC
   const addId = `calculation-add-part-${formula.id}`;
   const errorId = `calculation-parts-${formula.id}-error`;
   const partsProblem = problems[`parts:${formula.id}`];
-  const wasteProblem = problems[`waste:${formula.id}`];
+  const wasteProblem = problems[`waste:${formula.id}`] ?? problems[`blankWaste:${formula.id}`];
   const choices = [...measurements.map(({ key }) => key), SKU_COVERS_KEY];
   const hasRemovedNumber = formula.parts.some(({ key }) => !choices.includes(key));
   const changeParts = (parts: FormulaPart[]): void => onChange({ ...formula, parts });
@@ -45,15 +45,33 @@ export function PartsRow({ formula, measurements, nameOf, problems, canEdit, onC
             onRemove={position > 0 ? () => removePart(position) : null}
           />
         ))}
-        {canEdit && <Button type="button" id={addId} variant="secondary" className="!px-3 max-md:!h-11" disabled={formula.parts.length >= MAX_FORMULA_PARTS} onClick={addPart}><Plus size={14} strokeWidth={1.75} /> Add</Button>}
-        <label className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-ink">
-          Waste
-          <input className={`${INPUT_CLASS} !w-16 text-right`} inputMode="decimal" aria-label="Waste percent" autoComplete="off" value={formula.wasteText} aria-invalid={Boolean(wasteProblem)} aria-describedby={errorId} onChange={(event) => onChange({ ...formula, wasteText: event.target.value })} />
-          %
-        </label>
+        {canEdit && <Button type="button" id={addId} variant="secondary" className={`!px-3 ${BUTTON_CLASS}`} disabled={formula.parts.length >= MAX_FORMULA_PARTS} onClick={addPart}><Plus size={14} strokeWidth={1.75} /> Add</Button>}
+        <WasteField wasteText={formula.wasteText} isInvalid={Boolean(wasteProblem)} errorId={errorId} onChange={(wasteText) => onChange({ ...formula, wasteText })} />
       </div>
       <ErrorText id={errorId}>{[partsProblem, wasteProblem].filter(Boolean).join(' ')}</ErrorText>
     </div>
+  );
+}
+
+function WasteField({ wasteText, isInvalid, errorId, onChange }: {
+  wasteText: string | null;
+  isInvalid: boolean;
+  errorId: string;
+  onChange: (wasteText: string | null) => void;
+}): ReactElement {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2 text-[13px] font-semibold text-ink">
+      <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 max-md:min-h-11">
+        <input type="checkbox" className="h-[18px] w-[18px] shrink-0" checked={wasteText !== null} onChange={(event) => onChange(event.target.checked ? USUAL_WASTE_TEXT : null)} />
+        Add waste (optional)
+      </label>
+      {wasteText !== null && (
+        <span className="inline-flex items-center gap-1.5">
+          <input className={`${INPUT_CLASS} !w-16 text-right`} inputMode="decimal" aria-label="Waste percent" autoComplete="off" value={wasteText} aria-invalid={isInvalid} aria-describedby={errorId} onChange={(event) => onChange(event.target.value)} />
+          %
+        </span>
+      )}
+    </span>
   );
 }
 

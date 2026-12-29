@@ -16,7 +16,7 @@ const OLDER_PAINT_CODE_PREFIX = 'PNT-';
 export type PaintUnit = 'sqft' | 'L';
 export interface PaintTin { code: string; litres: number; isPriced: boolean; priceSen: number | null }
 export interface PaintOption { key: string; name: string; coveragePerLitre: number | null; tins: PaintTin[] }
-export interface PieceSku { code: string; name: string; covers: number | null; coversUnit: string | null; priceSen: number | null }
+export interface PieceSku { code: string; name: string; subCategory: string; covers: number | null; coversUnit: string | null; priceSen: number | null }
 export interface PaintCatalog {
   paints: PaintOption[];
   pieces: PieceSku[];

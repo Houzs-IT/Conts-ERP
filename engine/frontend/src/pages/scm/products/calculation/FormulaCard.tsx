@@ -5,9 +5,11 @@ import { useRenovationCatalog } from '../../../../vendor/scm/lib/renovation-cata
 import { readWaste, type FormulaDraft, type NumberDraft, type Problems } from './calculationDraft';
 import { ErrorText, HELP_CLASS, ICON_BUTTON_CLASS, LABEL_CLASS, SELECT_CLASS } from './fields';
 import { PartsRow } from './PartsRow';
+import { describeShownMaterials } from './previewLine';
 import { useTryCatalog } from './useTryCatalog';
 
 interface FormulaCardProps {
+  spokenName: string;
   formula: FormulaDraft;
   measurements: readonly NumberDraft[];
   settings: FormulaSettings | null;
@@ -19,22 +21,22 @@ interface FormulaCardProps {
   focusAfterRender: (elementId: string) => void;
 }
 
-export function FormulaCard({ formula, measurements, settings, isPainting, problems, canEdit, onChange, onRemove, focusAfterRender }: FormulaCardProps): ReactElement {
+export function FormulaCard({ spokenName, formula, measurements, settings, isPainting, problems, canEdit, onChange, onRemove, focusAfterRender }: FormulaCardProps): ReactElement {
   const { catalog } = useTryCatalog(settings);
-  const waste = readWaste(formula.wasteText);
+  const { amount: waste } = readWaste(formula.wasteText ?? '');
   const nameOf = (key: string): string => {
     if (key === SKU_COVERS_KEY) return SKU_COVERS_LABEL;
     const measurement = measurements.find((candidate) => candidate.key === key);
     return measurement ? measurement.label.trim() || 'No name' : 'Removed number';
   };
-  const isPieces = catalog && catalog.paints.length + catalog.pieces.length > 0 ? catalog.paints.length === 0 : !isPainting;
+  const isPieces = !isPainting && !catalog?.paints.length;
   const sentence = `${describeFormula(formula.parts, nameOf)}${waste ? `, plus ${waste}% waste` : ''}. Then ${isPieces ? 'rounded up to whole pieces' : 'the cheapest tins'}.`;
 
   return (
-    <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-border p-3">
+    <div role="group" aria-label={spokenName} className="flex min-w-0 flex-col gap-3 rounded-lg border border-border p-3">
       <div className="flex items-start gap-2">
         <Materials formula={formula} problem={problems[`materials:${formula.id}`]} canEdit={canEdit} onChange={onChange} focusAfterRender={focusAfterRender}>
-          {catalog && formula.subCategories.length > 0 && <p className={HELP_CLASS}>Staff only see these {catalog.paints.length + catalog.pieces.length} of {catalog.rawMaterialCount} raw materials on the order line.</p>}
+          {catalog && formula.subCategories.length > 0 && <p className={HELP_CLASS}>{describeShownMaterials(catalog, isPainting)}</p>}
         </Materials>
         {canEdit && onRemove && <button type="button" className={ICON_BUTTON_CLASS} aria-label="Remove this formula" onClick={onRemove}><X size={16} strokeWidth={1.75} /></button>}
       </div>

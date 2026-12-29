@@ -12,5 +12,8 @@ export function useTryCatalog(settings: FormulaSettings | null): { catalog: Pain
   const [sentSettings, setSentSettings] = useState(settings);
   if (settings && isSettled && JSON.stringify(sentSettings) !== signature) setSentSettings(settings);
   const query = usePaintCatalog(sentSettings !== null, sentSettings ?? undefined);
-  return { catalog: sentSettings ? query.data : undefined, failure: query.error, retry: () => void query.refetch() };
+  const [lastCatalog, setLastCatalog] = useState<PaintCatalog>();
+  const freshCatalog = sentSettings ? query.data : undefined;
+  if (freshCatalog && freshCatalog !== lastCatalog) setLastCatalog(freshCatalog);
+  return { catalog: freshCatalog ?? lastCatalog, failure: query.error, retry: () => void query.refetch() };
 }

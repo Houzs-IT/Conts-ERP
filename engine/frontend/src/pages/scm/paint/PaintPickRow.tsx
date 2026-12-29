@@ -20,7 +20,9 @@ export function PaintPickRow({ row, paints, canSeeCosts, rowId, onChange, onRemo
   onRemove: () => void;
   focusAfterRender: (elementId: string) => void;
 }): ReactElement {
-  const tins = paints.find((paint) => paint.key === row.key)?.tins ?? [];
+  const paint = paints.find((option) => option.key === row.key);
+  const paintName = paint?.name ?? row.key;
+  const tins = paint?.tins ?? [];
   const picks: PaintTinPick[] = row.picks.length ? row.picks : [{ code: null, qty: '' }];
   const hasBadQty = picks.some((pick) => readTinCount(pick.qty) === null);
   const errorId = `${rowId}-error`;
@@ -63,7 +65,7 @@ export function PaintPickRow({ row, paints, canSeeCosts, rowId, onChange, onRemo
               <div key={position} className={styles.pickLine}>
                 <div className={styles.field}>
                   <label className={styles.label} htmlFor={sizeId}>Tin size</label>
-                  <select id={sizeId} className={styles.control} value={pick.code ?? ''} onChange={(event) => chooseSize(position, event.target.value, pick.qty)}>
+                  <select id={sizeId} className={styles.control} aria-label={`${paintName}: tin size`} value={pick.code ?? ''} onChange={(event) => chooseSize(position, event.target.value, pick.qty)}>
                     <option value="">Choose</option>
                     {tins.map((tin) => (
                       <option key={tin.code} value={tin.code} disabled={tin.code !== pick.code && picks.some((other) => other.code === tin.code)}>
@@ -83,11 +85,12 @@ export function PaintPickRow({ row, paints, canSeeCosts, rowId, onChange, onRemo
                       autoComplete="off"
                       value={pick.qty}
                       disabled={pick.code === null}
+                      aria-label={`${paintName}: qty`}
                       aria-invalid={readTinCount(pick.qty) === null}
-                      aria-describedby={errorId}
+                      aria-describedby={`${qtyId}-unit ${errorId}`}
                       onChange={(event) => replacePick(position, { ...pick, qty: event.target.value })}
                     />
-                    <span className={styles.unit}>can</span>
+                    <span id={`${qtyId}-unit`} className={styles.unit}>can</span>
                   </span>
                 </div>
                 <button type="button" className={styles.icon} aria-label={`Remove ${chosen ? `${chosen.litres}L` : 'size'}`} onClick={() => removePick(position)}>

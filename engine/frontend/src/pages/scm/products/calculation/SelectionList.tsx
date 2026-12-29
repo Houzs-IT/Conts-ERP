@@ -3,7 +3,7 @@ import { Plus } from 'lucide-react';
 import { Button } from '../../../../components/Button';
 import { useRenovationCatalog } from '../../../../vendor/scm/lib/renovation-catalog-queries';
 import type { SelectionEntry } from './calculationDraft';
-import { CARD_CLASS } from './fields';
+import { BUTTON_CLASS, CARD_CLASS } from './fields';
 
 export function SelectionList({ entries, openKey, canEdit, isBusy, onOpen, onAdd }: {
   entries: readonly SelectionEntry[];
@@ -29,7 +29,7 @@ export function SelectionList({ entries, openKey, canEdit, isBusy, onOpen, onAdd
           </button>
         );
       })}
-      {canEdit && <Button type="button" variant="ghost" className="!justify-start !px-2.5" disabled={isBusy} onClick={onAdd}><Plus size={14} strokeWidth={1.75} /> Add selection</Button>}
+      {canEdit && <Button type="button" variant="ghost" className={`!justify-start !px-2.5 ${BUTTON_CLASS}`} disabled={isBusy} onClick={onAdd}><Plus size={14} strokeWidth={1.75} /> Add selection</Button>}
     </nav>
   );
 }

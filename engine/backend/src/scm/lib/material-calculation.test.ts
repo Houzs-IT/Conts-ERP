@@ -38,6 +38,9 @@ describe('what is accepted', () => {
       { ...DEFAULT_PAINTING, measurements: [wall, { ...openings, label: 'WALL' }] },
       { ...DEFAULT_PAINTING, measurements: [{ ...wall, label: 'SKU covers' }] },
       { ...DEFAULT_PAINTING, measurements: [{ ...wall, startsAt: -1 }] },
+      { ...DEFAULT_PAINTING, measurements: [{ ...wall, startsAt: 1_000_001 }] },
+      { ...DEFAULT_PAINTING, measurements: [{ ...wall, startsAt: 0.12345 }] },
+      withFormula({ wastePercent: 5.12345 }),
       { ...DEFAULT_PAINTING, name: ' ' },
     ];
     for (const input of broken) expect(refusal(input), JSON.stringify(input)).not.toBe('');
@@ -56,8 +59,8 @@ describe('solving a formula', () => {
   const typed = { wall: 540, openings: 40, coats: 2 };
 
   it('works left to right and adds the waste', () => {
-    expect(solveFormula(settings, typed, 112)).toMatchObject({ ok: true, beforeWaste: 500 * 2 / 112, amount: 500 * 2 / 112 * 1.05 });
-    expect(solveFormula(settings, typed, 112, 0)).toMatchObject({ amount: 500 * 2 / 112 });
+    expect(solveFormula(settings, typed, 112, 5)).toMatchObject({ ok: true, beforeWaste: 500 * 2 / 112, amount: 500 * 2 / 112 * 1.05 });
+    expect(solveFormula(settings, typed, 112)).toMatchObject({ amount: 500 * 2 / 112 });
   });
 
   it('refuses dividing by zero', () => {

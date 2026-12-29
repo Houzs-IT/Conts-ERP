@@ -60,9 +60,12 @@
 .control[aria-invalid="true"] { border-color: var(--c-error); }
 
 .need { display: grid; grid-template-columns: minmax(0, 1fr) 76px; gap: var(--space-1); }
+.need select { text-overflow: ellipsis; }
 .unitBox { display: block; position: relative; }
 .unitBox .control { padding-right: 44px; }
 .unit { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-size: var(--fs-11); font-weight: 600; color: var(--fg-muted); pointer-events: none; }
+.longUnitBox .control { padding-right: 62px; }
+.longUnitBox .unit { max-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .icon {
   width: 34px;

@@ -56,7 +56,7 @@ describe('Products page, Conts renovation catalog', () => {
   test('the Calculation tab asks before unsaved changes are left behind', async () => {
     open('/scm/products?tab=calculation');
     expect(screen.getByRole('button', { name: /^Painting/ }).getAttribute('aria-current')).toBe('true');
-    fireEvent.change(screen.getByLabelText('Selection name'), { target: { value: 'Paint work' } });
+    fireEvent.change(screen.getByLabelText('Selection'), { target: { value: 'Paint work' } });
     fireEvent.click(screen.getByRole('tab', { name: 'Variants' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
     expect(screen.getByDisplayValue('Paint work')).toBeTruthy();

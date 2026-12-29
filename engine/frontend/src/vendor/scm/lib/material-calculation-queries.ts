@@ -6,10 +6,17 @@ import { getActiveCompanyId } from '../../../lib/activeCompany';
 const MATERIAL_CALCULATIONS_PATH = '/renovation-catalog/material-calculations';
 const materialCalculationsKey = () => ['material-calculations', String(getActiveCompanyId() ?? 'default')];
 
+export interface MaterialCalculationList { calculations: SavedMaterialCalculation[]; canEdit: boolean }
+
+export function withSavedCalculation(list: MaterialCalculationList, saved: SavedMaterialCalculation): MaterialCalculationList {
+  const others = list.calculations.filter(({ id }) => id !== saved.id);
+  return { ...list, calculations: [...others, saved].sort((left, right) => left.name.localeCompare(right.name)) };
+}
+
 export function useMaterialCalculations() {
   return useQuery({
     queryKey: materialCalculationsKey(),
-    queryFn: () => authedFetch<{ calculations: SavedMaterialCalculation[]; canEdit: boolean }>(MATERIAL_CALCULATIONS_PATH),
+    queryFn: () => authedFetch<MaterialCalculationList>(MATERIAL_CALCULATIONS_PATH),
   });
 }
 
@@ -21,7 +28,12 @@ export function useSaveMaterialCalculation() {
         calculation.id ? `${MATERIAL_CALCULATIONS_PATH}/${calculation.id}` : MATERIAL_CALCULATIONS_PATH,
         { method: calculation.id ? 'PUT' : 'POST', body: JSON.stringify(calculation) },
       ),
-    onSettled: () => Promise.all([materialCalculationsKey(), ['paint-catalog'], ['paint-suggestion']]
-      .map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
+    onSuccess: ({ calculation }) => {
+      queryClient.setQueryData<MaterialCalculationList>(materialCalculationsKey(), (list) => list && withSavedCalculation(list, calculation));
+      for (const queryKey of [materialCalculationsKey(), ['paint-catalog'], ['paint-suggestion']]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
+    },
+    onError: () => queryClient.invalidateQueries({ queryKey: materialCalculationsKey() }),
   });
 }

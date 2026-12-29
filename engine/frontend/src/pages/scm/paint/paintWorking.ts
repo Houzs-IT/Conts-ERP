@@ -13,5 +13,6 @@ export function workingText(
     return `${measurement?.label ?? key} ${litreText(numbers[key] ?? measurement?.startsAt ?? 0)}`;
   };
   const steps = describeFormula(formula.parts, nameWithAmount);
-  return `${steps} = ${litreText(beforeWasteLitres)} L, + ${litreText(sparePercent)}% waste = ${litreText(exactLitres)} L`;
+  const waste = sparePercent > 0 ? `, + ${litreText(sparePercent)}% waste = ${litreText(exactLitres)} L` : '';
+  return `${steps} = ${litreText(beforeWasteLitres)} L${waste}`;
 }

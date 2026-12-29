@@ -30,7 +30,7 @@ export const DEFAULT_PAINTING: MaterialCalculation = {
     id: 'paint',
     subCategories: ['PAINT_SEALANT'],
     parts: [{ sign: '+', key: 'wall' }, { sign: '-', key: 'openings' }, { sign: '*', key: 'coats' }, { sign: '/', key: SKU_COVERS_KEY }],
-    wastePercent: 5,
+    wastePercent: 0,
   }],
 };
 

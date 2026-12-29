@@ -12,12 +12,13 @@ const EXAMPLE_OTHER_NUMBER = 40;
 const WHOLE_DIGITS = String.raw`(\d+|\d{1,3}(,\d{3})+)`;
 const WHOLE_PATTERN = new RegExp(`^${WHOLE_DIGITS}$`);
 const DECIMAL_PATTERN = new RegExp(`^(${WHOLE_DIGITS}(\\.\\d*)?|\\.\\d+)$`);
-const TOO_PRECISE = 'Use at most 4 decimal places.';
 
 type PaintList = Pick<PaintCatalog, 'paints' | 'settings'>;
 export type MeasureField = 'litres' | 'sparePercent' | `numbers.${string}`;
 type Refusal = { ok: false; message: string; field: MeasureField };
 type MeasureResult = { ok: true; measure: PaintMeasure } | Refusal;
+
+const wasteText = (percent: number): string => (percent > 0 ? String(percent) : '');
 
 const blankPicks = (): PaintTinPick[] => [{ code: null, qty: '' }];
 
@@ -52,7 +53,7 @@ export function newPaintRow(id: number, key: string, { measurements, formula }: 
   ));
   return {
     id, key, unit: 'sqft', litres: '', numbers: Object.fromEntries(startingNumbers),
-    sparePercent: String(formula.wastePercent), counts: null, picks: blankPicks(),
+    sparePercent: wasteText(formula.wastePercent), counts: null, picks: blankPicks(),
   };
 }
 
@@ -72,7 +73,7 @@ export function draftFromSaved(saved: SavedPaintLine, takeId: () => number): Pai
       numbers: Object.fromEntries(Object.entries(paint.numbers).flatMap(([numberKey, amount]): Array<[string, string]> => (
         amount === null ? [] : [[numberKey, String(amount)]]
       ))),
-      sparePercent: String(paint.sparePercent),
+      sparePercent: wasteText(paint.sparePercent),
       counts: paint.tins.length
         ? Object.fromEntries(paint.tins.map((tin): [string, string] => [tin.code, String(tin.count)]))
         : null,
@@ -85,20 +86,31 @@ export function changePaint(row: PaintRowDraft, key: string): PaintRowDraft {
   return { ...row, key, counts: null, picks: blankPicks() };
 }
 
+function hasTypedAmount(row: PaintRowDraft, { measurements }: FormulaSettings): boolean {
+  const typed = row.unit === 'L' ? row.litres : row.numbers[measurements.at(0)?.key ?? ''] ?? '';
+  return typed.trim() !== '';
+}
+
+const dropOutdatedTins = (row: PaintRowDraft, settings: FormulaSettings): PaintRowDraft => (
+  hasTypedAmount(row, settings) ? { ...row, counts: null } : row
+);
+
 export function changeMeasure(
   row: PaintRowDraft,
   patch: Partial<Pick<PaintRowDraft, 'litres' | 'sparePercent'>>,
+  settings: FormulaSettings,
 ): PaintRowDraft {
-  return { ...row, ...patch, counts: null };
+  return dropOutdatedTins({ ...row, ...patch }, settings);
 }
 
-export function changeNumber(row: PaintRowDraft, numberKey: string, typed: string): PaintRowDraft {
-  return { ...row, numbers: { ...row.numbers, [numberKey]: typed }, counts: null };
+export function changeNumber(row: PaintRowDraft, numberKey: string, typed: string, settings: FormulaSettings): PaintRowDraft {
+  return dropOutdatedTins({ ...row, numbers: { ...row.numbers, [numberKey]: typed } }, settings);
 }
 
-export function changeUnit(row: PaintRowDraft, unit: PaintRowDraft['unit'], { measurements }: FormulaSettings): PaintRowDraft {
+export function changeUnit(row: PaintRowDraft, unit: PaintRowDraft['unit'], settings: FormulaSettings): PaintRowDraft {
   if (unit === row.unit) return row;
-  return { ...changeNumber(row, measurements.at(0)?.key ?? '', ''), unit, litres: '' };
+  const numbers = { ...row.numbers, [settings.measurements.at(0)?.key ?? '']: '' };
+  return { ...row, unit, litres: '', numbers, counts: hasTypedAmount(row, settings) ? null : row.counts };
 }
 
 function picksFromCounts(counts: Record<string, string>): PaintTinPick[] {
@@ -115,31 +127,27 @@ function countsFromPicks(picks: readonly PaintTinPick[]): Record<string, string>
   return entries.length ? Object.fromEntries(entries) : null;
 }
 
-function hasTypedMeasure(row: PaintRowDraft, { measurements }: FormulaSettings): boolean {
-  if (row.unit === 'L') return row.litres.trim() !== '';
-  const main = measurements.at(0);
-  const typed = (row.numbers[main?.key ?? ''] ?? '').trim();
-  return typed !== '' && typed !== String(main?.startsAt);
-}
-
 export function switchCalculated(
   draft: PaintLineDraft,
   isCalculated: boolean,
   suggestedFor: (row: PaintRowDraft) => TinCount[] | null,
-  settings: FormulaSettings,
 ): PaintLineDraft {
   if (isCalculated === draft.isCalculated) return draft;
   const rows = draft.rows.map((row) => {
-    if (isCalculated) return { ...row, counts: hasTypedMeasure(row, settings) ? null : countsFromPicks(row.picks) };
+    if (isCalculated) return { ...row, counts: countsFromPicks(row.picks) };
     if (row.counts) return { ...row, picks: picksFromCounts(row.counts) };
     return { ...row, picks: picksFromTins(suggestedFor(row) ?? []) };
   });
   return { isCalculated, rows };
 }
 
+export const ownUnitOf = (measurement: Measurement | undefined): string => (
+  measurement && measurement.unit.toUpperCase() !== 'L' ? measurement.unit : ''
+);
+
 export function mainNameOf({ measurements }: FormulaSettings): string {
   const main = measurements.at(0);
-  return main?.unit || main?.label.toLowerCase() || 'sqft';
+  return ownUnitOf(main) || main?.label.toLowerCase() || 'sqft';
 }
 
 export function hasMeasure({ unit, litres, numbers }: PaintMeasure, { measurements }: FormulaSettings): boolean {
@@ -167,9 +175,11 @@ function savableMeasure(row: PaintRowDraft, { measurements, formula }: FormulaSe
 
 const refuse = (field: MeasureField, message: string): Refusal => ({ ok: false, field, message });
 
+const refuseDecimals = (field: MeasureField, boxName: string): Refusal => refuse(field, `${boxName}: use at most 4 decimal places.`);
+
 function litresProblem(typed: string): Refusal | null {
   if (typed.trim() === '') return null;
-  if (hasTooManyDecimals(typed)) return refuse('litres', TOO_PRECISE);
+  if (hasTooManyDecimals(typed)) return refuseDecimals('litres', 'Paint needed');
   const litres = readDecimal(typed);
   if (litres === null || litres <= 0) return refuse('litres', 'Type a number above 0, like 20.');
   return litres > MAX_LITRES ? refuse('litres', 'Type up to 1,000 litres.') : null;
@@ -178,7 +188,7 @@ function litresProblem(typed: string): Refusal | null {
 function numberProblem(typed: string, { key, label, startsAt }: Measurement, isMain: boolean): Refusal | null {
   if (typed.trim() === '') return null;
   const field: MeasureField = `numbers.${key}`;
-  if (hasTooManyDecimals(typed)) return refuse(field, TOO_PRECISE);
+  if (hasTooManyDecimals(typed)) return refuseDecimals(field, label);
   const amount = readDecimal(typed);
   const name = label.toLowerCase();
   const example = startsAt ?? (isMain ? EXAMPLE_MAIN_NUMBER : EXAMPLE_OTHER_NUMBER);
@@ -187,7 +197,7 @@ function numberProblem(typed: string, { key, label, startsAt }: Measurement, isM
 }
 
 function wasteProblem(typed: string): Refusal | null {
-  if (hasTooManyDecimals(typed)) return refuse('sparePercent', TOO_PRECISE);
+  if (hasTooManyDecimals(typed)) return refuseDecimals('sparePercent', 'Waste');
   const waste = readWaste(typed);
   if (waste === null) return refuse('sparePercent', 'Type the waste as a number, like 5.');
   return waste > MAX_WASTE_PERCENT ? refuse('sparePercent', 'Type the waste from 0 to 100.') : null;
@@ -218,13 +228,13 @@ export function coverageProblem(measure: PaintMeasure, paint: PaintOption, setti
 function calculatedProblem(row: PaintRowDraft, paint: PaintOption, settings: FormulaSettings): string {
   const result = measureOf(row, settings);
   if (!result.ok) return result.message;
-  const formulaProblem = coverageProblem(result.measure, paint, settings);
-  if (formulaProblem) return formulaProblem;
   if (row.counts) {
     const problem = tinCountProblem(Object.values(row.counts));
     if (problem) return problem;
     return Object.values(row.counts).some(readTinCount) ? '' : `type the quantity for ${paint.name}, or remove it.`;
   }
+  const formulaProblem = coverageProblem(result.measure, paint, settings);
+  if (formulaProblem) return formulaProblem;
   if (!hasMeasure(result.measure, settings)) return `type the tins or the ${mainNameOf(settings)} for ${paint.name}, or remove it.`;
   return paint.tins.some((tin) => tin.isPriced) ? '' : `type the tins for ${paint.name}, it has no supplier price yet.`;
 }
@@ -279,10 +289,10 @@ function comparableDraft(draft: PaintLineDraft, settings: FormulaSettings): stri
       .sort(([leftCode], [rightCode]) => String(leftCode).localeCompare(String(rightCode)));
     const measure = result.ok
       ? result.measure
-      : [row.unit, row.litres, settings.measurements.map(({ key }) => row.numbers[key] ?? ''), row.sparePercent];
+      : [row.unit, row.litres, settings.measurements.map(({ key }) => row.numbers[key] ?? ''), readWaste(row.sparePercent) ?? row.sparePercent];
     return [row.key, measure, tins ?? null];
   });
-  return JSON.stringify([draft.isCalculated, rows]);
+  return JSON.stringify([rows.length > 0 && draft.isCalculated, rows]);
 }
 
 export function isSameDraft(left: PaintLineDraft, right: PaintLineDraft, settings: FormulaSettings): boolean {

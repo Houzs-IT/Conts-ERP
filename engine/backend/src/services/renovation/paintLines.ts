@@ -9,7 +9,7 @@ const PAINTING_GROUP = "WORKS";
 const DEFAULT_SETTINGS: FormulaSettings = { measurements: DEFAULT_PAINTING.measurements, formula: DEFAULT_PAINTING.formulas[0] };
 
 interface PaintSkuRow {
-  raw_material_count: number | string; code: string | null; name: string | null; size_label: string | null; model_id: string | null; model_name: string | null;
+  raw_material_count: number | string; code: string | null; sub_category: string; name: string | null; size_label: string | null; model_id: string | null; model_name: string | null;
   covers: number | string | null; covers_unit: string | null; price_sen: number | string | null;
 }
 
@@ -52,7 +52,7 @@ function addTin(paintsByKey: Map<string, PaintOption>, sku: PaintSkuRow & { code
 }
 
 const pieceOf = (sku: PaintSkuRow & { code: string }): PieceSku => ({
-  code: sku.code, name: sku.name ?? sku.code, covers: sku.covers === null ? null : Number(sku.covers),
+  code: sku.code, name: sku.name ?? sku.code, subCategory: sku.sub_category, covers: sku.covers === null ? null : Number(sku.covers),
   coversUnit: sku.covers_unit, priceSen: sku.price_sen === null ? null : Number(sku.price_sen),
 });
 
@@ -61,7 +61,7 @@ async function loadPaintCatalog(db: Db, companyId: number, subCategories: readon
     `SELECT total.raw_material_count, sku.*
        FROM (SELECT count(DISTINCT coalesce(model_id::text, code))::int AS raw_material_count FROM scm.mfg_products
               WHERE company_id = ? AND category::text = 'RAW' AND status::text = 'ACTIVE') total
-       LEFT JOIN (SELECT p.code, p.name, p.size_label, p.model_id::text AS model_id, pm.name AS model_name, p.piece_covers::float8 AS covers, p.piece_covers_unit AS covers_unit,
+       LEFT JOIN (SELECT p.code, p.name, p.sub_category, p.size_label, p.model_id::text AS model_id, pm.name AS model_name, p.piece_covers::float8 AS covers, p.piece_covers_unit AS covers_unit,
                          (SELECT b.unit_price_sen FROM scm.supplier_material_bindings b
                            WHERE b.material_kind = 'mfg_product' AND b.company_id = p.company_id AND b.item_code = p.code AND b.unit_price_sen > 0 AND b.currency::text = 'MYR'
                            ORDER BY b.is_main_supplier DESC NULLS LAST, b.unit_price_sen LIMIT 1) AS price_sen

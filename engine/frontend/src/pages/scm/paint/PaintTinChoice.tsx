@@ -70,7 +70,7 @@ export function PaintTinChoice({ paint, mainName, canSeeCosts, counts, suggestio
         <div>
           <div className={styles.label}>Suggested tins</div>
           {mixes.length > 0 ? (
-            <div className={styles.options} role="group" aria-label="Tins to buy">
+            <div className={styles.options} role="group" aria-label={`${paint.name}: tins to buy`}>
               {mixes.map((mix, position) => (
                 <button
                   key={position}
@@ -117,7 +117,7 @@ export function PaintTinChoice({ paint, mainName, canSeeCosts, counts, suggestio
                       className={`${styles.control} ${styles.count}`}
                       inputMode="numeric"
                       autoComplete="off"
-                      aria-label={`${tin.litres}L tins to order`}
+                      aria-label={`${paint.name}: ${tin.litres}L tins to order`}
                       aria-invalid={readTinCount(shown[tin.code] ?? '') === null}
                       value={shown[tin.code] ?? ''}
                       onChange={(event) => onCounts({ ...shown, [tin.code]: event.target.value })}

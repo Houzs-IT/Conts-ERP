@@ -34,7 +34,7 @@ const noSuggestion = (): null => null;
 
 describe('paint line draft', () => {
   it('starts a new row from the settings', () => {
-    expect(blankRow()).toMatchObject({ unit: 'sqft', litres: '', numbers: { coats: '2' }, sparePercent: '5' });
+    expect(blankRow()).toMatchObject({ unit: 'sqft', litres: '', numbers: { coats: '2' }, sparePercent: '' });
     const changed: FormulaSettings = {
       measurements: [{ key: 'area', label: 'Area', unit: 'sqft', startsAt: null }, { key: 'layers', label: 'Layers', unit: '', startsAt: 3 }],
       formula: { ...settings.formula, wastePercent: 8 },
@@ -52,16 +52,41 @@ describe('paint line draft', () => {
   });
 
   it('keeps tins through tick on then off', () => {
-    const ticked = switchCalculated(loadDraft(), true, noSuggestion, settings);
+    const ticked = switchCalculated(loadDraft(), true, noSuggestion);
     expect(ticked.rows[0].counts).toEqual({ E5: '2' });
-    expect(isSameDraft(switchCalculated(ticked, false, noSuggestion, settings), loadDraft(), settings)).toBe(true);
-    expect(switchCalculated(lineOfRow(pickedRow('2')), true, noSuggestion, settings).rows[0].counts).toEqual({ E5: '2' });
+    expect(isSameDraft(switchCalculated(ticked, false, noSuggestion), loadDraft(), settings)).toBe(true);
+    expect(switchCalculated(lineOfRow(pickedRow('2')), true, noSuggestion).rows[0].counts).toEqual({ E5: '2' });
+  });
+
+  it('keeps the picked tins when a measured row is ticked again', () => {
+    const measured = { ...pickedRow('3'), numbers: { wall: '540', coats: '2' } };
+    expect(switchCalculated(lineOfRow(measured), true, noSuggestion).rows[0].counts).toEqual({ E5: '3' });
+  });
+
+  it('never refuses typed tins over the cover number or the formula', () => {
+    const typed = { ...rowWith({ wall: '40', openings: '40' }), counts: { E5: '3' } };
+    expect(rowProblem(typed, true, easywash, settings)).toBe('');
+    expect(rowProblem({ ...typed, numbers: { wall: '540' } }, true, { ...easywash, coveragePerLitre: null }, settings)).toBe('');
+  });
+
+  it('does not count a tick on a line with no paint as a change', () => {
+    expect(isSameDraft({ isCalculated: true, rows: [] }, { isCalculated: false, rows: [] }, settings)).toBe(true);
+  });
+
+  it('keeps typed tins until the main amount is filled', () => {
+    const typed = { ...blankRow(), counts: { E5: '3' } };
+    expect(changeNumber(typed, 'openings', '40', settings).counts).toEqual({ E5: '3' });
+    expect(changeNumber(typed, 'coats', '3', settings).counts).toEqual({ E5: '3' });
+    expect(changeMeasure(typed, { sparePercent: '8' }, settings).counts).toEqual({ E5: '3' });
+    expect(changeUnit(typed, 'L', settings).counts).toEqual({ E5: '3' });
+    expect(changeNumber(typed, 'wall', '540', settings).counts).toBeNull();
+    expect(changeMeasure({ ...typed, unit: 'L' }, { litres: '20' }, settings).counts).toBeNull();
   });
 
   it('follows the suggestion when unticking a measured row', () => {
-    const measured = lineOfRow(changeNumber(blankRow(), 'wall', '540'), true);
+    const measured = lineOfRow(changeNumber(blankRow(), 'wall', '540', settings), true);
     expect(toSaveRequest(measured, catalog).paints[0].tins).toBeNull();
-    const unticked = switchCalculated(measured, false, () => [{ code: 'E1', count: 3 }], settings);
+    const unticked = switchCalculated(measured, false, () => [{ code: 'E1', count: 3 }]);
     expect(unticked.rows[0].picks).toEqual([{ code: 'E1', qty: '3' }]);
   });
 
@@ -69,8 +94,8 @@ describe('paint line draft', () => {
     const row = { ...loadDraft().rows[0], numbers: { wall: '540', coats: '2' } };
     expect(changePaint(row, 'other')).toMatchObject({ key: 'other', numbers: { wall: '540' }, counts: null, picks: [{ code: null, qty: '' }] });
     expect(changeUnit(row, 'L', settings)).toMatchObject({ unit: 'L', litres: '', numbers: { wall: '', coats: '2' }, counts: null });
-    expect(changeNumber(row, 'coats', '3')).toMatchObject({ numbers: { wall: '540', coats: '3' }, counts: null });
-    expect(changeMeasure(row, { sparePercent: '8' })).toMatchObject({ sparePercent: '8', counts: null });
+    expect(changeNumber(row, 'coats', '3', settings)).toMatchObject({ numbers: { wall: '540', coats: '3' }, counts: null });
+    expect(changeMeasure(row, { sparePercent: '8' }, settings)).toMatchObject({ sparePercent: '8', counts: null });
   });
 
   it('reads typed numbers and refuses letters', () => {
@@ -120,7 +145,8 @@ describe('paint line draft', () => {
     expect(measured({ coats: '1,000,000' }, { sparePercent: '100' })).toMatchObject({ ok: true });
     expect(measured({}, { sparePercent: '101' })).toMatchObject({ ok: false, field: 'sparePercent' });
     expect(measured({ wall: '1,000,001' })).toMatchObject({ message: 'Type the wall from 0 to 1,000,000.' });
-    expect(measured({ wall: '540.12345' })).toMatchObject({ message: 'Use at most 4 decimal places.' });
+    expect(measured({ wall: '540.12345' })).toMatchObject({ message: 'Wall: use at most 4 decimal places.' });
+    expect(measured({ coats: '2.12345' })).toMatchObject({ message: 'Coats: use at most 4 decimal places.' });
     expect(measured({ wall: 'RM 540' })).toMatchObject({ ok: false, field: 'numbers.wall' });
     expect(measureOf({ ...blankRow(), unit: 'L', litres: '1001' }, settings)).toMatchObject({ field: 'litres', message: 'Type up to 1,000 litres.' });
     expect(measureOf({ ...blankRow(), unit: 'L', litres: '0' }, settings)).toMatchObject({ ok: false, field: 'litres' });
@@ -129,9 +155,9 @@ describe('paint line draft', () => {
   it('never sends a hidden box the server would refuse', () => {
     const hidden = rowWith({ coats: 'x' }, { picks: [{ code: 'E5', qty: '2' }], sparePercent: '200' });
     const sent = (row: PaintRowDraft, isCalculated: boolean) => toSaveRequest(lineOfRow(row, isCalculated), catalog).paints[0];
-    expect(sent(hidden, false)).toMatchObject({ numbers: { wall: null, coats: null }, sparePercent: 5 });
+    expect(sent(hidden, false)).toMatchObject({ numbers: { wall: null, coats: null }, sparePercent: 0 });
     const litres: PaintRowDraft = { ...hidden, unit: 'L', litres: '20', numbers: { openings: 'x' }, counts: { E5: '4' } };
-    expect(sent(litres, true)).toMatchObject({ litres: 20, numbers: { wall: null, openings: null, coats: null }, sparePercent: 5 });
+    expect(sent(litres, true)).toMatchObject({ litres: 20, numbers: { wall: null, openings: null, coats: null }, sparePercent: 0 });
     expect(rowProblem(litres, true, easywash, settings)).toBe('');
     expect(rowProblem(rowWith({ wall: 'abc' }, { picks: [{ code: 'E5', qty: '2' }] }), false, easywash, settings)).toBe('');
   });
@@ -147,6 +173,18 @@ describe('paint line draft', () => {
     expect(lineProblem(draft, catalog, 'Painting')).toBe('');
   });
 
+  it('treats waste as optional', () => {
+    const blankWaste = rowWith({ wall: '540' });
+    const zeroWaste = { ...blankWaste, sparePercent: '0' };
+    expect(rowProblem(blankWaste, true, easywash, settings)).toBe('');
+    expect(toSaveRequest(lineOfRow(blankWaste, true), catalog).paints[0].sparePercent).toBe(0);
+    expect(isSameDraft(lineOfRow(blankWaste, true), lineOfRow(zeroWaste, true), settings)).toBe(true);
+    const unread = { coats: 'x', wall: '540' };
+    expect(isSameDraft(lineOfRow(rowWith(unread), true), lineOfRow(rowWith(unread, { sparePercent: '0' }), true), settings)).toBe(true);
+    expect(draftFromSaved({ ...savedLine, paints: [{ ...savedLine.paints[0], sparePercent: 0 }] }, () => 1).rows[0].sparePercent).toBe('');
+    expect(loadDraft().rows[0].sparePercent).toBe('5');
+  });
+
   it('takes a cleared box as its starting value', () => {
     const cleared = rowWith({ wall: '540', coats: '' });
     expect(rowProblem(cleared, true, easywash, settings)).toBe('');
@@ -154,10 +192,12 @@ describe('paint line draft', () => {
   });
 
   it('writes the working out with names, amounts and brackets', () => {
-    const measure = toSaveRequest(lineOfRow(rowWith({ wall: '540', openings: '40' }), true), catalog).paints[0];
+    const measure = toSaveRequest(lineOfRow(rowWith({ wall: '540', openings: '40' }, { sparePercent: '5' }), true), catalog).paints[0];
     const suggestion = { litres: 9.4, exactLitres: 9.375, beforeWasteLitres: 8.93, coveragePerLitre: 112, hasUnpricedTin: false, mixes: [] };
     expect(workingText(settings, measure, suggestion))
       .toBe('(Wall 540 − Doors and windows 40) × Coats 2 ÷ SKU covers 112 = 8.93 L, + 5% waste = 9.38 L');
+    expect(workingText(settings, { ...measure, sparePercent: 0 }, { ...suggestion, exactLitres: 8.93 }))
+      .toBe('(Wall 540 − Doors and windows 40) × Coats 2 ÷ SKU covers 112 = 8.93 L');
   });
 
   it('works with a formula of one number', () => {
@@ -170,7 +210,7 @@ describe('paint line draft', () => {
     const measure = toSaveRequest(lineOfRow(row, true), { paints: [easywash], settings: single }).paints[0];
     expect(measure.numbers).toEqual({ area: 224 });
     expect(workingText(single, measure, { litres: 2, exactLitres: 2, beforeWasteLitres: 2, coveragePerLitre: 112, hasUnpricedTin: false, mixes: [] }))
-      .toBe('Area 224 ÷ SKU covers 112 = 2 L, + 0% waste = 2 L');
+      .toBe('Area 224 ÷ SKU covers 112 = 2 L');
   });
 
   it('converts an older browser draft and survives garbage', () => {

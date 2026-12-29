@@ -4,7 +4,7 @@ import { Button } from '../../../../components/Button';
 import { PAINTING_SUB_CATEGORY } from '../../../../vendor/shared/material-formula';
 import { useRenovationCatalog } from '../../../../vendor/scm/lib/renovation-catalog-queries';
 import { NAME_MAX_LENGTH, blankFormula, settingsToTry, type FormulaDraft, type Problems, type SelectionDraft } from './calculationDraft';
-import { Field, HEADING_CLASS, HELP_CLASS, INPUT_CLASS, SELECT_CLASS } from './fields';
+import { BUTTON_CLASS, ErrorText, Field, HEADING_CLASS, HELP_CLASS, INPUT_CLASS, SELECT_CLASS } from './fields';
 import { FormulaCard } from './FormulaCard';
 import { NumberRows } from './NumberRows';
 
@@ -22,7 +22,7 @@ export function SelectionEditor({ draft, problems, canEdit, onChange, focusAfter
   return (
     <div className="flex min-w-0 flex-col gap-5">
       <div className="grid gap-3 md:grid-cols-2">
-        <Field id="calculation-selection-name" label="Selection name" problem={problems.name}>
+        <Field id="calculation-selection-name" label="Selection" problem={problems.name}>
           {(control) => <input className={INPUT_CLASS} value={draft.name} maxLength={NAME_MAX_LENGTH} placeholder="e.g. Painting" autoComplete="off" {...control} onChange={(event) => onChange({ ...draft, name: event.target.value })} />}
         </Field>
         <ShowsField subCategories={draft.subCategories} problem={problems.shows} onChange={(subCategories) => onChange({ ...draft, subCategories })} />
@@ -38,9 +38,11 @@ function Formulas({ draft, problems, canEdit, onChange, focusAfterRender }: Edit
   const changeFormula = (changed: FormulaDraft): void => (
     onChange({ ...draft, formulas: draft.formulas.map((formula) => (formula.id === changed.id ? changed : formula)) })
   );
-  const removeFormula = (formulaId: string): void => {
-    onChange({ ...draft, formulas: draft.formulas.filter(({ id }) => id !== formulaId) });
-    focusAfterRender(ADD_FORMULA_ID);
+  const removeFormula = (position: number): void => {
+    const formulas = draft.formulas.filter((_formula, index) => index !== position);
+    onChange({ ...draft, formulas });
+    const neighbour = formulas.at(Math.max(position - 1, 0));
+    focusAfterRender(neighbour ? `calculation-materials-${neighbour.id}` : ADD_FORMULA_ID);
   };
   const addFormula = (): void => {
     const formula = blankFormula(draft.measurements[0]?.key ?? '');
@@ -51,17 +53,22 @@ function Formulas({ draft, problems, canEdit, onChange, focusAfterRender }: Edit
   return (
     <section aria-label="Which raw materials, and the formula" className="flex flex-col gap-2">
       <h2 className={HEADING_CLASS}>Which raw materials, and the formula</h2>
-      {draft.formulas.map((formula) => (
+      {draft.formulas.map((formula, position) => (
         <FormulaCard
-          key={formula.id} formula={formula} measurements={draft.measurements} settings={settingsToTry(draft, formula)} isPainting={isPainting}
+          key={formula.id} spokenName={`Formula ${position + 1}`} formula={formula} measurements={draft.measurements} settings={settingsToTry(draft, formula)} isPainting={isPainting}
           problems={problems} canEdit={canEdit} onChange={changeFormula} focusAfterRender={focusAfterRender}
-          onRemove={draft.formulas.length > 1 ? () => removeFormula(formula.id) : null}
+          onRemove={draft.formulas.length > 1 ? () => removeFormula(position) : null}
         />
       ))}
-      {canEdit && !isPainting && (
-        <div><Button type="button" id={ADD_FORMULA_ID} variant="secondary" onClick={addFormula}><Plus size={14} strokeWidth={1.75} /> Add another formula</Button></div>
+      <ErrorText id={`${ADD_FORMULA_ID}-error`}>{problems.formulas}</ErrorText>
+      {canEdit && (!isPainting || draft.formulas.length === 0) && (
+        <div>
+          <Button type="button" id={ADD_FORMULA_ID} variant="secondary" className={BUTTON_CLASS} data-invalid={Boolean(problems.formulas)} aria-describedby={`${ADD_FORMULA_ID}-error`} onClick={addFormula}>
+            <Plus size={14} strokeWidth={1.75} /> {draft.formulas.length ? 'Add another formula' : 'Add a formula'}
+          </Button>
+        </div>
       )}
-      <p className={HELP_CLASS}>SKU covers is the number you set on each SKU, so one formula works for every size. Worked out from left to right.</p>
+      <p className={HELP_CLASS}>SKU covers is the One piece covers number on each SKU, so one formula works for every size. Worked out from left to right.</p>
     </section>
   );
 }
