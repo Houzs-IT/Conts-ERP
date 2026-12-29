@@ -2,12 +2,11 @@ import { type Env, all, one, run, fail, mytToday } from './db';
 import { hasColumn } from './auth';
 import { isPeriod } from './payroll';
 import {
-  cleanerKpi, isStarRating, STAR_RATINGS,
+  cleanerKpi, isStarRating, NO_UNIT_LABEL, STAR_RATINGS,
   type CleanerKpiFigures, type CleanerKpiMoney, type CleanerKpiRow, type CleanerUnitKpi, type KpiCredit,
   type KpiReview, type MatchProblem, type StarRating,
 } from '../../src/lib/cleanerKpi';
 
-const NO_UNIT_LABEL = 'No unit';
 const MATCH_PROBLEMS: readonly MatchProblem[] = ['no_booking', 'several_bookings', 'no_clean', 'no_cleaner'];
 
 export const kpiReady = (env: Env): Promise<boolean> => hasColumn(env, 'cleaner_kpi_reviews', 'id');

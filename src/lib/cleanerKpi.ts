@@ -6,6 +6,7 @@ export const BONUS_SEN = 5000;
 export const BONUS_ABOVE_AVERAGE = 4.8;
 export const PAYABLE_FROM_AVERAGE = 4;
 export const DETAIL_MAX_RATING = 4;
+export const NO_UNIT_LABEL = 'No unit';
 
 export interface KpiCredit { rating: StarRating; sharedBy: number }
 

@@ -1,23 +1,16 @@
-import { DataTable, type Column } from '../../../components/DataTable';
 import { SectionCard } from '../../../components/Card';
 import { MoneyLines, type MoneyLine } from '../../../components/MoneyLines';
+import { cx } from '../../../lib/design-tokens';
 import {
-  averageText, BONUS_ABOVE_AVERAGE, PAYABLE_FROM_AVERAGE, STAR_RATINGS,
-  type CleanerKpiFigures, type CleanerKpiMoney, type CleanerKpiRow, type CleanerUnitKpi,
+  BONUS_ABOVE_AVERAGE, PAYABLE_FROM_AVERAGE, STAR_RATINGS,
+  type CleanerKpiFigures, type CleanerKpiMoney, type CleanerKpiRow, type KpiReview,
 } from '../../../lib/cleanerKpi';
-
-const UNIT_COLUMNS: Column<CleanerUnitKpi>[] = [
-  { key: 'unit', label: 'Unit', value: row => row.unitNumber, sub: row => row.buildingName, phone: 'title', width: 150 },
-  { key: 'reviews', label: 'Reviews', type: 'number', align: 'right', width: 80, filter: false, value: row => row.reviews, phone: 'right' },
-  ...STAR_RATINGS.map((rating): Column<CleanerUnitKpi> => ({
-    key: `star${rating}`, label: `${rating} star`, type: 'number', align: 'right', width: 64, filter: false, value: row => row.stars[rating],
-  })),
-  { key: 'average', label: 'Average', type: 'number', align: 'right', width: 80, filter: false, value: row => row.average, render: row => averageText(row.average) },
-];
+import type { ReviewActions } from './KpiReviewList';
+import { KpiUnitReviews } from './KpiUnitReviews';
 
 function totalLabel(figures: CleanerKpiFigures): string {
-  if (figures.isEligible) return 'KPI';
-  return figures.reviews ? `KPI, average below ${PAYABLE_FROM_AVERAGE.toFixed(2)}` : 'KPI, no reviews';
+  if (figures.isEligible) return 'Total KPI';
+  return figures.reviews ? `Total KPI, average below ${PAYABLE_FROM_AVERAGE.toFixed(2)}` : 'Total KPI, no reviews';
 }
 
 function payLines(figures: CleanerKpiFigures, money: CleanerKpiMoney): MoneyLine[] {
@@ -30,18 +23,17 @@ function payLines(figures: CleanerKpiFigures, money: CleanerKpiMoney): MoneyLine
   ];
 }
 
-export function KpiPersonDetail({ cleaner }: { cleaner: CleanerKpiRow }) {
+export function KpiPersonDetail({ cleaner, reviews, actions }: { cleaner: CleanerKpiRow; reviews: KpiReview[]; actions: ReviewActions }) {
   return (
-    <div className="flex flex-col gap-4 min-w-0">
-      <SectionCard title={`${cleaner.name} by unit`}>
-        <DataTable<CleanerUnitKpi> id="reviews.cleaner-kpi.units" urlPrefix="u" columns={UNIT_COLUMNS} rows={cleaner.units}
-          rowKey={row => `${row.buildingName}/${row.unitNumber}`} pageSize={0} noViews maxHeight="none" noToolbar bare noun={['unit', 'units']} />
-      </SectionCard>
-      {cleaner.money && (
-        <SectionCard title="Reward and deduction" note="Never deducted from basic salary.">
-          <MoneyLines lines={payLines(cleaner.figures, cleaner.money)} />
-        </SectionCard>
-      )}
+    <div className="@container/kpi min-w-0 pt-3">
+      <div className={cx('grid grid-cols-1 gap-3 items-start min-w-0', cleaner.money && '@3xl/kpi:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]')}>
+        <KpiUnitReviews cleaner={cleaner} reviews={reviews} actions={actions} />
+        {cleaner.money && (
+          <SectionCard title="Reward and deduction" note="Never deducted from basic salary.">
+            <MoneyLines lines={payLines(cleaner.figures, cleaner.money)} />
+          </SectionCard>
+        )}
+      </div>
     </div>
   );
 }

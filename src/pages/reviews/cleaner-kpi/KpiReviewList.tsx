@@ -1,9 +1,9 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { Button } from '../../../components/Button';
 import { SectionCard } from '../../../components/Card';
 import { StatusBadge } from '../../../components/StatusBadge';
 import { date, plural } from '../../../lib/format';
-import { DETAIL_MAX_RATING, type KpiReview, type MatchProblem } from '../../../lib/cleanerKpi';
+import type { KpiReview, MatchProblem } from '../../../lib/cleanerKpi';
 import { Clamp, Stars } from '../reviewUi';
 
 const REVIEWS_SHOWN_FIRST = 10;
@@ -47,12 +47,12 @@ function ReviewButtons({ review, actions }: { review: KpiReview; actions: Review
 function ReviewWords({ review }: { review: KpiReview }) {
   return (
     <>
-      {review.comment && <Clamp text={review.comment} />}
+      {review.comment && <div className="max-w-[75ch] min-w-0"><Clamp text={review.comment} /></div>}
       {review.cleanlinessComment && <p className="m-0 text-meta text-muted-ink [overflow-wrap:anywhere]">Cleanliness comment: {review.cleanlinessComment}</p>}
       {review.privateNote && (
         <div className="rounded-control bg-muted px-3 py-2 min-w-0">
           <span className="text-meta font-semibold">Private note, office only</span>
-          <p className="m-0 text-copy whitespace-pre-line [overflow-wrap:anywhere]">{review.privateNote}</p>
+          <p className="m-0 max-w-[75ch] text-copy whitespace-pre-line [overflow-wrap:anywhere]">{review.privateNote}</p>
         </div>
       )}
     </>
@@ -64,7 +64,7 @@ function ReviewItem({ review, actions }: { review: KpiReview; actions: ReviewAct
   const sharedBy = review.cleaners.length;
   const unmatchedReason = review.problem ? PROBLEM_WORDS[review.problem] : 'No cleaner yet';
   return (
-    <li className="flex flex-col gap-2 py-3 min-w-0 [border-top:1px_solid_var(--color-line-soft)]">
+    <li className="flex flex-col gap-2 py-3 min-w-0 [&+&]:[border-top:1px_solid_var(--color-line-soft)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <b className="text-copy min-w-0 [overflow-wrap:anywhere]">
           {review.unitNumber ? `Unit ${review.unitNumber}` : 'No unit'}{review.buildingName ? ` · ${review.buildingName}` : ''}
@@ -86,29 +86,19 @@ function ReviewItem({ review, actions }: { review: KpiReview; actions: ReviewAct
   );
 }
 
-export function KpiReviewList({ title, note, controls, reviews, emptyText, actions }: {
-  title: string;
-  note?: string;
-  controls?: ReactNode;
-  reviews: KpiReview[];
-  emptyText: string;
-  actions: ReviewActions;
-}) {
+export function ReviewItems({ reviews, actions }: { reviews: KpiReview[]; actions: ReviewActions }) {
   const [isShowingAll, setIsShowingAll] = useState(false);
   const shown = isShowingAll ? reviews : reviews.slice(0, REVIEWS_SHOWN_FIRST);
   return (
-    <SectionCard title={title} note={note}>
-      {controls && <div className="min-w-0">{controls}</div>}
-      {reviews.length === 0
-        ? <p className="m-0 text-copy text-muted-ink">{emptyText}</p>
-        : <ul className="list-none m-0 p-0 flex flex-col">{shown.map(review => <ReviewItem key={review.id} review={review} actions={actions} />)}</ul>}
+    <>
+      <ul className="list-none m-0 p-0 flex flex-col">{shown.map(review => <ReviewItem key={review.id} review={review} actions={actions} />)}</ul>
       {shown.length < reviews.length && (
-        <div><Button size="sm" className="max-md:!h-11" live onClick={() => setIsShowingAll(true)}>Show all {plural(reviews.length, 'review')}</Button></div>
+        <div className="pb-3"><Button size="sm" className="max-md:!h-11" live onClick={() => setIsShowingAll(true)}>Show all {plural(reviews.length, 'review')}</Button></div>
       )}
-    </SectionCard>
+    </>
   );
 }
 
-export function lowReviews(reviews: KpiReview[]): KpiReview[] {
-  return reviews.filter(review => review.cleanliness <= DETAIL_MAX_RATING);
+export function KpiReviewList({ title, reviews, actions }: { title: string; reviews: KpiReview[]; actions: ReviewActions }) {
+  return <SectionCard title={title}><ReviewItems reviews={reviews} actions={actions} /></SectionCard>;
 }

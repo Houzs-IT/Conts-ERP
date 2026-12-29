@@ -45,7 +45,7 @@ export default function ReviewsPage() {
   const uploadButton = <Button size="sm" variant="secondary" className="max-md:!h-11" icon={<Icon name="Upload" size="sm" />} loading={upload.isSending} onClick={upload.pickFile}>Upload Airbnb reviews</Button>;
 
   return (
-    <>
+    <div className="w-full max-w-6xl mx-auto min-w-0 flex flex-col gap-4 md:gap-5">
       <PageHeader title="Reviews" sub={`Guest reviews from every channel · Airbnb out of 5 stars, Booking.com out of 10 · a bad review is ${BAD_REVIEW_MAX} stars or fewer`}
         primary={demoOn ? <Button size="sm" variant="primary" icon={<Icon name="FlaskConical" size="sm" />} onClick={() => setAdding(true)}>Sample review</Button> : canReply ? uploadButton : undefined} />
       {upload.fileInput}
@@ -65,6 +65,6 @@ export default function ReviewsPage() {
         {tab === 'cleaners' && <CleanersView canReply={canReply} />}
         {tab === 'outstanding' && <OutstandingStays />}
       </div>
-    </>
+    </div>
   );
 }

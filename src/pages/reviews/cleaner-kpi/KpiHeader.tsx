@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Button } from '../../../components/Button';
 import { Select } from '../../../components/Select';
 import { StatusBadge } from '../../../components/StatusBadge';
@@ -32,8 +33,9 @@ function ApprovalControls({ payload, isBusy, onApprove, onReopen }: {
   );
 }
 
-export function KpiHeader({ payload, isBusy, failure, onMonth, onApprove, onReopen }: {
+export function KpiHeader({ payload, viewSwitch, isBusy, failure, onMonth, onApprove, onReopen }: {
   payload: OfficeKpiPayload;
+  viewSwitch: ReactNode;
   isBusy: boolean;
   failure: string | null;
   onMonth: (month: string) => void;
@@ -42,15 +44,13 @@ export function KpiHeader({ payload, isBusy, failure, onMonth, onApprove, onReop
 }) {
   const months = [...new Set([payload.month, ...payload.months])].sort().reverse();
   return (
-    <div className="flex flex-col gap-2 min-w-0">
-      <div data-live className="flex flex-wrap items-center gap-2">
-        <Select label="Month" size="lg" value={payload.month} onChange={onMonth}
-          options={months.map(month => ({ value: month, label: monthLabel(month, { long: true }) }))} />
-        <span className="flex-1" />
-        <ApprovalControls payload={payload} isBusy={isBusy} onApprove={onApprove} onReopen={onReopen} />
-        {failure && <span role="alert" className="text-meta text-danger">{failure}</span>}
-      </div>
-      <p className="m-0 text-meta text-muted-ink">Not added to payslips.</p>
+    <div data-live className="flex flex-wrap items-center gap-2 min-w-0">
+      {viewSwitch}
+      <Select label="Month" size="lg" value={payload.month} onChange={onMonth}
+        options={months.map(month => ({ value: month, label: monthLabel(month, { long: true }) }))} />
+      <span className="flex-1" />
+      <ApprovalControls payload={payload} isBusy={isBusy} onApprove={onApprove} onReopen={onReopen} />
+      {failure && <span role="alert" className="text-meta text-danger">{failure}</span>}
     </div>
   );
 }

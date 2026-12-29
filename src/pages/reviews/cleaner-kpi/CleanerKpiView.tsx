@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useConfirm } from '../../../components/ConfirmDialog';
 import { StaleBanner, TableSkeleton } from '../../../components/DataState';
 import { EmptyState } from '../../../components/States';
@@ -25,8 +25,8 @@ function approvalBody(payload: OfficeKpiPayload): string {
   return `${unmatchedLine} Locked until reopened.`;
 }
 
-function KpiMonth({ payload, write, isRefreshing, reload }: {
-  payload: OfficeKpiPayload; write: KpiWrite; isRefreshing: boolean; reload: () => void;
+function KpiMonth({ payload, viewSwitch, write, isRefreshing, reload }: {
+  payload: OfficeKpiPayload; viewSwitch: ReactNode; write: KpiWrite; isRefreshing: boolean; reload: () => void;
 }) {
   const url = useUrlState();
   const [confirmDialog, ask] = useConfirm();
@@ -60,7 +60,7 @@ function KpiMonth({ payload, write, isRefreshing, reload }: {
   const dialogFailure = write.failure?.message ?? null;
   return (
     <>
-      <KpiHeader payload={payload} isBusy={write.busyKey === 'approval' || isRefreshing}
+      <KpiHeader payload={payload} viewSwitch={viewSwitch} isBusy={write.busyKey === 'approval' || isRefreshing}
         failure={write.failure?.key === 'approval' ? write.failure.message : null} onMonth={month => { write.clearFailure(); url.set({ kpiMonth: month, kpiCleaner: null }); }}
         onApprove={() => void confirmApproval()} onReopen={() => void setApproved(false)} />
       {payload.reviews.length === 0
@@ -79,7 +79,7 @@ function KpiMonth({ payload, write, isRefreshing, reload }: {
   );
 }
 
-export function CleanerKpiView() {
+export function CleanerKpiView({ viewSwitch }: { viewSwitch: ReactNode }) {
   const url = useUrlState();
   const requestedMonth = MONTH_PATTERN.test(url.get('kpiMonth')) ? url.get('kpiMonth') : '';
   const { data: answered, loading, error, reload } = useApi<OfficeKpiPayload>(`/reviews/cleaner-kpi${requestedMonth ? `?month=${requestedMonth}` : ''}`);
@@ -87,10 +87,11 @@ export function CleanerKpiView() {
   const write = useKpiWrite();
   return (
     <>
+      {!payload && <div className="min-w-0">{viewSwitch}</div>}
       {error && payload && <StaleBanner message={`Showing the last figures we have. ${error}`} onRetry={reload} />}
       {!payload && error && <EmptyState title="Cleaner KPI could not load" body={error} icon="CloudOff" forceAction action={{ label: 'Try again', onClick: reload }} />}
       {!payload && !error && <TableSkeleton />}
-      {payload && <KpiMonth key={payload.month} payload={payload} write={write} isRefreshing={loading} reload={reload} />}
+      {payload && <KpiMonth key={payload.month} payload={payload} viewSwitch={viewSwitch} write={write} isRefreshing={loading} reload={reload} />}
     </>
   );
 }
