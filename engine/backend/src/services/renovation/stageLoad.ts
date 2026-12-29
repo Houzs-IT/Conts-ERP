@@ -10,6 +10,7 @@ import { countStepMoney } from "./beta";
 import { PROJECT_SO_SQL, projectPayments, type ProjectSoRow } from "./projectPayments";
 import type { StageAppointment, StageFile, StageInputs, StageLine, StageNote, StageReview, StageWork } from "./stageRules";
 import { listWorkTypes, type WorkType } from "./workTypes";
+import { measureStep, type StepTimer } from "../../scm/lib/step-timer";
 
 const MYT = "Asia/Kuala_Lumpur";
 const ids = (xs: ReadonlyArray<string | number>) => JSON.stringify(xs.map(String));
@@ -67,31 +68,55 @@ const DESIGN_SQL = `
     FROM projects p LEFT JOIN project_beta_design bd ON bd.project_id = p.id WHERE p.id IN ${IN_PROJECTS}`;
 
 /** Every live line of the projects' live sales orders, with its catalog category and what was delivered (the project SO
-    tab's reading: delivery orders not draft or cancelled, less delivery returns). */
+    tab's reading: delivery orders not draft or cancelled, less delivery returns). Each table is read once for all the
+    lines: looking a line's product, supplier and deliveries up one by one took over a second on the Projects list.
+    A line the customer buys (supplier CUSTOMER: the line's plan, else the contract line, else the SKU's main supplier)
+    never gets a delivery order, so it would hold its category open for good (owner, 24 Nov 2026). */
 const LINES_SQL = `
-  SELECT so.project_id::int AS project_id, i.id::text AS id, i.item_code, i.item_group, i.variants, i.qty,
-         prod.category_group AS category, prod.prod_category, prod.sub_category AS prod_sub, (i.item_code IS NOT DISTINCT FROM 'RENO-CREDIT') AS credit,
-         (SELECT coalesce(sum(doi.qty), 0)::int FROM scm.delivery_order_items doi JOIN scm.delivery_orders dd ON dd.id = doi.delivery_order_id
-           WHERE doi.so_item_id = i.id AND dd.status::text NOT IN ('CANCELLED', 'DRAFT'))
-         - (SELECT coalesce(sum(ri.qty_returned), 0)::int FROM scm.delivery_return_items ri
-              JOIN scm.delivery_returns dr ON dr.id = ri.delivery_return_id AND dr.status::text <> 'CANCELLED'
-              JOIN scm.delivery_order_items doi ON doi.id = ri.do_item_id
-              JOIN scm.delivery_orders dd ON dd.id = doi.delivery_order_id AND dd.status::text NOT IN ('CANCELLED', 'DRAFT')
-             WHERE doi.so_item_id = i.id) AS delivered
-    FROM scm.mfg_sales_order_items i
-    JOIN scm.mfg_sales_orders so ON so.doc_no = i.doc_no
-    JOIN projects p ON p.id = so.project_id AND p.company_id = so.company_id
-    LEFT JOIN LATERAL (SELECT mp.category_group, mp.category::text AS prod_category, mp.sub_category FROM scm.mfg_products mp WHERE mp.code = i.item_code AND mp.company_id = so.company_id
-                        ORDER BY (mp.status::text = 'ACTIVE') DESC LIMIT 1) prod ON true
-   WHERE so.project_id IN ${IN_PROJECTS} AND so.status::text <> 'CANCELLED' AND NOT coalesce(i.cancelled, false)
-     /* A line the customer buys (supplier CUSTOMER: the line's plan, else the contract line, else the SKU's main supplier)
-        never gets a delivery order, so it would hold its category open for good (owner, 24 Nov 2026). */
-     AND coalesce(
-           (SELECT s.code FROM scm.reno_beta_line_plans lp JOIN scm.suppliers s ON s.id = lp.supplier_id WHERE lp.so_item_id = i.id),
-           (SELECT s.code FROM scm.reno_doc_lines dl JOIN scm.suppliers s ON s.id = dl.supplier_id WHERE dl.so_item_id = i.id LIMIT 1),
-           (SELECT s.code FROM scm.supplier_material_bindings b JOIN scm.suppliers s ON s.id = b.supplier_id
-             WHERE b.material_kind = 'mfg_product' AND b.item_code = i.item_code AND b.company_id = so.company_id AND b.is_main_supplier LIMIT 1)
-         ) IS DISTINCT FROM 'CUSTOMER'`;
+  WITH l AS MATERIALIZED (
+    SELECT so.project_id::int AS project_id, so.company_id, i.id, i.item_code, i.item_group, i.variants, i.qty
+      FROM scm.mfg_sales_orders so
+      JOIN projects p ON p.id = so.project_id AND p.company_id = so.company_id
+      JOIN scm.mfg_sales_order_items i ON i.doc_no = so.doc_no
+     WHERE so.project_id IN ${IN_PROJECTS} AND so.status::text <> 'CANCELLED' AND NOT coalesce(i.cancelled, false)),
+  codes AS MATERIALIZED (SELECT DISTINCT company_id, item_code FROM l WHERE item_code IS NOT NULL),
+  prod AS (
+    SELECT DISTINCT ON (mp.company_id, mp.code) mp.company_id, mp.code, mp.category_group, mp.category::text AS prod_category, mp.sub_category
+      FROM scm.mfg_products mp JOIN codes c ON c.company_id = mp.company_id AND c.item_code = mp.code
+     ORDER BY mp.company_id, mp.code, (mp.status::text = 'ACTIVE') DESC),
+  binding AS (
+    SELECT DISTINCT ON (b.company_id, b.item_code) b.company_id, b.item_code, s.code
+      FROM scm.supplier_material_bindings b JOIN codes c ON c.company_id = b.company_id AND c.item_code = b.item_code
+      JOIN scm.suppliers s ON s.id = b.supplier_id
+     WHERE b.material_kind = 'mfg_product' AND b.is_main_supplier
+     ORDER BY b.company_id, b.item_code),
+  contract AS (
+    SELECT DISTINCT ON (dl.so_item_id) dl.so_item_id, s.code
+      FROM scm.reno_doc_lines dl JOIN scm.suppliers s ON s.id = dl.supplier_id WHERE dl.so_item_id IN (SELECT id FROM l) ORDER BY dl.so_item_id),
+  plan AS (
+    SELECT lp.so_item_id, s.code FROM scm.reno_beta_line_plans lp JOIN scm.suppliers s ON s.id = lp.supplier_id WHERE lp.so_item_id IN (SELECT id FROM l)),
+  sent AS (
+    SELECT doi.so_item_id, sum(doi.qty)::int AS qty
+      FROM scm.delivery_order_items doi JOIN scm.delivery_orders dd ON dd.id = doi.delivery_order_id
+     WHERE dd.status::text NOT IN ('CANCELLED', 'DRAFT') AND doi.so_item_id IN (SELECT id FROM l) GROUP BY doi.so_item_id),
+  returned AS (
+    SELECT doi.so_item_id, sum(ri.qty_returned)::int AS qty
+      FROM scm.delivery_return_items ri
+      JOIN scm.delivery_returns dr ON dr.id = ri.delivery_return_id AND dr.status::text <> 'CANCELLED'
+      JOIN scm.delivery_order_items doi ON doi.id = ri.do_item_id
+      JOIN scm.delivery_orders dd ON dd.id = doi.delivery_order_id AND dd.status::text NOT IN ('CANCELLED', 'DRAFT')
+     WHERE doi.so_item_id IN (SELECT id FROM l) GROUP BY doi.so_item_id)
+  SELECT l.project_id, l.id::text AS id, l.item_code, l.item_group, l.variants, l.qty,
+         prod.category_group AS category, prod.prod_category, prod.sub_category AS prod_sub, (l.item_code IS NOT DISTINCT FROM 'RENO-CREDIT') AS credit,
+         coalesce(sent.qty, 0) - coalesce(returned.qty, 0) AS delivered
+    FROM l
+    LEFT JOIN prod ON prod.company_id = l.company_id AND prod.code = l.item_code
+    LEFT JOIN binding ON binding.company_id = l.company_id AND binding.item_code = l.item_code
+    LEFT JOIN contract ON contract.so_item_id = l.id
+    LEFT JOIN plan ON plan.so_item_id = l.id
+    LEFT JOIN sent ON sent.so_item_id = l.id
+    LEFT JOIN returned ON returned.so_item_id = l.id
+   WHERE coalesce(plan.code, contract.code, binding.code) IS DISTINCT FROM 'CUSTOMER'`;
 
 /** Variation orders per project: the renovation contract's own (not cancelled) and the sales order amendments that are
     not one of them (not rejected), on any live sales order of the project, the same set the project's VO tab lists. */
@@ -139,6 +164,7 @@ async function categoryGroups(db: Db): Promise<Array<{ code: string; label: stri
 export interface StagePreloaded {
   /** the renovation contracts' billing views, already being read by the caller (load.ts); null when phase 2's tables are missing */
   billing?: Promise<Map<string, BillingView> | null>;
+  stepTimer?: StepTimer;
 }
 
 export async function loadStageInputs(db: Db, projects: readonly ProjectRow[], pre: StagePreloaded = {}): Promise<Map<number, StageInputs>> {
@@ -150,12 +176,12 @@ export async function loadStageInputs(db: Db, projects: readonly ProjectRow[], p
   const companies = [...byCompany.keys()];
 
   const [design, lines, vos, groups, workTypes, payments] = await Promise.all([
-    orEmpty(rows<DesignRow>(db, DESIGN_SQL, ids(pids))),
-    orEmpty(rows<LineRow>(db, LINES_SQL, ids(pids))),
+    measureStep(pre.stepTimer, "design", orEmpty(rows<DesignRow>(db, DESIGN_SQL, ids(pids)))),
+    measureStep(pre.stepTimer, "solines", orEmpty(rows<LineRow>(db, LINES_SQL, ids(pids)))),
     orEmpty(rows<{ project_id: number; n: number }>(db, VO_SQL, ids(pids))),
     categoryGroups(db),
     Promise.all(companies.map(async (co) => [co, await listWorkTypes(db, co)] as const)),
-    Promise.all(companies.map((co) => companyPayments(db, co, byCompany.get(co)!, pre.billing))),
+    measureStep(pre.stepTimer, "payments", Promise.all(companies.map((co) => companyPayments(db, co, byCompany.get(co)!, pre.billing)))),
   ]);
   const workTypesBy = new Map<number, WorkType[]>(workTypes);
   const designBy = new Map(design.map((d) => [Number(d.project_id), d]));
@@ -163,7 +189,10 @@ export async function loadStageInputs(db: Db, projects: readonly ProjectRow[], p
   const soProjects = new Set(payments.flatMap((p) => p.sos.map((s) => Number(s.project_id))));
   const payBy = new Map(payments.flatMap((p) => [...p.pay]));
   const linesBy = new Map<number, LineRow[]>();
-  for (const l of lines) linesBy.set(Number(l.project_id), [...(linesBy.get(Number(l.project_id)) ?? []), l]);
+  for (const l of lines) {
+    const mine = linesBy.get(Number(l.project_id));
+    if (mine) mine.push(l); else linesBy.set(Number(l.project_id), [l]);
+  }
   const categories = groups.map((g) => ({ code: String(g.code), label: String(g.label ?? g.code) }));
 
   for (const p of projects) {

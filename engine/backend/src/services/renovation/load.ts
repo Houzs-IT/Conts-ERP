@@ -26,6 +26,7 @@ import type { StepSlaView } from "./stepSla";
 import { loadStageInputs } from "./stageLoad";
 import { amendmentStatus, renoVoStatus, voTally, type VoBucket } from "./voWords";
 import type { StageInputs } from "./stageRules";
+import { measureStep, type StepTimer } from "../../scm/lib/step-timer";
 
 export interface DbStmt {
   bind(...args: unknown[]): DbStmt;
@@ -244,6 +245,7 @@ export interface LoadOptions {
   checklistKeys?: readonly string[];
   /** false skips the stage reads (stageLoad.ts); the stages then fall back to the facts loaded here. */
   stage?: boolean;
+  stepTimer?: StepTimer;
 }
 
 const BOARD_CHECKLIST_KEYS = ["keys_collected", "keys_returned", "renovation_permit", "shop_drawings_signed", "handover_signed"];
@@ -337,7 +339,7 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
   /* The reads whose columns are all text, numbers and booleans come back in one statement as JSON (same values, one
      round trip instead of six); the ones with timestamps keep their own statement so they still arrive as dates. */
   const [lookups, stages, checklist, tasks, handovers, defects] = await Promise.all([
-    loadLookups(db, pids, typeIds, companyIds),
+    measureStep(opts.stepTimer, "lookups", loadLookups(db, pids, typeIds, companyIds)),
     rows<StoredStage & { project_id: number }>(db,
       `SELECT project_id::int AS project_id, stage_key, state, skip_reason, skipped_by::int AS skipped_by, skipped_at, started_at, started_by::int AS started_by, done_at, done_by::int AS done_by,
               planned_start::text AS planned_start, planned_end::text AS planned_end
@@ -371,6 +373,7 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
         WHERE project_id IN (SELECT (jsonb_array_elements_text(?::text::jsonb))::bigint) AND archived_at IS NULL
         ORDER BY id`, ids(pids)),
   ]);
+  opts.stepTimer?.lap("facts-first");
   const { types, sos, taskLines, flowSteps, keyHolders, assignees } = lookups;
   const assigneesByTask = new Map<number, Array<{ id: number; name: string }>>();
   for (const a of assignees) {
@@ -392,7 +395,7 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
   const renoSos = [...sosByProject.values()].flat();
   const views: Promise<Map<string, BillingView> | null> = renoSos.length ? billingViewsOrMissing(db, renoSos.map((s) => s.doc_no)) : Promise.resolve(new Map());
   const [lineRes, poLines, doRows, siteRows, billingByDoc, voRows, stageBy] = await Promise.all([
-    loadContractLines(db, docNos),
+    measureStep(opts.stepTimer, "contract", loadContractLines(db, docNos)),
     docNos.length
       ? rows<PoLineRow>(db,
           `SELECT poi.id::text AS id, poi.so_item_id::text AS so_item_id, poi.purchase_order_id::text AS purchase_order_id, po.po_number,
@@ -420,11 +423,12 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
         WHERE g.project_id IN (SELECT (jsonb_array_elements_text(?::text::jsonb))::bigint)
           AND g.received_at_site AND g.status::text NOT IN ('CANCELLED', 'DRAFT') AND poi.so_item_id IS NOT NULL
         GROUP BY poi.so_item_id`, ids(pids)),
-    loadBilling(db, renoSos, views),
+    measureStep(opts.stepTimer, "billing", loadBilling(db, renoSos, views)),
     /* Every sales order of the project, as the VO tab reads them (betaVoPo.ts PROJECT_SO), not only the contracts. */
     loadVoCounts(db, sos.map((s) => s.doc_no)),
-    opts.stage === false ? Promise.resolve(new Map<number, StageInputs>()) : loadStageInputs(db, projects, { billing: views }),
+    opts.stage === false ? Promise.resolve(new Map<number, StageInputs>()) : loadStageInputs(db, projects, { billing: views, stepTimer: opts.stepTimer }),
   ]);
+  opts.stepTimer?.lap("facts-second");
 
   const supply = new Map<string, LineSupply>();
   for (const pl of poLines) {
