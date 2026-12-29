@@ -295,8 +295,9 @@ export function fakeSb(
       neq(col: string, val: unknown) { filters.push((r) => String(r[col]) !== String(val)); return builder; },
       /* `in('alias.col', …)` on an inner embed keeps the rows whose related row matches, as PostgREST does. */
       in(col: string, vals: unknown[]) {
-        const [alias, inner] = col.split('.');
-        const embed = inner === undefined ? undefined : innerEmbeds.get(alias);
+        const dot = col.indexOf('.');
+        const inner = col.slice(dot + 1);
+        const embed = dot < 0 ? undefined : innerEmbeds.get(col.slice(0, dot));
         filters.push((r) => (embed ? relatedRows(embed, r).some((x) => vals.map(String).includes(String(x[inner]))) : vals.map(String).includes(String(r[col]))));
         return builder;
       },
