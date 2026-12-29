@@ -1,27 +1,28 @@
 import { useEffect, useState } from 'react';
 import { Switch } from '../../components/Switch';
-import { Link } from 'react-router-dom';
-import { Card } from '../../components/Card';
 import { Button } from '../../components/Button';
 import { Modal } from '../../components/Modal';
 import { Field } from '../../components/Field';
 import { Segmented } from '../../components/Metric';
 import { EmptyState } from '../../components/States';
 import { StaleBanner, TableSkeleton } from '../../components/DataState';
-import { StatusBadge } from '../../components/StatusBadge';
+import { ListToolbar } from '../../components/ListToolbar';
 import { useToast } from '../../components/Toast';
 import { useConfirm } from '../../components/ConfirmDialog';
 import Icon from '../../components/Icon';
 import { api, errorMessage, ApiFailure } from '../../lib/api';
 import { useApi } from '../../lib/useApi';
-import { date as fmtDate, dateRange, dateTime, count, plural, buildingName } from '../../lib/format';
+import { dateRange, dateTime, count, plural } from '../../lib/format';
+import { useNow } from '../../lib/useMedia';
 import { cx, TONE } from '../../lib/design-tokens';
-import { useUrlState } from '../finance/listKit';
+import { useUrlState, FilterSelect } from '../finance/listKit';
 import {
   GUEST_REVIEW_CATEGORIES, GUEST_CATEGORY_LABELS, GUEST_REVIEW_TAGS, GUEST_REVIEW_WINDOW_DAYS, BAD_GUEST_SEND_DAY,
   tagInfo, timeLeft, type GuestReviewCategory,
 } from '../../lib/reviewRules';
-import { Avatar, Notice, StarMark } from './reviewUi';
+import { Countdown, GuestStayRow, URGENT_TIME_LEFT_MS } from './GuestStayRow';
+import { unitLabel } from './ReviewCard';
+import { Notice, ReviewSurface, ReviewTile, ROW_FOCUS, ROW_DIVIDER, StarMark, TILE_GRID } from './reviewUi';
 
 /* Review guests (owner, 3 Nov 2026): Airbnb lets the host review the guest for GUEST_REVIEW_WINDOW_DAYS after checkout,
  * and hides the guest's review of us until we do. The form follows Airbnb's own steps: cleanliness, communication and
@@ -45,12 +46,22 @@ interface Payload {
 }
 type Send = { state: 'sent' | 'scheduled' | 'failed'; reason?: string };
 
-const stateOf = (s: GuestStay): string => {
-  const r = s.review;
-  if (!r) return s.windowOpen ? 'to_write' : 'closed';
-  if (r.state === 'scheduled') return s.badGuest ? 'held' : r.lastError ? 'waiting' : 'scheduled';
-  return r.state;
+const SHOWN_STAYS_STEP = 50;
+const MINUTE_MS = 60_000;
+
+const isClosingSoon = (stay: GuestStay, now: number): boolean =>
+  stay.windowOpen && !stay.review && timeLeft(stay.deadline, now).ms < URGENT_TIME_LEFT_MS;
+
+const matchesFilters = (stay: GuestStay, searchText: string, unitId: string): boolean => {
+  if (unitId && stay.unitId !== unitId) return false;
+  const needle = searchText.trim().toLowerCase();
+  return [stay.guestName, unitLabel(stay), stay.bookingRef ?? ''].some(field => field.toLowerCase().includes(needle));
 };
+
+const unitOptionsOf = (stays: GuestStay[]): { value: string; label: string }[] =>
+  [...new Map(stays.map(stay => [stay.unitId, unitLabel(stay)]))]
+    .map(([value, label]) => ({ value, label }))
+    .sort((first, second) => first.label.localeCompare(second.label, undefined, { numeric: true }));
 
 function sendToast(toast: ReturnType<typeof useToast>, send: Send | undefined, guest: string) {
   if (!send) return;
@@ -59,30 +70,34 @@ function sendToast(toast: ReturnType<typeof useToast>, send: Send | undefined, g
   else toast({ tone: 'warning', title: 'Review saved, not sent.', body: `${send.reason ?? 'Airbnb did not take it.'} Use Retry.` });
 }
 
-/** The 14-day countdown, as Airbnb shows it above the form. */
-function Countdown({ deadline, compact }: { deadline: string; compact?: boolean }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 60_000); return () => window.clearInterval(t); }, []);
-  const left = timeLeft(deadline, now);
-  const urgent = !left.closed && left.ms < 2 * 864e5;
-  return (
-    <span className={cx('inline-flex items-center gap-1.5 font-semibold', compact ? 'text-meta' : 'text-copy', left.closed ? 'text-muted-ink' : urgent ? TONE.critical.text : 'text-ink')}>
-      <Icon name="Clock" size="sm" />{left.text}
-    </span>
-  );
-}
-
 export function GuestReviews({ canWrite }: { canWrite: boolean }) {
   const url = useUrlState();
   const toast = useToast();
   const [confirmUi, ask] = useConfirm();
   const v = url.get('gview');
-  const view = v === 'sent' || v === 'all' ? v : 'due';
-  const { data, loading, error, reload } = useApi<Payload>(`/reviews/guest-reviews?view=${view}`);
+  const view = v === 'sent' || v === 'all' || v === 'soon' ? v : 'due';
+  const { data: payload, loading, error, reload } = useApi<Payload>(`/reviews/guest-reviews?view=${view === 'soon' ? 'due' : view}`);
   const [writing, setWriting] = useState<GuestStay | null>(null);
   const [panel, setPanel] = useState<'templates' | 'rules' | 'settings' | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const c = data?.counts;
+  const counts = payload?.counts;
+  const searchText = url.get('gq');
+  const unitId = url.get('gunit');
+  const now = useNow(MINUTE_MS);
+  const [openStayId, setOpenStayId] = useState<string | null>(null);
+  const [shownLimit, setShownLimit] = useState(SHOWN_STAYS_STEP);
+  useEffect(() => { setOpenStayId(null); setShownLimit(SHOWN_STAYS_STEP); }, [view, searchText, unitId]);
+  const listedStays = payload?.data ?? [];
+  const stays = view === 'soon' ? listedStays.filter(stay => isClosingSoon(stay, now)) : listedStays;
+  const matchingStays = stays.filter(stay => matchesFilters(stay, searchText, unitId));
+  const shownStays = matchingStays.slice(0, shownLimit);
+  const unitOptions = unitOptionsOf(stays);
+  const tiles: { label: string; total: number | undefined; tone: 'warning' | 'critical'; hint?: string }[] = [
+    { label: 'To review', total: counts?.due, tone: 'warning', hint: 'Window open' },
+    { label: 'Close soon', total: counts?.closingSoon, tone: 'critical', hint: 'Within 2 days' },
+    { label: 'Need approval', total: counts?.needsApproval, tone: 'warning', hint: 'Written by a rule' },
+    { label: 'Not sent', total: counts?.failed, tone: 'critical', hint: counts?.held ? `${count(counts.held)} held for Bad guests` : counts?.failed ? 'Use Retry' : undefined },
+  ];
 
   async function act(s: GuestStay, action: 'approve' | 'retry' | 'discard') {
     if (!s.review) return;
@@ -128,113 +143,56 @@ export function GuestReviews({ canWrite }: { canWrite: boolean }) {
     <>
       {confirmUi}
       {error && <StaleBanner message={`Showing the last list we have. ${error}`} onRetry={reload} />}
-      <div className="flex items-start justify-between gap-3 flex-wrap">
-        <p className="m-0 text-copy text-muted-ink max-w-[640px]">
-          Airbnb gives you {GUEST_REVIEW_WINDOW_DAYS} days after checkout to review each guest, and shows their review of you only once you have.
-        </p>
-        {canWrite && (
-          <div className="flex gap-2 flex-wrap">
-            <Button size="sm" variant="secondary" icon={<Icon name="Play" size="sm" />} loading={busy === 'run'} onClick={runNow}>Run rules now</Button>
-            <Button size="sm" variant="secondary" onClick={() => setPanel('templates')}>Templates</Button>
-            <Button size="sm" variant="secondary" onClick={() => setPanel('rules')}>Auto rules</Button>
-            <Button size="sm" variant="secondary" icon={<Icon name="Settings" size="sm" />} onClick={() => setPanel('settings')}>Settings</Button>
-          </div>
-        )}
-      </div>
+      {canWrite && (
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+          <Button size="sm" variant="secondary" icon={<Icon name="Play" size="sm" />} loading={busy === 'run'} onClick={runNow}>Run rules now</Button>
+          <Button size="sm" variant="secondary" onClick={() => setPanel('templates')}>Templates</Button>
+          <Button size="sm" variant="secondary" onClick={() => setPanel('rules')}>Auto rules</Button>
+          <Button size="sm" variant="secondary" icon={<Icon name="Settings" size="sm" />} onClick={() => setPanel('settings')}>Settings</Button>
+        </div>
+      )}
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-        {[
-          { label: 'To review', value: c?.notWritten, tone: c?.notWritten ? 'warning' : undefined, hint: c ? `${count(c.due)} with the window open` : undefined },
-          { label: 'Close within 2 days', value: c?.closingSoon, tone: c?.closingSoon ? 'critical' : undefined, hint: 'Not written yet' },
-          { label: 'Need approval', value: c?.needsApproval, tone: c?.needsApproval ? 'warning' : undefined, hint: 'Written by a rule' },
-          { label: 'Not sent', value: c?.failed, tone: c?.failed ? 'critical' : undefined, hint: c?.held ? `${c.held} held for Bad guests` : 'Use Retry' },
-        ].map(t => (
-          <div key={t.label} className={cx('rounded-card border border-solid p-4 flex flex-col gap-1.5 min-w-0', t.tone ? cx(TONE[t.tone as 'warning'].border, TONE[t.tone as 'warning'].bg) : 'border-line bg-card')}>
-            <span className={cx('text-caption font-semibold tracking-[0.12em] uppercase', t.tone ? TONE[t.tone as 'warning'].text : 'text-muted-ink')}>{t.label}</span>
-            <span className={cx('text-headline leading-none font-semibold tabular-nums', t.tone ? TONE[t.tone as 'warning'].text : 'text-ink')}>{t.value == null ? '–' : count(t.value)}</span>
-            {t.hint && <span className="text-meta text-muted-ink">{t.hint}</span>}
-          </div>
+      <div className={cx(TILE_GRID, 'md:grid-cols-4')}>
+        {tiles.map(tile => (
+          <ReviewTile key={tile.label} label={tile.label} value={tile.total === undefined ? (error ? '-' : undefined) : count(tile.total)}
+            tone={tile.total ? tile.tone : undefined} hint={tile.hint} />
         ))}
       </div>
 
-      <Segmented label="Which stays" value={view} onChange={k => url.set({ gview: k === 'due' ? null : k })}
-        options={[{ key: 'due', label: 'To review', count: c?.due }, { key: 'sent', label: 'Sent' }, { key: 'all', label: 'Last 30 days' }]} />
+      <div className="flex min-w-0"><Segmented label="Which stays" value={view} onChange={k => url.set({ gview: k === 'due' ? null : k })}
+        options={[{ key: 'due', label: 'To review', count: counts?.due }, { key: 'soon', label: 'Close soon', count: counts?.closingSoon }, { key: 'sent', label: 'Sent' }, { key: 'all', label: 'Last 30 days' }]} /></div>
 
-      {data && !data.channexConnected && (
+      {payload && !payload.channexConnected && (
         <Notice icon="TriangleAlert" tone="warning" title="Channex is not connected here">Reviews are saved, and sent once Channex is connected.</Notice>
       )}
 
-      {!data && loading ? <Card><TableSkeleton rows={4} cols={3} /></Card> : (data?.data.length ?? 0) === 0 ? (
-        <EmptyState icon="Star" title={view === 'due' ? 'No Airbnb guest is waiting for a review' : view === 'sent' ? 'No guest reviews sent in this period' : 'No Airbnb checkouts in the last 30 days'}
+      <ListToolbar
+        search={{ value: searchText, onChange: value => url.set({ gq: value || null }, { replace: true }), placeholder: 'Guest, unit or reservation', label: 'Search guests' }}
+        leading={<FilterSelect className="flex-[0_1_190px] min-w-[150px]" label="Unit" all="All units" value={unitId} onChange={value => url.set({ gunit: value || null })} options={unitOptions} />}
+        chips={unitId ? [{ key: 'unit', label: `Unit: ${unitOptions.find(option => option.value === unitId)?.label ?? 'not in this view'}`, onRemove: () => url.set({ gunit: null }) }] : []}
+        right={payload && <span className="text-meta text-muted-ink tabular-nums">Showing {count(shownStays.length)} of {count(matchingStays.length)}</span>}
+      />
+
+      {!payload && loading ? <ReviewSurface><TableSkeleton rows={4} cols={3} /></ReviewSurface> : stays.length === 0 ? (
+        <EmptyState icon="Star" title={view === 'due' ? 'No Airbnb guest is waiting for a review' : view === 'soon' ? 'No window closes within 2 days' : view === 'sent' ? 'No guest reviews sent in this period' : 'No Airbnb checkouts in the last 30 days'}
           body={view === 'due' ? `Airbnb stays show here from checkout until the ${GUEST_REVIEW_WINDOW_DAYS}-day window closes.` : undefined} />
+      ) : matchingStays.length === 0 ? (
+        <EmptyState kind="filtered" title="No guests match these filters." action={{ label: 'Clear filters', onClick: () => url.set({ gq: null, gunit: null }) }} />
       ) : (
-        <div className="flex flex-col gap-3">
-          {data!.data.map(s => {
-            const st = stateOf(s);
-            const r = s.review;
-            const isBusy = busy === s.reservationId;
-            return (
-              <Card key={s.reservationId}>
-                <div className="px-4 sm:px-6 py-5 flex flex-col gap-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <Avatar name={s.guestName} />
-                      <div className="flex flex-col min-w-0">
-                        <span className="text-copy font-semibold truncate">{s.guestName}</span>
-                        <span className="text-meta text-muted-ink">{dateRange(s.checkIn, s.checkOut)} · {[buildingName(s.propertyName), s.unitNumber].filter(Boolean).join(' ')}</span>
-                        <Link to={`/reservations/bookings?open=${encodeURIComponent(s.reservationId)}`} className="text-meta text-ink-2 w-fit">Reservation{s.bookingRef ? ` ${s.bookingRef}` : ''}</Link>
-                      </div>
-                    </div>
-                    <StatusBadge entity="guest_review" value={st} size="sm" />
-                  </div>
-
-                  {st !== 'sent' && s.windowOpen && (
-                    <div className="flex items-center justify-between gap-3 flex-wrap rounded-control bg-muted px-3 py-2">
-                      <Countdown deadline={s.deadline} compact />
-                      <span className="text-meta text-muted-ink">Closes {dateTime(s.deadline)}</span>
-                    </div>
-                  )}
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-meta text-muted-ink">
-                    {s.theirReview
-                      ? <span className="inline-flex items-center gap-1.5"><Icon name={s.theirReview.hidden ? 'EyeOff' : 'Eye'} size="sm" />{s.theirReview.hidden ? 'Their review is in, hidden until you review them' : 'Their review is visible'}</span>
-                      : <span className="inline-flex items-center gap-1.5"><Icon name="Clock" size="sm" />Airbnb has not opened their review in Channex yet</span>}
-                    {s.blacklisted && <span className={cx('inline-flex items-center gap-1.5', TONE.critical.text)}><Icon name="UserX" size="sm" />On the Blacklist: no rule reviews them</span>}
-                  </div>
-                  {s.badGuest && (
-                    <Notice icon="UserX" tone="critical" title="Bad guest">
-                      {s.badGuestNote ? `${s.badGuestNote} · ` : ''}Their review is held to day {BAD_GUEST_SEND_DAY}: {dateTime(s.badGuestSendAt)}.
-                    </Notice>
-                  )}
-                  {r && (
-                    <div className="flex flex-col gap-1.5 pl-3 sm:pl-4 [border-left:2px_solid_var(--color-line)]">
-                      <span className="text-meta font-semibold">
-                        Your review{r.source === 'rule' ? ` · written by rule "${r.ruleName ?? 'removed rule'}"` : r.writtenBy ? ` · by ${r.writtenBy}` : ''}
-                        {r.sentAt ? <span className="font-normal text-muted-ink"> · sent {fmtDate(r.sentAt)}</span> : null}
-                      </span>
-                      <span className="text-meta text-muted-ink">
-                        {GUEST_REVIEW_CATEGORIES.map(k => `${GUEST_CATEGORY_LABELS[k]} ${r[k]}/5`).join(' · ')} · {r.recommend ? 'Would host again' : 'Would not host again'}
-                      </span>
-                      <p className="m-0 text-copy leading-[1.55] whitespace-pre-line [overflow-wrap:anywhere]">{r.publicReview}</p>
-                      {r.privateNote && <span className="text-meta text-muted-ink"><Icon name="Lock" size="sm" /> Private note: {r.privateNote}</span>}
-                      {r.lastError && r.state !== 'sent' && <span className={cx('text-meta', r.state === 'failed' ? TONE.critical.text : 'text-muted-ink')}>{r.lastError}{r.attempts ? ` (${plural(r.attempts, 'try', 'tries')})` : ''}</span>}
-                    </div>
-                  )}
-
-                  {canWrite && st !== 'sent' && (
-                    <div className="flex gap-2 flex-wrap">
-                      {s.windowOpen && !r && <Button size="sm" variant="brand" onClick={() => setWriting(s)}>Write a review</Button>}
-                      {s.windowOpen && r?.state === 'needs_approval' && <Button size="sm" variant="brand" loading={isBusy} onClick={() => act(s, 'approve')}>Approve and send</Button>}
-                      {s.windowOpen && r && <Button size="sm" variant="secondary" onClick={() => setWriting(s)}>Edit</Button>}
-                      {s.windowOpen && r && (r.state === 'failed' || (r.state === 'scheduled' && !s.badGuest)) && <Button size="sm" variant="secondary" loading={isBusy} onClick={() => act(s, 'retry')}>Retry</Button>}
-                      {r && <Button size="sm" variant="ghost" onClick={() => act(s, 'discard')}>Drop</Button>}
-                      {s.windowOpen && <Button size="sm" variant="ghost" icon={<Icon name="UserX" size="sm" />} loading={isBusy && !r} onClick={() => flag(s)}>{s.badGuest ? 'Not a Bad guest' : 'Bad guest'}</Button>}
-                    </div>
-                  )}
-                </div>
-              </Card>
-            );
-          })}
-        </div>
+        <ReviewSurface>
+          <ul className="@container list-none m-0 p-0">
+            {shownStays.map(stay => (
+              <GuestStayRow key={stay.reservationId} stay={stay} now={now} canWrite={canWrite} isOpen={openStayId === stay.reservationId} isBusy={busy === stay.reservationId}
+                onToggle={() => setOpenStayId(openStayId === stay.reservationId ? null : stay.reservationId)}
+                onWrite={() => setWriting(stay)} onAct={action => void act(stay, action)} onFlag={() => void flag(stay)} />
+            ))}
+          </ul>
+          {shownStays.length < matchingStays.length && (
+            <div className="flex justify-center p-3 [border-top:1px_solid_var(--color-line-soft)]">
+              <Button size="sm" variant="secondary" live onClick={() => setShownLimit(shownLimit + SHOWN_STAYS_STEP)}>Show {SHOWN_STAYS_STEP} more</Button>
+            </div>
+          )}
+        </ReviewSurface>
       )}
 
       {writing && <GuestReviewForm stay={writing} onClose={() => setWriting(null)} onSaved={() => { setWriting(null); reload(); }} />}
@@ -251,7 +209,7 @@ export function StarPicker({ value, onChange, label }: { value: number; onChange
     <div role="radiogroup" aria-label={label} className="flex gap-1">
       {[1, 2, 3, 4, 5].map(n => (
         <button key={n} type="button" role="radio" aria-checked={value === n} aria-label={`${n} ${n === 1 ? 'star' : 'stars'}`} onClick={() => onChange(n)}
-          className={cx('w-11 h-11 grid place-items-center bg-transparent border-none cursor-pointer text-headline leading-none p-0', n <= value ? 'text-ink' : 'text-line')}><StarMark /></button>
+          className={cx('w-11 h-11 grid place-items-center bg-transparent border-none cursor-pointer text-headline leading-none p-0', ROW_FOCUS, n <= value ? 'text-ink' : 'text-line')}><StarMark /></button>
       ))}
     </div>
   );
@@ -269,8 +227,8 @@ function TagPicker({ cat, value, onChange, rating }: { cat: GuestReviewCategory;
           const on = value.includes(code);
           return (
             <button key={code} type="button" aria-pressed={on} onClick={() => onChange(on ? value.filter(x => x !== code) : [...value, code])}
-              className={cx('h-9 px-3.5 rounded-full border border-solid cursor-pointer [font-family:inherit] text-meta',
-                on ? 'border-black bg-black text-white' : 'border-line-strong bg-card text-ink')}>{tagInfo(code).label}</button>
+              className={cx('h-9 max-md:h-11 px-3 rounded-full border border-solid cursor-pointer [font-family:inherit] text-meta', ROW_FOCUS,
+                on ? 'border-black bg-black text-white' : 'border-line-strong bg-card text-ink hover:bg-muted')}>{tagInfo(code).label}</button>
           );
         })}
       </div>
@@ -297,6 +255,8 @@ export function GuestReviewForm({ stay, onClose, onSaved }: { stay: GuestStay; o
   const key = STEPS[step];
   const isCat = (GUEST_REVIEW_CATEGORIES as readonly string[]).includes(key);
   const ready = isCat ? d[key as GuestReviewCategory] > 0 : key === 'public' ? d.publicReview.trim().length > 0 : key === 'recommend' ? d.recommend !== null : true;
+  const missingAnswer = isCat ? 'Pick a star rating.' : key === 'public' ? 'Write the review.' : 'Pick yes or no.';
+  const now = useNow(MINUTE_MS);
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD(x => ({ ...x, [k]: v }));
   // A tag of one category belongs to it; changing a rating clears tags that no longer fit.
   const catTags = (cat: GuestReviewCategory) => d.tags.filter(t => [...GUEST_REVIEW_TAGS[cat].positive, ...GUEST_REVIEW_TAGS[cat].negative].includes(t));
@@ -337,16 +297,16 @@ export function GuestReviewForm({ stay, onClose, onSaved }: { stay: GuestStay; o
     : key === 'private' ? 'Only they see this. Optional.' : 'Kept between you and Airbnb.';
 
   return (
-    <Modal title={`Review ${stay.guestName}`} sub={`${dateRange(stay.checkIn, stay.checkOut)} · ${[buildingName(stay.propertyName), stay.unitNumber].filter(Boolean).join(' ')}`} onClose={onClose} width={560}
+    <Modal title={`Review ${stay.guestName}`} sub={`${dateRange(stay.checkIn, stay.checkOut)} · ${unitLabel(stay)}`} onClose={onClose} width={560} footNote={ready ? undefined : missingAnswer}
       footer={<>
         {step > 0 ? <Button variant="secondary" onClick={() => setStep(step - 1)}>Previous step</Button> : <Button variant="secondary" onClick={onClose}>Close</Button>}
         {step < STEPS.length - 1
-          ? <Button variant="primary" disabled={!ready} disabledReason="Answer this step first." onClick={() => setStep(step + 1)}>Next</Button>
-          : <Button variant="brand" loading={busy} disabled={!ready} disabledReason="Answer this step first." onClick={send}>{stay.badGuest ? 'Save, send on day 13' : 'Submit review'}</Button>}
+          ? <Button variant="primary" disabled={!ready} disabledReason={missingAnswer} onClick={() => setStep(step + 1)}>Next</Button>
+          : <Button variant="brand" loading={busy} disabled={!ready} disabledReason={missingAnswer} onClick={send}>{stay.badGuest ? 'Save, send on day 13' : 'Submit review'}</Button>}
       </>}>
-      <div className="flex flex-col gap-5">
-        <div className="flex items-center justify-between gap-3 flex-wrap rounded-control bg-muted px-3 py-2.5">
-          <Countdown deadline={stay.deadline} />
+      <div className="flex flex-col gap-4">
+        <div className="flex items-center justify-between gap-3 flex-wrap rounded-control bg-muted px-3 py-2">
+          <Countdown deadline={stay.deadline} now={now} />
           <span className="text-meta text-muted-ink">to review {first} on Airbnb</span>
         </div>
         {stay.badGuest && <Notice icon="UserX" tone="critical" title="Bad guest">Saved now, sent on {dateTime(stay.badGuestSendAt)} so they cannot answer it.</Notice>}
@@ -355,7 +315,7 @@ export function GuestReviewForm({ stay, onClose, onSaved }: { stay: GuestStay; o
         </div>
         <div className="flex flex-col gap-1">
           <span className="text-caption text-muted-ink">Step {step + 1} of {STEPS.length}</span>
-          <h3 className="m-0 text-heading font-semibold leading-[1.3]">{title}</h3>
+          <h3 className="m-0 text-heading font-semibold">{title}</h3>
           <span className="text-copy text-muted-ink">{help}</span>
         </div>
 
@@ -386,8 +346,8 @@ export function GuestReviewForm({ stay, onClose, onSaved }: { stay: GuestStay; o
           <div className="grid grid-cols-2 gap-3">
             {[{ v: true, label: 'Yes', icon: 'Check' }, { v: false, label: 'No', icon: 'X' }].map(o => (
               <button key={o.label} type="button" aria-pressed={d.recommend === o.v} onClick={() => set('recommend', o.v)}
-                className={cx('h-20 rounded-card border border-solid cursor-pointer [font-family:inherit] text-heading font-semibold flex items-center justify-center gap-2',
-                  d.recommend === o.v ? 'border-black bg-black text-white' : 'border-line-strong bg-card text-ink')}>
+                className={cx('h-20 rounded-card border border-solid cursor-pointer [font-family:inherit] text-heading font-semibold flex items-center justify-center gap-2', ROW_FOCUS,
+                  d.recommend === o.v ? 'border-black bg-black text-white' : 'border-line-strong bg-card text-ink hover:bg-muted')}>
                 <Icon name={o.icon} />{o.label}
               </button>
             ))}
@@ -436,9 +396,9 @@ function TemplatesPanel({ onClose }: { onClose: () => void }) {
         ? <><Button variant="secondary" onClick={() => setEdit(null)}>Cancel</Button><Button variant="primary" loading={busy} onClick={save}>Save template</Button></>
         : <><Button variant="secondary" onClick={onClose}>Close</Button><Button variant="primary" onClick={() => setEdit({ title: '', body: '' })}>Add template</Button></>}>
       {edit ? (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-4">
           <Field label="Name" value={edit.title} onChange={e => setEdit({ ...edit, title: e.target.value })} error={errors.title} maxLength={80} />
-          <label className="flex flex-col gap-1.5 text-meta text-muted-ink">Review text
+          <label className="flex flex-col gap-1.5 text-meta font-medium text-muted-ink">Review text
             <textarea value={edit.body} onChange={e => setEdit({ ...edit, body: e.target.value })} rows={5} maxLength={1000}
               className="w-full box-border px-3 py-2.5 [font-family:inherit] text-copy text-ink bg-card border border-solid border-line rounded-control outline-none resize-y" />
           </label>
@@ -448,13 +408,13 @@ function TemplatesPanel({ onClose }: { onClose: () => void }) {
         <div className="flex flex-col">
           {(data?.data ?? []).length === 0 && <EmptyState bare icon="FileText" title="No templates yet" body="Add three or four so rules can vary the words." />}
           {(data?.data ?? []).map(t => (
-            <div key={t.id} className="flex items-start gap-3 py-3 [border-bottom:1px_solid_var(--color-line-soft)]">
+            <div key={t.id} className={cx('flex items-start gap-3 py-3', ROW_DIVIDER)}>
               <div className="flex-1 min-w-0 flex flex-col gap-0.5">
                 <span className={cx('text-copy font-medium', !t.active && 'text-muted-ink')}>{t.title}{!t.active ? ' (off)' : ''}</span>
                 <span className="text-meta text-muted-ink [overflow-wrap:anywhere]">{t.body}</span>
-                <span className="text-caption text-muted-ink">Used {plural(t.useCount, 'time')}</span>
+                <span className="text-meta text-muted-ink">Used {plural(t.useCount, 'time')}</span>
               </div>
-              <div className="flex gap-1 flex-wrap justify-end">
+              <div className="flex gap-2 flex-wrap justify-end">
                 <Button size="sm" variant="ghost" onClick={() => setEdit({ id: t.id, title: t.title, body: t.body })}>Edit</Button>
                 <Button size="sm" variant="ghost" onClick={() => toggle(t)}>{t.active ? 'Turn off' : 'Turn on'}</Button>
                 <Button size="sm" variant="ghost" onClick={() => remove(t)}>Remove</Button>
@@ -499,7 +459,7 @@ function RulesPanel({ onClose }: { onClose: () => void }) {
       {edit ? (
         <div className="flex flex-col gap-4">
           <Field label="Name" value={edit.name} onChange={e => setEdit({ ...edit, name: e.target.value })} error={errors.name} maxLength={80} placeholder="No issues: 5 stars" />
-          <div className="flex flex-col gap-1.5"><span className="text-meta text-muted-ink">When</span>
+          <div className="flex flex-col gap-1.5"><span className="text-meta font-medium text-muted-ink">When</span>
             <Segmented label="When" value={edit.condition} onChange={k => setEdit({ ...edit, condition: k })}
               options={[{ key: 'no_issues', label: 'No issues reported' }, { key: 'always', label: 'Every stay' }]} />
           </div>
@@ -509,15 +469,15 @@ function RulesPanel({ onClose }: { onClose: () => void }) {
               <StarPicker value={edit[k]} onChange={n => setEdit({ ...edit, [k]: n })} label={GUEST_CATEGORY_LABELS[k]} />
             </div>
           ))}
-          <div className="flex flex-col gap-1.5"><span className="text-meta text-muted-ink">Would host again</span>
+          <div className="flex flex-col gap-1.5"><span className="text-meta font-medium text-muted-ink">Would host again</span>
             <Segmented label="Would host again" value={edit.recommend ? 'yes' : 'no'} onChange={k => setEdit({ ...edit, recommend: k === 'yes' })}
               options={[{ key: 'yes', label: 'Yes' }, { key: 'no', label: 'No' }]} />
           </div>
-          <div className="flex flex-col gap-1.5"><span className="text-meta text-muted-ink">Then</span>
+          <div className="flex flex-col gap-1.5"><span className="text-meta font-medium text-muted-ink">Then</span>
             <Segmented label="Then" value={edit.mode} onChange={k => setEdit({ ...edit, mode: k })}
               options={[{ key: 'approval', label: 'Needs approval' }, { key: 'auto', label: 'Send by itself' }]} />
           </div>
-          <div className="flex flex-col gap-1.5"><span className="text-meta text-muted-ink">Rule is</span>
+          <div className="flex flex-col gap-1.5"><span className="text-meta font-medium text-muted-ink">Rule is</span>
             <Segmented label="Rule is" value={edit.active ? 'on' : 'off'} onChange={k => setEdit({ ...edit, active: k === 'on' })}
               options={[{ key: 'on', label: 'On' }, { key: 'off', label: 'Off' }]} />
           </div>
@@ -526,13 +486,13 @@ function RulesPanel({ onClose }: { onClose: () => void }) {
         <div className="flex flex-col">
           {(data?.data ?? []).length === 0 && <EmptyState bare icon="Play" title="No rules yet" body="Add one such as: no issues reported, 5 stars, needs approval." />}
           {(data?.data ?? []).map((r, i) => (
-            <div key={r.id} className="flex items-start gap-3 py-3 [border-bottom:1px_solid_var(--color-line-soft)]">
+            <div key={r.id} className={cx('flex items-start gap-3 py-3', ROW_DIVIDER)}>
               <span className="w-6 text-meta text-muted-ink tabular-nums">{i + 1}.</span>
               <div className="flex-1 min-w-0 flex flex-col gap-0.5">
                 <span className={cx('text-copy font-medium', !r.active && 'text-muted-ink')}>{r.name}{!r.active ? ' (off)' : ''}</span>
                 <span className="text-meta text-muted-ink">{cond(r.condition)} · {GUEST_REVIEW_CATEGORIES.map(k => `${r[k]}/5`).join(' ')} · {r.recommend ? 'host again' : 'not again'} · {r.mode === 'auto' ? 'sends by itself' : 'needs approval'}</span>
               </div>
-              <div className="flex gap-1">
+              <div className="flex gap-2">
                 <Button size="sm" variant="ghost" onClick={() => setEdit({ ...r })}>Edit</Button>
                 <Button size="sm" variant="ghost" onClick={() => remove(r)}>Remove</Button>
               </div>
@@ -566,7 +526,7 @@ function SettingsPanel({ onClose }: { onClose: () => void }) {
           <Switch checked={!!data?.aiDrafts} label="AI draft replies" disabled={!data?.aiConfigured || busy} onChange={() => flip()} />
         </div>
         {data && !data.aiConfigured && (
-          <Notice icon="Lock" tone="warning" title="AI drafting is not set up">
+          <Notice icon="TriangleAlert" tone="warning" title="AI drafting is not set up">
             It needs an AI key on this system (the secret ANTHROPIC_API_KEY), which management adds in Cloudflare. Until then Draft reply says it is not set up.
           </Notice>
         )}

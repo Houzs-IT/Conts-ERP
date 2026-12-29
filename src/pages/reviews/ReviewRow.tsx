@@ -8,20 +8,23 @@ import { date as fmtDate } from '../../lib/format';
 import { isBadReview } from '../../lib/reviewRules';
 import { statusOf } from '../../lib/status';
 import { ReviewCard, replyState, unitLabel, type Review } from './ReviewCard';
-import { NO_WRITTEN_REVIEW, NativeScore, Stars } from './reviewUi';
+import { NO_WRITTEN_REVIEW, NativeScore, ROW_DIVIDER, ROW_FOCUS, ROW_INSET, Stars } from './reviewUi';
 
-function RowBadges({ review }: { review: Review }) {
+interface RowBadgeOptions { isBadList?: boolean; isHandledShown: boolean }
+
+function RowBadges({ review, isBadList, isHandledShown }: { review: Review } & RowBadgeOptions) {
   const state = replyState(review);
   return (
-    <span className="inline-flex items-center gap-1.5 @max-[44rem]:[&>*:not(:last-child)]:hidden @min-[44rem]:col-start-5 @min-[44rem]:row-start-1">
-      {isBadReview(review.rating) && <StatusBadge entity="review" value="bad" size="sm" />}
+    <span className={cx('inline-flex items-center gap-1.5 @min-[44rem]:col-start-5 @min-[44rem]:row-start-1', isBadList ? 'flex-wrap min-w-0' : '@max-[44rem]:[&>*:not(:last-child)]:hidden')}>
+      {!isBadList && isBadReview(review.rating) && <StatusBadge entity="review" value="bad" size="sm" />}
       {review.hidden && <StatusBadge tone="info" label="Hidden" title={statusOf('review', 'hidden').label} dot size="sm" />}
       {state && state !== 'replied' && <StatusBadge entity="review" value={state} size="sm" />}
+      {isHandledShown && isBadReview(review.rating) && <StatusBadge entity="review" value={review.handled ? 'handled' : 'not_handled'} size="sm" />}
     </span>
   );
 }
 
-function RowSummary({ review, isOpen }: { review: Review; isOpen: boolean }) {
+function RowSummary({ review, isOpen, ...badgeOptions }: { review: Review; isOpen: boolean } & RowBadgeOptions) {
   const unit = unitLabel(review);
   return (
     <>
@@ -36,9 +39,9 @@ function RowSummary({ review, isOpen }: { review: Review; isOpen: boolean }) {
         <span className="inline-flex @min-[44rem]:col-start-2 @min-[44rem]:row-start-1">
           {review.native.max === 10 ? <NativeScore s={review.native} /> : <Stars n={review.native.value} />}
         </span>
-        <RowBadges review={review} />
+        <RowBadges review={review} {...badgeOptions} />
       </span>
-      {!isOpen && <span className="hidden @min-[44rem]:block min-w-0 truncate text-muted-ink col-start-4 row-start-1">{review.comment || NO_WRITTEN_REVIEW}</span>}
+      {!isOpen && <span className="min-w-0 truncate text-muted-ink col-start-2 col-end-4 row-start-3 @min-[44rem]:col-start-4 @min-[44rem]:col-end-5 @min-[44rem]:row-start-1">{review.comment || NO_WRITTEN_REVIEW}</span>}
       <span className="inline-flex justify-self-end col-start-3 row-start-2 @min-[44rem]:col-start-6 @min-[44rem]:row-start-1">
         <ChannelMark ch={review.channel} size={18} />
         <span className="sr-only">{channelLabel(review.channel)}</span>
@@ -48,8 +51,9 @@ function RowSummary({ review, isOpen }: { review: Review; isOpen: boolean }) {
   );
 }
 
-export function ReviewRow({ review, canReply, isOpen, onToggle, onChanged }: {
+export function ReviewRow({ review, canReply, isOpen, onToggle, onChanged, isBadList, onHandledChange }: {
   review: Review; canReply: boolean; isOpen: boolean; onToggle: () => void; onChanged: () => void;
+  isBadList?: boolean; onHandledChange?: (handled: Review['handled']) => void;
 }) {
   const panelId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -60,17 +64,17 @@ export function ReviewRow({ review, canReply, isOpen, onToggle, onChanged }: {
   }, [isOpen]);
 
   return (
-    <li className="min-w-0 [&+li]:[border-top:1px_solid_var(--color-line-soft)]">
+    <li data-review-id={review.id} className={cx('min-w-0', ROW_DIVIDER)}>
       <button ref={buttonRef} type="button" data-live aria-expanded={isOpen} aria-controls={isOpen ? panelId : undefined} onClick={onToggle}
-        className={cx('w-full box-border min-h-16 grid grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-0.5 px-3 py-2.5 border-none cursor-pointer font-sans text-copy text-ink text-left',
-          '@min-[44rem]:min-h-11 @min-[44rem]:grid-cols-[16px_74px_minmax(0,280px)_minmax(0,1fr)_auto_18px_76px] @min-[44rem]:gap-x-3 @min-[44rem]:px-4 @min-[44rem]:py-1.5',
-          'focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-gold-ink',
+        className={cx('w-full box-border min-h-16 grid grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 py-3 border-none cursor-pointer font-sans text-copy text-ink text-left', ROW_INSET,
+          '@min-[44rem]:min-h-11 @min-[44rem]:grid-cols-[16px_74px_minmax(0,280px)_minmax(0,1fr)_auto_18px_76px] @min-[44rem]:py-2',
+          ROW_FOCUS,
           isOpen ? 'bg-muted' : 'bg-transparent hover:bg-gold-tint')}>
-        <RowSummary review={review} isOpen={isOpen} />
+        <RowSummary review={review} isOpen={isOpen} isBadList={isBadList} isHandledShown={onHandledChange !== undefined} />
       </button>
       {hasBeenOpened && (
         <div id={panelId} hidden={!isOpen} className="bg-card [border-top:1px_solid_var(--color-line-soft)]">
-          <ReviewCard review={review} canReply={canReply} onChanged={onChanged} isUnderRow />
+          <ReviewCard review={review} canReply={canReply} onChanged={onChanged} isUnderRow onHandledChange={onHandledChange} />
         </div>
       )}
     </li>

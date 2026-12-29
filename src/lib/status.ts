@@ -156,6 +156,8 @@ export const STATUS_VOCAB = {
     not_posted: { label: 'Not posted', tone: 'warning' },
     bad: { label: 'Bad review', tone: 'danger' },
     hidden: { label: 'Hidden until you review the guest', tone: 'info' },
+    handled: { label: 'Handled', tone: 'success' },
+    not_handled: { label: 'Not handled', tone: 'warning' },
   },
   /** The host's review of an Airbnb guest (functions/_lib/guestReviews.ts). to_write and held are worked out on the screen. */
   guest_review: {

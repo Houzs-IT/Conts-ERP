@@ -74,7 +74,7 @@ export const GUIDES: HowToGuide[] = [
     steps: [
       { do: 'Open GROWTH > Reviews and choose "Review guests".', highlight: 'Review guests' },
       {
-        do: 'On the guest\'s reservation click "Write a review" (or "Approve and send" when a rule already wrote it).',
+        do: 'Find the guest\'s row (search guest, unit or reservation) and click "Write a review" ("Write" on a phone), or "Approve and send" when a rule already wrote it.',
         highlight: 'Write a review',
         fields: [
           { label: 'Public review', required: true, value: 'What other hosts see on Airbnb.', example: "'Jane left the unit spotless. Welcome back any time.'" },
@@ -82,12 +82,12 @@ export const GUIDES: HowToGuide[] = [
         ],
         then: 'The review is sent to Airbnb through Channex.',
       },
-      { do: 'For a problem guest click "Bad guest": their review is held and sent late.', highlight: 'Bad guest' },
+      { do: 'For a problem guest open their row and click "Mark as Bad guest": their review is held and sent late. "Remove Bad guest" takes it back.', highlight: 'Mark as Bad guest' },
     ],
     checkBefore: ['The scores and wording are fair and factual.'],
     result: 'The review shows sent; on the Overview the guest\'s score is recorded.',
     warnings: ['A sent review cannot be changed: Airbnb publishes it.'],
-    undo: 'Before it is sent: "Edit" or "Drop". After it is sent: not possible.',
+    undo: 'Before it is sent: open the row, then "Edit" or "Drop review". After it is sent: not possible.',
     commonMistakes: [{ mistake: 'Waiting too long: the window closes.', fix: 'Review within Airbnb\'s window; "Auto rules" can write good reviews by themselves.' }],
     workedExample: "Jane Tan checked out yesterday: Reviews > Review guests > her reservation > Write a review > Public review 'Jane left the unit spotless.' > send.",
     related: ['check-in-check-out', 'reply-guest-review'],
@@ -115,6 +115,7 @@ export const GUIDES: HowToGuide[] = [
         highlight: 'Respond',
         then: 'For a review from a channel the button reads Post to and the channel\'s name; otherwise it is "Save response".',
       },
+      { do: 'When a bad review is dealt with, open its row under "Bad reviews" and click "Mark handled" ("Undo" takes it back).', highlight: 'Mark handled', page: '/performance/reviews?tab=bad' },
     ],
     checkBefore: ['The wording: everyone can read it. No guest details, no promise of money.'],
     result: 'The reply shows under the review.',

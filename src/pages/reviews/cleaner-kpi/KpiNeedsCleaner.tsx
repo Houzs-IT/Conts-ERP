@@ -4,7 +4,7 @@ import type { KpiReview } from '../../../lib/cleanerKpi';
 import { cx } from '../../../lib/design-tokens';
 import { buildingName, date, plural } from '../../../lib/format';
 import { SearchBox, useUrlState } from '../../finance/listKit';
-import { NO_WRITTEN_REVIEW, Stars } from '../reviewUi';
+import { NO_WRITTEN_REVIEW, ROW_FOCUS, Stars } from '../reviewUi';
 import { PrivateNote, ReviewButtons, unmatchedReason, type ReviewActions } from './KpiReviewList';
 
 const NO_BUILDING_LABEL = 'No building found';
@@ -12,7 +12,6 @@ const ALL_BUILDINGS_CLOSED = 'none';
 
 interface BuildingReviews { building: string; reviews: KpiReview[] }
 
-const ROW_FOCUS = 'focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-gold-ink';
 const buildingOf = (review: KpiReview): string => (review.buildingName ? buildingName(review.buildingName) : NO_BUILDING_LABEL);
 const unitOf = (review: KpiReview): string => review.unitNumber ?? 'No unit';
 
@@ -55,7 +54,7 @@ function NeedsCleanerRow({ review, isOpen, onToggle, actions }: { review: KpiRev
   const words = review.comment || review.cleanlinessComment;
   return (
     <li className="min-w-0 [border-top:1px_solid_var(--color-line-soft)]">
-      <div className={cx('flex flex-wrap @min-[35rem]:flex-nowrap pb-2.5 @min-[35rem]:pb-0 @min-[35rem]:pr-3 @min-[47.5rem]:pr-5 @min-[35rem]:gap-2 hover:bg-gold-tint', isOpen ? 'items-start' : 'items-center')}>
+      <div className={cx('flex flex-wrap @min-[35rem]:flex-nowrap pb-2.5 @min-[35rem]:pb-0 @min-[35rem]:pr-3 @min-[47.5rem]:pr-5 @min-[35rem]:gap-2', isOpen ? 'items-start bg-muted' : 'items-center hover:bg-gold-tint')}>
         <button type="button" data-live aria-expanded={isOpen} aria-controls={isOpen ? extrasId : undefined} onClick={onToggle}
           className={cx('basis-full @min-[35rem]:basis-0 grow min-w-0 min-h-11 grid grid-cols-[16px_auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 py-2.5 pr-3 pl-3 @min-[35rem]:pr-0 border-none bg-transparent cursor-pointer font-sans text-copy text-ink text-left',
             '@min-[47.5rem]:grid-cols-[16px_80px_76px_minmax(0,1fr)_minmax(0,168px)] @min-[64rem]:grid-cols-[16px_96px_76px_minmax(0,1fr)_minmax(0,200px)_76px] @min-[47.5rem]:gap-x-3 @min-[47.5rem]:pr-2 @min-[47.5rem]:pl-[46px]',
@@ -85,7 +84,7 @@ function BuildingGroup({ group, isOpen, onToggle, actions }: { group: BuildingRe
   return (
     <li className="min-w-0 [border-top:1px_solid_var(--color-line-soft)]">
       <button type="button" data-live aria-expanded={isOpen} aria-controls={isOpen ? panelId : undefined} onClick={onToggle}
-        className={cx('w-full min-h-11 flex items-center gap-2.5 px-3 @min-[47.5rem]:px-5 py-1.5 border-none cursor-pointer font-sans text-copy text-ink text-left', ROW_FOCUS, isOpen ? 'bg-muted' : 'bg-transparent hover:bg-gold-tint')}>
+        className={cx('w-full min-h-11 flex items-center gap-2.5 px-4 @min-[47.5rem]:px-5 py-1.5 border-none cursor-pointer font-sans text-copy text-ink text-left', ROW_FOCUS, isOpen ? 'bg-muted' : 'bg-transparent hover:bg-gold-tint')}>
         <Icon name={isOpen ? 'ChevronDown' : 'ChevronRight'} size="sm" />
         <span className="flex-1 min-w-0 font-semibold [overflow-wrap:anywhere]">{group.building}</span>
         <span className="flex-none text-meta text-muted-ink tabular-nums">{plural(group.reviews.length, 'review')}</span>
@@ -110,9 +109,9 @@ export function KpiNeedsCleaner({ reviews, actions }: { reviews: KpiReview[]; ac
   const groups = useMemo(() => groupByBuilding(reviews.filter(review => matchesSearch(review, searchText))), [reviews, searchText]);
   const isOnlyMatch = searchText !== '' && groups.length === 1;
   return (
-    <section className="@container rounded-card border border-solid border-line bg-card [overflow:clip] min-w-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3 @min-[47.5rem]:px-5">
-        <h2 className="m-0 text-[15px] font-semibold">Needs a cleaner ({reviews.length})</h2>
+    <section className="@container rounded-card border border-solid border-line bg-card shadow-[var(--shadow-card)] [overflow:clip] min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 @min-[47.5rem]:px-5">
+        <h2 className="m-0 text-heading font-semibold">Needs a cleaner ({reviews.length})</h2>
         <SearchBox className="w-full @min-[35rem]:w-[260px] max-md:[&_input]:h-11" label="Search building or unit" placeholder="Search building or unit" value={searchText}
           onChange={value => url.set({ kpiFind: value || null, ...(openBuilding === ALL_BUILDINGS_CLOSED ? { kpiBuilding: null } : {}) }, { replace: true })} />
       </div>

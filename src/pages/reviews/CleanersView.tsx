@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { DataTable, type Column } from '../../components/DataTable';
+import Icon from '../../components/Icon';
 import { Segmented } from '../../components/Metric';
 import { StaleBanner } from '../../components/DataState';
 import { useApi } from '../../lib/useApi';
@@ -20,7 +21,8 @@ function CleanlinessTrend({ canReply }: { canReply: boolean }) {
   const cleaner = url.get('cleaner');
   const { data, loading, error, reload } = useApi<{ data: Row[]; lowBelow: number; from: string }>(`/reviews/cleaners?months=${months}`);
   const columns: Column<Row>[] = [
-    { key: 'name', label: 'Cleaner', value: r => r.name, hideable: false, phone: 'title', width: 200 },
+    { key: 'name', label: 'Cleaner', value: r => r.name, hideable: false, phone: 'title', width: 200,
+      render: r => <span className="inline-flex items-center gap-2 font-medium"><Icon name={r.cleanerId === cleaner ? 'ChevronDown' : 'ChevronRight'} size="sm" />{r.name}</span> },
     { key: 'average', label: 'Cleanliness', type: 'number', align: 'right', width: 110, phone: 'right', value: r => r.average, title: 'Average, out of 5, Airbnb and Booking.com together',
       render: r => <span className={cx('tabular-nums', categoryFlagged('cleanliness', r.average) && cx('font-semibold', TONE.critical.text))}>{r.average.toFixed(2)}</span> },
     { key: 'reviews', label: 'Reviews', type: 'number', align: 'right', width: 90, value: r => r.reviews, sub: r => plural(r.reviews, 'stay') },
@@ -33,13 +35,13 @@ function CleanlinessTrend({ canReply }: { canReply: boolean }) {
     <>
       {error && <StaleBanner message={`Showing the last figures we have. ${error}`} onRetry={reload} />}
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <p className="m-0 text-copy text-muted-ink max-w-[640px]">Each cleaner's average cleanliness score over the reservations they cleaned for. Flagged under {CATEGORY_FLAG_BELOW.cleanliness} out of 5.</p>
+        <p className="m-0 text-copy text-muted-ink">Average cleanliness, out of 5. Low is under {CATEGORY_FLAG_BELOW.cleanliness}.</p>
         <Segmented label="Months" value={months as '3' | '6' | '12'} onChange={k => url.set({ months: k === '6' ? null : k })}
           options={[{ key: '3', label: '3 months' }, { key: '6', label: '6 months' }, { key: '12', label: '12 months' }]} />
       </div>
       <DataTable<Row> id="reviews.cleaners" urlPrefix="c" columns={columns} rows={data?.data ?? null} rowKey={r => r.cleanerId}
         loading={loading} error={error} onRetry={reload} pageSize={0} noViews defaultSort="average:asc" noun={['cleaner', 'cleaners']}
-        exportName="cleanliness-by-cleaner" rowTone={r => (categoryFlagged('cleanliness', r.average) ? 'critical' : null)}
+        exportName="cleanliness-by-cleaner" rowTone={r => (r.cleanerId === cleaner ? 'gold' : null)}
         onRowClick={r => url.set({ cleaner: r.cleanerId === cleaner ? null : r.cleanerId })}
         empty={{ title: 'No cleanliness scores linked to a cleaner yet', icon: 'Sparkles' }} />
       {cleaner && (

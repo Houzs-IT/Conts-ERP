@@ -8,7 +8,7 @@ import { StarSplit, starSplitText } from './StarSplit';
 
 function payoutResult(row: CleanerKpiRow): { label: string; tone: 'success' | 'warning' | 'danger' } {
   if (!row.figures.isEligible) return { label: 'No payout', tone: 'danger' };
-  return row.money?.bonusSen ? { label: 'Bonus', tone: 'success' } : { label: 'Net only', tone: 'warning' };
+  return row.money?.bonusSen ? { label: 'Bonus', tone: 'success' } : { label: 'No bonus', tone: 'warning' };
 }
 
 function kpiColumns(canSeeMoney: boolean, pickedId: string): Column<CleanerKpiRow>[] {
@@ -24,7 +24,7 @@ function kpiColumns(canSeeMoney: boolean, pickedId: string): Column<CleanerKpiRo
     { key: 'name', label: 'Cleaner', value: row => row.name, hideable: false, phone: 'title', width: 200,
       render: row => (
         <button type="button" data-live aria-expanded={row.cleanerId === pickedId} onKeyDown={event => event.stopPropagation()}
-          className="max-w-full min-h-6 inline-flex items-center gap-2 p-0 bg-transparent border-none cursor-pointer font-sans text-copy font-medium text-ink text-left">
+          className="max-w-full min-h-6 inline-flex items-center gap-2 p-0 bg-transparent border-none cursor-pointer font-sans text-copy font-medium text-ink text-left focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-gold-ink">
           <Icon name={row.cleanerId === pickedId ? 'ChevronDown' : 'ChevronRight'} size="sm" /><span className="min-w-0 truncate">{row.name}</span>
         </button>
       ) },

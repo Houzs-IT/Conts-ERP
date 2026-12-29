@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Card, LinkAction } from '../../components/Card';
+import { LinkAction } from '../../components/Card';
 import { StaleBanner, TableSkeleton } from '../../components/DataState';
 import { EmptyState } from '../../components/States';
 import { count, plural } from '../../lib/format';
@@ -7,6 +7,7 @@ import { useApi } from '../../lib/useApi';
 import { useUrlState } from '../finance/listKit';
 import type { Review } from './ReviewCard';
 import { ReviewRow } from './ReviewRow';
+import { ReviewSurface } from './reviewUi';
 
 const LATEST_REVIEW_COUNT = 5;
 
@@ -22,8 +23,8 @@ export function PlaceReviews({ place, canReply }: { place: { unitId: string } | 
     <>
       {error && <StaleBanner message={latestReviews ? `Showing the last reviews we have. ${error}` : error} onRetry={reload} />}
       {(latestReviews || !error) && (
-        <Card>
-          <div className="pl-5 pr-1.5 md:pr-2.5 py-4 flex items-center justify-between gap-3 [border-bottom:1px_solid_var(--color-line-soft)]">
+        <ReviewSurface>
+          <div className="pl-4 sm:pl-5 pr-2.5 sm:pr-3.5 py-4 flex items-center justify-between gap-3 [border-bottom:1px_solid_var(--color-line-soft)]">
             <h3 className="m-0 text-copy font-semibold">
               Reviews
               {total > 0 && <span className="font-normal text-muted-ink tabular-nums"> · {hasMore ? `latest ${LATEST_REVIEW_COUNT} of ${count(total)}` : plural(total, 'review')}</span>}
@@ -38,7 +39,7 @@ export function PlaceReviews({ place, canReply }: { place: { unitId: string } | 
               ))}
             </ul>
           )}
-        </Card>
+        </ReviewSurface>
       )}
     </>
   );

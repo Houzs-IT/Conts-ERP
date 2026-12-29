@@ -1,18 +1,18 @@
 import { useState, type FormEvent } from 'react';
 import { DemoReviewActions, useDemoOn } from '../../components/demo/DemoRecords';
 import { SampleMark } from '../../components/DemoMode';
-import { Link } from 'react-router-dom';
 import ChannelMark, { channelLabel } from '../../components/ChannelMark';
 import Icon from '../../components/Icon';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Button } from '../../components/Button';
 import { useToast } from '../../components/Toast';
+import { HandledMark } from './HandledMark';
 import { api, errorMessage, ApiFailure } from '../../lib/api';
 import { date as fmtDate, todayMyt, buildingName } from '../../lib/format';
 import { cx } from '../../lib/design-tokens';
 import { categoryLabel, isBadReview, scaleText, type Scale } from '../../lib/reviewRules';
 import type { BookingChannel } from '../../lib/types';
-import { Avatar, Clamp, NO_WRITTEN_REVIEW, NativeScore, Notice, TagChips, CategoryRow, splitBooking, stayLine } from './reviewUi';
+import { Avatar, CARD_INSET, Clamp, NO_WRITTEN_REVIEW, NativeScore, Notice, ROW_FOCUS, TagChips, TextLink, CategoryRow, splitBooking, stayLine } from './reviewUi';
 
 export { Stars } from './reviewUi';
 
@@ -39,6 +39,7 @@ export interface Review {
   categoryComments?: { category: string; comment: string }[];
   privateNote?: string | null;
   replyPost: { state: 'sent' | 'failed'; reason: string | null } | null;
+  handled?: { at: string; by: string | null } | null;
 }
 
 const KIND: Record<string, string> = { turnover: 'Cleaning job', deep_clean: 'Deep clean', light_clean: 'Light clean' };
@@ -55,11 +56,13 @@ export const unitLabel = ({ propertyName, unitNumber }: Pick<Review, 'propertyNa
 /** One review laid out like Airbnb's: the guest's initials, name and stay, the stars (Booking.com: its score out of
  *  10, and Liked / Disliked), the text with Show more, category scores, tags, then the host's response. Low cleanliness
  *  shows the clean before the stay and who did it. Replying happens on the card, with an AI draft when set up. */
-export function ReviewCard({ review, canReply, onChanged, compact, isUnderRow }: {
+export function ReviewCard({ review, canReply, onChanged, compact, isUnderRow, onHandledChange }: {
   review: Review; canReply: boolean; onChanged?: () => void; compact?: boolean; isUnderRow?: boolean;
+  onHandledChange?: (handled: Review['handled']) => void;
 }) {
   const toast = useToast();
   const demoOn = useDemoOn();
+  const canMarkHandled = canReply && !demoOn;
   if (demoOn || review.isImported) canReply = false;
   const [local, setLocal] = useState<Pick<Review, 'reply' | 'repliedAt' | 'replyPost'> | null>(null);
   const r = local ? { ...review, ...local } : review;
@@ -117,12 +120,12 @@ export function ReviewCard({ review, canReply, onChanged, compact, isUnderRow }:
   const stay = stayLine(r.checkIn, r.checkOut);
   const underRowMeta = [stay, r.isImported ? 'From the Airbnb file. Reply on Airbnb.' : null].filter(Boolean).join(' · ');
   const shouldShowCategories = isUnderRow || showCats;
-  const spacing = isUnderRow ? 'px-3 py-3 @min-[44rem]:pl-11 @min-[44rem]:pr-4 @min-[44rem]:pb-4' : compact ? '' : 'px-4 sm:px-6 py-5';
+  const spacing = isUnderRow ? 'pl-11 pr-4 py-3 sm:pl-12 sm:pr-5 @min-[44rem]:pb-4' : compact ? '' : CARD_INSET;
   const cleaners = [...new Map((r.cleanJobs ?? []).flatMap(j => j.cleaners).map(c => [c.id, c])).values()];
   const cleanliness = r.categories.find(c => c.key === 'cleanliness');
 
   return (
-    <div className={cx('flex flex-col gap-3.5', spacing)}>
+    <div className={cx('flex flex-col gap-3', spacing)}>
       {isUnderRow && underRowMeta && <p className="m-0 text-meta text-muted-ink">{underRowMeta}</p>}
       {!isUnderRow && <>
       {/* Who and when: Airbnb's avatar, name and stay line. */}
@@ -135,7 +138,7 @@ export function ReviewCard({ review, canReply, onChanged, compact, isUnderRow }:
             {!compact && unit && <span className="text-meta text-muted-ink truncate">{unit}</span>}
           </div>
         </div>
-        <span className="flex items-center gap-1.5 shrink-0 text-meta text-muted-ink"><ChannelMark ch={r.channel} size={18} /><span className="hidden sm:inline">{name}</span></span>
+        <span className="flex items-center gap-1.5 shrink-0 text-meta text-muted-ink"><ChannelMark ch={r.channel} size={18} /><span className="sr-only sm:not-sr-only">{name}</span></span>
       </div>
 
       <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap">
@@ -157,8 +160,8 @@ export function ReviewCard({ review, canReply, onChanged, compact, isUnderRow }:
       {booking && parts ? (
         <div className="flex flex-col gap-2">
           {parts.headline && <Clamp text={parts.headline} />}
-          {parts.liked && <p className="m-0 text-copy leading-[1.55] flex gap-2"><span className="text-success shrink-0"><Icon name="Plus" size="sm" /></span><span><span className="sr-only">Liked: </span>{parts.liked}</span></p>}
-          {parts.disliked && <p className="m-0 text-copy leading-[1.55] flex gap-2"><span className="text-critical shrink-0"><Icon name="Minus" size="sm" /></span><span><span className="sr-only">Disliked: </span>{parts.disliked}</span></p>}
+          {parts.liked && <p className="m-0 max-w-[75ch] text-copy [overflow-wrap:anywhere]"><span className="font-semibold">Liked</span> {parts.liked}</p>}
+          {parts.disliked && <p className="m-0 max-w-[75ch] text-copy [overflow-wrap:anywhere]"><span className="font-semibold">Disliked</span> {parts.disliked}</p>}
         </div>
       ) : r.comment ? <Clamp text={r.comment} /> : <p className="m-0 text-copy text-muted-ink">{NO_WRITTEN_REVIEW}</p>}
 
@@ -166,7 +169,7 @@ export function ReviewCard({ review, canReply, onChanged, compact, isUnderRow }:
         <div className="flex flex-col">
           {!isUnderRow && (
             <button type="button" onClick={() => setShowCats(v => !v)} aria-expanded={showCats}
-              className="self-start bg-transparent border-none p-0 cursor-pointer [font-family:inherit] text-meta font-semibold text-ink underline underline-offset-2">
+              className={cx('hit-target self-start bg-transparent border-none p-0 cursor-pointer [font-family:inherit] text-meta font-semibold text-ink underline underline-offset-2', ROW_FOCUS)}>
               {showCats ? 'Hide ratings by category' : `Ratings by category${cleanliness ? ` · Cleanliness ${scaleText(cleanliness.native)}` : ''}`}
             </button>
           )}
@@ -183,7 +186,7 @@ export function ReviewCard({ review, canReply, onChanged, compact, isUnderRow }:
           {r.categoryComments.map(({ category, comment }, position) => (
             <div key={`${category}/${position}`} className="min-w-0">
               <dt className="text-meta font-semibold">{categoryLabel(category)}</dt>
-              <dd className="m-0 text-copy [overflow-wrap:anywhere]">{comment}</dd>
+              <dd className="m-0 max-w-[75ch] text-copy [overflow-wrap:anywhere]">{comment}</dd>
             </div>
           ))}
         </dl>
@@ -197,7 +200,7 @@ export function ReviewCard({ review, canReply, onChanged, compact, isUnderRow }:
 
       {r.lowCleanliness && !compact && (
         <Notice icon="Sparkles" tone="warning" title={`Low cleanliness${cleanliness ? ` (${scaleText(cleanliness.native)})` : ''}`}
-          action={cleaners.length === 1 ? <Link to={`/performance/reviews?tab=cleaners&cleaner=${encodeURIComponent(cleaners[0].id)}`} className="text-meta text-ink-2 whitespace-nowrap">Their reviews</Link> : undefined}>
+          action={cleaners.length === 1 ? <TextLink to={`/performance/reviews?tab=cleaners&cleaner=${encodeURIComponent(cleaners[0].id)}`} className="text-meta whitespace-nowrap">Their reviews</TextLink> : undefined}>
           {r.cleanJobs?.length
             ? <>Cleaned before this reservation: {r.cleanJobs.map(j => `${KIND[j.kind] ?? j.kind} on ${fmtDate(j.day)}${j.state === 'resolved' ? '' : ' (not marked done)'}`).join('; ')}
                 {' · '}{cleaners.length ? `by ${cleaners.map(c => c.name).join(', ')}` : 'no cleaner assigned'}</>
@@ -208,17 +211,17 @@ export function ReviewCard({ review, canReply, onChanged, compact, isUnderRow }:
       {!compact && (
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-meta">
           {r.reservationId
-            ? <Link to={`/reservations/bookings?open=${encodeURIComponent(r.reservationId)}`} className="inline-flex items-center gap-1 text-ink-2">
+            ? <TextLink to={`/reservations/bookings?open=${encodeURIComponent(r.reservationId)}`} className="inline-flex items-center gap-1">
                 <Icon name="BookOpen" size="sm" /> Reservation{r.bookingRef ? ` ${r.bookingRef}` : ''}
-              </Link>
+              </TextLink>
             : <span className="inline-flex items-center gap-1 text-muted-ink"><Icon name="CircleHelp" size="sm" /> No reservation matched</span>}
-          {r.unitId && <Link to={`/performance/reviews?tab=health&unitId=${encodeURIComponent(r.unitId)}`} className="text-ink-2">Unit health</Link>}
+          {r.unitId && <TextLink to={`/performance/reviews?tab=health&unitId=${encodeURIComponent(r.unitId)}`}>Unit health</TextLink>}
         </div>
       )}
 
       {/* The host's response, under the review as on Airbnb. */}
       {replied && r.reply && (
-        <div className="flex gap-3 pl-3 sm:pl-4 [border-left:2px_solid_var(--color-line)]">
+        <div className="flex pl-3 sm:pl-4 [border-left:2px_solid_var(--color-line)]">
           <div className="flex flex-col gap-1 min-w-0">
             <span className="text-meta font-semibold">Response from you{r.repliedAt ? <span className="font-normal text-muted-ink"> · {fmtDate(r.repliedAt)}</span> : null}</span>
             <Clamp text={r.reply} lines={3} />
@@ -243,7 +246,7 @@ export function ReviewCard({ review, canReply, onChanged, compact, isUnderRow }:
       {canReply && !replied && !composing && (
         <div className="flex gap-2 flex-wrap">
           <Button size="sm" variant="brand" onClick={() => { setComposing(true); setDraft(''); setAiNote(null); }}>Respond</Button>
-          <Button size="sm" variant="secondary" icon={<Icon name="Sparkles" size="sm" />} loading={drafting} onClick={() => { setComposing(true); void aiDraft(); }}>Draft reply</Button>
+          <Button size="sm" variant="secondary" loading={drafting} onClick={() => { setComposing(true); void aiDraft(); }}>Draft reply</Button>
         </div>
       )}
       {canReply && !replied && composing && (
@@ -252,12 +255,12 @@ export function ReviewCard({ review, canReply, onChanged, compact, isUnderRow }:
             aria-label={`Response to ${r.guestName}`}
             placeholder={r.linked ? `Write a public response to ${r.guestName}. It is posted on ${name}.` : `Response to ${r.guestName}`}
             className="w-full box-border px-3 py-2.5 [font-family:inherit] text-copy text-ink bg-card border border-solid border-line rounded-control outline-none resize-y" />
-          {aiNote && <span className="text-caption text-muted-ink flex items-center gap-1.5"><Icon name="Sparkles" size="sm" />{aiNote}</span>}
+          {aiNote && <span className="text-caption text-muted-ink">{aiNote}</span>}
           <div className="flex gap-2 justify-between items-center flex-wrap">
             <span className="text-caption text-muted-ink tabular-nums">{draft.length} / 1,500</span>
             <div className="flex gap-2 flex-wrap">
               <Button type="button" size="sm" variant="secondary" onClick={() => setComposing(false)}>Cancel</Button>
-              <Button type="button" size="sm" variant="secondary" icon={<Icon name="Sparkles" size="sm" />} loading={drafting} onClick={() => void aiDraft()}>{draft ? 'Draft again' : 'Draft reply'}</Button>
+              <Button type="button" size="sm" variant="secondary" loading={drafting} onClick={() => void aiDraft()}>{draft ? 'Draft again' : 'Draft reply'}</Button>
               <Button type="submit" size="sm" variant="primary" loading={busy} disabled={!draft.trim()} disabledReason="Write a response first.">
                 {r.linked ? `Post to ${name}` : 'Save response'}
               </Button>
@@ -265,6 +268,7 @@ export function ReviewCard({ review, canReply, onChanged, compact, isUnderRow }:
           </div>
         </form>
       )}
+      {onHandledChange && bad && <HandledMark reviewId={r.id} handled={r.handled} canMark={canMarkHandled} onHandledChange={onHandledChange} />}
     </div>
   );
 }

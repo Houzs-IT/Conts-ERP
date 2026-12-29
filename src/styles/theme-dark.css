@@ -169,6 +169,7 @@
 :root[data-theme="theconts-dark"] .bg-critical-bg { background-color: var(--color-danger-bg); }
 :root[data-theme="theconts-dark"] .bg-info-bg { background-color: var(--color-info-bg); }
 :root[data-theme="theconts-dark"] .bg-neutral-bg { background-color: var(--color-neutral-bg); }
+:root[data-theme="theconts-dark"] .bg-accent-bg { background-color: var(--color-accent-bg); }
 :root[data-theme="theconts-dark"] .bg-neutral-line { background-color: var(--color-neutral-line); }
 :root[data-theme="theconts-dark"] .border-neutral-line { border-color: var(--color-neutral-line); }
 
