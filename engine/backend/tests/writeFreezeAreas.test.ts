@@ -127,6 +127,7 @@ describe('the areas the owner named resolve to the routers he means', () => {
 
   it('purchase orders also carries PO amendments', () => {
     expect(prefixesForArea('scm.procurement.po').sort()).toEqual([
+      '/entity-audit-log/PURCHASE_ORDER/*',
       '/mfg-purchase-orders/*',
       '/po-amendments/*',
     ]);

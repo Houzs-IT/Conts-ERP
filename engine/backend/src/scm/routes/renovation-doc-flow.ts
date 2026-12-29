@@ -14,6 +14,7 @@
 // Answers { ready: false } outside renovation mode or before 0116 is applied;
 // the pages then show nothing new.
 // ----------------------------------------------------------------------------
+import { salesRecordHidden } from '../lib/sales-doc-scope';
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import { activeCompanySql } from '../lib/companyScope';
@@ -158,6 +159,9 @@ function router(kind: RenoDocKind) {
     const db = dbOf(c);
     const id = c.req.param('id') ?? '';
     if (!UUID.test(id)) return c.json({ error: 'invalid_id' }, 400);
+    if ((kind === 'do' || kind === 'si') && await salesRecordHidden(c, kind === 'do' ? 'delivery_order' : 'sales_invoice', id)) {
+      return c.json({ error: 'not_found' }, 404);
+    }
     const on = (await renovationMode(db).catch(() => false)) && (await docFlowColumnsReady(db).catch(() => false));
     if (!on) return c.json({ ready: false, info: null, lines: {} } satisfies RenoDocInfo);
     const out = await readRenoDocInfo(db, kind, id, activeCompanySql(c));

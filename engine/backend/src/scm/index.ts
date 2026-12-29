@@ -150,6 +150,7 @@ import { scmAreaGuard } from "./middleware/area-guard";
 import { hasPositionCapability } from "../services/positionCapabilities";
 import { scmWriteFreeze } from "./lib/write-freeze";
 import { venturePortalKick } from "./lib/venture-portal-kick";
+import { pickerScope, soSourceScope } from "./middleware/convert-source-scope";
 import { unknownStatusInWords } from "./lib/unknown-status";
 import { migratedSoReadonly, migratedSoAmendmentReadonly } from "./lib/migrated-so-readonly";
 import { writeFreezeStatus } from "./routes/write-freeze-status";
@@ -544,6 +545,8 @@ scm.use(
    and SO guards: no approver has to be admitted past it, so a caller is asked
    who they are before they are asked why. The DO router itself is not edited. */
 scm.use("/delivery-orders-mfg/:id/status", cancelApprovalGuard("DO"));
+scm.use("/delivery-orders-mfg/so-source/:docNo", soSourceScope("scm.sales.delivery"));
+scm.use("/delivery-orders-mfg/deliverable-so-lines", pickerScope("scm.sales.delivery"));
 /* Two routers on one prefix, like /grns and /purchase-invoices above. The
    scan-token mint is a NEW FILE because delivery-orders-mfg.ts is already past
    its file-size ceiling and a ceiling may only fall. Mounted FIRST so its one
@@ -569,6 +572,7 @@ scm.route("/delivery-orders-mfg", deliveryOrdersMfg);
 // invoice). Row-scoped own+downline; cost/margin stripped for non-finance.
 // Writes still require edit on scm.sales.invoices.
 scm.use("/sales-invoices/*", scmAreaGuard("scm.sales.invoices", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/sales-invoices/invoiceable-do-lines", pickerScope("scm.sales.invoices"));
 // The list's two exports — static /export/... paths, BEFORE the main router.
 scm.route("/sales-invoices", salesInvoiceExports);
 scm.route("/sales-invoices", salesInvoiceAttachments); // photos and documents (mig 0119)
@@ -730,6 +734,20 @@ scm.use("/payment-audit-log/*", scmAreaGuard("scm.finance.accounting"));
 // itself; the journal's asks for the Ledger too, inside the route.
 scm.use("/entity-audit-log/AP_INVOICE/*", scmAreaGuard("scm.finance.accounting"));
 scm.use("/entity-audit-log/JOURNAL_ENTRY/*", scmAreaGuard("scm.finance.accounting"));
+/* Every other document's history reads under its own page's area (owner, 29 Dec 2026); the two sales ones also
+   follow the salesperson scope inside the route. */
+scm.use("/entity-audit-log/SALES_INVOICE/*", scmAreaGuard("scm.sales.invoices", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/entity-audit-log/DELIVERY_ORDER/*", scmAreaGuard("scm.sales.delivery", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/entity-audit-log/PURCHASE_ORDER/*", scmAreaGuard("scm.procurement.po"));
+scm.use("/entity-audit-log/PURCHASE_INVOICE/*", scmAreaGuard("scm.procurement.pi"));
+scm.use("/entity-audit-log/GRN/*", scmAreaGuard("scm.procurement.grn"));
+scm.use("/entity-audit-log/PURCHASE_RETURN/*", scmAreaGuard("scm.procurement.pr"));
+scm.use("/entity-audit-log/PRODUCTION_ORDER/*", scmAreaGuard("scm.procurement.production"));
+scm.use("/entity-audit-log/PAYMENT_VOUCHER/*", scmAreaGuard("scm.finance.accounting"));
+scm.use("/entity-audit-log/CREDIT_NOTE/*", scmAreaGuard("scm.finance.accounting"));
+scm.use("/entity-audit-log/STOCK_TAKE/*", scmAreaGuard("scm.warehouse.stock_take"));
+scm.use("/entity-audit-log/STOCK_TRANSFER/*", scmAreaGuard("scm.warehouse.transfers"));
+scm.use("/entity-audit-log/INVENTORY_ADJUSTMENT/*", scmAreaGuard("scm.warehouse.adjustments"));
 scm.route("/entity-audit-log", entityAuditLog);
 // Go-live CHANGE LOG (2026-09-08): the same two audit tables, read ACROSS
 // documents instead of one at a time, and split into what a PERSON changed and

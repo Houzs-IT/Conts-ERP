@@ -1570,7 +1570,7 @@ mfgSalesOrders.get('/customer-names', async (c) => {
 registerMineRoutes(mfgSalesOrders);
 
 /* GET /:docNo/slip-url — mfg-sales-orders/slip.ts */
-registerSlipRoutes(mfgSalesOrders);
+registerSlipRoutes(mfgSalesOrders, selfScopedSalesBlocked);
 
 /* GET /cross-category-eligibility, GET /cross-category-match — mfg-sales-orders/cross-category.ts */
 registerCrossCategoryRoutes(mfgSalesOrders);
@@ -1583,8 +1583,8 @@ registerCrossCategoryRoutes(mfgSalesOrders);
    contact + address snapshot for the autofill. Header-based (not the
    customers registry) so it covers ALL order history today; the registry
    only has rows minted since 0144 went live (backfill = Phase 2). Phone is
-   returned in full — this is a staff-only surface behind auth, and the
-   phone is exactly how sales tell two same-name customers apart.
+   returned in full — it is how sales tell two same-name customers apart, and
+   only the caller's own customers are searched (lib/salesScope).
    Read-only: never mints a customer row. Registered before /:docNo so the
    static path isn't captured as a docNo. */
 /* The money on a cancelled order — refund or convert (docs/bugs/0927); handlers in so-money-routes.ts. */
@@ -1608,14 +1608,15 @@ mfgSalesOrders.get('/customer-search', async (c) => {
   const sb = c.get('supabase');
   const q = (c.req.query('name') ?? '').trim();
   if (q.length < 2) return c.json({ customers: [] });
+  const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));
   // Escape LIKE metacharacters so a literal "%" in a name can't widen the scan.
   const esc = q.replace(/[\\%_]/g, (m) => `\\${m}`);
   const { data, error } = await scopeToCompany(
-    sb
+    applySoScope(sb
       .from('mfg_sales_orders')
       .select('doc_no, debtor_name, phone, email, customer_type, address1, address2, city, postcode, customer_state, building_type, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, customer_id, customer_race, customer_birthday, customer_gender, created_at')
       .ilike('debtor_name', `%${esc}%`)
-      .not('status', 'in', '("CANCELLED","DRAFT")'),
+      .not('status', 'in', '("CANCELLED","DRAFT")'), scopeIds),
     c,
   )
     .order('created_at', { ascending: false })
@@ -5579,6 +5580,8 @@ export const patchMfgSalesOrderStatusHandler = async (c: any) => {
 mfgSalesOrders.patch('/:docNo/status', patchMfgSalesOrderStatusHandler);
 
 /* PATCH .../hold — the mig-0324 MARKER, never `status`. routes/document-hold-routes.ts. */
+mfgSalesOrders.use('/:docNo/hold', async (c, next) =>
+  ((await selfScopedSalesBlocked(c, c.req.param('docNo'))) ? c.json({ error: 'not_found' }, 404) : next()));
 mountHoldRoute(mfgSalesOrders, 'so');
 
 // ── DELETE /mfg-sales-orders/:docNo — discard a DRAFT ───────────────────────
@@ -5692,7 +5695,7 @@ mfgSalesOrders.delete('/:docNo', async (c) => {
 });
 
 /* GET /:docNo/audit-log, /status-changes, /revisions, /price-overrides — mfg-sales-orders/history.ts */
-registerHistoryRoutes(mfgSalesOrders);
+registerHistoryRoutes(mfgSalesOrders, selfScopedSalesBlocked);
 
 // POST — override the price on a single line item. Captures the original
 // in the audit row so we never lose the history.
@@ -7147,6 +7150,7 @@ export async function recomputeTotals(sb: any, docNo: string, c: any) {
    locked line routes. A cleared date goes back to following the order's. */
 mfgSalesOrders.put('/:docNo/line-delivery-dates', async (c) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo');
+  if (await selfScopedSalesBlocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
   const body = await c.req.json().catch(() => null) as { dates?: Record<string, string | null> } | null;
   const entries = Object.entries(body?.dates ?? {});
   if (entries.some(([, d]) => d != null && !/^\d{4}-\d{2}-\d{2}$/.test(d))) return c.json({ error: 'invalid_date' }, 400);
@@ -7170,6 +7174,7 @@ mfgSalesOrders.put('/:docNo/line-delivery-dates', async (c) => {
 /* The lines' processing dates (owner, 5 Nov 2026), written to the plan so the project's PO tab and MRP read the same date. */
 mfgSalesOrders.put('/:docNo/line-processing-dates', async (c) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo');
+  if (await selfScopedSalesBlocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
   const body = await c.req.json().catch(() => null) as { dates?: Record<string, string | null> } | null;
   const entries = Object.entries(body?.dates ?? {});
   if (entries.some(([, d]) => d != null && !/^\d{4}-\d{2}-\d{2}$/.test(d))) return c.json({ error: 'invalid_date' }, 400);
@@ -10198,7 +10203,7 @@ export const soItemPhotoSignedHandler = async (c: any) => {
   }
 };
 
-mfgSalesOrders.get('/:docNo/items/:itemId/photos/:photoKey/signed', soItemPhotoSignedHandler);
+mfgSalesOrders.get('/:docNo/items/:itemId/photos/:photoKey/signed', guarded(soItemPhotoSignedHandler));
 
 /**
  * NOT deprecated — load-bearing. (It was marked `@deprecated Task #92` with a

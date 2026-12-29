@@ -41,6 +41,10 @@
 // service client via c.get('supabase'); every table ref already resolves against
 // the `scm` schema. Read-only: this route never writes. Mounted at '/document-flow'.
 
+import { scmAreaAllows } from '../middleware/area-guard';
+import { canViewAllSales } from '../lib/houzs-perms';
+import { salesOrderHidden } from '../lib/sales-doc-scope';
+import { applySoScope, resolveSalesScopeIds } from '../lib/salesScope';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
@@ -51,7 +55,13 @@ import type { Env, Variables } from '../env';
 import { pgrestIn } from '../lib/pgrest-in-list';
 import { fmtSen } from '../shared/format';
 
-export const documentFlow = new Hono<{ Bindings: Env; Variables: Variables }>();
+export const documentFlow = new Hono<{ Bindings: Env; Variables: Variables & { flowSeesPayments?: boolean } }>();
+/* Read before supabaseAuth pins `user` to the system row: payments show to a caller who holds an order or invoice page. */
+documentFlow.use('*', async (c, next) => {
+  const user = c.get('user');
+  c.set('flowSeesPayments', scmAreaAllows(user, 'scm.sales.orders', 'view') || scmAreaAllows(user, 'scm.sales.invoices', 'view'));
+  await next();
+});
 documentFlow.use('*', supabaseAuth);
 
 type NodeType =
@@ -497,6 +507,7 @@ documentFlow.get('/candidate-pos/:soDocNo', async (c) => {
   const soDocNo = c.req.param('soDocNo');
   const cid = activeCompanyId(c);
 
+  if (await salesOrderHidden(c, c.req.param('soDocNo'))) return c.json({ candidates: [] });
   // Ownership gate — never resolve candidates for an SO another company owns.
   if (cid != null) {
     const { data: so } = await sb.from('mfg_sales_orders')
@@ -730,6 +741,22 @@ documentFlow.get('/:type/:id', async (c) => {
     rootSos = uniq((owned ?? []).map((r: any) => r.doc_no));
   }
 
+  /* Salesperson scope (owner, 29 Dec 2026). Asked from a sales document, only the caller's orders are drawn, and none
+     left answers as missing. Asked from a purchase document, the purchase side is drawn whole and the sales side only
+     for the caller's orders, so buyers and storekeepers keep their map. */
+  let salesRoots = rootSos;
+  const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));
+  if (scopeIds && rootSos.length > 0) {
+    const mine = await applySoScope(sb.from('mfg_sales_orders').select('doc_no').in('doc_no', rootSos), scopeIds);
+    if (mine.error) return c.json({ error: 'load_failed', reason: mine.error.message }, 500);
+    const seen = new Set((mine.data ?? []).map((r: any) => r.doc_no));
+    salesRoots = rootSos.filter((d) => seen.has(d));
+    if (['so', 'do', 'si', 'dr', 'payment'].includes(type)) {
+      if (salesRoots.length === 0) return c.json({ error: 'not_found' }, 404);
+      rootSos = salesRoots;
+    }
+  }
+
   const anchorKey = keyOf(type, id);
   const nodes = new Map<string, FlowNode>();
   const edges: FlowEdge[] = [];
@@ -866,12 +893,13 @@ documentFlow.get('/:type/:id', async (c) => {
 
   // ── 1. SO headers + lines ───────────────────────────────────────────────
   const soLinesRead = rowsIn<SoLineRow>(sb, 'mfg_sales_order_items', 'id, doc_no, qty', 'doc_no', rootSos);
+  const salesLinesRead = soLinesRead.then((lines) => lines.filter((l) => salesRoots.includes(l.doc_no)));
   const [soHeaders, soLines, sales, purchase, { data: amendRows }] = await Promise.all([
-    rowsIn<{ doc_no: string; status: string | null }>(sb, 'mfg_sales_orders', 'doc_no, status', 'doc_no', rootSos),
+    rowsIn<{ doc_no: string; status: string | null }>(sb, 'mfg_sales_orders', 'doc_no, status', 'doc_no', salesRoots),
     soLinesRead,
-    readSalesChain(sb, rootSos, soLinesRead),
+    readSalesChain(sb, salesRoots, salesLinesRead),
     readPurchaseChain(sb, rootSos, cid, soLinesRead),
-    sb.from('so_amendments').select('id, so_doc_no, amendment_no, status, created_at').in('so_doc_no', rootSos).order('amendment_no', { ascending: true }),
+    sb.from('so_amendments').select('id, so_doc_no, amendment_no, status, created_at').in('so_doc_no', salesRoots).order('amendment_no', { ascending: true }),
   ]);
   for (const s of soHeaders) {
     const k = keyOf('so', s.doc_no);
@@ -949,7 +977,7 @@ documentFlow.get('/:type/:id', async (c) => {
   }
 
   // ── 4. AR Payments ──────────────────────────────────────────────────────
-  for (const p of sales.payments) {
+  for (const p of c.get('flowSeesPayments') === false ? [] : sales.payments) {
     const k = keyOf('payment', p.id);
     const label = p.approval_code?.trim() ? p.approval_code.trim() : `${(p.method ?? 'Payment')} ${fmtSen(Number(p.amount_sen ?? 0))}`;
     nodes.set(k, { key: k, type: 'payment', id: p.id, label, status: null, isAnchor: k === anchorKey });
@@ -1146,7 +1174,7 @@ documentFlow.get('/:type/:id', async (c) => {
     createdAt: a.created_at ?? null,
   }));
 
-  return c.json({ nodes: [...nodes.values()], edges, rootSos, amendments, poAmendments });
+  return c.json({ nodes: [...nodes.values()], edges, rootSos: salesRoots, amendments, poAmendments });
 });
 
 export default documentFlow;

@@ -182,3 +182,28 @@ export function scopeMatchesAssignment(
   for (const h of assignment.helperIds) if (h && scope.helperIds.has(String(h))) return true;
   return false;
 }
+
+/** The crew on one delivery order: the header driver and the crew row. */
+export async function fetchDoCrewAssignment(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  sb: any,
+  doId: string,
+): Promise<CrewAssignment> {
+  const [doRes, crewRes] = await Promise.all([
+    sb.from('delivery_orders').select('driver_id').eq('id', doId).maybeSingle(),
+    sb.from('delivery_order_crew').select('driver_1_id, driver_2_id, helper_1_id, helper_2_id').eq('do_id', doId).maybeSingle(),
+  ]);
+  const d = (doRes?.data ?? {}) as Record<string, unknown>;
+  const cr = (crewRes?.data ?? {}) as Record<string, unknown>;
+  return {
+    driverIds: [
+      (d.driverId ?? d.driver_id) as string | null,
+      (cr.driver1Id ?? cr.driver_1_id) as string | null,
+      (cr.driver2Id ?? cr.driver_2_id) as string | null,
+    ],
+    helperIds: [
+      (cr.helper1Id ?? cr.helper_1_id) as string | null,
+      (cr.helper2Id ?? cr.helper_2_id) as string | null,
+    ],
+  };
+}

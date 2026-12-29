@@ -23,6 +23,7 @@ import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
 import { requireActiveCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
 import { getOrCreateDoScanToken } from '../lib/do-scan-token';
+import { salesRecordHidden } from '../lib/sales-doc-scope';
 
 export const deliveryOrderScanToken = new Hono<{ Bindings: Env; Variables: Variables }>();
 deliveryOrderScanToken.use('*', supabaseAuth);
@@ -36,6 +37,8 @@ deliveryOrderScanToken.get('/:id/scan-token', async (c) => {
      belonging to books they are not in. */
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
+
+  if (await salesRecordHidden(c, 'delivery_order', id)) return c.json(NOT_THIS_COMPANY, 404);
 
   const minted = await getOrCreateDoScanToken(sb, id, co.companyId);
   /* A FAILED READ IS NOT A MISSING DOCUMENT. supabase-js does not throw, so the

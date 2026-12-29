@@ -6,6 +6,7 @@
 // its own side menu: Property OS's menu is the one people use.
 import { tokenStore, passStore } from "../api/client";
 import "./embed.css";
+import { clearQuerySnapshots } from "../lib/query-persist";
 import { isFinanceScreen } from "./financeScreens";
 import { startPhoneFiles } from "./phoneFiles";
 import { requestTimes, startFrameTimings } from "./pageTiming";
@@ -180,6 +181,13 @@ export function listenForContsNavigation(): void {
     // Asked for by hand, when someone looks into a slow screen: this app's own requests cannot be timed from outside it.
     if (parentMessage?.type === "conts:request-times") {
       window.parent.postMessage({ type: "conts:request-times", now: Math.round(performance.now()), requests: requestTimes() }, parentOrigin);
+      return;
+    }
+    // Property OS signed out: this frame's own sign-in and kept copies go too, before the next person signs in.
+    if (parentMessage?.type === "conts:sign-out") {
+      tokenStore.clear();
+      clearQuerySnapshots();
+      window.parent.postMessage({ type: "conts:cleared" }, parentOrigin);
       return;
     }
     if (parentMessage?.type !== "conts:navigate" || !isOwnPath(parentMessage.path)) return;
