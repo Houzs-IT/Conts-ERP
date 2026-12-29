@@ -61,6 +61,7 @@ const FIELDS: Record<string, string> = {
   /* Emitted by POST /:docNo/payments/:id/slip (2026-08-07) — the after-the-fact
      proof attach. from=null reads as an attach, from=<key> as a replacement. */
   slipKey: 'Payment proof',
+  signedOn: 'Signed on',
 };
 
 /* EXPORTED because the mobile SO timeline renders the same audit rows and must
