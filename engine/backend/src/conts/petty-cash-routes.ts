@@ -470,8 +470,15 @@ async function checkOne(c: Ctx, companyId: number, it: Record<string, unknown>):
     subs.lines.forEach((s, i) => { if (s) parsed[i]!.department = s.department; });
     const fit = await checkProjectsFit(sb, companyId, subs.list, parsed.map((l) => ({ subDepartmentId: l.sub_department_id ?? null, department: l.department, projectId: l.project_id })));
     if (fit) return { id, ok: false, error: 'project_mismatch', message: `${r.receipt_no}: ${fit}` };
-    /* The PO a line paid for stays on the line in its place. */
-    lines = parsed.map((l, i) => ({ ...l, purchase_order_id: current[i]?.purchase_order_id ?? null }));
+    /* The PO a line paid for stays on it: by the line it names (a claim split into its receipts names one line several
+       times; finance, 29 Dec 2026), else by its place, else the one PO every line was for. */
+    const sent = it.lines as LineIn[];
+    const pos = new Set(current.map((l) => l.purchase_order_id ?? null));
+    const onlyPo = pos.size === 1 ? [...pos][0] : null;
+    lines = parsed.map((l, i) => {
+      const from = sent[i]!.id ? current.find((now) => now.id === sent[i]!.id) : parsed.length === current.length ? current[i] : undefined;
+      return { ...l, purchase_order_id: from ? from.purchase_order_id ?? null : onlyPo };
+    });
   } else if (it.amountSen !== undefined) {
     const v = Number(it.amountSen);
     if (!(Number.isInteger(v) && v > 0) || lines.length !== 1) return { id, ok: false, error: 'lines_invalid', message: `${r.receipt_no}: send the lines with the new amount.` };
