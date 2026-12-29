@@ -2046,7 +2046,7 @@ productionOrders.patch('/:id/production-time', async (c) => {
   return c.json({ ok: true, hours });
 });
 
-const holdHandler = makeHoldHandler({ table: 'production_orders', keyColumn: 'id', param: 'id', responseKey: 'purchaseOrder', echoColumns: 'po_number, status' });
+const holdHandler = makeHoldHandler({ table: 'production_orders', keyColumn: 'id', param: 'id', responseKey: 'purchaseOrder', echoColumns: 'po_number, status', afterWrite: null });
 /* On hold, the work stops: whoever is on the clock is stopped (Start time is refused while it is held). */
 export const productionHoldHandler = async (c: any): Promise<Response> => {
   const res = await holdHandler(c);

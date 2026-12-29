@@ -139,6 +139,7 @@ import { readDistinctCustomerNames } from '../lib/customer-names';
 import { DOC_BATCH, MAX_ROUNDS, parseDeliverablePageQuery, readCandidateDocs, takeWholeOrders } from '../lib/deliverable-so-page';
 import { addUp } from '../lib/onsite-twin-rules';
 import { onSiteLinesWithNothingComing, orderedSoItemIds } from '../lib/renovation-onsite-po-cover';
+import { ReadFailedError } from '../lib/read-failure';
 
 export const deliveryOrdersMfg = new Hono<{ Bindings: Env; Variables: Variables }>();
 deliveryOrdersMfg.use('*', supabaseAuth);
@@ -847,13 +848,13 @@ async function resolveDoSofaBatchMap(
   const batchBySoItem = new Map<string, string>();
   const soItemIds = [...new Set(items.map((it) => it.so_item_id ?? null).filter((x): x is string => !!x))];
   if (soItemIds.length === 0) return batchBySoItem;
-  try {
-    const { data: bRows, error } = await sb.from('mfg_sales_order_items')
-      .select('id, allocated_batch_no').in('id', soItemIds);
-    if (!error) for (const r of (bRows ?? []) as Array<{ id: string; allocated_batch_no: string | null }>) {
-      if (r.allocated_batch_no) batchBySoItem.set(r.id, r.allocated_batch_no);
-    }
-  } catch { /* column absent pre-0121 — no allocator batches */ }
+  const { data: bRows, error: bErr } = await sb.from('mfg_sales_order_items')
+    .select('id, allocated_batch_no').in('id', soItemIds);
+  /* Read as "no batch", a failure ships the oldest lot instead: another colour, or another order's goods. */
+  if (bErr) throw new ReadFailedError('the batches the sales order lines were allocated', bErr);
+  for (const r of (bRows ?? []) as Array<{ id: string; allocated_batch_no: string | null }>) {
+    if (r.allocated_batch_no) batchBySoItem.set(r.id, r.allocated_batch_no);
+  }
   /* Source 2 (mig 0230) — the STORED per-line commitment. Decided once, at ship
      time, by planShipCommitments and written onto the DO line; every later seam
      (resync delta, restamp, recost) reads that stored answer instead of
@@ -1328,12 +1329,18 @@ export async function deductInventoryForDo(sb: any, deliveryOrderId: string, per
      same batch the receipt-time reconcile keys on. Both sources resolve via
      the SHARED helper (audit C1) so this path can never drift from resync /
      restamp. Forward-compat: absent columns → un-batched, plain FIFO. */
-  const batchBySoItem = await resolveDoSofaBatchMap(
-    sb,
-    items as Array<{ so_item_id?: string | null; item_code: string; item_group?: string | null }>,
-    isDropship,
-    (doHeader as { company_id?: number | null } | null)?.company_id ?? null,
-  );
+  let batchBySoItem: Map<string, string>;
+  try {
+    batchBySoItem = await resolveDoSofaBatchMap(
+      sb,
+      items as Array<{ so_item_id?: string | null; item_code: string; item_group?: string | null }>,
+      isDropship,
+      (doHeader as { company_id?: number | null } | null)?.company_id ?? null,
+    );
+  } catch (e) {
+    if (e instanceof ReadFailedError) return [`OUT ${doNo}: no stock was taken out, because ${e.message}`];
+    throw e;
+  }
 
   /* Collapse identical (warehouse_id, item_code, variant_key, batch_no) lines
      into one OUT row. A DO can legitimately list the same product across two
@@ -1731,12 +1738,39 @@ export async function resyncInventoryForDo(sb: any, deliveryOrderId: string, per
      batch_no) never costed it. Best-effort: absent columns (pre-0121) /
      non-sofa → empty map → plain non-batched resync, identical to the old
      behaviour. */
-  const batchBySoItem = await resolveDoSofaBatchMap(
-    sb,
-    (items ?? []) as Array<{ so_item_id?: string | null; item_code: string; item_group?: string | null }>,
-    isDropship,
+  const recountFailed = async (what: string): Promise<void> => {
+    try {
+      // Same shape as the GRN recount-failure precedent (grns.ts): the edit
+      // stands, the trail records that the ledger did not follow it.
+      await recordEntityAudit(sb, {
+        entityType: 'DELIVERY_ORDER',
+        entityId: deliveryOrderId,
+        entityDocNo: (doHeader as { do_number?: string | null }).do_number ?? null,
+        action: 'RECOUNT_FAILED',
+        companyId: (doHeader as { company_id?: number | null }).company_id ?? null,
+        source: 'resyncInventoryForDo',
+        note:
+          `Line edit committed on a shipped DO but the resync delta movements were NOT written ` +
+          `${what}. The ledger does not reflect this edit ` +
+          `until /inventory/reconcile or a re-save repairs it.`,
+      });
+    } catch { /* audit is best-effort too — the caller's console line still stands */ }
+  };
+  let batchBySoItem: Map<string, string>;
+  try {
+    batchBySoItem = await resolveDoSofaBatchMap(
+      sb,
+      (items ?? []) as Array<{ so_item_id?: string | null; item_code: string; item_group?: string | null }>,
+      isDropship,
       (doHeader as { company_id?: number | null }).company_id ?? null,
-  );
+    );
+  } catch (e) {
+    if (!(e instanceof ReadFailedError)) throw e;
+    /* eslint-disable-next-line no-console */
+    console.error(`[do-resync] nothing written for DO ${deliveryOrderId}: ${e.message}`);
+    await recountFailed(`(${e.message})`);
+    return;
+  }
   const batchAware = batchBySoItem.size > 0;
 
   type Bucket = { warehouse_id: string; item_code: string; variant_key: string; product_name: string | null; qty: number; batch_no: string | null };
@@ -1946,22 +1980,7 @@ export async function resyncInventoryForDo(sb: any, deliveryOrderId: string, per
     if (!wrote.ok) {
       /* eslint-disable-next-line no-console */
       console.error(`[do-resync] movement write FAILED for DO ${deliveryOrderId}: ${wrote.reason ?? 'unknown'}`);
-      try {
-        // Same shape as the GRN recount-failure precedent (grns.ts): the edit
-        // stands, the trail records that the ledger did not follow it.
-        await recordEntityAudit(sb, {
-          entityType: 'DELIVERY_ORDER',
-          entityId: deliveryOrderId,
-          entityDocNo: (doHeader as { do_number?: string | null }).do_number ?? null,
-          action: 'RECOUNT_FAILED',
-          companyId: (doHeader as { company_id?: number | null }).company_id ?? null,
-          source: 'resyncInventoryForDo',
-          note:
-            `Line edit committed on a shipped DO but the resync delta movements were NOT written ` +
-            `(${writes.length} row(s)): ${wrote.reason ?? 'unknown'}. The ledger does not reflect this edit ` +
-            `until /inventory/reconcile or a re-save repairs it.`,
-        });
-      } catch { /* audit is best-effort too — the console line above still stands */ }
+      await recountFailed(`(${writes.length} row(s)): ${wrote.reason ?? 'unknown'}`);
       // Nothing changed in the ledger, so the downstream re-costing steps would
       // only re-read the stale state — skip them.
       return;

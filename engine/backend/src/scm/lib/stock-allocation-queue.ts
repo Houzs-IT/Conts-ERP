@@ -27,6 +27,9 @@ const JOB_KEY = 'GLOBAL';
  * counter on every new mutation and a permanently broken job could never reach
  * its terminal state. On first INSERT the column defaults apply; on conflict
  * only the columns named here are overwritten.
+ *
+ * `next_attempt_at` is cleared: this save is due now, also when an older request was backing off. There is no cron here to
+ * come back for it later.
  */
 export async function enqueueStockAllocationRecompute(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- moved verbatim from stock-allocation-job.ts, where this same parameter sat under that file's ceiling; typing it needs schema.pg.ts to cover the SCM tables (drizzle-kit pull), which is the upstream fix named in ci.yml's lint job
@@ -38,6 +41,7 @@ export async function enqueueStockAllocationRecompute(
     request_token: crypto.randomUUID(),
     requested_at: new Date().toISOString(),
     reason,
+    next_attempt_at: null,
   }, { onConflict: 'job_key' });
   if (error) throw new Error(`Stock-allocation enqueue failed: ${error.message}`);
 }

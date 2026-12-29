@@ -52,6 +52,10 @@ import { readMfgProductBindings } from '../lib/supplier-bindings';
 import { loadOutstandingSoLines, OUTSTANDING_SO_SELECT } from '../lib/outstanding-so-lines';
 import { parseOutstandingSoPageQuery, readPickerLines, readPickerLinesCached, buildPickerPage, buildPickerGroups, encodeCursor } from '../lib/outstanding-so-page';
 import { poHasDownstream } from '../lib/downstream-lock';
+import { readFailure } from '../lib/read-failure';
+import { readPoLinkedGrns } from '../lib/po-grn-links';
+import { PO_VERSION_CONFLICT, poVersionStale } from '../lib/po-version';
+import { findPoReopenConflict, poReopenConflictBody } from '../lib/po-reopen-conflict';
 import { cascadePoSupplierDate, recordedSupplierDate, supplierDatePatchGate, SUPPLIER_DATE_SLOT_COL, type SupplierDateSlot } from '../lib/po-supplier-date-cascade';
 import { description2InputsChanged } from '../lib/po-line-description2';
 import { dateOrNull, coerceEmptyDates } from '../lib/date-coerce';
@@ -940,17 +944,14 @@ mfgPurchaseOrders.get('/:id', async (c) => {
   /* Perf (go-live) — the downstream-lock GRN count is independent of the
      header + items load, so fold it into the same parallel batch instead of a
      third sequential round-trip. */
-  const [headerRes, itemsRes, childCountRes] = await Promise.all([
+  const [headerRes, itemsRes, childLock] = await Promise.all([
     scopeToCompany(supabase
       .from('purchase_orders')
       .select(`${HEADER_COLS}, supplier:suppliers(id, code, name, contact_person, phone, email, address)`)
       .eq('id', id), c)
       .maybeSingle(),
     inPoLineOrder(supabase.from('purchase_order_items').select(ITEM_COLS).eq('purchase_order_id', id)),
-    supabase.from('grns')
-      .select('id', { head: true, count: 'exact' })
-      .eq('purchase_order_id', id)
-      .neq('status', 'CANCELLED'),
+    poHasDownstream(supabase, id),   // by header OR line; a failed read locks
   ]);
 
   if (headerRes.error) return c.json({ error: 'load_failed', reason: headerRes.error.message }, 500);
@@ -958,10 +959,9 @@ mfgPurchaseOrders.get('/:id', async (c) => {
 
   /* Tier 2 downstream-lock — stamp has_children on the detail header so the
      PO Detail page can lock once any non-cancelled GRN exists. */
-  const childCount = childCountRes.count;
   const purchaseOrder = {
     ...(headerRes.data as Record<string, unknown>),
-    has_children: (childCount ?? 0) > 0,
+    has_children: childLock !== null,
     // Stamped below once the source SO is resolved (SO-amendment workflow).
     has_open_amendment: false,
     open_amendment: null as { id: string; status: string; amendment_no: string } | null,
@@ -1141,10 +1141,7 @@ mfgPurchaseOrders.get('/:id/linked', async (c) => {
   if (!owner.data) return c.json({ error: 'not_found' }, 404);
 
   const [grnRes, piRes, prRes] = await Promise.all([
-    sb.from('grns')
-      .select('id, grn_number, status, received_at')
-      .eq('purchase_order_id', id)
-      .order('received_at', { ascending: false }),
+    readPoLinkedGrns(sb, id),
     sb.from('purchase_invoices')
       .select('id, invoice_number, status, invoice_date')
       .eq('purchase_order_id', id)
@@ -1155,12 +1152,12 @@ mfgPurchaseOrders.get('/:id/linked', async (c) => {
       .order('return_date', { ascending: false }),
   ]);
 
-  if (grnRes.error) return c.json({ error: 'load_failed', reason: grnRes.error.message }, 500);
+  if (!grnRes.ok) return c.json({ error: 'load_failed', reason: grnRes.reason }, 500);
   if (piRes.error)  return c.json({ error: 'load_failed', reason: piRes.error.message  }, 500);
   if (prRes.error)  return c.json({ error: 'load_failed', reason: prRes.error.message  }, 500);
 
   return c.json({
-    grns:     grnRes.data ?? [],
+    grns:     grnRes.grns,
     invoices: piRes.data  ?? [],
     returns:  prRes.data  ?? [],
   });
@@ -2674,9 +2671,10 @@ mfgPurchaseOrders.patch('/:id', async (c) => {
      purchase_location_id, migration 0180 = the supplier-revised dates), kept in
      one place so a field added to the PATCH cannot silently escape the log. */
   const { data: beforeRow } = await scopeToCompanyId(sb.from('purchase_orders')
-    .select(PO_AUDIT_SELECT).eq('id', id), co.companyId).maybeSingle();
+    .select(`${PO_AUDIT_SELECT}, updated_at`).eq('id', id), co.companyId).maybeSingle();
   if (!beforeRow) return c.json(NOT_THIS_COMPANY, 404);
   const before = (beforeRow ?? {}) as unknown as Record<string, unknown>;
+  if (poVersionStale(body.expectedUpdatedAt, before.updated_at)) return c.json(PO_VERSION_CONFLICT, 409);
 
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
   for (const [from, to] of PO_AUDIT_FIELDS) {
@@ -2706,6 +2704,9 @@ mfgPurchaseOrders.patch('/:id', async (c) => {
   const { data, error } = await sdGate.onlyIfEmpty(scopeToCompanyId(sb.from('purchase_orders').update(coerceEmptyDates(updates)).eq('id', id), co.companyId)).select('*').maybeSingle();
   if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
   if (!data) return sdGate.fill.length ? c.json(sdGate.raced, 409) : c.json(NOT_THIS_COMPANY, 404);
+
+  /* A Save that changes only lines claims the version first (po-version.ts): nothing on the header to record or send. */
+  if (Object.keys(updates).length === 1) return c.json({ purchaseOrder: data });
 
   {
     const auditPatch: Record<string, unknown> = {};
@@ -4647,6 +4648,11 @@ export const reopenPurchaseOrderHandler = async (c: any) => {
 
      submitted_at is stamped here for the same reason: reopen left it NULL, so a
      live PO carried no submission timestamp. */
+  let conflict;
+  try { conflict = await findPoReopenConflict(supabase, co.companyId, id); }
+  catch (e) { return c.json(readFailure('po_reopen_check', e), 500); }
+  if (conflict) return c.json(poReopenConflictBody(conflict), 409);
+
   const gap = await poWarehouseGap(supabase, id);
   if (gap.missing) return c.json(PO_WAREHOUSE_REQUIRED(gap.codes), 409);
 

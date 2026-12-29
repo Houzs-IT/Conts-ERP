@@ -386,6 +386,7 @@ export function fakeSb(
           }
           if (op === 'eq') return (r: Row) => String(r[col!]) === val;
           if (op === 'is' && (val === 'true' || val === 'false')) return (r: Row) => r[col!] === (val === 'true');
+          if (op === 'lt') return (r: Row) => r[col!] != null && String(r[col!]) < val;   // ISO timestamps
           if (op === 'is' && val === 'null') return (r: Row) => r[col!] === null || r[col!] === undefined;
           throw new Error(`fake-postgrest: or(${t}) is not implemented`);
         });

@@ -401,8 +401,7 @@ export async function resolveWarehouseLotCosts(
  * already-consumed(batch)) from the new lots so coverage + valuation reflect
  * only the truly-available remainder. Idempotent + ledger-driven: a second GRN
  * for the same batch recomputes shortfall 0 and consumes nothing. Best-effort:
- * a missing function (pre-0057) or any error is swallowed so the GRN post is
- * never rolled back. Un-batched buckets are skipped (no drop-ship semantics).
+ * any error is logged and swallowed so the GRN post is never rolled back. Un-batched buckets are skipped (no drop-ship semantics).
  */
 export async function reconcileDropshipBatches(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -425,17 +424,14 @@ export async function reconcileDropshipBatches(
     try {
       const { error } = await sb.rpc('fn_reconcile_dropship_batch', {
         p_warehouse_id: b.warehouse_id,
-        p_item_code: b.item_code,
+        p_product_code: b.item_code, // the SQL parameter's name; PostgREST finds a function by its argument names
         p_variant_key: b.variant_key ?? '',
         p_batch_no: b.batch_no,
         p_created_by: performedBy,
       });
       if (error) {
-        // Pre-0057 (function not created) — silently no-op; nothing to reconcile.
-        if (!(error.message ?? '').includes('fn_reconcile_dropship_batch')) {
-          // eslint-disable-next-line no-console
-          console.error('[dropship] reconcile failed:', error.message);
-        }
+        // eslint-disable-next-line no-console
+        console.error('[dropship] reconcile failed:', error.message);
       } else {
         reconciled += 1;
       }

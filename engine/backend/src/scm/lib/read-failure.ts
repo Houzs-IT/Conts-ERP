@@ -148,3 +148,10 @@ export function noteDegradedRead(stage: string, err: unknown): void {
   // eslint-disable-next-line no-console
   console.error(`[scm] ${stage} read failed; page degraded: ${describeReadError(err)}`);
 }
+
+/** A read an engine must have before it may move stock, and did not get. Its caller refuses, saying `message`. */
+export class ReadFailedError extends Error {
+  constructor(what: string, err: unknown) {
+    super(`${what} could not be read (${describeReadError(err)})`);
+  }
+}
