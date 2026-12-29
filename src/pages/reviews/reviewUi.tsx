@@ -7,7 +7,7 @@ import { categoryLabel, categoryFlagged, scaleText, type Scale } from '../../lib
 /* Pieces of the Reviews screens laid out the way Airbnb's host Reviews page is (owner, 3 Nov 2026): a big overall
  * score with a star, a row per category with its icon, score and a thin bar, the 5-to-1 spread, review cards with the
  * guest's initials, the stay, the stars and a "Show more", the host's response under the review. Our tokens and
- * fonts, no Airbnb marks. Booking.com keeps its own look: a score out of 10 in a box, and Liked / Disliked. */
+ * fonts, no Airbnb marks. Booking.com keeps its own look: a score out of 10, and Liked / Disliked. */
 
 /** Icons already in the app's icon set (adding new ones grows the first download). */
 export const CATEGORY_ICON: Readonly<Record<string, string>> = {
@@ -29,21 +29,9 @@ export function Stars({ n, max = 5, size = 'sm', label }: { n: number; max?: 5; 
   );
 }
 
-/** A Booking.com score: the number out of 10 in a dark box, as Booking.com shows it. */
-export function TenBox({ value, size = 'sm' }: { value: number; size?: 'sm' | 'base' }) {
-  return (
-    <span className={cx('inline-flex items-center justify-center rounded-[6px_6px_6px_0] bg-black text-white font-semibold tabular-nums',
-      size === 'sm' ? 'min-w-[30px] h-[26px] px-1.5 text-meta' : 'min-w-[44px] h-[38px] px-2 text-heading')}
-      role="img" aria-label={`${value} out of 10`}>
-      {Number.isInteger(value) ? value : value.toFixed(1)}
-    </span>
-  );
-}
-
-/** A score on its channel's own scale: stars for Airbnb (and every channel rated out of 5), the box for Booking.com. */
 export function NativeScore({ s, size = 'sm' }: { s: Scale; size?: 'sm' | 'base' }) {
   return s.max === 10
-    ? <span className="inline-flex items-center gap-1.5"><TenBox value={s.value} size={size} /><span className="text-meta text-muted-ink">/ 10</span></span>
+    ? <span className="text-copy font-semibold tabular-nums whitespace-nowrap">{scaleText(s)}</span>
     : <span className="inline-flex items-center gap-1.5"><Stars n={s.value} size={size} /><span className="text-meta tabular-nums text-muted-ink">{scaleText(s)}</span></span>;
 }
 

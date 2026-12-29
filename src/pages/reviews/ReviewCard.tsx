@@ -43,11 +43,20 @@ export interface Review {
 
 const KIND: Record<string, string> = { turnover: 'Cleaning job', deep_clean: 'Deep clean', light_clean: 'Light clean' };
 
+export function replyState({ reply, replyPost, isImported }: Pick<Review, 'reply' | 'replyPost' | 'isImported'>): 'replied' | 'not_posted' | 'needs_reply' | null {
+  if (isImported) return null;
+  if (reply == null) return 'needs_reply';
+  return replyPost?.state === 'failed' ? 'not_posted' : 'replied';
+}
+
+export const unitLabel = ({ propertyName, unitNumber }: Pick<Review, 'propertyName' | 'unitNumber'>): string =>
+  [buildingName(propertyName), unitNumber].filter(Boolean).join(' ');
+
 /** One review laid out like Airbnb's: the guest's initials, name and stay, the stars (Booking.com: its score out of
  *  10, and Liked / Disliked), the text with Show more, category scores, tags, then the host's response. Low cleanliness
  *  shows the clean before the stay and who did it. Replying happens on the card, with an AI draft when set up. */
-export function ReviewCard({ review, canReply, onChanged, compact }: {
-  review: Review; canReply: boolean; onChanged?: () => void; compact?: boolean;
+export function ReviewCard({ review, canReply, onChanged, compact, isUnderRow }: {
+  review: Review; canReply: boolean; onChanged?: () => void; compact?: boolean; isUnderRow?: boolean;
 }) {
   const toast = useToast();
   const demoOn = useDemoOn();
@@ -62,6 +71,7 @@ export function ReviewCard({ review, canReply, onChanged, compact }: {
   const [showCats, setShowCats] = useState(review.isImported === true);
   const replied = r.reply != null;
   const bad = isBadReview(r.rating);
+  const state = replyState(r);
   const failed = r.replyPost?.state === 'failed';
   const booking = r.channel === 'booking_com';
   const parts = booking ? splitBooking(r.comment) : null;
@@ -103,13 +113,18 @@ export function ReviewCard({ review, canReply, onChanged, compact }: {
 
   function submit(e: FormEvent) { e.preventDefault(); const body = draft.trim(); if (body) void post(body); }
 
-  const unit = [buildingName(r.propertyName), r.unitNumber].filter(Boolean).join(' ');
+  const unit = unitLabel(r);
   const stay = stayLine(r.checkIn, r.checkOut);
+  const underRowMeta = [stay, r.isImported ? 'From the Airbnb file. Reply on Airbnb.' : null].filter(Boolean).join(' · ');
+  const shouldShowCategories = isUnderRow || showCats;
+  const spacing = isUnderRow ? 'px-3 py-3 @min-[44rem]:pl-11 @min-[44rem]:pr-4 @min-[44rem]:pb-4' : compact ? '' : 'px-4 sm:px-6 py-5';
   const cleaners = [...new Map((r.cleanJobs ?? []).flatMap(j => j.cleaners).map(c => [c.id, c])).values()];
   const cleanliness = r.categories.find(c => c.key === 'cleanliness');
 
   return (
-    <div className={cx('flex flex-col gap-3.5', compact ? '' : 'px-4 sm:px-6 py-5')}>
+    <div className={cx('flex flex-col gap-3.5', spacing)}>
+      {isUnderRow && underRowMeta && <p className="m-0 text-meta text-muted-ink">{underRowMeta}</p>}
+      {!isUnderRow && <>
       {/* Who and when: Airbnb's avatar, name and stay line. */}
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -128,9 +143,10 @@ export function ReviewCard({ review, canReply, onChanged, compact }: {
         <span className="text-meta text-muted-ink">· {fmtDate(r.reviewedAt)}</span>
         {bad && <StatusBadge entity="review" value="bad" size="sm" />}
         {r.hidden && <StatusBadge entity="review" value="hidden" size="sm" />}
-        {!r.isImported && <StatusBadge entity="review" value={replied ? (failed ? 'not_posted' : 'replied') : 'needs_reply'} size="sm" />}
+        {state && <StatusBadge entity="review" value={state} size="sm" />}
         {r.isImported && <span className="text-meta text-muted-ink">· From the Airbnb file. Reply on Airbnb.</span>}
       </div>
+      </>}
 
       {r.hidden && (
         <Notice icon="EyeOff" title="Hidden until you review the guest" tone="info">
@@ -148,12 +164,14 @@ export function ReviewCard({ review, canReply, onChanged, compact }: {
 
       {r.categories.length > 0 && (
         <div className="flex flex-col">
-          <button type="button" onClick={() => setShowCats(v => !v)} aria-expanded={showCats}
-            className="self-start bg-transparent border-none p-0 cursor-pointer [font-family:inherit] text-meta font-semibold text-ink underline underline-offset-2">
-            {showCats ? 'Hide ratings by category' : `Ratings by category${cleanliness ? ` · Cleanliness ${scaleText(cleanliness.native)}` : ''}`}
-          </button>
-          {showCats && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 mt-1.5">
+          {!isUnderRow && (
+            <button type="button" onClick={() => setShowCats(v => !v)} aria-expanded={showCats}
+              className="self-start bg-transparent border-none p-0 cursor-pointer [font-family:inherit] text-meta font-semibold text-ink underline underline-offset-2">
+              {showCats ? 'Hide ratings by category' : `Ratings by category${cleanliness ? ` · Cleanliness ${scaleText(cleanliness.native)}` : ''}`}
+            </button>
+          )}
+          {shouldShowCategories && (
+            <div className={cx('grid grid-cols-1 gap-x-8 mt-1.5', isUnderRow ? '@min-[44rem]:grid-cols-2' : 'sm:grid-cols-2')}>
               {r.categories.map(c => <CategoryRow key={c.key} k={c.key} score={c.native.value} max={c.native.max} flagKey={c.native.max === 5} />)}
             </div>
           )}

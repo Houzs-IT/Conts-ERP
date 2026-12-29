@@ -9,7 +9,7 @@ import { cx, TONE } from '../../lib/design-tokens';
 import { useUrlState } from '../finance/listKit';
 import { BAD_REVIEW_MAX, AIRBNB_CATEGORIES, CATEGORY_FLAG_BELOW, categoryLabel, categoryFlagged } from '../../lib/reviewRules';
 import { channelName, otherReviewChannels, reviewSourcesText, type ChannelReviews } from '../../lib/reviewSources';
-import { CategoryGrid, Distribution, StarMark, TenBox } from './reviewUi';
+import { CategoryGrid, Distribution, StarMark } from './reviewUi';
 import type { CategoryAverages } from './ReviewHealth';
 const Tile = StatTile;
 
@@ -110,7 +110,7 @@ export function ReviewsOverview() {
               </button>
               <button type="button" onClick={() => open({ tab: 'all', channel: 'booking_com' })} className={CARD}>
                 <span className="text-caption font-semibold uppercase tracking-[0.08em] text-muted-ink">Booking.com</span>
-                <span className="flex items-center gap-2">{bdc?.average != null ? <TenBox value={Math.round(bdc.average * 10) / 10} /> : <span className="text-heading">–</span>}<span className="text-meta text-muted-ink">/ 10</span></span>
+                <span className="text-heading font-semibold tabular-nums inline-flex items-center gap-1">{bdc?.average != null ? bdc.average.toFixed(1) : '-'} <span className="text-meta font-normal text-muted-ink">/ 10</span></span>
                 <span className="text-caption text-muted-ink">{plural(bdc?.reviews ?? 0, 'review')}</span>
               </button>
               {/* Any other channel the headline counts (Agoda, Direct), out of 5 as its reviews show it. */}

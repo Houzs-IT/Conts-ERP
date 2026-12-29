@@ -8,7 +8,8 @@ import { api, errorMessage } from '../../lib/api';
 import { count, date, plural, buildingName } from '../../lib/format';
 import { useUrlState, FilterSelect, BusyBar } from '../finance/listKit';
 import { ListToolbar } from '../../components/ListToolbar';
-import { ReviewCard, type Review } from './ReviewCard';
+import { type Review } from './ReviewCard';
+import { ReviewRow } from './ReviewRow';
 import { BAD_REVIEW_MAX, tagInfo } from '../../lib/reviewRules';
 
 interface Page {
@@ -34,22 +35,45 @@ export function ReviewFeed({ bad, canReply, fixed }: { bad: boolean; canReply: b
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const live = useRef(key);
+  const [openReviewId, setOpenReviewId] = useState<string | null>(null);
+  const shownPageCount = useRef(page);
+  shownPageCount.current = page;
+  const latestRequestId = useRef(0);
+
+  const fetchPage = (pageNumber: number) => api.get<Page>('/reviews', { ...f, ...fixed, bad: bad ? '1' : '', page: pageNumber, pageSize: PAGE });
+  const toMeta = ({ total, channexConnected, units, buildings }: Page) => ({ total, channexConnected, units, buildings });
 
   async function load(p: number) {
     setBusy(true);
-    const at = key;
+    const requestId = ++latestRequestId.current;
     try {
-      const res = await api.get<Page>('/reviews', { ...f, ...fixed, bad: bad ? '1' : '', page: p, pageSize: PAGE });
-      if (live.current !== at) return;
+      const res = await fetchPage(p);
+      if (latestRequestId.current !== requestId) return;
       setRows(prev => (p === 1 ? res.data : [...(prev ?? []), ...res.data]));
-      setMeta({ total: res.total, channexConnected: res.channexConnected, units: res.units, buildings: res.buildings });
+      setMeta(toMeta(res));
       setPage(p);
       setError(null);
     } catch (e) {
-      if (live.current === at) setError(errorMessage(e, 'Reviews could not be loaded.'));
-    } finally { if (live.current === at) setBusy(false); }
+      if (latestRequestId.current === requestId) setError(errorMessage(e, 'Reviews could not be loaded.'));
+    } finally { if (latestRequestId.current === requestId) setBusy(false); }
   }
-  useEffect(() => { live.current = key; void load(1); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function refreshShownPages() {
+    if (live.current !== key) return;
+    const requestId = ++latestRequestId.current;
+    const pageCount = shownPageCount.current;
+    setBusy(true);
+    try {
+      const responses = await Promise.all(Array.from({ length: pageCount }, (_, index) => fetchPage(index + 1)));
+      if (latestRequestId.current !== requestId) return;
+      setRows(responses.flatMap(response => response.data));
+      setMeta(toMeta(responses[0]));
+      setPage(pageCount);
+      setError(null);
+    } catch (refreshError) {
+      if (latestRequestId.current === requestId) setError(errorMessage(refreshError, 'Reviews could not be loaded.'));
+    } finally { if (latestRequestId.current === requestId) setBusy(false); }
+  }
+  useEffect(() => { live.current = key; setOpenReviewId(null); void load(1); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const more = (rows?.length ?? 0) < (meta?.total ?? 0);
   // Loads the next page when the end of the list comes into view.
@@ -100,7 +124,7 @@ export function ReviewFeed({ bad, canReply, fixed }: { bad: boolean; canReply: b
           ...(f.from || f.to ? [{ key: 'dates', label: `Reviewed: ${f.from ? date(f.from) : 'any'} to ${f.to ? date(f.to) : 'any'}`, onRemove: () => set({ from: null, to: null }) }] : []),
           ...(f.tag ? [{ key: 'tag', label: `Tag: ${tagInfo(f.tag).label}`, onRemove: () => set({ tag: null }) }] : []),
         ]}
-        count={<span className="tabular-nums">{meta ? (rows && rows.length < meta.total ? `Showing ${count(rows.length)} of ${plural(meta.total, bad ? 'bad review' : 'review')}` : plural(meta.total, bad ? 'bad review' : 'review')) : 'Loading reviews'}</span>}
+        right={<span className="text-meta text-muted-ink tabular-nums">{meta ? (rows && rows.length < meta.total ? `Showing ${count(rows.length)} of ${plural(meta.total, bad ? 'bad review' : 'review')}` : plural(meta.total, bad ? 'bad review' : 'review')) : 'Loading reviews'}</span>}
       />
       {error && <StaleBanner message={`Showing the last reviews we have. ${error}`} onRetry={() => load(1)} />}
       {rows === null ? (
@@ -115,7 +139,14 @@ export function ReviewFeed({ bad, canReply, fixed }: { bad: boolean; canReply: b
       ) : (
         <div className="relative flex flex-col gap-3">
           <BusyBar on={busy} />
-          {rows.map(r => <Card key={r.id}><ReviewCard review={r} canReply={canReply} onChanged={() => void load(1)} /></Card>)}
+          <Card>
+            <ul className="@container list-none m-0 p-0">
+              {rows.map(review => (
+                <ReviewRow key={review.id} review={review} canReply={canReply} isOpen={openReviewId === review.id}
+                  onToggle={() => setOpenReviewId(openReviewId === review.id ? null : review.id)} onChanged={() => void refreshShownPages()} />
+              ))}
+            </ul>
+          </Card>
           <div ref={end} />
           {more && <Button variant="secondary" className="self-center" loading={busy} onClick={() => load(page + 1)}>Show more ({count((meta?.total ?? 0) - rows.length)} left)</Button>}
         </div>
