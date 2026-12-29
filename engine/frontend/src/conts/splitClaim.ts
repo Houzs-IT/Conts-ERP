@@ -5,7 +5,7 @@ import { upperFill } from "../vendor/scm/lib/ocr-fill";
 import { NOT_A_BILL_LABEL, isNotABill, repeatsOf } from "../vendor/scm/lib/bill-pile-sort";
 import type { ExtractedBill } from "../vendor/scm/lib/payment-voucher-queries";
 import { purposeOfNew, purposeOfSaved, purposePayload, type PurposeDraft, type SideOf } from "./VoucherLineFor";
-import type { ClaimLine } from "./claimsQueries";
+import type { ClaimLine, SplitDraft, SplitDraftLine } from "./claimsQueries";
 
 export type SplitLine = PurposeDraft & {
   rid: number;
@@ -68,6 +68,25 @@ export function linesFromReads(sent: readonly ClaimLine[], reads: readonly Extra
     return { ...(from ? purposeOfSaved(from) : purposeOfNew([])), rid: i + 1, from, page: f.page, description: f.description || from?.description || "", accountCode: from?.accountCode || f.accountCode, amountSen: f.amountSen };
   });
   return { lines, notes };
+}
+
+/** The lines as a draft keeps them, whatever they still miss. */
+export const linesToKeep = (lines: readonly SplitLine[], sideOf: SideOf): SplitDraftLine[] => lines.map((l) => {
+  const p = purposePayload(l, sideOf(l.projectId));
+  return { fromId: l.from?.id ?? null, page: l.page, description: l.description, accountCode: l.accountCode, amountSen: l.amountSen,
+    department: p.department, subDepartmentId: p.subDepartmentId ?? null, unitId: p.unitId, projectId: p.projectId };
+});
+/** A draft's lines again; null when the claim's own lines have changed since it was saved. A line with no department yet
+ *  still asks for one, as when it was added. */
+export function linesFromDraft(sent: readonly ClaimLine[], draft: SplitDraft): SplitLine[] | null {
+  const byId = new Map(sent.flatMap((l) => (l.id ? [[l.id, l] as const] : [])));
+  if (draft.lines.some((l) => l.fromId && !byId.has(l.fromId))) return null;
+  return draft.lines.map((l, i) => {
+    const from = l.fromId ? byId.get(l.fromId)! : null;
+    const purpose = purposeOfSaved(l);
+    const asClaim = from != null && targetOf({ ...l, maintenanceIssueId: null } as ClaimLine) === targetOf({ ...from, maintenanceIssueId: null });
+    return { ...purpose, ...(l.subDepartmentId || asClaim ? {} : { legacy: undefined, saved: undefined }), rid: i + 1, from, page: l.page, description: l.description, accountCode: l.accountCode, amountSen: l.amountSen };
+  });
 }
 
 export const totalOf = (lines: readonly SplitLine[]): number => lines.reduce((n, l) => n + l.amountSen, 0);

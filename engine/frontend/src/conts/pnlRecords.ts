@@ -1,7 +1,9 @@
-// Conts only (not part of Houzs's code): Profit and loss · Rental, Cleaning and Maintenance have two sets of figures each
-// (chew, 22 Dec 2026), chew's 照记录 (from the records) and 照总账 (from the ledger); the page has a switch between them
-// and opens on the records. Rental's from the records are the Unit report's, by contract type (pnlRental.ts). A
-// team's are the team's own lines in the ledger, with what its work earns inside the company added to its income:
+// Conts only (not part of Houzs's code): Profit and loss · Rental, Cleaning, Maintenance (owner, 22 Dec 2026) and Renovation
+// (29 Dec 2026) have two sets of figures each, the owner's 照记录 (from the records) and 照总账 (from the ledger); the page has a
+// switch between them and opens on the records. Rental's from the records are the Unit report's, by contract type
+// (pnlRental.ts). Renovation's are the orders signed and their expected cost, Performance, beside the ledger's, Actual
+// (pnlReno.ts). A team's are the team's own lines in the ledger, with what its work earns inside the company added to its
+// income:
 //   · Cleaning: each clean for Rental at its internal cost. chew, of the internal cost on the cleans: "那个是我们内部的收费
 //     啊，算是cleaning 部门的income啊，他的成本应该就是开销和staff cost" (GET /accounting/reports/cleaning-charge);
 //   · Maintenance: each job a technician finishes at its department charge, worked out as Cleaning's, and what owners are
@@ -20,12 +22,13 @@ import type { PnlView } from "./profitAndLossData";
 
 /** Where a view's figures come from. */
 export type Basis = "records" | "ledger";
-export type BasisView = Extract<PnlView, "rental" | "cleaning" | "maintenance">;
+export type BasisView = Extract<PnlView, "rental" | "cleaning" | "maintenance" | "renovation">;
 export type TeamView = Extract<PnlView, "cleaning" | "maintenance">;
-export const BASIS_LABEL: Record<Basis, string> = { records: "Records", ledger: "Ledger" };
+const BASIS_LABEL: Record<Basis, string> = { records: "Records", ledger: "Ledger" };
 
 /** The records' side of each view's switch: what pointing at it says, and the line under the page's title. */
-const RECORDS_SIDE: Record<BasisView, { title: string; description: string }> = {
+type RecordsSide = { title: string; description: string };
+const RECORDS_SIDE: Record<BasisView, RecordsSide> = {
   rental: {
     title: "From the Unit report, by contract type, with Rental's own income and expenses in the ledger below Operator income",
     description: "Split by contract type, from the Unit report: profit sharing, long term, listing management and rent to rent.",
@@ -38,11 +41,17 @@ const RECORDS_SIDE: Record<BasisView, { title: string; description: string }> = 
     title: "From the records: the jobs done and the repairs charged to owners, with the team's lines in the ledger",
     description: "Jobs done at their department charge and repairs charged to owners, from the records, with the Maintenance team's lines in the ledger.",
   },
+  renovation: {
+    title: "The orders signed in the period and what they are expected to cost, with the salaries and expenses in the ledger",
+    description: "The orders signed in the period, less what they are expected to cost and the period's own salaries and expenses.",
+  },
 };
 export const LEDGER_TITLE = "From the ledger alone, by account";
-/** A view's switch: its records' side (the ledger's is the view's own description, PNL_VIEWS). null for a view with the
-    ledger's figures alone: Overall, Renovation and Company. */
-export const recordsSideOf = (view: PnlView): { title: string; description: string } | null => (view in RECORDS_SIDE ? RECORDS_SIDE[view as BasisView] : null);
+/** A view's switch: its records' side (the ledger's is the view's own description, PNL_VIEWS), and what its two sides are
+    called. null for a view with the ledger's figures alone: Overall and Company. */
+export const recordsSideOf = (view: PnlView): (RecordsSide & { labels: Record<Basis, string> }) | null => (view in RECORDS_SIDE
+  ? { ...RECORDS_SIDE[view as BasisView], labels: view === "renovation" ? { records: "Performance", ledger: "Actual" } : BASIS_LABEL }
+  : null);
 
 /* ── What the records add ───────────────────────────────────────────────── */
 
@@ -92,7 +101,7 @@ export type MaintenanceCharge = {
 /** A team's records as its page uses them: the income to add, what finance should check, and what to say under the statement. */
 export type TeamRecords = { income: RecordsIncome[]; checks: string[]; notes: string[] };
 
-const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+export const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 export const CLEANS_LABEL = "Cleans for Rental, at internal cost";
 export const JOBS_LABEL = "Jobs done, at the department charge";

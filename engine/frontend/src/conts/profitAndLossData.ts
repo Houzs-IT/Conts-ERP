@@ -10,24 +10,25 @@
 // Rental is worked out as Rental less the two teams so the three always add up to the Rental department: a line tagged
 // to any other Rental sub-department, or to none, stays in Rental. Every figure is linear (amounts, subtotals, totals),
 // so taking one P&L from another, line by line, is exact.
-// Rental, Cleaning and Maintenance have figures from their records too: pnlRecords.ts, with the switch between the records
-// and the ledger. Rental's, by contract type (PS, LT, LM, R2R) from either side, are pnlRental.ts.
+// Rental, Cleaning, Maintenance and Renovation have figures from their records too: pnlRecords.ts, with the switch between
+// the records and the ledger. Rental's, by contract type (PS, LT, LM, R2R) from either side, are pnlRental.ts; Renovation's,
+// from the orders signed, are pnlReno.ts.
 import type { Department } from "./department";
 import type { SubDepartment } from "./subDepartmentQueries";
-import { monthColumns, monthsBack, type FlatLine, type MonthColumn, type MonthlyLine } from "../vendor/scm/lib/report-monthly";
+import { monthColumns, monthlyLinesAtLevel, monthsBack, type FlatLine, type MonthColumn, type MonthlyLine } from "../vendor/scm/lib/report-monthly";
 import type { SheetTable, SheetValue } from "../vendor/scm/lib/report-sheet";
 
 export type PnlView = "overall" | "rental" | "cleaning" | "maintenance" | "renovation" | "company";
 export type Team = "cleaning" | "maintenance";
 
-/** `description`: the ledger's figures; Rental, Cleaning and Maintenance have the records' too (pnlRecords.ts). */
+/** `description`: the ledger's figures; Rental, Cleaning, Maintenance and Renovation have the records' too (pnlRecords.ts). */
 export type PnlViewInfo = { id: PnlView; label: string; title: string; description: string };
 export const PNL_VIEWS: readonly PnlViewInfo[] = [
   { id: "overall", label: "Overall", title: "Profit and loss · Overall (whole company)", description: "The Conts as a whole: every department, and the company's own lines that belong to none." },
   { id: "rental", label: "Rental", title: "Profit and loss · Airbnb › Rental", description: "The Rental department's lines in the ledger, without the Cleaning and Maintenance teams'." },
   { id: "cleaning", label: "Cleaning", title: "Profit and loss · Airbnb › Cleaning", description: "The Cleaning team's lines in the ledger." },
   { id: "maintenance", label: "Maintenance", title: "Profit and loss · Airbnb › Maintenance", description: "The Maintenance team's lines in the ledger." },
-  { id: "renovation", label: "Renovation", title: "Profit and loss · Renovation", description: "Renovation revenue, less fixtures, furniture and set-up costs." },
+  { id: "renovation", label: "Renovation", title: "Profit and loss · Renovation", description: "What was invoiced in the period, less the costs and expenses booked in it." },
   { id: "company", label: "Company", title: "Profit and loss · Company", description: "What the company itself earns and spends, kept apart from the departments." },
 ];
 
@@ -69,7 +70,7 @@ export const queryString = (q: PnlQuery): string =>
 /** A share of income in %, one decimal; none when there is no income to be a share of, or it is below zero. */
 export const pctOf = (sen: number, base: number): number | null => (base <= 0 ? null : Math.round((sen / base) * 1000) / 10);
 /** Every line's % of the P&L's income. */
-const withPcts = (lines: FlatLine[]): FlatLine[] => {
+export const withPcts = (lines: FlatLine[]): FlatLine[] => {
   const base = lines.find((l) => l.id === "tot:tradingIncome")?.amountSen ?? 0;
   return lines.map((l) => ({ ...l, pct: l.kind === "block" ? null : pctOf(l.amountSen, base) }));
 };
@@ -90,6 +91,34 @@ export function lessLines(plus: FlatLine[], minus: FlatLine[][]): FlatLine[] {
     left.push({ ...l, amountSen });
   }
   return withPcts(left.reverse());
+}
+
+/* ── A statement made of some of a P&L's lines ─────────────────────────────── */
+
+/** The ledger's lines in these blocks, headings and accounts, without the blocks' own titles and totals. */
+export const inBlocks = (ledger: readonly FlatLine[], blocks: readonly string[]): FlatLine[] => blocks.flatMap((b) => {
+  const [from, to] = [`blk:${b}`, `tot:${b}`].map((id) => ledger.findIndex((l) => l.id === id));
+  /* A heading's id is its own in one block alone. */
+  return from! < 0 || to! < 0 ? [] : ledger.slice(from! + 1, to).map((l) => ({ ...l, id: `${b}:${l.kind}:${l.id}` }));
+});
+export const sumRows = (lines: readonly FlatLine[], codes?: ReadonlySet<string>): number =>
+  lines.reduce((n, l) => (l.kind === "row" && (!codes || codes.has(l.code ?? "")) ? n + l.amountSen : n), 0);
+
+/** Headings and accounts with other amounts: an account `amountOf` has none for goes, and so does a heading left with
+    nothing under it; a heading is the sum of what is under it. */
+export function recut(lines: readonly FlatLine[], amountOf: (account: FlatLine) => number | null): FlatLine[] {
+  const out: FlatLine[] = [];
+  /* Backwards, so a heading is met after what is under it: under[d] is the sum of the lines at depth d since the last heading above them. */
+  const under: number[] = [];
+  for (const l of [...lines].reverse()) {
+    const holds = (out[out.length - 1]?.depth ?? 0) > l.depth;
+    const amountSen = l.kind === "row" ? amountOf(l) : holds ? under[l.depth + 1] ?? 0 : null;
+    if (l.kind !== "row") under[l.depth + 1] = 0;
+    if (amountSen === null) continue;
+    out.push({ ...l, amountSen });
+    under[l.depth] = (under[l.depth] ?? 0) + amountSen;
+  }
+  return out.reverse();
 }
 
 /* ── The period ─────────────────────────────────────────────────────────── */
@@ -133,11 +162,17 @@ export function tilesOf(lines: FlatLine[]): Tiles {
 
 /* ── What a cell shows, on the page and in Excel and PDF alike ──────────── */
 
-/** A line's figure in a column. `text` stands for a missing one: a dash where a contract type can have no figure on one
-    of the Unit report's lines (pnlRental.ts), else nothing. Only the profits carry their % (the design). */
+/* The profits as the design writes them (the ledger prints them in capitals). */
+const NET_LABEL: Record<string, string> = { "net:gross": "Gross profit", "net:pbt": "Profit before tax", "net:net": "Net profit" };
+/** The lines a level shows. */
+export const linesAtLevel = (lines: MonthlyLine[], level: number): MonthlyLine[] =>
+  monthlyLinesAtLevel(lines, level).map((l) => (NET_LABEL[l.id] ? { ...l, label: NET_LABEL[l.id]! } : l));
+
+/** A line's figure in a column. `text` stands for a missing one: a dash where a contract type or a brand can have no figure
+    on a line of the records (pnlRental.ts, pnlReno.ts), else nothing. Only the profits carry their % (the design). */
 export function cellOf(l: MonthlyLine, key: string): { amountSen: number | null; text: "" | "–"; pct: number | null } {
   const cell = l.kind === "block" ? undefined : l.cells[key];
-  if (!cell) return { amountSen: null, text: l.kind !== "block" && l.id.startsWith("split:") ? "–" : "", pct: null };
+  if (!cell) return { amountSen: null, text: l.kind !== "block" && /^(split|perf):/.test(l.id) ? "–" : "", pct: null };
   return { amountSen: cell.amountSen, text: "", pct: l.kind === "net" ? cell.pct : null };
 }
 

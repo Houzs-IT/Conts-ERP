@@ -2,7 +2,8 @@
 # theconts-scm, both pointed at the staging database. Runs when a push to `staging` changes it (a one-off preview)
 # and when a merge to `main` changes it (`staging` only moves through pull requests, so pushes to main are
 # watched directly). Also by hand. Publishes only the part that changed: engine/backend is the
-# server, engine/frontend the screens. Uses the repository secret CLOUDFLARE_API_TOKEN (Conts ERP account), and
+# server, engine/frontend the screens. While the repository variable STAGING_HOLD is `on`, merges to main leave
+# staging alone. Uses the repository secret CLOUDFLARE_API_TOKEN (Conts ERP account), and
 # STAGING_DB_URL to stop the deploy while the staging database has migrations pending.
 name: Deploy engine to staging
 on:
@@ -23,6 +24,7 @@ on:
 concurrency: deploy-engine-staging
 jobs:
   deploy:
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main' || vars.STAGING_HOLD != 'on'
     runs-on: ubuntu-latest
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

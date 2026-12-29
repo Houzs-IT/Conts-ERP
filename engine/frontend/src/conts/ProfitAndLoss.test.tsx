@@ -331,6 +331,7 @@ describe("profit and loss by department", () => {
 
   it("shows the fiscal year to date", async () => {
     draw("renovation");
+    fireEvent.click(screen.getByRole("button", { name: "Actual" }));
     fireEvent.click(screen.getByRole("button", { name: "Year to date" }));
     const table = await screen.findByRole("table", { name: "Profit and loss · Renovation" });
     await waitFor(() => expect(within(table).getAllByRole("columnheader").slice(1).map((h) => h.textContent)).toEqual(["Total Sep–Nov 2026", "Nov 2026", "Oct 2026", "Sep 2026"]));

@@ -18,12 +18,13 @@ export type LineAccountsResult =
 
 const norm = (v: string | null | undefined): string => String(v ?? '').trim().toUpperCase();
 
-export async function resolveLineAccounts(
+/** Each line's account, by the rule above; undefined where its sub-category and its group have none. */
+export async function findLineAccounts(
   sb: Db,
   companyId: number,
   keys: LineAccountKey[],
   which: LineAccountSide,
-): Promise<LineAccountsResult> {
+): Promise<{ ok: true; find: (k: LineAccountKey) => string | undefined } | { ok: false; reason: string }> {
   const groups = [...new Set(keys.map((k) => norm(k.group)).filter(Boolean))];
   const subs = [...new Set(keys.map((k) => norm(k.subCategory)).filter(Boolean))];
 
@@ -35,8 +36,8 @@ export async function resolveLineAccounts(
       ? Promise.resolve({ data: [], error: null })
       : sb.from('acc_sub_category_accounts').select(`sub_category_code, ${which}`).eq('company_id', companyId).in('sub_category_code', subs),
   ]);
-  if (groupRes.error) return { ok: false, status: 'post_failed', reason: `group bindings: ${groupRes.error.message}` };
-  if (subRes.error) return { ok: false, status: 'post_failed', reason: `sub-category bindings: ${subRes.error.message}` };
+  if (groupRes.error) return { ok: false, reason: `group bindings: ${groupRes.error.message}` };
+  if (subRes.error) return { ok: false, reason: `sub-category bindings: ${subRes.error.message}` };
 
   const byGroup = new Map<string, string>();
   for (const r of (groupRes.data ?? []) as Array<Record<string, unknown>>) {
@@ -49,10 +50,24 @@ export async function resolveLineAccounts(
     if (code) bySub.set(norm(String(r.sub_category_code)), code);
   }
 
-  const find = (k: LineAccountKey): string | undefined => {
-    const sub = norm(k.subCategory);
-    return (sub ? bySub.get(sub) : undefined) ?? byGroup.get(norm(k.group));
+  return {
+    ok: true,
+    find: (k) => {
+      const sub = norm(k.subCategory);
+      return (sub ? bySub.get(sub) : undefined) ?? byGroup.get(norm(k.group));
+    },
   };
+}
+
+export async function resolveLineAccounts(
+  sb: Db,
+  companyId: number,
+  keys: LineAccountKey[],
+  which: LineAccountSide,
+): Promise<LineAccountsResult> {
+  const found = await findLineAccounts(sb, companyId, keys, which);
+  if (!found.ok) return { ok: false, status: 'post_failed', reason: found.reason };
+  const { find } = found;
 
   const missing = [...new Set(keys.filter((k) => !find(k)).map((k) => {
     const g = norm(k.group) || '(no group)';

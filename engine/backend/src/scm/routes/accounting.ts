@@ -39,6 +39,7 @@ import { noUnitCostsHandler, subDepartmentSpendHandler } from '../../acc/sub-dep
 import { cleaningChargeHandler } from '../../acc/cleaning-charge';
 import { cleaningChecksHandler } from '../../acc/cleaning-checks';
 import { maintenanceChargeHandler } from '../../acc/maintenance-charge';
+import { putRenoCostRatesHandler, putSignedOnHandler, renoPerformanceHandler } from '../../acc/reno-performance';
 import { rentalSplitHandler } from '../../conts/pnl-rental-split';
 import { rentalLedgerHandler } from '../../conts/pnl-rental-ledger';
 import { moneyEntriesHandler, moneyInOutHandler } from '../../conts/money-in-out';
@@ -290,6 +291,11 @@ accounting.get('/reports/cleaning-checks', cleaningChecksHandler);
 /* Maintenance's income: the technicians' jobs at the Job list's department charge, and contractors' repairs charged to
    owners, from the records, never booked (chew 22 Dec 2026) — acc/maintenance-charge.ts. */
 accounting.get('/reports/maintenance-charge', maintenanceChargeHandler);
+/* Renovation's performance: the orders signed in a period and what they are expected to cost, never booked (owner 29 Dec
+   2026); the percentages it goes by and an order's signed day need the post key — acc/reno-performance.ts. */
+accounting.get('/reports/reno-performance', renoPerformanceHandler);
+accounting.put('/reports/reno-performance/rates', putRenoCostRatesHandler);
+accounting.put('/reports/reno-performance/contracts/:docNo/signed-on', putSignedOnHandler);
 /* Profit and loss · Rental by contract type: a month from the Unit report, through Property OS (finance, 18 Dec 2026;
    chew 22 Dec 2026) — conts/pnl-rental-split.ts. */
 accounting.get('/reports/rental-split', rentalSplitHandler);
@@ -334,6 +340,8 @@ accounting.post('/petty-cash/floats/:id/returned', pettyCash.returnedHandler);
 accounting.get('/petty-cash/receipts', pettyCash.financeReceiptsHandler);
 accounting.post('/petty-cash/receipts/check', pettyCash.checkReceiptsHandler);
 accounting.post('/petty-cash/receipts/:id/accounts', pettyCash.changeReceiptAccountsHandler);
+accounting.post('/petty-cash/receipts/:id/undo-check', pettyCash.undoCheckHandler);
+accounting.put('/petty-cash/receipts/:id/split-draft', pettyCash.saveSplitDraftHandler);
 accounting.post('/petty-cash/receipts/:id/reject', pettyCash.rejectReceiptHandler);
 accounting.post('/petty-cash/receipts/:id/repaid', pettyCash.repaidReceiptHandler);
 accounting.put('/petty-cash/receipts/:id/purchase-order', pettyCash.linkReceiptPoHandler);
