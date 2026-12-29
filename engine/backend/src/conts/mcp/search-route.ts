@@ -8,8 +8,9 @@ import { Hono } from "hono";
 import type { Env } from "../../types";
 import { activeCompanySql, allowedCompaniesSql } from "../../scm/lib/companyScope";
 import type { Db } from "../../services/renovation/load";
+import { ownRecordSearch, type OwnSearchContext } from "../../services/renovation/ownSearch";
 import { brandVisibleSql, loadBrandSide } from "../../services/projectBrandScope";
-import { AREA_OF, RENO_SEARCH_KINDS, kindsFor, renovationSearch, type RenoSearchKind } from "../../services/renovation/renovationSearch";
+import { AREA_OF, RENO_SEARCH_KINDS, kindsFor, type RenoSearchKind } from "../../services/renovation/renovationSearch";
 import { contsSavedAccess, fullEverywhere, type ContsAccess } from "../access";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -51,7 +52,7 @@ app.get("/", async (c) => {
   const limit = Number.isInteger(n) && n >= 1 && n <= 51 ? n : 10;
   const db = c.env.DB as unknown as Db;
   const levels = await searchLevelsOf(c.env, user);
-  const result = await renovationSearch(db, q, levels, {
+  const result = await ownRecordSearch(c as unknown as OwnSearchContext, user.id, levels, q, {
     active: (col) => activeCompanySql(c, col),
     allowed: (col) => allowedCompaniesSql(c, col),
     projectBrand: brandVisibleSql(await loadBrandSide(db, user)),

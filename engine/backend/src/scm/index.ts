@@ -151,6 +151,7 @@ import { hasPositionCapability } from "../services/positionCapabilities";
 import { scmWriteFreeze } from "./lib/write-freeze";
 import { venturePortalKick } from "./lib/venture-portal-kick";
 import { pickerScope, soSourceScope } from "./middleware/convert-source-scope";
+import { lineStatusScope, ownRecordWrites } from "./middleware/own-record-scope";
 import { unknownStatusInWords } from "./lib/unknown-status";
 import { migratedSoReadonly, migratedSoAmendmentReadonly } from "./lib/migrated-so-readonly";
 import { writeFreezeStatus } from "./routes/write-freeze-status";
@@ -393,6 +394,7 @@ scm.use("/onsite-twin/do/*", scmAreaGuard("scm.sales.delivery", {
     return c.req.method === "POST" && (hasPositionCapability(u, "scm.do.load") || hasPositionCapability(u, "scm.do.dispatch"));
   },
 }));
+scm.use("/onsite-twin/do/:id", ownRecordWrites("delivery_order"));
 scm.route("/onsite-twin/grn", onsiteTwinGrn);
 scm.route("/onsite-twin/do", onsiteTwinDo);
 scm.use("/grns/*", scmAreaGuard("scm.procurement.grn"));
@@ -544,6 +546,8 @@ scm.use(
    (routes/document-cancel-routes.ts). Mounted AFTER the area guard, unlike the PO
    and SO guards: no approver has to be admitted past it, so a caller is asked
    who they are before they are asked why. The DO router itself is not edited. */
+/* A change by id follows the own-records rule; ahead of the cancel guard, which records as it passes. */
+scm.use("/delivery-orders-mfg/:id/*", ownRecordWrites("delivery_order"));
 scm.use("/delivery-orders-mfg/:id/status", cancelApprovalGuard("DO"));
 scm.use("/delivery-orders-mfg/so-source/:docNo", soSourceScope("scm.sales.delivery"));
 scm.use("/delivery-orders-mfg/deliverable-so-lines", pickerScope("scm.sales.delivery"));
@@ -573,12 +577,15 @@ scm.route("/delivery-orders-mfg", deliveryOrdersMfg);
 // Writes still require edit on scm.sales.invoices.
 scm.use("/sales-invoices/*", scmAreaGuard("scm.sales.invoices", { readInheritsFrom: "scm.sales.orders" }));
 scm.use("/sales-invoices/invoiceable-do-lines", pickerScope("scm.sales.invoices"));
+scm.use("/sales-invoices/:id/*", ownRecordWrites("sales_invoice"));
 // The list's two exports — static /export/... paths, BEFORE the main router.
 scm.route("/sales-invoices", salesInvoiceExports);
 scm.route("/sales-invoices", salesInvoiceAttachments); // photos and documents (mig 0119)
 scm.route("/sales-invoices", renovationSiInfo); // renovation mode (mig 0116): GET /:id/renovation-info
 scm.route("/sales-invoices", salesInvoices);
 scm.use("/delivery-returns/*", scmAreaGuard("scm.sales.returns"));
+scm.use("/delivery-returns/returnable-do-lines", pickerScope("scm.sales.returns"));
+scm.use("/delivery-returns/:id/*", ownRecordWrites("delivery_return"));
 // The list's ONE export (every return the filters match) — a static
 // /export/rows path, so BEFORE the main router's `/:id`; same area guard.
 scm.route("/delivery-returns", deliveryReturnAttachments); // photos and documents (mig 0119)
@@ -1122,6 +1129,7 @@ import { productionOrderItemPhotos } from "./routes/production-order-item-photos
 import { productionOrderAttachments } from "./routes/doc-attachments";
 import { renovationProductionInfo } from "./routes/renovation-doc-flow";
 import { renovationDocTrail } from "./routes/renovation-doc-trail";
+scm.use("/renovation-doc-trail/lines", lineStatusScope);
 scm.route("/renovation-doc-trail", renovationDocTrail);
 scm.use("/production-orders/*", scmAreaGuard("scm.procurement.production"));
 scm.route("/production-orders/draft-deliveries", draftDeliveries);
