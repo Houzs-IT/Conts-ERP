@@ -1276,8 +1276,8 @@ export async function grnLineDownstream(
   ]);
   const lineError = piLinesRes.error ?? prLinesRes.error;
   if (lineError) return { byLine: out, error: lineError };
-  const piLines = piLinesRes.data ?? [];
-  const prLines = prLinesRes.data ?? [];
+  const piLines = piLinesRes.data;
+  const prLines = prLinesRes.data;
 
   const piIds = [...new Set(piLines.map((r) => r.purchase_invoice_id).filter(Boolean))];
   const prIds = [...new Set(prLines.map((r) => r.purchase_return_id).filter(Boolean))];
@@ -1290,12 +1290,12 @@ export async function grnLineDownstream(
   const headError = piHeadRes.error ?? prHeadRes.error;
   if (headError) return { byLine: out, error: headError };
   const piMeta = new Map<string, { docNumber: string; status: string }>();
-  for (const p of piHeadRes.data ?? []) {
+  for (const p of piHeadRes.data) {
     if ((p.status ?? '').toUpperCase() === 'CANCELLED') continue;
     piMeta.set(p.id, { docNumber: p.invoice_number ?? '—', status: (p.status ?? '').toUpperCase() });
   }
   const prMeta = new Map<string, { docNumber: string; status: string }>();
-  for (const p of prHeadRes.data ?? []) {
+  for (const p of prHeadRes.data) {
     if ((p.status ?? '').toUpperCase() === 'CANCELLED') continue;
     prMeta.set(p.id, { docNumber: p.return_number ?? '—', status: (p.status ?? '').toUpperCase() });
   }
