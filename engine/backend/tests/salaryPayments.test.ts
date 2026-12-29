@@ -2,7 +2,8 @@
    management in expenses, here as on the Profit and loss). Pinned:
      · what is paid of a month's salaries is under the accounts and teams its journal has the pay on: once all it owes is paid,
        each has the month's cost, whichever vouchers paid it, whatever team they name, through a bill or not;
-     · Dream Crafter pays its own staff: only an amount that names it is for them;
+     · Dream Crafter pays its own staff: what it is sent, less what it sent back, is its salaries as far as its pay goes, and
+       of the accruals only an amount that names it is for them;
      · the last month with a journal by then is the one, its journals together, with an entry that only moves pay; a journal
        taken back is none, nor is the opening, nor a transfer the bank sent back;
      · a month reads the same alone and in a longer period. */
@@ -22,6 +23,7 @@ const account = (account_code: string, account_name: string, section: string, ac
 const OWED = 'CURRENT LIABILITIES', COGS = 'COST OF GOODS SOLD', EXPENSES = 'EXPENSES';
 const ACCOUNTS = [
   account('310-0010', 'BANK', 'CURRENT ASSETS', true), account('400-0000', 'CREDITORS', OWED), account('410-0010', 'OWED SALARIES', OWED), account('410-0020', 'OWED EPF', OWED), account('460-0010', 'LOAN', OWED),
+  account('360-0020', 'BETWEEN THE TWO', 'CURRENT ASSETS'),
   account('606-0010', 'OPERATION ONE', COGS), account('606-0020', 'OPERATION TWO', COGS), account('913-S001', 'RUNS ONE', EXPENSES), account('914-S001', 'RUNS TWO', EXPENSES),
   account('670-0030', 'CLEANERS', COGS), account('915-S001', 'RUNS CLEANING', EXPENSES),
   account('901-S001', 'STAFF', EXPENSES), account('902-S001', 'CASUAL', EXPENSES), account('901-M002', 'MANAGEMENT', EXPENSES),
@@ -37,11 +39,11 @@ const entry = (je_no: string, entry_date: string, source_type: string, lines: Ar
     unit_id: null, project_id: null, party_code: null, party_name: null, notes: null, posted: true, reversed: false, reversed_by_je: null, ...over,
   }));
 };
-/** November's pay: The Conts' 10,000.00, of which 1,900.00 is EPF, and Dream Crafter's 2,000.00. */
+/** November's pay: The Conts' 10,000.00, of which 1,900.00 is EPF, and Dream Crafter's 2,000.00, owed to it. */
 const NOVEMBER = entry('JV-11', '2026-11-30', 'MANUAL', [
   ['901-S001', 400_000, 'general'], ['670-0030', 90_000, 'cleaning'], ['670-0030', -10_000, 'cleaning'], ['915-S001', 20_000, 'cleaning'],
   ['606-0010', 200_000, 'inhouse'], ['913-S001', 100_000, 'inhouse'], ['901-M002', 200_000],
-  ['410-0010', -810_000], ['410-0020', -190_000], ['606-0020', 150_000, 'dc'], ['914-S001', 50_000, 'dc'], ['410-0010', -200_000, 'dc'],
+  ['410-0010', -810_000], ['410-0020', -190_000], ['606-0020', 150_000, 'dc'], ['914-S001', 50_000, 'dc'], ['360-0020', -200_000, 'dc'],
 ]);
 const COST = { '901-S001': 400_000, '670-0030': 80_000, '915-S001': 20_000, '606-0010': 200_000, '913-S001': 100_000, '901-M002': 200_000 };
 const paid = (je: string, on: string, ...lines: Array<[string, number, string?]>): Row[] => entry(je, on, 'PV', [...lines, ['310-0010', -lines.reduce((s, [, sen]) => s + sen, 0)]]);
@@ -97,6 +99,46 @@ describe("a month's salaries, all paid", () => {
     // Another company's staff come on its bill: that is not what these salaries were for.
     const theirs = entry('API-1', '2026-11-30', 'API', [['901-S001', 700_000], ['400-0000', -700_000]]);
     expect(spent(await report(NOVEMBER, moves, theirs, paid('PV-1', '2026-12-05', ['410-0010', 810_000]), EPF))).toEqual({ ...COST, '606-0010': 250_000, '913-S001': 50_000 });
+  });
+});
+
+describe('Dream Crafter, which is owed its pay and is sent money every month', () => {
+  /** Money sent to it, or below zero sent back. */
+  const sent = (je: string, on: string, sen: number, tag?: string): Row[] => entry(je, on, sen > 0 ? 'PV' : 'RCT', [['360-0020', sen, tag], ['310-0010', -sen]]);
+  const rows = async (...entries: Row[][]): Promise<Record<string, number>> => {
+    const out: Record<string, number> = {};
+    for (const f of (await report(...entries)).figures) out[f.row] = (out[f.row] ?? 0) - f.sen;
+    return out;
+  };
+  const OPERATION = 'cost/renovation/salaries/606-0020', RUNS = 'salary/914-S001';
+
+  test('what it is sent is its salaries, whatever team the line names, and more than its pay stays between the two', async () => {
+    for (const tag of ['company', 'dc', ':supply']) {
+      expect(await rows(NOVEMBER, sent('PV-1', '2026-12-04', 200_000, tag))).toEqual({ [OPERATION]: 150_000, [RUNS]: 50_000 });
+    }
+    expect(await rows(NOVEMBER, sent('PV-1', '2026-12-04', 100_000))).toEqual({ [OPERATION]: 75_000, [RUNS]: 25_000 });
+    // Each month by itself: what one had over is no part of the next one's.
+    const october = entry('JV-10', '2026-10-31', 'MANUAL', [['606-0020', 60_000, 'dc'], ['914-S001', 40_000, 'dc'], ['360-0020', -100_000, 'dc']]);
+    expect(await rows(october, NOVEMBER, sent('PV-1', '2026-11-04', 107_000), sent('PV-2', '2026-12-04', 230_000)))
+      .toEqual({ [OPERATION]: 210_000, [RUNS]: 90_000, 'loans-out/360-0020': 37_000 });
+  });
+
+  test('less what it sent back in the month, and with what its staff were paid here', async () => {
+    const back = sent('OR-1', '2026-12-08', -40_000);
+    expect(await rows(NOVEMBER, back, sent('PV-1', '2026-12-04', 200_000), sent('PV-2', '2026-12-15', 10_000))).toEqual({ [OPERATION]: 127_500, [RUNS]: 42_500 });
+    expect(await rows(NOVEMBER, sent('PV-1', '2026-12-04', 150_000), back, paid('PV-2', '2026-12-07', ['410-0010', 120_000, 'dc'])))
+      .toEqual({ [OPERATION]: 150_000, [RUNS]: 50_000, 'loans-out/360-0020': 30_000 });
+  });
+
+  test('what it sent back past what it was sent, and all of it in a month whose journal has no pay of its, stay between the two', async () => {
+    expect(await rows(NOVEMBER, sent('OR-1', '2026-12-08', -40_000))).toEqual({ 'loans-in/360-0020': -40_000 });
+    const october = entry('JV-10', '2026-10-31', 'MANUAL', [['901-S001', 100_000, 'general'], ['410-0010', -100_000]]);
+    expect(await rows(october, sent('PV-1', '2026-11-04', 200_000), sent('OR-1', '2026-11-08', -40_000))).toEqual({ 'loans-out/360-0020': 200_000, 'loans-in/360-0020': -40_000 });
+  });
+
+  test('what it paid for the company is no journal of salaries', async () => {
+    const forUs = entry('JV-12', '2026-12-01', 'MANUAL', [['901-S001', 5_000], ['360-0020', -5_000]]);
+    expect(spent(await report(NOVEMBER, forUs, paid('PV-1', '2026-12-05', ['410-0010', 810_000]), EPF))).toEqual(COST);
   });
 });
 

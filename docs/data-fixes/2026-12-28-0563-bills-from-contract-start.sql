@@ -1,3 +1,8 @@
+-- APPLIED to production on 28 Dec 2026 (23:28 Malaysian time) as migration 0563_bills_from_contract_start
+-- (migrate-production.yml, --only=0563_bills_from_contract_start, the dry run first), after #2156 was merged. Kept here, not in
+-- migrations-pg: a one-off change of production rows; public.pos_migrations keeps its row. The run ended green: 10 bills of 6
+-- units and their 10 owner lines went to the month the unit's contract starts. Checked the same evening (read only): nothing
+-- else in those rows changed, and the bills' entries in the ledger stayed in the bills' own month.
 -- 0563_bills_from_contract_start: a utility bill entered for a month before its unit's contract is deducted from the
 -- month the contract starts, and so are its owner lines (chew agreed on 28 Dec 2026, on two new units seen on the Unit
 -- report of the month before their contract).

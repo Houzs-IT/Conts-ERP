@@ -60,7 +60,8 @@ const REST: Plan = [
   /* Any other account of the balance sheet. */
   { id: 'assets', in: 'Add: Assets sold and deposits returned', out: 'Less: Assets bought and deposits paid', under: ['2', '3', '4', 'any other'] },
   { total: 'before-loans', label: 'Net cash change before loans' },
-  /* Money lent and borrowed: capital, related companies, directors, the people the company owes, banks, hire purchase. */
+  /* Money lent and borrowed: capital, related companies, directors, the people the company owes, banks, hire purchase. What
+     Dream Crafter was sent for its salaries is with the salaries (salary-payments.ts). */
   { id: 'loans', in: 'Add: Loans and related parties', out: 'Less: Loans and related parties', under: ['1', '305-H001', '36', '405-0001', '405-0002', '420-1', '45', '46', '495-'] },
   { total: 'net', label: 'Receipts less payments' },
 ];
