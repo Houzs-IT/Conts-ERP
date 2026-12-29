@@ -12,6 +12,7 @@
 // Finance can switch the check off (acc_company_settings.project_limit_check; chew 4 Nov 2026): nothing is then
 // refused or flagged over its limit, and the limit left still shows, for reference.
 import { mapBounded } from '../scm/lib/concurrency';
+import { creditCountedTwice } from '../scm/lib/credit-once';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { receiptCountsForLimit, type ReceiptStatus } from './petty-cash';
 import { requestReservation } from './payment-requests';
@@ -144,7 +145,7 @@ async function claimsOnProject(sb: Db, companyId: number, projectId: number): Pr
   return { ok: true, usedSen, reservedSen };
 }
 
-type PayRow = { id: string; amount_sen: number; method: string | null };
+type PayRow = { id: string; amount_sen: number; method: string | null; sales_invoice_id?: string };
 
 /** The money of these payment rows that counts as received. A customer payment counts once finance has confirmed it
  *  (its official receipt is FORMAL — SOP 4.2/4.5: 财务核对银行确实收到 → 才算已收，项目额度才增加); a 'converted' row is
@@ -157,7 +158,8 @@ async function receivedOf(sb: Db, companyId: number, source: 'SOPAY' | 'SIPAY', 
   return { ok: true, sen: rows.filter((p) => !needsConfirm(p) || conf.ids.has(String(p.id))).reduce((s, p) => s + Number(p.amount_sen ?? 0), 0) };
 }
 
-/** What the customer of a project has paid: the confirmed payments on its sales orders and on their invoices. */
+/** What the customer of a project has paid: the confirmed payments on its sales orders and on their invoices. What they paid
+ *  past an invoice, or on one cancelled since, is their credit: once the next invoice takes it, it counts there alone. */
 async function projectReceived(sb: Db, companyId: number, projectId: number): Promise<{ ok: true; sen: number } | Fail> {
   const { data: sos, error } = await sb.from('mfg_sales_orders').select('doc_no, status').eq('company_id', companyId).eq('project_id', projectId);
   if (error) return { ok: false, error: error.message };
@@ -165,20 +167,26 @@ async function projectReceived(sb: Db, companyId: number, projectId: number): Pr
   if (docNos.length === 0) return { ok: true, sen: 0 };
   const [sop, sis] = await Promise.all([
     sb.from('mfg_sales_order_payments').select('id, amount_sen, method').eq('company_id', companyId).in('so_doc_no', docNos),
-    sb.from('sales_invoices').select('id, status').eq('company_id', companyId).in('so_doc_no', docNos),
+    sb.from('sales_invoices').select('id, status, total_sen, debtor_code').eq('company_id', companyId).in('so_doc_no', docNos),
   ]);
   if (sop.error) return { ok: false, error: sop.error.message };
   if (sis.error) return { ok: false, error: sis.error.message };
   const so = await receivedOf(sb, companyId, 'SOPAY', (sop.data ?? []) as PayRow[]);
   if (!so.ok) return so;
   let sen = so.sen;
-  const siIds = ((sis.data ?? []) as Array<{ id: string; status: string }>).filter((s) => !['DRAFT', 'CANCELLED', 'VOID'].includes(String(s.status).toUpperCase())).map((s) => s.id);
+  const invoices = (sis.data ?? []) as Array<{ id: string; status: string; total_sen: number | null; debtor_code: string | null }>;
+  const siIds = invoices.filter((s) => !['DRAFT', 'CANCELLED', 'VOID'].includes(String(s.status).toUpperCase())).map((s) => s.id);
   if (siIds.length > 0) {
-    const { data: sip, error: sipErr } = await sb.from('sales_invoice_payments').select('id, amount_sen, method').eq('company_id', companyId).in('sales_invoice_id', siIds);
+    const { data: sip, error: sipErr } = await sb.from('sales_invoice_payments').select('id, sales_invoice_id, amount_sen, method').eq('company_id', companyId).in('sales_invoice_id', siIds);
     if (sipErr) return { ok: false, error: sipErr.message };
-    const si = await receivedOf(sb, companyId, 'SIPAY', (sip ?? []) as PayRow[]);
+    const pays = (sip ?? []) as PayRow[];
+    const [si, twice] = await Promise.all([
+      receivedOf(sb, companyId, 'SIPAY', pays),
+      creditCountedTwice(sb, companyId, { invoices, pays, keyOf: () => String(projectId) }, { confirmedOnly: true }),
+    ]);
     if (!si.ok) return si;
-    sen += si.sen;
+    if (twice.error) return { ok: false, error: twice.error.message };
+    sen += Math.max(0, twice.data.reduce((s, r) => s + r.amount_sen, si.sen));
   }
   return { ok: true, sen };
 }

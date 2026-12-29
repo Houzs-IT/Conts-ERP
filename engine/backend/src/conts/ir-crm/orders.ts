@@ -14,6 +14,7 @@
 // Whether the 1st payment is in is the order page's own answer (services/renovation/beta paymentsOf over billingViews): the
 // money fills the payments in order, and one is received once finance has confirmed money that covers it.
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { creditCountedTwice } from "../../scm/lib/credit-once";
 import { chunkIn, paginateAll } from "../../scm/lib/paginate-all";
 import { billingViews } from "../../scm/lib/renovation-billing";
 import { paymentsOf, stepMoneyOf } from "../../services/renovation/beta";
@@ -45,7 +46,8 @@ export interface IrOrder {
   docNo: string; date: string; status: string; onHold: boolean; side: Side; sideFrom: SideFrom; brand: string;
   salespersonId: string; customer: string; projectCode: string; projectName: string;
   totalSen: number; paidSen: number; balanceSen: number;
-  /** Money in by day, order payments and receipts on its live invoices. Less than paidSen when some was paid before this ERP. */
+  /** Money in by day, order payments and receipts on its live invoices, what was paid past one and spent on the next counted once.
+   *  Less than paidSen when some was paid before this ERP. */
   payments: Array<{ on: string; sen: number }>;
   /** Approved variation orders, already inside totalSen. */
   variations: Array<{ no: string; on: string; sen: number }>;
@@ -156,7 +158,7 @@ export async function ordersOf(scm: Scm, people: string[], after: string, batche
     rowsIn(docs, (b, f, t) => scm.from("mfg_sales_orders").select("doc_no, project_id").in("doc_no", b).order("doc_no").range(f, t), "projects of orders"),
     rowsIn(docs, (b, f, t) => scm.from("reno_so_contracts").select("so_doc_no, brand_id").in("so_doc_no", b).order("so_doc_no").range(f, t), "contracts"),
     rowsIn(docs, (b, f, t) => scm.from("mfg_sales_order_payments").select("id, so_doc_no, paid_at, amount_sen").in("so_doc_no", b).order("id").range(f, t), "order payments"),
-    rowsIn(docs, (b, f, t) => scm.from("sales_invoices").select("id, so_doc_no, status").in("so_doc_no", b).order("id").range(f, t), "invoices"),
+    rowsIn(docs, (b, f, t) => scm.from("sales_invoices").select("id, so_doc_no, status, total_sen, debtor_code").in("so_doc_no", b).order("id").range(f, t), "invoices"),
     rowsIn(docs, (b, f, t) => scm.from("reno_variation_orders").select("so_doc_no, vo_no, doc_date, approved_at, net_sen").eq("status", "APPROVED").in("so_doc_no", b).order("vo_no").range(f, t), "variations"),
     rowsIn(docs, (b, f, t) => scm.from("ir_crm_handoffs").select("so_doc_no, quote_ref").in("so_doc_no", b).order("quote_ref").range(f, t), "quotations"),
     batches(docs),
@@ -166,11 +168,13 @@ export async function ordersOf(scm: Scm, people: string[], after: string, batche
   const docOfInvoice = new Map(invoices.filter((i) => !["CANCELLED", "DRAFT"].includes(text(i.status).toUpperCase())).map((i) => [text(i.id), text(i.so_doc_no)]));
   const projectOf = new Map(bases.map((b) => [text(b.doc_no), text(b.project_id)]));
   const [receipts, projects] = await Promise.all([
-    rowsIn([...docOfInvoice.keys()], (b, f, t) => scm.from("sales_invoice_payments").select("id, sales_invoice_id, paid_at, amount_sen").in("sales_invoice_id", b).order("id").range(f, t), "receipts"),
+    rowsIn([...docOfInvoice.keys()], (b, f, t) => scm.from("sales_invoice_payments").select("id, sales_invoice_id, paid_at, amount_sen, method").in("sales_invoice_id", b).order("id").range(f, t), "receipts"),
     rowsIn([...new Set([...projectOf.values()].filter(Boolean))], (b, f, t) => scm.schema("public").from("projects").select("id, code, name, brand").in("id", b).order("id").range(f, t), "projects"),
   ]);
+  const twice = await creditCountedTwice(scm, COMPANY, { invoices, pays: receipts, keyOf: (i) => text(i.so_doc_no) });
+  if (twice.error) throw new Error(`customer credit: ${twice.error.message}`);
 
-  const money = grouped([...paid, ...receipts.map((r) => ({ ...r, so_doc_no: docOfInvoice.get(text(r.sales_invoice_id)) }))], "so_doc_no");
+  const money = grouped([...paid, ...receipts.map((r) => ({ ...r, so_doc_no: docOfInvoice.get(text(r.sales_invoice_id)) })), ...twice.data.map((r) => ({ ...r, so_doc_no: r.key }))], "so_doc_no");
   const vosOf = grouped(variations, "so_doc_no");
   const quoteOf = new Map(quotes.map((x) => [text(x.so_doc_no), text(x.quote_ref)]));
   const projectById = new Map(projects.map((p) => [text(p.id), p])), contractOf = new Map(contracts.map((c) => [text(c.so_doc_no), c]));

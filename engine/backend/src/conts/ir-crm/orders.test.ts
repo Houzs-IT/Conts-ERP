@@ -105,6 +105,16 @@ describe("the orders of the people named", () => {
     expect((await ordersOf(scm, [ADA], "")).orders[0].payments).toEqual([{ on: "2026-12-03", sen: 500_000 }, { on: "2026-12-05", sen: 2_500_000 }]);
   });
 
+  it("dates what was paid past an invoice once, on the day it was paid, not again on the next invoice's", async () => {
+    const { scm, asked } = book([so("TC-1")], {
+      sales_invoices: [{ id: "i1", so_doc_no: "TC-1", status: "PAID", total_sen: 1_000_000, debtor_code: "301-T001" }, { id: "i2", so_doc_no: "TC-1", status: "SENT", total_sen: 1_000_000, debtor_code: "301-T001" }],
+      sales_invoice_payments: [{ id: "r1", sales_invoice_id: "i1", paid_at: "2026-12-05", amount_sen: 1_050_000, method: "transfer" }, { id: "r2", sales_invoice_id: "i2", paid_at: "2026-12-10", amount_sen: 50_000, method: "credit" }],
+      customer_credits: [{ id: "k1", debtor_code: "301-T001", source_type: "OVERPAY", amount_sen: 50_000, entry_date: "2026-12-05" }, { id: "k2", debtor_code: "301-T001", source_type: "APPLIED_TO_SI", amount_sen: -50_000, entry_date: "2026-12-10" }],
+    });
+    expect((await ordersOf(scm, [ADA], "")).orders[0].payments).toEqual([{ on: "2026-12-05", sen: 1_050_000 }]);
+    expect(asked.map((a) => a.columns).join()).not.toMatch(/phone|address|note|cost|margin|slip/);
+  });
+
   it("names the approved variations and the payments its terms set", async () => {
     const { scm } = book([so("TC-1")], {
       reno_variation_orders: [{ so_doc_no: "TC-1", vo_no: "VO-1", doc_date: "2026-12-10", approved_at: "2026-12-11T00:00:00Z", net_sen: 250_000, status: "APPROVED" }, { so_doc_no: "TC-1", vo_no: "VO-2", doc_date: "2026-12-12", net_sen: 9, status: "DRAFT" }],

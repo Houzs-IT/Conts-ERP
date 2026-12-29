@@ -49,6 +49,7 @@ import { readContractHead, recomputeSoHeader, RENO_LIVE_STATUSES } from './renov
 import type { RenoActor } from './renovation-quotation';
 import { BP_SCALE, instalmentBillRange, instalmentPreview, instalmentVoShares, nextInstalmentAmount, type VoMoney } from '../shared/renovation-money';
 import { fmtSen } from '../shared/format';
+import { creditNotMoney } from './credit-once';
 import { renderRenoDescription } from './reno-invoice-description';
 import { DEFAULT_RENO_DESCRIPTION_CONTS, isContsBranding } from '../../acc/einvoice-settings';
 import { MAX_DESCRIPTION } from '../../acc/einvoice-build';
@@ -346,15 +347,12 @@ export function assembleView(
 ): BillingView {
   /* A cancelled invoice or credit note billed nothing: its instalment is due again and its amount does not count. */
   const live = bills.filter((b) => b.si_status !== 'CANCELLED' && b.cn_status !== 'CANCELLED');
-  /* Money paid past an invoice counts there until its credit is spent (see the header). Which credit was spent is not known
-     where the customer had others, so it is taken to be this contract's own first, then what finance has not confirmed: the
-     contract may then read too little received, never too much. */
+  /* Money paid past an invoice counts there until its credit is spent (see the header; the rule is credit-once creditNotMoney). */
   const paidPastSen = live.reduce((s, b) => s + (b.kind === 'INVOICE' && b.si_total_sen != null ? Math.max(0, Number(b.paid_sen ?? 0) - Number(b.si_total_sen)) : 0), 0);
   const ofCredit = (key: 'credit_used_sen' | 'credit_waits_sen' | 'credit_missing_sen') => Math.max(0, ...live.map((b) => Number(b[key] ?? 0)));
-  const usedSen = ofCredit('credit_used_sen');
-  const spentSen = Math.min(paidPastSen, usedSen);
+  const { spentSen, unbackedSen } = creditNotMoney({ paidPastSen, usedSen: ofCredit('credit_used_sen'), waitsSen: ofCredit('credit_waits_sen'), missingSen: ofCredit('credit_missing_sen') });
   /* What no confirmed money stands behind waits on the last invoices that took credit. */
-  let unbacked = Math.min(ofCredit('credit_waits_sen'), usedSen - spentSen) + ofCredit('credit_missing_sen');
+  let unbacked = unbackedSen;
   const unbackedOf = new Map<string, number>();
   for (const b of [...live].sort((x, y) => Number(y.seq) - Number(x.seq))) {
     const sen = Math.min(unbacked, Number(b.credit_taken_sen ?? 0));

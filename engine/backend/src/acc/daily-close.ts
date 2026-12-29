@@ -33,6 +33,7 @@ export function bucketPayments(
   for (const r of rows) {
     if (r.method === 'imported') continue; // migration-era, never part of a day's takings
     if (r.method === 'converted') continue; // moved from a cancelled order — no money passed the till (docs/bugs/0927)
+    if (r.method === 'credit') continue; // the customer's credit taken by an invoice — the till had it the day they paid
     const key =
       r.method === 'cash' ? 'cash'
       : r.method === 'transfer' ? 'transfer'

@@ -168,6 +168,20 @@ describe('renovation project status rows', () => {
     expect((await renoProjectRows(paid, CO, '2026-11-30'))[0]!.workAheadOfMoney).toBe(false); // 63.6% collected
   });
 
+  /* RM 10,500 on the first invoice, RM 10,000; the second, RM 40,000, takes the RM 500 over on the 13th (scm/lib/credit-once). */
+  it('what a customer paid past an invoice counts once, and covers no more than was paid on the day it is taken over', async () => {
+    const pay = (id: string, on: string, day: string, sen: number, method = 'transfer'): Row => ({ id, company_id: CO, sales_invoice_id: on, paid_at: `2026-11-${day}`, amount_sen: sen, method });
+    const credit = (id: string, day: string, sen: number, source_type: string): Row => ({ id, company_id: CO, debtor_code: '301-M002', source_type, amount_sen: sen, entry_date: `2026-11-${day}` });
+    const w = world({
+      sales_invoices: world().tables.sales_invoices!.map((i) => ({ ...i, debtor_code: '301-M002' })),
+      sales_invoice_payments: [pay('p1', 'si1', '05', 1_050_000), pay('p2', 'si2', '12', 3_920_000), pay('c1', 'si2', '13', 50_000, 'credit'), pay('p3', 'si2', '27', 30_000)],
+      customer_credits: [credit('k1', '05', 50_000, 'OVERPAY'), credit('k2', '13', -50_000, 'APPLIED_TO_SI')],
+    });
+    const at = async (day: string) => { const [r] = await renoProjectRows(w, CO, day); return [r!.receivedSen, r!.gapsByPaymentDays[0]]; };
+    /* RM 50,000 invoiced: RM 49,700 in by the 12th does not cover it, and no more came in on the 13th; the last RM 300, on the 27th, does. */
+    expect([await at('2026-11-05'), await at('2026-11-12'), await at('2026-11-13'), await at('2026-11-30')]).toEqual([[1_050_000, null], [4_970_000, null], [4_970_000, null], [5_000_000, 22]]);
+  });
+
   it('gaps by invoice and by payment', async () => {
     const [r] = await renoProjectRows(world(), CO, '2026-11-30');
     expect(r!.gapsByInvoiceDays).toEqual([10, null, null]);
