@@ -275,6 +275,68 @@ describe('a bill paid after the cut-over (chew, 23 Nov 2026)', () => {
   });
 });
 
+describe("a payment the ERP books on a document counts by its own date (29 Dec 2026)", () => {
+  /** The ledger as the check reads it: the opening journal, and nothing else yet. */
+  async function opened(over: Record<string, Row[]> = {}) {
+    const sb = world({ sales_invoice_payments: [], pv_allocations: [], ...over });
+    await importOpeningJournal(sb, CO, BALANCED, ACTOR);
+    const je = sb.tables.journal_entries[0];
+    sb.tables.v_gl_entries = sb.tables.journal_entry_lines.map((l) => gl({ ...l, entry_date: je.entry_date }));
+    return sb;
+  }
+  const gl = (l: Row): Row => ({ company_id: CO, posted: true, reversed: false, reversed_by_je: null, source_type: 'OPENING', source_doc_no: null, ...l });
+  type World = Awaited<ReturnType<typeof opened>>;
+  /** A customer's payment on an invoice. Booked, it has an entry named by the payment's id, off the customers' control;
+      waiting for finance it has none. */
+  function pay(sb: World, p: { id: string; invoice: string; on: string; sen: number; entry?: 'live' | 'reversed' | 'none' }) {
+    sb.tables.sales_invoice_payments.push({ id: p.id, company_id: CO, sales_invoice_id: p.invoice, paid_at: p.on, method: 'transfer', amount_sen: p.sen });
+    if (p.entry === 'none') return;
+    const flags = { posted: true, reversed: p.entry === 'reversed', reversed_by_je: p.entry === 'reversed' ? `JE-${p.id}-R` : null };
+    sb.tables.journal_entries.push({ id: `je-${p.id}`, je_no: `JE-${p.id}`, company_id: CO, source_type: 'SIPAY', source_doc_no: p.id, entry_date: p.on, ...flags });
+    sb.tables.v_gl_entries.push(gl({ account_code: '300-0000', debit_sen: 0, credit_sen: p.sen, entry_date: p.on, source_type: 'SIPAY', source_doc_no: p.id, ...flags }));
+  }
+
+  test("AutoCount's own invoice: one dated by the day comes off it, as off the control; one dated later, one waiting for finance and a reversed one do not", async () => {
+    const sb = await opened();
+    await importOpeningReceivables(sb, CO, [{ docNo: 'IV-1', debtorName: 'A', debtorCode: '300-A001', invoiceDate: '2026-10-05', dueDate: '2026-11-04', outstandingSen: 50_000 }], ACTOR);
+    const iv = sb.tables.sales_invoices[0]!;
+    pay(sb, { id: 'p-by', invoice: iv.id, on: '2026-11-30', sen: 12_000 });
+    pay(sb, { id: 'p-later', invoice: iv.id, on: '2026-12-01', sen: 8_000 });
+    pay(sb, { id: 'p-waiting', invoice: iv.id, on: '2026-11-26', sen: 5_000, entry: 'none' });
+    pay(sb, { id: 'p-reversed', invoice: iv.id, on: '2026-11-24', sen: 3_000, entry: 'reversed' });
+    iv.paid_sen = 28_000;
+    const r = await openingCheck(sb, CO);
+    expect(r.ok && r.controls[0]).toMatchObject({ accountCode: '300-0000', controlSen: 38_000, documentsSen: 38_000, erpDocuments: 0 });
+  });
+
+  test("the ERP's own invoice: what was paid after the day goes back on, whether or not finance has confirmed it", async () => {
+    const sb = await opened({ sales_invoices: [{ id: 'si-1', company_id: CO, invoice_number: 'SI-1', debtor_code: '300-A001', invoice_date: '2026-11-20',
+      total_sen: 30_000, paid_sen: 27_000, status: 'PARTIALLY_PAID', opening_balance: false, migrated_no_stock: false }] });
+    pay(sb, { id: 'p-by', invoice: 'si-1', on: '2026-11-25', sen: 10_000 });
+    pay(sb, { id: 'p-later', invoice: 'si-1', on: '2026-12-05', sen: 15_000 });
+    pay(sb, { id: 'p-waiting', invoice: 'si-1', on: '2026-12-06', sen: 2_000, entry: 'none' });
+    const r = await openingCheck(sb, CO);
+    expect(r.ok && r.controls[0]).toMatchObject({ accountCode: '300-0000', documentsSen: 20_000, erpDocuments: 1 });
+  });
+
+  test("AutoCount's own bill: a voucher dated by the day comes off it; a later one, a cancelled one and an advance applied do not", async () => {
+    const sb = await opened({ payment_vouchers: [
+      { id: 'pv-by', company_id: CO, voucher_date: '2026-11-30', status: 'POSTED' },
+      { id: 'pv-later', company_id: CO, voucher_date: '2026-12-01', status: 'POSTED' },
+      { id: 'pv-cancelled', company_id: CO, voucher_date: '2026-11-25', status: 'CANCELLED' },
+      { id: 'pv-ahead', company_id: CO, voucher_date: '2026-09-01', status: 'POSTED' },
+    ] });
+    await importOpeningPayables(sb, CO, [{ docNo: 'PI-1', supplierCode: '400-T001', invoiceDate: '2026-10-01', dueDate: '2026-10-31', outstandingSen: 30_000 }], ACTOR);
+    const bill = sb.tables.purchase_invoices[0]!;
+    const applied = (id: string, pv: string, sen: number, advance = false): Row => ({ id, company_id: CO, pv_id: pv, pi_id: bill.id, ap_invoice_id: null, applied_sen: sen, from_advance: advance, created_at: '2026-11-26T02:00:00Z' });
+    sb.tables.pv_allocations.push(applied('a1', 'pv-by', 6_000), applied('a2', 'pv-later', 4_000), applied('a3', 'pv-cancelled', 2_000), applied('a4', 'pv-ahead', 1_000, true));
+    bill.paid_sen = 11_000;
+    sb.tables.v_gl_entries.push(gl({ account_code: '400-0000', debit_sen: 6_000, credit_sen: 0, entry_date: '2026-11-30', source_type: 'PV', source_doc_no: 'pv-by' }));
+    const r = await openingCheck(sb, CO);
+    expect(r.ok && r.controls.find((c) => c.accountCode === '400-0000')).toMatchObject({ controlSen: 24_000, documentsSen: 24_000, erpDocuments: 0 });
+  });
+});
+
 describe('the opening routes', () => {
   async function call(perms: string[], path: string, body?: unknown) {
     const { Hono } = await import('hono');
