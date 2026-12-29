@@ -31,6 +31,7 @@ import {
 import { TeamMemberProfile } from "./TeamMemberProfile";
 import { useMemberSignIn } from "./useMemberSignIn";
 import { TeamInviteModal } from "./TeamInviteModal";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* Directory — the redesigned Team home (design handoff screen 01).
  * Department tree pinned left, dense member table right, dark bulk-action
@@ -243,7 +244,7 @@ export function TeamDirectory({
       tokenStore.set(res.token, true);
       window.location.assign("/");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not log in as this member");
+      toast.error(userErrorText(e, "Could not log in as this member"));
     }
   }
 

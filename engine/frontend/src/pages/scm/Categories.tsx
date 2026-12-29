@@ -72,7 +72,8 @@ import {
 } from "lucide-react";
 import { Button } from "../../components/Button";
 import { HeroImageEditor } from "../../components/scm/HeroImageEditor";
-import { classifyLoadError, errMsg } from "../../components/scm/PhotoGallery";
+import { classifyLoadError } from "../../components/scm/PhotoGallery";
+import { userErrorText } from "../../lib/error-sentences";
 import { authedFetch } from "../../vendor/scm/lib/authed-fetch";
 import { writeFailedAs } from "../../vendor/scm/lib/mutation-error";
 import { cn } from "../../lib/utils";
@@ -375,7 +376,7 @@ export function Categories() {
       )}
       {loadStatus === "error" && !catsQ.isLoading && (
         <div className="rounded-md border border-err/40 bg-err/5 p-3 text-[12px] text-err">
-          Couldn't load categories: {errMsg(catsQ.error)}
+          Couldn't load categories: {userErrorText(catsQ.error, "Try again.")}
         </div>
       )}
 
@@ -637,7 +638,7 @@ function CategoryForm({
       }
       onClose();
     } catch (e) {
-      setFormError(errMsg(e));
+      setFormError(userErrorText(e, "The category was not saved. Refresh to check, then try again."));
     }
   };
 
@@ -815,7 +816,7 @@ function DeleteConfirm({
       onClose();
     } catch (e) {
       // 409 carries the "category_in_use" payload; surface it inline.
-      const msg = errMsg(e);
+      const msg = e instanceof Error ? e.message : String(e);
       // Best-effort extract — server returns the count + sample_models inside
       // the error body. The vendored authedFetch stringifies error bodies; we
       // look for the marker phrase to detect the gated 409.

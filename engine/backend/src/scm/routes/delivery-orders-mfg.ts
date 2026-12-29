@@ -4478,7 +4478,7 @@ deliveryOrdersMfg.patch('/:id', async (c) => {
      same column can't be set to a stray value from either edit surface. */
   if (updates.delivery_substatus != null && updates.delivery_substatus !== '' &&
       !(HC_SUBSTATUS_VALUES as readonly string[]).includes(String(updates.delivery_substatus))) {
-    return c.json({ error: 'invalid_substatus', reason: `delivery_substatus must be one of: ${HC_SUBSTATUS_VALUES.join(', ')} (or blank).` }, 400);
+    return c.json({ error: 'invalid_substatus', reason: `Choose a delivery status from the list: ${HC_SUBSTATUS_VALUES.join(', ')}, or leave it blank.` }, 400);
   }
   if (updates.delivery_substatus === '') updates.delivery_substatus = null;
 

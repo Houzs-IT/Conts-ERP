@@ -960,7 +960,7 @@ app.post("/kill-scopes", async (c) => {
   const scopeType = String(body.scopeType ?? "").toUpperCase();
   const scopeValue = String(body.scopeValue ?? "").trim();
   if (!["COMPANY", "CLASS", "TOOL"].includes(scopeType) || !scopeValue) {
-    return c.json({ success: false, error: "scopeType (COMPANY|CLASS|TOOL) and scopeValue are required" }, 400);
+    return c.json({ success: false, error: "Choose what to pause: a company, a class or a tool, and name it." }, 400);
   }
   const paused = body.paused !== false;
   const user = c.get("user") as { id?: string | number } | undefined;

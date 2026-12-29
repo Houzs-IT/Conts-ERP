@@ -10,6 +10,7 @@ import { Button } from '../../components/Button';
 import { PageHeader } from '../../components/Layout';
 import { cn } from '../../lib/utils';
 import { resolveApiAssetUrl } from '../../components/scm/PhotoGallery';
+import { userErrorText } from '../../lib/error-sentences';
 
 type HinlimStockRow = {
   hinlimId: string;
@@ -285,7 +286,7 @@ export function HinlimStock() {
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-sm font-semibold text-err">Hin Lim stock did not load</span>
             <span className="text-[13px] text-ink-secondary">
-              {loadError instanceof Error ? loadError.message : 'No answer from the server.'}
+              {userErrorText(loadError, 'No answer from the server.')}
             </span>
           </div>
           <Button type="button" variant="secondary" className="min-h-11 shrink-0" disabled={isAskingHinlim} onClick={retryLoad}>

@@ -540,7 +540,7 @@ export const balanceSheetReport = async (c: any): Promise<Response> => {
   if (!co.ok) return c.json(co.refusal, 409);
   const asOf = String(c.req.query('asOf') ?? '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf)) {
-    return c.json({ error: 'bad_date', message: 'asOf must be YYYY-MM-DD.' }, 400);
+    return c.json({ error: 'bad_date', message: 'Enter the date as YYYY-MM-DD.' }, 400);
   }
   const sb = c.get('supabase');
   const r = await buildBalanceSheet(dbSources(sb, co.companyId, allowedIds(c)), co.companyId, asOf);

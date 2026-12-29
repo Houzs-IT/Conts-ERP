@@ -20,6 +20,7 @@ import {
   type PoLineImportPreview,
   type PoLineImportSheet,
 } from './po-line-import';
+import { userErrorText } from '../../../lib/error-sentences';
 
 export const PO_LINE_IMPORT_ACCEPT = '.xlsx,.xls,.csv';
 
@@ -65,7 +66,7 @@ const errorOf = (e: unknown): { message: string; conflicts: PoLineImportConflict
   }
   const message = typeof err.status === 'number' && typeof err.body === 'string'
     ? humanApiError(err.status, err.body)
-    : err.message ?? 'Something went wrong. Please try again.';
+    : userErrorText(err, 'Something went wrong. Please try again.');
   return { message, conflicts };
 };
 

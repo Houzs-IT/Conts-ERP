@@ -1371,7 +1371,7 @@ describe("the host log panel", () => {
         ? Promise.reject(new Error("fetch failed"))
         : Promise.resolve(payload()));
     await userEvent.click(screen.getByRole("button", { name: OPEN_IT }));
-    expect(await screen.findByText(/did not answer/)).toBeTruthy();
+    expect(await screen.findByText(/office machine did not answer/)).toBeTruthy();
   });
 
   /* A tail that matched nothing is not a clean bill of health — the failure

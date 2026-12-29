@@ -92,8 +92,8 @@ describe("one shared cause is said once", () => {
     expect(msg).toContain("SOFA-5535: ");
     expect(msg).toContain("BF-2: ");
     expect(sharedFailureCause([
-      lineWriteFailure("a", apiError("one", 409)),
-      lineWriteFailure("b", apiError("two", 409)),
+      lineWriteFailure("a", apiError("This line is already delivered.", 409)),
+      lineWriteFailure("b", apiError("This fabric is discontinued.", 409)),
     ])).toBeNull();
   });
 

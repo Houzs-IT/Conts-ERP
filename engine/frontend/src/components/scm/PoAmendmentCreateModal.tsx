@@ -37,6 +37,7 @@ import {
 import { DateField } from "../../vendor/scm/components/DateField";
 import { GrowingTextarea } from "../../vendor/scm/components/GrowingTextarea";
 import { parseMoneyToSen } from "../../lib/money";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* Prices are in centi (1/100 MYR); the editor works in whole MYR for the buyer
    then converts back to centi on submit. */
@@ -66,7 +67,7 @@ const plainError = (e: unknown): string => {
   if (typeof err?.status === "number" && typeof err?.body === "string") {
     return humanApiError(err.status, err.body);
   }
-  return err?.message ?? "Something went wrong. Please try again.";
+  return userErrorText(err, "Something went wrong. Please try again.");
 };
 
 export function PoAmendmentCreateModal({

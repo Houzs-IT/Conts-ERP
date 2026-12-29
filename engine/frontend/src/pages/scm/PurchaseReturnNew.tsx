@@ -56,6 +56,7 @@ import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '..
 import { DateField } from "../../vendor/scm/components/DateField";
 import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { afterCreatePath, sourceDocPath } from '../../lib/returnToSource';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -332,7 +333,7 @@ export const PurchaseReturnNew = () => {
       }
       navigate(afterCreatePath(`/scm/purchase-returns/${createRes.id}`, sourceDocPath.goodsReceipt(grnId) ?? sourceDocPath.purchaseOrder(poId)));
     } catch (err) {
-      notify({ title: 'Save failed', body: `${err instanceof Error ? err.message : 'Something went wrong.'}`, tone: 'error' });
+      notify({ title: 'Save failed', body: `${userErrorText(err, 'Refresh to check, then try again.')}`, tone: 'error' });
     }
   };
 

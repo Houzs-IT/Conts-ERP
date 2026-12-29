@@ -8,12 +8,13 @@ import { authedFetch, type SaveProblem } from "../vendor/scm/lib/authed-fetch";
 import { useUpdateMfgSalesOrderHeader } from "../vendor/scm/lib/sales-order-queries";
 import { rememberSoVersion, resolveLoadedSoVersion } from "../vendor/scm/lib/so-versioned-mutation";
 import { confirmDraftQuestion } from "./newContract";
+import { userErrorText } from "../lib/error-sentences";
 
 export interface DraftToConfirm { doc_no: string; debtor_name: string | null; phone: string | null }
 
 const NAME_FIELD = "Customer name";
 const PHONE_FIELD = "Phone number";
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : "The order is still a draft. Try again.");
+const errorText = (error: unknown): string => (userErrorText(error, "The order is still a draft. Try again."));
 
 export function useConfirmRenovationDraft(): (draft: DraftToConfirm) => Promise<boolean> {
   const queryClient = useQueryClient();

@@ -26,6 +26,7 @@ import { useSmallViewport } from "../hooks/useSmallViewport";
 import { cn } from "../lib/utils";
 import type { UseUdfResult } from "../hooks/useUdf";
 import type { LayoutDefaultManager, LayoutPresetOption } from "./LayoutSection";
+import { userErrorText } from "../lib/error-sentences";
 
 /**
  * Columns drawer — design handoff "Direction A" (2026-08-01), replacing
@@ -264,7 +265,7 @@ export function ColumnsDrawer({
       await work;
       toast?.success(done);
     } catch (e) {
-      toast?.error((e as { message?: string })?.message || "Could not save the layout.");
+      toast?.error(userErrorText((e as { message?: string })?.message, "Could not save the layout."));
     }
   }
 

@@ -13,6 +13,7 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { userErrorText } from '../../../lib/error-sentences';
 
 export type MoneyPayment = {
   id: string; paidOn: string; method: string; provider: string | null; amountSen: number;
@@ -103,7 +104,7 @@ export const useRequestRefunds = () => {
           });
           out.push({ docNo: a.docNo, pvNumber: r.pvNumber });
         } catch (e) {
-          out.push({ docNo: a.docNo, error: e instanceof Error ? e.message : String(e) });
+          out.push({ docNo: a.docNo, error: userErrorText(e, 'The refund was not requested. Refresh to check, then try again.') });
         }
       }
       return out;
@@ -129,7 +130,7 @@ export const readConvertSource = async (docNo: string): Promise<{ ok: true; sour
     if (m.movableSen <= 0) return { ok: false, reason: `${m.docNo} keeps ${fmtRmPlain(m.keepSen)} (${Math.round(m.keepFraction * 100)}% of ${fmtRmPlain(m.totalSen)}) while it stands — nothing can move.` };
     return { ok: true, source: { docNo: m.docNo, customer: m.customer.name, status: m.status, cancelledOn: null, remainingSen: m.remainingSen, bookedSen: m.bookedSen, movableSen: m.movableSen, keepSen: m.keepSen } };
   } catch (e) {
-    return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+    return { ok: false, reason: userErrorText(e, 'The order could not be read. Try again.') };
   }
 };
 

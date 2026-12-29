@@ -1,4 +1,5 @@
 import { useQuery as useTanstackQuery, keepPreviousData } from "@tanstack/react-query";
+import { userErrorText } from "../lib/error-sentences";
 
 export interface QueryState<T> {
   data: T | null;
@@ -127,7 +128,7 @@ export function useQuery<T>(
     loading: enabled ? q.isPending : false,
     fetching: enabled ? q.isFetching : false,
     placeholder: enabled ? q.isPlaceholderData : false,
-    error: q.error ? (q.error as Error).message || String(q.error) : null,
+    error: q.error ? userErrorText(q.error, "This did not load. Try again.") : null,
     reload: () => {
       void q.refetch();
     },

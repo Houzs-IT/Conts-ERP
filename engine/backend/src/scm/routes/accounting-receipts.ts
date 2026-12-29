@@ -85,7 +85,7 @@ export const receiptEnsure = async (c: any): Promise<Response> => {
   const source = String(body.source ?? '').trim().toUpperCase();
   const paymentId = String(body.paymentId ?? '').trim();
   if ((source !== 'SOPAY' && source !== 'SIPAY') || !paymentId) {
-    return c.json({ error: 'bad_key', message: 'source (SOPAY/SIPAY) and paymentId are required.' }, 400);
+    return c.json({ error: 'bad_key', message: 'The request did not say which payment this is, or whether it is for a sales order or a sales invoice. Refresh the page and try again.' }, 400);
   }
   const sb = c.get('supabase');
   // company-scope: ensureReceiptForPayment reads the receipt and the payment with co.companyId

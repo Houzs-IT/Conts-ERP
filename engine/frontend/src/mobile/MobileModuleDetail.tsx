@@ -1169,7 +1169,7 @@ function PaymentSheet({ id, header, onClose, onDone }: {
         idempotentInit(idemKey, { method: "POST", body: JSON.stringify(body) }));
     },
     onSuccess: () => { onDone(); onClose(); void notify({ title: "Payment recorded" }); },
-    onError: (e) => setError(e instanceof Error ? e.message : "Couldn't record the payment. Please try again."),
+    onError: (error) => setError(userErrorText(error, "Couldn't record the payment. Please try again.")),
   });
 
   const inputStyle: React.CSSProperties = {
@@ -1301,7 +1301,7 @@ function DocActionFooter({ moduleKey, id, header, invalidate, onPOD, onDeleted }
     onError: (e) => {
       setRunningKey(null);
       if (zeroCost.capture(e)) { setError(null); return; }
-      setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+      setError(userErrorText(e, "Something went wrong. Please try again."));
     },
   });
 
@@ -1494,7 +1494,7 @@ function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, o
         await generateSalesInvoicePdf(header as never, items as never, { action });
       }
     } catch (e) {
-      void detailNotify({ title: "Couldn't generate the PDF", body: e instanceof Error ? e.message : "Please try again." });
+      void detailNotify({ title: "Couldn't generate the PDF", body: userErrorText(e, "Please try again.") });
     }
   };
   const print = usePrintPreview(deliverPdf);
@@ -1775,7 +1775,7 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
       }
       onDone();
     } catch (e) {
-      await notify({ title: "Couldn't resend", body: e instanceof Error ? e.message : "Please try again." });
+      await notify({ title: "Couldn't resend", body: userErrorText(e, "Please try again.") });
     } finally {
       setBusy(null);
     }
@@ -1798,7 +1798,7 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
         await notify({ title: "Couldn't send", body: `Email not sent (${res.email_status || "check Settings, Email"}). Nothing was changed on the account.` });
       }
     } catch (e) {
-      await notify({ title: "Couldn't send", body: e instanceof Error ? e.message : "Please try again." });
+      await notify({ title: "Couldn't send", body: userErrorText(e, "Please try again.") });
     } finally {
       setBusy(null);
     }
@@ -1814,7 +1814,7 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
       await notify({ title: "Two-step sign-in is off", body: `${email} can sign in with their password.` });
       onDone();
     } catch (e) {
-      await notify({ title: "Couldn't reset", body: e instanceof Error ? e.message : "Please try again." });
+      await notify({ title: "Couldn't reset", body: userErrorText(e, "Please try again.") });
     } finally {
       setBusy(null);
     }
@@ -2012,3 +2012,4 @@ import { MobileCollectedOnOrder } from "./MobileCollectedOnOrder";
 import { MobileAmendmentHistory } from "./MobileAmendmentHistory";
 import { usePoAmendmentsForOrder } from "../vendor/scm/lib/po-amendment-queries";
 import { poAmendmentHistoryRowOf, type AmendmentHistoryRow } from "../vendor/scm/lib/amendment-history-rows";
+import { userErrorText } from "../lib/error-sentences";

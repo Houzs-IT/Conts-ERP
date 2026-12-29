@@ -35,6 +35,7 @@ import { fmtDate } from "../../vendor/shared/format";
 import { warehouseLabel } from "../../vendor/scm/lib/warehouse-label";
 import { withStatusLabels } from "../../vendor/scm/lib/status-pill";
 import { stockTransferRowMenu } from "./row-menus";
+import { userErrorText } from "../../lib/error-sentences";
 
 type StatusTab = "all" | "posted" | "cancelled";
 
@@ -412,7 +413,7 @@ export function StockTransfersList() {
             tableId="stock-transfers-v2"
             rows={filtered}
             loading={isLoading}
-            error={error ? (error as Error).message ?? "Failed to load" : null}
+            error={error ? userErrorText(error, "Failed to load") : null}
             columns={columns}
             getRowKey={(r) => r.id}
             getRowClassName={(r) => cancelledRowClass(r.status)}

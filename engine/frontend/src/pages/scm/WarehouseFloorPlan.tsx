@@ -34,6 +34,7 @@ import {
   itemMeta, matchSlot, resolvedZoneLabel, statusCounts, toSlot, ZONE_LABELS,
   type FloorFilters, type Slot, type SlotStatus,
 } from '../../vendor/scm/lib/warehouse-floorplan';
+import { userErrorText } from '../../lib/error-sentences';
 
 /* Slot-state palette — every value is an Ink & Petrol token from the README
    handoff table. Drives the cell fill / border / level pill / tick / badge for
@@ -109,7 +110,7 @@ export function WarehouseFloorPlan({
       void notify({ title: reserved ? 'Marked reserved.' : 'Reservation released.' });
       setPicked([]);
     } catch (e) {
-      void notify({ title: 'Could not update the selected slots', body: (e as Error).message, tone: 'error' });
+      void notify({ title: 'Could not update the selected slots', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -123,7 +124,7 @@ export function WarehouseFloorPlan({
       for (const s of targets) await updateRack.mutateAsync({ id: s.rack.id, zone });
       void notify({ title: zone ? `Moved to ${zone}.` : 'Zone set to auto.' });
     } catch (e) {
-      void notify({ title: 'Could not update the zone', body: (e as Error).message, tone: 'error' });
+      void notify({ title: 'Could not update the zone', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -214,7 +215,7 @@ export function WarehouseFloorPlan({
               if (!ok) return;
               deleteRack.mutate(sel.rack.id, {
                 onSuccess: () => setSelId(null),
-                onError: (e) => notify({ title: 'Could not delete rack', body: (e as Error).message, tone: 'error' }),
+                onError: (error) => notify({ title: 'Could not delete rack', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }),
               });
             }}
             deleting={deleteRack.isPending}

@@ -345,7 +345,7 @@ describe("ComposerModal (rendered)", () => {
     apiPost.mockResolvedValue({ success: true });
     const { onPosted } = mount();
     fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
-    await waitFor(() => expect(toastError).toHaveBeenCalledWith("504: gateway timeout"));
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith("Failed to post"));
     expect(onPosted).not.toHaveBeenCalled();
     // The draft (and its key) survive the failure — the next click is a retry.
     expect(values.has("announcements:draft:u9")).toBe(true);

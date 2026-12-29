@@ -9,6 +9,7 @@ import { useDialog } from "../hooks/useDialog";
 import { api } from "../api/client";
 import { cn } from "../lib/utils";
 import type { Department, Position } from "../types";
+import { userErrorText } from "../lib/error-sentences";
 
 /** Embedded in the Team page as the "Titles" tab (a Title is a `positions` row). */
 export function PositionsTab() {
@@ -70,7 +71,7 @@ export function PositionsTab() {
         ),
       );
     } catch (e: any) {
-      toast.error(e?.message || "Reorder failed");
+      toast.error(userErrorText(e, "Reorder failed"));
     } finally {
       positionsQ.reload();
     }
@@ -127,7 +128,7 @@ export function PositionsTab() {
         .then(() => {
           deptsQ.reload();
         })
-        .catch((e: any) => toast.error(e?.message || "Reorder failed"));
+        .catch((error: unknown) => toast.error(userErrorText(error, "Reorder failed")));
     }
   }
 
@@ -143,7 +144,7 @@ export function PositionsTab() {
       if (selectedId === p.id) setSelectedId(null);
       positionsQ.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Delete failed (members may still hold it)");
+      toast.error(userErrorText(e, "Delete failed (members may still hold it)"));
     }
   }
 
@@ -386,7 +387,7 @@ function PositionEditPanel({
         onSaved(position!.id);
       }
     } catch (e: any) {
-      toast.error(e?.message || "Save failed");
+      toast.error(userErrorText(e, "Save failed"));
     } finally {
       setBusy(false);
     }
@@ -405,7 +406,7 @@ function PositionEditPanel({
       toast.success("Title deleted");
       onDeleted();
     } catch (e: any) {
-      toast.error(e?.message || "Delete failed");
+      toast.error(userErrorText(e, "Delete failed"));
     } finally {
       setBusy(false);
     }

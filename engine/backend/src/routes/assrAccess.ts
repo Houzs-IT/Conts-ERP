@@ -21,14 +21,14 @@ type CaseInScope = (c: Ctx, id: number) => Promise<boolean>;
  */
 export async function grantCaseAccess(c: Ctx, caseInCallerScope: CaseInScope) {
   const id = parseInt(c.req.param("id") ?? "", 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const userId = (c as any).get?.("userId") ?? null;
   const body = await c.req
     .json<{ user_id?: number }>()
     .catch(() => ({}) as { user_id?: number });
   const grantee = Number(body.user_id);
   if (!Number.isInteger(grantee) || grantee <= 0) {
-    return c.json({ error: "user_id required" }, 400);
+    return c.json({ error: "Choose the user to give access to." }, 400);
   }
   // Must be a case the caller can already see (company + row scope). Out-of-scope
   // -> 404, so a grant can never target a case across the visibility boundary.
@@ -79,7 +79,7 @@ export async function grantCaseAccess(c: Ctx, caseInCallerScope: CaseInScope) {
 export async function revokeCaseAccess(c: Ctx, caseInCallerScope: CaseInScope) {
   const id = parseInt(c.req.param("id") ?? "", 10);
   const uid = parseInt(c.req.param("userId") ?? "", 10);
-  if (isNaN(id) || isNaN(uid)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id) || isNaN(uid)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const actorId = (c as any).get?.("userId") ?? null;
   if (!(await caseInCallerScope(c, id))) return c.json({ error: "Not found" }, 404);
   const res = await c.env.DB.prepare(

@@ -63,6 +63,7 @@ import { SiteReceiptPanel } from "../projects/renovation/SiteReceiptPanel";
 import { RenovationDocBlock, renoLineColumns, useRenoDocInfo } from "./RenovationDocInfo";
 import { DocAttachments, LineFilesButton } from "../../components/doc-attachments/DocAttachments";
 import { GrnProofOfReceiptCard } from "../../conts/GrnProofOfReceiptCard";
+import { userErrorText } from "../../lib/error-sentences";
 type GrnStatus = "DRAFT" | "POSTED" | "CANCELLED" | string;
 
 type GrnHeader = HoldFields & {
@@ -407,7 +408,7 @@ function GoodsReceivedDetailReadOnly() {
       .catch((e) =>
         notify({
           title: "PDF generation failed",
-          body: e instanceof Error ? e.message : "Something went wrong.",
+          body: userErrorText(e, "Try again."),
           tone: "error",
         })
       );
@@ -619,7 +620,7 @@ function GoodsReceivedDetailReadOnly() {
     return (
       <div className="mx-auto max-w-lg px-4 py-16 text-center">
         <div className="mb-2 font-display text-[18px] font-extrabold text-err">Couldn't load GRN</div>
-        <p className="text-[13px] text-ink-muted">{(detail.error as Error | undefined)?.message ?? "The GRN was not found."}</p>
+        <p className="text-[13px] text-ink-muted">{userErrorText(detail.error, "The GRN was not found.")}</p>
         <div className="mt-4">
           <Button variant="secondary" onClick={goBack} icon={<ArrowLeft size={14} />}>
             Back to Goods Receipts

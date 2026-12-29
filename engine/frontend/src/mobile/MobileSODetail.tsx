@@ -103,6 +103,7 @@ import { isFocLine } from '../vendor/scm/lib/foc-line';
 import { formLineOf, qtyText } from '../vendor/scm/lib/so-line-measure';
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL } from '../lib/addressLineCopy';
 import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
+import { userErrorText } from "../lib/error-sentences";
 /* Shapes are the subset of the /mfg-sales-orders/:docNo + /:docNo/payments
    responses the mobile detail screen reads. The backend camelCases nothing —
    these are the raw snake_case columns. */
@@ -372,9 +373,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
         body: paymentsQ.isFetching
           ? "Still loading this order's payments. Please try again in a moment."
           : `${
-              paymentsQ.error instanceof Error
-                ? paymentsQ.error.message
-                : "This order's payments could not be read."
+              userErrorText(paymentsQ.error, "This order's payments could not be read.")
             } Printing now would show the customer an empty Payments table.`,
       });
       return;
@@ -383,7 +382,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
       const { generateSalesOrderPdf } = await import("../vendor/scm/lib/sales-order-pdf");
       await generateSalesOrderPdf(h as never, items as never, payments as never, action, [], { promoLines: await soPromoLines(h) });
     } catch (e) {
-      void notifyTop({ title: "Couldn't generate the PDF", body: e instanceof Error ? e.message : "Please try again." });
+      void notifyTop({ title: "Couldn't generate the PDF", body: userErrorText(e, "Please try again.") });
     }
   };
   const print = usePrintPreview(deliverPdf);
@@ -443,7 +442,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
       void notifyTop({ title: "Draft discarded" });
       onBack();
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Couldn't discard the draft. Please try again.");
+      setActionError(userErrorText(e, "Couldn't discard the draft. Please try again."));
       setBusy(false);
     }
   };
@@ -588,7 +587,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
     } catch (e) {
       void notifyTop({
         title: "Could not reject this VO",
-        body: `${e instanceof Error ? e.message : String(e)} Nothing was changed — please try again.`,
+        body: `${userErrorText(e, "The rejection did not go through.")} Refresh to check before you try again.`,
         tone: "error",
       });
     }
@@ -623,7 +622,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
     } catch (e) {
       void notifyTop({
         title: "Could not withdraw this VO",
-        body: `${e instanceof Error ? e.message : String(e)} It is still open — please try again.`,
+        body: `${userErrorText(e, "The withdrawal did not go through.")} Refresh to check before you try again.`,
         tone: "error",
       });
     }
@@ -657,7 +656,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
           : undefined,
       });
     } catch (e) {
-      void notifyTop({ title: "Could not approve the revision", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
+      void notifyTop({ title: "Could not approve the revision", body: userErrorText(e, "Refresh to check, then try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -702,7 +701,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
         });
         return;
       }
-      void notifyTop({ title: "Could not approve the PO", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
+      void notifyTop({ title: "Could not approve the PO", body: userErrorText(e, "Refresh to check, then try again."), tone: "error" });
     }
   };
 
@@ -721,7 +720,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
       await sendAmendment.mutateAsync({ id: openAmendment.id });
       void notifyTop({ title: "VO marked sent" });
     } catch (e) {
-      void notifyTop({ title: "Could not mark sent", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
+      void notifyTop({ title: "Could not mark sent", body: userErrorText(e, "Refresh to check, then try again."), tone: "error" });
     }
   };
 
@@ -1774,7 +1773,7 @@ function SupplierConfirmSheet({
       void notify({ title: "Supplier confirmation recorded" });
       await onDone();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't record the confirmation. Please try again.");
+      setError(userErrorText(e, "Couldn't record the confirmation. Please try again."));
       setBusy(false);
     }
   };
@@ -1937,7 +1936,7 @@ function AmendmentDiffSheet({ amendmentId, onClose }: { amendmentId: string; onC
       customerName: (data?.salesOrder as { customer_name?: string | null } | null)?.customer_name ?? null,
     });
     return Promise.resolve(generateAmendmentPdf(input, { action })).catch((e: unknown) =>
-      void notify({ title: "PDF generation failed", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" }));
+      void notify({ title: "PDF generation failed", body: userErrorText(e, "Try again."), tone: "error" }));
   };
   const amendmentPrint = usePrintPreview(deliverAmendmentPdf);
 
@@ -1957,7 +1956,7 @@ function AmendmentDiffSheet({ amendmentId, onClose }: { amendmentId: string; onC
           {isLoading ? (
             <div style={{ fontSize: 11.5, color: "var(--mut2)", padding: "8px 0" }}>Loading changes{"…"}</div>
           ) : error ? (
-            <div style={{ fontSize: 11.5, color: "var(--red)", padding: "8px 0" }}>{error instanceof Error ? error.message : "Couldn't load the changes."}</div>
+            <div style={{ fontSize: 11.5, color: "var(--red)", padding: "8px 0" }}>{userErrorText(error, "Couldn't load the changes.")}</div>
           ) : lines.length === 0 && headerDiffs.length === 0 ? (
             /* "Nothing recorded" vs "every recorded line is a no-op" — the
                latter is a legacy amendment raised before the header half existed

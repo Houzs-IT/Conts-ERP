@@ -27,8 +27,9 @@ import { fmtSen, fmtDateOrDash } from '../../vendor/shared/format';
 import { PAYMENT_METHOD_CODES, PAYMENT_METHOD_DEFAULT_LABELS } from '../../vendor/scm/lib/payment-methods';
 import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { DocAttachments } from '../../components/doc-attachments/DocAttachments';
+import { userErrorText } from '../../lib/error-sentences';
 
-const errText = (e: unknown): string => (e instanceof Error && e.message ? e.message : 'That was not accepted.');
+const errText = (e: unknown): string => (userErrorText(e, 'That was not accepted.'));
 
 const soft: React.CSSProperties = { fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' };
 const card: React.CSSProperties = { background: 'var(--c-paper, #fff)', border: '1px solid var(--border-weak, #e3e1da)', borderRadius: 8, padding: 0, overflowX: 'auto' };

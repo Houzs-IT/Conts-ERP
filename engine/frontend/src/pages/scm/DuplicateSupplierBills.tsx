@@ -20,6 +20,7 @@ import { useOpenDocInTab } from '../../lib/openDocInTab';
 import { fmtDateOrDash, fmtSen } from '../../vendor/shared/format';
 import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import styles from './SalesOrderDetail.module.css';
+import { userErrorText } from '../../lib/error-sentences';
 
 type Row = DuplicateBillCopy & { group: DuplicateBillGroup; first: boolean };
 
@@ -104,7 +105,7 @@ export const DuplicateSupplierBills = () => {
             columns={columns}
             rows={rows}
             loading={q.isLoading}
-            error={q.isError ? `The list could not be loaded — ${q.error instanceof Error ? q.error.message : 'something went wrong.'}` : null}
+            error={q.isError ? `The list could not be loaded. ${userErrorText(q.error, 'Try again.')}` : null}
             emptyLabel="No supplier bill is booked twice."
             getRowKey={(r) => `${r.group.kind}-${r.id}`}
             onRowDoubleClick={(r) => openInTab(billHref(r.group.kind, r.id))}

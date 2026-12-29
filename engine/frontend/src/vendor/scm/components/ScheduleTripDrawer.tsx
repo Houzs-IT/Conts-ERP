@@ -45,6 +45,7 @@ import { ScheduleRouteMap, type RoutePoint } from "./ScheduleRouteMap";
 import { useNotify } from "./NotifyDialog";
 import { DateField } from "./DateField";
 import { warehouseLabel } from "../lib/warehouse-label";
+import { userErrorText } from "../../../lib/error-sentences";
 
 /* One order's effective delivery date — amended wins over the customer's
    original (the same rule derivePlanningState uses), null-safe. Sliced to the
@@ -206,7 +207,7 @@ export function ScheduleTripDrawer({
         });
       }
     } catch (e) {
-      notify({ title: "Propose failed", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
+      notify({ title: "Propose failed", body: userErrorText(e, "Refresh to check, then try again."), tone: "error" });
     }
   };
 
@@ -306,7 +307,7 @@ export function ScheduleTripDrawer({
                 out[docNo] = { state: "NOT_REQUESTED", detail: "Date saved — no lorry assigned, so no trip." };
               }
             } catch (e) {
-              out[docNo] = { state: "FAILED", detail: e instanceof Error ? e.message : "Something went wrong." };
+              out[docNo] = { state: "FAILED", detail: userErrorText(e, "This order was not scheduled. Refresh to check, then try again.") };
             }
           }),
         );

@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { retryUnlessClientError } from '../../lib/retryPolicy';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
+import { userErrorText } from '../../lib/error-sentences';
 
 type Order = { docNo: string; soDate: string; customerName: string; projectName: string; priceSen: number; waits: string | null };
 type Result = { docNo: string; signed: boolean; reason: string | null };
@@ -74,7 +75,7 @@ export const OrdersToSignCard = () => {
       <div style={{ fontSize: 'var(--fs-12)', color: 'var(--c-ink-soft)' }}>
         A confirmed sales order on a renovation project becomes its contract when it is saved with its payment schedule. These are the ones that are not yet, and why.
       </div>
-      {run.isError && <div style={{ fontSize: 'var(--fs-13)', color: bad }}>Nothing more was turned: {run.error instanceof Error ? run.error.message : String(run.error)}</div>}
+      {run.isError && <div style={{ fontSize: 'var(--fs-13)', color: bad }}>Nothing more was turned: {userErrorText(run.error, 'Refresh to check, then try again.')}</div>}
       {results && results.length > 0 && (
         <div style={{ fontSize: 'var(--fs-13)', fontWeight: 600, color: results.every((r) => r.signed) ? good : bad }}>
           {results.map((r) => (r.signed ? `${r.docNo} is now a contract.` : `${r.docNo} was not turned: ${r.reason ?? 'unknown reason'}`)).join(' ')}

@@ -21,6 +21,7 @@ import { fmtSenPlain, fmtDate } from "../vendor/shared/format";
 import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { monthName } from "./months";
 import { UnitPicker } from "./Pickers";
+import { userErrorText } from "../lib/error-sentences";
 
 export type Placement = "o2" | "deduction";
 /** Where a charge goes on the owner's statement, in the statement's own words. */
@@ -272,7 +273,7 @@ export function ChargeOwnerDialog({ row, may, whyNot, onClose, onSaved }: {
       });
       onSaved();
     } catch (e) {
-      setProblem(e instanceof Error ? e.message : "Not saved. Try again.");
+      setProblem(userErrorText(e, "Not saved. Try again."));
     } finally {
       setSaving(false);
     }

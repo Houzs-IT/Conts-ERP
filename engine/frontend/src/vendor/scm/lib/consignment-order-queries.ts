@@ -29,6 +29,7 @@ import { idempotentInit } from '../../../lib/idempotency';
 import { serviceNotify } from './dialog-service';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { prepareImageForUpload } from '../../../lib/imagePipeline';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /* ── List ────────────────────────────────────────────────────────────── */
 export const useConsignmentOrders = (status?: string) => useQuery({
@@ -137,7 +138,7 @@ export const useUpdateConsignmentOrderStatus = () => {
       qc.invalidateQueries({ queryKey: ['consignment-order-detail', vars.docNo] });
     },
     onError: (err) => {
-      serviceNotify({ title: 'Status update failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      serviceNotify({ title: 'Status update failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     },
   });
 };

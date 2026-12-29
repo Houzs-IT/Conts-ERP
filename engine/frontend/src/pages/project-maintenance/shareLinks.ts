@@ -10,6 +10,7 @@ import { api } from "../../api/client";
 import type { MenuItem } from "../../components/RowActionsMenu";
 import type { useDialog } from "../../hooks/useDialog";
 import type { useToast } from "../../hooks/useToast";
+import { userErrorText } from "../../lib/error-sentences";
 
 export type ShareKind = "contractor" | "brand";
 export type ExportScope = "month" | "year";
@@ -35,7 +36,7 @@ export async function copyShareLink(kind: ShareKind, row: Row, toast: Toast): Pr
     await navigator.clipboard.writeText(url);
     toast.success(`Share link for ${row.name} copied`);
   } catch (err) {
-    toast.error(err instanceof Error ? err.message : "Could not create the share link.");
+    toast.error(userErrorText(err, "Could not create the share link."));
   }
 }
 
@@ -48,7 +49,7 @@ export async function setShareExportScope(row: Row, scope: ExportScope, toast: T
     reload();
     toast.success(scope === "year" ? `${row.name}'s link now exports the whole year` : `${row.name}'s link now exports the month on screen`);
   } catch (err) {
-    toast.error(err instanceof Error ? err.message : "Could not update the export setting.");
+    toast.error(userErrorText(err, "Could not update the export setting."));
   }
 }
 
@@ -68,7 +69,7 @@ export async function revokeShareLink(kind: ShareKind, row: Row, toast: Toast, d
     await api.del(ADMIN_PATH[kind](row.id));
     toast.success("Share link revoked");
   } catch (err) {
-    toast.error(err instanceof Error ? err.message : "Could not revoke the share link.");
+    toast.error(userErrorText(err, "Could not revoke the share link."));
   }
 }
 

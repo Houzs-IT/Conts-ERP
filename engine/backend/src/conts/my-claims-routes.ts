@@ -207,7 +207,7 @@ export const handInHandler = async (c: Ctx): Promise<Response> => {
   if (askedId) {
     const { data: seen } = await sb.from('staff_receipts').select('id, receipt_no, float_id, submitter_user_id, status').eq('id', askedId).maybeSingle();
     if (seen) {
-      if (seen.submitter_user_id !== staff.userId) return c.json({ error: 'conflict', message: 'That receipt id is taken.' }, 409);
+      if (seen.submitter_user_id !== staff.userId) return c.json({ error: 'conflict', message: 'That receipt was already sent. Refresh the list.' }, 409);
       return c.json({ id: seen.id, receiptNo: seen.receipt_no, route: seen.float_id ? 'float' : 'finance' }, 200);
     }
   }

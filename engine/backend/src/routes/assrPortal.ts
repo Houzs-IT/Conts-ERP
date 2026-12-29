@@ -83,8 +83,8 @@ app.get("/profiles", requireAnyAccess(["service_cases.settings"], ["service_case
 app.post("/profiles", requirePageAccess("service_cases.settings", "full"), async (c) => {
   const body = await c.req.json<{ name?: string; description?: string }>();
   const name = (body.name || "").trim();
-  if (!name) return c.json({ error: "name is required" }, 400);
-  if (name.length > 64) return c.json({ error: "name too long" }, 400);
+  if (!name) return c.json({ error: "Enter a name." }, 400);
+  if (name.length > 64) return c.json({ error: "That name is too long. Shorten it and try again." }, 400);
 
   try {
     const ins = await c.env.DB.prepare(
@@ -132,7 +132,7 @@ app.post("/profiles", requirePageAccess("service_cases.settings", "full"), async
 app.patch("/profiles/:id/activate", requirePageAccess("service_cases.settings", "full"), async (c) => {
   const userId = (c as any).get?.("userId") ?? 0;
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "bad id" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
 
   const body = await c.req
     .json<{ scheduled_for?: string; reason?: string }>()
@@ -143,17 +143,17 @@ app.patch("/profiles/:id/activate", requirePageAccess("service_cases.settings", 
   )
     .bind(id)
     .first<{ id: number }>();
-  if (!row) return c.json({ error: "not found" }, 404);
+  if (!row) return c.json({ error: "That record could not be found. Refresh the page and try again." }, 404);
 
   // Scheduled path.
   if (body.scheduled_for) {
     const when = new Date(body.scheduled_for);
     if (isNaN(when.getTime())) {
-      return c.json({ error: "scheduled_for must be a valid ISO timestamp" }, 400);
+      return c.json({ error: "Pick a valid start time." }, 400);
     }
     if (when.getTime() <= Date.now()) {
       return c.json(
-        { error: "scheduled_for must be in the future — use immediate activation otherwise" },
+        { error: "Pick a start time later than now, or start it straight away." },
         400
       );
     }
@@ -216,16 +216,16 @@ app.get("/scheduled", requireAnyAccess(["service_cases.settings"], ["service_cas
 app.delete("/scheduled/:id", requirePageAccess("service_cases.settings", "full"), async (c) => {
   const userId = (c as any).get?.("userId") ?? 0;
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "bad id" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
 
   const existing = await c.env.DB.prepare(
     `SELECT id, status FROM assr_lead_time_scheduled_activations WHERE id = ?`
   )
     .bind(id)
     .first<{ id: number; status: string }>();
-  if (!existing) return c.json({ error: "not found" }, 404);
+  if (!existing) return c.json({ error: "That record could not be found. Refresh the page and try again." }, 404);
   if (existing.status !== "pending") {
-    return c.json({ error: `cannot cancel a schedule that's already ${existing.status}` }, 400);
+    return c.json({ error: `That schedule is already ${existing.status}, so it cannot be cancelled.` }, 400);
   }
 
   await c.env.DB.prepare(
@@ -326,13 +326,13 @@ app.patch("/priority-targets", requirePageAccess("service_cases.settings", "full
   const newDays = Number(body.target_days);
 
   if (!Number.isFinite(priorityId) || priorityId <= 0) {
-    return c.json({ error: "Please choose a priority." }, 400);
+    return c.json({ error: "Choose a priority." }, 400);
   }
   if (!STAGES.includes(stage as (typeof STAGES)[number])) {
-    return c.json({ error: "stage must be one of the canonical 9 stages" }, 400);
+    return c.json({ error: "Pick one of the listed stages." }, 400);
   }
   if (!isFinite(newDays) || newDays < 0) {
-    return c.json({ error: "target_days must be a non-negative number" }, 400);
+    return c.json({ error: "Enter the target days as 0 or more." }, 400);
   }
 
   const existing = await c.env.DB.prepare(
@@ -362,16 +362,16 @@ app.patch("/priority-targets", requirePageAccess("service_cases.settings", "full
 app.patch("/targets/:id", requirePageAccess("service_cases.settings", "full"), async (c) => {
   const userId = (c as any).get?.("userId") ?? 0;
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "bad id" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
 
   const body = await c.req.json<{ target_days?: number; reason?: string }>();
   const newDays = Number(body.target_days);
   const reason = (body.reason || "").trim();
   if (!isFinite(newDays) || newDays < 0) {
-    return c.json({ error: "target_days must be a non-negative number" }, 400);
+    return c.json({ error: "Enter the target days as 0 or more." }, 400);
   }
   if (reason.length < 10) {
-    return c.json({ error: "reason must be at least 10 characters" }, 400);
+    return c.json({ error: "Give a reason of at least 10 characters." }, 400);
   }
 
   const existing = await c.env.DB.prepare(
@@ -379,7 +379,7 @@ app.patch("/targets/:id", requirePageAccess("service_cases.settings", "full"), a
   )
     .bind(id)
     .first<{ id: number; profile_id: number; stage: string; target_days: number }>();
-  if (!existing) return c.json({ error: "not found" }, 404);
+  if (!existing) return c.json({ error: "That record could not be found. Refresh the page and try again." }, 404);
 
   // No-op fast path — same value, still emit an amendment row so the
   // audit trail captures the intent ("manager reviewed; left as is").
@@ -468,9 +468,9 @@ app.post("/alerts/ack", requirePermission("service_cases.read"), async (c) => {
   const userId = (c as any).get?.("userId") ?? 0;
   const body = await c.req.json<{ assr_id?: number; stage?: string; event?: string; note?: string }>();
   if (!body.assr_id || !body.stage || !body.event) {
-    return c.json({ error: "Something went wrong. Please try again." }, 400);
+    return c.json({ error: "Something went wrong. Try again." }, 400);
   }
-  if (!ALERT_EVENTS.has(body.event)) return c.json({ error: "unknown event" }, 400);
+  if (!ALERT_EVENTS.has(body.event)) return c.json({ error: "That alert type is not recognised. Refresh the page and try again." }, 400);
   const note = (body.note || "").slice(0, 200);
 
   await c.env.DB.prepare(
@@ -486,9 +486,9 @@ app.post("/alerts/snooze", requirePermission("service_cases.read"), async (c) =>
   const userId = (c as any).get?.("userId") ?? 0;
   const body = await c.req.json<{ assr_id?: number; stage?: string; event?: string; note?: string }>();
   if (!body.assr_id || !body.stage || !body.event) {
-    return c.json({ error: "Something went wrong. Please try again." }, 400);
+    return c.json({ error: "Something went wrong. Try again." }, 400);
   }
-  if (!ALERT_EVENTS.has(body.event)) return c.json({ error: "unknown event" }, 400);
+  if (!ALERT_EVENTS.has(body.event)) return c.json({ error: "That alert type is not recognised. Refresh the page and try again." }, 400);
 
   // Cap at 2 snoozes per (case, stage) per proposal §9.3.
   const count = await c.env.DB.prepare(
@@ -498,7 +498,7 @@ app.post("/alerts/snooze", requirePermission("service_cases.read"), async (c) =>
     .bind(body.assr_id, body.stage)
     .first<{ n: number }>();
   if ((count?.n ?? 0) >= 2) {
-    return c.json({ error: "Snooze cap reached for this stage (max 2)" }, 400);
+    return c.json({ error: "This stage was already snoozed twice and cannot be snoozed again." }, 400);
   }
 
   const snoozedUntil = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
@@ -515,9 +515,9 @@ app.post("/alerts/snooze", requirePermission("service_cases.read"), async (c) =>
 app.post("/alerts/override", requirePermission("service_cases.manage"), async (c) => {
   const userId = (c as any).get?.("userId") ?? 0;
   const body = await c.req.json<{ assr_id?: number; reason?: string }>();
-  if (!body.assr_id) return c.json({ error: "Something went wrong. Please try again." }, 400);
+  if (!body.assr_id) return c.json({ error: "Something went wrong. Try again." }, 400);
   const reason = (body.reason || "").trim();
-  if (reason.length < 5) return c.json({ error: "Please enter a reason of at least 5 characters." }, 400);
+  if (reason.length < 5) return c.json({ error: "Enter a reason of at least 5 characters." }, 400);
 
   // Mark every open history row for this case as "all alerts fired" so
   // the scanner skips it. Audit row captures who + why.

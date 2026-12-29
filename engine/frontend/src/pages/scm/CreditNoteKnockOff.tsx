@@ -19,6 +19,7 @@ import {
   type KnockOffRow, type KnockOffTarget,
 } from '../../vendor/scm/lib/credit-note-queries';
 import { fmtDateOrDash, fmtSen } from '../../vendor/shared/format';
+import { userErrorText } from '../../lib/error-sentences';
 
 /** The ticks: what the note takes from each invoice, by invoice id. */
 export type KnockOffPick = Record<string, KnockOffTarget | undefined>;
@@ -57,7 +58,7 @@ const danger = 'var(--c-festive-b, #B8331F)';
 const th: React.CSSProperties = { padding: '6px 8px', fontSize: 'var(--fs-11)', fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--fg-muted)', textAlign: 'left', whiteSpace: 'nowrap' };
 const td: React.CSSProperties = { padding: '6px 8px', borderTop: '1px solid var(--line, #e3e1da)' };
 const num: React.CSSProperties = { textAlign: 'right', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
-const errText = (e: unknown): string => (e instanceof Error && e.message ? e.message : 'That was not accepted.');
+const errText = (e: unknown): string => (userErrorText(e, 'That was not accepted.'));
 
 /** The AP Payment's Apply-to-invoice table, for a credit note. A customer's
     invoice says what it is For — its order and its total. */

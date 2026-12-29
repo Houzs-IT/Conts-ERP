@@ -71,6 +71,7 @@ import { PrintPreviewModal, useOpenPrintPreviewFromUrl, usePrintPreview } from '
 import { warehouseLabel } from '../../vendor/scm/lib/warehouse-label';
 import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { statusLabel } from '../../vendor/scm/lib/status-pill';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -306,7 +307,7 @@ export const StockTakeDetail = () => {
       ))
       .catch((e) => notify({
         title: 'PDF generation failed',
-        body: e instanceof Error ? e.message : 'Something went wrong.',
+        body: userErrorText(e, 'Try again.'),
         tone: 'error',
       }));
   };
@@ -332,7 +333,7 @@ export const StockTakeDetail = () => {
       ))
       .catch((e) => notify({
         title: 'Excel export failed',
-        body: e instanceof Error ? e.message : 'Something went wrong.',
+        body: userErrorText(e, 'Try again.'),
         tone: 'error',
       }));
   };
@@ -405,7 +406,7 @@ export const StockTakeDetail = () => {
       },
       {
         onSuccess: () => { setDirty(false); detail.refetch(); },
-        onError:   (err) => notify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+        onError:   (err) => notify({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
       },
     );
   };
@@ -441,13 +442,13 @@ export const StockTakeDetail = () => {
           });
         } else {
           const rackNote = res.rackError
-            ? `\nRacks were NOT updated: ${res.rackError} — move them on Racks & Bins.`
+            ? `\nRacks were NOT updated: ${userErrorText(res.rackError, 'Refresh and check them.')} Move them on Racks & Bins.`
             : `${res.racksMoved ? `\n${res.racksMoved} rack placement${res.racksMoved === 1 ? '' : 's'} updated.` : ''}` +
               `${res.racksSkipped?.length ? `\nRacks left as they were (a counted line had no rack): ${res.racksSkipped.join(', ')}.` : ''}`;
           notify({ title: 'Confirmed', body: `Stock changed on ${res.movementsWritten} line${res.movementsWritten === 1 ? '' : 's'}.${rackNote}` });
         }
       },
-      onError: (err) => notify({ title: 'Not confirmed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+      onError: (err) => notify({ title: 'Not confirmed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 
@@ -461,7 +462,7 @@ export const StockTakeDetail = () => {
     }))) return;
     cancel.mutate(id, {
       onSuccess: () => detail.refetch(),
-      onError: (err) => notify({ title: 'Cancel failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+      onError: (err) => notify({ title: 'Cancel failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 
@@ -493,7 +494,7 @@ export const StockTakeDetail = () => {
           });
         }
       },
-      onError: (err) => notify({ title: 'Undo failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+      onError: (err) => notify({ title: 'Undo failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 
@@ -507,7 +508,7 @@ export const StockTakeDetail = () => {
     }))) return;
     del.mutate(id, {
       onSuccess: () => navigate('/scm/stock-takes'),
-      onError: (err) => notify({ title: 'Delete failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+      onError: (err) => notify({ title: 'Delete failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 
@@ -519,7 +520,7 @@ export const StockTakeDetail = () => {
     return (
       <div className="space-y-4">
         <p className={styles.subtitle}>
-          {detail.error instanceof Error ? detail.error.message : 'Stock take not found.'}
+          {userErrorText(detail.error, 'Stock take not found.')}
         </p>
         <Link to="/scm/stock-takes">Back to Stock Takes</Link>
       </div>
@@ -610,7 +611,7 @@ export const StockTakeDetail = () => {
                   { id: t.id, assigneeStaffIds: draftAssignees, notes: draftNotes.trim() || null },
                   {
                     onSuccess: () => setEditingHeader(false),
-                    onError: (err) => { void notify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }); },
+                    onError: (err) => { void notify({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }); },
                   },
                 )}>
                 <Save size={14} strokeWidth={1.75} /> {updateHeader.isPending ? 'Saving…' : 'Save'}
@@ -1192,7 +1193,7 @@ function AddFoundLine({ takeId, dirty, onAdded }: { takeId: string; dirty: boole
       { id: takeId, itemCode: code.trim(), variantKey, countedQty: Number(qty) },
       {
         onSuccess: () => { setCode(''); setVariantKey(''); setQty(''); onAdded(); },
-        onError: (err) => { void notify({ title: 'Add line failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }); },
+        onError: (err) => { void notify({ title: 'Add line failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }); },
       },
     );
   };

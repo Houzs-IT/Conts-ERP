@@ -293,7 +293,7 @@ async function fetchAsDataUri(
 
 app.get("/:id", async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.text("Invalid ID", 400);
+  if (isNaN(id)) return c.text("That record could not be opened. Refresh the page and try again.", 400);
 
   // Multi-company: same active-company gate as the detail JSON — a
   // cross-company id prints "Not found".

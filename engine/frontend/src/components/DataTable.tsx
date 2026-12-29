@@ -123,6 +123,7 @@ import {
   sanitizeStringList,
   useViewportClampedPos,
 } from "./dataTableHelpers";
+import { userErrorText } from "../lib/error-sentences";
 
 // Under the 500ms platform default so the quick view never feels laggy; a slower
 // double click still opens the full page, the drawer just shows first.
@@ -2795,7 +2796,7 @@ function DataTableInner<T, L>({
                     className="px-3 py-14 text-center text-sm text-err"
                   >
                     <VisibleWidth scrollRef={scrollWrapRef}>
-                      <TableLoadError error={String(error)} />
+                      <TableLoadError error={userErrorText(error, "This list did not load. Try again.")} />
                     </VisibleWidth>
                   </td>
                 </tr>

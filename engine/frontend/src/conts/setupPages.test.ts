@@ -78,6 +78,6 @@ describe("failureNotice", () => {
       expect(setupPageOf(err)).toBeNull();
       expect(failureNotice("Check failed", err)).toEqual({ title: "Check failed", body: err.message, tone: "error" });
     }
-    expect(failureNotice("Check failed", "boom")).toEqual({ title: "Check failed", body: "Something went wrong.", tone: "error" });
+    expect(failureNotice("Check failed", "boom")).toEqual({ title: "Check failed", body: "This was not saved. Refresh to check, then try again.", tone: "error" });
   });
 });

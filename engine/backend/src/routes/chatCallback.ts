@@ -160,7 +160,7 @@ app.post("/", async (c) => {
     return c.json({ error: "event must be 'confirm' or 'amend'" }, 400);
   }
   const docNo = String(body.ref ?? "").trim().slice(0, 64);
-  if (!docNo) return c.json({ error: "ref (SO doc_no) is required" }, 400);
+  if (!docNo) return c.json({ error: "The request did not include the sales order number." }, 400);
 
   const callbackId = safeId(body.callback_id);
   const phone = normalizePhone(body.phone);

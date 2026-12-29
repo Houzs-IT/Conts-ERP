@@ -88,32 +88,33 @@ const MAX_REQUEST_LINES = 500;
 /** 1–50 lines (500 on a bill made from a payment request), each with a leaf account and a positive integer sen. */
 export function buildLines(raw: unknown, maxLines = MAX_LINES): { lines: CleanLine[]; total: number } | { error: string; message: string } {
   const arr = Array.isArray(raw) ? raw : [];
-  if (arr.length === 0 || arr.length > maxLines) return { error: 'lines_required', message: `An AP invoice takes 1 to ${maxLines} lines.` };
+  if (arr.length === 0 || arr.length > maxLines) return { error: 'lines_required', message: `An AP invoice takes 1 to ${maxLines} entries.` };
   const lines: CleanLine[] = [];
-  for (const [i, l] of arr.entries()) {
-    const code = String(l?.debitAccountCode ?? '').trim();
-    const amount = Number(l?.amountSen);
-    if (!code) return { error: 'bad_line', message: `Line ${i + 1} has no account.` };
+  for (const [lineIndex, line] of arr.entries()) {
+    const lineLabel = `Line ${lineIndex + 1}`;
+    const code = String(line?.debitAccountCode ?? '').trim();
+    const amount = Number(line?.amountSen);
+    if (!code) return { error: 'bad_line', message: `${lineLabel}: choose an account.` };
     if (!Number.isInteger(amount) || amount <= 0) {
-      return { error: 'bad_line', message: `Line ${i + 1}: amountSen must be a positive integer (got ${String(l?.amountSen)}).` };
+      return { error: 'bad_line', message: `${lineLabel}: enter an amount above 0.` };
     }
-    if (l?.department != null && !isDepartment(l.department)) {
-      return { error: 'bad_line', message: `Line ${i + 1}: the department must be Rental, Renovation or Shared.` };
+    if (line?.department != null && !isDepartment(line.department)) {
+      return { error: 'bad_line', message: `${lineLabel}: choose a department: Rental, Renovation or Shared.` };
     }
     /* The project a cost belongs to (a renovation subcontractor's bill): blank = none. */
-    const project = l?.projectId == null || l.projectId === '' ? null : Number(l.projectId);
-    if (project != null && !Number.isSafeInteger(project)) return { error: 'bad_line', message: `Line ${i + 1}: choose the project from the list.` };
-    const unitId = l?.unitId == null || String(l.unitId).trim() === '' ? null : String(l.unitId).trim().slice(0, 80);
+    const project = line?.projectId == null || line.projectId === '' ? null : Number(line.projectId);
+    if (project != null && !Number.isSafeInteger(project)) return { error: 'bad_line', message: `${lineLabel}: choose the project from the list.` };
+    const unitId = line?.unitId == null || String(line.unitId).trim() === '' ? null : String(line.unitId).trim().slice(0, 80);
     /* The read gives source_request_line_id; a line sent back as read keeps its link too (review of #1768: the
        maintenance-issue link of a request line hangs off it). */
-    const sourceRaw = l?.sourceRequestLineId ?? l?.source_request_line_id;
+    const sourceRaw = line?.sourceRequestLineId ?? line?.source_request_line_id;
     const source = sourceRaw && UUID.test(String(sourceRaw)) ? String(sourceRaw).toLowerCase() : null;
     /* The stock group the line buys (chew, 18 Nov 2026), blank for none: a group code, as the item groups page names it. */
-    const group = String(l?.itemGroup ?? '').trim().toUpperCase();
-    if (group && !/^[A-Z0-9_]{1,40}$/.test(group)) return { error: 'bad_line', message: `Line ${i + 1}: choose the stock group from the list.` };
+    const group = String(line?.itemGroup ?? '').trim().toUpperCase();
+    if (group && !/^[A-Z0-9_]{1,40}$/.test(group)) return { error: 'bad_line', message: `${lineLabel}: choose the stock group from the list.` };
     lines.push({
-      description: l?.description ? String(l.description).trim() : null, code, amountSen: amount,
-      department: isDepartment(l?.department) ? l.department : DEFAULT_DEPARTMENT, projectId: project, subDepartmentId: null,
+      description: line?.description ? String(line.description).trim() : null, code, amountSen: amount,
+      department: isDepartment(line?.department) ? line.department : DEFAULT_DEPARTMENT, projectId: project, subDepartmentId: null,
       unitId, sourceRequestLineId: source, itemGroup: group || null,
     });
   }
@@ -147,7 +148,8 @@ async function projectRefusal(c: any, companyId: number, lines: CleanLine[]): Pr
   const { data, error } = await c.get('supabase').schema('public').from('projects').select('id').eq('company_id', companyId).in('id', ids);
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const found = new Set(((data ?? []) as Array<{ id: number }>).map((p) => Number(p.id)));
-  return ids.every((p) => found.has(p)) ? null : c.json({ error: 'bad_line', message: 'A line names a project this company does not have. Pick the project again.' }, 400);
+  const strangerAt = lines.findIndex((l) => l.projectId != null && !found.has(l.projectId));
+  return strangerAt < 0 ? null : c.json({ error: 'bad_line', message: `Line ${strangerAt + 1}: that project is not one of this company's. Pick the project again.` }, 400);
 }
 
 async function loadInvoice(c: any, id: string): Promise<{ inv: Row } | { resp: Response }> {
@@ -632,7 +634,7 @@ export async function createApInvoiceCore(c: any, body: any, from: { paymentRequ
   if (!supplierId) return c.json({ error: 'supplier_required', message: 'Pick the supplier this bill is from.' }, 400);
   const currency = String(body.currency ?? 'MYR').trim().toUpperCase() || 'MYR';
   if (currency !== 'MYR') {
-    return c.json({ error: 'currency_unsupported', message: 'AP invoices are MYR in this first cut — a foreign bill goes through a purchase invoice, which carries the rate.' }, 400);
+    return c.json({ error: 'currency_unsupported', message: 'AP invoices can only be in RM. For a foreign currency bill, use a purchase invoice, which carries the rate.' }, 400);
   }
   const built = buildLines(body.lines, from.paymentRequestId ? MAX_REQUEST_LINES : MAX_LINES);
   if ('error' in built) return c.json({ error: built.error, message: built.message }, 400);
@@ -683,7 +685,7 @@ export async function createApInvoiceCore(c: any, body: any, from: { paymentRequ
     ...(from.requestPart ? { request_part: from.requestPart } : {}),
   }).select(HEADER).single();
   if (insErr && from.paymentRequestId && isUniqueClash(insErr)) {
-    return c.json({ error: 'bill_exists', message: 'This request already has an AP invoice.' }, 409);
+    return c.json({ error: 'bill_exists', message: 'This request already has a bill. Open that bill instead.' }, 409);
   }
   if (insErr || !inv) return c.json({ error: 'save_failed', reason: insErr?.message ?? 'insert returned nothing' }, 500);
 
@@ -742,7 +744,7 @@ export const updateApInvoice = async (c: Parameters<typeof updateApInvoiceHandle
   if ('resp' in found) return found.resp;
   const inv = found.inv;
   if (inv.status === 'CANCELLED') {
-    return c.json({ error: 'cancelled', message: `${inv.invoice_number} is cancelled — raise it again instead.` }, 409);
+    return c.json({ error: 'cancelled', message: `${inv.invoice_number} is cancelled. Raise a new bill instead.` }, 409);
   }
   const follows = followsUnitReport(c, inv);
   if (follows) return follows;
@@ -760,7 +762,7 @@ export const updateApInvoice = async (c: Parameters<typeof updateApInvoiceHandle
     const sup = await loadSupplier(c, String(body.supplierId ?? '').trim());
     if ('resp' in sup) return sup.resp;
     if (paid > 0 && sup.supplier.id !== oldSupplierId) {
-      return c.json({ error: 'supplier_locked', message: `${inv.invoice_number} has ${fmtSen(paid)} paid against it — the money sits on its supplier; cancel the payment before moving the bill.` }, 409);
+      return c.json({ error: 'supplier_locked', message: `${inv.invoice_number} has ${fmtSen(paid)} paid against it. Cancel the payment before changing the supplier.` }, 409);
     }
     patch.supplier_id = sup.supplier.id;
   }
@@ -799,7 +801,7 @@ export const updateApInvoice = async (c: Parameters<typeof updateApInvoiceHandle
     if (badProject) return badProject;
     await keepBill(c, String(patch.invoice_date ?? inv.invoice_date), built.lines);
     if (built.total < paid) {
-      return c.json({ error: 'total_below_paid', message: `${inv.invoice_number} already has ${fmtSen(paid)} paid against it — the total cannot fall below that.` }, 409);
+      return c.json({ error: 'total_below_paid', message: `${inv.invoice_number} already has ${fmtSen(paid)} paid against it. The total cannot be lower than that.` }, 409);
     }
     for (const code of [...new Set(built.lines.map((l) => l.code))]) {
       const leafErr = await requireLeafAccount(c, co.companyId, code);
@@ -893,7 +895,7 @@ export const postApInvoiceHandler = async (c: any): Promise<Response> => {
   const { data: lineRows, error: lErr } = await scopeToCompany(sb.from('ap_invoice_lines').select(LINE).eq('invoice_id', inv.id), c).order('line_no');
   if (lErr) return c.json({ error: 'load_failed', reason: lErr.message }, 500);
   const lines = (lineRows ?? []) as BillLine[];
-  if (lines.length === 0) return c.json({ error: 'lines_required', message: 'This bill has no lines to post.' }, 400);
+  if (lines.length === 0) return c.json({ error: 'lines_required', message: 'This bill has no entries. Add an entry before posting.' }, 400);
   const sup = await loadSupplier(c, String(inv.supplier_id));
   if ('resp' in sup) return sup.resp;
   const trail = await openTrail(c, 'AP_INVOICE', 'POST', co.companyId, String(inv.id));
@@ -935,7 +937,7 @@ export const cancelApInvoiceHandler = async (c: any): Promise<Response> => {
   const follows = followsUnitReport(c, inv);
   if (follows) return follows;
   if (Number(inv.paid_sen ?? 0) > 0) {
-    return c.json({ error: 'has_payments', message: `${inv.invoice_number} has ${fmtSen(Number(inv.paid_sen))} paid against it — cancel the payment first.` }, 409);
+    return c.json({ error: 'has_payments', message: `${inv.invoice_number} has ${fmtSen(Number(inv.paid_sen))} paid against it. Cancel the payment first.` }, 409);
   }
   const sb = c.get('supabase');
   const trail = await openTrail(c, 'AP_INVOICE', 'CANCEL', co.companyId, String(inv.id));

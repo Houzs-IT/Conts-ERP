@@ -39,6 +39,7 @@ import {
   type OutboundAttachment as ComposeAttachment,
 } from "./mail-attach-files";
 import { Mail, Send, Loader2, X, Save, Paperclip, Users } from "lucide-react";
+import { userErrorText } from "../../lib/error-sentences";
 
 type MailAddress = {
   id: string;
@@ -212,7 +213,7 @@ export function ComposeDialog({
       toast.success("Draft saved.");
       onClose();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Draft could not be saved. Please try again.");
+      toast.error(userErrorText(error, "Draft could not be saved. Please try again."));
     }
   }
 
@@ -268,9 +269,7 @@ export function ComposeDialog({
       }
     } catch (e: any) {
       toast.error(
-        e?.message
-          ? String(e.message).replace(/^\d+:\s*/, "")
-          : "Failed to send email. Check your connection and try again.",
+        userErrorText(String(e?.message ?? "").replace(/^\d+:\s*/, ""), "Failed to send email. Check your connection and try again."),
       );
     } finally {
       setSending(false);

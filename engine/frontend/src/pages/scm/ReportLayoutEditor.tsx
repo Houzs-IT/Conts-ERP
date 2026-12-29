@@ -26,6 +26,7 @@ import {
   type DropTarget, type Flow, type Layout, type LayoutAccountRow, type LayoutBlockDef, type LayoutCategory, type LayoutCompany, type LayoutItem, type ReportKey, type Side,
 } from '../../vendor/scm/lib/report-layout';
 import styles from './SalesOrderDetail.module.css';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
 const soft: React.CSSProperties = { fontSize: 'var(--fs-13)', color: 'var(--text-soft, #8a8578)' };
@@ -101,7 +102,7 @@ export const ReportLayoutEditor = ({ report, onClose }: Props) => {
       await save.mutateAsync(draft);
       setDirty(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'The layout was not saved.');
+      setError(userErrorText(e, 'The layout was not saved.'));
     }
   };
   const onReset = async () => {
@@ -116,7 +117,7 @@ export const ReportLayoutEditor = ({ report, onClose }: Props) => {
       await reset.mutateAsync();
       setDirty(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'The layout was not reset.');
+      setError(userErrorText(e, 'The layout was not reset.'));
     }
   };
 

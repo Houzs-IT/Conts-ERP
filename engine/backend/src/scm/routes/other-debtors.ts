@@ -69,7 +69,7 @@ const requireMoneyIn = async (c: any, code: string): Promise<Response | null> =>
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const a = data as { acc_money?: boolean; is_active?: boolean } | null;
   if (!a || a.is_active !== true || a.acc_money !== true) {
-    return c.json({ error: 'not_a_money_account', message: `${code} is not an active bank/cash account — the receipt must land on money.` }, 400);
+    return c.json({ error: 'not_a_money_account', message: `${code} is not an active bank or cash account. Choose a bank or cash account for the receipt.` }, 400);
   }
   return null;
 };
@@ -205,30 +205,31 @@ const isMoneyLine = (l: BillLine): l is BillLine & { code: string } => l.code !=
 function buildBillLines(raw: unknown): { lines: BillLine[]; total: number } | { error: string; message: string } {
   const rawLines = Array.isArray(raw) ? raw : [];
   if (rawLines.length === 0 || rawLines.length > 50) {
-    return { error: 'lines_required', message: 'A bill takes 1 to 50 lines.' };
+    return { error: 'lines_required', message: 'A bill needs between 1 and 50 entries.' };
   }
   const lines: BillLine[] = [];
-  for (const [i, l] of rawLines.entries()) {
-    const code = String(l?.creditAccountCode ?? '').trim();
-    const description = l?.description ? String(l.description).trim() : '';
-    const blankAmount = l?.amountSen === undefined || l?.amountSen === null || l?.amountSen === '';
-    const amount = blankAmount ? 0 : Number(l?.amountSen);
+  for (const [lineIndex, line] of rawLines.entries()) {
+    const lineNo = lineIndex + 1;
+    const code = String(line?.creditAccountCode ?? '').trim();
+    const description = line?.description ? String(line.description).trim() : '';
+    const blankAmount = line?.amountSen === undefined || line?.amountSen === null || line?.amountSen === '';
+    const amount = blankAmount ? 0 : Number(line?.amountSen);
     if (!code && amount === 0) {
-      if (!description) return { error: 'bad_line', message: `Line ${i + 1} is empty — a text line needs a description.` };
+      if (!description) return { error: 'bad_line', message: `Line ${lineNo} is empty. Type a description or remove it.` };
       lines.push({ description, code: null, amountSen: 0, department: DEFAULT_DEPARTMENT });
       continue;
     }
-    if (!code) return { error: 'bad_line', message: `Line ${i + 1} has no account.` };
+    if (!code) return { error: 'bad_line', message: `Line ${lineNo}: choose an account.` };
     if (!Number.isInteger(amount) || amount <= 0) {
-      return { error: 'bad_line', message: `Line ${i + 1}: amountSen must be a positive integer (got ${String(l?.amountSen)}).` };
+      return { error: 'bad_line', message: `Line ${lineNo}: enter an amount above 0.` };
     }
-    if (l?.department != null && !isDepartment(l.department)) {
-      return { error: 'bad_line', message: `Line ${i + 1}: the department must be Rental, Renovation or Shared.` };
+    if (line?.department != null && !isDepartment(line.department)) {
+      return { error: 'bad_line', message: `Line ${lineNo}: choose a department: Rental, Renovation or Shared.` };
     }
-    lines.push({ description: description || null, code, amountSen: amount, department: isDepartment(l?.department) ? l.department : DEFAULT_DEPARTMENT });
+    lines.push({ description: description || null, code, amountSen: amount, department: isDepartment(line?.department) ? line.department : DEFAULT_DEPARTMENT });
   }
   if (!lines.some(isMoneyLine)) {
-    return { error: 'lines_required', message: 'A bill needs at least one line with an account and an amount — text lines alone book nothing.' };
+    return { error: 'lines_required', message: 'A bill needs at least one entry with an account and an amount. Text-only entries are not enough.' };
   }
   return { lines, total: lines.reduce((s, l) => s + l.amountSen, 0) };
 }
@@ -266,7 +267,7 @@ export const createDebtorBillHandler = async (c: any): Promise<Response> => {
   if ('error' in built) return c.json({ error: built.error, message: built.message }, 400);
   const lines = built.lines;
   const co = requireActiveCompanyId(c);
-  if (!co.ok) return c.json({ error: 'no_company', message: 'No active company resolves for this session.' }, 409);
+  if (!co.ok) return c.json({ error: 'no_company', message: 'No company is selected. Choose a company and try again.' }, 409);
   const coId = co.companyId;
   const badSub = await billSubRefusal(c, coId, lines, body.lines);
   if (badSub) return badSub;
@@ -347,7 +348,7 @@ export const updateDebtorBillHandler = async (c: any): Promise<Response> => {
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   if (!billRaw) return c.json({ error: 'not_found' }, 404);
   const bill = billRaw as Row;
-  if (bill.status === 'CANCELLED') return c.json({ error: 'cancelled', message: `${bill.bill_number} is cancelled — raise it again instead.` }, 409);
+  if (bill.status === 'CANCELLED') return c.json({ error: 'cancelled', message: `${bill.bill_number} is cancelled. Raise a new bill instead.` }, 409);
   /* Snapshot before the update — a client handing out live row references
      (the test fake does) would otherwise show the edited date to the contra. */
   const oldDate = String(bill.bill_date);
@@ -362,7 +363,7 @@ export const updateDebtorBillHandler = async (c: any): Promise<Response> => {
     const built = buildBillLines(body.lines);
     if ('error' in built) return c.json({ error: built.error, message: built.message }, 400);
     if (built.total < received) {
-      return c.json({ error: 'total_below_received', message: `${billNumber} already has ${fmtSen(received)} received against it — the total cannot fall below that.` }, 409);
+      return c.json({ error: 'total_below_received', message: `${billNumber} already has ${fmtSen(received)} received against it. The total cannot be lower than that.` }, 409);
     }
     for (const code of [...new Set(built.lines.filter(isMoneyLine).map((l) => l.code))]) {
       const leafErr = await requireLeafAccount(c, coId, code);
@@ -407,7 +408,7 @@ export const updateDebtorBillHandler = async (c: any): Promise<Response> => {
       .select('id');
     if (upErr) return c.json({ error: 'save_failed', reason: upErr.message }, 500);
     if (((upd ?? []) as unknown[]).length === 0) {
-      return c.json({ error: 'changed', message: `${billNumber} changed while you were editing it (money received, or cancelled). Reload and try again.` }, 409);
+      return c.json({ error: 'changed', message: `${billNumber} was changed while you were editing it (money received, or cancelled). Reload the page and try again.` }, 409);
     }
     if (side.side === 'before') return c.json({ ok: true, bill: { id: bill.id, billNumber, totalSen }, reposted: false });
 
@@ -459,7 +460,7 @@ export const cancelDebtorBillHandler = async (c: any): Promise<Response> => {
   if (!bill) return c.json({ error: 'not_found' }, 404);
   if (bill.status === 'CANCELLED') return c.json({ error: 'already_cancelled' }, 409);
   if (Number(bill.received_sen ?? 0) > 0) {
-    return c.json({ error: 'bill_has_receipts', message: 'Money was already received against this bill — it cannot be cancelled.' }, 409);
+    return c.json({ error: 'bill_has_receipts', message: 'Money was already received against this bill, so it cannot be cancelled. Ask finance to correct it.' }, 409);
   }
   const rev = await reverseJournal(sb, {
     companyId: bill.company_id,
@@ -496,7 +497,7 @@ export const createDebtorReceiptHandler = async (c: any): Promise<Response> => {
     const billId = String(a?.billId ?? '').trim();
     const amount = Number(a?.amountSen);
     if (!billId || !Number.isInteger(amount) || amount <= 0) {
-      return c.json({ error: 'bad_allocation', message: `Allocation ${i + 1} needs a bill and a positive integer amountSen.` }, 400);
+      return c.json({ error: 'bad_allocation', message: `Allocation ${i + 1} needs a bill and an amount greater than zero.` }, 400);
     }
     allocs.push({ billId, amountSen: amount });
   }
@@ -510,12 +511,12 @@ export const createDebtorReceiptHandler = async (c: any): Promise<Response> => {
   for (const a of allocs) {
     const b = byId.get(a.billId);
     if (!b || b.debtor_id !== found.debtor.id) {
-      return c.json({ error: 'bad_allocation', message: `Bill ${a.billId} is not this debtor's.` }, 400);
+      return c.json({ error: 'bad_allocation', message: 'One of the ticked bills does not belong to this debtor. Untick it and try again.' }, 400);
     }
-    if (b.status === 'CANCELLED') return c.json({ error: 'bad_allocation', message: 'A cancelled bill takes no money.' }, 400);
+    if (b.status === 'CANCELLED') return c.json({ error: 'bad_allocation', message: 'A cancelled bill cannot receive money. Untick it and try again.' }, 400);
     const outstanding = Number(b.total_sen) - Number(b.received_sen ?? 0);
     if (a.amountSen > outstanding) {
-      return c.json({ error: 'over_allocation', message: `That bill has only ${fmtSen(outstanding)} outstanding.` }, 400);
+      return c.json({ error: 'over_allocation', message: `That bill has only ${fmtSen(outstanding)} outstanding. Lower the amount.` }, 400);
     }
   }
   const totalSen = allocs.reduce((s, a) => s + a.amountSen, 0);
@@ -549,7 +550,7 @@ export const createDebtorReceiptHandler = async (c: any): Promise<Response> => {
   }
   const made = { id: receipt.id, receiptNumber: receipt.receipt_number, totalSen };
   if (!postNow) return c.json({ ok: true, receipt: made }, 201);
-  if (coId == null) return c.json({ error: 'no_company', message: 'No active company resolves for this session.', receipt: made }, 409);
+  if (coId == null) return c.json({ error: 'no_company', message: 'No company is selected. Choose a company and try again.', receipt: made }, 409);
 
   const s = stamp(c);
   const { error: markErr } = await sb.from('acc_debtor_receipts').update({
@@ -600,7 +601,7 @@ export const withdrawDebtorReceiptHandler = async (c: any): Promise<Response> =>
   const found = await loadReceipt(c);
   if ('resp' in found) return found.resp;
   const r = found.receipt;
-  if (!r.submitted_at || r.checked_at) return c.json({ error: 'not_withdrawable', message: 'Only a prepared, not-yet-checked receipt can be withdrawn.' }, 409);
+  if (!r.submitted_at || r.checked_at) return c.json({ error: 'not_withdrawable', message: 'Only a prepared receipt that has not been checked can be withdrawn.' }, 409);
   const { error } = await c.get('supabase').from('acc_debtor_receipts')
     .update({ submitted_at: null, submitted_by: null }).eq('company_id', r.company_id).eq('id', r.id);
   if (error) return c.json({ error: 'save_failed', reason: error.message }, 500);
@@ -656,7 +657,7 @@ export const approveDebtorReceiptHandler = async (c: any): Promise<Response> => 
   if (!r.checked_at) return c.json({ error: 'not_approvable', message: 'Check the receipt first.' }, 409);
   const sb = c.get('supabase');
   const co = requireActiveCompanyId(c);
-  if (!co.ok) return c.json({ error: 'no_company', message: 'No active company resolves for this session.' }, 409);
+  if (!co.ok) return c.json({ error: 'no_company', message: 'No company is selected. Choose a company and try again.' }, 409);
   const coId = co.companyId;
 
   /* Approve stamps once; a resume after a died post never rewrites the stamp
@@ -765,7 +766,7 @@ const postDebtorReceipt = async (c: any, sb: any, coId: number, r: Row): Promise
     }).eq('company_id', coId).eq('id', bill.id).eq('received_sen', Number(bill.received_sen ?? 0)).select('id');
     if (upErr) return { resp: c.json({ error: 'save_failed', reason: upErr.message }, 500) };
     if (((moved ?? []) as unknown[]).length === 0) {
-      return { resp: c.json({ error: 'changed', message: 'A bill this receipt settles was paid by another receipt at the same moment. Nothing was posted; try again.' }, 409) };
+      return { resp: c.json({ error: 'changed', message: 'Another receipt just paid a bill this receipt settles. Reload the page and try again.' }, 409) };
     }
   }
 

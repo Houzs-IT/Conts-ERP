@@ -64,13 +64,13 @@ slips.post('/init', async (c) => {
   const contentHash = (body.contentHash ?? body.content_hash) as string | undefined;
 
   if (!contentType || !ALLOWED_MIMES.has(contentType as SlipMime)) {
-    return c.json({ error: 'invalid_request', reason: 'unsupported content_type' }, 400);
+    return c.json({ error: 'invalid_request', reason: 'This file type is not supported. Upload a different file.' }, 400);
   }
   if (!Number.isFinite(fileSize) || fileSize <= 0 || fileSize > MAX_SLIP_SIZE_BYTES) {
-    return c.json({ error: 'invalid_request', reason: 'invalid file_size' }, 400);
+    return c.json({ error: 'invalid_request', reason: 'The file is empty or too large. Upload a smaller file.' }, 400);
   }
   if (!contentHash || typeof contentHash !== 'string') {
-    return c.json({ error: 'invalid_request', reason: 'missing content_hash' }, 400);
+    return c.json({ error: 'invalid_request', reason: 'The file could not be checked. Try uploading it again.' }, 400);
   }
 
   const sb = c.get('supabase');

@@ -32,6 +32,7 @@ import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 /** A company's column says the company, not its code: the code HOUZS is The Conts (W6-29). */
@@ -305,7 +306,7 @@ export const ChartOfAccounts = () => {
     try {
       await doUpdate.mutateAsync({ code: src, parentCode: target.code });
     } catch (e) {
-      void notify({ title: 'Move failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Move failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -335,7 +336,7 @@ export const ChartOfAccounts = () => {
     try {
       await doUpdate.mutateAsync({ code: src, section });
     } catch (e) {
-      void notify({ title: 'Move failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Move failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -385,7 +386,7 @@ export const ChartOfAccounts = () => {
       }
       setEditing(null);
     } catch (e) {
-      void notify({ title: 'Save failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Save failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -441,7 +442,7 @@ export const ChartOfAccounts = () => {
         tone: 'info',
       });
     } catch (e) {
-      void notify({ title: 'Create failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Create failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -463,7 +464,7 @@ export const ChartOfAccounts = () => {
       await doDelete.mutateAsync(row.code);
       void notify({ title: `${row.code} deleted`, body: 'It existed in no ledger — gone from every company.', tone: 'info' });
     } catch (e) {
-      void notify({ title: 'Cannot delete', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Cannot delete', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -488,7 +489,7 @@ export const ChartOfAccounts = () => {
     try {
       await tick.mutateAsync({ companyId, code: row.code, active: next });
     } catch (e) {
-      void notify({ title: 'Tick failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Tick failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     } finally {
       setBusyKey(null);
     }
@@ -516,7 +517,7 @@ export const ChartOfAccounts = () => {
           suppliersHere = m.suppliers.filter((x) => !p.parties.some((y) => y.kind === 'CREDITOR' && y.code === x.code));
           pick = Object.fromEntries(Object.entries(m.matches).map(([code, id]) => [id, code]));
         } catch (e) {
-          void notify({ title: 'Could not pair the suppliers', body: `${e instanceof Error ? e.message : 'Something went wrong.'} Nothing was imported; try the file again.`, tone: 'error' });
+          void notify({ title: 'Could not pair the suppliers', body: `${userErrorText(e, 'Refresh to check, then try again.')} Nothing was imported; try the file again.`, tone: 'error' });
           return;
         }
       }
@@ -524,7 +525,7 @@ export const ChartOfAccounts = () => {
       setSupplierPick(pick);
       setParsed(p);
     } catch (e) {
-      void notify({ title: 'Could not read the file', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Could not read the file', body: userErrorText(e, 'Try again.'), tone: 'error' });
     }
   };
 
@@ -555,7 +556,7 @@ export const ChartOfAccounts = () => {
         tone: 'info',
       });
     } catch (e) {
-      void notify({ title: 'Import failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Import failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -842,7 +843,7 @@ export const ChartOfAccounts = () => {
           {unionQ.isLoading && <div style={{ fontSize: 'var(--fs-13)' }}>Loading the chart…</div>}
           {unionQ.error != null && (
             <div className={styles.bannerWarn}>
-              Failed to load the chart. {unionQ.error instanceof Error ? unionQ.error.message : ''}
+              Failed to load the chart. {userErrorText(unionQ.error, 'Try again.')}
             </div>
           )}
           {!unionQ.isLoading && accounts.length === 0 && (

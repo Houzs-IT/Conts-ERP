@@ -47,6 +47,7 @@ import { deactivateSkuConfirm } from './products/deactivateSkuConfirm';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { sortByText } from '../../vendor/scm/lib/sort-options';
 import { PhotoGallery as ProductModelPhotoGallery } from '../../components/scm/PhotoGallery';
+import { userErrorText } from '../../lib/error-sentences';
 
 // Staff #5 — reuse the proven multi-supplier assign dialog from the Models list,
 // scoped to this single model, so an operator can bind suppliers to an EXISTING
@@ -253,7 +254,7 @@ export const ProductModelDetail = ({
       <div className={BANNER_ERR}>
         {/* authedFetch already ran this through humanApiError, so `message` is a
             plain sentence. String(error) is the non-Error fallback only. */}
-        Failed to load model. {error instanceof Error ? error.message : 'Something went wrong.'}
+        Failed to load model. {userErrorText(error, 'Try again.')}
       </div>
     );
   }
@@ -333,7 +334,7 @@ export const ProductModelDetail = ({
       // client-side upload the source page used).
       await uploadPhotoMut.mutateAsync({ id, file });
     } catch (e) {
-      setPhotoError(e instanceof Error ? e.message : 'Something went wrong.');
+      setPhotoError(userErrorText(e, 'The photo was not changed. Refresh to check, then try again.'));
     } finally {
       setPhotoUploading(false);
       if (photoInputRef.current) photoInputRef.current.value = '';
@@ -346,7 +347,7 @@ export const ProductModelDetail = ({
     try {
       await updateMut.mutateAsync({ id, photoUrl: null });
     } catch (e) {
-      setPhotoError(e instanceof Error ? e.message : 'Something went wrong.');
+      setPhotoError(userErrorText(e, 'The photo was not changed. Refresh to check, then try again.'));
     }
   };
 
@@ -416,7 +417,7 @@ export const ProductModelDetail = ({
 
       {updateMut.isError && (
         <div className={BANNER_ERR}>
-          Save failed: {updateMut.error instanceof Error ? updateMut.error.message : 'unknown'}
+          Save failed: {userErrorText(updateMut.error, 'Refresh to check, then try again.')}
         </div>
       )}
 
@@ -1039,7 +1040,7 @@ function AddCodesModal({
           onClose();
         },
         onError: (err) => {
-          notify({ title: 'Add failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+          notify({ title: 'Add failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
         },
       },
     );

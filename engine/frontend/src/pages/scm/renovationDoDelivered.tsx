@@ -10,6 +10,7 @@ import { uploadSlipFull } from "../../vendor/scm/lib/slip";
 import { useUpdateMfgDeliveryOrderStatus } from "../../vendor/scm/lib/delivery-order-queries";
 import { refusal } from "../../components/doc-attachments/docAttachmentsApi";
 import { useQueryClient } from "@tanstack/react-query";
+import { userErrorText } from "../../lib/error-sentences";
 
 /** Conts switch: office staff may mark a delivery done. */
 export const CONTS_OFFICE_MARK_DELIVERED = true as boolean;
@@ -79,7 +80,7 @@ function MarkDeliveredDialog({ doId, doNumber, onClose }: { doId: string; doNumb
       void qc.invalidateQueries({ queryKey: ["doc-attachments", "delivery_order", doId] });
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not mark it delivered. Please try again.");
+      setError(userErrorText(e, "Could not mark it delivered. Please try again."));
       setBusy(false);
     }
   };

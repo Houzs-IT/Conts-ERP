@@ -30,6 +30,7 @@ import { useSetBreadcrumbs } from "../../hooks/useBreadcrumbs";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { cn } from "../../lib/utils";
 import { DateField } from "../../vendor/scm/components/DateField";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* Warehouse pill tone — the handoff prescribes a coloured status dot per
    warehouse role: petrol for a real fulfilment warehouse (HQ / KL WH /
@@ -452,7 +453,7 @@ export function StockAdjustments() {
         <div className="mb-4 rounded-lg border border-err/30 bg-err-bg px-3.5 py-2.5 text-[12px] text-err">
           <strong>Failed to load.</strong>{" "}
           {/* authedFetch already humanised `message`; fallback for a non-Error throw. */}
-          {error instanceof Error ? error.message : "Something went wrong."}
+          {userErrorText(error, "This did not load. Try again.")}
         </div>
       )}
 

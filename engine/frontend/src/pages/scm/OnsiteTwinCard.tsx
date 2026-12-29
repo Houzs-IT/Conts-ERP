@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useOnsiteTwin, syncOnsiteTwin } from "../../vendor/scm/lib/onsite-twin-queries";
+import { userErrorText } from "../../lib/error-sentences";
 
 export function OnsiteTwinCard({ kind, id, confirmed }: { kind: "grn" | "do"; id: string; confirmed: boolean }) {
   const q = useOnsiteTwin(kind, id);
@@ -25,7 +26,7 @@ export function OnsiteTwinCard({ kind, id, confirmed }: { kind: "grn" | "do"; id
         <button type="button" disabled={busy} className="mt-2 text-[12px] font-semibold text-primary underline disabled:opacity-50"
           onClick={() => {
             setBusy(true); setError(null);
-            syncOnsiteTwin(kind, id).catch((e: unknown) => setError(e instanceof Error ? e.message : "Something went wrong.")).finally(() => { setBusy(false); void q.refetch(); });
+            syncOnsiteTwin(kind, id).catch((e: unknown) => setError(userErrorText(e, "The project was not updated. Refresh to check, then try again."))).finally(() => { setBusy(false); void q.refetch(); });
           }}>
           {busy ? "Working…" : `Raise the ${kind === "grn" ? "delivery order" : "goods receipt"}`}
         </button>

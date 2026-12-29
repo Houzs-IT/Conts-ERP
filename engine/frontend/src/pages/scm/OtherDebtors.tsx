@@ -45,6 +45,7 @@ import { generateDebtorBillPdf } from '../../vendor/scm/lib/debtor-bill-pdf';
 import { DebtorPartyForm } from './DebtorPartyForm';
 import { debtorPartyBody, debtorPartyFrom, emptyDebtorParty, partyAddressLines, type DebtorPartyValues } from '../../vendor/scm/lib/debtor-party';
 import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -137,7 +138,7 @@ export const OtherDebtors = () => {
       }
       setPartyForm(null);
     } catch (e) {
-      void notify({ title: 'Save failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Save failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -170,7 +171,7 @@ export const OtherDebtors = () => {
         tone: 'info',
       });
     } catch (e) {
-      void notify({ title: 'Bill failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Bill failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -197,7 +198,7 @@ export const OtherDebtors = () => {
       setReceipting(false); setAllocs({}); setReceiptBank('');
       void notify({ title: `${res.receipt.receiptNumber} raised`, body: 'It starts at Draft — prepare, check and approve to post the money in.', tone: 'info' });
     } catch (e) {
-      void notify({ title: 'Receipt failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Receipt failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -213,7 +214,7 @@ export const OtherDebtors = () => {
     try {
       await receiptAction.mutateAsync({ receiptId: r.id, action });
     } catch (e) {
-      void notify({ title: `${action} failed`, body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: `${action} failed`, body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -223,7 +224,7 @@ export const OtherDebtors = () => {
     try {
       await cancelBill.mutateAsync(b.id);
     } catch (e) {
-      void notify({ title: 'Cancel failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Cancel failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -283,7 +284,7 @@ export const OtherDebtors = () => {
               {canWrite && (
                 <Button variant="ghost" size="sm"
                   onClick={() => void updateDebtor.mutateAsync({ id: selectedId, isActive: !detail.debtor.is_active }).catch((e: unknown) => {
-                    void notify({ title: 'Update failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+                    void notify({ title: 'Update failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
                   })}>
                   {detail.debtor.is_active ? <Ban {...ICON} /> : <RotateCcw {...ICON} />} {detail.debtor.is_active ? 'Deactivate' : 'Reactivate'}
                 </Button>

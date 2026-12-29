@@ -26,6 +26,7 @@ import {
 import {
   departmentRows, lessLines, planFor, queryString, sideSheet, statementSheet, tilesOf, viewInfo, viewName, viewOf, type PnlPart, type PnlQuery,
 } from "./profitAndLossData";
+import { userErrorText } from "../lib/error-sentences";
 
 type PnlResponse = Parameters<typeof pnlLines>[0] & { departments?: PnlPart[] };
 
@@ -253,17 +254,17 @@ export function ProfitAndLoss() {
           )}
           {splitFailed && (
             <div role="alert" style={{ color: C.bad }}>
-              The Unit report figures for {periodName} did not load ({splitFailed.error instanceof Error ? splitFailed.error.message : "no answer"}), so this is the ledger's ordinary Rental statement. <button type="button" onClick={retrySplit}>Retry</button>
+              The Unit report figures for {periodName} did not load ({userErrorText(splitFailed.error, "no answer")}), so this is the ledger's ordinary Rental statement. <button type="button" onClick={retrySplit}>Retry</button>
             </div>
           )}
           {typesFailed && (
             <div role="alert" style={{ color: C.bad }}>
-              The contract types for {periodName} did not load ({typesRead.error instanceof Error ? typesRead.error.message : "no answer"}), so this is Rental's statement without them. <button type="button" onClick={() => void typesRead.refetch()}>Retry</button>
+              The contract types for {periodName} did not load ({userErrorText(typesRead.error, "no answer")}), so this is Rental's statement without them. <button type="button" onClick={() => void typesRead.refetch()}>Retry</button>
             </div>
           )}
           {teamFailed && (
             <div role="alert" style={{ color: C.bad }}>
-              The {team!.name} for {periodName} did not load ({teamFailed.error instanceof Error ? teamFailed.error.message : "no answer"}), so this is the ledger alone. <button type="button" onClick={retryTeam}>Retry</button>
+              The {team!.name} for {periodName} did not load ({userErrorText(teamFailed.error, "no answer")}), so this is the ledger alone. <button type="button" onClick={retryTeam}>Retry</button>
             </div>
           )}
           {failed && (

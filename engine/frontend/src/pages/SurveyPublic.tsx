@@ -23,6 +23,7 @@ import {
   correlatedFetch,
   requestIdFromResponse,
 } from "../lib/requestCorrelation";
+import { userErrorText } from "../lib/error-sentences";
 
 // Public (unauthenticated) customer satisfaction survey. Loaded via
 // /survey/:token — dispatcher shares this URL with the customer by
@@ -69,7 +70,7 @@ export function SurveyPublic() {
           setNotes(json.existing_notes ?? "");
         }
       } catch (e: any) {
-        setError(e?.message || "Couldn't load survey");
+        setError(userErrorText(e, "Couldn't load survey"));
       } finally {
         setLoading(false);
       }
@@ -95,7 +96,7 @@ export function SurveyPublic() {
       }
       setSubmitted(true);
     } catch (e: any) {
-      setError(e?.message || "Submission failed");
+      setError(userErrorText(e, "Submission failed"));
     } finally {
       setSubmitting(false);
     }

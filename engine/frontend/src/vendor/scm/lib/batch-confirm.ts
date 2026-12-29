@@ -10,6 +10,7 @@ import { authedFetch } from './authed-fetch';
 import { writeFailed } from './mutation-error';
 import { useConfirm } from '../components/ConfirmDialog';
 import { useNotify } from '../components/NotifyDialog';
+import { userErrorText } from '../../../lib/error-sentences';
 
 export type ConfirmOutcome = {
   done: string[];
@@ -37,7 +38,7 @@ export async function confirmInTurn<R>(
       out.done.push(docOf(r));
       if (problem) out.warned.push({ doc: docOf(r), reason: problem });
     } catch (e) {
-      out.failed.push({ doc: docOf(r), reason: e instanceof Error ? e.message : 'Something went wrong.' });
+      out.failed.push({ doc: docOf(r), reason: userErrorText(e, 'This document was not confirmed. Refresh to check, then try again.') });
     }
   }
   return out;

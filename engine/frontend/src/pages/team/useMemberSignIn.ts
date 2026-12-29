@@ -3,6 +3,7 @@ import { copyInviteLink } from "../../lib/invitations";
 import { useDialog } from "../../hooks/useDialog";
 import { useToast } from "../../hooks/useToast";
 import type { TeamMember } from "../../types";
+import { userErrorText } from "../../lib/error-sentences";
 
 /** An account made by, or signed on through, Property OS has no password in the supply chain (backend conts/sso-account.ts). */
 export const signsInThroughPropertyOs = (member: { sso_source?: string | null }) => member.sso_source === "conts";
@@ -24,7 +25,7 @@ export function useMemberSignIn(onChanged: () => void) {
       if (await copyInviteLink(res.invite_url)) return toast.error(`${why} The invite link is copied: send it to them yourself.`);
       await dialog.prompt({ title: "Invite link", message: `${why} Copy this link and send it to them yourself.`, defaultValue: res.invite_url });
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : "Could not resend the invitation");
+      toast.error(userErrorText(e, "Could not resend the invitation"));
     }
   }
 
@@ -40,7 +41,7 @@ export function useMemberSignIn(onChanged: () => void) {
       if (res.email_sent) toast.success(`Reset link emailed to ${u.email} — expires in 1 hour`);
       else toast.error(`Email not sent (${res.email_status || "check Settings, Email"}) — nothing was changed on the account`);
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : "Failed to send reset");
+      toast.error(userErrorText(e, "Failed to send reset"));
     }
   }
 
@@ -57,7 +58,7 @@ export function useMemberSignIn(onChanged: () => void) {
       toast.success(`Two-step sign-in is off for ${u.email}.`);
       onChanged();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not reset two-step sign-in. Try again.");
+      toast.error(userErrorText(e, "Could not reset two-step sign-in. Try again."));
     }
   }
 

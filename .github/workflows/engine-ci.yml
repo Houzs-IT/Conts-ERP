@@ -11,6 +11,7 @@ on:
     paths:
       - 'engine/backend/**'
       - 'engine/frontend/**'
+      - 'scripts/checks/plain-errors.mjs'
       - 'engine/scripts/lint-ratchet.mjs'
       - 'engine/scripts/check-import-cycles.mjs'
       - 'engine/scripts/import-cycles-baseline.json'
@@ -44,6 +45,8 @@ jobs:
         run: npm run lint
       - name: AI connector write catalog up to date
         run: npm run audit:mcp-write-catalog
+      - name: Error messages use plain words
+        run: node ../../scripts/checks/plain-errors.mjs
   backend-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 35

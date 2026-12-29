@@ -37,6 +37,7 @@ import {
 import { DataTable, type Column } from '../../components/DataTable';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { writeLineExportXlsx } from "../../vendor/scm/lib/line-export-file";
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -111,7 +112,7 @@ export const HrCommission = () => {
     try {
       await closePayout.mutateAsync({ from: data.from, to: data.to });
     } catch (e) {
-      await notify({ title: 'Could not close the period', body: (e as Error)?.message, tone: 'error' });
+      await notify({ title: 'Could not close the period', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -142,7 +143,7 @@ export const HrCommission = () => {
     try {
       await reopenPayout.mutateAsync({ from: data.from, to: data.to, reason: reason.trim() });
     } catch (e) {
-      await notify({ title: 'Could not reopen the period', body: (e as Error)?.message, tone: 'error' });
+      await notify({ title: 'Could not reopen the period', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -253,7 +254,7 @@ export const HrCommission = () => {
 
       {query.isError && (
         <div className="rounded-md border border-err/40 bg-err/5 px-3 py-3 text-[13px] text-ink">
-          {(query.error as Error)?.message || 'The commission report could not be loaded.'}
+          {userErrorText(query.error, 'The commission report could not be loaded.')}
         </div>
       )}
 
@@ -344,7 +345,7 @@ export const HrCommission = () => {
 
         {periods.isError && (
           <div className="rounded-md border border-err/40 bg-err/5 px-3 py-3 text-[13px] text-ink">
-            {(periods.error as Error)?.message || 'The payout history could not be loaded.'}
+            {userErrorText(periods.error, 'The payout history could not be loaded.')}
           </div>
         )}
 

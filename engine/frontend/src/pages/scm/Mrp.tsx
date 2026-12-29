@@ -52,6 +52,7 @@ import { todayMyt } from '../../vendor/scm/lib/dates';
 import { MrpPhone } from './MrpPhone';
 import { mrpFirstTab, mrpPhoneOrder } from './mrp-phone';
 import styles from './Mrp.module.css';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -337,7 +338,7 @@ export const Mrp = () => {
     change: (ln: MrpLine, warehouseId: string) => {
       void authedFetch('/mrp/line-warehouse', { method: 'POST', body: JSON.stringify({ lineId: ln.soItemId, warehouseId, productionMaterial: Boolean(ln.productionMaterialId) }) })
         .then(() => regenerate.mutate(undefined, { onSettled: () => { void q.refetch(); } }))
-        .catch((err: unknown) => setDialog({ kind: 'info', title: 'Warehouse not changed', body: err instanceof Error ? err.message : 'Something went wrong.' }));
+        .catch((err: unknown) => setDialog({ kind: 'info', title: 'Warehouse not changed', body: userErrorText(err, 'Refresh to check, then try again.') }));
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- rebuilt only when the list of warehouses changes
   }), [q.data?.warehouses]);
@@ -448,7 +449,7 @@ export const Mrp = () => {
       asOf: data?.asOf ?? null, warehouseLabel,
       onError: (e) => setDialog({
         kind: 'info', title: 'Export failed',
-        body: e instanceof Error ? e.message : 'Something went wrong.',
+        body: userErrorText(e, 'Try again.'),
       }),
     }).finally(() => setExporting(false));
   };
@@ -514,7 +515,7 @@ export const Mrp = () => {
         const raw = err instanceof Error ? err.message : 'Something went wrong.';
         setDialog(raw.includes('missing_bindings')
           ? { kind: 'info', title: 'SKUs not bound to a supplier', body: 'Assign these raw materials a supplier first, then proceed.' }
-          : { kind: 'info', title: 'Order failed', body: raw });
+          : { kind: 'info', title: 'Order failed', body: userErrorText(raw, 'Refresh to check, then try again.') });
       });
       return;
     }
@@ -586,7 +587,7 @@ export const Mrp = () => {
         }
         setDialog(codes.length > 0
           ? { kind: 'info', title: "SKUs not bound to a supplier", body: 'Assign these to a supplier first, then proceed:\n' + codes.map((c) => `• ${c}`).join('\n') + partly }
-          : { kind: 'info', title: 'Order failed', body: raw + partly });
+          : { kind: 'info', title: 'Order failed', body: userErrorText(raw, 'Refresh to check, then try again.') + partly });
       }
     })();
   };
@@ -743,7 +744,7 @@ export const Mrp = () => {
       });
       void q.refetch();
     } catch (e) {
-      setDialog({ kind: 'info', title: 'Backfill failed', body: e instanceof Error ? e.message : 'Something went wrong.' });
+      setDialog({ kind: 'info', title: 'Backfill failed', body: userErrorText(e, 'Refresh to check, then try again.') });
     } finally {
       setBackfilling(false);
     }
@@ -971,7 +972,7 @@ export const Mrp = () => {
         onOnlyShort={setOnlyShort}
         counts={{ toOrder, all: models.length }}
         loading={q.isLoading}
-        error={q.isError ? (q.error instanceof Error ? q.error.message : 'Failed to load') : null}
+        error={q.isError ? (userErrorText(q.error, 'Failed to load')) : null}
         emptyText={search.trim() ? `No rows match "${search.trim()}" on this tab.`
           : onlyShort ? 'Nothing needs ordering on this tab.'
           : hasWindow ? 'No demand delivering in this window.'
@@ -1293,7 +1294,7 @@ export const Mrp = () => {
         columns={columns}
         rows={data ? displayModels : null}
         loading={q.isLoading}
-        error={q.isError ? (q.error instanceof Error ? q.error.message : 'Failed to load') : null}
+        error={q.isError ? (userErrorText(q.error, 'Failed to load')) : null}
         getRowKey={(g) => g.groupKey}
         getRowClassName={(g) => (g.shortage > 0 ? styles.rowShort : g.poOutstanding > 0 ? styles.rowOrdered : undefined)}
         exportName={`mrp-${view}`}
@@ -1373,7 +1374,7 @@ const LineSupplierCell = ({ suppliers, planned, chosenSupplierId, onSupplierChan
       }
       onSupplierChange(id);
     } catch (e) {
-      setRefusal(e instanceof Error ? e.message : 'The supplier could not be bound.');
+      setRefusal(userErrorText(e, 'The supplier could not be bound.'));
     }
   };
   return (

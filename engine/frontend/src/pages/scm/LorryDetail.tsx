@@ -56,6 +56,7 @@ import { formatDate } from '../../lib/utils';
 import styles from './Suppliers.module.css';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { warehouseLabel } from "../../vendor/scm/lib/warehouse-label";
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -282,7 +283,7 @@ const CapacitySection = ({ lorry }: { lorry: LorryRow }) => {
       heightFt: numOrNull(form.heightFt),
     }, {
       onSuccess: () => { setEditing(false); notify({ title: 'Capacity updated.' }); },
-      onError: (e: unknown) => notify({ title: (e as Error)?.message ?? 'Save failed.', tone: 'error' }),
+      onError: (e: unknown) => notify({ title: userErrorText(e, 'Save failed.'), tone: 'error' }),
     });
   };
 
@@ -396,7 +397,7 @@ const PurchaseSection = ({ lorry }: { lorry: LorryRow }) => {
       puspakomExpiry: form.puspakomExpiry || null,
     }, {
       onSuccess: () => { setEditing(false); notify({ title: 'Lorry updated.' }); },
-      onError: (e: unknown) => notify({ title: (e as Error)?.message ?? 'Save failed.', tone: 'error' }),
+      onError: (e: unknown) => notify({ title: userErrorText(e, 'Save failed.'), tone: 'error' }),
     });
   };
 
@@ -467,7 +468,7 @@ const ServiceRow = ({ record, lorryId }: { record: LorryServiceRecord; lorryId: 
       const { url } = await fetchServiceInvoiceUrl(record.id);
       window.open(url, '_blank', 'noopener');
     } catch (e) {
-      notify({ title: (e as Error)?.message ?? 'Could not open the invoice.', tone: 'error' });
+      notify({ title: userErrorText(e, 'Could not open the invoice.'), tone: 'error' });
     }
   };
 
@@ -481,7 +482,7 @@ const ServiceRow = ({ record, lorryId }: { record: LorryServiceRecord; lorryId: 
     });
     if (!ok) return;
     del.mutate(record.id, {
-      onError: (e: unknown) => notify({ title: (e as Error)?.message ?? 'Delete failed.', tone: 'error' }),
+      onError: (e: unknown) => notify({ title: userErrorText(e, 'Delete failed.'), tone: 'error' }),
     });
   };
 
@@ -525,7 +526,7 @@ const ServiceRow = ({ record, lorryId }: { record: LorryServiceRecord; lorryId: 
                 const file = e.target.files?.[0];
                 if (!file) return;
                 upload.mutate({ id: record.id, file }, {
-                  onError: (err: unknown) => notify({ title: (err as Error)?.message ?? 'Upload failed.', tone: 'error' }),
+                  onError: (err: unknown) => notify({ title: userErrorText(err, 'Upload failed.'), tone: 'error' }),
                 });
                 // Reset so re-picking the same file after a failure re-fires.
                 e.target.value = '';
@@ -571,7 +572,7 @@ const AddServiceRecord = ({ lorryId, onClose }: { lorryId: string; onClose: () =
       notes: form.notes.trim() || null,
     }, {
       onSuccess: () => { notify({ title: 'Service record added.' }); onClose(); },
-      onError: (e: unknown) => notify({ title: (e as Error)?.message ?? 'Could not save the record.', tone: 'error' }),
+      onError: (e: unknown) => notify({ title: userErrorText(e, 'Could not save the record.'), tone: 'error' }),
     });
   };
 

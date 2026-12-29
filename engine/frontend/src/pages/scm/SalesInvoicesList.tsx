@@ -82,6 +82,7 @@ import { salesInvoicePrintChain } from "../../lib/printChain";
 import { customerRefOf } from '../../lib/customer-ref';
 import { OVERDUE_CLASS, isPastDue } from '../../lib/tableHighlight';
 import { isBlankCell } from "../../lib/phoneCard";
+import { userErrorText } from "../../lib/error-sentences";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 // Subset of the full SiRow (see SalesInvoicesList.tsx for the 40-field shape).
@@ -826,7 +827,7 @@ function SiLinesExpansion({ id }: { id: string }) {
       isLoading={detailQ.isLoading}
       coverage="ready" /* one query fills this drill-down — coverage-state.tsx */
       isError={Boolean(detailQ.error)}
-      errorMessage={detailQ.error instanceof Error ? detailQ.error.message : null}
+      errorMessage={detailQ.error ? userErrorText(detailQ.error, "This list did not load. Try again.") : null}
       lines={lines}
       emptyLabel="No lines on this sales invoice."
       showSourcePo
@@ -1012,7 +1013,7 @@ export function SalesInvoicesList() {
     linesOf: (r: SiRow): readonly SiListLine[] => r.lines ?? [],
     sheetName: "Sales Invoices",
     onError: (e: Error) => {
-      void notify({ title: "Export failed", body: e.message || "The export could not be completed.", tone: "error" });
+      void notify({ title: "Export failed", body: userErrorText(e, "The export could not be completed."), tone: "error" });
     },
   };
 
@@ -1093,7 +1094,7 @@ export function SalesInvoicesList() {
     } catch (e) {
       notify({
         title: "PDF generation failed",
-        body: e instanceof Error ? e.message : "Something went wrong.",
+        body: userErrorText(e, "Try again."),
         tone: "error",
       });
     } finally {
@@ -1144,7 +1145,7 @@ export function SalesInvoicesList() {
         onError: (e) =>
           notify({
             title: "Reopen failed",
-            body: e instanceof Error ? e.message : "Something went wrong.",
+            body: userErrorText(e, "Refresh to check, then try again."),
             tone: "error",
           }),
       }
@@ -1862,7 +1863,7 @@ export function SalesInvoicesList() {
       </div>
 
       <div className="md:hidden">
-        {error ? <ListErrorPanel message={(error as Error).message} /> : data === undefined ? <SearchPendingPanel label="Loading invoices…" /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />}
+        {error ? <ListErrorPanel message={userErrorText(error, "This list did not load. Try again.")} /> : data === undefined ? <SearchPendingPanel label="Loading invoices…" /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <CardsGrid rows={rows} onOpen={(value) => setSelected(value)} />}
         {data !== undefined && !searchTransition.resultsAreStale && <div className="pb-24">
           <ListPager
             page={page}
@@ -1914,7 +1915,7 @@ export function SalesInvoicesList() {
               onFilteredRowsChange={visible.onFilteredRowsChange}
               onColFiltersChange={onColFiltersChange}
               loading={listLoading}
-              error={error ? (error as Error).message ?? "Failed to load" : null}
+              error={error ? userErrorText(error, "Failed to load") : null}
               columns={columns}
               getRowKey={(r) => r.id}
               getRowClassName={(r) =>
@@ -1989,7 +1990,7 @@ export function SalesInvoicesList() {
                 )}
               </div>
             </div>
-            {error ? <ListErrorPanel message={(error as Error).message} /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <><CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />
+            {error ? <ListErrorPanel message={userErrorText(error, "This list did not load. Try again.")} /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <><CardsGrid rows={rows} onOpen={(value) => setSelected(value)} />
             <ListPager
               page={page}
               pageSize={pageSize}

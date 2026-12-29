@@ -2,6 +2,7 @@ import { fmtDateTime } from "@2990s/shared";
 import { useQuery } from "@tanstack/react-query";
 import { authedFetch } from "../../vendor/scm/lib/authed-fetch";
 import { PodPhotoAlbum } from "../../components/scm/PodPhotoAlbum";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* The delivery run of this transfer, as the crew recorded it (owner,
    2026-10-08: a Transfer job is record-only, and the record shows on the
@@ -30,7 +31,7 @@ export function StockTransferPodSection({ id }: { id: string }) {
     staleTime: 30_000,
   });
   if (q.isPending) return null;
-  if (q.error) return <div className="rounded-lg border border-border p-4 text-[12.5px] text-red-600">Delivery record could not load: {(q.error as Error).message}</div>;
+  if (q.error) return <div className="rounded-lg border border-border p-4 text-[12.5px] text-red-600">Delivery record could not load: {userErrorText(q.error, "Try again.")}</div>;
   if (!q.data.jobs.length) return null;
 
   return (

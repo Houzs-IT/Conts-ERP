@@ -46,6 +46,7 @@ import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { useDebouncedSearchTerm, useSearchResultTransition } from '../../hooks/useServerSearch';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import styles from './Suppliers.module.css';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -331,7 +332,7 @@ export const Suppliers = () => {
           <div className="rounded-lg border border-err/40 bg-err/10 px-4 py-2.5 text-[12.5px] text-err">
             <strong className="font-semibold">Failed to load suppliers.</strong>{' '}
             {/* authedFetch already humanised `message`; fallback for a non-Error throw. */}
-            {error instanceof Error ? error.message : 'Something went wrong.'}
+            {userErrorText(error, 'This did not load. Try again.')}
             <span className="mt-1 block text-[12px] text-ink-secondary">
               If this keeps happening, sign out and back in — your session may have expired — or let IT know.
             </span>

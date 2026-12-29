@@ -34,6 +34,7 @@ import { AutocountContract } from "./AutocountContract";
 import { OpeningDeposits } from "./OpeningDeposits";
 import { BANK_AND_VOUCHER_NUMBERING } from "./setupPages";
 import { fmtDate } from "../vendor/shared/format";
+import { userErrorText } from "../lib/error-sentences";
 
 const isClearingCode = (code: string): boolean => /^32[67]-/.test(code);
 const rm = (sen: number): string => (sen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -246,7 +247,7 @@ function Books({ canSave }: { canSave: boolean }) {
       await save.mutateAsync(patch);
       setNote("Saved.");
     } catch (err) {
-      setNote(err instanceof Error ? err.message : "The settings could not be saved.");
+      setNote(userErrorText(err, "The settings could not be saved."));
     }
   };
 
@@ -319,13 +320,13 @@ function PostingRules({ canSave }: { canSave: boolean }) {
       const e = err as Error & { status?: number; body?: string };
       let inUse: { error?: string; accountCode?: string; balanceSen?: number; message?: string } | null = null;
       try { inUse = e.status === 409 && e.body ? JSON.parse(e.body) : null; } catch { inUse = null; }
-      if (inUse?.error !== "role_in_use") { setNote(e instanceof Error ? e.message : "The rule could not be saved."); return; }
+      if (inUse?.error !== "role_in_use") { setNote(userErrorText(e, "The rule could not be saved.")); return; }
       if (!(await askConfirm({
         title: `${inUse.accountCode} already has postings`,
         body: `${inUse.message ?? ""} Its balance is RM ${rm(inUse.balanceSen ?? 0)} and stays on ${inUse.accountCode}. Move it with a journal entry first, then change the rule.`,
         confirmLabel: "Change it anyway",
       }))) return;
-      try { await setRole.mutateAsync({ role, accountCode, confirm: true }); } catch (again) { setNote(again instanceof Error ? again.message : "The rule could not be saved."); }
+      try { await setRole.mutateAsync({ role, accountCode, confirm: true }); } catch (again) { setNote(userErrorText(again, "The rule could not be saved.")); }
     }
   };
 

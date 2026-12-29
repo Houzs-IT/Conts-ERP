@@ -30,6 +30,7 @@ import {
   type InboxFilter,
   type NameLookups,
 } from "./announcements/announcementModel";
+import { userErrorText } from "../lib/error-sentences";
 
 // ────────────────────────────────────────────────────────────────────────────
 // Domain types — the notice itself lives in announcements/announcementModel.ts
@@ -227,7 +228,7 @@ export function Announcements() {
           : `Notified ${r.supervisors} supervisor${r.supervisors === 1 ? "" : "s"} about ${r.people} ${r.people === 1 ? "person" : "people"}${r.unsupervised ? ` (${r.unsupervised} without a supervisor)` : ""}`,
       );
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to notify");
+      toast.error(userErrorText(e, "Failed to notify"));
     }
   }
 
@@ -278,7 +279,7 @@ export function Announcements() {
       receiptsQ.reload();
       summaryQ.reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to remind");
+      toast.error(userErrorText(e, "Failed to remind"));
     }
   }
 
@@ -301,7 +302,7 @@ export function Announcements() {
       listQ.reload();
       summaryQ.reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -321,7 +322,7 @@ export function Announcements() {
       listQ.reload();
       summaryQ.reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to delete");
+      toast.error(userErrorText(e, "Failed to delete"));
     }
   }
 
@@ -331,7 +332,7 @@ export function Announcements() {
       toast.success("Submitted for approval");
       listQ.reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -345,7 +346,7 @@ export function Announcements() {
       toast.success(ref ? `Approved and published as ${ref}` : "Approved and published");
       listQ.reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -365,7 +366,7 @@ export function Announcements() {
       toast.success("Sent back to the author");
       listQ.reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -375,7 +376,7 @@ export function Announcements() {
       toast.success(a.isActive ? "Announcement hidden" : "Announcement shown");
       listQ.reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 

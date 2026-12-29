@@ -21,6 +21,7 @@ import { PageHeader } from '../../components/Layout';
 import { EntityHistoryPanel } from './EntityHistoryPanel';
 import { STOCK_ADJUSTMENT_AUDIT_LABELS } from './entity-audit-labels';
 import styles from './SalesOrderDetail.module.css';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -51,7 +52,7 @@ export const StockAdjustmentDetail = () => {
   if (docQ.error || !doc) {
     return (
       <div className="space-y-4">
-        <p>{docQ.error instanceof Error ? docQ.error.message : 'Stock adjustment not found.'}</p>
+        <p>{userErrorText(docQ.error, 'Stock adjustment not found.')}</p>
         <Link to="/scm/stock-adjustments">Back to Stock Adjustments</Link>
       </div>
     );

@@ -7,6 +7,7 @@ import { useDialog } from "../../hooks/useDialog";
 import { api } from "../../api/client";
 import { MediaLightbox } from "../../components/MediaLightbox";
 import { formatTimestamp } from "../../lib/utils";
+import { userErrorText } from "../../lib/error-sentences";
 
 // ── Phase Photos — crew-uploaded evidence panel (read-only office side) ──
 
@@ -116,7 +117,7 @@ function PhasePhotoThumb({
       })
       .catch((e: unknown) => {
         setLoadError(
-          e instanceof Error && e.message ? e.message : "This preview couldn't be loaded.",
+          userErrorText(e, "This preview couldn't be loaded."),
         );
       });
     return () => {
@@ -213,7 +214,7 @@ function PhasePhotoThumb({
             try {
               await api.del(`/api/projects/phase-photos/${photo.id}`);
             } catch (e) {
-              toast.error((e as { message?: string } | null)?.message || "Couldn't delete this file. It is still there — please try again.");
+              toast.error(userErrorText((e as { message?: string } | null)?.message, "Couldn't delete this file. It is still there. Please try again."));
               return;
             }
             onDeleted();

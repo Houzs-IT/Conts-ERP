@@ -50,6 +50,7 @@ import { MailboxesTab } from "./MailboxesTab";
 import { PhoneInput } from "../vendor/scm/components/PhoneInput";
 import { PrintPreviewModal, usePrintPreview } from "../components/scm/PrintPreviewModal";
 import { fmtDate } from "../vendor/shared/format";
+import { userErrorText } from "../lib/error-sentences";
 
 type TeamTabValue =
   | "hub"
@@ -818,7 +819,7 @@ function MembersTab({
       // Full reload so the app re-bootstraps as the target user everywhere.
       window.location.assign("/");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not log in as this member");
+      toast.error(userErrorText(e, "Could not log in as this member"));
     }
   }
 
@@ -852,7 +853,7 @@ function MembersTab({
       await api.post(`/api/pos/admin-set-pin/${u.id}`, { pin: pin.trim() });
       toast.success(`POS PIN set for ${u.name || u.email}`);
     } catch (e: any) {
-      toast.error(e?.message || "Failed to set PIN");
+      toast.error(userErrorText(e, "Failed to set PIN"));
     }
   }
 
@@ -877,7 +878,7 @@ function MembersTab({
       toast.success(`${u.email} ${next === "active" ? "enabled" : "disabled"}`);
       members.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -897,7 +898,7 @@ function MembersTab({
       toast.success(`${u.email} permanently deleted`);
       reload();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -908,7 +909,7 @@ function MembersTab({
       toast.success("Invitation revoked");
       reload();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -931,7 +932,7 @@ function MembersTab({
       toast.success(`Revoked ${expiredInvites.length} expired invitation(s)`);
       invites.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to revoke some invitations");
+      toast.error(userErrorText(e, "Failed to revoke some invitations"));
     }
   }
 
@@ -956,7 +957,7 @@ function MembersTab({
       }
       invites.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to resend invitation");
+      toast.error(userErrorText(e, "Failed to resend invitation"));
     } finally {
       setResendingId(null);
     }
@@ -1190,7 +1191,7 @@ function MembersTab({
       clearSelect();
       members.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Bulk action failed");
+      toast.error(userErrorText(e, "Bulk action failed"));
     } finally {
       endBulk();
     }
@@ -1227,7 +1228,7 @@ function MembersTab({
       clearSelect();
       members.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to resend invitations");
+      toast.error(userErrorText(e, "Failed to resend invitations"));
     } finally {
       endBulk();
     }
@@ -1259,7 +1260,7 @@ function MembersTab({
       clearSelect();
       members.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to send reset links");
+      toast.error(userErrorText(e, "Failed to send reset links"));
     } finally {
       endBulk();
     }
@@ -3127,7 +3128,7 @@ export function EditMemberPanel({
       onChanged();
       toast.success("Photo updated");
     } catch (e: any) {
-      toast.error(e?.message || "Upload failed");
+      toast.error(userErrorText(e, "Upload failed"));
     } finally {
       setPicBusy(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -3222,7 +3223,7 @@ export function EditMemberPanel({
              refetches the row we just wrote. */
           void qc.invalidateQueries({ queryKey: ["uq", "/api/scm/staff"] });
         } catch (e: any) {
-          toast.error(e?.message || "Saved the member, but the showroom could not be set");
+          toast.error(userErrorText(e, "Saved the member, but the showroom could not be set"));
           setBusy(false);
           onSaved();
           return;
@@ -3231,7 +3232,7 @@ export function EditMemberPanel({
       toast.success(`Saved ${name.trim() || em}`);
       onSaved();
     } catch (e: any) {
-      toast.error(e?.message || "Save failed");
+      toast.error(userErrorText(e, "Save failed"));
     } finally {
       setBusy(false);
     }
@@ -3869,7 +3870,7 @@ function OrgChartTab() {
       );
       members.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to update");
+      toast.error(userErrorText(e, "Failed to update"));
     } finally {
       setEditingId(null);
     }
@@ -3890,7 +3891,7 @@ function OrgChartTab() {
       );
       members.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to update department");
+      toast.error(userErrorText(e, "Failed to update department"));
     }
   }
 
@@ -3904,7 +3905,7 @@ function OrgChartTab() {
       toast.success(`Updated ${current.name || current.email}'s departments`);
       members.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to update departments");
+      toast.error(userErrorText(e, "Failed to update departments"));
     }
   }
 
@@ -3918,7 +3919,7 @@ function OrgChartTab() {
       await api.patch(`/api/users/${userId}`, { division: next });
       members.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to update division");
+      toast.error(userErrorText(e, "Failed to update division"));
     }
   }
 
@@ -3953,7 +3954,7 @@ function OrgChartTab() {
       toast.success(`${current.name || current.email} → ${where}`);
       members.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to move member");
+      toast.error(userErrorText(e, "Failed to move member"));
     }
   }
 
@@ -4872,7 +4873,7 @@ function DepartmentsTab({
       onCloseCreate();
       setEditing(null);
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -4888,7 +4889,7 @@ function DepartmentsTab({
       toast.success(`Deleted ${d.name}`);
       depts.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -5264,7 +5265,7 @@ export function InvitePanel({
       }
       onInvited();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to invite");
+      toast.error(userErrorText(e, "Failed to invite"));
     } finally {
       setBusy(false);
     }

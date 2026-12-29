@@ -85,6 +85,7 @@ import {
 import { useScanJobDriver, isStalledScanJob } from '../lib/scan-job-driver';
 import { ScanJobRetry } from './ScanJobRetry';
 import styles from './ScanOrderModal.module.css';
+import { userErrorText } from '../../../lib/error-sentences';
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -542,7 +543,7 @@ export const ScanOrderModal = ({ onClose }: Props) => {
         setError("Couldn't read the slip — try again.");
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Something went wrong. Please try again.');
+      setError(userErrorText(e, 'Something went wrong. Please try again.'));
     } finally {
       setSubmitting(false);
     }

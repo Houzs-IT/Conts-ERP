@@ -74,6 +74,7 @@ import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '../../vendor/shared/total-height';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { fmtDate } from '../../vendor/shared/format';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -279,7 +280,7 @@ export const PurchaseConsignmentOrderDetail = () => {
     return import('../../vendor/scm/lib/purchase-order-pdf')
       .then(({ generatePurchaseOrderPdf }) =>
         generatePurchaseOrderPdf(po as never, items as never, { docTitle: 'PURCHASE CONSIGNMENT ORDER', action }))
-      .catch((e) => notify({ title: 'PDF generation failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' }));
+      .catch((error) => notify({ title: 'PDF generation failed', body: userErrorText(error, 'Try again.'), tone: 'error' }));
   };
   const print = usePrintPreview(deliverPrintPdf);
 
@@ -484,7 +485,7 @@ export const PurchaseConsignmentOrderDetail = () => {
       setHeaderDraft(null);
       setEditLines([]);
     } catch (e) {
-      notify({ title: 'Save failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      notify({ title: 'Save failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     } finally {
       setSavingDraft(false);
     }
@@ -530,7 +531,7 @@ export const PurchaseConsignmentOrderDetail = () => {
                     danger: true,
                   }))) return;
                   cancel.mutate(po.id, {
-                    onError: (err) => notify({ title: 'Cancel failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+                    onError: (err) => notify({ title: 'Cancel failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
                   });
                 }}
                 disabled={cancel.isPending}>

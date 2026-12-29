@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { authedFetch } from "../../../vendor/scm/lib/authed-fetch";
 import { api } from "../../../api/client";
 import type { CustomerPropertyValue, ProjectShared, PropertyLists } from "./customerPropertyModel";
+import { userErrorText } from "../../../lib/error-sentences";
 
 const SO = "/renovation-so-info";
 
@@ -65,5 +66,5 @@ export function soInfoErrorText(e: unknown): string {
     if (b.problems?.length) return b.problems.map((p) => p.message).join(" ");
     if (b.message) return b.message;
   } catch { /* not JSON */ }
-  return err?.message ?? "The order information was not saved. Try again.";
+  return userErrorText(err, "The order information was not saved. Try again.");
 }

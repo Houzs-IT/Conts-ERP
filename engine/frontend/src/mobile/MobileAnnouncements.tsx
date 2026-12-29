@@ -38,6 +38,7 @@ import {
   useT,
 } from "./mobileI18n";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 // ---------------------------------------------------------------------------
 // Mobile Announcements — list + detail + compose, wired to /api/announcements.
@@ -307,7 +308,7 @@ function Receipts({ ann }: { ann: Announcement }) {
     } catch (e) {
       await notify({
         title: "Reminder NOT sent",
-        body: e instanceof Error ? e.message.replace(/^\d+:\s*/, "") : "Please try again.",
+        body: userErrorText(e instanceof Error ? e.message.replace(/^\d+:\s*/, "") : e, "Please try again."),
         tone: "error",
       });
     }
@@ -937,7 +938,7 @@ function Detail({
               : action === "void"
                 ? "Could not void it"
                 : "Could not submit it",
-        body: e instanceof Error ? e.message.replace(/^\d+:\s*/, "") : "Please try again.",
+        body: userErrorText(e instanceof Error ? e.message.replace(/^\d+:\s*/, "") : e, "Please try again."),
         tone: "error",
       });
     }
@@ -983,7 +984,7 @@ function Detail({
     } catch (e) {
       await notify({
         title: next ? "Could not show it" : "Could not hide it",
-        body: e instanceof Error ? e.message.replace(/^\d+:\s*/, "") : "Please try again.",
+        body: userErrorText(e instanceof Error ? e.message.replace(/^\d+:\s*/, "") : e, "Please try again."),
         tone: "error",
       });
     }
@@ -1023,7 +1024,7 @@ function Detail({
     } catch (e) {
       await notify({
         title: "Could not discard it",
-        body: e instanceof Error ? e.message.replace(/^\d+:\s*/, "") : "Please try again.",
+        body: userErrorText(e instanceof Error ? e.message.replace(/^\d+:\s*/, "") : e, "Please try again."),
         tone: "error",
       });
       setManaging(false);
@@ -1423,7 +1424,7 @@ function Compose({
       await api.post("/api/announcements", payload);
       onPublished();
     } catch (e) {
-      setErr(e instanceof Error ? e.message.replace(/^\d+:\s*/, "") : "Couldn't save. Try again.");
+      setErr(userErrorText(e instanceof Error ? e.message.replace(/^\d+:\s*/, "") : e, "Couldn't save. Try again."));
       setSaving(false);
     }
   };

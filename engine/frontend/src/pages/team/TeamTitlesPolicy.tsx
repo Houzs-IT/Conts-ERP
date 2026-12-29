@@ -33,6 +33,7 @@ import {
   profileLabel,
   profileOptionsFor,
 } from "../../lib/titlePolicyModel";
+import { userErrorText } from "../../lib/error-sentences";
 
 export function TeamTitlesPolicy({
   payload,
@@ -66,7 +67,7 @@ export function TeamTitlesPolicy({
       onSaved();
     } catch (e) {
       setDrafts((prev) => new Map(prev).set(entry.id, previous));
-      toast.error(e instanceof Error ? e.message : "Could not save the change");
+      toast.error(userErrorText(e, "Could not save the change"));
     } finally {
       setSavingId(null);
     }
@@ -79,7 +80,7 @@ export function TeamTitlesPolicy({
       await api.del(`/api/position-policy/${entry.id}`);
       onSaved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not reset the Title");
+      toast.error(userErrorText(e, "Could not reset the Title"));
     } finally {
       setSavingId(null);
     }

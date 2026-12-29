@@ -63,6 +63,7 @@ import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
 import { todayMyt } from "../vendor/scm/lib/dates";
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from "../lib/addressLineCopy";
+import { userErrorText } from "../lib/error-sentences";
 
 type ItemRow = { id?: unknown; line_delivery_date?: unknown; line_delivery_date_overridden?: unknown };
 
@@ -169,7 +170,7 @@ export function MobileDoHeaderEdit({ id, onBack, onSaved }: {
     } catch (err) {
       await notify({
         title: "Couldn't save this delivery order",
-        body: `${err instanceof Error && err.message ? err.message : "Something went wrong."} Your entries are still on this screen.`,
+        body: `${userErrorText(err, "Refresh to check, then try again.")} Your entries are still on this screen.`,
         tone: "error",
       });
     } finally {

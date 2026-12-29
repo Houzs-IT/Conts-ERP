@@ -49,6 +49,7 @@ import { DateField } from "../../vendor/scm/components/DateField";
 import { PrintPreviewModal, useOpenPrintPreviewFromUrl, usePrintPreview } from '../../components/scm/PrintPreviewModal';
 import { warehouseLabel } from '../../vendor/scm/lib/warehouse-label';
 import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -375,7 +376,7 @@ export const StockTransferDetail = () => {
         generateStockTransferPdf(d.transfer, d.lines, { action }))
       .catch((e) => notify({
         title: 'PDF generation failed',
-        body: e instanceof Error ? e.message : 'Something went wrong.',
+        body: userErrorText(e, 'Try again.'),
         tone: 'error',
       }));
   };
@@ -396,7 +397,7 @@ export const StockTransferDetail = () => {
     if (!proceed) return;
     cancel.mutate(id, {
       onSuccess: () => detail.refetch(),
-      onError: (err) => notify({ title: 'Cancel failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+      onError: (err) => notify({ title: 'Cancel failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 
@@ -408,7 +409,7 @@ export const StockTransferDetail = () => {
     return (
       <div className="space-y-4">
         <p className={styles.subtitle}>
-          {detail.error instanceof Error ? detail.error.message : 'Transfer not found.'}
+          {userErrorText(detail.error, 'Transfer not found.')}
         </p>
         <Link to="/scm/stock-transfers">Back to Stock Transfers</Link>
       </div>
@@ -474,7 +475,7 @@ export const StockTransferDetail = () => {
                   title="The cancel did not move all the stock back; this moves the rest"
                   onClick={() => id && cancel.mutate(id, {
                     onSuccess: () => detail.refetch(),
-                    onError: (err) => notify({ title: 'Finish cancel failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+                    onError: (err) => notify({ title: 'Finish cancel failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
                   })}>
                   <Ban {...ICON} /> {cancel.isPending ? 'Moving stock back…' : 'Finish cancel'}
                 </Button>

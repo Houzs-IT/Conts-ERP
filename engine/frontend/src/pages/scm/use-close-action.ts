@@ -1,3 +1,4 @@
+import { userErrorText } from '../../lib/error-sentences';
 /* ----------------------------------------------------------------------------
    use-close-action — the words shown before a Sales Order's remainder is given
    up on.
@@ -75,7 +76,7 @@ export function makeCloseAction(deps: {
     deps.mutate({ docNo: row.doc_no, status: "CLOSED", expectedStatus: row.status ?? null }, {
       onError: (e) => deps.notify({
         title: "Not closed",
-        body: e instanceof Error ? e.message : "Something went wrong.",
+        body: userErrorText(e, 'Refresh to check, then try again.'),
         tone: "error",
       }),
     });

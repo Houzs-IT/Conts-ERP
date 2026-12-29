@@ -113,6 +113,7 @@ import { FormDraftBar } from '../../components/FormDraftBar';
 import { renoPoCategoryClashes, renoPoCategoryRefusal } from './renovationPoCategory';
 import { PoLineProjectField } from '../../conts/PoLineProjectField';
 import { fromOrder, poProjectName, usePoProject } from '../../conts/poProject';
+import { userErrorText } from '../../lib/error-sentences';
 
 /** The one-category note: the same red as the SO-drift note on a line. */
 const RENO_CATEGORY_NOTE = {
@@ -523,7 +524,7 @@ export const PurchaseOrderEdit = () => {
     };
     import('../../vendor/scm/lib/purchase-order-pdf').then(({ generatePurchaseOrderPdf }) =>
       generatePurchaseOrderPdf(headerForPdf, items, { ...(docTitle ? { docTitle } : {}), action }),
-    ).catch((e) => notify({ title: 'PDF generation failed', body: `${e instanceof Error ? e.message : 'Something went wrong.'}`, tone: 'error' }));
+    ).catch((error) => notify({ title: 'PDF generation failed', body: `${userErrorText(error, 'Try again.')}`, tone: 'error' }));
   };
   const print = usePrintPreview((action: PdfAction) => generatePoPdf(undefined, action));
 
@@ -857,7 +858,7 @@ export const PurchaseOrderEdit = () => {
         setEditLines((prev) => prev.map((l) => { const row = savedNow.get(l.rid); return row ? draftFromItem(row) : l; }));
       }
       if (refusal) setCategoryRefusal(refusal);
-      else notify({ title: 'Save failed', body: `${e instanceof Error ? e.message : 'Something went wrong.'}`, tone: 'error' });
+      else notify({ title: 'Save failed', body: `${userErrorText(e, 'Refresh to check, then try again.')}`, tone: 'error' });
     } finally {
       setSavingDraft(false);
     }
@@ -912,7 +913,7 @@ export const PurchaseOrderEdit = () => {
             });
             return;
           }
-          notify({ title: 'Could not approve the PO', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+          notify({ title: 'Could not approve the PO', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
         },
         onSuccess: (res) => {
           /* The revision succeeded, but reconciliation may have left something for
@@ -939,7 +940,7 @@ export const PurchaseOrderEdit = () => {
     }).then((ok) => {
       if (!ok) return;
       sendAmendment.mutate({ id: openAmendment.id }, {
-        onError: (e) => notify({ title: 'Could not mark sent', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' }),
+        onError: (error) => notify({ title: 'Could not mark sent', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }),
         onSuccess: () => notify({ title: 'VO marked sent' }),
       });
     });
@@ -1073,7 +1074,7 @@ export const PurchaseOrderEdit = () => {
                   confirmLabel: 'Confirm PO',
                 }))) return;
                 confirm.mutate(po.id, {
-                  onError: (err) => notify({ title: 'Confirm failed', body: `${err instanceof Error ? err.message : 'Something went wrong.'}`, tone: 'error' }),
+                  onError: (err) => notify({ title: 'Confirm failed', body: `${userErrorText(err, 'Refresh to check, then try again.')}`, tone: 'error' }),
                 });
               }}
               disabled={confirm.isPending}>
@@ -1109,7 +1110,7 @@ export const PurchaseOrderEdit = () => {
                   confirmLabel: 'Reopen',
                 })) {
                   reopen.mutate(po.id, {
-                    onError: (err) => notify({ title: 'Reopen failed', body: `${err instanceof Error ? err.message : 'Something went wrong.'}`, tone: 'error' }),
+                    onError: (err) => notify({ title: 'Reopen failed', body: `${userErrorText(err, 'Refresh to check, then try again.')}`, tone: 'error' }),
                   });
                 }
               }}
@@ -1282,7 +1283,7 @@ export const PurchaseOrderEdit = () => {
                 confirmLabel: 'Confirm PO',
               }))) return;
               confirm.mutate(po.id, {
-                onError: (err) => notify({ title: 'Confirm failed', body: `${err instanceof Error ? err.message : 'Something went wrong.'}`, tone: 'error' }),
+                onError: (err) => notify({ title: 'Confirm failed', body: `${userErrorText(err, 'Refresh to check, then try again.')}`, tone: 'error' }),
               });
             }}
             disabled={confirm.isPending}>
@@ -1910,7 +1911,7 @@ const PoRevisionsTab = ({ poId, currency }: { poId: string; currency: string }) 
         ) : error ? (
           <div className={styles.bannerWarn}>
             <strong>Could not load revisions.</strong>{' '}
-            {error instanceof Error ? error.message : 'Something went wrong.'}
+            {userErrorText(error, 'This did not load. Try again.')}
           </div>
         ) : revisions.length === 0 ? (
           <p className={styles.muted}>

@@ -13,6 +13,7 @@
  */
 import type { ReactNode } from "react";
 import { api } from "../api/client";
+import { userErrorText } from "../lib/error-sentences";
 
 export type PlanChipFile = {
   id: number;
@@ -59,7 +60,7 @@ export function PlanFileChips({
       await api.del(`/api/projects/checklist/attachments/${attId}`);
       reload();
     } catch (e) {
-      await notify({ title: "Remove failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Remove failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }

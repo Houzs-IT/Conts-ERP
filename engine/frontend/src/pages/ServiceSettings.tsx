@@ -10,6 +10,7 @@ import { useToast } from "../hooks/useToast";
 import { usePageAccess } from "../auth/PageGuard";
 import { api } from "../api/client";
 import { UserMultiSelect } from "../components/UserMultiSelect";
+import { userErrorText } from "../lib/error-sentences";
 
 interface ServiceSettingsResponse {
   default_assignee_id: number | null;
@@ -147,7 +148,7 @@ function DefaultAssigneeSection() {
       settings.reload();
       toast.success(ids.length ? "Default assignees updated" : "Default assignees cleared");
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setSaving(false);
     }

@@ -65,6 +65,7 @@ import { PrintPreviewModal, usePrintPreview } from '../../components/scm/PrintPr
 import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -206,7 +207,7 @@ export const ConsignmentNoteDetail = () => {
         { id: stableId, ...patch },
         {
           onSuccess: () => cb?.onSuccess?.(),
-          onError: (e) => cb?.onError?.(e instanceof Error ? e.message : 'Something went wrong.'),
+          onError: (error) => cb?.onError?.(userErrorText(error, 'The consignment note was not saved. Refresh to check, then try again.')),
         },
       );
     },
@@ -300,7 +301,7 @@ export const ConsignmentNoteDetail = () => {
           .then(() => { setSavingOrder(false); setIsEditing(false); })
           .catch((e) => {
             setSavingOrder(false);
-            setSaveError(`Lines failed to save: ${e instanceof Error ? e.message : 'Something went wrong.'}`);
+            setSaveError(`Lines failed to save: ${userErrorText(e, 'Refresh to check, then try again.')}`);
           });
       },
       onError: (msg) => { setSavingOrder(false); setSaveError(msg); },
@@ -321,7 +322,7 @@ export const ConsignmentNoteDetail = () => {
     return import('../../vendor/scm/lib/delivery-order-pdf')
       .then(({ generateDeliveryOrderPdf }) =>
         generateDeliveryOrderPdf(header as never, items as never, { docTitle: 'CONSIGNMENT NOTE', docNoLabel: 'CN No', showPicking: false, action }))
-      .catch((e) => notify({ title: 'PDF generation failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' }));
+      .catch((error) => notify({ title: 'PDF generation failed', body: userErrorText(error, 'Try again.'), tone: 'error' }));
   };
   const print = usePrintPreview(deliverPrintPdf);
 

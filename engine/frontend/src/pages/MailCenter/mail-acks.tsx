@@ -8,6 +8,7 @@ import { queryClient } from "../../lib/queryClient";
 import { useToast } from "../../hooks/useToast";
 import { cn } from "../../lib/utils";
 import { fmtDateTime } from "../../vendor/shared/format";
+import { userErrorText } from "../../lib/error-sentences";
 
 export type MailReader = { userId: number; name: string; readAt: string | null };
 export type ThreadReaders = { members: MailReader[]; others: MailReader[] };
@@ -72,7 +73,7 @@ export function MessageAcks({
       toast.success("Acknowledged.");
       onAcked();
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message.replace(/^\d+:\s*/, "") : "Could not acknowledge. Try again.");
+      toast.error(userErrorText(e instanceof Error ? e.message.replace(/^\d+:\s*/, "") : e, "Could not acknowledge. Try again."));
     } finally {
       setBusy(false);
     }

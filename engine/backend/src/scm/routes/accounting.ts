@@ -1530,7 +1530,7 @@ accounting.post('/accounts', async (c) => {
   const parent = body.parentCode ? String(body.parentCode).trim() : null;
   if (!code) return c.json({ error: 'code_required' }, 400);
   if (!name) return c.json({ error: 'name_required' }, 400);
-  if (!ACCOUNT_TYPES.has(type)) return c.json({ error: 'bad_type', message: 'accountType must be ASSET / LIABILITY / EQUITY / INCOME / EXPENSE' }, 400);
+  if (!ACCOUNT_TYPES.has(type)) return c.json({ error: 'bad_type', message: 'Choose an account type: Asset, Liability, Equity, Income or Expense.' }, 400);
 
   const sb = c.get('supabase');
   if (parent) {

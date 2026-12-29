@@ -185,7 +185,7 @@ describe('line writes settle instead of racing the first rejection', () => {
       job('C', () => Promise.resolve(1)),
     ]);
     expect(out.done).toEqual(['A', 'C']);
-    expect(out.failures).toEqual([{ label: 'B', message: 'so_sofa_no_other_main' }]);
+    expect(out.failures).toEqual([{ label: 'B', message: 'Something went wrong.' }]);
   });
 });
 
@@ -279,7 +279,7 @@ describe('runSoLineWrites — the page Save chain', () => {
         ok('MT-3', () => {}),
       ],
       onAddsLanded: (rows) => landed.push(rows as string[]),
-    })).rejects.toThrow(/BF-2: so_sofa_no_other_main/);
+    })).rejects.toThrow(/BF-2: Something went wrong/);
     expect(landed).toEqual([['SOFA-1', 'MT-3']]);
   });
 });

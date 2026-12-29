@@ -65,15 +65,15 @@ type CleanLine = { description: string | null; code: string | null; amountSen: n
 
 function buildLines(raw: unknown): { lines: CleanLine[]; total: number } | { error: string; message: string } {
   const arr = Array.isArray(raw) ? raw : [];
-  if (arr.length === 0 || arr.length > 50) return { error: 'lines_required', message: 'A note takes 1 to 50 lines.' };
+  if (arr.length === 0 || arr.length > 50) return { error: 'lines_required', message: 'A credit note needs between 1 and 50 entries.' };
   const lines: CleanLine[] = [];
-  for (const [i, l] of arr.entries()) {
-    const code = String(l?.accountCode ?? '').trim() || null;
-    const amount = Number(l?.amountSen);
+  for (const [lineIndex, line] of arr.entries()) {
+    const code = String(line?.accountCode ?? '').trim() || null;
+    const amount = Number(line?.amountSen);
     if (!Number.isInteger(amount) || amount <= 0) {
-      return { error: 'bad_line', message: `Line ${i + 1}: amountSen must be a positive integer (got ${String(l?.amountSen)}).` };
+      return { error: 'bad_line', message: `Line ${lineIndex + 1}: enter an amount above 0.` };
     }
-    lines.push({ description: l?.description ? String(l.description).trim() : null, code, amountSen: amount });
+    lines.push({ description: line?.description ? String(line.description).trim() : null, code, amountSen: amount });
   }
   return { lines, total: lines.reduce((s, l) => s + l.amountSen, 0) };
 }
@@ -151,7 +151,7 @@ async function resolveCustomer(c: Ctx, body: any): Promise<
     return { party: { code: si.debtor_code ?? null, name: si.debtor_name ?? null }, soDocNo: si.so_doc_no ?? null, salesInvoiceId: si.id };
   }
   const name = String(body.partyName ?? '').trim();
-  if (!name) return { resp: c.json({ error: 'party_required', message: 'Name the customer — the sales order, the invoice, or the name itself.' }, 400) };
+  if (!name) return { resp: c.json({ error: 'party_required', message: 'Choose the customer: pick a sales order or sales invoice, or type the customer name.' }, 400) };
   return { party: { code: String(body.partyCode ?? '').trim() || null, name }, soDocNo: null, salesInvoiceId: null };
 }
 
@@ -255,7 +255,7 @@ export const createCreditNoteHandler = async (c: Ctx): Promise<Response> => {
   let body: any;
   try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
   const kind = String(body.kind ?? '').trim().toUpperCase();
-  if (!KINDS.has(kind)) return c.json({ error: 'kind_required', message: 'Say which note this is: CN (to a customer), DN (to a customer) or SCN (from a supplier).' }, 400);
+  if (!KINDS.has(kind)) return c.json({ error: 'kind_required', message: 'Choose the type: credit note to a customer, debit note to a customer, or supplier credit note.' }, 400);
   const built = buildLines(body.lines);
   if ('error' in built) return c.json({ error: built.error, message: built.message }, 400);
   const noteDate = dateOrNull(body.noteDate) ?? todayMyt();
@@ -298,12 +298,12 @@ export const createCreditNoteHandler = async (c: Ctx): Promise<Response> => {
   const purchaseInvoiceId = String(body.purchaseInvoiceId ?? '').trim() || null;
   let plan: CreditTarget[] = [];
   if (body.allocations !== undefined && kind === 'DN' && parseTargets(body.allocations).length > 0) {
-    return c.json({ error: 'invoice_not_this_kind', message: 'A debit note knocks nothing off.' }, 400);
+    return c.json({ error: 'invoice_not_this_kind', message: 'A debit note cannot be knocked off against an invoice.' }, 400);
   }
   if (kind === 'CN' && body.allocations !== undefined) {
     plan = parseTargets(body.allocations);
     if (plan.some((t) => t.kind !== 'SI')) {
-      return c.json({ error: 'invoice_not_this_kind', message: "A customer's credit note knocks off the customer's sales invoices." }, 400);
+      return c.json({ error: 'invoice_not_this_kind', message: "A customer's credit note can only be knocked off against that customer's sales invoices." }, 400);
     }
     const checked = await checkKnockOff(sb, { companyId: co.companyId, label: 'This note', party: customerParty({ code: party.code, name: party.name }), totalSen: built.total, posted: false, targets: plan, current: new Map() });
     if (!checked.ok) return c.json({ error: checked.refusal.error, message: checked.refusal.message }, checked.refusal.status);
@@ -370,7 +370,7 @@ export const updateCreditNoteHandler = async (c: Ctx): Promise<Response> => {
   if ('resp' in found) return found.resp;
   const note = found.note;
   if (note.status !== 'DRAFT') {
-    return c.json({ error: 'not_editable', message: `${note.note_number} is ${String(note.status).toLowerCase()} — cancel it and raise it again.` }, 409);
+    return c.json({ error: 'not_editable', message: `${note.note_number} is ${String(note.status).toLowerCase()} and cannot be edited. Cancel it and raise a new one.` }, 409);
   }
   const sb = c.get('supabase');
   const roles = await resolveRoles(sb, co.companyId);
@@ -383,7 +383,7 @@ export const updateCreditNoteHandler = async (c: Ctx): Promise<Response> => {
   let plan: CreditTarget[] | null = null;
   const party: CreditParty | null = partyOfNote(note);
   if (body.allocations !== undefined) {
-    if (!party) return c.json({ error: 'invoice_not_this_kind', message: 'A debit note knocks nothing off.' }, 400);
+    if (!party) return c.json({ error: 'invoice_not_this_kind', message: 'A debit note cannot be knocked off against an invoice.' }, 400);
     plan = parseTargets(body.allocations);
     if (plan.length > 0) {
       const paper = await depositPaperBlock(sb, co.companyId, note);
@@ -399,7 +399,7 @@ export const updateCreditNoteHandler = async (c: Ctx): Promise<Response> => {
     if (!al.ok) return c.json({ error: 'load_failed', reason: al.reason }, 500);
     const planned = al.allocations.reduce((s, a) => s + a.amountSen, 0);
     if (planned > newTotal) {
-      return c.json({ error: 'over_credit', message: `The knock-off planned (${fmtSen(planned)}) is more than the note's new total (${fmtSen(newTotal)}) — untick some first.` }, 409);
+      return c.json({ error: 'over_credit', message: `The knock-off planned (${fmtSen(planned)}) is more than the new total (${fmtSen(newTotal)}). Untick some invoices first.` }, 409);
     }
   }
   const patch: Row = { updated_at: new Date().toISOString() };

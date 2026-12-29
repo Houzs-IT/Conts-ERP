@@ -34,6 +34,7 @@ import { fmtDate } from "../../vendor/shared/format";
 import { warehouseLabel } from "../../vendor/scm/lib/warehouse-label";
 import { withStatusLabels } from "../../vendor/scm/lib/status-pill";
 import { stockTakeRowMenu } from "./row-menus";
+import { userErrorText } from "../../lib/error-sentences";
 
 type StatusTab = "all" | "open" | "posted" | "cancelled";
 
@@ -410,7 +411,7 @@ export function StockTakesList() {
             tableId="stock-takes-v2"
             rows={filtered}
             loading={isLoading}
-            error={error ? (error as Error).message ?? "Failed to load" : null}
+            error={error ? userErrorText(error, "Failed to load") : null}
             columns={columns}
             getRowKey={(r) => r.id}
             getRowClassName={(r) => cancelledRowClass(r.status)}

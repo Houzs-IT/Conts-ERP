@@ -61,6 +61,7 @@ import {
   type PurchaseHeaderDraft,
   type PurchaseLineDraft,
 } from "./mobile-purchase-doc";
+import { userErrorText } from "../lib/error-sentences";
 
 let seq = 0;
 const newKey = () => `pl${seq++}`;
@@ -71,7 +72,7 @@ type Created = { id: string; number: string };
 function errorText(err: unknown): string {
   const zc = zeroCostRefusalFrom(err);
   if (zc) return zeroCostRefusalText(zc);
-  return err instanceof Error && err.message ? err.message : "Something went wrong.";
+  return userErrorText(err, "The document was not saved. Refresh to check, then try again.");
 }
 
 function PurchaseLine({

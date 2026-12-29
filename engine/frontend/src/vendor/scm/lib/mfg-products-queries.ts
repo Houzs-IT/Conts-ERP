@@ -22,6 +22,7 @@ import type {
 } from '@2990s/shared/mfg-pricing';
 import { MFG_PRODUCT_CATEGORIES, mfgCategoryLabel, type MfgProductCategory } from '../../shared/product-categories';
 import { fmtSen } from '../../shared/format';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /* HOUZS VENDOR — Products wave. The Maintenance editor reads/writes priced
    pool options ({ value, priceSen, costSen?, sellingPriceSen?, active? }). The
@@ -747,7 +748,7 @@ export function useUpdateMfgProductPrices() {
       return { ok: true as const, changed: 1 };
     },
     onError: (err) => {
-      serviceNotify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      serviceNotify({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['mfg-products'] });

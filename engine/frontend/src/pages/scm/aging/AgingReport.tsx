@@ -27,6 +27,7 @@ import {
   OVERDUE_BUCKET, UNAPPLIED_LABEL, agingInvoiceLines, agingPartyCounts, bucketLabel, linesIn, partiesIn, soOfGroup,
   type AgingInvoiceLine, type AgingPick, type BucketTone,
 } from './agingViews';
+import { userErrorText } from '../../../lib/error-sentences';
 
 const SIDE: Record<AgingSide, { title: string; party: string; parties: string; kind: 'debtor' | 'creditor' }> = {
   ar: { title: 'AR aging', party: 'Customer', parties: 'customers', kind: 'debtor' },
@@ -305,7 +306,7 @@ export const AgingReport = ({ side }: { side: AgingSide }) => {
           borderRadius: 'var(--radius-md)', fontSize: 'var(--fs-13)', color: INK_BAD,
         }}>
           <strong>The aging did not load, so this report is not a statement about the books.</strong>{' '}
-          {q.error instanceof Error ? q.error.message : 'Please try again.'}
+          {userErrorText(q.error, 'Please try again.')}
         </div>
       ) : (
         <>

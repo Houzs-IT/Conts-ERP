@@ -24,6 +24,7 @@ import { Eyebrow, SegmentedTabs, buildDeptNodes, FIELD_SELECT_CLS } from "./team
 import { MailHostPending } from "./MailHostPending";
 import { MailClaimRequests } from "./MailClaimRequests";
 import { MailHostRemove } from "./MailHostRemove";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* Mailboxes — design handoff screen 07, on the existing Mail Center data.
  * Personal mailboxes are tied to members, department mailboxes sit in their
@@ -134,7 +135,7 @@ export function TeamMailboxes() {
       toast.success(`${row.address} closed`);
       addresses.reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not close the mailbox");
+      toast.error(userErrorText(e, "Could not close the mailbox"));
     }
   }
 
@@ -476,7 +477,7 @@ function MailboxManagePanel({
       onSaved();
       onClose();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not update the mailbox");
+      toast.error(userErrorText(e, "Could not update the mailbox"));
     } finally {
       setBusy(false);
     }
@@ -584,7 +585,7 @@ function MailboxCreatePanel({
       onSaved();
       onClose();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not create the mailbox");
+      toast.error(userErrorText(e, "Could not create the mailbox"));
     } finally {
       setBusy(false);
     }

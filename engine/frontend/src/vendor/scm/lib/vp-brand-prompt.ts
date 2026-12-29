@@ -22,6 +22,7 @@
 import type { ChoiceOpts } from '../components/ChoiceDialog';
 import { authedFetch } from './authed-fetch';
 import { serviceNotify } from './dialog-service';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /** What a save answers when it wants the question asked (lib/vp-brand.ts on the server). */
 export type VpBrandAsk = { suggested: string | null; options: string[] };
@@ -70,8 +71,8 @@ export async function askVpBrand(docNo: string, ask: VpBrandAsk | null): Promise
   } catch (e) {
     await serviceNotify({
       title: 'Brand not saved',
-      body: `${docNo} is saved, but its brand for the Venture Portal is not: ${
-        e instanceof Error ? e.message : 'something went wrong'}. Pick it again, or Skip.`,
+      body: `${docNo} is saved, but its brand for the Venture Portal is not. ${
+        userErrorText(e, 'Refresh to check.')} Pick it again, or Skip.`,
       tone: 'error',
     });
     await askVpBrand(docNo, { ...ask, suggested: brand });

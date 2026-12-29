@@ -48,6 +48,7 @@ import { useProjectSearch } from '../../../lib/projectSearch';
 import styles from '../../../pages/scm/Suppliers.module.css';
 import { DateField } from "./DateField";
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL } from '../../../lib/addressLineCopy';
+import { userErrorText } from '../../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -357,7 +358,7 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
         },
         onError: (err) => notify({
           title: 'Could not schedule',
-          body: err instanceof Error ? err.message : 'Something went wrong.',
+          body: userErrorText(err, 'Refresh to check, then try again.'),
           tone: 'error',
         }),
       },
@@ -404,7 +405,7 @@ export const NewDpOrderDrawer = ({ onClose }: { onClose: () => void }) => {
 
     create.mutate(body, {
       onSuccess: () => { notify({ title: 'DP Order created', body: 'It is now on the board as Pending Schedule.' }); onClose(); },
-      onError: (err) => notify({ title: 'Create failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+      onError: (err) => notify({ title: 'Create failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 

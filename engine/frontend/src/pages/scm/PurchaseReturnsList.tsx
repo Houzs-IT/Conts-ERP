@@ -67,6 +67,7 @@ import {
 import { fetchPurchaseReturnExportRows } from "../../vendor/scm/lib/return-list-export";
 import { returnGridColumns, type ReturnColumnValues } from "./return-list-line-columns";
 import { isBlankCell } from "../../lib/phoneCard";
+import { userErrorText } from "../../lib/error-sentences";
 
 type PrRow = {
   id: string;
@@ -513,7 +514,7 @@ function PrLinesExpansion({ id }: { id: string }) {
       isLoading={detailQ.isLoading}
       coverage="ready" /* one query fills this drill-down — coverage-state.tsx */
       isError={Boolean(detailQ.error)}
-      errorMessage={detailQ.error instanceof Error ? detailQ.error.message : null}
+      errorMessage={detailQ.error ? userErrorText(detailQ.error, "This list did not load. Try again.") : null}
       lines={lines}
       emptyLabel="No lines on this purchase return."
     />
@@ -681,7 +682,7 @@ export function PurchaseReturnsList() {
     } catch (e) {
       notify({
         title: "PDF generation failed",
-        body: e instanceof Error ? e.message : "Something went wrong.",
+        body: userErrorText(e, "Try again."),
         tone: "error",
       });
     } finally {
@@ -804,7 +805,7 @@ export function PurchaseReturnsList() {
     linesOf: linesOfPr,
     sheetName: "Purchase Returns",
     onError: (e: Error) => {
-      void notify({ title: "Export failed", body: e.message || "The export could not be completed.", tone: "error" });
+      void notify({ title: "Export failed", body: userErrorText(e, "The export could not be completed."), tone: "error" });
     },
   };
 
@@ -917,7 +918,7 @@ export function PurchaseReturnsList() {
                 tableId="purchase-returns-v2"
                 rows={filtered}
                 loading={isLoading}
-                error={error ? (error as Error).message ?? "Failed to load" : null}
+                error={error ? userErrorText(error, "Failed to load") : null}
                 columns={columns}
                 getRowKey={(r) => r.id}
                 getRowClassName={(r) => cancelledRowClass(r.status)}

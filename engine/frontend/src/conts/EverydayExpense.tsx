@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { SetupCard } from "./SetupCard";
+import { userErrorText } from "../lib/error-sentences";
 
 type Row = { account_code: string; account_name: string; everyday_expense: boolean | null };
 
@@ -31,7 +32,7 @@ export function EverydayExpense({ canSave }: { canSave: boolean }) {
             <input type="checkbox" checked={a.everyday_expense === true} disabled={!canSave || set.isPending}
               onChange={async (e) => {
                 setNote(null);
-                try { await set.mutateAsync({ accountCode: a.account_code, on: e.target.checked }); } catch (err) { setNote(err instanceof Error ? err.message : "Not saved."); }
+                try { await set.mutateAsync({ accountCode: a.account_code, on: e.target.checked }); } catch (err) { setNote(userErrorText(err, "Not saved.")); }
               }} />
             <span style={{ fontFamily: "var(--font-mono)" }}>{a.account_code}</span> {a.account_name}
           </label>

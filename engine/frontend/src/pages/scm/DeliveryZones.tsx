@@ -29,6 +29,7 @@ import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import styles from './Suppliers.module.css';
 import { PageHeader } from '../../components/Layout';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -57,7 +58,7 @@ export const DeliveryZones = ({ embedded = false }: { embedded?: boolean } = {})
     setEdits((e) => { const next = { ...e }; delete next[id]; return next; });
 
   const failNotify = (err: unknown) =>
-    notify({ title: 'Update failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+    notify({ title: 'Update failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
 
   const parsePrefix = (v: string): number | null => {
     const n = Number(v);
@@ -96,7 +97,7 @@ export const DeliveryZones = ({ embedded = false }: { embedded?: boolean } = {})
       body: 'Postcodes in this range will fall back to the built-in default map (or become unzoned). You can re-add it later.',
       confirmLabel: 'Delete', danger: true,
     }))) return;
-    del.mutate(row.id, { onError: (err) => notify({ title: 'Cannot delete rule', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }) });
+    del.mutate(row.id, { onError: (err) => notify({ title: 'Cannot delete rule', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }) });
   };
 
   const loadDefaults = async () => {
@@ -288,7 +289,7 @@ const CreateZoneDrawer = ({ knownZones, onClose }: { knownZones: string[]; onClo
     if (!Number.isInteger(end) || end < 0 || end > 99 || end < start) { notify({ title: 'Invalid prefix', body: 'Prefix to must be 0–99 and >= prefix from.', tone: 'error' }); return; }
     create.mutate(
       { zone: form.zone, prefixStart: start, prefixEnd: end, label: form.label.trim() || null },
-      { onSuccess: onClose, onError: (err) => notify({ title: 'Create failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }) },
+      { onSuccess: onClose, onError: (err) => notify({ title: 'Create failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }) },
     );
   };
 

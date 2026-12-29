@@ -30,6 +30,7 @@ export type { DoRemainingLine } from './sales-invoice-queries';
 import type { DoRemainingLine } from './sales-invoice-queries';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /* ── Delivery Returns ────────────────────────────────────────────────── */
 export const useDeliveryReturns = (status?: string) =>
@@ -169,7 +170,7 @@ export const useUpdateDeliveryReturnStatus = () => {
       qc.invalidateQueries({ queryKey: ['inventory'] });
     },
     onError: (err) => {
-      serviceNotify({ title: 'Status update failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      serviceNotify({ title: 'Status update failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     },
   });
 };

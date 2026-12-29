@@ -4,6 +4,7 @@ import { ListSkeleton } from "../components/Skeleton";
 import { useQuery } from "../hooks/useQuery";
 import { useToast } from "../hooks/useToast";
 import { api } from "../api/client";
+import { userErrorText } from "../lib/error-sentences";
 
 /* Conts: AI actions waiting for your approval (security review round 2, item A). An AI app connected to Dream Crafter ERP
    can only SEND a high-risk change here; it runs when the person who proposed it clicks Approve, signed in as themselves
@@ -43,7 +44,7 @@ function useApprovals() {
       await api.post(`${PATH}/${encodeURIComponent(id)}/${decision}`);
       toast.success(decision === "approve" ? "Approved: the change was made." : "Rejected, nothing was changed.");
     } catch (e: unknown) {
-      toast.error(e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setBusy(null);
       q.reload();
@@ -164,7 +165,7 @@ export function AiAppsSection() {
       toast.success(`${x.app} is disconnected.`);
       q.reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not disconnect. Try again.");
+      toast.error(userErrorText(e, "Could not disconnect. Try again."));
     } finally {
       setBusy(null);
     }

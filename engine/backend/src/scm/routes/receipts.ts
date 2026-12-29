@@ -50,12 +50,12 @@ function parseReceiptLine(raw: unknown, i: number): ReceiptLine | { error: strin
   const l = (raw ?? {}) as { creditAccountCode?: unknown; amountSen?: unknown; description?: unknown; department?: unknown; projectId?: unknown; unitId?: unknown };
   const code = String(l?.creditAccountCode ?? '').trim();
   const amount = Number(l?.amountSen);
-  if (!code) return { error: 'bad_line', message: `Line ${i + 1} has no account.` };
+  if (!code) return { error: 'bad_line', message: `Line ${i + 1}: choose an account.` };
   if (!Number.isInteger(amount) || amount <= 0) {
-    return { error: 'bad_line', message: `Line ${i + 1}: amountSen must be a positive integer (got ${String(l?.amountSen)}).` };
+    return { error: 'bad_line', message: `Line ${i + 1}: enter an amount above 0.` };
   }
   if (l?.department != null && !isDepartment(l.department)) {
-    return { error: 'bad_line', message: `Line ${i + 1}: the department must be Rental, Renovation or Shared.` };
+    return { error: 'bad_line', message: `Line ${i + 1}: choose a department: Rental, Renovation or Shared.` };
   }
   const department = isDepartment(l?.department) ? l.department : DEFAULT_DEPARTMENT;
   /* Conts (chew 2 Nov 2026): the project or unit the money is for, e.g. a building deposit coming back. */
@@ -128,7 +128,7 @@ const monthWindow = (raw: string | undefined): { from: string; to: string } | nu
 /* ── GET /receipts[?month=YYYY-MM] — the unified money-in list ───────────── */
 export const listReceiptsHandler = async (c: any): Promise<Response> => {
   const win = monthWindow(c.req.query('month'));
-  if (win === 'bad') return c.json({ error: 'bad_month', message: 'month must look like 2026-09, or be left out for every month.' }, 400);
+  if (win === 'bad') return c.json({ error: 'bad_month', message: 'Choose a month in the form 2026-09, or leave it empty to see every month.' }, 400);
   const sb = c.get('supabase');
   /* No month asked for = the three reads are whole, a thousand rows at a time: one read stops at a thousand unasked. */
   const windowed = (q: any, col: string) => (win ? q.gte(col, win.from).lt(col, win.to) : q);
@@ -137,7 +137,7 @@ export const listReceiptsHandler = async (c: any): Promise<Response> => {
      the same payments with the same words (conts/customer-money.ts). It used to read sales-order payments only and
      missed every payment recorded on an invoice. */
   const co = requireActiveCompanyId(c);
-  if (!co.ok) return c.json({ error: 'no_company', message: 'No active company resolves for this session.' }, 409);
+  if (!co.ok) return c.json({ error: 'no_company', message: 'No company is selected. Choose a company and try again.' }, 409);
   const [general, debtor, customer] = await Promise.all([
     paginateAll<Row>((from, to) => scopeToCompany(windowed(sb.from('acc_receipts')
       .select('id, receipt_number, payer_name, receipt_date, bank_account_code, total_sen, status, notes'), 'receipt_date'), c)
@@ -176,7 +176,7 @@ export const createReceiptHandler = async (c: any): Promise<Response> => {
   let body: any;
   try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
   const co = requireActiveCompanyId(c);
-  if (!co.ok) return c.json({ error: 'no_company', message: 'No active company resolves for this session.' }, 409);
+  if (!co.ok) return c.json({ error: 'no_company', message: 'No company is selected. Choose a company and try again.' }, 409);
   const coId = co.companyId;
 
   const payer = String(body.payerName ?? '').trim();
@@ -190,13 +190,13 @@ export const createReceiptHandler = async (c: any): Promise<Response> => {
     if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
     const a = data as { acc_money?: boolean; is_active?: boolean } | null;
     if (!a || a.is_active !== true || a.acc_money !== true) {
-      return c.json({ error: 'not_a_money_account', message: `${bank} is not an active bank/cash account — the receipt must land on money.` }, 400);
+      return c.json({ error: 'not_a_money_account', message: `${bank} is not an active bank or cash account. Choose a bank or cash account for the receipt.` }, 400);
     }
   }
 
   const rawLines = Array.isArray(body.lines) ? body.lines : [];
   if (rawLines.length === 0 || rawLines.length > 50) {
-    return c.json({ error: 'lines_required', message: 'A receipt takes 1 to 50 lines.' }, 400);
+    return c.json({ error: 'lines_required', message: 'A receipt takes 1 to 50 entries.' }, 400);
   }
   const ws = await withSubs(c.get('supabase'), coId, rawLines);
   if (!ws.ok) return c.json(ws.body, ws.status);
@@ -264,7 +264,7 @@ export const voidReceiptHandler = async (c: any): Promise<Response> => {
   ).maybeSingle();
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   if (!receipt) return c.json({ error: 'not_found' }, 404);
-  if (receipt.status === 'CANCELLED') return c.json({ error: 'void_twice', message: 'This receipt is void.' }, 409);
+  if (receipt.status === 'CANCELLED') return c.json({ error: 'void_twice', message: 'This receipt is already void.' }, 409);
 
   return runScmPgCommand(c, async (tx) => {
     const rev = await reverseJournal(tx, {
@@ -315,7 +315,7 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
   let body: any;
   try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
   const co = requireActiveCompanyId(c);
-  if (!co.ok) return c.json({ error: 'no_company', message: 'No active company resolves for this session.' }, 409);
+  if (!co.ok) return c.json({ error: 'no_company', message: 'No company is selected. Choose a company and try again.' }, 409);
   const coId = co.companyId;
   const sb = c.get('supabase');
   const { data: cur, error: curErr } = await scopeToCompany(
@@ -325,7 +325,7 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
   if (!cur) return c.json({ error: 'not_found' }, 404);
   const receipt = cur as { id: string; receipt_number: string; payer_name: string; receipt_date: string; bank_account_code: string; total_sen: number; status: string; notes: string | null; company_id: number };
   if (receipt.status === 'CANCELLED') {
-    return c.json({ error: 'receipt_cancelled', message: `${receipt.receipt_number} is void — raise it again instead.` }, 409);
+    return c.json({ error: 'receipt_cancelled', message: `${receipt.receipt_number} is void. Raise a new receipt instead.` }, 409);
   }
   /* Snapshot BEFORE the update: a client that hands out live row references
      (the test fake does) would otherwise show the edited date here, and the
@@ -342,7 +342,7 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
     if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
     const a = data as { acc_money?: boolean; is_active?: boolean } | null;
     if (!a || a.is_active !== true || a.acc_money !== true) {
-      return c.json({ error: 'not_a_money_account', message: `${bank} is not an active bank/cash account — the receipt must land on money.` }, 400);
+      return c.json({ error: 'not_a_money_account', message: `${bank} is not an active bank or cash account. Choose a bank or cash account for the receipt.` }, 400);
     }
   }
   const receiptDate = body.receiptDate !== undefined ? (dateOrNull(body.receiptDate) ?? oldDate) : oldDate;
@@ -352,7 +352,7 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
   if (body.lines !== undefined) {
     const rawLines = Array.isArray(body.lines) ? body.lines : [];
     if (rawLines.length === 0 || rawLines.length > 50) {
-      return c.json({ error: 'lines_required', message: 'A receipt takes 1 to 50 lines.' }, 400);
+      return c.json({ error: 'lines_required', message: 'A receipt takes 1 to 50 entries.' }, 400);
     }
     const { data: hadSubs } = await sb.from('acc_receipt_lines').select('line_no, sub_department_id').eq('company_id', coId).eq('receipt_id', receipt.id).order('line_no');
     const ws = await withSubs(sb, coId, rawLines, ((hadSubs ?? []) as Array<{ sub_department_id?: string | null }>).map((h) => h.sub_department_id ?? null));
@@ -378,7 +378,7 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
         department: isDepartment(l.department) ? l.department : DEFAULT_DEPARTMENT,
         projectId: l.project_id == null ? null : Number(l.project_id), unitId: l.unit_id ?? null, subDepartmentId: l.sub_department_id ?? null,
       }));
-    if (typed.length === 0) return c.json({ error: 'lines_required', message: `${receipt.receipt_number} has no lines to re-post.` }, 409);
+    if (typed.length === 0) return c.json({ error: 'lines_required', message: `${receipt.receipt_number} has no entries. Add an entry before posting again.` }, 409);
   }
   /* Kept by the date as it now is, the saved lines too: another day may be another month's rent. */
   const kept = await keepLines(c, coId, receiptDate, typed);
@@ -399,7 +399,7 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
       payer_name: payer, receipt_date: dateOrNull(body.receiptDate) ?? oldDate, bank_account_code: bank, total_sen: totalSen, notes,
     }).eq('company_id', coId).eq('id', receipt.id).neq('status', 'CANCELLED').select('id');
     if (upErr) return c.json({ error: 'save_failed', reason: upErr.message }, 500);
-    if (((upd ?? []) as unknown[]).length === 0) return c.json({ error: 'receipt_cancelled', message: receipt.receipt_number + ' was voided while you were editing it. Reload.' }, 409);
+    if (((upd ?? []) as unknown[]).length === 0) return c.json({ error: 'receipt_cancelled', message: receipt.receipt_number + ' was voided while you were editing it. Reload the page.' }, 409);
     if (body.lines !== undefined || moved.length > 0) {
       await tx.from('acc_receipt_lines').delete().eq('company_id', coId).eq('receipt_id', receipt.id);
       const { error: lineErr } = await tx.from('acc_receipt_lines').insert(lineRows(coId, receipt.id, lines));

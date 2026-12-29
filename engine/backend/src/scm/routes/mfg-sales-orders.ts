@@ -461,13 +461,13 @@ async function queueAcSoEditAfter(c: any, docNo: string, res: Response): Promise
 /* See "WHY A CONSTANT" in shared/so-processing-date.ts. */
 const SO_PROCESSING_LOCKED_RESPONSE = {
   error: 'so_locked_processing',
-  reason: 'Processing date has passed — this Sales Order is locked. (Locked orders are what we PO to the supplier.)',
+  reason: 'The processing date has passed, so this sales order is locked. Ask your admin if it must change.',
 } as const;
 
 /* See "THE PAIR RULE" in shared/so-processing-date.ts. */
 const SO_PO_LOCKED_RESPONSE = {
   error: 'so_locked_po_raised',
-  reason: 'A Purchase Order has already been raised for this order — submit a VO so purchasing can re-send it to the supplier.',
+  reason: 'A purchase order has already been raised for this order. Submit a variation order (VO) so purchasing can resend it to the supplier.',
 } as const;
 
 /* Optimistic-lock rejection (WO-8 / GO-LIVE charter item 3). `error` is a CODE
@@ -824,7 +824,7 @@ function invalidQtyResponse(rawQty: unknown, itemCode: unknown, lineIdx = 0): Re
   if (Number.isInteger(q) && q >= 1) return null;
   return {
     error:    'invalid_qty',
-    reason:   'qty must be a positive whole number.',
+    reason:   'Quantity must be a whole number of 1 or more.',
     lineIdx,
     itemCode: String(itemCode ?? ''),
     qty:      rawQty,
@@ -2596,7 +2596,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
     return c.json({
       error: 'staff_unlinked',
       message:
-        'We could not confirm who this order belongs to — please try again, and if it keeps happening ask IT to link your account to a sales profile.',
+        'We could not confirm who this order belongs to. Try again; if it keeps happening, ask your admin to link your account to a sales profile.',
     }, 409);
   }
   /* Guarded: `.eq('id', null)` is not "no venue", it is a malformed filter. */
@@ -2936,7 +2936,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
   ));
   // mig 0188 re-keyed pwp_codes on (company_id, code): a caller-supplied `code` alone matches whichever company's row comes back first, so the prefetch/burn/rollback below all carry pwpCompanyId (matches add-line ~L3828). BUG-HISTORY 2026-08-19.
   const pwpCompanyId = activeCompanyId(c);
-  if (allPwpCodes.length > 0 && pwpCompanyId == null) return c.json({ error: 'company_unresolved', message: 'Cannot tell which company this order belongs to right now. Reload and try again.' }, 409);
+  if (allPwpCodes.length > 0 && pwpCompanyId == null) return c.json({ error: 'company_unresolved', message: 'The system could not tell which company this order belongs to. Reload the page, then try again.' }, 409);
   const pwpRowByCode = new Map<string, Record<string, any>>();
   let pwpPrefetchFailed = false;
   if (allPwpCodes.length > 0) {
@@ -3364,7 +3364,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
         await rollbackPwpClaims();  // don't burn a voucher on a rejected order
         return c.json({
           error:    'pricing_drift',
-          reason:   'The price for this item is out of date — please refresh and try again.',
+          reason:   'The price of this item has changed. Refresh the order, then try again.',
           lineIdx:  i,
           itemCode: r.itemCode,
           client:   Number(items[i]?.unitPriceSen ?? 0),
@@ -3392,7 +3392,9 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
       await rollbackPwpClaims();  // don't burn a voucher on a rejected order
       return c.json({
         error:    'invalid_discount',
-        reason:   'discountSen must be between 0 and qty × unit price.',
+        reason:   String(it.itemCode ?? '').trim()
+          ? `${String(it.itemCode).trim()}: the discount must be between 0 and the item total. Correct the discount.`
+          : 'The discount must be between 0 and the item total. Correct the discount.',
         lineIdx:  i,
         itemCode: String(it.itemCode ?? ''),
         discount: discI,
@@ -4023,7 +4025,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
       if (missing.length > 0) {
         return c.json({
           error: 'delivery_date_needs_address',
-          message: `A delivery date can't be set until the customer's address is filled — missing ${missing.join(', ')}. Either add the address or take off the delivery date.`,
+          message: `A delivery date needs the customer's full address. Add the missing ${missing.join(', ')}, or remove the delivery date.`,
           missing,
         }, 422);
       }
@@ -4630,7 +4632,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
       if (depErr) {
         // eslint-disable-next-line no-console
         console.error('[so-create] split-payment ledger insert failed:', depErr.message);
-        paymentErrors.push(`A payment of ${fmtSen(p.amountSen)} (${p.method}) was NOT recorded: ${depErr.message}. Add it on the order's Payments tab.`);
+        paymentErrors.push(`The payment of ${fmtSen(p.amountSen)} (${p.method}) was not saved. Add it again on the order's Payments tab.`);
         continue;
       }
       await bookSoPaymentBestEffort(sb, depRow, 'split payment at SO create'); // docs/bugs/0652: this row used to skip the gate
@@ -4719,7 +4721,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
       if (depErr) {
         // eslint-disable-next-line no-console
         console.error('[so-create] deposit ledger insert failed:', depErr.message);
-        paymentErrors.push(`The deposit of ${fmtSen(depositSen)} (${depositMethod}) was NOT recorded: ${depErr.message}. Add it on the order's Payments tab.`);
+        paymentErrors.push(`The deposit of ${fmtSen(depositSen)} (${depositMethod}) was not saved. Add it again on the order's Payments tab.`);
       } else {
         await bookSoPaymentBestEffort(sb, depRow, 'deposit at SO create'); // docs/bugs/0652: this row used to skip the gate
         await recordSoAudit(sb, {
@@ -5246,7 +5248,7 @@ export const patchMfgSalesOrderStatusHandler = async (c: any) => {
       && !(prev as { linked_ac_docno?: string | null }).linked_ac_docno) {
     return c.json({
       error: 'so_cancelled_final',
-      reason: 'A cancelled Sales Order cannot be reactivated — its deposit was already converted to customer credit. Create a new SO instead.',
+      reason: 'A cancelled sales order cannot be reopened because its deposit is now customer credit. Create a new sales order.',
     }, 409);
   }
 
@@ -5626,7 +5628,7 @@ mfgSalesOrders.delete('/:docNo', async (c) => {
   if (status !== 'DRAFT') {
     return c.json({
       error: 'so_not_draft',
-      reason: 'Only a draft can be discarded. A confirmed order must be cancelled, not deleted.',
+      reason: 'Only a draft order can be discarded. Cancel a confirmed order instead.',
     }, 409);
   }
 
@@ -5667,7 +5669,7 @@ mfgSalesOrders.delete('/:docNo', async (c) => {
   if (!del.data) {
     return c.json({
       error: 'so_not_draft',
-      reason: 'This order is no longer a draft — refresh to see its current status.',
+      reason: 'This order is no longer a draft. Refresh to see its current status.',
     }, 409);
   }
 
@@ -5711,7 +5713,7 @@ mfgSalesOrders.post('/:docNo/items/:itemId/override', async (c) => {
   if (!(await isPriceOverrideCaller(c))) {
     return c.json({
       error: 'price_override_admin_only',
-      message: 'Unit prices follow the SKU Master sell price. Only an admin can override a line price.',
+      message: 'Unit prices follow the SKU Master sell price. Only an admin can change an item price.',
     }, 403);
   }
   const leaseBlocked = await requireSoLineWriteLease(sb, docNo, c);
@@ -5741,7 +5743,7 @@ mfgSalesOrders.post('/:docNo/items/:itemId/override', async (c) => {
   if (Number(i.discount_sen ?? 0) > i.qty * newPrice) {
     return c.json({
       error:    'invalid_discount',
-      reason:   'Stored line discount exceeds qty × override price — the line total would go negative.',
+      reason:   `${i.item_code}: discount exceeds the new item total. Reduce the discount, then change the price.`,
       discount: Number(i.discount_sen ?? 0),
       max:      i.qty * newPrice,
     }, 422);
@@ -6249,7 +6251,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
   const lease = soHeaderLeaseIntent(body, before as SoEditLeaseRow, hasHeaderFieldChanges, soCallerUserId(c));
   const { reserve: reserveForLineWrites, complete: completeLineWrites, token: requestedLeaseToken } = lease;
   if (lease.refusal === 'invalid') {
-    return c.json({ error: 'so_edit_lease_invalid', message: 'The save lease is invalid. Refresh the order and try again.' }, 400);
+    return c.json({ error: 'so_edit_lease_invalid', message: 'This edit session is no longer valid. Refresh the order, then save again.' }, 400);
   }
   const currentVersion = Number((before as unknown as { version?: number | string }).version ?? 1);
   // The version rides even here: a screen adopting `result.version` must never read undefined.
@@ -6271,7 +6273,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
   if (!Number.isInteger(clientVersion) || clientVersion < 1) {
     return c.json({
       error: 'so_version_invalid',
-      message: 'The order version is invalid. Refresh the order before saving again.',
+      message: 'This order is out of date on your screen. Refresh the order before saving again.',
       currentVersion,
     }, 400);
   }
@@ -6699,7 +6701,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
       if (lock) {
         return c.json({
           error: 'so_identity_locked',
-          message: 'SO has a Delivery Order / Sales Invoice — customer, branding, address, reference and value fields are locked. Payment and remarks can still be edited.',
+          message: 'This order has a delivery order or sales invoice, so the customer, branding, address, reference and amounts are locked. Payments and remarks can still be edited.',
           lockedFields: changedLocked,
         }, 409);
       }
@@ -6825,7 +6827,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
     .select('version')
     .maybeSingle();
   if (releaseLeaseError) {
-    return c.json({ error: 'so_edit_lease_release_failed', message: 'The order saved, but the edit lock could not be released. It clears itself within a minute — wait, then edit again.' }, 500);
+    return c.json({ error: 'so_edit_lease_release_failed', message: 'The order was saved, but the edit lock could not be released. Wait a minute, then edit again.' }, 500);
   }
   /* The header CAS ALREADY COMMITTED above. A 0-row lease release means our
      lease was rotated/expired underneath us, NOT that the save lost a race —
@@ -7311,7 +7313,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
     if (offenders.length > 0) {
       return refuseWithoutWriting(c, {
         error: 'variants_incomplete',
-        message: 'Processing Date requires all category-mandatory variants on every line.',
+        message: `${itemCodeStr}: a processing date needs the required options filled in. Complete them, then try again.`,
         offenders,
       }, 409);
     }
@@ -7323,7 +7325,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
     if (kiv.length > 0) {
       return refuseWithoutWriting(c, {
         error: 'fabric_colour_kiv',
-        message: `${itemCodeStr} — fabric colour is still KIV. This order already has a Processing Date, so confirm the colour before adding the line.`,
+        message: `${itemCodeStr}: the fabric colour is still KIV. This order already has a processing date, so confirm the colour before adding the item.`,
         offenders: kiv,
       }, 409);
     }
@@ -7359,7 +7361,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
   const addLineFreeItemCampaignId = String((it.freeItemCampaignId as string | null | undefined) ?? '').trim();
   const addLinePwpCodeEarly = String((variantsObj as { pwpCode?: string | null } | null)?.pwpCode ?? '').trim();
   if (addLineFreeItemCampaignId && addLinePwpCodeEarly) {
-    return refuseWithoutWriting(c, { error: 'free_and_pwp_exclusive', reason: 'A line cannot be both a free-item and a PWP reward.' }, 400);
+    return refuseWithoutWriting(c, { error: 'free_and_pwp_exclusive', reason: `${itemCodeStr}: an item cannot be both free and a PWP reward. Remove one of them.` }, 400);
   }
   // Resolved after validation below — { campaignId, campaignName } or null.
   let addLineFreeItem: { campaignId: string; campaignName: string } | null = null;
@@ -7380,7 +7382,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
     if (qty !== 1) {
       return refuseWithoutWriting(c, {
         error: 'invalid_qty',
-        reason: 'A PWP reward line must have quantity 1.',
+        reason: `${itemCodeStr}: a PWP reward must have a quantity of 1. Set the quantity back to 1.`,
         itemCode: itemCodeStr,
         qty,
       }, 422);
@@ -7400,7 +7402,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
     if (pwpCompanyId == null) {
       return refuseWithoutWriting(c, {
         error: 'company_unresolved',
-        message: 'Cannot tell which company this order belongs to right now. Reload and try again.',
+        message: 'The system could not tell which company this order belongs to. Reload the page, then try again.',
       }, 409);
     }
     const pwpClaimResult = await claimPwpForSingleLine(sb, {
@@ -7503,7 +7505,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
     if (addLinePwpClaimed) await rollbackSinglePwpClaim(sb, addLinePwpClaimed);
     return c.json({
       error:    'pricing_drift',
-      reason:   'The price for this item is out of date — please refresh and try again.',
+      reason:   'The price of this item has changed. Refresh the order, then try again.',
       itemCode: itemCodeStr,
       client:   Number(it.unitPriceSen ?? 0),
       server:   recomputed.unit_price_sen,
@@ -7522,7 +7524,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
     if (addLinePwpClaimed) await rollbackSinglePwpClaim(sb, addLinePwpClaimed);
     return c.json({
       error:    'invalid_discount',
-      reason:   'discountSen must be between 0 and qty × unit price.',
+      reason:   `${itemCodeStr}: the discount must be between 0 and the item total. Correct the discount.`,
       itemCode: itemCodeStr,
       discount,
       max:      qty * unit,
@@ -7911,7 +7913,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
   if (prevIsReward && qty !== 1) {
     return c.json({
       error:  'pwp_reward_qty_locked',
-      reason: 'A PWP reward line redeems one unit per code — quantity stays 1.',
+      reason: `${prev.item_code}: a PWP reward redeems one unit per code. Set the quantity back to 1.`,
     }, 422);
   }
   const clientUnit = it.unitPriceSen !== undefined ? Number(it.unitPriceSen) : prev.unit_price_sen;
@@ -7995,7 +7997,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
       if (offenders.length > 0) {
         return c.json({
           error: 'variants_incomplete',
-          message: 'Processing Date requires all category-mandatory variants on every line.',
+          message: `${itemCodeAfter}: a processing date needs the required options filled in. Complete them, then try again.`,
           offenders,
         }, 409);
       }
@@ -8007,7 +8009,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
       if (kiv.length > 0) {
         return c.json({
           error: 'fabric_colour_kiv',
-          message: `${itemCodeAfter} — fabric colour is still KIV. This order already has a Processing Date, so confirm the colour instead of leaving it KIV.`,
+          message: `${itemCodeAfter}: the fabric colour is still KIV. This order already has a processing date, so confirm the colour instead of leaving it KIV.`,
           offenders: kiv,
         }, 409);
       }
@@ -8074,7 +8076,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
     if (!isFreeItemLine(prev.variants) && !prevIsReward && posTablet && recomputedPatch.drift) {
       return c.json({
         error:    'pricing_drift',
-        reason:   'The price for this item is out of date — please refresh and try again.',
+        reason:   'The price of this item has changed. Refresh the order, then try again.',
         itemCode: itemCodeAfter,
         client:   clientUnit,
         server:   recomputedPatch.unit_price_sen,
@@ -8103,7 +8105,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
   if (!Number.isFinite(discount) || discount < 0 || discount > qty * unit) {
     return c.json({
       error:    'invalid_discount',
-      reason:   'discountSen must be between 0 and qty × unit price.',
+      reason:   `${itemCodeAfter}: the discount must be between 0 and the item total. Correct the discount.`,
       itemCode: itemCodeAfter,
       discount,
       max:      qty * unit,
@@ -8236,7 +8238,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
     itemId,
   );
   // HC-0004: the DB floor (migration 0274) refused a cut below what a DO, created after the freeze read above, ships.
-  if (isSoLineOverDelivered(error)) return c.json({ error: 'qty_below_delivered', message: 'A Delivery Order has just shipped this Sales Order line. Its qty can no longer be cut below what was delivered. Refresh and check the order.', reason: error!.message }, 409);
+  if (isSoLineOverDelivered(error)) return c.json({ error: 'qty_below_delivered', message: `${prev.item_code}: a delivery order has just shipped this item, so the quantity cannot go below what was delivered. Refresh and check the order.`, reason: error!.message }, 409);
   if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
   // Default Free Gift (0170) — editing a line (code/qty) may add or drop a
   // trigger; reconcile auto-syncs the gift lines, then recomputes totals.
@@ -8588,7 +8590,7 @@ export async function tbcUpdateCommandHandler(c: any, sb: any): Promise<Response
       error: 'discount_exceeds_new_price',
       message:
         `This change lowers the unit price to ${fmtSen(newUnit)}, and the line already carries a ` +
-        `${fmtSen(prevDiscount)} discount — which no longer fits. Reduce the discount first, then re-apply this change.`,
+        `${fmtSen(prevDiscount)} discount, which is now too high. Reduce the discount first, then apply this change again.`,
       discount: prevDiscount,
       max: qty * newUnit,
     }, 422);
@@ -8715,7 +8717,7 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
   if (prev.cancelled) return c.json({ error: 'line_cancelled' }, 409);
   const prevVariants = ((prev.variants ?? {}) as Record<string, unknown>);
   if (String(prev.item_group) === 'sofa' || prevVariants.buildKey || prevVariants.cells) {
-    return c.json({ error: 'sofa_swap_not_supported', reason: 'A sofa build is exchanged by rebuilding the order, not by swapping one line.' }, 400);
+    return c.json({ error: 'sofa_swap_not_supported', reason: `${prev.item_code}: a sofa cannot be swapped on its own. Rebuild the sofa on the order instead.` }, 400);
   }
 
   const { data: prodRow } = await scopeToCompany(
@@ -8727,7 +8729,7 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
   const prod = prodRow as { code: string; name: string; category: string; status: string; pos_active: boolean; sell_price_sen: number | null; cost_price_sen: number | null; pwp_price_sen: number | null; model_id: string | null; size_code: string | null } | null;
   if (!prod) return c.json(unknownItemCodeResponse([newCode]), 409);
   if (String(prod.category).toUpperCase() === 'SOFA') {
-    return c.json({ error: 'sofa_swap_not_supported', reason: 'A sofa build is added through the configurator, not a line swap.' }, 400);
+    return c.json({ error: 'sofa_swap_not_supported', reason: 'A sofa cannot be added as a swap. Add it through the sofa configurator instead.' }, 400);
   }
   if (prod.status !== 'ACTIVE' || !prod.pos_active) {
     return c.json({ error: 'product_inactive', itemCode: newCode }, 409);
@@ -8771,12 +8773,12 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
   let pwpNewlyTriggered: SwapPwpRule[] = [];
   if (prevVariants.pwp) {
     if (!rewardPwpCode) {
-      return c.json({ error: 'pwp_line_locked', reason: 'This PWP reward carries no voucher code — ask the coordinator to exchange it.' }, 409);
+      return c.json({ error: 'pwp_line_locked', reason: 'This PWP reward has no voucher code. Ask the coordinator to exchange it.' }, 409);
     }
     const { data: codeRow } = await scopeToCompany(sb.from('pwp_codes').select('code, reward_category, eligible_reward_model_ids, reward_size_codes, reward_compartments, type').eq('code', rewardPwpCode), c).maybeSingle();
     const codeTyped = codeRow as { code: string; reward_category: string; eligible_reward_model_ids: string[] | null; reward_size_codes: string[] | null; reward_compartments: string[] | null; type: string } | null;
     if (!codeTyped) {
-      return c.json({ error: 'pwp_line_locked', reason: 'This PWP voucher could not be found — ask the coordinator to exchange it.' }, 409);
+      return c.json({ error: 'pwp_line_locked', reason: 'This PWP voucher could not be found. Ask the coordinator to exchange it.' }, 409);
     }
     const inCategory = String(prod.category).toUpperCase() === String(codeTyped.reward_category).toUpperCase();
     const eligibleModels = codeTyped.eligible_reward_model_ids ?? [];
@@ -8789,13 +8791,13 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
     if (!inCategory || !inModels || !inRefinement) {
       return c.json({
         error: 'pwp_swap_out_of_range',
-        reason: 'A PWP reward can only be exchanged for another item inside the promotion\'s reward range.',
+        reason: "A PWP reward can only be exchanged for another item in the promotion's reward range. Pick an eligible item.",
         itemCode: newCode,
       }, 409);
     }
     const pwpSen = Math.max(0, Math.round(Number(prod.pwp_price_sen ?? 0)));
     if (codeTyped.type !== 'promo' && pwpSen <= 0) {
-      return c.json({ error: 'pwp_reward_unpriced', reason: 'This item has no PWP price yet — ask an admin to set it in the SKU Master.', itemCode: newCode }, 409);
+      return c.json({ error: 'pwp_reward_unpriced', reason: 'This item has no PWP price yet. Ask an admin to set it in the SKU Master.', itemCode: newCode }, 409);
     }
     unitSen = pwpSen;  // 'promo' grants may redeem at 0 (free) — migration 0145
     variantsAfterSwap = { pwp: true, pwpCode: rewardPwpCode };
@@ -8861,7 +8863,7 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
             if (cd.redeemed_doc_no && cd.redeemed_doc_no !== docNo) {
               return c.json({
                 error: 'pwp_trigger_cross_order',
-                reason: `This item triggered voucher ${cd.code}, already redeemed on ${cd.redeemed_doc_no} - ask the coordinator to exchange it.`,
+                reason: `This item triggered voucher ${cd.code}, already redeemed on ${cd.redeemed_doc_no}. Ask the coordinator to exchange it.`,
               }, 409);
             }
             pwpRevertCodes.push(cd.code);
@@ -8889,7 +8891,7 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
             if (!plan.ok) {
               return c.json({
                 error: 'pwp_reward_sofa_revert_unsupported',
-                reason: 'The sofa reward this voucher paid for cannot be auto-repriced - ask the coordinator to exchange it.',
+                reason: 'The sofa reward this voucher paid for cannot be repriced automatically. Ask the coordinator to exchange it.',
               }, 409);
             }
             sofaRevertPlans.push(...plan.updates);
@@ -8900,7 +8902,7 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
     }
     const sellSen = Math.max(0, Math.round(Number(prod.sell_price_sen ?? 0)));
     if (sellSen <= 0) {
-      return c.json({ error: 'product_unpriced', reason: 'This product has no selling price yet — ask an admin to price it in the SKU Master.', itemCode: newCode }, 409);
+      return c.json({ error: 'product_unpriced', reason: 'This product has no selling price yet. Ask an admin to set it in the SKU Master.', itemCode: newCode }, 409);
     }
     unitSen = sellSen;
   }
@@ -8960,7 +8962,7 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
      answers. */
   const voucherCompanyId = activeCompanyId(c);
   if (voucherCompanyId == null) {
-    return c.json({ error: 'company_unresolved', message: 'Cannot tell which company this order belongs to right now. Reload and try again.' }, 409);
+    return c.json({ error: 'company_unresolved', message: 'The system could not tell which company this order belongs to. Reload the page, then try again.' }, 409);
   }
   if (rewardPwpCode) {
     const { error: e1 } = await sb.from('pwp_codes')
@@ -9315,7 +9317,7 @@ export async function tbcSwapSofaCommandHandler(c: any, sb: any): Promise<Respon
   if (!prev) return c.json({ error: 'not_found' }, 404);
   if (prev.cancelled) return c.json({ error: 'line_cancelled' }, 409);
   if (String(prev.item_group) !== 'sofa') {
-    return c.json({ error: 'sofa_swap_only', reason: 'This exchange path only replaces sofa builds.' }, 400);
+    return c.json({ error: 'sofa_swap_only', reason: 'Only a sofa can be exchanged here.' }, 400);
   }
   const prevVariants = ((prev.variants ?? {}) as Record<string, unknown>);
   const buildKey = (prevVariants.buildKey as string | undefined) ?? null;
@@ -9349,15 +9351,15 @@ export async function tbcSwapSofaCommandHandler(c: any, sb: any): Promise<Respon
       oldLines.map((l) => ((l.variants ?? {}) as Record<string, unknown>).pwpCode).find(Boolean) ?? '',
     ).trim();
     if (!codeStr) {
-      return c.json({ error: 'pwp_line_locked', reason: 'This PWP reward carries no voucher code — ask the coordinator to exchange it.' }, 409);
+      return c.json({ error: 'pwp_line_locked', reason: 'This PWP reward has no voucher code. Ask the coordinator to exchange it.' }, 409);
     }
     const { data: codeRow } = await scopeToCompany(sb.from('pwp_codes').select('code, reward_combo_ids, type, redeemed_doc_no').eq('code', codeStr), c).maybeSingle();
     const ct = codeRow as { code: string; reward_combo_ids: string[] | null; type: string | null; redeemed_doc_no: string | null } | null;
     if (!ct) {
-      return c.json({ error: 'pwp_line_locked', reason: 'This PWP voucher could not be found — ask the coordinator to exchange it.' }, 409);
+      return c.json({ error: 'pwp_line_locked', reason: 'This PWP voucher could not be found. Ask the coordinator to exchange it.' }, 409);
     }
     if (ct.redeemed_doc_no && ct.redeemed_doc_no !== docNo) {
-      return c.json({ error: 'pwp_line_locked', reason: 'This voucher is redeemed on a different order — ask the coordinator to exchange it.' }, 409);
+      return c.json({ error: 'pwp_line_locked', reason: 'This voucher is already redeemed on another order. Ask the coordinator to exchange it.' }, 409);
     }
     rewardCtx = { code: ct.code, comboIds: ct.reward_combo_ids ?? [], type: String(ct.type ?? 'pwp') };
   }
@@ -9375,7 +9377,7 @@ export async function tbcSwapSofaCommandHandler(c: any, sb: any): Promise<Respon
   delete newVariants.freeItem;
   const newCells = newVariants.cells;
   if (!Array.isArray(newCells) || newCells.length === 0) {
-    return c.json({ error: 'sofa_swap_requires_build', reason: 'Configure the sofa (its modules) before confirming the exchange.' }, 400);
+    return c.json({ error: 'sofa_swap_requires_build', reason: 'Set up the sofa modules before confirming the exchange.' }, 400);
   }
   const prodLite = await loadProductByCode(sb, newCode, activeCompanyId(c));
   if (!prodLite || String(prodLite.category).toUpperCase() !== 'SOFA') {
@@ -9437,7 +9439,7 @@ export async function tbcSwapSofaCommandHandler(c: any, sb: any): Promise<Respon
   if (posTablet && recomputed.drift && !rewardCtx) {
     return c.json({
       error: 'pricing_drift',
-      reason: 'The price for this item is out of date — please refresh and try again.',
+      reason: 'The price of this item has changed. Refresh the order, then try again.',
       itemCode: newCode,
       client: clientUnit,
       server: recomputed.unit_price_sen,
@@ -9586,7 +9588,7 @@ export async function tbcSwapSofaCommandHandler(c: any, sb: any): Promise<Respon
           if (cd.redeemed_doc_no && cd.redeemed_doc_no !== docNo) {
             return c.json({
               error: 'pwp_trigger_cross_order',
-              reason: `This sofa triggered voucher ${cd.code}, already redeemed on ${cd.redeemed_doc_no} — ask the coordinator to exchange it.`,
+              reason: `This sofa triggered voucher ${cd.code}, already redeemed on ${cd.redeemed_doc_no}. Ask the coordinator to exchange it.`,
             }, 409);
           }
           pwpRevertCodes.push(cd.code);
@@ -9615,7 +9617,7 @@ export async function tbcSwapSofaCommandHandler(c: any, sb: any): Promise<Respon
         if (!plan.ok) {
           return c.json({
             error: 'pwp_reward_sofa_revert_unsupported',
-            reason: 'The sofa reward this voucher paid for cannot be auto-repriced — ask the coordinator to exchange it.',
+            reason: 'The sofa reward this voucher paid for cannot be repriced automatically. Ask the coordinator to exchange it.',
           }, 409);
         }
         sofaRevertPlans.push(...plan.updates);
@@ -10604,8 +10606,8 @@ mfgSalesOrders.patch('/:docNo/payments/:id', async (c) => {
   if (typeof before.created_at !== 'string' || Number.isNaN(new Date(before.created_at).getTime())) {
     return c.json({
       error: 'payment_created_at_unreadable',
-      reason: 'This payment is missing the date it was keyed in, so it cannot be edited safely. '
-        + 'Please tell IT which payment this is.',
+      reason: 'This payment has no entry date, so it cannot be edited safely. '
+        + 'Tell your admin which payment this is.',
     }, 409);
   }
   const editWindow = await paymentMayChange(sb, {
@@ -10824,8 +10826,8 @@ export const deleteSoPaymentHandler = async (c: any) => {
        delete, a `?? ''` would silently deny it, and both lie about why. */
     return c.json({
       error: 'payment_created_at_unreadable',
-      reason: 'This payment is missing the date it was keyed in, so it cannot be removed safely. '
-        + 'Please tell IT which payment this is.',
+      reason: 'This payment has no entry date, so it cannot be removed safely. '
+        + 'Tell your admin which payment this is.',
     }, 409);
   }
   // STRICT like the PATCH/POST either side: scopeToCompany degrades, and this DELETEs.
@@ -11097,7 +11099,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId/stock-status', async (c) => {
 
   const prevTyped = prev as { stock_status: string; item_code: string; item_group: string; cancelled: boolean };
   if (prevTyped.cancelled) {
-    return c.json({ error: 'item_cancelled', message: 'Cannot change stock_status on a cancelled line.' }, 400);
+    return c.json({ error: 'item_cancelled', message: `${prevTyped.item_code}: the stock status cannot be changed on a cancelled item.` }, 400);
   }
   if (prevTyped.stock_status === nextStatus) {
     return c.json({ ok: true, unchanged: true });
