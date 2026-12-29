@@ -11,6 +11,7 @@
 // Reads go in parallel per source for all contracts at once, never per row.
 // ----------------------------------------------------------------------------
 
+import { creditCountedTwice } from '../scm/lib/credit-once';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { todayMyt } from '../scm/lib/my-time';
@@ -80,7 +81,7 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
     inChunks(docs, (b, f, t) => sb.from('reno_doc_instalments').select('so_doc_no, seq, label, pct_bp, trigger').in('so_doc_no', b).order('so_doc_no').order('seq').range(f, t), 'instalments'),
     inChunks(docs, (b, f, t) => sb.from('reno_instalment_bills').select('so_doc_no, seq, kind, amount_sen, invoice_date, sales_invoice_id, credit_note_id').in('so_doc_no', b).order('so_doc_no').order('seq').range(f, t), 'bills'),
     inChunks(docs, (b, f, t) => sb.from('mfg_sales_order_payments').select('id, so_doc_no, paid_at, amount_sen').eq('company_id', companyId).in('so_doc_no', b).order('id').range(f, t), 'order payments'),
-    inChunks(docs, (b, f, t) => sb.from('sales_invoices').select('id, so_doc_no, status').eq('company_id', companyId).in('so_doc_no', b).order('id').range(f, t), 'invoices'),
+    inChunks(docs, (b, f, t) => sb.from('sales_invoices').select('id, so_doc_no, status, total_sen, debtor_code').eq('company_id', companyId).in('so_doc_no', b).order('id').range(f, t), 'invoices'),
     poIdsOfProjects(sb, companyId, projectIds).then(({ ids, error }) => (error ? fail('purchase orders', { message: error })
       : inChunks(ids, (b, f, t) => sb.from('purchase_orders').select('id, status, total_sen, po_date, supplier:suppliers (code)').eq('company_id', companyId).in('id', b).order('id').range(f, t), 'purchase orders'))),
   ]);
@@ -120,7 +121,7 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
     poProjectShares(sb, companyId, poIds),
     /* A PO petty cash paid (a claim names it; finance, 14 Dec 2026) waits for no supplier bill: the claim is its bill. */
     claimsOnPos(sb, companyId, poIds),
-    inChunks(liveSi.map((i) => String(i.id)), (b, f, t) => sb.from('sales_invoice_payments').select('id, sales_invoice_id, paid_at, amount_sen').eq('company_id', companyId)
+    inChunks(liveSi.map((i) => String(i.id)), (b, f, t) => sb.from('sales_invoice_payments').select('id, sales_invoice_id, paid_at, amount_sen, method').eq('company_id', companyId)
       .in('sales_invoice_id', b).order('id').range(f, t), 'invoice payments'),
     inChunks(poIds, (b, f, t) => sb.from('purchase_invoices').select('id, purchase_order_id, status, total_sen, invoice_date').eq('company_id', companyId).in('purchase_order_id', b).order('id').range(f, t), 'purchase invoices'),
     inChunks(projectIds, (b, f, t) => sb.from('ap_invoice_lines').select('invoice_id, project_id, amount_sen').eq('company_id', companyId).in('project_id', b).order('invoice_id').range(f, t), 'AP invoice lines'),
@@ -207,6 +208,13 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
      whatever its date: the ERP's books start on the ledger start, and a payment AutoCount also recorded has AutoCount's
      copy taken back (chew, 23 Nov 2026; scm/lib/renovation-billing's header). */
   const goLive = goLiveOf(settings.data as Row | null);
+  /* What a customer paid past an invoice and spent on the next counts once (owner, 29 Dec 2026). It comes off first, so that on
+     the day it is spent the money never reads as covering more than was paid. */
+  const twice = await creditCountedTwice(sb, companyId, {
+    invoices: [...invoices, ...openingSis], pays: siPays, keyOf: (i) => String(i.so_doc_no ?? docsOfDebtor.get(String(i.debtor_code))![0]),
+  });
+  if (twice.error) fail('customer credit', twice.error);
+  for (const p of twice.data) addPay(p.key, p);
   for (const p of soPays) addPay(String(p.so_doc_no), p);
   for (const p of siPays) addPay(siDoc.get(String(p.sales_invoice_id)), p);
   /* What AutoCount collected before go-live, on the day before it. A contract seeded with its go-live amount was

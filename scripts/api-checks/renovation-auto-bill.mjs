@@ -25,6 +25,8 @@ const out = await build({
       export { postSiRevenue, reverseSiRevenue } from './engine/backend/src/scm/lib/post-si-revenue.ts';
       export { recomputeSiPaid } from './engine/backend/src/scm/lib/si-order-deposit.ts';
       export { addCustomerCredit, creditFromCancelledSi, reconcileSiOverpay } from './engine/backend/src/scm/lib/customer-credits.ts';
+      export { projectLimit } from './engine/backend/src/conts/project-limit.ts';
+      export { renoProjectRows } from './engine/backend/src/acc/reno-projects.ts';
       export { d1Compat } from './engine/backend/src/db/d1-compat.ts';
       export { Hono } from './engine/backend/node_modules/hono';`,
     resolveDir: root, loader: 'ts',
@@ -143,7 +145,7 @@ const confirmReceipt = (id) => db.q(`update scm.acc_official_receipts set status
    each of its reads. */
 const THROUGH = ['sales_invoices', 'sales_invoice_payments', 'customer_credits', 'acc_official_receipts', 'journal_entries', 'journal_entry_lines', 'reno_revenue_allocations'];
 const tables = {};
-const COPIED = ['public.companies', ...['accounts', 'acc_account_roles', 'acc_item_group_accounts', 'acc_company_settings', 'debtors', 'mfg_products', 'mfg_sales_orders', 'mfg_sales_order_items',
+const COPIED = ['public.companies', 'public.projects', ...['accounts', 'acc_account_roles', 'acc_item_group_accounts', 'acc_company_settings', 'debtors', 'mfg_products', 'mfg_sales_orders', 'mfg_sales_order_items',
   'mfg_sales_order_payments', 'reno_so_contracts', 'reno_doc_sections', 'reno_doc_lines', 'reno_instalment_bills', 'reno_contract_credits', 'sales_invoice_items', ...THROUGH].map((t) => `scm.${t}`)];
 const keyOf = (r) => String(r.id ?? r.doc_no ?? r.so_doc_no ?? r.account_code ?? r.group_code ?? r.role ?? r.company_id);
 let copiedAt = null;
@@ -386,6 +388,25 @@ same('and only the one a person must decide is left', (await as(FINANCE, 'GET', 
 same('the switch goes on again', await as(FINANCE, 'PUT', '/paid-stages/auto', { on: true }), [200, { ok: true, on: true }]);
 
 /* ---------- money paid ahead, recorded on the invoice before it ---------- */
+/* The project limit and Renovation projects add up the same payments through PostgREST (scm/lib/credit-once): the limit what
+   finance has confirmed, the page all that is recorded, as if it were. Each time a contract is read here, they are too. */
+const apart = [];
+let asked = 0;
+/** What a contract's own page reads as received, and as waiting for finance. */
+async function moneyOf(docNo) {
+  const { receivedSen, waitingSen } = await M.billingView(db, docNo, CO);
+  await db.q('begin');
+  await db.q(`update scm.acc_official_receipts set status = 'FORMAL', channel_account_code = '310-0010' where status = 'DRAFT'`);
+  const { receivedSen: recordedSen } = await M.billingView(db, docNo, CO);
+  await db.q('rollback');
+  const { project_id } = await one('select project_id from scm.mfg_sales_orders where doc_no = $1', [docNo]);
+  const limit = await M.projectLimit(call().sb, CO, project_id);
+  const row = (await M.renoProjectRows(call().sb, CO, '2026-12-29')).find((r) => r.soDocNo === docNo);
+  asked += 1;
+  if (limit.receivedSen !== receivedSen) apart.push(`${docNo}: the limit reads ${limit.receivedSen}, not ${receivedSen}`);
+  if (row?.receivedSen !== recordedSen) apart.push(`${docNo}: Renovation projects reads ${row?.receivedSen}, not ${recordedSen}`);
+  return [receivedSen, waitingSen];
+}
 const P = await contract('TC-SO-2612-912', '2026-12-01', 'P-1-1', RM(10000));
 await signed(P, '2026-12-01');
 /** Bill on the order's page, one instalment at the amount the page shows. */
@@ -401,11 +422,10 @@ const aheadOfIt = await payInvoice(await billFirst(P), '2026-12-05', RM(6000));
 same('P: RM 6,000 on a RM 1,000 invoice pays the second one too, and nothing after it', await confirmAndBill(aheadOfIt), { on: true, issued: [[2, RM(5000), '2026-12-05', null]] });
 same('P: the second invoice took the RM 5,000 left over', [(await billsOf(P)).map((b) => [b.paid_sen, b.status]), (await db.q(`select source_type, amount_sen from scm.customer_credits order by created_at`)).map((r) => [r.source_type, r.amount_sen])],
   [[[RM(6000), 'PAID'], [RM(5000), 'PAID']], [['OVERPAY', RM(5000)], ['APPLIED_TO_SI', -RM(5000)]]]);
-same('P: it is received once', (await M.billingView(db, P, CO)).receivedSen, RM(6000));
+same('P: it is received once', await moneyOf(P), [RM(6000), 0]);
 same('P: the third waits for its own money, and is dated the day that came', [await listed(P), await confirmAndBill(await pay(P, '2026-12-20', RM(3500), 'DRAFT'))], [[], { on: true, issued: [[3, RM(3500), '2026-12-20', null]] }]);
 
 /* ---------- credit with no confirmed money behind it ---------- */
-const moneyOf = async (docNo) => (({ receivedSen, waitingSen }) => [receivedSen, waitingSen])(await M.billingView(db, docNo, CO));
 const C = await contract('TC-SO-2612-916', '2026-12-01', 'C-1-1', RM(10000));
 await signed(C, '2026-12-01');
 const wrongOne = await billFirst(C);
@@ -442,6 +462,9 @@ for (const docNo of [F, G]) await signed(docNo, '2026-12-01');
 const past = await payInvoice(await billFirst(F), '2026-12-05', RM(6000));
 same('F: paid ahead on one contract and not confirmed, the other contract’s invoice takes it: received on neither', [(await billFirst(G)).status, await moneyOf(F), await moneyOf(G)], ['PAID', [0, RM(6000)], [0, RM(1000)]]);
 same('F: confirmed, it counts once, on the contract it went to', [(await confirmAndBill(past)).issued, await moneyOf(F), await moneyOf(G)], [[], [RM(5000), 0], [RM(1000), 0]]);
+await M.addCustomerCredit(call().sb, { debtorCode: (await one('select debtor_code from scm.mfg_sales_orders where doc_no = $1', [F])).debtor_code, amountSen: -RM(4000), sourceType: 'CUSTOMER_REFUND', sourceDocNo: 'TC-PV-2612-901', companyId: CO });
+same('F: the RM 4,000 left over is paid back: no longer received', [await moneyOf(F), await moneyOf(G)], [[RM(1000), 0], [RM(1000), 0]]);
+check(`the project limit and Renovation projects read what the contract’s own page does, all ${asked} times`, asked > 12 && apart.length === 0, apart.join(' | '));
 
 /* ---------- which invoice each receipt names ---------- */
 const Q = await contract('TC-SO-2612-913', '2026-12-01', 'Q-1-1', RM(10000));

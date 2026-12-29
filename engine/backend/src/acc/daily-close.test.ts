@@ -1,5 +1,6 @@
 // The daily cashup's decisions: buckets follow the drawer (cash / transfer /
-// per-acquirer), imported rows are never part of a day's takings, a short
+// per-acquirer), imported rows are never part of a day's takings, nor is a
+// customer's credit an invoice takes (the till had it the day they paid), a short
 // drawer books the loss THE DAY it happened, an over drawer books the reverse,
 // zero difference books nothing, and confirming twice books once.
 
@@ -13,7 +14,7 @@ const CHART: Row[] = ['320-0000', '946-0000'].map((code) => ({
 }));
 
 describe('bucketPayments — the drawer view', () => {
-  it('cash and transfer are their own buckets; card money groups by acquirer; imported and converted never count', () => {
+  it('cash and transfer are their own buckets; card money groups by acquirer; imported, converted and credit never count', () => {
     const buckets = bucketPayments([
       { method: 'cash', merchant_provider: null, amount_sen: 100 },
       { method: 'cash', merchant_provider: null, amount_sen: 50 },
@@ -25,6 +26,7 @@ describe('bucketPayments — the drawer view', () => {
       { method: 'imported', merchant_provider: null, amount_sen: 99999 },
       /* Money moved from a cancelled order never passed the till (docs/bugs/0927). */
       { method: 'converted', merchant_provider: null, amount_sen: 77777 },
+      { method: 'credit', merchant_provider: null, amount_sen: 55555 },
     ]);
     expect(buckets.get('cash')).toBe(150);
     expect(buckets.get('transfer')).toBe(200);

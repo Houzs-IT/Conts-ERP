@@ -143,8 +143,13 @@ describe('a recorded payment waits for finance', () => {
 
   test('a customer credit applied to an invoice is not money arriving: nothing to confirm, it counts as it stands', async () => {
     const sb = world({
-      sales_invoices: [{ id: 'si-1', company_id: CO, invoice_number: '2990-SI-2610-001', debtor_code: 'cust-1', debtor_name: 'MS LEE', migrated_no_stock: false, so_doc_no: SO, status: 'SENT' }],
+      sales_invoices: [{ id: 'si-1', company_id: CO, invoice_number: '2990-SI-2610-001', debtor_code: 'cust-1', debtor_name: 'MS LEE', migrated_no_stock: false, so_doc_no: SO, status: 'PAID', total_sen: 7_000 }],
       sales_invoice_payments: [{ id: 'sp-c', sales_invoice_id: 'si-1', paid_at: '2026-10-22', method: 'credit', merchant_provider: null, amount_sen: 7_000, company_id: CO }],
+      /* Back from another order, cancelled: the customer's money, received when it was paid there. */
+      customer_credits: [
+        { id: 'cc-1', company_id: CO, debtor_code: 'cust-1', source_type: 'SO_CANCEL_REFUND', amount_sen: 7_000, entry_date: '2026-10-21' },
+        { id: 'cc-2', company_id: CO, debtor_code: 'cust-1', source_type: 'APPLIED_TO_SI', amount_sen: -7_000, entry_date: '2026-10-22' },
+      ],
     });
     const r = await postSiPayment(sb, (sb.tables.sales_invoice_payments as Row[])[0] as never);
     expect(r.status).not.toBe('waiting_confirmation');

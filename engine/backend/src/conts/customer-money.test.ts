@@ -31,7 +31,11 @@ const world = () => fakeSb({
     { id: 'p9', company_id: 1, so_doc_no: 'TC-SO-2611-009', paid_at: '2026-11-13', method: 'converted', amount_sen: 50_000 },
     { id: 'p10', company_id: 1, so_doc_no: 'TC-SO-2611-001', paid_at: '2026-11-14', method: 'transfer', amount_sen: -20_000 },
   ],
-  sales_invoice_payments: [{ id: 'ip1', company_id: 1, sales_invoice_id: 'si-5', paid_at: '2026-11-11', method: 'transfer', amount_sen: 86_400 }],
+  sales_invoice_payments: [
+    { id: 'ip1', company_id: 1, sales_invoice_id: 'si-5', paid_at: '2026-11-11', method: 'transfer', amount_sen: 86_400 },
+    // Nor is a customer's credit an invoice took: it came in with an earlier payment.
+    { id: 'ip2', company_id: 1, sales_invoice_id: 'si-5', paid_at: '2026-11-15', method: 'credit', amount_sen: 5_000 },
+  ],
   sales_invoices: [{ id: 'si-5', company_id: 1, invoice_number: 'TC-SI-2611-005', so_doc_no: null, debtor_code: '301-L001' }],
   mfg_sales_orders: [
     { doc_no: 'TC-SO-2611-001', company_id: 1, ref: 'REF-1', customer_so_no: null, debtor_code: '301-A001', customer_id: 'c1' },
