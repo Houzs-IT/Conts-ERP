@@ -24,7 +24,7 @@
 // Crafter one's name none, which reads as Renovation (Dream Crafter).
 // Cancel contract (Task 7) clears the advance left — Dr advance / Cr customer — with no credit note.
 
-import { paginateAll } from '../scm/lib/paginate-all';
+import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
 import { postJournal, reverseJournal } from './engine';
 import { isBeforeLedgerStart, loadLedgerSettings } from './ledger-settings';
 import { renoGoLiveDay } from './go-live';
@@ -477,6 +477,26 @@ export async function postRenovationInvoice(sb: Sb, si: {
     date: si.invoiceDate, amountSen: si.totalSen, counter: 'advance',
     narration: `Sales invoice ${si.invoiceNumber} — ${si.debtorName ?? ''} (renovation ${si.soDocNo})`,
   });
+}
+
+/** What each of these invoice journals took off its contract's advance: the invoice's own amount. A journal that also moves
+    earlier income to where the contract as it now stands puts it adds up to more than its invoice. Answers only the
+    journals of a contract with an advance account. */
+export async function advanceTaken(sb: Sb, journals: ReadonlyArray<{ jeId: string; soDocNo: string }>): Promise<{ ok: true; byJe: Map<string, number> } | { ok: false; reason: string }> {
+  const contracts = await chunkIn<{ so_doc_no: string; advance_account_code: string | null }>([...new Set(journals.map((j) => j.soDocNo))], (docs, from, to) =>
+    sb.from('reno_so_contracts').select('so_doc_no, advance_account_code').in('so_doc_no', docs).order('so_doc_no').range(from, to));
+  if (contracts.error) return { ok: false, reason: contracts.error.message };
+  const advanceOf = new Map(contracts.data.map((k) => [k.so_doc_no, String(k.advance_account_code ?? '').trim()]));
+  const accountOf = new Map(journals.flatMap((j) => { const code = advanceOf.get(j.soDocNo); return code ? [[j.jeId, code] as const] : []; }));
+  const lines = await chunkIn<{ journal_entry_id: string; account_code: string; debit_sen: number | null; credit_sen: number | null }>([...accountOf.keys()], (ids, from, to) =>
+    sb.from('journal_entry_lines').select('id, journal_entry_id, account_code, debit_sen, credit_sen').in('journal_entry_id', ids).order('id').range(from, to));
+  if (lines.error) return { ok: false, reason: lines.error.message };
+  const byJe = new Map([...accountOf.keys()].map((id) => [id, 0]));
+  for (const l of lines.data) {
+    if (l.account_code !== accountOf.get(l.journal_entry_id)) continue;
+    byJe.set(l.journal_entry_id, (byJe.get(l.journal_entry_id) ?? 0) + Number(l.debit_sen ?? 0) - Number(l.credit_sen ?? 0));
+  }
+  return { ok: true, byJe };
 }
 
 /** Which renovation credit a credit note is, if any: a contract credit (creditContract) or a negative instalment

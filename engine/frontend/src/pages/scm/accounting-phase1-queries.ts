@@ -238,7 +238,8 @@ export const useBookSalesInvoice = () => {
     mutationFn: (invoiceNumber: string) =>
       authedFetch<InvoiceBooked>(`/accounting/post/si/${encodeURIComponent(invoiceNumber)}`, { method: 'POST' }),
     onSettled: () => {
-      for (const key of ['control-check', 'journal-entries', 'gl-entries', 'account-balances']) void qc.invalidateQueries({ queryKey: [key] });
+      /* 'reno': a contract's next instalment waits for this invoice to be in the books (PaidStagesCard). */
+      for (const key of ['control-check', 'journal-entries', 'gl-entries', 'account-balances', 'reno']) void qc.invalidateQueries({ queryKey: [key] });
     },
   });
 };

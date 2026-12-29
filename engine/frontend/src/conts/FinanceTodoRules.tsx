@@ -20,6 +20,7 @@ export const RULES: Array<[TodoRule, string, string, string, string]> = [
   ["bank-missing", "Bank statement missing", "A bank account with no statement for 3 days", "Bank statements", "Finance"],
   ["bank-decide", "Bank lines to match", "Statement lines not matched, in a month not locked", "Bank statements", "Finance"],
   ["receipts", "Payments to confirm", "Customer payments whose receipt is still draft: the money is not seen in the bank yet", "Money in & e-invoice", "Finance"],
+  ["reno-invoices", "Renovation instalments to bill", "Instalments the customer has paid in full with no invoice yet, unless Hold invoices is ticked on the order", "Money in & e-invoice", "Finance"],
   ["deposit-invoices", "Deposit invoices to issue", "Confirmed order payments with no deposit invoice (when deposit invoices are on)", "Money in & e-invoice", "Finance"],
   ["einvoice", "E-invoices to fix", "Renovation invoices and credit notes not ready for LHDN, or rejected", "Money in & e-invoice", "Finance"],
 ];

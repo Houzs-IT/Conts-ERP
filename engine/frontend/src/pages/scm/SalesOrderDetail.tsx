@@ -51,6 +51,7 @@ import { RenovationSoOrderInfo } from './RenovationSoOrderInfo';
 import { SoAreaLines, SoLinesViewToggle, type SoLinesView } from './renovationSoAreaLines';
 import { useConfirmRenovationDraft } from '../../conts/useConfirmRenovationDraft';
 import { SoInstalments, SoInstalmentsEdit, instalmentRows, nextInstalmentSen, paymentSlots, useSoInstalments } from './renovationSoInstalments';
+import { BillHoldTick } from './BillHoldTick';
 import { ContractProjectCard } from '../renovation/ContractProjectCard';
 import { ContractQuickLinks, ContractSections, InstalmentBillDialog } from '../renovation/RenovationSalesOrder';
 import { soPromoLines, useBrands, useContract } from '../../lib/renovation/api';
@@ -3054,6 +3055,7 @@ export const SalesOrderDetail = () => {
                   money={(sen) => fmtMoney(sen, header.currency)}
                   onBill={canBill ? setBillingId : undefined}
                   onPrintInvoice={instalments.length > 0 ? (id) => { void printInstalmentInvoice(id); } : undefined} />}
+                {canBill && !isEditingInstalments && <BillHoldTick docNo={header.doc_no} />}
               </>}
               headerAction={canOfferPayEdit ? (
                 <Button variant="secondary" onClick={() => { void togglePayEditing(); }} icon={<Wallet size={14} />}>

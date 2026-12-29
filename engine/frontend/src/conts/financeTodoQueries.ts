@@ -9,7 +9,7 @@ export type TodoRule =
   | "requests" | "utilities" | "claims-check" | "claims-pay"
   | "pv-check" | "pv-approve" | "ap-overdue" | "ap-due" | "limits"
   | "bank-missing" | "bank-decide"
-  | "receipts" | "deposit-invoices" | "einvoice";
+  | "receipts" | "reno-invoices" | "deposit-invoices" | "einvoice";
 
 export type TodoGroup = "pay" | "bank" | "in";
 export type TodoTone = "bank" | "out" | "money" | "err";

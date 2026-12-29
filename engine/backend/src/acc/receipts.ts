@@ -32,6 +32,7 @@
 import { companyCodeById, docMonthTag, mintMonthlyDocNo } from '../scm/lib/doc-no';
 import { docPrefixForCode } from '../scm/lib/companyScope';
 import { chunkIn } from '../scm/lib/paginate-all';
+import { noteNewlyConfirmed } from './newly-confirmed';
 import { resolveRoles } from './rules';
 
 export const CASH_SERIES_LETTER = 'C';
@@ -324,7 +325,7 @@ export async function formaliseReceipt(
       issued_by: input.actor,
     }).eq('id', r.id).eq('status', 'DRAFT').select('id').maybeSingle();
     /* Its draft entry, if it has one, is posted in place by the payment's posting that follows (acc/payments). */
-    if (!error && won) return { ok: true, orNumber: formalNo };
+    if (!error && won) { noteNewlyConfirmed(sb, r.id); return { ok: true, orNumber: formalNo }; }
     if (!error) {
       const { data: again, error: againErr } = await sb.from('acc_official_receipts')
         .select('or_number, status').eq('id', r.id).maybeSingle();

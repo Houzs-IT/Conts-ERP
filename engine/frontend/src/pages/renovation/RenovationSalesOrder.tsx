@@ -27,6 +27,7 @@ import {
   type BillingInstalment, type ContractPosting, type ContractView, type DocLine,
 } from '../../lib/renovation/api';
 import { ContractProjectCard } from './ContractProjectCard';
+import { BillHoldTick } from '../scm/BillHoldTick';
 import { DocAttachments, LineFilesButton } from '../../components/doc-attachments/DocAttachments';
 import { Card, ErrorBanner, Field, fmtDate, inputCls, MoneyInput, pctLabel, rm, Stat, StatusPill, todayIso } from './shared';
 import { cn } from '../../lib/utils';
@@ -432,6 +433,7 @@ export function ContractSections({ docNo, embedded = false }: { docNo: string | 
             </li>
           ))}
         </ul>
+        {live && (can('scm.renovation.bill') || can('scm.renovation.bill_own')) && <div className="px-3 pt-2"><BillHoldTick docNo={k.docNo} /></div>}
         {creditList}
       </Card>}
       <Card title="Variation orders" actions={live && can('scm.renovation.quote') ? <span className="flex flex-wrap items-center gap-2"><FromPackageButton docNo={k.docNo} onError={setError} className="h-9 rounded-lg border border-border-default px-3 text-[13px] font-semibold text-ink" /><Button variant="secondary" icon={<FilePlus2 size={15} />} onClick={newVo}>New VO</Button></span> : null}>

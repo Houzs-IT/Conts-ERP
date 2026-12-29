@@ -60,6 +60,7 @@ import { CancelledWithMoneyCard } from './CancelledWithMoneyCard';
 import { ReceiptBackfillCard } from './ReceiptBackfillCard';
 import { ReceiptDraftEntriesCard } from './ReceiptDraftEntriesCard';
 import { OrdersToSignCard } from './OrdersToSignCard';
+import { PaidStagesCard } from './PaidStagesCard';
 import { PageHeader } from '../../components/Layout';
 import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { DateField } from "../../vendor/scm/components/DateField";
@@ -361,6 +362,7 @@ const SelfCheckTab = () => {
       <CancelledWithMoneyCard />
       <ReceiptBackfillCard />
       <OrdersToSignCard />
+      <PaidStagesCard />
       <ReceiptDraftEntriesCard />
     </div>
   );
