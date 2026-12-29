@@ -124,7 +124,7 @@ export function ReviewFeed({ bad, canReply, fixed }: { bad: boolean; canReply: b
           ...(f.from || f.to ? [{ key: 'dates', label: `Reviewed: ${f.from ? date(f.from) : 'any'} to ${f.to ? date(f.to) : 'any'}`, onRemove: () => set({ from: null, to: null }) }] : []),
           ...(f.tag ? [{ key: 'tag', label: `Tag: ${tagInfo(f.tag).label}`, onRemove: () => set({ tag: null }) }] : []),
         ]}
-        count={<span className="tabular-nums">{meta ? (rows && rows.length < meta.total ? `Showing ${count(rows.length)} of ${plural(meta.total, bad ? 'bad review' : 'review')}` : plural(meta.total, bad ? 'bad review' : 'review')) : 'Loading reviews'}</span>}
+        right={<span className="text-meta text-muted-ink tabular-nums">{meta ? (rows && rows.length < meta.total ? `Showing ${count(rows.length)} of ${plural(meta.total, bad ? 'bad review' : 'review')}` : plural(meta.total, bad ? 'bad review' : 'review')) : 'Loading reviews'}</span>}
       />
       {error && <StaleBanner message={`Showing the last reviews we have. ${error}`} onRetry={() => load(1)} />}
       {rows === null ? (

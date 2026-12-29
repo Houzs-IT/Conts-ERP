@@ -95,7 +95,7 @@ export function OutstandingStays() {
           ...(f.unitId ? [{ key: 'unit', label: `Unit: ${(() => { const u = units.find(x => x.unitId === f.unitId); return u ? `${u.propertyName ?? ''} ${u.unitNumber ?? ''}`.trim() : f.unitId; })()}`, onRemove: () => set({ unitId: null }) }] : []),
           ...(f.from || f.to ? [{ key: 'dates', label: `Checked out: ${f.from ? date(f.from) : 'any'} to ${f.to ? date(f.to) : 'any'}`, onRemove: () => set({ from: null, to: null }) }] : []),
         ]}
-        count={data ? <span className="tabular-nums">{dateRange(data.from, data.to)}</span> : undefined}
+        right={data ? <span className="text-meta text-muted-ink tabular-nums">{dateRange(data.from, data.to)}</span> : undefined}
       />
 
       {data && data.perUnit.length > 0 && (
