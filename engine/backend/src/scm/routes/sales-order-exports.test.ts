@@ -71,7 +71,10 @@ function sbFor(t: Tables, maxRows: number | null = null) {
     supplier_material_bindings: [],
     warehouses: [{ id: 'wh-pg', code: 'PG WAREHOUSE', name: 'PENANG WAREHOUSE' }],
     staff: [],
-  }, {}, [], [], maxRows);
+  }, {}, [], [], maxRows, {
+    'delivery_order_items.so_item_id': 'mfg_sales_order_items.id',
+    'purchase_order_items.so_item_id': 'mfg_sales_order_items.id',
+  });
 }
 
 function harness(t: Tables, companyId = 1, maxRows: number | null = null) {

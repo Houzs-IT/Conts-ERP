@@ -293,7 +293,13 @@ export function fakeSb(
         return builder;
       },
       neq(col: string, val: unknown) { filters.push((r) => String(r[col]) !== String(val)); return builder; },
-      in(col: string, vals: unknown[]) { filters.push((r) => vals.map(String).includes(String(r[col]))); return builder; },
+      /* `in('alias.col', …)` on an inner embed keeps the rows whose related row matches, as PostgREST does. */
+      in(col: string, vals: unknown[]) {
+        const [alias, inner] = col.split('.');
+        const embed = inner === undefined ? undefined : innerEmbeds.get(alias);
+        filters.push((r) => (embed ? relatedRows(embed, r).some((x) => vals.map(String).includes(String(x[inner]))) : vals.map(String).includes(String(r[col]))));
+        return builder;
+      },
       /* `.filter(col, 'in', '("a","b\\"c")')` — the ESCAPED in-list the shared
          readers now build, because supabase-js cannot serialise a value carrying
          a `"` (docs/bugs/0780). Parsed by the SAME function the app writes with:
