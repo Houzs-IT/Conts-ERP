@@ -7,8 +7,8 @@ export const start = () => startPageSpeed({
   pageOf,
   isPhone: () => readDevice().cls === 'phone',
   // Not through api.ts: it must not count itself, sign anyone out, show an error or try again.
-  send: rows => {
-    void fetch('/api/page-speed', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows }) })
+  send: (rows, _leaving, requests) => {
+    void fetch('/api/page-speed', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows, ...(requests && { requests }) }) })
       .catch(() => { /* lost timings are not worth a message */ });
   },
 });

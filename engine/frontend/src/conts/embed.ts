@@ -198,7 +198,7 @@ export function listenForContsNavigation(): void {
   }
   window.addEventListener("popstate", () => { markArea(); tellLocation(); });
   markArea();
-  startFrameTimings((rows) => { if (parentOrigin) window.parent.postMessage({ type: "conts:page-speed", rows }, parentOrigin); });
+  startFrameTimings((rows, _leaving, requests) => { if (parentOrigin) window.parent.postMessage({ type: "conts:page-speed", rows, requests }, parentOrigin); });
   // Lets Property OS know the frame is ready to be steered, and when the session has ended.
   try { window.parent.postMessage({ type: "conts:ready" }, "*"); } catch { /* no parent */ }
   // And when a screen is on view: until then the frame is blank while it signs in and loads, so Property OS keeps

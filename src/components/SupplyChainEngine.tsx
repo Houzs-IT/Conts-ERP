@@ -124,7 +124,7 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
         tellTheme();
       }
       if (e.data?.type === 'conts:shown') setStarted(true);
-      if (e.data?.type === 'conts:page-speed') takeRows(e.data.rows);
+      if (e.data?.type === 'conts:page-speed') takeRows(e.data.rows, e.data.requests);
       // In the phone app the frame cannot save or print a file itself (engine conts/phoneFiles.ts).
       if (e.data?.type === 'conts:file' && window.Capacitor) {
         if (e.data.problem) toast({ tone: 'warning', ...engineFileProblem(e.data.problem) });
