@@ -9,7 +9,7 @@
 import { describe, expect, test } from 'vitest';
 import { withPoLineProjects } from '../scm/lib/fake-po-line-projects';
 import { fakeSb, publicTablesOnly, type Row } from '../scm/lib/fake-postgrest';
-import { billProjectLines, checkVoucherLimit, projectLimit, projectOfBills, projectsOfPurchaseInvoice, settlementProjects } from './project-limit';
+import { billProjectLines, checkVoucherLimit, projectLimit, projectOfBills, projectsOfPurchaseInvoice, projectsOverLimit, settlementProjects } from './project-limit';
 
 const CO = 1;
 const pv = (id: string, sen: number, over: Row = {}): Row[] => [
@@ -280,5 +280,34 @@ describe('receipts and requests', () => {
       payment_voucher_lines: [line('PQ', 4000)],
     });
     expect(await projectLimit(sb, CO, 7)).toMatchObject({ usedSen: 4000, reservedSen: 6000 });
+  });
+});
+
+describe('the projects past their limit, for a list', () => {
+  const over = { payment_vouchers: pv('P', 900_000, { status: 'POSTED' }), payment_voucher_lines: [line('P', 900_000)] };
+  /* Every table read, in order. */
+  const watched = (sb: ReturnType<typeof world>) => {
+    const reads: string[] = [];
+    const from = sb.from.bind(sb);
+    sb.from = ((table: string) => { reads.push(table); return from(table); }) as typeof sb.from;
+    return reads;
+  };
+
+  test('flags the one past it, not the one within it nor one that is not found', async () => {
+    expect([...await projectsOverLimit(world(over), CO, [7, 8, 7, 99])]).toEqual([7]);
+  });
+
+  test('with the check switched off nothing is flagged and no project is read', async () => {
+    const sb = world({ ...over, acc_company_settings: [{ company_id: CO, project_limit_pct_bp: 7000, project_limit_check: false }] });
+    const reads = watched(sb);
+    expect([...await projectsOverLimit(sb, CO, [7, 8])]).toEqual([]);
+    expect(reads).toEqual(['acc_company_settings']);
+  });
+
+  test('a list naming no project reads nothing', async () => {
+    const sb = world(over);
+    const reads = watched(sb);
+    expect([...await projectsOverLimit(sb, CO, [])]).toEqual([]);
+    expect(reads).toEqual([]);
   });
 });

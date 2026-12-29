@@ -27,7 +27,7 @@ import { hasHouzsPerm } from '../scm/lib/houzs-perms';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { todayMyt } from '../scm/lib/my-time';
 import { CONTROL_ROLES, resolveRoles } from '../acc/rules';
-import { projectLimit } from './project-limit';
+import { projectsOverLimit } from './project-limit';
 import { MAX_LINES, topUpAmount } from './petty-cash';
 import { linkTopUpRequest, openTopUpRequests } from './petty-cash-topup';
 import { postReceiptJournal, postWriteOffJournal } from './petty-cash-ledger';
@@ -182,12 +182,7 @@ async function loadReceipt(c: Ctx, companyId: number, id: string): Promise<Recei
 async function receiptViews(sb: any, companyId: number, rows: ReceiptRow[]) {
   const ids = rows.map(r => r.id);
   const [{ lines, pos }, files, names, recovers] = await Promise.all([linesAndPos(sb, rows), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt')]);
-  const projects = [...new Set([...lines.values()].flat().map(l => l.project_id).filter((p): p is number => p != null))];
-  const over = new Set<number>();
-  for (const p of projects) {
-    const lim = await projectLimit(sb, companyId, Number(p));
-    if (lim.ok && lim.checked && lim.leftSen < 0) over.add(Number(p));
-  }
+  const over = await projectsOverLimit(sb, companyId, [...lines.values()].flat().flatMap(l => (l.project_id != null ? [Number(l.project_id)] : [])));
   return rows.map(r => {
     const ls = lines.get(r.id) ?? [];
     return { ...receiptView(r, ls, files.get(r.id) ?? [], names, pos), overLimit: ls.some(l => l.project_id != null && over.has(Number(l.project_id))),
@@ -394,13 +389,11 @@ export const financeReceiptsHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
-  const found = (await receiptsWhere(sb, co.companyId, null, c.req.query('month'))).sort((a, b) => String(a.spend_date).localeCompare(String(b.spend_date)));
-  const reviewers = await renoReviewersOf(sb, co.companyId);
-  const rows = found.map(r => ({ ...r, ...reviewers.get(r.id) }));
+  const [receipts, reviewers, names] = await Promise.all([receiptsWhere(sb, co.companyId, null, c.req.query('month')), renoReviewersOf(sb, co.companyId), staffNames(sb)]);
+  const rows = receipts.sort((a, b) => String(a.spend_date).localeCompare(String(b.spend_date))).map(r => ({ ...r, ...reviewers.get(r.id) }));
   /* Only a claim still to be paid back carries the float note: one paid, rejected or in a float needs no warning. */
   const toPay = (r: { float_id: string | null; status: string; payback_pv_id: string | null }) =>
     !r.float_id && (r.status === 'HANDED_IN' || r.status === 'CHECKED') && !r.payback_pv_id;
-  const names = await staffNames(sb);
   const [views, saved, keepers] = await Promise.all([
     receiptViews(sb, co.companyId, rows), savedBanksOf(sb, co.companyId, [...names.keys(), ...rows.map(r => String(r.submitter_user_id))]),
     floatKeepersOf(sb, co.companyId, rows.filter(toPay).map(r => String(r.submitter_user_id))),
