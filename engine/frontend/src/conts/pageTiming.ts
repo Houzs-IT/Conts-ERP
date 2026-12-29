@@ -37,3 +37,17 @@ export function lazyPage<T extends ComponentType<any>>(load: () => Promise<{ def
     return load().finally(answered);
   });
 }
+
+export type RequestTime = { path: string; at: number; ms: number; server: string };
+
+/** The latest requests of this frame, for finding out what a slow screen waited for: address pattern, when it started
+ *  and how long it took (ms), and the server's own timings. Never a record number, a search text or a token. */
+export function requestTimes(most = 150): RequestTime[] {
+  const entries = performance.getEntriesByType("resource") as PerformanceResourceTiming[];
+  return entries.slice(-most).map((entry) => ({
+    path: pageOf(new URL(entry.name, window.location.href).pathname),
+    at: Math.round(entry.startTime),
+    ms: Math.round(entry.duration),
+    server: entry.serverTiming.map((part) => `${part.name} ${Math.round(part.duration)}`).join(", "),
+  }));
+}
