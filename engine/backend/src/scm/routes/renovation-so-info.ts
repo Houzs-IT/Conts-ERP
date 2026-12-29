@@ -15,7 +15,7 @@
 // level; the PUT needs Sales Orders edit (area guard in scm/index.ts).
 // ----------------------------------------------------------------------------
 import type { Next } from 'hono';
-import { salesOrderHidden } from '../lib/sales-doc-scope';
+import { handlesTheProject, salesOrderHidden } from '../lib/sales-doc-scope';
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
@@ -58,9 +58,10 @@ async function ownOrder(c: Context<{ Bindings: Env; Variables: Variables }>, nex
   if (await salesOrderHidden(c, c.req.param('docNo'))) return c.json({ error: 'so_not_found', message: 'That sales order does not exist.' }, 404);
   await next();
 }
-/* Line options are also set by purchasing from the project's PO tab, on orders they did not sell. */
-async function ownOrderOrPurchasing(c: Context<{ Bindings: Env; Variables: Variables }>, next: Next) {
-  if (hasHouzsPerm(c, 'scm.renovation.po_split')) return next();
+/* Line options are also set from the project page, on orders they did not sell, by purchasing and by whoever handles a
+   step of the project (the designer picking variants). */
+async function ownOrderOrProject(c: Context<{ Bindings: Env; Variables: Variables }>, next: Next) {
+  if (hasHouzsPerm(c, 'scm.renovation.po_split') || await handlesTheProject(c, c.req.param('docNo'))) return next();
   return ownOrder(c, next);
 }
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
@@ -382,7 +383,7 @@ renovationSoInfo.put('/:docNo', ownOrder, async (c: C) => {
    pickers). Money, quantity and SKU never move here. A line a live PO already buys keeps what the supplier was sent:
    on a renovation contract the options save on the line with no VO, the amount did not move (owner, 4 Nov 2026), and
    each PO line is flagged so purchasing tells the supplier; on any other order it goes through the PO amendment. */
-renovationSoInfo.put('/:docNo/lines/:itemId/spec', ownOrderOrPurchasing, async (c: C) => {
+renovationSoInfo.put('/:docNo/lines/:itemId/spec', ownOrderOrProject, async (c: C) => {
   const db = dbOf(c);
   const docNo = c.req.param('docNo') ?? '';
   const itemId = c.req.param('itemId') ?? '';

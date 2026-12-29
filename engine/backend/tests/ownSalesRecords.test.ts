@@ -7,7 +7,7 @@ import { describe, expect, test, vi } from 'vitest';
 vi.mock('../src/scm/middleware/auth', () => ({ supabaseAuth: async (_c: unknown, next: () => Promise<void>) => { await next(); } }));
 
 import { fakeSb, type Row } from '../src/scm/lib/fake-postgrest';
-import { salesRecordHidden } from '../src/scm/lib/sales-doc-scope';
+import { salesRecordHidden, visibleSalesRecords } from '../src/scm/lib/sales-doc-scope';
 import { entityAuditLogHandler } from '../src/scm/routes/entity-audit-log';
 import { registerHistoryRoutes } from '../src/scm/routes/mfg-sales-orders/history';
 import { registerSlipRoutes } from '../src/scm/routes/mfg-sales-orders/slip';
@@ -15,6 +15,7 @@ import { registerPaymentsListRoutes } from '../src/scm/routes/mfg-sales-orders/p
 import { registerDebtorSearchRoutes } from '../src/scm/routes/mfg-sales-orders/debtor-search';
 import { documentFlow } from '../src/scm/routes/document-flow';
 import * as files from '../src/scm/routes/doc-attachments';
+import { pickerScope, soSourceScope } from '../src/scm/middleware/convert-source-scope';
 import { renovationSoInfo } from '../src/scm/routes/renovation-so-info';
 
 const MINE = 'staff-7';
@@ -173,5 +174,82 @@ describe('one order\'s details and attachments', () => {
     const res = await as(seller, (a) => { a.route('/', renovationSoInfo as never); })('/SO-THEIRS/attachments');
     expect(res.status).toBe(404);
     expect(((await res.json()) as { error: string }).error).toBe('so_not_found');
+  });
+});
+
+/* A renovation project belongs to everyone who handles one of its steps (owner, 11 Nov 2026): the project page saves
+   line options and site photos on orders they did not sell. */
+describe('whoever handles a step of the project', () => {
+  const data = () => {
+    const t = tables();
+    t.mfg_sales_orders[1].project_id = 44;
+    return t;
+  };
+  const team = (handles: boolean) => ({ prepare: (sql: string) => {
+    let id: unknown;
+    const q = {
+      bind: (a: unknown) => { id = a; return q; },
+      all: async () => ({ results: sql.includes('project_people') ? [{ id: 70 }] : [{ id }] }),
+      first: async () => (sql.includes('FROM projects p') && handles ? { ok: 1 } : null),
+    };
+    return q;
+  } });
+  const ask = async (handles: boolean, mount: (a: Hono) => void, path: string, init?: RequestInit) => {
+    const a = new Hono();
+    a.use('*', async (c, next) => {
+      c.set('supabase' as never, fakeSb(data()) as never);
+      c.set('companyId' as never, 1 as never);
+      c.set('allowedCompanyIds' as never, [1] as never);
+      c.set('houzsUser' as never, { id: 7, email: 'site@example.test', permissions_set: new Set() } as never);
+      await next();
+    });
+    mount(a);
+    return a.request(path, init, { DB: team(handles) } as never);
+  };
+  test('adds photos to its deliveries; its invoices stay closed', async () => {
+    const mount = (a: Hono) => { a.get('/:type/:id', async (c) => c.json({ hidden: await salesRecordHidden(c as never, c.req.param('type') as never, c.req.param('id')) })); };
+    expect(await (await ask(true, mount, '/delivery_order/do-theirs')).json()).toEqual({ hidden: false });
+    expect(await (await ask(false, mount, '/delivery_order/do-theirs')).json()).toEqual({ hidden: true });
+    expect(await (await ask(true, mount, '/sales_invoice/si-theirs')).json()).toEqual({ hidden: true });
+  });
+  test('saves the options of its lines, and nothing else on the order', async () => {
+    const mount = (a: Hono) => { a.route('/', renovationSoInfo as never); };
+    const put = { method: 'PUT', body: '{}', headers: { 'content-type': 'application/json' } };
+    const refused = async (r: Response) => r.status === 404 && ((await r.json()) as { error?: string }).error === 'so_not_found';
+    expect(await refused(await ask(false, mount, '/SO-THEIRS/lines/x/spec', put))).toBe(true);
+    expect(await refused(await ask(true, mount, '/SO-THEIRS/rooms', put))).toBe(true);
+    expect((await ask(true, mount, '/SO-THEIRS/lines/x/spec', put)).status).not.toBe(404);
+  });
+});
+
+describe('many records at once', () => {
+  const seen = (who: Who, type: string, ids: string[]) => as(who, (a) => {
+    a.get('/x', async (c) => c.json([...(await visibleSalesRecords(c as never, type as never, ids, 1))]));
+  })('/x').then((r) => r.json());
+  test('gives the answer each record gives alone', async () => {
+    expect(await seen(seller, 'sales_order', ['SO-MINE', 'SO-THEIRS'])).toEqual(['SO-MINE']);
+    expect(await seen(seller, 'delivery_order', ['do-theirs'])).toEqual([]);
+    expect(await seen(seller, 'sales_invoice', ['si-theirs'])).toEqual([]);
+    expect(await seen(boss, 'delivery_order', ['do-theirs'])).toEqual(['do-theirs']);
+  });
+});
+
+describe('the "create from" screens', () => {
+  const AREA = 'scm.sales.delivery';
+  const ask = (level: string, path: string) => as(seller, (a) => {
+    a.use('*', async (c, next) => { c.set('user' as never, { scm_l2_configured: true, page_access: { [AREA]: level } } as never); await next(); });
+    a.use('/so-source/:docNo', soSourceScope(AREA) as never);
+    a.get('/so-source/:docNo', (c) => c.json({ source: c.req.param('docNo') }));
+    a.use('/lines', pickerScope(AREA) as never);
+    a.get('/lines', (c) => c.json({ lines: [{ docNo: 'SO-MINE' }, { docNo: 'SO-THEIRS' }, { deliveryOrderId: 'do-theirs' }], nextCursor: 'n' }));
+  })(path);
+  test('whoever only reads gets their own orders', async () => {
+    expect((await ask('view', '/so-source/SO-THEIRS')).status).toBe(404);
+    expect((await ask('view', '/so-source/SO-MINE')).status).toBe(200);
+    expect(await (await ask('view', '/lines')).json()).toEqual({ lines: [{ docNo: 'SO-MINE' }], nextCursor: 'n' });
+  });
+  test('whoever creates deliveries keeps every order', async () => {
+    expect((await ask('edit', '/so-source/SO-THEIRS')).status).toBe(200);
+    expect(((await (await ask('edit', '/lines')).json()) as { lines: unknown[] }).lines).toHaveLength(3);
   });
 });

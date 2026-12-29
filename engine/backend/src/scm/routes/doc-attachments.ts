@@ -24,7 +24,7 @@ import { Hono, type Context, type Next } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import { activeCompanySql } from '../lib/companyScope';
 import { hasHouzsPerm } from '../lib/houzs-perms';
-import { salesRecordHidden, type SalesRecordType } from '../lib/sales-doc-scope';
+import { salesRecordHidden, visibleSalesRecords, type SalesRecordType } from '../lib/sales-doc-scope';
 import type { Env, Variables } from '../env';
 import type { Db } from '../../services/renovation/load';
 import {
@@ -315,8 +315,16 @@ docAttachmentsImport.post('/resolve', async (c: C) => {
   const companySql = activeCompanySql(c, 'd.company_id');
   const found = new Map<string, DocRef[]>();
   for (const [type, nos] of byType) {
-    for (const d of await findDocsByNumber(db, type, [...nos], companySql)) {
-      if (await hiddenFrom(c, d)) continue;
+    let hits = await findDocsByNumber(db, type, [...nos], companySql);
+    if (SALES_TYPES.has(type)) {
+      const seen = new Set<string>();
+      for (const co of new Set(hits.map((d) => d.companyId))) {
+        const ids = hits.filter((d) => d.companyId === co).map((d) => d.id);
+        for (const id of await visibleSalesRecords(c, type as SalesRecordType, ids, co)) seen.add(id);
+      }
+      hits = hits.filter((d) => seen.has(d.id));
+    }
+    for (const d of hits) {
       const k = `${type}:${d.no}`;
       found.set(k, [...(found.get(k) ?? []), d]);
     }

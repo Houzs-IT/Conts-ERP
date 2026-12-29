@@ -18,7 +18,7 @@ import { scmAreaAllows } from '../middleware/area-guard';
 import { canViewAllSales, canViewScmProductCost, hasHouzsPerm } from '../lib/houzs-perms';
 import { keepLineCosts, previousLines, stripLineCosts } from '../lib/renovation-cost-guard';
 import { resolveSalesScopeIds, soDocOutOfScope, soRowInScope, SO_SCOPE_COLS, type SoScopeRow } from '../lib/salesScope';
-import { salesOrderHidden } from '../lib/sales-doc-scope';
+import { handlesTheProject, salesOrderHidden } from '../lib/sales-doc-scope';
 import { quotationVisibleTo, visibleQuotationIds } from '../lib/renovation-quotation-scope';
 import { UUID_RE } from '../lib/doc-ref';
 import { activeCompanyId, companyDocPrefix } from '../lib/companyScope';
@@ -759,7 +759,8 @@ renovation.post('/variation-orders/:id/approve', handle(PERM.voApply, async (c, 
 
 /* Qty, SKU or price edited on a contract line (SO page, project PO tab): one VO raised and approved for you. */
 renovation.post('/sales-orders/:docNo/line-edits', handle(PERM.voApply, async (c, ctx) => {
-  await refuseContractOutOfScope(c, param(c, 'docNo'));
+  /* From the project page, purchasing and whoever handles a step of the project change lines they did not sell. */
+  if (!hasHouzsPerm(c, PERM.poSplit) && !(await handlesTheProject(c, param(c, 'docNo')))) await refuseContractOutOfScope(c, param(c, 'docNo'));
   const b = await json(c);
   const s = z.object({
     title: z.string().max(200).optional(),

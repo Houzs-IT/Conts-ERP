@@ -150,6 +150,7 @@ import { scmAreaGuard } from "./middleware/area-guard";
 import { hasPositionCapability } from "../services/positionCapabilities";
 import { scmWriteFreeze } from "./lib/write-freeze";
 import { venturePortalKick } from "./lib/venture-portal-kick";
+import { pickerScope, soSourceScope } from "./middleware/convert-source-scope";
 import { unknownStatusInWords } from "./lib/unknown-status";
 import { migratedSoReadonly, migratedSoAmendmentReadonly } from "./lib/migrated-so-readonly";
 import { writeFreezeStatus } from "./routes/write-freeze-status";
@@ -544,6 +545,8 @@ scm.use(
    and SO guards: no approver has to be admitted past it, so a caller is asked
    who they are before they are asked why. The DO router itself is not edited. */
 scm.use("/delivery-orders-mfg/:id/status", cancelApprovalGuard("DO"));
+scm.use("/delivery-orders-mfg/so-source/:docNo", soSourceScope("scm.sales.delivery"));
+scm.use("/delivery-orders-mfg/deliverable-so-lines", pickerScope("scm.sales.delivery"));
 /* Two routers on one prefix, like /grns and /purchase-invoices above. The
    scan-token mint is a NEW FILE because delivery-orders-mfg.ts is already past
    its file-size ceiling and a ceiling may only fall. Mounted FIRST so its one
@@ -569,6 +572,7 @@ scm.route("/delivery-orders-mfg", deliveryOrdersMfg);
 // invoice). Row-scoped own+downline; cost/margin stripped for non-finance.
 // Writes still require edit on scm.sales.invoices.
 scm.use("/sales-invoices/*", scmAreaGuard("scm.sales.invoices", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/sales-invoices/invoiceable-do-lines", pickerScope("scm.sales.invoices"));
 // The list's two exports — static /export/... paths, BEFORE the main router.
 scm.route("/sales-invoices", salesInvoiceExports);
 scm.route("/sales-invoices", salesInvoiceAttachments); // photos and documents (mig 0119)
