@@ -62,7 +62,7 @@ describe('CancelledMoneyActions', () => {
   it('two cancelled orders of two customers: the money on them, Convert opens the new order from the first ticked with both', () => {
     render(wrap(<CancelledMoneyActions ticked={[T('2990-SO-2608-028'), T('2990-SO-2607-024')]} onDone={() => {}} />));
     expect(screen.getByText('Cancelled orders')).toBeTruthy();
-    expect(screen.getByText('RM 4,798.00 still on these 2 orders')).toBeTruthy();
+    expect(screen.getByText('On these 2 orders: RM 4,798.00 can be refunded or moved')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Convert' }));
     expect((screen.getByLabelText('Take from 2990-SO-2608-028') as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText('Take from 2990-SO-2607-024') as HTMLInputElement).checked).toBe(true);
@@ -74,7 +74,7 @@ describe('CancelledMoneyActions', () => {
   it('a live order beside a cancelled one: what still sits there and what may move; the picker takes only what is above the floor', () => {
     render(wrap(<CancelledMoneyActions ticked={[T('2990-SO-2609-060', 'CONFIRMED'), T('2990-SO-2608-028')]} onDone={() => {}} />));
     expect(screen.getByText('Money on these orders')).toBeTruthy();
-    expect(screen.getByText('RM 2,433.00 still on these 2 orders · RM 1,683.00 can move')).toBeTruthy();
+    expect(screen.getByText('On these 2 orders: RM 2,433.00 can be refunded · RM 1,683.00 can move')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Convert' }));
     expect(screen.getByText('RM 250.00 can move (keeps RM 750.00)')).toBeTruthy();
     expect((screen.getByLabelText('Amount from 2990-SO-2609-060') as HTMLInputElement).value).toBe('250.00');
@@ -103,7 +103,7 @@ describe('CancelledMoneyActions', () => {
   it('a live order at its floor can still be refunded (no floor there) but has nothing to convert', () => {
     useOrdersWithMoney.mockReturnValue({ data: { orders: [{ ...WITH_MONEY[2]!, movableSen: 0, keepSen: 100_000 }], totalRemainingSen: 100_000 }, isLoading: false, isError: false });
     render(wrap(<CancelledMoneyActions ticked={[T('2990-SO-2609-060', 'CONFIRMED')]} onDone={() => {}} />));
-    expect(screen.getByText('RM 1,000.00 still on this order · RM 0.00 can move')).toBeTruthy();
+    expect(screen.getByText('On this order: RM 1,000.00 can be refunded · RM 0.00 can move')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Refund' }) as HTMLButtonElement).disabled).toBe(false);
     expect((screen.getByRole('button', { name: 'Convert' }) as HTMLButtonElement).disabled).toBe(true);
   });

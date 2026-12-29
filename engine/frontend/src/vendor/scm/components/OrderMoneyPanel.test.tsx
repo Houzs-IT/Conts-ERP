@@ -52,8 +52,17 @@ afterEach(cleanup);
 
 describe('moneySummary', () => {
   it('names only the figures that are there', () => {
-    expect(moneySummary(money())).toBe('Paid RM 700.00 · Remaining RM 700.00');
-    expect(moneySummary(money({ refundedSen: 40_000, convertedSen: 30_000, remainingSen: 0 }))).toBe('Paid RM 700.00 · Refunded RM 400.00 · Moved RM 300.00 · Remaining RM 0.00');
+    expect(moneySummary(money())).toBe('Paid RM 700.00 · RM 700.00 can be refunded or moved');
+    expect(moneySummary(money({ refundedSen: 40_000, convertedSen: 30_000, remainingSen: 0 }))).toBe('Paid RM 700.00 · Refunded RM 400.00 · Moved RM 300.00 · nothing left to refund or move');
+  });
+
+  /* Owner, 29 Dec 2026: Paid here said less than the Paid above it, and "Remaining" beside the Balance read as the money
+     still to collect. */
+  it('counts what AutoCount collected before go-live in Paid, named, and never calls what may be refunded "remaining"', () => {
+    const live = { cancelled: false, status: 'RENO_CONFIRMED', totalSen: 200_000, keepFraction: 0.3, keepSen: 60_000 };
+    const said = moneySummary(money({ ...live, beforeGoLiveSen: 30_000, movableSen: 40_000 }));
+    expect(said).toBe('Paid RM 1,000.00 (RM 300.00 before go-live) · RM 700.00 can be refunded');
+    expect(said).not.toMatch(/remaining/i);
   });
 });
 
@@ -99,7 +108,7 @@ describe('OrderMoneyPanel', () => {
   it('a cancelled order with money: the figures, then Refund and Convert side by side', () => {
     render(wrap(<OrderMoneyPanel docNo={OLD} />));
     expect(screen.getByText('Money on this cancelled order')).toBeTruthy();
-    expect(screen.getByText('Paid RM 700.00 · Remaining RM 700.00')).toBeTruthy();
+    expect(screen.getByText('Paid RM 700.00 · RM 700.00 can be refunded or moved')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Refund' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Convert' })).toBeTruthy();
   });

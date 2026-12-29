@@ -94,6 +94,7 @@ import {
    owns any payment-row markup: that second, read-only copy is exactly what made
    Edit Draft offer LESS than the screen it was opened from. */
 import { AddPaymentSheet, RecordedPaymentsList, type RecordedPayment } from "./RecordedPayments";
+import { carriedPaymentRows } from "../vendor/scm/components/PaymentsTable";
 import { OrderMoneyPanel } from "../vendor/scm/components/OrderMoneyPanel"; import type { MobileConvertPrefill } from "./MobileOrderMoney"; // money on a cancelled order (docs/bugs/0933)
 import { owesPaymentReason } from "../vendor/scm/lib/payment-reason";
 import { MobileLineRemark } from "./MobileLineRemark";
@@ -158,6 +159,8 @@ type SoHeader = {
   total_revenue_sen: number | null;
   paid_sen_total: number | null;
   balance_sen: number | null;
+  /* The parts of paid_sen_total no payment row carries: paid in AutoCount before go-live, and on the order's invoices. */
+  paid_before_golive_sen?: number | null; paid_on_invoices_sen?: number | null;
   /* Tier 2 downstream-lock + delivery progress — stamped by the detail GET
      (same fields the desktop SO Detail / list read). has_children = a live DO/SI
      references this SO (locks Cancel); downstream_fully_frozen = every line is on one (locks Edit). */
@@ -358,6 +361,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
      not. */
   const paymentsKnown = paymentsQ.error === null && Array.isArray(paymentsQ.data);
   const payments = (paymentsKnown ? paymentsQ.data! : []) as SoPayment[];
+  const carried = carriedPaymentRows(h?.paid_before_golive_sen ?? 0, h?.paid_on_invoices_sen ?? 0);
   /* Download the SO PDF — reuses the SAME desktop generator (per-brand letterhead)
      so the phone produces byte-identical output. 'save' = normal download. */
   const deliverPdf = async (action: PdfAction) => {
@@ -1205,7 +1209,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                 which is also the per-row delete rule. */}
             <div className="card"><div className="card-h"><span className="card-t">Payments</span>
               <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                {!!payments.length && <span className="card-sub">{payments.length}</span>}
+                {payments.length + carried.length > 0 && <span className="card-sub">{payments.length + carried.length}</span>}
                 {/* No-naked-edits toggle (owner 2026-07-13) — on a submitted SO the
                     payments stay view-only until the operator taps Edit here; a
                     DRAFT skips the toggle (always editable). Mirrors the desktop
@@ -1241,6 +1245,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                   canEdit={canEditPayments}
                   draftUnlocked={isDraftSo}
                   busy={busy}
+                  carried={carried}
                   onChanged={refreshAfterPayment}
                 />
               )}

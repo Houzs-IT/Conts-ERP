@@ -12,7 +12,7 @@ describe('the columns the rule reads off a mfg_sales_orders row', () => {
   test('the total comes from total_revenue_sen, and balance_sen is ignored', () => {
     const inputs = soPaidInputsOf(
       { total_revenue_sen: 500_00, balance_sen: 999_00, deposit_sen: 100_00 },
-      0, false, 0
+      0, false, 0, 0
     );
     expect(inputs.totalRevenueSen).toBe(500_00);
     expect(inputs.headerDepositSen).toBe(100_00);
@@ -20,13 +20,13 @@ describe('the columns the rule reads off a mfg_sales_orders row', () => {
   });
 
   test('an absent or non-numeric column reads as 0 rather than NaN', () => {
-    expect(soPaidInputsOf({}, 0, false, 0)).toEqual({
+    expect(soPaidInputsOf({}, 0, false, 0, 0)).toEqual({
       totalRevenueSen: 0, localTotalSen: 0, headerDepositSen: 0,
-      ledgerPaidSen: 0, depositInLedger: false, invoiceReceiptsSen: 0,
+      ledgerPaidSen: 0, depositInLedger: false, invoiceReceiptsSen: 0, beforeGoLiveSen: 0,
     });
-    expect(soPaidInputsOf({ total_revenue_sen: null, deposit_sen: '5' }, 0, false, 0).totalRevenueSen)
+    expect(soPaidInputsOf({ total_revenue_sen: null, deposit_sen: '5' }, 0, false, 0, 0).totalRevenueSen)
       .toBe(0);
-    expect(soPaidInputsOf(null, 0, false, 0).headerDepositSen).toBe(0);
+    expect(soPaidInputsOf(null, 0, false, 0, 0).headerDepositSen).toBe(0);
   });
 
   /* The SECOND total column, and the reason this fix exists. The cutover
@@ -36,7 +36,7 @@ describe('the columns the rule reads off a mfg_sales_orders row', () => {
   test('local_total_sen is read too — a migrated order has no other total', () => {
     const inputs = soPaidInputsOf(
       { local_total_sen: 3_200_00, total_revenue_sen: 0, balance_sen: 1_600_00 },
-      1_600_00, true, 0
+      1_600_00, true, 0, 0
     );
     expect(inputs.localTotalSen).toBe(3_200_00);
     expect(inputs.totalRevenueSen).toBe(0);
@@ -52,7 +52,7 @@ describe('the total a human is shown, when only one column has been filled', () 
     localTotalSen: 3_200_00,      // what the cutover wrote, and what prints
     headerDepositSen: 0,
     ledgerPaidSen: 1_600_00,      // paid = total - UDF_BALANCE, is_deposit row
-    depositInLedger: true, invoiceReceiptsSen: 0,
+    depositInLedger: true, invoiceReceiptsSen: 0, beforeGoLiveSen: 0,
   };
 
   test('a recomputed order still answers off total_revenue_sen', () => {
@@ -108,7 +108,7 @@ describe('what a sales order still owes', () => {
     totalRevenueSen: 500_00,
     headerDepositSen: 0,
     ledgerPaidSen: 0,
-    depositInLedger: false, invoiceReceiptsSen: 0,
+    depositInLedger: false, invoiceReceiptsSen: 0, beforeGoLiveSen: 0,
   };
 
   test('nothing paid means the whole total is outstanding', () => {
@@ -152,7 +152,7 @@ describe('what a sales order still owes', () => {
 /* Click sweep F31 (21 Nov 2026): RM 100 recorded on an instalment invoice left the order's balance where it was. */
 describe('paid on the order counts what was taken on its invoices', () => {
   test('order payments + invoice receipts, once each', () => {
-    const inputs = soPaidInputsOf({ local_total_sen: 80_000, total_revenue_sen: 80_000 }, 24_000, false, 10_000);
+    const inputs = soPaidInputsOf({ local_total_sen: 80_000, total_revenue_sen: 80_000 }, 24_000, false, 10_000, 0);
     expect(soPaidSen(inputs)).toBe(34_000);
     expect(soOrderPaidSen(inputs)).toBe(24_000);
     expect(soBalanceSen(inputs)).toBe(46_000);
@@ -168,5 +168,21 @@ describe('paid on the order counts what was taken on its invoices', () => {
       // overpaid: the excess is customer credit
       { status: 'PAID', total_sen: 1_000, paid_sen: 1_500 },
     ])).toBe(10_000 + 86_400 + 1_000);
+  });
+});
+
+/* Owner, 29 Dec 2026: an order's page showed money paid in AutoCount before go-live, and its print, reading this figure,
+   left it out and asked the customer for it again. */
+describe('paid on the order counts what AutoCount collected before go-live', () => {
+  const inputs = soPaidInputsOf({ local_total_sen: 90_000, total_revenue_sen: 90_000 }, 30_000, false, 5_000, 9_000);
+
+  test('it is paid, and off the balance, once', () => {
+    expect(soPaidSen(inputs)).toBe(44_000);
+    expect(soBalanceSen(inputs)).toBe(46_000);
+    expect(soOutstandingSen(inputs)).toBe(46_000);
+  });
+
+  test('it is not money recorded on the order here', () => {
+    expect(soOrderPaidSen(inputs)).toBe(30_000);
   });
 });

@@ -112,8 +112,8 @@ describe('what each instalment owes to the variation orders', () => {
     sales_invoice_id: `s${seq}`, note_number: null, credit_note_id: null, paid_sen: 0, waiting_sen: 0, si_status: siStatus, cn_status: null,
   });
   const vo = { voNo: 'VO-A', netSen: 10_000_00, approvedAt: Date.parse('2026-12-10T04:00:00Z') };
-  const viewOf = (bills: Array<ReturnType<typeof billOf>>, vos = [vo], revised = 110_000_00, billedBefore = 0) =>
-    assembleView('TC-SO-2612-007', 'RENO_IN_PROGRESS', 100_000_00, revised, insts, bills, 0, [], billedBefore, 0, 0, 0, 0, false, false, vos);
+  const viewOf = (bills: Array<ReturnType<typeof billOf>>, vos = [vo], revised = 110_000_00, billedBefore = 0, goLiveContract: number | null = null, credited = 0) =>
+    assembleView('TC-SO-2612-007', 'RENO_IN_PROGRESS', 100_000_00, revised, insts, bills, credited, [], billedBefore, 0, 0, 0, 0, false, false, vos, goLiveContract);
   const early = [billOf(1, 15_000_00, '2026-12-01T02:00:00Z'), billOf(2, 50_000_00, '2026-12-05T02:00:00Z')];
 
   it('instalments billed before the VO have none of it; the next one is bigger by exactly its share', () => {
@@ -129,8 +129,35 @@ describe('what each instalment owes to the variation orders', () => {
     expect(v.instalments.map((i) => i.voShareSen)).toEqual([0, 6_500_00, 3_000_00, 500_00]);
   });
 
-  it('says nothing with no VO, and nothing on a contract AutoCount billed', () => {
+  it('says nothing with no VO, and nothing on a contract AutoCount billed whose go-live sum is not known', () => {
     expect(viewOf([], [], 100_000_00).instalments.every((i) => i.voShareSen === 0 && i.voNos.length === 0)).toBe(true);
     expect(viewOf([], [vo], 110_000_00, 20_000_00).instalments.every((i) => i.voShareSen === 0)).toBe(true);
+  });
+
+  /* Owner, 29 Dec 2026: a contract from before go-live got a VO after its first two instalments were invoiced; its third
+     read far more than its percentage with no word why. */
+  describe('on a contract AutoCount billed', () => {
+    const older = { voNo: 'VO-OLD', netSen: 5_000_00, approvedAt: Date.parse('2026-10-02T04:00:00Z') };
+
+    it('names the VOs since go-live, on the instalments they are in; one AutoCount billed has none of them', () => {
+      /* AutoCount had billed the 1st instalment and part of the 2nd; the 2nd was invoiced here before the VO. */
+      const v = viewOf([billOf(2, 45_000_00, '2026-12-05T02:00:00Z')], [vo], 110_000_00, 20_000_00, 100_000_00);
+      expect(v.instalments.map((i) => i.billedBeforeGoLive)).toEqual([true, false, false, false]);
+      expect(v.instalments.map((i) => i.voShareSen)).toEqual([0, 0, 9_500_00, 500_00]);
+      expect(v.instalments.map((i) => i.voNos)).toEqual([[], [], ['VO-A'], ['VO-A']]);
+      const without = viewOf([billOf(2, 45_000_00, '2026-12-05T02:00:00Z')], [], 100_000_00, 20_000_00, 100_000_00);
+      expect(v.instalments.map((i, k) => i.amountSen - without.instalments[k]!.amountSen)).toEqual([0, 0, 9_500_00, 500_00]);
+    });
+
+    it('leaves out the VOs already in the go-live sum, and says nothing when no run of the newest ones fits', () => {
+      const early2 = [billOf(1, 15_750_00, '2026-12-01T02:00:00Z')];
+      expect(viewOf(early2, [older, vo], 115_000_00, 1_000_00, 105_000_00).instalments.map((i) => i.voNos)).toEqual([[], ['VO-A'], ['VO-A'], ['VO-A']]);
+      expect(viewOf(early2, [older, vo], 105_000_00, 1_000_00, 105_000_00).instalments.every((i) => i.voNos.length === 0)).toBe(true);
+      expect(viewOf(early2, [older, vo], 112_000_00, 1_000_00, 105_000_00).instalments.every((i) => i.voShareSen === 0)).toBe(true);
+    });
+
+    it('a credit note that lowered the contract is not the VOs', () => {
+      expect(viewOf([], [vo], 107_000_00, 1_000_00, 100_000_00, 3_000_00).instalments.map((i) => i.voNos)).toEqual([['VO-A'], ['VO-A'], ['VO-A'], ['VO-A']]);
+    });
   });
 });

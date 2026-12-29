@@ -287,3 +287,48 @@ describe('money PDFs place the totals block below the line items', () => {
     expect(balanceDueY).toBeGreaterThan(subtotalY);
   }, 20_000);
 });
+
+/* Owner, 29 Dec 2026: an order's page showed money paid in AutoCount before go-live; its print listed the payments
+   without it and asked the customer for it again. */
+describe('the SO print with money paid before go-live', () => {
+  const header = {
+    doc_no: 'SO-MONEY-003', so_date: '2026-08-05', status: 'RENO_CONFIRMED', debtor_code: 'CUST-003', debtor_name: 'Double Table Sdn Bhd',
+    agent: null, branding: null, venue: null, ref: null, po_doc_no: null, phone: null, address1: '2 Jalan Test', address2: null, address3: null, address4: null,
+    mattress_sofa_sen: 0, bedframe_sen: 0, accessories_sen: 0, others_sen: 200000, local_total_sen: 200000, line_count: 1, currency: 'MYR', note: null,
+  };
+  const item = { id: 'item-1', item_group: 'OTHERS', item_code: 'SO-A', description: 'Works', uom: 'UNIT', qty: 1, unit_price_sen: 200000, discount_sen: 0, total_sen: 200000, variants: null };
+  const cash = { paid_at: '2026-12-02', method: 'cash' as const, merchant_provider: null, installment_months: null, approval_code: 'APPROVAL-XYZ', amount_sen: 50000, account_sheet: null, collected_by_name: 'Cashier One', note: null };
+
+  async function printed(money: Record<string, number | null>, payments = [cash], opts?: { quotation: true }): Promise<TextDraw[]> {
+    setBrandingCache({ ...DEFAULT_BRANDING, logoR2Key: '' }, 'HOUZS');
+    const [{ jsPDF }, { default: autoTable }, { renderSalesOrderInto }] = await Promise.all([import('jspdf'), import('jspdf-autotable'), import('./sales-order-pdf')]);
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const draws = captureTextDraws(doc);
+    await renderSalesOrderInto(doc, autoTable, { ...header, ...money }, [item], payments, [], opts);
+    return draws;
+  }
+  /** The amount on the same line as a label of the totals block. */
+  const beside = (draws: TextDraw[], label: string): string[] => draws.filter((d) => d.y === yOf(draws, label) && d.text !== label).map((d) => d.text);
+
+  test('is the first row of the payments, in Paid to date and off the balance', async () => {
+    const draws = await printed({ paid_sen_total: 80000, paid_outside_ledger_sen: 0, paid_before_golive_sen: 30000 });
+    expect(beside(draws, 'Earlier payments')).toContain('RM 300.00');
+    expect(yOf(draws, 'Earlier payments')).toBeLessThan(yOf(draws, 'APPROVAL-XYZ'));
+    expect(beside(draws, 'Paid to date')).toContain('RM 800.00');
+    expect(beside(draws, 'BALANCE DUE')).toContain('RM 1,200.00');
+  }, 20_000);
+
+  test('alone is not "No payments recorded."; an order with none prints as before', async () => {
+    const alone = await printed({ paid_sen_total: 30000, paid_outside_ledger_sen: 0, paid_before_golive_sen: 30000 }, []);
+    expect(beside(alone, 'Earlier payments')).toContain('RM 300.00');
+    expect(alone.some((d) => d.text === 'No payments recorded.')).toBe(false);
+    const none = await printed({ paid_sen_total: 50000, paid_outside_ledger_sen: 0, paid_before_golive_sen: 0 });
+    expect(none.some((d) => d.text === 'Earlier payments')).toBe(false);
+    expect(beside(none, 'BALANCE DUE')).toContain('RM 1,500.00');
+  }, 20_000);
+
+  test('not readable: no print with a balance; a quotation, which shows no payments, still prints', async () => {
+    await expect(printed({ paid_sen_total: 50000, paid_outside_ledger_sen: 0, paid_before_golive_sen: null })).rejects.toThrow(/before go-live could not be read/);
+    expect((await printed({ paid_before_golive_sen: null }, [], { quotation: true })).some((d) => d.text === 'PAYMENTS RECEIVED')).toBe(false);
+  }, 20_000);
+});

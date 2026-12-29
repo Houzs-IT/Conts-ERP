@@ -28,6 +28,8 @@ export type OrderMoney = {
   customer: { name: string | null; phone: string | null; customerId: string | null; debtorCode: string | null };
   payments: MoneyPayment[];
   bookedSen: number;
+  /** Conts: paid in AutoCount before go-live, not in bookedSen. It stays on the order: never refunded or moved from here. */
+  beforeGoLiveSen?: number;
   refunds: MoneyRefund[];
   refundedSen: number;
   conversions: MoneyConversion[];

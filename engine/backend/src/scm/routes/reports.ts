@@ -43,6 +43,7 @@ import type { Env, Variables } from '../env';
 import { paginateAll, chunkIn } from '../lib/paginate-all';
 import { scopeToCompany, activeCompanyId } from '../lib/companyScope';
 import { readSoInvoiceReceipts } from '../lib/so-invoice-receipts';
+import { readSoPaidBeforeGoLive } from '../lib/so-paid-before-golive';
 import { stampOrderDeposit } from '../lib/si-list-stamps';
 import { creditNotesOf } from '../lib/si-credit-notes';
 import { stampSoRefs } from '../lib/so-ref-lookup';
@@ -673,7 +674,7 @@ const FAIR_SO_COLS = `
   local_total_sen, total_revenue_sen, deposit_sen,
   mattress_sofa_sen, bedframe_sen, accessories_sen, others_sen, service_sen,
   mattress_sofa_cost_sen, bedframe_cost_sen, accessories_cost_sen, others_cost_sen, service_cost_sen,
-  total_cost_sen
+  total_cost_sen, so_kind
 `;
 
 type FairSoHeader = {
@@ -689,7 +690,7 @@ type FairSoHeader = {
   local_total_sen: number | null; total_revenue_sen: number | null; deposit_sen: number | null;
   mattress_sofa_sen: number | null; bedframe_sen: number | null; accessories_sen: number | null; others_sen: number | null; service_sen: number | null;
   mattress_sofa_cost_sen: number | null; bedframe_cost_sen: number | null; accessories_cost_sen: number | null; others_cost_sen: number | null; service_cost_sen: number | null;
-  total_cost_sen: number | null;
+  total_cost_sen: number | null; so_kind?: string | null;
 };
 
 /* Read the `stage` + shared filter query params off the request. */
@@ -916,6 +917,9 @@ export const fairReportHandler = async (c: FairCtx) => {
     /* Paid on the order's invoices counts as paid on the order (so-outstanding soPaidSen). */
     const invRec = await readSoInvoiceReceipts(c.get('supabase'), soRows.map((r) => r.doc_no), activeCompanyId(c) ?? null);
     if (!invRec.ok) return c.json({ error: 'load_failed', reason: invRec.reason }, 500);
+    /* So does what AutoCount collected before go-live. */
+    const before = await readSoPaidBeforeGoLive(c.get('supabase'), soRows, activeCompanyId(c) ?? null);
+    if (!before.ok) return c.json({ error: 'load_failed', reason: before.reason }, 500);
     const rows = soRows.map((h) => {
       const money = fairSoMoney(h);
       const payments = payByDoc.get(h.doc_no) ?? [];
@@ -925,7 +929,7 @@ export const fairReportHandler = async (c: FairCtx) => {
          the legacy-deposit rule so a modern order does not double-count it. */
       const paidTotal = soPaidSen(soPaidInputsOf(h as unknown as Record<string, unknown>,
         payments.reduce((s, p) => s + Number(p.amount_sen ?? 0), 0),
-        payments.some((p) => p.is_deposit === true), invRec.sen.get(h.doc_no) ?? 0));
+        payments.some((p) => p.is_deposit === true), invRec.sen.get(h.doc_no) ?? 0, before.sen.get(h.doc_no) ?? 0));
       const balanceSen = fairBalanceSen(money.amount_sen, paidTotal);
       const tender = depositByTender(payments);
       const below = belowDeposit({ balanceSen, depositSen: h.deposit_sen, paidSen: paidTotal });
@@ -1286,9 +1290,11 @@ export const fairReportDetailHandler = async (c: FairCtx) => {
      are not maintained (fairBalanceSen, scm/shared/so-outstanding.ts). */
   const invRec = await readSoInvoiceReceipts(sb, [String(docNo)], activeCompanyId(c) ?? null);
   if (!invRec.ok) return c.json({ error: 'load_failed', reason: invRec.reason }, 500);
+  const before = await readSoPaidBeforeGoLive(sb, [h], activeCompanyId(c) ?? null);
+  if (!before.ok) return c.json({ error: 'load_failed', reason: before.reason }, 500);
   const paidTotal = soPaidSen(soPaidInputsOf(h as unknown as Record<string, unknown>,
     payments.reduce((s, p) => s + Number(p.amount_sen ?? 0), 0),
-    payments.some((p) => p.is_deposit === true), invRec.sen.get(String(docNo)) ?? 0));
+    payments.some((p) => p.is_deposit === true), invRec.sen.get(String(docNo)) ?? 0, before.sen.get(h.doc_no) ?? 0));
   const money = fairSoMoney(h);
   const balanceSen = fairBalanceSen(money.amount_sen, paidTotal);
 

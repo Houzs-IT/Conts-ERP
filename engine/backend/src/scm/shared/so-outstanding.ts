@@ -25,7 +25,7 @@
 // implementation of a money rule is how the two worlds disagree quietly.
 // ----------------------------------------------------------------------------
 
-/** The three reads the rule needs, in sen. */
+/** The reads the rule needs, in sen. */
 export interface SoPaidInputs {
   /** `scm.mfg_sales_orders.total_revenue_sen`. */
   totalRevenueSen: number;
@@ -41,6 +41,13 @@ export interface SoPaidInputs {
    * 2026). Required, not optional: leaving it out silently drops that money.
    */
   invoiceReceiptsSen: number;
+  /**
+   * Conts: what the customer had paid in AutoCount before go-live
+   * (lib/so-paid-before-golive). The opening balances carry it and no payment
+   * row does, so an order's print left it out and asked the customer for it
+   * again (owner, 29 Dec 2026). Required for the same reason.
+   */
+  beforeGoLiveSen: number;
 }
 
 /**
@@ -113,16 +120,19 @@ export function soOrderPaidSen(a: SoPaidInputs): number {
 }
 
 /**
- * Everything paid on this order: what was taken on the order (soOrderPaidSen)
- * plus what was taken on its invoices. THE rule for "paid on this SO" — the SO
- * page, lists, PDF, project pages and the renovation schedule all read it.
+ * Everything paid on this order: what was taken on the order (soOrderPaidSen),
+ * plus what was taken on its invoices, plus what AutoCount had collected before
+ * go-live. THE rule for "paid on this SO" — the SO page, lists, PDF, project
+ * pages and the renovation schedule all read it.
  *
  * Not double counted: the ERP never copies an order payment onto an invoice
- * (the invoice shows the order's deposit applied, si-order-deposit.ts), so the
- * two sets of receipts are different money.
+ * (the invoice shows the order's deposit applied, si-order-deposit.ts), and a
+ * payment AutoCount had too is kept in one place only (see
+ * scm/lib/renovation-billing, "Paid before go-live"), so the three are
+ * different money.
  */
 export function soPaidSen(a: SoPaidInputs): number {
-  return soOrderPaidSen(a) + Math.max(0, a.invoiceReceiptsSen || 0);
+  return soOrderPaidSen(a) + Math.max(0, a.invoiceReceiptsSen || 0) + Math.max(0, a.beforeGoLiveSen || 0);
 }
 
 /** One invoice of the order, as soInvoiceReceiptsSen needs it. */
@@ -214,6 +224,7 @@ export function soPaidInputsOf(
   ledgerPaidSen: number,
   depositInLedger: boolean,
   invoiceReceiptsSen: number,
+  beforeGoLiveSen: number,
 ): SoBalanceInputs {
   const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
   return {
@@ -223,5 +234,6 @@ export function soPaidInputsOf(
     ledgerPaidSen,
     depositInLedger,
     invoiceReceiptsSen,
+    beforeGoLiveSen,
   };
 }
