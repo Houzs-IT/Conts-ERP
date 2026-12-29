@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseAutocountGrid, parseJournalGrid, parsePayablesGrid, parseReceivablesGrid, toDay, toSen, toSignedSen } from "./opening";
+import { gridOfText, parseAutocountGrid, parseJournalGrid, parsePayablesGrid, parseReceivablesGrid, toDay, toSen, toSignedSen } from "./opening";
 
 // Reading AutoCount's three opening lists (finance phase 1, spec 3.8).
 describe("opening balance sheets", () => {
@@ -97,5 +97,29 @@ describe("AutoCount's ledger after the start", () => {
     expect(s.problems.join(" | ")).toMatch(/office is not rental/);
     expect(s.problems.join(" | ")).toMatch(/X3 has two dates/);
     expect(s.problems.join(" | ")).toMatch(/X1: debit and credit differ by 10.00/);
+  });
+});
+
+describe("rows pasted from Excel", () => {
+  it("reads a tab between cells and a line per row, as Excel copies them", () => {
+    const sheet = parseReceivablesGrid(gridOfText(
+      "Invoice no\tCustomer code\tCustomer\tInvoice date\tDue date\tOutstanding\r\nI-0001\t300-T001\tTEST CUSTOMER\t31/10/2026\t30/11/2026\t1,250.50\r\n"));
+    expect(sheet.error).toBeNull();
+    expect(sheet.rows).toEqual([{ line: 2, error: null, value: {
+      docNo: "I-0001", debtorCode: "300-T001", debtorName: "TEST CUSTOMER", invoiceDate: "2026-10-31", dueDate: "2026-11-30", outstandingSen: 125050,
+    } }]);
+  });
+
+  it("keeps the tabs, line breaks and quotes of a cell Excel put in quotes", () => {
+    expect(gridOfText('a\t"two\nlines"\t"a ""quoted"" word"\tb\n1\t2\t\t4')).toEqual([["a", "two\nlines", 'a "quoted" word', "b"], ["1", "2", "", "4"]]);
+  });
+
+  it("reads the ledger's lines, the blank side of a line as nothing", () => {
+    const sheet = parseAutocountGrid(gridOfText(
+      "Doc no\tDate\tAccount\tDebit\tCredit\tTeam\nI-0001\t31/10/2026\t300-T001\t100.00\t\tCleaning\nI-0001\t31/10/2026\t500-0000\t\t100.00\tCleaning"));
+    expect(sheet.problems).toEqual([]);
+    expect(sheet.docs).toEqual([{ docNo: "I-0001", date: "2026-10-31", kind: undefined, lines: [
+      { accountCode: "300-T001", debitSen: 10000, creditSen: 0, team: "Cleaning" }, { accountCode: "500-0000", debitSen: 0, creditSen: 10000, team: "Cleaning" },
+    ] }]);
   });
 });

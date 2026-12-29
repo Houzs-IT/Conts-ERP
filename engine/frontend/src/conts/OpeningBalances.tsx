@@ -1,16 +1,17 @@
 // Conts only (not part of Houzs's code): the Opening balances block of the Ledger setup page (finance phase 1,
 // spec 3.8). The check comes first — do the opening figures agree? — then the three AutoCount lists to import:
-// upload, look at the preview (a bad row is marked red and stops the import), import.
+// upload the file or paste its rows, look at the preview (a bad row is marked red and stops the import), import.
 import { useRef, useState } from "react";
 import { Button } from "@2990s/design-system";
 import { SetupCard } from "./SetupCard";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import {
-  AUTOCOUNT_COLUMNS, AUTOCOUNT_OPTIONAL, OPENING_COLUMNS, downloadTemplate, importAutocount, parseAutocountGrid, parseJournalGrid, parsePayablesGrid, parseReceivablesGrid, readWorkbookGrid, useImportOpening,
+  AUTOCOUNT_COLUMNS, AUTOCOUNT_OPTIONAL, OPENING_COLUMNS, downloadTemplate, gridOfText, importAutocount, parseAutocountGrid, parseJournalGrid, parsePayablesGrid, parseReceivablesGrid, readWorkbookGrid, useImportOpening,
   useOpeningCheck, useReverseOpening, type ControlLine, type OpeningCheck, type OpeningImportResult, type OpeningKind, type ParsedSheet, type AutocountImport, type AutocountSheet, useRefreshAfterOpening,
 } from "./opening";
 import { fmtDate } from "../vendor/shared/format";
 import { userErrorText } from "../lib/error-sentences";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 
 const GOOD = "var(--c-secondary-a, #2F5D4F)";
 const BAD = "var(--c-festive-b, #B8331F)";
@@ -142,23 +143,39 @@ const PARSERS = { journal: parseJournalGrid, receivables: parseReceivablesGrid, 
 type AnyRow = Record<string, string | number | undefined>;
 const PREVIEW_ROWS = 50;
 
+/** Rows copied in Excel instead of a file: read as they are pasted, into the same preview. */
+function PasteRows({ title, disabled, onText }: { title: string; disabled: boolean; onText: (text: string) => void }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-1)" }}>
+      <textarea className={styles.fieldInput} aria-label={`${title} rows`} rows={6} wrap="off" autoFocus spellCheck={false} disabled={disabled}
+        onChange={(e) => onText(e.target.value)} />
+      <span style={{ fontSize: "var(--fs-12)", color: MUTED }}>Copy the rows in Excel with the column names on top, and paste them here. Dates day first, as 31/12/2026.</span>
+    </div>
+  );
+}
+
 function UploadPanel({ kind, title, hint, canSave }: { kind: OpeningKind; title: string; hint: string; canSave: boolean }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [sheet, setSheet] = useState<ParsedSheet<AnyRow> | null>(null);
   const [fileName, setFileName] = useState("");
+  const [isPasting, setPasting] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [rowErrors, setRowErrors] = useState<OpeningImportResult["errors"]>([]);
   const imp = useImportOpening();
 
   const onFile = async (f: File | undefined) => {
     if (!f) return;
-    setNote(null); setRowErrors([]); setFileName(f.name);
+    setNote(null); setRowErrors([]); setFileName(f.name); setPasting(false);
     try {
       setSheet(PARSERS[kind](await readWorkbookGrid(f)) as unknown as ParsedSheet<AnyRow>);
     } catch (e) {
       setSheet(null);
       setNote({ ok: false, text: userErrorText(e, "The file could not be read.") });
     }
+  };
+  const onText = (text: string) => {
+    setNote(null); setRowErrors([]); setFileName("");
+    setSheet(text.trim() ? PARSERS[kind](gridOfText(text)) as unknown as ParsedSheet<AnyRow> : null);
   };
 
   const rows = sheet?.rows ?? [];
@@ -181,7 +198,7 @@ function UploadPanel({ kind, title, hint, canSave }: { kind: OpeningKind; title:
         setNote({ ok: r.errors.length === 0, text: `${r.created} imported, ${r.skipped} already there${r.errors.length ? `, ${r.errors.length} refused` : ""}.` });
       }
       if (fileRef.current) fileRef.current.value = "";
-      setSheet(null);
+      setSheet(null); setPasting(false);
     } catch (e) {
       setNote({ ok: false, text: userErrorText(e, "The import failed.") });
     }
@@ -201,10 +218,12 @@ function UploadPanel({ kind, title, hint, canSave }: { kind: OpeningKind; title:
       <div style={{ display: "flex", gap: "var(--space-2)", alignItems: "center", flexWrap: "wrap" }}>
         <Button variant="secondary" size="sm" onClick={() => downloadTemplate(kind)}>Template</Button>
         <Button variant="secondary" size="sm" onClick={() => fileRef.current?.click()} disabled={!canSave}>Upload Excel</Button>
+        <Button variant="secondary" size="sm" onClick={() => { onText(""); setPasting(!isPasting); }} disabled={!canSave}>Paste rows</Button>
         <input ref={fileRef} type="file" accept=".xlsx,.xls" style={{ display: "none" }} aria-label={`${title} file`}
           onChange={(e) => void onFile(e.target.files?.[0])} />
         {fileName && sheet && <span style={{ fontSize: "var(--fs-12)", color: MUTED }}>{fileName}</span>}
       </div>
+      {isPasting && <PasteRows title={title} disabled={imp.isPending} onText={onText} />}
       {sheet?.error && <p style={{ margin: 0, color: BAD }}>{sheet.error}</p>}
       {sheet && !sheet.error && (
         <>
@@ -257,14 +276,19 @@ function AutocountPanel({ canSave }: { canSave: boolean }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [sheet, setSheet] = useState<AutocountSheet | null>(null);
   const [fileName, setFileName] = useState("");
+  const [isPasting, setPasting] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
   const [result, setResult] = useState<AutocountImport | null>(null);
   const busy = progress != null && result == null;
   const onFile = async (f: File | undefined) => {
     setResult(null); setProgress(null);
     if (!f) return;
-    setFileName(f.name);
+    setFileName(f.name); setPasting(false);
     setSheet(parseAutocountGrid(await readWorkbookGrid(f)));
+  };
+  const onText = (text: string) => {
+    setResult(null); setProgress(null); setFileName("");
+    setSheet(text.trim() ? parseAutocountGrid(gridOfText(text)) : null);
   };
   const go = async () => {
     if (!sheet) return;
@@ -283,9 +307,11 @@ function AutocountPanel({ canSave }: { canSave: boolean }) {
       </span>
       <div style={{ display: "flex", gap: "var(--space-2)", alignItems: "center", flexWrap: "wrap" }}>
         <Button variant="secondary" size="sm" onClick={() => fileRef.current?.click()} disabled={!canSave || busy}>Upload Excel</Button>
+        <Button variant="secondary" size="sm" onClick={() => { onText(""); setPasting(!isPasting); }} disabled={!canSave || busy}>Paste rows</Button>
         <input ref={fileRef} type="file" accept=".xlsx,.xls" style={{ display: "none" }} aria-label="AutoCount ledger file" onChange={(e) => void onFile(e.target.files?.[0])} />
         {fileName && sheet && <span style={{ fontSize: "var(--fs-12)", color: MUTED }}>{fileName}</span>}
       </div>
+      {isPasting && <PasteRows title="AutoCount ledger" disabled={busy} onText={onText} />}
       {sheet?.error && <p style={{ margin: 0, color: BAD }}>{sheet.error}</p>}
       {sheet && !sheet.error && (
         <>
