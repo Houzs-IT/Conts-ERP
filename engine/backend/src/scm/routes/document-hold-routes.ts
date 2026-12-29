@@ -65,16 +65,18 @@
    ---------------------------------------------------------------------------- */
 
 import { makeHoldHandler, type HoldRouteConfig } from '../lib/document-hold-route';
+import { deferAllocationRecompute } from '../lib/stock-allocation-job';
 
 /** The five documents, and what their own route is keyed by. */
 export type HoldDocument = 'so' | 'po' | 'grn' | 'pi' | 'do';
 
+/* A held Sales Order gives its shelf stock back and a released one may take it again, so both start a sweep. */
 const CONFIGS: Record<HoldDocument, HoldRouteConfig> = {
-  so:  { table: 'mfg_sales_orders',   keyColumn: 'doc_no', param: 'docNo', responseKey: 'salesOrder',      echoColumns: 'status' },
-  po:  { table: 'purchase_orders',    keyColumn: 'id',     param: 'id',    responseKey: 'purchaseOrder',   echoColumns: 'po_number, status' },
-  grn: { table: 'grns',               keyColumn: 'id',     param: 'id',    responseKey: 'grn',             echoColumns: 'grn_number, status' },
-  pi:  { table: 'purchase_invoices',  keyColumn: 'id',     param: 'id',    responseKey: 'purchaseInvoice', echoColumns: 'invoice_number, status' },
-  do:  { table: 'delivery_orders',    keyColumn: 'id',     param: 'id',    responseKey: 'deliveryOrder',   echoColumns: 'do_number, status' },
+  so:  { table: 'mfg_sales_orders',   keyColumn: 'doc_no', param: 'docNo', responseKey: 'salesOrder',      echoColumns: 'status',                 afterWrite: (c, sb) => deferAllocationRecompute(c, sb, 'so-hold') },
+  po:  { table: 'purchase_orders',    keyColumn: 'id',     param: 'id',    responseKey: 'purchaseOrder',   echoColumns: 'po_number, status',      afterWrite: null },
+  grn: { table: 'grns',               keyColumn: 'id',     param: 'id',    responseKey: 'grn',             echoColumns: 'grn_number, status',     afterWrite: null },
+  pi:  { table: 'purchase_invoices',  keyColumn: 'id',     param: 'id',    responseKey: 'purchaseInvoice', echoColumns: 'invoice_number, status', afterWrite: null },
+  do:  { table: 'delivery_orders',    keyColumn: 'id',     param: 'id',    responseKey: 'deliveryOrder',   echoColumns: 'do_number, status',      afterWrite: null },
 };
 
 /** The route path each document mounts the hold on. */

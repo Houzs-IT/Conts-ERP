@@ -231,6 +231,25 @@ const draftFromItem = (it: PoItemRow): EditLine => ({
   priceTouched:   true,
 });
 
+/** Whether an existing line differs from the row it was loaded from. */
+const lineChanged = (d: EditLine, it: PoItemRow): boolean =>
+  d.itemCode !== it.item_code ||
+  (d.materialName || d.itemCode) !== it.material_name ||
+  (d.notes ?? '') !== (it.notes ?? '') ||
+  (d.supplierSku ?? '') !== (it.supplier_sku ?? '') ||
+  (d.category ?? '') !== (it.item_group ?? '') ||
+  d.qty !== it.qty ||
+  d.unitPriceSen !== it.unit_price_sen ||
+  (d.discountSen ?? 0) !== (it.discount_sen ?? 0) ||
+  (d.deliveryDate ?? null) !== (it.delivery_date ?? null) ||
+  (d.supplierDeliveryDate2 ?? null) !== (it.supplier_delivery_date_2 ?? null) ||
+  (d.supplierDeliveryDate3 ?? null) !== (it.supplier_delivery_date_3 ?? null) ||
+  (d.supplierDeliveryDate4 ?? null) !== (it.supplier_delivery_date_4 ?? null) ||
+  (d.warehouseId ?? null) !== (it.warehouse_id ?? null) ||
+  (d.soItemId ?? null) !== (it.so_item_id ?? null) ||
+  (d.projectId ?? null) !== (it.project_id ?? null) ||
+  JSON.stringify(d.variants ?? {}) !== JSON.stringify((it.variants as Record<string, unknown> | null) ?? {});
+
 export const PurchaseOrderEdit = () => {
   const { id: docRef } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -762,9 +781,13 @@ export const PurchaseOrderEdit = () => {
     // New lines saved during this Save, so a refused Save does not insert them twice when it is pressed again.
     const savedNow = new Map<string, PoItemRow>();
     try {
+      const byId = new Map(items.map((it) => [it.id, it]));
+      /* The header goes first and carries the version this screen loaded, so a screen older than someone else's Save is
+         refused before any line is written. With only line changes it sends the version alone. */
       if (headerDraft) {
         await updateHeader.mutateAsync({
           id: po.id,
+          expectedUpdatedAt: po.updated_at,
           ...(headerDraft as Record<string, unknown>),
           /* Only the three OPTIONAL slots are nulled here. `po_date` is
              `date DEFAULT now() NOT NULL` (scm-schema/2990s-full-schema.sql)
@@ -774,8 +797,9 @@ export const PurchaseOrderEdit = () => {
           supplierDeliveryDate3: blankDateToNull(headerDraft.supplierDeliveryDate3),
           supplierDeliveryDate4: blankDateToNull(headerDraft.supplierDeliveryDate4),
         });
+      } else if (editLines.some((d) => { const it = d.itemId ? byId.get(d.itemId) : undefined; return !d.itemId || (it && lineChanged(d, it)); })) {
+        await updateHeader.mutateAsync({ id: po.id, expectedUpdatedAt: po.updated_at });
       }
-      const byId = new Map(items.map((it) => [it.id, it]));
       for (const d of editLines) {
         if (!d.itemId) {
           // New line — full insert payload.
@@ -805,25 +829,7 @@ export const PurchaseOrderEdit = () => {
           continue;
         }
         const it = byId.get(d.itemId);
-        if (!it) continue;
-        const changed =
-          d.itemCode !== it.item_code ||
-          (d.materialName || d.itemCode) !== it.material_name ||
-          (d.notes ?? '') !== (it.notes ?? '') ||
-          (d.supplierSku ?? '') !== (it.supplier_sku ?? '') ||
-          (d.category ?? '') !== (it.item_group ?? '') ||
-          d.qty !== it.qty ||
-          d.unitPriceSen !== it.unit_price_sen ||
-          (d.discountSen ?? 0) !== (it.discount_sen ?? 0) ||
-          (d.deliveryDate ?? null) !== (it.delivery_date ?? null) ||
-          (d.supplierDeliveryDate2 ?? null) !== (it.supplier_delivery_date_2 ?? null) ||
-          (d.supplierDeliveryDate3 ?? null) !== (it.supplier_delivery_date_3 ?? null) ||
-          (d.supplierDeliveryDate4 ?? null) !== (it.supplier_delivery_date_4 ?? null) ||
-          (d.warehouseId ?? null) !== (it.warehouse_id ?? null) ||
-          (d.soItemId ?? null) !== (it.so_item_id ?? null) ||
-          (d.projectId ?? null) !== (it.project_id ?? null) ||
-          JSON.stringify(d.variants ?? {}) !== JSON.stringify((it.variants as Record<string, unknown> | null) ?? {});
-        if (!changed) continue;
+        if (!it || !lineChanged(d, it)) continue;
         await updateItem.mutateAsync({
           poId: po.id, itemId: d.itemId,
           itemCode:   d.itemCode,

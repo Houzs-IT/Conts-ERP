@@ -1557,6 +1557,8 @@ export function useUpdatePurchaseOrderHeader() {
       supplierDeliveryDate4?: string | null;
       /** PR #77 — default ship-to warehouse for every line on this PO. */
       purchaseLocationId?: string | null;
+      /** The `updated_at` this screen loaded; an older one than the server's is refused (409 po_version_conflict). */
+      expectedUpdatedAt?: string;
     }) => authedFetch<{ purchaseOrder: PoHeaderRow }>(`/mfg-purchase-orders/${id}`, {
       method: 'PATCH', body: JSON.stringify(body),
     }),

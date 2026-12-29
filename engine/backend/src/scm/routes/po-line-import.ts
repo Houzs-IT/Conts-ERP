@@ -72,6 +72,8 @@ const chunks = <T,>(xs: T[]): T[][] => {
 
 class ReadFailed extends Error {}
 
+const HAS_RECEIPT = 'PO has a Goods Receipt — delete or cancel it first to edit';
+
 /** The LINE fields whose change queues a write-back (the PO-level estimate dates
     always do). description2 is carried by the write-back too, but the owner ruled
     an imported one is not pushed. */
@@ -116,8 +118,8 @@ async function loadWorld(sb: any, companyId: number, lineIds: string[], extraPoI
   }
 
   /* The downstream lock (lib/downstream-lock.ts poHasDownstream), read for a page
-     of POs at once: any non-cancelled Goods Receipt locks the lines. A failed read
-     locks, never unlocks. */
+     of POs at once: any non-cancelled Goods Receipt locks the lines, found by its header
+     or by a line it holds. A failed read locks, never unlocks. */
   const poLocks = new Map<string, string | null>();
   for (const id of pos.keys()) poLocks.set(id, null);
   for (const ids of chunks([...pos.keys()])) {
@@ -127,7 +129,7 @@ async function loadWorld(sb: any, companyId: number, lineIds: string[], extraPoI
       continue;
     }
     for (const r of (data ?? []) as Array<{ purchase_order_id: string }>) {
-      poLocks.set(String(r.purchase_order_id).toLowerCase(), 'PO has a Goods Receipt — delete or cancel it first to edit');
+      poLocks.set(String(r.purchase_order_id).toLowerCase(), HAS_RECEIPT);
     }
   }
 
@@ -141,6 +143,15 @@ async function loadWorld(sb: any, companyId: number, lineIds: string[], extraPoI
       const k = String(r.purchase_order_id).toLowerCase();
       const row = { ...r, id: String(r.id).toLowerCase(), purchase_order_id: k };
       poLines.set(k, [...(poLines.get(k) ?? []), row]);
+    }
+  }
+  for (const ids of chunks([...poLines.values()].flat().map((l) => l.id))) {
+    const { data, error } = await sb.from('grn_items').select('purchase_order_item_id, grn:grns!inner(status)').in('purchase_order_item_id', ids);
+    if (error) throw new ReadFailed(`grn_items: ${error.message}`);
+    const received = new Set(((data ?? []) as Array<{ purchase_order_item_id: string; grn: { status: string | null } }>)
+      .filter((r) => r.grn.status !== 'CANCELLED').map((r) => String(r.purchase_order_item_id).toLowerCase()));
+    for (const [poId, own] of poLines) {
+      if (!poLocks.get(poId) && own.some((l) => received.has(l.id))) poLocks.set(poId, HAS_RECEIPT);
     }
   }
   for (const l of lines.values()) { l.id = String(l.id).toLowerCase(); l.purchase_order_id = String(l.purchase_order_id).toLowerCase(); }

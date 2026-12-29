@@ -688,6 +688,8 @@ const ERROR_CODE_MESSAGES: Record<string, string> = {
   // (reload), not a system-internals sentence.
   so_version_conflict:
     'Someone else updated this order while you were editing. Your changes are still on this screen. Copy anything you need, then refresh to review the latest order.',
+  po_version_conflict:
+    'Someone else changed this purchase order while you were editing. Your changes are still on this screen. Copy anything you need, then refresh to review the latest order.',
   so_version_required:
     'This order was opened with an older screen. Your changes are still here. Copy anything you need, then refresh the order before saving again.',
   so_version_invalid:

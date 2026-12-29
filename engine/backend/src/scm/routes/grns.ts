@@ -74,6 +74,7 @@ import { GOODS_RECEIVED_DOC, resolveDocId } from '../lib/doc-ref';
    (/from-pos, /from-po-items) no longer use it: they scope their source reads,
    so a cross-company PO is not visible to them at all. */
 import { assertSourceLinesInCompany } from '../lib/ref-in-company';
+import { assertPoLinesFromSupplier, assertSupplierChangeFitsLines } from '../lib/grn-po-supplier';
 import { parseLineNumbers, invalidLineNumberBody } from '../shared/line-numbers';
 import { mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-no';
 import { todayMyt } from '../lib/my-time';
@@ -1505,6 +1506,8 @@ grns.post('/', async (c) => {
     if (acceptedByPoItem.size > 0) {
       const xl = await assertSourceLinesInCompany(sb, c, 'purchase_order_items', [...acceptedByPoItem.keys()], { lines: items, linkField: 'purchaseOrderItemId', source: 'Purchase Order line' });
       if (!xl.ok) return refuseWithoutWriting(c, xl.body, xl.status);
+      const sup = await assertPoLinesFromSupplier(sb, c, [...acceptedByPoItem.keys()], String(body.supplierId));
+      if (!sup.ok) return refuseWithoutWriting(c, sup.body, sup.status);
       const { data: poItems } = await sb.from('purchase_order_items')
         .select('id, qty, received_qty, po:purchase_orders!inner ( status, on_hold )').in('id', [...acceptedByPoItem.keys()]);
       /* Receivable-PO guard (audit gap #5) — a PO-linked line may only be
@@ -2579,6 +2582,10 @@ grns.patch('/:id', async (c) => {
     return refuseWithoutWriting(c, grnHeaderInheritedRefusal(grnHeaderLocked), 409);
   }
 
+  /* A new supplier must still be the one whose PO lines this receipt holds (grn-po-supplier.ts). */
+  const sup = await assertSupplierChangeFitsLines(sb, c, id, body.supplierId, before.supplier_id);
+  if (!sup.ok) return refuseWithoutWriting(c, sup.body, sup.status);
+
   /* Before the relocation block below, which writes inventory movements — those
      are a real stock change, so the last honest refusal point is above them, not
      above the header UPDATE further down. */
@@ -2869,6 +2876,10 @@ grns.post('/:id/items', async (c) => {
   if (addLinePoItemId) {
     const xl = await assertSourceLinesInCompany(sb, c, 'purchase_order_items', [addLinePoItemId], { lines: [it], linkField: 'purchaseOrderItemId', source: 'Purchase Order line' });
     if (!xl.ok) return refuseWithoutWriting(c, xl.body, xl.status);
+    const { data: own, error: ownErr } = await scopeToCompanyId(sb.from('grns').select('supplier_id').eq('id', grnId), co.companyId).maybeSingle();
+    if (ownErr) return refuseWithoutWriting(c, { error: 'lookup_failed', reason: ownErr.message }, 500);
+    const sup = await assertPoLinesFromSupplier(sb, c, [addLinePoItemId], String((own as { supplier_id?: string | null } | null)?.supplier_id ?? ''));
+    if (!sup.ok) return refuseWithoutWriting(c, sup.body, sup.status);
     const capLock = await qtyCapRefusal(sb, {
       table: 'purchase_order_items', id: addLinePoItemId,
       capColumn: 'qty', drawnColumns: ['received_qty'],

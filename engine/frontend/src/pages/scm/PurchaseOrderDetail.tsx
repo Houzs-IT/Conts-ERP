@@ -735,7 +735,7 @@ function PurchaseOrderDetailReadOnly() {
       title: `Reopen cancelled PO ${purchaseOrder.po_number}?`,
       confirmLabel: "Reopen",
     })) {
-      reopenPo.mutate(purchaseOrder.id);
+      reopenPo.mutate(purchaseOrder.id, { onError: (error) => notify({ title: "Not reopened", body: userErrorText(error, "Refresh to check, then try again."), tone: "error" }) });
     }
   };
 

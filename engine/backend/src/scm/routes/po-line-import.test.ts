@@ -66,6 +66,7 @@ const seed = () => ({
     { id: LX, company_id: 2, purchase_order_id: PO_X, item_code: 'X1', delivery_date: '2026-09-01', description2: null, notes: 'theirs', supplier_delivery_date_2: null, supplier_delivery_date_3: null, supplier_delivery_date_4: null, qty: 5 },
   ],
   grns: [] as Row[],
+  grn_items: [] as Row[],
   entity_audit_log: [] as Row[],
 });
 
@@ -184,5 +185,16 @@ describe('apply', () => {
       poChanges: [],
     });
     expect(res.status).toBe(409);
+  });
+
+  test.each([['POSTED', 409], ['CANCELLED', 200]])('a receipt headed by another PO that holds this PO\'s line, %s: %i', async (status, answer) => {
+    const data = seed();
+    data.grn_items.push({ purchase_order_item_id: L2, grn: { status } });
+    const { sb } = fakeSb(data);
+    const res = await applyPoLineImport(ctx, sb, 1, null, {
+      lineChanges: [{ lineId: L1, docNo: 'PO-000100', field: 'remarks', old: null, new: 'x' }],
+      poChanges: [],
+    });
+    expect(res.status).toBe(answer);
   });
 });

@@ -37,6 +37,7 @@ import { stockTransferDeliveryPodHandler, stockTransferDeliveryPhotoHandler } fr
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
 import { reverseMovements } from '../lib/inventory-movements';
+import { reverseWouldGoNegative } from '../lib/stock-reverse-guard';
 import { buildTransferPayload } from '../lib/stock-transfer-atomic';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
 import { findTransferShortages, insufficientStockBody, shortageFromPgError, transferBucketKey,
@@ -798,6 +799,14 @@ stockTransfers.patch('/:id/cancel', async (c) => {
     'library hand-off: the audit sink takes the raw client and is told the company explicitly as companyId',
   ), { entityType: 'STOCK_TRANSFER', entityId: id, action: 'CANCEL', companyId: beforeTransfer?.company_id ?? null });
   if (!pf.ok) return c.json(auditUnavailableBody(), 409);
+
+  /* The goods may have left the destination since; taking them back then drives its stock below zero. */
+  if (String(beforeTransfer?.status ?? '').toUpperCase() !== 'CANCELLED') {
+    const moved = await reverseWouldGoNegative(db.unscoped(
+      'library hand-off: the guard reads this transfer\'s movements and the lots they would drain, each under the company it is given',
+    ), { sourceDocTypes: ['STOCK_TRANSFER'], docId: id, docNo: beforeTransfer?.transfer_no ?? 'this transfer', companyId: co.companyId });
+    if (moved) return c.json(moved.body, moved.status);
+  }
 
   /* The company predicate goes on the FLIP, not only on the read above — this
      is the statement that reverses stock, and the SCM client is service-role so

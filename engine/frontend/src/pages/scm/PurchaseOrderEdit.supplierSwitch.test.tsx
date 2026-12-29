@@ -47,6 +47,7 @@ const h = vi.hoisted(() => ({
         notes: "urgent",
         purchase_location_id: "wh-kl",
         tax_sen: 0,
+        updated_at: "2026-11-03T02:00:00.123456+00:00",
       },
       items: [{
         id: "item-1",
@@ -158,7 +159,8 @@ const supplierSelect = () =>
 
 afterEach(cleanup);
 beforeEach(() => {
-  h.updateHeader.mockClear();
+  h.updateHeader.mockReset();
+  h.updateHeader.mockImplementation(async () => ({}));
   h.updateItem.mockClear();
   h.supplierDetails.clear();
   h.named = undefined;
@@ -186,6 +188,33 @@ describe("PO Edit — switching supplier re-prices the lines (HC-0207)", () => {
     await waitFor(() => expect(supplierSelect()).toBeTruthy());
     fireEvent.click(await screen.findByRole("button", { name: /^Save$/ }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Save$/ })).toBeNull());
+    expect(h.updateItem).not.toHaveBeenCalled();
+  });
+});
+
+describe("PO Edit — two buyers on one PO", () => {
+  const LOADED = "2026-11-03T02:00:00.123456+00:00";
+  const save = async () => fireEvent.click(await screen.findByRole("button", { name: /^Save$/ }));
+
+  it("a header change carries the version this screen loaded", async () => {
+    mount();
+    await waitFor(() => expect(supplierSelect()).toBeTruthy());
+    fireEvent.change(supplierSelect(), { target: { value: DUNLOP } });
+    await save();
+    await waitFor(() => expect(h.updateHeader).toHaveBeenCalledTimes(1));
+    expect(h.updateHeader.mock.calls[0]?.[0]).toMatchObject({ supplierId: DUNLOP, expectedUpdatedAt: LOADED });
+  });
+
+  it("a change to a line only sends the version alone, and a refusal stops the line", async () => {
+    h.named = { project: null, from: null, lines: [] };
+    h.updateHeader.mockRejectedValueOnce(new Error("Someone else changed this purchase order"));
+    mount();
+    fireEvent.click(await screen.findByRole("combobox", { name: "Project of line 1" }));
+    fireEvent.click(await screen.findByText("CEDAR COURT B-8-2"));
+    await save();
+    await waitFor(() => expect(h.updateHeader).toHaveBeenCalledTimes(1));
+    expect(h.updateHeader.mock.calls[0]?.[0]).toEqual({ id: "po-48", expectedUpdatedAt: LOADED });
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Save$/ })).not.toBeNull());
     expect(h.updateItem).not.toHaveBeenCalled();
   });
 });
