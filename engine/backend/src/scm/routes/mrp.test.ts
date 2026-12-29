@@ -61,8 +61,11 @@ function fakeSb(tables: Record<string, Row[]>) {
     }
     // No-op: the engine pushes status not-in filters into SQL as an under-the-cap
     // optimisation; the JS-side SO_DONE / PO_DEAD filters stay authoritative and
-    // are what these tests exercise.
-    not() { return this; }
+    // are what these tests exercise. The category read is the one that ends by leaving out what it has found.
+    not(col = '', op = '', val: unknown = null) {
+      if (col === 'category' && op === 'in') { const out: unknown[] = parsePgrestInList(String(val)); this.rows = this.rows.filter((r) => !out.includes(r[col])); }
+      return this;
+    }
     // An UPPER bound only, exactly like the real one — it can lower the ceiling,
     // never raise it past PGRST_MAX_ROWS. Nothing in mrp.ts chains it any more.
     limit(n: number) { this.rows = this.rows.slice(0, n); return this; }

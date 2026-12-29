@@ -193,7 +193,8 @@ async function materialVerdicts(c: any, sb: any, materials: MaterialCols[], comp
   let lines = new Map<string, { source: string; shortageQty: number; poNumber: string | null; poEta: string | null }>();
   if (companyId != null) {
     try {
-      const plan = await computeMrp(sb, { catFilter: RAW_CATEGORY, whFilter: null, includeUndated: true, companyId, leadBuffers: await loadLeadBuffers(c.env.DB) });
+      /* Only these materials' codes: the plan allocates per code, so the verdicts equal the whole company's run. */
+      const plan = await computeMrp(sb, { catFilter: RAW_CATEGORY, whFilter: null, includeUndated: true, companyId, leadBuffers: await loadLeadBuffers(c.env.DB), itemCodes: materials.map((m) => m.item_code) });
       lines = new Map(plan.skus.flatMap((s) => s.lines).map((l) => [l.soItemId, l]));
     } catch (e) { console.error('[production] material plan read failed', e); }
   }

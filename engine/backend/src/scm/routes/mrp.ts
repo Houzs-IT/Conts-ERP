@@ -168,7 +168,7 @@ const MRP_READ_CONCURRENCY = 6;
    re-tuned: a bigger `.limit()` would have been the same bug with a bigger
    wrong number, and a guard that cannot detect the thing it is named after is
    worse than no guard, because it reads as protection. paginateAll's own
-   MAX_PAGES (50 pages = 50k rows) is the surviving runaway stop, and it is a
+   MAX_PAGES (200 pages = 200k rows, an error past it) is the surviving runaway stop, and it is a
    real one — it counts pages actually fetched.
 
    PostgREST filter notes, because the syntax is the trap: the status columns
@@ -295,6 +295,22 @@ const variantKeyOf = (itemGroup: string | null | undefined, variants: unknown): 
    their own delivery date. A draft, held or cancelled order orders nothing new. A material asks for what has not left stock
    yet; received units sit in stock and cover it there, so they are not taken off here as well (audit item 2). What Start
    issued past the pooled balance stays asked for until the balance recovers: see claimIssuedShortfalls. */
+/* Every category any product of the company has. Each read leaves out the categories already found, so it ends after a
+   few reads however long the catalogue is (walking all of it took one read per 1,000 SKUs), and a category only the
+   last products have is still found. */
+export async function catalogueCategories(sb: any, scoped: <Q>(q: Q) => Q): Promise<{ data: string[] | null; error: { message: string } | null }> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const found = new Set<string>();
+  for (;;) {
+    let q = scoped(sb.from('mfg_products').select('category').not('category', 'is', null)) as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (found.size > 0) q = q.not('category', 'in', pgrestInList([...found]));
+    const { data, error } = await q.order('id').range(0, PAGE - 1);
+    if (error) return { data: null, error };
+    const before = found.size;
+    for (const row of (data ?? []) as Array<{ category: string | null }>) if (row.category) found.add(row.category);
+    if (found.size === before) return { data: [...found], error: null };
+  }
+}
+
 async function productionMaterialDemand(sb: any, scoped: <Q>(q: Q) => Q): Promise<DemandRow[]> {
   type Row = {
     id: string; item_code: string; description: string | null; qty_needed: number; qty_issued: number; qty_issued_short: number; processing_date: string | null; delivery_date: string | null; created_at: string | null;
@@ -752,9 +768,8 @@ export async function computeMrp(
      stock + PO-supply reads (sections 3 and 4). Each is byte-identical to the
      query that stood at its own site; only the moment it is ISSUED moved. */
   const catRowsProm = eager(codeList != null || !opts.withCategories
-    ? Promise.resolve({ data: [] as Array<{ category: string | null }>, error: null })
-    : paginateAll<{ category: string | null }>((from, to) =>
-      scoped(sb.from('mfg_products').select('category')).order('id').range(from, to)));
+    ? Promise.resolve({ data: [] as string[], error: null })
+    : catalogueCategories(sb, scoped));
   const balancesProm = eager(codeList != null
     ? chunkIn<BalanceRow>(codeList, (batch, from, to) => scoped(sb.from('inventory_balances').select('item_code, warehouse_id, variant_key, qty'))
       .filter('item_code', 'in', pgrestInList(batch))
@@ -1088,17 +1103,12 @@ export async function computeMrp(
     isHardBoundLine(group, code) || isUnitBoundCategory(prodByCode.get(code ?? '')?.category);
 
   // The category dropdown lists every catalog category (a handful of enum
-  // values), independent of current demand. The DISTINCT values are few, but
-  // the read that finds them walks the whole catalogue (2,293 rows in prod on
-  // 2026-08-16), so it must be paged — unpaged it saw the first 1000 products
-  // and a category owned only by later rows would be missing from the tab list.
+  // values), independent of current demand (catalogueCategories).
   const categorySet = new Set<string>();
   const { data: catRows, error: catErr } = (await catRowsProm)();
   if (catErr) throw new Error(`mrp_load_failed: ${catErr.message}`);
   opts.stepTimer?.lap('categories');
-  for (const c of catRows ?? []) {
-    if (c.category) categorySet.add(c.category);
-  }
+  for (const category of catRows ?? []) categorySet.add(category);
 
   const { data: warehouses } = await scoped(sb
     .from('warehouses')
