@@ -38,7 +38,7 @@ export function KpiPersonDetail({ cleaner }: { cleaner: CleanerKpiRow }) {
           rowKey={row => `${row.buildingName}/${row.unitNumber}`} pageSize={0} noViews maxHeight="none" noToolbar bare noun={['unit', 'units']} />
       </SectionCard>
       {cleaner.money && (
-        <SectionCard title="Reward and deduction" note="Deductions come off the KPI only, never basic salary.">
+        <SectionCard title="Reward and deduction" note="Never deducted from basic salary.">
           <MoneyLines lines={payLines(cleaner.figures, cleaner.money)} />
         </SectionCard>
       )}

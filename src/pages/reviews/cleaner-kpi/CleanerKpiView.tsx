@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { useDemoOn } from '../../../components/demo/DemoRecords';
 import { useConfirm } from '../../../components/ConfirmDialog';
 import { StaleBanner, TableSkeleton } from '../../../components/DataState';
 import { EmptyState } from '../../../components/States';
@@ -21,16 +20,15 @@ type OpenDialog = { kind: 'assign' | 'leaveOut'; review: KpiReview } | null;
 function approvalBody(payload: OfficeKpiPayload): string {
   const unmatchedCount = payload.reviews.filter(needsCleaner).length;
   const unmatchedLine = unmatchedCount
-    ? `${plural(unmatchedCount, 'review still has', 'reviews still have')} no cleaner and will pay nobody.`
+    ? `${plural(unmatchedCount, 'review has', 'reviews have')} no cleaner and will pay nobody.`
     : 'Every review has a cleaner.';
-  return `${unmatchedLine} The month is frozen until you reopen it.`;
+  return `${unmatchedLine} Locked until reopened.`;
 }
 
 function KpiMonth({ payload, write, isRefreshing, reload }: {
   payload: OfficeKpiPayload; write: KpiWrite; isRefreshing: boolean; reload: () => void;
 }) {
   const url = useUrlState();
-  const demoOn = useDemoOn();
   const [confirmDialog, ask] = useConfirm();
   const [openDialog, setOpenDialog] = useState<OpenDialog>(null);
 
@@ -52,7 +50,7 @@ function KpiMonth({ payload, write, isRefreshing, reload }: {
   const actions: ReviewActions = {
     canEdit: payload.canEdit,
     canSeeMoney: payload.canApprove || payload.cleaners.some(cleaner => cleaner.money !== null),
-    lockedReason: payload.approval ? 'This month is approved. Reopen it to change reviews.' : isRefreshing || write.busyKey ? 'Saving.' : null,
+    lockedReason: payload.approval ? 'Month approved. Reopen to change.' : isRefreshing || write.busyKey ? 'Saving.' : null,
     busyKey: write.busyKey,
     failure: openDialog ? null : write.failure,
     onAssign: review => open('assign', review),
@@ -66,7 +64,7 @@ function KpiMonth({ payload, write, isRefreshing, reload }: {
         failure={write.failure?.key === 'approval' ? write.failure.message : null} onMonth={month => { write.clearFailure(); url.set({ kpiMonth: month, kpiCleaner: null }); }}
         onApprove={() => void confirmApproval()} onReopen={() => void setApproved(false)} />
       {payload.reviews.length === 0
-        ? <EmptyState title="No reviews for this month yet" icon="Sparkles" body={payload.canEdit && !demoOn ? 'Use Upload Airbnb reviews at the top of this page.' : undefined} />
+        ? <EmptyState title="No reviews for this month yet" icon="Sparkles" />
         : <KpiMonthBody payload={payload} actions={actions} />}
       {openDialog?.kind === 'assign' && (
         <AssignCleanerDialog review={openDialog.review} cleanerOptions={payload.cleanerOptions} isSaving={write.busyKey !== null} failure={dialogFailure}

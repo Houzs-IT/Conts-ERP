@@ -46,11 +46,11 @@ export function KpiMonthBody({ payload, actions }: { payload: OfficeKpiPayload; 
       <KpiCleanerTable rows={payload.cleaners} canSeeMoney={canSeeMoney} pickedId={pickedId} onPick={cleanerId => url.set({ kpiCleaner: cleanerId })} />
       {picked && <KpiPersonDetail cleaner={picked} />}
       <KpiReviewList key={`${payload.month}/${pickedId}/${filter}`} title={picked ? `Reviews for ${picked.name}` : 'Reviews'}
-        note="Leave out a review that was not the cleaner's fault." reviews={filtered(linked, filter)} emptyText="No reviews to show here." actions={actions}
+        reviews={filtered(linked, filter)} emptyText="No reviews" actions={actions}
         controls={<Segmented<ReviewFilter> label="Show reviews" value={filter} onChange={next => url.set({ kpiShow: next === 'low' ? null : next })}
           options={[{ key: 'low', label: `${DETAIL_MAX_RATING} stars and below` }, { key: 'all', label: 'All' }, { key: 'leftOut', label: 'Left out' }]} />} />
       {unmatched.length > 0 && (
-        <KpiReviewList key={payload.month} title={`Needs a cleaner (${unmatched.length})`} note="These count for nobody until the office picks a cleaner."
+        <KpiReviewList key={payload.month} title={`Needs a cleaner (${unmatched.length})`} note="Not counted yet."
           reviews={unmatched} emptyText="" actions={actions} />
       )}
     </>

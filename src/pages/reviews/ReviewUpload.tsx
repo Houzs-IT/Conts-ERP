@@ -19,7 +19,7 @@ async function readFileText(file: File): Promise<string> {
   try {
     return await file.text();
   } catch {
-    throw new Error('That file could not be opened. Close it in Excel, then choose it again.');
+    throw new Error('File could not be opened. Close it in Excel.');
   }
 }
 
@@ -60,8 +60,8 @@ export function ReviewUploadOutcome({ outcome, onOpenCleaners, onClose }: { outc
     <div role="status" className="rounded-card border border-solid border-line bg-card p-4 flex flex-col gap-1 min-w-0">
       <b className="text-copy">{plural(outcome.read, 'review')} read</b>
       <p className="m-0 text-copy text-muted-ink">
-        {count(outcome.added)} new, {count(outcome.updated)} updated in All reviews. For the cleaner KPI: {count(outcome.matched)} matched to a cleaner, {count(outcome.needsCleaner)} {outcome.needsCleaner === 1 ? 'needs' : 'need'} a cleaner.
-        {outcome.skippedApproved > 0 && ` ${count(outcome.skippedApproved)} skipped because the month is approved.`}
+        {count(outcome.added)} new, {count(outcome.updated)} updated. {count(outcome.matched)} matched to a cleaner, {count(outcome.needsCleaner)} without.
+        {outcome.skippedApproved > 0 && ` ${count(outcome.skippedApproved)} skipped, month approved.`}
       </p>
       <div className="flex flex-wrap gap-2 pt-1">
         <Button size="sm" className="max-md:!h-11" onClick={onOpenCleaners}>Open cleaner KPI</Button>

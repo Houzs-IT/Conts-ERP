@@ -88,7 +88,7 @@ function ReviewItem({ review, actions }: { review: KpiReview; actions: ReviewAct
 
 export function KpiReviewList({ title, note, controls, reviews, emptyText, actions }: {
   title: string;
-  note: string;
+  note?: string;
   controls?: ReactNode;
   reviews: KpiReview[];
   emptyText: string;

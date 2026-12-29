@@ -5,8 +5,8 @@ import { dateTime, monthLabel } from '../../../lib/format';
 import type { OfficeKpiPayload } from '../../../lib/cleanerKpi';
 
 function approveBlockedReason(payload: OfficeKpiPayload): string | null {
-  if (!payload.hasMonthEnded) return 'You can approve after the month has ended.';
-  return payload.reviews.length ? null : 'There are no reviews to approve yet.';
+  if (!payload.hasMonthEnded) return 'Opens after month end.';
+  return payload.reviews.length ? null : 'No reviews yet.';
 }
 
 function ApprovalControls({ payload, isBusy, onApprove, onReopen }: {
@@ -50,7 +50,7 @@ export function KpiHeader({ payload, isBusy, failure, onMonth, onApprove, onReop
         <ApprovalControls payload={payload} isBusy={isBusy} onApprove={onApprove} onReopen={onReopen} />
         {failure && <span role="alert" className="text-meta text-danger">{failure}</span>}
       </div>
-      <p className="m-0 text-meta text-muted-ink">KPI RM is worked out here only. It is not added to payslips.</p>
+      <p className="m-0 text-meta text-muted-ink">Not added to payslips.</p>
     </div>
   );
 }

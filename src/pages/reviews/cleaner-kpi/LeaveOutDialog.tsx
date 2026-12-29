@@ -13,8 +13,8 @@ export function LeaveOutDialog({ isSaving, failure, onClose, onSave }: {
   const [reason, setReason] = useState('');
   const reasonId = useId();
   return (
-    <FormModal title="Leave out this review?" sub="It will not count for any cleaner. Put it back at any time before the month is approved."
-      submitLabel="Leave out" disabledReason={`Write a reason of at least ${MIN_REASON_LENGTH} characters.`}
+    <FormModal title="Leave out this review?" sub="Counts for no cleaner. Can be put back before approval."
+      submitLabel="Leave out" disabledReason={`Reason needs at least ${MIN_REASON_LENGTH} characters.`}
       canSubmit={reason.trim().length >= MIN_REASON_LENGTH} busy={isSaving} onClose={onClose} onSubmit={() => onSave(reason.trim())}>
       <div className="flex flex-col gap-1.5">
         <label htmlFor={reasonId} className="text-meta font-medium text-muted-ink">Reason (required)</label>

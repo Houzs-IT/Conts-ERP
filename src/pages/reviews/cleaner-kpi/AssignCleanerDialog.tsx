@@ -19,7 +19,7 @@ export function AssignCleanerDialog({ review, cleanerOptions, isSaving, failure,
     setPickedIds(isPicked ? [...pickedIds, cleanerId] : pickedIds.filter(pickedId => pickedId !== cleanerId));
   return (
     <FormModal title={review.cleaners.length ? 'Change cleaner' : 'Pick cleaner'}
-      sub={`Unit ${review.unitNumber ?? 'not known'}. Pick 1 to ${MAX_CLEANERS_PER_REVIEW}. RM is split equally between them.`}
+      sub={`Unit ${review.unitNumber ?? 'not known'}. Up to ${MAX_CLEANERS_PER_REVIEW}, RM split equally.`}
       submitLabel="Save cleaners" disabledReason="Pick at least one cleaner." canSubmit={pickedIds.length > 0 && pickedIds.length <= MAX_CLEANERS_PER_REVIEW}
       busy={isSaving} onClose={onClose} onSubmit={() => onSave(pickedIds)}>
       <fieldset className="m-0 p-0 border-0 flex flex-col gap-1.5 min-w-0">

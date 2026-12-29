@@ -191,7 +191,7 @@ export const FULL_SCREENS: ScreenEntry[] = [
       { label: 'Upload Airbnb reviews', kind: 'button', does: "At the top of every Reviews tab: reads Airbnb's reviews file, adds the reviews to the office lists and matches each one to the cleaner who did the clean before check-in.", permission: 'POST /api/reviews/cleaner-kpi/import' },
       { label: 'Pick cleaner', kind: 'button', does: 'On Cleaners: assigns a review to one or more cleaners.', permission: 'PATCH /api/reviews/cleaner-kpi/x' },
       { label: 'Leave out', kind: 'button', does: "On Cleaners: stops a review counting when it was not the cleaner's fault, with a reason.", permission: 'PATCH /api/reviews/cleaner-kpi/x' },
-      { label: 'Approve month', kind: 'button', does: "On Cleaners: freezes the month's cleaner KPI after it has ended; Reopen month undoes it.", permission: 'POST /api/reviews/cleaner-kpi/approve' },
+      { label: 'Approve month', kind: 'button', does: "On Cleaners: freezes the month's cleaner KPI after it has ended; Reopen undoes it.", permission: 'POST /api/reviews/cleaner-kpi/approve' },
     ],
   },
   {
