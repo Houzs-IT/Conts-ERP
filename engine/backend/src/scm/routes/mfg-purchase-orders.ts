@@ -505,16 +505,19 @@ mfgPurchaseOrders.get('/', async (c) => {
   // not just the one whose header names it (a supplier multi-receive spans POs).
   // Bounded read set (page <= 100, legacy path .limit(500)), so the extra per-line
   // reads stay within budget; the export omits them (see stampPoListGrns).
-  const stamped = await stampPoListGrns(supabase, (data ?? []) as Array<{ id: string } & Record<string, unknown>>, true);
+  const listed = (data ?? []) as Array<{ id: string } & Record<string, unknown>>;
+  /* The page's lines need only the orders, so they are read beside the receipts, not after them. */
+  const linesRead = paginate ? eager(attachPoLines(supabase, c, listed)) : null;
+  const stamped = await stampPoListGrns(supabase, listed, true);
   if (stamped.error) return c.json({ error: 'grn_read_failed', reason: stamped.error }, 500);
-  if (paginate) {
+  if (linesRead) {
     /* The page's lines, for the grid's line columns (Item Code, Qty, Delivery
        Date, ...) — the same read the export uses (lib/po-line-export.ts), so the
        screen and the file agree cell for cell. The legacy unpaged path does not
        carry them: its callers never render a line column. */
-    const withLines = await attachPoLines(supabase, c, stamped.rows);
+    const withLines = (await linesRead)();
     if (withLines.error) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
-    return c.json({ purchaseOrders: withLines.rows, total, page, pageSize, statusCounts, statusMoneySen });
+    return c.json({ purchaseOrders: stamped.rows.map((row, i) => ({ ...row, lines: withLines.rows[i].lines })), total, page, pageSize, statusCounts, statusMoneySen });
   }
   const purchaseOrders = stamped.rows;
   return c.json({ purchaseOrders });
