@@ -90,7 +90,6 @@ import { isSharedDataGridStorageKey } from "../vendor/scm/components/dataGridLay
 import { useUdf, type UseUdfResult } from "../hooks/useUdf";
 import { downloadCSV, isoForExport, toCSV, type CSVColumn } from "../lib/csv";
 import { applyColumnFilters, facetedFilterValues, sortTableRows } from "./dataTableRows";
-import { FilteredEmptyNotice, activeFilterSummary } from "./DataTableFilterNotice";
 import {
   buildLineExportMatrix,
   exportableColumns,
@@ -1843,13 +1842,6 @@ function DataTableInner<T, L>({
     const searched = searchBlobs && q ? rows.filter((r) => (searchBlobs.get(r) ?? "").includes(q)) : rows;
     return applyColumnFilters(searched, colFilters, allColumns);
   }, [rows, colFilters, allColumns, searchBlobs, clientQuery]);
-  // Rows exist but the funnels or the search box hide every one: name them, never the page's "nothing here" label.
-  const searchedFor = searchBlobs ? clientQuery.trim() : "";
-  const activeFilters = useMemo(() => activeFilterSummary(colFilters, allColumns), [colFilters, allColumns]);
-  const hiddenByFilters = (rows?.length ?? 0) > 0 && filteredRows?.length === 0 && (activeFilters.length > 0 || searchedFor !== "");
-  const emptyContent = hiddenByFilters
-    ? <FilteredEmptyNotice hiddenCount={rows?.length ?? 0} filters={activeFilters} query={searchedFor || null} onClear={() => { setColFilters({}); if (searchedFor) setClientQuery(""); }} />
-    : emptyLabel;
 
   const sortedRows = useMemo(
     () => (filteredRows ? sortTableRows(filteredRows, sort, allColumns, Boolean(serverSort), defaultSort ?? null) : filteredRows),
@@ -2817,7 +2809,7 @@ function DataTableInner<T, L>({
                     colSpan={totalColSpan}
                     className="px-3 py-20 text-center text-sm text-ink-muted"
                   >
-                    <VisibleWidth scrollRef={scrollWrapRef}>{emptyContent}</VisibleWidth>
+                    <VisibleWidth scrollRef={scrollWrapRef}>{emptyLabel}</VisibleWidth>
                   </td>
                 </tr>
               )}
@@ -3211,7 +3203,7 @@ function DataTableInner<T, L>({
             getRowStyle={getRowStyle}
             loading={effectiveLoading}
             error={error}
-            emptyContent={emptyContent}
+            emptyContent={emptyLabel}
             onRowClick={onRowClick}
             onRowDoubleClick={onRowDoubleClick}
             selection={selection}
