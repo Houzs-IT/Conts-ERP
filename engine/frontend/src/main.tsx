@@ -34,8 +34,10 @@ import { readAuthToken } from "./lib/authToken";
 import { canonicalRedirectUrl } from "./lib/canonicalHost";
 import { useAppSurface } from "./routing/appSurface";
 import { consumeContsSignIn, listenForContsNavigation } from "./conts/embed";
+import { holdSideRequests } from "./lib/sideRequests";
 
 // Conts: take the sign-in handed over by Property OS before anything reads the session.
+holdSideRequests();
 consumeContsSignIn();
 listenForContsNavigation();
 
