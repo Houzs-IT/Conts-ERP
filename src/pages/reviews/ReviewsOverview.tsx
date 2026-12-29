@@ -137,7 +137,7 @@ export function ReviewsOverview() {
       </Card>
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3 sm:gap-4">
-        <Tile label="Needs reply" value={sum.data ? count(needsReplyCount) : '–'} tone={needsReplyCount ? 'warning' : undefined}
+        <Tile label="Needs reply" value={sum.data ? count(needsReplyCount) : '-'} tone={needsReplyCount ? 'warning' : undefined}
           hint={s?.notPosted ? `${s.notPosted} saved but not posted` : replyRate ?? undefined} onClick={() => open({ tab: 'all', reply: 'needs_reply' })} />
         <Tile label="Guests to review" value={g ? count(g.due) : '–'} tone={g?.closingSoon ? 'warning' : g?.due ? 'info' : undefined}
           hint={g ? (g.closingSoon ? `${g.closingSoon} close within 2 days` : g.needsApproval ? `${g.needsApproval} need approval` : 'Airbnb, 14 days after checkout') : undefined} onClick={() => open({ tab: 'guests' })} />

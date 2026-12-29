@@ -66,16 +66,16 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   // Demo mode reads the sample reviews with the real ones (functions/_lib/demo.ts).
   const demo = await demoOn(env, request, session);
   const live = tablesFor(demo);
-  const t = { ...live, reviews: await officeReviewsSql(env, live.reviews, demo) };
-  const REVIEW_FROM = reviewFrom(t);
+  const tables = { ...live, reviews: await officeReviewsSql(env, live.reviews, demo) };
+  const REVIEW_FROM = reviewFrom(tables);
   if (cleaner) {
-    where.push(`r.id IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(${cleanJobsSql('r', t.reservations)}, '[]'::jsonb)) j, jsonb_array_elements(j->'cleaners') c WHERE c->>'id' = ?)`);
+    where.push(`r.id IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(${cleanJobsSql('r', tables.reservations)}, '[]'::jsonb)) j, jsonb_array_elements(j->'cleaners') c WHERE c->>'id' = ?)`);
     args.push(cleaner);
   }
   const cond = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
   const [rows, filtered, sum, stars, units, perChannel] = await Promise.all([
-    all<any>(env, `SELECT ${REVIEW_COLUMNS}, v.is_imported, v.category_comments, v.private_note, ${cleanColumn(t)}, ${sourceSql(demo, 'v')} AS demo_source ${REVIEW_FROM} ${cond} ORDER BY v.reviewed_at DESC, v.id DESC LIMIT ? OFFSET ?`, ...args, pageSize, (page - 1) * pageSize),
+    all<Record<string, unknown>>(env, `SELECT ${REVIEW_COLUMNS}, v.is_imported, v.category_comments, v.private_note, ${cleanColumn(tables)}, ${sourceSql(demo, 'v')} AS demo_source ${REVIEW_FROM} ${cond} ORDER BY v.reviewed_at DESC, v.id DESC LIMIT ? OFFSET ?`, ...args, pageSize, (page - 1) * pageSize),
     one<{ n: number }>(env, `SELECT count(*)::int AS n ${REVIEW_FROM} ${cond}`, ...args),
     one<{ n: number; replied: number; failed: number; unmatched: number; bad: number; hidden: number; imported: number; a: number | null; air: number | null; air_n: number; bdc: number | null; bdc_n: number }>(env, `
       SELECT count(*)::int AS n, count(*) FILTER (WHERE v.reply IS NOT NULL AND NOT v.is_imported)::int AS replied, count(*) FILTER (WHERE v.is_hidden = 1)::int AS hidden, count(*) FILTER (WHERE v.is_imported)::int AS imported,
@@ -83,12 +83,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         ROUND((AVG(v.rating) FILTER (WHERE v.channel = 'booking_com') * 2)::numeric, 2) AS bdc, count(*) FILTER (WHERE v.channel = 'booking_com')::int AS bdc_n,
         count(*) FILTER (WHERE v.reply_push_state = 'failed')::int AS failed, count(*) FILTER (WHERE v.reservation_id IS NULL)::int AS unmatched,
         count(*) FILTER (WHERE v.rating <= ?)::int AS bad, ROUND(AVG(v.rating)::numeric, 2) AS a
-      FROM ${t.reviews} v`, BAD_REVIEW_MAX),
-    all<{ star: number; n: number }>(env, `SELECT round(v.rating)::int AS star, count(*)::int AS n FROM ${t.reviews} v GROUP BY 1`),
+      FROM ${tables.reviews} v`, BAD_REVIEW_MAX),
+    all<{ star: number; n: number }>(env, `SELECT round(v.rating)::int AS star, count(*)::int AS n FROM ${tables.reviews} v GROUP BY 1`),
     all<{ id: string; label: string; property_id: string | null; property_name: string | null }>(env, `
       SELECT DISTINCT u.id, trim(COALESCE(p.name, '') || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number)) AS label, p.id AS property_id, p.name AS property_name
       ${REVIEW_FROM} WHERE u.id IS NOT NULL ORDER BY label`),
-    all<{ channel: string; n: number; a: number | null }>(env, `SELECT v.channel, count(*)::int AS n, ROUND(AVG(v.rating)::numeric, 2) AS a FROM ${t.reviews} v GROUP BY 1 ORDER BY 2 DESC, 1`),
+    all<{ channel: string; n: number; a: number | null }>(env, `SELECT v.channel, count(*)::int AS n, ROUND(AVG(v.rating)::numeric, 2) AS a FROM ${tables.reviews} v GROUP BY 1 ORDER BY 2 DESC, 1`),
   ]);
   const avg = sum?.a;
 
