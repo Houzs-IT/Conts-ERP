@@ -2,16 +2,16 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { color, radius } from '../theme';
 import { findNav } from '../lib/navigation';
-import { close, isFinancePage, pageOf, readTabs, tabKey, visit, writeTabs, type PageTab } from '../lib/pageTabs';
+import { close, documentNo, isFinancePage, pageOf, readTabs, renameRecord, tabKey, visit, writeTabs, type PageTab } from '../lib/pageTabs';
 import { RESUME } from '../lib/enginePlaces';
 import Icon from './Icon';
 import { LOOKS, sidebarLookKey, useDarkTheme } from './Sidebar';
 
 /** The name a page goes by on its tab: the top bar's page name ("Payment requests"; a record under a list reads
- *  "Units · Unit"), else the last part of its address. */
+ *  "Units · Unit"), a supply chain record its document number, else the last part of its address. */
 export function tabTitle(path: string): string {
   const nav = findNav(pageOf(path));
-  if (nav) return nav.page ? `${nav.label} · ${nav.page}` : nav.label;
+  if (nav) return nav.page ? `${nav.label} · ${nav.page}` : documentNo(path) ?? nav.label;
   if (pageOf(path) === '/account') return 'My account';
   if (pageOf(path) === '/notifications') return 'Notifications';
   const last = pageOf(path).split('/').filter(Boolean).at(-1) ?? 'Home';
@@ -27,11 +27,14 @@ export default function PageTabs({ navigate, dreamCrafter = false }: { navigate:
   const here = `${loc.pathname}${loc.search}`;
   const [tabs, setTabs] = useState<PageTab[]>(readTabs);
   const row = useRef<HTMLDivElement>(null);
+  const before = useRef(here);
 
   useEffect(() => {
     // Another browser tab never shares this row: sessionStorage is per tab, so re-reading it is safe here.
+    const from = before.current;
+    before.current = here;
     if (isFinancePage(here)) return;
-    const next = visit(readTabs().filter(t => !isFinancePage(t.path)), here, tabTitle(here), Date.now());
+    const next = visit(renameRecord(readTabs().filter(t => !isFinancePage(t.path)), from, here), here, tabTitle(here), Date.now());
     writeTabs(next);
     setTabs(next);
   }, [here]);

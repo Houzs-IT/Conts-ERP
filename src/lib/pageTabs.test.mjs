@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { visit, close, pageOf, tabKey, dedupe, MAX_TABS, isFinancePage, claimTabs, readTabs, writeTabs, forgetEngineRecord } = await import('./pageTabs.ts');
+const { visit, close, pageOf, tabKey, dedupe, MAX_TABS, isFinancePage, claimTabs, readTabs, writeTabs, forgetEngineRecord, renameRecord, documentNo } = await import('./pageTabs.ts');
 
 test('a new page goes on the end; the same page with another query keeps its place and takes the query', () => {
   let t = visit([], '/finance/payment-requests', 'Payment requests', 1);
@@ -92,4 +92,25 @@ test('a tab that opens a record the frame could not find goes back to its list; 
   ];
   const out = forgetEngineRecord(t, '/projects/list', dead);
   assert.deepEqual(out.map(x => x.path), ['/projects/list', '/projects/list?engine=%2Fscm%2Fprojects%2F5', '/sales/orders/999999', '/finance/payment-requests?tab=utilities']);
+});
+
+test('a record that opens by id and then shows its number is one tab, beside its list', () => {
+  const list = '/procurement/purchase-orders';
+  const id = `${list}/3f2a1b4c-0d5e-4f60-8a71-92b3c4d5e6f7`;
+  const no = `${list}/TC-PO-2612-272`;
+  let t = visit([], list, 'Purchase orders', 1);
+  t = visit(renameRecord(t, list, id), id, 'Purchase orders', 2);
+  t = visit(renameRecord(t, id, no), no, 'TC-PO-2612-272', 3);
+  assert.deepEqual(t.map(x => [x.path, x.title]), [[list, 'Purchase orders'], [no, 'TC-PO-2612-272']]);
+  t = visit(renameRecord(t, no, id), id, 'Purchase orders', 4);
+  t = visit(renameRecord(t, id, no), no, 'TC-PO-2612-272', 5);
+  assert.equal(t.length, 2);
+  const other = `${list}/TC-PO-2612-253`;
+  assert.equal(visit(renameRecord(t, no, other), other, 'TC-PO-2612-253', 6).length, 3);
+  assert.equal(renameRecord(t, id, '/procurement/goods-receipts/TC-GRN-2612-001'), t);
+});
+
+test('only a document number names a tab', () => {
+  assert.equal(documentNo('/sales/orders/TC-SO-2610-019?tab=a'), 'TC-SO-2610-019');
+  for (const p of ['/procurement/purchase-orders', '/procurement/purchase-orders/new', '/x/3f2a1b4c-0d5e-4f60-8a71-92b3c4d5e6f7', '/x/123']) assert.equal(documentNo(p), null);
 });
