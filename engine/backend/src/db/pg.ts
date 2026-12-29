@@ -43,6 +43,7 @@
 // repointed to drizzle-orm/postgres-js over this same getSql().
 // ---------------------------------------------------------------------------
 import postgres, { type Sql } from "postgres";
+import { oneTrip } from "./oneTrip";
 
 // Coerce Postgres BIGINT (int8, OID 20) from string to JS Number. Safe up to
 // 2^53; every bigint in this schema (counts, *_sen sums, bigserial ids) is
@@ -73,7 +74,7 @@ export function getSql(databaseUrl: string): Sql {
     );
   }
 
-  return isHyperdriveUrl(databaseUrl)
+  return oneTrip(isHyperdriveUrl(databaseUrl)
     ? postgres(databaseUrl, {
         // max:1 — one socket per request; Hyperdrive pools origin-side.
         // Higher values risk "Cannot perform I/O on behalf of a different
@@ -97,7 +98,7 @@ export function getSql(databaseUrl: string): Sql {
         connect_timeout: 10,
         fetch_types: false,
         types: { bigint: bigintAsNumber },
-      });
+      }));
 }
 
 /** Resolve the live connection string from the Worker env, prod or local.
