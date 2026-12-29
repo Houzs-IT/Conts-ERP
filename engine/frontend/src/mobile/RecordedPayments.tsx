@@ -52,6 +52,7 @@ import { paymentMethodCodeForValue, PAYMENT_METHOD_CODE_TO_VALUE } from "../vend
 import { missingMethodSubField, slipDateProblem, type carriedPaymentRows } from "../vendor/scm/components/PaymentsTable";
 import { paymentSlipDateWindow } from "../vendor/scm/lib/payment-slip-date";
 import { fmtSen } from "../lib/scm";
+import { formatDate } from "../lib/utils";
 import { useIdempotencyKey } from "../lib/idempotency";
 import { PaymentInfoBlock, type RecordedPaymentLike } from "./PaymentInfoBlock";
 /* Money moved from a cancelled order (docs/bugs/0933): the method option, its
@@ -788,7 +789,7 @@ export function RecordedPaymentsList({
         <div key={c.key} style={rowStyle(i)}>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--ink)" }}>{c.label}</div>
-            <div style={{ fontSize: 10.5, color: "var(--mut)", marginTop: 2 }}>{c.note}</div>
+            <div style={{ fontSize: 10.5, color: "var(--mut)", marginTop: 2 }}>{c.date ? `${formatDate(c.date)} · ${c.note}` : c.note}</div>
           </div>
           <span className="money" style={{ fontSize: 12.5, fontWeight: 700, color: "var(--brand-d)" }}>{fmtSen(c.amountSen)}</span>
         </div>

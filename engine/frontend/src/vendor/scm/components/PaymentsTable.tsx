@@ -41,6 +41,7 @@ import { CONVERT_LABEL, CONVERTED_METHOD, convertPicksFrom, useAddedConvertSourc
 import { useNotify } from './NotifyDialog';
 import { useConfirm } from './ConfirmDialog';
 import { todayMyt, mytDayOf } from '../lib/dates';
+import type { EarlierReceipt } from '../lib/earlier-receipts';
 /* The SHARED payment-window predicate — the same function the server calls, so
    the button and the endpoint cannot disagree about whether the window is open
    (Owner 2026-07-19). */
@@ -470,6 +471,8 @@ type SavedModeProps = {
    *  (billing view paidBeforeGoLiveSen less orderPaidBeforeGoLiveSen; chew, 23 Nov 2026). It counts in Paid and
    *  Balance, shown as its own line. */
   paidBeforeGoLiveSen?: number;
+  /** The AutoCount receipts it is made of, where they are known (GET /:docNo paid_before_golive_receipts). */
+  paidBeforeGoLiveReceipts?: readonly EarlierReceipt[] | null;
 };
 
 type DraftModeProps = {
@@ -1189,7 +1192,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
   /* Money that counts in Paid without a payment row here (owner, 24 Nov 2026: the list must tally with Paid): what
      AutoCount was paid before go-live, already in the books from the import, and receipts recorded on the sales
      invoices. Shown as rows of their own, read only; never a payment, which would book the money a second time. */
-  const carriedRows = carriedPaymentRows(beforeGoLiveSen, onInvoicesSen);
+  const carriedRows = carriedPaymentRows(beforeGoLiveSen, onInvoicesSen, isSaved ? (props as SavedModeProps).paidBeforeGoLiveReceipts : null);
   const totalRowCount = persistedPayments.length + drafts.length + carriedRows.length;
 
   /* Optional payment-slip column. One slip per order, so we fetch it once and
@@ -1432,7 +1435,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
                 edited in place is hidden — its editable draft renders below. */}
             {carriedRows.map((c) => (
               <div className={paymentsStyles.row} key={c.key}>
-                <span className={paymentsStyles.cell} data-label="Date">-</span>
+                <span className={paymentsStyles.cell} data-label="Date" style={{ fontVariantNumeric: 'tabular-nums' }}>{c.date ? formatDate(c.date) : '-'}</span>
                 <span className={paymentsStyles.cell} data-label="Method"><span className={paymentsStyles.methodPill}>{c.label}</span></span>
                 <span className={paymentsStyles.cellRight} data-label="Amount" style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>{fmtAmt(c.amountSen)}</span>
                 <span className={paymentsStyles.cell} style={{ gridColumn: '4 / -1', color: 'var(--fg-muted)', fontSize: 'var(--fs-12)' }}>{c.note}</span>
@@ -2073,10 +2076,16 @@ export const PaymentsTable = memo(PaymentsTableInner) as typeof PaymentsTableInn
 
 /** Money that counts in Paid without a payment row (owner, 24 Nov 2026: the list must tally with Paid): what AutoCount was
  *  paid before go-live, already in the books from the import, and receipts recorded on the sales invoices. Shown as read
- *  only rows; never a payment, which would book the money a second time. */
-export function carriedPaymentRows(beforeGoLiveSen: number, onInvoicesSen: number): Array<{ key: string; label: string; note: string; amountSen: number }> {
+ *  only rows; never a payment, which would book the money a second time. What was paid before go-live is a row per
+ *  AutoCount receipt where `receipts` are known (owner, 29 Dec 2026), else one row with no date. */
+export function carriedPaymentRows(
+  beforeGoLiveSen: number, onInvoicesSen: number, receipts?: readonly EarlierReceipt[] | null,
+): Array<{ key: string; label: string; date?: string; note: string; amountSen: number }> {
+  const label = 'Paid before go-live';
   return [
-    ...(beforeGoLiveSen > 0 ? [{ key: 'golive', label: 'Paid before go-live', note: 'Paid in AutoCount before the ERP started. Already in the books from the import, so it is not recorded again here.', amountSen: beforeGoLiveSen }] : []),
+    ...(beforeGoLiveSen <= 0 ? [] : receipts && receipts.length > 0
+      ? receipts.map((r) => ({ key: `golive-${r.receipt_no}`, label, date: r.received_on, note: [`AutoCount receipt ${r.receipt_no}`, r.method].filter(Boolean).join(' · '), amountSen: r.amount_sen }))
+      : [{ key: 'golive', label, note: 'Paid in AutoCount before the ERP started. Already in the books from the import, so it is not recorded again here.', amountSen: beforeGoLiveSen }]),
     ...(onInvoicesSen > 0 ? [{ key: 'invoices', label: 'Received on invoices', note: "Receipts recorded on this order's sales invoices.", amountSen: onInvoicesSen }] : []),
   ];
 }

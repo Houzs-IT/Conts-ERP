@@ -2,23 +2,29 @@
 // three Excel lists and talking to /accounting/opening/* (backend/src/acc/opening.ts).
 //   · the trial balance on the day before the books start: Account / Debit / Credit (RM);
 //   · the invoices customers still owe: Invoice no / Customer code / Customer / Invoice date / Due date / Outstanding;
-//   · the bills the company still owes: Bill no / Supplier code / Bill date / Due date / Outstanding.
+//   · the bills the company still owes: Bill no / Supplier code / Bill date / Due date / Outstanding;
+// and the receipts behind what customers had paid before go-live: Order / Receipt no / Date / Amount, with Method where it
+// is known (backend/src/acc/so-autocount-receipts.ts; owner, 29 Dec 2026).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as XLSX from "xlsx";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { userErrorText } from "../lib/error-sentences";
 
-export type OpeningKind = "journal" | "receivables" | "payables";
+export type OpeningKind = "journal" | "receivables" | "payables" | "receipts";
 
 export const OPENING_COLUMNS: Record<OpeningKind, readonly string[]> = {
   journal: ["Account", "Debit", "Credit"],
   receivables: ["Invoice no", "Customer code", "Customer", "Invoice date", "Due date", "Outstanding"],
   payables: ["Bill no", "Supplier code", "Bill date", "Due date", "Outstanding"],
+  receipts: ["Order", "Receipt no", "Date", "Amount"],
 };
+/** Read when the sheet has it: how a receipt's money came in. */
+export const RECEIPT_METHOD_COLUMN = "Method";
 
 export type JournalRow = { accountCode: string; debitSen: number; creditSen: number };
 export type ArRow = { docNo: string; debtorCode: string; debtorName: string; invoiceDate: string; dueDate: string; outstandingSen: number };
 export type ApRow = { docNo: string; supplierCode: string; invoiceDate: string; dueDate: string; outstandingSen: number };
+export type ReceiptRow = { soDocNo: string; receiptNo: string; receivedOn: string; method: string; amountSen: number };
 /** One sheet row as read: what it says, and what is wrong with it (null when nothing). */
 export type Parsed<T> = { line: number; value: T; error: string | null };
 export type ParsedSheet<T> = { rows: Parsed<T>[]; error: string | null };
@@ -97,8 +103,10 @@ export function parseJournalGrid(grid: unknown[][]): ParsedSheet<JournalRow> {
   return { rows, error: g.error };
 }
 
-function parseDocs<T>(grid: unknown[][], kind: "receivables" | "payables", make: (c: Record<string, unknown>) => { value: T; problem: string | null }): ParsedSheet<T> {
-  const g = readGrid(grid, OPENING_COLUMNS[kind]);
+function parseDocs<T>(
+  grid: unknown[][], kind: Exclude<OpeningKind, "journal">, make: (c: Record<string, unknown>) => { value: T; problem: string | null }, optional: readonly string[] = [],
+): ParsedSheet<T> {
+  const g = readGrid(grid, OPENING_COLUMNS[kind], optional);
   return { error: g.error, rows: g.rows.map(({ line, cells }) => { const m = make(cells); return { line, value: m.value, error: m.problem }; }) };
 }
 
@@ -130,6 +138,20 @@ export function parsePayablesGrid(grid: unknown[][]): ParsedSheet<ApRow> {
   });
 }
 
+/** The receipts behind what customers had paid before go-live. Whether an order's add up is the server's to say. */
+export function parseReceiptsGrid(grid: unknown[][]): ParsedSheet<ReceiptRow> {
+  return parseDocs(grid, "receipts", (c) => {
+    const sen = toSen(c.Amount);
+    const value = {
+      soDocNo: String(c.Order ?? "").trim(), receiptNo: String(c["Receipt no"] ?? "").trim(), receivedOn: toDay(c.Date) ?? "",
+      method: String(c[RECEIPT_METHOD_COLUMN] ?? "").trim(), amountSen: sen ?? 0,
+    };
+    const problem = !value.soDocNo ? "No order." : !value.receiptNo ? "No receipt number." : !value.receivedOn ? "The date is not a date."
+      : !sen ? "The amount must be a plain RM figure, not zero." : null;
+    return { value, problem };
+  }, [RECEIPT_METHOD_COLUMN]);
+}
+
 /** The first sheet of an uploaded workbook as a grid: dates as dates, numbers as numbers. */
 export async function readWorkbookGrid(file: File): Promise<unknown[][]> {
   const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
@@ -159,7 +181,8 @@ export function gridOfText(text: string): string[][] {
 /** An empty workbook with the template's columns, to fill from AutoCount. */
 export function downloadTemplate(kind: OpeningKind): void {
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[...OPENING_COLUMNS[kind]]]), "Opening");
+  const columns = [...OPENING_COLUMNS[kind], ...(kind === "receipts" ? [RECEIPT_METHOD_COLUMN] : [])];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([columns]), "Opening");
   XLSX.writeFile(wb, `opening-${kind}.xlsx`);
 }
 

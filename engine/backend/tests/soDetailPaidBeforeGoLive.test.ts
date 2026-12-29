@@ -3,6 +3,7 @@
    payments without it and asked the customer for it again. Pinned, on the REAL route:
      • it is in paid_sen_total and off balance_sen, on a line of its own, never inside "outside the ledger", which a
        print adds to its rows;
+     • the AutoCount receipts it is made of come with it, oldest first, only while they add up to it;
      • an order that is not a contract gives what finance entered for it, as its instalment cards read it too;
      • one that could not be read is null, never 0: the print refuses on it. */
 import { Hono } from 'hono';
@@ -59,6 +60,17 @@ describe('GET /mfg-sales-orders/:docNo — paid before go-live', () => {
     expect(so).toMatchObject({ paid_sen_total: RM(8_000), balance_sen: RM(12_000), paid_before_golive_sen: RM(3_000), paid_outside_ledger_sen: 0, paid_on_invoices_sen: 0 });
     /* Its instalment cards hold it already (the billing view). */
     expect(so.autocount_received_sen).toBeNull();
+  });
+
+  test('comes with its receipts while they add up to it, else with none', async () => {
+    const receipt = (receipt_no: string, received_on: string, amount: number, method: string | null) => ({ so_doc_no: DOC, company_id: CO, receipt_no, received_on, method, amount_sen: RM(amount), set_by: 'Finance' });
+    const so = await open({ ...contract, so_autocount_receipts: [receipt('OR-009002', '2026-10-05', 1_000, 'Bank'), receipt('OR-009001', '2026-08-20', 2_000, null)] });
+    expect(so.paid_before_golive_receipts).toEqual([
+      { received_on: '2026-08-20', receipt_no: 'OR-009001', method: null, amount_sen: RM(2_000) },
+      { received_on: '2026-10-05', receipt_no: 'OR-009002', method: 'Bank', amount_sen: RM(1_000) },
+    ]);
+    const short = await open({ ...contract, so_autocount_receipts: [receipt('OR-009002', '2026-10-05', 1_000, 'Bank')] });
+    expect(short).toMatchObject({ paid_before_golive_sen: RM(3_000), paid_before_golive_receipts: null, balance_sen: RM(12_000) });
   });
 
   test('an order with no contract: what finance entered', async () => {

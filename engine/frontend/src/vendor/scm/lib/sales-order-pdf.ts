@@ -27,6 +27,7 @@ import { billToBlock } from './pdf-party-blocks';
 import { mfgCategoryLabel } from '../../shared/product-categories';
 import { extraFabricCodesForPrint, fabricCodesOfVariants, loadFabricDescriptionMap, loadFabricSupplierMap } from './supplier-doc-data';
 import { composeSoLineDescription } from './so-line-description';
+import type { EarlierReceipt } from './earlier-receipts';
 import { stripBookText } from './book-text';
 import {
   appendPhotoMarker,
@@ -152,6 +153,8 @@ type SoHeader = {
   /* What the customer had paid in AutoCount before go-live, inside paid_sen_total (GET /:docNo). Printed as one row;
      null when the server could not read it, and the print then refuses. */
   paid_before_golive_sen?: number | null;
+  /* The receipts that figure is made of, when they are known: a row each instead of the one. */
+  paid_before_golive_receipts?: readonly EarlierReceipt[] | null;
   /* POS handover customer signature (data-URL or bare base64 PNG). */
   signature_b64?: string | null;
   /* Owner 2026-07 — brand letterhead. Stamped by GET /:docNo (SOFA→ZANOTTI,
@@ -328,6 +331,16 @@ const methodLabel = (p: SoPayment): string => {
   if (p.method === 'converted' && Number(p.amount_sen) < 0) return p.refund_pv_id ? `Refund${p.account_sheet ? ` ${p.account_sheet.replace(/^Refund\s*/, '')}` : ''}` : p.converted_to_so_doc_no ? `Moved to ${p.converted_to_so_doc_no}` : 'Moved out';
   if (p.method === 'converted') return p.converted_from_so_doc_no ? `Moved from ${p.converted_from_so_doc_no}` : 'Moved from a cancelled order';
   return 'Cash';
+};
+
+/** The payment rows of what was paid before go-live: one per AutoCount receipt, with its own date and number (owner, 29 Dec
+    2026), or one with no date where they are not known. Who collected it is not in AutoCount. */
+const earlierPaymentRows = (header: SoHeader, earlierSen: number): string[][] => {
+  const receipts = header.paid_before_golive_receipts ?? [];
+  if (receipts.length === 0) return [['—', 'Earlier payments', '—', '—', fmtRm(earlierSen, header.currency)]];
+  return receipts.map((r) => [
+    fmtDocDate(r.received_on), r.method ? `${r.method} · ${r.receipt_no}` : `Receipt ${r.receipt_no}`, '—', '—', fmtRm(r.amount_sen, header.currency),
+  ]);
 };
 
 /* Follow-up #83 introduced save / print / preview delivery HERE; every other
@@ -907,8 +920,7 @@ export async function renderSalesOrderInto(
       p.collected_by_name ?? '—',
       fmtRm(p.amount_sen, header.currency),
     ]);
-    /* Paid before go-live: one row with no date, the receipts themselves being in AutoCount (owner, 29 Dec 2026). */
-    if (earlierSen > 0) payRows.unshift(['—', 'Earlier payments', '—', '—', fmtRm(earlierSen, header.currency)]);
+    if (earlierSen > 0) payRows.unshift(...earlierPaymentRows(header, earlierSen));
     /* Money taken on the order's sales invoices is paid on the order too (click sweep F31). */
     if (onInvoicesSen > 0) payRows.push(['—', 'Paid on sales invoices', '—', '—', fmtRm(onInvoicesSen, header.currency)]);
     autoTable(doc, {

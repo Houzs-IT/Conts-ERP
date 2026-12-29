@@ -95,6 +95,7 @@ import {
    Edit Draft offer LESS than the screen it was opened from. */
 import { AddPaymentSheet, RecordedPaymentsList, type RecordedPayment } from "./RecordedPayments";
 import { carriedPaymentRows } from "../vendor/scm/components/PaymentsTable";
+import type { EarlierReceipt } from "../vendor/scm/lib/earlier-receipts";
 import { OrderMoneyPanel } from "../vendor/scm/components/OrderMoneyPanel"; import type { MobileConvertPrefill } from "./MobileOrderMoney"; // money on a cancelled order (docs/bugs/0933)
 import { owesPaymentReason } from "../vendor/scm/lib/payment-reason";
 import { MobileLineRemark } from "./MobileLineRemark";
@@ -161,6 +162,7 @@ type SoHeader = {
   balance_sen: number | null;
   /* The parts of paid_sen_total no payment row carries: paid in AutoCount before go-live, and on the order's invoices. */
   paid_before_golive_sen?: number | null; paid_on_invoices_sen?: number | null;
+  paid_before_golive_receipts?: readonly EarlierReceipt[] | null;
   /* Tier 2 downstream-lock + delivery progress — stamped by the detail GET
      (same fields the desktop SO Detail / list read). has_children = a live DO/SI
      references this SO (locks Cancel); downstream_fully_frozen = every line is on one (locks Edit). */
@@ -361,7 +363,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
      not. */
   const paymentsKnown = paymentsQ.error === null && Array.isArray(paymentsQ.data);
   const payments = (paymentsKnown ? paymentsQ.data! : []) as SoPayment[];
-  const carried = carriedPaymentRows(h?.paid_before_golive_sen ?? 0, h?.paid_on_invoices_sen ?? 0);
+  const carried = carriedPaymentRows(h?.paid_before_golive_sen ?? 0, h?.paid_on_invoices_sen ?? 0, h?.paid_before_golive_receipts);
   /* Download the SO PDF — reuses the SAME desktop generator (per-brand letterhead)
      so the phone produces byte-identical output. 'save' = normal download. */
   const deliverPdf = async (action: PdfAction) => {

@@ -92,7 +92,8 @@ try {
   const started = Date.now();
   const run = spawnSync(
     process.execPath,
-    [eslintEntry, ...targets, '-f', 'json', '-o', outFile],
+    // Linting backend/src with types needs a little over 4 GB, Node's own limit: without more room it dies before a report.
+    ['--max-old-space-size=8192', eslintEntry, ...targets, '-f', 'json', '-o', outFile],
     { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
   );
   // 0 = clean, 1 = lint errors present, 2 = ESLint itself failed (bad config,

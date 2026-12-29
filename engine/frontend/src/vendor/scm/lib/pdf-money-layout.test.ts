@@ -18,6 +18,7 @@
 // cover documents that DO render a totals block, and assert position, not just
 // that bytes came out.
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import type { EarlierReceipt } from './earlier-receipts';
 
 import {
   DEFAULT_BRANDING,
@@ -299,7 +300,7 @@ describe('the SO print with money paid before go-live', () => {
   const item = { id: 'item-1', item_group: 'OTHERS', item_code: 'SO-A', description: 'Works', uom: 'UNIT', qty: 1, unit_price_sen: 200000, discount_sen: 0, total_sen: 200000, variants: null };
   const cash = { paid_at: '2026-12-02', method: 'cash' as const, merchant_provider: null, installment_months: null, approval_code: 'APPROVAL-XYZ', amount_sen: 50000, account_sheet: null, collected_by_name: 'Cashier One', note: null };
 
-  async function printed(money: Record<string, number | null>, payments = [cash], opts?: { quotation: true }): Promise<TextDraw[]> {
+  async function printed(money: Record<string, number | null | EarlierReceipt[]>, payments = [cash], opts?: { quotation: true }): Promise<TextDraw[]> {
     setBrandingCache({ ...DEFAULT_BRANDING, logoR2Key: '' }, 'HOUZS');
     const [{ jsPDF }, { default: autoTable }, { renderSalesOrderInto }] = await Promise.all([import('jspdf'), import('jspdf-autotable'), import('./sales-order-pdf')]);
     const doc = new jsPDF({ unit: 'mm', format: 'a4' });
@@ -316,6 +317,17 @@ describe('the SO print with money paid before go-live', () => {
     expect(yOf(draws, 'Earlier payments')).toBeLessThan(yOf(draws, 'APPROVAL-XYZ'));
     expect(beside(draws, 'Paid to date')).toContain('RM 800.00');
     expect(beside(draws, 'BALANCE DUE')).toContain('RM 1,200.00');
+  }, 20_000);
+
+  test('prints each AutoCount receipt with its own date and number, where they are known', async () => {
+    const receipts = [{ received_on: '2026-08-20', receipt_no: 'OR-009001', method: null, amount_sen: 20000 }, { received_on: '2026-10-05', receipt_no: 'OR-009002', method: 'Bank', amount_sen: 10000 }];
+    const draws = await printed({ paid_sen_total: 80000, paid_outside_ledger_sen: 0, paid_before_golive_sen: 30000, paid_before_golive_receipts: receipts });
+    expect(beside(draws, 'Receipt OR-009001')).toEqual(expect.arrayContaining(['20/08/2026', 'RM 200.00']));
+    expect(beside(draws, 'Bank · OR-009002')).toEqual(expect.arrayContaining(['05/10/2026', 'RM 100.00']));
+    expect(yOf(draws, 'Receipt OR-009001')).toBeLessThan(yOf(draws, 'Bank · OR-009002'));
+    expect(yOf(draws, 'Bank · OR-009002')).toBeLessThan(yOf(draws, 'APPROVAL-XYZ'));
+    expect(draws.some((d) => d.text === 'Earlier payments')).toBe(false);
+    expect(beside(draws, 'Paid to date')).toContain('RM 800.00');
   }, 20_000);
 
   test('alone is not "No payments recorded."; an order with none prints as before', async () => {

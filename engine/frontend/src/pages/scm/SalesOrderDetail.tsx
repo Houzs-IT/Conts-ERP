@@ -118,6 +118,7 @@ import { planAmendmentSubmit, amendmentSubmittedNotice, AMENDMENT_MODE_BANNER, V
   AMENDMENT_NOTHING_TO_SUBMIT, NO_VO_NEEDED_TITLE, NO_VO_NEEDED_BODY } from '../../vendor/scm/lib/so-amendment-submit';
 import { useAmendmentSubmitDialog } from '../../vendor/scm/components/AmendmentSubmitDialog';
 import { todayMyt } from '../../vendor/scm/lib/dates';
+import type { EarlierReceipt } from '../../vendor/scm/lib/earlier-receipts';
 import { addressLineProps } from '../../lib/acColumnWidths';
 /* lib/utils formatDate (NOT the vendored fmtDate) for the amendment's header
    dates: these are bare YYYY-MM-DD strings, and fmtDate's `new Date(d)` parses
@@ -345,6 +346,8 @@ type SoHeader = {
   paid_on_invoices_sen?: number | null;
   /** Paid in AutoCount before go-live, inside paid_sen_total (GET /:docNo); null when the server could not read it. */
   paid_before_golive_sen?: number | null;
+  /** The AutoCount receipts it is made of, where they are known. */
+  paid_before_golive_receipts?: readonly EarlierReceipt[] | null;
   /** The same on an order with no renovation contract (0403; owner, 30 Nov 2026): it fills the instalment cards. */
   autocount_received_sen?: number | null;
   /* Optimistic-lock token (migration 0153) — loaded here and echoed back on the
@@ -3041,6 +3044,7 @@ export const SalesOrderDetail = () => {
               onRegisterCommitAll={(fn) => { commitPaymentsRef.current = fn; }}
               receiptFor={{ source: 'SOPAY' }}
               paidOnInvoicesSen={header.paid_on_invoices_sen ?? 0}
+              paidBeforeGoLiveReceipts={header.paid_before_golive_receipts}
               paidBeforeGoLiveSen={header.paid_before_golive_sen
                 ?? Math.max(0, (instalmentsQ.data?.paidBeforeGoLiveSen ?? 0) - (instalmentsQ.data?.orderPaidBeforeGoLiveSen ?? 0)) + Math.max(0, Number(header.autocount_received_sen ?? 0))}
               nextAmountSen={instalments.length > 0

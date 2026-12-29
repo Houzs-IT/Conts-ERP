@@ -93,6 +93,7 @@ import { renoAutocountContract, renoAutocountReceived, renoOpeningApply, renoOpe
 import { stockCloseStatus, stockCloseRun } from './accounting-stock-close';
 import { pnlReport, balanceSheetReport, loadAccounts, loadSums } from './accounting-reports';
 import { importOpeningJournal, importOpeningPayables, importOpeningReceivables, openingCheck, reverseOpeningJournal, cutoverDocuments } from '../../acc/opening';
+import { importEarlierReceipts } from '../../acc/so-autocount-receipts';
 import { importOpeningDeposits, reverseOpeningDeposits } from '../../acc/opening-deposits';
 import { createDebtorHandler, listDebtorsHandler, patchDebtorHandler } from '../../conts/debtors-routes';
 import { mergeDebtors } from '../../acc/debtor-merge';
@@ -698,6 +699,15 @@ export const openingPayablesHandler = async (c: AccCtx): Promise<Response> => {
   return c.json(await importOpeningPayables(c.get('supabase'), b.companyId, b.items, actorId(c)));
 };
 accounting.post('/opening/payables', openingPayablesHandler);
+
+/* The AutoCount receipts behind what customers had paid on their orders before go-live (acc/so-autocount-receipts.ts; owner,
+   29 Dec 2026). They post nothing. */
+export const openingReceiptsHandler = async (c: AccCtx): Promise<Response> => {
+  const b = await openingBody(c, 'rows');
+  if (!b.ok) return b.res;
+  return c.json(await importEarlierReceipts(c.get('supabase'), b.companyId, b.items, actorName(c) || null));
+};
+accounting.post('/opening/receipts', openingReceiptsHandler);
 
 /* The books kept in AutoCount after the ledger start, as journals (acc/autocount-journals.ts; chew, 17 Nov 2026). */
 export const autocountJournalsHandler = async (c: AccCtx): Promise<Response> => {

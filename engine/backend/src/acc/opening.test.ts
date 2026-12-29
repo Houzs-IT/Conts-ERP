@@ -357,6 +357,7 @@ describe('the opening routes', () => {
     // The handlers are typed for the engine's full context; this app carries the four values they read.
     app.post('/opening/journal', (c) => routes.openingJournalHandler(c as unknown as Ctx));
     app.post('/opening/receivables', (c) => routes.openingReceivablesHandler(c as unknown as Ctx));
+    app.post('/opening/receipts', (c) => routes.openingReceiptsHandler(c as unknown as Ctx));
     app.get('/opening/check', (c) => routes.openingCheckHandler(c as unknown as Ctx));
     const res = await app.request(path, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
     return { status: res.status, body: await res.json() as Record<string, unknown>, sb };
@@ -365,6 +366,7 @@ describe('the opening routes', () => {
   test('writing or reading the opening balances needs the ledger post key', async () => {
     expect((await call([], '/opening/journal', { lines: BALANCED })).status).toBe(403);
     expect((await call([], '/opening/receivables', { rows: [] })).status).toBe(403);
+    expect((await call([], '/opening/receipts', { rows: [{}] })).status).toBe(403);
     expect((await call([], '/opening/check')).status).toBe(403);
   });
 

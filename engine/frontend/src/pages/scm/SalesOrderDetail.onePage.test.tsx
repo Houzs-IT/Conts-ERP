@@ -23,7 +23,8 @@ vi.mock("../../hooks/useBreadcrumbs", () => ({ useSetBreadcrumbs: () => undefine
 vi.mock("../../vendor/scm/components/NotifyDialog", () => ({ useNotify: () => vi.fn() }));
 vi.mock("../../vendor/scm/components/ConfirmDialog", () => ({ useConfirm: () => vi.fn() }));
 vi.mock("../../vendor/scm/components/PromptDialog", () => ({ usePrompt: () => vi.fn() }));
-vi.mock("../../vendor/scm/components/PaymentsTable", () => ({ PaymentsTable: (p: { paidBeforeGoLiveSen?: number }) => <div data-testid="payments" data-before-golive={p.paidBeforeGoLiveSen} /> }));
+vi.mock("../../vendor/scm/components/PaymentsTable", () => ({ PaymentsTable: (p: { paidBeforeGoLiveSen?: number; paidBeforeGoLiveReceipts?: { receipt_no: string }[] | null }) => (
+  <div data-testid="payments" data-before-golive={p.paidBeforeGoLiveSen} data-receipts={p.paidBeforeGoLiveReceipts?.map((r) => r.receipt_no).join(" ")} />) }));
 vi.mock("../../vendor/scm/components/CancelRequestPanel", () => ({ CancelRequestPanel: () => null }));
 vi.mock("./use-so-cancel-action", () => ({ useSoCancelAction: () => ({ cancelSo: vi.fn(), isPending: false }) }));
 vi.mock("./so-relationship-map", () => ({ useSoRelationshipMap: () => ({ nodes: [], edges: [] }) }));
@@ -110,8 +111,9 @@ describe("one Sales Order page", () => {
 
   /* Owner, 29 Dec 2026: the page, the phone and the print take what was paid before go-live from the one read. */
   it("hands the payments what the server says was paid before go-live", () => {
-    mount(undefined, { ...header, paid_before_golive_sen: 30000 });
+    mount(undefined, { ...header, paid_before_golive_sen: 30000, paid_before_golive_receipts: [{ received_on: "2026-10-05", receipt_no: "OR-009001", method: "Bank", amount_sen: 30000 }] });
     expect(screen.getByTestId("payments").dataset.beforeGolive).toBe("30000");
+    expect(screen.getByTestId("payments").dataset.receipts).toBe("OR-009001");
   });
 
   it("shows the emergency contact on file, not the customer's own phone", () => {
