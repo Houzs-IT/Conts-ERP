@@ -55,6 +55,25 @@
       </div>
     </div>
     <script>if (location.protocol === 'file:') document.documentElement.classList.add('from-file');</script>
+    <!-- The app's files find each other through an import map (vite.config.ts, chunkImportMap), which needs Chrome 105 or
+         Safari 16.4. An older browser got "This screen could not be shown" at the sign-in; it is told what to do here
+         instead. HTMLScriptElement.supports('importmap') is no test: Chrome has had that since 96. -->
+    <script>
+      (function () {
+        var chrome = /Chrome\/(\d+)/.exec(navigator.userAgent), safari = /Version\/(\d+)\.(\d+).*Safari/.exec(navigator.userAgent);
+        if (!(chrome ? +chrome[1] < 105 : safari && +safari[1] * 100 + +safari[2] < 1604)) return;
+        var box = document.createElement('div');
+        box.setAttribute('role', 'alert');
+        box.style.cssText = 'position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483647;overflow:auto;padding:32px 24px;background:#EEF0EC;color:#151515;font:16px/1.6 system-ui,sans-serif';
+        box.innerHTML = '<div style="max-width:460px;margin:0 auto"><h1 style="font-size:20px;margin:0 0 12px">Please update your browser</h1>'
+          + '<p>This browser is too old to open The Conts. On an Android phone, update "Google Chrome" and "Android System WebView" in the Play Store. On an iPhone or iPad, update iOS in Settings. Then open this page again.</p>'
+          + '<p lang="ms">Pelayar ini terlalu lama untuk membuka The Conts. Kemas kini "Google Chrome" dan "Android System WebView" di Play Store, atau iOS di Settings, kemudian buka semula halaman ini.</p>'
+          + '<p lang="zh">这个浏览器版本太旧，打不开 The Conts。安卓手机请在 Play 商店更新“Google Chrome”和“Android System WebView”；iPhone 或 iPad 请在“设置”更新 iOS。更新后重新打开本页。</p></div>';
+        // Hidden, or the half-drawn page behind makes this one wider than the phone.
+        document.getElementById('root').style.display = 'none';
+        document.body.appendChild(box);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
