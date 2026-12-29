@@ -323,9 +323,9 @@ describe('the SO print with money paid before go-live', () => {
     const receipts = [{ received_on: '2026-08-20', receipt_no: 'OR-009001', method: null, amount_sen: 20000 }, { received_on: '2026-10-05', receipt_no: 'OR-009002', method: 'Bank', amount_sen: 10000 }];
     const draws = await printed({ paid_sen_total: 80000, paid_outside_ledger_sen: 0, paid_before_golive_sen: 30000, paid_before_golive_receipts: receipts });
     expect(beside(draws, 'Receipt OR-009001')).toEqual(expect.arrayContaining(['20/08/2026', 'RM 200.00']));
-    expect(beside(draws, 'Bank · Receipt OR-009002')).toEqual(expect.arrayContaining(['05/10/2026', 'RM 100.00']));
-    expect(yOf(draws, 'Receipt OR-009001')).toBeLessThan(yOf(draws, 'Bank · Receipt OR-009002'));
-    expect(yOf(draws, 'Bank · Receipt OR-009002')).toBeLessThan(yOf(draws, 'APPROVAL-XYZ'));
+    expect(beside(draws, 'Bank · OR-009002')).toEqual(expect.arrayContaining(['05/10/2026', 'RM 100.00']));
+    expect(yOf(draws, 'Receipt OR-009001')).toBeLessThan(yOf(draws, 'Bank · OR-009002'));
+    expect(yOf(draws, 'Bank · OR-009002')).toBeLessThan(yOf(draws, 'APPROVAL-XYZ'));
     expect(draws.some((d) => d.text === 'Earlier payments')).toBe(false);
     expect(beside(draws, 'Paid to date')).toContain('RM 800.00');
   }, 20_000);

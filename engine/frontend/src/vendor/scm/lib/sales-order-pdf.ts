@@ -339,7 +339,7 @@ const earlierPaymentRows = (header: SoHeader, earlierSen: number): string[][] =>
   const receipts = header.paid_before_golive_receipts ?? [];
   if (receipts.length === 0) return [['—', 'Earlier payments', '—', '—', fmtRm(earlierSen, header.currency)]];
   return receipts.map((r) => [
-    fmtDocDate(r.received_on), [r.method, `Receipt ${r.receipt_no}`].filter(Boolean).join(' · '), '—', '—', fmtRm(r.amount_sen, header.currency),
+    fmtDocDate(r.received_on), r.method ? `${r.method} · ${r.receipt_no}` : `Receipt ${r.receipt_no}`, '—', '—', fmtRm(r.amount_sen, header.currency),
   ]);
 };
 
