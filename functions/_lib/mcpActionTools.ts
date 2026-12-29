@@ -8,7 +8,7 @@
  * write catalog entry a single-use permit names (mcpCatalog.ts, mcpActions.ts, mcpInner.ts, functions/api/_middleware.ts).
  */
 import { SEES_NOTHING, type Sees, redactForRole, seesFrom, serverFault } from './mcpRedact';
-import { type Env, audit } from './db';
+import { type Env, all, audit } from './db';
 import { sessionState } from './auth';
 import { accessFor, levelAt, refusalFor } from './access';
 import { MCP_ACTION_HEADER, MCP_INNER_HEADER, grantActionPermit, mcpInnerSecret } from './mcpInner';
@@ -72,6 +72,19 @@ export async function seesOf(c: ToolCtx): Promise<Sees> {
     const [f, g] = await Promise.all([gate.level('finance'), gate.level('guests')]);
     return seesFrom(c.id.user.role, f, g);
   } catch (e) { console.error('AI Connector: levels could not be read; masking', e); return SEES_NOTHING; }
+}
+
+/** A new dated price row on a cleaning item carries the cleaner pay it kept: left off the card without the grant. */
+async function withoutCleanerPay<T extends { table: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null }>(c: ToolCtx, changes: T[]): Promise<T[]> {
+  if (!changes.some(change => change.table === 'service_item_prices')) return changes;
+  if (c.id.user.role === 'management' || (await gateFor(c.env, c.id.user.id).level('cleaningPay')) !== 'none') return changes;
+  const cleaning = new Set((await all<{ id: string }>(c.env, "SELECT id FROM service_items WHERE domain = 'cleaning'")).map(item => item.id));
+  return changes.map(change => {
+    if (change.table !== 'service_item_prices' || !cleaning.has(String(change.after?.item_id ?? ''))) return change;
+    const { internal_cost: _before, ...before } = change.before ?? {};
+    const { internal_cost: _after, ...after } = change.after ?? {};
+    return { ...change, before: change.before && before, after: change.after && after };
+  });
 }
 
 /** Who a named action runs as, and how: the connector (its token, a single-use permit per call) or, for an action
@@ -357,7 +370,9 @@ export function changeDeps(c: ToolCtx): ChangeDeps {
         grantActionPermit(actionId, { userId: uid, entryId: req.entryId, method: req.method, path: req.path });
         return inner(c, req.method, req.path, { body: req.body, actionId, env });
       }, commitKey);
-      return r.ok ? { ...r, changes: redactForRole(r.changes, await seesOf(c), req.path).value as typeof r.changes } : r;
+      if (!r.ok) return r;
+      const changes = await withoutCleanerPay(c, r.changes);
+      return { ...r, changes: redactForRole(changes, await seesOf(c), req.path).value as typeof r.changes };
     },
   };
 }

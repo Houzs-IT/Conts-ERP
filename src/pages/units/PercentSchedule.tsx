@@ -34,13 +34,13 @@ function scopeNote(kind: PriceKind, unit: ScheduleUnit | null): string {
 }
 
 /** Prices up or down by one percent from a date: cleaning for all units or one, maintenance for the chosen catalog items. */
-export function PercentSchedule({ kind, targets, unit, onSaved }: { kind: PriceKind; targets: PriceTarget[]; unit: ScheduleUnit | null; onSaved: () => void }) {
+export function PercentSchedule({ kind, targets, unit, showInternal, onSaved }: { kind: PriceKind; targets: PriceTarget[]; unit: ScheduleUnit | null; showInternal: boolean; onSaved: () => void }) {
   const toast = useToast();
   const [from, setFrom] = useState('');
   const [lastDay, setLastDay] = useState('');
   const [direction, setDirection] = useState<Direction>('increase');
   const [percent, setPercent] = useState<number | null>(null);
-  const [appliesTo, setAppliesTo] = useState<AppliesTo>('both');
+  const [appliesTo, setAppliesTo] = useState<AppliesTo>(showInternal ? 'both' : 'owner');
   const [shouldIncludeOwn, setShouldIncludeOwn] = useState(true);
   const [previews, setPreviews] = useState<Record<string, TargetPreview>>({});
   const [isBusy, setIsBusy] = useState(false);
@@ -78,7 +78,7 @@ export function PercentSchedule({ kind, targets, unit, onSaved }: { kind: PriceK
   const unchangedCount = targets.length - shownTargets.length;
   const previewBackOn = Object.values(previews).flatMap(targetPreview => ('preview' in targetPreview && targetPreview.preview.backOn ? [targetPreview.preview.backOn] : []))[0];
   const figuresText = ({ before, after }: { before: PriceFigures; after: PriceFigures }): string =>
-    `Owner ${changeText(before.owner_price, after.owner_price)} · ${internalLabel} ${changeText(before.internal_cost, after.internal_cost)}`;
+    `Owner ${changeText(before.owner_price, after.owner_price)}${showInternal ? ` · ${internalLabel} ${changeText(before.internal_cost, after.internal_cost)}` : ''}`;
 
   async function schedule() {
     setIsBusy(true);
@@ -100,8 +100,8 @@ export function PercentSchedule({ kind, targets, unit, onSaved }: { kind: PriceK
       <Segmented<Direction> label="Increase or decrease" value={direction} onChange={setDirection}
         options={[{ key: 'increase', label: 'Increase' }, { key: 'decrease', label: 'Decrease' }]} />
       <PercentInput label="By how much" placeholder="0" min={0} max={direction === 'decrease' ? 100 : 1000} value={percent} onChange={setPercent} />
-      <Segmented<AppliesTo> label="Apply to" value={appliesTo} onChange={setAppliesTo}
-        options={[{ key: 'both', label: 'Both' }, { key: 'owner', label: 'Owner price' }, { key: 'internal', label: internalLabel }]} />
+      {showInternal && <Segmented<AppliesTo> label="Apply to" value={appliesTo} onChange={setAppliesTo}
+        options={[{ key: 'both', label: 'Both' }, { key: 'owner', label: 'Owner price' }, { key: 'internal', label: internalLabel }]} />}
       <span className="text-meta text-muted-ink">{scopeNote(kind, unit)}</span>
       {canIncludeOwn && (
         <label className="flex items-center justify-between gap-3 min-h-11">

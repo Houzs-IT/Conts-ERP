@@ -1,7 +1,8 @@
 import { type Env, one, run, json, fail, audit, nowIso, mytToday } from '../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
 import { mayWork } from '../../../_lib/access';
-import { hasServicePrices, itemView, loadPrices, checkItem, priceGrids, ITEM_WRITERS } from '../../../_lib/servicePrices';
+import { isPayHidden, maySeeCleanerPay } from '../../../_lib/cleaningPowers';
+import { hasServicePrices, itemView, loadPrices, checkItem, priceGrids, ITEM_WRITERS, withoutCost } from '../../../_lib/servicePrices';
 
 /** GET /api/operations/service-prices/:id — one item, its prices in force today and its price history: every dated
  *  change, newest first, with who set it, and how many jobs were priced from the item. */
@@ -12,14 +13,14 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a system update from IT.', 501);
   const item = await one<any>(env, 'SELECT * FROM service_items WHERE id = ?', String(params.id));
   if (!item) return fail('NOT_FOUND', 'That item no longer exists.', 404);
-  const rows = (await loadPrices(env)).get(item.id) ?? [];
+  const rows = withoutCost(await loadPrices(env), [item], domain => isPayHidden(session, domain)).get(item.id) ?? [];
   const today = mytToday();
   const byDate = new Map<string, typeof rows>();
   for (const r of rows) byDate.set(r.effective_from, [...(byDate.get(r.effective_from) ?? []), r]);
   const currentFrom = [...byDate.keys()].find(d => d <= today) ?? null;
   const used = await one<{ n: number }>(env, `SELECT (SELECT COUNT(*) FROM tasks WHERE service_item_id = ?) + (SELECT COUNT(*) FROM maintenance_issues WHERE sku_id = ?) AS n`, item.id, item.id);
   return json({
-    ...itemView(item, rows, today, await priceGrids(env)), today, jobs: Number(used?.n ?? 0),
+    ...itemView(item, rows, today, await priceGrids(env)), today, jobs: Number(used?.n ?? 0), showPay: maySeeCleanerPay(session),
     history: [...byDate.entries()].map(([effectiveFrom, list]) => ({
       effectiveFrom, status: effectiveFrom > today ? 'scheduled' : effectiveFrom === currentFrom ? 'current' : 'past',
       note: list[0].note ?? null, setBy: list[0].created_by_name ?? null, setAt: list[0].created_at,

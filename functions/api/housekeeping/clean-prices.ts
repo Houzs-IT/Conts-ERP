@@ -1,7 +1,7 @@
 import { maySeeCleanerPay, maySetCleaningPrices } from '../../_lib/cleaningPowers';
 import { type Env, all, json, fail, audit, mytToday } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
-import { hasServicePrices, hasGuestPrices, bedPricingMode, priceGrids, loadPrices, itemView, serviceBook, writePriceSets, type ServiceItem } from '../../_lib/servicePrices';
+import { hasServicePrices, hasGuestPrices, bedPricingMode, priceGrids, loadPrices, itemView, serviceBook, writePriceSets, keepStoredCost, wouldDropPay, BED_PAY_FIRST, type ServiceItem, type PriceSet } from '../../_lib/servicePrices';
 import { bedCountRows, countedBeds, parseBeds } from '../../_lib/bedPricing';
 import { checkCleanTable, type CleanFigures } from '../../_lib/cleanTable';
 
@@ -74,12 +74,18 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return fail('NOT_CONFIGURED', 'Guest prices need a system update from IT.', 501);
   }
   const rows = (list: typeof set.basic) => list.map(r => (guestPrices ? r : { layout: r.layout, ownerPrice: r.ownerPrice, internalCost: r.internalCost }));
-  await writePriceSets(env, [
-    { itemId: basic.id, set: { effectiveFrom: set.effectiveFrom, note: set.note, rows: rows(set.basic) } },
-    { itemId: deep.id, set: { effectiveFrom: set.effectiveFrom, note: set.note, rows: rows(set.deep) } },
-  ], session.userId);
+  const mayPay = maySeeCleanerPay(session);
+  const written = (list: typeof set.basic): PriceSet => {
+    const change = { effectiveFrom: set.effectiveFrom, note: set.note, rows: rows(list) };
+    return mayPay ? change : keepStoredCost(change);
+  };
+  if (!mayPay) {
+    const had = await loadPrices(env);
+    if (wouldDropPay(basic, had.get(basic.id) ?? [], written(set.basic), mode) || wouldDropPay(deep, had.get(deep.id) ?? [], written(set.deep), mode)) return fail('FORBIDDEN', BED_PAY_FIRST, 403);
+  }
+  await writePriceSets(env, [{ itemId: basic.id, set: written(set.basic) }, { itemId: deep.id, set: written(set.deep) }], session.userId);
   const logged = (item: ServiceItem, list: typeof set.basic) => ({ actorId: session.userId, actorLabel: session.fullName, action: 'service_item.prices',
-    entityTable: 'service_items', entityId: item.id, after: { code: item.code, effectiveFrom: set.effectiveFrom, note: set.note, rows: list, from: 'cleaning price table' } });
+    entityTable: 'service_items', entityId: item.id, after: { code: item.code, effectiveFrom: set.effectiveFrom, note: set.note, rows: written(list).rows, from: 'cleaning price table' } });
   await audit(env, logged(basic, set.basic));
   await audit(env, logged(deep, set.deep));
   return json({ ok: true, effectiveFrom: set.effectiveFrom, saved: set.basic.length });
