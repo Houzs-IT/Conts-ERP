@@ -16,7 +16,7 @@ import { APPROVALS_PATH, SWITCHES_PATH } from '../_lib/aiConnector';
 import { connectorLandingOk } from '../_lib/mcpCatalog';
 import { MCP_TOKEN_PREFIX, resolveAccessToken, type McpIdentity } from '../_lib/mcpStore';
 import { asReviewer, reviewUnavailable, sideOfRequest } from '../_lib/review';
-import { matchRoute } from '../_lib/mcpRoutes';
+import { exactAddress, matchRoute } from '../_lib/mcpRoutes';
 import { apiRoutes, apiWriteRoutes } from '../_lib/apiRoutes.generated';
 
 /**
@@ -214,6 +214,10 @@ async function realPerson(env: Env, request: Request, userId: string): Promise<s
 
 const handle: PagesFunction<Env> = async ({ request: asked, env, next, waitUntil }) => {
   const route = `${asked.method} ${new URL(asked.url).pathname.replace(/\/+$/, '')}`;
+  // Before anything else: every list below, and the public one, reads the address letter for letter.
+  if (!exactAddress(asked.method === 'GET' || asked.method === 'HEAD' ? apiRoutes() : apiWriteRoutes(), new URL(asked.url).pathname, asked.method === 'HEAD' ? 'GET' : asked.method)) {
+    return fail('NOT_FOUND', 'That address does not exist.', 404);
+  }
   if (asked.method === 'OPTIONS' || PUBLIC.has(route)) return next();
 
   const viaConnector = await connectorRequest(asked, env);
