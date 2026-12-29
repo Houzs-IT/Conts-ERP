@@ -24,11 +24,11 @@ const { recordBillsWhenQuiet } = await import('../../functions/_lib/ownerLedger.
 
 const LIVE = {
   SCM_ENGINE_API: 'https://live-engine.example', SCM_ENGINE_SITE: 'https://live-screens.example',
-  SCM_ENGINE_SSO_SECRET: 'live-sign-on-secret-0123456789012345',
+  SCM_ENGINE_SSO_SECRET: 'live'.repeat(9),
 };
 const COPY = {
   REVIEW_SCM_ENGINE_API: 'https://copy-engine.example', REVIEW_SCM_ENGINE_SITE: 'https://copy-screens.example',
-  REVIEW_SCM_ENGINE_SSO_SECRET: 'copy-sign-on-secret-0123456789012345',
+  REVIEW_SCM_ENGINE_SSO_SECRET: 'copy'.repeat(9),
 };
 const base = { SESSION_SECRET: 'zztest-session-secret', HYPERDRIVE: {}, REVIEW_HYPERDRIVE: {}, ...LIVE };
 const withCopy = { ...base, ...COPY };

@@ -35,9 +35,9 @@ const GOOD = {
   SESSION_SIGNING_KEY: "invented-session-signing-key",
   PUBLIC_APP_URL: "https://copy-screens.example",
   REVIEW_PROJECT_REF: REF,
-  REVIEW_SSO_SECRET: "copy-sign-on-secret-0123456789012345",
+  REVIEW_SSO_SECRET: "copy".repeat(9),
 } as unknown as ReviewBindings;
-const LIVE_SECRET = "live-sign-on-secret-0123456789012345";
+const LIVE_SECRET = "live".repeat(9);
 const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext;
 const ask = (path: string, method = "GET") => new Request(`https://copy-engine.example${path}`, { method });
 
