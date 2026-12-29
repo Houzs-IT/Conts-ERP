@@ -123,6 +123,7 @@ export function ReceiptsAndPayments() {
     "Money counts on the day it came into or left a bank or cash account, petty cash included; a move between the company's own accounts is neither a receipt nor a payment.",
     "A receipt or payment is in the department its lines are tagged to; one that pays a supplier's bill is in the bill's own, under what the bill was for.",
     "Salaries, EPF, SOCSO, EIS, PCB, SKBBK and HRDF paid are under the accounts and departments of the last month-end salary journal before the payment, in the same proportions.",
+    "Money sent to Dream Crafter, less what it sent back, is its salaries up to what that journal has for them; more than that is with the loans and related parties.",
     ...(view === "rental" ? [
       "The categories are those of Rental's Profit and loss, with money received and paid in place of what was earned and owed, so its totals are not the same as there.",
       "Additional deductions and Misc are not here: they are charges, not payments. The cleaning is on the page of the Cleaning team, which pays it. The rent of a unit we only manage is in Income, and what was passed on to its owner in Owners' part.",

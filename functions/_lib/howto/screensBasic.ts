@@ -132,7 +132,7 @@ export const LEDGER_PURPOSE: Record<string, string> = {
   'payment-vouchers': 'Payments out to suppliers and contractors, from draft to checked, approved and posted.',
   'money-received': 'Receipts of money in (sundry income, other debtors), posted when saved.',
   'bank-reconciliation': 'Matching the bank statement to the books.',
-  'journal-entries': "Journal entries. Upload payroll fills the month-end salary journal from HR's payroll summary of The Conts and of Dream Crafter (Excel), to check and save.",
+  'journal-entries': "Journal entries. Upload payroll fills the month-end salary journal from HR's payroll summary of The Conts and of Dream Crafter (Excel), to check and save. What Dream Crafter's staff cost is owed to Dream Crafter there (account 360-0020), and the money sent to it every month pays that back.",
   'general-ledger': 'The general ledger by account.',
   'trial-balance': 'The trial balance.',
   'profit-and-loss': "Profit and loss for the whole company, for a month, the months before it or the year to date, with each department's totals.",

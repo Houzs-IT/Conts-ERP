@@ -26,7 +26,8 @@
 // the bills it settled: the accounts, department and team of the bills' own lines, as the Profit and loss has them.
 // AutoCount's payments (until November 2026) do not say which bill they paid: they are read through the supplier's bills by
 // their amounts (autocount-payments.ts). One with no bill to go by is under its department's own costs. A payment of salaries
-// owed is read through the month's salary journal in the same way (salary-payments.ts).
+// owed is read through the month's salary journal in the same way, and so is money sent to Dream Crafter for its own
+// (salary-payments.ts).
 //
 // A row opens to the names its money goes by (owner, 28 Dec 2026: more detail, and rows that open): on a customers' or a
 // suppliers' account whose it is, and under each the units or projects it was for; on any other account the unit or project,
