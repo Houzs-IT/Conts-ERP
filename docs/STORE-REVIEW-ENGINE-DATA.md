@@ -15,7 +15,8 @@ set up, those screens stay closed to the store reviewer, as before. Nothing here
   is built, so build it again before a store submission;
 - the same buildings, owners, units and repairs as the app copy (one list in `scripts/lib/review-seed.mjs`; `npm test`
   fails if one the app copy shows is missing here). What the reviewer changes later the app sends across itself, to
-  `/api/review-rows` on the copy's Worker (the live engine has no such address);
+  `/api/review-rows` on the copy's Worker (the live engine has no such address), and the answer brings back the utility
+  bills' payment requests, so Utility bills shows them as finance has them;
 - what recording and paying owners needs in the books: the two suppliers owed, the accounts their bills and vouchers
   post to, and one invented bank to pay from.
 
@@ -62,7 +63,8 @@ It builds the copy and the engine's screens locally, signs in as the reviewer an
 
 `scripts/review-engine/app-check.mjs` takes the same variable and runs the app in review with the engine copy on. It
 hands in receipts for a sample job, a job just picked up and a job reopened, adds a unit and hands in a repair receipt
-and sends an electricity bill for it, and deletes and re-adds a unit under the same number. It needs the app and the
+and sends an electricity bill for it, withdraws, resends and rejects that bill's request, reads two receipt photos, and
+deletes and re-adds a unit under the same number. It needs the app and the
 engine installed, `openssl`, and nothing hosted.
 
 The screens check does not look at every tab or panel of a screen, and the map itself needs a map key the check does

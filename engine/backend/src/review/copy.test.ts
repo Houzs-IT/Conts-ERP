@@ -109,6 +109,20 @@ describe("outside calls", () => {
     expect((await post("https://api.resend.com/emails", { to: "a@example.com" })).id).toMatch(/^demo-/);
     const read = await post("https://api.anthropic.com/v1/messages", { system: "You read ONE incoming bill/invoice.", messages: [] });
     expect(JSON.parse(read.content[0].text).vendorName).toBeTruthy();
+    const bill = async (system: string, data: string) => JSON.parse((await post("https://api.anthropic.com/v1/messages", { system,
+      messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data } }] }] })).content[0].text) as Record<string, unknown>;
+    for (const [prompt, fields] of [
+      ["ONE incoming bill/invoice", ["vendorName", "totalRm", "invoiceNumber"]],
+      ["SUPPLIER INVOICE (a printed bill", ["supplierName", "totalAmount", "invoiceNumber"]],
+      ["supplier DELIVERY ORDER documents", ["supplierName", "doNo"]],
+      ["workshop documents for a lorry fleet", ["workshopName", "totalRm", "docNo"]],
+      ["ONE page of a Malaysian utility bill", ["amountDue", "accountNoVisible", "invoiceNo"]],
+      ["CARD-TERMINAL / payment receipt", ["amountRm", "approvalCode"]],
+    ] as const) {
+      const [one, same, other] = [await bill(prompt, "Zmlyc3Q="), await bill(prompt, "Zmlyc3Q="), await bill(prompt, "c2Vjb25k")];
+      expect(same, prompt).toEqual(one);
+      for (const field of fields) expect(other[field], `${prompt}: ${field}`).not.toEqual(one[field]);
+    }
     const map = await (await stood("https://maps.googleapis.com/maps/api/geocode/json?address=1+Example+Road")).json() as Answer;
     expect(map.results[0].geometry.location.lat).toBeGreaterThan(2);
     const route = await (await stood("https://maps.googleapis.com/maps/api/directions/json?origin=a&destination=b&waypoints=optimize:true|c|d")).json() as Answer;
@@ -184,8 +198,11 @@ describe("the app's units and repairs", () => {
   });
 
   it("are kept when the app signed for them, and by nobody else", async () => {
-    const save = vi.fn(async () => {});
-    expect((await takeRows(await send(LISTS, secret), GOOD, secret, save)).status).toBe(200);
+    const requests = [{ id: "r1", requestNo: "DEMO-1", status: "SUBMITTED" }];
+    const save = vi.fn(async () => requests);
+    const taken = await takeRows(await send(LISTS, secret), GOOD, secret, save);
+    expect(taken.status).toBe(200);
+    expect(await taken.json()).toEqual({ ok: true, requests });
     expect(save).toHaveBeenCalledWith(GOOD.HYPERDRIVE!.connectionString, LISTS);
     save.mockClear();
     for (const key of [null, LIVE_SECRET]) expect((await takeRows(await send(LISTS, key), GOOD, secret, save)).status).toBe(401);

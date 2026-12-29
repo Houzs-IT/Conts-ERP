@@ -581,6 +581,30 @@ try {
   ok('the books\' figures for owners are invented, not blank', owed, owed.json?.units?.some((u) => u.sen > 0));
   const bills = await post('/api/expenses/utilities/payment-requests', { expenseIds: ['rv-expense-2'], provider: 'Water' });
   ok('a utility bill is sent for payment in the copy', bills, !!bills.json?.requestNo);
+  const billShows = async (name, status) => {
+    const r = await get(`/api/expenses/utility-listing?by=request&from=${month}&to=${month}`);
+    const q = r.json?.bills?.find((b) => b.id === 'rv-expense-2')?.request;
+    check(name, q?.no === bills.json?.requestNo && q?.status === status, `${r.status} ${JSON.stringify(q ?? null)}`);
+  };
+  const dropBill = () => call('DELETE', '/api/expenses/rv-expense-2', { cookie: office.cookie });
+  const billStays = async (name) => { const r = await dropBill(); check(name, r.status === 409 && r.json?.error?.code === 'ON_REQUEST', `${r.status} ${r.text.slice(0, 200)}`); };
+  await billShows('...and shows by payment request', 'SUBMITTED');
+  await billStays('...so the bill cannot be deleted');
+  const claimed = (await get('/api/claims/requests')).json?.requests?.find((r) => r.id === bills.json?.id);
+  check('...it lists on My claims, made from bills', claimed?.fromBills === true && claimed.lines?.length === 1 && !!claimed.payeeName, JSON.stringify(claimed ?? null));
+  ok('...where it is withdrawn', await post(`/api/claims/requests/${bills.json?.id}/withdraw`, {}));
+  await billShows('...and the bill shows it withdrawn', 'WITHDRAWN');
+  ok('...it is sent again', await post(`/api/expenses/utilities/payment-requests/${bills.json?.id}/resend`, {}));
+  await billShows('...and shows with finance again', 'SUBMITTED');
+  await billStays('...so the bill still cannot be deleted');
+  ok('...withdrawn once more', await post(`/api/claims/requests/${bills.json?.id}/withdraw`, {}));
+  ok('...the bill can be deleted', await dropBill());
+
+  const photo = (n) => new Blob([`%PDF-1.4 sample ${n}`], { type: 'application/pdf' });
+  const reading = async (n) => { const r = await send('/api/claims/extract', cleaner.cookie, [['data', '{}'], ['file', photo(n)]]); ok(`paper ${n} gets a sample reading`, r, r.json?.amountSen > 0); return r.json; };
+  const [one, oneAgain, two] = [await reading(1), await reading(1), await reading(2)];
+  check('the same paper reads the same', JSON.stringify(one) === JSON.stringify(oneAgain), JSON.stringify([one, oneAgain]));
+  check('another paper reads another supplier, amount and number', ['vendorName', 'amountSen', 'invoiceNumber'].every((k) => one?.[k] !== two?.[k]), JSON.stringify([one, two]));
   await sql`insert into review.tasks (id, external_address, external_client, kind, state, title, amount, scheduled_for, created_at, updated_at)
     values ('rv-outside-1', '9 Sample Street', 'Sample Client', 'turnover', 'open', 'Outside clean', 12000, ${today + 'T11:00:00+08:00'}, ${stamp}, ${stamp})`;
   const invoiced = await post('/api/housekeeping/cleaning-invoices', { taskIds: ['rv-outside-1'], mode: 'combine', customerName: 'Sample Client' });

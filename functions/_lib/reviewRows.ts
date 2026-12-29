@@ -2,11 +2,23 @@
  *  engine reads the app's own tables; the copy of the engine is a database of its own, so a unit the reviewer adds, or a
  *  repair picked up, reopened or added since it was built, would be unknown or out of date there. Only reached with
  *  env.REVIEW and the copy's engine set (claimsForward.ts), so it never sends a real row. */
-import { type Env, one } from './db';
+import { type Env, one, run } from './db';
 import { type Session } from './auth';
 import { claimsAssertion } from './scmEngine';
 
 const rowsOf = (table: string, columns: string) => `(SELECT coalesce(json_agg(x), '[]'::json) FROM (SELECT ${columns} FROM ${table} ORDER BY id) x)`;
+
+/** Asked before a screen or a change reads whether finance has a utility bill's request (review.ts): real staff read
+ *  that from the engine's own table, the copy's app from what the engine answers here. */
+export const readsBillRequests = (path: string): boolean => /^\/api\/expenses(\/|$)/.test(path);
+
+/** The engine copy's utility bill requests as they stand, kept where review.utility_payment_requests() reads them. */
+async function keepBillRequests(env: Env, requests: unknown): Promise<void> {
+  if (!Array.isArray(requests) || !requests.length) return;
+  await run(env, `INSERT INTO stand_in AS t (kind, id, data, created_at)
+    SELECT 'utility-request', r ->> 'id', r, (r ->> 'createdAt')::timestamptz FROM jsonb_array_elements(?::text::jsonb) r
+    ON CONFLICT (kind, id) DO UPDATE SET data = excluded.data WHERE t.data IS DISTINCT FROM excluded.data`, JSON.stringify(requests));
+}
 
 /** Never throws: a copy that does not take the rows is still asked, and answers from what it holds. */
 export async function sendReviewRows(env: Env, session: Session): Promise<void> {
@@ -21,7 +33,8 @@ export async function sendReviewRows(env: Env, session: Session): Promise<void> 
       method: 'POST', headers: { 'content-type': 'application/json', 'x-conts-staff': await claimsAssertion(env, session) },
       body: row!.rows, signal: AbortSignal.timeout(10_000),
     });
-    if (!res.ok) console.error(`Review rows were not taken (${res.status})`);
+    if (!res.ok) return console.error(`Review rows were not taken (${res.status})`);
+    await keepBillRequests(env, (await res.json<{ requests?: unknown }>()).requests);
   } catch (e) {
     console.error('Review rows were not sent', e instanceof Error ? e.message : '');
   }
