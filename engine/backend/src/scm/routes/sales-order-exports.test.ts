@@ -136,6 +136,18 @@ describe('the export follows the list filters, every page, one company', () => {
     expect(lineCount).toBe(1_105);
   });
 
+  it('lines=0 answers the same orders and header fields in the same order, without a line', async () => {
+    const sos = Array.from({ length: 250 }, () => so());
+    const app = harness({ sos, lines: sos.map((h) => soLine(h)) });
+    // Light first: the stand-in database hands out its own row objects, and the full read writes `lines` on them.
+    const light = await get(app, '?sort=doc_no:asc&lines=0');
+    const full = await get(app, '?sort=doc_no:asc');
+    expect(light.status).toBe(200);
+    expect(light.body).toMatchObject({ total: 250, lineCount: 0, next: null });
+    expect(light.body.salesOrders).toEqual(full.body.salesOrders.map(({ lines: _lines, ...header }) => header));
+    expect(light.body.salesOrders[0]!.ac_doc_no).toMatch(/^SO-/);
+  });
+
   it('never exports another company\'s orders or lines', async () => {
     const mine = so({ doc_no: 'SO-SHARED-NO' });
     const theirs = so({ company_id: 2, doc_no: '2990-SO-000001' });

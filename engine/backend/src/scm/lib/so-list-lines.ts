@@ -20,6 +20,7 @@ import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { scopeToCompany, type CompanyScopeCtx } from './companyScope';
 import { lookupByIds, type ExportWindow } from './document-line-export';
+import { mapBounded } from './concurrency';
 import { chunkIn } from './paginate-all';
 import { fromSoList, orderSoList, type SoListRead } from './so-list-read';
 import { buildSoListRows, type SoDeliverableMap, type SoListRow } from './so-list-rows';
@@ -124,6 +125,44 @@ type HeaderFields = SoListRow & {
   sales_location?: string | null;
 };
 
+/* AutoCount's number, a base-table column the list's view does not carry. */
+const readAcDocNos = (sb: Sb, c: CompanyScopeCtx, docNos: string[]) =>
+  chunkIn<{ doc_no: string; linked_ac_docno: string | null }>(docNos, (batch, from, to) =>
+    scopeToCompany(sb.from('mfg_sales_orders').select('doc_no, linked_ac_docno'), c)
+      .in('doc_no', batch).order('doc_no', { ascending: true }).range(from, to) as Res<never>);
+
+/* Staff by the ids of rows already read under the company scope. */
+const readStaffNames = (sb: Sb, rows: HeaderFields[]) =>
+  lookupByIds<{ id: string; name: string | null }>(
+    rows.map((r) => r.salesperson_id ?? null),
+    (batch, from, to) => sb.from('staff').select('id, name')
+      .in('id', batch).order('id', { ascending: true }).range(from, to) as Res<never>);
+
+function bookHeaderOf(r: HeaderFields, acDocNo: string | null, staffName: string | null): SoBookHeader {
+  const inBook = acDocNo != null;
+  return {
+    ac_doc_no: acDocNo ?? (r.doc_no || null),
+    ac_debtor_code: inBook ? (text(r.debtor_code) ?? AC_DEBTOR_CODE) : text(r.debtor_code),
+    ac_agent: inBook ? resolveAcAgent(r.agent, staffName) : (text(r.agent) ?? staffName),
+    ac_venue: inBook ? bookSpellingOrOwn(r.venue, VENUE_MAP) : text(r.venue),
+    ac_branding: inBook ? bookSpellingOrOwn(r.branding, BRANDING_MAP) : text(r.branding),
+  };
+}
+
+/** The order's AutoCount header spellings alone, for a screen that shows no line (the project list's order columns). */
+async function attachSoBookHeaders(sbIn: unknown, c: CompanyScopeCtx, rows: HeaderFields[]): Promise<{ error: string | null; lineCount: number }> {
+  const sb = sbIn as Sb;
+  const docNos = [...new Set(rows.map((r) => r.doc_no).filter((d): d is string => !!d))];
+  const [base, staff] = await Promise.all([readAcDocNos(sb, c, docNos), readStaffNames(sb, rows)]);
+  if (base.error) return { error: `sales order headers: ${base.error.message}`, lineCount: 0 };
+  if (staff.error) return { error: `staff: ${staff.error}`, lineCount: 0 };
+  const acDocNo = new Map(base.data.map((b) => [b.doc_no, text(b.linked_ac_docno)]));
+  for (const r of rows) {
+    Object.assign(r, bookHeaderOf(r, acDocNo.get(r.doc_no ?? '') ?? null, r.salesperson_id ? text(staff.byId.get(r.salesperson_id)?.name) : null));
+  }
+  return { error: null, lineCount: 0 };
+}
+
 /**
  * Attach `lines` (SoListLine[], printed order) and the order's AutoCount header
  * spellings (SoBookHeader) to each row. `deliverable` is the delivered /
@@ -149,10 +188,7 @@ export async function attachSoLines(
      another they were ten waits on each opening of the list. */
   const [lineRead, base, { lines: doLines, parents: dos }, { lines: poLines, parents: pos }, wh, staff, bound] = await Promise.all([
     linesRead,
-    /* AutoCount's number — a base-table column the list's view does not carry. */
-    chunkIn<{ doc_no: string; linked_ac_docno: string | null }>(docNos, (batch, from, to) =>
-      scopeToCompany(sb.from('mfg_sales_orders').select('doc_no, linked_ac_docno'), c)
-        .in('doc_no', batch).order('doc_no', { ascending: true }).range(from, to) as Res<never>),
+    readAcDocNos(sb, c, docNos),
     /* Delivery order lines: DO numbers (not cancelled) and qty on a DO that has
        not shipped by the app's rule (doCountsAsDelivered). */
     withParents(
@@ -170,15 +206,12 @@ export async function attachSoLines(
         read.data.map((l) => l.purchase_order_id),
         (batch, from, to) => scopeToCompany(sb.from('purchase_orders').select('id, po_number, status'), c)
           .in('id', batch).order('id', { ascending: true }).range(from, to) as Res<never>)),
-    /* Warehouses and staff by the ids of rows already read under the company scope. */
+    /* Warehouses by the ids of rows already read under the company scope. */
     linesRead.then((read) => lookupByIds<{ id: string; code: string | null; name: string | null }>(
       read.data.map((l) => l.warehouse_id),
       (batch, from, to) => sb.from('warehouses').select('id, code, name')
         .in('id', batch).order('id', { ascending: true }).range(from, to) as Res<never>)),
-    lookupByIds<{ id: string; name: string | null }>(
-      rows.map((r) => r.salesperson_id ?? null),
-      (batch, from, to) => sb.from('staff').select('id, name')
-        .in('id', batch).order('id', { ascending: true }).range(from, to) as Res<never>),
+    readStaffNames(sb, rows),
     /* The write-back's own binding map, so an item resolves as the book was sent it. */
     linesRead
       .then((read) => bindingsFor(sb as never, (c.get('companyId') as number | undefined) ?? null, read.data.map((l) => l.item_code ?? '')))
@@ -231,13 +264,7 @@ export async function attachSoLines(
     const docNo = r.doc_no ?? '';
     const inBook = acDocNo.get(docNo) != null;
     const staffName = r.salesperson_id ? text(staff.byId.get(r.salesperson_id)?.name) : null;
-    const book: SoBookHeader = {
-      ac_doc_no: acDocNo.get(docNo) ?? (docNo || null),
-      ac_debtor_code: inBook ? (text(r.debtor_code) ?? AC_DEBTOR_CODE) : text(r.debtor_code),
-      ac_agent: inBook ? resolveAcAgent(r.agent, staffName) : (text(r.agent) ?? staffName),
-      ac_venue: inBook ? bookSpellingOrOwn(r.venue, VENUE_MAP) : text(r.venue),
-      ac_branding: inBook ? bookSpellingOrOwn(r.branding, BRANDING_MAP) : text(r.branding),
-    };
+    const book = bookHeaderOf(r, acDocNo.get(docNo) ?? null, staffName);
     const lines: SoListLine[] = [...(byDoc.get(docNo) ?? [])].sort(byLinePosition).map((l) => {
       const item = inBook
         ? bookLineItem({ itemCode: l.item_code, description: l.description, category: l.item_group, uom: l.uom }, null, { bindings })
@@ -279,6 +306,8 @@ export async function attachSoLines(
 /* buildSoListRows sizes its per-doc reads for one list page (≤ 100 orders); the
    export hands it the matched orders in pages of that size. */
 const ROW_PAGE = 100;
+/* Pages read at the same time: one after another, 400 orders were four waits. */
+const PAGES_AT_ONCE = 3;
 
 export type SoExportRows =
   | { error: string }
@@ -287,7 +316,8 @@ export type SoExportRows =
 /**
  * One WINDOW of the sales orders the list's filter matches, in the list's own
  * row shape — buildSoListRows, the list handler's builder — each carrying
- * `lines`. `next` is the offset of the following window, null after the last.
+ * `lines` (left out when `withLines` is false: the same rows without the line reads).
+ * `next` is the offset of the following window, null after the last.
  */
 export async function buildSoExportRows(
   sb: Variables['supabase'],
@@ -296,18 +326,19 @@ export async function buildSoExportRows(
   sort: string | null,
   listCols: string,
   window: ExportWindow,
+  withLines: boolean,
 ): Promise<SoExportRows> {
   const head = await orderSoList(read.header(fromSoList(sb, listCols)), sort)
     .range(window.offset, window.offset + window.limit - 1);
   if (head.error) return { error: `sales orders: ${head.error.message}` };
   const rows = (head.data ?? []) as unknown as SoListRow[];
-  let lineCount = 0;
-  for (let i = 0; i < rows.length; i += ROW_PAGE) {
-    const page = rows.slice(i, i + ROW_PAGE);
+  const pages = Array.from({ length: Math.ceil(rows.length / ROW_PAGE) }, (_, i) => rows.slice(i * ROW_PAGE, (i + 1) * ROW_PAGE));
+  const attached = await mapBounded(pages, PAGES_AT_ONCE, async (page) => {
     const deliverable = await buildSoListRows(sb, c, page);
-    const attached = await attachSoLines(sb, c, page, deliverable);
-    if (attached.error) return { error: attached.error };
-    lineCount += attached.lineCount;
-  }
+    return withLines ? attachSoLines(sb, c, page, deliverable) : attachSoBookHeaders(sb, c, page);
+  });
+  const failed = attached.find((part) => part.error !== null);
+  if (failed?.error) return { error: failed.error };
+  const lineCount = attached.reduce((sum, part) => sum + part.lineCount, 0);
   return { error: null, salesOrders: rows, total: rows.length, lineCount, next: rows.length === window.limit ? window.offset + window.limit : null };
 }
