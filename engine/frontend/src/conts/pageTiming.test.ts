@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
-import { pageOf, requestStarted, startFrameTimings } from "./pageTiming";
+import { describe, expect, it, vi } from "vitest";
+import { pageOf, requestStarted, requestTimes, startFrameTimings } from "./pageTiming";
 
 const routes = [...readFileSync(resolve(__dirname, "../App.tsx"), "utf8").matchAll(/path="(\/[^"]*)"/g)].map((m) => m[1]);
 
@@ -29,5 +29,15 @@ describe("the page name of a supply chain screen", () => {
     await new Promise((r) => setTimeout(r, 1200));
     window.dispatchEvent(new Event("pagehide"));
     expect(seen).toMatchObject([{ page: "/scm/sales-orders/:id", n: 1 }]);
+  });
+
+  it("lists its requests without a record number, a search text or a token", () => {
+    const entry = {
+      name: "https://scm.test/api/scm/mfg-sales-orders/TC-SO-2611-913?search=Tan&token=abc",
+      startTime: 12.4, duration: 340.6, serverTiming: [{ name: "db", duration: 210.2 }],
+    };
+    const read = vi.spyOn(performance, "getEntriesByType").mockReturnValue([entry] as unknown as PerformanceEntryList);
+    expect(requestTimes()).toEqual([{ path: "/api/scm/mfg-sales-orders/:id", at: 12, ms: 341, server: "db 210" }]);
+    read.mockRestore();
   });
 });
