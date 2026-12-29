@@ -124,6 +124,8 @@ export function TagChips({ tags, counts }: { tags: { code: string; label: string
 }
 
 /** Long text cut to a few lines with "Show more", as Airbnb's cards do. */
+export const NO_WRITTEN_REVIEW = 'No written review, score only.';
+
 export function Clamp({ text, lines = 4 }: { text: string; lines?: number }) {
   const [open, setOpen] = useState(false);
   const long = text.length > lines * 90 || text.split('\n').length > lines;

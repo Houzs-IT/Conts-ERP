@@ -95,6 +95,7 @@ function LowReviews({ reviews }: { reviews: FieldKpiReview[] }) {
             <StatusBadge tone={review.cleanliness < DETAIL_MAX_RATING ? 'danger' : 'warning'} label={text.guestReviews.cleanliness(review.cleanliness)} size="sm" />
           </span>
           {review.comment && <p className="m-0 text-copy">{review.comment}</p>}
+          {!review.comment && !review.cleanlinessComment && <p className="m-0 text-copy text-muted-ink">{text.guestReviews.noWrittenReview}</p>}
           {review.cleanlinessComment && <p className="m-0 text-copy text-muted-ink">{review.cleanlinessComment}</p>}
           <span className="text-meta text-muted-ink">{[day(review.publishedOn), review.sharedBy > 1 && text.guestReviews.sharedBy(review.sharedBy)].filter(Boolean).join(' · ')}</span>
         </article>

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { averageText, cleanerKpi, readAirbnbReviews } from './cleanerKpi.ts';
+import { averageText, cleanerKpi, isDamagedText, readAirbnbReviews } from './cleanerKpi.ts';
 
 const creditsFor = (starCounts, sharedBy = 1) => starCounts.flatMap((count, index) => Array(count).fill({ rating: 5 - index, sharedBy }));
 const POLICY_MONTHS = [
@@ -52,4 +52,23 @@ test('a wrong file, a repeated code, a bad rating or a bad date is refused', () 
   assert.equal(readAirbnbReviews(HEADER, [SAMPLE_ROW, SAMPLE_ROW]).ok, false);
   assert.equal(readAirbnbReviews(HEADER, [{ ...SAMPLE_ROW, 'Cleanliness Rating': '' }]).ok, false);
   assert.equal(readAirbnbReviews(HEADER, [{ ...SAMPLE_ROW, 'Check-in': '2026-02-31' }]).ok, false);
+});
+
+const WINDOWS_TEXT = new TextDecoder('windows-1252');
+const openedInExcel = (text) => WINDOWS_TEXT.decode(new TextEncoder().encode(text));
+
+test('a file whose letters were broken by Excel is refused', () => {
+  for (const words of ['很感谢房东达人的包容', 'ดีครับ', '🙏', 'Noiré City', 'Great Stay ❤️', 'can’t wait']) {
+    assert.equal(isDamagedText(openedInExcel(words)), true, words);
+    assert.equal(isDamagedText(words), false, words);
+  }
+  assert.equal(isDamagedText('Noir\uFFFD City'), true);
+  assert.equal(isDamagedText('??????????'), true);
+  assert.deepEqual(readAirbnbReviews(HEADER, [{ ...SAMPLE_ROW, 'Public Review': openedInExcel('ดีครับ') }]), { ok: false, error: 'Text is damaged. Upload the original Airbnb file.' });
+});
+
+test('real reviews in any language, with accents, or with no words are accepted', () => {
+  for (const words of ['Why no towels???', 'We loved the café”…', 'Bien équipé », merci', 'NÃO GOSTEI', 'ÂGE', 'Très agréable à vivre', '👍🏼', '']) assert.equal(isDamagedText(words), false, words);
+  const file = readAirbnbReviews(HEADER, [{ ...SAMPLE_ROW, 'Public Review': '' }]);
+  assert.equal(file.reviews[0].comment, '');
 });

@@ -12,7 +12,7 @@ import { date as fmtDate, todayMyt, buildingName } from '../../lib/format';
 import { cx } from '../../lib/design-tokens';
 import { categoryLabel, isBadReview, scaleText, type Scale } from '../../lib/reviewRules';
 import type { BookingChannel } from '../../lib/types';
-import { Avatar, Clamp, NativeScore, Notice, TagChips, CategoryRow, splitBooking, stayLine } from './reviewUi';
+import { Avatar, Clamp, NO_WRITTEN_REVIEW, NativeScore, Notice, TagChips, CategoryRow, splitBooking, stayLine } from './reviewUi';
 
 export { Stars } from './reviewUi';
 
@@ -144,7 +144,7 @@ export function ReviewCard({ review, canReply, onChanged, compact }: {
           {parts.liked && <p className="m-0 text-copy leading-[1.55] flex gap-2"><span className="text-success shrink-0"><Icon name="Plus" size="sm" /></span><span><span className="sr-only">Liked: </span>{parts.liked}</span></p>}
           {parts.disliked && <p className="m-0 text-copy leading-[1.55] flex gap-2"><span className="text-critical shrink-0"><Icon name="Minus" size="sm" /></span><span><span className="sr-only">Disliked: </span>{parts.disliked}</span></p>}
         </div>
-      ) : r.comment ? <Clamp text={r.comment} /> : <p className="m-0 text-copy text-muted-ink">No written review, score only.</p>}
+      ) : r.comment ? <Clamp text={r.comment} /> : <p className="m-0 text-copy text-muted-ink">{NO_WRITTEN_REVIEW}</p>}
 
       {r.categories.length > 0 && (
         <div className="flex flex-col">

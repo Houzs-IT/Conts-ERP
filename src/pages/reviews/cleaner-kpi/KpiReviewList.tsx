@@ -4,7 +4,7 @@ import { SectionCard } from '../../../components/Card';
 import { StatusBadge } from '../../../components/StatusBadge';
 import { date, plural } from '../../../lib/format';
 import type { KpiReview, MatchProblem } from '../../../lib/cleanerKpi';
-import { Clamp, Stars } from '../reviewUi';
+import { Clamp, NO_WRITTEN_REVIEW, Stars } from '../reviewUi';
 
 const REVIEWS_SHOWN_FIRST = 10;
 
@@ -48,6 +48,7 @@ function ReviewWords({ review }: { review: KpiReview }) {
   return (
     <>
       {review.comment && <div className="max-w-[75ch] min-w-0"><Clamp text={review.comment} /></div>}
+      {!review.comment && !review.cleanlinessComment && <p className="m-0 text-copy text-muted-ink">{NO_WRITTEN_REVIEW}</p>}
       {review.cleanlinessComment && <p className="m-0 text-meta text-muted-ink [overflow-wrap:anywhere]">Cleanliness comment: {review.cleanlinessComment}</p>}
       {review.privateNote && (
         <div className="rounded-control bg-muted px-3 py-2 min-w-0">

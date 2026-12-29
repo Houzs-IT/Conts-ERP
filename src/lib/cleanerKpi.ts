@@ -165,6 +165,16 @@ export function readCategoryComments(commentText: string): CategoryComment[] {
     .map(({ category, comment }) => ({ category, comment: shorten(comment, MAX_COMMENT_LENGTH) }));
 }
 
+const UTF8_TAIL = '[\\u0080-\\u00BF\\u20AC\\u201A\\u0192\\u201E\\u2026\\u2020\\u2021\\u02C6\\u2030\\u0160\\u2039\\u0152\\u017D\\u2018\\u2019\\u201C\\u201D\\u2022\\u2013\\u2014\\u02DC\\u2122\\u0161\\u203A\\u0153\\u017E\\u0178]';
+const UTF8_READ_AS_WINDOWS_TEXT = new RegExp(`[\\u00C2-\\u00DF]${UTF8_TAIL}|[\\u00E0-\\u00EF]${UTF8_TAIL}{2}|[\\u00F0-\\u00F4]${UTF8_TAIL}{3}`, 'g');
+const ONLY_ORDINARY_PUNCTUATION = /^.[\u2018\u2019\u201C\u201D\u2026\u2013\u2014\u2022\u00A0\u00AB\u00BB\u00B7]+$/;
+const ONLY_LOST_LETTERS = /^\?{4,}$/;
+
+export const isDamagedText = (text: string): boolean =>
+  text.includes('\uFFFD')
+  || ONLY_LOST_LETTERS.test(text.replace(/\s/g, ''))
+  || (text.match(UTF8_READ_AS_WINDOWS_TEXT) ?? []).some(match => !ONLY_ORDINARY_PUNCTUATION.test(match));
+
 const readTags = (tagText: string): string[] => [...new Set(tagText.split(';')
   .map(tag => tag.slice(tag.indexOf(':') + 1).trim().toLowerCase())
   .filter(tag => tag && tag.length <= MAX_TAG_LENGTH))].slice(0, MAX_TAGS);
@@ -173,6 +183,7 @@ export function readAirbnbReviews(header: readonly string[], rows: readonly Reco
   const missing = REQUIRED_COLUMNS.filter(column => !header.includes(column));
   if (missing.length) return { ok: false, error: `This is not an Airbnb reviews file. Missing: ${missing.join(', ')}.` };
   if (!rows.length) return { ok: false, error: 'This file has no reviews in it.' };
+  if (rows.some(row => Object.values(row).some(cellText => isDamagedText(String(cellText ?? ''))))) return { ok: false, error: 'Text is damaged. Upload the original Airbnb file.' };
   const reviews: AirbnbReviewRow[] = [];
   const seenCodes = new Set<string>();
   for (const [index, row] of rows.entries()) {
