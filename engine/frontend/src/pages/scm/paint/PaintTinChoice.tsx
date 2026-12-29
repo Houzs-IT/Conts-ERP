@@ -90,7 +90,7 @@ export function PaintTinChoice({ paint, canSeeCosts, counts, suggestion, isWorki
                 ? 'Working out the tins...'
                 : suggestion
                   ? 'Add supplier prices to get a suggestion, or type the tins.'
-                  : 'Type the sqft to get the cheapest tins, or type the tins yourself.'}
+                  : 'Type the sqft or litres to get the cheapest tins, or type the tins yourself.'}
             </p>
           )}
         </div>

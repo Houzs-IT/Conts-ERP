@@ -113,7 +113,7 @@ export function PaintLineBlock({ lineName, draft, catalog, closedBy, canEdit, un
         {draft.rows.length > 0 && (
           <label className={styles.check}>
             <input type="checkbox" checked={draft.isCalculated} disabled={isSwitching} onChange={(event) => void toggleCalculated(event.target.checked)} />
-            <span>Calculate from sqft (optional)</span>
+            <span>Calculate from sqft or litres (optional)</span>
           </label>
         )}
       </div>
