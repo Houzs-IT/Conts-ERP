@@ -71,6 +71,7 @@ export const TITLES: Readonly<Partial<Record<string, string>>> = {
   "PUT /api/scm/accounting/reports/maintenance-spend/finance-lines/:lineId/charges": "Set the charges on a maintenance spend line",
   "POST /api/scm/accounting/reports/maintenance-spend/lines/:lineId/job": "Link a maintenance spend line to a job",
   "POST /api/scm/accounting/reports/performance/settings": "Change the sales performance rates",
+  "PUT /api/scm/accounting/reports/reno-performance/contracts/:docNo/signed-on": "Set the day a renovation order was signed",
   "PUT /api/scm/accounting/settings/ledger": "Change the ledger start date and financial year",
   "PATCH /api/scm/accounting/settlement/maintenance/bank": "Set the bank for card settlement",
   "PATCH /api/scm/accounting/settlement/maintenance/merchant": "Set up a card merchant for settlement",

@@ -22,7 +22,8 @@ type Sb = any;
 
 export type ContractRevenueLine = RevenueLine & { itemCode: string };
 
-const BILLING_ROWS = new Set(['RENO-PROGRESS', 'RENO-CREDIT']);
+/** The rows an instalment's bill or a credit adds to a contract: not work. */
+export const BILLING_ROWS: ReadonlySet<string> = new Set(['RENO-PROGRESS', 'RENO-CREDIT']);
 
 /** `total` shared over `weights` in proportion, floors first then one sen each to the largest remainders (ties: the
     earlier). All weights 0 → equally by count. A negative total is shared as its size, then negated. */
@@ -47,11 +48,12 @@ export function spreadByWeight(total: number, weights: number[]): number[] {
 }
 
 type SoRow = { id: string; item_code: string | null; total_sen: number | null; cancelled: boolean | null; line_no: number | null };
-type DocLineRow = { section_id: string; so_item_id: string | null; qty: number | null; measure: string | number | null; unit_price_sen: number | null; amount_override_sen: number | null; is_foc: boolean | null };
+export type DocLineRow = { section_id: string; so_item_id: string | null; qty: number | null; measure: string | number | null; unit_price_sen: number | null; amount_override_sen: number | null; is_foc: boolean | null };
 
 const errText = (e: unknown): string => (e as { message?: string })?.message ?? String(e);
 
-function nominalSen(l: DocLineRow): number {
+/** What a line inside a lump sum would come to on its own: its share of the lump sum goes by this. */
+export function nominalSen(l: DocLineRow): number {
   if (l.is_foc) return 0;
   if (l.amount_override_sen != null) return Number(l.amount_override_sen);
   const price = Number(l.unit_price_sen ?? 0);

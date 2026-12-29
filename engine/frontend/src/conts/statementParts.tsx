@@ -5,9 +5,10 @@
 //   · StatementHead      — the title, and the toolbar that sets them, with Excel and PDF;
 //   · StatTiles          — the four figures for the period;
 //   · SideTable          — a small table beside the statement;
+//   · ChecksCard         — what finance should check beside it;
 //   · StatementTable     — one column for one month, or the months together first and then each month, newest first.
 // A figure is the positive amount it is; only one below zero prints in parentheses (fmtSenPlain, as every Finance report).
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ChevronDown, ChevronLeft, ChevronRight, Download, Printer } from "lucide-react";
 import { fmtSenPlain } from "../vendor/shared/format";
@@ -18,7 +19,7 @@ import { generateReportPdf } from "../vendor/scm/lib/report-sheet-pdf";
 import { fiscalYearStart, useLedgerSettings } from "./ledgerSettings";
 import { shiftMonth, thisMonth } from "./months";
 import { VisibleWidth } from "./VisibleWidth";
-import { LEVELS, MONTH_NAMES, SPANS, cellOf, monthWords, periodColumns, spanLabel, spanMonths, type SideColumn, type Span } from "./profitAndLossData";
+import { LEVELS, MONTH_NAMES, SPANS, cellOf, monthWords, periodColumns, spanLabel, spanMonths, type SideColumn, type Span, type Tiles } from "./profitAndLossData";
 
 /* The design's look, on the engine's own colours, so night mode follows. */
 export const C = {
@@ -105,6 +106,11 @@ export function Choice<T extends string>({ label, options, value, onChange }: {
   );
 }
 
+/** A button of the toolbar. */
+export const ToolButton = (props: ButtonHTMLAttributes<HTMLButtonElement>) => (
+  <button type="button" {...props} style={{ ...box, height: 36, padding: "0 12px", font: "inherit", fontSize: 13, color: C.ink, cursor: "pointer" }} />
+);
+
 function MonthPicker({ period }: { period: StatementPeriod }) {
   const { first, latest, latestOpen, setMonth } = period;
   const firstYear = Number(first.slice(0, 4));
@@ -132,8 +138,7 @@ function ExportMenu({ file }: { file: { name: string; sheet: () => ReportSheet }
   const item = { ...seg(false), textAlign: "left", display: "flex", alignItems: "center", gap: 8 } as const;
   return (
     <div style={{ position: "relative" }}>
-      <button type="button" aria-haspopup="menu" aria-expanded={open} disabled={file === null} onClick={() => setOpen((o) => !o)}
-        style={{ ...box, height: 36, padding: "0 12px", font: "inherit", fontSize: 13, color: C.ink, cursor: "pointer" }}>Export</button>
+      <ToolButton aria-haspopup="menu" aria-expanded={open} disabled={file === null} onClick={() => setOpen((o) => !o)}>Export</ToolButton>
       {open && file && (
         <div role="menu" style={{ position: "absolute", right: 0, top: 40, zIndex: 5, ...box, flexDirection: "column", alignItems: "stretch", padding: 4, minWidth: 120 }}>
           <button type="button" role="menuitem" style={item} onClick={() => { setOpen(false); void downloadReportXlsx(file.sheet(), `${file.name}.xlsx`); }}><Download size={14} strokeWidth={1.75} /> Excel</button>
@@ -183,6 +188,19 @@ export function StatementHead({ title, name, description, period, file, children
 
 export type Stat = { name: string; v: string; unit: string; note: string; dark?: boolean };
 
+/** The Profit and loss's four: a profit, what it is a profit on, what comes off it, and the margin. `says`: what the last three
+    say under theirs; `of`: what the first does, the period and the department. */
+export function profitStats(tiles: Tiles | null, { names, says }: { names: readonly string[]; says: readonly string[] }, of: string, isLoading: boolean): Stat[] {
+  if (!tiles) return names.map((name, i) => ({ name, v: isLoading ? "…" : "–", unit: "", note: " ", dark: i === 0 }));
+  const { profitSen, incomeSen, costSen, marginPct } = tiles;
+  return [
+    { name: names[0]!, v: fmtSenPlain(profitSen), unit: "RM ", note: of, dark: true },
+    { name: names[1]!, v: fmtSenPlain(incomeSen), unit: "RM ", note: says[0]! },
+    { name: names[2]!, v: fmtSenPlain(costSen), unit: "RM ", note: says[1]! },
+    { name: names[3]!, v: marginPct === null ? "–" : `${marginPct.toFixed(1)}%`, unit: "", note: marginPct === null ? "No income in this period" : says[2]! },
+  ];
+}
+
 /** The figures on top, the first of them the dark one. */
 export function StatTiles({ stats }: { stats: readonly Stat[] }) {
   return (
@@ -230,6 +248,17 @@ export function SideTable({ title, columns, rows }: { title: string; columns: re
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** What finance should check beside the statement. `children`: what the page adds under the list. */
+export function ChecksCard({ checks, children }: { checks: readonly string[]; children?: ReactNode }) {
+  return (
+    <section aria-label="Checks" style={{ ...card, padding: "14px 18px 16px", fontSize: 13 }}>
+      <h2 style={{ margin: "0 0 8px", fontSize: 14, fontWeight: 600 }}>Checks</h2>
+      {checks.length > 0 && <ul style={{ margin: 0, paddingLeft: 18, listStyle: "disc", display: "flex", flexDirection: "column", gap: 6 }}>{checks.map((c) => <li key={c}>{c}</li>)}</ul>}
+      {children}
+    </section>
   );
 }
 

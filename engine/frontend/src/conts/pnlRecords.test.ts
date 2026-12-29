@@ -109,7 +109,9 @@ describe("what is left out, and what to check", () => {
 });
 
 describe("the switch", () => {
-  it("is on Rental, Cleaning and Maintenance alone", () => {
-    expect(PNL_VIEWS.filter((v) => recordsSideOf(v.id)).map((v) => v.id)).toEqual(["rental", "cleaning", "maintenance"]);
+  it("is Records and Ledger on Rental, Cleaning and Maintenance, Performance and Actual on Renovation, and nowhere else", () => {
+    expect(PNL_VIEWS.flatMap((v) => { const side = recordsSideOf(v.id); return side ? [[v.id, side.labels.records, side.labels.ledger]] : []; })).toEqual([
+      ["rental", "Records", "Ledger"], ["cleaning", "Records", "Ledger"], ["maintenance", "Records", "Ledger"], ["renovation", "Performance", "Actual"],
+    ]);
   });
 });
