@@ -685,6 +685,7 @@ renovation.post('/sales-orders/:docNo/instalments/:id/bill', handle(null, async 
 renovation.post('/sales-orders/:docNo/variation-orders', handle(PERM.quote, async (c, { tx }) => {
   const refused = pageEditRefusal(c, 'scm.sales.amendments');
   if (refused) return refused;
+  await refuseContractOutOfScope(c, param(c, 'docNo'));
   const s = voFirstSaveSchema.safeParse(await json(c));
   if (!s.success) throw new RenoError(400, 'invalid_edits', 'Send the lines to change.');
   return c.json(await tx((db) => createVoWithEdits(db, actorOf(c), param(c, 'docNo'), s.data)), 201);
