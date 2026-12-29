@@ -8,7 +8,7 @@ import { tokenStore, passStore } from "../api/client";
 import "./embed.css";
 import { isFinanceScreen } from "./financeScreens";
 import { startPhoneFiles } from "./phoneFiles";
-import { startFrameTimings } from "./pageTiming";
+import { requestTimes, startFrameTimings } from "./pageTiming";
 
 /** Pages allowed to hold this app in a frame and steer it. */
 const PARENTS = [
@@ -174,6 +174,11 @@ export function listenForContsNavigation(): void {
       if (skin) document.documentElement.dataset.betaSkin = skin;
       const side = contsSideFor(parentMessage.side);
       if (side) document.documentElement.dataset.contsSide = side;
+      return;
+    }
+    // Asked for by hand, when someone looks into a slow screen: this app's own requests cannot be timed from outside it.
+    if (parentMessage?.type === "conts:request-times") {
+      window.parent.postMessage({ type: "conts:request-times", now: Math.round(performance.now()), requests: requestTimes() }, parentOrigin);
       return;
     }
     if (parentMessage?.type !== "conts:navigate" || !isOwnPath(parentMessage.path)) return;
