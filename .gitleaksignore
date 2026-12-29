@@ -1,2 +1,5 @@
 # A made-up test value (src/lib/rememberMe.test.mjs, first commit of pull request 2093), not a secret.
 eacd7e962342e93782eeb7b5c4f6bc54955ccea9:src/lib/rememberMe.test.mjs:generic-api-key:66
+# Two made-up test values (words and a counting run of digits, first commits of pull request 2217), not secrets.
+2dc870a7e6d50c645e71c3bcb1497f677fc6fda8:src/lib/storeReviewEngine.test.mjs:generic-api-key:26
+2dc870a7e6d50c645e71c3bcb1497f677fc6fda8:engine/backend/src/review/copy.test.ts:generic-api-key:39
