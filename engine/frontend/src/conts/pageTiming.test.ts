@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { afterTheScreen } from "../lib/sideRequests";
 import { pageOf, requestStarted, requestTimes, startFrameTimings } from "./pageTiming";
 
 const routes = [...readFileSync(resolve(__dirname, "../App.tsx"), "utf8").matchAll(/path="(\/[^"]*)"/g)].map((m) => m[1]);
@@ -21,11 +22,12 @@ describe("the page name of a supply chain screen", () => {
     expect(() => requestStarted()()).not.toThrow();
   });
 
-  it("hands a finished screen up without its record number", async () => {
+  it("hands a finished screen up without its record number, and without waiting for the bell", async () => {
     window.history.replaceState(null, "", "/scm/sales-orders/TC-SO-2611-913");
     const seen: { page: string; n: number }[] = [];
     startFrameTimings((rows) => seen.push(...rows));
     requestStarted()();
+    void afterTheScreen(() => { requestStarted(); return new Promise(() => {}); });
     await new Promise((r) => setTimeout(r, 1200));
     window.dispatchEvent(new Event("pagehide"));
     expect(seen).toMatchObject([{ page: "/scm/sales-orders/:id", n: 1 }]);
