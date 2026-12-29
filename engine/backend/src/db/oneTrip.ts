@@ -74,7 +74,7 @@ function ask(unsafe: Unsafe, write: Write, question: string, values: unknown[]):
     return Promise.reject(e);
   }
   const asked = unsafe(text, ready, ALONE);
-  if (types) Object.defineProperty(asked, "describeFirst", { get: () => false, set() {} });
+  if (types) Reflect.defineProperty(asked, "describeFirst", { get: () => false, set() {} });
   /* Every answer names the types again, so a column that got another type is noticed. */
   const learn = () => {
     const now = asked.statement?.types;
