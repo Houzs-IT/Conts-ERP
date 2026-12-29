@@ -1,8 +1,12 @@
 // Two buyers with one PO open: the second Save sent its whole header and put back what the first had just saved.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
+import type { User } from '@supabase/supabase-js';
 
 import { fakeSb, type Row } from '../lib/fake-postgrest';
+import type { Env, Variables } from '../env';
+
+const CALLER = { id: 'u1', app_metadata: {}, user_metadata: {}, aud: 'authenticated', created_at: '' } satisfies User;
 
 const LOADED = '2026-11-03T02:00:00.123456+00:00';
 const sb = fakeSb({ purchase_orders: [], purchase_order_items: [], grns: [], grn_items: [], app_config: [], entity_audit_log: [] });
@@ -12,13 +16,13 @@ const { mfgPurchaseOrders } = await import('./mfg-purchase-orders');
 const po = () => (sb.tables.purchase_orders![0] ?? {}) as Row;
 
 function patch(body: Record<string, unknown>) {
-  const app = new Hono();
+  const app = new Hono<{ Bindings: Env; Variables: Variables }>();
   app.use('*', async (c, next) => {
-    c.set('user' as never, { id: '7' } as never);
-    c.set('companyId' as never, 1 as never);
+    c.set('user', CALLER);
+    c.set('companyId', 1);
     await next();
   });
-  app.route('/', mfgPurchaseOrders as never);
+  app.route('/', mfgPurchaseOrders);
   return app.request('/po-1', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 }
 

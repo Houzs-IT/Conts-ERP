@@ -1,6 +1,7 @@
 /* Sister review G5: the PO's Linked documents list a receipt that holds one of
    its lines even when the receipt's header names another PO. */
 import { describe, expect, test } from 'vitest';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { readPoLinkedGrns, readPoLineLinkedGrnIds } from './po-grn-links';
 
 type Row = Record<string, unknown>;
@@ -21,7 +22,7 @@ function fakeSb(tables: Record<string, Row[]>, failTable: string | null = null) 
       };
       return b;
     },
-  } as never;
+  } as unknown as SupabaseClient;
 }
 
 const world = {

@@ -2586,7 +2586,7 @@ grns.patch('/:id', async (c) => {
   if (body.supplierId !== undefined && body.supplierId !== before.supplier_id) {
     const { data: held, error: heldErr } = await sb.from('grn_items').select('purchase_order_item_id').eq('grn_id', id);
     if (heldErr) return refuseWithoutWriting(c, { error: 'lookup_failed', reason: heldErr.message }, 500);
-    const sup = await assertPoLinesFromSupplier(sb, c, ((held ?? []) as Array<{ purchase_order_item_id: string | null }>).map((l) => l.purchase_order_item_id), String(body.supplierId ?? ''));
+    const sup = await assertPoLinesFromSupplier(sb, c, (held as Array<{ purchase_order_item_id: string | null }>).map((l) => l.purchase_order_item_id), String(body.supplierId ?? ''));
     if (!sup.ok) return refuseWithoutWriting(c, sup.body, sup.status);
   }
 

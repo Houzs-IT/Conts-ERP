@@ -224,7 +224,7 @@ describe('stock allocation gate — an order on hold', () => {
     sb.tables.inventory_balances[0].qty = 1;
     return sb;
   };
-  const line = (sb: any, id: string) => sb.tables.mfg_sales_order_items.find((l: Row) => l.id === id);
+  const line = (sb: ReturnType<typeof world>, id: string) => sb.tables.mfg_sales_order_items.find((l: Row) => l.id === id);
 
   test('control: a live earlier order takes the only unit', async () => {
     const sb = twoOrders({ on_hold: false });

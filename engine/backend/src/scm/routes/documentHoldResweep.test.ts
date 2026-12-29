@@ -2,8 +2,12 @@
 // otherwise the stock stays where it was until some unrelated save. Drives the real shared hold handler.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
+import type { User } from '@supabase/supabase-js';
 
 import { fakeSb } from '../lib/fake-postgrest';
+import type { Env, Variables } from '../env';
+
+const CALLER = { id: 'u1', app_metadata: {}, user_metadata: {}, aud: 'authenticated', created_at: '' } satisfies User;
 
 const defer = vi.fn((_c: unknown, _sb: unknown, _where: string) => {});
 vi.mock('../lib/stock-allocation-job', () => ({ deferAllocationRecompute: (c: unknown, sb: unknown, where: string) => defer(c, sb, where) }));
@@ -13,11 +17,11 @@ const { mountHoldRoute } = await import('./document-hold-routes');
 const sb = fakeSb({ mfg_sales_orders: [], purchase_orders: [] });
 
 function hold(doc: 'so' | 'po', key: string, onHold: boolean) {
-  const app = new Hono();
+  const app = new Hono<{ Bindings: Env; Variables: Variables }>();
   app.use('*', async (c, next) => {
-    c.set('supabase' as never, sb as never);
-    c.set('companyId' as never, 1 as never);
-    c.set('user' as never, { id: 'u-1' } as never);
+    c.set('supabase', sb as unknown as Variables['supabase']);
+    c.set('companyId', 1);
+    c.set('user', CALLER);
     await next();
   });
   mountHoldRoute(app, doc);
