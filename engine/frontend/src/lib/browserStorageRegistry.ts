@@ -106,6 +106,7 @@ export const BROWSER_STORAGE_KEY_REGISTRY: readonly StorageKeyRegistration[] = [
   { id: "po-from-receipt-location", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts.poFromReceipt.location.<floatId>", matches: prefix("conts.poFromReceipt.location.") },
   // How the Sales orders list opens on this browser (sort, rows per page), read before the page is on screen.
   { id: "so-list-opening", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts:so-list-opening", matches: exact("conts:so-list-opening") },
+  { id: "posting-rules-agreed", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts.postingRules.<user> (agreed to the chat rules on this device; no record data)", matches: prefix("conts.postingRules.") },
   { id: "pwa-dismissals", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "pwa:<surface>:dismissed-at", matches: prefix("pwa:") },
   // Native-app opt-ins, per DEVICE and per install. Currently just the
   // biometric-session flag (native:biometric-session) that gates unlocking a
@@ -218,6 +219,8 @@ export const PRODUCTION_STORAGE_CALLERS = [
   // keys; read, write and remove, never a whole-store clear. Reviewed with
   // the Hookka form-draft port (2026-11-11).
   "lib/renovation/renovationFormDraft.ts",
+  // conts.postingRules.<user> (DEVICE_PREF): "I agree" to the chat rules, per person on this device.
+  "lib/postingRules.ts",
   "lib/returnScroll.ts",
   "lib/assrListFilter.ts",
   "lib/scmHandoffStorage.ts",
