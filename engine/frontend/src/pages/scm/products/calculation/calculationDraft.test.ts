@@ -2,7 +2,8 @@ import { describe, expect, test } from 'vitest';
 import { DEFAULT_PAINTING, type SavedMaterialCalculation } from '../../../../vendor/shared/material-formula';
 import {
   UNSAVED_PAINTING_KEY, findProblems, hasChanges, listSelections, openListed, openNewSelection,
-  describeConflict, openSelection, pickShownProblems, readStartsAt, readWaste, settingsToTry, toCalculation, toDraft, type SelectionDraft,
+  describeConflict, nextFormula, openSelection, pickShownProblems, previewGroups, readStartsAt, readWaste, settingsToTry, toCalculation, toDraft,
+  withMeasurements, type SelectionDraft,
 } from './calculationDraft';
 import { answerPieces } from './pieceAnswer';
 import { adjustPreviewLine, describeShownMaterials, pickStartingPaint } from './previewLine';
@@ -61,14 +62,14 @@ describe('problems', () => {
   test('a removed number blocks saving and the preview', () => {
     const draft = { ...painting(), measurements: painting().measurements.slice(1) };
     expect(findProblems(draft, [])['parts:paint']).toContain('removed');
-    expect(settingsToTry(draft, draft.formulas[0])).toBeNull();
+    expect(settingsToTry(draft, draft.formulas)).toBeNull();
   });
 
   test('refuses waste over 100 and a formula with no sub-category', () => {
     const draft = { ...painting(), formulas: [{ ...painting().formulas[0], wasteText: '101', subCategories: [] }] };
     const problems = findProblems(draft, []);
-    expect(Object.keys(problems)).toEqual(['materials:paint', 'waste:paint']);
-    expect(settingsToTry(draft, draft.formulas[0])).toBeNull();
+    expect(Object.keys(problems)).toEqual(['blankMaterials:paint', 'waste:paint']);
+    expect(settingsToTry(draft, draft.formulas)).toBeNull();
   });
 
   test('empty names wait for Save before they show', () => {
@@ -129,11 +130,11 @@ describe('typed limits', () => {
     const problems = findProblems(draft, []);
     expect(pickShownProblems(problems, false)).toEqual({});
     expect(pickShownProblems(problems, true)['blankWaste:paint']).toBe('Type the waste, or untick Add waste.');
-    expect(settingsToTry(draft, draft.formulas[0])).toBeNull();
+    expect(settingsToTry(draft, draft.formulas)).toBeNull();
   });
 
   test('a painting with no formula cannot be saved', () => {
-    expect(findProblems({ ...painting(), formulas: [] }, []).formulas).toBe('There is no formula yet. Add one.');
+    expect(findProblems({ ...painting(), formulas: [] }, []).formulas).toBe('Add a formula.');
   });
 });
 
@@ -157,13 +158,14 @@ describe('piece answers', () => {
 });
 
 describe('paint preview', () => {
-  const settings = { measurements: DEFAULT_PAINTING.measurements, formula: DEFAULT_PAINTING.formulas[0] };
-  const paintOf = (key: string, coveragePerLitre: number | null, isPriced: boolean): PaintOption => ({
-    key, name: key, coveragePerLitre, tins: [{ code: `${key}-5L`, litres: 5, isPriced, priceSen: null }],
+  const { measurements, formulas: [paintFormula] } = DEFAULT_PAINTING;
+  const settings = { measurements, formula: paintFormula };
+  const paintOf = (key: string, coveragePerLitre: number | null, isPriced: boolean, formulaId = 'paint'): PaintOption => ({
+    key, name: key, formulaId, coveragePerLitre, tins: [{ code: `${key}-5L`, litres: 5, isPriced, priceSen: null }],
   });
   const catalogOf = (paints: PaintOption[], wastePercent: number): PaintCatalog => ({
     paints, pieces: [], canSeeCosts: true, paintingCodes: [], rawMaterialCount: 7,
-    settings: { ...settings, formula: { ...settings.formula, wastePercent } },
+    settings: { measurements, formulas: [{ ...paintFormula, wastePercent }, { ...paintFormula, id: 'other', wastePercent: 10 }] },
   });
 
   test('starts on a paint with a cover number and a priced tin', () => {
@@ -174,16 +176,99 @@ describe('paint preview', () => {
 
   test('keeps what was typed when the paint list and waste change', () => {
     const row = { ...newPaintRow(1, 'white', settings), numbers: { wall: '540', coats: '3' } };
-    const [adjusted] = adjustPreviewLine({ isCalculated: true, rows: [row] }, settings, catalogOf([paintOf('cream', 100, true)], 8)).rows;
+    const before = catalogOf([paintOf('white', 100, true)], 0);
+    const [adjusted] = adjustPreviewLine({ isCalculated: true, rows: [row] }, before, catalogOf([paintOf('cream', 100, true)], 8)).rows;
     expect(adjusted.key).toBe('cream');
     expect(adjusted.numbers).toMatchObject({ wall: '540', coats: '3' });
     expect(adjusted.sparePercent).toBe('8');
   });
 
+  test('each paint takes the waste of its own formula', () => {
+    const before = catalogOf([paintOf('white', 100, true)], 0);
+    const moved = catalogOf([paintOf('white', 100, true, 'other')], 0);
+    const [adjusted] = adjustPreviewLine({ isCalculated: true, rows: [newPaintRow(1, 'white', settings)] }, before, moved).rows;
+    expect(adjusted.sparePercent).toBe('10');
+  });
+
   test('a painting line counts paints only and says why the rest stay hidden', () => {
     const piece = { code: 'tape', name: 'Tape', subCategory: 'BOARD', covers: null, coversUnit: null, priceSen: null };
     const catalog = { ...catalogOf([paintOf('cream', 100, true)], 5), pieces: [piece, { ...piece, code: 'roller' }] };
-    expect(describeShownMaterials(catalog, true)).toBe('Staff only see these 1 of 7 raw materials on the order line. 2 have no tin size, like 5L, so they stay hidden. Add the size in SKU master.');
-    expect(describeShownMaterials(catalog, false)).toBe('Staff only see these 3 of 7 raw materials on the order line.');
+    expect(describeShownMaterials(catalog, true)).toBe('Shows 1 of 7 raw materials. 2 hidden: no tin size.');
+    expect(describeShownMaterials(catalog, false)).toBe('Shows 3 of 7 raw materials.');
+  });
+});
+
+describe('several formulas', () => {
+  const second = (subCategories: string[]): SelectionDraft => {
+    const draft = painting();
+    return { ...draft, formulas: [...draft.formulas, { ...nextFormula(draft), subCategories }] };
+  };
+
+  test('a new formula copies the first one without sub-categories or waste', () => {
+    const draft = painting();
+    draft.formulas[0].wasteText = '5';
+    const added = nextFormula(draft);
+    expect(added).toMatchObject({ subCategories: [], wasteText: null, parts: draft.formulas[0].parts });
+    expect(added.id).not.toBe(draft.formulas[0].id);
+  });
+
+  test('Save refuses a repeated or missing sub-category', () => {
+    const repeated = second(['PAINT_SEALANT']);
+    expect(findProblems(repeated, [])[`materials:${repeated.formulas[1].id}`]).toBe('A sub-category is used twice.');
+    const empty = second([]);
+    const problems = findProblems(empty, []);
+    expect(pickShownProblems(problems, false)).toEqual({});
+    expect(pickShownProblems(problems, true)[`blankMaterials:${empty.formulas[1].id}`]).toBe('Add a sub-category.');
+  });
+
+  test('painting previews every formula in one order line', () => {
+    const draft = second(['NIPPON']);
+    const [group, ...others] = previewGroups(draft);
+    expect(others).toEqual([]);
+    expect(settingsToTry(draft, group.formulas)?.formulas).toHaveLength(2);
+    expect(previewGroups(second([]))[0].formulas).toHaveLength(1);
+    expect(previewGroups({ ...draft, subCategories: ['FLOORING'] })).toHaveLength(2);
+  });
+});
+
+describe('removing numbers', () => {
+  const partsAfter = (removedKey: string) => {
+    const draft = painting();
+    return withMeasurements(draft, draft.measurements.filter(({ key }) => key !== removedKey)).formulas[0].parts;
+  };
+
+  test('the first, a middle and the last number leave the formula', () => {
+    expect(partsAfter('wall')).toEqual([{ sign: '+', key: 'openings' }, { sign: '*', key: 'coats' }, { sign: '/', key: 'sku_covers' }]);
+    expect(partsAfter('openings').map(({ key }) => key)).toEqual(['wall', 'coats', 'sku_covers']);
+    expect(partsAfter('coats').map(({ key }) => key)).toEqual(['wall', 'openings', 'sku_covers']);
+  });
+
+  test('removing all numbers empties the formula, with red text only on Save', () => {
+    const empty = withMeasurements(painting(), []);
+    expect(empty.formulas[0].parts).toEqual([]);
+    expect(settingsToTry(empty, empty.formulas)).toBeNull();
+    const problems = findProblems(empty, []);
+    expect(pickShownProblems(problems, false)).toEqual({});
+    expect(pickShownProblems(problems, true)['blankParts:paint']).toBe('Add a number to the formula.');
+    expect(nextFormula({ ...empty, formulas: [] }).parts).toEqual([]);
+  });
+
+  test('the first number added back goes into the formula, later ones do not', () => {
+    const area = { key: 'area', label: 'Area', unit: 'sqft', startsText: '' };
+    const first = withMeasurements(withMeasurements(painting(), []), [area]);
+    expect(first.formulas[0].parts).toEqual([{ sign: '+', key: 'area' }, { sign: '/', key: 'sku_covers' }]);
+    const later = withMeasurements(first, [area, { ...area, key: 'coats', label: 'Coats' }]);
+    expect(later.formulas[0].parts).toEqual(first.formulas[0].parts);
+  });
+
+  test('a stored key with no number stays as stored and blocks the preview', () => {
+    const draft = toDraft({ ...DEFAULT_PAINTING, measurements: DEFAULT_PAINTING.measurements.slice(1) });
+    expect(draft.formulas[0].parts[0].key).toBe('wall');
+    expect(findProblems(draft, [])['parts:paint']).toContain('removed');
+    expect(settingsToTry(draft, draft.formulas)).toBeNull();
+  });
+
+  test('Cancel on an unsaved painting brings back the default numbers and formula', () => {
+    expect(toCalculation(openListed([], UNSAVED_PAINTING_KEY).draft)).toEqual(DEFAULT_PAINTING);
   });
 });

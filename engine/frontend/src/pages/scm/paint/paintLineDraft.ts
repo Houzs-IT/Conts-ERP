@@ -1,4 +1,7 @@
-import { MAX_WASTE_PERCENT, solveFormula, type FormulaSettings, type Measurement } from '../../../vendor/shared/material-formula';
+import {
+  MAX_WASTE_PERCENT, settingsForFormula, solveFormula, usedMeasurements,
+  type CalculationSettings, type FormulaSettings, type Measurement,
+} from '../../../vendor/shared/material-formula';
 import type {
   PaintCatalog, PaintLineDraft, PaintMeasure, PaintOption, PaintRowDraft, PaintSaveRequest, PaintTinPick, SavedPaintLine, TinCount,
 } from './paintLineTypes';
@@ -39,6 +42,11 @@ export function readTinCount(typed: string): number | null {
   if (!WHOLE_PATTERN.test(trimmed)) return null;
   const count = toNumber(trimmed);
   return count <= MAX_TINS ? count : null;
+}
+
+export function lookUpPaint({ paints, settings }: PaintList, key: string): { paint: PaintOption | undefined; settings: FormulaSettings } {
+  const paint = paints.find((option) => option.key === key);
+  return { paint, settings: settingsForFormula(settings, paint?.formulaId) };
 }
 
 function tinCountProblem(typedCounts: readonly string[]): string {
@@ -82,8 +90,12 @@ export function draftFromSaved(saved: SavedPaintLine, takeId: () => number): Pai
   };
 }
 
-export function changePaint(row: PaintRowDraft, key: string): PaintRowDraft {
-  return { ...row, key, counts: null, picks: blankPicks() };
+export function changePaint(row: PaintRowDraft, key: string, catalog?: PaintList): PaintRowDraft {
+  const changed = { ...row, key, counts: null, picks: blankPicks() };
+  if (!catalog) return changed;
+  const { formula } = lookUpPaint(catalog, key).settings;
+  if (formula.id === lookUpPaint(catalog, row.key).settings.formula.id) return changed;
+  return { ...changed, sparePercent: wasteText(formula.wastePercent) };
 }
 
 function hasTypedAmount(row: PaintRowDraft, { measurements }: FormulaSettings): boolean {
@@ -145,7 +157,7 @@ export const ownUnitOf = (measurement: Measurement | undefined): string => (
   measurement && measurement.unit.toUpperCase() !== 'L' ? measurement.unit : ''
 );
 
-export function mainNameOf({ measurements }: FormulaSettings): string {
+export function mainNameOf({ measurements }: Pick<CalculationSettings, 'measurements'>): string {
   const main = measurements.at(0);
   return ownUnitOf(main) || main?.label.toLowerCase() || 'sqft';
 }
@@ -203,11 +215,11 @@ function wasteProblem(typed: string): Refusal | null {
   return waste > MAX_WASTE_PERCENT ? refuse('sparePercent', 'Type the waste from 0 to 100.') : null;
 }
 
-function typedProblem(row: PaintRowDraft, { measurements }: FormulaSettings): Refusal | null {
+function typedProblem(row: PaintRowDraft, settings: FormulaSettings): Refusal | null {
   if (row.unit === 'L') return litresProblem(row.litres);
-  const main = measurements.at(0);
+  const main = settings.measurements.at(0);
   if (!main || (row.numbers[main.key] ?? '').trim() === '') return null;
-  for (const [position, measurement] of measurements.entries()) {
+  for (const [position, measurement] of usedMeasurements(settings).entries()) {
     const problem = numberProblem(row.numbers[measurement.key] ?? '', measurement, position === 0);
     if (problem) return problem;
   }
@@ -248,9 +260,10 @@ export function rowProblem(row: PaintRowDraft, isCalculated: boolean, paint: Pai
   return row.picks.length && row.picks.every((pick) => readTinCount(pick.qty)) ? '' : `type the quantity for ${paint.name}, or remove it.`;
 }
 
-export function lineProblem(draft: PaintLineDraft, { paints, settings }: PaintList, lineName: string): string {
+export function lineProblem(draft: PaintLineDraft, catalog: PaintList, lineName: string): string {
   for (const row of draft.rows) {
-    const problem = rowProblem(row, draft.isCalculated, paints.find((paint) => paint.key === row.key), settings);
+    const { paint, settings } = lookUpPaint(catalog, row.key);
+    const problem = rowProblem(row, draft.isCalculated, paint, settings);
     if (problem) return `${lineName}: ${problem}`;
   }
   return '';
@@ -270,18 +283,19 @@ function tinsToSave(row: PaintRowDraft, isCalculated: boolean, paint: PaintOptio
     .filter((tin) => tin.count > 0);
 }
 
-export function toSaveRequest(draft: PaintLineDraft, { paints, settings }: PaintList): PaintSaveRequest {
+export function toSaveRequest(draft: PaintLineDraft, catalog: PaintList): PaintSaveRequest {
   return {
     isCalculated: draft.isCalculated,
     paints: draft.rows.map((row) => {
-      const paint = paints.find((option) => option.key === row.key);
+      const { paint, settings } = lookUpPaint(catalog, row.key);
       return { key: row.key, ...savableMeasure(row, settings), tins: tinsToSave(row, draft.isCalculated, paint) };
     }),
   };
 }
 
-function comparableDraft(draft: PaintLineDraft, settings: FormulaSettings): string {
+function comparableDraft(draft: PaintLineDraft, catalog: PaintList): string {
   const rows = draft.rows.map((row) => {
+    const { settings } = lookUpPaint(catalog, row.key);
     const result = measureOf(row, settings);
     const tins = typedTins(row, draft.isCalculated)
       ?.filter(([, qty]) => readTinCount(qty) !== 0)
@@ -295,6 +309,6 @@ function comparableDraft(draft: PaintLineDraft, settings: FormulaSettings): stri
   return JSON.stringify([rows.length > 0 && draft.isCalculated, rows]);
 }
 
-export function isSameDraft(left: PaintLineDraft, right: PaintLineDraft, settings: FormulaSettings): boolean {
-  return comparableDraft(left, settings) === comparableDraft(right, settings);
+export function isSameDraft(left: PaintLineDraft, right: PaintLineDraft, catalog: PaintList): boolean {
+  return comparableDraft(left, catalog) === comparableDraft(right, catalog);
 }

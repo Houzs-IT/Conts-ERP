@@ -1,8 +1,8 @@
 import { useState, type ReactElement } from 'react';
 import { userErrorText } from '../../../lib/error-sentences';
 import { useDebouncedValue } from '../../../vendor/scm/lib/hooks';
-import type { Measurement } from '../../../vendor/shared/material-formula';
-import { changeMeasure, changeNumber, changePaint, changeUnit, coverageProblem, hasMeasure, mainNameOf, measureOf, ownUnitOf, type MeasureField } from './paintLineDraft';
+import { usedMeasurements, type FormulaSettings, type Measurement } from '../../../vendor/shared/material-formula';
+import { changeMeasure, changeNumber, changePaint, changeUnit, coverageProblem, hasMeasure, lookUpPaint, mainNameOf, measureOf, ownUnitOf, type MeasureField } from './paintLineDraft';
 import { usePaintSuggestion } from './paintLineQueries';
 import type { PaintCatalog, PaintMeasure, PaintRowDraft, PaintSuggestion } from './paintLineTypes';
 import { PaintNumberField } from './PaintNumberField';
@@ -15,7 +15,7 @@ import styles from './PaintLineBlock.module.css';
 const SUGGESTION_DELAY_MS = 300;
 
 interface RowFieldsProps {
-  settings: PaintCatalog['settings'];
+  settings: FormulaSettings;
   paintName: string;
   row: PaintRowDraft;
   rowId: string;
@@ -100,7 +100,7 @@ function RowDetails({ measure, suggestion, ...fields }: RowFieldsProps & {
 }): ReactElement {
   const [isOpen, setIsOpen] = useState(false);
   const { settings, paintName, row, rowId, errorField, onChange } = fields;
-  const details = settings.measurements.slice(1).filter(({ startsAt }) => startsAt !== null);
+  const details = usedMeasurements(settings).slice(1).filter(({ startsAt }) => startsAt !== null);
   return (
     <details className={styles.maths} open={isOpen} onToggle={(event) => setIsOpen(event.currentTarget.open)}>
       <summary>{summaryText(details, measure, suggestion)}</summary>
@@ -123,8 +123,7 @@ function RowDetails({ measure, suggestion, ...fields }: RowFieldsProps & {
 }
 
 function useRowSuggestion(row: PaintRowDraft, catalog: PaintCatalog) {
-  const { settings } = catalog;
-  const paint = catalog.paints.find((option) => option.key === row.key);
+  const { paint, settings } = lookUpPaint(catalog, row.key);
   const checked = measureOf(row, settings);
   const areaProblem = checked.ok && paint ? coverageProblem(checked.measure, paint, settings) : '';
   const measure = checked.ok && hasMeasure(checked.measure, settings) && !areaProblem ? checked.measure : null;
@@ -135,6 +134,7 @@ function useRowSuggestion(row: PaintRowDraft, catalog: PaintCatalog) {
   const serverMessage = measure && isSettled && query.error ? userErrorText(query.error, 'The tins could not be worked out. Try again.') : '';
   return {
     paint,
+    settings,
     measure,
     suggestion,
     errorField: checked.ok ? null : checked.field,
@@ -151,18 +151,17 @@ export function PaintCalculatedRow({ row, catalog, rowId, onChange, onRemove, fo
   onRemove: () => void;
   focusAfterRender: (elementId: string) => void;
 }): ReactElement {
-  const { paint, measure, suggestion, errorField, message, isWorking } = useRowSuggestion(row, catalog);
-  const { settings } = catalog;
+  const { paint, settings, measure, suggestion, errorField, message, isWorking } = useRowSuggestion(row, catalog);
   const isLitres = row.unit === 'L';
   const paintName = paint?.name ?? row.key;
   const fields = { settings, paintName, row, rowId, errorField, onChange };
-  const besideMain = isLitres ? [] : settings.measurements.slice(1).filter(({ startsAt }) => startsAt === null);
+  const besideMain = isLitres ? [] : usedMeasurements(settings).slice(1).filter(({ startsAt }) => startsAt === null);
 
   return (
     <li className={styles.paint}>
       <div className={styles.ask}>
         <div className={styles.fields}>
-          <PaintSelect id={`${rowId}-paint`} value={row.key} paints={catalog.paints} onChange={(key) => onChange(changePaint(row, key))} />
+          <PaintSelect id={`${rowId}-paint`} value={row.key} paints={catalog.paints} onChange={(key) => onChange(changePaint(row, key, catalog))} />
           <MainAmountField focusAfterRender={focusAfterRender} {...fields} />
           {besideMain.map((measurement) => <NumberInput key={measurement.key} measurement={measurement} className={styles.extra} {...fields} />)}
         </div>

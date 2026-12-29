@@ -1,5 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { fmtMoneySen } from '@2990s/shared';
+import type { FormulaSettings } from '../../../../vendor/shared/material-formula';
 import { useRenovationCatalog } from '../../../../vendor/scm/lib/renovation-catalog-queries';
 import type { PaintCatalog, PieceSku } from '../../paint/paintLineTypes';
 import { readTypedNumber, type NumberDraft } from './calculationDraft';
@@ -41,7 +42,7 @@ export function PiecesControls({ measurements, typedTexts, isCalculated, onCalcu
   );
 }
 
-export function PiecesTry({ catalog, input }: { catalog: PaintCatalog; input: PiecesInput }): ReactElement {
+export function PiecesTry({ catalog, settings, input }: { catalog: PaintCatalog; settings: FormulaSettings; input: PiecesInput }): ReactElement {
   const { label } = useRenovationCatalog();
   const [pickedCode, setPickedCode] = useState('');
   const [quantityText, setQuantityText] = useState('1');
@@ -52,7 +53,7 @@ export function PiecesTry({ catalog, input }: { catalog: PaintCatalog; input: Pi
       <Field label="Raw material">
         {(control) => (
           <select className={`${SELECT_CLASS} w-full`} value={sku.code} {...control} onChange={(event) => setPickedCode(event.target.value)}>
-            {catalog.settings.formula.subCategories.map((subCategory) => (
+            {settings.formula.subCategories.map((subCategory) => (
               <optgroup key={subCategory} label={label(subCategory)}>
                 {catalog.pieces.filter((piece) => piece.subCategory === subCategory).map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
               </optgroup>
@@ -61,7 +62,7 @@ export function PiecesTry({ catalog, input }: { catalog: PaintCatalog; input: Pi
         )}
       </Field>
       {input.isCalculated ? (
-        <div aria-live="polite"><Suggestion catalog={catalog} sku={sku} input={input} /></div>
+        <div aria-live="polite"><Suggestion settings={settings} canSeeCosts={catalog.canSeeCosts} sku={sku} input={input} /></div>
       ) : (
         <div className="grid grid-cols-2 items-end gap-3">
           <p className="text-[13px] text-ink-secondary">{priceText}</p>
@@ -74,15 +75,20 @@ export function PiecesTry({ catalog, input }: { catalog: PaintCatalog; input: Pi
   );
 }
 
-function Suggestion({ catalog, sku, input }: { catalog: PaintCatalog; sku: PieceSku; input: TypedEntry }): ReactElement | null {
-  const answer = answerPieces(catalog.settings, sku, input);
+function Suggestion({ settings, canSeeCosts, sku, input }: {
+  settings: FormulaSettings;
+  canSeeCosts: boolean;
+  sku: PieceSku;
+  input: TypedEntry;
+}): ReactElement | null {
+  const answer = answerPieces(settings, sku, input);
   if (answer.kind === 'none') return null;
   if (answer.kind !== 'pieces') return <p className={answer.kind === 'help' ? HELP_CLASS : WARNING_CLASS}>{answer.message}</p>;
   const { pieceCount, exactAmount } = answer;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 rounded-md border border-border-strong px-3 py-2 text-[13px]">
       <strong className="text-ink">{pieceCount} {pieceCount === 1 ? 'piece' : 'pieces'}</strong>
-      <strong className="tabular-nums text-ink">{catalog.canSeeCosts && sku.priceSen !== null ? fmtMoneySen(pieceCount * sku.priceSen) : ''}</strong>
+      <strong className="tabular-nums text-ink">{canSeeCosts && sku.priceSen !== null ? fmtMoneySen(pieceCount * sku.priceSen) : ''}</strong>
       <span className={`col-span-2 ${HELP_CLASS}`}>{Math.round(exactAmount * 100) / 100} rounded up, covers {sku.covers} {sku.coversUnit ?? ''} per piece</span>
     </div>
   );

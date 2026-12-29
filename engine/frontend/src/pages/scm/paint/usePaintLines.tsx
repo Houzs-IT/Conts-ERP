@@ -66,7 +66,7 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
   }, [savedLines, takeRowId]);
 
   const isChanged = ({ baseline, draft }: EditedPaintLine): boolean =>
-    catalog ? !isSameDraft(baseline, draft, catalog.settings) : baseline !== draft;
+    catalog ? !isSameDraft(baseline, draft, catalog) : baseline !== draft;
 
   const changedLines = (keptItemIds: readonly string[]): Array<[string, EditedPaintLine]> =>
     keptItemIds.flatMap((itemId): Array<[string, EditedPaintLine]> => {

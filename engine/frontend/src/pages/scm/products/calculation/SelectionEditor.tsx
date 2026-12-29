@@ -3,7 +3,7 @@ import { Plus } from 'lucide-react';
 import { Button } from '../../../../components/Button';
 import { PAINTING_SUB_CATEGORY } from '../../../../vendor/shared/material-formula';
 import { useRenovationCatalog } from '../../../../vendor/scm/lib/renovation-catalog-queries';
-import { NAME_MAX_LENGTH, blankFormula, settingsToTry, type FormulaDraft, type Problems, type SelectionDraft } from './calculationDraft';
+import { NAME_MAX_LENGTH, nextFormula, settingsToTry, withMeasurements, type FormulaDraft, type Problems, type SelectionDraft } from './calculationDraft';
 import { BUTTON_CLASS, ErrorText, Field, HEADING_CLASS, HELP_CLASS, INPUT_CLASS, SELECT_CLASS } from './fields';
 import { FormulaCard } from './FormulaCard';
 import { NumberRows } from './NumberRows';
@@ -27,7 +27,7 @@ export function SelectionEditor({ draft, problems, canEdit, onChange, focusAfter
         </Field>
         <ShowsField subCategories={draft.subCategories} problem={problems.shows} onChange={(subCategories) => onChange({ ...draft, subCategories })} />
       </div>
-      <NumberRows measurements={draft.measurements} problems={problems} canEdit={canEdit} onChange={(measurements) => onChange({ ...draft, measurements })} focusAfterRender={focusAfterRender} />
+      <NumberRows measurements={draft.measurements} problems={problems} canEdit={canEdit} onChange={(measurements) => onChange(withMeasurements(draft, measurements))} focusAfterRender={focusAfterRender} />
       <Formulas draft={draft} problems={problems} canEdit={canEdit} onChange={onChange} focusAfterRender={focusAfterRender} />
     </div>
   );
@@ -35,6 +35,10 @@ export function SelectionEditor({ draft, problems, canEdit, onChange, focusAfter
 
 function Formulas({ draft, problems, canEdit, onChange, focusAfterRender }: EditorProps): ReactElement {
   const isPainting = draft.subCategories.includes(PAINTING_SUB_CATEGORY);
+  const catalog = useRenovationCatalog();
+  const takenCodes = draft.formulas.flatMap(({ subCategories }) => subCategories);
+  const rawCodes = catalog.all.filter(({ group, active }) => group === 'RAW' && active !== false).map(({ code }) => code);
+  const isAllTaken = draft.formulas.length > 0 && rawCodes.length > 0 && rawCodes.every((code) => takenCodes.includes(code));
   const changeFormula = (changed: FormulaDraft): void => (
     onChange({ ...draft, formulas: draft.formulas.map((formula) => (formula.id === changed.id ? changed : formula)) })
   );
@@ -45,7 +49,7 @@ function Formulas({ draft, problems, canEdit, onChange, focusAfterRender }: Edit
     focusAfterRender(neighbour ? `calculation-materials-${neighbour.id}` : ADD_FORMULA_ID);
   };
   const addFormula = (): void => {
-    const formula = blankFormula(draft.measurements[0]?.key ?? '');
+    const formula = nextFormula(draft);
     onChange({ ...draft, formulas: [...draft.formulas, formula] });
     focusAfterRender(`calculation-materials-${formula.id}`);
   };
@@ -53,23 +57,41 @@ function Formulas({ draft, problems, canEdit, onChange, focusAfterRender }: Edit
   return (
     <section aria-label="Which raw materials, and the formula" className="flex flex-col gap-2">
       <h2 className={HEADING_CLASS}>Which raw materials, and the formula</h2>
+      <p className={HELP_CLASS}>Same calculation, same formula.</p>
       {draft.formulas.map((formula, position) => (
         <FormulaCard
-          key={formula.id} spokenName={`Formula ${position + 1}`} formula={formula} measurements={draft.measurements} settings={settingsToTry(draft, formula)} isPainting={isPainting}
+          key={formula.id} name={formula.subCategories.map((code) => catalog.label(code)).join(', ') || `Formula ${position + 1}`} isNameShown={draft.formulas.length > 1}
+          formula={formula} measurements={draft.measurements} settings={settingsToTry(draft, [formula])} isPainting={isPainting} takenCodes={takenCodes}
           problems={problems} canEdit={canEdit} onChange={changeFormula} focusAfterRender={focusAfterRender}
           onRemove={draft.formulas.length > 1 ? () => removeFormula(position) : null}
         />
       ))}
-      <ErrorText id={`${ADD_FORMULA_ID}-error`}>{problems.formulas}</ErrorText>
-      {canEdit && (!isPainting || draft.formulas.length === 0) && (
-        <div>
-          <Button type="button" id={ADD_FORMULA_ID} variant="secondary" className={BUTTON_CLASS} data-invalid={Boolean(problems.formulas)} aria-describedby={`${ADD_FORMULA_ID}-error`} onClick={addFormula}>
-            <Plus size={14} strokeWidth={1.75} /> {draft.formulas.length ? 'Add another formula' : 'Add a formula'}
+      <AddFormula hasFormulas={draft.formulas.length > 0} isAllTaken={isAllTaken} problem={problems.formulas} canEdit={canEdit} onAdd={addFormula} />
+      <p className={HELP_CLASS}>SKU covers: One piece covers, set in SKU master.</p>
+    </section>
+  );
+}
+
+function AddFormula({ hasFormulas, isAllTaken, problem, canEdit, onAdd }: {
+  hasFormulas: boolean;
+  isAllTaken: boolean;
+  problem?: string;
+  canEdit: boolean;
+  onAdd: () => void;
+}): ReactElement {
+  const errorId = `${ADD_FORMULA_ID}-error`;
+  return (
+    <>
+      <ErrorText id={errorId}>{problem}</ErrorText>
+      {canEdit && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" id={ADD_FORMULA_ID} variant="secondary" className={BUTTON_CLASS} disabled={isAllTaken} data-invalid={Boolean(problem)} aria-describedby={errorId} onClick={onAdd}>
+            <Plus size={14} strokeWidth={1.75} /> {hasFormulas ? 'Add another formula' : 'Add a formula'}
           </Button>
+          {isAllTaken && <span className={HELP_CLASS}>All sub-categories are used.</span>}
         </div>
       )}
-      <p className={HELP_CLASS}>SKU covers is the One piece covers number on each SKU, so one formula works for every size. Worked out from left to right.</p>
-    </section>
+    </>
   );
 }
 
@@ -89,7 +111,7 @@ function ShowsField({ subCategories, problem, onChange }: { subCategories: reado
           </select>
         )}
       </Field>
-      {otherCodes.length > 0 && <p className={HELP_CLASS}>Also shows for {otherCodes.map((code) => catalog.label(code)).join(', ')}. Picking again keeps only your pick.</p>}
+      {otherCodes.length > 0 && <p className={HELP_CLASS}>Also shows for {otherCodes.map((code) => catalog.label(code)).join(', ')}. Picking replaces all.</p>}
     </div>
   );
 }

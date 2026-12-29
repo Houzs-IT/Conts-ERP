@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PAINTING } from '../shared/material-formula';
 import {
-  cheapestMixes, paintLitres, readPaintCalculation, readPaintMeasureQuery, readPaintSaveRequest, resolvePaintSave, splitLineTins, suggestPaint, tinMaterials,
+  cheapestMixes, formulaIdFor, paintLitres, readPaintCalculation, readPaintMeasureQuery, readPaintSaveRequest, resolvePaintSave, splitLineTins, suggestPaint, tinMaterials,
   withoutPaintPrices, type PaintMeasure, type PaintOption,
 } from './paint-tins';
 
-const settings = { measurements: DEFAULT_PAINTING.measurements, formula: DEFAULT_PAINTING.formulas[0] };
+const [paintFormula] = DEFAULT_PAINTING.formulas;
+const settings = { measurements: DEFAULT_PAINTING.measurements, formulas: DEFAULT_PAINTING.formulas };
 const tin = (litres: number, priceSen: number | null) => ({ code: `PNT-${litres}L`, litres, isPriced: priceSen !== null, priceSen });
-const paint: PaintOption = { key: 'easywash', name: 'Easywash White', coveragePerLitre: 112, tins: [tin(1, 2600), tin(5, 11000), tin(18, 35200)] };
+const paint: PaintOption = { key: 'easywash', name: 'Easywash White', formulaId: 'paint', coveragePerLitre: 112, tins: [tin(1, 2600), tin(5, 11000), tin(18, 35200)] };
 const wall: PaintMeasure = { unit: 'sqft', litres: null, numbers: { wall: 540, openings: 40, coats: 2 }, sparePercent: 5 };
 const litresTyped = (litres: number | null): PaintMeasure => ({ unit: 'L', litres, numbers: {}, sparePercent: 5 });
 const first = (measure: PaintMeasure, option = paint) => {
@@ -35,7 +36,7 @@ describe('paint tins', () => {
   });
 
   it('keeps an exact figure when rounding up', () => {
-    const litres = paintLitres({ ...wall, numbers: { wall: 33.6, coats: 1 }, sparePercent: 0 }, settings, 112);
+    const litres = paintLitres({ ...wall, numbers: { wall: 33.6, coats: 1 }, sparePercent: 0 }, { measurements: settings.measurements, formula: paintFormula }, 112);
     expect(litres.ok && litres.value.litres).toBe(0.3);
   });
 
@@ -123,9 +124,41 @@ describe('paint tins', () => {
       { code: 'DROPPED', name: null, qty: 3 }, { code: 'BRUSH', name: 'Brush', qty: 4 },
     ];
     const calculation = { kind: 'paint' as const, isCalculated: true, paints: [{ ...wall, key: 'gone', tins: [{ code: 'DROPPED', count: 3 }] }] };
-    const split = splitLineTins({ materials, calculation, catalog: [paint], tinSizedCodes: new Set(['SEALER-5L']), sparePercent: 5 });
+    const split = splitLineTins({ materials, calculation, catalog: [paint], tinSizedCodes: new Set(['SEALER-5L']), settings: { ...settings, formulas: [{ ...paintFormula, wastePercent: 5 }] } });
     expect(split.paints).toEqual([{ key: 'easywash', unit: 'sqft', litres: null, numbers: {}, sparePercent: 5, tins: [{ code: 'PNT-5L', count: 2 }] }]);
     expect(split.unlistedTins).toEqual([{ code: 'SEALER-5L', name: 'Sealer 5L', count: 1 }, { code: 'DROPPED', name: 'DROPPED', count: 3 }]);
+  });
+
+  const twoFormulas = {
+    ...settings,
+    formulas: [
+      { ...paintFormula, subCategories: ['PAINT_SEALANT', 'PRIMER'], wastePercent: 5 },
+      { id: 'nippon', subCategories: ['NIPPON'], parts: [{ sign: '+' as const, key: 'openings' }, { sign: '/' as const, key: 'coats' }], wastePercent: 10 },
+    ],
+  };
+  const nippon: PaintOption = { key: 'nippon-one', name: 'Nippon One', formulaId: 'nippon', coveragePerLitre: null, tins: [tin(1, 2600), tin(5, 11000), tin(18, 35200)].map((size) => ({ ...size, code: `NIP-${size.litres}L` })) };
+
+  it('works out each paint of one save with the formula and waste of its own', () => {
+    const request = readPaintSaveRequest({ isCalculated: true, paints: [
+      { ...wall, key: 'easywash', tins: null },
+      { ...wall, key: 'nippon-one', sparePercent: 10, tins: null },
+    ] });
+    const resolved = request.ok ? resolvePaintSave(request.value, [paint, nippon], twoFormulas) : request;
+    expect(resolved.ok && tinMaterials(resolved.value.paints)).toEqual([{ code: 'PNT-5L', qty: 2 }, { code: 'NIP-1L', qty: 4 }, { code: 'NIP-18L', qty: 1 }]);
+    const suggestion = suggestPaint({ ...wall, sparePercent: 10 }, twoFormulas, nippon, true);
+    expect(suggestion.ok && suggestion.value.litres).toBe(22);
+    const unwasted = suggestPaint({ ...wall, sparePercent: 0 }, twoFormulas, nippon, true);
+    expect(unwasted.ok && unwasted.value.litres).toBe(20);
+  });
+
+  it('shares one formula across its sub-categories', () => {
+    expect(['PAINT_SEALANT', 'PRIMER', 'NIPPON'].map((subCategory) => formulaIdFor(twoFormulas.formulas, subCategory))).toEqual(['paint', 'paint', 'nippon']);
+  });
+
+  it('starts a paint read from materials at the waste of its own formula', () => {
+    const materials = [{ code: 'PNT-5L', name: 'Easywash 5L', qty: 1 }, { code: 'NIP-5L', name: 'Nippon 5L', qty: 1 }];
+    const split = splitLineTins({ materials, calculation: undefined, catalog: [paint, nippon], tinSizedCodes: new Set(), settings: twoFormulas });
+    expect(split.paints.map(({ key, sparePercent }) => [key, sparePercent])).toEqual([['easywash', 5], ['nippon-one', 10]]);
   });
 
   it('gives no prices to someone who cannot see costs', () => {

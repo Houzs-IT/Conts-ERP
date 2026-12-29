@@ -27,7 +27,7 @@ export function NumberRows({ measurements, problems, canEdit, onChange, focusAft
   return (
     <section aria-label="Numbers staff type in the order" className="flex flex-col gap-2">
       <h2 className={HEADING_CLASS}>Numbers staff type in the order</h2>
-      <div className={`${ROW_CLASS} ${LABEL_CLASS}`} aria-hidden="true"><span>Name</span><span>Unit</span><span>Starts at</span><span /></div>
+      {measurements.length > 0 && <div className={`${ROW_CLASS} ${LABEL_CLASS}`} aria-hidden="true"><span>Name</span><span>Unit</span><span>Starts at</span><span /></div>}
       {measurements.map((measurement, position) => (
         <NumberRow
           key={measurement.key} measurement={measurement} problems={problems}

@@ -1,6 +1,7 @@
 import {
-  DEFAULT_PAINTING, MAX_WASTE_PERCENT, SKU_COVERS_KEY, SKU_COVERS_LABEL, findPaintingCalculation, formulaProblem,
-  type FormulaSettings, type MaterialCalculation, type MaterialFormula, type SavedMaterialCalculation,
+  DEFAULT_PAINTING, MAX_WASTE_PERCENT, PAINTING_SUB_CATEGORY, SKU_COVERS_KEY, SKU_COVERS_LABEL, findPaintingCalculation, formulaProblem,
+  repeatedRawSubCategory, type CalculationSettings, type FormulaPart, type MaterialCalculation, type MaterialFormula,
+  type SavedMaterialCalculation,
 } from '../../../../vendor/shared/material-formula';
 import { parseTypedAmount } from './typedAmount';
 
@@ -36,11 +37,37 @@ export function toDraft({ name, subCategories, measurements, formulas }: Materia
   };
 }
 
-export function blankFormula(firstNumberKey: string): FormulaDraft {
+export function blankFormula(firstNumberKey: string | undefined): FormulaDraft {
   return {
     id: newKey('f'), subCategories: [], wasteText: null,
-    parts: [{ sign: '+', key: firstNumberKey }, { sign: '/', key: SKU_COVERS_KEY }],
+    parts: firstNumberKey ? [{ sign: '+', key: firstNumberKey }, { sign: '/', key: SKU_COVERS_KEY }] : [],
   };
+}
+
+export function nextFormula({ measurements, formulas }: SelectionDraft): FormulaDraft {
+  const first = formulas.at(0);
+  if (!first) return blankFormula(measurements.at(0)?.key);
+  return { id: newKey('f'), subCategories: [], wasteText: null, parts: first.parts.map((part) => ({ ...part })) };
+}
+
+export const startWithPlus = (parts: readonly FormulaPart[]): FormulaPart[] => (
+  parts.map((part, position) => (position === 0 ? { ...part, sign: '+' } : part))
+);
+
+function dropNumberParts(parts: FormulaPart[], removedKeys: readonly string[]): FormulaPart[] {
+  const kept = parts.filter(({ key }) => !removedKeys.includes(key));
+  if (kept.length === parts.length) return parts;
+  return kept.every(({ key }) => key === SKU_COVERS_KEY) ? [] : startWithPlus(kept);
+}
+
+export function withMeasurements(draft: SelectionDraft, measurements: NumberDraft[]): SelectionDraft {
+  const removedKeys = draft.measurements.map(({ key }) => key).filter((key) => !measurements.some((measurement) => measurement.key === key));
+  const firstAddedKey = draft.measurements.length ? undefined : measurements.at(0)?.key;
+  const formulas = draft.formulas.map((formula) => {
+    const parts = dropNumberParts(formula.parts, removedKeys);
+    return { ...formula, parts: firstAddedKey && !parts.length ? blankFormula(firstAddedKey).parts : parts };
+  });
+  return { ...draft, measurements, formulas };
 }
 
 export function openNewSelection(shownSubCategory: string | undefined): OpenedSelection {
@@ -95,8 +122,8 @@ export const readWaste = (typedText: string): TypedReading => readLimited(typedT
 export function describeConflict(saved: OpenedSelection['saved'], calculations: readonly SavedMaterialCalculation[]): string {
   if (!saved) return '';
   const latest = calculations.find(({ id }) => id === saved.id);
-  if (!latest) return 'Someone else deleted this selection. Press Cancel to close it and drop what you typed.';
-  return latest.version > saved.version ? 'Someone else changed this selection. Press Cancel to load their version and drop what you typed.' : '';
+  if (!latest) return 'Someone else deleted this. Press Cancel.';
+  return latest.version > saved.version ? 'Someone else changed this. Press Cancel.' : '';
 }
 
 export function toCalculation({ name, subCategories, measurements, formulas }: SelectionDraft): MaterialCalculation {
@@ -131,9 +158,9 @@ function findNumberProblems(measurements: readonly NumberDraft[]): Record<string
 
 function findFormulaProblems({ id, subCategories, parts, wasteText }: FormulaDraft, numberKeys: readonly string[]): Record<string, string> {
   const problems: Record<string, string> = {};
-  if (!subCategories.length) problems[`materials:${id}`] = 'Add a sub-category, or staff see no raw materials.';
+  if (!subCategories.length) problems[`blankMaterials:${id}`] = 'Add a sub-category.';
   const partsProblem = formulaProblem(parts, numberKeys);
-  if (partsProblem) problems[`parts:${id}`] = partsProblem;
+  if (partsProblem) problems[parts.length ? `parts:${id}` : `blankParts:${id}`] = partsProblem;
   const { message: wasteProblem } = readWaste(wasteText ?? '');
   if (wasteProblem) problems[`waste:${id}`] = wasteProblem;
   if (wasteText !== null && !wasteText.trim()) problems[`blankWaste:${id}`] = 'Type the waste, or untick Add waste.';
@@ -148,9 +175,13 @@ export function findProblems(draft: SelectionDraft, others: readonly SelectionDr
   if (!draft.subCategories.length) problems.shows = 'Pick the work this is for.';
   else if (owner) problems.shows = `${owner.name || 'Another selection'} already uses this. Pick another one.`;
   if (!draft.measurements.length) problems.numbers = 'Add at least one number.';
-  if (!draft.formulas.length) problems.formulas = 'There is no formula yet. Add one.';
+  if (!draft.formulas.length) problems.formulas = 'Add a formula.';
+  const repeatedCode = repeatedRawSubCategory(draft.formulas);
+  const repeater = draft.formulas.filter(({ subCategories }) => subCategories.some((code) => code === repeatedCode)).at(-1);
   const numberKeys = draft.measurements.map(({ key }) => key);
-  return Object.assign(problems, findNumberProblems(draft.measurements), ...draft.formulas.map((formula) => findFormulaProblems(formula, numberKeys)));
+  Object.assign(problems, findNumberProblems(draft.measurements), ...draft.formulas.map((formula) => findFormulaProblems(formula, numberKeys)));
+  if (repeater) problems[`materials:${repeater.id}`] = 'A sub-category is used twice.';
+  return problems;
 }
 
 export function pickShownProblems(problems: Problems, hasTriedSave: boolean): Problems {
@@ -158,10 +189,18 @@ export function pickShownProblems(problems: Problems, hasTriedSave: boolean): Pr
   return Object.fromEntries(Object.entries(problems).filter(([problemId]) => LIVE_PROBLEM_PREFIXES.some((prefix) => problemId.startsWith(prefix))));
 }
 
-export function settingsToTry(draft: SelectionDraft, formula: FormulaDraft): FormulaSettings | null {
+export function settingsToTry(draft: SelectionDraft, formulas: readonly FormulaDraft[]): CalculationSettings | null {
+  if (!formulas.length || repeatedRawSubCategory(formulas)) return null;
   const numberKeys = draft.measurements.map(({ key }) => key);
-  const problems = { ...findNumberProblems(draft.measurements), ...findFormulaProblems(formula, numberKeys) };
+  const formulaProblems = formulas.map((formula) => findFormulaProblems(formula, numberKeys));
+  const problems = Object.assign(findNumberProblems(draft.measurements), ...formulaProblems);
   if (Object.keys(problems).length) return null;
-  const { measurements, formulas } = toCalculation({ ...draft, formulas: [formula] });
-  return { measurements, formula: formulas[0] };
+  const calculation = toCalculation({ ...draft, formulas: [...formulas] });
+  return { measurements: calculation.measurements, formulas: calculation.formulas };
+}
+
+export function previewGroups({ subCategories, formulas }: SelectionDraft): { previewId: string; formulas: FormulaDraft[] }[] {
+  const withMaterials = formulas.filter((formula) => formula.subCategories.length > 0);
+  if (subCategories.includes(PAINTING_SUB_CATEGORY)) return [{ previewId: 'painting', formulas: withMaterials }];
+  return formulas.map((formula) => ({ previewId: formula.id, formulas: withMaterials.includes(formula) ? [formula] : [] }));
 }

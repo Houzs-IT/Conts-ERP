@@ -1,7 +1,7 @@
 import { skipToken, useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { api } from '../../../api/client';
 import { getActiveCompanyId } from '../../../lib/activeCompany';
-import type { FormulaSettings } from '../../../vendor/shared/material-formula';
+import type { CalculationSettings } from '../../../vendor/shared/material-formula';
 import { authedFetch } from '../../../vendor/scm/lib/authed-fetch';
 import { matchAddedLines, type AddedLine, type OrderLineRow } from './matchAddedLines';
 import type { PaintCatalog, PaintMeasure, PaintSaveRequest, PaintSuggestion, SavedPaintLines } from './paintLineTypes';
@@ -11,10 +11,10 @@ const companyKey = (): string => String(getActiveCompanyId() ?? 'default');
 
 const isRefusedRequest = (error: Error): boolean => 'status' in error && error.status === 400;
 
-const draftQuery = (draftSettings: FormulaSettings | undefined): Record<string, string> =>
+const draftQuery = (draftSettings: CalculationSettings | undefined): Record<string, string> =>
   draftSettings ? { draft: JSON.stringify(draftSettings) } : {};
 
-export function usePaintCatalog(isEnabled: boolean, draftSettings?: FormulaSettings): UseQueryResult<PaintCatalog> {
+export function usePaintCatalog(isEnabled: boolean, draftSettings?: CalculationSettings): UseQueryResult<PaintCatalog> {
   return useQuery({
     queryKey: ['paint-catalog', companyKey(), draftSettings ?? null],
     queryFn: async ({ signal }) => {

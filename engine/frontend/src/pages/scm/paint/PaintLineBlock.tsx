@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { hasMeasure, mainNameOf, measureOf, newPaintRow, readTinCount, switchCalculated } from './paintLineDraft';
+import { hasMeasure, lookUpPaint, mainNameOf, measureOf, newPaintRow, readTinCount, switchCalculated } from './paintLineDraft';
 import { fetchPaintSuggestion, paintSuggestionKey } from './paintLineQueries';
 import type { PaintCatalog, PaintLineDraft, PaintMeasure, PaintRowDraft, PaintSuggestion, TinCount, UnlistedTin } from './paintLineTypes';
 import { PaintCalculatedRow } from './PaintCalculatedRow';
@@ -55,8 +55,9 @@ export function PaintLineBlock({ lineName, draft, catalog, closedBy, canEdit, un
   }, [focusTargetId]);
 
   const measuredOf = (row: PaintRowDraft): PaintMeasure | null => {
-    const checked = measureOf(row, catalog.settings);
-    return checked.ok && hasMeasure(checked.measure, catalog.settings) ? checked.measure : null;
+    const { settings } = lookUpPaint(catalog, row.key);
+    const checked = measureOf(row, settings);
+    return checked.ok && hasMeasure(checked.measure, settings) ? checked.measure : null;
   };
 
   const suggestedFor = (row: PaintRowDraft): TinCount[] | null => {
@@ -89,7 +90,7 @@ export function PaintLineBlock({ lineName, draft, catalog, closedBy, canEdit, un
     const unused = catalog.paints.find((paint) => !draft.rows.some((row) => row.key === paint.key)) ?? catalog.paints[0];
     if (!unused) return;
     const rowNumber = takeRowId();
-    onChange({ ...draft, rows: [...draft.rows, newPaintRow(rowNumber, unused.key, catalog.settings)] });
+    onChange({ ...draft, rows: [...draft.rows, newPaintRow(rowNumber, unused.key, lookUpPaint(catalog, unused.key).settings)] });
     setFocusTargetId(`${idBase}-${rowNumber}-${draft.isCalculated ? 'need' : 'size-0'}`);
   };
 
@@ -137,7 +138,7 @@ export function PaintLineBlock({ lineName, draft, catalog, closedBy, canEdit, un
               };
               return draft.isCalculated
                 ? <PaintCalculatedRow key={row.id} {...rowProps} catalog={catalog} />
-                : <PaintPickRow key={row.id} {...rowProps} paints={catalog.paints} canSeeCosts={catalog.canSeeCosts} />;
+                : <PaintPickRow key={row.id} {...rowProps} catalog={catalog} />;
             })}
           </ul>
         )}

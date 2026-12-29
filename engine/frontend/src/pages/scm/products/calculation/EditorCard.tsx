@@ -17,7 +17,7 @@ export function EditorCard({ state, canEdit, onCancel, focusAfterRender }: {
 
   return (
     <section ref={editorRef} aria-label="Selection settings" className={`${CARD_CLASS} flex flex-col gap-5`}>
-      {!canEdit && <p className={HELP_CLASS}>You can view these calculations. Changing them needs permission to edit products.</p>}
+      {!canEdit && <p className={HELP_CLASS}>View only. Editing needs product edit permission.</p>}
       <fieldset key={state.panelKey} className="min-w-0" disabled={!canEdit || state.isSaving}>
         <SelectionEditor draft={state.opened.draft} problems={canEdit ? state.shownProblems : {}} canEdit={canEdit} onChange={state.changeDraft} focusAfterRender={focusAfterRender} />
       </fieldset>

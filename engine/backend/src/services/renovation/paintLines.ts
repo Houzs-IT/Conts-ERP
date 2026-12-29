@@ -1,12 +1,12 @@
-import { litresOfSize, readPaintSaveRequest, resolvePaintSave, splitLineTins, tinMaterials, type PaintCalculation, type PaintCatalog, type PaintOption, type PaintTin, type PieceSku, type SavedPaintLine, type SavedPaintLines } from "../../scm/lib/paint-tins";
+import { formulaIdFor, litresOfSize, readPaintSaveRequest, resolvePaintSave, splitLineTins, tinMaterials, type PaintCalculation, type PaintCatalog, type PaintOption, type PaintTin, type PieceSku, type SavedPaintLine, type SavedPaintLines } from "../../scm/lib/paint-tins";
 import { readMaterialCalculation, type Checked } from "../../scm/lib/material-calculation";
-import { DEFAULT_PAINTING, PAINTING_SUB_CATEGORY, type FormulaSettings } from "../../scm/shared/material-formula";
+import { DEFAULT_PAINTING, PAINTING_SUB_CATEGORY, type CalculationSettings, type MaterialFormula } from "../../scm/shared/material-formula";
 import { lineVisible, type CategoryScope } from "../categoryAccess";
 import { materialsClosedBy, PROJECT_SO, readLineMaterials, readPlans } from "./betaLines";
 import { isMissingRelation, type Db } from "./load";
 
 const PAINTING_GROUP = "WORKS";
-const DEFAULT_SETTINGS: FormulaSettings = { measurements: DEFAULT_PAINTING.measurements, formula: DEFAULT_PAINTING.formulas[0] };
+const DEFAULT_SETTINGS: CalculationSettings = { measurements: DEFAULT_PAINTING.measurements, formulas: DEFAULT_PAINTING.formulas };
 
 interface PaintSkuRow {
   raw_material_count: number | string; code: string | null; sub_category: string; name: string | null; size_label: string | null; model_id: string | null; model_name: string | null;
@@ -26,23 +26,24 @@ async function rows<T>(db: Db, sql: string, ...args: unknown[]): Promise<T[]> {
 const preferredTin = (left: PaintTin, right: PaintTin): number =>
   Number(right.isPriced) - Number(left.isPriced) || (left.priceSen ?? 0) - (right.priceSen ?? 0) || left.code.localeCompare(right.code);
 
-async function loadPaintSettings(db: Db, companyId: number): Promise<FormulaSettings> {
+async function loadPaintSettings(db: Db, companyId: number): Promise<CalculationSettings> {
   try {
     const [saved] = await rows<{ name: unknown; sub_categories: unknown; measurements: unknown; formulas: unknown }>(db,
       `SELECT name, sub_categories, measurements, formulas FROM scm.material_calculations
         WHERE company_id = ? AND sub_categories @> ?::text::jsonb LIMIT 1`,
       companyId, JSON.stringify([PAINTING_SUB_CATEGORY]));
     const calculation = readMaterialCalculation(saved && { ...saved, subCategories: saved.sub_categories });
-    return calculation.ok ? { measurements: calculation.value.measurements, formula: calculation.value.formulas[0] } : DEFAULT_SETTINGS;
+    return calculation.ok ? { measurements: calculation.value.measurements, formulas: calculation.value.formulas } : DEFAULT_SETTINGS;
   } catch (failure) {
     if (isMissingRelation(failure)) return DEFAULT_SETTINGS;
     throw failure;
   }
 }
 
-function addTin(paintsByKey: Map<string, PaintOption>, sku: PaintSkuRow & { code: string }, litres: number): void {
+function addTin(paintsByKey: Map<string, PaintOption>, sku: PaintSkuRow & { code: string }, litres: number, formulas: readonly MaterialFormula[]): void {
   const key = sku.model_id ?? sku.code;
-  const paint = paintsByKey.get(key) ?? { key, name: sku.model_name ?? sku.name ?? sku.code, coveragePerLitre: null, tins: [] };
+  const paint = paintsByKey.get(key)
+    ?? { key, name: sku.model_name ?? sku.name ?? sku.code, formulaId: formulaIdFor(formulas, sku.sub_category), coveragePerLitre: null, tins: [] };
   paintsByKey.set(key, paint);
   const priceSen = sku.price_sen === null ? null : Number(sku.price_sen);
   paint.tins.push({ code: sku.code, litres, isPriced: priceSen !== null, priceSen });
@@ -56,7 +57,8 @@ const pieceOf = (sku: PaintSkuRow & { code: string }): PieceSku => ({
   coversUnit: sku.covers_unit, priceSen: sku.price_sen === null ? null : Number(sku.price_sen),
 });
 
-async function loadPaintCatalog(db: Db, companyId: number, subCategories: readonly string[]): Promise<Pick<PaintCatalog, "paints" | "pieces" | "rawMaterialCount">> {
+async function loadPaintCatalog(db: Db, companyId: number, formulas: readonly MaterialFormula[]): Promise<Pick<PaintCatalog, "paints" | "pieces" | "rawMaterialCount">> {
+  const subCategories = formulas.flatMap((formula) => formula.subCategories);
   const skus = await rows<PaintSkuRow>(db,
     `SELECT total.raw_material_count, sku.*
        FROM (SELECT count(DISTINCT coalesce(model_id::text, code))::int AS raw_material_count FROM scm.mfg_products
@@ -76,7 +78,7 @@ async function loadPaintCatalog(db: Db, companyId: number, subCategories: readon
     const { code } = sku;
     if (code === null) continue;
     const litres = litresOfSize(sku.size_label);
-    if (litres > 0) addTin(paintsByKey, { ...sku, code }, litres);
+    if (litres > 0) addTin(paintsByKey, { ...sku, code }, litres, formulas);
     else pieces.push(pieceOf({ ...sku, code }));
   }
   const paints = [...paintsByKey.values()]
@@ -89,9 +91,9 @@ async function loadPaintCatalog(db: Db, companyId: number, subCategories: readon
   return { paints, pieces, rawMaterialCount: Number(skus[0]?.raw_material_count ?? 0) };
 }
 
-export async function loadPaintChoices(db: Db, companyId: number, draft: FormulaSettings | null): Promise<Pick<PaintCatalog, "paints" | "pieces" | "rawMaterialCount" | "settings">> {
+export async function loadPaintChoices(db: Db, companyId: number, draft: CalculationSettings | null): Promise<Pick<PaintCatalog, "paints" | "pieces" | "rawMaterialCount" | "settings">> {
   const settings = draft ?? await loadPaintSettings(db, companyId);
-  return { settings, ...await loadPaintCatalog(db, companyId, settings.formula.subCategories) };
+  return { settings, ...await loadPaintCatalog(db, companyId, settings.formulas) };
 }
 
 async function loadTinSizedCodes(db: Db, companyId: number): Promise<Set<string>> {
@@ -127,7 +129,7 @@ export async function loadLinePaints(db: Db, projectId: number, companyId: numbe
   return Object.fromEntries(visible.flatMap((line): Array<[string, SavedPaintLine]> => {
     if (line.category_group !== PAINTING_GROUP || line.sub_category !== PAINTING_SUB_CATEGORY) return [];
     const calculation = plans.paints.get(line.id);
-    const tins = splitLineTins({ materials: materials.get(line.id) ?? [], calculation, catalog, tinSizedCodes, sparePercent: settings.formula.wastePercent });
+    const tins = splitLineTins({ materials: materials.get(line.id) ?? [], calculation, catalog, tinSizedCodes, settings });
     return [[line.id, { isCalculated: calculation?.isCalculated ?? false, ...tins, closedBy: closedBy.get(line.id) ?? null }]];
   }));
 }

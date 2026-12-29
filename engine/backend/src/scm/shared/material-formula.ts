@@ -14,6 +14,7 @@ export interface FormulaPart { sign: FormulaSign; key: string }
 export interface MaterialFormula { id: string; subCategories: string[]; parts: FormulaPart[]; wastePercent: number }
 export interface MaterialCalculation { name: string; subCategories: string[]; measurements: Measurement[]; formulas: MaterialFormula[] }
 export interface SavedMaterialCalculation extends MaterialCalculation { id: string; version: number }
+export interface CalculationSettings { measurements: Measurement[]; formulas: MaterialFormula[] }
 export interface FormulaSettings { measurements: Measurement[]; formula: MaterialFormula }
 export type TypedNumbers = Readonly<Record<string, number | null>>;
 export type FormulaResult = { ok: true; beforeWaste: number; amount: number } | { ok: false; message: string };
@@ -36,6 +37,23 @@ export const DEFAULT_PAINTING: MaterialCalculation = {
 
 export function findPaintingCalculation<Calculation extends MaterialCalculation>(calculations: readonly Calculation[]): Calculation | undefined {
   return calculations.find(({ subCategories }) => subCategories.includes(PAINTING_SUB_CATEGORY));
+}
+
+export function formulaForSubCategory(formulas: readonly MaterialFormula[], subCategory: string): MaterialFormula | undefined {
+  return formulas.find(({ subCategories }) => subCategories.includes(subCategory));
+}
+
+export function settingsForFormula({ measurements, formulas }: CalculationSettings, formulaId: string | undefined): FormulaSettings {
+  return { measurements, formula: formulas.find(({ id }) => id === formulaId) ?? formulas[0] };
+}
+
+export function usedMeasurements({ measurements, formula }: FormulaSettings): Measurement[] {
+  return measurements.filter(({ key }, position) => position === 0 || formula.parts.some((part) => part.key === key));
+}
+
+export function repeatedRawSubCategory(formulas: readonly Pick<MaterialFormula, 'subCategories'>[]): string | undefined {
+  const codes = formulas.flatMap(({ subCategories }) => subCategories);
+  return codes.find((code, position) => codes.indexOf(code) !== position);
 }
 
 export function formulaProblem(parts: readonly FormulaPart[], measurementKeys: readonly string[]): string | null {

@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { fmtMoneySen } from '@2990s/shared';
 import { changePaint, readTinCount } from './paintLineDraft';
-import type { PaintOption, PaintRowDraft, PaintTin, PaintTinPick } from './paintLineTypes';
+import type { PaintCatalog, PaintRowDraft, PaintTin, PaintTinPick } from './paintLineTypes';
 import { PaintSelect } from './PaintSelect';
 import { litreText, WHOLE_TINS_ONLY } from './paintText';
 import styles from './PaintLineBlock.module.css';
@@ -11,15 +11,15 @@ const sizeText = (tin: PaintTin, canSeeCosts: boolean): string => {
   return `${tin.litres}L, ${tin.priceSen === null ? 'no price' : fmtMoneySen(tin.priceSen)}`;
 };
 
-export function PaintPickRow({ row, paints, canSeeCosts, rowId, onChange, onRemove, focusAfterRender }: {
+export function PaintPickRow({ row, catalog, rowId, onChange, onRemove, focusAfterRender }: {
   row: PaintRowDraft;
-  paints: PaintOption[];
-  canSeeCosts: boolean;
+  catalog: PaintCatalog;
   rowId: string;
   onChange: (row: PaintRowDraft) => void;
   onRemove: () => void;
   focusAfterRender: (elementId: string) => void;
 }): ReactElement {
+  const { paints, canSeeCosts } = catalog;
   const paint = paints.find((option) => option.key === row.key);
   const paintName = paint?.name ?? row.key;
   const tins = paint?.tins ?? [];
@@ -55,7 +55,7 @@ export function PaintPickRow({ row, paints, canSeeCosts, rowId, onChange, onRemo
   return (
     <li className={styles.paint}>
       <div className={styles.pickAsk}>
-        <PaintSelect id={`${rowId}-paint`} value={row.key} paints={paints} onChange={(key) => onChange(changePaint(row, key))} />
+        <PaintSelect id={`${rowId}-paint`} value={row.key} paints={paints} onChange={(key) => onChange(changePaint(row, key, catalog))} />
         <div className={styles.picks}>
           {picks.map((pick, position) => {
             const sizeId = `${rowId}-size-${position}`;

@@ -61,7 +61,7 @@ export function useSelectionDraft(calculations: readonly SavedMaterialCalculatio
   return {
     opened, entries, panelKey, failedSaveCount, savedText, show, saveChanges, isSaving: save.isPending,
     shownProblems: pickShownProblems(problems, failedSaveCount > 0),
-    failureText: describeConflict(opened.saved, calculations) || saveError || (failedSaveCount > 0 && hasProblems ? 'Not saved. Fix what is marked in red.' : ''),
+    failureText: describeConflict(opened.saved, calculations) || saveError || (failedSaveCount > 0 && hasProblems ? 'Not saved. Fix the red fields.' : ''),
     changeDraft: (draft) => {
       setOpened({ ...opened, draft });
       clearMessages();

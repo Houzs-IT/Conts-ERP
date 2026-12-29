@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PAINTING, solveFormula, type FormulaPart, type MaterialCalculation } from '../shared/material-formula';
-import { readDraftQuery, readFormulaSettings, readMaterialCalculation } from './material-calculation';
+import { readCalculationSettings, readDraftQuery, readMaterialCalculation } from './material-calculation';
 
 const [PAINT_FORMULA] = DEFAULT_PAINTING.formulas;
 const settings = { measurements: DEFAULT_PAINTING.measurements, formula: PAINT_FORMULA };
@@ -46,9 +46,20 @@ describe('what is accepted', () => {
     for (const input of broken) expect(refusal(input), JSON.stringify(input)).not.toBe('');
   });
 
+  it('lets one formula own several sub-categories but no sub-category sit in two formulas', () => {
+    const shared = { ...PAINT_FORMULA, subCategories: ['PAINT_SEALANT', 'PRIMER'] };
+    const other = { ...PAINT_FORMULA, id: 'other', subCategories: ['NIPPON'] };
+    expect(refusal({ ...DEFAULT_PAINTING, formulas: [shared, other] })).toBe('');
+    const repeated = { ...DEFAULT_PAINTING, formulas: [shared, { ...other, subCategories: ['PRIMER'] }] };
+    const message = 'The raw material sub-category PRIMER is in two formulas. Keep it in one.';
+    expect(refusal(repeated)).toBe(message);
+    expect(readDraftQuery(JSON.stringify(repeated))).toEqual({ ok: false, message });
+    expect(readDraftQuery(JSON.stringify({ ...DEFAULT_PAINTING, formulas: [] }))).toEqual({ ok: false, message: 'Add at least one formula.' });
+  });
+
   it('lets an unsaved draft have no raw materials yet', () => {
-    const draft = { measurements: DEFAULT_PAINTING.measurements, formula: { ...PAINT_FORMULA, subCategories: [] } };
-    expect(readFormulaSettings(draft)).toEqual({ ok: true, value: draft });
+    const draft = { measurements: DEFAULT_PAINTING.measurements, formulas: [{ ...PAINT_FORMULA, subCategories: [] }] };
+    expect(readCalculationSettings(draft)).toEqual({ ok: true, value: draft });
     expect(readDraftQuery(JSON.stringify(draft))).toEqual({ ok: true, value: draft });
     expect(readDraftQuery(undefined)).toEqual({ ok: true, value: null });
     expect(readDraftQuery('{oops')).toEqual({ ok: false, message: 'The unsaved settings could not be read.' });

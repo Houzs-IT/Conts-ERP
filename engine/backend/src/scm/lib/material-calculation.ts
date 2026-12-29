@@ -1,6 +1,6 @@
 import {
-  FORMULA_SIGNS, MAX_WASTE_PERCENT, SKU_COVERS_KEY, SKU_COVERS_LABEL, formulaProblem,
-  type FormulaPart, type FormulaSettings, type MaterialCalculation, type MaterialFormula, type Measurement,
+  FORMULA_SIGNS, MAX_WASTE_PERCENT, SKU_COVERS_KEY, SKU_COVERS_LABEL, formulaProblem, repeatedRawSubCategory,
+  type CalculationSettings, type FormulaPart, type MaterialCalculation, type MaterialFormula, type Measurement,
 } from '../shared/material-formula';
 
 const NAME_MAX_LENGTH = 60;
@@ -102,6 +102,14 @@ function readFormula(entry: Record<string, unknown>, measurements: readonly Meas
   };
 }
 
+function readFormulas(input: unknown, measurements: readonly Measurement[]): MaterialFormula[] {
+  const formulas = readRecords(input, 'the formulas').map((entry) => readFormula(entry, measurements));
+  if (formulas.length === 0) return reject('Add at least one formula.');
+  rejectRepeated(formulas.map(({ id }) => id), (id) => `The formula key ${id} is used twice.`);
+  const shared = repeatedRawSubCategory(formulas);
+  return shared === undefined ? formulas : reject(`The raw material sub-category ${shared} is in two formulas. Keep it in one.`);
+}
+
 export function readMaterialCalculation(input: unknown): Checked<MaterialCalculation> {
   return checked(() => {
     if (!isRecord(input)) return reject('The request is not valid.');
@@ -109,22 +117,20 @@ export function readMaterialCalculation(input: unknown): Checked<MaterialCalcula
     const subCategories = readCodes(input.subCategories, 'work');
     if (subCategories.length === 0) return reject('Pick at least one work sub-category.');
     const measurements = readMeasurements(input.measurements);
-    const formulas = readRecords(input.formulas, 'the formulas').map((entry) => readFormula(entry, measurements));
-    if (formulas.length === 0) return reject('Add at least one formula.');
+    const formulas = readFormulas(input.formulas, measurements);
     if (formulas.some((formula) => formula.subCategories.length === 0)) return reject('Pick at least one raw material sub-category for every formula.');
-    rejectRepeated(formulas.map(({ id }) => id), (id) => `The formula key ${id} is used twice.`);
     return { name, subCategories, measurements, formulas };
   });
 }
 
-export function readFormulaSettings(input: unknown): Checked<FormulaSettings> {
+export function readCalculationSettings(input: unknown): Checked<CalculationSettings> {
   return checked(() => {
-    if (!isRecord(input) || !isRecord(input.formula)) return reject('The unsaved settings could not be read.');
+    if (!isRecord(input)) return reject('The unsaved settings could not be read.');
     const measurements = readMeasurements(input.measurements);
-    return { measurements, formula: readFormula(input.formula, measurements) };
+    return { measurements, formulas: readFormulas(input.formulas, measurements) };
   });
 }
 
-export const readDraftQuery = (text: string | undefined): Checked<FormulaSettings | null> => (
-  text === undefined ? { ok: true, value: null } : readFormulaSettings(parseJsonText(text))
+export const readDraftQuery = (text: string | undefined): Checked<CalculationSettings | null> => (
+  text === undefined ? { ok: true, value: null } : readCalculationSettings(parseJsonText(text))
 );

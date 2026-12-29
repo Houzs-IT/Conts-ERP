@@ -1,4 +1,7 @@
-import { solveFormula, type FormulaSettings, type TypedNumbers } from '../shared/material-formula';
+import {
+  formulaForSubCategory, settingsForFormula, solveFormula,
+  type CalculationSettings, type FormulaSettings, type MaterialFormula, type TypedNumbers,
+} from '../shared/material-formula';
 import { KEY_PATTERN, LIST_MAX_LENGTH, parseJsonText, type Checked } from './material-calculation';
 
 const MIX_KEEP = 12;
@@ -15,14 +18,14 @@ const OLDER_PAINT_CODE_PREFIX = 'PNT-';
 
 export type PaintUnit = 'sqft' | 'L';
 export interface PaintTin { code: string; litres: number; isPriced: boolean; priceSen: number | null }
-export interface PaintOption { key: string; name: string; coveragePerLitre: number | null; tins: PaintTin[] }
+export interface PaintOption { key: string; name: string; formulaId: string; coveragePerLitre: number | null; tins: PaintTin[] }
 export interface PieceSku { code: string; name: string; subCategory: string; covers: number | null; coversUnit: string | null; priceSen: number | null }
 export interface PaintCatalog {
   paints: PaintOption[];
   pieces: PieceSku[];
   canSeeCosts: boolean;
   paintingCodes: string[];
-  settings: FormulaSettings;
+  settings: CalculationSettings;
   rawMaterialCount: number;
 }
 export interface PaintMeasure { unit: PaintUnit; litres: number | null; numbers: TypedNumbers; sparePercent: number }
@@ -90,6 +93,9 @@ function checked<T>(read: () => T): Checked<T> {
 }
 
 const isRecord = (input: unknown): input is Record<string, unknown> => typeof input === 'object' && input !== null && !Array.isArray(input);
+
+export const formulaIdFor = (formulas: readonly MaterialFormula[], subCategory: string): string =>
+  (formulaForSubCategory(formulas, subCategory) ?? formulas[0]).id;
 
 export const litresOfSize = (sizeLabel: string | null): number => Number(LITRE_SIZE.exec(sizeLabel?.trim() ?? '')?.[1] ?? 0);
 
@@ -191,8 +197,8 @@ export function paintLitres(measure: PaintMeasure, settings: FormulaSettings, co
 const pricedTins = (tins: readonly PaintTin[]): Array<PaintTin & { priceSen: number }> =>
   tins.flatMap((tin) => (tin.priceSen !== null && tin.priceSen > 0 ? [{ ...tin, priceSen: tin.priceSen }] : []));
 
-export function suggestPaint(measure: PaintMeasure, settings: FormulaSettings, paint: PaintOption, canSeeCosts: boolean): Checked<PaintSuggestion> {
-  const amount = paintLitres(measure, settings, paint.coveragePerLitre);
+export function suggestPaint(measure: PaintMeasure, settings: CalculationSettings, paint: PaintOption, canSeeCosts: boolean): Checked<PaintSuggestion> {
+  const amount = paintLitres(measure, settingsForFormula(settings, paint.formulaId), paint.coveragePerLitre);
   if (!amount.ok) return amount;
   const priced = pricedTins(paint.tins);
   const mixes = cheapestMixes(amount.value.litres, priced).map((counts) => ({
@@ -213,7 +219,7 @@ export function suggestPaint(measure: PaintMeasure, settings: FormulaSettings, p
   };
 }
 
-function savedPaintOf(entry: PaintSaveRequest['paints'][number], paint: PaintOption | undefined, settings: FormulaSettings): SavedPaint {
+function savedPaintOf(entry: PaintSaveRequest['paints'][number], paint: PaintOption | undefined, settings: CalculationSettings): SavedPaint {
   if (!paint) return reject('That paint is no longer available. Pick it again.');
   if (entry.tins) {
     if (entry.tins.some(({ code }) => !paint.tins.some((tin) => tin.code === code))) return reject(`${paint.name}: that tin size is not sold for this paint. Pick it again.`);
@@ -226,7 +232,7 @@ function savedPaintOf(entry: PaintSaveRequest['paints'][number], paint: PaintOpt
   return { ...entry, tins: cheapest.tins };
 }
 
-export function resolvePaintSave(request: PaintSaveRequest, catalog: readonly PaintOption[], settings: FormulaSettings): Checked<PaintCalculation> {
+export function resolvePaintSave(request: PaintSaveRequest, catalog: readonly PaintOption[], settings: CalculationSettings): Checked<PaintCalculation> {
   return checked(() => ({
     kind: 'paint',
     isCalculated: request.isCalculated,
@@ -248,9 +254,10 @@ export function withoutPaintPrices<Catalog extends Pick<PaintCatalog, 'paints' |
   };
 }
 
-function paintsFromMaterials(materials: ReadonlyArray<{ code: string; qty: number }>, catalog: readonly PaintOption[], sparePercent: number): SavedPaint[] {
+function paintsFromMaterials(materials: ReadonlyArray<{ code: string; qty: number }>, catalog: readonly PaintOption[], settings: CalculationSettings): SavedPaint[] {
   return catalog.flatMap((paint): SavedPaint[] => {
     const tins = materials.filter(({ code }) => paint.tins.some((tin) => tin.code === code)).map(({ code, qty }) => ({ code, count: qty }));
+    const sparePercent = settingsForFormula(settings, paint.formulaId).formula.wastePercent;
     return tins.length ? [{ key: paint.key, unit: 'sqft', litres: null, numbers: {}, sparePercent, tins }] : [];
   });
 }
@@ -268,13 +275,13 @@ interface LineTinSources {
   calculation: PaintCalculation | undefined;
   catalog: readonly PaintOption[];
   tinSizedCodes: ReadonlySet<string>;
-  sparePercent: number;
+  settings: CalculationSettings;
 }
 
-export function splitLineTins({ materials, calculation, catalog, tinSizedCodes, sparePercent }: LineTinSources): Pick<SavedPaintLine, 'paints' | 'unlistedTins'> {
+export function splitLineTins({ materials, calculation, catalog, tinSizedCodes, settings }: LineTinSources): Pick<SavedPaintLine, 'paints' | 'unlistedTins'> {
   const calculatedPaints = calculation ? keptPaints(calculation, catalog) : [];
   const calculatedCodes = new Set(tinMaterials(calculatedPaints).map(({ code }) => code));
-  const paints = [...calculatedPaints, ...paintsFromMaterials(materials.filter(({ code }) => !calculatedCodes.has(code)), catalog, sparePercent)];
+  const paints = [...calculatedPaints, ...paintsFromMaterials(materials.filter(({ code }) => !calculatedCodes.has(code)), catalog, settings)];
   const catalogCodes = new Set(catalog.flatMap((paint) => paint.tins.map(({ code }) => code)));
   const savedTinCodes = new Set(calculation ? tinMaterials(calculation.paints).map(({ code }) => code) : []);
   const unlistedTins = materials

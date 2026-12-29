@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PAINTING, SKU_COVERS_KEY, type FormulaSettings } from '../../../vendor/shared/material-formula';
+import { DEFAULT_PAINTING, SKU_COVERS_KEY, type FormulaSettings, type MaterialFormula } from '../../../vendor/shared/material-formula';
 import {
   changeMeasure, changeNumber, changePaint, changeUnit, draftFromSaved, isSameDraft, lineProblem, measureOf, newPaintRow, picksFromTins,
   readTinCount, rowProblem, switchCalculated, toSaveRequest,
@@ -11,13 +11,22 @@ import { readStoredDraft } from './storedPaintDraft';
 
 const settings: FormulaSettings = { measurements: DEFAULT_PAINTING.measurements, formula: DEFAULT_PAINTING.formulas[0] };
 const easywash: PaintOption = {
-  key: 'easywash', name: 'Easywash', coveragePerLitre: 112,
+  key: 'easywash', name: 'Easywash', formulaId: 'paint', coveragePerLitre: 112,
   tins: [
     { code: 'E1', litres: 1, isPriced: true, priceSen: 2600 },
     { code: 'E5', litres: 5, isPriced: true, priceSen: 11000 },
   ],
 };
-const catalog = { paints: [easywash], settings };
+const catalogOf = ({ measurements, formula }: FormulaSettings) => ({ paints: [easywash], settings: { measurements, formulas: [formula] } });
+const catalog = catalogOf(settings);
+const nippon: PaintOption = { ...easywash, key: 'nippon', name: 'Nippon', formulaId: 'nippon' };
+const nipponFormula: MaterialFormula = {
+  id: 'nippon', subCategories: ['NIPPON'], parts: [{ sign: '+', key: 'wall' }, { sign: '/', key: SKU_COVERS_KEY }], wastePercent: 10,
+};
+const mixedCatalog = {
+  paints: [easywash, nippon],
+  settings: { measurements: settings.measurements, formulas: [settings.formula, nipponFormula] },
+};
 const savedLine: SavedPaintLine = {
   isCalculated: false,
   unlistedTins: [],
@@ -48,14 +57,14 @@ describe('paint line draft', () => {
     expect(loadDraft().rows[0].counts).toEqual({ E5: '2' });
     expect(loadDraft().rows[0].picks).toEqual([{ code: 'E5', qty: '2' }]);
     expect(toSaveRequest(loadDraft(), catalog).paints[0].tins).toEqual([{ code: 'E5', count: 2 }]);
-    expect(isSameDraft(loadDraft(1), loadDraft(2), settings)).toBe(true);
+    expect(isSameDraft(loadDraft(1), loadDraft(2), catalog)).toBe(true);
     expect(picksFromTins([{ code: 'E1', count: 0 }])).toEqual([{ code: null, qty: '' }]);
   });
 
   it('keeps tins through tick on then off', () => {
     const ticked = switchCalculated(loadDraft(), true, noSuggestion);
     expect(ticked.rows[0].counts).toEqual({ E5: '2' });
-    expect(isSameDraft(switchCalculated(ticked, false, noSuggestion), loadDraft(), settings)).toBe(true);
+    expect(isSameDraft(switchCalculated(ticked, false, noSuggestion), loadDraft(), catalog)).toBe(true);
     expect(switchCalculated(lineOfRow(pickedRow('2')), true, noSuggestion).rows[0].counts).toEqual({ E5: '2' });
   });
 
@@ -71,7 +80,7 @@ describe('paint line draft', () => {
   });
 
   it('does not count a tick on a line with no paint as a change', () => {
-    expect(isSameDraft({ isCalculated: true, rows: [] }, { isCalculated: false, rows: [] }, settings)).toBe(true);
+    expect(isSameDraft({ isCalculated: true, rows: [] }, { isCalculated: false, rows: [] }, catalog)).toBe(true);
   });
 
   it('keeps typed tins until the main amount is filled', () => {
@@ -169,7 +178,7 @@ describe('paint line draft', () => {
       paints: [{ ...savedLine.paints[0], numbers: { oldWall: 540, coats: 3 } }],
     };
     const draft = draftFromSaved(saved, () => 1);
-    expect(isSameDraft(draft, draftFromSaved(saved, () => 2), settings)).toBe(true);
+    expect(isSameDraft(draft, draftFromSaved(saved, () => 2), catalog)).toBe(true);
     expect(toSaveRequest(draft, catalog).paints[0].numbers).toEqual({ wall: null, openings: null, coats: 3 });
     expect(lineProblem(draft, catalog, 'Painting')).toBe('');
   });
@@ -179,9 +188,9 @@ describe('paint line draft', () => {
     const zeroWaste = { ...blankWaste, sparePercent: '0' };
     expect(rowProblem(blankWaste, true, easywash, settings)).toBe('');
     expect(toSaveRequest(lineOfRow(blankWaste, true), catalog).paints[0].sparePercent).toBe(0);
-    expect(isSameDraft(lineOfRow(blankWaste, true), lineOfRow(zeroWaste, true), settings)).toBe(true);
+    expect(isSameDraft(lineOfRow(blankWaste, true), lineOfRow(zeroWaste, true), catalog)).toBe(true);
     const unread = { coats: 'x', wall: '540' };
-    expect(isSameDraft(lineOfRow(rowWith(unread), true), lineOfRow(rowWith(unread, { sparePercent: '0' }), true), settings)).toBe(true);
+    expect(isSameDraft(lineOfRow(rowWith(unread), true), lineOfRow(rowWith(unread, { sparePercent: '0' }), true), catalog)).toBe(true);
     expect(draftFromSaved({ ...savedLine, paints: [{ ...savedLine.paints[0], sparePercent: 0 }] }, () => 1).rows[0].sparePercent).toBe('');
     expect(loadDraft().rows[0].sparePercent).toBe('5');
   });
@@ -208,10 +217,26 @@ describe('paint line draft', () => {
     };
     const row = { ...newPaintRow(1, 'easywash', single), numbers: { area: '224' } };
     expect(rowProblem(row, true, easywash, single)).toBe('');
-    const measure = toSaveRequest(lineOfRow(row, true), { paints: [easywash], settings: single }).paints[0];
+    const measure = toSaveRequest(lineOfRow(row, true), catalogOf(single)).paints[0];
     expect(measure.numbers).toEqual({ area: 224 });
     expect(workingText(single, measure, { litres: 2, exactLitres: 2, beforeWasteLitres: 2, coveragePerLitre: 112, hasUnpricedTin: false, mixes: [] }))
       .toBe('Area 224 ÷ SKU covers 112 = 2 L');
+  });
+
+  it('works out two paints on one line with their own formulas', () => {
+    const rows = [rowWith({ wall: '112', coats: 'x' }, { key: 'nippon' }), rowWith({ wall: '112', coats: 'x' }, { id: 2 })];
+    expect(lineProblem({ isCalculated: true, rows: [rows[0]] }, mixedCatalog, 'Painting')).toBe('');
+    expect(lineProblem({ isCalculated: true, rows }, mixedCatalog, 'Painting')).toBe('Painting: Type the coats as a number, like 2.');
+    const unreadWaste = { isCalculated: true, rows: rows.map((row) => ({ ...row, sparePercent: 'x' })) };
+    expect(toSaveRequest(unreadWaste, mixedCatalog).paints.map(({ sparePercent }) => sparePercent)).toEqual([10, 0]);
+  });
+
+  it('swaps the waste and keeps the numbers when the new paint has another formula', () => {
+    const typed = rowWith({ wall: '540', openings: '40' }, { sparePercent: '3', counts: { E5: '2' } });
+    const moved = changePaint(typed, 'nippon', mixedCatalog);
+    expect(moved).toMatchObject({ key: 'nippon', numbers: typed.numbers, sparePercent: '10', counts: null });
+    expect(changePaint(moved, 'easywash', mixedCatalog).sparePercent).toBe('');
+    expect(changePaint(typed, 'easywash', mixedCatalog).sparePercent).toBe('3');
   });
 
   it('converts an older browser draft and survives garbage', () => {

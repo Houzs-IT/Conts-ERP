@@ -1,17 +1,17 @@
-import type { FormulaSettings } from '../../../vendor/shared/material-formula';
+import type { CalculationSettings } from '../../../vendor/shared/material-formula';
 
 export type PaintUnit = 'sqft' | 'L';
 export interface PaintTin { code: string; litres: number; isPriced: boolean; priceSen: number | null }
-export interface PaintOption { key: string; name: string; coveragePerLitre: number | null; tins: PaintTin[] }
+export interface PaintOption { key: string; name: string; formulaId: string; coveragePerLitre: number | null; tins: PaintTin[] }
 export interface PieceSku { code: string; name: string; subCategory: string; covers: number | null; coversUnit: string | null; priceSen: number | null }
 export interface PaintCatalog {
   paints: PaintOption[];
   pieces: PieceSku[];
   canSeeCosts: boolean;
   paintingCodes: string[];
-  settings: FormulaSettings;
+  settings: CalculationSettings;
   rawMaterialCount: number;
-  draftSettings?: FormulaSettings;
+  draftSettings?: CalculationSettings;
 }
 
 export interface PaintMeasure {

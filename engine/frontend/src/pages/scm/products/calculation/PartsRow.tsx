@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { Plus } from 'lucide-react';
 import { Button } from '../../../../components/Button';
 import { FORMULA_SIGNS, MAX_FORMULA_PARTS, SKU_COVERS_KEY, type FormulaPart, type FormulaSign } from '../../../../vendor/shared/material-formula';
-import { USUAL_WASTE_TEXT, type FormulaDraft, type NumberDraft, type Problems } from './calculationDraft';
+import { USUAL_WASTE_TEXT, startWithPlus, type FormulaDraft, type NumberDraft, type Problems } from './calculationDraft';
 import { BUTTON_CLASS, ErrorText, INPUT_CLASS, LABEL_CLASS, SELECT_CLASS } from './fields';
 
 const SIGN_LABELS: Readonly<Record<FormulaSign, string>> = { '+': '+', '-': '−', '*': '×', '/': '÷' };
@@ -19,17 +19,19 @@ export function PartsRow({ formula, measurements, nameOf, problems, canEdit, onC
 }): ReactElement {
   const addId = `calculation-add-part-${formula.id}`;
   const errorId = `calculation-parts-${formula.id}-error`;
-  const partsProblem = problems[`parts:${formula.id}`];
+  const partsProblem = problems[`parts:${formula.id}`] ?? problems[`blankParts:${formula.id}`];
+  const isEmpty = formula.parts.length === 0;
+  const mainKey = measurements.at(0)?.key;
   const wasteProblem = problems[`waste:${formula.id}`] ?? problems[`blankWaste:${formula.id}`];
   const choices = [...measurements.map(({ key }) => key), SKU_COVERS_KEY];
   const hasRemovedNumber = formula.parts.some(({ key }) => !choices.includes(key));
   const changeParts = (parts: FormulaPart[]): void => onChange({ ...formula, parts });
   const removePart = (position: number): void => {
-    changeParts(formula.parts.filter((_part, index) => index !== position));
+    changeParts(startWithPlus(formula.parts.filter((_part, index) => index !== position)));
     focusAfterRender(addId);
   };
   const addPart = (): void => {
-    changeParts([...formula.parts, { sign: '*', key: choices[0] }]);
+    changeParts([...formula.parts, isEmpty ? { sign: '+', key: mainKey ?? SKU_COVERS_KEY } : { sign: '*', key: choices[0] }]);
     focusAfterRender(`calculation-part-${formula.id}-${formula.parts.length}`);
   };
 
@@ -42,14 +44,31 @@ export function PartsRow({ formula, measurements, nameOf, problems, canEdit, onC
             key={position} selectId={`calculation-part-${formula.id}-${position}`} part={part} choices={choices} nameOf={nameOf} errorId={errorId}
             isInvalid={Boolean(partsProblem) && (hasRemovedNumber ? !choices.includes(part.key) : position === 0)}
             onChange={(changed) => changeParts(formula.parts.map((other, index) => (index === position ? changed : other)))}
-            onRemove={position > 0 ? () => removePart(position) : null}
+            isFirst={position === 0} onRemove={() => removePart(position)}
           />
         ))}
-        {canEdit && <Button type="button" id={addId} variant="secondary" className={`!px-3 ${BUTTON_CLASS}`} disabled={formula.parts.length >= MAX_FORMULA_PARTS} onClick={addPart}><Plus size={14} strokeWidth={1.75} /> Add</Button>}
+        {canEdit && (
+          <AddPart id={addId} isFull={formula.parts.length >= MAX_FORMULA_PARTS} isBlocked={isEmpty && !mainKey} isInvalid={isEmpty && Boolean(partsProblem)} onAdd={addPart} />
+        )}
         <WasteField wasteText={formula.wasteText} isInvalid={Boolean(wasteProblem)} errorId={errorId} onChange={(wasteText) => onChange({ ...formula, wasteText })} />
       </div>
       <ErrorText id={errorId}>{[partsProblem, wasteProblem].filter(Boolean).join(' ')}</ErrorText>
     </div>
+  );
+}
+
+function AddPart({ id, isFull, isBlocked, isInvalid, onAdd }: {
+  id: string;
+  isFull: boolean;
+  isBlocked: boolean;
+  isInvalid: boolean;
+  onAdd: () => void;
+}): ReactElement {
+  return (
+    <>
+      <Button type="button" id={id} variant="secondary" className={`!px-3 ${BUTTON_CLASS}`} disabled={isFull || isBlocked} data-invalid={isInvalid} onClick={onAdd}><Plus size={14} strokeWidth={1.75} /> Add</Button>
+      {isBlocked && <span className="text-[12px] text-ink-secondary">Add a number above first.</span>}
+    </>
   );
 }
 
@@ -75,32 +94,34 @@ function WasteField({ wasteText, isInvalid, errorId, onChange }: {
   );
 }
 
-function PartPair({ selectId, part, choices, nameOf, isInvalid, errorId, onChange, onRemove }: {
+function PartPair({ selectId, part, choices, nameOf, isInvalid, errorId, isFirst, onChange, onRemove }: {
   selectId: string;
   part: FormulaPart;
   choices: readonly string[];
   nameOf: (key: string) => string;
   isInvalid: boolean;
   errorId: string;
+  isFirst: boolean;
   onChange: (part: FormulaPart) => void;
-  onRemove: (() => void) | null;
+  onRemove: () => void;
 }): ReactElement {
   const chooseSign = (choice: string): void => {
-    if (choice === REMOVE_CHOICE) return onRemove?.();
+    if (choice === REMOVE_CHOICE) return onRemove();
     const sign = FORMULA_SIGNS.find((candidate) => candidate === choice);
     if (sign) onChange({ ...part, sign });
   };
   return (
     <span className="inline-flex max-w-full gap-1.5">
-      {onRemove && (
+      {!isFirst && (
         <select className={`${SELECT_CLASS} !px-1.5 font-bold`} aria-label="Sign" value={part.sign} onChange={(event) => chooseSign(event.target.value)}>
           {FORMULA_SIGNS.map((candidate) => <option key={candidate} value={candidate}>{SIGN_LABELS[candidate]}</option>)}
           <option value={REMOVE_CHOICE}>Remove</option>
         </select>
       )}
-      <select id={selectId} className={`${SELECT_CLASS} max-w-full font-semibold`} aria-label="Number" value={part.key} aria-invalid={isInvalid} aria-describedby={errorId} onChange={(event) => onChange({ ...part, key: event.target.value })}>
-        {!choices.includes(part.key) && <option value={part.key}>Removed number</option>}
+      <select id={selectId} className={`${SELECT_CLASS} max-w-full font-semibold`} aria-label="Number" value={part.key} aria-invalid={isInvalid} aria-describedby={errorId} onChange={(event) => (event.target.value === REMOVE_CHOICE ? onRemove() : onChange({ ...part, key: event.target.value }))}>
+        {!choices.includes(part.key) && <option value={part.key} disabled>Removed number</option>}
         {choices.map((choice) => <option key={choice} value={choice}>{nameOf(choice)}</option>)}
+        {isFirst && <option value={REMOVE_CHOICE}>Remove</option>}
       </select>
     </span>
   );
