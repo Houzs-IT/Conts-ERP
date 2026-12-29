@@ -2,6 +2,7 @@ import { type Env, all, json, fail } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
 import { SENSITIVE_SQL, RANGES } from '../../../_lib/systemHealth';
 import { NOT_A_TWIN, feedNames } from '../../../_lib/auditFeed';
+import { historyView } from '../../../_lib/auditView';
 
 /** GET /api/system/health/audit-feed?range=24h|7d|30d|90d&sensitive=1&limit= — who changed what in the range:
  *  the latest events (100, or `limit` up to 1000) with their before/after detail, the total in the range, and
@@ -27,7 +28,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const total = (await all<{ n: number }>(env, `SELECT count(*)::int AS n FROM audit_log a WHERE ${where}`, since))[0]?.n ?? 0;
   const byAction = await all<{ action: string; n: number }>(env, `SELECT a.action, count(*)::int AS n FROM audit_log a WHERE ${where} GROUP BY a.action ORDER BY n DESC, a.action LIMIT 8`, since);
   const byResource = await all<{ resource: string; n: number }>(env, `SELECT a.entity_table AS resource, count(*)::int AS n FROM audit_log a WHERE ${where} GROUP BY a.entity_table ORDER BY n DESC, a.entity_table LIMIT 8`, since);
-  const data = rows.map(r => ({ id: r.id, created_at: r.occurred_at, actor_id: r.actor_id, actor_label: r.actor_label, action: r.action, entity_type: r.entity_table, entity_id: r.entity_id, before: parse(r.before_state), after: parse(r.after_state) }));
+  const data = rows.map(r => ({ id: r.id, created_at: r.occurred_at, actor_id: r.actor_id, actor_label: r.actor_label, action: r.action, entity_type: r.entity_table, entity_id: r.entity_id, before: historyView(session, r.entity_table, r.action, parse(r.before_state)), after: historyView(session, r.entity_table, r.action, parse(r.after_state)) }));
 
   return json({ success: true, range, total, data, names: await feedNames(env, data), summary: { byAction, byResource } });
 };

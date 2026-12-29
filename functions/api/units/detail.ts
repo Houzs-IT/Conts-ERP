@@ -15,6 +15,7 @@ import { unitMonthPnl, cachedQuery } from '../../_lib/unitPnl';
 import { addressOf, ownerDetailsReady } from '../../_lib/ownerDetails';
 import { taskCleanersReady, cleanerNamesSql } from '../../_lib/taskCleaners';
 import { OPEN_JOB_SQL } from '../../../src/lib/maintenanceOrder';
+import { historyView } from '../../_lib/auditView';
 
 interface UnitRecords {
   channels: { channel: string }[];
@@ -290,8 +291,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     activity: activity.map(a => ({
       actorLabel: a.actor_label, action: a.action, source: a.source,
       occurredAt: stampMyt(a.occurred_at) ?? a.occurred_at,
-      before: a.before_state ? JSON.parse(a.before_state) : null,
-      after: a.after_state ? JSON.parse(a.after_state) : null,
+      before: a.before_state ? historyView(session, 'units', a.action, JSON.parse(a.before_state)) : null,
+      after: a.after_state ? historyView(session, 'units', a.action, JSON.parse(a.after_state)) : null,
     })),
   });
 };
