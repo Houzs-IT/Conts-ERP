@@ -70,6 +70,7 @@ import { computeVariantKey, isServiceLine, effectiveSoDelivery, type VariantAttr
 import { loadIncomingLines, subtractOutstanding, allocateExpectedBatches } from '../lib/do-live-allocator';
 import { loadCommittedShipments } from '../lib/committed-shipments';
 import { syncSoDeliveredFromDo } from '../lib/so-delivery-sync';
+import { syncSosOnDelivery } from '../lib/delivery-order-sos';
 import { findOverDeliveredSoItems, findOverDeliveredUnlinkedItems } from '../lib/do-over-delivery';
 import { findUnlinkedSoLines, unlinkedSoLinesResponse, itemCodeKey } from '../lib/do-unlinked-so-lines';
 import { findNotReadySoLines, itemsNotReadyResponse } from '../lib/do-not-ready-lines';
@@ -3700,7 +3701,7 @@ deliveryOrdersMfg.post('/', async (c) => {
     /* Requirement #3 (Loo 2026-05-30) — if this DO now fully covers its SO,
        auto-advance the SO to DELIVERED (best-effort, never blocks the DO). The
        POS "My orders" board reflects the flip via Supabase realtime. */
-    await syncSoDeliveredFromDo(sb, [(body.soDocNo as string) ?? null], user.id);
+    await syncSosOnDelivery(sb, h.id, user.id);
 
     /* Customer DO email (owner trigger "A", 2026-07-17). A non-draft create IS
        the confirm — the DO is born DISPATCHED — so this is the same event the
@@ -4852,6 +4853,7 @@ export const addDeliveryOrderItemHandler = async (c: Context<{ Bindings: Env; Va
   // OUT booking for that bucket (otherwise the new line ships but inventory
   // doesn't move). No-op when not shipped — deductInventoryForDo handles ship.
   await resyncInventoryForDo(sb, id, user?.id, (data as { id?: string } | null)?.id ?? null);
+  await syncSosOnDelivery(sb, id, user?.id);
 
   /* A line added to an ALREADY-SHIPPED DO moves stock out immediately (the
      resync above), so this is a stock event as much as a paperwork one. The
@@ -5178,10 +5180,7 @@ deliveryOrdersMfg.patch('/:id/items/:itemId', async (c) => {
      DECREASE can release the SO from DELIVERED back to a partial/booked status
      (bidirectional + idempotent). Without this the SO stays latched DELIVERED
      against a quantity that no longer exists. Best-effort. */
-  try {
-    const { data: doRow } = await sb.from('delivery_orders').select('so_doc_no').eq('id', id).maybeSingle();
-    await syncSoDeliveredFromDo(sb, [(doRow as { so_doc_no?: string } | null)?.so_doc_no], user?.id);
-  } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-sync] post-do-line-edit failed:', e); }
+  await syncSosOnDelivery(sb, id, user?.id, [(prev as { so_item_id?: string | null }).so_item_id]);
   await queueAcDoEdit(c, id);
   return c.json({ ok: true });
 });
@@ -5240,7 +5239,7 @@ deliveryOrdersMfg.delete('/:id/items/:itemId', async (c) => {
      remaining evidence of what was on the delivery order, and there is nothing
      left to join back to. */
   const { data: doomedRow } = await scopeToCompanyId(sb.from('delivery_order_items')
-    .select('item_code, description, qty, unit_price_sen, discount_sen, line_total_sen')
+    .select('so_item_id, item_code, description, qty, unit_price_sen, discount_sen, line_total_sen')
     .eq('id', itemId).eq('delivery_order_id', id), co.companyId).maybeSingle();
   if (!doomedRow) return c.json(NOT_THIS_COMPANY, 404);
   const doomed = (doomedRow ?? {}) as Record<string, unknown>;
@@ -5286,10 +5285,7 @@ deliveryOrdersMfg.delete('/:id/items/:itemId', async (c) => {
      line. Re-derive the SO's stored delivery status so it releases from
      DELIVERED back to a partial/booked status (bidirectional + idempotent).
      Best-effort. */
-  try {
-    const { data: doRow } = await sb.from('delivery_orders').select('so_doc_no').eq('id', id).maybeSingle();
-    await syncSoDeliveredFromDo(sb, [(doRow as { so_doc_no?: string } | null)?.so_doc_no], user?.id);
-  } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-sync] post-do-line-delete failed:', e); }
+  await syncSosOnDelivery(sb, id, user?.id, [doomed.so_item_id as string | null]);
   await queueAcDoEdit(c, id, retire);
   return c.json({ ok: true });
 });
@@ -5607,8 +5603,7 @@ export const patchDeliveryOrderStatusHandler = async (c: any) => {
        a DRAFT literal — LOADED→DISPATCHED ships here too, and the DRAFT-only gate left
        goods out with the SO parked and MRP re-ordering them (8-17 class). Best-effort. */
     if (DO_PRESHIP_STATUSES.has(prevStatus)) {
-      const { data: doRow } = await sb.from('delivery_orders').select('so_doc_no').eq('id', id).maybeSingle();
-      await syncSoDeliveredFromDo(sb, [(doRow as { so_doc_no?: string } | null)?.so_doc_no], user.id);
+      await syncSosOnDelivery(sb, id, user.id);
     }
 
     /* Customer DO email (owner trigger "A", 2026-07-17). Owner ruled "send on
@@ -5630,8 +5625,7 @@ export const patchDeliveryOrderStatusHandler = async (c: any) => {
 
   /* Requirement #3 — a DO marked DELIVERED auto-advances its fully-covered SO. Best-effort. */
   if (toStatus === 'DELIVERED') {
-    const { data: doRow } = await sb.from('delivery_orders').select('so_doc_no').eq('id', id).maybeSingle();
-    await syncSoDeliveredFromDo(sb, [(doRow as { so_doc_no?: string } | null)?.so_doc_no], user.id);
+    await syncSosOnDelivery(sb, id, user.id);
   }
 
   /* Bug #1 — cancelling a DO AUTO-REVERSES the stock OUT via reverseInventoryForDo,
@@ -5652,10 +5646,7 @@ export const patchDeliveryOrderStatusHandler = async (c: any) => {
       if (doNo) await returnDoRacksOnCancel(sb, id, doNo, user.id, (doRow as { company_id?: number | null } | null)?.company_id ?? null);
     } catch (e) { /* eslint-disable-next-line no-console */ console.error('[do-rack] cancel reversal failed:', e); }
     /* SO #4 — this DO's cancel may release its SO from DELIVERED; recompute live. Best-effort. */
-    try {
-      const { data: doRow } = await sb.from('delivery_orders').select('so_doc_no').eq('id', id).maybeSingle();
-      await syncSoDeliveredFromDo(sb, [(doRow as { so_doc_no?: string } | null)?.so_doc_no], user.id);
-    } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-sync] post-do-cancel failed:', e); }
+    await syncSosOnDelivery(sb, id, user.id);
     /* DO cancel freed stock — re-walk SO lines so PENDING orders flip back to READY. Best-effort. */
     try {
       const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
