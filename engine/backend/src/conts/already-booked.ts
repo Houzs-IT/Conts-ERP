@@ -171,10 +171,10 @@ export async function findBooked(sb: Db, companyId: number, ask: BookedAsk): Pro
   /* An AP invoice lists what it is for: its lines, read only for the few that could be this bill. */
   const apNear = aps.filter(r => Number(r.total_sen) === ask.amountSen || (!!key && usableKey(r.supplier_invoice_ref) === key));
   const apLines = apNear.length
-    ? await rows(() => sb.from('ap_invoice_lines').select('ap_invoice_id, description').in('ap_invoice_id', apNear.map(r => r.id)))
+    ? await rows(() => sb.from('ap_invoice_lines').select('invoice_id, description').in('invoice_id', apNear.map(r => r.id)))
     : [];
   const linesOf = new Map<string, string[]>();
-  for (const l of apLines) linesOf.set(String(l.ap_invoice_id), [...(linesOf.get(String(l.ap_invoice_id)) ?? []), String(l.description ?? '')]);
+  for (const l of apLines) linesOf.set(String(l.invoice_id), [...(linesOf.get(String(l.invoice_id)) ?? []), String(l.description ?? '')]);
   const bills = (list: Array<Record<string, any>>, source: 'AP invoice' | 'Purchase invoice') => {
     for (const r of list) {
       if (['CANCELLED', 'VOID'].includes(String(r.status))) continue;
