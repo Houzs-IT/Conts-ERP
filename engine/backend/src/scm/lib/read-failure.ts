@@ -89,6 +89,8 @@ const STAGE_LABEL: Record<string, string | undefined> = {
   warehouses: 'the warehouse list',
   sales_orders: 'the sales orders',
   delivered_sum: 'delivery progress',
+  lorry_repairs: 'the lorry repair days',
+  lorry_trips: 'the lorry trips',
 };
 
 /**
