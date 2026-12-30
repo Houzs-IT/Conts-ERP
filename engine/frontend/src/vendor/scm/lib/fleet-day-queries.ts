@@ -37,6 +37,8 @@ export type FleetDayStop = {
   lat: number | null;
   lng: number | null;
   geocoded: boolean;
+  /** Its delivery order was cancelled: listed, counted in no total. */
+  cancelled?: boolean;
 };
 
 export type FleetDayTrip = {

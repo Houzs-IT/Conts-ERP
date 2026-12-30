@@ -158,6 +158,9 @@ export function FleetRunSheet() {
                           {s.stop_type !== 'DELIVERY' && (
                             <span className="block text-[10.5px] uppercase tracking-wider text-ink-muted">{s.stop_type.replace('_', ' ').toLowerCase()}</span>
                           )}
+                          {s.cancelled && (
+                            <span className="block text-[10.5px] font-semibold uppercase tracking-wider text-ink">Cancelled, do not deliver</span>
+                          )}
                           {s.access_note && <span className="block text-[11px] text-ink-muted">Note: {s.access_note}</span>}
                         </td>
                         <td className="py-2 pr-2 text-ink">{s.phone ?? '—'}</td>
