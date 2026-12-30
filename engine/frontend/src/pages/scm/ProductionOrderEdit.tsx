@@ -53,6 +53,7 @@ import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
 import {
   useOutstandingSoItems,
   type PoItemRow,
+  type ProductionItemRow,
 } from '../../vendor/scm/lib/production-order-queries';
 import {
   useProductionOrderDetail,
@@ -107,6 +108,9 @@ import { ADD_LINE_LABEL } from '../../vendor/scm/lib/add-line-handoff';
 import { purchaseOrderLinesLocked } from '../../vendor/scm/lib/line-add-lock';
 import { useAddLineHandoff } from '../../vendor/scm/lib/useAddLineHandoff';
 import { useProductionRevisions } from '../../vendor/scm/lib/production-order-queries';
+import { PoLineProjectField } from '../../conts/PoLineProjectField';
+import { cleanProjectName } from '../../conts/pickerRows';
+import { poProjectName } from '../../conts/poProject';
 import { useRenoDocInfo } from './RenovationDocInfo';
 import { renoPoCategoryClashes, renoPoCategoryRefusal } from './renovationPoCategory';
 import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
@@ -196,7 +200,7 @@ const headerSnapshot = (p: any): HeaderDraft => ({
    Production Order's lowercase category convention; variants ride through untouched so the
    variant editor + Description-2 recompute see the full spec. Mig 0026 — the
    per-line supplier-revised dates are read so they round-trip on edit. */
-const draftFromItem = (it: PoItemRow): EditLine => ({
+const draftFromItem = (it: ProductionItemRow): EditLine => ({
   rid:            `i${it.id}`,
   itemId:         it.id,
   bindingId:      it.binding_id ?? undefined,
@@ -223,6 +227,7 @@ const draftFromItem = (it: PoItemRow): EditLine => ({
      this the draft always read null, so the Save diff could never tell a bound
      line from an unbound one. */
   soItemId:       it.so_item_id ?? null,
+  projectId:      it.project_id ?? null,
   /* An existing line's stored price is authoritative — don't let the cost
      auto-recompute clobber it on enter-edit. Editing the variants re-arms it. */
   priceTouched:   true,
@@ -304,6 +309,7 @@ export const ProductionOrderEdit = () => {
   /* Memoised so the edit-mode seed + cost-recompute effects don't re-fire on
      every render (detail.data?.items is a fresh array each time otherwise). */
   const items = useMemo(() => detail.data?.items ?? [], [detail.data?.items]);
+  const orderProject = detail.data?.project ?? null;
 
   /* ── Whole-line editor data (owner 2026-06-19) — the SAME lookups Create
      uses so PoLineCard renders identically in Edit. Bindings come from the Production Order's
@@ -640,6 +646,15 @@ export const ProductionOrderEdit = () => {
   };
 
   /* Patch one editLine by rid (mirrors Create's setLine). */
+  /** The project a saved line keeps from the order it came from; not once it is bound to another sales order line here. */
+  const sourceProjectOf = (line: EditLine): string | null => {
+    const saved = items.find((item) => item.id === line.itemId);
+    if (!saved) return null;
+    const label = saved.line_project ? poProjectName(saved.line_project) : 'No project';
+    if (saved.source_po_item_id) return label;
+    return saved.project_from === 'sales order' && (line.soItemId ?? null) === (saved.so_item_id ?? null) ? label : null;
+  };
+
   const patchLine = (rid: string, patch: Partial<EditLine>) =>
     setEditLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
 
@@ -769,6 +784,7 @@ export const ProductionOrderEdit = () => {
             itemGroup:      d.category,
             variants:       Object.keys(d.variants).length ? d.variants : undefined,
             soItemId:       d.soItemId ?? null,
+            projectId:      d.projectId ?? undefined,
           });
           savedNow.set(d.rid, added.item);
           continue;
@@ -790,6 +806,7 @@ export const ProductionOrderEdit = () => {
           (d.supplierDeliveryDate4 ?? null) !== (it.supplier_delivery_date_4 ?? null) ||
           (d.warehouseId ?? null) !== (it.warehouse_id ?? null) ||
           (d.soItemId ?? null) !== (it.so_item_id ?? null) ||
+          (d.projectId ?? null) !== (it.project_id ?? null) ||
           JSON.stringify(d.variants ?? {}) !== JSON.stringify((it.variants as Record<string, unknown> | null) ?? {});
         if (!changed) continue;
         await updateItem.mutateAsync({
@@ -813,6 +830,7 @@ export const ProductionOrderEdit = () => {
           /* Explicit null UNBINDS; the key is always sent so a cleared picker
              actually reaches the server (an absent key means "keep"). */
           soItemId:       d.soItemId ?? null,
+          projectId:      d.projectId ?? null,
         });
       }
       /* One page reads an order (owner, 4 Nov 2026): saving goes back to it. */
@@ -1334,6 +1352,18 @@ export const ProductionOrderEdit = () => {
                        the add-item and the update-item payload below, which is
                        what the prop's contract requires. */
                     showRemarks
+                    projectBox={(
+                      <PoLineProjectField
+                        lineNumber={idx + 1}
+                        list="productionOrders"
+                        value={l.projectId ?? null}
+                        orderProject={sourceProjectOf(l)}
+                        orderHint={items.find((item) => item.id === l.itemId)?.source_po_item_id ? 'From the purchase order.' : 'From the sales order.'}
+                        emptyText={orderProject ? `Same as the order: ${cleanProjectName(orderProject.name ?? orderProject.code ?? '')}` : 'Project name, customer or code'}
+                        disabled={isLocked}
+                        onChange={(projectId) => patchLine(l.rid, { projectId })}
+                      />
+                    )}
                     currency={po.currency}
                     supplierId={poSupplierId}
                     bindings={bindings}

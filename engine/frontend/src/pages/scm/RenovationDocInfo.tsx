@@ -109,12 +109,12 @@ export function RenovationDocBlock({ data, kind, project: ownProject }: { data: 
 
 /** Room (and Category) columns for the document's lines table, put in front of its own columns; and each line's project
     when they are for several (chew, 16 Dec 2026: "per item line 可能多个project呢？"). */
-export function renoLineColumns<T extends { id: string }>(data: RenoDocInfo | null, withCategory: boolean): Column<T>[] {
+export function renoLineColumns<T extends { id: string }>(data: RenoDocInfo | null, withCategory: boolean, withProject = renoSeveralProjects(data)): Column<T>[] {
   if (!data) return [];
   const lines = data.lines;
   const at = (id: string): RenoDocLine | undefined => lines[id];
   const cols: Column<T>[] = [];
-  if (renoSeveralProjects(data)) {
+  if (withProject) {
     const of = (r: T): string => { const p = at(r.id)?.project; return p ? projectText(p) : ""; };
     cols.push({
       key: "reno_project",

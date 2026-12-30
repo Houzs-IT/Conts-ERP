@@ -36,6 +36,7 @@ const createOrder = async (overrides: Row = {}) => {
   return { status: response.status, body: await response.json() as Record<string, unknown> };
 };
 const savedOrder = (): Row => database.tables.production_orders!.at(-1)!;
+const savedItemProjects = (): unknown[] => database.tables.production_order_items!.map((item) => item.project_id);
 
 beforeEach(() => { database = seedTables(); });
 
@@ -55,6 +56,22 @@ describe('a production order raised by hand', () => {
   it('takes the project of the sales order its line came from', async () => {
     expect((await createOrder({ projectId: 8, items: [chairLine({ soItemId: 'so-line-1' })] })).status).toBe(201);
     expect(savedOrder().project_id).toBe(7);
+  });
+
+  it('saves the project chosen on each item, and leaves the order without one when they differ', async () => {
+    expect((await createOrder({ items: [chairLine({ projectId: 7 }), chairLine({ projectId: 8 }), chairLine()] })).status).toBe(201);
+    expect(savedItemProjects()).toEqual([7, 8, null]);
+    expect(savedOrder().project_id).toBeNull();
+  });
+
+  it('is for the project every item names when the form names none', async () => {
+    expect((await createOrder({ items: [chairLine({ projectId: 8 }), chairLine({ projectId: 8 })] })).status).toBe(201);
+    expect(savedOrder().project_id).toBe(8);
+  });
+
+  it('refuses another company’s project on an item and saves nothing', async () => {
+    expect(await createOrder({ items: [chairLine({ projectId: 90 })] })).toMatchObject({ status: 400, body: { error: 'bad_project' } });
+    expect(database.tables.production_orders).toHaveLength(0);
   });
 
   it('refuses another company’s project and saves nothing', async () => {

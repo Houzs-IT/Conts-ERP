@@ -10,6 +10,16 @@ import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 import type { Currency, MaterialKind, PoHeaderRow, PoItemRow, PoStatus } from './suppliers-queries';
 export type { PoHeaderRow, PoItemRow } from './suppliers-queries';
 
+type ItemProject = { id: number; code: string | null; name: string | null };
+/** A production order's item, with the project it is for and what says so. */
+export type ProductionItemRow = PoItemRow & {
+  source_po_item_id?: string | null; line_project?: ItemProject | null;
+  project_from?: 'sales order' | 'purchase order' | 'line' | 'order' | null;
+};
+export const SEVERAL_PROJECTS = 'Several projects';
+export const isForSeveralProjects = (items: readonly ProductionItemRow[]): boolean =>
+  new Set(items.map((item) => item.line_project?.id).filter((id) => id != null)).size > 1;
+
 export function useProductionOrders(opts?: { status?: PoStatus; supplierId?: string }) {
   return useQuery({
     queryKey: ['production-orders', opts?.status ?? 'all', opts?.supplierId ?? 'all'],
@@ -105,7 +115,7 @@ export function useEnrichedPoListRows<T>(rows: T[], _enabled: boolean): T[] {
   return rows;
 }
 
-type ProductionOrderDetail = { purchaseOrder: PoHeaderRow; items: PoItemRow[] };
+type ProductionOrderDetail = { purchaseOrder: PoHeaderRow; items: ProductionItemRow[]; project?: ProductionProject | null };
 export const PRODUCTION_ORDER_REF: DocRefSpec<ProductionOrderDetail> = {
   detailKey: (recordId) => ['production-order-detail', recordId],
   refKey: (docNumber) => ['production-order-ref', docNumber],
@@ -122,6 +132,8 @@ export const fetchProductionOrderDetail = (id: string) =>
   authedFetch<{ purchaseOrder: PoHeaderRow; items: PoItemRow[] }>(`/production-orders/${id}`);
 
 export type NewPoItem = {
+  /** The project chosen on the item; null follows the order. */
+  projectId?: number | null;
   materialKind: MaterialKind;
   itemCode: string;
   materialName: string;
@@ -700,7 +712,7 @@ export type ProductionWorker = { id: string; person_key: string; name: string; t
 export type OrderChange = { source: string; text: string; at: string; href: string | null };
 export type ProductionProject = { id: number; code: string | null; name: string | null; state: string | null; building: string | null; unit_no: string | null };
 export type ProductionDetail = {
-  purchaseOrder: PoHeaderRow; items: PoItemRow[]; linkedSo: Record<string, unknown> | null; project: ProductionProject | null;
+  purchaseOrder: PoHeaderRow; items: ProductionItemRow[]; linkedSo: Record<string, unknown> | null; project: ProductionProject | null;
   progress: ProductionProgress; workers: ProductionWorker[]; changes: OrderChange[]; holidays: string[];
   completion: { grn: { id: string; grn_number: string } | null; deliveryOrder: { id: string; do_number: string } | null };
 };
