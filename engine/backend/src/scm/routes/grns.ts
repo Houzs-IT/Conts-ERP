@@ -3177,7 +3177,7 @@ grns.patch('/:id/items/:itemId', async (c) => {
      audited description2). */
   const { data: prevRow } = await sb.from('grn_items')
     .select(GRN_LINE_AUDIT_SELECT + ', variants, purchase_order_item_id, version')
-    .eq('id', itemId).maybeSingle();
+    .eq('id', itemId).eq('grn_id', grnId).maybeSingle();
   if (!prevRow) return refuseWithoutWriting(c, { error: 'not_found' }, 404);
   /* Cast through `unknown`: a concatenated-string .select() infers as
      GenericStringError on the scm client, so the row shape only exists after
@@ -3510,9 +3510,12 @@ grns.delete('/:id/items/:itemId', async (c) => runScmPgCommand(c, async (
   /* Read the audited columns too — after the delete the audit row is the only
      remaining evidence of what was received on this line, and there is nothing
      left to join back to. */
-  const { data: lineRow } = await sb.from('grn_items')
+  const { data: lineRow, error: lineErr } = await sb.from('grn_items')
     .select(GRN_LINE_AUDIT_SELECT + ', purchase_order_item_id, variants')
-    .eq('id', itemId).maybeSingle();
+    .eq('id', itemId).eq('grn_id', grnId).maybeSingle();
+  /* Deleting a line that could not be read left its goods in stock and its PO line received. */
+  if (lineErr) return refuseWithoutWriting(c, { error: 'load_failed', reason: lineErr.message }, 500);
+  if (!lineRow) return refuseWithoutWriting(c, { error: 'not_found', message: 'This line is no longer on this goods receipt. Refresh the page.' }, 404);
   /* Cast through `unknown` — see the note on the line PATCH's `prev`. */
   const line = (lineRow ?? null) as unknown as Record<string, unknown> | null;
 
