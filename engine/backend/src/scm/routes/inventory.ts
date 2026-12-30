@@ -34,6 +34,7 @@ import { escapeForOr } from '../lib/postgrest-search';
 import { eager } from '../lib/concurrency';
 import { paginateAhead, paginateAll, chunkIn } from '../lib/paginate-all';
 import { mytDayWindow } from '../lib/my-time';
+import { readFailure, readFailureError } from '../lib/read-failure';
 import { createStepTimer, serverTimingHeader } from '../lib/step-timer';
 import { reconcileLedger } from '../lib/reconcile-ledger';
 import { inventoryValuationHandler } from './inventory-valuation';
@@ -129,7 +130,8 @@ async function loadNonSellingWarehouseIds(
   c: Parameters<typeof scopeToCompany>[1],
 ): Promise<Set<string>> {
   const ids = new Set<string>();
-  const { data } = await scopeToCompany(sb.from('warehouses').select('id, type'), c);
+  const { data, error } = await scopeToCompany(sb.from('warehouses').select('id, type'), c);
+  if (error) throw readFailureError('warehouses', error);
   for (const w of (data ?? []) as Array<{ id: string; type: string | null }>) {
     if (isNonSellingWarehouseType(w.type)) ids.add(w.id);
   }
@@ -446,6 +448,12 @@ inventory.get('/', listInventoryHandler);
    inventory-valuation.ts, replay shared with the month-end close. */
 inventory.get('/valuation', inventoryValuationHandler);
 
+/** The rows of a delivery progress read; a failed one stops the page, because read as empty it shows shipped goods as still reserved. */
+function must<T>(read: { data: T[] | null; error: unknown }): T[] {
+  if (read.error || !read.data) throw readFailureError('delivered_sum', read.error);
+  return read.data;
+}
+
 type LinkedDoLine = { id: string; so_item_id: string | null; qty: number; delivery_order_id: string };
 
 /* Σ delivered / Σ returned per SO line id (net-of-delivered). Only
@@ -464,21 +472,22 @@ async function deliveredReturnedBySoItem(
   if (soItemIds.length === 0) return { deliveredBySoItem, returnedBySoItem };
 
   const wanted = new Set(soItemIds);
-  const doLineRows = linkedDoLines
-    ? linkedDoLines.filter((l) => l.so_item_id != null && wanted.has(l.so_item_id))
-    : (await chunkIn<LinkedDoLine>(soItemIds, (batch, from, to) => sb
+  const readLines = async () => must(await chunkIn<LinkedDoLine>(soItemIds, (batch, from, to) => sb
       .from('delivery_order_items')
       .select('id, so_item_id, qty, delivery_order_id')
       .in('so_item_id', batch)
       .order('id')
-      .range(from, to))).data;
+      .range(from, to)));
+  const doLineRows = linkedDoLines
+    ? linkedDoLines.filter((l) => l.so_item_id != null && wanted.has(l.so_item_id))
+    : await readLines();
   const doIds = [...new Set(doLineRows.map((l) => l.delivery_order_id).filter(Boolean))];
   const activeDoIds = new Set<string>();
   const doLineToSoItem = new Map<string, string>();
   if (doIds.length > 0) {
-    const { data: dos } = await chunkIn<{ id: string; status: string | null }>(doIds, (batch, from, to) =>
-      sb.from('delivery_orders').select('id, status').in('id', batch).order('id').range(from, to));
-    for (const d of (dos ?? []) as Array<{ id: string; status: string | null }>) {
+    const dos = must(await chunkIn<{ id: string; status: string | null }>(doIds, (batch, from, to) =>
+      sb.from('delivery_orders').select('id, status').in('id', batch).order('id').range(from, to)));
+    for (const d of dos) {
       // A PRE-SHIP DO hasn't shipped and hasn't moved stock — excluding it
       // (like soDeliverableRemaining's LEAK GUARD) keeps its units in Reserved
       // so a free-to-sell KPI can't be inflated into over-sell. DRAFT *and*
@@ -495,19 +504,18 @@ async function deliveredReturnedBySoItem(
 
   const activeDoLineIds = [...doLineToSoItem.keys()];
   if (activeDoLineIds.length > 0) {
-    const { data: drLines } = await chunkIn<{ do_item_id: string | null; qty_returned: number; delivery_return_id: string }>(activeDoLineIds, (batch, from, to) => sb
+    const drLineRows = must(await chunkIn<{ do_item_id: string | null; qty_returned: number; delivery_return_id: string }>(activeDoLineIds, (batch, from, to) => sb
       .from('delivery_return_items')
       .select('do_item_id, qty_returned, delivery_return_id')
       .in('do_item_id', batch)
       .order('id')
-      .range(from, to));
-    const drLineRows = (drLines ?? []) as Array<{ do_item_id: string | null; qty_returned: number; delivery_return_id: string }>;
+      .range(from, to)));
     const drIds = [...new Set(drLineRows.map((l) => l.delivery_return_id).filter(Boolean))];
     const activeDrIds = new Set<string>();
     if (drIds.length > 0) {
-      const { data: drs } = await chunkIn<{ id: string; status: string | null }>(drIds, (batch, from, to) =>
-        sb.from('delivery_returns').select('id, status').in('id', batch).order('id').range(from, to));
-      for (const d of (drs ?? []) as Array<{ id: string; status: string | null }>) {
+      const drs = must(await chunkIn<{ id: string; status: string | null }>(drIds, (batch, from, to) =>
+        sb.from('delivery_returns').select('id, status').in('id', batch).order('id').range(from, to)));
+      for (const d of drs) {
         if ((d.status ?? '').toUpperCase() !== 'CANCELLED') activeDrIds.add(d.id);
       }
     }
@@ -580,9 +588,7 @@ inventory.get('/products', async (c) => {
       const asked = codesOf(((await totalsRead)()).data);
       if (asked.length <= WIDE_CODE_LIST) return chunkIn(asked, makeQuery);
     }
-    const whole = await paginateAhead((from, to) => makeQuery(null, from, to));
-    if (whole.error) throw new Error(`inventory list read failed: ${whole.error.message}`);
-    return whole;
+    return paginateAhead((from, to) => makeQuery(null, from, to));
   };
   const demandRead = eager(readByCode((batch, from, to) => {
     let dq = ofCodes(scopeToCompany(sb
@@ -616,10 +622,7 @@ inventory.get('/products', async (c) => {
   /* Neither what was delivered nor the balances need the totals' rows, so they are read beside them too. */
   const deliveredRead = eager((async () => {
     const { data: demand, error: demandErr } = (await demandRead)();
-    if (demandErr) {
-      // eslint-disable-next-line no-console
-      console.error('[inventory] SO demand read failed:', (demandErr as { message?: unknown }).message ?? demandErr);
-    }
+    if (demandErr) throw readFailureError('sales_orders', demandErr);
     const demandRows = ((demand ?? []) as Array<{ id: string; item_code: string; qty: number; line_delivery_date: string | null; so: { status: string; customer_delivery_date: string | null } | Array<{ status: string; customer_delivery_date: string | null }> | null }>)
       .map((r) => ({ id: r.id, item_code: r.item_code, qty: Number(r.qty ?? 0), line_delivery_date: r.line_delivery_date, so: Array.isArray(r.so) ? r.so[0] : r.so }))
       .filter((r) => r.so != null && !SO_DONE.has(r.so.status) && r.qty > 0);
@@ -630,7 +633,7 @@ inventory.get('/products', async (c) => {
     // available_qty wrongly negative. (Delivered lines net out here — this is the
     // logic the PART 3 committed/delivered verification traces.)
     const delivered = await deliveredReturnedBySoItem(
-      sb, demandRows.map((r) => r.id), linkedDoLinesRead ? (await linkedDoLinesRead)().data as LinkedDoLine[] : null);
+      sb, demandRows.map((r) => r.id), linkedDoLinesRead ? must<LinkedDoLine>((await linkedDoLinesRead)() as { data: LinkedDoLine[] | null; error: unknown }) : null);
     return { demandRows, ...delivered };
   })());
   // Warehouse-scoped Stock: the totals view is a cross-warehouse rollup, so a
@@ -724,20 +727,14 @@ inventory.get('/products', async (c) => {
   if (codes.length > 0) {
     if (warehouseBalancesRead) {
       const { data: bal, error: balErr } = (await warehouseBalancesRead)();
-      if (balErr) {
-        // eslint-disable-next-line no-console
-        console.error('[inventory] warehouse balances read failed:', (balErr as { message?: unknown }).message ?? balErr);
-      }
+      if (balErr) return c.json(readFailure('inventory_balances', balErr), 500);
       for (const r of (bal ?? []) as Array<{ item_code: string; qty: number }>) {
         whStock.set(r.item_code, (whStock.get(r.item_code) ?? 0) + Number(r.qty ?? 0));
       }
     }
 
     const { data: nsBal, error: nsErr } = (await nonSellingBalancesRead)();
-    if (nsErr) {
-      // eslint-disable-next-line no-console
-      console.error('[inventory] non-selling balances read failed:', (nsErr as { message?: unknown }).message ?? nsErr);
-    }
+    if (nsErr) return c.json(readFailure('inventory_balances', nsErr), 500);
     for (const r of (nsBal ?? []) as Array<{ item_code: string; qty: number }>) {
       nonSellingQty.set(r.item_code, (nonSellingQty.get(r.item_code) ?? 0) + Number(r.qty ?? 0));
     }
@@ -771,10 +768,7 @@ inventory.get('/products', async (c) => {
     // from the near-term figure (the owner framed Incoming as "arriving within
     // ~30 days").
     const { data: poItems, error: poErr } = (await incomingRead)();
-    if (poErr) {
-      // eslint-disable-next-line no-console
-      console.error('[inventory] incoming PO lines read failed:', (poErr as { message?: unknown }).message ?? poErr);
-    }
+    if (poErr) return c.json(readFailure('incoming_po_lines', poErr), 500);
     for (const r of (poItems ?? []) as Array<{ item_code: string; qty: number; received_qty: number | null; delivery_date: string | null; supplier_delivery_date_2: string | null; supplier_delivery_date_3: string | null; supplier_delivery_date_4: string | null; warehouse_id: string | null; po: { po_number: string; status: string; expected_at: string | null; supplier_delivery_date_2: string | null; supplier_delivery_date_3: string | null; supplier_delivery_date_4: string | null; purchase_location_id: string | null } | Array<{ po_number: string; status: string; expected_at: string | null; supplier_delivery_date_2: string | null; supplier_delivery_date_3: string | null; supplier_delivery_date_4: string | null; purchase_location_id: string | null }> | null }>) {
       const po = Array.isArray(r.po) ? r.po[0] : r.po;
       if (!po || !PO_LIVE.has(po.status)) continue;
@@ -800,10 +794,7 @@ inventory.get('/products', async (c) => {
     }
 
     const { data: lots, error: lotsErr } = (await lotsRead)();
-    if (lotsErr) {
-      // eslint-disable-next-line no-console
-      console.error('[inventory] open lots read failed:', (lotsErr as { message?: unknown }).message ?? lotsErr);
-    }
+    if (lotsErr) return c.json(readFailure('stock_lots', lotsErr), 500);
     for (const r of (lots ?? []) as Array<{ item_code: string; received_at: string | null; qty_remaining: number | null; remaining_value_sen: number | null; source_doc_type: string | null; source_doc_no: string | null }>) {
       // Owner rule (BUG-HISTORY 2026-07-25): consignment stock shows QUANTITY but
       // is EXCLUDED from inventory VALUE. Classify by the lot SOURCE (never the

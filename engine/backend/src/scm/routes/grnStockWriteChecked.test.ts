@@ -58,6 +58,13 @@ const moveTo = (warehouseId: string) => app.request('/g1', { method: 'PATCH', he
 const moved = () => sb.tables.inventory_movements!.map((m) => [m.movement_type, m.warehouse_id, m.qty]);
 
 describe('deleting a line of a posted receipt', () => {
+  test('a line that belongs to another receipt is refused and nothing changes', async () => {
+    sb.tables.grn_items![0]!.grn_id = 'g2';
+    expect((await removeLine()).status).toBe(404);
+    expect(sb.tables.grn_items).toHaveLength(1);
+    expect(moved()).toEqual([]);
+  });
+
   test('the stock could not be taken back out: the line stays', async () => {
     refuse = 'refused';
     const res = await removeLine();

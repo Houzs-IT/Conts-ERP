@@ -86,6 +86,9 @@ export type ReadFailureBody = { error: 'load_failed'; stage: string; reason: str
 /** What each stage code means to a human. A stage with no entry still answers —
  *  the CODE is the part support needs, the phrase is a courtesy. */
 const STAGE_LABEL: Record<string, string | undefined> = {
+  inventory_balances: 'the stock quantities',
+  incoming_po_lines: 'the goods on order',
+  stock_lots: 'the stock value',
   warehouses: 'the warehouse list',
   sales_orders: 'the sales orders',
   delivered_sum: 'delivery progress',
