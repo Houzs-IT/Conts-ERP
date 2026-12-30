@@ -84,6 +84,10 @@ export type RetroOutMovement = {
   /** Σ inventory_lot_consumptions.total_cost_sen already booked for this movement
    *  — the OUT's current total_cost_sen, the base the restamp adds onto. */
   alreadyCostedSen: number;
+  /** inventory_movements.batch_no: units given back are netted per delivery order and batch. */
+  batchNo?: string | null;
+  /** Units this delivery order gave back in the same batch (balancing INs with no lot of their own). */
+  returnedQty?: number;
 };
 
 /** One open FIFO lot in the bucket (inventory_lots, qty_remaining > 0). */
@@ -136,6 +140,8 @@ export type RetroPlan = {
  *     earliest short first.
  *   - IDEMPOTENT: shortfall = abs(qty) - alreadyConsumedQty, so a short already
  *     costed once contributes nothing on a re-run (never double-costed).
+ *   - RETURNS NETTED (0579): an OUT is short by no more than its DO is in the same
+ *     batch, i.e. OUT qty less units given back less units consumed.
  */
 export function planUncostedRetrocost(
   movements: RetroOutMovement[],
@@ -161,6 +167,13 @@ export function planUncostedRetrocost(
         : a.createdAt > b.createdAt ? 1
         : a.movementId < b.movementId ? -1 : a.movementId > b.movementId ? 1 : 0);
 
+  const bucketOf = (m: RetroOutMovement) => `${m.doId}::${m.batchNo ?? ''}`;
+  const doShort = new Map<string, number>();
+  for (const m of movements) {
+    const k = bucketOf(m);
+    doShort.set(k, (doShort.get(k) ?? -(m.returnedQty ?? 0)) + Math.abs(m.qty) - m.alreadyConsumedQty);
+  }
+
   const lines: RetroPlanLine[] = [];
   const affected = new Set<string>();
   let totalRetroQty = 0;
@@ -168,7 +181,8 @@ export function planUncostedRetrocost(
   for (const m of eligible) {
     // Idempotent shortfall — abs() mirrors the SQL (qty is a positive count, but
     // guard the sign so a defensively-signed OUT can't invert the shortfall).
-    let short = Math.abs(m.qty) - m.alreadyConsumedQty;
+    const bucketShort = doShort.get(bucketOf(m)) ?? 0;
+    let short = Math.min(Math.abs(m.qty) - m.alreadyConsumedQty, bucketShort);
     if (short <= 0) continue;
 
     let retroQty = 0;
@@ -183,6 +197,7 @@ export function planUncostedRetrocost(
       short -= take;
     }
     if (retroQty === 0) continue; // no lot available — leave for a later receipt
+    doShort.set(bucketOf(m), bucketShort - retroQty);
 
     lines.push({
       movementId: m.movementId,
