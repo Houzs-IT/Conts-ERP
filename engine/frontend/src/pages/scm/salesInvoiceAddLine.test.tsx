@@ -51,6 +51,7 @@ vi.mock("../../vendor/scm/lib/sales-invoice-queries", () => ({
   useAddSalesInvoicePayment: addPayment,
   useDeleteSalesInvoicePayment: deletePayment,
   useUpdateSalesInvoiceHeader: updateHeader,
+  useSaveSalesInvoiceRemarks: updateHeader,
   useAddSalesInvoiceItem: addItem,
 }));
 vi.mock("../../vendor/scm/lib/mfg-products-queries", () => ({
