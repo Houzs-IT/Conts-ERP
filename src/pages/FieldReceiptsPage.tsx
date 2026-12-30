@@ -11,7 +11,7 @@ import { ClaimBankFields, useSavedBank } from '../components/ops/ClaimBankFields
 import { useToast } from '../components/Toast';
 import { useApi } from '../lib/useApi';
 import { api, errorMessage } from '../lib/api';
-import { rm, todayMyt, buildingName } from '../lib/format';
+import { rm, todayMyt, buildingName, dayInMalaysia } from '../lib/format';
 import { usePortalText, usePortalDates, wordFor } from '../lib/portalI18n';
 import {
   bankProblem, postWithFiles, readReceipt, readRequestBill, receiptFileHref, sendFormalInvoice, thisMonthMyt,
@@ -149,7 +149,7 @@ function RequestCard({ q }: { q: PaymentRequest }) {
         <span className="text-copy font-semibold [overflow-wrap:anywhere]">{q.payeeName}</span>
         <span className="text-copy font-semibold tabular-nums">{rm(q.amountSen)}</span>
       </span>
-      <span className="text-meta text-muted-ink">{short(q.createdAt.slice(0, 10))} · {wordFor(tr.requestStatus, q.status)}</span>
+      <span className="text-meta text-muted-ink">{short(dayInMalaysia(q.createdAt))} · {wordFor(tr.requestStatus, q.status)}</span>
       {q.status === 'REJECTED' && q.reason && <span className="text-meta text-danger">{tr.rejected(q.reason)}</span>}
     </div>
   );

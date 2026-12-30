@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { type Env, all, one, run, nowIso, mytToday } from './db';
 import { hasColumn } from './auth';
 import { employeeIdsFor } from './hr';
+import { dayInMalaysia } from './format';
 import { BUILDING_JOB_LABEL } from './maintenance';
 
 /**
@@ -147,14 +148,14 @@ export async function findJobs(env: Env, q: string): Promise<JobOption[]> {
   const since = new Date(Date.parse(`${mytToday()}T00:00:00Z`) - 120 * 86_400_000).toISOString();
   const [cleans, repairs] = await Promise.all([
     all<{ id: string; unit: string | null; title: string; day: string | null; people: string | null }>(env, `
-      SELECT t.id, COALESCE(COALESCE(NULLIF(u.unit_code, ''), u.unit_number), t.external_address) AS unit, t.title, substr(COALESCE(t.completed_at, t.scheduled_for, t.created_at), 1, 10) AS day,
+      SELECT t.id, COALESCE(COALESCE(NULLIF(u.unit_code, ''), u.unit_number), t.external_address) AS unit, t.title, COALESCE(t.completed_at, t.scheduled_for, t.created_at) AS day,
              (SELECT json_agg(json_build_object('id', c.id, 'name', c.full_name))::text FROM cleaners c
                WHERE c.employment_type = 'internal' AND (c.id = t.cleaner_id OR c.id IN (SELECT tc.cleaner_id FROM task_cleaners tc WHERE tc.task_id = t.id))) AS people
       FROM tasks t LEFT JOIN units u ON u.id = t.unit_id
       WHERE COALESCE(t.completed_at, t.scheduled_for, t.created_at) >= ? AND (lower(COALESCE(NULLIF(concat_ws(' ', u.unit_number, u.unit_code), ''), t.external_address, '')) LIKE ? OR lower(t.title) LIKE ?)
       ORDER BY COALESCE(t.completed_at, t.scheduled_for, t.created_at) DESC LIMIT 20`, since, like, like),
     all<{ id: string; unit: string; title: string; day: string | null; people: string | null }>(env, `
-      SELECT m.id, COALESCE(COALESCE(NULLIF(u.unit_code, ''), u.unit_number), '${BUILDING_JOB_LABEL}') AS unit, m.title, substr(COALESCE(m.resolved_at, m.created_at), 1, 10) AS day,
+      SELECT m.id, COALESCE(COALESCE(NULLIF(u.unit_code, ''), u.unit_number), '${BUILDING_JOB_LABEL}') AS unit, m.title, COALESCE(m.resolved_at, m.created_at) AS day,
              (SELECT json_agg(json_build_object('id', t.id, 'name', t.full_name))::text FROM technicians t WHERE t.employment_type = 'internal' AND t.id = m.technician_id) AS people
       FROM maintenance_issues m LEFT JOIN units u ON u.id = m.unit_id
       WHERE COALESCE(m.resolved_at, m.created_at) >= ? AND (lower(concat_ws(' ', u.unit_number, u.unit_code)) LIKE ? OR lower(m.title) LIKE ?)
@@ -162,8 +163,8 @@ export async function findJobs(env: Env, q: string): Promise<JobOption[]> {
   ]);
   const people = (raw: string | null): { id: string; name: string }[] => (raw ? PEOPLE_JSON.parse(JSON.parse(raw)) : []);
   return [
-    ...cleans.map(c => ({ kind: 'cleaning' as const, id: c.id, ref: [c.unit, c.title].filter(Boolean).join(' · '), date: c.day, people: people(c.people).map(p => ({ cleanerId: p.id, technicianId: null, name: p.name })) })),
-    ...repairs.map(r => ({ kind: 'repair' as const, id: r.id, ref: `${r.unit} · ${r.title}`, date: r.day, people: people(r.people).map(p => ({ cleanerId: null, technicianId: p.id, name: p.name })) })),
+    ...cleans.map(c => ({ kind: 'cleaning' as const, id: c.id, ref: [c.unit, c.title].filter(Boolean).join(' · '), date: c.day && dayInMalaysia(c.day), people: people(c.people).map(p => ({ cleanerId: p.id, technicianId: null, name: p.name })) })),
+    ...repairs.map(r => ({ kind: 'repair' as const, id: r.id, ref: `${r.unit} · ${r.title}`, date: r.day && dayInMalaysia(r.day), people: people(r.people).map(p => ({ cleanerId: null, technicianId: p.id, name: p.name })) })),
   ].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '')).slice(0, 20);
 }
 

@@ -17,6 +17,7 @@
  *                          with (GET /api/documents/:id/download), as the person. The file itself: image -> image item;
  *                          anything else -> resource blob with its real type; over 10 MB in parts (`part`). No links.
  */
+import { dayInMalaysia } from './format';
 import { FETCH_SPECS, findById, parseFetchId } from './mcpQuick';
 import { filePart, safeName, type FileItem } from './mcpFileParts';
 import { JSON_TEXT_WITHHELD, MAX_SCRUB_CHARS, TOO_LONG_WITHHELD, scrubText } from './mcpAccess';
@@ -97,7 +98,7 @@ export const ENGINE_DOCS: Record<string, { path: string; numberKey: string; labe
 
 const hitsOf = (body: unknown): SearchHit[] => arr(body)
   .filter(h => str(h.kind) && str(h.kind) !== 'notice' && str(h.id))
-  .map(h => ({ kind: str(h.kind), id: str(h.id), label: str(h.label), ref: str(h.ref), sub: str(h.sub), date: str(h.date ?? h.checkIn).slice(0, 10), target: str(h.target) }));
+  .map(h => ({ kind: str(h.kind), id: str(h.id), label: str(h.label), ref: str(h.ref), sub: str(h.sub), date: dayInMalaysia(str(h.date ?? h.checkIn)), target: str(h.target) }));
 
 const LABEL_IS_NOT_NAME = new Set(['cleaning']);
 

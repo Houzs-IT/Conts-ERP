@@ -9,6 +9,8 @@
  * Pure, so it is unit-tested (src/lib/mcpQuick.test.mjs). Money arrives in sen and leaves as RM (2 dp).
  */
 
+import { dayInMalaysia } from './format';
+
 type Obj = Record<string, unknown>;
 
 const num = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -248,7 +250,7 @@ export function searchResults(body: unknown, origin: string): { results: SearchH
     if (!kind || !rid) continue;
     const target = String(h.target ?? '');
     const sub = String(h.sub ?? '');
-    const when = h.checkIn && h.checkOut ? `${String(h.checkIn)} to ${String(h.checkOut)}` : h.date ? String(h.date).slice(0, 10) : '';
+    const when = h.checkIn && h.checkOut ? `${String(h.checkIn)} to ${String(h.checkOut)}` : h.date ? dayInMalaysia(String(h.date)) : '';
     out.push({
       id: `${kind}:${rid}`,
       title: [`${KIND_TITLE[kind] ?? kind.replace(/_/g, ' ')}: ${String(h.label ?? rid)}`, sub, when, h.ref ? `ref ${String(h.ref)}` : ''].filter(Boolean).join(' · ').slice(0, 300),

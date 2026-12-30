@@ -52,6 +52,7 @@ hand-build a date in a component; `scripts/checks/formatting.mjs` fails the buil
 | Stamp inside one job | `dateTimeShort(iso)` | `10/10 14:00` | |
 | Long weekday date | `dateLong(iso)` | `Sunday, 25/10/2026` | |
 | Calendar weekday cell | `weekdayDay(iso)` | `Wed 16` | Week/day calendar column headers (not a full date). |
+| The day of a stored time, to compare, filter or pass on | `dayInMalaysia(at)` | `2026-12-27` | Never `at.slice(0, 10)`: a UTC time gives the day before from 00:00 to 08:00. |
 | Filenames / exports | `fileStamp()` | `2026-09-22` | ISO, so files sort by name and the sheet reads it as a date. |
 
 ## Server text

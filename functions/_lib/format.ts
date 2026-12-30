@@ -15,5 +15,8 @@ export const numericDate = (d: string) => fmtDate(d);
 /** 03/11: day and month, where the year is plain from the context. */
 export const numericDay = (d: string) => fmtDayMonth(d);
 
+/** YYYY-MM-DD: the Malaysian day of a stored time, the same helper the screens use. */
+export { dayInMalaysia } from '../../src/lib/format';
+
 /** RM 1,234.56 from integer sen. A fraction of a sen is rounded; a negated zero reads RM 0.00. */
 export const rmText = (sen: number) => fmtSen(Math.round(Number(sen)) || 0);

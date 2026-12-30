@@ -1,4 +1,5 @@
 import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/db';
+import { dayInMalaysia } from '../../_lib/format';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { invalidCredential, mayEditCredentials, usedByReady, CREDENTIAL_USERS, type CredentialInput } from '../../_lib/credentials';
 
@@ -36,7 +37,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       usedBy: hasUsedBy && Array.isArray(r.used_by) ? r.used_by : [...CREDENTIAL_USERS],
       // Field roles get the instruction only, not even the masked tail.
       secret: field ? '' : maskOf(r.secret),
-      lastRevealedBy: r.revealed_by ?? null, lastRevealedAt: r.revealed_at ? String(r.revealed_at).slice(0, 10) : null,
+      lastRevealedBy: r.revealed_by ?? null, lastRevealedAt: r.revealed_at ? dayInMalaysia(String(r.revealed_at)) : null,
     })),
   });
 };

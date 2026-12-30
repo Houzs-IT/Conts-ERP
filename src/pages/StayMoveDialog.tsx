@@ -97,7 +97,7 @@ export function StayMoveDialog({ stayId, onClose, onDone }: { stayId: string; on
         <SplitRow unit={move.fromName} from={s.checkIn} to={move.movedOn} nights={split[0].nights} of={s.nights} amount={split[0].amount} total={s.amount} />
         <SplitRow unit={move.toName} from={move.movedOn} to={s.checkOut} nights={split[1].nights} of={s.nights} amount={split[1].amount} total={s.amount} />
       </div>
-      <p className="m-0 text-meta text-muted-ink">Moved by {move.by} on {dateShort(move.at.slice(0, 10))}{move.note ? `: ${move.note}` : '.'}</p>
+      <p className="m-0 text-meta text-muted-ink">Moved by {move.by} on {dateShort(move.at)}{move.note ? `: ${move.note}` : '.'}</p>
     </>;
   } else if (s.nights < 2) {
     body = <>{head}<p className="m-0 text-copy text-muted-ink">A one-night reservation cannot be split between two units.</p></>;

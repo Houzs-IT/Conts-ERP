@@ -1,5 +1,6 @@
 /** The printed Invoice and Official Receipt, from the document's frozen snapshot, on the shared letterhead. */
 import { printPage, esc, ringgit, longDate } from './letterhead';
+import { dayInMalaysia } from './format';
 import type { Snapshot } from './guestDocuments';
 import { parsePhone, phone } from '../../src/lib/phone';
 
@@ -54,7 +55,7 @@ export function renderDocument(s: Snapshot, voided: { at: string; reason: string
     ? `<p class="lh-note"><strong>${esc(amountInWords(s.total))}</strong><br />
         Received on ${esc(longDate(s.payment.receivedOn))}${s.payment.method ? ` by ${esc(s.payment.method)}` : ''}${s.payment.reference ? `, reference ${esc(s.payment.reference)}` : ''}.
         ${s.balance > 0 ? `Balance still due on this reservation: ${ringgit(s.balance)}.` : 'Nothing further is due on this reservation.'}</p>`
-    : `<p class="lh-note">${s.balance <= 0 ? 'This reservation is paid in full. Thank you.' : s.booking.checkIn > s.issuedAt.slice(0, 10) ? `The balance of ${ringgit(s.balance)} is due before check-in.` : `The balance of ${ringgit(s.balance)} is due.`}</p>`;
+    : `<p class="lh-note">${s.balance <= 0 ? 'This reservation is paid in full. Thank you.' : s.booking.checkIn > dayInMalaysia(s.issuedAt) ? `The balance of ${ringgit(s.balance)} is due before check-in.` : `The balance of ${ringgit(s.balance)} is due.`}</p>`;
 
   const body = `
 <div class="lh-title"><h1>${title}</h1><span class="lh-docno">${esc(s.docNo)}</span></div>
