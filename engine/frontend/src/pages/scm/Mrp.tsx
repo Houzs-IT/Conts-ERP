@@ -499,12 +499,14 @@ export const Mrp = () => {
     /* A production order's raw materials have no SO line, so they go to their own convert. It shares the run key rule. */
     const materialIds = new Set((q.data?.skus ?? []).flatMap((s) => s.lines).filter((l) => l.productionMaterialId).map((l) => l.soItemId));
     const materialPicks = picks.filter((p) => materialIds.has(p.soItemId));
-    if (materialPicks.length > 0) {
-      /* Safe to re-key on a retry: the server orders only what a material has no PO for yet. */
-      void createMaterialPos({
-        idempotencyKey: newIdempotencyKey(), mode: poMode, ...(expectedAt ? { expectedAt } : {}), ...(asDraft ? { asDraft: true } : {}),
-        picks: materialPicks.map((p) => ({ materialId: p.soItemId, qty: p.qty, supplierId: p.supplierId })),
-      }).then((res) => {
+    const soPicks = picks.filter((p) => !materialIds.has(p.soItemId));
+    /* Safe to re-key on a retry: the server orders only what a material has no PO for yet. */
+    const orderMaterials = () => createMaterialPos({
+      idempotencyKey: newIdempotencyKey(), mode: poMode, ...(expectedAt ? { expectedAt } : {}), ...(asDraft ? { asDraft: true } : {}),
+      picks: materialPicks.map((p) => ({ materialId: p.soItemId, qty: p.qty, supplierId: p.supplierId })),
+    });
+    if (soPicks.length === 0) {
+      void orderMaterials().then((res) => {
         setSelected(new Set());
         /* The page reads a stored plan: regenerate it, or the lines just ordered still read short. */
         regenerate.mutate(undefined, { onSettled: () => { void q.refetch(); } });
@@ -526,13 +528,15 @@ export const Mrp = () => {
        SO gets its own PO. fromMrp tags every PO line as reference-only so it
        never locks the source SO line (infinite-convert). */
     const soDocOf = new Map([...(data?.skus ?? []), ...viewSkus].flatMap((s) => s.lines.map((l) => [l.soItemId, l.soDocNo] as const)));
-    const batches = poRequestBatches(picks, (id) => soDocOf.get(id), poMode);
+    const batches = poRequestBatches(soPicks, (id) => soDocOf.get(id), poMode);
     /* A draft PO is saved for review and sent later (owner, 27 Nov 2026); it is not supply, so MRP keeps the line short. */
     const body = { mode: poMode, fromMrp: true, ...(data?.computedAt ? { planAsOf: data.computedAt } : {}), ...(expectedAt ? { expectedAt } : {}), ...(asDraft ? { asDraft: true } : {}) };
     const created: Array<{ poNumber: string }> = [];
     const dropped: Array<{ lineCount: number }> = [];
     void (async () => {
       try {
+        // Raw materials ticked together with order lines: both are ordered, the materials first.
+        if (materialPicks.length > 0) created.push(...(await orderMaterials()).created);
         for (const batch of batches) {
           const contentKey = JSON.stringify([batch, body]);
           const runKey = runKeysRef.current.get(contentKey) ?? newIdempotencyKey();
