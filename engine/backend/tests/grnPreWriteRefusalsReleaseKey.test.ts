@@ -84,7 +84,7 @@ const isRefusal = (e: Exit) => e.status !== '200' && e.status !== '201';
 const RELEASES_PAST_A_WRITE: Record<string, string> = {
   "if (!wrote.ok) return refuseWithoutWriting(c, { error: 'relocate_failed', message: 'The stock could not be moved to the new warehouse, so the warehouse was not changed. Please try again.', reason: wrote.reason ?? 'unknown' }, 500);":
     'PATCH /:id: the move is ONE insert and it was refused, so neither the stock nor the header changed.',
-  "if (!recount.ok) return refuseWithoutWriting(c, { error: 'po_recount_failed', message: 'The PO received quantity could not be recounted, so the line was not removed. Please try again.', reason: recount.reason }, 500);":
+  "if (!recount.ok) return refuseWithoutWriting(c, { error: 'po_recount_failed', message: 'The PO received quantity could not be recounted, so the line was not removed. Please try again.', reason: recount.reason ?? 'unknown' }, 500);":
     'DELETE /:id/items/:itemId: runs in runScmPgCommand, which rolls the line delete back on any non-2xx answer.',
   "if (!wrote.ok) return refuseWithoutWriting(c, { error: 'stock_reversal_failed', message: 'The received stock could not be taken back out, so the line was not removed. Please try again.', reason: wrote.reason ?? 'unknown' }, 500);":
     'DELETE /:id/items/:itemId: runs in runScmPgCommand, which rolls the line delete back on any non-2xx answer.',

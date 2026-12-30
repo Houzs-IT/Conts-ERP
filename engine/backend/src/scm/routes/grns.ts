@@ -508,7 +508,7 @@ export async function postGrnAndRollup(sb: any, grnId: string, userId: string, c
         source: 'postGrnAndRollup',
         note:
           `Receipt committed (GRN POSTED + stock IN) but the PO received_qty recount did not run: ` +
-          `${recount.reason}. The linked PO lines under-report until recounted.`,
+          `${recount.reason ?? 'unknown'}. The linked PO lines under-report until recounted.`,
       });
     } catch { /* the trail is the backstop, not another way to lose the receipt */ }
   }
@@ -703,7 +703,7 @@ export async function postGrnAndRollup(sb: any, grnId: string, userId: string, c
   return {
     ok: true,
     movementErrors: movementErrors.length ? movementErrors : undefined,
-    recountError: recount.ok ? undefined : (recount.reason),
+    recountError: recount.ok ? undefined : (recount.reason ?? 'unknown'),
   };
 }
 
@@ -933,7 +933,7 @@ export async function recomputePoReceived(
     const itemWrites = await Promise.all([...recvByPoi.entries()].map(([poiId, recv]) =>
       sb.from('purchase_order_items').update({ received_qty: recv }).eq('id', poiId),
     ));
-    const itemErr = itemWrites.find((r: { error?: { message?: string } | null }) => r?.error);
+    const itemErr = itemWrites.find((r: { error?: { message?: string } | null }) => r.error);
     if (itemErr) {
       return { ok: false, reason: `received_qty write failed: ${itemErr.error?.message ?? 'unknown'}` };
     }
@@ -2400,7 +2400,7 @@ export const cancelGrnCommand = async (
       const recount = await recomputePoReceived(sb, poItemIds);
       if (!recount.ok) {
         cancelErrors.push(
-          `PO recount FAILED: ${recount.reason}. The GRN is cancelled but its PO lines ` +
+          `PO recount FAILED: ${recount.reason ?? 'unknown'}. The GRN is cancelled but its PO lines ` +
           'still show the goods as received — reopen and re-save the PO, or run the recount.',
         );
       }
@@ -3582,7 +3582,7 @@ grns.delete('/:id/items/:itemId', async (c) => runScmPgCommand(c, async (
        throws, so its result was ignored and the line went while its goods stayed in stock. */
     // (a) Recount the PO receipt for the removed line's source. Manual lines name none.
     const recount = await recomputePoReceived(sb, [l.purchase_order_item_id]);
-    if (!recount.ok) return refuseWithoutWriting(c, { error: 'po_recount_failed', message: 'The PO received quantity could not be recounted, so the line was not removed. Please try again.', reason: recount.reason }, 500);
+    if (!recount.ok) return refuseWithoutWriting(c, { error: 'po_recount_failed', message: 'The PO received quantity could not be recounted, so the line was not removed. Please try again.', reason: recount.reason ?? 'unknown' }, 500);
 
     // (b) Take back what the post booked for THIS line, from the batch it was booked under (its source PO number).
     //     A MIGRATED receipt booked nothing, so there is nothing to take back.
