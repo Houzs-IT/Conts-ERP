@@ -94,6 +94,7 @@ import { warehouseLabel } from "../../vendor/scm/lib/warehouse-label";
 import { buildDoHeaderBody, seedDoHeaderForm, DO_HEADER_LOCKED_NOTICE } from "../../vendor/scm/lib/do-header-form";
 import { useWarehouses } from "../../vendor/scm/lib/inventory-queries";
 import { doHeaderLocked, isDoHeaderKeyLocked } from "../../vendor/shared/do-header-lock";
+import { DO_SPEC_LOCKED_MESSAGE, doSpecLocked } from "../../vendor/shared/do-spec-lock";
 import {
   seedFollowerVariants,
   seedableMasterVariants,
@@ -565,6 +566,9 @@ export function DeliveryOrderNew() {
      server's own; `lk(bodyKey)` disables exactly what the PATCH would refuse. */
   const headerLocked = !!editId && doHeaderLocked((doDetail.data as { deliveryOrder?: { has_children?: unknown } } | undefined)?.deliveryOrder);
   const lk = (bodyKey: string) => isDoHeaderKeyLocked(bodyKey, headerLocked);
+  /* Once shipped, a saved line keeps its product and spec. The card disables them and says why, and the save never
+     sends them, so a quantity edit cannot move the line's goods into another stock bucket. */
+  const specLocked = !!editId && doSpecLocked((doDetail.data as { deliveryOrder?: { status?: string | null } } | undefined)?.deliveryOrder?.status);
   const createDo = useCreateMfgDeliveryOrder();
   /* One key for the one DO this page is open to raise (lib/idempotency.ts).
      This is the ROUTED desktop DO create (App.tsx:543 → /scm/delivery-orders/
@@ -1127,24 +1131,32 @@ export function DeliveryOrderNew() {
         (id) => !currentIds.has(id)
       );
 
-      const ops: Array<Promise<unknown>> = [];
+      const ops: Array<() => Promise<unknown>> = [];
       for (const itemId of removed) {
-        ops.push(deleteItem.mutateAsync({ id: editId, itemId }));
+        ops.push(() => deleteItem.mutateAsync({ id: editId, itemId }));
       }
       for (const l of current) {
         const body = toDoItemBody(l);
         if (l.itemId) {
           const orig = originalLinesRef.current.get(l.itemId);
           if (orig !== JSON.stringify(body)) {
-            ops.push(updateItem.mutateAsync({ id: editId, itemId: l.itemId, ...body }));
+            const send: Record<string, unknown> = { ...body };
+            if (specLocked) { delete send.itemCode; delete send.itemGroup; delete send.variants; }
+            const itemId = l.itemId;
+            ops.push(() => updateItem.mutateAsync({ id: editId, itemId, ...send }));
           }
         } else {
-          ops.push(addItem.mutateAsync({ id: editId, ...body }));
+          ops.push(() => addItem.mutateAsync({ id: editId, ...body }));
         }
       }
       // Lines first, then the header — mirrors SalesOrderDetail.saveEdit so a
       // header guard that reads the live line rows sees the fresh variants.
-      await Promise.all(ops);
+      if (specLocked) {
+        // Each edit of a shipped order recounts its stock: side by side they claim the same movement and one is lost.
+        for (const run of ops) await run();
+      } else {
+        await Promise.all(ops.map((run) => run()));
+      }
       await updateHeader.mutateAsync({ id: editId, ...buildHeaderBody() });
       setFlash("Delivery order updated");
       navigate(`/scm/delivery-orders/${editId}`);
@@ -1604,6 +1616,8 @@ export function DeliveryOrderNew() {
                    category-mandatory variants are NOT re-required here (they
                    ride in from the SO stash / DO detail). */
                 variantsRequired={false}
+                specLockedNote={specLocked && line.itemId ? DO_SPEC_LOCKED_MESSAGE : undefined}
+                priceOpenWhenLocked
                 seedSofaLegDefault={false}
               />
             ))}
