@@ -24,15 +24,18 @@ export async function loadOpenPoLines(
   svc: SupabaseClient,
   companyId: number | null,
 ): Promise<OpenPoLine[]> {
-  let q = svc
+  /* Paged: `.limit(5000)` stopped at 1,000 rows, received lines included, so a scan could miss the PO it was for. */
+  const { data, error } = await paginateAll((from, to) => {
+    let q = svc
     .from('purchase_order_items')
     .select(`
       id, purchase_order_id, item_code, material_name, supplier_sku, qty, received_qty,
       po:purchase_orders!inner ( id, po_number, supplier_id, status, on_hold, company_id )
     `)
     .in('purchase_orders.status', RECEIVABLE_PO_STATUSES as unknown as string[]);
-  if (companyId != null) q = q.eq('company_id', companyId);
-  const { data, error } = await q.limit(5000);
+    if (companyId != null) q = q.eq('company_id', companyId);
+    return q.order('id').range(from, to);
+  });
   if (error) throw new Error(`load open PO lines failed: ${error.message}`);
 
   type Row = {

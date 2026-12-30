@@ -769,9 +769,10 @@ export const createSupplierBindingHandler = async (c: any) => {
   if (priceMatrix !== undefined) row.price_matrix = priceMatrix;
 
   // Every line of a SKU can ask to bind the same supplier before the list reloads: the second ask finds the first.
-  const { data: same } = await supabase.from('supplier_material_bindings').select(BINDING_COLS)
+  const { data: same, error: sameErr } = await supabase.from('supplier_material_bindings').select(BINDING_COLS)
     .eq('supplier_id', supplierId).eq('material_kind', kind).eq('item_code', body.itemCode as string)
     .eq('company_id', activeCompanyId(c)).limit(1).maybeSingle();
+  if (sameErr) return c.json({ error: 'load_failed', reason: sameErr.message }, 500);
   if (same) return c.json({ binding: same }, 200);
 
   // The first binding of a SKU is its main supplier. A failed read leaves the
@@ -836,10 +837,8 @@ export const createSupplierBindingsBatchHandler = async (c: any) => {
     .from('supplier_material_bindings')
     .select('item_code, material_kind')
     .eq('supplier_id', supplierId), 'item_code', codes);
-  if (existingErr) {
-    // eslint-disable-next-line no-console
-    console.error('[suppliers] existing bindings read failed:', (existingErr as { message?: unknown }).message ?? existingErr);
-  }
+  // A failed read would let every row through as new and bind them twice.
+  if (existingErr) return c.json({ error: 'load_failed', reason: existingErr.message }, 500);
   const seen = new Set<string>(
     ((existing ?? []) as Array<{ item_code: string; material_kind: string }>)
       .map((r) => `${r.material_kind}|${r.item_code}`),
@@ -853,6 +852,7 @@ export const createSupplierBindingsBatchHandler = async (c: any) => {
     if (!b.itemCode || !b.materialName || !b.supplierSku) continue;
     const key = `${kind}|${b.itemCode}`;
     if (seen.has(key)) { skipped += 1; continue; }
+    seen.add(key);
     const currency = String(b.currency ?? 'MYR');
     if (!CURRENCIES.has(currency)) continue;
     const row: Record<string, unknown> = {
@@ -992,6 +992,19 @@ export const patchSupplierBindingHandler = async (c: any) => {
       const reason = e instanceof Error ? e.message : 'invalid_price_matrix';
       return c.json({ error: 'invalid_price_matrix', reason }, 400);
     }
+  }
+
+  // Moving a binding to another item must not make a second one for the same supplier: MRP lists every binding row.
+  if (updates.item_code !== undefined || updates.material_kind !== undefined) {
+    const { data: cur, error: curErr } = await scopeToCompanyId(supabase.from('supplier_material_bindings')
+      .select('supplier_id, material_kind, item_code').eq('id', bindingId), co.companyId).maybeSingle();
+    if (curErr) return c.json({ error: 'load_failed', reason: curErr.message }, 500);
+    if (!cur) return c.json(NOT_THIS_COMPANY, 404);
+    const { data: twin, error: twinErr } = await scopeToCompanyId(supabase.from('supplier_material_bindings').select('id')
+      .eq('supplier_id', cur.supplier_id).eq('material_kind', (updates.material_kind as string | undefined) ?? cur.material_kind)
+      .eq('item_code', (updates.item_code as string | undefined) ?? cur.item_code).neq('id', bindingId), co.companyId).limit(1).maybeSingle();
+    if (twinErr) return c.json({ error: 'load_failed', reason: twinErr.message }, 500);
+    if (twin) return c.json({ error: 'duplicate_binding', message: 'This supplier is already bound to this item. Edit that binding instead.' }, 409);
   }
 
   // If promoting to main, demote others first (need to fetch the binding's material info).

@@ -135,6 +135,24 @@ describe('batch binding create', () => {
   });
 });
 
+describe('one binding per supplier per item (Houzs #5486)', () => {
+  test('the same item twice in one batch is bound once', async () => {
+    const { send, tables } = harness();
+    const r = await send('POST', '/suppliers/s1/bindings/batch', { bindings: [body('EL-1'), body('EL-1')] });
+    expect(r.status).toBe(201);
+    expect(tables.supplier_material_bindings).toHaveLength(1);
+  });
+
+  test('moving a binding onto an item this supplier already has is refused', async () => {
+    const two = [{ id: 'b0', supplier_id: 's1', item_code: 'EL-1' }, { id: 'b1', supplier_id: 's1', item_code: 'EL-2' }];
+    const { send, tables } = harness(two);
+    const r = await send('PATCH', '/suppliers/s1/bindings/b1', { itemCode: 'EL-1' });
+    expect([r.status, r.body.error]).toEqual([409, 'duplicate_binding']);
+    expect(tables.supplier_material_bindings![1]!.item_code).toBe('EL-2');
+    expect((await send('PATCH', '/suppliers/s1/bindings/b1', { itemCode: 'EL-3' })).status).toBe(200);
+  });
+});
+
 describe('one-main clash (a racing writer)', () => {
   test('create answers 409 main_supplier_conflict instead of 500', async () => {
     const { send } = harness([], true);
