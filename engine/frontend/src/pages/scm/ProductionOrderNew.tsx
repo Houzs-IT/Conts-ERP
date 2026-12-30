@@ -179,7 +179,7 @@ export const ProductionOrderNew = () => {
   const [lines, setLines] = useState<DraftLine[]>([newLine()]);
   const linesProject = projectFromLines(lines);
   const projectOptions = useProjectOptions('productionOrders');
-  const chosenProject = projectOptions.data?.projects.find((project) => project.id === projectId);
+  const chosenProject = (projectOptions.data?.projects ?? []).find((project) => project.id === projectId);
   const orderProjectName = linesProject?.project.label ?? (chosenProject && cleanProjectName(chosenProject.name));
 
   /* Commander 2026-05-29 (BUG 2) — in-app result dialog. Used to surface the
