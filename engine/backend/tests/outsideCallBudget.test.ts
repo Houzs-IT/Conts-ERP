@@ -91,7 +91,9 @@ describe("production order Start (issue) and Cancel (release): calls do not grow
 describe(`delivery order ship: rack stock-out and line re-cost for ${N} lines`, () => {
   const items = ids.map((id, i) => ({ id, item_code: codes[i], description: `Line ${i}`, qty: 2, item_group: "GOODS", rack_id: null }));
   const lineWh = new Map(ids.map((id) => [id, "wh1"] as [string, string]));
-  const answer: Answer = (table, op) => {
+  const answer: Answer = (table, op, filters) => {
+    // A rack write answers the rows it changed.
+    if (table === "warehouse_rack_items" && (op === "delete" || op === "update")) return (filters.id as string[]).map((id) => ({ id }));
     if (op !== "select") return [];
     if (table === "warehouse_racks") return [{ id: "r1", rack: "A1", warehouse_id: "wh1", reserved: false }, { id: "r2", rack: "A2", warehouse_id: "wh1", reserved: false }];
     if (table === "warehouse_rack_items") {

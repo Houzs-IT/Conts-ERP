@@ -142,6 +142,7 @@ import { DOC_BATCH, MAX_ROUNDS, parseDeliverablePageQuery, readCandidateDocs, ta
 import { addUp } from '../lib/onsite-twin-rules';
 import { onSiteLinesWithNothingComing, orderedSoItemIds } from '../lib/renovation-onsite-po-cover';
 import { ReadFailedError, readFailure, readFailureError } from '../lib/read-failure';
+import { takeOffRacks } from '../lib/rack-take-off';
 
 export const deliveryOrdersMfg = new Hono<{ Bindings: Env; Variables: Variables }>();
 deliveryOrdersMfg.use('*', supabaseAuth);
@@ -1474,32 +1475,14 @@ export async function stockOutDoLinesFromRacks(
     ? (rackById.has(l.explicitRackId) ? [l.explicitRackId] : [])
     : [...rackById.values()].filter((r) => r.warehouse_id === l.warehouseId).map((r) => r.id));
 
-  // Every placement of every product on those racks, oldest first (FIFO), in one read.
-  type Placement = { id: string; rack_id: string; item_code: string; qty: number; stocked_in_date: string };
-  const { data: placements } = await scopeToCompanyIdOrOpen(sb.from('warehouse_rack_items')
-    .select('id, rack_id, item_code, qty, stocked_in_date')
-    .in('rack_id', [...rackById.keys()]).in('item_code', [...new Set(lines.map((l) => l.itemCode))]), companyId)
-    .order('stocked_in_date', { ascending: true });
-  const placementRows = (placements ?? []) as Placement[];
-  const left = new Map<string, number>(); // placement id -> qty still on the rack after the lines so far
-  for (const p of placementRows) left.set(p.id, Number(p.qty));
+  const wants = lines.map((l) => ({ itemCode: l.itemCode, variantKey: computeVariantKey((l.it.item_group as string | null) ?? null, (l.it.variants ?? null) as VariantAttrs | null), qty: l.qty, rackIds: racksFor(l) }));
+  const taken = await takeOffRacks(sb, companyId, wants);
 
   const moveRows: Array<Record<string, unknown>> = [];
-  for (const l of lines) {
-    const rackIds = new Set(racksFor(l));
-    if (rackIds.size === 0) continue;
-    let remaining = l.qty;
-    const outByRack = new Map<string, number>();
-    for (const p of placementRows) {
-      if (remaining <= 0) break;
-      if (p.item_code !== l.itemCode || !rackIds.has(p.rack_id)) continue;
-      const onRack = left.get(p.id) ?? 0;
-      if (onRack <= 0) continue;
-      const take = Math.min(onRack, remaining);
-      left.set(p.id, onRack - take);
-      outByRack.set(p.rack_id, (outByRack.get(p.rack_id) ?? 0) + take);
-      remaining -= take;
-    }
+  for (const [i, l] of lines.entries()) {
+    const want = wants[i]!;
+    if (want.rackIds.length === 0) continue;
+    const outByRack = taken[i]!;
     // No matching placement: an explicit pick is still logged off that rack (the operator's action); otherwise skip.
     if (outByRack.size === 0) {
       if (!l.explicitRackId) continue;
@@ -1515,6 +1498,7 @@ export async function stockOutDoLinesFromRacks(
         rack_label: r?.rack ?? null,
         warehouse_id: r?.warehouse_id ?? l.warehouseId,
         item_code: l.itemCode,
+        variant_key: want.variantKey,
         product_name: (l.it.description as string | null) ?? null,
         source_doc_no: doNo,
         quantity: movedQty,
@@ -1524,15 +1508,6 @@ export async function stockOutDoLinesFromRacks(
     }
   }
 
-  // Emptied placements go in one delete; the rest are set to what is left, one call per distinct remaining qty.
-  const gone = placementRows.filter((p) => (left.get(p.id) ?? 0) <= 0 && Number(p.qty) > 0).map((p) => p.id);
-  const byQty = new Map<number, string[]>();
-  for (const p of placementRows) {
-    const q = left.get(p.id) ?? 0;
-    if (q > 0 && q !== Number(p.qty)) byQty.set(q, [...(byQty.get(q) ?? []), p.id]);
-  }
-  if (gone.length) await scopeToCompanyIdOrOpen(sb.from('warehouse_rack_items').delete().in('id', gone), companyId);
-  for (const [q, ids] of byQty) await scopeToCompanyIdOrOpen(sb.from('warehouse_rack_items').update({ qty: q }).in('id', ids), companyId);
   if (moveRows.length > 0) await sb.from('warehouse_rack_movements').insert(moveRows);
 
   await refreshRackStatuses(sb, [...touchedRacks]);
@@ -1587,9 +1562,9 @@ export async function returnDoRacksOnCancel(sb: any, deliveryOrderId: string, do
   if ((alreadyBack ?? 0) > 0) return;
 
   const { data: outs } = await sb.from('warehouse_rack_movements')
-    .select('rack_id, rack_label, warehouse_id, item_code, product_name, quantity')
+    .select('rack_id, rack_label, warehouse_id, item_code, variant_key, product_name, quantity')
     .eq('movement_type', 'STOCK_OUT').eq('source_doc_no', doNo).eq('reason', OUT_REASON);
-  const outRows = (outs ?? []) as Array<{ rack_id: string | null; rack_label: string | null; warehouse_id: string | null; item_code: string; product_name: string | null; quantity: number }>;
+  const outRows = (outs ?? []) as Array<{ rack_id: string | null; rack_label: string | null; warehouse_id: string | null; item_code: string; variant_key: string | null; product_name: string | null; quantity: number }>;
   if (outRows.length === 0) return;
 
   const companyCol = companyId != null ? { company_id: companyId } : {};
@@ -1602,6 +1577,7 @@ export async function returnDoRacksOnCancel(sb: any, deliveryOrderId: string, do
         ...companyCol,
         rack_id: o.rack_id,
         item_code: o.item_code,
+        variant_key: o.variant_key ?? '',
         product_name: o.product_name,
         source_doc_no: doNo,
         qty: o.quantity,
@@ -1617,6 +1593,7 @@ export async function returnDoRacksOnCancel(sb: any, deliveryOrderId: string, do
       rack_label: o.rack_label,
       warehouse_id: o.warehouse_id,
       item_code: o.item_code,
+      variant_key: o.variant_key ?? '',
       product_name: o.product_name,
       source_doc_no: doNo,
       quantity: o.quantity,

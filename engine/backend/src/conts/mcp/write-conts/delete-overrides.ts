@@ -47,7 +47,7 @@ export const DELETE_PLACE_ALLOW: Readonly<Record<string, DeleteAllow>> = {
     why: "internal recompute",
     reason: "Compensating delete: the draft goods received note (and its lines) this call created a moment before, when its lines failed or it would over-receive the order.",
   },
-  "scm/routes/delivery-orders-mfg.ts#stockOutDoLinesFromRacks": {
+  "scm/lib/rack-take-off.ts#takeOffRacks": {
     tables: ["warehouse_rack_items"],
     why: "internal recompute",
     reason: "A rack placement whose quantity the stock-out took to zero: the stock is moved out on the delivery order and recorded there, not deleted.",
