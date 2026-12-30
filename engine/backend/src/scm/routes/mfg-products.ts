@@ -19,7 +19,7 @@ import { Hono, type Context } from 'hono';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { supabaseAuth } from '../middleware/auth';
 import { escapeForOr } from '../lib/postgrest-search';
-import { chunkIn, paginateAll, type PageResult } from '../lib/paginate-all';
+import { chunkIn, PAGE, paginateAll, type PageResult } from '../lib/paginate-all';
 import { pgrestIn } from '../lib/pgrest-in-list';
 import { inArm } from '../lib/so-ref-search';
 import { findSkuUsage, usageCheckFailedBody } from '../lib/sku-usage';
@@ -53,6 +53,7 @@ import {
   photoKeysFor, primaryPhotosFor, uploadMfgProductPhotoHandler,
 } from './mfg-product-photos';
 import { loadCategoryGroups, loadSubCategories, loadUoms } from './renovation-catalog-settings';
+import { mapBounded } from '../lib/concurrency';
 import { resolveDefaultParty, type BindingForParty } from '../lib/default-supply-party';
 import { assertAuditWritable, auditUnavailableBody, recordEntityAudit, statusChange, type AuditActor } from '../lib/entity-audit';
 
@@ -435,12 +436,16 @@ mfgProducts.get('/', listMfgProductsHandler);
 mfgProducts.get('/visible-categories', async (c) => {
   const mySide = await callerCompanySide(c).catch(() => null);
   if (!mySide) return c.json({ limited: false, groups: [], subs: [] });
-  const { data, error } = await scopeToCompany(
-    c.get('supabase').from('mfg_products').select('category_group, sub_category').eq('status', 'ACTIVE').or(`company_side.is.null,company_side.eq.${mySide}`),
+  /* Every page: one read stops at 1,000 SKUs, and the groups past it were missing from the salesperson's list. */
+  const page = (n: number, opts?: { count: 'exact' }) => scopeToCompany(
+    c.get('supabase').from('mfg_products').select('category_group, sub_category', opts).eq('status', 'ACTIVE').or(`company_side.is.null,company_side.eq.${mySide}`),
     c,
-  ).limit(5000);
-  if (error) return c.json({ limited: false, groups: [], subs: [] });
-  const rows = (data as unknown as Array<{ category_group: string | null; sub_category: string | null }> | null) ?? [];
+  ).order('id').range(n * PAGE, (n + 1) * PAGE - 1);
+  const first = await page(0, { count: 'exact' });
+  const rest = await mapBounded(Array.from({ length: Math.max(0, Math.ceil((first.count ?? 0) / PAGE) - 1) }, (_, i) => i + 1), 5, async (n) => page(n));
+  const pages = [first, ...rest];
+  if (pages.some((p) => p.error)) return c.json({ limited: false, groups: [], subs: [] });
+  const rows = pages.flatMap((p) => (p.data as unknown as Array<{ category_group: string | null; sub_category: string | null }> | null) ?? []);
   return c.json({
     limited: true,
     groups: [...new Set(rows.map((r) => r.category_group).filter((g): g is string => Boolean(g)))],
