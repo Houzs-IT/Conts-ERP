@@ -788,22 +788,19 @@ productionOrders.post('/material-pos', async (c) => {
   const created: Array<{ id: string; poNumber: string }> = [];
   for (const group of groupMaterialPicks(resolved, b.mode === 'per-so')) {
     const first = group[0]!;
-    const projects = [...new Set(group.map((g) => g.projectId))];
+    /* The PO is created already linked to its materials, and for their project when they share one: linking it in a second
+       step left a PO nobody counted when that step failed, and the same materials were ordered again. */
     const body = {
       supplierId: first.supplierId, purchaseLocationId: first.warehouseId,
       expectedAt: group.map((g) => g.deliveryDate).filter(Boolean).sort()[0] ?? null,
       items: group.map((g) => ({
-        materialKind: 'mfg_product', itemCode: g.itemCode, materialName: g.name, description: g.name, qty: g.qty,
+        productionMaterialId: g.materialId, materialKind: 'mfg_product', itemCode: g.itemCode, materialName: g.name, description: g.name, qty: g.qty,
         unitPriceSen: g.unitPriceSen, deliveryDate: g.deliveryDate, warehouseId: g.warehouseId,
       })),
       asDraft: b.asDraft === true,
     };
     const out = await callHandler(c, createMfgPurchaseOrderHandler, body) as unknown as { json: { id?: string; poNumber?: string } & Record<string, unknown>; status: number };
     if (out.status >= 300 || !out.json.id) return c.json({ ...out.json, created }, out.status as 409);
-    const { error: rpcErr } = await sb.rpc('production_link_po', {
-      p_po: out.json.id, p_materials: group.map((g) => g.materialId), p_project: projects.length === 1 ? projects[0] : null,
-    });
-    if (rpcErr) return c.json({ error: 'link_failed', reason: rpcErr.message, created }, 500);
     created.push({ id: out.json.id, poNumber: String(out.json.poNumber) });
   }
   return c.json({ total: created.length, created }, 201);
@@ -1584,6 +1581,12 @@ productionOrders.patch('/:id/confirm', async (c) => {
 
 const START_CLEARED = { actual_start_at: null, actual_start_by: null, actual_start_by_name: null };
 
+/* One stock step at a time on an order (Start, or Cancel giving its stock back). A lock older than two minutes is a step that died. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the scm PostgREST client is untyped here, as in the rest of this file
+const lockForStock = (sb: any, companyId: number, orderId: string) => scopeToCompanyId(sb.from('production_orders')
+  .update({ start_lock_at: new Date().toISOString() }).eq('id', orderId), companyId)
+  .or(`start_lock_at.is.null,start_lock_at.lt.${new Date(Date.now() - 120_000).toISOString()}`);
+
 /* Puts a started order back to not started: its stock returns first, so a stop here leaves it started and repeatable. */
 export async function undoStart(c: any, sb: any, orderId: string): Promise<string | null> {
   const back = await reverseIssues(sb, orderId, c.get('user')?.id ?? null);
@@ -1611,12 +1614,24 @@ productionOrders.patch('/:id/cancel', async (c) => {
     const live = await liveCompletionDocs(sb, o);
     if (live.length > 0) return c.json({ error: 'documents_live', message: `Cancel ${live.join(' and ')} first, then cancel this production order.` }, 409);
   }
-  if (o?.actual_start_at && o.status !== 'RECEIVED') {
+  /* A Start that stopped half way leaves stock out with no start time on the order, so every confirmed order gives back
+     whatever is still out. It takes Start's own lock first: neither can run while the other does. */
+  const unlock = () => sb.from('production_orders').update({ start_lock_at: null }).eq('id', c.req.param('id'));
+  const started = Boolean(o?.actual_start_at);
+  const holdsStock = o?.status === 'SUBMITTED' || (started && o?.status !== 'RECEIVED');
+  if (holdsStock) {
+    const { data: locked, error: lockErr } = await lockForStock(sb, co.companyId, c.req.param('id')).select('id');
+    if (lockErr) return c.json({ error: 'update_failed', reason: lockErr.message }, 500);
+    if (!(locked ?? []).length) return c.json({ error: 'already_running', message: 'Start is running on this order. Wait a moment, then cancel again.' }, 409);
     const problem = await undoStart(c, sb, c.req.param('id'));
-    if (problem) return c.json({ error: 'stock_failed', message: problem }, 409);
-    await touchProjectTasks(sb, c.req.param('id'), 'reopen');
+    if (problem) {
+      await unlock();
+      return c.json({ error: 'stock_failed', message: problem }, 409);
+    }
+    if (started) await touchProjectTasks(sb, c.req.param('id'), 'reopen');
   }
   const res = await setStatus(c, ['DRAFT', 'SUBMITTED', 'ON_HOLD'], 'CANCELLED', { cancelled_at: new Date().toISOString(), start_lock_at: null, completion_step: null, completion_error: null, completion_grn_id: null, completion_do_id: null, ...START_CLEARED }, reason);
+  if (holdsStock && res.status >= 300) await unlock();
   if (res.status >= 300 || o?.status === 'CANCELLED') return res;
   const notes: string[] = [];
   if (o?.source_po_id) {
@@ -1943,9 +1958,7 @@ productionOrders.post('/:id/start', async (c) => {
   if (order.on_hold) return c.json({ error: 'validation', message: 'This production order is on hold. Take it off hold first.' }, 409);
   const heldSo = await heldSoBehindLines(sb, 'production_order_items', 'production_order_id', id);
   if (heldSo) return c.json(soOnHoldResponse(heldSo), 409);
-  const stale = new Date(Date.now() - 120_000).toISOString();
-  const { data: locked, error: lockErr } = await scopeToCompanyId(sb.from('production_orders').update({ start_lock_at: new Date().toISOString() }).eq('id', id), co.companyId)
-    .is('actual_start_at', null).or(`start_lock_at.is.null,start_lock_at.lt.${stale}`).select('id');
+  const { data: locked, error: lockErr } = await lockForStock(sb, co.companyId, id).is('actual_start_at', null).eq('status', 'SUBMITTED').select('id');
   if (lockErr) return c.json({ error: 'update_failed', reason: lockErr.message }, 500);
   if (!(locked ?? []).length) return c.json({ error: 'already_running', message: 'Start is already running. Wait a moment, then look again.' }, 409);
   const staffId = c.get('user')?.id ?? null;
