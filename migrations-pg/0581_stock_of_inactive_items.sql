@@ -6,10 +6,18 @@
 -- It now stays on them until its stock is 0, in the warehouses that hold it. Inactive items without stock stay off, and
 -- an inactive item can still not be put on a new order: the pickers read the products, not these views.
 -- Both views as 0044 has them; only the last WHERE changes. No row is changed.
+-- Skipped where the views already list each SKU's status (column sku_status): that later version of them, not on main yet,
+-- has the same rule, and staging had it before this file.
 -- APPLY: production through the GitHub workflow "Apply migrations to production" with only=0581_stock_of_inactive_items, dry
 -- run first.
 
 set local lock_timeout = '5s';
+
+do $do$ begin
+if exists (select 1 from pg_attribute where attrelid = 'scm.v_inventory_all_skus'::regclass and attname = 'sku_status' and not attisdropped) then
+  raise notice 'the stock views already keep inactive items that have stock';
+  return;
+end if;
 
 create or replace view scm."v_inventory_all_skus" as
  SELECT p.code AS item_code,
@@ -87,3 +95,4 @@ create or replace view scm."v_inventory_product_totals" as
           ORDER BY smb.is_main_supplier DESC, smb.unit_price_sen
          LIMIT 1) ms ON (true))
   WHERE ((p.status = 'ACTIVE'::scm.mfg_product_status) OR (COALESCE(b.qty, (0)::numeric) <> (0)::numeric));
+end $do$;
