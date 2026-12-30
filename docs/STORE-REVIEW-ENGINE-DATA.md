@@ -17,6 +17,8 @@ set up, those screens stay closed to the store reviewer, as before. Nothing here
   fails if one the app copy shows is missing here). What the reviewer changes later the app sends across itself, to
   `/api/review-rows` on the copy's Worker (the live engine has no such address), and the answer brings back the utility
   bills' payment requests, so Utility bills shows them as finance has them;
+- one chat note by Demo Colleague on the exhibition project Demo home fair (`DEMO-004`), so the reviewer sees
+  **Report message** and **Report this person** under it. Renovation projects have no chat;
 - what recording and paying owners needs in the books: the two suppliers owed, the accounts their bills and vouchers
   post to, and one invented bank to pay from.
 
