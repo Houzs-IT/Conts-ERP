@@ -4,6 +4,7 @@
    that predicate. Its answer is a refusal or null. */
 import { scopeToCompanyIdOrOpen } from './companyScope';
 import { pgrestIn } from './pgrest-in-list';
+import { paginateAll } from './paginate-all';
 
 /* eslint-disable-next-line @typescript-eslint/no-explicit-any -- PostgREST client, untyped rows (same as the sibling stock libs). */
 type Db = any;
@@ -82,6 +83,8 @@ export function goodsAlreadyMovedMessage(s: ReverseShort, warehouse: string, tak
     : `These goods have already left ${warehouse} (${what}); bring them back first, then cancel ${docNo}.`;
 }
 
+const ITEMS_PER_READ = 100;
+
 const unreadable = (what: string, message: string): ReverseRefusal => ({
   status: 503,
   body: { error: 'reverse_check_unreadable', message: `Nothing was cancelled: ${what} could not be read to check the goods are still there (${message}). Please try again.` },
@@ -97,20 +100,25 @@ const unreadable = (what: string, message: string): ReverseRefusal => ({
 export async function reverseWouldGoNegative(
   sb: Db, args: { sourceDocTypes: ReadonlyArray<string>; docId: string; docNo: string; companyId: number | null },
 ): Promise<ReverseRefusal | null> {
-  const { data: movs, error: movErr } = await scopeToCompanyIdOrOpen(sb.from('inventory_movements')
+  /* Paged and batched: a whole-warehouse stock take writes more rows, and names more items, than one request carries. */
+  const { data: movs, error: movErr } = await paginateAll((from, to) => scopeToCompanyIdOrOpen(sb.from('inventory_movements')
     .select('movement_type, warehouse_id, item_code, variant_key, batch_no, qty, created_at')
-    .eq('source_doc_id', args.docId).in('source_doc_type', [...args.sourceDocTypes]), args.companyId);
+    .eq('source_doc_id', args.docId).in('source_doc_type', [...args.sourceDocTypes]), args.companyId).order('id').range(from, to));
   if (movErr) return unreadable('the stock this document booked', movErr.message);
   const needs = netInBuckets((movs ?? []) as DocMovement[]);
   if (needs.length === 0) return null;
 
   const warehouses = [...new Set(needs.map((n) => n.warehouse_id))];
   const items = [...new Set(needs.map((n) => n.item_code))];
-  const { data: lots, error: lotErr } = await pgrestIn(scopeToCompanyIdOrOpen(sb.from('inventory_lots')
-    .select('warehouse_id, item_code, variant_key, batch_no, qty_remaining')
-    .in('warehouse_id', warehouses).gt('qty_remaining', 0), args.companyId), 'item_code', items);
-  if (lotErr) return unreadable('the stock on hand', lotErr.message);
-  const short = shortBuckets(needs, (lots ?? []) as OpenLot[]);
+  const lots: OpenLot[] = [];
+  for (let i = 0; i < items.length; i += ITEMS_PER_READ) {
+    const { data, error: lotErr } = await paginateAll((from, to) => pgrestIn(scopeToCompanyIdOrOpen(sb.from('inventory_lots')
+      .select('warehouse_id, item_code, variant_key, batch_no, qty_remaining')
+      .in('warehouse_id', warehouses).gt('qty_remaining', 0), args.companyId), 'item_code', items.slice(i, i + ITEMS_PER_READ)).order('id').range(from, to));
+    if (lotErr) return unreadable('the stock on hand', lotErr.message);
+    lots.push(...((data ?? []) as OpenLot[]));
+  }
+  const short = shortBuckets(needs, lots);
   const first = short.at(0);
   if (!first) return null;
 
