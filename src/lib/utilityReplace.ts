@@ -28,7 +28,17 @@ export const replacedBy = (old: SentBackBill | null | undefined, row: { unitId: 
 
 /** Finance sent it back as paid already, or as a duplicate ("PAYMENT DONE", "paid", "already paid"; the last two words are
  *  the Chinese for "pay" and "duplicate"): sent again, it could be paid twice. */
-export const mayBePaid = (reason: string | null): boolean => /\bpaid\b|\bpayment\s+(?:is\s+|was\s+)?(?:done|made)\b|\bduplicat|\u4ed8|\u91cd\u590d/i.test(reason ?? '');
+export const mayBePaid = (reason: string | null | undefined): boolean => /\bpaid\b|\bpayment\s+(?:(?:is|was|has|been|already)\s+)*(?:done|made)\b|\bduplicat|\u4ed8|\u91cd\u590d/i.test(reason ?? '');
+
+/** The reason opens by saying it is paid: "paid", "already paid", "PAYMENT DONE", "this bill has been paid" (the last two
+ *  alternatives are the Chinese for "already paid" and "paid"). */
+const SAYS_PAID = /^[\s"'(.:*-]*(?:(?:(?:this|the|it|it['\u2019]s|bill|is|was|has|been|already|all|fully|we|finance)\s+)*(?:paid\b(?!\s+(?:part|half))|payment\s+(?:(?:is|was|has|been|already)\s+)*(?:done|made)\b)|\u5df2\u7ecf?\u4ed8|\u4ed8\u6b3e?\u4e86)/i;
+/** Finance rejected the request because its bills are paid already: nothing is left to fix, and sent again they would be
+ *  paid twice, so "Sent back to fix" leaves it out (owner, 30 Dec 2026). Narrower than mayBePaid, as leaving out a bill
+ *  that still has to be paid is the worse mistake: "not paid yet", "partly paid", "to be paid by the owner", "duplicate"
+ *  or a question stays on the list, and so does a request its sender withdrew. */
+export const paidAlready = (r: { status: string; reason?: string | null }): boolean =>
+  r.status === 'REJECTED' && !/[?\uff1f]/.test(r.reason ?? '') && SAYS_PAID.test(r.reason ?? '');
 
 /** Both print their period, and they share no more than the day the meter was read: another bill put under the same
  *  month, not this one again. */

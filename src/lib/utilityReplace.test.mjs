@@ -1,9 +1,10 @@
 /* A bill finance sent back, uploaded again on Scan bills (src/lib/utilityReplace.ts; owner, 30 Dec 2026). Pinned: a page
    is ticked by itself only when it changes the amount and finance did not call the bill paid; a page for other days is
-   another bill; what the row says; a row changed to another unit, kind or month replaces nothing. */
+   another bill; what the row says; a row changed to another unit, kind or month replaces nothing; which rejected
+   requests "Sent back to fix" leaves out as paid already. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mayBePaid, otherPeriod, replacedBy, replaceNotes, replaceProblem, tickReplace } from './utilityReplace.ts';
+import { mayBePaid, otherPeriod, paidAlready, replacedBy, replaceNotes, replaceProblem, tickReplace } from './utilityReplace.ts';
 
 const OLD = { id: 'E1', unitId: 'U1', kind: 'electricity', billMonth: '2027-02', requestNo: 'PRQ-2702-001', status: 'REJECTED', reason: 'New update',
   amountSen: 41250, typedPartSen: 0, chargeTo: 'owner', periodFrom: '2027-01-20', periodTo: '2027-02-19', problem: null };
@@ -24,6 +25,21 @@ test('never ticked by itself: the same amount, no amount read, finance says it i
 test('what finance writes when a bill was paid already, or sent twice', () => {
   for (const x of ['paid', 'PAID', 'already paid', 'Payment done', 'PAYMENT DONE BUT WRONG AMOUNT', 'payment was made', 'duplicate', 'Duplicated bill', '\u5df2\u4ed8', '\u91cd\u590d']) assert.equal(mayBePaid(x), true, x);
   for (const x of [null, '', 'New update', 'wrong amount', 'wrong attachment', 'unpaid', 'one unit per payment']) assert.equal(mayBePaid(x), false, String(x));
+});
+test('finance rejected it as paid already: nothing to fix, so it is left out of "Sent back to fix"', () => {
+  for (const reason of ['paid', 'PAID', ' Paid. ', 'already paid', 'PAYMENT DONE', 'Payment done but wrong amount in this request', 'payment was made on 3 Feb', 'Payment already done',
+    'This bill has been paid', "it's paid", 'It\u2019s already paid', 'paid by bank transfer', '\u5df2\u4ed8', '\u5df2\u7ecf\u4ed8\u4e86', '\u4ed8\u6b3e\u4e86']) {
+    assert.equal(paidAlready({ status: 'REJECTED', reason }), true, reason);
+    assert.equal(mayBePaid(reason), true, `${reason}: never ticked by itself on Scan bills either`);
+  }
+});
+test('anything that may still have to be paid stays on the list', () => {
+  for (const reason of [null, undefined, '', 'New update', 'wrong amount', 'wrong attachment', 'duplicate', 'one unit per payment for accounting purpose', 'not paid yet', 'Not yet paid', 'unpaid',
+    'partly paid', 'paid half', 'Paid partially', 'to be paid by the owner', 'wrong amount, last month is paid', 'please attach the paid slip', 'Paid?', 'payment is not done', 'payment to be made next month',
+    '\u672a\u4ed8', '\u8fd8\u6ca1\u4ed8', '\u8fd8\u6ca1 paid', '\u4ed8\u4e86\u5417\uff1f']) assert.equal(paidAlready({ status: 'REJECTED', reason }), false, String(reason));
+});
+test('only a rejection by finance is left out: a withdrawn request keeps the reason of an earlier one', () => {
+  for (const status of ['WITHDRAWN', 'SUBMITTED', 'PART_PAID', 'PAID', 'CLOSED']) assert.equal(paidAlready({ status, reason: 'paid' }), false, status);
 });
 test('a page for other days is another bill; the day a meter is read may be in both', () => {
   assert.equal(otherPeriod(OLD, PAGE), false);
