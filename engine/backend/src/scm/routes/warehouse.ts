@@ -616,11 +616,12 @@ warehouse.post('/transfer', async (c) => {
   const vk = itemRow.variant_key ?? '';
 
   // Decrement (or delete) the source item.
-  if (moveQty >= itemRow.qty) {
-    await scopeToCompanyId(sb.from('warehouse_rack_items').delete().eq('id', fromItemId), co.companyId);
-  } else {
-    await scopeToCompanyId(sb.from('warehouse_rack_items').update({ qty: itemRow.qty - moveQty }).eq('id', fromItemId), co.companyId);
-  }
+  /* Only while it still holds the quantity read above: a delivery taking from it in between would be undone. */
+  const { data: taken, error: takeErr } = moveQty >= itemRow.qty
+    ? await scopeToCompanyId(sb.from('warehouse_rack_items').delete().eq('id', fromItemId).eq('qty', itemRow.qty), co.companyId).select('id')
+    : await scopeToCompanyId(sb.from('warehouse_rack_items').update({ qty: itemRow.qty - moveQty }).eq('id', fromItemId).eq('qty', itemRow.qty), co.companyId).select('id');
+  if (takeErr) return c.json({ error: 'transfer_failed', reason: takeErr.message }, 500);
+  if (!(taken as unknown[] | null)?.length) return c.json({ error: 'item_changed', message: 'Nothing was moved: the quantity on this rack just changed. Refresh and try again.' }, 409);
 
   // Merge into an existing same (product, variant) item on the destination
   // rack, else create a new placement row there.
@@ -631,12 +632,12 @@ warehouse.post('/transfer', async (c) => {
     .eq('variant_key', vk), co.companyId)
     .limit(1)
     .maybeSingle();
-  if (dstExisting) {
-    await scopeToCompanyId(sb.from('warehouse_rack_items')
-      .update({ qty: (dstExisting as { qty: number }).qty + moveQty })
-      .eq('id', (dstExisting as { id: string }).id), co.companyId);
-  } else {
-    await sb.from('warehouse_rack_items').insert({
+  const dst = dstExisting as { id: string; qty: number } | null;
+  const { data: merged } = dst
+    ? await scopeToCompanyId(sb.from('warehouse_rack_items').update({ qty: dst.qty + moveQty }).eq('id', dst.id).eq('qty', dst.qty), co.companyId).select('id')
+    : { data: null };
+  if (!(merged as unknown[] | null)?.length) {
+    const { error: placeErr } = await sb.from('warehouse_rack_items').insert({
       company_id: activeCompanyId(c), // multi-company: stamp the active company
       rack_id: toRackId,
       item_code: itemRow.item_code,
@@ -648,6 +649,7 @@ warehouse.post('/transfer', async (c) => {
       qty: moveQty,
       stocked_in_date: itemRow.stocked_in_date,
     });
+    if (placeErr) return c.json({ error: 'transfer_failed', message: `${moveQty} taken off ${fromRack.rack} but not placed on ${toRack.rack}. Place them there again by hand.`, reason: placeErr.message }, 500);
   }
 
   const fromStatus = await refreshRackStatus(sb, fromRack.id);
